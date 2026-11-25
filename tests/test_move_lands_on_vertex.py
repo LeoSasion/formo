@@ -79,6 +79,23 @@ def test_a_move_that_lands_nowhere_does_not_weld(monkeypatch):
     assert h.last_error is None and calls == []
 
 
+def test_a_rounded_source_welds_at_the_actual_destination():
+    sc = Scene()
+    h = History(sc)
+    start = V(0.00004, 0, 0)
+    delta = V(1.00002, 0, 0)
+    sc.mesh.add_edge(start, V(0, 1, 0))
+    sc.mesh.add_edge(start + delta, V(2, 0, 0))
+    # The source resolves to start, but adding delta crosses a rounding
+    # boundary for start only. Welding must find the stationary endpoint.
+    move = MoveVerticesCommand([V(0.00001, 0, 0)], delta)
+    assert h.execute(move)
+    assert move.welded
+    assert _counts(sc.mesh) == (3, 2, 0)
+    assert h.undo() and _counts(sc.mesh) == (4, 2, 0)
+    assert h.redo() and _counts(sc.mesh) == (3, 2, 0)
+
+
 def test_make_group_skips_a_zero_length_edge_instead_of_failing():
     sc, h = _box()
     a = sc.mesh.add_edge(V(5, 0, 0), V(6, 0, 0))

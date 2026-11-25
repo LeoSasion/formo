@@ -76,6 +76,65 @@ def test_box_select_additive_keeps_previous():
     assert scene.edges[0] in scene.selection          # added by the box
 
 
+def test_loose_box_respects_an_index_without_a_near_keyword():
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    scene = Scene()
+    edge = scene.mesh.add_edge(V(1, 1), V(2, 2))
+    vp = _StubViewport(scene)
+    start, end = np.array([1.0]), np.array([2.0])
+    vp._ledge_screen = lambda: (start, start, end, end, np.array([True]))
+    calls = []
+
+    def read_index():
+        calls.append(True)
+        return SimpleNamespace(edges=[edge], edge_a=start)
+
+    vp._pick_index = read_index
+
+    SelectTool().on_box_select(vp, RECT, crossing=False)
+
+    assert scene.selection == {edge}
+    assert calls == [True]
+
+
+def test_box_selection_does_not_bake_components_near_the_cursor():
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QMatrix4x4
+    from PySide6.QtWidgets import QApplication
+    from views.viewport import Viewport
+
+    _app = QApplication.instance() or QApplication([])
+    vp = Viewport()
+    try:
+        vp.resize(1000, 700)
+        vp.camera.set_view("top")
+        vp.camera.perspective = False
+        vp.camera.fit_to(V(-4, -4, -1), V(4, 4, 1))
+        vp._PICK_LAZY_MIN_FACES = 1
+        vp._PICK_MIN_PX = 0
+        group = _group_at(vp.scene, 0, 0)
+        group.xform = QMatrix4x4()
+        vp.scene.version += 1
+        vp._last_mouse_pos = QPointF(*vp._world_to_pixel(V(0.5, 0.5)))
+        rect = (0, 0, vp.width(), vp.height())
+
+        for crossing in (False, True):
+            SelectTool().on_box_select(vp, rect, crossing)
+            assert vp.scene.selection == {group}
+            assert not vp._pick_live
+
+        edge = vp.scene.add_edge(V(0, 0), V(0, 1))
+        for crossing in (False, True):
+            SelectTool().on_box_select(vp, rect, crossing)
+            assert vp.scene.selection == {group, edge}
+            assert not vp._pick_live
+    finally:
+        vp.close()
+
+
 # ---- Groups (the "box select skips groups" report) --------------------------
 
 def _group_at(scene, x0, y0, size=2.0):

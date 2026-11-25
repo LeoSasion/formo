@@ -135,6 +135,30 @@ def test_the_occlusion_block_takes_a_tiny_triangle_and_refuses_grazing():
     assert not np.isfinite(blk(o, d, v0, e1, e2)[0])
 
 
+def test_world_ray_places_include_a_triangle_rounded_to_the_ray():
+    from core import _native
+
+    mod = _native.native
+    if mod is None or not hasattr(getattr(mod, "InstanceSet", None), "ray_places"):
+        pytest.skip("native world-box ray query not built")
+    v0 = np.array([[0.2, 0.2, 0.0]])
+    proto = mod.InstanceProto(v0, np.array([[-1., 1., 0.]]),
+                              np.array([[1., 1., 0.]]), np.empty((0, 6)))
+    x = float(np.float32(1e16))
+    far = x + 1e13
+    mats = np.repeat(np.eye(4).reshape(1, 16), 2, axis=0)
+    mats[:, 12] = (x, far)
+    lo = np.array([[x, 0.2, 0.0], [far, 0.2, 0.0]])
+    hi = np.array([[x, 1.2, 0.0], [far, 1.2, 0.0]])
+    iset = mod.InstanceSet([proto], np.zeros(2, np.int64), mats, lo, hi)
+    cands = np.array([1, 0, 0], dtype=np.int64)
+    origin, direction = (x, 0.2, 1.0), (0.0, 0.0, -1.0)
+    rows = iset.ray_places(cands, origin, direction, float("inf"))
+    placed, _, world, _, _ = iset.ray_cands(rows, origin, direction, float("inf"))
+    assert rows.tolist() == placed.tolist() == [0]
+    assert world[0].tolist() == [x, 0.2, 0.0]
+
+
 def test_the_native_span_is_the_numpy_block_on_tiny_triangles():
     import core._native as _native
     mod = _native.native

@@ -99,7 +99,7 @@ def test_each_field_asked_for_is_what_the_eager_bake_gave(monkeypatch):
             super().__init__(data, later)
             self._made()
 
-    monkeypatch.setattr(viewport, "_LazyChunk", Eager)
+    monkeypatch.setattr(viewport.chunks, "_LazyChunk", Eager)
     eager_vp = viewport.Viewport(None)
     eager = [eager_vp._instance_chunk(g) for g in _scene(eager_vp, proto)]
     for a, b in zip(lazy, eager):

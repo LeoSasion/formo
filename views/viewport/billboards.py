@@ -250,19 +250,27 @@ class BillboardMixin:
         memo[path] = (stamp, _feet_of(path))
         return memo[path][1]
 
-    def _faceme_figures(self) -> list:
-        """The visible face-me figures. They are a handful among thousands
-        of placements: found once per change of the placements (an epoch
-        memoised per tick), not on every frame."""
+    def _faceme_figures(self, *, visible_only=True) -> list:
+        """Face-me figures in placement order, found once per epoch.
+
+        The draw pass takes the visible figures. Picking takes the full list
+        so it can apply selectability to hidden ghosts.
+        """
         bkey = self._placements_epoch()
         bmemo = getattr(self, "_billboard_groups", None)
         if bmemo is not None and bmemo[0] == bkey:
-            return bmemo[1]
-        groups = [g for g in self._placements()
-                  if getattr(g, "billboard", False)
-                  and self.scene.entity_visible(g)]
-        self._billboard_groups = (bkey, groups)
-        return groups
+            return bmemo[1] if visible_only else bmemo[2]
+        if (bmemo is not None
+                and (not bmemo[2] or self._flat_epoch_record(bkey) is not None)
+                and self._epoch_only_matrices(bmemo[0], bkey)):
+            # A matrix edit cannot add or remove a figure. Root objects
+            # keep their identities; nested proxies may need refreshing.
+            figures = bmemo[2]
+        else:
+            figures = [g for g in self._placements() if getattr(g, "billboard", False)]
+        groups = [g for g in figures if self.scene.entity_visible(g)]
+        self._billboard_groups = (bkey, groups, figures)
+        return groups if visible_only else figures
 
     def _figure_shadow_box(self):
         """``(lo, hi)`` as float triples round every figure that casts a

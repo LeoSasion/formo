@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import math
 import time as _time_mod
+from itertools import chain
 from PySide6.QtGui import QFont, QFontMetrics, QVector3D, QVector4D
+from core.group import Group
+from core.scene import Scene
 from views.viewport._support import (_PERF, _NO_SPAN_GRID, _SPAN_GRID_MIN,
                                      _plog, _active_cut, _snap_context_of,
                                      _inst_proto_of, _PickWarm,
@@ -29,6 +32,25 @@ from views.viewport._support import (_PERF, _NO_SPAN_GRID, _SPAN_GRID_MIN,
 #: The Viewport class, set by views/viewport/__init__.py once it exists: a
 #: method here that names ``Viewport.X`` reads (and writes) the class itself.
 Viewport = None
+_GROUP_SNAPPABLE = Scene.group_snappable
+_GROUP_VISIBLE = Scene.entity_visible
+_GROUP_MASK_POLICY = {
+    name: getattr(Scene, name) for name in (
+        "group_snappable", "entity_visible", "entity_selectable", "entity_locked",
+        "entity_hidden", "_object_hidden", "_face_hidden", "similar_hidden",
+        "outside_section_box", "_layer_state", "layer",
+        "edit_definition", "_open_group_layer",
+    )
+}
+
+
+def _stock_group_mask_policy(scene, *, require_root=True):
+    """Whether a scene uses the built-in visibility and selection rules."""
+    if type(scene) is not Scene or (require_root and scene._edit_stack):
+        return False
+    instance = vars(scene)
+    return all(name not in instance and getattr(Scene, name) is original
+               for name, original in _GROUP_MASK_POLICY.items())
 
 
 class PickingMixin:
@@ -115,26 +137,16 @@ class PickingMixin:
                              and pidx[i] >= 0
                              else _entity_owner(idx.entities, i))
                     best = (idx.entities[i][0], place)
-        if which == "sel":
-            rows = Viewport._lazy_sel_rows(self, nat)
-        elif which == "infer":
-            rows = nat[1]
-        else:
-            rows = nat[2]
-        if not len(rows):
-            return best
-        iset = nat[0]
         oo = np.array([o.x(), o.y(), o.z()])
         dd = np.array([d.x(), d.y(), d.z()])
         # A margin past the index's nearest: the engine's boxes decide
         # which triangles to hand, the exact test below which win.
         reach = (best_t * 1.001 + 1e-6 if np.isfinite(best_t)
                  else float("inf"))
-        pl, tr, v0, e1, e2 = iset.ray_cands(
-            np.ascontiguousarray(rows, np.int64), tuple(oo.tolist()),
-            tuple(dd.tolist()), reach)
-        if not len(pl):
+        candidates = Viewport._lazy_ray_cands(self, nat, oo, dd, reach, which)
+        if candidates is None:
             return best
+        pl, tr, v0, e1, e2 = candidates
         t, hit = _moller_trumbore(oo, dd, v0, e1, e2)
         k = np.flatnonzero(hit & (t < best_t))
         if not len(k):
@@ -189,12 +201,14 @@ class PickingMixin:
             # (~0.55 s) on the first pointer move after either.
             table, xfs = memo[1], memo[2]
             if table is not None:
-                # The nested placements' proxies take their composed
-                # matrices here: the rows are read through them.
-                self._placements()
                 groups, lo, hi = table[0], table[1], table[2]
-                moved = [i for i, g in enumerate(groups)
-                         if tuple(g.xform.data()) != xfs[i]]
+                rows = self._flat_placement_matrices(key, groups)
+                if rows is None:
+                    # Refresh the nested proxies' composed world matrices.
+                    self._placements()
+                    rows = (tuple(g.xform.data()) for g in groups)
+                moved = [i for i, (now, old) in enumerate(zip(rows, xfs))
+                         if now != old]
                 if moved:
                     inf = float("inf")
                     lo, hi, xfs = lo.copy(), hi.copy(), list(xfs)
@@ -236,11 +250,25 @@ class PickingMixin:
             inf = float("inf")
             lo = np.empty((len(groups), 3))
             hi = np.empty((len(groups), 3))
-            if src is None:
+            box_rows = src
+            if box_rows is None:
+                # After the first paint, reuse the boxes already computed by
+                # instanced drawing. Picking also needs placements the pool
+                # omitted, such as hidden or translucent components.
+                pool = getattr(self, "_inst_pool", None)
+                if (pool is not None and pool[0] == (key, id(self.scene.mesh))
+                        and len(pool[1])):
+                    draw_rows = {id(g): i for i, g in enumerate(pool[1])}
+                    box_rows = np.fromiter((draw_rows.get(id(g), -1) for g in groups),
+                                           np.intp, count=len(groups))
+                    o_lo, o_hi = pool[2:4]
+                    at = np.flatnonzero(box_rows >= 0)
+            if box_rows is None:
                 todo = range(len(groups))
             else:
-                lo[at], hi[at] = o_lo[src[at]], o_hi[src[at]]
-                todo = np.flatnonzero(src < 0).tolist()
+                source = box_rows[at]
+                lo[at], hi[at] = o_lo[source], o_hi[source]
+                todo = np.flatnonzero(box_rows < 0).tolist()
             for i in todo:
                 box = self._placement_frame(groups[i])[0]
                 lo[i], hi[i] = box if box else ((-inf,) * 3, (inf,) * 3)
@@ -271,14 +299,42 @@ class PickingMixin:
         if memo is not None and memo[0] is table:
             return memo[1]
         import numpy as np
-        _pick_warm_take(self)
         groups = table[0]
+        owner = getattr(self, "_pick_lazy_memo", None)
+        owned = owner is not None and owner[1] is table
+        # The lazy table retains its group list only for matrix changes.
+        # Keep the row-to-prototype mapping while rebuilding the world index.
+        inputs = None
+        if (owned and memo is not None and memo[0][0] is groups
+                and memo[2] is not None and memo[2][0] is mod
+                and getattr(self, "_pick_warm", None) is None):
+            inputs = memo[2]
+            _, protos, proto_of = inputs
+        else:
+            _pick_warm_take(self)
+            protos, proto_of, uses_loose = self._pick_instance_protos(mod, groups)
+            # The placement epoch deliberately omits loose-mesh edits.
+            if owned and not uses_loose:
+                inputs = (mod, protos, proto_of)
+        rows = self._flat_placement_matrices(owner[0], groups) if owned else None
+        if rows is None:
+            rows = (g.xform.data() for g in groups)
+        mats = np.fromiter(chain.from_iterable(rows),
+                           np.float64, count=16 * len(groups)).reshape(-1, 16)
+        iset = mod.InstanceSet(protos, proto_of, mats,
+                               np.ascontiguousarray(table[1], np.float64),
+                               np.ascontiguousarray(table[2], np.float64))
+        self._inst_set_memo = (table, iset, inputs)
+        return iset
+
+    def _pick_instance_protos(self, mod, groups):
+        """Build the prototypes and the prototype index of each instance."""
+        import numpy as np
         cache = getattr(self, "_inst_proto_cache", None) or {}
         keep: dict = {}
         by_mesh: dict = {}
         protos: list = []
         proto_of = np.empty(len(groups), dtype=np.int64)
-        mats = np.empty((len(groups), 16), dtype=np.float64)
         todo: list = []                       # (position in protos, key, bake)
         for i, g in enumerate(groups):
             k = by_mesh.get(id(g.mesh))
@@ -294,8 +350,6 @@ class PickingMixin:
                 k = by_mesh[id(g.mesh)] = len(protos)
                 protos.append(ip)
             proto_of[i] = k
-            mats[i] = g.xform.data()
-
         def build(job):
             pos, ckey, base = job
             ip = _inst_proto_of(mod, base)
@@ -313,11 +367,7 @@ class PickingMixin:
             for job in todo:
                 build(job)
         self._inst_proto_cache = keep
-        iset = mod.InstanceSet(protos, proto_of, mats,
-                               np.ascontiguousarray(table[1], np.float64),
-                               np.ascontiguousarray(table[2], np.float64))
-        self._inst_set_memo = (table, iset)
-        return iset
+        return protos, proto_of, id(self.scene.mesh) in by_mesh
 
     def start_pick_warmup(self) -> None:
         """A big document is on screen: work out the heavy parts of the pick
@@ -347,7 +397,9 @@ class PickingMixin:
                 protos.append(((base.get("uid"), base.get("rev")), base))
         grids: list = []
         if not _NO_SPAN_GRID:
-            fixed = Viewport._pick_candidates(self, False, table)[1]
+            oculto = getattr(self, "_rest_is_hidden", None)
+            oculto = bool(oculto()) if callable(oculto) else False
+            fixed = Viewport._pick_candidates_cached(self, oculto, table)[2]
             for g in fixed:
                 if not getattr(g, "billboard", False):
                     c = self._group_chunk(g)
@@ -455,27 +507,86 @@ class PickingMixin:
         oculto = bool(oculto()) if callable(oculto) else False
         ckey = (self._placements_epoch(), id(self.scene.edit_group), oculto,
                 id(table))
+        owner = getattr(self, "_pick_lazy_memo", None)
+        own_table = owner is not None and owner[1] is table
         cmemo = getattr(self, "_pick_cands_memo", None)
         if cmemo is None or cmemo[0] != ckey:
-            self._pick_index(near="skip")         # the candidates it takes
-            cmemo = getattr(self, "_pick_cands_memo", None)
-            if cmemo is None or cmemo[0] != ckey:
-                return None
+            if own_table:
+                cmemo = Viewport._pick_candidates_cached(self, oculto, table)
+            else:
+                self._pick_index(near="skip")     # compatibility with stand-ins
+                cmemo = getattr(self, "_pick_cands_memo", None)
+                if cmemo is None or cmemo[0] != ckey:
+                    return None
         memo = getattr(self, "_lazy_native_memo", None)
         if memo is not None and memo[0] is cmemo and memo[1] is iset:
             return memo[2]
+        groups = table[0]
+        # The candidate memo keeps its ordered rows across matrix-only
+        # changes at the flat root. The stock policy makes the same
+        # visibility and snap decisions for those rows after a move.
+        reusable = (own_table and len(cmemo) > 4 and cmemo[4] is groups
+                    and self.scene.edit_group is None
+                    and _stock_group_mask_policy(self.scene))
+        if (reusable and memo is not None and memo[3]
+                and memo[0][3] is cmemo[3]):
+            snap, vis = memo[2][1:]
+        else:
+            snap, vis = Viewport._lazy_native_rows(self, cmemo, groups, own_table)
+            reusable = reusable and all(type(g) is Group for g in groups)
+        out = (iset, snap, vis)
+        self._lazy_native_memo = (cmemo, iset, out, reusable)
+        return out
+
+    def _lazy_native_rows(self, cmemo, groups, own_table):
         import numpy as np
         scene = self.scene
-        row = {id(g): i for i, g in enumerate(table[0])}
-        ordered = [g for _p, g in sorted(cmemo[3].values(),
-                                         key=lambda pg: pg[0])]
-        snap = np.fromiter((row[id(g)] for g in ordered
-                            if scene.group_snappable(g)), np.int64)
-        vis = np.fromiter((row[id(g)] for g in ordered
-                           if scene.entity_visible(g)), np.int64)
-        out = (iset, snap, vis)
-        self._lazy_native_memo = (cmemo, iset, out)
-        return out
+        lazy_pos = cmemo[3]
+        # Both lists follow _placements(). Full membership also means no
+        # repeated groups, so this table already has the candidates in order.
+        complete = own_table and len(lazy_pos) == len(groups)
+        if complete:
+            ordered = enumerate(groups)
+        else:
+            row = {id(g): i for i, g in enumerate(groups)}
+            ordered = ((row[id(g)], g) for _, g in sorted(lazy_pos.values(),
+                                                          key=lambda pg: pg[0]))
+        visible, snappable = scene.entity_visible, scene.group_snappable
+        default_snap = getattr(snappable, "__func__", None) is _GROUP_SNAPPABLE
+        draw = None
+        if (complete and default_snap
+                and getattr(visible, "__func__", None) is _GROUP_VISIBLE):
+            pool = getattr(self, "_inst_pool", None)
+            if pool is not None and pool[0] == (cmemo[0][0], id(scene.mesh)):
+                draw = pool[1]
+        # The pool contains only visible transformed non-billboards, in
+        # placement order. The lazy table contains all of them, so equal
+        # counts prove every table row visible (and hence snappable).
+        if draw is not None and len(draw) == len(groups):
+            vis = np.arange(len(groups), dtype=np.int64)
+            snap = vis.copy()
+        elif default_snap:
+            snap_rows, vis_rows = [], []
+            # With the whole table in order, recognize the visible draw
+            # subsequence. Omitted rows still get the scene's policy.
+            draw_iter = iter(draw if draw is not None else ())
+            drawn = next(draw_iter, None)
+            for i, g in ordered:
+                if g is drawn:
+                    drawn = next(draw_iter, None)
+                elif not visible(g):
+                    if snappable(g):
+                        snap_rows.append(i)
+                    continue
+                snap_rows.append(i)
+                vis_rows.append(i)
+            snap = np.array(snap_rows, np.int64)
+            vis = np.array(vis_rows, np.int64)
+        else:
+            ordered = tuple(ordered)
+            snap = np.fromiter((i for i, g in ordered if snappable(g)), np.int64)
+            vis = np.fromiter((i for i, g in ordered if visible(g)), np.int64)
+        return snap, vis
 
     def _pick_materialize(self, near) -> None:
         """Bake into the pick index the lazy placements a query needs:
@@ -738,7 +849,7 @@ class PickingMixin:
                 need = need[dist[need] <= far]
             if small is not None:
                 # Nor what the frame leaves out for being under a pixel
-                # (see _instances_below_a_pixel): from the whole plant
+                # (see _instance_pixel_diameters): from the whole plant
                 # of #158 the snap's footprint met more placements
                 # than the cap, and each pointer move threw out the
                 # last move's to bring in as many again.
@@ -1384,19 +1495,8 @@ class PickingMixin:
         # (Marco, 2026-09-11).
         lazy = (self._pick_lazy_table()
                 if hasattr(self, "_pick_lazy_table") else None)
-        epoch_of = getattr(self, "_placements_epoch", None)   # stub VPs in tests
-        # The context's placements, split into fixed and lazy, last as long
-        # as the placements and the context: walking all 21 000 of them on
-        # each change of the lazy set was ~20 ms of every such rebuild, a
-        # few times a mouse move over the plant of #158.
-        ckey = ((epoch_of(), id(scene.edit_group), oculto, id(lazy))
-                if epoch_of is not None else None)
-        cmemo = getattr(self, "_pick_cands_memo", None)
-        if ckey is None or cmemo is None or cmemo[0] != ckey:
-            cmemo = (ckey, *Viewport._pick_candidates(self, oculto, lazy))
-            if ckey is not None:
-                self._pick_cands_memo = cmemo
-        _ck, tocables, fixed_c, lazy_pos = cmemo
+        tocables, fixed_c, lazy_pos = Viewport._pick_candidates_cached(
+            self, oculto, lazy)[1:4]
         if lazy is not None:
             live = getattr(self, "_pick_live", None) or {}
             lazies_c = [lazy_pos[k][1] for k in sorted(
@@ -1414,6 +1514,7 @@ class PickingMixin:
             # keyed on the placements epoch: a loose edit — every frame of a
             # Move drag — no longer walks 1 300 chunks to learn that none of
             # them changed (2026-09-14).
+            epoch_of = getattr(self, "_placements_epoch", None)
             sig = (epoch_of() if epoch_of is not None else _cache_ver(self),
                    oculto, len(candidatos), getattr(self, "_pick_gen", 0))
             blk = getattr(self, "_pick_block", None)
@@ -2050,22 +2151,56 @@ class PickingMixin:
         return SimpleNamespace(t=t, area=area, loose=loose, ent=ent,
                                owner=owner, place=place)
 
-    def _lazy_sel_rows(self, nat):
+    def _lazy_sel_rows(self, nat, candidates=None):
         """The rows of the lazy table whose faces a pick may land on (see
         _lazy_native's ``snap``, less what the open context keeps from
-        being touched), in the index's order."""
+        being touched). With candidates, filter only those rows and keep
+        their supplied order."""
         import numpy as np
         memo = getattr(self, "_lazy_sel_memo", None)
         if memo is not None and memo[0] is nat:
-            return memo[1]
+            return (memo[1] if candidates is None
+                    else candidates[np.isin(candidates, memo[1])])
+        snap = nat[1]
+        rows = snap if candidates is None else candidates[np.isin(candidates, snap)]
+        sel = Viewport._selectable_lazy_rows(self, rows)
+        if candidates is None:
+            self._lazy_sel_memo = (nat, sel)
+        return sel
+
+    def _selectable_lazy_rows(self, rows):
+        import numpy as np
         toc = self._pick_cands_memo[1]
         groups = self._pick_lazy_table()[0]
-        snap = nat[1]
-        sel = np.fromiter((i for i in snap.tolist() if id(groups[i]) in toc
-                          and self.scene.entity_selectable(groups[i])),
-                          np.int64)
-        self._lazy_sel_memo = (nat, sel)
-        return sel
+        return np.fromiter((i for i in rows.tolist() if id(groups[i]) in toc
+                            and self.scene.entity_selectable(groups[i])), np.int64)
+
+    def _lazy_ray_cands(self, nat, o, d, reach, which):
+        import numpy as np
+        iset, snap, vis = nat
+        origin, direction = tuple(o.tolist()), tuple(d.tolist())
+        if which == "sel":
+            memo = getattr(self, "_lazy_sel_memo", None)
+            if memo is not None and memo[0] is nat:
+                rows = memo[1]
+            else:
+                crossed = None
+                if len(snap) and hasattr(iset, "ray_places"):
+                    # Apply the edit and lock policy before gathering any
+                    # triangles. Cache all selectable rows for dense rays.
+                    crossed = iset.ray_places(snap, origin, direction, reach)
+                # ray_places only returns members of snap.
+                if crossed is not None and len(crossed) * 2 < len(snap):
+                    rows = Viewport._selectable_lazy_rows(self, crossed)
+                else:
+                    rows = Viewport._lazy_sel_rows(self, nat)
+        else:
+            rows = snap if which == "infer" else vis
+        if not len(rows):
+            return None
+        hits = iset.ray_cands(np.ascontiguousarray(rows, np.int64),
+                             origin, direction, reach)
+        return hits if len(hits[0]) else None
 
     def _lazy_face_hits(self, nat, origin, direction, which,
                         reach: float | None = None):
@@ -2075,24 +2210,13 @@ class PickingMixin:
         may meet; which it meets, and where, is decided here by the pick
         index's own test."""
         import numpy as np
-        iset, snap, vis = nat
-        if which == "sel":
-            rows = Viewport._lazy_sel_rows(self, nat)
-        elif which == "infer":
-            # The lazy placements the snap may land on (visible, unlocked),
-            # touchable or not — see _face_hits.
-            rows = snap
-        else:
-            rows = vis
-        if not len(rows):
-            return None
         o = np.array([origin.x(), origin.y(), origin.z()])
         d = np.array([direction.x(), direction.y(), direction.z()])
-        pl, tr, v0, e1, e2 = iset.ray_cands(
-            np.ascontiguousarray(rows, np.int64), tuple(o.tolist()),
-            tuple(d.tolist()), float("inf") if reach is None else float(reach))
-        if not len(pl):
+        limit = float("inf") if reach is None else float(reach)
+        candidates = Viewport._lazy_ray_cands(self, nat, o, d, limit, which)
+        if candidates is None:
             return None
+        pl, tr, v0, e1, e2 = candidates
         t, hit = _moller_trumbore(o, d, v0, e1, e2)
         k = np.flatnonzero(hit)
         if not len(k):
@@ -2325,26 +2449,31 @@ class PickingMixin:
         from PySide6.QtGui import QPaintDevice
         fm = (QFontMetrics(font, self) if isinstance(self, QPaintDevice)
               else QFontMetrics(font))        # the test stubs bind this
+        projector = getattr(self, "_pixel_projector", None)
+        project = projector() if projector is not None else self._world_to_pixel
+        ascent, descent, line_height = fm.ascent(), fm.descent(), fm.height()
         best, best_d = None, self.pick_threshold_px * 2.0
         for lab in labels:
             if not self.scene.entity_selectable(lab):   # hidden / locked
                 continue
-            pp = self._world_to_pixel(lab.position())
+            pp = project(lab.position())
             if pp is None:
                 continue
-            pa = self._world_to_pixel(lab.anchor)
-            # The text block: lines start at _text_block_x(...), first
-            # baseline at pp.y - 4, one fm.height() apart (mirror of
-            # _draw_text_labels).
             lines = lab.text.splitlines() or [""]
-            x0 = self._text_block_x(
-                pp, pa, max(fm.horizontalAdvance(ln) for ln in lines))
-            for i, line in enumerate(lines):
-                base = pp[1] - 4 + i * fm.height()
-                if (x0 - 3 <= screen_x <= x0 + fm.horizontalAdvance(line) + 3
-                        and base - fm.ascent() - 3 <= screen_y
-                        <= base + fm.descent() + 3):
-                    return lab
+            first = pp[1] - 4
+            last = first + (len(lines) - 1) * line_height
+            in_band = first - ascent - 3 <= screen_y <= last + descent + 3
+            if rect_only and not in_band:
+                continue
+            pa = project(lab.anchor)
+            if in_band:
+                widths = [fm.horizontalAdvance(line) for line in lines]
+                x0 = self._text_block_x(pp, pa, max(widths))
+                for i, width in enumerate(widths):
+                    base = first + i * line_height
+                    if (x0 - 3 <= screen_x <= x0 + width + 3
+                            and base - ascent - 3 <= screen_y <= base + descent + 3):
+                        return lab
             if rect_only:
                 continue
             d = math.hypot(pp[0] - screen_x, pp[1] - screen_y)
@@ -2826,6 +2955,9 @@ class PickingMixin:
         if (self.scene.edit_group is not None
                 and not getattr(self.scene.edit_group, "children", None)):
             return None                     # inside a plain group: its content
+        figures_of = getattr(self, "_faceme_figures", None)
+        figures = (figures_of(visible_only=False)
+                   if figures_of is not None else None)
         origin, direction = self._pixel_to_ray(screen_x, screen_y)
         if origin is not None and direction is not None:
             import numpy as np
@@ -2851,7 +2983,11 @@ class PickingMixin:
             # A grouped photo has no topology face to enter the pick index.
             # Hit its real rectangle and return the container, preserving
             # photo semantics without an invisible helper mesh.
-            for g in self._context_placements():
+            images_of = getattr(self, "_grouped_image_rows", None)
+            photo_groups = (
+                self._context_placements(images_of(holders=True))
+                if images_of is not None else self._context_placements())
+            for g in photo_groups:
                 images = getattr(g, "images", None) or ()
                 if not images or not self.scene.entity_selectable(g):
                     continue
@@ -2865,22 +3001,22 @@ class PickingMixin:
                         t = _ray_triangle(origin, direction, *tri)
                         if t is not None and (best is None or t < best[0]):
                             best = (t, self._owner_of(g))
-            for g in self._context_placements():
-                # The figure test first: it is an attribute, the layer test
-                # walks tags — asked of every placement on every hover it
-                # cost ~90 ms on 21 406 placements (issue #158).
+            context_figures = (
+                self._context_placements(figures) if figures is not None
+                else self._context_placements())
+            for g in context_figures:
                 if not getattr(g, "billboard", False):
                     continue
                 if not self.scene.entity_selectable(g):
                     continue                    # hidden or locked layer
-                if True:
-                    quad = self._billboard_quad(g)
-                    if quad is not None:
-                        c = quad[0]
-                        for tri in ((c[0], c[1], c[2]), (c[0], c[2], c[3])):
-                            t = _ray_triangle(origin, direction, *tri)
-                            if t is not None and (best is None or t < best[0]):
-                                best = (t, self._owner_of(g))
+                quad = self._billboard_quad(g)
+                if quad is None:
+                    continue
+                c = quad[0]
+                for tri in ((c[0], c[1], c[2]), (c[0], c[2], c[3])):
+                    t = _ray_triangle(origin, direction, *tri)
+                    if t is not None and (best is None or t < best[0]):
+                        best = (t, self._owner_of(g))
             if best is not None:
                 if best is faces_answer:
                     return best[1]
@@ -2937,7 +3073,7 @@ class PickingMixin:
         # Billboard outlines: clicking a figure exactly on its snapped feet
         # point lands ON the quad's boundary, which the ray-triangle test
         # rejects — the outline proximity test catches it.
-        for g in self._placements():
+        for g in figures if figures is not None else self._placements():
             if not getattr(g, "billboard", False):
                 continue
             if not self.scene.entity_selectable(g):
@@ -2958,13 +3094,37 @@ class PickingMixin:
                     best_g = self._owner_of(g)
         return best_g
 
+    def _pick_candidates_cached(self, oculto, lazy):
+        """Share the placement partition between warm-up and the pick index."""
+        epoch_of = getattr(self, "_placements_epoch", None)   # stub VPs in tests
+        key = ((epoch_of(), id(self.scene.edit_group), oculto, id(lazy))
+               if epoch_of is not None else None)
+        memo = getattr(self, "_pick_cands_memo", None)
+        if key is None or memo is None or memo[0] != key:
+            groups = None
+            owner = getattr(self, "_pick_lazy_memo", None)
+            if (key is not None and lazy is not None
+                    and owner is not None and owner[1] is lazy
+                    and self.scene.edit_group is None
+                    and self._placements() is self.scene.groups):
+                groups = lazy[0]
+            if (groups is not None and memo is not None and len(memo) > 4
+                    and memo[4] is groups and memo[0][1:3] == key[1:3]):
+                # A flat root matrix move preserves every candidate's
+                # identity and position, including the fixed placements.
+                memo = (key, *memo[1:])
+            else:
+                memo = (key, *Viewport._pick_candidates(self, oculto, lazy), groups)
+            if key is not None:
+                self._pick_cands_memo = memo
+        return memo
+
     def _pick_candidates(self, oculto, lazy):
         """What the pick index takes from the placements: the ids the
         context lets you touch, the fixed placements in order, and the lazy
         ones as ``id → (position, group)`` (see ``_pick_index``)."""
         scene = self.scene
         del_contexto = self._context_placements()
-        tocables = {id(g) for g in del_contexto}
         # What the current context lets you TOUCH: the whole scene at the
         # root, the children of the group you are inside otherwise. This
         # used to be `if scene.edit_group is None`, which took EVERY group
@@ -2987,10 +3147,18 @@ class PickingMixin:
         else:
             candidatos = [g for g in self._placements()
                           if g is not ctx and self._owner_of(g) is not ctx]
-        lazy_ids = lazy[4] if lazy is not None else ()
-        fixed = [g for g in candidatos if id(g) not in lazy_ids]
-        lazy_pos = {id(g): (i, g) for i, g in enumerate(candidatos)
-                    if id(g) in lazy_ids}
+        if lazy is None:
+            return set(map(id, del_contexto)), list(candidatos), {}
+        lazy_ids = lazy[4]
+        fixed, lazy_pos = [], {}
+        for i, g in enumerate(candidatos):
+            gid = id(g)
+            if gid in lazy_ids:
+                lazy_pos[gid] = (i, g)
+            else:
+                fixed.append(g)
+        tocables = (lazy_pos.keys() | map(id, fixed) if candidatos is del_contexto
+                    else set(map(id, del_contexto)))
         return tocables, fixed, lazy_pos
 
     # ---- Items an extension lets the user select (issue #205) ---------------

@@ -534,11 +534,19 @@ class ChunkCacheMixin:
         # that stays put in the buffer). The order is also what the passes
         # below walk.
         placements = self._placements()
-        draw_groups = [g for g in placements
-                       if not self._draws_in_edit_context(g)]
-        if not hide_rest:
-            draw_groups = [g for g in placements
-                           if self._draws_in_edit_context(g)] + draw_groups
+        editing = self.scene.edit_group is not None
+        if not editing:
+            head, subject = placements, []
+        elif hide_rest:
+            head = []
+            subject = [g for g in placements if not self._draws_in_edit_context(g)]
+        else:
+            head, subject = [], []
+            for g in placements:
+                if self._draws_in_edit_context(g):
+                    head.append(g)
+                else:
+                    subject.append(g)
         # While a group is open, only the SURROUNDINGS are cached on the
         # epoch. The epoch leaves the open mesh's serial out on purpose (it
         # is the loose mesh, and counting it re-keyed every cache on every
@@ -547,21 +555,16 @@ class ChunkCacheMixin:
         # left it (Rafael, revision 4: «no se ven las líneas»). The subject
         # is re-read each sync instead — its chunk is cached per group and
         # revalidated by the mesh serial, so that is a lookup, not a build.
-        editing = self.scene.edit_group is not None
         # Outside a group, the static half is laid out in slots that keep
         # the places of objects taken away (``_static_slots``).
         slots = None
+        static_head = None
         if not editing and not hide_rest and epoch_of is not None:
-            slots = self._static_slots(self._static_draw_groups(draw_groups))
+            slots = self._static_slots(self._static_draw_groups(head))
             gkey += (tuple(i for i, (_sl, gone) in enumerate(slots)
                            if gone),)
         else:
             self._slot_layout = None
-        head = ([g for g in draw_groups if self._draws_in_edit_context(g)]
-                if editing else draw_groups)
-        subject = ([g for g in draw_groups
-                    if not self._draws_in_edit_context(g)]
-                   if editing else [])
 
         def _collect(groups, rel):
             parts: list = []
@@ -601,9 +604,11 @@ class ChunkCacheMixin:
 
         gcache = getattr(self, "_edge_groups_cache", None)
         if gcache is None or gcache[0] != gkey:
-            head_parts, head_spans, head_n = (
-                _collect_slots(slots) if slots is not None else _collect(
-                    self._static_draw_groups(head), 0))
+            if slots is not None:
+                head_parts, head_spans, head_n = _collect_slots(slots)
+            else:
+                static_head = self._static_draw_groups(head)
+                head_parts, head_spans, head_n = _collect(static_head, 0)
             gcache = self._edge_groups_cache = (gkey, head_parts, head_spans,
                                                 head_n)
         _gk, head_parts, head_spans, head_n = gcache
@@ -804,10 +809,10 @@ class ChunkCacheMixin:
         # static filter leaves out of the surroundings adds no face. The
         # walk over every placement was ~0.8 s of each edit inside a group
         # on that plant.
-        walk = (self._static_draw_groups(draw_groups)
-                if self.scene.edit_group is None
-                else self._static_draw_groups(head) + subject)
         if slots is None:
+            if static_head is None:
+                static_head = self._static_draw_groups(head)
+            walk = static_head + subject if subject else static_head
             slots = [(_Slot(g), False) for g in walk]
         for sl, gone in slots:        # context first, edited group last
             if gone:
@@ -2597,8 +2602,7 @@ class ChunkCacheMixin:
             py = hi[:, 1] if ny >= 0.0 else lo[:, 1]
             pz = hi[:, 2] if nz >= 0.0 else lo[:, 2]
             vis &= ~(((nx * px + ny * py) + nz * pz) + d < 0.0)
-        # What comes out under a pixel is not drawn either, as with the
-        # instances (see _instances_below_a_pixel).
+        # What comes out under a pixel is not drawn either, as for instances.
         vis &= ~(has & self._spheres_below_a_pixel(ctr, rad))
         live = count > 0
         drawn = live & (vis | ~has)

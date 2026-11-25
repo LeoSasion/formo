@@ -67,6 +67,26 @@ def _exact_ray(v0, e1, e2, o, d, reach=None):
     return bool(hit.any())
 
 
+def test_instance_set_keeps_logical_rows_for_strided_inputs():
+    proto = mod.InstanceProto(np.zeros((1, 3)), np.array([[1., 0., 0.]]),
+                              np.array([[0., 1., 0.]]), np.zeros((0, 6)))
+    mats = np.tile(np.eye(4).reshape(1, 16), (3, 1))
+    mats[:, 12] = [0., 4., 8.]
+    lo = np.column_stack((mats[:, 12], np.zeros((3, 2))))
+    hi = lo + [1., 1., 0.]
+    indices = np.zeros(3, dtype=np.int64)
+    rows = np.arange(3, dtype=np.int64)
+    for layout in (np.ascontiguousarray, np.asfortranarray,
+                   lambda a: a[:, ::-1].copy()[:, ::-1]):
+        iset = mod.InstanceSet([proto], indices, layout(mats),
+                               layout(lo), layout(hi))
+        for i, x in enumerate(mats[:, 12]):
+            pl, tr, v0, _, _ = iset.ray_cands(rows, (x + 0.25, 0.25, 2.0),
+                                             (0., 0., -1.), 5.0)
+            assert pl.tolist() == [i] and tr.tolist() == [0]
+            np.testing.assert_array_equal(v0, [[x, 0., 0.]])
+
+
 @pytest.mark.parametrize("seed", range(6))
 def test_ray_filter_never_drops_a_hit(seed):
     rng = np.random.default_rng(seed)

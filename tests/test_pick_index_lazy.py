@@ -103,12 +103,51 @@ def test_lazy_answers_equal_the_full_index(vp):
     assert lazy == full
 
 
+def test_lazy_table_reuses_current_draw_bounds(vp, monkeypatch):
+    _lazy(vp, True)
+    groups = [g for g in vp.scene.groups if g.xform is not None and not g.billboard]
+    hidden = groups[-1]
+    hidden.hidden = True
+    vp.scene.version += 1
+    vp._inst_pool = None
+    before = vp._pick_lazy_table()
+    points = [g.xform.map(V(0.5, 0.5, 1.0)) for g in (groups[0], groups[4], hidden)]
+    picks = _answers(vp, points)
+    assert vp._gather_instanced()
+    assert len(vp._inst_pool[1]) == len(groups) - 1
+
+    framed = []
+    frame = vp._placement_frame
+
+    def watch(group):
+        framed.append(id(group))
+        return frame(group)
+
+    monkeypatch.setattr(vp, "_placement_frame", watch)
+    vp._pick_lazy_memo = None
+    reused = vp._pick_lazy_table()
+    assert framed == [id(hidden)]
+    assert tuple(map(id, reused[0])) == tuple(map(id, before[0]))
+    assert all(a.tobytes() == b.tobytes() for a, b in zip(reused[1:4], before[1:4]))
+    assert _answers(vp, points) == picks
+
+    matrix = QMatrix4x4(groups[0].xform)
+    matrix.translate(2.0, 0.0, 0.0)
+    groups[0].xform = matrix
+    vp.scene.version += 1
+    vp._pick_lazy_memo = None
+    framed.clear()
+    moved = vp._pick_lazy_table()
+    assert framed == list(map(id, groups))
+    assert moved[1][0].tobytes() != before[1][0].tobytes()
+
+
 def _baking(monkeypatch):
     # What the index bakes for a ray: with the experimental engine a ray
     # bakes nothing (it answers for the lazy placements itself), so these
     # watch the path that runs without it.
-    import views.viewport as vpm
-    monkeypatch.setattr(vpm, "_LAZY_NATIVE", False)
+    from views.viewport import picking
+    monkeypatch.setattr(picking, "_LAZY_NATIVE", False)
 
 
 def test_only_the_placements_near_the_cursor_are_baked(vp, monkeypatch):

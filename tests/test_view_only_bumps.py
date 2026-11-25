@@ -101,3 +101,33 @@ def test_a_selection_refreshes_only_the_selection_buffers():
         assert "edges" in sent
     finally:
         _close(win)
+
+
+def test_the_buffer_sync_filters_static_groups_once(monkeypatch):
+    win = _window()
+    try:
+        vp = win.viewport
+        sent = _fake_gl(vp)
+        calls = []
+        select = vp._static_draw_groups
+
+        def counted(groups):
+            calls.append(tuple(groups))
+            return select(groups)
+
+        monkeypatch.setattr(vp, "_static_draw_groups", counted)
+        vp._sync_edges()
+        assert len(calls) == 1 and "edges" in sent and "faces" in sent
+
+        group = next(g for g in vp.scene.groups if g.name == "G1")
+        vp.begin_group_edit(group)
+        for mode in ("fade", "hide"):
+            vp._edit_rest_mode = mode
+            vp.scene.version += 1
+            calls.clear()
+            vp._sync_edges()
+            assert len(calls) == 1
+            assert group not in calls[0]
+            assert bool(calls[0]) == (mode == "fade")
+    finally:
+        _close(win)

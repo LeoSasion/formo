@@ -429,7 +429,7 @@ class _ParityQuery:
         self.n = packed.a.shape[0]
         if self.n == 0:
             return
-        o = np.array([origin.x(), origin.y(), origin.z()], dtype=np.float64)
+        o = np.asarray(origin.toTuple(), dtype=np.float64)
         self.e1, self.e2 = packed.e1, packed.e2
         self.base = np.ones(self.n, dtype=bool) if mask is None else mask
         self.tvec = o - packed.a
@@ -465,19 +465,24 @@ class _ParityQuery:
         r = len(dirs)
         if self.n == 0 or r == 0:
             return [0] * r
-        D = np.array([[d.x(), d.y(), d.z()] for d in dirs], dtype=np.float64)
+        D = np.array([d.toTuple() for d in dirs], dtype=np.float64)
         ax, ay, az = D[:, 0:1], D[:, 1:2], D[:, 2:3]
         bx, by, bz = self.e2[:, 0], self.e2[:, 1], self.e2[:, 2]
-        p = np.stack((ay * bz - az * by,
-                      az * bx - ax * bz,
-                      ax * by - ay * bx), axis=-1)          # (r, n, 3)
+        p = np.empty((r, self.n, 3), dtype=np.float64)
+        p[..., 0] = ay * bz - az * by
+        p[..., 1] = az * bx - ax * bz
+        p[..., 2] = ax * by - ay * bx
         det = np.einsum("ij,rij->ri", self.e1, p)
         ok = (np.abs(det) >= _EPS) & self.base
-        inv = np.zeros((r, self.n))
-        inv[ok] = 1.0 / det[ok]
-        u = np.einsum("ij,rij->ri", self.tvec, p) * inv
+        inv = np.zeros_like(det)
+        np.divide(1.0, det, out=inv, where=ok)
+        u = np.einsum("ij,rij->ri", self.tvec, p)
+        u *= inv
         ok &= (u >= -_EPS) & (u <= 1.0 + _EPS)
-        v = np.stack([self.q @ D[i] for i in range(r)]) * inv
+        v = np.empty_like(inv)
+        for direction, row in zip(D, v):
+            np.matmul(self.q, direction, out=row)
+        v *= inv
         ok &= (v >= -_EPS) & (u + v <= 1.0 + _EPS)
         t = self.e2q * inv
         ok &= t > _T_MIN
@@ -531,10 +536,9 @@ def ray_parity_outside(origin: QVector3D, direction: QVector3D,
                 np.ascontiguousarray(packed.e1, dtype=np.float64),
                 np.ascontiguousarray(packed.e2, dtype=np.float64),
                 np.ascontiguousarray(packed.face_idx, dtype=np.int64))
-        dirs = np.array([[d.x(), d.y(), d.z()] for d in rays],
-                        dtype=np.float64)
+        dirs = np.array([d.toTuple() for d in rays], dtype=np.float64)
         counts = packed.native.crossings(
-            (origin.x(), origin.y(), origin.z()), dirs,
+            origin.toTuple(), dirs,
             None if mask is None else np.ascontiguousarray(mask, dtype=bool),
             None if skip is None else int(skip))
     else:
@@ -910,10 +914,12 @@ def _orient_scoped(mesh, seed, only, _ctx, comp_of, all_tris, fidx, packed,
             if not scope:
                 return shell_flips
 
+    to_flip = None
     for _ in range(4):
         rng = random.Random(seed)
         base_by_comp = _boundary_base(set(boundary))
         interior_now = set()
+        inward_now = []
         for f in scope:
             c = comp_of[f]
             sp = sub[c]
@@ -922,6 +928,8 @@ def _orient_scoped(mesh, seed, only, _ctx, comp_of, all_tris, fidx, packed,
                 skip=fidx[f], probes=probes, all_tris=all_tris)
             if state == "interior":
                 interior_now.add(f)
+            elif state == "inward":
+                inward_now.append(f)
         # An edge only two faces share is a seam of one surface: both are
         # boundary or both are partition. A partition beside a boundary face
         # there would leave the boundary with a crack, so a parity misread
@@ -940,6 +948,10 @@ def _orient_scoped(mesh, seed, only, _ctx, comp_of, all_tris, fidx, packed,
                     interior_now.discard(b)
                     changed = True
         if interior_now == {f for f in scope if f not in boundary}:
+            if not interior_now:
+                # With every face still in the boundary, the flip pass would
+                # ask the same faces with the same mask and random draws.
+                to_flip = inward_now
             break
         boundary = {f: t for f, t in all_tris.items() if f not in interior_now}
     for f in scope:
@@ -959,21 +971,24 @@ def _orient_scoped(mesh, seed, only, _ctx, comp_of, all_tris, fidx, packed,
         # still has no outside, so its faces are never turned.
         open_comps = {comp_of[f] for e in mesh.edges if len(e.faces) == 1
                       for f in e.faces if f in comp_of}
+        if open_comps:
+            # Skipping any earlier face changes the draw stream for its peers.
+            to_flip = None
         scope = [f for f in scope if comp_of[f] not in open_comps]
         if not scope:
             return shell_flips
-    rng = random.Random(seed)
-    base_by_comp = _boundary_base(set(boundary))
-    to_flip = []
-    for f in scope:
-        if f not in boundary:
-            continue
-        c = comp_of[f]
-        sp = sub[c]
-        if _face_side_state(f, boundary, rng, packed=sp,
-                            mask=base_by_comp[c], skip=fidx[f],
-                            probes=probes, all_tris=all_tris) == "inward":
-            to_flip.append(f)
+    if to_flip is None:
+        rng = random.Random(seed)
+        base_by_comp = _boundary_base(set(boundary))
+        to_flip = []
+        for f in scope:
+            if f not in boundary:
+                continue
+            c = comp_of[f]
+            if _face_side_state(f, boundary, rng, packed=sub[c],
+                                mask=base_by_comp[c], skip=fidx[f],
+                                probes=probes, all_tris=all_tris) == "inward":
+                to_flip.append(f)
     # Through an open mesh (the scoped path above) the flips are checked
     # before they stay: a solid whose shared edges disagree MORE after the
     # flips than before was misread by the parity rays, and keeps the

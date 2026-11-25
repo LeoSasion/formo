@@ -20,6 +20,7 @@ import core._native as _native  # noqa: E402
 from tests.test_lazy_native_snap import (  # noqa: E402
     VIEWS, _close, _face_key, _set_view, _window)
 from views import viewport as vpmod  # noqa: E402
+from views.viewport import _support, picking  # noqa: E402
 
 _app = QApplication.instance() or QApplication([])
 mod = _native.native
@@ -31,8 +32,9 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture(autouse=True)
 def every_chunk_has_a_grid(monkeypatch):
     # The test's chunks are small: without this no grid would be worked out.
-    monkeypatch.setattr(vpmod, "_SPAN_GRID_MIN", 4)
-    monkeypatch.setattr(vpmod, "_SPAN_CELL_TRIS", 4, raising=False)
+    monkeypatch.setattr(picking, "_SPAN_GRID_MIN", 4)
+    monkeypatch.setattr(_support, "_SPAN_GRID_MIN", 4)
+    monkeypatch.setattr(_support, "_SPAN_CELL_TRIS", 4)
 
 
 def test_the_warmed_index_answers_as_the_cold_one():
@@ -94,8 +96,10 @@ def test_a_new_document_forgets_the_warmup():
         va.start_pick_warmup()
         assert va._pick_warm is not None
         va._pick_warm.join()
+        assert va._pick_cands_memo is not None
         va.reset_document_caches()
         assert va._pick_warm is None
+        assert va._pick_cands_memo is None
     finally:
         _close(a)
 
@@ -105,6 +109,41 @@ def test_a_model_without_lazy_placements_starts_nothing():
     try:
         va.start_pick_warmup()
         assert getattr(va, "_pick_warm", None) is None
+    finally:
+        _close(a)
+
+
+def test_warmup_reuses_candidates_for_the_active_edit_mode(monkeypatch):
+    from core.group import Group
+
+    a, va = _window(lazy=True)
+    try:
+        context = Group(name="Edit context")
+        groups = va.scene.groups
+        context.children = [g for g in groups
+                            if g.xform is not None and not g.billboard][:2]
+        groups[:] = [context] + [g for g in groups if g not in context.children]
+        va.scene.version += 1
+        va.begin_group_edit(context)
+        monkeypatch.setattr(va, "_edit_rest_mode", "hide")
+
+        va.start_pick_warmup()
+        va._pick_warm.join()
+        hidden = va._pick_cands_memo
+        assert hidden[0][2] is True
+        assert len(hidden[3]) == 2
+        hidden_index = va._pick_index(near="skip")
+        assert va._pick_cands_memo is hidden
+
+        monkeypatch.setattr(va, "_edit_rest_mode", "fade")
+        assert va._lazy_native() is not None
+        assert va._pick_index_cache[1] is hidden_index
+        surrounding = va._pick_cands_memo
+        assert surrounding[0][2] is False
+        assert surrounding[1] == hidden[1]
+        assert len(surrounding[3]) > len(hidden[3])
+        va._pick_index(near="skip")
+        assert va._pick_cands_memo is surrounding
     finally:
         _close(a)
 

@@ -193,11 +193,55 @@ def test_the_lazy_pick_table_is_kept_on_pick_up_and_its_rows_follow_a_drop(place
     assert table[1] is not kept[1]                 # and the old one is intact
 
 
+@pytest.mark.parametrize("draw_first", [False, True])
+def test_moving_a_flat_component_keeps_pick_rows(placed, draw_first):
+    from core.group import Group
+    from core.history import MoveGroupCommand
+
+    vp = placed
+    g = next(g for g in vp.scene.groups if g.name == "C21")
+    g.xform.scale(-1.0, 1.0, 1.0)
+    vp.scene.groups.append(Group(name="fixed"))
+    vp.scene.version += 1
+
+    def pick():
+        px = vp._world_to_pixel(g.xform.map(V(0.5, 0.5, 1.0)))
+        vp._input_serial = object()
+        return vp.pick_group(*px)
+
+    vp._gather_instanced()
+    assert pick() is g
+    cmd = MoveGroupCommand(g, V(0.5, -0.4, 0.25))
+    for edit in (lambda: vp.history.execute(cmd), vp.history.undo, vp.history.redo):
+        before = vp._pick_lazy_memo[1]
+        candidates = vp._pick_cands_memo
+        native = getattr(vp, "_inst_set_memo", None)
+        assert edit()
+        if draw_first:
+            vp._gather_instanced()
+        assert pick() is g
+        kept = vp._pick_lazy_memo[1]
+        assert kept[0] is before[0]
+        assert vp._pick_cands_memo[3] is candidates[3]
+        if native is not None:
+            assert vp._inst_set_memo[1] is not native[1]
+            assert vp._inst_set_memo[2] is native[2]
+
+        vp._pick_lazy_memo = vp._pick_cands_memo = vp._inst_set_memo = None
+        vp._pick_index_cache = vp._pick_index_prev = None
+        assert pick() is g
+        fresh = vp._pick_lazy_memo[1]
+        assert kept[0] == fresh[0]
+        np.testing.assert_array_equal(kept[1], fresh[1])
+        np.testing.assert_array_equal(kept[2], fresh[2])
+        assert candidates[1:4] == vp._pick_cands_memo[1:4]
+
+
 def test_an_eviction_keeps_the_bakes_the_static_buffers_draw(placed,
                                                             monkeypatch):
     # The baking path: with the experimental engine a pick bakes nothing.
-    import views.viewport as vpm
-    monkeypatch.setattr(vpm, "_LAZY_NATIVE", False)
+    from views.viewport import picking
+    monkeypatch.setattr(picking, "_LAZY_NATIVE", False)
     vp = placed
     vp._PICK_LIVE_MAX_FACES = 12                   # two cubes
     by = {g.name: g for g in vp.scene.groups}

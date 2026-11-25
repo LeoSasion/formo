@@ -132,6 +132,49 @@ def test_any_first_touch_builds_it(binary, monkeypatch, tmp_path):
         assert out[0] == out[1], touch
 
 
+def test_a_view_plan_builds_the_same_editable_binary_mesh(binary, monkeypatch,
+                                                          tmp_path):
+    from zipfile import ZipFile
+
+    from core.lazy_mesh import plan_of
+    from tests.test_lazy_mesh_plan import _compare
+
+    scene = _scene(tmp_path)
+    scene.mesh.edges[0].material = {"color": [0.2, 0.3, 0.4]}
+    path = tmp_path / "doc.igz"
+    igz.save_scene(scene, path)
+    cold = _open(monkeypatch, path, True)
+    warm = _open(monkeypatch, path, True)
+    pairs = list(zip(_meshes(cold), _meshes(warm)))
+    plans = [plan_of(planned) for _, planned in pairs]
+    for (uncached, _), plan in zip(pairs, plans):
+        assert plan is not None
+        _compare(plan, uncached)
+
+    def forbid_rebuilding(*_args):
+        pytest.fail("recomputed topology with the viewport's plan available")
+
+    monkeypatch.setattr(igz, "_build_geometry", forbid_rebuilding)
+    for (uncached, planned), plan in zip(pairs, plans):
+        vertices = planned.__dict__["vertices"]
+        _compare(plan, planned)
+        assert planned.vertices is vertices
+        assert planned._mut_serial == uncached._mut_serial
+        assert list(planned._registry) == list(uncached._registry)
+        for vertex in vertices:
+            assert planned.vertex_at(vertex.position) is vertex
+    assert _canonical(warm) == _canonical(cold)
+
+    def geometry_bytes(scene, name):
+        output = tmp_path / name
+        igz.save_scene(scene, output)
+        with ZipFile(output) as archive:
+            return {key: archive.read(key) for key in archive.namelist()
+                    if key.startswith("geom/")}
+
+    assert geometry_bytes(warm, "warm.igz") == geometry_bytes(cold, "cold.igz")
+
+
 def test_a_deep_copy_is_its_own_mesh(binary, monkeypatch, tmp_path):
     path = tmp_path / "doc.igz"
     igz.save_scene(_random_scene(random.Random(4)), path)
@@ -235,6 +278,23 @@ def _painted_scene(seed, tmp_path):
     scene.groups[-1].mesh.add_faces_bulk(
         np.array([(x, y, 0.0) for x, y in ring]), [4, 4, 4], [3])
     return scene
+
+
+@pytest.mark.parametrize("vertex_count, corners", [
+    (8, [7, 1, 7, 5, 1, 7, 5, 1]),
+    (80, [7, 1, 7, 5, 1, 7, 5, 1]),
+    (0, []),
+    (80, []),
+])
+def test_save_numbers_only_referenced_vertices_in_first_use_order(vertex_count,
+                                                                  corners):
+    import numpy as np
+
+    order, indices = igz._plan_vertex_indices(np.array(corners, dtype=np.int64),
+                                              vertex_count)
+    assert order.tolist() == ([7, 1, 5] if corners else [])
+    assert indices.tolist() == ([0, 1, 0, 2, 1, 0, 2, 1] if corners else [])
+    assert indices.dtype == np.int32
 
 
 @pytest.mark.parametrize("seed", range(6))

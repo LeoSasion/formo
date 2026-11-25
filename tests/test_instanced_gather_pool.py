@@ -89,6 +89,47 @@ def test_batches_are_the_walks():
         win.close()
 
 
+def test_batch_order_tracks_the_first_visible_placement_after_a_move():
+    from views.main_window import MainWindow
+
+    win = MainWindow()
+    try:
+        vp = win.viewport
+        a, b = _proto(0), _proto(1)
+        groups = []
+        for i, (mesh, x) in enumerate(((a, -10.0), (b, 5.0), (a, 10.0))):
+            group = Group(mesh, name=f"P{i}")
+            group.xform = QMatrix4x4()
+            group.xform.translate(x, 0.0, 0.0)
+            groups.append(group)
+        vp.scene.groups.extend(groups)
+        vp.scene.version += 1
+        vp._frame_planes = [(1.0, 0.0, 0.0, 0.0)]
+
+        first = list(vp._gather_instanced().values())
+        assert [mesh for mesh, _, _, _ in first] == [b, a]
+        assert [batch.idx.tolist() for _, _, batch, _ in first] == [[1], [2]]
+        old_pool = vp._inst_pool
+
+        moved = QMatrix4x4(groups[0].xform)
+        moved.translate(12.0, 0.0, 0.0)
+        groups[0].xform = moved
+        vp.scene.version += 1
+        current = list(vp._gather_instanced().values())
+        assert [mesh for mesh, _, _, _ in current] == [a, b]
+        assert [list(batch) for _, _, batch, _ in current] == [
+            [groups[0], groups[2]], [groups[1]]]
+        assert [batch.idx.tolist() for _, _, batch, _ in current] == [[0, 2], [1]]
+        assert vp._inst_pool[1] is old_pool[1]
+        assert vp._inst_pool[6] is not old_pool[6]
+        assert current[1][2] is not first[0][2]
+        assert first[0][2].mats is old_pool[6]
+        assert all(batch.mats is vp._inst_pool[6] for _, _, batch, _ in current)
+    finally:
+        win._saved_version = win.viewport.scene.version
+        win.close()
+
+
 def test_cull_is_the_array_formula():
     """The per-plane cull of _gather_instanced keeps exactly what the
     (planes, boxes, 3) formula it replaced kept — infinite boxes against

@@ -251,16 +251,16 @@ class GroupEditMixin:
         return (self.scene.edit_group is not None
                 and self._edit_rest_mode == "hide")
 
-    def _context_placements(self):
+    def _context_placements(self, placements=None):
         """The placements the CURRENT context lets you touch.
 
         At the root that is the whole scene. Inside a group it is its
         children and their subtrees — never the model around it, which is
         exactly why you cannot grab the rest of the drawing while you are
-        inside a group.
+        inside a group. An optional subset follows the same filter.
         """
         ctx = self.scene.edit_group
-        todo = self._placements()
+        todo = self._placements() if placements is None else placements
         if ctx is None:
             return todo
         return [g for g in todo

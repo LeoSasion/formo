@@ -533,6 +533,8 @@ def _pack_geometry(mesh, sink: dict) -> dict:
     face_attr: list = []
     table: list = []
     table_index: dict = {}
+    previous_color = previous_mat = None
+    previous_index = -1
     for f in mesh.faces:
         loop = f.loop
         holes = f.hole_loops or ()
@@ -546,26 +548,50 @@ def _pack_geometry(mesh, sink: dict) -> dict:
         for h in holes:
             ring_sizes.append(len(h))
             corners.extend(h)
-        attrs = _face_attrs_json(f) if f.attrs else None
+        raw = f.attrs
+        if not raw:
+            face_attr.append(-1)
+            continue
+        color = mat = remember_color = None
+        if type(raw) is dict and len(raw) == 2:
+            color, mat = raw.get("color"), raw.get("mat")
+        if (type(color) in (list, tuple) and len(color) == 3
+                and type(mat) is str and mat):
+            r, g, b = color
+            # Loaded faces have their own lists but can share immutable RGB
+            # values. Identity keeps signed zero and JSON number types apart.
+            if (previous_color is not None and mat is previous_mat
+                    and r is previous_color[0] and g is previous_color[1]
+                    and b is previous_color[2]):
+                face_attr.append(previous_index)
+                continue
+            attrs = {"color": list(color), "mat": mat}
+            if type(r) is float and type(g) is float and type(b) is float:
+                remember_color = (r, g, b)
+        else:
+            attrs = _face_attrs_json(f)
+        k = -1
         if attrs:
             key = _attrs_key(attrs)
             k = table_index.get(key)
             if k is None:
                 k = table_index[key] = len(table)
                 table.append(attrs)
-            face_attr.append(k)
-        else:
-            face_attr.append(-1)
+        face_attr.append(k)
+        if remember_color is not None:
+            previous_color, previous_mat, previous_index = remember_color, mat, k
 
     # Number the vertex objects by first appearance.
     ids = np.fromiter(map(id, corners), dtype=np.uint64,
                       count=len(corners))
-    _u, first, inverse = np.unique(ids, return_index=True,
-                                   return_inverse=True)
+    unique_ids, first, inverse = np.unique(ids, return_index=True,
+                                          return_inverse=True)
+    del ids, unique_ids
     order = np.argsort(first, kind="stable")
-    rank = np.empty_like(order)
-    rank[order] = np.arange(len(order))
-    index = rank[inverse.reshape(-1)].astype(np.int32)
+    rank = np.empty(len(order), dtype=np.int32)
+    rank[order] = np.arange(len(order), dtype=np.int32)
+    index = rank[inverse.reshape(-1)]
+    del rank, inverse
     pos = np.array([corners[i].position.toTuple()
                     for i in first[order].tolist()],
                    dtype=np.float32).reshape(-1, 3)
@@ -640,6 +666,33 @@ def _write_geometry(arrays, table, layer_table, sink: dict) -> dict:
     return meta
 
 
+def _plan_vertex_indices(corners, vertex_count):
+    """Vertex IDs in first-use order and their int32 indices on disk."""
+    import numpy as np
+
+    count = len(corners)
+    if vertex_count > count:
+        # A file can carry many vertices these edges and rings never use.
+        _, first, inverse = np.unique(corners, return_index=True,
+                                      return_inverse=True)
+        order = np.argsort(first, kind="stable")
+        rank = np.empty(len(order), dtype=np.int32)
+        rank[order] = np.arange(len(order), dtype=np.int32)
+        return corners[first[order]], rank[inverse.reshape(-1)]
+
+    first = np.full(vertex_count, count, dtype=np.intp)
+    np.minimum.at(first, corners, np.arange(count, dtype=np.intp))
+    # Mark first uses in traversal order. The last slot absorbs unused IDs.
+    is_first = np.zeros(count + 1, dtype=bool)
+    is_first[first] = True
+    del first
+    order = corners[is_first[:-1]]
+    del is_first
+    rank = np.empty(vertex_count, dtype=np.int32)
+    rank[order] = np.arange(len(order), dtype=np.int32)
+    return order, rank[corners]
+
+
 def _pack_plan(mesh, plan, sink: dict) -> dict:
     """:func:`_pack_geometry` of the mesh a deferred ``mesh`` would build
     (``plan``, core.lazy_mesh), from its arrays: the same point numbering,
@@ -677,13 +730,8 @@ def _pack_plan(mesh, plan, sink: dict) -> dict:
             sizes = sizes[keep_ring]
     corners = np.concatenate([plan.edges.reshape(-1), corners_v]) \
         if len(plan.edges) else corners_v
-    _u, first, inverse = np.unique(corners, return_index=True,
-                                   return_inverse=True)
-    order = np.argsort(first, kind="stable")
-    rank = np.empty_like(order)
-    rank[order] = np.arange(len(order))
-    index = rank[inverse.reshape(-1)].astype(np.int32)
-    pos = plan.pos[corners[first[order]]].astype(np.float32).reshape(-1, 3)
+    order, index = _plan_vertex_indices(corners, len(plan.pos))
+    pos = plan.pos[order].astype(np.float32).reshape(-1, 3)
     if not np.isfinite(pos).all():
         raise NonFiniteDocumentError("geometry")
     # The attribute table, renumbered in the order faces first use it.
@@ -2638,7 +2686,8 @@ def _load_geometry(mesh, meta, geom: dict) -> None:
                              a.get("edge_layer"))
 
     bad = ~np.isfinite(pos).all(axis=1)
-    if bad.any():
+    has_bad_points = bad.any()
+    if has_bad_points:
         # Never written by this build (it refuses to save such a point),
         # but a damaged document opens like a JSON one: the pieces touching
         # the bad points are left out and counted (#185).
@@ -2678,12 +2727,24 @@ def _load_geometry(mesh, meta, geom: dict) -> None:
     def build(mesh):
         _build_geometry(mesh, meta, pos, edges, flags, curves, layers,
                         rings, sizes, counts, face_attr)
+
+    def build_from_plan(mesh, plan):
+        # Out-of-range coordinates can quantize differently in the Rust
+        # preview and NumPy builder. Leave their handling to the old path.
+        if np.abs(pos).max() >= 2**63 / _mesh_mod._KEY_SCALE:
+            build(mesh)
+            return
+        _build_planned_geometry(mesh, meta, plan, face_attr)
+        mesh._chunk_dirty = True
+        mesh._mut_serial += bool(len(edges)) + bool(len(counts))
+
     if not (_native.wanted()
             and _mesh_mod.DeferredMesh.defer(
                 mesh, build, len(counts),
                 dict(meta=meta, pos=pos, edges=edges, flags=flags,
                      curves=curves, layers=layers, rings=rings, sizes=sizes,
-                     counts=counts, face_attr=face_attr))):
+                     counts=counts, face_attr=face_attr),
+                build_from_plan=None if has_bad_points else build_from_plan)):
         build(mesh)
 
 
@@ -2715,4 +2776,49 @@ def _build_geometry(mesh, meta, pos, edges, flags, curves, layers, rings,
                  for k in face_attr.tolist()]
         mesh.add_faces_welded(vobjs, inverse[rings], sizes, counts, attrs,
                               edge_map=emap)
+    _restore_edge_materials(mesh, meta)
+
+
+def _build_planned_geometry(mesh, meta, plan, face_attr) -> None:
+    """Build editable objects from the topology already used by the view."""
+    import numpy as np
+    from core import mesh as _mesh_mod
+
+    vertices = mesh.vertices
+    vertices.extend(_mesh_mod.Vertex(QVector3D(*point))
+                    for point in plan.pos.tolist())
+    keys = np.rint(plan.pos * _mesh_mod._KEY_SCALE).astype(np.int64).tolist()
+    mesh._registry.update(zip(map(tuple, keys), vertices))
+
+    faces = mesh.faces
+    corners = [vertices[i] for i in plan.corners.tolist()]
+    ends = np.cumsum(plan.ring_sizes).tolist()
+    starts = [0] + ends
+    table = meta.get("face_attrs") or []
+    ring = 0
+    for nr, attr_id in zip(plan.ring_counts.tolist(), face_attr.tolist()):
+        loop = corners[starts[ring]:ends[ring]]
+        holes = [corners[starts[i]:ends[i]] for i in range(ring + 1, ring + nr)]
+        face = _mesh_mod.Face(loop, holes)
+        if attr_id >= 0:
+            attrs = _face_attrs_from_json(table[attr_id])
+            if attrs:
+                face.attrs.update(attrs)
+        faces.append(face)
+        ring += nr
+
+    incident = [faces[i] for i in plan.ef_face.tolist()]
+    offsets = plan.ef_start.tolist()
+    edges = mesh.edges
+    # The planned radial list keeps the build order, including repeated uses.
+    for i, ((a, b), soft, hidden, curve, layer) in enumerate(zip(
+            plan.edges.tolist(), plan.soft.tolist(), plan.hidden.tolist(),
+            plan.curve, plan.layer)):
+        v0, v1 = vertices[a], vertices[b]
+        edge = _mesh_mod.Edge(v0, v1)
+        edge.soft, edge.hidden, edge.curve, edge.layer = soft, hidden, curve, layer
+        edge.faces.extend(incident[offsets[i]:offsets[i + 1]])
+        v0.edges.add(edge)
+        v1.edges.add(edge)
+        edges.append(edge)
     _restore_edge_materials(mesh, meta)

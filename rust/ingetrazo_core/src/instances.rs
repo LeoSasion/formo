@@ -16,7 +16,7 @@ use rayon::prelude::*;
 
 const LEAF: usize = 8;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Node {
     lo: [f64; 3],
     hi: [f64; 3],
@@ -55,40 +55,30 @@ fn build_bvh(blo: &[[f64; 3]], bhi: &[[f64; 3]], cen: &[[f64; 3]]) -> (Vec<u32>,
     if n == 0 {
         return (order, Vec::new());
     }
-    let nodes = bvh_range(&mut order, 0, blo, bhi, cen);
+    let (nodes, _) = bvh_range(&mut order, 0, blo, bhi, cen);
     (order, nodes)
 }
 
-/// The box and the centres' box of ``order``'s rows.
-fn range_bounds(order: &[u32], blo: &[[f64; 3]], bhi: &[[f64; 3]], cen: &[[f64; 3]])
-                -> ([f64; 3], [f64; 3], [f64; 3], [f64; 3]) {
-    let empty = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3],
-                 [f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-    let one = |(mut lo, mut hi, mut clo, mut chi): ([f64; 3], [f64; 3], [f64; 3], [f64; 3]),
-               r: usize| {
-        for k in 0..3 {
-            lo[k] = lo[k].min(blo[r][k]);
-            hi[k] = hi[k].max(bhi[r][k]);
-            clo[k] = clo[k].min(cen[r][k]);
-            chi[k] = chi[k].max(cen[r][k]);
-        }
-        (lo, hi, clo, chi)
-    };
+type Bounds = ([f64; 3], [f64; 3]);
+
+fn union_bounds((mut lo, mut hi): Bounds, (other_lo, other_hi): Bounds) -> Bounds {
+    for k in 0..3 {
+        lo[k] = lo[k].min(other_lo[k]);
+        hi[k] = hi[k].max(other_hi[k]);
+    }
+    (lo, hi)
+}
+
+/// Extrema of one range of boxes or of their centres.
+fn range_bounds(order: &[u32], blo: &[[f64; 3]], bhi: &[[f64; 3]]) -> Bounds {
+    let empty = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    let one = |acc, &r: &u32| union_bounds(acc, (blo[r as usize], bhi[r as usize]));
     if order.len() < PAR_MIN {
-        return order.iter().fold(empty, |acc, &r| one(acc, r as usize));
+        return order.iter().fold(empty, one);
     }
     order.par_chunks(PAR_MIN)
-        .map(|c| c.iter().fold(empty, |acc, &r| one(acc, r as usize)))
-        .reduce(|| empty, |(a0, a1, a2, a3), (b0, b1, b2, b3)| {
-            let mut out = (a0, a1, a2, a3);
-            for k in 0..3 {
-                out.0[k] = a0[k].min(b0[k]);
-                out.1[k] = a1[k].max(b1[k]);
-                out.2[k] = a2[k].min(b2[k]);
-                out.3[k] = a3[k].max(b3[k]);
-            }
-            out
-        })
+        .map(|c| c.iter().fold(empty, one))
+        .reduce(|| empty, union_bounds)
 }
 
 /// Where a range is cut: its longest axis of centres, at the median.
@@ -107,66 +97,70 @@ fn split_range(order: &mut [u32], cen: &[[f64; 3]], clo: [f64; 3], chi: [f64; 3]
     mid
 }
 
-/// The tree over ``order`` (rows ``base``.. of the whole order), its root
-/// first and each node's children side by side.
+/// The tree over ``order``, plus the root's raw bounds for its parent.
+/// Split on centres. Read actual box rows only at the leaves, and union
+/// raw child boxes so the rounding margin is applied once per node.
 fn bvh_range(order: &mut [u32], base: usize, blo: &[[f64; 3]], bhi: &[[f64; 3]],
-             cen: &[[f64; 3]]) -> Vec<Node> {
+             cen: &[[f64; 3]]) -> (Vec<Node>, Bounds) {
     let n = order.len();
     if n >= PAR_MIN {
-        let (lo, hi, clo, chi) = range_bounds(order, blo, bhi, cen);
-        let (glo, ghi) = grown(lo, hi);
+        let (clo, chi) = range_bounds(order, cen, cen);
         let mid = split_range(order, cen, clo, chi);
         let (ol, or) = order.split_at_mut(mid);
-        let (mut left, mut right) = rayon::join(
+        let ((mut left, left_bounds), (mut right, right_bounds)) = rayon::join(
             || bvh_range(ol, base, blo, bhi, cen),
             || bvh_range(or, base + mid, blo, bhi, cen));
+        let bounds = union_bounds(left_bounds, right_bounds);
+        let (lo, hi) = grown(bounds.0, bounds.1);
         let (nl, nr) = (left.len(), right.len());
-        // [root, L root, R root, the rest of L, the rest of R].
         let mut nodes = Vec::with_capacity(1 + nl + nr);
-        nodes.push(Node { lo: glo, hi: ghi, start: base as u32, end: (base + n) as u32,
+        nodes.push(Node { lo, hi, start: base as u32, end: (base + n) as u32,
                           left: 1, leaf: false });
         for v in left.iter_mut() {
-            if !v.leaf {
-                v.left += 2;
-            }
+            if !v.leaf { v.left += 2; }
         }
         for v in right.iter_mut() {
-            if !v.leaf {
-                v.left += nl as u32 + 1;
-            }
+            if !v.leaf { v.left += nl as u32 + 1; }
         }
         nodes.push(left[0]);
         nodes.push(right[0]);
         nodes.extend_from_slice(&left[1..]);
         nodes.extend_from_slice(&right[1..]);
-        return nodes;
+        return (nodes, bounds);
     }
-    let mut nodes = vec![Node { lo: [0.0; 3], hi: [0.0; 3], start: 0, end: n as u32, left: 0,
-                                leaf: true }];
+    let mut nodes = vec![Node { end: n as u32, leaf: true, ..Node::default() }];
     let mut stack = vec![0usize];
     while let Some(ni) = stack.pop() {
         let (s, e) = (nodes[ni].start as usize, nodes[ni].end as usize);
-        let (lo, hi, clo, chi) = range_bounds(&order[s..e], blo, bhi, cen);
-        let (glo, ghi) = grown(lo, hi);
-        nodes[ni].lo = glo;
-        nodes[ni].hi = ghi;
         if e - s <= LEAF {
+            (nodes[ni].lo, nodes[ni].hi) = range_bounds(&order[s..e], blo, bhi);
             continue;
         }
+        let (clo, chi) = range_bounds(&order[s..e], cen, cen);
         let mid = s + split_range(&mut order[s..e], cen, clo, chi);
         let left = nodes.len() as u32;
-        nodes.push(Node { lo: [0.0; 3], hi: [0.0; 3], start: s as u32, end: mid as u32, left: 0, leaf: true });
-        nodes.push(Node { lo: [0.0; 3], hi: [0.0; 3], start: mid as u32, end: e as u32, left: 0, leaf: true });
+        nodes.push(Node { start: s as u32, end: mid as u32, leaf: true, ..Node::default() });
+        nodes.push(Node { start: mid as u32, end: e as u32, leaf: true, ..Node::default() });
         nodes[ni].leaf = false;
         nodes[ni].left = left;
         stack.push(left as usize);
         stack.push(left as usize + 1);
     }
-    for v in nodes.iter_mut() {
-        v.start += base as u32;
-        v.end += base as u32;
+    // A parent always precedes its children in the node array.
+    for i in (0..nodes.len()).rev() {
+        if !nodes[i].leaf {
+            let l = nodes[i].left as usize;
+            (nodes[i].lo, nodes[i].hi) = union_bounds(
+                (nodes[l].lo, nodes[l].hi), (nodes[l + 1].lo, nodes[l + 1].hi));
+        }
     }
-    nodes
+    let bounds = (nodes[0].lo, nodes[0].hi);
+    for node in &mut nodes {
+        (node.lo, node.hi) = grown(node.lo, node.hi);
+        node.start += base as u32;
+        node.end += base as u32;
+    }
+    (nodes, bounds)
 }
 
 /// Whether the box ``lo``/``hi``, placed by ``m`` and seen through ``mvp``,

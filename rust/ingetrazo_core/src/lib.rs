@@ -57,6 +57,8 @@ fn ingetrazo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(rays::ray_face_min, m)?)?;
     m.add_function(wrap_pyfunction!(nearest_within, m)?)?;
     m.add_function(wrap_pyfunction!(project_px, m)?)?;
+    m.add_function(wrap_pyfunction!(marquee_box_sides, m)?)?;
+    m.add_function(wrap_pyfunction!(qt_world_boxes, m)?)?;
     m.add_function(wrap_pyfunction!(edge_grid_bins, m)?)?;
     // Bloque 6a: the hover's picks under the cursor (pick.rs).
     m.add_function(wrap_pyfunction!(pick::ray_boxes_meet, m)?)?;
@@ -502,6 +504,132 @@ fn project_px<'py>(py: Python<'py>, pts: PyReadonlyArray2<'py, f64>, mvp: Vec<f6
     Ok((PyArray1::from_vec(py, xs), PyArray1::from_vec(py, ys), PyArray1::from_vec(py, ok)))
 }
 
+fn marquee_box_side(
+    bounds: &[f64; 6],
+    transform: &[f64; 16],
+    mvp: &[f64; 16],
+    width: f64,
+    height: f64,
+    rect: &[f64; 4],
+) -> i8 {
+    let [left, top, right, bottom] = *rect;
+    let (mut inside, mut before_x, mut after_x, mut before_y, mut after_y) =
+        (true, true, true, true, true);
+    for x in [bounds[0], bounds[3]] {
+        for y in [bounds[1], bounds[4]] {
+            for z in [bounds[2], bounds[5]] {
+                let world = instances::tp(transform, [x, y, z]);
+                let (px, py, front) = pick::project_one(world, mvp, width, height);
+                if !front {
+                    return 0;
+                }
+                inside &= px >= left && px <= right && py >= top && py <= bottom;
+                before_x &= px < left;
+                after_x &= px > right;
+                before_y &= py < top;
+                after_y &= py > bottom;
+                if !(inside || before_x || after_x || before_y || after_y) {
+                    return 0;
+                }
+            }
+        }
+    }
+    if inside { 1 } else { -1 }
+}
+
+/// Box sides in placement order: 1 inside, -1 outside, 0 undecided.
+/// Bounds rows are local lx,ly,lz,hx,hy,hz, transforms are column-major,
+/// and the camera MVP is row-major as in ``project_px``.
+#[pyfunction]
+fn marquee_box_sides<'py>(
+    py: Python<'py>,
+    bounds: PyReadonlyArray2<'py, f64>,
+    transforms: PyReadonlyArray2<'py, f64>,
+    mvp: [f64; 16],
+    width: f64,
+    height: f64,
+    rect: [f64; 4],
+) -> PyResult<Bound<'py, PyArray1<i8>>> {
+    let bounds = bounds.as_array();
+    let transforms = transforms.as_array();
+    let count = transforms.shape()[0];
+    if bounds.shape() != [count, 6] || transforms.shape()[1] != 16 {
+        return Err(pyo3::exceptions::PyValueError::new_err("shape"));
+    }
+    let side = |bounds: &[f64; 6], xf: &[f64; 16]| {
+        marquee_box_side(bounds, xf, &mvp, width, height, &rect)
+    };
+    let sides = match (standard_rows::<6>(&bounds), standard_rows::<16>(&transforms)) {
+        (Some(bounds), Some(transforms)) => bounds.iter().zip(transforms)
+            .map(|(bounds, xf)| side(bounds, xf)).collect(),
+        _ => (0..count).map(|i| {
+            let bounds = std::array::from_fn(|c| bounds[[i, c]]);
+            let xf = std::array::from_fn(|c| transforms[[i, c]]);
+            side(&bounds, &xf)
+        }).collect(),
+    };
+    Ok(PyArray1::from_vec(py, sides))
+}
+
+fn qt_world_box(local: &[f32; 6], m: &[f32; 16]) -> Option<[f32; 6]> {
+    if [m[3], m[7], m[11], m[15]] != [0.0, 0.0, 0.0, 1.0]
+        || !local.iter().chain(m).all(|v| v.is_finite())
+        || (0..3).any(|axis| local[axis] > local[axis + 3])
+    {
+        return None;
+    }
+
+    let mut bounds = [0.0; 6];
+    for axis in 0..3 {
+        let coeff = [m[axis], m[axis + 4], m[axis + 8]];
+        for high in 0..2 {
+            // Float operations are monotone along each signed coefficient.
+            // Keep QVector3D's float32 order at the extremal corners.
+            let value = |i: usize| local[i + 3 * (high ^ usize::from(coeff[i] < 0.0))];
+            bounds[axis + 3 * high] =
+                value(0) * coeff[0] + value(1) * coeff[1] + value(2) * coeff[2] + m[axis + 12];
+        }
+    }
+    // Qt's fast matrix modes and Python's first tied corner can affect zero signs.
+    bounds.iter().all(|v| v.is_finite() && *v != 0.0).then_some(bounds)
+}
+
+/// Float32 local and world box rows are lx,ly,lz,hx,hy,hz. Matrices are
+/// float32 column-major. The mask marks rows that need no Qt fallback.
+#[pyfunction]
+fn qt_world_boxes<'py>(
+    py: Python<'py>,
+    local: PyReadonlyArray2<'py, f32>,
+    mats: PyReadonlyArray2<'py, f32>,
+) -> PyResult<(Bound<'py, PyArray2<f32>>, Bound<'py, PyArray1<bool>>)> {
+    use numpy::PyArrayMethods;
+    let (local, mats) = (local.as_array(), mats.as_array());
+    let count = mats.shape()[0];
+    if mats.shape()[1] != 16 || local.shape() != [count, 6] {
+        return Err(pyo3::exceptions::PyValueError::new_err("shape"));
+    }
+    let mut boxes = Vec::with_capacity(count * 6);
+    let mut supported = Vec::with_capacity(count);
+    let mut add = |local: &[f32; 6], m: &[f32; 16]| {
+        let bounds = qt_world_box(local, m);
+        supported.push(bounds.is_some());
+        boxes.extend(bounds.unwrap_or([0.0; 6]));
+    };
+    if let (Some(local), Some(mats)) = (local.as_slice(), mats.as_slice()) {
+        for (local, m) in local.as_chunks::<6>().0.iter().zip(mats.as_chunks::<16>().0) {
+            add(local, m);
+        }
+    } else {
+        for i in 0..count {
+            let local = std::array::from_fn(|j| local[[i, j]]);
+            let m = std::array::from_fn(|j| mats[[i, j]]);
+            add(&local, &m);
+        }
+    }
+    Ok((PyArray1::from_vec(py, boxes).reshape([count, 6])?,
+        PyArray1::from_vec(py, supported)))
+}
+
 /// ``core.edge_grid.EdgeGrid``'s binning (pick::grid_bins): ``(cx0, cy0,
 /// ncx, ncy, long_ids, keys, ids)``, NumPy's to the last index. The first
 /// hover with Line after a click bins the Plaza's group edges (~10 ms of
@@ -827,6 +955,15 @@ impl InstanceProto {
     }
 }
 
+fn standard_rows<'a, const N: usize>(
+    view: &'a numpy::ndarray::ArrayView2<'_, f64>,
+) -> Option<&'a [[f64; N]]> {
+    if view.shape()[1] != N {
+        return None;
+    }
+    view.as_slice().map(|values| values.as_chunks::<N>().0)
+}
+
 /// The placements of a scene state over their prototypes: ``protos`` (a
 /// list of InstanceProto), ``proto_of`` (P,) which one each placement
 /// shows, ``mats`` (P,16) their matrices column-major (QMatrix4x4.data()).
@@ -854,9 +991,15 @@ impl InstanceSet {
         if m.shape()[0] != po.len() || (po.len() > 0 && m.shape()[1] != 16) {
             return Err(pyo3::exceptions::PyValueError::new_err("placements"));
         }
-        let boxes = match (&lo, &hi) {
+        let lo_view = lo.as_ref().map(|a| a.as_array());
+        let hi_view = hi.as_ref().map(|a| a.as_array());
+        let boxes = match (&lo_view, &hi_view) {
             (Some(a), Some(b)) => {
-                let (a, b) = (rows3(&a.as_array()), rows3(&b.as_array()));
+                use std::borrow::Cow;
+                let a = standard_rows::<3>(a)
+                    .map_or_else(|| Cow::Owned(rows3(a)), Cow::Borrowed);
+                let b = standard_rows::<3>(b)
+                    .map_or_else(|| Cow::Owned(rows3(b)), Cow::Borrowed);
                 if a.len() != po.len() || b.len() != po.len() {
                     return Err(pyo3::exceptions::PyValueError::new_err("boxes"));
                 }
@@ -865,16 +1008,14 @@ impl InstanceSet {
             (None, None) => None,
             _ => return Err(pyo3::exceptions::PyValueError::new_err("lo and hi")),
         };
+        let matrices = standard_rows::<16>(&m);
         let mut places = Vec::with_capacity(po.len());
-        for i in 0..po.len() {
-            let k = po[i];
+        for (i, &k) in po.iter().enumerate() {
             if k < 0 || k as usize >= pr.len() {
                 return Err(pyo3::exceptions::PyValueError::new_err("proto index"));
             }
-            let mut mm = [0.0f64; 16];
-            for j in 0..16 {
-                mm[j] = m[[i, j]];
-            }
+            let mm = matrices.map_or_else(|| std::array::from_fn(|j| m[[i, j]]),
+                                          |rows| rows[i]);
             let (blo, bhi) = match &boxes {
                 Some((a, b)) => instances::grown(a[i], b[i]),
                 None => ([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]),
@@ -1242,6 +1383,17 @@ impl InstanceSet {
         Ok((arr(a)?, arr(b)?, arr(e)?))
     }
 
+    /// Placement rows whose world boxes meet the ray before ``limit``.
+    /// This is the broad phase of ``ray_cands``, without baking triangles.
+    fn ray_places<'py>(&self, py: Python<'py>, cand: PyReadonlyArray1<'py, i64>,
+                       origin: (f64, f64, f64), d: (f64, f64, f64), limit: f64)
+        -> PyResult<Bound<'py, PyArray1<i64>>> {
+        let c = cand.as_array().to_vec();
+        let (o, d) = ([origin.0, origin.1, origin.2], [d.0, d.1, d.2]);
+        let met = self.ray_candidate_places(&c, o, d, limit)?;
+        Ok(PyArray1::from_vec(py, met.into_iter().map(|i| i as i64).collect()))
+    }
+
     /// ``ray_tris`` with whose each triangle is: ``(place, tri, v0, e1,
     /// e2)`` for the placements ``cand`` the ray walks the placements' BVH
     /// to, ordered by placement then prototype triangle — a superset of
@@ -1253,21 +1405,8 @@ impl InstanceSet {
                      Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<f64>>,
                      Bound<'py, PyArray2<f64>>)> {
         let c = cand.as_array().to_vec();
-        self.check(&c)?;
         let (o, d) = ([origin.0, origin.1, origin.2], [d.0, d.1, d.2]);
-        let mut mask = vec![false; self.places.len()];
-        for &i in &c {
-            mask[i as usize] = true;
-        }
-        let mut met: Vec<usize> = Vec::new();
-        self.bvh.on_ray(o, d, limit, |i| {
-            if mask[i] && self.places[i].ray_meets_box(o, d, limit) {
-                met.push(i);
-            }
-            true
-        });
-        met.sort_unstable();
-        met.dedup();
+        let met = self.ray_candidate_places(&c, o, d, limit)?;
         let (mut pl, mut tr) = (Vec::new(), Vec::new());
         let (mut a, mut b, mut e) = (Vec::new(), Vec::new(), Vec::new());
         for i in met {
@@ -1304,6 +1443,25 @@ impl InstanceSet {
 }
 
 impl InstanceSet {
+    fn ray_candidate_places(&self, cand: &[i64], o: [f64; 3], d: [f64; 3], limit: f64)
+        -> PyResult<Vec<usize>> {
+        self.check(cand)?;
+        let mut mask = vec![false; self.places.len()];
+        for &i in cand {
+            mask[i as usize] = true;
+        }
+        let mut met = Vec::new();
+        self.bvh.on_ray(o, d, limit, |i| {
+            if mask[i] && self.places[i].ray_meets_box(o, d, limit) {
+                met.push(i);
+            }
+            true
+        });
+        met.sort_unstable();
+        met.dedup();
+        Ok(met)
+    }
+
     /// Whether the placements in ``mask`` hide the point at ``limit`` along
     /// the ray: ``(hidden, doubt)``. Any one that hides it settles it, so
     /// the order they are met in does not matter.

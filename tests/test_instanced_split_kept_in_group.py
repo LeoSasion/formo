@@ -153,6 +153,32 @@ def test_the_split_is_the_one_worked_out_and_kept_on_an_orbit(win):
     assert vp.grabFramebuffer() == _fresh_frame(vp)
 
 
+def test_a_batch_on_one_side_keeps_its_matrix_rows(win):
+    from views.viewport._support import _InstanceBatch
+
+    vp = win.viewport
+    _enter(vp, "A")
+    source, = _batches(vp)
+    for outside in (False, True):
+        same_side = [vp._draws_in_edit_context(g) == outside for g in source]
+        batch = _InstanceBatch(g for g, keep in zip(source, same_side) if keep)
+        assert batch
+        batch.mats, batch.idx = source.mats, source.idx[same_side]
+
+        vp._edit_rest_mode = "normal"
+        assert vp._instanced_batches(batch)[0][0] is batch
+        vp._edit_rest_mode = "fade"
+        faded, subject = vp._instanced_batches(batch)
+        visible, empty = (faded, subject) if outside else (subject, faded)
+        assert visible[0] is batch and not empty[0]
+        vp._edit_rest_mode = "hide"
+        groups, _ = vp._instanced_batches(batch)[0]
+        if outside:
+            assert not groups
+        else:
+            assert groups is batch
+
+
 @pytest.mark.parametrize("change", ["context", "edit", "mode", "strength"])
 def test_a_change_works_the_split_out_again(win, change):
     vp = win.viewport

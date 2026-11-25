@@ -669,7 +669,7 @@ class SnappingMixin:
         table = self._pick_lazy_table()
         rows = self._footprint_need(table, float(px), float(py), best)
         if len(rows):
-            rows = rows[np.isin(rows, Viewport._lazy_sel_rows(self, nat))]
+            rows = Viewport._lazy_sel_rows(self, nat, rows)
         if len(rows):
             M = self._np_mvp()
             pl, _e, a, b, d = nat[0].edges_near(

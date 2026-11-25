@@ -277,9 +277,12 @@ class ImagePlaneMixin:
         for group, image, owner in ImagePlaneMixin._grouped_image_rows(self):
             yield image, getattr(group, "xform", None), owner
 
-    def _grouped_image_rows(self):
+    def _grouped_image_rows(self, *, holders=False):
         """``(placement, image, owner)`` for every visible photo held by a
         group, memoised per scene version and placements epoch.
+
+        With ``holders``, return every placement holding photos in scene
+        order. Group picking tests the holder's selectability.
 
         Walking every placement for its ``images`` ran three times a frame
         (draw, outlines, snap): ~2 ms of each orbit or zoom frame on a
@@ -305,22 +308,23 @@ class ImagePlaneMixin:
                len(placements))
         memo = getattr(self, "_grouped_images_memo", None)
         if memo is not None and memo[0] is placements and memo[1] == key:
-            return memo[2]
+            return memo[3] if holders else memo[2]
         rows = []
-        held = False
+        groups = []
         for group in placements:
             images = getattr(group, "images", None) or ()
             if not images:
                 continue
-            held = True
+            groups.append(group)
             if not self.scene.entity_visible(group):
                 continue
             for image in images:
                 if self.scene.entity_visible(image):
                     rows.append((group, image, self._owner_of(group)))
-        self._grouped_images_memo = (placements, key, rows)
-        self._grouped_images_none = None if held else none_key
-        return rows
+        self._grouped_images_memo = (placements, key, rows, groups)
+        self._grouped_images_none = None if groups else none_key
+        return groups if holders else rows
+
     def _edit_rest_fade(self, group):
         """How a reference image (``group=None``) or a face-me figure is
         drawn while a group is open: the fade to apply, or ``None`` to skip

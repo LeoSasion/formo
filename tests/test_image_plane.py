@@ -258,6 +258,58 @@ def test_grouped_photo_stays_in_the_photo_pass_for_every_style():
         assert placed == [(image, group.xform, group)]
 
 
+def test_group_pick_keeps_hidden_media_and_nested_owners(tmp_path, monkeypatch):
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    from core.group import Group, make_billboard_group
+    from core.layers import Layer
+    from views.viewport import Viewport
+
+    _app = QApplication.instance() or QApplication([])
+    vp = Viewport()
+    try:
+        vp.resize(1000, 700)
+        vp.camera.set_aspect(*vp._fb_size())
+        vp.camera.set_view("front")
+        vp.camera.target = V(0, 0, 1)
+        vp.camera.distance = 19
+        monkeypatch.setattr(vp, "flash_status", lambda *_: None)
+
+        path = str(_png(tmp_path))
+        vp.scene.layers.append(Layer("Hidden photo", visible=False))
+        holder = Group()
+        holder.images = [ImagePlane(path, V(-0.7, 0), V(1.4, 0), V(0, 0, 2),
+                                    layer="Hidden photo")]
+        parent = Group()
+        parent.children = [holder]
+        figure = make_billboard_group(path, 2.0, "Ghost", 1.2,
+                                      position=V(3, 0))
+        figure.hidden = True
+        vp.scene.groups.extend([parent, figure])
+        vp.scene.version += 1
+
+        photo_px = vp._world_to_pixel(V(0, 0, 1))
+        figure_px = vp._world_to_pixel(V(3, 0, 1))
+        assert not vp._grouped_image_rows()
+        assert not vp._faceme_figures()
+        assert vp.pick_group(*photo_px) is parent
+        assert vp.pick_group(*figure_px) is None
+        vp.scene.show_hidden_objects = True
+        vp.scene.version += 1
+        assert vp.pick_group(*figure_px) is figure
+
+        vp.begin_group_edit(parent)
+        monkeypatch.setattr(vp, "_edit_rest_mode", "hide")
+        assert vp.pick_group(*photo_px) is holder
+        assert vp.pick_group(*figure_px) is None
+        vp.reset_document_caches()
+        assert vp._grouped_images_memo is vp._billboard_groups is None
+    finally:
+        vp.close()
+
+
 def test_an_image_never_reaches_the_topology_mesh():
     """Invariant #4: reference is not geometry."""
     scene = Scene()

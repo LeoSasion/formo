@@ -62,7 +62,8 @@ def test_plan_is_the_built_mesh(binary, tmp_path, seed):
         plan = lazy_mesh.plan_of(m)
         assert plan is not None
         assert type(m) is M.DeferredMesh     # planning builds nothing
-        _compare(plan, m)                    # this touch builds it
+        del m.__dict__["_deferred_plan"]     # compare with the full builder
+        _compare(plan, m)
         n += 1
     assert n >= 3
 

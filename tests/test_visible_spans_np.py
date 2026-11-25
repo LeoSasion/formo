@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import random
 
-import views.viewport as vpm
+from views.viewport import chunks
 
 
 def _spans(rng, n):
@@ -49,9 +49,9 @@ def test_vector_culling_is_the_walk(monkeypatch):
             planes = _planes(rng)
             split = rng.choice([None, spans[len(spans) // 2][1],
                                 spans[len(spans) // 3][1] + 1])
-            monkeypatch.setattr(vpm, "_SPAN_VECTOR_MIN", 10 ** 9)
+            monkeypatch.setattr(chunks, "_SPAN_VECTOR_MIN", 10 ** 9)
             want = vp._visible_spans(spans, planes, split)
-            monkeypatch.setattr(vpm, "_SPAN_VECTOR_MIN", 1)
+            monkeypatch.setattr(chunks, "_SPAN_VECTOR_MIN", 1)
             got = vp._visible_spans(spans, planes, split)
             again = vp._visible_spans(spans, planes, split)  # cached arrays
             assert got == want and again == want
@@ -88,9 +88,9 @@ def test_texture_runs_keep_their_span_arrays_between_frames(monkeypatch):
                 got = vp._tex_run_spans(parts, planes, fading)
                 fresh = [list(p) for p in parts]  # a new list: no memo
                 vp._tex_span_lists = {}
-                monkeypatch.setattr(vpm, "_SPAN_VECTOR_MIN", 10 ** 9)
+                monkeypatch.setattr(chunks, "_SPAN_VECTOR_MIN", 10 ** 9)
                 want = vp._tex_run_spans(fresh, planes, fading)
-                monkeypatch.setattr(vpm, "_SPAN_VECTOR_MIN", 64)
+                monkeypatch.setattr(chunks, "_SPAN_VECTOR_MIN", 64)
                 assert got == want
             if frame == 1:
                 after_two = len(built)

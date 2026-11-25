@@ -3,9 +3,9 @@
 """Instanced component drawing: placements, prototype draw entries, recorded GL passes."""
 from __future__ import annotations
 
-from itertools import compress as _compress
+from itertools import chain, compress as _compress
 
-from PySide6.QtGui import QVector2D, QVector3D, QVector4D
+from PySide6.QtGui import QMatrix4x4, QVector2D, QVector3D, QVector4D
 from PySide6.QtOpenGL import QOpenGLBuffer, QOpenGLVertexArrayObject
 from core.group import Group
 from core.style import effective_back_color, xray_enabled
@@ -105,9 +105,9 @@ class InstancingMixin:
         (~30 ms a frame on the plaza, 2026-09-14). One walk (~2 ms),
         memoised per tick (a paint or a hover) and scene version."""
         sc = self.scene
-        tick = getattr(self, "_tick", 0)
+        memo_key = (getattr(self, "_tick", 0), _cache_ver(self))
         memo = getattr(self, "_epoch_memo", None)
-        if memo is not None and memo[0] == (tick, _cache_ver(self)):
+        if memo is not None and memo[0] == memo_key:
             return memo[1]
         # Across ticks: while the version is live (not frozen by a groups
         # preview, whose matrices move without a version bump) and none of
@@ -116,17 +116,22 @@ class InstancingMixin:
         # version. Orbiting a model of 21 406 placements walked them all on
         # every frame, ~55 ms (issue #158). The CONTENT version: a click
         # (a view-only bump) changes none of what the walk reads either.
+        groups = sc.groups
+        loose = sc.mesh
+        pv = getattr(self, "_preview_groups", None) or ()
+        # View switches affect both drawing and picking. The view's style and
+        # layer colours also change the paint inherited by placements.
+        header = (id(sc.edit_group), id(loose),
+                  getattr(self, "_preview_epoch", 0), bool(pv),
+                  getattr(self, "_edit_rest_mode", None),
+                  bool(getattr(sc, "show_hidden_objects", False)),
+                  bool(getattr(sc, "show_hidden_geometry", False)),
+                  bool(getattr(sc, "hide_similar_components", False)),
+                  tuple((ly.name, ly.visible, ly.locked) for ly in sc.layers),
+                  _layer_look_sig(sc, self._view_style()))
         cheap = (getattr(sc, "geometry_version",
                          getattr(sc, "content_version", sc.version)),
-                 id(sc.edit_group), id(sc.mesh),
-                 getattr(self, "_preview_epoch", 0),
-                 bool(getattr(self, "_preview_groups", None)),
-                 getattr(self, "_edit_rest_mode", None),
-                 bool(getattr(sc, "show_hidden_objects", False)),
-                 bool(getattr(sc, "show_hidden_geometry", False)),
-                 tuple((ly.name, ly.visible, ly.locked) for ly in sc.layers),
-                 _layer_look_sig(sc, self._view_style()),
-                 len(sc.groups))
+                 len(groups), header)
         # A vertex drag (``begin_verts_preview``: a face moved inside a big
         # group) freezes the version too, but moves no placement and
         # mutates no mesh until its commit, which bumps the version: what
@@ -135,37 +140,16 @@ class InstancingMixin:
         # again (~5.7 ms a hover, 19-11).
         live = (getattr(self, "_frozen_cache_version", None) is None
                 or (getattr(self, "_verts_preview", None) is not None
-                    and not getattr(self, "_preview_groups", None)))
+                    and not pv))
         same = getattr(self, "_epoch_same", None)
         if live and same is not None and same[0] == cheap:
-            self._epoch_memo = ((tick, _cache_ver(self)), same[1])
+            self._epoch_memo = (memo_key, same[1], None)
             return same[1]
-        parts: list = [id(sc.edit_group), id(sc.mesh),
-                       getattr(self, "_preview_epoch", 0),
-                       bool(getattr(self, "_preview_groups", None)),
-                       getattr(self, "_edit_rest_mode", None),
-                       # View ▸ Hidden Objects / Geometry decide which
-                       # placements the pick block lists as selectable. The
-                       # per-group ``hidden`` below was in the key, the two
-                       # switches were not: Hide rebuilt the block without
-                       # the object, and turning the view on left that
-                       # block in place — the ghost was drawn and could not
-                       # be clicked, only window-selected (issue #53,
-                       # @pacaeiro).
-                       bool(getattr(sc, "show_hidden_objects", False)),
-                       bool(getattr(sc, "show_hidden_geometry", False)),
-                       # Hide Similar Components drops placements too.
-                       bool(getattr(sc, "hide_similar_components", False)),
-                       tuple((ly.name, ly.visible, ly.locked) for ly in sc.layers),
-                       # Colour by layer and each layer's colour and
-                       # transparency change the paint a placement draws in.
-                       _layer_look_sig(sc, self._view_style())]
-
-        loose = sc.mesh
 
         def part(g):
             m = g.mesh
             xf = g.xform
+            paint = g.material
             # The mesh open for editing IS the loose mesh: its content is
             # the version-keyed half (rebuilt per frame of a drag), not the
             # placements half — counting its serial here re-keyed every
@@ -178,28 +162,32 @@ class InstancingMixin:
             return (id(g), id(m), serial,
                     tuple(xf.data()) if xf is not None else None,
                     g.layer, bool(g.billboard), bool(g.hidden),
-                    bool(getattr(g, "locked", False)),
-                    _material_sig(getattr(g, "material", None)))
+                    bool(g.locked),
+                    _material_sig(paint) if paint is not None else None)
 
-        pv = getattr(self, "_preview_groups", None) or ()
+        head = len(header)
         base = getattr(self, "_epoch_frozen_base", None)
-        if (not live and pv and base is not None and base[0] == cheap
-                and base[1] == parts):
+        if not live and pv and base is not None and base[0] == cheap:
             # A frozen preview (a drag): only the previewed groups can
             # move, so only their parts are made again — the walk over
             # every placement ran on every frame (21 406 of them, #158).
             # The same parts in the same order: the very same epoch.
-            whole = base[2]
-            for i, g in base[3]:
-                whole[i] = part(g)
-            epoch = hash(tuple(whole))
-            self._epoch_remember(epoch, len(base[1]), list(whole), base[4],
-                                 base[5])
-            self._epoch_memo = ((tick, _cache_ver(self)), epoch)
+            _, whole, movers, tops, ups, epoch = base
+            changed = False
+            for i, g in movers:
+                entry = part(g)
+                changed = changed or whole[i] != entry
+                whole[i] = entry
+            record = tuple(whole)
+            if changed:
+                epoch = hash((record, ups))
+                self._epoch_frozen_base = (*base[:-1], epoch)
+            self._epoch_remember(epoch, head, record, tops, ups)
+            self._epoch_memo = (memo_key, epoch, None)
             self._epoch_same = None
             return epoch
+        parts = list(header)
         movers: list = []
-        head = len(parts)
         # The slot of the container each part sits in, counted from its
         # top-level object's own slot (-1: the top-level object itself),
         # one per part after the head: what tells
@@ -207,34 +195,66 @@ class InstancingMixin:
         # containers, since a part holds no children. Counted from the
         # top-level object, a subtree that only shifted (an object deleted
         # before it) reads the same.
-        ups: list = []
-
-        def walk(g, up=-1, top=0):
-            if id(g) in pv:
-                movers.append((len(parts), g))
-            me = len(parts)
-            if up < 0:
-                top = me
-            ups.append(up - top if up >= 0 else -1)
-            parts.append(part(g))
-            for c in (g.children or ()):
-                walk(c, me, top)
         # Where each top-level object's subtree sits in ``parts``: what
         # ``_epoch_kept_tops`` compares, object by object.
-        tops: list = []
-        for g in sc.groups:
-            start = len(parts)
-            walk(g)
-            tops.append((id(g), start, len(parts)))
-        epoch = hash(tuple(parts))
-        self._epoch_remember(epoch, head, parts, tops, ups)
-        # (cheap key, the parts before the walk, every part, the movers'
-        # slots, the subtrees, the containers) — what the next frozen frame
-        # starts from.
-        self._epoch_frozen_base = ((cheap, parts[:head], list(parts), movers,
-                                    tops, ups)
+        flat = not any(g.children for g in groups)
+        if flat:
+            entries = [part(g) for g in groups]
+            hist = getattr(self, "_epoch_hist", None)
+            previous = next(reversed(hist.values())) if hist else None
+            # A flat scene with the same ordered IDs has the same ranges
+            # and no parents even if every matrix or material changed.
+            if (previous is not None and previous[0] == head
+                    and len(previous[1]) - head == len(entries)
+                    and len(previous[2]) == len(entries)
+                    and all(t[0] == entry[0]
+                            for t, entry in zip(previous[2], entries))):
+                tops, ups = previous[2:]
+            else:
+                tops = [(entry[0], i, i + 1)
+                        for i, entry in enumerate(entries, head)]
+                ups = (-1,) * len(entries)
+            if pv:
+                movers = [(top[1], g) for top, g in zip(tops, groups)
+                          if top[0] in pv]
+            parts.extend(entries)
+        else:
+            parents: list = []
+
+            def walk_children(children, up, top):
+                for child in children:
+                    me = len(parts)
+                    entry = part(child)
+                    if entry[0] in pv:
+                        movers.append((me, child))
+                    parts.append(entry)
+                    parents.append(up)
+                    if child.children:
+                        walk_children(child.children, me - top, top)
+
+            tops = []
+            for g in groups:
+                start = len(parts)
+                entry = part(g)
+                if entry[0] in pv:
+                    movers.append((start, g))
+                parts.append(entry)
+                parents.append(-1)
+                if g.children:
+                    walk_children(g.children, 0, start)
+                tops.append((entry[0], start, len(parts)))
+            del walk_children  # the recursive closure would retain the parts
+            ups = tuple(parents)
+        record = tuple(parts)
+        # Reparenting can leave every row in the same order and still
+        # change its inherited transform, paint and visibility.
+        epoch = hash((record, ups))
+        self._epoch_remember(epoch, head, record, tops, ups)
+        # History keeps the immutable snapshot. A frozen preview can update
+        # the original list as its movers change.
+        self._epoch_frozen_base = ((cheap, parts, movers, tops, ups, epoch)
                                    if not live and pv else None)
-        self._epoch_memo = ((tick, _cache_ver(self)), epoch)
+        self._epoch_memo = (memo_key, epoch, id(groups) if flat else None)
         self._epoch_same = (cheap, epoch) if live else None
         return epoch
 
@@ -250,9 +270,35 @@ class InstancingMixin:
             from collections import OrderedDict
             hist = self._epoch_hist = OrderedDict()
         hist[epoch] = (head, parts, tops, ups)
+        # A new snapshot can replace a record under the same epoch number.
+        # No comparison proof may outlive the snapshots it inspected.
+        self._epoch_matrix_checks = None
+        self._kept_tops_memo = self._kept_place_memo = None
         hist.move_to_end(epoch)
         while len(hist) > self._EPOCH_HISTORY:
             hist.popitem(last=False)
+
+    def _flat_epoch_record(self, epoch):
+        """A placement snapshot whose rows are all scene roots."""
+        hist = getattr(self, "_epoch_hist", None)
+        record = hist.get(epoch) if hist is not None else None
+        if record is not None:
+            head, parts, tops, _ups = record
+            if len(tops) == len(parts) - head:
+                return record
+        return None
+
+    def _flat_placement_matrices(self, epoch, groups):
+        """The epoch's matrix rows for an ordered subset of flat placements."""
+        record = self._flat_epoch_record(epoch)
+        if record is None:                    # nested rows are local, not world
+            return None
+        head, parts = record[:2]
+        entries = parts[head:]
+        if len(groups) == len(entries):
+            return (entry[3] for entry in entries)
+        by_id = {entry[0]: entry[3] for entry in entries}
+        return (by_id[id(g)] for g in groups)
 
     def _epoch_only_matrices(self, old, new=None) -> bool:
         """Whether, from placements epoch ``old`` to ``new`` (the current
@@ -269,9 +315,24 @@ class InstancingMixin:
             new = self._placements_epoch()
         if old == new:
             return True
-        hist = getattr(self, "_epoch_hist", None) or {}
+        hist = getattr(self, "_epoch_hist", None)
+        if hist is None:
+            return False
         a, b = hist.get(old), hist.get(new)
-        if a is None or b is None or a[0] != b[0] or len(a[1]) != len(b[1]):
+        if a is None or b is None:
+            return False
+        checks = getattr(self, "_epoch_matrix_checks", None)
+        if checks is None:
+            checks = self._epoch_matrix_checks = {}
+        pair = (old, new)
+        result = checks.get(pair)
+        if result is None:
+            result = checks[pair] = self._compare_placement_matrices(a, b)
+        return result
+
+    @staticmethod
+    def _compare_placement_matrices(a, b) -> bool:
+        if a[0] != b[0] or len(a[1]) != len(b[1]) or a[3] != b[3]:
             return False
         head = a[0]
         pa, pb = a[1], b[1]
@@ -280,9 +341,16 @@ class InstancingMixin:
         for i in range(head):
             if i not in (2, 3) and pa[i] != pb[i]:
                 return False
+        before, after = pa[head:], pb[head:]
+        # Starting a scratch preview often changes the mask alone. Compare
+        # the equal placement tuples directly without a Python row loop.
+        if pb[3] and not pa[3] and before == after:
+            return True
         edited = set()
-        for x, y in zip(pa[head:], pb[head:]):
-            if x is not y and x != y and (x[:2] != y[:2] or x[4:] != y[4:]):
+        for x, y in zip(before, after):
+            if x is y or x == y:
+                continue
+            if x[:2] != y[:2] or x[4:] != y[4:]:
                 return False
             # Gaining or losing a matrix is no move: the group changes draw
             # path. A classic group made a component kept the old instanced
@@ -294,9 +362,24 @@ class InstancingMixin:
                 if x[3] is not None or y[3] is not None:
                     return False          # a prototype's mesh: not a move
                 edited.add(x[1])
-        if edited and any(y[1] in edited for y in pb[head:]
-                          if y[3] is not None):
-            return False
+        if edited:
+            tops, parents = b[2:]
+            if parents is None:
+                return False
+            if len(tops) == len(pb) - head:
+                return not any(y[1] in edited for y in after
+                               if y[3] is not None)
+            # A child with no local matrix can still draw through an
+            # ancestor's matrix, including copies outside the edited subtree.
+            for _, start, end in tops:
+                for slot in range(start, end):
+                    if pb[slot][1] not in edited:
+                        continue
+                    source = slot
+                    while source >= start:
+                        if pb[source][3] is not None:
+                            return False
+                        source = start + parents[source - head]
         return True
 
     def _epoch_kept_tops(self, old, new=None, ctx=False):
@@ -333,7 +416,10 @@ class InstancingMixin:
                 and a[0] == b[0]
                 and all(i in free or a[1][i] == b[1][i]
                         for i in range(a[0]))):
+            head = a[0]
             pa, pb = a[1], b[1]
+            old_parents = a[3] if len(a) > 3 else None
+            new_parents = b[3] if len(b) > 3 else None
             moved = a[0] > 1 and (pa[0] != pb[0] or pa[1] != pb[1])
             if moved and (a[0] <= 7 or pa[7] or pb[7]):
                 self._kept_tops_memo = ((old, new, ctx), None)
@@ -346,6 +432,10 @@ class InstancingMixin:
                 if ab is None or ab[1] - ab[0] != e - s:
                     continue
                 o = ab[0]
+                if e - s > 1 and (old_parents is None or new_parents is None
+                                  or old_parents[o - head:ab[1] - head]
+                                  != new_parents[s - head:e - head]):
+                    continue
                 for k in range(s, e):
                     x, y = pa[o + k - s], pb[k]
                     if x is not y and x != y:
@@ -497,26 +587,32 @@ class InstancingMixin:
         # included, in the epoch): rebuilt twice a frame it cost ~65 ms on
         # a model of 21 406 placements (issue #158).
         epoch_of = getattr(self, "_placements_epoch", None)
+        earlier_epoch = getattr(self, "_epoch_memo", None)
         key = (epoch_of(), id(groups), len(groups)) if epoch_of else None
         memo = getattr(self, "_placements_memo", None)
         if key is not None and memo is not None and memo[0] == key:
             return memo[1]
         anidado = ctx is not None and getattr(ctx, "children", None)
-        if not anidado and not any(getattr(g, "children", None) for g in groups):
+        latest_epoch = getattr(self, "_epoch_memo", None)
+        # A full walk just checked these roots. On a cache hit (or a
+        # viewport without a placement epoch), inspect them here as before.
+        flat = (key is not None and latest_epoch is not earlier_epoch
+                and latest_epoch is not None and latest_epoch[1:] == key[:2])
+        if not anidado and (flat
+                           or not any(getattr(g, "children", None) for g in groups)):
             self._placements_memo = (key, groups)
             return groups                      # unchanged for flat scenes
         cache = getattr(self, "_placement_proxies", None)
         if cache is None:
             cache = self._placement_proxies = {}
         out: list = []
-        seen: set = set()
-        for g in groups:
-            self._expand_placements(g, out, seen)
         # Proxies are pinned while a preview is running: the movers' ids are
         # what the draw passes skip on, and dropping one mid-drag would make
         # a fresh object (chunk cache miss) that the preview no longer knows.
-        if len(cache) > len(seen) and not getattr(self, "_preview_groups",
-                                                  None):
+        seen = None if getattr(self, "_preview_groups", None) else set()
+        for g in groups:
+            self._expand_placements(g, out, seen)
+        if seen is not None and len(cache) > len(seen):
             tops = getattr(self, "_placement_tops", None) or {}
             for k in [k for k in cache if k not in seen]:
                 gone = cache.pop(k, None)
@@ -545,10 +641,13 @@ class InstancingMixin:
         tops = getattr(self, "_placement_tops", None)
         if tops is None:
             tops = self._placement_tops = {}
-        vis, locked = self.scene._layer_state(group)
+        layer_state = self.scene._layer_state
+        vis, locked = layer_state(group)
         forced = group.layer if (not vis or locked) else None
 
         ctx = self.scene.edit_group
+        root_id = id(group)
+        mark_seen = seen.add if seen is not None else None
 
         def walk(node, world, dentro=None, hidden=False, forced=forced,
                  inherited=None, paint=None):
@@ -564,17 +663,19 @@ class InstancingMixin:
             point (Marco, 2026-09-11: «eso igual debe ser para grupos
             anidados»).
             """
+            at_context = node is ctx
+            parent_layer = inherited or node.layer
             for child in node.children:
-                m = (child.xform if world is None
-                     else (world * child.xform if child.xform is not None
-                           else world))
-                proxy = cache.get(id(child))
+                local = child.xform
+                m = (local if world is None
+                     else (world * local if local is not None else world))
+                child_id = id(child)
+                proxy = cache.get(child_id)
                 if proxy is None:
-                    proxy = cache[id(child)] = Group(child.mesh,
-                                                     name=child.name)
-                if seen is not None:
-                    seen.add(id(child))
-                tops[id(proxy)] = id(group)
+                    proxy = cache[child_id] = Group(child.mesh, name=child.name)
+                if mark_seen is not None:
+                    mark_seen(child_id)
+                tops[id(proxy)] = root_id
                 proxy.mesh = child.mesh
                 # A nested entity with no tag of its own inherits the
                 # nearest tag above it (the .skp convention); and when a tag
@@ -582,7 +683,7 @@ class InstancingMixin:
                 # whatever its children are tagged — at ANY depth, not only
                 # below the top-level object: a hidden group two levels down
                 # left its own children on screen.
-                proxy.layer = forced or child.layer or inherited or node.layer
+                proxy.layer = forced or child.layer or parent_layer
                 proxy.billboard = child.billboard
                 proxy.images = child.images
                 # Hide on an object takes its whole subtree along, and a
@@ -593,13 +694,11 @@ class InstancingMixin:
                 # reading it off ``owner`` — the object a click selects —
                 # made it follow the open group instead.
                 proxy.material = getattr(child, "material", None) or paint
-                if child is ctx:
+                if child is ctx or at_context:
                     # The group being edited, reached as a nested placement:
                     # it is the SUBJECT, not surroundings. Comparing by
                     # identity against `scene.edit_group` misses here, because
                     # what the draw list holds is this proxy.
-                    proxy.owner, proxy.context = child, ctx
-                elif ctx is not None and node is ctx:
                     proxy.owner, proxy.context = child, ctx
                 elif dentro is not None:
                     proxy.owner, proxy.context = dentro, ctx
@@ -610,15 +709,16 @@ class InstancingMixin:
                 if child.children:
                     kid_forced = forced
                     if kid_forced is None and proxy.layer:
-                        k_vis, k_locked = self.scene._layer_state(proxy)
+                        k_vis, k_locked = layer_state(proxy)
                         if not k_vis or k_locked:
                             kid_forced = proxy.layer
                     walk(child, m,
-                         child if (ctx is not None and node is ctx) else dentro,
+                         child if at_context else dentro,
                          proxy.hidden, kid_forced, proxy.layer, proxy.material)
 
         walk(group, getattr(group, "xform", None), hidden=bool(group.hidden),
              paint=getattr(group, "material", None) or above)
+        del walk  # break the closure's cycle so it releases its references
         return out
 
     def prepare_drawing(self, progress=None) -> None:
@@ -668,39 +768,100 @@ class InstancingMixin:
         was 21 000 baked copies of geometry the instanced pass never uses."""
         return self._placement_frame(g)[0]
 
-    def _placement_frame(self, g):
+    @staticmethod
+    def _placement_box_corners(box):
+        if not box:
+            return ()
+        (x0, y0, z0), (x1, y1, z1) = box
+        return tuple(QVector3D(x, y, z)
+                     for x in (x0, x1) for y in (y0, y1) for z in (z0, z1))
+
+    def _can_prepare_placement_frames(self):
+        if self.scene.edit_group is not None or getattr(self, "_verts_preview", None):
+            return False
+        from views.viewport import Viewport, _PLACEMENT_FRAME_METHODS
+        if type(self) is not Viewport:
+            return False
+        methods = (self._placement_bbox, self._placement_frame,
+                   self._proto_base_chunk, self._group_chunk)
+        return all(getattr(bound, "__func__", None) is stock
+                   for bound, stock in zip(methods, _PLACEMENT_FRAME_METHODS))
+
+    _PLACEMENT_FRAME_MEMO_LIMIT = 256
+
+    def _prepared_placement_frame(self, g, prepared):
+        """The current bake and its local corners, shared for one pool update."""
+        if type(g) is not Group or (g.owner is not None and type(g.owner) is not Group):
+            return None
+        owner = g.owner
+        material = g.material or (owner.material if owner is not None else None)
+        layer = g.layer or (owner.layer if owner is not None else None)
+        if layer is not None and type(layer) is not str:
+            return None
+        signature = (id(g.mesh), _material_sig(material), layer)
+        hit = prepared.get(signature)
+        if hit is not None or len(prepared) >= self._PLACEMENT_FRAME_MEMO_LIMIT:
+            return hit
+        # Resolve the paint in the current view, including style overlays.
+        base = self._proto_base_chunk(g.mesh, _paint_of(self, g))
+        corners = self._placement_box_corners(base.get("bbox"))
+        bounds = corners[0].toTuple() + corners[-1].toTuple() if corners else None
+        hit = (base.get("uid"), base.get("rev"), corners, bounds)
+        prepared[signature] = hit
+        return hit
+
+    def _placement_frame(self, g, prepared=None, box=None, matrix_data=None):
         """``(world bbox, inverse matrix)`` of an instanced placement,
         cached per placement and keyed on its matrix and its prototype's
         bake: the silhouette pass asks for both for every placement at up
         to 12 Hz, and working them out in Python each time cost ~7 ms a
         pass on the plaza's 1 359 placements (release check, 30-09)."""
-        base = self._proto_base_chunk(g.mesh, _paint_of(self, g))
+        if prepared is None:
+            base = self._proto_base_chunk(g.mesh, _paint_of(self, g))
+            uid, rev = base.get("uid"), base.get("rev")
+        else:
+            uid, rev, corners, _bounds = prepared
         m = g.xform
-        key = (base.get("uid"), tuple(m.data()))
+        key = (uid, rev, tuple(m.data()) if matrix_data is None else matrix_data)
         cache = getattr(self, "_placement_frames", None)
         if cache is None:
             cache = self._placement_frames = {}
         hit = cache.get(id(g))
         if hit is not None and hit[0] == key:
             return hit[1]
-        bb = base.get("bbox")
-        box = None
-        if bb:
-            (x0, y0, z0), (x1, y1, z1) = bb
-            pts = [m.map(QVector3D(x, y, z))
-                   for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)]
-            box = ((min(p.x() for p in pts), min(p.y() for p in pts),
-                    min(p.z() for p in pts)),
-                   (max(p.x() for p in pts), max(p.y() for p in pts),
-                    max(p.z() for p in pts)))
+        if prepared is None:
+            corners = self._placement_box_corners(base.get("bbox"))
+        if box is None and corners:
+            points = map(m.map, corners)
+            if type(m) is QMatrix4x4:
+                axes = tuple(zip(*map(QVector3D.toTuple, points)))
+            else:
+                axes = tuple(zip(*((p.x(), p.y(), p.z()) for p in points)))
+            box = (tuple(map(min, axes)), tuple(map(max, axes)))
         inv, ok = m.inverted()
-        if len(cache) > 4 * max(64, len(getattr(self, "_inst_pool", (0, ()))[1]
-                                         if getattr(self, "_inst_pool", None)
-                                         else ())):
+        pool = getattr(self, "_inst_pool", None)
+        if len(cache) > 4 * max(64, len(pool[1]) if pool else 0):
             cache.clear()                  # ids of placements long gone
         val = (box, inv if ok else None)
         cache[id(g)] = (key, val)
         return val
+
+    def _batch_moved_boxes(self, pool, rows, matrices, prepared, kernel):
+        """Try native world bounds, keeping the Qt corners for rejected rows."""
+        import numpy as np
+        groups, codes, protos = pool[1], pool[4], pool[5]
+        unknown = (np.nan,) * 6
+        local_frames, bounds = [], []
+        for i in rows:
+            g = groups[i]
+            if (g.xform.determinant() < 0.0) != protos[int(codes[i])][2]:
+                return None
+            local = self._prepared_placement_frame(g, prepared)
+            local_frames.append(local)
+            bounds.append(local[3] if (local is not None and local[3] is not None
+                                       and type(g.xform) is QMatrix4x4) else unknown)
+        boxes, supported = kernel(np.asarray(bounds, dtype=np.float32), matrices)
+        return local_frames, boxes.tolist(), supported.tolist()
 
     def _front_face(self, mirrored: bool) -> None:
         """Clockwise front faces for a MIRRORED batch — the mirror flips the
@@ -737,21 +898,30 @@ class InstancingMixin:
         if pool is None or pool[0] != key:
             pool = self._inst_pool = self._inst_pool_build(key)
         _k, groups, lo, hi, codes_a, protos, mats, by_code = pool
+        bounds_memo = getattr(self, "_inst_bounds_memo", None)
+        if bounds_memo is not None and bounds_memo[0] is not pool:
+            old_pool, bounds = bounds_memo
+            bounds_memo = self._inst_bounds_memo = (
+                (pool, bounds) if old_pool[2] is lo and old_pool[3] is hi
+                else None)
         out: dict = {}
-        if not groups:
+        if not len(groups):
             self._frame_instanced = out
             return out
         if planes is None:
             keep = np.ones(len(groups), dtype=bool)
         else:
-            # Same p-vertex test as ``_aabb_visible``, all boxes at once —
-            # a plane at a time on the box columns (the (planes, boxes, 3)
-            # array it used to build was most of a frame's gather, #158);
-            # the same products and sums, in the same order.
-            keep = self._instances_in_frustum(lo, hi, planes)
-            keep &= ~self._instances_below_a_pixel(pool)
-        if pv:
-            keep &= ~self._inst_pool_previewed(pool, pv)
+            if bounds_memo is None:
+                bounds_memo = self._inst_bounds_memo = (
+                    pool, self._finite_instance_bounds(lo, hi))
+            bounds = bounds_memo[1]
+            keep = self._cull_instance_bounds(bounds, planes)
+            diameters = self._instance_pixel_diameters(pool)
+            known_diameters = np.isfinite(diameters)
+            keep &= ~(known_diameters & (diameters < self._INST_MIN_PX))
+        previewed = self._inst_pool_previewed(groups, pv) if pv else None
+        if previewed is not None:
+            keep &= ~previewed
         # One pool per (prototype, container paint): a painted instance
         # (issue #47) draws its own bake of the prototype, not the plain
         # one its siblings share — pooled by mesh alone it kept showing
@@ -784,11 +954,11 @@ class InstancingMixin:
                     and int(last[1].sum()) <= self._INST_SUPERSET_MAX * int(keep.sum()) + 64):
                 self._frame_instanced = last[2]
                 return last[2]
-            keep = self._instances_in_frustum(
-                lo, hi, self._widened_planes(planes, self._INST_VIEW_MARGIN))
-            keep &= ~self._instances_below_a_pixel(pool, 0.5)
-            if pv:
-                keep &= ~self._inst_pool_previewed(pool, pv)
+            keep = self._cull_instance_bounds(
+                bounds, self._widened_planes(planes, self._INST_VIEW_MARGIN))
+            keep &= ~(known_diameters & (diameters < self._INST_MIN_PX * 0.5))
+            if previewed is not None:
+                keep &= ~previewed
         # The kept placements of each pool, in placement order, the pools
         # in the order their first kept placement comes (the face-by-face
         # dict this replaces filled them so).
@@ -797,15 +967,17 @@ class InstancingMixin:
             self._frame_instanced = out
             return out
         kc = codes_a[kept]
-        cuts = np.flatnonzero(np.diff(kc)) + 1
+        cuts = np.flatnonzero(kc[1:] != kc[:-1]) + 1
         starts = np.concatenate([[0], cuts])
         ends = np.concatenate([cuts, [len(kept)]])
-        firsts = kept[starts]
-        for j in np.argsort(firsts, kind="stable").tolist():
-            idx = kept[starts[j]:ends[j]]
-            mesh, paint, mirrored = protos[int(kc[starts[j]])]
-            batch = _InstanceBatch(groups[i] for i in idx.tolist())
-            batch.idx = idx
+        order = np.argsort(kept[starts], kind="stable")
+        starts = starts[order]
+        codes = kc[starts].tolist()
+        visible = groups[kept].tolist()
+        for start, end, code in zip(starts.tolist(), ends[order].tolist(), codes):
+            mesh, paint, mirrored = protos[code]
+            batch = _InstanceBatch(visible[start:end])
+            batch.idx = kept[start:end]
             batch.mats = mats
             out[(id(mesh), _material_sig(paint), mirrored)] = (
                 mesh, paint, batch, mirrored)
@@ -920,18 +1092,27 @@ class InstancingMixin:
             mats[j] = groups[j].xform.data()
         codes_a = np.asarray(codes, dtype=np.int64)
         by_code = np.argsort(codes_a, kind="stable")
-        return (key, groups, lo, hi, codes_a, protos, mats, by_code)
+        # Gather the visible placement objects by array index when batching.
+        groups_a = np.fromiter(groups, dtype=object, count=n)
+        # Keep the row IDs with this placement array. Switching the preview
+        # or updating matrices leaves the array and its row order in place.
+        ids = np.fromiter(map(id, groups), dtype=np.uintp, count=n)
+        self._inst_pv_memo = (groups_a, ids, None, None)
+        return (key, groups_a, lo, hi, codes_a, protos, mats, by_code)
 
-    def _inst_pool_previewed(self, pool, pv):
+    def _inst_pool_previewed(self, groups, pv):
         """Mask of the pool's placements a preview draws instead."""
         import numpy as np
         memo = getattr(self, "_inst_pv_memo", None)
-        key = (pool[0], frozenset(pv))
-        if memo is None or memo[0] != key or memo[1] is not pool:
-            groups = pool[1]
-            memo = self._inst_pv_memo = (key, pool, np.fromiter(
-                (id(g) in pv for g in groups), bool, count=len(groups)))
-        return memo[2]
+        if memo is None or memo[0] is not groups:
+            ids = np.fromiter(map(id, groups), dtype=np.uintp, count=len(groups))
+            memo = (groups, ids, None, None)
+        if memo[2] != pv:
+            ids = memo[1]
+            selected = np.fromiter(pv, dtype=np.uintp, count=len(pv))
+            memo = self._inst_pv_memo = (groups, ids, frozenset(pv),
+                                         np.isin(ids, selected))
+        return memo[3]
 
     def _inst_pool_moved(self, pool, key):
         """The instanced pool ``pool`` brought up to ``key`` when only
@@ -944,19 +1125,72 @@ class InstancingMixin:
         if old[1:] != key[1:] or not self._epoch_only_matrices(old[0], key[0]):
             return None
         _k, groups, lo, hi, codes_a, protos, mats, by_code = pool
-        if not groups:
+        if not len(groups):
             return (key,) + tuple(pool[1:])
-        now = np.array([g.xform.data() for g in groups],
-                       dtype=np.float32).reshape(-1, 16)
-        moved = np.flatnonzero((now != mats).any(axis=1))
-        lo, hi = lo.copy(), hi.copy()
-        for i in moved.tolist():
-            g = groups[i]
-            if (g.xform.determinant() < 0.0) != protos[int(codes_a[i])][2]:
+        hist = getattr(self, "_epoch_hist", None) or {}
+        previous, current = hist.get(old[0]), hist.get(key[0])
+        if previous is None or current is None:
+            return None
+        rows = self._flat_placement_matrices(key[0], groups)
+        nested = rows is None
+        if nested:
+            if current[2:] != previous[2:]:
                 return None
-            box = self._placement_bbox(g)
-            lo[i] = box[0] if box else (-np.inf,) * 3
-            hi[i] = box[1] if box else (np.inf,) * 3
+            # Epoch entries hold local transforms. Refresh nested proxies
+            # before reading their composed world matrices.
+            self._placements()
+            rows = (g.xform.data() for g in groups)
+        # Pack the rows in one pass without holding all the world matrix
+        # tuples returned by Qt at once.
+        now = np.fromiter(chain.from_iterable(rows), dtype=np.float32,
+                          count=16 * len(groups)).reshape(-1, 16)
+        # Unchanged matrices and boxes can serve the new epoch. Compare
+        # bits for signed zeros and still update NaN rows as below, where
+        # NaN compares unequal even to itself.
+        if (np.array_equal(now.view(np.uint32), mats.view(np.uint32))
+                and not np.isnan(now).any()):
+            return (key, *pool[1:])
+        moved = np.flatnonzero((now != mats).any(axis=1))
+        if len(moved):
+            lo, hi = lo.copy(), hi.copy()
+        prepared = ({} if len(moved) >= 64 and self._can_prepare_placement_frames()
+                    else None)
+        indices = moved.tolist()
+        local_frames = None
+        # Nested rows came from the live world transforms used by the frame
+        # cache. Flat rows may still reflect a same-tick epoch snapshot.
+        if prepared is not None and nested:
+            from core import _native
+            kernel = _native.qt_world_boxes()
+            if kernel is not None:
+                batch = self._batch_moved_boxes(pool, indices, now[moved],
+                                               prepared, kernel)
+                if batch is None:
+                    return None  # a placement changed its winding batch
+                local_frames, boxes, supported = batch
+        low_rows, high_rows = ([], []) if prepared is not None else (None, None)
+        for row, i in enumerate(indices):
+            g = groups[i]
+            world = None
+            if local_frames is None:
+                if (g.xform.determinant() < 0.0) != protos[int(codes_a[i])][2]:
+                    return None
+                local = (self._prepared_placement_frame(g, prepared)
+                         if prepared is not None else None)
+            else:
+                local = local_frames[row]
+                if supported[row]:
+                    world = (tuple(boxes[row][:3]), tuple(boxes[row][3:]))
+            box = (self._placement_frame(g, local, world)[0]
+                   if local is not None else self._placement_bbox(g))
+            low, high = box or ((-np.inf,) * 3, (np.inf,) * 3)
+            if low_rows is None:
+                lo[i], hi[i] = low, high
+            else:
+                low_rows.append(low)
+                high_rows.append(high)
+        if low_rows is not None:
+            lo[moved], hi[moved] = low_rows, high_rows
         return (key, groups, lo, hi, codes_a, protos, now, by_code)
 
     #: How far past the view the instanced batches reach, as a fraction of
@@ -992,16 +1226,31 @@ class InstancingMixin:
         multiplied inf by a zero plane component (``invalid value
         encountered in multiply``, issue #952) and let the NaN comparison
         drop the box."""
+        bounds = InstancingMixin._finite_instance_bounds(lo, hi)
+        return InstancingMixin._cull_instance_bounds(bounds, planes, margin)
+
+    @staticmethod
+    def _finite_instance_bounds(lo, hi):
+        """Prepare known box rows once for each version of the pool."""
         import numpy as np
-        lo = np.asarray(lo)
-        hi = np.asarray(hi)
-        keep = np.ones(len(lo), dtype=bool)
-        finite = np.isfinite(lo).all(axis=1) & np.isfinite(hi).all(axis=1)
-        idx = np.flatnonzero(finite)
-        if not len(idx):
+        lo, hi = np.asarray(lo), np.asarray(hi)
+        count = len(lo)
+        if not count:
+            return count, lo, hi, None
+        finite = np.isfinite(lo) & np.isfinite(hi)
+        if finite.all():
+            return count, lo, hi, None
+        idx = np.flatnonzero(finite.all(axis=1))
+        return count, lo[idx], hi[idx], idx
+
+    @staticmethod
+    def _cull_instance_bounds(bounds, planes, margin=0.0):
+        import numpy as np
+        count, lo, hi, idx = bounds
+        keep = np.ones(count, dtype=bool)
+        if not len(lo):
             return keep
-        flo, fhi = lo[idx], hi[idx]
-        fkeep = np.ones(len(idx), dtype=bool)
+        fkeep = keep if idx is None else np.ones(len(idx), dtype=bool)
         # Same p-vertex test as ``_aabb_visible``, all boxes at once — a
         # plane at a time on the box columns (the (planes, boxes, 3) array
         # it used to build was most of a frame's gather, #158); the same
@@ -1010,34 +1259,36 @@ class InstancingMixin:
             nx, ny, nz, d = (float(c) for c in pl)
             if margin:
                 d += margin * (nx * nx + ny * ny + nz * nz) ** 0.5
-            px = fhi[:, 0] if nx >= 0.0 else flo[:, 0]
-            py = fhi[:, 1] if ny >= 0.0 else flo[:, 1]
-            pz = fhi[:, 2] if nz >= 0.0 else flo[:, 2]
+            px = hi[:, 0] if nx >= 0.0 else lo[:, 0]
+            py = hi[:, 1] if ny >= 0.0 else lo[:, 1]
+            pz = hi[:, 2] if nz >= 0.0 else lo[:, 2]
             fkeep &= ((px * nx + py * ny) + pz * nz) + d >= 0.0
-        keep[idx] = fkeep
+        if idx is not None:
+            keep[idx] = fkeep
         return keep
 
     #: An instance whose bounding sphere spans less than this many
     #: framebuffer pixels is not drawn (the camera's frame only).
     _INST_MIN_PX = 1.0
 
-    def _instances_below_a_pixel(self, pool, scale=1.0):
-        """Mask of the pool's placements whose bounding sphere comes out
-        under ``_INST_MIN_PX`` (× ``scale``) framebuffer pixels across on
-        this frame.
+    def _instance_pixel_diameters(self, pool):
+        """Bounding-sphere diameters of the pool in framebuffer pixels.
 
         From the whole plant of #158, 70 % of the instanced faces belonged
         to placements under a pixel — bolts and fittings a hundred metres
         off — and the GPU spent two thirds of every orbit frame on them.
         The sphere is the box's (its half diagonal), so the test only ever
         errs toward drawing; a box that reaches the eye plane always draws."""
-        import numpy as np
         memo = getattr(self, "_inst_sphere_memo", None)
         if memo is None or memo[0] is not pool:
+            lo, hi = pool[2:4]
+            if memo is not None and memo[0][2] is lo and memo[0][3] is hi:
+                spheres = memo[1:]
+            else:
+                spheres = self._bounding_spheres(lo, hi)
             memo = self._inst_sphere_memo = (
-                pool, *self._bounding_spheres(pool[2], pool[3]))
-        return self._spheres_below_a_pixel(memo[1], memo[2],
-                                           self._INST_MIN_PX * scale)
+                pool, *spheres)
+        return self._sphere_pixel_diameters(memo[1], memo[2])
 
     @staticmethod
     def _bounding_spheres(lo, hi):
@@ -1054,18 +1305,24 @@ class InstancingMixin:
         """Mask of the spheres that span under ``floor`` (by default
         ``_INST_MIN_PX``) framebuffer pixels across on this frame."""
         import numpy as np
+        px = self._sphere_pixel_diameters(ctr, rad)
+        if floor is None:
+            floor = self._INST_MIN_PX
+        return np.isfinite(px) & (px < floor)
+
+    def _sphere_pixel_diameters(self, ctr, rad):
+        """Projected sphere diameters using the nearest depth in perspective."""
+        import numpy as np
         h = (self._export_size or self._fb_size())[1]
-        m = self._np_mvp()
+        projection = self.camera.projection_matrix()
+        m = self._np_mvp(projection)
         # pixels per world unit at w = 1: the projection's own y scale
-        sy = abs(self.camera.projection_matrix().data()[5]) * h * 0.5
+        sy = abs(projection.data()[5]) * h * 0.5
         w = ctr @ m[3, :3] + m[3, 3]
         if self.camera.perspective:
             w = w - rad                         # the sphere's nearest point
         with np.errstate(invalid="ignore", divide="ignore"):
-            px = 2.0 * rad * sy / np.where(w > 1e-9, w, np.nan)
-        if floor is None:
-            floor = self._INST_MIN_PX
-        return np.isfinite(px) & (px < floor)
+            return 2.0 * rad * sy / np.where(w > 1e-9, w, np.nan)
 
     def _ensure_proto_draw(self, mesh, paint=None):
         """Static draw entry of one prototype: vcol/edges/texture VBOs from
@@ -1247,21 +1504,20 @@ class InstancingMixin:
         epoch_of = getattr(self, "_placements_epoch", None)
         if isinstance(groups, _InstanceBatch) and epoch_of is not None:
             # A frame's pool: its pool indices say which placements, and
-            # the pool holds their matrices already.
-            if entry.get("mat_batch") is groups:
+            # the pool holds their immutable matrix rows already.
+            previous = entry.get("mat_batch")
+            if previous is groups:
                 return len(groups)          # this very batch is in
             import numpy as np
-            sig = (epoch_of(), id(groups.mats), len(groups.idx))
-            old = entry["mat_sig"]
-            if (old is not None and old[0] == sig
-                    and np.array_equal(old[1], groups.idx)):
+            if (previous is not None and previous.mats is groups.mats
+                    and np.array_equal(previous.idx, groups.idx)):
                 entry["mat_batch"] = groups
                 return len(groups)
             raw = groups.mats[groups.idx].tobytes()
             entry["mat_vbo"].bind()
             entry["mat_vbo"].allocate(raw, len(raw))
             entry["mat_vbo"].release()
-            entry["mat_sig"] = (sig, groups.idx)
+            entry["mat_sig"] = None
             entry["mat_batch"] = groups
             return len(groups)
         if epoch_of is not None:
@@ -1291,35 +1547,37 @@ class InstancingMixin:
         container, which made its children instanced). Hiding works the same
         way: `hide` drops the surroundings instead of washing them.
         """
-        if self.scene.edit_group is None:
+        sc = self.scene
+        if sc.edit_group is None:
             return [(groups, 0.0)]
-        # A frame's pool batch is kept while the view keeps its placements
-        # (_gather_instanced), and the faces, edges and outline passes each
-        # split it again: four tests per placement per pass, ~6-9 ms of
-        # every camera frame inside a group of the plaza (3 800
-        # placements). A kept batch keeps which of its placements are the
-        # surroundings, as bytes, while the placements, the context and
-        # the scene are the same; the lists are made from them each time,
-        # as before (lists kept alive with the batches handed the garbage
-        # collector the whole model to walk on leaving the group).
+        mode = self._edit_rest_mode
+        if mode not in ("hide", "fade"):
+            return [(groups, 0.0)]
+        # Keep the split flags while the batch and context stay. A batch
+        # wholly on one side keeps its pool indices for matrix-buffer reuse.
         if isinstance(groups, _InstanceBatch):
-            sc = self.scene
             key = (self._placements_epoch(), id(sc.edit_group), sc.version)
             memo = getattr(groups, "split", None)
             if memo is None or memo[0] != key:
                 flags = bytes(bool(self._draws_in_edit_context(g))
                               for g in groups)
                 memo = groups.split = (key, flags,
-                                       flags.translate(_FLIP_FLAGS))
-            fuera = list(_compress(groups, memo[1]))
-            dentro = list(_compress(groups, memo[2]))
+                                       flags.translate(_FLIP_FLAGS),
+                                       flags.count(1))
+            outside = memo[3]
+            if not outside:
+                fuera, dentro = [], groups
+            elif outside == len(groups):
+                fuera, dentro = groups, []
+            else:
+                dentro = list(_compress(groups, memo[2]))
+                fuera = list(_compress(groups, memo[1])) if mode == "fade" else []
         else:
-            fuera = [g for g in groups if self._draws_in_edit_context(g)]
             dentro = [g for g in groups if not self._draws_in_edit_context(g)]
-        if self._edit_rest_mode == "hide":
+            fuera = ([g for g in groups if self._draws_in_edit_context(g)]
+                     if mode == "fade" else [])
+        if mode == "hide":
             return [(dentro, 0.0)]
-        if self._edit_rest_mode != "fade":
-            return [(groups, 0.0)]
         fade = float(getattr(self, "_edit_rest_fade_strength",
                              EDIT_REST_FADE))
         return [(fuera, fade), (dentro, 0.0)]
@@ -1343,7 +1601,8 @@ class InstancingMixin:
         back_rgb = effective_back_color(
             self._view_style(), self.scene)
         key = (mode, tuple(back_rgb), id(getattr(self, "_tex_cache", None)),
-               id(self._program), self.edit_rest_fade)
+               id(self._program), id(self.scene.edit_group),
+               self.edit_rest_mode, self.edit_rest_fade)
         rec = getattr(self, "_lean_faces_rec", None)
         if (rec is not None and rec[0] == key and rec[1] is by_proto
                 and all(e.get("mat_batch") is b for e, b in rec[2])):
@@ -1694,7 +1953,8 @@ class InstancingMixin:
         changes, recorded and replayed while the batches stay (see
         :meth:`_draw_instanced_faces_lean`)."""
         prog = self._program
-        key = (id(self._program), self.edit_rest_fade)
+        key = (id(self._program), id(self.scene.edit_group),
+               self.edit_rest_mode, self.edit_rest_fade)
         rec = getattr(self, "_lean_edges_rec", None)
         if (rec is not None and rec[0] == key and rec[1] is by_proto
                 and all(e.get("mat_batch") is b for e, b in rec[2])):

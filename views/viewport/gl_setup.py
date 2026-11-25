@@ -641,6 +641,11 @@ class GLSetupMixin:
         self._pick_warm = None               # its threads end on their own
         self._inst_obb = None
         self._pick_warm_due = False
+        if not keep_bakes:
+            self._inst_proto_cache = None
+            self._inst_pool = self._inst_bounds_memo = None
+            self._inst_sphere_memo = self._inst_pv_memo = None
+            self._inst_frame_memo = self._frame_instanced = None
         edge_renderer = getattr(self, "_edge_renderer", None)
         if edge_renderer is not None and self.context() is not None:
             self.makeCurrent()
@@ -668,23 +673,31 @@ class GLSetupMixin:
         self._transparency_order = []
         self._frozen_cache_version = None
         self._sil_table = None            # holds the old document's bakes
+        self._sil_batch_pack = None
+        self._sil_cull_rows = None
         self._pick_cat_memo = None        # ...and its pick triangles
         self._fresh_edit_chunk = None     # ...and the open mesh's last bake
         self._verts_preview = None        # a vertex drag cannot outlive it
         self._sel_runs_memo = None        # ...and the selected faces
         self._pick_te_memo = None
         self._pick_loose_memo = None
+        self._inst_set_memo = None
         self._lazy_native_memo = None
+        self._lazy_sel_memo = None
         self._static_occl_memo = None
         self._sil_groups = None
         self._billboard_groups = None
+        self._grouped_images_memo = None
+        self._grouped_images_none = None
         self._placements_memo = None
         self._epoch_same = None
         self._pick_lazy_memo = None
+        self._pick_cands_memo = None
         self._pick_near_memo = self._edge_near_memo = None
         self._proto_draw_fast = None
         self._arc_mid_cache = None
         self._epoch_hist = None           # ids of the old document's objects
+        self._epoch_matrix_checks = None
         self._kept_tops_memo = None
         self._kept_place_memo = None
         self._slot_layout = None          # holds its gone objects

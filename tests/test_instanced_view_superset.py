@@ -61,6 +61,29 @@ def _drawn(vp):
             for g in batch}
 
 
+def test_translating_the_prototype_updates_the_placement_bounds():
+    win = _window()
+    try:
+        vp = win.viewport
+        mesh = _box_mesh(2.0)
+        group = _place(vp, mesh, 0.0, 0.0)
+        vp.scene.version += 1
+        _look(vp, 10.0)
+        vp._frame_planes = [(-1.0, 0.0, 0.0, 10.0)]
+        assert id(group) in _drawn(vp)
+        base = vp._proto_base_chunk(mesh)
+        uid, rev = base["uid"], base["rev"]
+
+        for vertex in mesh.vertices:
+            mesh.move_vertex(vertex, V(20.0, 0.0, 0.0))
+        vp.scene.version += 1
+        assert id(group) not in _drawn(vp)
+        base = vp._proto_base_chunk(mesh)
+        assert (base["uid"], base["rev"]) == (uid, rev + 1)
+    finally:
+        _close(win)
+
+
 def test_a_sphere_under_a_pixel_is_small_and_one_over_it_is_not():
     win = _window()
     try:
@@ -90,6 +113,44 @@ def test_a_box_reaching_behind_the_eye_is_never_small():
         e = vp.camera.eye()
         ctr = np.array([[e.x(), e.y(), e.z()]])
         assert not vp._spheres_below_a_pixel(ctr, np.array([1e-4]), 1.0)[0]
+    finally:
+        _close(win)
+
+
+def test_narrow_and_widened_batches_share_a_pixel_projection(monkeypatch):
+    win = _window()
+    try:
+        vp = win.viewport
+        mesh = _box_mesh(1.0)
+        diameters = np.array([np.nextafter(0.5, 0.0), 0.5,
+                              np.nextafter(0.5, 1.0), np.nextafter(1.0, 0.0),
+                              1.0, np.nextafter(1.0, 2.0), np.nan, np.inf])
+        groups = [_place(vp, mesh, float(i), 0.0) for i in range(len(diameters))]
+        vp.scene.version += 1
+        plane = (0.0, 0.0, 0.0, 1.0)  # every box passes the frustum
+        projected = []
+
+        def project(pool):
+            projected.append(pool)
+            return diameters
+
+        monkeypatch.setattr(vp, "_instance_pixel_diameters", project)
+
+        def batch():
+            return next(iter(vp._gather_instanced().values()))[2]
+
+        vp._frame_planes = [plane]
+        assert batch() == groups[4:]
+        assert len(projected) == 1
+
+        vp._inst_frame_memo.clear()
+        vp._frame_planes = [plane] * 6
+        assert batch() == groups[1:]
+        assert len(projected) == 2
+
+        vp._frame_planes = None
+        assert batch() == groups
+        assert len(projected) == 2
     finally:
         _close(win)
 

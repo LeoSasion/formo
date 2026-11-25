@@ -21,10 +21,13 @@ from __future__ import annotations
 from views import prompts as _prompts
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QMatrix4x4
 
 from core.dimension import Dimension
 from core.textlabel import TextLabel
-from core.group import Group
+from core.group import Group, effective_material
+from core.layers import object_layer
+from core.materials import material_sig
 from core.mesh import Edge, Face
 from core.guide import is_guide
 from core.section import SectionBox, SectionPlane
@@ -43,7 +46,6 @@ from core.history import (
 )
 from georef.geopath import GeoPath
 from tools.base import Tool, ToolContext
-
 
 
 def selection_mode(modifiers) -> str:
@@ -97,10 +99,18 @@ def _box_loose_fast(viewport, rect, crossing):
         return None
     try:
         proj = viewport._ledge_screen()
-        idx = viewport._pick_index()
+        if proj is None:
+            return None
+        # The projection uses the loose edges of the skip index. A cursor
+        # query would bake nearby components the box tests separately.
+        from views.viewport import _PICK_INDEX_WITH_NEAR
+        pick_index = viewport._pick_index
+        idx = (pick_index(near="skip")
+               if getattr(pick_index, "__func__", None) is _PICK_INDEX_WITH_NEAR
+               else pick_index())
     except Exception:  # noqa: BLE001 — any stub oddity: python path
         return None
-    if proj is None or idx.edge_a is None:
+    if idx.edge_a is None:
         return None
     import numpy as np
     ax, ay, bx, by, ok = proj
@@ -216,7 +226,15 @@ def _local_bounds(ch):
     return bounds
 
 
-def _placement_side(viewport, pg, rect):
+def _box_prototype_key(group, mesh):
+    if group.owner is None:
+        layer, material = group.layer, group.material
+    else:
+        layer, material = object_layer(group), effective_material(group)
+    return id(mesh), layer, material_sig(material)
+
+
+def _placement_side(viewport, pg, rect, project, bounds_out=None, classify=None):
     """``"in"`` when everything the box test reads of placement ``pg``
     projects inside ``rect``, ``"out"`` when all of it lies past one side
     of it, ``"empty"`` when it has nothing, None when that takes the full
@@ -225,23 +243,37 @@ def _placement_side(viewport, pg, rect):
     keeps what is inside a box inside the hull of its corners."""
     import numpy as np
     xf = getattr(pg, "xform", None)
+    native_box = False
+    tp = None
     if xf is None or getattr(pg, "mesh", None) is None:
         ch = viewport._group_chunk(pg)
-        tp = None
     else:
         from views.viewport import _paint_of, _placed_maps, _proto_wrapper
         ch = viewport._group_chunk(
             _proto_wrapper(viewport, pg.mesh, _paint_of(viewport, pg)))
-        tp = _placed_maps(xf)[2]
+        native_box = classify is not None and type(xf) is QMatrix4x4
+        if not native_box:
+            tp = _placed_maps(xf)[2]
     bb = _local_bounds(ch)
+    if bounds_out is not None:
+        bounds_out[0] = bb
     if bb is None:
         return "empty"
+    if native_box:
+        try:
+            sides = classify(np.asarray((bb,), dtype=np.float64),
+                             np.asarray((xf.data(),), dtype=np.float64), rect)
+        except (TypeError, ValueError):
+            tp = _placed_maps(xf)[2]
+        else:
+            side = int(sides[0])
+            return "in" if side > 0 else "out" if side < 0 else None
     lo, hi = bb
     box = np.array([[x, y, z] for x in (lo[0], hi[0])
                     for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     if tp is not None:
         box = tp(box)
-    xs, ys, ok = viewport._project_px(box)
+    xs, ys, ok = project(box)
     if not ok.all():
         return None
     x0, y0, x1, y1 = rect
@@ -253,12 +285,62 @@ def _placement_side(viewport, pg, rect):
     return None
 
 
-def _box_group_fast(viewport, group, rect, crossing):
+def _remember_nested_bounds(known, pg, bounds):
+    if (bounds is None or type(pg.xform) is not QMatrix4x4
+            or pg.mesh is None or pg.children or pg.billboard):
+        return
+    import numpy as np
+    try:
+        key = _box_prototype_key(pg, pg.mesh)
+        if len(known) >= 255:
+            known.clear()
+        known[key] = np.asarray(bounds, dtype=np.float64)
+    except (TypeError, ValueError):
+        pass
+
+
+def _nested_box_sides(viewport, places, rect, project, classify, tile):
+    """Project only bounds already encountered while testing this subtree."""
+    known = {}
+    bounds = [None]
+    # Keep the first non-empty placement test lazy: either box mode can
+    # be decided by the first piece of geometry in a container.
+    for i, pg in enumerate(places):
+        side = _placement_side(viewport, pg, rect, project, bounds, classify)
+        yield pg, side
+        if side != "empty":
+            # Only prepare another batch when the caller kept searching.
+            _remember_nested_bounds(known, pg, bounds[0])
+            break
+    else:
+        return
+    i += 1
+    length = min(16, tile)
+    while i < len(places):
+        rows = places[i:i + length]
+        verdicts = _box_broad_verdicts(viewport, rows, rect, project, classify,
+                                       known_bounds=known)
+        for row, pg in enumerate(rows):
+            verdict = verdicts.get(row)
+            if verdict is None:
+                yield pg, _placement_side(viewport, pg, rect, project, bounds,
+                                          classify)
+                _remember_nested_bounds(known, pg, bounds[0])
+            else:
+                yield pg, "in" if verdict else "out"
+        i += length
+        length = min(tile, length * 4)
+
+
+def _box_group_fast(viewport, group, rect, crossing, project=None, *,
+                    classify=None, tile=0):
     """Vectorized box test for one (non-billboard) group via its chunk
     arrays. True/False, or None to fall back to the per-vertex walk."""
+    if project is None:
+        project = getattr(viewport, "_project_px", None)
     if (getattr(group, "billboard", False)
             or getattr(viewport, "_group_chunk", None) is None
-            or getattr(viewport, "_project_px", None) is None):
+            or project is None):
         return None
     # A component's geometry lives in the placements it holds, each with its
     # own chunk: reading only the top-level one found an EMPTY array for an
@@ -266,14 +348,17 @@ def _box_group_fast(viewport, group, rect, crossing):
     # walk — 1.15M vertices for the hedge.
     expand = getattr(viewport, "_expand_placements", None)
     places = expand(group) if expand is not None else [group]
+    sides = (_nested_box_sides(viewport, places, rect, project, classify, tile)
+             if tile and len(places) >= 16
+             else ((pg, _placement_side(viewport, pg, rect, project,
+                                        classify=classify)) for pg in places))
     seen = False
     try:
-        for pg in places:
+        for pg, side in sides:
             # A placement whose box lands wholly inside the rectangle, or
             # wholly past one of its sides, answers without its triangles:
             # on a model of 2 000 instances the corners of every triangle
             # carried to world and projected were most of a box's 5 s.
-            side = _placement_side(viewport, pg, rect)
             if side == "empty":
                 continue
             seen = True
@@ -287,7 +372,7 @@ def _box_group_fast(viewport, group, rect, crossing):
                 continue
             ch, tv, tp = _box_source(viewport, pg)
             for points, paired in _box_point_batches(ch, tv, tp):
-                xs, ys, ok = viewport._project_px(points)
+                xs, ys, ok = project(points)
                 x0, y0, x1, y1 = rect
                 inside = ok & (xs >= x0) & (xs <= x1) & (ys >= y0) & (ys <= y1)
                 if not crossing:
@@ -302,6 +387,182 @@ def _box_group_fast(viewport, group, rect, crossing):
     except Exception:  # noqa: BLE001
         return None
     return (not crossing) if seen else None
+
+
+def _frame_box_projectors(viewport):
+    """Share a camera matrix between point projection and box classification."""
+    from views.viewport.projection import _PROJECT_PX_WITH_MVP
+
+    project = getattr(viewport, "_project_px", None)
+    if getattr(project, "__func__", None) is not _PROJECT_PX_WITH_MVP:
+        return project, None
+    mvp = None
+
+    def frame_mvp():
+        nonlocal mvp
+        if mvp is None:
+            mvp = viewport._np_mvp()
+        return mvp
+
+    def project_batch(points):
+        return project(points, frame_mvp())
+
+    from core import _native
+    native = getattr(_native.native, "marquee_box_sides", None)
+    if native is None:
+        return project_batch, None
+
+    import numpy as np
+    if any(mode not in ("warn", "ignore") for mode in np.geterr().values()):
+        return project_batch, None
+    row_major = None
+
+    def classify(bounds, matrices, rect):
+        nonlocal row_major
+        if row_major is None:
+            row_major = frame_mvp().ravel().tolist()
+        return native(bounds.reshape(-1, 6), matrices, row_major,
+                      float(viewport.width()), float(viewport.height()), tuple(rect))
+
+    return project_batch, classify
+
+
+def _box_broad_verdicts(viewport, groups, rect, project, classify=None, *,
+                        known_bounds=None):
+    """Conclusive box tests for a tile of flat transformed groups."""
+    import numpy as np
+    from views.viewport import _paint_of, _proto_wrapper
+
+    slots, bounds_rows, matrices = [], [], []
+    by_source = {} if known_bounds is None else known_bounds
+    by_wrapper = {}
+    for i, group in enumerate(groups):
+        xf, mesh = group.xform, group.mesh
+        if (type(xf) is not QMatrix4x4 or mesh is None
+                or group.children or group.billboard):
+            continue
+        try:
+            # The style and layer table are shared by the tile. Resolve the
+            # actual paint and bake once per prototype and its paint inputs.
+            key = _box_prototype_key(group, mesh)
+            if key not in by_source:
+                if known_bounds is not None:
+                    continue
+                wrapper = _proto_wrapper(viewport, mesh, _paint_of(viewport, group))
+                wrapper_key = id(wrapper)
+                # Color by layer can resolve different input materials to
+                # the same wrapper and thus the exact same baked bounds.
+                if wrapper_key not in by_wrapper:
+                    bounds = _local_bounds(viewport._group_chunk(wrapper))
+                    by_wrapper[wrapper_key] = (np.asarray(bounds, dtype=np.float64)
+                                               if bounds is not None else None)
+                by_source[key] = by_wrapper[wrapper_key]
+            bounds = by_source[key]
+            if bounds is None:
+                continue
+            values = xf.data()
+        except Exception:  # noqa: BLE001 — use the existing per-group fallback
+            continue
+        slots.append(i)
+        bounds_rows.append(bounds)
+        matrices.append(values)
+    if not slots:
+        return {}
+    try:
+        bounds = (bounds_rows[0][None, ...] if classify is None and len(by_wrapper) == 1
+                  else np.asarray(bounds_rows, dtype=np.float64))
+        m = np.asarray(matrices, dtype=np.float64)
+        if classify is not None:
+            try:
+                sides = classify(bounds, m, rect)
+            except (TypeError, ValueError):
+                pass
+            else:
+                return {i: side > 0 for i, side in zip(slots, sides.tolist()) if side}
+        # Multiply the two endpoints on each axis only once. Broadcast all
+        # eight corners in the same x/y/z order and add the same four terms
+        # in the same order as _placed_maps.
+        tx = bounds[:, :, 0, None] * m[:, None, 0:3]
+        ty = bounds[:, :, 1, None] * m[:, None, 4:7]
+        tz = bounds[:, :, 2, None] * m[:, None, 8:11]
+        world = (tx[:, :, None, None, :] + ty[:, None, :, None, :]) + tz[:, None, None, :, :]
+        world += m[:, None, None, None, 12:15]
+        x, y, ok = (a.reshape(-1, 8) for a in project(world.reshape(-1, 3)))
+        left, top, right, bottom = rect
+        front = ok.all(axis=1)
+        inside = ((x >= left) & (x <= right) & (y >= top) & (y <= bottom)).all(axis=1)
+        outside = ((x < left).all(axis=1) | (x > right).all(axis=1)
+                   | (y < top).all(axis=1) | (y > bottom).all(axis=1))
+        return {i: bool(hit) for i, good, hit in zip(slots, front & (inside | outside), inside)
+                if good}
+    except Exception:  # noqa: BLE001 — resume the per-group tests if projection fails
+        return {}
+
+
+def _box_selectable_groups(candidates, selectable):
+    """Reuse the stock root selection decision for equivalent groups in a tile."""
+    decisions = {}
+    groups = []
+    for group in candidates:
+        layer = group.layer
+        if group.owner is not None or (layer is not None and type(layer) is not str):
+            allowed = selectable(group)
+        else:
+            key = (layer, bool(group.hidden), bool(group.locked))
+            allowed = decisions.get(key)
+            if allowed is None:
+                allowed = decisions[key] = bool(selectable(group))
+        if allowed:
+            groups.append(group)
+    return groups
+
+
+def _box_group_verdicts(viewport, candidates, rect, crossing):
+    """Test groups in scene order, batching the bounds where possible."""
+    from views.viewport import Viewport, _BOX_GROUP_METHODS
+    from views.viewport.picking import _stock_group_mask_policy
+    from views.viewport.projection import _PROJECT_NATIVE_MIN, _PROJECT_PX_WITH_MVP
+
+    project, classify = _frame_box_projectors(viewport)
+    scene = viewport.scene
+    root = scene.edit_group is None
+    selectable = scene.entity_selectable
+    project_px = getattr(viewport, "_project_px", None)
+    expand = getattr(viewport, "_expand_placements", None)
+    group_chunk = getattr(viewport, "_group_chunk", None)
+    group_methods = (getattr(expand, "__func__", None),
+                     getattr(group_chunk, "__func__", None))
+    # Keep the NumPy fallback's tiles below the point projection cutoff.
+    tile = min(255, (_PROJECT_NATIVE_MIN - 1) // 8)
+    if (tile < 2 or type(candidates) is not list
+            or type(viewport) is not Viewport
+            or not _stock_group_mask_policy(scene, require_root=root)
+            or getattr(project_px, "__func__", None) is not _PROJECT_PX_WITH_MVP
+            or group_methods != _BOX_GROUP_METHODS
+            or not all(type(g) is Group for g in candidates)):
+        for group in candidates:
+            if viewport.scene.entity_selectable(group):
+                yield group, _box_group_fast(viewport, group, rect, crossing, project)
+        return
+    if len(candidates) < 64:
+        for group in candidates:
+            if selectable(group):
+                yield group, _box_group_fast(viewport, group, rect, crossing, project,
+                                             classify=classify, tile=tile)
+        return
+    for i in range(0, len(candidates), tile):
+        rows = candidates[i:i + tile]
+        # In an edit context, Hide Similar can give two children on the
+        # same layer different selection decisions.
+        groups = (_box_selectable_groups(rows, selectable) if root
+                  else [g for g in rows if selectable(g)])
+        verdicts = _box_broad_verdicts(viewport, groups, rect, project, classify)
+        for row, group in enumerate(groups):
+            verdict = verdicts.get(row)
+            if verdict is None:
+                verdict = _box_group_fast(viewport, group, rect, crossing, project,
+                                          classify=classify, tile=tile)
+            yield group, verdict
 
 
 def _frame_projector(viewport):
@@ -679,10 +940,7 @@ class SelectTool(Tool):
         candidates = (getattr(viewport.scene, "groups", []) if ctx is None
                       else (getattr(ctx, "children", None) or []))
         if candidates:
-            for group in candidates:
-                if not viewport.scene.entity_selectable(group):
-                    continue
-                verdict = _box_group_fast(viewport, group, rect, crossing)
+            for group, verdict in _box_group_verdicts(viewport, candidates, rect, crossing):
                 if verdict is not None:
                     if verdict:
                         picked.append(group)

@@ -2597,8 +2597,11 @@ class RenderMixin:
                 groups = self._refilter(gmemo[0][0], gmemo[1],
                                         self._placements(), outlined)
             if groups is None:
-                groups = [g for g in self._placements() if outlined(g)]
-            self._sil_groups = (gkey, groups, self.scene.mesh)
+                groups = tuple(g for g in self._placements() if outlined(g))
+            else:
+                groups = tuple(groups)
+            self._sil_groups = (gkey, groups, self.scene.mesh,
+                                tuple(map(id, groups)))
         if groups:
             import numpy as np
             e_np = np.array([eye.x(), eye.y(), eye.z()])
@@ -2663,8 +2666,11 @@ class RenderMixin:
         placements at once — built when the placements change, not per
         frame. ``(table, rest)``: ``rest`` are the placements it does not
         take (loose groups, face-me, a singular matrix)."""
-        import numpy as np
-        ids = tuple(map(id, groups))
+        owner = getattr(self, "_sil_groups", None)
+        # The published outline list is immutable. Callers with their own
+        # iterable still supply its current order, even if it changed in place.
+        ids = (owner[3] if owner is not None and groups is owner[1]
+               else tuple(map(id, groups)))
         key = (self._placements_epoch(), ids)
         memo = getattr(self, "_sil_table", None)
         if memo is not None and memo[0] == key:
@@ -2676,6 +2682,7 @@ class RenderMixin:
             # the placements that moved, not the whole table (~1 s).
             self._sil_table = (key, memo[1], memo[2])
             return memo[1], memo[2]
+        import numpy as np
         # An object or two added or taken away (a Delete, a Paste, their
         # undo): the rows of every unchanged object come from the old
         # table, and a prototype none of whose rows changed keeps its
@@ -2761,14 +2768,23 @@ class RenderMixin:
             else:
                 arrays = {k: t[k] for k in ("seg", "n0", "n1", "d0", "d1",
                                             "single")}
+            fwd, inv = np.stack(fwds), np.stack(invs)
+            # Batching preserves the per-placement Qt matrix layout and
+            # the contiguous normals and segments used by the scalar path.
+            batch_layout = (fwd.strides == inv.strides == (96, 8, 24)
+                            and arrays["n0"].strides == (24, 8)
+                            and arrays["n1"].strides == (24, 8)
+                            and arrays["seg"].strides == (48, 24, 8))
             table.append({
                 **arrays,
-                "fwd": np.stack(fwds), "inv": np.stack(invs),
+                "fwd": fwd, "inv": inv, "batch_layout": batch_layout,
                 "lo": np.asarray(los, np.float64), "hi": np.asarray(his, np.float64),
                 "groups": gl, "xf": [tuple(g.xform.data()) for g in gl],
                 "ids": frozenset(map(id, gl)), "rev": 0, "uid": uid,
             })
         self._sil_table = (key, table, rest)
+        self._sil_batch_pack = None
+        self._sil_cull_rows = None
         return table, rest
 
     def _sil_table_moved(self, table, rest) -> bool:
@@ -2779,32 +2795,64 @@ class RenderMixin:
         for g in rest:
             if getattr(g, "xform", None) is not None:
                 return False      # a singular matrix may not be one now
+        prepared = None
+        allow_prepare = False
+        share_across_prototypes = len(table) <= self._PLACEMENT_FRAME_MEMO_LIMIT
         todo = []
         for t in table:
+            multiple = len(t["groups"]) > 1
+            if allow_prepare and not share_across_prototypes:
+                # Bound the memo without giving up reuse in a large table.
+                prepared = {} if multiple else None
             xf = t["xf"]
             for j, g in enumerate(t["groups"]):
                 d = tuple(g.xform.data())
                 if d != xf[j]:
-                    box, inv = self._placement_frame(g)
+                    # Sparse moves can keep checking the live frames directly.
+                    if len(todo) == 64:
+                        allow_prepare = self._can_prepare_placement_frames()
+                        if allow_prepare and (share_across_prototypes or multiple):
+                            prepared = {}
+                    local = (self._prepared_placement_frame(g, prepared)
+                             if prepared is not None and type(g.xform) is QMatrix4x4
+                             else None)
+                    box, inv = (self._placement_frame(g, local, matrix_data=d)
+                                if local is not None else self._placement_frame(g))
                     if inv is None:
                         return False
                     todo.append((t, j, d, box, inv))
+        if todo:
+            self._sil_cull_rows = None
+        cached = getattr(self, "_sil_batch_pack", None)
+        pack = cached[1] if cached is not None and cached[0] is table else None
         inf = float("inf")
-        for t, j, d, box, inv in todo:
-            t["fwd"][j] = np.array(d, np.float64).reshape(4, 4, order="F")[:3]
-            t["inv"][j] = (np.array(inv.data(), np.float64)
-                           .reshape(4, 4, order="F")[:3])
-            t["lo"][j] = box[0] if box else (-inf, -inf, -inf)
-            t["hi"][j] = box[1] if box else (inf, inf, inf)
-            t["xf"][j] = d
-            t["rev"] += 1
+        # Qt returns each matrix in column order. Transpose each matrix in
+        # the batch and keep the same three rows as the table's existing layout.
+        for offset in range(0, len(todo), 1024):
+            rows = todo[offset:offset + 1024]
+            fwd = np.asarray([row[2] for row in rows], np.float64)
+            inv = np.asarray([row[4].data() for row in rows], np.float64)
+            fwd = fwd.reshape(-1, 4, 4).swapaxes(1, 2)[:, :3]
+            inv = inv.reshape(-1, 4, 4).swapaxes(1, 2)[:, :3]
+            for (t, j, d, box, _), forward, inverse in zip(rows, fwd, inv):
+                t["fwd"][j] = forward
+                t["inv"][j] = inverse
+                t["lo"][j] = box[0] if box else (-inf, -inf, -inf)
+                t["hi"][j] = box[1] if box else (inf, inf, inf)
+                t["xf"][j] = d
+                t["rev"] += 1
+                if pack is not None:
+                    first = pack["by_entry"].get(id(t))
+                    if first is not None:
+                        pack["fwd"][first + j] = t["fwd"][j]
+                        pack["inv"][first + j] = t["inv"][j]
         return True
 
     def _instanced_silhouettes(self, groups, eye, planes, skip=()):
         """Silhouette bytes of every component placement in ``groups``,
-        prototype by prototype: the frustum cull and the «faces straddle
-        the view» test run as one NumPy pass over all the placements of a
-        prototype, with the eye in each one's local coordinates (see
+        prototype by prototype. The frustum cull runs across the placements
+        that need a new outline, then the «faces straddle the view» test
+        runs with the eye in each placement's local coordinates (see
         ``_instance_silhouette``, the one-placement version they must
         agree with). A per-placement Python loop cost 1.7 s a frame on a
         model of 21 406 placements (issue #158). Returns ``(bytes, rest)``
@@ -2816,48 +2864,205 @@ class RenderMixin:
             return b"", rest
         e = np.array([eye.x(), eye.y(), eye.z()])
         pl = np.asarray(planes, np.float64) if planes is not None else None
-        out = []
+        out = [b""] * len(table)
+        pending = []
         # Per prototype, the last answer for this very view: when a Move
         # puts an object down only its prototype's rows moved, and the
         # others need not be worked out again (~0.3 s on the plant).
         view = (tuple(e.tolist()),
                 tuple(map(tuple, planes)) if planes is not None else None)
-        for t in table:
+        empty = frozenset()
+        skip = frozenset(skip) if skip else empty
+        for i, t in enumerate(table):
             # Only the left-out placements that are this prototype's.
-            mine = (frozenset(k for k in skip if k in t["ids"])
-                    if skip else frozenset())
+            mine = skip & t["ids"] if skip else empty
             memo = t.get("memo")
             if (memo is not None and memo[0] == view and memo[1] == t["rev"]
                     and memo[3] == mine):
-                if memo[2]:
-                    out.append(memo[2])
-                continue
-            t_out = []
-            self._instanced_silhouette_rows(t, e, pl, mine, t_out)
-            raw = b"".join(t_out)
+                out[i] = memo[2]
+            else:
+                pending.append((i, t, mine))
+
+        if not pending:
+            return b"".join(out), rest
+        whole = pl is not None and len(pending) == len(table) >= 64
+        packed = getattr(self, "_sil_cull_rows", None) if whole else None
+        if packed is not None and packed[0] is table:
+            _, sizes, box_ends, lo, hi = packed
+        else:
+            sizes = np.fromiter((len(t["fwd"]) for _, t, _ in pending),
+                                dtype=np.intp, count=len(pending))
+            box_ends = sizes.cumsum()
+            if pl is not None:
+                if len(pending) == 1:
+                    t = pending[0][1]
+                    lo, hi = t["lo"], t["hi"]
+                else:
+                    lo = np.concatenate([t["lo"] for _, t, _ in pending])
+                    hi = np.concatenate([t["hi"] for _, t, _ in pending])
+                # Camera updates usually cull every prototype in table order.
+                size = sizes.nbytes + box_ends.nbytes + lo.nbytes + hi.nbytes
+                if whole and size <= 32 * 1024 ** 2:
+                    self._sil_cull_rows = (table, sizes, box_ends, lo, hi)
+        if pl is None:
+            keep = np.ones(box_ends[-1], bool)
+        else:
+            # Use raw outline bounds. In particular, an invalid plane
+            # comparison fails the test, as in the prototype-level cull.
+            keep = self._cull_instance_bounds((len(lo), lo, hi, None), pl[:, :4])
+
+        if skip:
+            start = 0
+            for (_, t, mine), end in zip(pending, box_ends):
+                if mine:
+                    placements = t["groups"]
+                    keep[start:end] &= np.fromiter(
+                        (id(g) not in mine for g in placements),
+                        bool, count=len(placements))
+                start = end
+
+        # Find the surviving rows once, then translate them back into each
+        # prototype's row numbers while keeping the order within it.
+        rows = np.flatnonzero(keep)
+        if len(pending) == 1:
+            row_ends = [len(rows)]
+        else:
+            cuts = rows.searchsorted(box_ends)
+            rows -= np.repeat(box_ends - sizes, np.diff(cuts, prepend=0))
+            row_ends = cuts.tolist()
+        batches = {} if len(pending) >= 64 else None
+        start = 0
+        for (i, t, mine), end in zip(pending, row_ends):
+            first = start
+            start = end
+            count = end - first
+            if (batches is not None and 0 < count <= 16
+                    and t.get("batch_layout")):
+                edges = len(t["d0"])
+                if 0 < edges <= 32:
+                    batches.setdefault((count, edges), []).append((i, t, mine, first))
+                    continue
+            raw = self._instanced_silhouette_rows(t, e, rows[first:end]) if count else b""
             t["memo"] = (view, t["rev"], raw, mine)
-            if raw:
-                out.append(raw)
+            out[i] = raw
+        if batches:
+            pack = (self._silhouette_batch_packing(table)
+                    if any(len(family) >= 16 for family in batches.values()) else None)
+            for (width, _), family in batches.items():
+                offsets = np.arange(width, dtype=np.intp)
+                # Each block has at most 128 * 16 * 32 row-edge tests.
+                for start in range(0, len(family), 128):
+                    block = family[start:start + 128]
+                    result = None
+                    if len(block) >= 16:
+                        prototypes = np.fromiter((i for i, _, _, _ in block),
+                                                 dtype=np.intp, count=len(block))
+                        starts = np.fromiter((first for _, _, _, first in block),
+                                             dtype=np.intp, count=len(block))
+                        selected = rows[starts[:, None] + offsets]
+                        result = self._instanced_silhouette_batch(e, table, prototypes,
+                                                                  selected, pack)
+                    if result is None:
+                        result = (self._instanced_silhouette_rows(t, e, rows[first:first + width])
+                                  for _, t, _, first in block)
+                    for (i, t, mine, _), raw in zip(block, result):
+                        t["memo"] = (view, t["rev"], raw, mine)
+                        out[i] = raw
         return b"".join(out), rest
 
-    def _instanced_silhouette_rows(self, t, e, pl, skip, out) -> None:
+    def _silhouette_batch_packing(self, table):
+        """Pack the current table once for camera updates. Matrices follow moves."""
+        import numpy as np
+        cached = getattr(self, "_sil_batch_pack", None)
+        if cached is not None and cached[0] is table:
+            return cached[1]
+        families = {}
+        for i, t in enumerate(table):
+            if t.get("batch_layout") and 0 < len(t["d0"]) <= 32:
+                families.setdefault(len(t["d0"]), []).append((i, t))
+        families = {edges: members for edges, members in families.items()
+                    if len(members) >= 16}
+        fields = ("n0", "n1", "d0", "d1", "single", "seg")
+        entries = [t for members in families.values() for _, t in members]
+        # Keep the per-block path when duplicating the table would take
+        # more than 32 MiB of array storage.
+        size = 2 * len(table) * np.dtype(np.intp).itemsize
+        size += sum(t[k].nbytes for t in entries for k in (*fields, "fwd", "inv"))
+        if not entries or size > 32 * 1024 ** 2:
+            self._sil_batch_pack = (table, None)
+            return None
+
+        edge_lanes = np.empty(len(table), dtype=np.intp)
+        row_starts = np.empty(len(table), dtype=np.intp)
+        by_entry = {}
+        edges = {}
+        start = 0
+        for count, members in families.items():
+            for lane, (i, t) in enumerate(members):
+                edge_lanes[i] = lane
+                row_starts[i] = by_entry[id(t)] = start
+                start += len(t["fwd"])
+            edges[count] = tuple(np.stack([t[k] for _, t in members]) for k in fields)
+        pack = {"edges": edges, "edge_lanes": edge_lanes, "row_starts": row_starts,
+                "by_entry": by_entry, "fwd": np.concatenate([t["fwd"] for t in entries]),
+                "inv": np.concatenate([t["inv"] for t in entries])}
+        self._sil_batch_pack = (table, pack)
+        return pack
+
+    @staticmethod
+    def _instanced_silhouette_batch(e, table, prototypes, selected, pack=None):
+        """Outline bytes for small prototypes with equal matrix core sizes.
+
+        The leading prototype axis leaves NumPy's inner products the same
+        shape as the per-prototype path. Check the packed layouts as well.
+        """
+        import numpy as np
+        if pack is None:
+            entries = [table[i] for i in prototypes]
+            inv = np.stack([t["inv"][rr] for t, rr in zip(entries, selected)])
+            n0 = np.stack([t["n0"] for t in entries])
+            n1 = np.stack([t["n1"] for t in entries])
+            d0 = np.stack([t["d0"] for t in entries])
+            d1 = np.stack([t["d1"] for t in entries])
+            single = np.stack([t["single"] for t in entries])
+        else:
+            edge_lanes = pack["edge_lanes"][prototypes]
+            indices = selected + pack["row_starts"][prototypes][:, None]
+            inv = pack["inv"][indices]
+            n0, n1, d0, d1, single, segments = pack["edges"][len(table[prototypes[0]]["d0"])]
+            n0, n1 = n0[edge_lanes], n1[edge_lanes]
+            d0, d1, single = d0[edge_lanes], d1[edge_lanes], single[edge_lanes]
+        n0, n1 = n0.swapaxes(-1, -2), n1.swapaxes(-1, -2)
+        if not inv.strides[-2:] == n0.strides[-2:] == n1.strides[-2:] == (8, 24):
+            return None
+        eye_l = inv[..., :3] @ e + inv[..., 3]
+        if eye_l.strides[-2:] != (24, 8):
+            return None
+        s0 = d0[:, None, :] - eye_l @ n0
+        s1 = d1[:, None, :] - eye_l @ n1
+        lane, r, c = np.nonzero(single[:, None, :] | ((s0 < 0) != (s1 < 0)))
+        if not len(lane):
+            return [b""] * len(prototypes)
+        if pack is None:
+            fwd = np.stack([t["fwd"][rr] for t, rr in zip(entries, selected)])
+            m = fwd[lane, r]
+            seg = np.stack([t["seg"] for t in entries])[lane, c]
+        else:
+            m = pack["fwd"][indices[lane, r]]
+            seg = segments[edge_lanes[lane], c]
+        if m.strides[-2:] != (8, 24) or seg.strides[-2:] != (24, 8):
+            return None
+        pts = np.einsum("nij,nkj->nki", m[:, :, :3], seg) + m[:, None, :, 3]
+        raw = pts.astype(np.float32).tobytes()
+        ends = (24 * np.bincount(lane, minlength=len(prototypes)).cumsum()).tolist()
+        return [raw[start:end] for start, end in zip([0, *ends], ends)]
+
+    def _instanced_silhouette_rows(self, t, e, rows) -> bytes:
         """One prototype's part of :meth:`_instanced_silhouettes`."""
         import numpy as np
-        if pl is not None:
-            n = pl[:, :3]
-            pick = np.where(n[:, None, :] >= 0.0, t["hi"][None], t["lo"][None])
-            keep = ((pick * n[:, None, :]).sum(axis=2)
-                    + pl[:, 3][:, None] >= 0.0).all(axis=0)
-        else:
-            keep = np.ones(len(t["fwd"]), bool)
-        if skip:
-            keep &= np.fromiter((id(g) not in skip for g in t["groups"]),
-                                bool, count=len(t["groups"]))
-        rows = np.flatnonzero(keep)
-        if not len(rows):
-            return
         ne = len(t["d0"])
         step = max(1, int(4_000_000 // max(ne, 1)))
+        out = []
         for a in range(0, len(rows), step):
             rr = rows[a:a + step]
             inv = t["inv"][rr]
@@ -2868,11 +3073,12 @@ class RenderMixin:
             r, c = np.nonzero(mask)
             if not len(r):
                 continue
-            m = t["fwd"][rr][r]                               # (N, 3, 4)
+            m = t["fwd"][rr[r]]                               # (N, 3, 4)
             seg = t["seg"][c]                                 # (N, 2, 3)
             pts = np.einsum("nij,nkj->nki", m[:, :, :3], seg) \
                 + m[:, None, :, 3]
             out.append(pts.astype(np.float32).tobytes())
+        return b"".join(out)
 
     def _instance_silhouette(self, g, eye, planes):
         """Silhouette bytes of a component placement, worked out on the

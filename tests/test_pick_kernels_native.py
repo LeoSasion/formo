@@ -33,6 +33,64 @@ needs_native = pytest.mark.skipif(
     mod is None or not hasattr(mod, "ray_boxes_meet")
     or not hasattr(mod, "edge_grid_near"),
     reason="native module not built")
+needs_marquee = pytest.mark.skipif(
+    not hasattr(mod, "marquee_box_sides"), reason="native marquee kernel not built")
+
+
+@needs_marquee
+@pytest.mark.parametrize("perspective", [False, True])
+def test_marquee_box_sides_match_numpy(perspective):
+    from core.camera import OrbitCamera
+
+    rng = np.random.default_rng(1261)
+    lo = rng.uniform(-9., 9., (65, 3))
+    bounds = np.column_stack((lo, lo + rng.uniform(0., 3., lo.shape)))
+    bounds[:5] = [[0., 0., 0., 1., 1., 1.], [-0., 0., -0., 0., -0., 0.],
+                  [np.nan, 0., 0., 1., 1., 1.], [-np.inf, 0., 0., np.inf, 1., 1.],
+                  [-1e308, 0., 0., 1e308, 1e308, 1.]]
+    transforms = rng.normal(size=(len(bounds), 16))
+    transforms[:5] = QMatrix4x4().data()
+    transforms[1, 12] = -0.
+    transforms[5, 5] = np.inf
+    cam = OrbitCamera()
+    cam.distance = 8.
+    cam.perspective = perspective
+    mvp = np.array((cam.projection_matrix() * cam.view_matrix()).data()).reshape(4, 4, order="F")
+    corners = np.stack([bounds[:, [x, y, z]] for x in (0, 3)
+                        for y in (1, 4) for z in (2, 5)], axis=1)
+    xf = transforms[:, None, :]
+    with np.errstate(all="ignore"):
+        world = (corners[..., :1] * xf[..., :3] + corners[..., 1:2] * xf[..., 4:7]
+                 + corners[..., 2:] * xf[..., 8:11] + xf[..., 12:15])
+        x, y, ok = (a.reshape(-1, 8) for a in sup._project_px_numpy(
+            world.reshape(-1, 3), mvp, 900, 640))
+
+    assert ok[0].all()
+    left, top, right, bottom = x[0].min(), y[0].min(), x[0].max(), y[0].max()
+    exact = (left, top, right, bottom)
+    tightened = (np.nextafter(left, np.inf), top, right, bottom)
+    for rect in (exact, tightened, (0., 0., 900., 640.), (np.nan, 0., 900., 640.)):
+        a, b, c, d = rect
+        inside = ((x >= a) & (x <= c) & (y >= b) & (y <= d)).all(axis=1)
+        outside = ((x < a).all(axis=1) | (x > c).all(axis=1)
+                   | (y < b).all(axis=1) | (y > d).all(axis=1))
+        expected = np.where(ok.all(axis=1), np.where(inside, 1, np.where(outside, -1, 0)), 0)
+        for local, xf, rows in ((bounds, transforms, slice(None)),
+                                (np.asfortranarray(bounds), transforms, slice(None)),
+                                (bounds[::-2], transforms[::-2], slice(None, None, -2))):
+            got = mod.marquee_box_sides(local, xf, mvp.ravel().tolist(), 900., 640., rect)
+            assert got.dtype == np.int8
+            np.testing.assert_array_equal(got, expected[rows])
+
+
+@needs_marquee
+def test_marquee_box_sides_validates_shapes():
+    args = (np.eye(4).ravel().tolist(), 900., 640., (0., 0., 900., 640.))
+    assert mod.marquee_box_sides(np.empty((0, 6)), np.empty((0, 16)), *args).shape == (0,)
+    for bounds_shape, transform_shape in (((0, 5), (0, 16)), ((1, 6), (1, 15)),
+                                          ((1, 6), (2, 16))):
+        with pytest.raises(ValueError, match="shape"):
+            mod.marquee_box_sides(np.empty(bounds_shape), np.empty(transform_shape), *args)
 
 
 # --- The span boxes a ray meets ----------------------------------------------

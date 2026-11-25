@@ -284,3 +284,17 @@ def test_push_pull_takes_its_extra_faces_with_one_read(reads):
     tool._take_extras(faces[0], scene)
     assert len(tool._extra_faces) == 79
     assert len(reads) == 1
+
+
+def test_stable_boundary_reuses_face_votes(monkeypatch):
+    mesh = _case_grid_shell(turned=(3,))()
+    inward = mesh.faces[3]
+    queried = []
+
+    def classify(face, *_args, **_kwargs):
+        queried.append(face)
+        return "inward" if face is inward else "outward"
+
+    monkeypatch.setattr(orient_mod, "_face_side_state", classify)
+    assert orient_outward(mesh) == [inward]
+    assert queried == mesh.faces
