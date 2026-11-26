@@ -17,7 +17,7 @@ def write_quality_pdf(html, path):
     writer.setPdfVersion(QPagedPaintDevice.PdfVersion_A1b)
     writer.setPageSize(QPageSize(QPageSize.A4))
     writer.setTitle("Model kalite kontrolü — EK-9")
-    writer.setCreator("IngeTrazo")
+    writer.setCreator("FORMO · 方墨")
     document = QTextDocument()
     document.setHtml(html)
     document.print_(writer)

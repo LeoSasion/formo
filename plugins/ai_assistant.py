@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""Asistente IA — model with AI from INSIDE IngeTrazo, in the side tray's
+"""Asistente IA — model with AI from INSIDE FORMO · 方墨, in the side tray's
 «AI» tab (Ctrl+Shift+A brings it forward, even when hidden).
 
 The user types what they want; the model answers in the user's language and acts by
@@ -104,7 +104,7 @@ def system_prompt(lang: str | None = None) -> str:
 #: modelling reference itself is shared with the MCP door (core.ai_recipes),
 #: so a new helper is taught once and both doors learn it.
 SYSTEM_PROMPT = "\n".join((
-    "Eres el asistente de modelado de IngeTrazo. " + ai_recipes.UNITS
+    "Eres el asistente de modelado de FORMO · 方墨. " + ai_recipes.UNITS
     + " Conversas breve y claro.",
     """
 Para ACTUAR sobre el modelo incluye EXACTAMENTE UN bloque ```python por \
@@ -686,7 +686,7 @@ class AsistentePanel(QWidget):
         env_vars = ai.ENV_KEYS.get(provider)
         if env_vars:
             hint += tr(" Or define {var} in the environment and restart "
-                       "IngeTrazo.", var=env_vars[0])
+                       "FORMO · 方墨.", var=env_vars[0])
         return hint
 
     @staticmethod

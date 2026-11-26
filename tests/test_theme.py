@@ -12,8 +12,8 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QPalette
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication, QLabel, QToolButton, QWidget
 
 _inst = QApplication.instance()
@@ -44,22 +44,21 @@ def test_mode_resolution():
     L, D, U = Qt.ColorScheme.Light, Qt.ColorScheme.Dark, Qt.ColorScheme.Unknown
     assert theme.is_dark(theme.SYSTEM, L) is False
     assert theme.is_dark(theme.SYSTEM, D) is True
-    # A desktop that says nothing keeps IngeTrazo's historic dark chrome.
+    # A desktop that says nothing keeps FORMO · 方墨's historic dark chrome.
     assert theme.is_dark(theme.SYSTEM, U) is True
     for scheme in (L, D, U):
         assert theme.is_dark(theme.LIGHT, scheme) is False
         assert theme.is_dark(theme.DARK, scheme) is True
 
 
-def test_dark_is_the_default(app):
-    # Marco, 2026-09-22: IngeTrazo opens dark; light or «same as the
-    # system» is the user's choice.
-    from PySide6.QtCore import QSettings
+def test_foldline_is_the_default(app):
     QSettings().remove("General/theme")
     QSettings().remove("general/theme")
-    assert theme.saved_theme() == theme.DARK
+    assert theme.saved_theme() == theme.FORMO
     theme.save_theme("sepia")
-    assert theme.saved_theme() == theme.DARK
+    assert theme.saved_theme() == theme.FORMO
+    assert not theme.apply_theme(app)
+    assert not _window_is_dark(app)
 
 
 def test_pinned_modes_set_the_palette(app):
@@ -124,17 +123,12 @@ def test_tagged_icons_are_redrawn_in_the_new_ink(app):
     host.close()
 
 
-def test_system_mode_follows_a_desktop_flip(app, monkeypatch):
-    theme.save_theme(theme.SYSTEM)
-    monkeypatch.setattr(theme, "_system_scheme",
-                        lambda _a: Qt.ColorScheme.Light)
+@pytest.mark.parametrize("mode", ["dark", "slate", "studio", "solarized", "campbell", "sand", "system"])
+def test_retired_theme_settings_fall_back_to_warm_white(app, mode):
+    QSettings().setValue("General/theme", mode)
+    assert theme.saved_theme() == theme.FORMO
     theme.apply_theme(app)
-    assert not _window_is_dark(app)
-    # The desktop goes dark: the follower re-applies the saved mode.
-    monkeypatch.setattr(theme, "_system_scheme",
-                        lambda _a: Qt.ColorScheme.Dark)
-    theme._follower.on_scheme(Qt.ColorScheme.Dark)
-    assert _window_is_dark(app)
+    assert app.palette().color(QPalette.Window) == QColor(theme.FORMO_LIGHT_COLOURS["window"])
 
 
 def test_a_pinned_mode_ignores_the_desktop(app, monkeypatch):
@@ -142,5 +136,5 @@ def test_a_pinned_mode_ignores_the_desktop(app, monkeypatch):
     theme.apply_theme(app)
     monkeypatch.setattr(theme, "_system_scheme",
                         lambda _a: Qt.ColorScheme.Dark)
-    theme._follower.on_scheme(Qt.ColorScheme.Dark)
+    theme.apply_theme(app)
     assert not _window_is_dark(app)

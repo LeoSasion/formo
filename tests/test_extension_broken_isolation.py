@@ -165,7 +165,7 @@ def test_a_load_failure_reaches_the_error_log(plugins, tmp_path, monkeypatch):
     monkeypatch.setattr(core.paths, "user_log_dir", lambda: tmp_path)
     (plugins / "broken.py").write_text("raise RuntimeError('boom 1152')\n")
     discover_plugins([plugins])
-    log = (tmp_path / "ingetrazo-errors.log").read_text(encoding="utf-8")
+    log = (tmp_path / "formo-errors.log").read_text(encoding="utf-8")
     assert "broken" in log and "boom 1152" in log and "Traceback" in log
 
 

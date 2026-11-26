@@ -116,7 +116,8 @@ NOW = 1_800_000_000.0
     ({"updates__last_check": NOW + 9e6}, True, {}, True),    # clock went back
     ({"updates__last_check": "bad"}, True, {}, True),
 ])
-def test_when_it_looks_at_start(store, frozen, env, looks):
+def test_when_it_looks_at_start(store, frozen, env, looks, monkeypatch):
+    monkeypatch.setattr(uc, "LATEST_API", "https://api.github.com/repos/example/formo/releases/latest")
     assert uc.should_check_at_start(Store(**store), now=NOW, frozen=frozen,
                                     environ=env) is looks
 

@@ -8,7 +8,7 @@ se reconocen en planta, alzado, lateral y perspectiva, y las escenas
 «Exterior», «Planta», «Alzado» y «Lateral» salen como pestañas bajo la
 vista nada más abrirla.
 
-Desde la carpeta de IngeTrazo, con su entorno activado:
+Desde la carpeta de FORMO · 方墨, con su entorno activado:
 
     python examples/pestanas-prueba.py
 

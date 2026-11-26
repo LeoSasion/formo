@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Every rooted entity names IngeTrazo as its owning application.
+"""Every rooted entity names FORMO · 方墨 as its owning application.
 
 IFC4 makes IfcRoot.OwnerHistory optional, yet an importer used to build
 analytical models stops with a null-instance assertion when a file has no
@@ -55,8 +55,8 @@ def test_every_rooted_entity_has_the_ingetrazo_owner_history(tmp_path):
     histories = model.by_type('IfcOwnerHistory')
     assert len(histories) == 1
     application = histories[0].OwningApplication
-    assert (application.ApplicationFullName, application.Version) == ('IngeTrazo', __version__)
-    assert application.ApplicationDeveloper.Name == 'IngeTrazo'
+    assert (application.ApplicationFullName, application.Version) == ('FORMO · 方墨', __version__)
+    assert application.ApplicationDeveloper.Name == 'FORMO · 方墨'
     assert histories[0].CreationDate > 0
     roots = model.by_type('IfcRoot')
     kinds = {root.is_a() for root in roots}

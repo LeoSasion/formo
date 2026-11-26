@@ -69,7 +69,7 @@ class Extension:
     #: 16 hex of the screenshot's SHA-256: a new one means a new picture
     #: under the same name, so the cached copy is fetched again.
     screenshot_sha: str | None = None
-    #: An extension that ships inside IngeTrazo (``examples/extensions``):
+    #: An extension that ships inside FORMO · 方墨 (``examples/extensions``):
     #: the local file or folder it installs from — nothing is downloaded.
     bundled: str | None = None
     #: Local package selected from a user-added source.
@@ -271,7 +271,7 @@ def load_extension_sources() -> list[dict[str, str]]:
     try:
         entries = json.loads(raw)
     except (TypeError, ValueError):
-        logging.getLogger("ingetrazo.extensions").warning(
+        logging.getLogger("formo.extensions").warning(
             "invalid saved extension sources")
         return []
     if not isinstance(entries, list):
@@ -464,7 +464,7 @@ def _load_custom_source(source: dict[str, str]) -> list[Extension]:
                     key=lambda path: path.name.casefold(),
                     reverse=True)
             except OSError as exc:
-                logging.getLogger("ingetrazo.extensions").warning(
+                logging.getLogger("formo.extensions").warning(
                     "could not scan local extension folder %s: %s",
                     folder, exc)
                 continue
@@ -486,7 +486,7 @@ def _load_custom_source(source: dict[str, str]) -> list[Extension]:
         try:
             extensions.append(_local_extension(path, name))
         except (ExtensionManagerError, OSError, ValueError) as exc:
-            logging.getLogger("ingetrazo.extensions").warning(
+            logging.getLogger("formo.extensions").warning(
                 "skipping local extension %s: %s", path, exc)
     if not extensions:
         raise ExtensionManagerError(
@@ -506,11 +506,11 @@ def load_cached_catalog() -> CatalogSnapshot | None:
     except FileNotFoundError:
         return None
     except (OSError, UnicodeError, ValueError) as exc:
-        logging.getLogger("ingetrazo.extensions").warning(
+        logging.getLogger("formo.extensions").warning(
             "could not read extension catalog cache %s: %s", path, exc)
         return None
     if not isinstance(data, dict):
-        logging.getLogger("ingetrazo.extensions").warning(
+        logging.getLogger("formo.extensions").warning(
             "invalid extension catalog cache at %s", path)
         return None
     catalog_data = data.get("catalog")
@@ -519,7 +519,7 @@ def load_cached_catalog() -> CatalogSnapshot | None:
     if (not isinstance(catalog_data, dict)
             or not isinstance(reviewed_data, str)
             or not isinstance(fetched_at, str)):
-        logging.getLogger("ingetrazo.extensions").warning(
+        logging.getLogger("formo.extensions").warning(
             "incomplete extension catalog cache at %s", path)
         return None
     try:
@@ -527,7 +527,7 @@ def load_cached_catalog() -> CatalogSnapshot | None:
             json.dumps(catalog_data).encode("utf-8"),
             reviewed_data.encode("utf-8"), fetched_at, True)
     except ExtensionManagerError as exc:
-        logging.getLogger("ingetrazo.extensions").warning(
+        logging.getLogger("formo.extensions").warning(
             "invalid extension catalog cache %s: %s", path, exc)
         return None
 
@@ -563,7 +563,7 @@ def refresh_catalog(
                     timespec="seconds"), True)
             official_error = str(exc)
         else:
-            logging.getLogger("ingetrazo.extensions").info(
+            logging.getLogger("formo.extensions").info(
                 "using cached extension catalog after refresh failed: %s",
                 exc)
             snapshot = cached
@@ -579,13 +579,13 @@ def refresh_catalog(
             }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             temporary.replace(path)
         except OSError:
-            logging.getLogger("ingetrazo.extensions").warning(
+            logging.getLogger("formo.extensions").warning(
                 "could not cache extension catalog at %s", path,
                 exc_info=True)
 
     extensions = list(snapshot.extensions)
     known = {extension.id for extension in extensions}
-    errors = ([f"IngeTrazo catalog: {official_error}"]
+    errors = ([f"FORMO · 方墨 catalog: {official_error}"]
               if official_error else [])
     if sources:
         with ThreadPoolExecutor(max_workers=min(4, len(sources))) as executor:
@@ -602,7 +602,7 @@ def refresh_catalog(
     for source, source_extensions, error in results:
         if error is not None:
             errors.append(f"{source['name']}: {error}")
-            logging.getLogger("ingetrazo.extensions").warning(
+            logging.getLogger("formo.extensions").warning(
                 "could not load extension source %s: %s",
                 source["name"], error)
             continue
@@ -685,7 +685,7 @@ def extension_startup_state() -> dict[str, dict]:
     except FileNotFoundError:
         return {}
     except OSError:
-        logging.getLogger("ingetrazo.extensions").warning(
+        logging.getLogger("formo.extensions").warning(
             "could not read installed extensions at startup: %s",
             root, exc_info=True)
         return {}
@@ -736,7 +736,7 @@ def uninstall_extension(ident: str) -> None:
     target, managed = _managed_target(ident)
     if not target.exists() or not managed or not target.is_dir():
         raise ExtensionManagerError(
-            f"{ident!r} is not an installed extension managed by IngeTrazo.")
+            f"{ident!r} is not an installed extension managed by FORMO · 方墨.")
     shutil.rmtree(target)
 
 
@@ -883,7 +883,7 @@ def _example_screenshot(path: Path) -> str | None:
 
 def _bundle_digest(path: Path) -> str:
     """SHA-256 of a bundled extension: the file, or every file of the
-    package in a fixed order — it changes when an update of IngeTrazo
+    package in a fixed order — it changes when an update of FORMO · 方墨
     brings a new version, so the manager offers to update the copy."""
     h = hashlib.sha256()
     if path.is_file():
@@ -899,7 +899,7 @@ def _bundle_digest(path: Path) -> str:
 
 
 def bundled_extensions() -> list[Extension]:
-    """The extensions shipped with IngeTrazo, as manager entries: installed
+    """The extensions shipped with FORMO · 方墨, as manager entries: installed
     from the local copy, managed like a catalog one from then on (update,
     disable, uninstall). A catalog entry with the same id wins over it."""
     from core.i18n import current_language, tr
@@ -913,7 +913,7 @@ def bundled_extensions() -> list[Extension]:
         except OSError:
             continue
         out.append(Extension(
-            id=ident, version=__version__, author="IngeTrazo", license="",
+            id=ident, version=__version__, author="FORMO · 方墨", license="",
             repository="", download="", sha256=digest,
             minimum_version=__version__, name={"en": title},
             summary={"en": tagline, lang: tr(tagline)}, tags=(),
@@ -994,7 +994,7 @@ def replace_hand_installed(extension: Extension,
             try:
                 aside.replace(original)
             except OSError:
-                logging.getLogger("ingetrazo.extensions").warning(
+                logging.getLogger("formo.extensions").warning(
                     "could not put back %s as %s", aside, original,
                     exc_info=True)
         raise
@@ -1016,7 +1016,7 @@ def install_extension(extension: Extension,
     bytes; they are still checked against the catalog checksum."""
     if not compatible_with_current(extension):
         raise ExtensionManagerError(
-            f"{extension.id!r} requires IngeTrazo "
+            f"{extension.id!r} requires FORMO · 方墨 "
             f"{extension.minimum_version} or later.")
     target, managed = _managed_target(extension.id)
     if not managed:
@@ -1119,7 +1119,7 @@ def install_extension(extension: Extension,
             try:
                 shutil.rmtree(backup)
             except OSError:
-                logging.getLogger("ingetrazo.extensions").warning(
+                logging.getLogger("formo.extensions").warning(
                     "could not remove replaced extension backup %s",
                     backup, exc_info=True)
     except Exception:

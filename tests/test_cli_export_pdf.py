@@ -1,4 +1,4 @@
-"""The window-less command line: ``ingetrazo -i Casa.igz -p [-o Casa.pdf]``."""
+"""The window-less command line: ``formo -i Casa.igz -p [-o Casa.pdf]``."""
 from pathlib import Path
 
 import pytest

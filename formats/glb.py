@@ -19,6 +19,8 @@ Not supported: Draco-compressed meshes (clear error), skinning/animation
 """
 from __future__ import annotations
 
+from core.branding import APP_NAME, LEGACY_APP_NAME
+
 import base64
 import hashlib
 import json
@@ -468,7 +470,7 @@ def _load_glb_inner(scene, path, progress=None):
     batches, js = read_triangles(Path(path))
     # Our own files are in metres, as glTF says: guessing would shrink a
     # model wider than 40 m to inches (a 18 m² layout read back as 0.012).
-    ours = (js.get("asset", {}) or {}).get("generator") == "IngeTrazo"
+    ours = (js.get("asset", {}) or {}).get("generator") in (APP_NAME, LEGACY_APP_NAME)
     s = 1.0 if ours else _guess_scale(batches)
     if s != 1.0:
         batches = [(tris * s, uvs, r) for tris, uvs, r in batches]

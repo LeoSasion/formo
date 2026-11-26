@@ -11,7 +11,7 @@ move of a Line (a city of 225 boxes, 21-11): every edge asked every time,
 almost all of them to be turned down.
 
 :class:`EdgeBatch` holds the edges of ONE search as float32 arrays, and the
-engine (``ingetrazo_core``: ``qt_px_near``, ``snap_ext_maybe``,
+engine (``formo_core``: ``qt_px_near``, ``snap_ext_maybe``,
 ``snap_on_segment``, ``snap_line_hits``, ``snap_feet_near``) repeats each
 pass's tests — QVector3D's float32 operations, ``QMatrix4x4.map`` and the
 Python float arithmetic after them, in their order — to tell which edges

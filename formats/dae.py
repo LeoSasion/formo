@@ -21,6 +21,8 @@ Like the OBJ importer, triangles are fused back into clean editable polygons
 """
 from __future__ import annotations
 
+from core.branding import APP_NAME, LEGACY_APP_NAME
+
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -121,8 +123,8 @@ def _xml_escape(s: str) -> str:
 
 
 #: Marks a file written by :func:`save_dae`, whose node tree maps one to one
-#: onto IngeTrazo's groups and components (see :func:`_load_structured`).
-_STRUCTURED_PROFILE = "IngeTrazo"
+#: onto FORMO · 方墨's groups and components (see :func:`_load_structured`).
+_STRUCTURED_PROFILE = APP_NAME
 
 
 def _ncname(text: str) -> str:
@@ -163,7 +165,7 @@ def _matrix_text(m) -> str:
     return " ".join(f"{c:.9g}" for c in rows)
 
 
-def save_dae(scene, path, project_name: str = "IngeTrazo model") -> None:
+def save_dae(scene, path, project_name: str = "FORMO · 方墨 model") -> None:
     """Write the scene as a COLLADA (``.dae``) file at ``path``, with its
     texture images copied next to it.
 
@@ -181,7 +183,7 @@ def save_dae(scene, path, project_name: str = "IngeTrazo model") -> None:
       without triangulation diagonals; a face with holes (which polylist
       cannot hold) or a concave one (which many readers fan-triangulate
       wrongly) goes out as triangles, and an importer's «merge coplanar faces»
-      option — or IngeTrazo's own importer — welds it back;
+      option — or FORMO · 方墨's own importer — welds it back;
     - edges that bound no face (lines drawn on their own) go as ``<lines>``;
     - materials keep their registry name (``Concreto_visto``), colour and
       texture (the image is copied beside the ``.dae``: send both).
@@ -378,13 +380,13 @@ def save_dae(scene, path, project_name: str = "IngeTrazo model") -> None:
                        f'<input semantic="VERTEX" source="#{gid}-vtx" offset="0"/>'
                        "<p>" + " ".join(map(str, lines)) + "</p></lines>")
         # Which edges are soft (smoothed): other importers re-smooth on their own;
-        # IngeTrazo's importer restores them exactly from here.
+        # FORMO · 方墨's importer restores them exactly from here.
         soft_idx = [(pidx.get((round(a.x(), 6), round(a.y(), 6), round(a.z(), 6))),
                      pidx.get((round(b.x(), 6), round(b.y(), 6), round(b.z(), 6))))
                     for a, b in soft]
         soft_idx = [f"{i} {j}" for i, j in soft_idx if i is not None and j is not None]
         # How many consecutive triangles make each original face, per
-        # material: IngeTrazo's importer rebuilds those faces exactly.
+        # material: FORMO · 方墨's importer rebuilds those faces exactly.
         runs = [(mat_index[k], sl["runs"]) for k, sl in prims.items() if sl["runs"]]
         if soft_idx or runs:
             out.append(f'<extra><technique profile="{_STRUCTURED_PROFILE}">'
@@ -443,7 +445,7 @@ def save_dae(scene, path, project_name: str = "IngeTrazo model") -> None:
     def extra(name, layer, billboard=None) -> str:
         """The exact name and tag, which the schema-safe attributes mangle,
         and whether a group turns to face the camera (other programs get it as
-        it stands), for IngeTrazo's importer (other readers skip <extra>)."""
+        it stands), for FORMO · 方墨's importer (other readers skip <extra>)."""
         return (f'<extra><technique profile="{_STRUCTURED_PROFILE}">'
                 f"<name>{_xml_escape(str(name))}</name>"
                 + (f"<layer>{_xml_escape(str(layer))}</layer>" if layer else "")
@@ -494,7 +496,7 @@ def save_dae(scene, path, project_name: str = "IngeTrazo model") -> None:
     out.append('<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" '
                'version="1.4.1">')
     out.append("<asset>")
-    out.append("<contributor><authoring_tool>IngeTrazo</authoring_tool>"
+    out.append("<contributor><authoring_tool>FORMO · 方墨</authoring_tool>"
                "</contributor>")
     out.append(f"<created>{now}</created><modified>{now}</modified>")
     geo = geolocation(scene)
@@ -1585,11 +1587,11 @@ def _adopt_geolocation(scene, root) -> None:
 
 
 def _own_extra(el, tag: str):
-    """Text of ``<extra><technique profile="IngeTrazo"><tag>`` directly
+    """Text of ``<extra><technique profile="FORMO · 方墨"><tag>`` directly
     under ``el``, or ``None``."""
     for ex in el.findall(f"{_NS}extra"):
         for tq in ex.findall(f"{_NS}technique"):
-            if tq.get("profile") == _STRUCTURED_PROFILE:
+            if tq.get("profile") in (_STRUCTURED_PROFILE, LEGACY_APP_NAME):
                 found = tq.find(f"{_NS}{tag}")
                 if found is not None:
                     return found.text or ""
@@ -1651,7 +1653,7 @@ def _load_structured(scene, dae: _Dae, root, tick) -> None:
         runs: dict = {}
         for ex in mesh_el.findall(f"{_NS}extra"):
             for tq in ex.findall(f"{_NS}technique"):
-                if tq.get("profile") == _STRUCTURED_PROFILE:
+                if tq.get("profile") in (_STRUCTURED_PROFILE, LEGACY_APP_NAME):
                     for fe in tq.findall(f"{_NS}faces"):
                         runs[fe.get("material")] = _ints(fe.text or "")
         for prim in mesh_el:

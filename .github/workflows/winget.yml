@@ -34,8 +34,8 @@ jobs:
         # open PRs as a maintainer, so a moved tag must not change the code.
         uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
         with:
-          identifier: Ingelibre.IngeTrazo
+          identifier: LeoSasion.FORMO
           release-tag: ${{ inputs.release-tag }}
-          # Only the installer: the portable zip's ingetrazo.exe is not one.
-          installers-regex: 'ingetrazo-setup-v.*\.exe$'
+          # Only the installer: the portable zip's formo.exe is not one.
+          installers-regex: 'formo-setup-v.*\.exe$'
           token: ${{ secrets.WINGET_TOKEN }}

@@ -3,8 +3,8 @@
 """The AI bridge's named tools (Marco, 19-11): an agent whose client does
 not allow ``run_python`` works through tools with a name and a schema —
 each one tried here through the REAL bridge on a free port, the way
-``scripts/ingetrazo_mcp.py`` talks to it; what changes the document is one
-undo step; errors say what went wrong; and ``ingetrazo --server`` runs it
+``scripts/formo_mcp.py`` talks to it; what changes the document is one
+undo step; errors say what went wrong; and ``formo --server`` runs it
 all without a window."""
 from __future__ import annotations
 
@@ -94,7 +94,7 @@ def _err(bridge, tool, args=None) -> str:
 
 def _mcp_module():
     spec = importlib.util.spec_from_file_location(
-        "_mcp_named_tools", ROOT / "scripts" / "ingetrazo_mcp.py")
+        "_mcp_named_tools", ROOT / "scripts" / "formo_mcp.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -560,7 +560,7 @@ def test_a_web_page_cannot_reach_the_named_tools_either(env, tmp_path):
     assert not target.exists()
 
 
-# ---- ingetrazo --server --------------------------------------------------------
+# ---- formo --server --------------------------------------------------------
 
 @pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM is POSIX")
 def test_the_server_mode_answers_and_ends_on_sigterm(tmp_path):

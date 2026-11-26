@@ -87,7 +87,7 @@ def test_one_picture_on_two_sheets_is_stored_once(tmp_path):
 def test_a_picture_whose_file_is_gone_keeps_its_path(tmp_path):
     """Nothing to pack: the reference stays, so the document is no worse
     than before — and the picture shows again once the file is back."""
-    gone = r"C:\Users\Admin\AppData\Local\IngeTrazo\textures\x.png"
+    gone = r"C:\Users\Admin\AppData\Local\FORMO · 方墨\textures\x.png"
     scene = Scene()
     sheet = Composicion(name="L-03")
     sheet.images.append(ImagenItem(path=gone))

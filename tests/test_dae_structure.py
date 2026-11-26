@@ -1,5 +1,5 @@
 """COLLADA export keeps the model's structure (groups, components, tags) and
-IngeTrazo reads its own .dae back as it was."""
+FORMO · 方墨 reads its own .dae back as it was."""
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET

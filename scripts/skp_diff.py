@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""Differential validation harness for IngeTrazo's .skp reader.
+"""Differential validation harness for FORMO · 方墨's .skp reader.
 
 Ground truth is a COLLADA file **exported from the original program** by
 whoever owns the model (File ▸ Export ▸ 3D Model ▸ .dae), placed next to
 the .skp or given with ``--dae``. The harness loads it into a headless
-``Scene``, loads the .skp through IngeTrazo's own reader
+``Scene``, loads the .skp through FORMO · 方墨's own reader
 (``formats/skp.py``), and diffs structural fingerprints (counts, bbox,
 materials, groups).
 
@@ -155,7 +155,7 @@ def load_candidate(skp: Path):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Diff a .skp: a reference "
-                                             "COLLADA export vs IngeTrazo's reader.")
+                                             "COLLADA export vs FORMO · 方墨's reader.")
     ap.add_argument("skp", type=Path, help="path to the .skp file")
     ap.add_argument("--dae", type=Path, default=None,
                     help="a COLLADA export of it (default: next to the .skp)")

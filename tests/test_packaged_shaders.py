@@ -16,7 +16,7 @@ def _shaders():
 
 
 def test_the_spec_packages_every_shader():
-    spec = (ROOT / "ingetrazo.spec").read_text(encoding="utf-8")
+    spec = (ROOT / "formo.spec").read_text(encoding="utf-8")
     globs = re.findall(r"\('resources/shaders/([^']+)',", spec)
     missing = {n for n in _shaders() if not any(fnmatch(n, g) for g in globs)}
     assert not missing

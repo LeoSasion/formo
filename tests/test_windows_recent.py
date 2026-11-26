@@ -30,7 +30,7 @@ def test_missing_or_unsupported_files_are_ignored(monkeypatch, tmp_path, name):
 
 def test_frozen_command_quotes_unicode_document(monkeypatch, tmp_path):
     monkeypatch.setattr(shell.sys, "frozen", True, raising=False)
-    monkeypatch.setattr(shell.sys, "executable", r"C:\Program Files\IngeTrazo\ingetrazo.exe")
+    monkeypatch.setattr(shell.sys, "executable", r"C:\Program Files\FORMO · 方墨\formo.exe")
     path = tmp_path / "house café 模型.igz"
     executable, arguments = shell._launch_command(path)
     assert executable == shell.sys.executable

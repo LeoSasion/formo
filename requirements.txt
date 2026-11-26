@@ -1,4 +1,4 @@
-# IngeTrazo runtime + dev dependencies.
+# FORMO · 方墨 runtime + dev dependencies.
 #
 # Deliberately minimal: the engine runs on PySide6 alone (Qt's bundled OpenGL
 # for rendering, QtGui's QMatrix4x4/QVector3D for math, the stdlib `array` for

@@ -86,6 +86,7 @@ class Style:
     # both — see ``effective_back_color``.
     back_color: tuple | None = None
     background: tuple = (0.90, 0.91, 0.92)
+    ground_grid: bool = False
     sky: bool = True
     # The sky/horizon/ground backdrop tones (drawn when ``sky`` is on; with it
     # off the flat ``background`` shows instead). ``None`` keeps the exact
@@ -188,7 +189,7 @@ class Style:
                     "edge_color_mode": "same", "material_transparency": True,
                     "transparency_quality": "faster", "xray_opacity": 60,
                     "ground": None, "ground_transparency": 0,
-                    "ground_from_below": True, "show_guides": True,
+                    "ground_from_below": True, "ground_grid": False, "show_guides": True,
                     "section_cut_width": 2.5}
         for attr, default in defaults.items():
             value = getattr(self, attr)
@@ -253,6 +254,7 @@ class Style:
             ground=(bool(raw["ground"]) if raw.get("ground") is not None else None),
             ground_transparency=_pixel_value(raw.get("ground_transparency"), 0, (0, 100)),
             ground_from_below=bool(raw.get("ground_from_below", True)),
+            ground_grid=bool(raw.get("ground_grid", False)),
             watermarks=load_watermarks(raw.get("watermarks")),
             watermarks_visible=bool(raw.get("watermarks_visible", True)),
             modeling_colors=load_modeling_colors(raw.get("modeling_colors")),

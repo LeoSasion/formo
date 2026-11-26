@@ -4784,7 +4784,7 @@ class _CotaGhostItem(QGraphicsItem):
 
 
 #: What the «Views and sheets» panel drags: scene names, one per line.
-SCENE_MIME = "application/x-ingetrazo-scene"
+SCENE_MIME = "application/x-formo-scene"
 
 
 class ComposerCanvasView(QGraphicsView):
@@ -6274,7 +6274,7 @@ class ComposerCanvasView(QGraphicsView):
 
 # ── The window ──────────────────────────────────────────────────────────────
 #: A side-panel tab dragged out of its bar: the key of its page.
-TAB_MIME = "application/x-ingetrazo-composer-tab"
+TAB_MIME = "application/x-formo-composer-tab"
 
 
 class _PanelTabBar(QTabBar):
@@ -10519,7 +10519,7 @@ class ComposerWindow(QMainWindow):
         from pathlib import Path
         from PySide6.QtCore import QStandardPaths
         base = (QStandardPaths.writableLocation(QStandardPaths.AppDataLocation)
-                or str(Path.home() / ".ingetrazo"))
+                or str(Path.home() / ".formo"))
         d = Path(base) / "plantillas"
         d.mkdir(parents=True, exist_ok=True)
         return d
@@ -11775,7 +11775,7 @@ class ComposerWindow(QMainWindow):
             try:
                 items = list(fn(scene, sheet) or ())
             except Exception:  # noqa: BLE001 — a plugin never breaks a sheet
-                logging.getLogger("ingetrazo.plugins").exception(
+                logging.getLogger("formo.plugins").exception(
                     "extension sheet annotations %r failed; removed", fn)
                 try:
                     self._window._ext_sheet_annots.remove(fn)
@@ -12737,7 +12737,7 @@ class ComposerWindow(QMainWindow):
         from pathlib import Path
         from PySide6.QtCore import QStandardPaths
         base = (QStandardPaths.writableLocation(QStandardPaths.AppDataLocation)
-                or str(Path.home() / ".ingetrazo"))
+                or str(Path.home() / ".formo"))
         d = Path(base) / "cajetines"
         d.mkdir(parents=True, exist_ok=True)
         return d
@@ -15586,7 +15586,7 @@ class ComposerWindow(QMainWindow):
         if mod is None:
             QMessageBox.information(
                 self, tr("Print preview"),
-                tr("This build of IngeTrazo has no printing support "
+                tr("This build of FORMO · 方墨 has no printing support "
                    "(Qt's print module is missing), so the sheet cannot "
                    "be previewed or printed from here.\n\nExport PDF "
                    "gives you the same sheet, at its exact paper size, "
@@ -15619,7 +15619,7 @@ class ComposerWindow(QMainWindow):
             from PySide6.QtGui import QPagedPaintDevice
             writer.setPdfVersion(QPagedPaintDevice.PdfVersion_A1b)
             writer.setTitle(self.comp.name)
-            writer.setCreator("IngeTrazo")
+            writer.setCreator("FORMO · 方墨")
         writer.setPageSize(QPageSize(getattr(QPageSize, self.comp.paper)))
         if self.comp.landscape:
             writer.setPageOrientation(QPageLayout.Landscape)
@@ -15709,7 +15709,7 @@ class ComposerWindow(QMainWindow):
         if mod is None and printer is None:
             QMessageBox.information(
                 parent or self, tr("Print all…"),
-                tr("This build of IngeTrazo has no printing support "
+                tr("This build of FORMO · 方墨 has no printing support "
                    "(Qt's print module is missing), so the sheets cannot "
                    "be printed from here.\n\nExport all (PDF) gives you "
                    "the same sheets, each at its exact paper size, ready "

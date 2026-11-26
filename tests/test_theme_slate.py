@@ -39,13 +39,13 @@ def app():
     theme.apply_theme(a, theme.DARK)
 
 
-def test_slate_is_a_dark_theme_that_can_be_saved(app):
-    assert theme.SLATE in theme.THEMES
+def test_legacy_slate_is_dark_and_no_longer_saved(app):
+    assert theme.SLATE not in theme.THEMES
     for scheme in (Qt.ColorScheme.Light, Qt.ColorScheme.Dark,
                    Qt.ColorScheme.Unknown):
         assert theme.is_dark(theme.SLATE, scheme) is True
     theme.save_theme(theme.SLATE)
-    assert theme.saved_theme() == theme.SLATE
+    assert theme.saved_theme() == theme.FORMO
 
 
 def test_slate_sets_its_palette_and_sheet(app):
@@ -61,19 +61,18 @@ def test_slate_sets_its_palette_and_sheet(app):
 
 
 @pytest.mark.parametrize("mode", [theme.DARK, theme.LIGHT])
-def test_leaving_slate_clears_the_sheet(app, mode):
+def test_leaving_slate_replaces_the_sheet(app, mode):
     theme.apply_theme(app, theme.SLATE)
     assert "QPushButton" in app.styleSheet()
     theme.apply_theme(app, mode)
-    assert app.styleSheet() == ""
+    assert app.styleSheet() == theme.app_sheet(mode)
 
 
-@pytest.mark.parametrize("mode", [theme.DARK, theme.LIGHT])
-def test_dark_and_light_keep_no_app_sheet(app, mode):
+def test_dark_keeps_no_app_sheet(app):
     """Round 6: with any app stylesheet — even only the grip — Qt on
     Windows painted the active tool in the desktop's accent (light blue in
     Dark, blue in Light). The grip is drawn by the style instead."""
-    theme.apply_theme(app, mode)
+    theme.apply_theme(app, theme.DARK)
     assert app.styleSheet() == ""
     assert isinstance(app.style(), theme.ChromeStyle)
 
@@ -241,7 +240,7 @@ def test_the_active_tool_is_not_painted_in_the_accent():
 
 def test_panel_tabs_keep_ingetrazo_s_own_look():
     # Rounds 2-4: flat names read as one tab, boxes looked too far apart;
-    # the user chose IngeTrazo's original tabs, only recoloured.
+    # the user chose FORMO · 方墨's original tabs, only recoloured.
     assert "QTabBar" not in theme.slate_sheet()
 
 
@@ -286,7 +285,7 @@ def test_neutral_accents_are_offered():
 @pytest.mark.parametrize("mode", [theme.DARK, theme.LIGHT, theme.SLATE])
 def test_the_active_tool_is_only_a_thin_outline(app, mode):
     """Round 12: the active tool is a thin quiet outline with nothing
-    inside, as IngeTrazo always had it (a fill, round 7, was too loud)."""
+    inside, as FORMO · 方墨 always had it (a fill, round 7, was too loud)."""
     from views.icons import tool_icon
     theme.apply_theme(app, mode)
     win = QMainWindow()

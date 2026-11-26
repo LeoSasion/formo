@@ -1,6 +1,6 @@
 # Production-oriented API consumer: OpenTrace BIM
 
-[OpenTrace BIM](https://github.com/lelopes05/ingetrazo-parametric-architecture) is an actively developed parametric architecture/BIM toolkit for IngeTrazo and the first production-oriented consumer driving the requirements of this Resource / Library API proposal.
+[OpenTrace BIM](https://github.com/lelopes05/ingetrazo-parametric-architecture) is an actively developed parametric architecture/BIM toolkit for FORMO · 方墨 and the first production-oriented consumer driving the requirements of this Resource / Library API proposal.
 
 It is deliberately more demanding than a minimal API demo. The current user-tested toolkit already includes straight and curved parametric walls, hosted openings including curved walls, multilayer wall and slab assemblies, editable slabs and slab openings, parametric columns and beams, reusable Complex Profiles, level anchoring, contextual editing and persistence inside `.igz` documents.
 
@@ -8,7 +8,7 @@ A companion Layer Combinations module already manages named layer combinations, 
 
 ## Why this matters to the generic API
 
-OpenTrace BIM needs reusable architectural resources without moving architecture-specific semantics into IngeTrazo core. Examples include:
+OpenTrace BIM needs reusable architectural resources without moving architecture-specific semantics into FORMO · 方墨 core. Examples include:
 
 - wall and slab construction assemblies;
 - complete element presets;

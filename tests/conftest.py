@@ -19,16 +19,16 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # data (the manager's screenshot cache). Set before anything reads it.
 import tempfile  # noqa: E402
 
-_data_dir = tempfile.mkdtemp(prefix="ingetrazo-tests-data-")
+_data_dir = tempfile.mkdtemp(prefix="formo-tests-data-")
 os.environ["XDG_DATA_HOME"] = _data_dir
 if sys.platform == "win32":
     os.environ["APPDATA"] = _data_dir
     # core.paths.user_log_dir reads it: without this every test that rolls
     # a command back wrote its traceback into the developer's real
-    # %LOCALAPPDATA%\IngeTrazo\ingetrazo-errors.log (ronda Windows 0.5.9).
+    # %LOCALAPPDATA%\FORMO · 方墨\formo-errors.log (ronda Windows 0.5.9).
     os.environ["LOCALAPPDATA"] = _data_dir
 # «My Library» (core.user_library) reads the developer's own folders of
-# components — Documents\IngeTrazo\Components by default. Every window the
+# components — Documents\FORMO\Components by default. Every window the
 # suite builds reads an empty one of its own instead.
 os.environ["INGETRAZO_USER_LIBRARY"] = os.path.join(_data_dir, "my-library")
 
@@ -82,7 +82,7 @@ import tempfile  # noqa: E402
 
 from PySide6.QtCore import QSettings  # noqa: E402
 
-_settings_dir = tempfile.mkdtemp(prefix="ingetrazo-tests-settings-")
+_settings_dir = tempfile.mkdtemp(prefix="formo-tests-settings-")
 QSettings.setDefaultFormat(QSettings.IniFormat)
 for scope in (QSettings.UserScope, QSettings.SystemScope):
     QSettings.setPath(QSettings.IniFormat, scope, _settings_dir)
@@ -131,11 +131,13 @@ def pytest_unconfigure(config):
     and destroying them all at exit, in whatever order Python picks, is
     not something the app ever does: the public CI of 0.5.8 passed every
     test and then two batches segfaulted on exit («shared QObject was
-    deleted directly»). Everything is reported by now; the status is
-    pytest's own."""
+    deleted directly»). Use the app's exit path so Windows also skips DLL
+    teardown. Everything is reported by now; the status is pytest's own."""
+    from core.process_exit import exit_process
+
     sys.stdout.flush()
     sys.stderr.flush()
-    os._exit(_exit_status[0])
+    exit_process(_exit_status[0])
 
 
 @pytest.fixture(autouse=True, scope="session")

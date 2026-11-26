@@ -28,7 +28,7 @@ if sys.platform != "win32":
 ROOT = Path(__file__).resolve().parents[1]
 DLL = Path(os.environ.get(
     "INGETRAZO_THUMBNAIL_DLL",
-    ROOT / "installer" / "thumbnail" / "build" / "ingetrazo-thumbnail.dll"))
+    ROOT / "installer" / "thumbnail" / "build" / "formo-thumbnail.dll"))
 if not DLL.is_file():
     pytest.skip(f"not built: {DLL} (installer\\thumbnail\\build.cmd)",
                 allow_module_level=True)

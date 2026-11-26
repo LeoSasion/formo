@@ -32,7 +32,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 # Never the user's own settings (see bench_session.py).
-_tmp = tempfile.mkdtemp(prefix="ingetrazo-bench-engine-")
+_tmp = tempfile.mkdtemp(prefix="formo-bench-engine-")
 os.environ["XDG_DATA_HOME"] = _tmp
 
 from PySide6.QtCore import QSettings  # noqa: E402

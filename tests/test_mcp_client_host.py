@@ -25,7 +25,7 @@ def _client(monkeypatch, **env):
     for key, value in env.items():
         monkeypatch.setenv(key, str(value))
     spec = importlib.util.spec_from_file_location(
-        "_mcp_client_under_test", ROOT / "scripts" / "ingetrazo_mcp.py")
+        "_mcp_client_under_test", ROOT / "scripts" / "formo_mcp.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -47,7 +47,7 @@ class Endpoint:
             "pid": 123,
             "name": "same.igz",
             "path": f"/{instance_id}/same.igz",
-            "title": "same.igz — IngeTrazo",
+            "title": "same.igz — FORMO · 方墨",
             "dirty": False,
             "revision": 0,
         }
@@ -328,7 +328,7 @@ def test_stdio_preserves_initialize_notifications_and_json_rpc(monkeypatch):
     # PR #463: a client that names no revision gets the newest one.
     assert initialize["protocolVersion"] == module.PROTOCOLS[0]
     assert initialize["capabilities"] == {"tools": {}}
-    assert initialize["serverInfo"]["name"] == "ingetrazo"
+    assert initialize["serverInfo"]["name"] == "formo"
     assert "list_documents" in initialize["instructions"]
     assert responses[1]["result"] == {}
     assert json.loads(_text(responses[2]["result"])) == {"documents": []}

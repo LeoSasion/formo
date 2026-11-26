@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""``ingetrazo_mcp.py --headless --open …``: one command for the MCP client.
-The server starts a window-less IngeTrazo of its own, serves it, and ends
-with that IngeTrazo's exit code."""
+"""``formo_mcp.py --headless --open …``: one command for the MCP client.
+The server starts a window-less FORMO · 方墨 of its own, serves it, and ends
+with that FORMO · 方墨's exit code."""
 from __future__ import annotations
 
 import json
@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts" / "ingetrazo_mcp.py"
+SCRIPT = ROOT / "scripts" / "formo_mcp.py"
 EXAMPLE = ROOT / "examples" / "capas-prueba.igz"
 
 
@@ -37,7 +37,7 @@ def _rpc(proc, n, method, params=None) -> dict:
 
 def _tool(proc, n, name, **args) -> dict:
     if name != "list_documents" and "document_id" not in args:
-        # #892: the agent names the document; the server's own IngeTrazo
+        # #892: the agent names the document; the server's own FORMO · 方墨
         # has exactly one.
         listed = json.loads(_text(_tool(proc, 1000 + n, "list_documents")))
         args["document_id"] = listed["documents"][0]["document_id"]
@@ -63,7 +63,7 @@ def test_open_save_shutdown_ends_with_0(tmp_path):
                    "json", "--allow-shutdown")
     try:
         init = _rpc(proc, 1, "initialize", {})
-        assert init["result"]["serverInfo"]["name"] == "ingetrazo"
+        assert init["result"]["serverInfo"]["name"] == "formo"
         names = {t["name"] for t in _rpc(proc, 2, "tools/list")["result"][
             "tools"]}
         assert {"save_document", "shutdown", "export_view",

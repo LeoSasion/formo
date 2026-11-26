@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  MIME types for the file formats IngeTrazo works with: the file manager
+  MIME types for the file formats FORMO · 方墨 works with: the file manager
   shows a branded document icon on them, and install_desktop.sh sets
-  IngeTrazo as the DEFAULT opener for .igz and .skp (double-click opens the
+  FORMO · 方墨 as the DEFAULT opener for .igz and .skp (double-click opens the
   app; .skp imports natively through the openskp backend). .dae keeps its
   existing opener — we only appear in "Open with".
 
-    .igz → application/x-ingetrazo         (IngeTrazo's own document)
+    .igz → application/x-formo         (FORMO · 方墨's own document)
     .dae → model/vnd.collada+xml           (COLLADA — standard type; we only
                                             attach an icon to it, keeping its
                                             existing semantics/openers)
@@ -18,10 +18,10 @@
   Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
 -->
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
-  <mime-type type="application/x-ingetrazo">
-    <comment>IngeTrazo document</comment>
-    <comment xml:lang="es">Documento de IngeTrazo</comment>
-    <icon name="application-x-ingetrazo"/>
+  <mime-type type="application/x-formo">
+    <comment>FORMO · 方墨 document</comment>
+    <comment xml:lang="es">Documento de FORMO · 方墨</comment>
+    <icon name="application-x-formo"/>
     <glob pattern="*.igz"/>
   </mime-type>
 

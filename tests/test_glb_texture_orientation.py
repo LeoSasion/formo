@@ -5,7 +5,7 @@
 glTF counts V from the top of the image; the viewport, like OBJ and COLLADA,
 from the bottom. The exporter turned V over and the importer did not turn it
 back, so every picture in a GLB came in upside down: the scale figure of a
-file IngeTrazo itself had written, and the textures of anybody else's.
+file FORMO · 方墨 itself had written, and the textures of anybody else's.
 """
 from __future__ import annotations
 

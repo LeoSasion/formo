@@ -51,14 +51,14 @@ def build_cocoa_accessibility_fix() -> Path:
         raise RuntimeError("The Cocoa accessibility fix can only be built on macOS.")
     if is_frozen():
         raise RuntimeError("A packaged application cannot build its accessibility fix; "
-                           "rebuild or reinstall IngeTrazo.")
+                           "rebuild or reinstall FORMO · 方墨.")
 
     root = app_root()
     source = root / "packaging" / "macos" / "cocoa-accessibility-fix.m"
     output = root / "build" / "macos" / LIBRARY_NAME
     if not source.is_file():
         raise RuntimeError(f"Missing Cocoa accessibility source: {source}. "
-                           "Use a complete IngeTrazo source checkout.")
+                           "Use a complete FORMO · 方墨 source checkout.")
     arch = platform.machine()
     if arch not in ("arm64", "x86_64"):
         raise RuntimeError(f"Unsupported macOS build architecture: {arch}.")
@@ -129,7 +129,7 @@ def install_cocoa_accessibility_fix(app) -> bool:
         if not library_path.is_file():
             raise RuntimeError(
                 f"The application is missing its Cocoa accessibility fix: {library_path}. "
-                "Rebuild or reinstall IngeTrazo.")
+                "Rebuild or reinstall FORMO · 方墨.")
     else:
         library_path = build_cocoa_accessibility_fix()
 
@@ -139,17 +139,17 @@ def install_cocoa_accessibility_fix(app) -> bool:
         except OSError as error:
             raise RuntimeError(
                 f"Could not load the Cocoa accessibility fix: {library_path}. "
-                f"Rebuild IngeTrazo for this Mac. {error}") from error
+                f"Rebuild FORMO · 方墨 for this Mac. {error}") from error
     try:
         install = _library.ingetrazo_install_cocoa_accessibility_fix
         install.argtypes = []
         install.restype = ctypes.c_int
-        error_message = _library.ingetrazo_cocoa_accessibility_fix_error
+        error_message = _library.formo_cocoa_accessibility_fix_error
         error_message.argtypes = []
         error_message.restype = ctypes.c_char_p
     except AttributeError as error:
         raise RuntimeError("The Cocoa accessibility library is incompatible; "
-                           "rebuild or reinstall IngeTrazo.") from error
+                           "rebuild or reinstall FORMO · 方墨.") from error
 
     status = install()
     if status:
@@ -164,7 +164,7 @@ def main() -> int:
     try:
         output = build_cocoa_accessibility_fix()
     except RuntimeError as error:
-        print(f"IngeTrazo: {error}", file=sys.stderr)
+        print(f"FORMO · 方墨: {error}", file=sys.stderr)
         return 1
     print(output)
     return 0

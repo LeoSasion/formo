@@ -8,7 +8,7 @@ former external converter used, and a straight port of IngeCAD's
 ``formats/dwg_bridge.py``, scars included. The user double-clicks a
 ``.dwg`` and never sees the DXF.
 
-Search order for the tool: the bundle shipped with IngeTrazo
+Search order for the tool: the bundle shipped with FORMO · 方墨
 (``vendor/libredwg/bin``), the system PATH, and — a development-machine
 courtesy — the sibling IngeCAD checkout's bundle, so the two projects
 share one built LibreDWG. The build reads DWG up to r2018, which is the
@@ -265,7 +265,7 @@ def _new_output() -> tuple[Path, Path]:
     if tool is None:
         raise DwgBridgeError("LibreDWG (dwg2dxf) is not available",
                              "unavailable")
-    out_dir = Path(tempfile.mkdtemp(prefix="ingetrazo-dwg-"))
+    out_dir = Path(tempfile.mkdtemp(prefix="formo-dwg-"))
     return tool, out_dir / "converted.dxf"
 
 
@@ -380,5 +380,5 @@ def discard_temp_dxf(dxf_path: Path) -> None:
     prefix and no other way: tests hand back fixture paths that must
     survive."""
     parent = Path(dxf_path).parent
-    if parent.name.startswith("ingetrazo-dwg-"):
+    if parent.name.startswith("formo-dwg-"):
         shutil.rmtree(parent, ignore_errors=True)

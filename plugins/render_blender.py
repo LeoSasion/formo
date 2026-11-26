@@ -393,12 +393,12 @@ class SyncSession(QObject):
             "utf-8", "replace")
         *lines, self._buf = self._buf.split("\n")
         for line in lines:
-            if line.startswith("INGETRAZO ready"):
+            if line.startswith("FORMO · 方墨 ready"):
                 self._ready = True
                 self.state.emit(tr("In sync — stop moving to update"))
-            elif line.startswith("INGETRAZO done "):
+            elif line.startswith("FORMO · 方墨 done "):
                 self._busy = False
-                self.image.emit(Path(line[len("INGETRAZO done "):].strip()))
+                self.image.emit(Path(line[len("FORMO · 方墨 done "):].strip()))
                 self.state.emit(tr("In sync — stop moving to update"))
 
     def _ended(self, *_a) -> None:
@@ -726,7 +726,7 @@ class RenderPanel(QWidget):
             self._help.setVisible(False)
             return
         self._go.setEnabled(False)
-        self._where.setText(tr("Blender is not installed, or IngeTrazo "
+        self._where.setText(tr("Blender is not installed, or FORMO · 方墨 "
                                "cannot reach it."))
         self._fill_help(kind)
 

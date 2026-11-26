@@ -4,7 +4,7 @@
 the crossing (#819, @xcd-droid).
 
 A box sunk into the floor, a beam through a wall: users expect
-«Intersection» along the line where the two faces meet; IngeTrazo only
+«Intersection» along the line where the two faces meet; FORMO · 方墨 only
 said «On face», so a line could not start exactly on it."""
 from __future__ import annotations
 

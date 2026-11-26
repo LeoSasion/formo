@@ -174,7 +174,7 @@ class SceneTabBar(QTabBar):
         """As tall as the project tabs and the side panels' tabs."""
         from views.documents import panel_tab_height
         hint = super().tabSizeHint(index)
-        hint.setHeight(panel_tab_height(self))
+        hint.setHeight(max(panel_tab_height(self), self.minimumHeight()))
         return hint
 
     def minimumSizeHint(self):  # noqa: N802 — Qt override

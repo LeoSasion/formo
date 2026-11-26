@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Optional nonexclusive HIDAPI fallback for macOS SpaceMouse devices.
 
-Adapted from Brian Russell's IngeTrazo PR #190.
+Adapted from Brian Russell's FORMO · 方墨 PR #190.
 """
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QApplication

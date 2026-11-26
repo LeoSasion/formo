@@ -203,7 +203,7 @@ def test_obj_carries_normals(tmp_path, soft):
 
 
 def test_obj_round_trips_through_the_importer(tmp_path):
-    """IngeTrazo still reads its own OBJ back with the normals in it."""
+    """FORMO · 方墨 still reads its own OBJ back with the normals in it."""
     path = tmp_path / "c.obj"
     obj_format.save_obj(_scene(), path)
     again = Scene()

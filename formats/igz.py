@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""Native IngeTrazo document format (``.igz``).
+"""Native FORMO · 方墨 document format (``.igz``).
 
 Plain JSON, schema-versioned. Trivial to inspect, edit by hand, and diff
 in source control. Will grow as new entity types (faces, groups,
@@ -1432,7 +1432,7 @@ class _AssetFolder:
 def _in_worker(work, pump=None):
     """``work()`` — in a worker thread while ``pump`` keeps the window
     answering, when given. Reading a 3.3 GB document took 24 s in one call,
-    and the desktop flagged IngeTrazo as «not responding» after five (Marco,
+    and the desktop flagged FORMO · 方墨 as «not responding» after five (Marco,
     01-10, the model of #158); the JSON parser and zlib let the main thread
     in."""
     if pump is None:
@@ -1457,7 +1457,7 @@ def _in_worker(work, pump=None):
 
 def _native_blocks(meta) -> dict:
     """What :func:`_json_arrays` makes of a mesh block, from what the engine
-    read of it (ingetrazo_core.json_mesh_blocks): the same arrays, the same
+    read of it (formo_core.json_mesh_blocks): the same arrays, the same
     attribute table in the same order."""
     import numpy as np
     from core.topology import _maximal_holes
@@ -1669,7 +1669,7 @@ def _read_document(path: Path, pump=None):
     except KeyError:
         archive.close()
         raise ValueError(
-            f"{path.name} is not an IngeTrazo document (no {_DOC_ENTRY}).")
+            f"{path.name} is not an FORMO · 方墨 document (no {_DOC_ENTRY}).")
     return data, archive
 
 
@@ -2277,7 +2277,7 @@ def _release_in_steps(data, pump) -> None:
     """Drop the parsed document a slice at a time, ``pump()`` between
     slices. Released in one go when the loader returned, the JSON tree of
     a 3.3 GB document — tens of millions of objects — kept the window from
-    answering for 8 s, long enough for the desktop to call IngeTrazo «not
+    answering for 8 s, long enough for the desktop to call FORMO · 方墨 «not
     responding» (#158)."""
     import time
     last = time.monotonic()

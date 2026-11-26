@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""Help ▸ What's New, and the link beside the version in About IngeTrazo,
+"""Help ▸ What's New, and the link beside the version in About FORMO · 方墨,
 open the release notes of every version; their texts exist in every
 language."""
 import json
@@ -61,7 +61,7 @@ def test_about_links_whats_new_beside_the_version():
 
 
 def test_whats_new_texts_translated_everywhere():
-    keys = (WHATS_NEW, "See what changed in each version of IngeTrazo.")
+    keys = (WHATS_NEW, "See what changed in each version of FORMO · 方墨.")
     root = Path(__file__).resolve().parent.parent / "i18n"
     for f in sorted(root.glob("*.json")):
         if f.stem == "en":

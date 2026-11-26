@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""The native hidden-line kernel (rust/ingetrazo_core) must draw exactly
+"""The native hidden-line kernel (rust/formo_core) must draw exactly
 what the Python code draws: same segments, same kinds, coordinates within
 rounding. Random scenes of overlapping, tilted boxes at several heights,
 seen from several cameras, with and without a section cut. Skipped when

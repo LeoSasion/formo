@@ -1,5 +1,5 @@
 @echo off
-rem Builds the .igz thumbnail handler: installer\thumbnail\build\ingetrazo-thumbnail.dll
+rem Builds the .igz thumbnail handler: installer\thumbnail\build\formo-thumbnail.dll
 rem
 rem Needs MSVC (Visual Studio or its Build Tools, "Desktop development with
 rem C++"). From a plain CMD it finds MSVC with vswhere; from a developer
@@ -14,7 +14,7 @@ if not errorlevel 1 goto build
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if not exist "%VSWHERE%" goto nomsvc
 rem Through a file, not for /f: a quoted program path loses its quotes there.
-set "VSFILE=%TEMP%\ingetrazo-vswhere-%RANDOM%.txt"
+set "VSFILE=%TEMP%\formo-vswhere-%RANDOM%.txt"
 "%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath > "%VSFILE%"
 set "VS="
 set /p VS=<"%VSFILE%"
@@ -28,10 +28,10 @@ if not exist "%OUT%" mkdir "%OUT%"
 rem /MT: the static runtime. Explorer loads the handler in dllhost.exe,
 rem which does not look in the IngeTrazo folder for the C++ runtime.
 cl /nologo /O2 /W4 /WX /EHsc /std:c++17 /MT /GS /guard:cf /DUNICODE /D_UNICODE ^
-   /LD "%HERE%thumbnail_provider.cpp" /Fo"%OUT%\\" /Fe"%OUT%\ingetrazo-thumbnail.dll" ^
+   /LD "%HERE%thumbnail_provider.cpp" /Fo"%OUT%\\" /Fe"%OUT%\formo-thumbnail.dll" ^
    /link /DEF:"%HERE%thumbnail_provider.def" /guard:cf /DYNAMICBASE /NXCOMPAT
 if errorlevel 1 exit /b 1
-echo Built %OUT%\ingetrazo-thumbnail.dll
+echo Built %OUT%\formo-thumbnail.dll
 exit /b 0
 
 :nomsvc

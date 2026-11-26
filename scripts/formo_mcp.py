@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""IngeTrazo MCP server — connect Claude (Code / Desktop) to the live app.
+"""FORMO · 方墨 MCP server — connect Claude (Code / Desktop) to the live app.
 
 Stdlib-only stdio MCP server: it discovers every enabled local AI Bridge
 and routes each document tool to the explicitly selected document. Enable
-the bridge in IngeTrazo's AI side tray or Extensions > AI Bridge (MCP).
+the bridge in FORMO · 方墨's AI side tray or Extensions > AI Bridge (MCP).
 
 Register it with Claude Code:
 
-    claude mcp add ingetrazo -- python3 /path/to/app/scripts/ingetrazo_mcp.py
+    claude mcp add formo -- python3 /path/to/app/scripts/formo_mcp.py
 
 Tools: list_documents (start here: every other call names its
 document_id, #892), run_python (transactional, one undo step per call),
@@ -19,20 +19,20 @@ get_scene_info, get_object_info, list_layers, set_layer_visibility,
 list_scenes, show_scene, set_camera, select, render_sheet, export_view,
 list_materials, apply_material, import_file, export_file; and for
 automation document_info, open_document, save_document, export_pdf and
-shutdown. Every mutation goes through IngeTrazo's command engine — the
+shutdown. Every mutation goes through FORMO · 方墨's command engine — the
 hermeticity guard validates the agent's recipes, and Ctrl+Z always works.
 
-**Without a window** — one command for the MCP client, no IngeTrazo to
+**Without a window** — one command for the MCP client, no FORMO · 方墨 to
 start first:
 
-    ingetrazo_mcp.py --headless --open Casa.igz [--allow-save]
+    formo_mcp.py --headless --open Casa.igz [--allow-save]
                      [--save-format json] [--allow-shutdown]
 
-starts an IngeTrazo of its own with no window (``ingetrazo --headless``)
+starts an FORMO · 方墨 of its own with no window (``formo --headless``)
 on a free port, talks to it, and ends it when the client goes. When that
-IngeTrazo ends — the agent's ``shutdown``, or an open that failed — this
-server ends too, with its exit code (see ``main.EXIT_*``). An IngeTrazo
-started by hand without a window (``ingetrazo --server [file.igz]``, the
+FORMO · 方墨 ends — the agent's ``shutdown``, or an open that failed — this
+server ends too, with its exit code (see ``main.EXIT_*``). An FORMO · 方墨
+started by hand without a window (``formo --server [file.igz]``, the
 short form of ``--headless --ai-bridge --open``) is reached like a
 windowed one.
 """
@@ -76,7 +76,7 @@ try:
         from core.ai_recipes import reference as _reference
         REFERENCE = _reference("llamada")
     except ImportError:                         # pragma: no cover - packaging
-        REFERENCE = ("IngeTrazo: Z arriba, unidades en METROS. En el scope: "
+        REFERENCE = ("FORMO · 方墨: Z arriba, unidades en METROS. En el scope: "
                      "scene, mesh, selection, groups, layers, viewport, "
                      "QVector3D, Mesh, Group, Edge, Face, bim. Recetario: "
                      "revolve / extrude / prism / wall / house.")
@@ -88,7 +88,7 @@ finally:
 #: the stance, with the recipes themselves on ``run_python`` where every
 #: client is sure to put them in front of the model.
 INSTRUCTIONS = (
-    "Estas herramientas operan documentos ABIERTOS de IngeTrazo, en vivo: "
+    "Estas herramientas operan documentos ABIERTOS de FORMO · 方墨, en vivo: "
     "lo que escribas aparece en la pantalla del usuario y entra en su "
     "historial de deshacer. Empieza por list_documents y elige explícitamente "
     "un document_id para cada llamada. Si cambia o se cierra el documento, "
@@ -98,14 +98,14 @@ INSTRUCTIONS = (
     "código) y MIRA el resultado con screenshot, export_view o render_sheet. "
     "Automatización: document_info dice qué está abierto y qué se permite "
     "(y el document_id nuevo tras open_document); save_document guarda (si "
-    "IngeTrazo lo permite); export_pdf saca las láminas; shutdown cierra un "
-    "IngeTrazo sin ventana al terminar.")
+    "FORMO · 方墨 lo permite); export_pdf saca las láminas; shutdown cierra un "
+    "FORMO · 方墨 sin ventana al terminar.")
 
 TOOLS = [
     {
         "name": "list_documents",
         "description": (
-            "Discover enabled IngeTrazo windows and their live document IDs, "
+            "Discover enabled FORMO · 方墨 windows and their live document IDs, "
             "names, paths, titles, dirty state and revisions. Enable the "
             "AI bridge in each desired window. Rescan after New/Open/close."),
         "inputSchema": {"type": "object", "properties": {}},
@@ -113,7 +113,7 @@ TOOLS = [
     {
         "name": "run_python",
         "description": (
-            "Execute Python against the LIVE IngeTrazo document (Z-up, "
+            "Execute Python against the LIVE FORMO · 方墨 document (Z-up, "
             "metres). Returns stdout/stderr. The reference below is "
             "everything you need — read it instead of exploring the API.\n\n"
             + REFERENCE),
@@ -163,7 +163,7 @@ TOOLS = [
     },
     {
         "name": "undo",
-        "description": "Undo the last step in IngeTrazo.",
+        "description": "Undo the last step in FORMO · 方墨.",
         "inputSchema": {
             "type": "object",
             "properties": {"document_id": {"type": "string"}},
@@ -172,7 +172,7 @@ TOOLS = [
     },
     {
         "name": "redo",
-        "description": "Redo the last undone step in IngeTrazo.",
+        "description": "Redo the last undone step in FORMO · 方墨.",
         "inputSchema": {
             "type": "object",
             "properties": {"document_id": {"type": "string"}},
@@ -207,7 +207,7 @@ TOOLS = [
             "Save the open document, to its own path or to `path` (.igz). "
             "`format`: 'json' (plain JSON for version control; images go to "
             "a <name>.assets folder beside it) or 'auto'; default: the one "
-            "IngeTrazo was told to use. Only works when the user allowed it "
+            "FORMO · 方墨 was told to use. Only works when the user allowed it "
             "(--allow-save, or the checkbox in the AI tab)."),
         "inputSchema": {
             "type": "object",
@@ -249,8 +249,8 @@ TOOLS = [
     {
         "name": "shutdown",
         "description": (
-            "End this IngeTrazo when the work is done (exit code 0). Only "
-            "for an IngeTrazo started with --allow-shutdown. Refused with "
+            "End this FORMO · 方墨 when the work is done (exit code 0). Only "
+            "for an FORMO · 方墨 started with --allow-shutdown. Refused with "
             "unsaved changes unless discard_changes is true."),
         "inputSchema": {
             "type": "object",
@@ -524,7 +524,7 @@ def _target(document_id: str) -> dict:
     raise ValueError(
         f"Document {document_id!r} is no longer available{location}. "
         "Call list_documents and choose a live document_id. Enable the AI "
-        "bridge in the desired IngeTrazo window (AI side tray > Start bridge "
+        "bridge in the desired FORMO · 方墨 window (AI side tray > Start bridge "
         "or Extensions > AI Bridge (MCP)).")
 
 
@@ -556,8 +556,8 @@ def _call(name: str, args: dict) -> dict:
             f"Cannot operate on document {document_id!r}: {exc}. "
             "No operation was retried. Call list_documents to rediscover "
             "available documents; enable the AI bridge in the desired "
-            "IngeTrazo window if necessary (or start one without a window: "
-            "ingetrazo --server [file.igz]).", is_error=True)
+            "FORMO · 方墨 window if necessary (or start one without a window: "
+            "formo --server [file.igz]).", is_error=True)
     if not reply.get("ok"):
         return _tool_result(str(reply.get("error")), is_error=True)
     result = reply.get("result") or {}
@@ -610,7 +610,7 @@ def handle(msg: dict) -> dict | None:
             "protocolVersion": (asked if asked in PROTOCOLS
                                 else PROTOCOL),
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "ingetrazo", "version": "2.0.0"},
+            "serverInfo": {"name": "formo", "version": "2.0.0"},
             "instructions": INSTRUCTIONS,
         }}
     if method == "tools/list":
@@ -629,30 +629,30 @@ def handle(msg: dict) -> dict | None:
             "error": {"code": -32601, "message": f"unknown {method}"}}
 
 
-# ---- A window-less IngeTrazo of our own (--headless) -------------------------
+# ---- A window-less FORMO · 方墨 of our own (--headless) -------------------------
 _child: subprocess.Popen | None = None
 #: How long the child may take to open its document and start listening.
 READY_TIMEOUT = float(os.environ.get("INGETRAZO_HEADLESS_TIMEOUT", 300))
 
 
 def _app_command() -> list[str]:
-    """How to start IngeTrazo from here: the program beside this one in a
-    package (``ingetrazo-mcp.exe`` → ``ingetrazo.exe``; ``ingetrazo --mcp``
+    """How to start FORMO · 方墨 from here: the program beside this one in a
+    package (``formo-mcp.exe`` → ``formo.exe``; ``formo --mcp``
     is the program itself), or ``main.py`` from a checkout."""
     if getattr(sys, "frozen", False):
         exe = Path(sys.executable)
-        if exe.stem.lower() == "ingetrazo-mcp":
-            return [str(exe.with_name("ingetrazo" + exe.suffix))]
+        if exe.stem.lower() == "formo-mcp":
+            return [str(exe.with_name("formo" + exe.suffix))]
         return [str(exe)]
     return [sys.executable, str(Path(_APP_ROOT) / "main.py")]
 
 
 def _start_child(argv: list[str]) -> int:
-    """Start ``ingetrazo --headless`` with ``argv`` and wait until its
+    """Start ``formo --headless`` with ``argv`` and wait until its
     bridge listens; the port. If it ends first (its document would not
     open…), so does this server, with its exit code."""
     global _child
-    ready = Path(tempfile.mkdtemp(prefix="ingetrazo-mcp-")) / "port"
+    ready = Path(tempfile.mkdtemp(prefix="formo-mcp-")) / "port"
     cmd = _app_command() + ["--headless", "--ai-bridge", "--port", "0",
                             "--ready-file", str(ready),
                             "--exit-on-stdin-eof"]
@@ -678,11 +678,11 @@ def _start_child(argv: list[str]) -> int:
                 pass
         code = _child.poll()
         if code is not None:
-            sys.stderr.write(f"ingetrazo-mcp: IngeTrazo ended before it was "
+            sys.stderr.write(f"formo-mcp: FORMO · 方墨 ended before it was "
                              f"ready (exit code {code})\n")
             raise SystemExit(code or 1)
         time.sleep(0.1)
-    sys.stderr.write("ingetrazo-mcp: IngeTrazo was not ready in time\n")
+    sys.stderr.write("formo-mcp: FORMO · 方墨 was not ready in time\n")
     _stop_child()
     raise SystemExit(1)
 
@@ -732,10 +732,10 @@ def main() -> None:
                     and not (reply or {}).get("result", {}).get("isError"))
             code = _child_ended(30.0 if shut else 0.0)
             if code is not None:
-                # Its IngeTrazo is gone (the agent's shutdown, a crash):
+                # Its FORMO · 方墨 is gone (the agent's shutdown, a crash):
                 # nothing left to serve — end with its code.
                 raise SystemExit(code)
-    # The client went away: so does our IngeTrazo, and we end with its code.
+    # The client went away: so does our FORMO · 方墨, and we end with its code.
     if _child is not None:
         _stop_child()
         raise SystemExit(_child.returncode)

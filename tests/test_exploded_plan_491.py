@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""Drawing on an exploded DWG plan froze IngeTrazo and then lost the line
+"""Drawing on an exploded DWG plan froze FORMO · 方墨 and then lost the line
 (#491).
 
 A flat drawing with curves rebuilds its faces on every stroke. On a plan of

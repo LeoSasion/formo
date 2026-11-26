@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""``ingetrazo --headless``: no window, the document opened, the AI bridge
+"""``formo --headless``: no window, the document opened, the AI bridge
 listening — and an exit code that says how it ended."""
 from __future__ import annotations
 
@@ -76,7 +76,7 @@ def _wait_ready(proc, ready, timeout=90.0) -> int | None:
             return None
         time.sleep(0.1)
     proc.kill()
-    raise AssertionError("the headless IngeTrazo never got ready")
+    raise AssertionError("the headless FORMO · 方墨 never got ready")
 
 
 class _Client:
@@ -88,7 +88,7 @@ class _Client:
 
     def call(self, tool: str, **args) -> dict:
         # #892: every request but list_documents names its window and
-        # document; the window-less IngeTrazo has exactly one.
+        # document; the window-less FORMO · 方墨 has exactly one.
         if tool != "list_documents" and self.ids is None:
             doc = self.call("list_documents")["result"]["documents"][0]
             self.ids = {"instance_id": doc["instance_id"],
@@ -120,7 +120,7 @@ def _finish(proc, timeout=60.0) -> tuple[int, str]:
     except subprocess.TimeoutExpired:
         proc.kill()
         _out, err = proc.communicate()
-        raise AssertionError("the headless IngeTrazo did not end")
+        raise AssertionError("the headless FORMO · 方墨 did not end")
     return proc.returncode, err.decode("utf-8", "replace")
 
 

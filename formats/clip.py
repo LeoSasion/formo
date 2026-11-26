@@ -1,7 +1,7 @@
-"""Copy and paste between IngeTrazo windows (issue #76).
+"""Copy and paste between FORMO · 方墨 windows (issue #76).
 
 The model clipboard lives on the viewport (``viewport.clipboard``), so it
-never left the process: with two IngeTrazo windows open side by side,
+never left the process: with two FORMO · 方墨 windows open side by side,
 Ctrl+C in one and Ctrl+V in the other pasted nothing. Copy now also offers
 the clipboard on the SYSTEM clipboard under :data:`MIME`, and Paste adopts
 it when it came from another window.
@@ -27,7 +27,7 @@ from pathlib import Path
 from PySide6.QtCore import QByteArray, QMimeData
 from PySide6.QtGui import QVector3D
 
-MIME = "application/x-ingetrazo-clipboard"
+MIME = "application/x-formo-clipboard"
 _FORMAT = 1
 
 
@@ -63,7 +63,7 @@ def encode(clip: dict) -> bytes:
         "edges": [[_xyz(a), _xyz(b), bool(soft), curve]
                   for a, b, soft, curve in clip.get("edges", ())],
     }
-    with tempfile.TemporaryDirectory(prefix="ingetrazo-clip-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="formo-clip-") as tmp:
         path = Path(tmp) / "scene.igz"
         igz.save_scene(scene, path)
         doc = path.read_bytes()
@@ -91,7 +91,7 @@ def decode(data: bytes) -> dict | None:
     if head.get("format") != _FORMAT:
         return None
     scene = Scene()
-    with tempfile.TemporaryDirectory(prefix="ingetrazo-clip-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="formo-clip-") as tmp:
         path = Path(tmp) / "scene.igz"
         path.write_bytes(doc)
         igz.load_into(scene, path)
@@ -181,7 +181,7 @@ def flush() -> None:
 
 
 def foreign() -> dict | None:
-    """The clipboard another IngeTrazo window copied, decoded — or ``None``
+    """The clipboard another FORMO · 方墨 window copied, decoded — or ``None``
     when the system clipboard holds this window's own copy, or no model
     clipboard at all."""
     from PySide6.QtWidgets import QApplication

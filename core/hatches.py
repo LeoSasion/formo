@@ -1364,7 +1364,7 @@ def to_pat(patterns) -> str:
     """A pattern file (``.pat``, millimetres) of ``patterns`` — ``[(name,
     label, families)]`` — the plain text format :func:`parse_pat` reads and
     the drawing programs share."""
-    lines = [";; Hatch patterns exported from IngeTrazo",
+    lines = [";; Hatch patterns exported from FORMO · 方墨",
              ";%UNITS=MM", ""]
 
     def num(v):

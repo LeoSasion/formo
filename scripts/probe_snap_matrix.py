@@ -5,7 +5,7 @@
 did not move anything it was not meant to move.
 
 The safety net for issue #31's second part (see
-``~/Proyectos/ingetrazo/inferencia-pantalla/plan.md``). The inference runs
+``~/Proyectos/formo/inferencia-pantalla/plan.md``). The inference runs
 on every mouse move and decides where every click lands; months of tuning
 sit in it — the sticky acquired edge, the origin beating the axis line, the
 arrow locks, the hover plane, excluding the geometry being dragged. A

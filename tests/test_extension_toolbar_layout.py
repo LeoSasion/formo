@@ -70,7 +70,7 @@ def test_fresh_profile_retains_default_toolbar_positions():
 
 
 def test_ingetrazo_window_places_and_packs_a_late_bar():
-    """In IngeTrazo's own window the hook takes the setup() path: saved
+    """In FORMO · 方墨's own window the hook takes the setup() path: saved
     place restored, and the bar re-seated to its own length (a bare
     restoreState would bring back the stored length and its gap)."""
     import os

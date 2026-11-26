@@ -52,7 +52,7 @@ def app():
 def test_a_new_theme_applies_its_own_shades(app, mode):
     colours = theme.SHEET_THEMES[mode]
     assert set(colours) == set(theme.SLATE_COLOURS)       # same roles
-    assert mode in theme.THEMES
+    assert mode not in theme.THEMES
     light = mode in theme.LIGHT_SHEET_THEMES
     assert theme.apply_theme(app, mode) is (not light)
     pal = app.palette()
@@ -75,7 +75,7 @@ def test_a_new_theme_applies_its_own_shades(app, mode):
     assert theme.active_tool_colour() == QColor(colours["active"])
     assert theme.icon_ink() == QColor(extra["ink"])
     theme.save_theme(mode)
-    assert theme.saved_theme() == mode
+    assert theme.saved_theme() == theme.FORMO
 
 
 def test_the_accent_reaches_a_new_themes_sheet(app):

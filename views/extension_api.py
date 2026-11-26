@@ -8,7 +8,7 @@ can keep data IN THE DOCUMENT, add a panel to the side tray, draw over the
 viewport and offer the cursor an inference — whatever tool is active. That
 is enough to build a whole feature outside the core (the Levels plugin is
 the worked example), which is the point: what only some users need lives
-in an extension they choose, not in everyone's IngeTrazo.
+in an extension they choose, not in everyone's FORMO · 方墨.
 
 Contract (``API_VERSION`` 4; still 0.x — see docs/plugins.md). Version 2
 adds, without changing anything version 1 did: named panels that keep
@@ -49,7 +49,7 @@ from __future__ import annotations
 
 import logging
 
-log = logging.getLogger("ingetrazo.plugins")
+log = logging.getLogger("formo.plugins")
 
 # Stays 2: published extensions accept only 1 or 2, and every later
 # addition (tabs, the resource library of #412) is found by its methods.
@@ -97,7 +97,7 @@ class ExtensionApp:
         """
         if getattr(self, "_toolbar_layout_restored", False):
             return False
-        # IngeTrazo's window restores, places new bars and re-seats every
+        # FORMO · 方墨's window restores, places new bars and re-seats every
         # bar to its length, as for bars made in setup(); a bare
         # QMainWindow (tests) only restores.
         late = getattr(self._window, "restore_late_toolbars", None)
@@ -135,7 +135,7 @@ class ExtensionApp:
         vp.update()
 
     def import_igz(self, path, at=None):
-        """Insert the IngeTrazo document at ``path`` as one component, with
+        """Insert the FORMO · 方墨 document at ``path`` as one component, with
         no file dialog. ``at=None``: it follows the mouse and a click drops
         it; ``at=(x, y, z)`` (metres) or a ``QVector3D``: inserted with its
         origin there, one undo step. Returns the component, or ``None``
@@ -177,7 +177,7 @@ class ExtensionApp:
         """
         registry = getattr(self._window, "resource_registry", None)
         if registry is None:
-            raise RuntimeError("this IngeTrazo build has no resource registry")
+            raise RuntimeError("this FORMO · 方墨 build has no resource registry")
         return registry.register(self.key, name, provider, label=label)
 
     def resource_types(self):
@@ -196,7 +196,7 @@ class ExtensionApp:
         from core.resource_library import ResourceRef
         registry = getattr(self._window, "resource_registry", None)
         if registry is None:
-            raise RuntimeError("this IngeTrazo build has no resource registry")
+            raise RuntimeError("this FORMO · 方墨 build has no resource registry")
         return export_bundle(
             registry,
             ResourceRef(f"{self.key}:{name}", resource_id),
@@ -209,7 +209,7 @@ class ExtensionApp:
         from core.resource_bundle import import_bundle
         registry = getattr(self._window, "resource_registry", None)
         if registry is None:
-            raise RuntimeError("this IngeTrazo build has no resource registry")
+            raise RuntimeError("this FORMO · 方墨 build has no resource registry")
         return import_bundle(registry, path, conflict=conflict)
 
     # ---- Side panel ----------------------------------------------------------
@@ -239,7 +239,7 @@ class ExtensionApp:
 
         ``icon``: what the panel's tab shows — the tabs show only an icon,
         the name being their tooltip and the panel's heading. A QIcon, or
-        the key of one of IngeTrazo's drawn icons (``"panel_render"``…),
+        the key of one of FORMO · 方墨's drawn icons (``"panel_render"``…),
         which then follows the theme. Without one the tab shows the
         title's initial in a rounded square."""
         from PySide6.QtWidgets import QDockWidget, QVBoxLayout, QWidget
@@ -474,7 +474,7 @@ class ExtensionApp:
     def add_file_opener(self, suffix: str, fn) -> None:
         """Documents ending in ``suffix`` (``".xyz"``) are the extension's:
         opened from Open Recent, the command line or a double-click (once
-        the system associates the type with IngeTrazo), they go to
+        the system associates the type with FORMO · 方墨), they go to
         ``fn(path)``, which returns True when it opened the document.
 
         Refused, with a warning logged, for one of the core's own suffixes

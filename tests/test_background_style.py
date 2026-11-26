@@ -22,7 +22,7 @@ def test_background_roundtrip_in_documents_views_and_library(tmp_path, monkeypat
     monkeypatch.setattr(library, "_settings", lambda: QSettings(
         str(tmp_path / "styles.ini"), QSettings.IniFormat))
     style = Style(name="Ground only", sky=False, ground=True,
-                  ground_transparency=47, ground_from_below=False,
+                  ground_transparency=47, ground_from_below=False, ground_grid=True,
                   background=(0.9, 0.8, 0.7), ground_color=(0.2, 0.5, 0.3))
     library.save_user_style(style)
     assert library.style_by_name(style.name).to_dict() == style.to_dict()
@@ -43,6 +43,7 @@ def test_background_roundtrip_in_documents_views_and_library(tmp_path, monkeypat
 def test_legacy_styles_keep_their_combined_backdrop(sky):
     style = Style.from_dict({"sky": sky})
     assert style.ground is None
+    assert not style.ground_grid and "ground_grid" not in style.to_dict()
     assert ground_enabled(style) == sky
     assert "ground" not in style.to_dict()
     assert "ground_transparency" not in style.to_dict()

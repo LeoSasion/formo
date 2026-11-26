@@ -6,7 +6,7 @@
 The classic scripting console: inspect the model, script geometry,
 prototype the next plugin — against the running application, no restart.
 
-What makes this one a good citizen of IngeTrazo (and where it differs from
+What makes this one a good citizen of FORMO · 方墨 (and where it differs from
 the original contribution, PR #3):
 
 - **Every execution runs as a Command** (:class:`core.history.SnapshotImport`
@@ -99,7 +99,7 @@ class PythonConsoleDialog(QDialog):
         #: palette when the theme changes with the console open.
         self._lines: list[tuple[str, str]] = []
 
-        self.setWindowTitle(tr("Python Console") + " — IngeTrazo")
+        self.setWindowTitle(tr("Python Console") + " — FORMO · 方墨")
         self.setMinimumSize(640, 480)
         self.resize(720, 540)
 
@@ -216,7 +216,7 @@ class PythonConsoleDialog(QDialog):
         self._output.ensureCursorVisible()
 
     def _print_welcome(self) -> None:
-        self._append_text("IngeTrazo — " + tr("Python Console"), "title")
+        self._append_text("FORMO · 方墨 — " + tr("Python Console"), "title")
         self._append_text(
             tr("Live objects: scene, mesh, viewport, window, selection, "
                "groups, layers. Changes are undoable (Ctrl+Z)."), "muted")

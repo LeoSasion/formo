@@ -5,9 +5,9 @@ inversion and rotation locking. The active model window receives the input.
 
 - Linux: install and start `spacenavd`.
 - Windows: install the 3Dconnexion driver.
-- macOS: install and start 3DxWare. IngeTrazo uses the installed
+- macOS: install and start 3DxWare. FORMO · 方墨 uses the installed
   `3DconnexionClient.framework`; the proprietary driver is not bundled.
-  If the framework is unavailable, IngeTrazo tries the `hidapi` Python
+  If the framework is unavailable, FORMO · 方墨 tries the `hidapi` Python
   package included in the macOS requirements. This fallback opens only
   SpaceMouse multi-axis devices from 3Dconnexion or Logitech, in
   nonexclusive mode.

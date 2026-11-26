@@ -9,7 +9,8 @@ from PySide6.QtGui import QActionGroup
 from core.i18n import tr
 
 PROFILES = {
-    "original": "Original IngeTrazo",
+    "foldline": "FORMO · 方墨",
+    "original": "Classic workspace",
     "cad": "CAD / Technical Drawing",
     "bim": "BIM / Building Modeling",
     "simple": "Easy 3D Modeling",
@@ -30,7 +31,7 @@ class WorkspaceProfiles:
     def __init__(self, window, menu) -> None:
         self.window = window
         self.menu = menu
-        self.current = str(QSettings().value("workspace_profiles/current", "original"))
+        self.current = str(QSettings().value("workspace_profiles/current", window.default_workspace))
         self.enabled = (QSettings().contains("workspace_profiles/current")
                         and self.current in PROFILES)
         if self.current not in PROFILES:
@@ -66,6 +67,17 @@ class WorkspaceProfiles:
             st.setValue(prefix + "/" + side + "_was",
                         [d.objectName() for d in getattr(self.window, remembered, ())])
         st.setValue("workspace_profiles/current", self.current)
+
+    def start(self) -> None:
+        win = self.window
+        if self.current == "foldline" and not self.enabled:
+            # Keep the layout restored from the older application available
+            # as Original, including custom toolbar and panel positions.
+            self.current = "original"
+            self.apply("foldline")
+        else:
+            win.foldline.set_active(self.current == "foldline",
+                                    restore_visibility=not self.enabled)
 
     def restore_controls(self, fresh: bool = False) -> None:
         """Restore fold buttons and their remembered panels, not just Qt's blob."""
@@ -113,6 +125,7 @@ class WorkspaceProfiles:
         st = QSettings()
         prefix = "workspace_profiles/" + key
         saved = st.value(prefix + "/state")
+        win.foldline.set_active(key == "foldline")
         if saved is not None:
             win.restoreState(saved)
             hidden = st.value(prefix + "/hidden", []) or []
@@ -120,6 +133,9 @@ class WorkspaceProfiles:
                 hidden = [hidden]
             for dock in win._sidebar_docks():
                 dock.setVisible(dock.objectName() not in hidden)
+        elif key == "foldline":
+            win.foldline.arrange_toolbars()
+            win.foldline.arrange_panels()
         elif key != "original":
             # Existing extension panels/toolbars are left to their owners.
             for name, bar in win.toolbars.items():
@@ -142,6 +158,7 @@ class WorkspaceProfiles:
         hidden = [d.objectName() for d in win._sidebar_docks() if d.isHidden()]
         st.setValue("ui/hidden_trays", hidden)
         self.current = key
+        win._update_title()
         self.restore_controls(fresh=True)
         self.actions[key].setChecked(True)
         self.save()

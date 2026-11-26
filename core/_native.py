@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""The Rust engine (``rust/ingetrazo_core``, built with maturin).
+"""The Rust engine (``rust/formo_core``, built with maturin).
 
 ``native`` is the compiled module when the engine is on and loads, else
 ``None``. It is ON unless Preferences ▸ General ▸ «Rust engine» turns it
@@ -34,7 +34,7 @@ def available():
     global _module
     if _module is _UNSET:
         try:
-            import ingetrazo_core as mod
+            import formo_core as mod
         except Exception as exc:  # noqa: BLE001 — a missing module is the norm
             mod = None
             if not isinstance(exc, ImportError):

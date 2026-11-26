@@ -11,7 +11,7 @@ The visible parts never overlap, so the faces can go out layer by layer
 in any order and an illustration program gets no buried pieces.
 
 Each face carries the colour the viewport paints it: its own material,
-else the nearest painted container's, else IngeTrazo's warm white (tinted
+else the nearest painted container's, else FORMO · 方墨's warm white (tinted
 by the style's Front colour); the back colour when seen from behind; and,
 with ``as_view``, the viewport's matte light from the face's orientation —
 the same law and rounding as ``Viewport._shaded_color``, so a wall reads
@@ -355,7 +355,7 @@ def view_faces(scene, camera, as_view: bool = True,
     :func:`core.hlr.hlr_perspective` — see the module notes. ``as_view``:
     the viewport's light on every colour (off: the flat material colours).
     ``textures``: textured faces carry their image (off: its mean colour).
-    ``materials`` off: every face as if it wore none — IngeTrazo's default
+    ``materials`` off: every face as if it wore none — FORMO · 方墨's default
     colour in front, the back colour behind, opaque — a clean model to
     colour in the illustration program. The style's Hidden line and
     Monochrome modes paint every face in the Front colour, as the viewport

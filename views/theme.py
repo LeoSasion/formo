@@ -1,12 +1,8 @@
 """Light / dark UI chrome that follows the desktop, or a fixed choice.
 
-Window ▸ Preferences ▸ Theme stores the General setting ``theme``: ``dark`` (the
-default — IngeTrazo's look, Marco 2026-09-22: the user opts into the rest),
-``light``, ``slate`` (see below), or ``system``, which follows the OS colour
-scheme and flips live when the user switches it — GNOME/KDE portals, Windows
-10/11 and macOS all report it to Qt through ``QStyleHints.colorScheme``.
-Only the chrome changes: the 3D viewport keeps the model's display style,
-and the composer's paper stays paper.
+Window ▸ Preferences ▸ Theme stores the General setting ``theme``. The default
+FORMO · 方墨 palette uses warm off-whites. Charcoal and Light are the other
+choices in Preferences. The 3D viewport keeps the model's display style.
 
 The palettes are complete on purpose (Light/Midlight/Mid/Dark/Shadow too):
 stylesheets reference ``palette(mid)`` and ``palette(midlight)``, and a role
@@ -22,7 +18,7 @@ opt-in neutral mid-dark grey with one application-wide stylesheet
 (:data:`SLATE_SHEET`) for the chrome Qt draws on its own — toolbars, menus,
 docks, the status bar, buttons, fields and scroll bars; being app-wide, the
 panels, toolbars and docks added later or by extensions get the same look.
-Tabs keep IngeTrazo's own. Dark and Light keep no app stylesheet at all: on
+Tabs keep FORMO · 方墨's own. Dark and Light keep no app stylesheet at all: on
 Windows any one makes Qt paint the checked tool in the desktop's accent.
 
 What every theme shares is drawn by :class:`ChromeStyle`: the toolbars' grip
@@ -32,7 +28,7 @@ with nothing inside. The icons' grey and stroke live in views/icons.py.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QObject, QRect, QRectF, Qt
+from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QProxyStyle, QStyle
 
@@ -42,10 +38,13 @@ SYSTEM, LIGHT, DARK, SLATE = "system", "light", "dark", "slate"
 SOLARIZED, CAMPBELL, SAND = "solarized", "campbell", "sand"
 # And one after the 3D suites' neutral studio grey.
 STUDIO = "studio"
-THEMES = (SYSTEM, LIGHT, DARK, SLATE, SOLARIZED, CAMPBELL, SAND, STUDIO)
+FORMO = "foldline"
+FORMO_CHARCOAL = "foldline_charcoal"
+THEME_LABELS = {FORMO: "FORMO · 方墨 Light", FORMO_CHARCOAL: "FORMO · 方墨 Charcoal", LIGHT: "Light"}
+THEMES = tuple(THEME_LABELS)
 _KEY = "theme"          # a General setting: core.general_settings (#266)
 
-# The one accent both themes share — selection and the IngeTrazo blue.
+# The one accent both themes share — selection and the FORMO · 方墨 blue.
 _HIGHLIGHT = QColor(42, 93, 143)
 
 # ---- accent colour of the icons and toolbars --------------------------------
@@ -57,7 +56,7 @@ _HIGHLIGHT = QColor(42, 93, 143)
 # change until they choose one.
 ORANGE, SYSTEM_ACCENT = "orange", "system"
 ACCENTS = (
-    (ORANGE, "IngeTrazo orange", (243, 115, 41)),
+    (ORANGE, "FORMO · 方墨 orange", (243, 115, 41)),
     ("blue", "Blue", (53, 132, 228)),
     ("green", "Green", (46, 160, 67)),
     ("red", "Red", (224, 27, 36)),
@@ -70,7 +69,7 @@ ACCENTS = (
 )
 _ACCENT_KEY = "accent"  # a General setting, like the theme
 # The desktop's accent, read before apply_theme replaces the palette with
-# IngeTrazo's own (Windows 11, macOS and the portals hand it to Qt there).
+# FORMO · 方墨's own (Windows 11, macOS and the portals hand it to Qt there).
 _system_accent: QColor | None = None
 
 
@@ -109,18 +108,18 @@ def _remember_system_accent(app) -> None:
 
 def saved_theme() -> str:
     from core import general_settings
-    mode = str(general_settings.value(_KEY, DARK) or DARK)
-    return mode if mode in THEMES else DARK
+    mode = str(general_settings.value(_KEY, FORMO) or FORMO)
+    return mode if mode in THEMES else FORMO
 
 
 def save_theme(mode: str) -> None:
     from core import general_settings
-    general_settings.set_value(_KEY, mode if mode in THEMES else DARK)
+    general_settings.set_value(_KEY, mode if mode in THEMES else FORMO)
 
 
 def is_dark(mode: str, system_scheme: Qt.ColorScheme) -> bool:
     """Which palette a mode resolves to. The system saying nothing (an old
-    desktop, a bare X session) keeps the dark chrome IngeTrazo always had."""
+    desktop, a bare X session) keeps the dark chrome FORMO · 方墨 always had."""
     if mode == LIGHT:
         return False
     if mode == DARK:
@@ -170,7 +169,7 @@ def light_palette() -> QPalette:
     # fields almost white, frames and lines a quiet light grey, text a very
     # dark grey (0.6.1, after a light ribbon the user showed).
     window = QColor(0xed, 0xee, 0xf0)
-    # The text keeps IngeTrazo's own near black: the rows' eye, padlock and
+    # The text keeps FORMO · 方墨's own near black: the rows' eye, padlock and
     # target are drawn in it, and a lighter grey washed them out at 16 px
     # (the Browser, the Layers drop-down).
     text = QColor(20, 22, 26)
@@ -275,14 +274,37 @@ SAND_COLOURS = {
 }
 
 #: Every theme drawn with :data:`SLATE_SHEET`, by its shades.
-SHEET_THEMES = {SLATE: SLATE_COLOURS,
+FORMO_COLOURS = {
+    "deep": "#faf8f5", "window": "#f5f2ee", "raised": "#f4f1ed",
+    "button": "#fffdfb", "border": "#d8d3cc", "edge": "#c8c1b9",
+    "thumb": "#c5beb6", "grip": "#bcb4ab", "active": "#bd4c16",
+    "text": "#292724", "bright": "#211f1c", "muted": "#655f58",
+    "disabled": "#938a80",
+}
+FORMO_LIGHT_COLOURS = {
+    **FORMO_COLOURS, "deep": "#faf8f8", "window": "#f5efec",
+    "raised": "#f4eeea", "button": "#faf7f6", "border": "#d2cbc6",
+    "edge": "#b9b3b0", "text": "#181716", "bright": "#101010",
+}
+COOL_LIGHT_COLOURS = {
+    "deep": "#fbfbfc", "window": "#edeef0", "raised": "#edeef0",
+    "button": "#f4f5f6", "border": "#dadce0", "edge": "#cccfd4",
+    "thumb": "#cccfd4", "grip": "#c8cbd0", "active": "#a7aeb8",
+    "text": "#14161a", "bright": "#14161a", "muted": "#5a6472",
+    "disabled": "#a0a3a8",
+}
+FORMO_CANVAS = (240 / 255, 235 / 255, 234 / 255)
+SHEET_THEMES = {FORMO: FORMO_LIGHT_COLOURS, FORMO_CHARCOAL: FORMO_COLOURS,
+                SLATE: SLATE_COLOURS,
                 SOLARIZED: SOLARIZED_COLOURS, CAMPBELL: CAMPBELL_COLOURS,
                 SAND: SAND_COLOURS, STUDIO: STUDIO_COLOURS}
 #: Those of them that are light.
-LIGHT_SHEET_THEMES = frozenset({SAND})
+LIGHT_SHEET_THEMES = frozenset({SAND, FORMO, FORMO_CHARCOAL})
 #: What a theme of its own colour adds: the icons' ink, the selection, its
-#: text and the links. Slate keeps IngeTrazo's blue.
+#: text and the links. Slate keeps FORMO · 方墨's blue.
 SHEET_EXTRAS = {
+    FORMO: {"ink": "#322e2a", "highlight": "#a63f0d", "link": "#a63f0d",
+               "shadow": "#c4bcb2"},
     SLATE: {"ink": "#c3c4c7"},
     SOLARIZED: {"ink": "#93a1a1", "highlight": "#268bd2", "link": "#2aa198"},
     CAMPBELL: {"ink": "#c0c0c0", "highlight": "#3b78ff", "link": "#61d6d6"},
@@ -290,6 +312,31 @@ SHEET_EXTRAS = {
     SAND: {"ink": "#586e75", "highlight": "#268bd2", "link": "#1d6fa5",
            "shadow": "#8a8470"},
 }
+SHEET_EXTRAS[FORMO_CHARCOAL] = SHEET_EXTRAS[FORMO]
+
+# This scheme keeps the document and form surfaces light. Dark areas are
+# explicitly scoped so popups and shared command buttons keep their own ink.
+FORMO_TYPE = """
+QStatusBar QLabel { font-family:'Segoe UI'; font-size:18px; }
+QLabel#dock_header_name { font-family:'Segoe UI'; font-size:20px; }
+"""
+
+CHARCOAL_SHEET = """
+QMenuBar, QStatusBar, QToolBar#foldline_header,
+QWidget#dock_header { background: #393632; }
+QStatusBar { border-top-color: transparent; }
+QMenuBar::item, QStatusBar QLabel, QLabel#dock_header_name,
+QToolBar#foldline_header QLabel, QToolBar#foldline_header QToolButton,
+QToolBar#foldline_tools QToolButton { color: #faf7f2; }
+QMenuBar::item:selected, QToolBar#foldline_header QToolButton:hover,
+QToolBar#foldline_tools QToolButton:hover { background: #514b45; color: #ffffff; }
+QToolBar#foldline_header QToolButton#model_mode { color: #272420; }
+QToolBar#foldline_tools { background: #292724; }
+QToolBar#foldline_tools QToolButton:checked { color: #923706; background: #f8decb; }
+QWidget#dock_header QToolButton { background: #ebe6df; color: #282522; border-radius: 3px; }
+QWidget#foldline_inspector QToolButton#section_toggle { background: #393632; color: #faf7f2; }
+QWidget#foldline_inspector QToolButton#section_toggle:hover { color: #292724; }
+"""
 
 
 def sheet_palette(mode: str) -> QPalette:
@@ -395,7 +442,7 @@ def sheet_for(mode: str) -> str:
     accent = accent_color()
     return SLATE_SHEET.format(
         accent_rgb=f"{accent.red()}, {accent.green()}, {accent.blue()}",
-        **SHEET_THEMES[mode])
+        **(COOL_LIGHT_COLOURS if mode == LIGHT else SHEET_THEMES[mode]))
 
 
 def slate_sheet() -> str:
@@ -404,15 +451,21 @@ def slate_sheet() -> str:
 
 
 def app_sheet(mode: str) -> str:
-    """The app-wide stylesheet for a theme: Slate's chrome, and nothing at
-    all for the others. Any app sheet, even one rule, makes Qt paint the
-    checked tool buttons in the desktop's accent on Windows (light blue in
-    Dark, blue in Light), so Dark and Light must keep none."""
+    """The shared Qt chrome with the chosen theme's colours and accents."""
+    if mode == FORMO_CHARCOAL:
+        return sheet_for(mode) + FORMO_TYPE + CHARCOAL_SHEET
+    if mode == FORMO:
+        return sheet_for(mode) + FORMO_TYPE + """
+QStatusBar { background:#f4eeea; }
+"""
+    if mode == LIGHT:
+        return sheet_for(mode) + FORMO_TYPE + (
+            f"QToolBar::separator {{ background: {GRIP_COLOURS[LIGHT]}; }}")
     return sheet_for(mode) if mode in SHEET_THEMES else ""
 
 
 #: The active tool's outline on each theme: a thin, quiet grey border and
-#: nothing inside, as IngeTrazo always had it — Fusion's bright edge read
+#: nothing inside, as FORMO · 方墨 always had it — Fusion's bright edge read
 #: too heavy, a fill too loud (the user, 0.6.1).
 ACTIVE_COLOURS = {DARK: "#5b6676", LIGHT: "#a7aeb8",
                   **{k: c["active"] for k, c in SHEET_THEMES.items()}}
@@ -526,7 +579,9 @@ def tokens() -> dict[str, str]:
     dark = (app is None
             or app.palette().color(QPalette.Window).lightness() < 128)
     accent = accent_color()
-    return {"muted": "#8a94a0" if dark else "#5a6472",
+    muted = "#8a94a0" if dark else "#5a6472"
+    return {"muted": muted,
+            "status_muted": "#e7dfd5" if charcoal_chrome() else muted,
             "accent_rgb": f"{accent.red()}, {accent.green()}, "
                           f"{accent.blue()}",
             "accent_text": text_on(accent).name()}
@@ -616,6 +671,9 @@ def _redraw_icons(app) -> None:
                 obj.setIcon(tool_icon(str(key)))
         if isinstance(top, QMenu):
             continue
+        foldline = getattr(top, "foldline", None)
+        if foldline is not None:
+            foldline.refresh_icons()
         # Tabs whose page names its icon (the composer's side panels).
         for tabs in top.findChildren(QTabWidget):
             for i in range(tabs.count()):
@@ -627,18 +685,6 @@ def _redraw_icons(app) -> None:
 
 # ---- applying ---------------------------------------------------------------
 
-class _Follower(QObject):
-    """Re-applies the saved mode when the desktop scheme flips."""
-
-    def on_scheme(self, _scheme) -> None:
-        app = QGuiApplication.instance()
-        if app is not None and saved_theme() == SYSTEM:
-            apply_theme(app)
-
-
-_follower: _Follower | None = None
-
-
 def apply_accent(app) -> None:
     """Repaint what wears the accent after Preferences changed it."""
     from views import icons, outliner
@@ -646,7 +692,7 @@ def apply_accent(app) -> None:
     # The Browser's and the Layers tab's row and button icons are kept per
     # palette, and the accent is not in the palette: drawn again.
     outliner.clear_icon_cache()
-    if _applied in SHEET_THEMES:        # its hovers wear the accent
+    if _applied == LIGHT or _applied in SHEET_THEMES:  # its hovers wear the accent
         _set_app_sheet(app, app_sheet(_applied))
     _restyle()
     _redraw_icons(app)
@@ -663,6 +709,14 @@ _app_sheet = ""
 _app_style = None                       # the app's ChromeStyle, kept alive
 _applied = ""                           # the mode apply_theme last set
 _grip_key = DARK                        # whose grip grey is in force
+
+
+def charcoal_chrome() -> bool:
+    return _applied == FORMO_CHARCOAL
+
+
+def formo_warm_chrome() -> bool:
+    return (_applied or saved_theme()) == FORMO
 
 
 def _set_app_sheet(app, sheet: str) -> None:
@@ -683,7 +737,6 @@ def _system_scheme(app) -> Qt.ColorScheme:
 def apply_theme(app, mode: str | None = None) -> bool:
     """Set the palette for ``mode`` (default: the saved one). Returns True
     when the dark palette was applied."""
-    global _follower
     mode = saved_theme() if mode is None else mode
     _remember_system_accent(app)
     hints = app.styleHints()
@@ -697,7 +750,14 @@ def apply_theme(app, mode: str | None = None) -> bool:
                              else Qt.ColorScheme.Light)
     global _app_style, _grip_key
     _grip_key = mode if mode in SHEET_THEMES else (DARK if dark else LIGHT)
-    if not isinstance(app.style(), ChromeStyle):
+    # A nonempty Qt stylesheet wraps the installed base in QStyleSheetStyle.
+    # Replacing its live base on each palette change can leave child widgets
+    # repolishing through a deleted style.
+    from shiboken6 import isValid
+    current_style = app.style()
+    wrapped = current_style.metaObject().className() == "QStyleSheetStyle"
+    if not isinstance(current_style, ChromeStyle) and not (
+            wrapped and _app_style is not None and isValid(_app_style)):
         _app_style = ChromeStyle("Fusion")
         app.setStyle(_app_style)
     app.setPalette(sheet_palette(mode) if mode in SHEET_THEMES
@@ -709,7 +769,4 @@ def apply_theme(app, mode: str | None = None) -> bool:
     _restyle()
     _repolish(app)
     _redraw_icons(app)
-    if _follower is None:
-        _follower = _Follower(app)
-        hints.colorSchemeChanged.connect(_follower.on_scheme)
     return dark

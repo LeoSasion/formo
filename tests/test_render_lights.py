@@ -186,8 +186,8 @@ def test_a_night_render_with_lights(tmp_path):
     run = subprocess.run(rb.command(found, job), capture_output=True,
                          text=True, env=rb.clean_env(), timeout=600)
     assert run.returncode == 0, run.stdout[-2000:]
-    assert "INGETRAZO sky night" in run.stdout
-    assert "INGETRAZO lights 2" in run.stdout
+    assert "FORMO · 方墨 sky night" in run.stdout
+    assert "FORMO · 方墨 lights 2" in run.stdout
     assert (tmp_path / "render.png").is_file()
 
 

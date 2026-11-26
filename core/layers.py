@@ -498,7 +498,7 @@ def to_lin(entries) -> str:
     pattern[, text spec])]`` — that :func:`parse_lin` and drawing programs
     read. A text goes in the middle of its gap, as the format writes one:
     ``["GAS",STANDARD,S=2.5,R=0.0,X=-…,Y=-…]`` between its two halves."""
-    lines = [";; Line types exported from IngeTrazo (millimetres)", ""]
+    lines = [";; Line types exported from FORMO · 方墨 (millimetres)", ""]
     for entry in entries:
         name, label, pattern = entry[:3]
         spec = entry[3] if len(entry) > 3 else None

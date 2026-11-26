@@ -1,6 +1,6 @@
 # Turkish localization and workspace guide
 
-This contribution adds Turkish (`tr`, Türkçe) without changing IngeTrazo's
+This contribution adds Turkish (`tr`, Türkçe) without changing FORMO · 方墨's
 identity, document format, command IDs, shortcuts or IFC schema. Language
 selection uses the existing restart-based preference. Qt's own Turkish
 catalogue translates standard buttons without translating shortcut key names.
@@ -25,7 +25,7 @@ and nonempty in Turkish. Other catalogues retain their original translations;
 the new messages use readable English until their translators review them.
 
 A literal `tr()` scan also finds four intentional identity fallbacks outside
-the canonical catalogue: `+`, `⧉`, `IngeTrazo`, and `Wayland`. Dynamic labels
+the canonical catalogue: `+`, `⧉`, `FORMO · 方墨`, and `Wayland`. Dynamic labels
 continue to use the existing English fallback when no catalogue entry exists.
 Translation coverage is not a claim of complete linguistic or domain review.
 
@@ -55,7 +55,7 @@ Window > Workspace offers four explicitly selected layouts:
 
 | Layout | Existing facilities emphasized |
 | --- | --- |
-| Original IngeTrazo | The layout saved before changing profile; factory fallback if none exists |
+| Original FORMO · 方墨 | The layout saved before changing profile; factory fallback if none exists |
 | CAD / Technical Drawing | Draw, modify, annotation, section, layers and camera tools |
 | BIM / Building Modeling | Existing Browser/group hierarchy, layers, BIM tags and quantities |
 | Easy 3D Modeling | Draw, modify, selection and camera tools; properties |
@@ -126,4 +126,4 @@ Further iterations can add deeper guided tasks and more aliases based on
 domain feedback. Branding, app IDs, icons and update channels are unchanged.
 
 Turkish contribution: [h-skycloud](https://github.com/h-skycloud), building
-on IngeTrazo by Marco Sumari Tellez and contributors, GPL-3.0-or-later.
+on FORMO · 方墨 by Marco Sumari Tellez and contributors, GPL-3.0-or-later.

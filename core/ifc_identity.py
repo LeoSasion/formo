@@ -41,7 +41,7 @@ def document_identity(value, path) -> str:
     except (ValueError, AttributeError):
         with open(path, "rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        return uuid.uuid5(uuid.NAMESPACE_URL, "ingetrazo:legacy:" + digest).hex
+        return uuid.uuid5(uuid.NAMESPACE_URL, "formo:legacy:" + digest).hex
 
 
 def object_identity(obj) -> tuple:

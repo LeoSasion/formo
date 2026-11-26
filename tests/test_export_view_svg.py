@@ -519,7 +519,7 @@ def test_each_choice_has_its_own_little_cube():
 
 def test_default_colour_only_drops_every_material_and_texture(tmp_path):
     """Painted, textured, see-through: with «Default colour only» every
-    face comes out in IngeTrazo's default colour, lit as the view or flat,
+    face comes out in FORMO · 方墨's default colour, lit as the view or flat,
     opaque, with no image — a clean model to colour elsewhere."""
     from core.group import Group
     from core.mesh import Mesh

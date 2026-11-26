@@ -38,11 +38,11 @@ _FOLDER, _SHEET = "folder", "sheet"
 
 #: Drag data of sheets and folders moved inside the explorer (the rows
 #: themselves travel in the panel: the drag never leaves it).
-TREE_MIME = "application/x-ingetrazo-sheet-tree"
+TREE_MIME = "application/x-formo-sheet-tree"
 
 #: Drag data of pages moved in the Pages view (the sheets travel in the
 #: panel, as the tree's rows do).
-PAGE_MIME = "application/x-ingetrazo-sheet-pages"
+PAGE_MIME = "application/x-formo-sheet-pages"
 
 #: How many scenes the list above the sheets shows before it scrolls.
 SCENE_ROWS = 7

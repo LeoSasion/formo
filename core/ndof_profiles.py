@@ -4,7 +4,7 @@ import json
 import math
 from core.ndof import AXES, ACTIONS, NdofSettings
 
-FORMAT = "ingetrazo.ndof.profile"
+FORMAT = "formo.ndof.profile"
 VERSION = 1
 
 

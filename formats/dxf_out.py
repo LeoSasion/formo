@@ -5,7 +5,7 @@
 Writes an ASCII DXF R12 with LINE entities (and SOLID ones for filled
 areas) — the least common denominator
 every CAD opens, IngeCAD included (the bridge the ecosystem plan calls
-for: IngeTrazo produces the 2D view, IngeCAD signs and prints it).
+for: FORMO · 方墨 produces the 2D view, IngeCAD signs and prints it).
 Coordinates go out in MODEL units (metres): the drawing is the true-size
 orthographic view, not paper.
 """

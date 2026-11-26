@@ -15,7 +15,7 @@ from core.resource_library import (
     UnsupportedCapability,
 )
 
-FORMAT_ID = "ingetrazo-resource-bundle"
+FORMAT_ID = "formo-resource-bundle"
 FORMAT_VERSION = 1
 MANIFEST_NAME = "manifest.json"
 

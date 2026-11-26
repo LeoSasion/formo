@@ -2,7 +2,7 @@
 
 *[English](ai-bridge.md) · Español (original)*
 
-IngeTrazo puede ser dirigido por un agente de IA (Claude Code, Claude
+FORMO · 方墨 puede ser dirigido por un agente de IA (Claude Code, Claude
 Desktop) mediante el [Model Context Protocol](https://modelcontextprotocol.io):
 el agente dibuja, consulta y **ve** el modelo en vivo — y cada acción suya
 es un paso de undo transaccional (si su código falla, el documento se
@@ -10,7 +10,7 @@ revierte entero; el guard de hermeticidad valida sus recetas).
 
 ## Uso
 
-1. En IngeTrazo: pestaña **IA** de la barra lateral ▸ sección **Puente IA
+1. En FORMO · 方墨: pestaña **IA** de la barra lateral ▸ sección **Puente IA
    (MCP)** ▸ **Encender puente** (o **Extensiones ▸ Puente IA (MCP)**, que
    abre esa sección y lo enciende) — arranca un servidor local (solo
    127.0.0.1) con un puerto libre asignado automáticamente. Enciéndelo en
@@ -22,13 +22,13 @@ revierte entero; el guard de hermeticidad valida sus recetas).
 
    | Instalación | Comando del servidor MCP |
    |---|---|
-   | Windows (instalador o zip) | `C:\Program Files\IngeTrazo\ingetrazo-mcp.exe` |
-   | Linux AppImage / tarball / Flatpak / snap | `<ejecutable de IngeTrazo> --mcp` |
-   | Desde el repositorio | `python3 /ruta/a/app/scripts/ingetrazo_mcp.py` |
+   | Windows (instalador o zip) | `C:\Program Files\FORMO · 方墨\formo-mcp.exe` |
+   | Linux AppImage / tarball / Flatpak / snap | `<ejecutable de FORMO · 方墨> --mcp` |
+   | Desde el repositorio | `python3 /ruta/a/app/scripts/formo_mcp.py` |
 
    **Claude Code** (en una terminal):
 
-       claude mcp add ingetrazo -- "C:\Program Files\IngeTrazo\ingetrazo-mcp.exe"
+       claude mcp add formo -- "C:\Program Files\FORMO · 方墨\formo-mcp.exe"
 
    **Claude Desktop**: pega esto en su archivo de configuración
    (`%APPDATA%\Claude\claude_desktop_config.json` en Windows,
@@ -37,14 +37,14 @@ revierte entero; el guard de hermeticidad valida sus recetas).
 
        {
          "mcpServers": {
-           "ingetrazo": {
-             "command": "C:\\Program Files\\IngeTrazo\\ingetrazo-mcp.exe",
+           "formo": {
+             "command": "C:\\Program Files\\FORMO · 方墨\\formo-mcp.exe",
              "args": []
            }
          }
        }
 
-   Si Claude no responde: comprueba que IngeTrazo sigue abierto con el
+   Si Claude no responde: comprueba que FORMO · 方墨 sigue abierto con el
    puente encendido (la sección Puente IA (MCP) dice «Escuchando en…»),
    que la ruta del comando existe, y en Claude Desktop que el servidor
    aparece en Configuración ▸ Desarrollador ▸ MCP sin error.
@@ -91,9 +91,9 @@ sin guardar allí nombres ni contenidos de archivos:
 
 | Sistema | Carpeta predeterminada |
 |---|---|
-| Linux, incluido Flatpak | `~/.local/state/ingetrazo/ai-bridges` |
-| Windows | `%LOCALAPPDATA%\\IngeTrazo\\ai-bridges` |
-| macOS | `~/Library/Application Support/IngeTrazo/ai-bridges` |
+| Linux, incluido Flatpak | `~/.local/state/formo/ai-bridges` |
+| Windows | `%LOCALAPPDATA%\\FORMO\\ai-bridges` |
+| macOS | `~/Library/Application Support/FORMO/ai-bridges` |
 
 `INGETRAZO_AI_REGISTRY` permite compartir otra carpeta entre la aplicación
 y el servidor MCP. Las instrucciones copiadas usan la ruta absoluta del
@@ -110,7 +110,7 @@ antiguas sin `document_id` se rechazan.
 ### El agente dentro de un contenedor (Docker, WSL2)
 
 El puente escucha **solo en `127.0.0.1`** de la máquina donde corre
-IngeTrazo, y así se queda: no tiene contraseña y `run_python` ejecuta
+FORMO · 方墨, y así se queda: no tiene contraseña y `run_python` ejecuta
 código dentro de la aplicación, de modo que abrirlo a la red dejaría el
 modelo (y el equipo) a merced de cualquiera en ella.
 
@@ -122,7 +122,7 @@ la primera línea de cualquier petición HTTP es `POST / HTTP/1.1` — y el
 cuerpo nunca llega a leerse. Aun así, **detén el puente cuando no lo uses**.
 
 - **Misma red y carpeta compartida**: con `--network host` (por ejemplo,
-  IngeTrazo en WSL2 con WSLg), monta también la carpeta de registros en el
+  FORMO · 方墨 en WSL2 con WSLg), monta también la carpeta de registros en el
   contenedor. Apunta `INGETRAZO_AI_REGISTRY` a ese montaje en el servidor
   MCP; debe ver los mismos registros que la aplicación. Compartir solo
   `127.0.0.1` no basta para descubrir las ventanas.
@@ -132,7 +132,7 @@ cuerpo nunca llega a leerse. Aun así, **detén el puente cuando no lo uses**.
   el servidor MCP:
 
       INGETRAZO_AI_HOST=host.docker.internal INGETRAZO_AI_PORT=4763 \
-          python3 /ruta/a/app/scripts/ingetrazo_mcp.py
+          python3 /ruta/a/app/scripts/formo_mcp.py
 
   Con `INGETRAZO_AI_PORT` configurado con un puerto distinto de cero en el
   servidor MCP, `list_documents` consulta **solo ese endpoint**, aprende su
@@ -192,7 +192,7 @@ Reglas comunes:
 | `list_materials` | Los materiales del documento: nombre, color, textura, opacidad. | `{}` |
 | `apply_material` | Pinta con un material del documento los objetos nombrados (`names`/`ids`) como un todo, o si no, la selección. Un paso de deshacer. | `{"material": "Ladrillo", "names": ["Muro norte"]}` |
 | `undo` / `redo` | La historia de siempre. | `{}` |
-| `shutdown` | Cierra un IngeTrazo sin ventana arrancado con `--allow-shutdown`. Con cambios sin guardar se niega, salvo con `discard_changes`. | `{}` |
+| `shutdown` | Cierra un FORMO · 方墨 sin ventana arrancado con `--allow-shutdown`. Con cambios sin guardar se niega, salvo con `discard_changes`. | `{}` |
 
 Salvo `list_documents`, todas requieren `document_id`. Sin puentes activos,
 la lista está vacía y las operaciones indican cómo encender el puente y
@@ -212,16 +212,16 @@ seguridad.)
 
 ## Sin ventana: automatización y control de versiones
 
-IngeTrazo puede correr **sin ventana** para que un agente trabaje un
+FORMO · 方墨 puede correr **sin ventana** para que un agente trabaje un
 documento de principio a fin — por ejemplo en un runner de CI que abre un
 `.igz` de un repositorio Git, deja que Claude haga cambios, guarda y abre
 un pull request para revisarlo.
 
-    ingetrazo --headless --ai-bridge --open Casa.igz \
+    formo --headless --ai-bridge --open Casa.igz \
               --allow-save --save-format json --allow-shutdown \
               --port 0 --ready-file puerto.txt
 
-La forma corta `ingetrazo --server [Casa.igz] [--port N] [opciones…]` es
+La forma corta `formo --server [Casa.igz] [--port N] [opciones…]` es
 lo mismo que `--headless --ai-bridge --open Casa.igz`: el mismo modo, con
 las mismas opciones y códigos de salida.
 
@@ -229,7 +229,7 @@ las mismas opciones y códigos de salida.
 |---|---|
 | `--headless` | Ninguna ventana en pantalla (la vista se sigue dibujando en una ventana oculta). Ningún diálogo espera respuesta: todos se cancelan. |
 | `--ai-bridge` | Enciende el puente (solo 127.0.0.1). |
-| `--open ARCHIVO` | Abre el documento. **Si no se puede abrir, IngeTrazo termina al instante** con el código 3, antes de encender el puente. |
+| `--open ARCHIVO` | Abre el documento. **Si no se puede abrir, FORMO · 方墨 termina al instante** con el código 3, antes de encender el puente. |
 | `--port N` | Puerto del puente (por defecto `INGETRAZO_AI_PORT`, si no uno libre, publicado para que el servidor MCP lo descubra; `0` = uno libre). |
 | `--ready-file RUTA` | Escribe ahí el puerto cuando el documento ya está abierto y el puente escucha (también se imprime `INGETRAZO_BRIDGE_PORT=<n>`, y en la salida de errores una línea que dice si hay OpenGL). |
 | `--allow-save` | El agente puede usar `save_document`. |
@@ -239,7 +239,7 @@ las mismas opciones y códigos de salida.
 
 Sin ventana no se hacen copias `.igz.bak` ni copias de recuperación al
 guardar: el historial es Git. No usa la instancia única, así que un
-IngeTrazo abierto no se entera.
+FORMO · 方墨 abierto no se entera.
 
 **Códigos de salida**
 
@@ -265,37 +265,37 @@ controladores de la máquina. Para tener GL seguro:
 
 - **Xvfb**, una pantalla virtual:
 
-      xvfb-run -a -s "-screen 0 1920x1080x24" ingetrazo --server plaza.igz
+      xvfb-run -a -s "-screen 0 1920x1080x24" formo --server plaza.igz
 
   o, a mano: `Xvfb :99 -screen 0 1920x1080x24 &` y luego
-  `DISPLAY=:99 QT_QPA_PLATFORM=xcb ingetrazo --server plaza.igz`.
-- **En un escritorio**: `QT_QPA_PLATFORM=xcb ingetrazo --server …` usa la
-  pantalla real sin mostrar la ventana. También puedes abrir IngeTrazo
+  `DISPLAY=:99 QT_QPA_PLATFORM=xcb formo --server plaza.igz`.
+- **En un escritorio**: `QT_QPA_PLATFORM=xcb formo --server …` usa la
+  pantalla real sin mostrar la ventana. También puedes abrir FORMO · 方墨
   normalmente, minimizarlo y encender el puente desde la pestaña IA.
 - En Windows y macOS, el modo sin ventana usa la pantalla del sistema sin
   mostrar la ventana.
 
 ### Un solo comando para el cliente MCP
 
-El servidor MCP puede arrancar su propio IngeTrazo sin ventana: no hace
-falta tener IngeTrazo abierto antes.
+El servidor MCP puede arrancar su propio FORMO · 方墨 sin ventana: no hace
+falta tener FORMO · 方墨 abierto antes.
 
-    claude mcp add ingetrazo-headless -- ingetrazo --mcp --headless \
+    claude mcp add formo-headless -- formo --mcp --headless \
         --open /ruta/Casa.igz --allow-save --save-format json --allow-shutdown
 
-(En Windows: `ingetrazo-mcp.exe --headless --open …`; desde el repositorio:
-`python3 scripts/ingetrazo_mcp.py --headless --open …`.) El servidor busca
+(En Windows: `formo-mcp.exe --headless --open …`; desde el repositorio:
+`python3 scripts/formo_mcp.py --headless --open …`.) El servidor busca
 un puerto libre, espera a que el documento esté abierto y cierra su
-IngeTrazo cuando el cliente se va. Si el documento no abre, el servidor
+FORMO · 方墨 cuando el cliente se va. Si el documento no abre, el servidor
 termina con el mismo código (3) sin llegar a servir. Tras un `shutdown`,
 termina con 0.
 
 ### Ejemplo de runner
 
-Cuando el script necesita el código de salida, conviene arrancar IngeTrazo
+Cuando el script necesita el código de salida, conviene arrancar FORMO · 方墨
 aparte y apuntar el servidor MCP normal a su puerto:
 
-    ingetrazo --headless --ai-bridge --open Casa.igz --allow-save \
+    formo --headless --ai-bridge --open Casa.igz --allow-save \
         --save-format json --allow-shutdown --port 0 \
         --ready-file /tmp/puerto &
     PID=$!
@@ -305,7 +305,7 @@ aparte y apuntar el servidor MCP normal a su puerto:
     done
     INGETRAZO_AI_PORT=$(cat /tmp/puerto) claude -p \
         "Añade una ventana de 1×1 m en el muro sur, guarda y llama a shutdown" \
-        --mcp-config ingetrazo-mcp.json --allowedTools "mcp__ingetrazo__*"
+        --mcp-config formo-mcp.json --allowedTools "mcp__ingetrazo__*"
     wait $PID || exit 1                     # 0 solo si el agente terminó bien
     git checkout -b ia/ventana-sur && git add Casa.igz Casa.assets
     git commit -m "Ventana sur (Claude)" && gh pr create --fill
@@ -333,7 +333,7 @@ automático.
 
 Para el usuario que no usa Claude Code: la pestaña **IA** de la barra
 lateral (Ctrl+Shift+A la trae al frente, aunque esté oculta) es un chat
-DENTRO de IngeTrazo. Pega tu clave API — el
+DENTRO de FORMO · 方墨. Pega tu clave API — el
 proveedor se detecta solo por el prefijo, la convención de IngePresupuestos:
 
 | Prefijo | Proveedor | Modelo por defecto |

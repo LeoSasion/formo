@@ -12,7 +12,7 @@ USB stick or put under version control, and the tray shows what is there.
 
 Each file is one component: «Save to My Library» writes ONE definition
 (:func:`save_component`), and inserting a file brings it in as one
-component, the way File ▸ Import ▸ IngeTrazo document does — so a library
+component, the way File ▸ Import ▸ FORMO · 方墨 document does — so a library
 file is also an ordinary document you can open and edit.
 
 The folders it reads are a list kept in the settings
@@ -74,7 +74,7 @@ class Node:
 
 # ---- which folders ------------------------------------------------------
 def default_folder() -> Path:
-    """``Documents/IngeTrazo/Components``: where a library starts when the
+    """``Documents/FORMO/Components``: where a library starts when the
     user has not chosen one. Created only when something is saved to it."""
     docs = ""
     try:
@@ -84,7 +84,9 @@ def default_folder() -> Path:
     except Exception:  # noqa: BLE001 - no Qt: fall back to the home
         docs = ""
     base = Path(docs) if docs else Path.home() / "Documents"
-    return base / "IngeTrazo" / "Components"
+    from core.branding import APP_NAME, LEGACY_APP_NAME
+    old = base / LEGACY_APP_NAME / "Components"
+    return old if old.is_dir() else base / APP_NAME / "Components"
 
 
 def _settings():

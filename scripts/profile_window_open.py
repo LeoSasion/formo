@@ -29,13 +29,13 @@ from PySide6.QtCore import QCoreApplication, QEvent, QSettings
 from PySide6.QtWidgets import QApplication
 
 app = QApplication([])
-_dir = tempfile.mkdtemp(prefix="ingetrazo-profile-")
+_dir = tempfile.mkdtemp(prefix="formo-profile-")
 os.environ["XDG_DATA_HOME"] = _dir
 QSettings.setDefaultFormat(QSettings.IniFormat)
 for scope in (QSettings.UserScope, QSettings.SystemScope):
     QSettings.setPath(QSettings.IniFormat, scope, _dir)
-app.setApplicationName("IngeTrazo")
-app.setOrganizationName("IngeTrazo")
+app.setApplicationName("FORMO · 方墨")
+app.setOrganizationName("FORMO · 方墨")
 from core import _native  # noqa: E402
 from views.main_window import MainWindow  # noqa: E402
 

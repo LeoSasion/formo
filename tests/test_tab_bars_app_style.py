@@ -32,7 +32,7 @@ def themed():
 
 def _sheet_style_wrappers() -> int:
     """Python wrappers of a style sheet style: PySide knows that class
-    only as a QCommonStyle (IngeTrazo's own styles are subclasses)."""
+    only as a QCommonStyle (FORMO · 方墨's own styles are subclasses)."""
     from PySide6.QtWidgets import QCommonStyle
     gc.collect()
     return sum(1 for o in gc.get_objects()

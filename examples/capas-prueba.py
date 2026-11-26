@@ -3,7 +3,7 @@
 """Genera capas-prueba.igz: un documento de ejemplo con todas las funciones
 de capas, para seguir el manual (docs/layers.md).
 
-Desde la carpeta de IngeTrazo, con su entorno activado:
+Desde la carpeta de FORMO · 方墨, con su entorno activado:
 
     python examples/capas-prueba.py
 

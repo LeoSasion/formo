@@ -3,7 +3,7 @@
 """Slippy-map tiles — the satellite/street base layer (Track G, G1).
 
 Standard Web-Mercator XYZ tiles (the ``z/x/y`` scheme every web map uses), so
-IngeTrazo is provider-agnostic: pick a legal preset or paste any XYZ template.
+FORMO · 方墨 is provider-agnostic: pick a legal preset or paste any XYZ template.
 This module is the **pure, headless core** — slippy math, tile sources, URL
 templating and an on-disk LRU cache. It imports only ``math`` + stdlib, so it
 tests without a GUI or network. The async download lives in :mod:`~georef.tiles`
@@ -11,7 +11,7 @@ tests without a GUI or network. The async download lives in :mod:`~georef.tiles`
 
 Legal note (invariant #5): the shipped presets are all licensed for this use
 (Esri World Imagery, OSM, EOX Sentinel-2). A **custom XYZ** template lets the
-user paste any URL — including Google's — but IngeTrazo never ships Google's as
+user paste any URL — including Google's — but FORMO · 方墨 never ships Google's as
 a default. The risk of a pasted URL is the user's, exactly like QGIS.
 """
 from __future__ import annotations
@@ -386,12 +386,12 @@ def default_cache_dir() -> Path:
     """``<AppLocalData>/tiles`` — the on-disk tile cache location.
 
     Uses Qt's per-user data location (honours the app/org name set in
-    ``main.py``); falls back to ``~/.cache/ingetrazo`` if Qt returns nothing.
+    ``main.py``); falls back to ``~/.cache/formo`` if Qt returns nothing.
     Lives here, away from QtNetwork, so the viewport can read the cache
     inside paintGL without loading the network stack (#327)."""
     from PySide6.QtCore import QStandardPaths
     base = QStandardPaths.writableLocation(
         QStandardPaths.StandardLocation.AppLocalDataLocation)
     if not base:
-        base = str(Path.home() / ".cache" / "ingetrazo")
+        base = str(Path.home() / ".cache" / "formo")
     return Path(base) / "tiles"

@@ -1,13 +1,13 @@
 [Desktop Entry]
 Type=Application
-Name=IngeTrazo
+Name=FORMO · 方墨
 GenericName=3D Modeler
 GenericName[es]=Modelador 3D
 Comment=Free 3D modeler for civil engineering and architecture
 Comment[es]=Modelador 3D libre para ingeniería civil y arquitectura
-Exec=ingetrazo %f
-Icon=ingetrazo
+Exec=formo %f
+Icon=formo
 Terminal=false
 Categories=Graphics;3DGraphics;Engineering;
-MimeType=application/x-ingetrazo;model/vnd.collada+xml;application/vnd.sketchup.skp;
-StartupWMClass=ingetrazo
+MimeType=application/x-formo;model/vnd.collada+xml;application/vnd.sketchup.skp;
+StartupWMClass=formo

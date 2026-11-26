@@ -6,7 +6,7 @@ files it downloads when you pick one.
 Shipping the whole catalogue inside the app was never an option — the Sweet
 Home 3D libraries are ~1500 models and 160 MB, for pieces a given drawing
 will never use. So the app carries a handful and reads the rest from
-``ingetrazo.com``: a small ``index.json`` describes every model, each has a
+the upstream library: a small ``index.json`` describes every model, each has a
 128 px thumbnail, and the model itself — its OBJ with the textures and the
 licence beside it, zipped — is fetched only when someone clicks it. Browsing
 costs kilobytes.

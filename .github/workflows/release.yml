@@ -44,7 +44,7 @@ jobs:
           python -m venv venv
           ./venv/bin/python -m pip install --quiet --upgrade pip
           ./venv/bin/python -m pip install --quiet PySide6==6.11.2 numpy pytest pyinstaller 'ezdxf>=1.4.4' 'manifold3d>=3.5.3'
-          # openskp: UPSTREAM main — every IngeTrazo patch is merged there
+          # openskp: UPSTREAM main — every FORMO · 方墨 patch is merged there
           # (legacy corpus 186/186 PRs #194/#199, annotations write+read
           # PR #203). Pinned by SHA like build-windows.yml so both
           # installers ship the same reader/writer; advance the SHA when
@@ -52,7 +52,7 @@ jobs:
           ./venv/bin/python -m pip install --quiet "openskp @ git+https://github.com/iamahsanmehmood/openskp@291700bc213655a00461838de71e5f206311e619#subdirectory=packages/python"
           ./venv/bin/python -c "import openskp, openskp.legacy; print('openskp OK')"
 
-      # The Rust engine (rust/ingetrazo_core, Preferences ▸
+      # The Rust engine (rust/formo_core, Preferences ▸
       # General; on by default since 0.5.10). A build that cannot compile it fails here
       # instead of shipping without it.
       - uses: dtolnay/rust-toolchain@stable
@@ -60,8 +60,8 @@ jobs:
       - name: Rust engine
         run: |
           ./venv/bin/python -m pip install --quiet maturin
-          ./venv/bin/maturin build --release -m rust/ingetrazo_core/Cargo.toml -o "$RUNNER_TEMP/wheels"
-          ./venv/bin/python -m pip install "$RUNNER_TEMP"/wheels/ingetrazo_core-*.whl
+          ./venv/bin/maturin build --release -m rust/formo_core/Cargo.toml -o "$RUNNER_TEMP/wheels"
+          ./venv/bin/python -m pip install "$RUNNER_TEMP"/wheels/formo_core-*.whl
           INGETRAZO_RUST=1 ./venv/bin/python -c "import core._native as n; assert n.native is not None; print('engine:', n.engine())"
 
       - name: Tests
@@ -77,7 +77,7 @@ jobs:
       # AppImage. This is the harder question: does it start a real GUI?
       - name: Smoke test with a display
         run: |
-          APP=$(ls dist/IngeTrazo-*-x86_64.AppImage)
+          APP=$(ls dist/FORMO-*-x86_64.AppImage)
           # No --exit-after flag, so give it a few seconds and require that it
           # was still alive: a crash on startup exits well before the timeout.
           set +e
@@ -95,20 +95,20 @@ jobs:
       # runs after extraction, not just that it was packed.
       - name: Smoke test the tarball
         run: |
-          mkdir -p tarcheck && tar -C tarcheck -xzf dist/IngeTrazo-*-linux-x86_64.tar.gz
-          tarcheck/IngeTrazo-*/ingetrazo --check
+          mkdir -p tarcheck && tar -C tarcheck -xzf dist/FORMO-*-linux-x86_64.tar.gz
+          tarcheck/FORMO-*/formo --check
 
       - uses: actions/upload-artifact@v4
         with:
-          name: IngeTrazo-AppImage-x86_64
-          path: dist/IngeTrazo-*-x86_64.AppImage
+          name: FORMO-AppImage-x86_64
+          path: dist/FORMO-*-x86_64.AppImage
           if-no-files-found: error
           retention-days: 7
 
       - uses: actions/upload-artifact@v4
         with:
-          name: IngeTrazo-tarball-x86_64
-          path: dist/IngeTrazo-*-linux-x86_64.tar.gz
+          name: FORMO-tarball-x86_64
+          path: dist/FORMO-*-linux-x86_64.tar.gz
           if-no-files-found: error
           retention-days: 7
 
@@ -120,14 +120,14 @@ jobs:
           # The release usually exists already (created by hand with notes, or
           # by build-windows.yml); create a bare one only if we got here first.
           gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 \
-            || gh release create "${GITHUB_REF_NAME}" --title "IngeTrazo ${GITHUB_REF_NAME}" --generate-notes
+            || gh release create "${GITHUB_REF_NAME}" --title "FORMO · 方墨 ${GITHUB_REF_NAME}" --generate-notes
           gh release upload "${GITHUB_REF_NAME}" \
-            dist/IngeTrazo-*-x86_64.AppImage \
-            dist/IngeTrazo-*-linux-x86_64.tar.gz --clobber
+            dist/FORMO-*-x86_64.AppImage \
+            dist/FORMO-*-linux-x86_64.tar.gz --clobber
           # The example documents, under a name without the version so the
           # website can point at .../releases/latest/download/ for good.
-          (cd examples && zip -q -r ../IngeTrazo-ejemplos.zip .)
-          gh release upload "${GITHUB_REF_NAME}" IngeTrazo-ejemplos.zip --clobber
+          (cd examples && zip -q -r ../FORMO-ejemplos.zip .)
+          gh release upload "${GITHUB_REF_NAME}" FORMO-ejemplos.zip --clobber
   snap:
     name: Snap (x86_64)
     runs-on: ubuntu-22.04
@@ -156,7 +156,7 @@ jobs:
           ./venv/bin/python -m pip install --quiet PySide6==6.11.2 numpy pyinstaller 'ezdxf>=1.4.4' 'manifold3d>=3.5.3'
           ./venv/bin/python -m pip install --quiet "openskp @ git+https://github.com/iamahsanmehmood/openskp@291700bc213655a00461838de71e5f206311e619#subdirectory=packages/python"
 
-      # The Rust engine (rust/ingetrazo_core, Preferences ▸
+      # The Rust engine (rust/formo_core, Preferences ▸
       # General; on by default since 0.5.10). A build that cannot compile it fails here
       # instead of shipping without it.
       - uses: dtolnay/rust-toolchain@stable
@@ -164,14 +164,14 @@ jobs:
       - name: Rust engine
         run: |
           ./venv/bin/python -m pip install --quiet maturin
-          ./venv/bin/maturin build --release -m rust/ingetrazo_core/Cargo.toml -o "$RUNNER_TEMP/wheels"
-          ./venv/bin/python -m pip install "$RUNNER_TEMP"/wheels/ingetrazo_core-*.whl
+          ./venv/bin/maturin build --release -m rust/formo_core/Cargo.toml -o "$RUNNER_TEMP/wheels"
+          ./venv/bin/python -m pip install "$RUNNER_TEMP"/wheels/formo_core-*.whl
           INGETRAZO_RUST=1 ./venv/bin/python -c "import core._native as n; assert n.native is not None; print('engine:', n.engine())"
 
       - name: Build the PyInstaller bundle
         run: |
-          ./venv/bin/python -m PyInstaller --noconfirm ingetrazo.spec
-          dist/ingetrazo/ingetrazo --check
+          ./venv/bin/python -m PyInstaller --noconfirm formo.spec
+          dist/formo/formo --check
 
       - name: Stage the snap tree
         run: |
@@ -179,11 +179,11 @@ jobs:
           mkdir -p build/snap-stage/snap/gui build/snap-stage/payload
           sed "s/@VERSION@/$VERSION/" packaging/snap/snapcraft.yaml.in \
             > build/snap-stage/snap/snapcraft.yaml
-          cp -a dist/ingetrazo/. build/snap-stage/payload/
-          cp resources/icons/ingetrazo_256.png build/snap-stage/snap/gui/ingetrazo.png
+          cp -a dist/formo/. build/snap-stage/payload/
+          cp resources/icons/formo_256.png build/snap-stage/snap/gui/formo.png
           # Desktop entry: same as the tarball's, with the snap's icon path.
-          sed -e 's|^Icon=.*|Icon=${SNAP}/meta/gui/ingetrazo.png|' \
-              packaging/ingetrazo.desktop > build/snap-stage/snap/gui/ingetrazo.desktop
+          sed -e 's|^Icon=.*|Icon=${SNAP}/meta/gui/formo.png|' \
+              packaging/formo.desktop > build/snap-stage/snap/gui/formo.desktop
 
       - name: Build the snap
         id: snapbuild
@@ -197,11 +197,11 @@ jobs:
       - name: Smoke test the snap
         run: |
           sudo snap install --dangerous "${{ steps.snapbuild.outputs.snap }}"
-          snap run ingetrazo --check
+          snap run formo --check
 
       - uses: actions/upload-artifact@v4
         with:
-          name: IngeTrazo-snap-x86_64
+          name: FORMO-snap-x86_64
           path: ${{ steps.snapbuild.outputs.snap }}
           if-no-files-found: error
           retention-days: 7
@@ -212,12 +212,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 \
-            || gh release create "${GITHUB_REF_NAME}" --title "IngeTrazo ${GITHUB_REF_NAME}" --generate-notes
+            || gh release create "${GITHUB_REF_NAME}" --title "FORMO · 方墨 ${GITHUB_REF_NAME}" --generate-notes
           gh release upload "${GITHUB_REF_NAME}" "${{ steps.snapbuild.outputs.snap }}" --clobber
 
       # Publishes to the Snap Store ONLY when the repository carries the
       # credential (snapcraft export-login → secret SNAPCRAFT_STORE_CREDENTIALS
-      # — and the name must be registered once: `snapcraft register ingetrazo`).
+      # — and the name must be registered once: `snapcraft register formo`).
       # Without it the job still succeeds with the .snap as a release asset.
       - name: Publish to the Snap Store (if credentials exist)
         if: startsWith(github.ref, 'refs/tags/v')

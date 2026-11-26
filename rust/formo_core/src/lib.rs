@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-//! Native kernels for IngeTrazo. Optional: `core/_native.py` imports this
+//! Native kernels for FORMO · 方墨. Optional: `core/_native.py` imports this
 //! module when it is built and falls back to the Python code otherwise.
 //!
 //! Every kernel here mirrors a Python function line by line — the same
@@ -29,7 +29,7 @@ mod visible;
 mod weld;
 
 #[pymodule]
-fn ingetrazo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add("SOURCE_HASH", env!("INGETRAZO_SOURCE_HASH"))?;
     m.add_class::<HlrOccluders>()?;

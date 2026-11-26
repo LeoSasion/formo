@@ -328,7 +328,7 @@ def geometry_checks(scene, objects):
 def model_fingerprint(scene):
     """Hash document content without review/receipts/camera (no scene mutation)."""
     from formats import igz
-    with tempfile.TemporaryDirectory(prefix="ingetrazo-fingerprint-") as folder:
+    with tempfile.TemporaryDirectory(prefix="formo-fingerprint-") as folder:
         path = Path(folder) / "model.igz"
         igz.save_scene(scene, path)
         data, archive = igz._read_document(path)

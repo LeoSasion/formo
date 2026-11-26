@@ -493,7 +493,7 @@ def custom_kind(group, providers) -> dict | None:
             out = fn(group)
         except Exception:                           # noqa: BLE001
             import logging
-            logging.getLogger("ingetrazo.plugins").exception(
+            logging.getLogger("formo.plugins").exception(
                 "outliner kind provider failed")
             continue
         if isinstance(out, dict) and out.get("type"):

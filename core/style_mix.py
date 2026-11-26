@@ -18,7 +18,7 @@ STYLE_CATEGORIES = {
               "transparency_quality", "xray", "xray_opacity", "ambient_occlusion",
               "ao_distance", "ao_intensity"),
     "background": ("background", "sky", "sky_color", "ground_color", "ground",
-                   "ground_transparency", "ground_from_below", "horizon_color",
+                   "ground_transparency", "ground_from_below", "ground_grid", "horizon_color",
                    "fog_enabled", "fog_distance", "fog_thickness", "fog_color",
                    "fog_use_background"),
     "watermarks": ("watermarks", "watermarks_visible"),

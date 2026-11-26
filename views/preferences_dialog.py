@@ -79,7 +79,7 @@ _REST_MODES = (("normal", "Show normally"), ("fade", "Fade"),
                ("hide", "Hide (fastest)"))
 _UNITS_FOR_NEW_KEY = "units/use_for_new_documents"
 _DEFAULTS_NOTE = (
-    "Puts the settings of this window back to how IngeTrazo comes. "
+    "Puts the settings of this window back to how FORMO · 方墨 comes. "
     "Nothing is saved until you press OK. The language, the AI Assistant, "
     "the keyboard shortcuts and the units of the open document stay as "
     "they are.")
@@ -125,7 +125,7 @@ class PreferencesDialog(QDialog):
     def __init__(self, window) -> None:
         super().__init__(window)
         self._window = window
-        self.setWindowTitle(tr("Preferences") + " — IngeTrazo")
+        self.setWindowTitle(tr("Preferences") + " — FORMO · 方墨")
         self.setMinimumWidth(440)
         st = QSettings()
 
@@ -144,22 +144,13 @@ class PreferencesDialog(QDialog):
         self._lang.setCurrentIndex(max(0, self._lang.findData(pending)))
         form.addRow(tr("Language:"), self._lang)
 
-        from views.theme import (CAMPBELL, DARK, LIGHT, SAND, SLATE,
-                                 SOLARIZED, STUDIO, SYSTEM, saved_theme)
+        from views.theme import THEME_LABELS, saved_theme
         self._theme = QComboBox()
-        for key, label in ((DARK, tr("Dark")), (SLATE, tr("Slate")),
-                           (STUDIO, tr("Studio")), (SOLARIZED, tr("Solarized")),
-                           (CAMPBELL, tr("Campbell")),
-                           (LIGHT, tr("Light")),
-                           (SAND, tr("Sand")),
-                           (SYSTEM, tr("Same as the system"))):
-            self._theme.addItem(label, key)
+        for key, label in THEME_LABELS.items():
+            self._theme.addItem(tr(label), key)
         self._theme.setCurrentIndex(max(0, self._theme.findData(
             saved_theme())))
-        self._theme.setToolTip(tr(
-            "Colours of menus, panels and toolbars. «Same as the system» "
-            "switches along with the desktop's light or dark mode. The 3D "
-            "view keeps its own style. Applies at once."))
+        self._theme.setToolTip(tr("Colours of menus, panels and toolbars. Applies at once."))
         form.addRow(tr("Theme:"), self._theme)
 
         from views.theme import ACCENTS, accent_color, saved_accent
@@ -282,15 +273,15 @@ class PreferencesDialog(QDialog):
             str(st.value("tabs/hover_picture", "1")) != "0")
         form.addRow("", self._hover_picture)
 
-        from core.update_check import auto_enabled, store_managed
+        from core.update_check import LATEST_API, auto_enabled, store_managed
         self._check_updates = QCheckBox(tr("Check for new versions at startup"))
         self._check_updates.setToolTip(tr(
-            "Once a day, IngeTrazo asks GitHub for the latest version number. "
+            "Once a day, FORMO · 方墨 asks GitHub for the latest version number. "
             "Nothing about you or your files is sent."))
         self._check_updates.setChecked(auto_enabled(st))
         # Into the form, or nowhere: setVisible(True) while it had no
         # parent yet showed it for an instant as a window of its own.
-        if not store_managed():
+        if LATEST_API and not store_managed():
             form.addRow("", self._check_updates)
 
         # A new document starts with the 1.70 m scale figure; someone who
@@ -433,7 +424,7 @@ class PreferencesDialog(QDialog):
         self._rust.setChecked(str(_gs.value(_native.SETTING, _native.DEFAULT, st)) == "1")
         if _native.available() is None:
             self._rust.setEnabled(False)
-            self._rust.setToolTip(tr("This build of IngeTrazo does not carry "
+            self._rust.setToolTip(tr("This build of FORMO · 方墨 does not carry "
                                      "the Rust engine."))
         else:
             self._rust.setToolTip(tr(
@@ -471,7 +462,7 @@ class PreferencesDialog(QDialog):
         status.setWordWrap(True)
         form.addRow("", status)
         # Live reading: nobody on the team has a device, so an owner can say
-        # which number each move of the cap changes and which way IngeTrazo
+        # which number each move of the cap changes and which way FORMO · 方墨
         # takes it — one look settles a sign (#108, the 12-10 video).
         if name:
             hint = QLabel(tr("Live reading — move the cap one way at a time:"))
@@ -733,7 +724,7 @@ class PreferencesDialog(QDialog):
                                    | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        # Back to how IngeTrazo comes: only the controls change, so OK
+        # Back to how FORMO · 方墨 comes: only the controls change, so OK
         # saves it and Cancel still touches nothing.
         self._defaults_btn = buttons.addButton(tr("Restore defaults"),
                                                QDialogButtonBox.ResetRole)
@@ -789,7 +780,7 @@ class PreferencesDialog(QDialog):
 
     def _show_ndof_read(self, sample, _dt) -> None:
         self._ndof_read.setText(tr(
-            "IngeTrazo: right {r:+.2f}  up {u:+.2f}  forward {f:+.2f}  "
+            "FORMO · 方墨: right {r:+.2f}  up {u:+.2f}  forward {f:+.2f}  "
             "tilt {t:+.2f}  twist {s:+.2f}", r=sample.right, u=sample.up,
             f=sample.forward, t=sample.tilt, s=sample.spin))
 
@@ -977,7 +968,7 @@ class PreferencesDialog(QDialog):
         img = QImage(path)
         if img.isNull() or img.height() == 0:
             QMessageBox.warning(self, tr("Scale figure"),
-                                tr("That file is not a picture IngeTrazo can read."))
+                                tr("That file is not a picture FORMO · 方墨 can read."))
             return False
         if not img.hasAlphaChannel():
             QMessageBox.information(
@@ -1046,12 +1037,12 @@ class PreferencesDialog(QDialog):
         from core.platform_choice import AUTO
         from tools.walkthrough import DEFAULT_LOOK_SENSITIVITY
         from views.icons import default_toolbar_icon_px
-        from views.theme import DARK, ORANGE
+        from views.theme import FORMO, ORANGE
 
         def pick(combo, data):
             combo.setCurrentIndex(max(0, combo.findData(data)))
 
-        pick(self._theme, DARK)
+        pick(self._theme, FORMO)
         pick(self._accent, ORANGE)
         pick(self._rest, "fade")
         from views.viewport import EDIT_REST_FADE
@@ -1137,7 +1128,7 @@ class PreferencesDialog(QDialog):
                 set_language(lang)
                 QMessageBox.information(
                     self, tr("Language changed"),
-                    tr("Restart IngeTrazo to apply the new language."))
+                    tr("Restart FORMO · 方墨 to apply the new language."))
 
         # Theme: applies at once (a no-op re-apply is cheap).
         from views.theme import apply_theme, save_theme, saved_theme
@@ -1199,7 +1190,7 @@ class PreferencesDialog(QDialog):
             _native.chosen_by_user(st)
             QMessageBox.information(
                 self, tr("Rust engine"),
-                tr("Restart IngeTrazo to switch the engine."))
+                tr("Restart FORMO · 方墨 to switch the engine."))
         setup = getattr(self._window, "_setup_autosave", None)
         if callable(setup):
             setup()                     # re-arm the timer with the new pace

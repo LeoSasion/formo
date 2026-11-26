@@ -1,6 +1,6 @@
 # macOS accessibility crash in Qt 6.11.2
 
-IngeTrazo 0.5.8 can crash on Apple Silicon when an accessibility client
+FORMO · 方墨 0.5.8 can crash on Apple Silicon when an accessibility client
 inspects a tree or table. The supplied macOS 26.6.2 report reaches
 `-[QMacAccessibilityElement accessibilitySelectedChildren]` at offset
 `0x87434` in the bundled Cocoa plugin. Related failures occur when a

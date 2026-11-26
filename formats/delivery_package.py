@@ -118,7 +118,7 @@ def build_package(window, destination, *, pdf_exporter=None, pdf_validator=None)
             composer.export_pdf(str(path), archival=True)
     pdf_validator = pdf_validator or (lambda path: validate_pdfa(path, project.get("validator", "")))
     try:
-        with tempfile.TemporaryDirectory(prefix=".ingetrazo-delivery-", dir=destination.parent) as folder:
+        with tempfile.TemporaryDirectory(prefix=".formo-delivery-", dir=destination.parent) as folder:
             folder = Path(folder)
             model = folder / filename(project)
             ifc.save_ifc(scene, model, schema="IFC4X3_ADD2")

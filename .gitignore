@@ -14,8 +14,8 @@ ENV/
 build/
 dist/
 *.egg-info/
-# PyInstaller (ingetrazo.spec is versioned deliberately)
-!ingetrazo.spec
+# PyInstaller (formo.spec is versioned deliberately)
+!formo.spec
 
 # IDE / editor
 .vscode/

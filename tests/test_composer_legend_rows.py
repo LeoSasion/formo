@@ -114,7 +114,7 @@ _OLD_SWATCHES = {
 
 
 def _old_record():
-    """A legend as an older IngeTrazo saved it: no entries, no background."""
+    """A legend as an older FORMO · 方墨 saved it: no entries, no background."""
     le = Leyenda(x_mm=10.0, y_mm=12.0, w_mm=48.0, title="LEYENDA",
                  rows=["Muros", "Ejes", "Propio", "Corte", "Sin muestra"],
                  swatches=dict(_OLD_SWATCHES))

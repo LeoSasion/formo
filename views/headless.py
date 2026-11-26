@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""IngeTrazo with nobody at the screen: the window-less command line
+"""FORMO · 方墨 with nobody at the screen: the window-less command line
 (``-i … -p``), ``--headless`` (an instance an agent drives over the AI
 bridge) and the bridge's own ``open_document``.
 
@@ -72,7 +72,7 @@ def quiet(window):
     (one the bridge cancelled would abort the open — the bar's close is the
     user's close, #1269) and no «recover the auto-saved copy?» question,
     whose cancel deletes that copy. The file on disk is what is opened,
-    and the auto-saved copy stays for the user — what ``ingetrazo -p``
+    and the auto-saved copy stays for the user — what ``formo -p``
     does too."""
     from core import autosave
     had = "_import_progress" in window.__dict__

@@ -127,12 +127,16 @@ def _ral_name(entry: dict) -> str:
 class _Section(QWidget):
     """A collapsible section: a header button that toggles its content."""
 
-    def __init__(self, title: str, content: QWidget) -> None:
+    def __init__(self, title: str, content: QWidget, *, settings_key=None,
+                 full_width=False) -> None:
         super().__init__()
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         self._btn = QToolButton()
+        self._btn.setObjectName("section_toggle")
+        if full_width:
+            self._btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self._btn.setText(f"  {title}")
         self._btn.setCheckable(True)
         self._btn.setChecked(True)
@@ -153,7 +157,7 @@ class _Section(QWidget):
         # 25-09: «sempre que eu abro o software ele vem aberta… deve vir como
         # eu deixei»). Keyed by the panel's class, not its title: the title
         # changes with the language.
-        self._key = f"tray/collapsed/{type(content).__name__}"
+        self._key = f"tray/collapsed/{settings_key or type(content).__name__}"
         from PySide6.QtCore import QSettings
         if str(QSettings().value(self._key, "0")) == "1":
             self._btn.setChecked(False)
@@ -1644,7 +1648,7 @@ class ComponentsPanel(QWidget):
         # library drawn from a file of one's own.
         from_file = QPushButton(tr("Components from File…"))
         from_file.setToolTip(tr(
-            "Add the components of another IngeTrazo document to this "
+            "Add the components of another FORMO · 方墨 document to this "
             "list, kept in the file and ready to place or swap in"))
         from_file.clicked.connect(window._on_components_from_file)
         lay.addWidget(from_file)
@@ -2930,7 +2934,7 @@ class MaterialsPanel(QWidget):
         start = str(Path.home() / f"{file_stem(name)}{EXTENSION}")
         path, _ = file_dialogs.getSaveFileName(
             self, tr("Export material"), start,
-            tr("IngeTrazo material (*.igmat)"))
+            tr("FORMO · 方墨 material (*.igmat)"))
         if not path:
             return
         if not path.lower().endswith(EXTENSION):
@@ -2945,7 +2949,7 @@ class MaterialsPanel(QWidget):
 
     def _on_import_material(self) -> None:
         """Import…: the file's first material becomes the active paint; all
-        of them go into «Recent». An IngeTrazo ``.igmat`` or an
+        of them go into «Recent». An FORMO · 方墨 ``.igmat`` or an
         ``.skm`` (#1482)."""
         from PySide6.QtWidgets import QMessageBox
         from formats.igmat import MaterialFileError, load_materials
@@ -2953,7 +2957,7 @@ class MaterialsPanel(QWidget):
         path, _ = file_dialogs.getOpenFileName(
             self, tr("Import material"), str(Path.home()),
             ";;".join((tr("Material files (*.igmat *.skm)"),
-                       tr("IngeTrazo material (*.igmat)"),
+                       tr("FORMO · 方墨 material (*.igmat)"),
                        tr("SKM material (*.skm)"))))
         if not path:
             return
@@ -3018,7 +3022,8 @@ class MaterialsPanel(QWidget):
             PaintTool.current_texture = dict(mat.texture)
         else:
             PaintTool.current_texture = None
-            PaintTool.current_color = tuple(mat.color)
+            from tools.paint import DEFAULT_FACE_COLOR
+            PaintTool.current_color = tuple(mat.color or DEFAULT_FACE_COLOR)
         PaintTool.current_opacity = mat.opacity
         PaintTool.current_material = mat
         self._window._activate_tool("paint")
@@ -4363,6 +4368,9 @@ class StylesPanel(QWidget):
         background.addWidget(QLabel(tr("Horizon:")), 5, 0)
         self._horizon_c = self._swatch(tr("Horizon color"), "horizon_color")
         background.addWidget(self._horizon_c, 5, 1)
+        self._ground_grid = QCheckBox(tr("Modeling ground grid"))
+        self._ground_grid.toggled.connect(self._apply_edits)
+        background.addWidget(self._ground_grid, 6, 0, 1, 2)
 
         self._fill = QCheckBox(tr("Section Fill"))
         self._fill.toggled.connect(self._apply_edits)
@@ -4663,6 +4671,7 @@ class StylesPanel(QWidget):
             self._ground.setChecked(ground_enabled(style))
             self._ground_transparency.setValue(style.ground_transparency)
             self._ground_from_below.setChecked(style.ground_from_below)
+            self._ground_grid.setChecked(style.ground_grid)
             self._sync_background_controls()
             self._watermarks.refresh()
             self._modeling.refresh()
@@ -4761,6 +4770,7 @@ class StylesPanel(QWidget):
         style.sky = self._sky.isChecked()
         style.ground_transparency = self._ground_transparency.value()
         style.ground_from_below = self._ground_from_below.isChecked()
+        style.ground_grid = self._ground_grid.isChecked()
         self._sync_background_controls()
         style.section_fill = self._fill.isChecked()
         style.ambient_occlusion = self._ao.isChecked()

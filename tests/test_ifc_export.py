@@ -13,7 +13,7 @@ from core.bim import next_object_id, tag_faces
 from core.edits import build_add_edges
 from core.history import AddFaceCommand, History
 from core.scene import Scene
-from formats.ifc import ifc_guid, save_ifc
+from formats.ifc import _s, ifc_guid, save_ifc
 from tools.base import ToolContext
 from tools.pushpull import PushPullTool
 
@@ -225,7 +225,7 @@ def test_header_units_and_context(tmp_path):
     text = p.read_text()
     assert ("FILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');"
             in text)
-    assert f"'IngeTrazo {__version__}'" in text
+    assert _s(f"FORMO · 方墨 {__version__}") in text
     assert r"'muro_\X2\00F1\X0\.ifc'" in text
     assert "IFCSIUNIT(*,.MASSUNIT.,.KILO.,.GRAM.);" in text
     assert "IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);" in text
@@ -235,10 +235,10 @@ def test_header_units_and_context(tmp_path):
     assert f"IFCSHAPEREPRESENTATION(#{sub.group(1)},'Body'," in text
     wall = re.search(r"IFCWALL\((.*)\);", text).group(1).split(",")
     assert wall[7] == "$"                           # Tag: no fake mark
-    # No element carries 'IngeTrazo' as its Tag or name; the owner history
+    # No element carries 'FORMO · 方墨' as its Tag or name; the owner history
     # (PR #1498) names it as the owning application, and only there.
     assert not [line for line in text.split("DATA;")[1].splitlines()
-                if "'IngeTrazo'" in line and not line.split("=", 1)[1]
+                if _s("FORMO · 方墨") in line and not line.split("=", 1)[1]
                 .startswith(("IFCORGANIZATION(", "IFCAPPLICATION("))]
 
 

@@ -145,7 +145,7 @@ def _alpha_bleed(img):
 
 
 def _auto_exposure(img, target=125.0, max_gain=2.0):
-    """PBR albedo is authored to be LIT; IngeTrazo displays it the classic
+    """PBR albedo is authored to be LIT; FORMO · 方墨 displays it the classic
     way (texel × orientation shade), so dark-baked foliage reads near black.
     Lift dark textures toward a mid luminance with a soft shoulder."""
     from PySide6.QtGui import QImage
@@ -263,7 +263,7 @@ def _write_glb(out_path, indexed_batches, extras, key):
     bin_blob = b"".join(bin_parts)
     bin_blob += b"\x00" * ((-len(bin_blob)) % 4)
     js = {"asset": {"version": "2.0",
-                    "generator": "IngeTrazo glb_to_component",
+                    "generator": "FORMO · 方墨 glb_to_component",
                     "extras": {k: extras.get(k)
                                for k in ("title", "author", "license",
                                          "source") if extras.get(k)}},

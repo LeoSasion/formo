@@ -88,7 +88,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "048af31de955890c62a8506fec511335a5089e91e1c516537add16f96c507d84"
 
 [[package]]
-name = "ingetrazo_core"
+name = "formo_core"
 version = "0.1.0"
 dependencies = [
  "i_overlay",

@@ -1,14 +1,14 @@
 # SKP import backend seam
 
-> **2026-09-28.** IngeTrazo no longer runs, downloads or links to any
+> **2026-09-28.** FORMO · 方墨 no longer runs, downloads or links to any
 > proprietary .skp tooling: the former external converter and its automatic
 > download are gone, the validation tests built on it are gone, and the `.skp`
 > export is off because OpenSKP's writer builds on a blank template document
-> that IngeTrazo no longer distributes. `.skp` files are read with OpenSKP
+> that FORMO · 方墨 no longer distributes. `.skp` files are read with OpenSKP
 > only. Where the sections below say "the oracle", they mean the reference
 > output the reader was validated against at the time.
 
-IngeTrazo aims to open **any** `.skp` (old → recent). This document describes
+FORMO · 方墨 aims to open **any** `.skp` (old → recent). This document describes
 the single seam that decouples the app from *how* a `.skp` is read.
 
 ## Backends
@@ -41,7 +41,7 @@ store map — no ZIP, no `model.dat`. Our fork adds
 `openskp/legacy.py`: a full walker (materials + textures, layers,
 half-edge kernel, definitions/instances/groups, face-camera flags, UV
 matrices, dims/texts/guides/section planes) that emits the same
-`full_parse()` dict, so `SkpFile.parse()` and the whole IngeTrazo seam
+`full_parse()` dict, so `SkpFile.parse()` and the whole FORMO · 方墨 seam
 work unchanged. Validated: exact face/edge/area/bbox parity on five
 user models against their VFF (2021+) re-saves; `skp_diff`
 fingerprints identical through `apply_payload` (incl. materials and
@@ -83,7 +83,7 @@ Isolated so `import openskp` is lazy. OpenSKP 0.2.0 model (by introspection):
   first = outer, rest = holes; `sense` 1 walks `v1→v2`.
 - `Instance(matrix[13], ref_idx→def id, children)` — 3×3 row-major + translation.
 
-The .skp format is **inches, Z-up** (same up axis as IngeTrazo) → scale ×0.0254, no
+The .skp format is **inches, Z-up** (same up axis as FORMO · 方墨) → scale ×0.0254, no
 axis swap. The instance tree is flattened to world-space polygons (reference
 geometry, one group). Enable/disable via `_OpenSkpBackend` in `formats/skp.py`.
 
@@ -102,20 +102,20 @@ of the 2022 version):
   inches), added by **our upstream PR**
   ([openskp#4](https://github.com/iamahsanmehmood/openskp/pull/4)). The adapter
   writes the images to the app's own cache —
-  `<user data>/IngeTrazo/textures/skp/<stem>-<hash of path+size+mtime>/`,
+  `<user data>/FORMO · 方墨/textures/skp/<stem>-<hash of path+size+mtime>/`,
   overridable with `$INGETRAZO_TEXTURE_CACHE`, emptied from
   *File ▸ Import ▸ Clear imported texture cache…* — so importing never creates
   a folder next to the user's `.skp` (it used to write `<stem>/` there, the
   usual COLLADA-export convention). Saving the document copies those
   images **into** the `.igz` container (`formats/igz.py`), which is what makes
   it portable; the cache is disposable and re-fills on open. It maps them with
-  IngeTrazo's planar
+  FORMO · 方墨's planar
   projection at the material's real tile size. Measured: **18/18 materials and
   2/2 textures — exact parity with the oracle**; those rows no longer appear
   in the diff.
   Until the PRs ship on PyPI, install from the integration branch:
   `pip install git+https://github.com/tuxiasumari/openskp@ingetrazo#subdirectory=packages/python`
-  (branch `ingetrazo` = upstream `main` + both PR branches merged). With PyPI
+  (branch `formo` = upstream `main` + both PR branches merged). With PyPI
   0.2.0 (no joins) faces import uncoloured.
 - ✅ **"~5–9% skipped faces" — resolved: it was a measurement artefact, not
   lost geometry.** The raw DAE carries 4516 triangles = exactly what OpenSKP

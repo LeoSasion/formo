@@ -600,7 +600,7 @@ def test_incompatible_extension_is_rejected_before_download(
         return b"future"
 
     monkeypatch.setattr(manager, "_get", unexpected_download)
-    with pytest.raises(manager.ExtensionManagerError, match="requires IngeTrazo"):
+    with pytest.raises(manager.ExtensionManagerError, match="requires FORMO · 方墨"):
         manager.install_extension(extension)
     assert not called
     assert not (tmp_path / extension.id).exists()
@@ -740,9 +740,9 @@ def test_manager_shows_update_and_trust_details_without_downloading(
         buttons = [button.text() for button in row.findChildren(QPushButton)]
         assert any("Update available" in label for label in labels)
         assert "License: MIT" in labels
-        assert any("not reviewed by an IngeTrazo maintainer" in label
+        assert any("not reviewed by an FORMO · 方墨 maintainer" in label
                    for label in labels)
-        assert any("v1.0" in label and "Tested with IngeTrazo" in label
+        assert any("v1.0" in label and "Tested with FORMO · 方墨" in label
                    for label in labels)
         assert "Update" in buttons
         assert "Repository ↗" in buttons
@@ -792,7 +792,7 @@ def test_successful_install_uses_inline_status_without_success_popup(
         app.processEvents()
         assert installed == ["sample"]
         assert information == []
-        assert "Restart IngeTrazo" in dialog._install_status.text()
+        assert "Restart FORMO · 方墨" in dialog._install_status.text()
         assert not dialog._install_retry.isVisible()
     finally:
         dialog.close()
@@ -908,7 +908,7 @@ def test_catalog_install_downloads_with_progress_then_installs(
         reply.finished.emit()
         app.processEvents()
         assert installed == [("sample", payload)]
-        assert "Restart IngeTrazo" in dialog._install_status.text()
+        assert "Restart FORMO · 方墨" in dialog._install_status.text()
     finally:
         dialog.close()
         dialog.deleteLater()
@@ -1018,7 +1018,7 @@ def test_incompatible_extension_is_not_offered_for_install_or_enable(
         row = dialog._pages["browse"]["grid"].itemAt(0).widget()
         labels = [label.text() for label in row.findChildren(QLabel)]
         buttons = [button.text() for button in row.findChildren(QPushButton)]
-        assert any("Requires IngeTrazo 99.0 or later" in label
+        assert any("Requires FORMO · 方墨 99.0 or later" in label
                    for label in labels)
         assert "Download" not in buttons
         assert "Enable" not in buttons
@@ -1862,7 +1862,7 @@ def test_the_scaled_screenshot_is_kept_on_disk_until_the_screenshot_changes(
     assert thumb.stat().st_size < source.stat().st_size
 
     def colour_after_restart():
-        dialog_module._SCALED_SHOTS.clear()   # a new run of IngeTrazo
+        dialog_module._SCALED_SHOTS.clear()   # a new run of FORMO · 方墨
         dialog = _open(dialog_module, app)
         try:
             label = dialog._pages["browse"]["image_labels"][extensions[0].id]
@@ -1994,7 +1994,7 @@ def test_a_catalog_thumb_is_fetched_instead_of_the_screenshot(
         assert "with_shot" in dialog._screenshots
         assert network.urls == [
             "https://raw.githubusercontent.com/ingelibre/"
-            "ingetrazo-extensions/main/thumbs/with_shot.webp"]
+            "formo-extensions/main/thumbs/with_shot.webp"]
         assert (tmp_path / "data" / "extension-screenshots"
                 / "catalog-thumbs" / f"with_shot-{_SHA_A}.webp").is_file()
     finally:

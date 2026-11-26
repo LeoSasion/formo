@@ -3,7 +3,7 @@
 //
 // The picture of an .igz in the Windows file manager and in the open and
 // save dialogs: a shell thumbnail handler (IThumbnailProvider, initialised
-// with a stream) that hands Windows the thumbnail.png IngeTrazo stores in
+// with a stream) that hands Windows the thumbnail.png FORMO · 方墨 stores in
 // the document when it saves it (formats/igz.py, views/document_thumbnail.py).
 //
 // - It reads ONE member of the ZIP container and never the model: the end
@@ -19,8 +19,8 @@
 //   failure here never takes the file manager down with it.
 //
 // Built by build.cmd (MSVC, static runtime: the host process does not see
-// the libraries inside the IngeTrazo folder). Registered by the installer
-// (installer/ingetrazo.iss) under the IngeTrazo.Document ProgID.
+// the libraries inside the FORMO · 方墨 folder). Registered by the installer
+// (installer/formo.iss) under the FORMO.Document ProgID.
 
 #include <windows.h>
 #include <shlwapi.h>
@@ -166,7 +166,7 @@ HRESULT ReadPicture(IStream* s, std::vector<BYTE>& out) {
                 }
                 i += 4 + size_t(len);
             }
-            // Stored only: IngeTrazo never deflates the picture.
+            // Stored only: FORMO · 方墨 never deflates the picture.
             if (method != 0 || packed != plain || plain < sizeof kPngMagic ||
                 plain > kMaxPicture)
                 return E_FAIL;

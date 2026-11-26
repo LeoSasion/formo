@@ -219,12 +219,12 @@ def test_a_serving_blender_renders_each_camera_and_quits(tmp_path):
     def until(tag):
         for line in proc.stdout:
             seen.append(line)
-            if line.startswith("INGETRAZO " + tag):
+            if line.startswith("FORMO · 方墨 " + tag):
                 return line
         raise AssertionError("".join(seen[-30:]))
 
     until("ready")
-    assert any(line.startswith("INGETRAZO figures 1") for line in seen)
+    assert any(line.startswith("FORMO · 方墨 figures 1") for line in seen)
     for i, yaw in enumerate((-1.0, 1.2)):
         cam.yaw = yaw
         proc.stdin.write(rb.sync_request(cam, tmp_path / f"s{i}.png",

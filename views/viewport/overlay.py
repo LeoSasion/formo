@@ -1242,7 +1242,7 @@ class OverlayMixin:
                 fn(self, painter)
             except Exception:  # noqa: BLE001 — a plugin never breaks paint
                 import logging
-                logging.getLogger("ingetrazo.plugins").exception(
+                logging.getLogger("formo.plugins").exception(
                     "extension overlay %r failed; removed", fn)
                 try:
                     self._ext_overlays.remove(fn)

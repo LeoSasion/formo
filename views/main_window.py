@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""IngeTrazo main window: toolbar, viewport, side panels, status bar.
+"""FORMO · 方墨 main window: toolbar, viewport, side panels, status bar.
 
 Owns the open document path and dispatches File menu actions (New, Open,
 Save, Save As) onto :mod:`formats.igz`.
@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
 )
 
 from core import general_settings as _gs
+from core.branding import APP_NAME
 from core.i18n import (LANGUAGE_NAMES, SYSTEM, available_languages,
                        current_language, resolve_language, set_language, tr)
 from views.theme import style as theme_style
@@ -101,7 +102,7 @@ from views.icons import tool_icon
 from views.viewport import Viewport
 
 
-IGZ_FILE_FILTER = "IngeTrazo document (*.igz);;All files (*)"
+IGZ_FILE_FILTER = "FORMO · 方墨 document (*.igz);;All files (*)"
 
 # What each command does, for the status bar, the button tooltips and F3
 # (Blender's descriptions): a sentence, in English — ``tr`` translates it
@@ -336,6 +337,8 @@ class _DockHeader(QWidget):
 
     def __init__(self, window, dock, alone: bool) -> None:
         super().__init__(dock)
+        self.setObjectName("dock_header")
+        self.setAttribute(Qt.WA_StyledBackground)
         self.tab = _DockTitleTab(window, dock) if alone else None
         row = QHBoxLayout(self)
         if alone:
@@ -502,7 +505,7 @@ FLOAT_AREA = Qt.DockWidgetArea.TopDockWidgetArea
 
 class _FloatingPanels(QMainWindow):
     """The side trays' own window while they float: the same panels, tabs,
-    «+» and gear, in a tool window over IngeTrazo that can go to another
+    «+» and gear, in a tool window over FORMO · 方墨 that can go to another
     screen. Its docks sit in its right area; MainWindow treats that as the
     side :data:`FLOAT_AREA`. Closing it docks the panels back."""
 
@@ -523,7 +526,7 @@ class _FloatingPanels(QMainWindow):
         # Its tab bars answer as the window's do (the gear's menu).
         self._window.panels_context_menu(self, event)
 
-    # Dragged by its title bar near a side of IngeTrazo, it docks there
+    # Dragged by its title bar near a side of FORMO · 方墨, it docks there
     # (the side lights up as a dragged tab's does). The title bar is the
     # system's: Windows says when its drag starts and ends; elsewhere the
     # drag ends when the moves stop with no button down.
@@ -581,13 +584,14 @@ TOOLBARS_HIDDEN_BY_DEFAULT = ("terrain",)
 
 
 class MainWindow(QMainWindow):
-    """Top-level IngeTrazo window."""
+    """Top-level FORMO · 方墨 window."""
 
-    def __init__(self, defer_extensions: bool = False) -> None:
+    def __init__(self, defer_extensions: bool = False, *, default_workspace="original") -> None:
         super().__init__()
         # main.py passes True: the plugins' setup runs once the window is up
         # (see load_extensions). Set first — the menu bar is built below.
         self._defer_extensions = bool(defer_extensions)
+        self.default_workspace = default_workspace
         self._extension_manager_dialog = None
         self.resize(1280, 800)
         # Every toolbar — ours, a later one, a plugin's — floats as a
@@ -707,8 +711,10 @@ class MainWindow(QMainWindow):
         _shortcuts.apply_user_shortcuts(self)
         # An extension's panel that takes one of the window's keys (#1334).
         _shortcuts.resolve_shortcut_clashes()
+        self.foldline.refresh_shortcuts()
         self._activate_tool("select")
         self._apply_new_document_units()
+        self.foldline.style_new_scene()
         self._insert_scale_figure()
         self._update_title()
 
@@ -779,6 +785,8 @@ class MainWindow(QMainWindow):
         self._build_tray()
         self._build_menubar()
         self._build_statusbar()
+        from views.formo import FormoWorkspace
+        self.foldline = FormoWorkspace(self)
         self._describe_buttons()
 
         self._saved_version = self.viewport.scene.version
@@ -816,6 +824,7 @@ class MainWindow(QMainWindow):
             self.restoreGeometry(geo)
 
         self._setup_autosave()
+        self.workspace_profiles.start()
         self.workspace_profiles.restore_controls()
         # An untitled recovery slot on disk means the last session died with
         # unsaved work (a clean exit clears it) — offer it back, once the
@@ -825,6 +834,12 @@ class MainWindow(QMainWindow):
         if autosave.pending_untitled():
             from PySide6.QtCore import QTimer
             QTimer.singleShot(0, self, self._offer_untitled_recovery)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        foldline = getattr(self, "foldline", None)
+        if foldline is not None:
+            foldline.update_metrics()
 
     def showEvent(self, event) -> None:  # noqa: N802 — Qt override
         super().showEvent(event)
@@ -874,7 +889,7 @@ class MainWindow(QMainWindow):
             dev.button.connect(self._on_ndof_button)
         except Exception as exc:  # noqa: BLE001 — never block the window
             import sys as _sys
-            print(f"IngeTrazo: 3D mouse unavailable ({exc!r})",
+            print(f"FORMO · 方墨: 3D mouse unavailable ({exc!r})",
                   file=_sys.stderr)
 
     def _on_ndof_motion(self, sample, dt: float) -> None:
@@ -1052,6 +1067,9 @@ class MainWindow(QMainWindow):
         from PySide6.QtCore import QTimer
         from PySide6.QtWidgets import QDockWidget
         from core.paths import app_root
+        if self.foldline.active:
+            self.foldline.arrange_toolbars()
+            return
         factory = app_root() / "resources" / "ui" / "default_layout.state"
         if not factory.is_file():
             return
@@ -1870,7 +1888,7 @@ class MainWindow(QMainWindow):
         copy_action = QAction(tr("Copy"), self)
         copy_action.setStatusTip(tr(
             "Keep a copy of the selection to paste here or in another "
-            "IngeTrazo window."))
+            "FORMO · 方墨 window."))
         copy_action.setShortcut(QKeySequence.Copy)
         copy_action.triggered.connect(lambda: self.viewport.copy_selection())
         edit_menu.addAction(copy_action)
@@ -2551,12 +2569,12 @@ class MainWindow(QMainWindow):
         help_menu.addAction(search_action)
         docs_action = QAction(tr("Documentation"), self)
         docs_action.setStatusTip(tr(
-            "Open the IngeTrazo documentation in the web browser."))
+            "Open the FORMO · 方墨 documentation in the web browser."))
         docs_action.triggered.connect(self._on_documentation)
         help_menu.addAction(docs_action)
         news_action = QAction(tr("What's New"), self)
         news_action.setStatusTip(tr(
-            "See what changed in each version of IngeTrazo."))
+            "See what changed in each version of FORMO · 方墨."))
         news_action.setObjectName("whats_new")
         news_action.triggered.connect(self._on_whats_new)
         help_menu.addAction(news_action)
@@ -2564,7 +2582,7 @@ class MainWindow(QMainWindow):
         get_models_action = QAction(tr("Get more models and textures…"), self)
         get_models_action.setStatusTip(tr(
             "Free websites with models and textures that open in "
-            "IngeTrazo."))
+            "FORMO · 方墨."))
         get_models_action.triggered.connect(self._on_get_models)
         help_menu.addAction(get_models_action)
         # Only as an AppImage: put a launcher in the menu, or take it away.
@@ -2583,16 +2601,16 @@ class MainWindow(QMainWindow):
             rm_act.triggered.connect(self.remove_appimage_from_menu)
             help_menu.addAction(rm_act)
             help_menu.addSeparator()
-        from core.update_check import store_managed
-        if not store_managed():
+        from core.update_check import LATEST_API, store_managed
+        if LATEST_API and not store_managed():
             updates_action = QAction(tr("Check for Updates…"), self)
             updates_action.setStatusTip(tr(
-                "See whether a newer version of IngeTrazo is out."))
+                "See whether a newer version of FORMO · 方墨 is out."))
             updates_action.triggered.connect(self._on_check_updates)
             help_menu.addAction(updates_action)
-        about_action = QAction(tr("About IngeTrazo"), self)
+        about_action = QAction(tr("About FORMO · 方墨"), self)
         about_action.setStatusTip(tr(
-            "The version, the authors and the licence of IngeTrazo."))
+            "The version, the authors and the licence of FORMO · 方墨."))
         about_action.triggered.connect(self._on_about)
         help_menu.addAction(about_action)
         # A letter typed in an open menu searches that menu (Blender 4).
@@ -2814,10 +2832,12 @@ class MainWindow(QMainWindow):
         after the pending layout settles (a dock resized before it has
         laid out keeps the old width)."""
         from PySide6.QtCore import QTimer
-        width = self.FACTORY_TRAY_WIDTH
-        self.resizeDocks([self.tray], [width], Qt.Horizontal)
+        foldline = getattr(self, "foldline", None)
+        panel = self.project_browser if foldline and foldline.active else self.tray
+        width = foldline.preferred_panel_width() if panel is self.project_browser else self.FACTORY_TRAY_WIDTH
+        self.resizeDocks([panel], [width], Qt.Horizontal)
         QTimer.singleShot(0, self, lambda: self.resizeDocks(
-            [self.tray], [width], Qt.Horizontal))
+            [panel], [width], Qt.Horizontal))
 
     def restore_default_trays(self) -> None:
         """Window ▸ Panels ▸ Restore default panels: the factory layout of
@@ -2853,8 +2873,11 @@ class MainWindow(QMainWindow):
                 act.blockSignals(False)
         self._left_was = []
         # Inside the Browser too: its columns in the factory order.
-        self.project_browser.outliner.reset_columns()
-        self.tray.raise_()
+        if self.foldline.active:
+            self.foldline.arrange_panels()
+        else:
+            self.project_browser.outliner.reset_columns()
+            self.tray.raise_()
         # And the side tray's width: the factory one. Not the width the
         # window opened with — the layout is saved on closing, so a tray
         # left wide opened wide, and «restoring» to that changed nothing.
@@ -3097,7 +3120,8 @@ class MainWindow(QMainWindow):
             release_shortcuts(self, getattr(self, "_clean_screen_actions", None))
             self._clean_screen_actions = keep_shortcuts_alive(self)
             for tb in self.findChildren(QToolBar):
-                tb.hide()
+                if tb is not self.foldline.command_tools:
+                    tb.hide()
             for dock in self.findChildren(QDockWidget):
                 if not self._floats(dock):
                     dock.hide()
@@ -3125,7 +3149,7 @@ class MainWindow(QMainWindow):
             win = self.__dict__.get("_panels_float")
             if win is not None and self.panels_floating():
                 win.show()
-            self.menuBar().show()
+            self.menuBar().setVisible(self.workspace_profiles.current != "foldline")
             self.statusBar().show()
             from PySide6.QtCore import QTimer
             QTimer.singleShot(0, self, self._place_sidebar_handle)
@@ -3192,7 +3216,7 @@ class MainWindow(QMainWindow):
 
     # ---- Side trays on either side, as in the sheet composer ----------------
     #: A tray tab dragged out of its bar: the dock's object name.
-    DOCK_MIME = "application/x-ingetrazo-dock"
+    DOCK_MIME = "application/x-formo-dock"
     _OUT_PX = 24
 
     def _setup_side_docks(self) -> None:
@@ -3255,7 +3279,17 @@ class MainWindow(QMainWindow):
 
     def restoreState(self, state, version=0) -> bool:  # noqa: N802 — Qt override
         # A saved layout brings the shape its tab bars had when it was saved.
+        # Qt only places this undocked toolbar when an older FORMO · 方墨 layout
+        # names it. Let Qt recover its visibility for the replacement row.
+        legacy = QToolBar(self)
+        legacy.setObjectName("foldline_commands")
+        legacy.hide()
         restored = super().restoreState(state, version)
+        if restored and self.toolBarArea(legacy) != Qt.NoToolBarArea:
+            self.foldline.commands.setVisible(not legacy.isHidden())
+            self.removeToolBar(legacy)
+        legacy.setParent(None)
+        legacy.deleteLater()
         self._apply_dock_tabs_position()
         return restored
 
@@ -4239,7 +4273,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self,
             tr("Language changed"),
-            tr("Restart IngeTrazo to apply the new language."),
+            tr("Restart FORMO · 方墨 to apply the new language."),
         )
 
     # ---- Tools ▸ Inferences (#1410) -----------------------------------------
@@ -4341,7 +4375,7 @@ class MainWindow(QMainWindow):
         act.triggered.connect(self._on_open_plugins_folder)
         act = ext_menu.addAction(tr("Develop an extension…"))
         act.setStatusTip(tr(
-            "Open the guide to writing extensions for IngeTrazo."))
+            "Open the guide to writing extensions for FORMO · 方墨."))
         act.triggered.connect(self._on_develop_plugin)
 
         # The app itself (main.py) defers the plugins' setup until the window
@@ -4367,7 +4401,7 @@ class MainWindow(QMainWindow):
         import logging
         from core.extensions import discover_plugins
 
-        log = logging.getLogger("ingetrazo.plugins")
+        log = logging.getLogger("formo.plugins")
         ext_menu = self._ext_menu
         anchor = self._ext_anchor
         bars_before = set(self.findChildren(QToolBar))
@@ -4381,7 +4415,7 @@ class MainWindow(QMainWindow):
         # ambiguity that silently disables the built-in key for both.
         taken = {a.shortcut().toString() for a in self.findChildren(QAction)
                  if not a.shortcut().isEmpty()}
-        # The tools that ship with IngeTrazo (Python Console, Model Info…)
+        # The tools that ship with FORMO · 方墨 (Python Console, Model Info…)
         # keep their keys whatever an extension's setup() asks for first:
         # with Point Cloud Splat installed, the console lost Ctrl+Shift+P
         # (extension bench, 10-10). Reserved here, granted to them below.
@@ -4465,6 +4499,8 @@ class MainWindow(QMainWindow):
         if self._defer_extensions and set(self.findChildren(QToolBar)) - bars_before:
             if not self.restore_late_toolbars():
                 self._wrap_toolbar_rows()
+        if hasattr(self, "foldline"):
+            self.foldline.refresh_shortcuts()
         from PySide6.QtCore import QTimer
         QTimer.singleShot(0, self, self._fit_docks_to_screen)
 
@@ -4472,7 +4508,7 @@ class MainWindow(QMainWindow):
         """One tool's entry in the Extensions menu. Apart so that a tool
         with an unusable name or shortcut costs only its own entry."""
         import logging
-        log = logging.getLogger("ingetrazo.plugins")
+        log = logging.getLogger("formo.plugins")
         key = f"plugin_{plug.stem}_{type(tool).__name__}"
         action = QAction(tr(tool.name), self)
         if tool.description:
@@ -4555,7 +4591,7 @@ class MainWindow(QMainWindow):
             except Exception as exc:  # noqa: BLE001 — say so, whatever it was
                 import logging
                 from core.extensions import note_failure
-                logging.getLogger("ingetrazo.plugins").exception(
+                logging.getLogger("formo.plugins").exception(
                     "the extension manager could not open")
                 note_failure("the extension manager could not open")
                 QMessageBox.warning(
@@ -4573,7 +4609,7 @@ class MainWindow(QMainWindow):
     def _prepare_extension_restart(self) -> bool:
         if self._workspace is not None:
             QMessageBox.information(
-                self, tr("Restart IngeTrazo"),
+                self, tr("Restart FORMO · 方墨"),
                 tr("Leave the extension workspace before restarting."))
             return False
         if self._current_path is None and self._import_name is not None:
@@ -4582,7 +4618,7 @@ class MainWindow(QMainWindow):
             self._on_save()
             return self._current_path is not None and not self._is_dirty()
         return self._confirm_discard(
-            tr("Restart IngeTrazo to apply extension changes?"))
+            tr("Restart FORMO · 方墨 to apply extension changes?"))
 
     def _launch_extension_restart(self) -> bool:
         from PySide6.QtCore import QProcess
@@ -4597,8 +4633,8 @@ class MainWindow(QMainWindow):
         self._save_window_settings()
         if not QProcess.startDetached(command[0], arguments):
             QMessageBox.warning(
-                self, tr("Restart IngeTrazo"),
-                tr("Could not restart IngeTrazo."))
+                self, tr("Restart FORMO · 方墨"),
+                tr("Could not restart FORMO · 方墨."))
             return False
         self._restart_confirmed = True
         self.close()
@@ -4641,7 +4677,8 @@ class MainWindow(QMainWindow):
           must be stable across versions;
         - **a first place** when there is none: tabbed with the trays;
         - **a way back** when closed: Window ▸ Panels lists every tab."""
-        if not self.restoreDockWidget(dock):
+        restored = self.restoreDockWidget(dock)
+        if not restored:
             # Tabbed with Properties, on whichever side it is: the last
             # tray of the list may have been moved to the other side, and
             # tabbing with it put the extensions in a group of their own.
@@ -4657,6 +4694,8 @@ class MainWindow(QMainWindow):
         # it asks to start hidden and has not been seen yet.
         st = QSettings()
         hidden = self._hidden_tray_names(st)
+        if not restored and getattr(self, "foldline", None) and self.foldline.active:
+            hidden.add(dock.objectName())
         if dock.objectName() in hidden:
             dock.hide()
         elif self.isVisible():
@@ -4689,7 +4728,7 @@ class MainWindow(QMainWindow):
 
     def _on_gl_ready(self, info: dict) -> None:
         """A viewport drawn on the CPU is the usual reason a Windows machine
-        reports IngeTrazo as unusably slow; say so where the user looks."""
+        reports FORMO · 方墨 as unusably slow; say so where the user looks."""
         if not info.get("supported", True):
             # Queued: initializeGL is still on the stack, and a modal loop
             # would run with that context current.
@@ -4697,15 +4736,15 @@ class MainWindow(QMainWindow):
             return
         if info.get("software"):
             self.statusBar().showMessage(tr(
-                "IngeTrazo is drawing with the software renderer ({renderer}): "
+                "FORMO · 方墨 is drawing with the software renderer ({renderer}): "
                 "the viewport will be slow. Update the graphics driver, or "
-                "assign IngeTrazo to the high-performance GPU in Windows "
+                "assign FORMO · 方墨 to the high-performance GPU in Windows "
                 "graphics settings.", renderer=info.get("renderer", "")), 30000)
         elif QCoreApplication.instance().property("gpu_pref") == "set":
             # First run on Windows: the preference was just written, and
             # Windows applies it to the next process, not this one.
             self.statusBar().showMessage(tr(
-                "IngeTrazo asked Windows for the high-performance GPU; it "
+                "FORMO · 方墨 asked Windows for the high-performance GPU; it "
                 "applies the next time you open the program."), 20000)
 
     def _warn_gl_unsupported(self, info: dict) -> None:
@@ -4716,10 +4755,10 @@ class MainWindow(QMainWindow):
             return
         self._gl_unsupported_shown = True
         QMessageBox.critical(self, tr("OpenGL 3.3 not available"), tr(
-            "IngeTrazo needs OpenGL 3.3, but this computer only offers "
+            "FORMO · 方墨 needs OpenGL 3.3, but this computer only offers "
             "OpenGL {version} ({renderer}). The viewport stays empty.\n\n"
             "Update the graphics driver from the NVIDIA, AMD or Intel "
-            "website. On a laptop with two graphics chips, assign IngeTrazo "
+            "website. On a laptop with two graphics chips, assign FORMO · 方墨 "
             "to the high-performance GPU (Windows: Settings ▸ System ▸ "
             "Display ▸ Graphics) and start it again.",
             version=info.get("version", ""), renderer=info.get("renderer", "")))
@@ -4748,26 +4787,26 @@ class MainWindow(QMainWindow):
     def _file_actions(self) -> list[QAction]:
         actions = []
 
-        new_action = QAction(tr("New"), self)
+        new_action = self._act_new = QAction(tr("New"), self)
         new_action.setStatusTip(tr(
             "Start a new, empty project in a tab of its own."))
         new_action.setShortcut(QKeySequence.New)
         new_action.triggered.connect(self._on_new)
         actions.append(new_action)
 
-        # A second IngeTrazo beside this one: each window is its own
+        # A second FORMO · 方墨 beside this one: each window is its own
         # document, and Copy/Paste now crosses between them (issue #76).
         window_action = QAction(tr("New Window"), self)
         window_action.setStatusTip(tr(
-            "Open another IngeTrazo window with its own document; copy "
+            "Open another FORMO · 方墨 window with its own document; copy "
             "and paste work between them."))
         window_action.setShortcut(QKeySequence("Ctrl+Shift+N"))
         window_action.triggered.connect(self._on_new_window)
         actions.append(window_action)
 
-        open_action = QAction(tr("Open…"), self)
+        open_action = self._act_open = QAction(tr("Open…"), self)
         open_action.setStatusTip(tr(
-            "Open an IngeTrazo document (.igz) in a tab of its own."))
+            "Open an FORMO · 方墨 document (.igz) in a tab of its own."))
         open_action.setShortcut(QKeySequence.Open)
         open_action.triggered.connect(self._on_open)
         actions.append(open_action)
@@ -4813,8 +4852,8 @@ class MainWindow(QMainWindow):
         # goes out — the flat list had import/export items scattered.
         import_menu = QMenu(tr("Import"), self)
         for label, tip, handler in (
-            (tr("IngeTrazo document as component (.igz)…"),
-             tr("Bring another IngeTrazo document in as one component, "
+            (tr("FORMO · 方墨 document as component (.igz)…"),
+             tr("Bring another FORMO · 方墨 document in as one component, "
                 "placed with a click."),
              self._on_import_igz),
             (tr("SKP (.skp)…"),
@@ -4876,7 +4915,7 @@ class MainWindow(QMainWindow):
         import_menu.addAction(clear_tex)
         actions.append(import_menu)
 
-        export_menu = QMenu(tr("Export"), self)
+        export_menu = self._export_menu = QMenu(tr("Export"), self)
         for label, tip, handler in (
             (tr("IFC (BIM)…"),
              tr("Save the model as IFC for BIM software, with what the BIM "
@@ -4958,7 +4997,7 @@ class MainWindow(QMainWindow):
 
         quit_action = QAction(tr("Quit"), self)
         quit_action.setStatusTip(tr(
-            "Close IngeTrazo, offering to save what has not been saved."))
+            "Close FORMO · 方墨, offering to save what has not been saved."))
         quit_action.setShortcut(QKeySequence.Quit)
         quit_action.triggered.connect(self.close)
         actions.append(quit_action)
@@ -5010,7 +5049,7 @@ class MainWindow(QMainWindow):
         # goes on a plan, into a GPS, and into a report. Only shown once the
         # scene has a datum — there is no coordinate without one.
         self._coord_label = QLabel("")
-        theme_style(self._coord_label, "color:{muted}; padding:0 8px;")
+        theme_style(self._coord_label, "color:{status_muted}; padding:0 8px;")
         bar.addPermanentWidget(self._coord_label)
 
         # What Repeat would run, on the right while Select is up — the VCB
@@ -5018,7 +5057,7 @@ class MainWindow(QMainWindow):
         # Select hint: in Spanish that line would pass the 112-character
         # cap and lose its end (test_status_hints_fit).
         self._repeat_label = QLabel("")
-        theme_style(self._repeat_label, "color:{muted}; padding:0 8px;")
+        theme_style(self._repeat_label, "color:{status_muted}; padding:0 8px;")
         self._repeat_label.hide()
         bar.addPermanentWidget(self._repeat_label)
 
@@ -5028,7 +5067,7 @@ class MainWindow(QMainWindow):
         self._vcb_buffer = ""
         self._vcb_live = ""
         self._vcb_name = QLabel("")
-        theme_style(self._vcb_name, "color:{muted}; padding:0 4px;")
+        theme_style(self._vcb_name, "color:{status_muted}; padding:0 4px;")
         self._vcb_value = QLabel("")
         self._vcb_value.setMinimumWidth(130)
         self._vcb_value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -5669,7 +5708,7 @@ class MainWindow(QMainWindow):
                  if getattr(self, "_current_path", None) else "")
         path, _ = file_dialogs.getOpenFileName(
             self, tr("Components from File"), start,
-            tr("IngeTrazo document (*.igz)"))
+            tr("FORMO · 方墨 document (*.igz)"))
         if not path:
             return
         try:
@@ -6452,7 +6491,7 @@ class MainWindow(QMainWindow):
         - with more than :attr:`EXT_MENU_INLINE` extensions (or always, if
           the user asked for it), each one goes into the submenu of its
           catalog category — Architecture ▸, Drawing ▸… The tools built
-          into IngeTrazo, and any extension the catalog does not know,
+          into FORMO · 方墨, and any extension the catalog does not know,
           stay at the top."""
         mode = self.extension_menu_mode()
         if mode == "flat":
@@ -6555,7 +6594,7 @@ class MainWindow(QMainWindow):
     def _extension_catalog(self) -> dict:
         """``{id: (name in the app's language, tags)}`` of the catalog the
         extension manager last saw, and of the extensions that ship with
-        IngeTrazo (read once)."""
+        FORMO · 方墨 (read once)."""
         cat = self.__dict__.get("_ext_catalog_info")
         if cat is None:
             cat = {}
@@ -6601,7 +6640,7 @@ class MainWindow(QMainWindow):
             "restart", name, "failed adding" if failed else "was slow adding")
         self.statusBar().showMessage(tr(
             "The extension «{name}» failed in the right-click menu and is "
-            "left out of it until IngeTrazo restarts. Update it or turn it "
+            "left out of it until FORMO · 方墨 restarts. Update it or turn it "
             "off in the Extension manager.", name=name), 15000)
 
     def _extension_name(self, key: str) -> str:
@@ -7681,7 +7720,7 @@ class MainWindow(QMainWindow):
         return o, n
 
     def _sync_foreign_clipboard(self) -> None:
-        # A copy made in ANOTHER IngeTrazo window wins over this window's
+        # A copy made in ANOTHER FORMO · 方墨 window wins over this window's
         # older one, as a system clipboard does (issue #76).
         from formats import clip as clip_transfer
         try:
@@ -8774,7 +8813,7 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _new_window_command() -> list[str]:
-        """How to start another IngeTrazo from this one. Each package needs
+        """How to start another FORMO · 方墨 from this one. Each package needs
         its own way: the AppImage's mount and the Flatpak sandbox both go
         away with the process that owns them, so the new window must get
         its own rather than run from ours."""
@@ -8785,7 +8824,7 @@ class MainWindow(QMainWindow):
         if os.environ.get("APPIMAGE"):
             return [os.environ["APPIMAGE"], flag]
         if os.environ.get("FLATPAK_ID"):
-            return ["flatpak-spawn", "ingetrazo", flag]
+            return ["flatpak-spawn", "formo", flag]
         if is_frozen():
             return [sys.executable, flag]
         return [sys.executable, str(app_root() / "main.py"), flag]
@@ -8895,6 +8934,7 @@ class MainWindow(QMainWindow):
         def live(fn):
             return lambda *a: fn(*a) if vp is self.viewport else None
         vp.projectionChanged.connect(live(self._sync_projection_buttons))
+        vp.frameSwapped.connect(live(self.foldline.sync_cube))
         # A trackpad's smart zoom (PR #788), on every project's view.
         vp.smartZoomRequested.connect(live(lambda: self._on_smart_zoom()))
         for name in ("tray", "bim_tray", "georef_tray", "project_browser",
@@ -8981,6 +9021,7 @@ class MainWindow(QMainWindow):
         self._forget_coordinate()
         self._reset_camera_home()
         self._apply_new_document_units()
+        self.foldline.style_new_scene()
         self._insert_scale_figure()
         self.viewport.notify_scene_changed()
         self._sync_style_menu()
@@ -9177,7 +9218,9 @@ class MainWindow(QMainWindow):
         self._sync_project_tabs_bar()
 
     def _sync_project_tabs_bar(self) -> None:
-        self._project_tabs.setVisible(self._project_tabs_wanted()
+        foldline = getattr(self, "foldline", None)
+        multiple = not (foldline and foldline.active) or len(self._documents) > 1
+        self._project_tabs.setVisible((self._project_tabs_wanted() and multiple)
                                       or self.is_empty())
         self._place_sidebar_handle()
 
@@ -9236,6 +9279,7 @@ class MainWindow(QMainWindow):
         from PySide6.QtWidgets import QDockWidget
         docks = [d for d in self.findChildren(QDockWidget)
                  if d.parent() is self and not d.isFloating()
+                 and d is not self.foldline.commands
                  and d.toggleViewAction().isChecked()]
         self._panels_hidden = (
             docks, [d for d in docks if d.isVisible()
@@ -9414,6 +9458,11 @@ class MainWindow(QMainWindow):
             act.blockSignals(False)
         self._sync_animation_menu()          # the project in front's choice
         views = list(getattr(self.viewport.scene, "saved_views", []) or [])
+        foldline = getattr(self, "foldline", None)
+        if foldline is not None:
+            foldline.quick_views.setVisible(foldline.active and not views and
+                                            doc.scene_tabs and not self.is_empty()
+                                            and self._workspace is None)
         on = (bool(views) and bool(doc.scene_tabs) and self._workspace is None
                and not self.__dict__.get("_empty_on"))
         if on:
@@ -9861,7 +9910,7 @@ class MainWindow(QMainWindow):
                 fn(doc.viewport.scene)
             except Exception:  # noqa: BLE001 — an extension cannot block it
                 import logging
-                logging.getLogger("ingetrazo.plugins").exception(
+                logging.getLogger("formo.plugins").exception(
                     "on_document_closed hook failed")
         comp, doc.composer = doc.composer, None
         if comp is not None:
@@ -10096,7 +10145,7 @@ class MainWindow(QMainWindow):
         cmd = self._new_window_command()
         if not QProcess.startDetached(cmd[0], cmd[1:]):
             QMessageBox.warning(self, tr("New Window"),
-                                tr("Could not start another IngeTrazo window."))
+                                tr("Could not start another FORMO · 方墨 window."))
 
     def _on_new(self) -> None:
         """File ▸ New: a new project in a tab of its own (#1066). An
@@ -10148,7 +10197,7 @@ class MainWindow(QMainWindow):
             return
         chosen, _ = file_dialogs.getOpenFileName(
             self, tr("Recover a discarded auto-save…"), str(folder),
-            tr("IngeTrazo auto-saves (*.igz)"))
+            tr("FORMO · 方墨 auto-saves (*.igz)"))
         if not chosen:
             return
         if not self.open_path(Path(chosen)):
@@ -10214,7 +10263,7 @@ class MainWindow(QMainWindow):
         self.viewport.end_group_edit()
         path_str, _ = file_dialogs.getOpenFileName(
             self,
-            tr("Open IngeTrazo document"),
+            tr("Open FORMO · 方墨 document"),
             "",
             tr(IGZ_FILE_FILTER),
         )
@@ -10228,7 +10277,7 @@ class MainWindow(QMainWindow):
 
         ``.igz`` is our native format; ``.dae``/``.skp`` are the interchange
         formats we also register in the desktop entry, so double-clicking one
-        imports it rather than failing to parse it as an IngeTrazo document.
+        imports it rather than failing to parse it as an FORMO · 方墨 document.
         An extension may claim a suffix of its own
         (``ExtensionApp.add_file_opener``); anything else needs the model,
         so a workspace in front of it is left first."""
@@ -10487,7 +10536,7 @@ class MainWindow(QMainWindow):
         )
         path_str, _ = file_dialogs.getSaveFileName(
             self,
-            tr("Save IngeTrazo document"),
+            tr("Save FORMO · 方墨 document"),
             default_name,
             tr(IGZ_FILE_FILTER),
         )
@@ -10568,7 +10617,7 @@ class MainWindow(QMainWindow):
         vp = doc.viewport
         if self.viewport.scene is not vp.scene:
             import logging
-            logging.getLogger("ingetrazo.plugins").warning(
+            logging.getLogger("formo.plugins").warning(
                 "Saving the project's own scene: the view in front (%s) holds "
                 "another one.", type(self.viewport).__name__)
         # Backup BEFORE writing (Preferences ▸ General): the previous good
@@ -10889,7 +10938,7 @@ class MainWindow(QMainWindow):
         dlg = QDialog(self)
         dlg.setWindowTitle(tr("3D Text"))
         form = QFormLayout(dlg)
-        text_edit = QLineEdit(params.get("text") or tr("IngeTrazo"))
+        text_edit = QLineEdit(params.get("text") or tr("FORMO · 方墨"))
         text_edit.selectAll()
         form.addRow(tr("Text:"), text_edit)
         font_box = QFontComboBox()
@@ -11048,7 +11097,7 @@ class MainWindow(QMainWindow):
     def _on_get_models(self) -> None:
         QMessageBox.information(
             self, tr("Get more models and textures"),
-            tr("Free sources that open directly in IngeTrazo:") + "<br><br>"
+            tr("Free sources that open directly in FORMO · 方墨:") + "<br><br>"
             "<b>Poly Haven</b> — <a href='https://polyhaven.com'>"
             "polyhaven.com</a> " + tr("(CC0: models OBJ and PBR textures)")
             + "<br><b>ambientCG</b> — <a href='https://ambientcg.com'>"
@@ -11291,9 +11340,9 @@ class MainWindow(QMainWindow):
         self._report_import(path.name, moved.get("offset"))
         return True
 
-    # ---- SKP import: IngeTrazo's own reader (formats/skp.py) -----------------
+    # ---- SKP import: FORMO · 方墨's own reader (formats/skp.py) -----------------
     def import_skp_path(self, skp: Path) -> bool:
-        """Import ``skp`` with IngeTrazo's own pure-Python reader (offline,
+        """Import ``skp`` with FORMO · 方墨's own pure-Python reader (offline,
         no Wine, no external converter -- see ``formats/skp.py``). A file it
         cannot read is reported, with the way around it (export COLLADA or
         OBJ from the original program)."""
@@ -11345,11 +11394,11 @@ class MainWindow(QMainWindow):
                 return True
             dlg.close()   # the reader could not read it: said below
 
-        # No converter behind this: IngeTrazo reads .skp with its own
+        # No converter behind this: FORMO · 方墨 reads .skp with its own
         # reader only.
         QMessageBox.warning(
             self, tr("Import SKP"),
-            tr("IngeTrazo could not read {name} with its built-in .skp "
+            tr("FORMO · 方墨 could not read {name} with its built-in .skp "
                "reader.\n\nOpen it in the program it came from and export "
                "it as COLLADA (.dae) or OBJ, then import that file here.",
                name=skp.name))
@@ -11428,36 +11477,36 @@ class MainWindow(QMainWindow):
         return OBJ_UNITS[key]
 
     def _on_import_igz(self) -> None:
-        """Bring another IngeTrazo document in as ONE component, placed
+        """Bring another FORMO · 方墨 document in as ONE component, placed
         with a click — the classic import of a .skp. Furniture drawn in its
         own file (a pergola, an arch, a lamp post) lands in the plaza with
         its groups, materials and layers intact (see :mod:`core.insert`)."""
         start = (str(self._current_path.parent)
                  if self._current_path is not None else "")
         path_str, _ = file_dialogs.getOpenFileName(
-            self, tr("Import IngeTrazo document"), start, IGZ_FILE_FILTER)
+            self, tr("Import FORMO · 方墨 document"), start, IGZ_FILE_FILTER)
         if not path_str:
             return
         path = Path(path_str)
         if (self._current_path is not None
                 and path.resolve() == self._current_path.resolve()):
             QMessageBox.warning(
-                self, tr("Import IngeTrazo document"),
+                self, tr("Import FORMO · 方墨 document"),
                 tr("That is the document you are editing."))
             return
         try:
             comp = self.import_igz_path(path)
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(
-                self, tr("Import IngeTrazo document failed"), str(exc))
+                self, tr("Import FORMO · 方墨 document failed"), str(exc))
             return
         if comp is None:
             QMessageBox.warning(
-                self, tr("Import IngeTrazo document"),
+                self, tr("Import FORMO · 方墨 document"),
                 tr("“{name}” has no geometry.", name=path.name))
 
     def import_igz_path(self, path, at=None):
-        """Insert the IngeTrazo document at ``path`` as ONE component,
+        """Insert the FORMO · 方墨 document at ``path`` as ONE component,
         without a file dialog — for extensions and scripts (issue #179,
         a palette that inserts components as the mouse moves).
 
@@ -11495,7 +11544,7 @@ class MainWindow(QMainWindow):
     # ---- My Library (#1088, #354): your own folders of components -------
     def insert_library_file(self, path) -> None:
         """A double click in «My Library»: the file's component follows the
-        cursor and a click drops it, as File ▸ Import ▸ IngeTrazo does."""
+        cursor and a click drops it, as File ▸ Import ▸ FORMO · 方墨 does."""
         path = Path(path)
         title = tr("My Library")
         if (self._current_path is not None
@@ -12988,12 +13037,16 @@ class MainWindow(QMainWindow):
         self._update_title()
 
     def _update_title(self) -> None:
+        foldline = getattr(self, "foldline", None)
+        if foldline is not None:
+            foldline.update_document()
+        brand = APP_NAME
         if self.__dict__.get("_empty_on"):
-            self.setWindowTitle("IngeTrazo")
+            self.setWindowTitle(brand)
             return
         marker = " *" if self._is_dirty() else ""
         if self._workspace is not None:
-            self.setWindowTitle(f"IngeTrazo — {self._workspace.title()}{marker}")
+            self.setWindowTitle(f"{brand} — {self._workspace.title()}{marker}")
             return
         if self._current_path is not None:
             name = self._current_path.name
@@ -13001,7 +13054,7 @@ class MainWindow(QMainWindow):
             name = self._import_name
         else:
             name = tr("Untitled")
-        self.setWindowTitle(f"IngeTrazo — {name}{marker}")
+        self.setWindowTitle(f"{brand} — {name}{marker}")
         self._update_tab()
         # The composer has a taskbar button of its own: it names the model.
         composer = getattr(self, "_composer", None)
@@ -13091,7 +13144,7 @@ class MainWindow(QMainWindow):
         if len(dirty) == 1:
             if dirty[0] is not self._doc:
                 self.activate_document(dirty[0])
-            return self._confirm_discard(tr("Quit IngeTrazo?"))
+            return self._confirm_discard(tr("Quit FORMO · 方墨?"))
         names = "\n".join("• " + d.display_name() for d in dirty)
         box = QMessageBox(
             QMessageBox.Question, tr("Unsaved changes"),

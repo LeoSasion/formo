@@ -1,4 +1,4 @@
-"""IngeTrazo entry point.
+"""FORMO · 方墨 entry point.
 
 Free 3D modeler for architecture, engineering and 3D design.
 Part of the IngePresupuestos ecosystem (modeling → quantity takeoff → budget).
@@ -20,7 +20,7 @@ malloc_arenas.limit()
 # Black box: a native crash (GL driver, Qt) kills the process without a
 # Python traceback — faulthandler leaves the Python stacks of every thread
 # in this file so the next "it just closed" has an autopsy. It lives in the
-# user's log folder (core.paths.user_log_dir), beside ingetrazo-errors.log:
+# user's log folder (core.paths.user_log_dir), beside formo-errors.log:
 # the install folder is read-only under Program Files, and a windowed .exe
 # has no sys.stderr to fall back on (the v0.3.8/v0.3.9 Windows startup
 # crash: "sys.stderr is None").
@@ -44,6 +44,7 @@ from PySide6.QtGui import QSurfaceFormat
 from PySide6.QtWidgets import QApplication
 
 from core import i18n
+from core.branding import APP_NAME, APP_ORGANIZATION, configure_qt_identity
 
 
 def _init_language() -> None:
@@ -255,7 +256,7 @@ class _App(QApplication):
             # accessibility client inspects the window; a Mac with another
             # Qt, or a source checkout without Apple's command line tools,
             # must still start (it ran before PR #657 the same way).
-            print(f"IngeTrazo: Cocoa accessibility fix not installed: {error}",
+            print(f"FORMO · 方墨: Cocoa accessibility fix not installed: {error}",
                   file=sys.stderr)
         self.open_window = None            # set once MainWindow exists
         self.pending_open_path: Path | None = None
@@ -305,7 +306,7 @@ def _self_check() -> int:
     from core.version import __version__
 
     root = app_root()
-    print(f"IngeTrazo {__version__}")
+    print(f"FORMO · 方墨 {__version__}")
     print(f"  packaged   : {'yes' if is_frozen() else 'no (running from the repo)'}")
     print(f"  app root   : {root}")
 
@@ -324,7 +325,7 @@ def _self_check() -> int:
         ("translations", root / "i18n" / "es.json"),
         ("texture library", root / "resources" / "textures" / "library.json"),
         ("components", root / "resources" / "components" / "components.json"),
-        ("app icon", root / "resources" / "icons" / "ingetrazo_256.png"),
+        ("app icon", root / "resources" / "icons" / "formo_256.png"),
     ):
         ok = path.is_file()
         print(f"  {label:<15}: {'found' if ok else 'MISSING'}  {path}")
@@ -343,7 +344,7 @@ def _self_check() -> int:
     if dwg is None and is_frozen() and sys.platform != "darwin":
         problems.append("DWG converter")
 
-    # The optional native kernels (rust/ingetrazo_core): without them the
+    # The optional native kernels (rust/formo_core): without them the
     # Python code runs, so a missing module is not a fault — except in a
     # build that promises them, which sets INGETRAZO_REQUIRE_RUST. The
     # engine is off by default (Preferences), so the check asks whether
@@ -360,13 +361,13 @@ def _self_check() -> int:
         from core._native import qt_hypot
         print(f"  vector length  : {qt_hypot() or 'Python (no formula matches)'}")
 
-    # ``ingetrazo --mcp`` runs scripts/ingetrazo_mcp.py by path, and that
+    # ``formo --mcp`` runs scripts/formo_mcp.py by path, and that
     # server reads its recipe book from core.ai_recipes. The Flatpak of
     # 0.4.9 shipped without scripts/ at all: the app ran, and the MCP door
     # was simply dead — the same family as the skp scaffold below. A recipe
     # book that fails to import is worse than missing, because the server
     # still answers and the model goes back to probing the API by hand.
-    script = root / "scripts" / "ingetrazo_mcp.py"
+    script = root / "scripts" / "formo_mcp.py"
     ok = script.is_file()
     print(f"  MCP server     : {'found' if ok else 'MISSING'}  {script}")
     if not ok:
@@ -404,7 +405,7 @@ def _self_check() -> int:
         problems.append("extensions")
 
     # openskp ships a blank .skp template that its writer builds files on
-    # top of. IngeTrazo does not distribute it and has no .skp export: a
+    # top of. FORMO · 方墨 does not distribute it and has no .skp export: a
     # bundle that still carries it is a packaging regression.
     try:
         from importlib import resources
@@ -477,14 +478,14 @@ def _self_check() -> int:
 
 
 def _run_mcp_server() -> int:
-    """``ingetrazo --mcp``: the stdio MCP server, from the packaged app —
+    """``formo --mcp``: the stdio MCP server, from the packaged app —
     no Python install needed on the user's machine. The script is shipped
     as data and run by path so the checkout and the package share one file.
     A windowed Windows exe has no console, but a client that spawns us with
     pipes hands valid handles and Python wires them up; when it did not,
     there is nobody to talk to and we say so."""
     from core.paths import app_root
-    script = app_root() / "scripts" / "ingetrazo_mcp.py"
+    script = app_root() / "scripts" / "formo_mcp.py"
     if sys.stdin is None or sys.stdout is None:
         try:
             sys.stdin = open(0, "r", encoding="utf-8")
@@ -492,7 +493,7 @@ def _run_mcp_server() -> int:
         except OSError:
             return 2
     # The rest of the line is the server's own (``--headless --open …``:
-    # it starts a window-less IngeTrazo of its own to talk to).
+    # it starts a window-less FORMO · 方墨 of its own to talk to).
     sys.argv = [str(script)] + [a for a in sys.argv[1:] if a != "--mcp"]
     import runpy
     try:
@@ -513,7 +514,7 @@ def _wants_cli(argv: list[str]) -> bool:
 
 
 def _server_argv(argv: list[str]) -> list[str]:
-    """``ingetrazo --server [file.igz] [--port N] [flags…]`` — the short form
+    """``formo --server [file.igz] [--port N] [flags…]`` — the short form
     Marco asked for (19-11) of ``--headless --ai-bridge --open file.igz``:
     the same mode, the same code (PR #1494's ``--headless``), not a second
     window-less run. The other ``--headless`` flags are taken as they are."""
@@ -552,8 +553,8 @@ def _attach_console() -> None:
 def _parse_cli(argv: list[str]):
     import argparse
     parser = argparse.ArgumentParser(
-        prog="ingetrazo",
-        description="IngeTrazo without a window: open a document and "
+        prog="formo",
+        description="FORMO · 方墨 without a window: open a document and "
                     "export its sheets.")
     parser.add_argument("-i", "--input-file", required=True, type=Path,
                         help="the document to open (.igz)")
@@ -570,19 +571,19 @@ def _parse_cli(argv: list[str]):
 
 
 def _run_cli(argv: list[str]) -> int:
-    """``ingetrazo -i Casa.igz -p [-o Casa.pdf]``: open the document and
+    """``formo -i Casa.igz -p [-o Casa.pdf]``: open the document and
     run Export all sheets (PDF) on it — every sheet, one PDF, each page
     at its own paper size — with no window on screen.
 
     The sheets' views are GL renders, so the main window is still built
     and "shown" (that is what gives the viewport its GL context), but with
     ``WA_DontShowOnScreen``: nothing reaches the desktop. No single
-    instance either: a running IngeTrazo is neither asked nor disturbed."""
+    instance either: a running FORMO · 方墨 is neither asked nor disturbed."""
     _attach_console()
     args = _parse_cli(argv)
     src = args.input_file.resolve()
     if not src.is_file():
-        print(f"ingetrazo: no such file: {src}", file=sys.stderr)
+        print(f"formo: no such file: {src}", file=sys.stderr)
         return 2
     out = (args.output_file or src.with_suffix(".pdf")).resolve()
 
@@ -590,7 +591,7 @@ def _run_cli(argv: list[str]) -> int:
     from views.headless import DialogRefuser, build_hidden_window, open_quietly
     window = build_hidden_window(app)
     if getattr(window.viewport, "_gl", None) is None:
-        print("ingetrazo: no OpenGL context — the sheets' views will come "
+        print("formo: no OpenGL context — the sheets' views will come "
               "out empty", file=sys.stderr)
 
     # Opening must not stop to ask: no progress bar on screen, and an
@@ -600,24 +601,24 @@ def _run_cli(argv: list[str]) -> int:
     app.installEventFilter(refuser)
     opened = open_quietly(window, src)
     if not opened:
-        print(f"ingetrazo: could not open {src}", file=sys.stderr)
+        print(f"formo: could not open {src}", file=sys.stderr)
         for text in refuser.refused:
-            print(f"ingetrazo: {text}", file=sys.stderr)
+            print(f"formo: {text}", file=sys.stderr)
         return 1
     app.processEvents()
 
     sheets = list(window.viewport.scene.compositions)
     if not sheets:
-        print(f"ingetrazo: {src.name} has no sheets", file=sys.stderr)
+        print(f"formo: {src.name} has no sheets", file=sys.stderr)
         return 1
     out.parent.mkdir(parents=True, exist_ok=True)
     troubled = window._ensure_composer().export_all_pdf(str(out), sheets)
     if not out.is_file():
-        print(f"ingetrazo: the PDF was not written: {out}", file=sys.stderr)
+        print(f"formo: the PDF was not written: {out}", file=sys.stderr)
         return 1
     print(f"Exported {len(sheets)} sheets to {out}")
     if troubled:
-        print("ingetrazo: a view would not render on "
+        print("formo: a view would not render on "
               + ", ".join(troubled), file=sys.stderr)
         return 3
     return 0
@@ -634,13 +635,14 @@ def _headless_app():
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
     _configure_surface_format()
     app = _App(sys.argv[:1])
-    app.setApplicationName("IngeTrazo")
-    app.setOrganizationName("IngeTrazo")
+    app.setApplicationName(APP_NAME)
+    app.setApplicationDisplayName(APP_NAME)
+    app.setOrganizationName(APP_ORGANIZATION)
     _init_language()
     return app
 
 
-# ``--headless``: an IngeTrazo with no window that an agent drives over the
+# ``--headless``: an FORMO · 方墨 with no window that an agent drives over the
 # AI bridge (docs/ai-bridge.md). How it ended, for the script that ran it:
 EXIT_SHUTDOWN = 0      # the agent called shutdown (the only clean end)
 EXIT_USAGE = 2         # bad command line
@@ -652,8 +654,8 @@ EXIT_ENDED = 5         # anything else: SIGTERM/SIGINT, stdin closed, …
 def _parse_headless(argv: list[str]):
     import argparse
     parser = argparse.ArgumentParser(
-        prog="ingetrazo --headless",
-        description="IngeTrazo with no window, driven by an AI agent over "
+        prog="formo --headless",
+        description="FORMO · 方墨 with no window, driven by an AI agent over "
                     "the AI bridge (MCP).",
         epilog="Exit codes: 0 ended by the agent's shutdown (needs "
                "--allow-shutdown); 2 bad command line; 3 the --open document "
@@ -681,7 +683,7 @@ def _parse_headless(argv: list[str]):
                              "does) or json (plain JSON for version "
                              "control)")
     parser.add_argument("--allow-shutdown", action="store_true",
-                        help="let the agent end this IngeTrazo (shutdown); "
+                        help="let the agent end this FORMO · 方墨 (shutdown); "
                              "that end is exit code 0")
     parser.add_argument("--exit-on-stdin-eof", action="store_true",
                         help="end (code 5) when standard input closes — "
@@ -694,7 +696,7 @@ def _parse_headless(argv: list[str]):
 
 
 def _run_headless(argv: list[str]) -> int:
-    """``ingetrazo --headless --ai-bridge [--open Casa.igz] …``: no window
+    """``formo --headless --ai-bridge [--open Casa.igz] …``: no window
     on screen, the document opened, the bridge listening — until the agent
     calls ``shutdown`` (exit 0) or something else ends it (see the EXIT_
     codes). An open that fails ends it at once, before the bridge starts,
@@ -708,7 +710,7 @@ def _run_headless(argv: list[str]) -> int:
     if args.open_file is not None:
         src = args.open_file.expanduser().resolve()
         if not src.is_file():
-            print(f"ingetrazo: no such file: {src}", file=sys.stderr)
+            print(f"formo: no such file: {src}", file=sys.stderr)
             return EXIT_OPEN_FAILED
 
     app = _headless_app()
@@ -727,9 +729,9 @@ def _run_headless(argv: list[str]) -> int:
         timer.stop()
     if src is not None:
         if not open_quietly(window, src):
-            print(f"ingetrazo: could not open {src}", file=sys.stderr)
+            print(f"formo: could not open {src}", file=sys.stderr)
             for text in refuser.refused:
-                print(f"ingetrazo: {text}", file=sys.stderr)
+                print(f"formo: {text}", file=sys.stderr)
             return EXIT_OPEN_FAILED
         app.processEvents()
 
@@ -746,12 +748,12 @@ def _run_headless(argv: list[str]) -> int:
     try:
         port = bridge.start(args.port)
     except OSError as exc:
-        print(f"ingetrazo: the AI bridge could not listen: {exc}",
+        print(f"formo: the AI bridge could not listen: {exc}",
               file=sys.stderr)
         return EXIT_BRIDGE_FAILED
     print(f"INGETRAZO_BRIDGE_PORT={port}", flush=True)
     from views.bridge_tools import NO_GL, can_render
-    print(f"IngeTrazo without a window, AI bridge on 127.0.0.1:{port}"
+    print(f"FORMO · 方墨 without a window, AI bridge on 127.0.0.1:{port}"
           + (f" — {src.name}" if src is not None else "")
           + ("" if can_render(window.viewport)
              else f" (screenshot, export_view and render_sheet: {NO_GL})"),
@@ -785,7 +787,7 @@ def _run_headless(argv: list[str]) -> int:
             except OSError:
                 pass
             stop["why"] = stop["why"] or "standard input closed"
-        threading.Thread(target=_watch_stdin, name="ingetrazo-stdin",
+        threading.Thread(target=_watch_stdin, name="formo-stdin",
                          daemon=True).start()
     from PySide6.QtCore import QTimer
     tick = QTimer()
@@ -796,7 +798,7 @@ def _run_headless(argv: list[str]) -> int:
     if ended["by_agent"]:
         return EXIT_SHUTDOWN
     if stop["why"]:
-        print(f"ingetrazo: ended ({stop['why']})", file=sys.stderr)
+        print(f"formo: ended ({stop['why']})", file=sys.stderr)
     return EXIT_ENDED if code == 0 else code
 
 
@@ -809,6 +811,7 @@ def main() -> int:
         return _self_check()
     if "--mcp" in sys.argv[1:]:
         return _run_mcp_server()
+    configure_qt_identity()
     if "--server" in sys.argv[1:]:
         return _run_headless(_server_argv(sys.argv[1:]))
     if _wants_headless(sys.argv[1:]):
@@ -829,7 +832,7 @@ def main() -> int:
         pass
     # Hybrid laptops (Intel + NVIDIA/AMD): claim the discrete GPU before any
     # GL context exists — a first run on the Intel chip is the classic
-    # "IngeTrazo is unusably slow on Windows".
+    # "FORMO · 方墨 is unusably slow on Windows".
     from core.gpu_prefs import ensure_high_performance_gpu
     try:
         gpu_pref = ensure_high_performance_gpu()
@@ -846,8 +849,9 @@ def main() -> int:
     _configure_surface_format()
     app = _App(sys.argv)
     app.setProperty("platform_forced", platform_forced)
-    app.setApplicationName("IngeTrazo")
-    app.setOrganizationName("IngeTrazo")
+    app.setApplicationName(APP_NAME)
+    app.setApplicationDisplayName(APP_NAME)
+    app.setOrganizationName(APP_ORGANIZATION)
     app.setProperty("gpu_pref", gpu_pref)
     # A driver that cannot serve the format we just asked for takes the
     # whole app down with it, window included — and Qt's own
@@ -858,8 +862,8 @@ def main() -> int:
     gl_fallback = ensure_gl_context(app)
     app.setProperty("gl_fallback", gl_fallback)
     if gl_fallback == "failed":
-        print("IngeTrazo: no OpenGL 3.3 context on this machine — the "
-              "viewport will not draw. Send ingetrazo-gl.txt from the log "
+        print("FORMO · 方墨: no OpenGL 3.3 context on this machine — the "
+              "viewport will not draw. Send formo-gl.txt from the log "
               "folder.", file=sys.stderr)
     # Application icon (window title bar, task bar / dock). Generated by
     # scripts/gen_app_icon.py; the QIcon picks the right size per context.
@@ -875,11 +879,11 @@ def main() -> int:
     app.setWindowIcon(icon)
     # Wayland matches the running window to its .desktop entry (and thus the
     # dock icon) by this name — see scripts/install_desktop.sh. Inside the
-    # Flatpak the entry is the app id: a window claiming "ingetrazo" there
+    # Flatpak the entry is the app id: a window claiming "formo" there
     # matched nothing, so the shell (and GNOME Software's Open button, which
     # waits for the launched app to appear) never tied it to the launcher.
     import os as _os
-    app.setDesktopFileName(_os.environ.get("FLATPAK_ID") or "ingetrazo")
+    app.setDesktopFileName(_os.environ.get("FLATPAK_ID") or "formo")
     # Light or dark chrome: follows the desktop by default, live
     # (Preferences ▸ General ▸ Theme pins one). See views/theme.py.
     from views.theme import apply_theme
@@ -895,7 +899,7 @@ def main() -> int:
     from core import _native
     engine_fell_back = _native.start_guard(sys.argv[1:])
     # The extensions' setup waits until the window is on screen (#440).
-    window = MainWindow(defer_extensions=True)
+    window = MainWindow(defer_extensions=True, default_workspace="foldline")
     # From here on, a FileOpen Apple Event (macOS double-click / Open With,
     # or a second one while this instance is already the running app — see
     # _App.event) opens straight into this window, no process handoff
@@ -903,14 +907,14 @@ def main() -> int:
     # process instead of spawning a new one.
     app.open_window = window
 
-    # Single instance: if IngeTrazo is already running, hand the document to
+    # Single instance: if FORMO · 方墨 is already running, hand the document to
     # that window and quit — so a second double-click opens the file in the
     # existing window instead of spawning a rival instance that the desktop
     # then kills as a duplicate (the 'it doesn't open' failure). Fail-open:
     # any socket trouble just launches a normal standalone instance.
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
-    _SOCKET = "ingetrazo-single-instance"
-    # File ▸ New Window starts a second IngeTrazo with --new-window: it must
+    _SOCKET = "formo-single-instance"
+    # File ▸ New Window starts a second FORMO · 方墨 with --new-window: it must
     # NOT hand over to the running one like a double-click does, or the
     # new window never appears (issue #76).
     new_window = "--new-window" in sys.argv[1:]
@@ -996,7 +1000,7 @@ def main() -> int:
         from core.i18n import tr
         QTimer.singleShot(0, lambda: QMessageBox.information(
             window, tr("Rust engine"),
-            tr("IngeTrazo did not open the last time with the Rust engine "
+            tr("FORMO · 方墨 did not open the last time with the Rust engine "
                "on, so it is back on the Python engine. You can turn it on "
                "again in Preferences ▸ General.")))
 
@@ -1051,9 +1055,9 @@ def _offer_appimage_integration(window) -> None:
     def ask():
         from core.i18n import tr
         box = QMessageBox(window)
-        box.setWindowTitle(tr("Add IngeTrazo to the applications menu?"))
+        box.setWindowTitle(tr("Add FORMO · 方墨 to the applications menu?"))
         box.setText(tr(
-            "You are running IngeTrazo as an AppImage. Add a launcher with "
+            "You are running FORMO · 方墨 as an AppImage. Add a launcher with "
             "its icon to your applications menu, and associate .igz files "
             "with it? Nothing is copied: the launcher points at this file, "
             "so keep it where it is."))
@@ -1077,6 +1081,8 @@ def _exit_now(code) -> None:
     the window was gone (issue #158, @pacaeiro: 21 406 groups, 6.7 GB)."""
     import logging
     from PySide6.QtCore import QSettings
+    from core.process_exit import exit_process
+
     QSettings().sync()
     logging.shutdown()
     for stream in (sys.stdout, sys.stderr):
@@ -1084,31 +1090,7 @@ def _exit_now(code) -> None:
             stream.flush()
         except Exception:
             pass
-    status = code if isinstance(code, int) else 0
-    if sys.platform == "win32":
-        _terminate_windows_process(status)
-    os._exit(status)
-
-
-def _terminate_windows_process(status: int) -> None:
-    """End the process without running the DLLs' exit code. On Windows
-    os._exit still unloads them, and the destructor of shiboken's binding
-    manager can then crash (0xC0000005) walking wrappers Qt has already
-    deleted. It happens after everything is saved, but the system logs a
-    crash. Returns only if the call fails, and the caller then exits the
-    usual way."""
-    import ctypes
-    try:
-        kernel32 = ctypes.WinDLL("kernel32")
-        kernel32.GetCurrentProcess.argtypes = []
-        kernel32.GetCurrentProcess.restype = ctypes.c_void_p
-        kernel32.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
-        kernel32.TerminateProcess.restype = ctypes.c_int
-        # A negative status keeps its 32 bits, as with os._exit.
-        kernel32.TerminateProcess(
-            kernel32.GetCurrentProcess(), status & 0xFFFFFFFF)
-    except (OSError, AttributeError, ValueError):
-        pass
+    exit_process(code if isinstance(code, int) else 0)
 
 
 if __name__ == "__main__":

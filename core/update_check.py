@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""Is a newer IngeTrazo out? Asks GitHub for the latest published release.
+"""Is a newer FORMO · 方墨 out? Asks GitHub for the latest published release.
 
 The release page is the one thing every release already publishes, so this
 adds no step to it. A draft or a pre-release is never "latest" there. Only the
@@ -17,10 +17,14 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
+from core.branding import UPSTREAM_REPOSITORY
 from core.version import USER_AGENT, __version__
 
-LATEST_API = "https://api.github.com/repos/ingelibre/ingetrazo/releases/latest"
-RELEASES_PAGE = "https://github.com/ingelibre/ingetrazo/releases"
+_release_repo = os.environ.get("FORMO_RELEASE_REPOSITORY", "").strip()
+if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", _release_repo):
+    _release_repo = ""
+LATEST_API = f"https://api.github.com/repos/{_release_repo}/releases/latest" if _release_repo else ""
+RELEASES_PAGE = (f"https://github.com/{_release_repo}" if _release_repo else UPSTREAM_REPOSITORY) + "/releases"
 
 KEY_AUTO = "updates/check_at_start"
 KEY_LAST = "updates/last_check"
@@ -81,6 +85,8 @@ def parse_release(payload: dict) -> Release:
 def fetch_latest(timeout: float = TIMEOUT) -> Release:
     """The latest release, or :class:`UpdateCheckError`. Runs off the GUI thread."""
     from core.tls import https_context
+    if not LATEST_API:
+        raise UpdateCheckError("FORMO has no configured release repository.")
     request = urllib.request.Request(LATEST_API, headers={
         "User-Agent": USER_AGENT,
         "Accept": "application/vnd.github+json",
@@ -116,7 +122,7 @@ def should_check_at_start(settings, now: float | None = None, frozen=None,
     fall behind. Off in Preferences, no look; a failed look does not count,
     so the next start tries again."""
     frozen = getattr(sys, "frozen", False) if frozen is None else frozen
-    if not frozen or store_managed(environ) or not auto_enabled(settings):
+    if not LATEST_API or not frozen or store_managed(environ) or not auto_enabled(settings):
         return False
     try:
         last = float(settings.value(KEY_LAST, 0) or 0)

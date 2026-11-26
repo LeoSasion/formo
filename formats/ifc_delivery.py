@@ -21,8 +21,8 @@ def participants(w, project_data, guid):
                    _s(a["given_name"]), "$", "$", "$", f"(#{person_role})", f"(#{address})")
     actor = w.add("IFCPERSONANDORGANIZATION", f"#{person}", f"#{organisation}",
                   f"(#{person_role})")
-    app_org = w.add("IFCORGANIZATION", "$", "'IngeTrazo contributors'", "$", "$", "$")
-    app = w.add("IFCAPPLICATION", f"#{app_org}", "'0.6'", "'IngeTrazo'", "'IngeTrazo'")
+    app_org = w.add("IFCORGANIZATION", "$", _s("FORMO · 方墨"), "$", "$", "$")
+    app = w.add("IFCAPPLICATION", f"#{app_org}", "'0.6'", _s("FORMO · 方墨"), _s("FORMO · 方墨"))
     # This timestamp is recorded when the user applies project information,
     # not regenerated at export. The data remain attributable on every root.
     created = int(project_data["created_at"])

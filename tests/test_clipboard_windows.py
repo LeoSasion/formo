@@ -1,4 +1,4 @@
-"""Copy/Paste between IngeTrazo windows (issue #76): the model clipboard
+"""Copy/Paste between FORMO · 方墨 windows (issue #76): the model clipboard
 travels through the system clipboard as a small ``.igz``-based payload."""
 from __future__ import annotations
 
@@ -76,10 +76,10 @@ def test_the_offer_is_rendered_on_demand(app):
 
 
 @pytest.mark.parametrize("env, expect", [
-    ({"APPIMAGE": "/tmp/IngeTrazo.AppImage"},
-     ["/tmp/IngeTrazo.AppImage", "--new-window"]),
-    ({"FLATPAK_ID": "com.ingetrazo.IngeTrazo"},
-     ["flatpak-spawn", "ingetrazo", "--new-window"]),
+    ({"APPIMAGE": "/tmp/FORMO · 方墨.AppImage"},
+     ["/tmp/FORMO · 方墨.AppImage", "--new-window"]),
+    ({"FLATPAK_ID": "com.formo.FORMO"},
+     ["flatpak-spawn", "formo", "--new-window"]),
 ])
 def test_a_new_window_starts_from_its_own_package(monkeypatch, env, expect):
     from views.main_window import MainWindow

@@ -2,7 +2,7 @@
 
 *English · [Español](ai-bridge.es.md)*
 
-IngeTrazo can be driven by an AI agent (Claude Code, Claude
+FORMO · 方墨 can be driven by an AI agent (Claude Code, Claude
 Desktop) through the [Model Context Protocol](https://modelcontextprotocol.io):
 the agent draws, queries and **sees** the model live — and every action it
 takes is one transactional undo step (if its code fails, the whole document
@@ -10,7 +10,7 @@ is rolled back; the watertightness guard validates its recipes).
 
 ## Usage
 
-1. In IngeTrazo: the sidebar's **AI** tab ▸ **AI bridge (MCP)** section ▸
+1. In FORMO · 方墨: the sidebar's **AI** tab ▸ **AI bridge (MCP)** section ▸
    **Start bridge** (or **Extensions ▸ AI bridge (MCP)**, which
    opens that section and starts it) — this launches a local server (only
    127.0.0.1) on a free port assigned automatically. Start it in **each
@@ -22,13 +22,13 @@ is rolled back; the watertightness guard validates its recipes).
 
    | Installation | MCP server command |
    |---|---|
-   | Windows (installer or zip) | `C:\Program Files\IngeTrazo\ingetrazo-mcp.exe` |
-   | Linux AppImage / tarball / Flatpak / snap | `<IngeTrazo executable> --mcp` |
-   | From the repository | `python3 /path/to/app/scripts/ingetrazo_mcp.py` |
+   | Windows (installer or zip) | `C:\Program Files\FORMO · 方墨\formo-mcp.exe` |
+   | Linux AppImage / tarball / Flatpak / snap | `<FORMO · 方墨 executable> --mcp` |
+   | From the repository | `python3 /path/to/app/scripts/formo_mcp.py` |
 
    **Claude Code** (in a terminal):
 
-       claude mcp add ingetrazo -- "C:\Program Files\IngeTrazo\ingetrazo-mcp.exe"
+       claude mcp add formo -- "C:\Program Files\FORMO · 方墨\formo-mcp.exe"
 
    **Claude Desktop**: paste this into its configuration file
    (`%APPDATA%\Claude\claude_desktop_config.json` on Windows,
@@ -37,14 +37,14 @@ is rolled back; the watertightness guard validates its recipes).
 
        {
          "mcpServers": {
-           "ingetrazo": {
-             "command": "C:\\Program Files\\IngeTrazo\\ingetrazo-mcp.exe",
+           "formo": {
+             "command": "C:\\Program Files\\FORMO · 方墨\\formo-mcp.exe",
              "args": []
            }
          }
        }
 
-   If Claude does not respond: check that IngeTrazo is still open with the
+   If Claude does not respond: check that FORMO · 方墨 is still open with the
    bridge running (the AI bridge (MCP) section says "Listening on…"),
    that the command path exists, and, in Claude Desktop, that the server
    shows up under Settings ▸ Developer ▸ MCP without an error.
@@ -91,9 +91,9 @@ holds no file names or contents:
 
 | System | Default folder |
 |---|---|
-| Linux, Flatpak included | `~/.local/state/ingetrazo/ai-bridges` |
-| Windows | `%LOCALAPPDATA%\\IngeTrazo\\ai-bridges` |
-| macOS | `~/Library/Application Support/IngeTrazo/ai-bridges` |
+| Linux, Flatpak included | `~/.local/state/formo/ai-bridges` |
+| Windows | `%LOCALAPPDATA%\\FORMO\\ai-bridges` |
+| macOS | `~/Library/Application Support/FORMO/ai-bridges` |
 
 `INGETRAZO_AI_REGISTRY` lets the application and the MCP server share
 another folder. The copied instructions use the absolute path of the
@@ -109,7 +109,7 @@ refused.
 
 ### The agent inside a container (Docker, WSL2)
 
-The bridge listens **only on `127.0.0.1`** of the machine where IngeTrazo
+The bridge listens **only on `127.0.0.1`** of the machine where FORMO · 方墨
 runs, and it stays that way: it has no password and `run_python` executes
 code inside the application, so opening it to the network would leave the
 model (and the computer) at the mercy of anyone on it.
@@ -122,7 +122,7 @@ request — the first line of any HTTP request is `POST / HTTP/1.1` — and the
 body is never read. Even so, **stop the bridge when you are not using it**.
 
 - **Same network and a shared folder**: with `--network host` (for
-  example, IngeTrazo in WSL2 with WSLg), also mount the records folder in
+  example, FORMO · 方墨 in WSL2 with WSLg), also mount the records folder in
   the container. Point `INGETRAZO_AI_REGISTRY` at that mount in the MCP
   server; it must see the same records as the application. Sharing
   `127.0.0.1` alone is not enough to discover the windows.
@@ -132,7 +132,7 @@ body is never read. Even so, **stop the bridge when you are not using it**.
   the MCP server:
 
       INGETRAZO_AI_HOST=host.docker.internal INGETRAZO_AI_PORT=4763 \
-          python3 /path/to/app/scripts/ingetrazo_mcp.py
+          python3 /path/to/app/scripts/formo_mcp.py
 
   With `INGETRAZO_AI_PORT` set to a non-zero port in the MCP server,
   `list_documents` asks **only that endpoint**, learns its identity and
@@ -191,7 +191,7 @@ Common rules:
 | `list_materials` | The document's materials: name, colour, texture, opacity. | `{}` |
 | `apply_material` | Paints the named objects (`names`/`ids`) as a whole with one of the document's materials, or else the selection. One undo step. | `{"material": "Brick", "names": ["North wall"]}` |
 | `undo` / `redo` | The usual history. | `{}` |
-| `shutdown` | Ends a window-less IngeTrazo started with `--allow-shutdown`. Refused with unsaved changes unless `discard_changes` is given. | `{}` |
+| `shutdown` | Ends a window-less FORMO · 方墨 started with `--allow-shutdown`. Refused with unsaved changes unless `discard_changes` is given. | `{}` |
 
 Except `list_documents`, every tool requires `document_id`. With no bridge
 running the list is empty, and the other tools say how to start the bridge
@@ -211,16 +211,16 @@ barrier.)
 
 ## Without a window: automation and version control
 
-IngeTrazo can run **without a window** so that an agent works on a document
+FORMO · 方墨 can run **without a window** so that an agent works on a document
 from start to finish — for example on a CI runner that opens an `.igz` from
 a Git repository, lets Claude make changes, saves and opens a pull request
 for review.
 
-    ingetrazo --headless --ai-bridge --open House.igz \
+    formo --headless --ai-bridge --open House.igz \
               --allow-save --save-format json --allow-shutdown \
               --port 0 --ready-file port.txt
 
-The short form `ingetrazo --server [House.igz] [--port N] [options…]` is
+The short form `formo --server [House.igz] [--port N] [options…]` is
 the same as `--headless --ai-bridge --open House.igz`: the same mode, with
 the same options and exit codes.
 
@@ -228,7 +228,7 @@ the same options and exit codes.
 |---|---|
 | `--headless` | No window on screen (the view is still drawn in a hidden window). No dialog waits for an answer: all are cancelled. |
 | `--ai-bridge` | Starts the bridge (127.0.0.1 only). |
-| `--open FILE` | Opens the document. **If it cannot be opened, IngeTrazo ends at once** with code 3, before the bridge starts. |
+| `--open FILE` | Opens the document. **If it cannot be opened, FORMO · 方墨 ends at once** with code 3, before the bridge starts. |
 | `--port N` | The bridge's port (default `INGETRAZO_AI_PORT`, else a free one, published for the MCP server's discovery; `0` = a free one). |
 | `--ready-file PATH` | Writes the port there once the document is open and the bridge listens (`INGETRAZO_BRIDGE_PORT=<n>` is printed too, and a line on standard error says whether OpenGL is available). |
 | `--allow-save` | The agent may use `save_document`. |
@@ -238,7 +238,7 @@ the same options and exit codes.
 
 Without a window no `.igz.bak` copies and no recovery copies are made on
 saving: the history is Git. It does not use the single instance, so an open
-IngeTrazo is not disturbed.
+FORMO · 方墨 is not disturbed.
 
 **Exit codes**
 
@@ -263,36 +263,36 @@ depends on the machine's drivers. For a sure GL:
 
 - **Xvfb**, a virtual display:
 
-      xvfb-run -a -s "-screen 0 1920x1080x24" ingetrazo --server plaza.igz
+      xvfb-run -a -s "-screen 0 1920x1080x24" formo --server plaza.igz
 
   or by hand: `Xvfb :99 -screen 0 1920x1080x24 &` and then
-  `DISPLAY=:99 QT_QPA_PLATFORM=xcb ingetrazo --server plaza.igz`.
-- **On a desktop**: `QT_QPA_PLATFORM=xcb ingetrazo --server …` uses the
-  real display without showing the window. You can also open IngeTrazo
+  `DISPLAY=:99 QT_QPA_PLATFORM=xcb formo --server plaza.igz`.
+- **On a desktop**: `QT_QPA_PLATFORM=xcb formo --server …` uses the
+  real display without showing the window. You can also open FORMO · 方墨
   normally, minimise it and start the bridge from the AI tab.
 - On Windows and macOS the window-less mode uses the system's display
   without showing the window.
 
 ### One command for the MCP client
 
-The MCP server can start its own window-less IngeTrazo: there is no need to
-have IngeTrazo open first.
+The MCP server can start its own window-less FORMO · 方墨: there is no need to
+have FORMO · 方墨 open first.
 
-    claude mcp add ingetrazo-headless -- ingetrazo --mcp --headless \
+    claude mcp add formo-headless -- formo --mcp --headless \
         --open /path/House.igz --allow-save --save-format json --allow-shutdown
 
-(On Windows: `ingetrazo-mcp.exe --headless --open …`; from the repository:
-`python3 scripts/ingetrazo_mcp.py --headless --open …`.) The server finds a
-free port, waits until the document is open and ends its IngeTrazo when the
+(On Windows: `formo-mcp.exe --headless --open …`; from the repository:
+`python3 scripts/formo_mcp.py --headless --open …`.) The server finds a
+free port, waits until the document is open and ends its FORMO · 方墨 when the
 client goes. If the document does not open, the server ends with the same
 code (3) without serving. After a `shutdown`, it ends with 0.
 
 ### Runner example
 
-When the script needs the exit code, start IngeTrazo separately and point
+When the script needs the exit code, start FORMO · 方墨 separately and point
 the normal MCP server at its port:
 
-    ingetrazo --headless --ai-bridge --open House.igz --allow-save \
+    formo --headless --ai-bridge --open House.igz --allow-save \
         --save-format json --allow-shutdown --port 0 \
         --ready-file /tmp/port &
     PID=$!
@@ -302,7 +302,7 @@ the normal MCP server at its port:
     done
     INGETRAZO_AI_PORT=$(cat /tmp/port) claude -p \
         "Add a 1×1 m window in the south wall, save and call shutdown" \
-        --mcp-config ingetrazo-mcp.json --allowedTools "mcp__ingetrazo__*"
+        --mcp-config formo-mcp.json --allowedTools "mcp__ingetrazo__*"
     wait $PID || exit 1                     # 0 only if the agent ended well
     git checkout -b ai/south-window && git add House.igz House.assets
     git commit -m "South window (Claude)" && gh pr create --fill
@@ -329,7 +329,7 @@ more space and opens more slowly than in the automatic format.
 
 For users who do not use Claude Code: the sidebar's **AI** tab
 (Ctrl+Shift+A brings it to the front, even when hidden) is a chat
-INSIDE IngeTrazo. Paste your API key — the
+INSIDE FORMO · 方墨. Paste your API key — the
 provider is detected from the prefix alone, following the IngePresupuestos convention:
 
 | Prefix | Provider | Default model |

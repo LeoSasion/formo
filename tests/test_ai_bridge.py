@@ -227,12 +227,12 @@ def test_a_call_arriving_inside_a_running_one_is_refused():
 
 
 def test_mcp_server_protocol_and_bridge_down_message(monkeypatch):
-    import ingetrazo_mcp as mcp
+    import formo_mcp as mcp
     monkeypatch.setattr(mcp, "PORT", 1)            # nothing listens there
 
     init = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                        "params": {}})
-    assert init["result"]["serverInfo"]["name"] == "ingetrazo"
+    assert init["result"]["serverInfo"]["name"] == "formo"
 
     tools = mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     names = {t["name"] for t in tools["result"]["tools"]}
@@ -262,23 +262,23 @@ def test_the_packaged_app_tells_windows_users_the_exe_to_run():
     from plugins.ai_bridge import connect_instructions, mcp_command, desktop_config_path
 
     cmd = mcp_command("win32", frozen=True,
-                      executable=r"C:\Program Files\IngeTrazo\ingetrazo.exe")
-    assert cmd == [r"C:\Program Files\IngeTrazo\ingetrazo-mcp.exe"]
-    assert mcp_command("linux", frozen=True, executable="/opt/it/ingetrazo") == \
-        ["/opt/it/ingetrazo", "--mcp"]
+                      executable=r"C:\Program Files\FORMO · 方墨\formo.exe")
+    assert cmd == [r"C:\Program Files\FORMO · 方墨\formo-mcp.exe"]
+    assert mcp_command("linux", frozen=True, executable="/opt/it/formo") == \
+        ["/opt/it/formo", "--mcp"]
     # A POSIX root even on a Windows host, where Path("/src/app") is
     # already "\src\app" before mcp_command sees it.
     assert mcp_command("linux", frozen=False,
                        root=PurePosixPath("/src/app")) == \
-        ["python3", "/src/app/scripts/ingetrazo_mcp.py"]
+        ["python3", "/src/app/scripts/formo_mcp.py"]
     assert mcp_command("win32", frozen=False, root=Path(r"C:\src\app"))[0] == "python"
     assert desktop_config_path("win32").endswith("claude_desktop_config.json")
 
     text = connect_instructions(4763, "win32", frozen=True,
-                                executable=r"C:\Program Files\IngeTrazo\ingetrazo.exe")
-    assert 'claude mcp add ingetrazo -- "C:\\Program Files\\IngeTrazo\\ingetrazo-mcp.exe"' in text
+                                executable=r"C:\Program Files\FORMO · 方墨\formo.exe")
+    assert 'claude mcp add formo -- "C:\\Program Files\\FORMO · 方墨\\formo-mcp.exe"' in text
     snippet = text[text.index("{"):text.rindex("}") + 1]
-    assert json.loads(snippet)["mcpServers"]["ingetrazo"]["command"].endswith("ingetrazo-mcp.exe")
+    assert json.loads(snippet)["mcpServers"]["formo"]["command"].endswith("formo-mcp.exe")
 
 
 def test_the_linux_packages_print_a_command_that_outlives_the_session():
@@ -287,38 +287,38 @@ def test_the_linux_packages_print_a_command_that_outlives_the_session():
     # sandbox path the host cannot run. Marco hit both setting Antigravity
     # up for the tutorial (2026-09-21).
     from plugins.ai_bridge import mcp_command, connect_instructions
-    mount = "/tmp/.mount_IngeTrJk3f/usr/bin/ingetrazo"
+    mount = "/tmp/.mount_IngeTrJk3f/usr/bin/formo"
     assert mcp_command("linux", frozen=True, executable=mount,
-                       env={"APPIMAGE": "/home/ana/Apps/IngeTrazo-0.4.9-x86_64.AppImage"}) == \
-        ["/home/ana/Apps/IngeTrazo-0.4.9-x86_64.AppImage", "--mcp"]
-    assert mcp_command("linux", frozen=False, root=Path("/app/ingetrazo"),
-                       env={"FLATPAK_ID": "com.ingetrazo.IngeTrazo"}) == \
-        ["flatpak", "run", "com.ingetrazo.IngeTrazo", "--mcp"]
-    assert mcp_command("linux", frozen=True, executable="/snap/ingetrazo/12/opt/ingetrazo/ingetrazo",
-                       env={"SNAP_NAME": "ingetrazo"}) == ["/snap/bin/ingetrazo", "--mcp"]
+                       env={"APPIMAGE": "/home/ana/Apps/FORMO-0.4.9-x86_64.AppImage"}) == \
+        ["/home/ana/Apps/FORMO-0.4.9-x86_64.AppImage", "--mcp"]
+    assert mcp_command("linux", frozen=False, root=Path("/app/formo"),
+                       env={"FLATPAK_ID": "com.formo.FORMO"}) == \
+        ["flatpak", "run", "com.formo.FORMO", "--mcp"]
+    assert mcp_command("linux", frozen=True, executable="/snap/formo/12/opt/formo/formo",
+                       env={"SNAP_NAME": "formo"}) == ["/snap/bin/formo", "--mcp"]
     # an empty environment falls back to the plain rules
-    assert mcp_command("linux", frozen=True, executable="/opt/it/ingetrazo", env={}) == \
-        ["/opt/it/ingetrazo", "--mcp"]
-    text = connect_instructions(4763, "linux", frozen=False, root=Path("/app/ingetrazo"),
-                                env={"FLATPAK_ID": "com.ingetrazo.IngeTrazo"})
-    assert "claude mcp add ingetrazo -- flatpak run com.ingetrazo.IngeTrazo --mcp" in text
+    assert mcp_command("linux", frozen=True, executable="/opt/it/formo", env={}) == \
+        ["/opt/it/formo", "--mcp"]
+    text = connect_instructions(4763, "linux", frozen=False, root=Path("/app/formo"),
+                                env={"FLATPAK_ID": "com.formo.FORMO"})
+    assert "claude mcp add formo -- flatpak run com.formo.FORMO --mcp" in text
 
 
 def test_the_flatpak_ships_the_mcp_script():
-    # `flatpak run <id> --mcp` runs scripts/ingetrazo_mcp.py from /app; the
+    # `flatpak run <id> --mcp` runs scripts/formo_mcp.py from /app; the
     # manifest must copy scripts/ with the rest of the tree.
     from core.paths import app_root
-    manifest = (app_root() / "packaging" / "flatpak" / "com.ingetrazo.IngeTrazo.yml").read_text(encoding="utf-8")
+    manifest = (app_root() / "packaging" / "flatpak" / "com.formo.FORMO.yml").read_text(encoding="utf-8")
     line = next(l for l in manifest.splitlines() if "cp -a main.py" in l)
     assert " scripts " in line + " "
 
 
 def test_the_mcp_script_ships_with_the_app_and_the_flag_finds_it():
     from core.paths import app_root
-    assert (app_root() / "scripts" / "ingetrazo_mcp.py").is_file()
-    spec = (app_root() / "ingetrazo.spec").read_text(encoding="utf-8")
-    assert "('scripts/ingetrazo_mcp.py',   'scripts')" in spec
-    assert "name='ingetrazo-mcp'" in spec and "console=True" in spec
+    assert (app_root() / "scripts" / "formo_mcp.py").is_file()
+    spec = (app_root() / "formo.spec").read_text(encoding="utf-8")
+    assert "('scripts/formo_mcp.py',   'scripts')" in spec
+    assert "name='formo-mcp'" in spec and "console=True" in spec
 
 
 def test_the_mcp_door_hands_the_model_the_same_recipe_book_as_the_assistant():
@@ -327,7 +327,7 @@ def test_the_mcp_door_hands_the_model_the_same_recipe_book_as_the_assistant():
     ``dis``), because ``run_python``'s description taught ``mesh.add_face``
     and nothing else while the in-app assistant's prompt taught the whole
     recipe book. One text, both doors."""
-    import ingetrazo_mcp as mcp
+    import formo_mcp as mcp
     from core import ai_recipes
 
     run_python = next(t for t in mcp.TOOLS if t["name"] == "run_python")
@@ -365,7 +365,7 @@ def test_the_packaged_app_would_notice_a_missing_recipe_book():
 
     source = Path(main.__file__).read_text(encoding="utf-8")
     check = source[source.index("def _self_check"):source.index("def main()")]
-    assert "ingetrazo_mcp.py" in check
+    assert "formo_mcp.py" in check
     assert "ai_recipes" in check
 
 
@@ -493,7 +493,7 @@ def test_screenshot_aims_a_one_shot_camera_and_gives_the_users_back(monkeypatch)
 
 
 def test_mcp_server_negotiates_the_revision_and_annotates_its_tools():
-    import ingetrazo_mcp as mcp
+    import formo_mcp as mcp
 
     def init(version):
         return mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",

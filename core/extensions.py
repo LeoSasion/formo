@@ -8,9 +8,9 @@ places:
 
 - ``<app_root>/plugins/`` — plugins bundled with the application. Read-only
   in a frozen install (AppImage mount, Program Files), listed in
-  ``ingetrazo.spec`` so they actually travel with the installers.
-- the per-user directory (``%APPDATA%/ingetrazo/plugins`` on Windows,
-  ``$XDG_DATA_HOME/ingetrazo/plugins`` — default ``~/.local/share/...`` —
+  ``formo.spec`` so they actually travel with the installers.
+- the per-user directory (``%APPDATA%/formo/plugins`` on Windows,
+  ``$XDG_DATA_HOME/formo/plugins`` — default ``~/.local/share/...`` —
   elsewhere): where third-party plugins are installed without touching the
   app install.
 
@@ -50,7 +50,7 @@ from pathlib import Path
 
 from core.paths import app_root
 
-log = logging.getLogger("ingetrazo.plugins")
+log = logging.getLogger("formo.plugins")
 
 
 @dataclass
@@ -80,7 +80,7 @@ def user_plugins_dir() -> Path:
     else:
         base = Path(os.environ.get("XDG_DATA_HOME")
                     or (Path.home() / ".local" / "share"))
-    return base / "ingetrazo" / "plugins"
+    return base / "formo" / "plugins"
 
 
 def plugin_dirs() -> list[Path]:
@@ -96,7 +96,7 @@ def note_failure(what: str) -> None:
     import traceback
     from core.paths import user_log_dir
     try:
-        with open(user_log_dir() / "ingetrazo-errors.log", "a",
+        with open(user_log_dir() / "formo-errors.log", "a",
                   encoding="utf-8") as f:
             f.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] {what}\n"
                     f"{traceback.format_exc()}")
@@ -147,7 +147,7 @@ def _candidates(p_dir: Path):
                 inner = _misplaced_module(entry)
                 if inner is not None:
                     yield entry.name, entry, (
-                        "This folder is not an extension: IngeTrazo needs "
+                        "This folder is not an extension: FORMO · 方墨 needs "
                         "__init__.py directly inside it. Move "
                         f"{inner} straight into the extensions folder.")
                 continue
@@ -182,7 +182,7 @@ def _import_by_path(stem: str, file: Path):
 
 
 def _incompatible_catalogue_versions() -> dict[str, str]:
-    """Catalogue entries asking for a newer IngeTrazo than the running
+    """Catalogue entries asking for a newer FORMO · 方墨 than the running
     one, as ``{extension id: minimum version}``, from the cached
     catalogue (no network). Best-effort: any problem — no cache, an
     unreadable one, a broken manager — means no hints, because a hint
@@ -243,7 +243,7 @@ def discover_plugins(dirs=None):
                 log.exception("failed to load plugin %r from %s", stem, file)
                 note_failure(f"failed to load plugin {stem!r} from {file}")
                 message = f"{type(exc).__name__}: {exc}"
-                # A hand-copied extension built for a newer IngeTrazo
+                # A hand-copied extension built for a newer FORMO · 方墨
                 # fails here with a generic import error; when the
                 # catalogue says that is exactly the problem, say so
                 # instead of leaving the user with the raw error (#1276).
@@ -251,7 +251,7 @@ def discover_plugins(dirs=None):
                     version_hints = _incompatible_catalogue_versions()
                 minimum = version_hints.get(stem)
                 if minimum is not None:
-                    message = (f"Needs IngeTrazo {minimum} or newer — "
+                    message = (f"Needs FORMO · 方墨 {minimum} or newer — "
                                f"please update. ({message})")
                 errors.append(PluginError(stem, file, message))
                 continue

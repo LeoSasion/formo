@@ -94,7 +94,7 @@ class ClipboardMixin:
         edge_materials = [copy.deepcopy(edge.material) for edge in edges]
         if any(edge_materials):
             self.clipboard["edge_materials"] = edge_materials
-        # Also on the system clipboard, so another IngeTrazo window can
+        # Also on the system clipboard, so another FORMO · 方墨 window can
         # paste it (issue #76); encoded only if that window asks.
         from formats import clip as clip_transfer
         clip_transfer.publish(self.clipboard)

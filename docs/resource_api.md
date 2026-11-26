@@ -1,6 +1,6 @@
 # Extension resource/library API (experimental)
 
-The IngeTrazo core remains domain-neutral: it does not need to know what a
+The FORMO · 方墨 core remains domain-neutral: it does not need to know what a
 wall, profile, material, family or preset means.
 
 ## This block adds
@@ -41,7 +41,7 @@ one resource with its dependencies and importing it elsewhere. See
 
 The first production-oriented consumer driving these requirements is
 [OpenTrace BIM](docs/opentrace_bim_consumer.md), an actively developed
-parametric architecture/BIM toolkit for IngeTrazo. Its real resource cases
+parametric architecture/BIM toolkit for FORMO · 方墨. Its real resource cases
 include construction assemblies, complete element presets, reusable complex
 profiles, structural catalogues and portable office libraries.
 

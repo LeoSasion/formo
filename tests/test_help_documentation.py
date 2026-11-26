@@ -35,7 +35,7 @@ def test_help_documentation_opens_the_manual(monkeypatch):
 
 def test_documentation_texts_translated_everywhere():
     keys = ("Documentation",
-            "Open the IngeTrazo documentation in the web browser.")
+            "Open the FORMO · 方墨 documentation in the web browser.")
     root = Path(__file__).resolve().parent.parent / "i18n"
     for f in sorted(root.glob("*.json")):
         if f.stem == "en":

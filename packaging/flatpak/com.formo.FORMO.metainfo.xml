@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>com.ingetrazo.IngeTrazo</id>
+  <id>com.formo.FORMO</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
-  <name>IngeTrazo</name>
+  <name>FORMO · 方墨</name>
   <summary>Draw as if by hand: free 3D modeler for architecture and engineering</summary>
   <summary xml:lang="es">Traza como a mano: modelador 3D libre para arquitectura e ingeniería</summary>
-  <developer id="com.ingetrazo">
-    <name>Marco Sumari Tellez</name>
+  <developer id="com.formo">
+    <name>FORMO · 方墨</name>
   </developer>
   <description>
     <p>
@@ -37,42 +37,7 @@
       puntos topográficos.
     </p>
   </description>
-  <launchable type="desktop-id">com.ingetrazo.IngeTrazo.desktop</launchable>
-  <screenshots>
-    <screenshot type="default">
-      <image>https://ingetrazo.com/images/screenshots/principal.jpeg</image>
-      <caption>Modelling a plaza: push/pull, groups, materials and shadows</caption>
-      <caption xml:lang="es">Modelando una plaza: empujar/tirar, grupos, materiales y sombras</caption>
-    </screenshot>
-    <screenshot>
-      <image>https://ingetrazo.com/images/screenshots/laminas.jpeg</image>
-      <caption>The sheet composer: to-scale plans with dimensions, labels and a title block</caption>
-      <caption xml:lang="es">El compositor de láminas: planos a escala con cotas, etiquetas y cajetín</caption>
-    </screenshot>
-    <screenshot>
-      <image>https://ingetrazo.com/images/screenshots/terreno.jpeg</image>
-      <caption>Real terrain: base-map tiles, 3D elevation and survey data under the model</caption>
-      <caption xml:lang="es">Terreno real: mapa base, elevación 3D y levantamientos bajo el modelo</caption>
-    </screenshot>
-    <screenshot>
-      <image>https://ingetrazo.com/images/screenshots/importar.jpeg</image>
-      <caption>A plaza modelled in IngeTrazo on its satellite terrain, with its layers and scenes</caption>
-      <caption xml:lang="es">Una plaza modelada en IngeTrazo sobre su terreno satelital, con sus capas y escenas</caption>
-    </screenshot>
-    <screenshot>
-      <image>https://ingetrazo.com/images/screenshots/componentes.jpeg</image>
-      <caption>A component library of 1510 models and 427 textures, browsed from the tray</caption>
-      <caption xml:lang="es">Biblioteca de 1510 componentes y 427 texturas, desde la bandeja</caption>
-    </screenshot>
-    <screenshot>
-      <image>https://ingetrazo.com/images/screenshots/bim.jpeg</image>
-      <caption>BIM tags on the geometry you drew, exported to IFC4 for quantity take-off</caption>
-      <caption xml:lang="es">Etiquetas BIM sobre lo trazado, exportadas a IFC4 para el metrado</caption>
-    </screenshot>
-  </screenshots>
-  <url type="homepage">https://ingetrazo.com</url>
-  <url type="bugtracker">https://github.com/ingelibre/ingetrazo/issues</url>
-  <url type="vcs-browser">https://github.com/ingelibre/ingetrazo</url>
+  <launchable type="desktop-id">com.formo.FORMO.desktop</launchable>
   <content_rating type="oars-1.1"/>
   <releases>
     <release version="0.6.3.2" date="2026-11-23">
@@ -281,11 +246,11 @@
     <release version="0.5.6.1" date="2026-09-29">
       <description>
         <p>The AI assistant, the MCP bridge and Render with Blender load again
-        in the Windows, macOS, AppImage and tar packages; IngeTrazo describes
+        in the Windows, macOS, AppImage and tar packages; FORMO · 方墨 describes
         itself on its own terms across the interface and its listings.</p>
         <p xml:lang="es">El Asistente IA, el puente MCP y Renderizar con
         Blender vuelven a cargar en los paquetes de Windows, macOS, AppImage
-        y tar; IngeTrazo se describe por sí mismo en la interfaz y sus
+        y tar; FORMO · 方墨 se describe por sí mismo en la interfaz y sus
         fichas.</p>
       </description>
     </release>
@@ -311,7 +276,7 @@
     </release>
     <release version="0.5.5" date="2026-09-28">
       <description>
-        <p>IngeTrazo keeps only free pieces: the link to an external .skp
+        <p>FORMO · 方墨 keeps only free pieces: the link to an external .skp
         converter and the .skp export are retired, and .skp files keep
         opening with the free built-in reader. The icons are updated to
         stay consistent across the interface. Orbit turns about what you are looking at, Push/Pull
@@ -319,7 +284,7 @@
         point, saving no longer leaves a phantom "unsaved changes", lengths
         show in the document's units, and Shift+R repeats the last
         command.</p>
-        <p xml:lang="es">IngeTrazo se queda solo con piezas libres: el
+        <p xml:lang="es">FORMO · 方墨 se queda solo con piezas libres: el
         enlace a un conversor externo de .skp y la exportación a .skp se
         retiran, y los .skp se siguen abriendo con el lector libre
         integrado. Los íconos se actualizan para mantenerlos coherentes en
@@ -746,7 +711,7 @@
         centre of any circle or arc lights up as a green point. Faces have
         two sides now: paint lands on the side you click, the back keeps the
         style's colour, and glass, water and mesh read the same from both.
-        Import another IngeTrazo document as one component, placed with a
+        Import another FORMO · 方墨 document as one component, placed with a
         click; the .igz keeps your group names. Plus the fixes a day of real
         work turned up: deleting and box-selecting inside a component, a
         mirrored component losing its paint, a ghost of a moved arch.</p>
@@ -756,7 +721,7 @@
         snapean, y el centro de cualquier círculo o arco se enciende como un
         punto verde. Las caras tienen dos lados: la pintura cae en el lado que
         clicas, el reverso conserva el color del estilo, y cristal, agua y
-        malla se ven igual por los dos. Importa otro documento IngeTrazo como
+        malla se ven igual por los dos. Importa otro documento FORMO · 方墨 como
         un componente que se coloca con un clic; el .igz conserva los nombres
         de los grupos. Y los arreglos que dejó un día de trabajo real: borrar
         y seleccionar con caja dentro de un componente, un componente espejado

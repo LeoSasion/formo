@@ -249,6 +249,8 @@ class RenderMixin:
                 and not self._export_transparent):
             self._draw_photo_backdrop(mvp)
         self._apply_fog_uniforms(style)
+        if self._modeling_grid_visible(style) and not self._style_ground_visible(style):
+            self._draw_style_ground(mvp, style, grid_only=True)
 
         # Base-map tiles (Track G) — the ground image, drawn before the grid so
         # the grid lines read on top of the imagery. Depth-write OFF: it's a
@@ -276,8 +278,6 @@ class RenderMixin:
         if not self._style_ground_visible(style):
             self._draw_image_planes()
         _fmark("ground")
-
-        # No grid — the infinite axes are the spatial reference.
 
         # Persistent edges + faces
         self._sync_edges()
@@ -1671,14 +1671,20 @@ class RenderMixin:
         self._gl.glEnable(GL_DEPTH_TEST)
         _scene_blend(self._gl)
 
-    def _draw_style_ground(self, mvp, style) -> None:
+    def _modeling_grid_visible(self, style) -> bool:
+        return (style.ground_grid and self._export_size is None
+                and self.plano_style is None and self.photo_view is None
+                and not self._photo_showing() and not self._terrain_showing()
+                and not self._base_map_showing() and self.camera.eye().z() > 0)
+
+    def _draw_style_ground(self, mvp, style, *, grid_only=False) -> None:
         """Composite the optional Z=0 plane over geometry below ground.
 
         This display surface never enters the model or snapping. Drawing after
         geometry with depth writes off permits transparent ground, while model
         surfaces above it retain their own colors and depth.
         """
-        if not self._style_ground_visible(style):
+        if not grid_only and not self._style_ground_visible(style):
             return
         inverse, valid = mvp.inverted()
         if not valid:
@@ -1696,8 +1702,11 @@ class RenderMixin:
         program.bind()
         program.setUniformValue("u_mvp", mvp)
         program.setUniformValue("u_inverse_mvp", inverse)
-        program.setUniformValue("u_color", QVector4D(
-            *style.ground_color[:3], 1.0 - style.ground_transparency / 100.0))
+        program.setUniformValue1f(program.uniformLocation("u_grid"),
+                                  float(grid_only or self._modeling_grid_visible(style)))
+        color = style.background if grid_only else style.ground_color
+        alpha = 0.0 if grid_only else 1.0 - style.ground_transparency / 100.0
+        program.setUniformValue("u_color", QVector4D(*color[:3], alpha))
         quad = array("f", [-1, -1, 0, 1, -1, 0, 1, 1, 0,
                            -1, -1, 0, 1, 1, 0, -1, 1, 0])
         self._ground_vbo.bind()

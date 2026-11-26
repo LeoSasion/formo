@@ -138,7 +138,7 @@ class _Writer:
 def _header(path, stamp: str, schema: str = "IFC4") -> str:
     """The ISO 10303-21 HEADER: the declared view and who wrote the file."""
     name = _s(Path(path).name)
-    app = _s(f"IngeTrazo {__version__}")
+    app = _s(f"FORMO · 方墨 {__version__}")
     return (
         "ISO-10303-21;\n"
         "HEADER;\n"
@@ -203,7 +203,7 @@ def _compound_angle(deg):
 
 
 def _write_owner_history(w: _Writer, stamp) -> int:
-    """IfcOwnerHistory naming IngeTrazo as the owning application.
+    """IfcOwnerHistory naming FORMO · 方墨 as the owning application.
 
     IFC4 makes OwnerHistory optional, but importers read the application
     that wrote a file from it; one importer stops with a null-instance
@@ -211,10 +211,10 @@ def _write_owner_history(w: _Writer, stamp) -> int:
     file does not record who exported it."""
     from core.version import __version__
     person = w.add("IFCPERSON", "$", "'unknown'", "$", "$", "$", "$", "$", "$")
-    organization = w.add("IFCORGANIZATION", "$", "'IngeTrazo'", "$", "$", "$")
+    organization = w.add("IFCORGANIZATION", "$", _s("FORMO · 方墨"), "$", "$", "$")
     owner = w.add("IFCPERSONANDORGANIZATION", f"#{person}", f"#{organization}", "$")
     application = w.add("IFCAPPLICATION", f"#{organization}", _s(__version__),
-                        "'IngeTrazo'", "'IngeTrazo'")
+                        _s("FORMO · 方墨"), _s("FORMO · 方墨"))
     return w.add("IFCOWNERHISTORY", f"#{owner}", f"#{application}", "$",
                  ".NOTDEFINED.", "$", "$", "$", str(int(stamp.timestamp())))
 
@@ -238,7 +238,7 @@ def _properties(w, owner, guid, owner_guid, values):
               "$", "$", "$", f"(#{owner})", f"#{pid}")
 
 
-def save_ifc(scene, path, project_name: str = "IngeTrazo project", *,
+def save_ifc(scene, path, project_name: str = "FORMO · 方墨 project", *,
              schema: str = "IFC4", delivery_profile: str | None = None) -> int:
     """Write tagged objects as IFC4 (default) or IFC4X3_ADD2.
 
@@ -316,7 +316,7 @@ def save_ifc(scene, path, project_name: str = "IngeTrazo project", *,
     ]
     unit_assign = w.add("IFCUNITASSIGNMENT",
                         "(" + ",".join(f"#{u}" for u in units) + ")")
-    if project_name == "IngeTrazo project":
+    if project_name == "FORMO · 方墨 project":
         project_name = project_data.get("name") or project_name
     project = w.add("IFCPROJECT", _s(guid("project")), "$", _s(project_name),
                     _s(project_data["description"]) if project_data.get("description") else "$",

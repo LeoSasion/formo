@@ -127,7 +127,7 @@ def test_translucency_counts_only_with_use_trans(tmp_path, use, trans,
 @pytest.mark.parametrize("ctype", [0, 1])
 def test_a_colourized_texture_is_tinted_from_its_original(tmp_path, ctype):
     """type 2: the stored image is the original, re-tinted toward the
-    colour, shift (0) or tint (1) — kept as a tint IngeTrazo can change
+    colour, shift (0) or tint (1) — kept as a tint FORMO · 方墨 can change
     or take off again."""
     data = _png(tmp_path / "piedra.png", (0.5, 0.5, 0.5))
     path = _skm(tmp_path / "piedra.skm",

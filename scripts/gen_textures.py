@@ -3,7 +3,7 @@
 """Generate the bundled texture library (procedural, tileable, ours).
 
 Commercial modellers ship material libraries whose images are copyrighted, so
-IngeTrazo's are generated here with QPainter — deterministic (fixed seed),
+FORMO · 方墨's are generated here with QPainter — deterministic (fixed seed),
 seamlessly tileable (every speckle/line is drawn with toroidal wrap), and
 licence-clean. Re-run to regenerate:
 

@@ -1,12 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for IngeTrazo.
+"""PyInstaller spec for FORMO · 方墨.
 
 Produces (one-dir mode):
-- Windows: dist\\ingetrazo\\  (ingetrazo.exe + DLLs + _internal resources)
-- Linux:   dist/ingetrazo/   (binary + libs)
+- Windows: dist\\formo\\  (formo.exe + DLLs + _internal resources)
+- Linux:   dist/formo/   (binary + libs)
 
 Build:
-    pyinstaller ingetrazo.spec --noconfirm
+    pyinstaller formo.spec --noconfirm
 
 The same spec works on every platform (mirrors ingepresupuestos.spec in the
 sibling repo). Runtime resource lookups are repo-root-relative
@@ -27,6 +27,7 @@ ROOT = Path(SPECPATH).resolve()
 
 # ── Bundled assets — destinations MIRROR the repo layout ─────────────────────
 datas = [
+    ("LICENSE", "."),
     ('resources/shaders/*.vert',   'resources/shaders'),
     ('resources/shaders/*.frag',   'resources/shaders'),
     # edges.geom: missing from 0.6.3, the view went blank with line types (#1541).
@@ -65,9 +66,9 @@ datas = [
     # extensions copies one into the user's plugins folder on request.
     # Whole folder: an example extension can be a package (CAM, PR #132).
     ('examples/extensions',        'examples/extensions'),
-    # The MCP server (stdlib-only): `ingetrazo --mcp` runs it by path, and
+    # The MCP server (stdlib-only): `formo --mcp` runs it by path, and
     # the console build below makes it a program of its own on Windows.
-    ('scripts/ingetrazo_mcp.py',   'scripts'),
+    ('scripts/formo_mcp.py',   'scripts'),
 ]
 
 # Optional trees (present today, tolerated if pruned later).
@@ -150,13 +151,13 @@ hiddenimports += ['truststore']
 # Copy/Paste between windows (#76): imported lazily by the viewport and
 # the main window.
 hiddenimports += ['formats.clip']
-# The optional native kernels (rust/ingetrazo_core, built with maturin):
+# The optional native kernels (rust/formo_core, built with maturin):
 # shipped when the build environment has them installed, and simply
 # absent otherwise (core._native falls back to Python).
 import importlib.util as _ilu
 hiddenimports += ['core._native']
-if _ilu.find_spec('ingetrazo_core') is not None:
-    hiddenimports += ['ingetrazo_core']
+if _ilu.find_spec('formo_core') is not None:
+    hiddenimports += ['formo_core']
 if sys.platform == 'darwin':
     hiddenimports += ['hid', 'views.ndof_hid', 'views.ndof_macos']
 hiddenimports += [
@@ -229,7 +230,7 @@ def _app_imports(paths):
 hiddenimports += _app_imports(
     [*Path('plugins').glob('*.py'),
      *Path('examples/extensions').rglob('*.py'),
-     Path('scripts/ingetrazo_mcp.py')])
+     Path('scripts/formo_mcp.py')])
 # The rest of openskp (export/*, _face_groups, instanced_scene, codegen…)
 # plus its PACKAGE DATA: create.py loads ``_scaffold/blank_v17.skp`` via
 # importlib.resources and PyInstaller never bundles non-Python files on its
@@ -240,7 +241,7 @@ hiddenimports += _app_imports(
 from PyInstaller.utils.hooks import collect_data_files
 hiddenimports += collect_submodules('openskp')
 # ...except _scaffold/blank_v17.skp, the blank document openskp's writer
-# builds its files on top of. IngeTrazo does not distribute it and has no
+# builds its files on top of. FORMO · 方墨 does not distribute it and has no
 # .skp export; main.py --check fails a frozen bundle that still carries it.
 datas += [(src, dst) for src, dst in collect_data_files('openskp')
           if '_scaffold' not in src.replace('\\', '/')]
@@ -382,7 +383,7 @@ pyz =PYZ(a.pure, a.zipped_data)
 
 icon = None
 if sys.platform == 'win32':
-    win_ico = ROOT / 'resources' / 'icons' / 'ingetrazo.ico'
+    win_ico = ROOT / 'resources' / 'icons' / 'formo.ico'
     if win_ico.exists():
         icon = str(win_ico)
 
@@ -391,7 +392,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='ingetrazo',
+    name='formo',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -404,12 +405,12 @@ exe = EXE(
     icon=icon,
 )
 
-# ── ingetrazo-mcp: a CONSOLE program for Claude Desktop / Claude Code ───────
+# ── formo-mcp: a CONSOLE program for Claude Desktop / Claude Code ───────
 # MCP clients talk over stdin/stdout; a windowed exe may have no std handles
 # to give them, so Windows gets a console build of the stdlib-only server
 # sharing this bundle's _internal/. Spawned with pipes it opens no window.
 mcp_a = Analysis(
-    ['scripts/ingetrazo_mcp.py'],
+    ['scripts/formo_mcp.py'],
     pathex=[str(ROOT)],
     binaries=[],
     datas=[],
@@ -425,7 +426,7 @@ mcp_exe = EXE(
     mcp_a.scripts,
     [],
     exclude_binaries=True,
-    name='ingetrazo-mcp',
+    name='formo-mcp',
     debug=False,
     strip=False,
     upx=False,
@@ -445,24 +446,24 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name='ingetrazo',
+    name='formo',
 )
 
 # ── macOS: wrap the onedir COLLECT as a double-clickable .app ────────────────
-# ingetrazo-mcp rides along inside Contents/MacOS/ as a sibling binary (same
+# formo-mcp rides along inside Contents/MacOS/ as a sibling binary (same
 # onedir the other platforms ship); nothing launches it but a stdio-speaking
 # MCP client that already knows its path, so it does not need its own bundle.
 if sys.platform == 'darwin':
     from core.version import __version__ as _version
-    mac_icon = ROOT / 'resources' / 'icons' / 'ingetrazo.icns'
+    mac_icon = ROOT / 'resources' / 'icons' / 'formo.icns'
     app = BUNDLE(
         coll,
-        name='IngeTrazo.app',
+        name='FORMO.app',
         icon=str(mac_icon) if mac_icon.exists() else None,
-        bundle_identifier='com.ingetrazo.IngeTrazo',
+        bundle_identifier='com.formo.FORMO',
         info_plist={
-            'CFBundleName': 'IngeTrazo',
-            'CFBundleDisplayName': 'IngeTrazo',
+            'CFBundleName': 'FORMO · 方墨',
+            'CFBundleDisplayName': 'FORMO · 方墨',
             'CFBundleShortVersionString': _version,
             'CFBundleVersion': _version,
             'NSHighResolutionCapable': True,
@@ -470,12 +471,12 @@ if sys.platform == 'darwin':
             # which makes macOS treat the bundle as agent-only: no Dock icon,
             # no window, no menu bar — a GUI app must say so explicitly.
             'LSBackgroundOnly': False,
-            'NSHumanReadableCopyright': 'GPL-3.0-or-later — Marco Sumari Tellez and IngeTrazo contributors',
+            'NSHumanReadableCopyright': 'GPL-3.0-or-later',
             # .igz / .skp double-click-to-open, same association the other
-            # platforms register (packaging/ingetrazo.desktop, the .iss).
+            # platforms register (packaging/formo.desktop, the .iss).
             'CFBundleDocumentTypes': [
                 {
-                    'CFBundleTypeName': 'IngeTrazo document',
+                    'CFBundleTypeName': 'FORMO · 方墨 document',
                     'CFBundleTypeExtensions': ['igz'],
                     'CFBundleTypeRole': 'Editor',
                     'LSHandlerRank': 'Owner',

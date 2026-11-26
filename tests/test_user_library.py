@@ -97,7 +97,7 @@ def test_an_unreachable_root_is_marked_not_raised(tmp_path):
 
 def test_the_default_folder_not_made_yet_is_empty_not_missing(
         tmp_path, monkeypatch):
-    fresh = tmp_path / "Documents" / "IngeTrazo" / "Components"
+    fresh = tmp_path / "Documents" / "FORMO · 方墨" / "Components"
     monkeypatch.setattr(lib, "default_folder", lambda: fresh)
     tree = lib.scan(fresh)
     assert not tree.missing and tree.children == []

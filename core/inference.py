@@ -416,7 +416,7 @@ class InferenceEngine:
                 got = fn(vp, snap, px_x, px_y)
             except Exception:  # noqa: BLE001 — a plugin never breaks input
                 import logging
-                logging.getLogger("ingetrazo.plugins").exception(
+                logging.getLogger("formo.plugins").exception(
                     "extension snap provider failed")
                 continue
             if got is not None and got.kind not in off:

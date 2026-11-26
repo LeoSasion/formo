@@ -22,6 +22,8 @@ import os
 import sys
 from pathlib import Path
 
+from core.branding import APP_NAME, APP_ORGANIZATION, LEGACY_APP_NAME
+
 
 def _app_data_base() -> Path:
     """The per-user data folder the slots live under.
@@ -39,10 +41,14 @@ def _app_data_base() -> Path:
     ``argv[0]`` and a different folder again.
     """
     if sys.platform == "win32" and os.environ.get("APPDATA"):
-        return Path(os.environ["APPDATA"]) / "IngeTrazo" / "IngeTrazo"
+        base = Path(os.environ["APPDATA"])
+        old = base / LEGACY_APP_NAME / LEGACY_APP_NAME
+        if (old / "autosave").is_dir():
+            return old
+        return base / APP_ORGANIZATION / APP_NAME
     from PySide6.QtCore import QStandardPaths
     return Path(QStandardPaths.writableLocation(
-        QStandardPaths.AppDataLocation) or str(Path.home() / ".ingetrazo"))
+        QStandardPaths.AppDataLocation) or str(Path.home() / ".formo"))
 
 
 def autosave_dir() -> Path:

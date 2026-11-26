@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Report a bug to help us improve IngeTrazo
+about: Report a bug to help us improve FORMO · 方墨
 title: ''
 labels: bug
 assignees: ''
@@ -12,7 +12,7 @@ A clear and concise description of the bug.
 
 ## Steps to reproduce
 
-1. Open IngeTrazo
+1. Open FORMO · 方墨
 2. Go to '...'
 3. Click on '...'
 4. See error
@@ -32,7 +32,7 @@ If applicable, add screenshots to help explain the problem.
 ## Environment
 
 - **OS:** [e.g. Ubuntu 24.04, Windows 11, macOS 15]
-- **IngeTrazo version:** [e.g. 0.6.3]
+- **FORMO · 方墨 version:** [e.g. 0.6.3]
 - **Install method:** [e.g. Flatpak, AppImage, Windows installer, from source]
 - **GPU:** [e.g. NVIDIA RTX 3060, Intel UHD 770]
 

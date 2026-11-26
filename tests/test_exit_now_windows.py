@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 import main
+from core import process_exit
 
 
 class _Exited(Exception):
@@ -32,10 +33,10 @@ def _fake_exit(calls):
 @pytest.mark.parametrize("platform", ["linux", "darwin"])
 def test_other_systems_leave_with_os_exit(monkeypatch, platform):
     calls = []
-    monkeypatch.setattr(main.sys, "platform", platform)
-    monkeypatch.setattr(main.os, "_exit", _fake_exit(calls))
+    monkeypatch.setattr(process_exit.sys, "platform", platform)
+    monkeypatch.setattr(process_exit.os, "_exit", _fake_exit(calls))
     monkeypatch.setattr(
-        main, "_terminate_windows_process",
+        process_exit, "_terminate_windows_process",
         lambda status: calls.append(("terminate", status)))
     with pytest.raises(_Exited):
         main._exit_now(3)
@@ -44,8 +45,8 @@ def test_other_systems_leave_with_os_exit(monkeypatch, platform):
 
 def test_windows_terminates_with_the_exit_status(monkeypatch):
     calls = []
-    monkeypatch.setattr(main.sys, "platform", "win32")
-    monkeypatch.setattr(main.os, "_exit", _fake_exit(calls))
+    monkeypatch.setattr(process_exit.sys, "platform", "win32")
+    monkeypatch.setattr(process_exit.os, "_exit", _fake_exit(calls))
     monkeypatch.setattr(
         ctypes, "WinDLL", lambda name: _fake_kernel32(calls), raising=False)
     with pytest.raises(_Exited):
@@ -57,8 +58,8 @@ def test_windows_terminates_with_the_exit_status(monkeypatch):
 def test_windows_settings_are_synced_before_terminating(monkeypatch):
     from PySide6.QtCore import QSettings
     calls = []
-    monkeypatch.setattr(main.sys, "platform", "win32")
-    monkeypatch.setattr(main.os, "_exit", _fake_exit(calls))
+    monkeypatch.setattr(process_exit.sys, "platform", "win32")
+    monkeypatch.setattr(process_exit.os, "_exit", _fake_exit(calls))
     monkeypatch.setattr(
         QSettings, "sync", lambda self: calls.append(("sync",)))
     monkeypatch.setattr(
@@ -71,8 +72,8 @@ def test_windows_settings_are_synced_before_terminating(monkeypatch):
 
 def test_a_status_that_is_not_a_number_leaves_with_zero(monkeypatch):
     calls = []
-    monkeypatch.setattr(main.sys, "platform", "win32")
-    monkeypatch.setattr(main.os, "_exit", _fake_exit(calls))
+    monkeypatch.setattr(process_exit.sys, "platform", "win32")
+    monkeypatch.setattr(process_exit.os, "_exit", _fake_exit(calls))
     monkeypatch.setattr(
         ctypes, "WinDLL", lambda name: _fake_kernel32(calls), raising=False)
     with pytest.raises(_Exited):
@@ -84,7 +85,7 @@ def test_a_negative_status_keeps_its_32_bits(monkeypatch):
     calls = []
     monkeypatch.setattr(
         ctypes, "WinDLL", lambda name: _fake_kernel32(calls), raising=False)
-    main._terminate_windows_process(-1)
+    process_exit._terminate_windows_process(-1)
     assert calls == [("terminate", "this process", 0xFFFFFFFF)]
 
 
@@ -93,8 +94,8 @@ def test_a_missing_kernel32_falls_back_to_os_exit(monkeypatch):
 
     def no_dll(name):
         raise OSError("no such library")
-    monkeypatch.setattr(main.sys, "platform", "win32")
-    monkeypatch.setattr(main.os, "_exit", _fake_exit(calls))
+    monkeypatch.setattr(process_exit.sys, "platform", "win32")
+    monkeypatch.setattr(process_exit.os, "_exit", _fake_exit(calls))
     monkeypatch.setattr(ctypes, "WinDLL", no_dll, raising=False)
     with pytest.raises(_Exited):
         main._exit_now(2)
@@ -103,8 +104,8 @@ def test_a_missing_kernel32_falls_back_to_os_exit(monkeypatch):
 
 def test_a_failed_terminate_falls_back_to_os_exit(monkeypatch):
     calls = []
-    monkeypatch.setattr(main.sys, "platform", "win32")
-    monkeypatch.setattr(main.os, "_exit", _fake_exit(calls))
+    monkeypatch.setattr(process_exit.sys, "platform", "win32")
+    monkeypatch.setattr(process_exit.os, "_exit", _fake_exit(calls))
     monkeypatch.setattr(
         ctypes, "WinDLL", lambda name: _fake_kernel32(calls, result=0),
         raising=False)

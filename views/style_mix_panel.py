@@ -19,7 +19,7 @@ from views.icons import tool_icon
 from views.style_preview import style_preview
 from views.theme import style as theme_style
 
-_MIME = "application/x-ingetrazo-style-source"
+_MIME = "application/x-formo-style-source"
 
 
 class _SourceList(QListWidget):

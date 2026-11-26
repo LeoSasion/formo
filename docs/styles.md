@@ -113,7 +113,7 @@ Front and back colors and ambient occlusion keep their existing behavior.
 
 **Material transparency** displays material opacity and texture transparency. Turning it off
 draws model materials as opaque without changing their saved paint. Hidden line keeps faces
-solid. Since IngeTrazo 0.6.1, Monochrome retains translucent glass in grey when material
+solid. Since FORMO · 方墨 0.6.1, Monochrome retains translucent glass in grey when material
 transparency is enabled; turning it off restores solid front/back style colors.
 
 **Transparency quality** offers Faster (material batches) and Nicer (transparent triangles

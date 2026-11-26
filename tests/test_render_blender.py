@@ -95,8 +95,8 @@ def test_the_command_runs_our_script_on_the_job(tmp_path):
 
 def test_under_flatpak_the_script_travels_next_to_the_job(tmp_path,
                                                          monkeypatch):
-    # The sandbox's /app/ingetrazo/… path does not exist for Blender on the
-    # host: «Python file "/app/ingetrazo/resources/blender/render_scene.py"
+    # The sandbox's /app/formo/… path does not exist for Blender on the
+    # host: «Python file "/app/formo/resources/blender/render_scene.py"
     # could not be opened» (Marco, 0.5.6.1 Flatpak).
     monkeypatch.setattr(rb, "in_flatpak", lambda: True)
     found = rb.BlenderFound(["flatpak-spawn", "--host", "blender"], "x")
@@ -112,13 +112,13 @@ def test_under_flatpak_renders_go_where_the_host_sees_them(tmp_path,
                                                           monkeypatch):
     monkeypatch.setattr(rb, "in_flatpak", lambda: True)
     monkeypatch.setattr(rb.Path, "home", lambda: tmp_path)
-    assert rb.work_base() == tmp_path / ".cache" / "IngeTrazo" / "render"
+    assert rb.work_base() == tmp_path / ".cache" / "FORMO · 方墨" / "render"
 
 
 @pytest.mark.parametrize("line, expected", [
-    ("INGETRAZO stats Remaining: 00:03.05 | Mem: 77M | Sample 16/64", 0.25),
-    ("INGETRAZO stats Rendering 32 / 64 samples", 0.5),
-    ("INGETRAZO stats Mem: 0M | Synchronizing object | IngeTrazo", None),
+    ("FORMO · 方墨 stats Remaining: 00:03.05 | Mem: 77M | Sample 16/64", 0.25),
+    ("FORMO · 方墨 stats Rendering 32 / 64 samples", 0.5),
+    ("FORMO · 方墨 stats Mem: 0M | Synchronizing object | FORMO · 方墨", None),
 ])
 def test_progress_is_read_from_both_engines(line, expected):
     assert rb.progress_of(line) == expected
@@ -160,7 +160,7 @@ def test_a_real_render_through_the_users_blender(tmp_path):
     run = subprocess.run(rb.command(found, job), capture_output=True,
                          text=True, env=rb.clean_env(), timeout=600)
     assert run.returncode == 0, run.stdout[-2000:]
-    assert "INGETRAZO done" in run.stdout
+    assert "FORMO · 方墨 done" in run.stdout
     assert _png_size(tmp_path / "render.png") == (160, 90)
 
 

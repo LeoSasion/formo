@@ -39,7 +39,7 @@ def documents(tmp_path, monkeypatch):
             windows.append(window)
             assert window.open_path(path)
             assert window._ai_bridge_section.start()
-        script = Path(__file__).resolve().parents[1] / "scripts/ingetrazo_mcp.py"
+        script = Path(__file__).resolve().parents[1] / "scripts/formo_mcp.py"
         spec = importlib.util.spec_from_file_location("_multi_document_client", script)
         client = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(client)
@@ -174,7 +174,7 @@ def test_copied_registry_configuration_works_from_another_directory(
     window._ai_bridge_section._refresh()
     instructions = window._ai_bridge_section._text.toPlainText()
     config, _ = json.JSONDecoder().raw_decode(instructions[instructions.index("{"):])
-    server = config["mcpServers"]["ingetrazo"]
+    server = config["mcpServers"]["formo"]
     monkeypatch.setenv("INGETRAZO_AI_REGISTRY",
                        server["env"]["INGETRAZO_AI_REGISTRY"])
     listed = _list(client)

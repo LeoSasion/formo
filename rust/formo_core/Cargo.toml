@@ -1,13 +1,13 @@
 [package]
-name = "ingetrazo_core"
+name = "formo_core"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "Native kernels for IngeTrazo's heavy computations (optional: Python falls back)"
+description = "Native kernels for FORMO · 方墨's heavy computations (optional: Python falls back)"
 publish = false
 
 [lib]
-name = "ingetrazo_core"
+name = "formo_core"
 crate-type = ["cdylib"]
 
 [dependencies]

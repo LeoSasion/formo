@@ -1,5 +1,5 @@
 #!/bin/sh
-# IngeTrazo's launcher inside the Flatpak sandbox.
+# FORMO · 方墨's launcher inside the Flatpak sandbox.
 #
 # Qt is left to auto-detect the platform, and core.gl_fallback re-execs us
 # under xcb if this driver's EGL cannot serve the viewport's context. That
@@ -15,7 +15,7 @@ export PYTHONPATH="/app/lib/python${PYVER}/site-packages:${PYTHONPATH}"
 # Work from the user's own directory, NOT from /app. Anything that resolves a
 # relative path against the working directory — a file dialog above all — would
 # otherwise hand the host a sandbox-only path: the portal draws the chooser
-# outside the sandbox and answers "/app/ingetrazo not found". Python puts the
+# outside the sandbox and answers "/app/formo not found". Python puts the
 # script's own directory on sys.path, so the imports do not need the cd.
 cd "${HOME:-/}" 2>/dev/null || cd /
-exec python3 /app/ingetrazo/main.py "$@"
+exec python3 /app/formo/main.py "$@"

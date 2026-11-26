@@ -113,6 +113,6 @@ def test_autosave_dir_follows_process_appdata_on_windows(tmp_path,
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
     d = _real_autosave_dir()
-    assert d == (tmp_path / "Roaming" / "IngeTrazo" / "IngeTrazo"
+    assert d == (tmp_path / "Roaming" / "FORMO" / "FORMO · 方墨"
                  / "autosave")
     assert d.is_dir()

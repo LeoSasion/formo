@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
 """Toolbar icons, drawn programmatically with QPainter (Track: UI).
 
-IngeTrazo has its **own** icons — the goal is not to copy any one program but to
+FORMO · 方墨 has its **own** icons — the goal is not to copy any one program but to
 be understood at a glance, so the learning curve is near zero. Each icon is the
 plainest picture of what the tool does: the drawing tools *are* their shapes (a
 line is a line, a rectangle a rectangle), Paint is a brush laying a band of
@@ -168,7 +168,7 @@ def _canvas():
 
 
 def _accent() -> QColor:
-    """Endpoint dots / handles: IngeTrazo orange unless Preferences ▸
+    """Endpoint dots / handles: FORMO · 方墨 orange unless Preferences ▸
     General ▸ Accent colour says otherwise (views.theme)."""
     from views.theme import accent_color
     return accent_color()
@@ -771,7 +771,7 @@ def _eyedropper(p, ink):
 
 
 def _paint(p, ink):
-    # IngeTrazo's Paint tool (apply a colour/material to a face), replicating
+    # FORMO · 方墨's Paint tool (apply a colour/material to a face), replicating
     # Inkscape's symbolic "color-fill": a tilted square bucket (a diamond) half
     # full of paint, a handle stub at the top-right, a spout at the lower-left,
     # and a fat drop falling from it. Coordinates ported from the 16 px SVG
@@ -1216,7 +1216,7 @@ def _zoom_selection(p, ink):
 
 
 # ---- Standard-view icons: a little house drawn from each viewpoint ----------
-# Each orthographic view shows IngeTrazo's own little house from that
+# Each orthographic view shows FORMO · 方墨's own little house from that
 # direction — ONE gable house, consistently, no windows: the door on the
 # front gable, the chimney on the right slope toward the back (right of
 # the apex from the front, left of it from behind, at the far end from
@@ -1717,6 +1717,44 @@ def _file_import(p, ink):
     p.setBrush(ink)
     p.drawPolygon(QPolygonF([QPointF(16, 22), QPointF(32, 22),
                              QPointF(24, 32)]))
+
+
+def _new_file(p, ink):
+    p.setBrush(Qt.NoBrush)
+    p.drawPolygon(QPolygonF([QPointF(11, 5), QPointF(28, 5), QPointF(38, 15),
+                             QPointF(38, 42), QPointF(11, 42)]))
+    p.drawPolyline(QPolygonF([QPointF(28, 5), QPointF(28, 15), QPointF(38, 15)]))
+
+
+def _open_folder(p, ink):
+    p.setBrush(Qt.NoBrush)
+    p.drawPolyline(QPolygonF([QPointF(5, 37), QPointF(5, 12), QPointF(18, 12),
+                              QPointF(22, 16), QPointF(37, 16), QPointF(37, 20)]))
+    p.drawPolygon(QPolygonF([QPointF(5, 37), QPointF(11, 20), QPointF(43, 20),
+                             QPointF(37, 37)]))
+
+
+def _foldline(p, ink):
+    p.setPen(_rpen(QColor("#cd5119"), 2.4))
+    p.setBrush(Qt.NoBrush)
+    p.drawPolygon(QPolygonF([QPointF(4, 42), QPointF(4, 23), QPointF(35, 4),
+                             QPointF(43, 10), QPointF(43, 37), QPointF(23, 37)]))
+    p.drawLine(QPointF(4, 42), QPointF(43, 10))
+    p.drawLine(QPointF(35, 4), QPointF(35, 16))
+
+
+def _present(p, ink):
+    p.setBrush(Qt.NoBrush)
+    p.drawPolygon(QPolygonF([QPointF(14, 7), QPointF(39, 24), QPointF(14, 41)]))
+
+
+def _share_model(p, ink):
+    p.setBrush(Qt.NoBrush)
+    p.drawEllipse(QRectF(12, 7, 13, 13))
+    p.drawArc(QRectF(4, 25, 30, 23), 0, 180 * 16)
+    p.drawLine(QPointF(3, 37), QPointF(34, 37))
+    p.drawLine(QPointF(36, 13), QPointF(36, 25))
+    p.drawLine(QPointF(30, 19), QPointF(42, 19))
 
 
 def _file_export(p, ink):
@@ -2960,6 +2998,7 @@ def _edge_endpoint(p, ink, mode):
 
 
 _DRAW = {
+    "foldline": _foldline,
     **{"face_" + mode: (lambda p, ink, mode=mode: _face_mode(p, ink, mode))
        for mode in ("wireframe", "hidden_line", "shaded", "textures", "monochrome", "xray")},
     **{key: (lambda p, ink, mode=mode: _edge_cap(p, ink, mode))
@@ -2984,6 +3023,8 @@ _DRAW = {
     "comp_cajetin": _comp_cajetin, "comp_flecha": _comp_flecha,
     "comp_terreno": _comp_terreno,
     "save": _save, "refresh": _refresh, "export_pdf": _export_pdf,
+    "new_file": _new_file, "open_folder": _open_folder,
+    "present": _present, "share_model": _share_model,
     "file_import": _file_import, "file_export": _file_export,
     "print_preview": _print_preview,
     "comp_etiqueta": _comp_etiqueta, "comp_perfil": _comp_perfil,

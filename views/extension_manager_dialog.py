@@ -74,10 +74,10 @@ from core.extension_manager import (
 )
 from views.tray import FlowLayout
 
-log = logging.getLogger("ingetrazo.extensions")
+log = logging.getLogger("formo.extensions")
 _SCREENSHOT_BASE = (
     "https://raw.githubusercontent.com/ingelibre/"
-    "ingetrazo-extensions/main/screenshots/")
+    "formo-extensions/main/screenshots/")
 #: The same files through the website (Cloudflare-cached), as its own
 #: extensions page shows them: the second try when GitHub fails.
 _SCREENSHOT_MIRROR = "https://ingetrazo.com/extensiones-img/"
@@ -86,7 +86,7 @@ _SCREENSHOT_MIRROR = "https://ingetrazo.com/extensiones-img/"
 #: be shown at 256 × 160 (#1296). Same two sources.
 _THUMB_BASE = (
     "https://raw.githubusercontent.com/ingelibre/"
-    "ingetrazo-extensions/main/thumbs/")
+    "formo-extensions/main/thumbs/")
 _THUMB_MIRROR = "https://ingetrazo.com/extensiones-img/thumbs/"
 #: Where the downloaded small copies are kept, beside the screenshots.
 _THUMB_CACHE_DIR = "catalog-thumbs"
@@ -96,7 +96,7 @@ _SCREENSHOT_RETRIES = 3
 _SCREENSHOT_RETRY_MS = 2000
 _MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024
 _IMAGE_SIZE = (256, 160)  # 16:10
-#: The screenshots already scaled for a card, kept while IngeTrazo runs, by
+#: The screenshots already scaled for a card, kept while FORMO · 方墨 runs, by
 #: source file, its mtime and size. The manager is built anew each time it
 #: opens, and each opening decoded the full screenshots again (some over
 #: 3000 px wide): the cards came up «Preview unavailable» and filled in a
@@ -230,7 +230,7 @@ class _CatalogTask(QRunnable):
 class ExtensionManagerDialog(QDialog):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle(tr("Manage extensions") + " — IngeTrazo")
+        self.setWindowTitle(tr("Manage extensions") + " — FORMO · 方墨")
         self.resize(1400, 860)
         self.setMinimumSize(1000, 650)
         self.setStyleSheet(
@@ -328,7 +328,7 @@ class ExtensionManagerDialog(QDialog):
         self._install_progress_widget.hide()
 
         intro = QLabel(tr(
-            "Tools the community adds to IngeTrazo. All are free software "
+            "Tools the community adds to FORMO · 方墨. All are free software "
             "with published code; install only the ones you need."))
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -651,7 +651,7 @@ class ExtensionManagerDialog(QDialog):
             self._apply_catalog(snapshot)
         elif self._catalog_snapshot is None:
             self._catalog_info.setToolTip(str(error))
-            # Offline with no cached catalog: what ships with IngeTrazo
+            # Offline with no cached catalog: what ships with FORMO · 方墨
             # still installs from here.
             self._extensions = self._with_bundled([])
             for key in self._pages:
@@ -668,7 +668,7 @@ class ExtensionManagerDialog(QDialog):
 
     @staticmethod
     def _with_bundled(catalog: list) -> list:
-        """The catalog plus the extensions shipped with IngeTrazo that
+        """The catalog plus the extensions shipped with FORMO · 方墨 that
         it does not list (Windowizer); a catalog entry wins over a bundled
         one with the same id (Levels, Polygon properties)."""
         known = {e.id for e in catalog}
@@ -1161,7 +1161,7 @@ class ExtensionManagerDialog(QDialog):
             tags_row.addWidget(chip)
         image_column.addLayout(tags_row)
         license_label = QLabel(
-            tr("Included with IngeTrazo") if extension.bundled
+            tr("Included with FORMO · 方墨") if extension.bundled
             else tr("License: {license}", license=extension.license))
         license_label.setWordWrap(True)
         license_label.setObjectName("extLicense")
@@ -1173,9 +1173,9 @@ class ExtensionManagerDialog(QDialog):
         version_row = QHBoxLayout()
         version_row.addStretch(1)
         versions = QLabel(
-            tr("Ships with IngeTrazo {version}", version=extension.version)
+            tr("Ships with FORMO · 方墨 {version}", version=extension.version)
             if extension.bundled else
-            tr("v{version} · Tested with IngeTrazo {tested}",
+            tr("v{version} · Tested with FORMO · 方墨 {tested}",
                version=extension.version, tested=extension.minimum_version))
         versions.setObjectName("extVersions")
         version_row.addWidget(versions, 0, Qt.AlignTop)
@@ -1206,7 +1206,7 @@ class ExtensionManagerDialog(QDialog):
         details.addWidget(summary)
         if not reviewed and not extension.bundled:
             community = QLabel(tr(
-                "Community extension — not reviewed by an IngeTrazo "
+                "Community extension — not reviewed by an FORMO · 方墨 "
                 "maintainer."))
             community.setWordWrap(True)
             community.setObjectName("extCommunity")
@@ -1217,14 +1217,14 @@ class ExtensionManagerDialog(QDialog):
             restart.setWordWrap(True)
             details.addWidget(restart)
         if not compatible:
-            warning = QLabel(tr("Requires IngeTrazo {version} or later.",
+            warning = QLabel(tr("Requires FORMO · 方墨 {version} or later.",
                                 version=extension.minimum_version))
             warning.setWordWrap(True)
             details.addWidget(warning)
         elif tested_version_is_old(extension):
             warning = QLabel(tr(
                 "Compatibility is uncertain: this extension was tested with "
-                "IngeTrazo {version}.",
+                "FORMO · 方墨 {version}.",
                 version=extension.minimum_version))
             warning.setWordWrap(True)
             warning.setObjectName("extWarning")
@@ -1263,7 +1263,7 @@ class ExtensionManagerDialog(QDialog):
             # the catalog version replaces it, or it is set aside.
             if compatible:
                 replace = QPushButton(
-                    tr("Replace with the version included with IngeTrazo")
+                    tr("Replace with the version included with FORMO · 方墨")
                     if extension.bundled else
                     tr("Replace with the local source version")
                     if extension.local_path else
@@ -1650,7 +1650,7 @@ class ExtensionManagerDialog(QDialog):
             return True
         answer = QMessageBox.warning(
             self, tr("Install an unreviewed extension?"),
-            tr("«{name}» has not been reviewed by an IngeTrazo maintainer.\n\n"
+            tr("«{name}» has not been reviewed by an FORMO · 方墨 maintainer.\n\n"
                "Extensions are Python code: once installed it runs with your "
                "permissions and can read or change your files. Install it "
                "only if you trust its author ({author}).",
@@ -1688,7 +1688,7 @@ class ExtensionManagerDialog(QDialog):
                name=display_name(extension, current_language())),
             indeterminate=True, cancellable=True)
         request = QNetworkRequest(QUrl(extension.download))
-        request.setRawHeader(b"User-Agent", b"IngeTrazo")
+        request.setRawHeader(b"User-Agent", b"FORMO")
         request.setAttribute(
             QNetworkRequest.RedirectPolicyAttribute,
             QNetworkRequest.NoLessSafeRedirectPolicy)
@@ -1823,7 +1823,7 @@ class ExtensionManagerDialog(QDialog):
         self._retry_install_request = None
         self._set_install_actions_enabled(True)
         self._show_install_progress(
-            tr("«{name}» is installed. Restart IngeTrazo to apply it.",
+            tr("«{name}» is installed. Restart FORMO · 方墨 to apply it.",
                name=display_name(extension, current_language())),
             indeterminate=False)
         self._install_progress.setRange(0, 100)
@@ -1879,7 +1879,7 @@ class ExtensionManagerDialog(QDialog):
             return
         QMessageBox.information(
             self, tr("Extension uninstalled"),
-            tr("«{name}» is uninstalled. Restart IngeTrazo to apply the "
+            tr("«{name}» is uninstalled. Restart FORMO · 方墨 to apply the "
                "change.", name=display_name(extension, current_language())))
         self._sync_restart_button(extension.id)
         self._invalidate_pages(extension.id)
@@ -1945,7 +1945,7 @@ class ExtensionManagerDialog(QDialog):
             return
         QMessageBox.information(
             self, tr("Extension changed"),
-            tr("«{name}» is {state}. Restart IngeTrazo for the change to "
+            tr("«{name}» is {state}. Restart FORMO · 方墨 for the change to "
                "take effect.", name=ident,
                state=tr("enabled") if enabled else tr("disabled")))
         self._sync_restart_button(ident)
@@ -1969,7 +1969,7 @@ class ExtensionManagerDialog(QDialog):
             return
         QMessageBox.information(
             self, tr("Extension uninstalled"),
-            tr("«{name}» is uninstalled. Restart IngeTrazo to apply the "
+            tr("«{name}» is uninstalled. Restart FORMO · 方墨 to apply the "
                "change.", name=ident))
         self._sync_restart_button(ident)
         for key in self._pages:
@@ -2043,7 +2043,7 @@ class ExtensionManagerDialog(QDialog):
             self, tr("Uninstall extension"),
             tr("«{name}» was installed by hand. Uninstalling sets it aside "
                "instead of deleting it: it is renamed with a dot in front, "
-               "in the same folder, and IngeTrazo no longer loads it.",
+               "in the same folder, and FORMO · 方墨 no longer loads it.",
                name=name),
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer != QMessageBox.Yes:
@@ -2055,7 +2055,7 @@ class ExtensionManagerDialog(QDialog):
             return
         QMessageBox.information(
             self, tr("Extension uninstalled"),
-            tr("«{name}» is set aside as {folder}. Restart IngeTrazo to "
+            tr("«{name}» is set aside as {folder}. Restart FORMO · 方墨 to "
                "apply the change.", name=name, folder=aside.name))
         self._invalidate_pages(name)
 
@@ -2068,7 +2068,7 @@ class ExtensionManagerDialog(QDialog):
         answer = QMessageBox.question(
             self, tr("Extension manager"),
             (tr("Replace the copy of «{name}» installed by hand with the "
-                "version included with IngeTrazo? The copy is set aside "
+                "version included with FORMO · 方墨? The copy is set aside "
                 "(renamed with a dot in front), not deleted, and the "
                 "included version can then be disabled and uninstalled from "
                 "here.", name=name) if extension.bundled else
@@ -2095,7 +2095,7 @@ class ExtensionManagerDialog(QDialog):
         action = tr("enabled") if enabled else tr("disabled")
         QMessageBox.information(
             self, tr("Extension changed"),
-            tr("«{name}» is {state}. Restart IngeTrazo for the change to "
+            tr("«{name}» is {state}. Restart FORMO · 方墨 for the change to "
                "take effect.", name=display_name(extension, current_language()),
                state=action))
         self._sync_restart_button(extension.id)

@@ -1,19 +1,14 @@
-# IngeTrazo
+# FORMO · 方墨
 
 [Bahasa Indonesia](README.id.md) · [Español](#en-español)
-
-*Pronounced **EEN-heh-TRAH-soh** — from Spanish* inge(niería) *"engineering"
-+* trazo *"a drawn stroke": the engineer's stroke.*
 
 **A free 3D modeler for architecture, engineering and 3D design — draw as if by hand, built natively for Linux.**
 
 ![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)
-![CI](https://github.com/ingelibre/ingetrazo/actions/workflows/ci.yml/badge.svg)
 ![Status: usable](https://img.shields.io/badge/status-usable%20·%200.3.x-brightgreen)
 ![Platform: Linux · Windows · macOS](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-informational)
-![Made in Peru](https://img.shields.io/badge/made%20in-Peru%20%F0%9F%87%B5%F0%9F%87%AA-red)
 
-IngeTrazo brings *push/pull* modeling to Linux — where there is
+FORMO · 方墨 brings *push/pull* modeling to Linux — where there is
 almost no native CAD for civil engineers and architects, and for anyone who
 designs in 3D (furniture, objects, scenes, models). It is freeform at the
 core (draw anything, like sketching by hand) with an **optional BIM tagging
@@ -21,66 +16,26 @@ layer** planned on top: mark geometry as `IfcWall` / `IfcSlab` / `IfcColumn`,
 export to IFC, and close the loop **model → tag → quantity takeoff → budget**
 with its sister project [IngePresupuestos](https://ingepresupuestos.com).
 
-![IngeTrazo viewport](docs/images/viewport.png)
+![FORMO · 方墨 viewport](qa/formo/formo-modeling.png)
 
-> *The name is the thesis: **trazar** — to trace, as you would by hand.*
 
 ## Status
 
 **Usable — real work gets done in it today.** Draw, extrude, edit, paint,
 dimension and annotate; open `.skp` files from 2013 to 2026; tag BIM classes and export IFC quantities; georeference and
-import survey data. IngeTrazo is developed by dogfooding on real engineering
+import survey data. FORMO · 方墨 is developed by dogfooding on real engineering
 projects, backed by ~2,000 automated tests, and its geometry engine refuses
 to commit a broken solid (the hermeticity guard) — your quantities stay
 honest. It is still a 0.x: the file format and plugin API may evolve between
 minor versions, and rough edges exist — please
 [report them](https://github.com/ingelibre/ingetrazo/issues).
 
-## Install
-
-Grab the [latest release](https://github.com/ingelibre/ingetrazo/releases/latest):
-
-- **Windows**: the `-setup-` installer (or the portable `.zip`).
-- **Linux (x86_64)**: the **Flatpak, from our repository** — this is the one
-  that keeps itself current, because `flatpak update` has somewhere to look.
-  It lands in your applications menu with `.igz`/`.skp` associated.
+## Run from source
 
 ```bash
-flatpak remote-add --user --if-not-exists ingetrazo https://ingetrazo.com/ingetrazo.flatpakrepo
-flatpak install --user ingetrazo com.ingetrazo.IngeTrazo
-flatpak run com.ingetrazo.IngeTrazo
+python -m pip install -r requirements.txt
+python main.py
 ```
-
-  The release also carries a single-file `IngeTrazo.flatpak` you can
-  double-click, but a bundle has no update channel — it stays on the version
-  you installed. Or take the **AppImage** (make it executable and run it),
-  or the **tarball** if your distro lacks FUSE:
-
-```bash
-chmod +x IngeTrazo-*-x86_64.AppImage && ./IngeTrazo-*-x86_64.AppImage
-# or
-tar -xzf IngeTrazo-*-linux-x86_64.tar.gz && IngeTrazo-*/ingetrazo
-```
-
-Python, Qt and the pure-Python `.skp` reader travel inside; nothing else to
-install. `--check` prints what the install found and exits non-zero if
-anything is missing.
-
-- **macOS** (Apple Silicon, M1 and later): download
-  `IngeTrazo-<version>-macos-arm64.dmg` from the
-  [latest release](https://github.com/ingelibre/ingetrazo/releases/latest),
-  open it and drag IngeTrazo to Applications. The app is not signed yet, so
-  the first time right-click it ▸ Open. Known gap on macOS: DWG import
-  (`dwg2dxf` is Linux-only for now); the native `.skp` reader works
-  everywhere. If something fails, please
-  [open an issue](https://github.com/ingelibre/ingetrazo/issues) and paste
-  anything the Terminal prints.
-
-Something to open right away: [`examples/`](examples/) holds four real
-documents from the Yanque plaza project — the fountain, the bench with its
-pergola and the solar lamp post with their A3 sheets and PDFs, and the
-welcome arch with all its rebar (also attached to every release as
-`IngeTrazo-ejemplos.zip`).
 
 ## What works today
 
@@ -181,11 +136,11 @@ the document), **import STL (with principal-plane or advanced all-surface
   no code — scene info, layers, scenes, camera, selection, materials,
   sheet renders, open/save/import/export). Every AI action is one
   transactional undo step. The bridge also runs **without a window**
-  (`ingetrazo --headless --ai-bridge --open Casa.igz`, or for short
-  `ingetrazo --server Casa.igz`) for automation, and documents can be saved
+  (`formo --headless --ai-bridge --open Casa.igz`, or for short
+  `formo --server Casa.igz`) for automation, and documents can be saved
   as **plain JSON** for clean Git diffs — see
   [docs/ai-bridge.md](docs/ai-bridge.md). A broken
-  plugin can never prevent IngeTrazo from starting. Plugins are the
+  plugin can never prevent FORMO · 方墨 from starting. Plugins are the
   lowest-friction way to contribute — see [docs/plugins.md](docs/plugins.md).
 - **Undo/redo** — every edit is a single atomic step (console scripts
   included).
@@ -198,10 +153,10 @@ Contour lines from terrain · reference axes, room labels and numbered
 legends on sheets · DWG/DXF (with [IngeCAD](https://ingecad.org)) ·
 IFC import · extension manager UI · Flathub packaging.
 
-## Why IngeTrazo
+## Why FORMO · 方墨
 
 There was no good native 3D modeller for the civil engineer who works on
-Linux: the usual tools have no Linux build, or are hard to learn. IngeTrazo is
+Linux: the usual tools have no Linux build, or are hard to learn. FORMO · 方墨 is
 that missing tool: Linux-first, in Spanish, free software, and designed around the real workflow
 of *tracing over a georeferenced site and tagging what you draw for takeoff*.
 
@@ -221,8 +176,6 @@ Deliberately minimal — heavy dependencies arrive only when a feature needs the
 ## Quick start (developers)
 
 ```bash
-git clone https://github.com/ingelibre/ingetrazo.git
-cd ingetrazo
 python3 -m venv venv
 source venv/bin/activate          # Linux / macOS
 # .\venv\Scripts\activate         # Windows
@@ -248,71 +201,15 @@ Turkish users can start with the skippable workspace guide; layouts remain
 available under Window > Workspace. See [Turkish localization](docs/turkish-localization.md)
 for the IFC display-label boundary, scope and validation evidence.
 
-## Acknowledgements
-
-Everyone who has contributed is named in [AUTHORS](AUTHORS) and in
-Help ▸ About; those who have given the most are marked with a ★ there.
-
-- **★ [Pedro Caeiro](https://github.com/pacaeiro)** — architectural and
-  mechanical draftsman, and IngeTrazo's most persistent outside contributor:
-  some twenty merged pull requests and over a hundred issues filed from real
-  drafting work.
-  He draws with IngeTrazo every day and writes down every gesture that does
-  not answer the way a draftsman expects, which is how much of its everyday
-  behaviour got polished. See [AUTHORS](AUTHORS).
-- **★ [Gabriel Rodríguez Arregin](https://github.com/canalsecuario-blip)** —
-  architect, with some thirty merged pull requests: the units system, the
-  Browser, the Solid Inspector, Fillet 3D bevels, Join Segments and many of
-  the everyday editing tools.
-- **★ [Félix Riestra](https://github.com/felixriestra)** — IngeTrazo for Mac,
-  components that come apart into parts, and the Extension API 2.
-- **★ Rafael García Rodríguez** — [Rafael 3D](https://www.youtube.com/@Rafa3D),
-  draftsman and reviewer.
-  His filmed reviews put the program through a professional's hands and
-  drove the sheet composer; his tutorial on drafting standards, with a
-  reference plate drawn in AutoCAD, is the specification IngeTrazo's
-  dimensions are being built to. A CAD program that does not meet the
-  drafting norms is not a technical tool, and that is knowledge we did not
-  have.
-- **★ [OpenSKP](https://github.com/iamahsanmehmood/openskp)** (MIT) by Ahsan
-  Mehmood — the clean-room, pure-Python `.skp` reader that powers
-  IngeTrazo's native import.
-  IngeTrazo contributes back upstream: material and texture fidelity, per-face
-  UV mapping, image entities, style colors, back-side materials, edge display
-  flags, and a full reader for the classic pre-2021 MFC container format. If
-  you need to read `.skp` files from Python, use OpenSKP — and give it a star.
-- **[dafrobozao](https://github.com/dafrobozao)** — the Brazilian Portuguese
-  translation of the interface (#54), IngeTrazo's third language.
-- **[liuandy](https://github.com/liujvnes)** — the Simplified Chinese
-  translation of the interface (#123), IngeTrazo's fourth language.
-- **[deedend](https://github.com/deedend)** — the Italian translation of the
-  interface (#182), IngeTrazo's fifth language; and after it Indonesian
-  ([Rainjalin](https://github.com/Rainjalin)), French
-  ([Yann Steffan](https://github.com/YannFR81)), German
-  ([PESI3D](https://github.com/PESI3D)), Polish
-  ([Piotr Szmitkowski](https://github.com/jackalski)), Russian
-  ([RomanErshow](https://github.com/RomanErshow)), Vietnamese
-  ([vandang890615](https://github.com/vandang890615)), Lao
-  ([BoneNI](https://github.com/bounkirdni-2025)), Thai
-  ([Prida Takon](https://github.com/PRIDA-TAKON)), Japanese
-  ([nonasige-ui](https://github.com/nonasige-ui)) and Korean
-  ([ChangWoo Lee](https://github.com/ultracat)).
-
 ## License
 
 [GPL-3.0-or-later](LICENSE) — the same copyleft family as Blender, FreeCAD and
-PrusaSlicer. You are free to use, study, modify and redistribute IngeTrazo,
+PrusaSlicer. You are free to use, study, modify and redistribute FORMO · 方墨,
 provided derivative works stay under the same license.
-
-## Author
-
-**Marco Sumari Tellez** — Civil Engineer, Arequipa, Peru. See [AUTHORS](AUTHORS).
-
----
 
 ## En español
 
-**IngeTrazo** (se lee *in-je-TRA-so*: *inge*niería + *trazo*) es un
+**FORMO · 方墨** (se lee *in-je-TRA-so*: *inge*niería + *trazo*) es un
 modelador 3D libre para arquitectura,
 ingeniería y diseño 3D, **hecho nativo para Linux** — donde casi no
 hay CAD para nuestra carrera ni para quien diseña en 3D. Es freeform en el núcleo (trazás lo que quieras,
@@ -332,8 +229,8 @@ en Perú. Más en [docs/](docs/).
 
 ---
 
-*IngeTrazo is an independent project, written from scratch and not affiliated
+*FORMO · 方墨 is an independent project, written from scratch and not affiliated
 with any other software vendor; the file formats it reads belong to their
-respective owners. IngeTrazo es un proyecto independiente, escrito desde cero y
+respective owners. FORMO · 方墨 es un proyecto independiente, escrito desde cero y
 sin relación con otros fabricantes de software; los formatos de archivo que lee
 pertenecen a sus respectivos dueños.*

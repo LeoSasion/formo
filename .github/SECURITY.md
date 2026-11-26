@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-If you discover a security vulnerability in IngeTrazo, please report it
+If you discover a security vulnerability in FORMO · 方墨, please report it
 **privately** — do not open a public issue.
 
 **Email:** info@ingepresupuestos.com
@@ -11,7 +11,7 @@ Please include:
 
 - A description of the vulnerability.
 - Steps to reproduce.
-- The version of IngeTrazo you are using.
+- The version of FORMO · 方墨 you are using.
 - Any relevant logs or screenshots.
 
 We will acknowledge your report within **7 days** and work with you to
@@ -26,7 +26,7 @@ understand and address the issue before any public disclosure.
 
 ## Scope
 
-IngeTrazo is a desktop application. Security concerns most relevant to this
+FORMO · 方墨 is a desktop application. Security concerns most relevant to this
 project include:
 
 - Malicious `.igz`, `.skp`, or other model files that could cause code execution.

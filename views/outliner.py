@@ -542,9 +542,9 @@ class BatchRenameDialog(QDialog):
                                        QFormLayout, QSpinBox, QTabWidget,
                                        QTableWidget, QTableWidgetItem)
         self._Item = QTableWidgetItem
-        # As Preferences: «— IngeTrazo» in the title, one tab per way of
+        # As Preferences: «— FORMO · 方墨» in the title, one tab per way of
         # renaming, forms with their labels, OK and Cancel at the bottom.
-        self.setWindowTitle(tr("Rename selected") + " — IngeTrazo")
+        self.setWindowTitle(tr("Rename selected") + " — FORMO · 方墨")
         self.setMinimumWidth(440)
         self.resize(480, 440)
         self.old = list(old_names)
@@ -657,7 +657,7 @@ class MaterialLibraryDialog(QDialog):
         from PySide6.QtWidgets import QListWidget, QScrollArea
         from PySide6.QtWidgets import QDialogButtonBox
         from views.theme import style as theme_style
-        self.setWindowTitle(tr("Materials") + " — IngeTrazo")
+        self.setWindowTitle(tr("Materials") + " — FORMO · 方墨")
         self.resize(660, 480)
         self.chosen = None
         self._catalog = library_catalog()
@@ -1318,6 +1318,33 @@ class OutlinerPanel(QWidget):
         self.refresh()
 
     # ---- Model → view --------------------------------------------------------
+    def set_compact(self, compact: bool) -> None:
+        """Use the name and visibility columns in the FORMO · 方墨 inspector."""
+        head = self.tree.header()
+        if compact == (getattr(self, "_full_header", None) is not None):
+            return
+        from PySide6.QtCore import QSignalBlocker
+        with QSignalBlocker(head):
+            if compact:
+                self._full_header = head.saveState()
+                head.setStretchLastSection(False)
+                for col in range(head.count()):
+                    head.setSectionHidden(col, col not in (COL_NAME, COL_EYE))
+                head.moveSection(head.visualIndex(COL_NAME), 0)
+                head.setSectionResizeMode(COL_NAME, QHeaderView.Stretch)
+            else:
+                head.restoreState(self._full_header)
+                self._full_header = None
+        self.tree.setHeaderHidden(compact)
+        self.search.setPlaceholderText(tr("Search objects…") if compact else tr(
+            "Filter by name, type or layer… (* and ? work)"))
+        self.tree.setAlternatingRowColors(not compact)
+        for control in (self._columns_button, self.filter_btn, self._rename_btn,
+                        self._order_btn, self._expand_btn, self.summary):
+            control.setVisible(not compact)
+        self._place_columns_button()
+        self.tree.updateGeometries()
+
     def _scene(self):
         return self._window.viewport.scene
 
@@ -3674,6 +3701,8 @@ class OutlinerPanel(QWidget):
 
             def fit() -> None:
                 self._fit_queued = False
+                if getattr(self, "_full_header", None) is not None:
+                    return
                 if self._auto_fit:
                     self._fit_columns()     # shares, then grows
                 else:
@@ -3862,6 +3891,10 @@ class OutlinerPanel(QWidget):
         how many columns are left to turn on («+3»), or «⋮» when none."""
         b = getattr(self, "_columns_button", None)
         if b is None:
+            return
+        if self.tree.isHeaderHidden():
+            b.hide()
+            self.tree.button_strip = 0
             return
         head = self.tree.header()
         n = len(self._hidden_columns())

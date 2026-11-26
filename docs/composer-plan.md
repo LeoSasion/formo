@@ -19,9 +19,9 @@ items (text, title block, image) are pure 2D. Everything is exported to PDF with
 physical metrics (`QPdfWriter`) or to the printer. Compositions live
 INSIDE the `.igz`, the way QGIS stores its layouts in the project.
 
-## The QGIS → IngeTrazo mapping
+## The QGIS → FORMO · 方墨 mapping
 
-| QGIS | IngeTrazo | where it comes from |
+| QGIS | FORMO · 方墨 | where it comes from |
 |---|---|---|
 | Layout | `Composicion` (core/composition.py) | new |
 | `QgsLayoutItemMap` | `MarcoVista` — scene + projection + 1:N scale | new |

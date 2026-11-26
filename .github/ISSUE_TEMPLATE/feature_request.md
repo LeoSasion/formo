@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: Suggest an idea for IngeTrazo
+about: Suggest an idea for FORMO · 方墨
 title: ''
 labels: enhancement
 assignees: ''

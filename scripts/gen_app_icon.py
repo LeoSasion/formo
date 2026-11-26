@@ -1,19 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""Rasterize the application icon from ``resources/icons/ingetrazo.svg``.
+"""Rasterize the application icon from ``resources/icons/formo.svg``.
 
     python scripts/gen_app_icon.py
 
 Outputs, all committed because a clone must be installable without Inkscape:
 
     resources/icons/ingetrazo_<size>.png   16..512, for hicolor and the web
-    resources/icons/ingetrazo.ico          for ingetrazo.spec and the Inno setup
+    resources/icons/formo.ico          for formo.spec and the Inno setup
 
 Run ``scripts/gen_doc_icons.py`` AFTER this one: the .igz document icons
-composite ``ingetrazo_256.png`` as their badge, so they must come second.
+composite ``formo_256.png`` as their badge, so they must come second.
 
 HISTORY, because it changes how you edit the icon. Until 2026-08-07 the master
-was ``ingetrazo_master.png`` (816 px) and this script only rescaled it — there
+was ``formo_master.png`` (816 px) and this script only rescaled it — there
 was no vector source at all, so the mark could not be changed without redrawing
 it, and 816 px was a hard ceiling. The SVG is now the single source of truth: it
 was rebuilt as geometry from that raster and verified against it at 96.2 % IoU on
@@ -32,7 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ICONS = ROOT / "resources" / "icons"
-SVG = ICONS / "ingetrazo.svg"
+SVG = ICONS / "formo.svg"
 
 SIZES = (512, 256, 128, 64, 48, 32, 16)
 # 512 stays out of the .ico: it adds about a megabyte and Windows never asks for
@@ -56,7 +56,7 @@ def main() -> int:
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         print("wrote", out.name)
 
-    ico = ICONS / "ingetrazo.ico"
+    ico = ICONS / "formo.ico"
     subprocess.run(["magick", *[str(ICONS / f"ingetrazo_{s}.png") for s in ICO_SIZES],
                     str(ico)], check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

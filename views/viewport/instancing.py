@@ -725,7 +725,7 @@ class InstancingMixin:
         """Build the drawing data of every group and prototype now, with
         ``progress(fraction, text)`` called a few times a second — what the
         first paint would otherwise do in one go: 55 s on a model of 21 406
-        placements, long enough for the desktop to call IngeTrazo «not
+        placements, long enough for the desktop to call FORMO · 方墨 «not
         responding» (Marco, 01-10, #158). Pure NumPy, no GL needed."""
         import time
         groups = self._placements()

@@ -57,7 +57,7 @@ folders too:
 | New document / reset | `Scene.clear()` and the "is the document empty" check in `core/scene.py` | folders are cleared with the sheets and count as content. |
 | Autosave and crash recovery | `core/autosave.py` | goes through the same `.igz` save/load, so nothing extra — covered by a test. |
 | Import into an open document | `SnapshotImport` in `core/history.py` | no importer brings another file's sheets today; this command's guard (what it adds is undone, a failed import leaves nothing behind) now covers folders as it covers sheets. |
-| Older IngeTrazo opening a newer file | — | it ignores the unknown key and fields: the sheets open, flat and all printed. Nothing is lost on its side, but saving there drops the folders. |
+| Older FORMO · 方墨 opening a newer file | — | it ignores the unknown key and fields: the sheets open, flat and all printed. Nothing is lost on its side, but saving there drops the folders. |
 
 **Repairs on load, so a damaged or hand-edited file still opens:**
 

@@ -67,7 +67,7 @@ def figures_dir() -> Path:
     """The user's own pictures, beside the rest of the app's data."""
     from PySide6.QtCore import QStandardPaths
     base = (QStandardPaths.writableLocation(QStandardPaths.AppDataLocation)
-            or str(Path.home() / ".ingetrazo"))
+            or str(Path.home() / ".formo"))
     return Path(base) / "figures"
 
 

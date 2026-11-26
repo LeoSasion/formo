@@ -90,7 +90,7 @@ def test_missing_directory_is_fine(tmp_path):
 def test_default_dirs_shape():
     dirs = plugin_dirs()
     assert dirs[0].name == "plugins"
-    assert user_plugins_dir().parts[-2:] == ("ingetrazo", "plugins")
+    assert user_plugins_dir().parts[-2:] == ("formo", "plugins")
 
 
 # ---- Failure isolation (the app must always start) ------------------------
@@ -347,13 +347,13 @@ def test_load_error_names_newer_ingetrazo_when_catalogue_requires_it(
         tmp_path, monkeypatch):
     _catalogue_with(monkeypatch, ("future_tool", "99.0.0"))
     _write(tmp_path, "future_tool.py",
-           "import some_api_only_in_newer_ingetrazo\n")
+           "import some_api_only_in_newer_formo\n")
     plugins, errors = discover_plugins([tmp_path])
     assert plugins == []
     (error,) = errors
     assert error.stem == "future_tool"
     assert error.error.startswith(
-        "Needs IngeTrazo 99.0.0 or newer — please update.")
+        "Needs FORMO · 方墨 99.0.0 or newer — please update.")
     assert "ModuleNotFoundError" in error.error   # the raw error stays
 
 
@@ -373,7 +373,7 @@ def test_load_error_stays_generic_without_a_cached_catalogue(
     import core.extension_manager as manager
     monkeypatch.setattr(manager, "load_cached_catalog", lambda: None)
     _write(tmp_path, "future_tool.py",
-           "import some_api_only_in_newer_ingetrazo\n")
+           "import some_api_only_in_newer_formo\n")
     plugins, errors = discover_plugins([tmp_path])
     assert plugins == []
     (error,) = errors

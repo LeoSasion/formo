@@ -41,9 +41,9 @@ where they are exact (see M7).
    two exports of the same model share no identity. No viewer, clash tool or
    budget update can track changes. ISO 16739 requires GlobalId to stay the
    same for the object's lifetime.
-3. **`Tag = 'IngeTrazo'` on every element.** `Tag` is the element's mark
+3. **`Tag = 'FORMO · 方墨'` on every element.** `Tag` is the element's mark
    (e.g. "W-12", "P3"). For `IfcSpace` that slot is `LongName`, so every
-   space is called "IngeTrazo".
+   space is called "FORMO · 方墨".
 4. **`IfcQuantityWeight` without a mass unit.** The unit assignment has
    length, area and volume only, so the rebar weight has no defined unit.
 
@@ -54,7 +54,7 @@ where they are exact (see M7).
 | `PredefinedType` (e.g. `IfcWall.SOLIDWALL`, `IfcSlab.FLOOR / ROOF / BASESLAB`, `IfcBeam.LINTEL`) | `$` or `.NOTDEFINED.` | Enum per class from the schema; `USERDEFINED` + `ObjectType` text |
 | `ObjectType` | `$` | Free text; **required** when PredefinedType = USERDEFINED (WHERE rule `CorrectPredefinedType`) |
 | `Description` | `$` | Free text |
-| `Tag` | `'IngeTrazo'` | User's mark / the object's id |
+| `Tag` | `'FORMO · 方墨'` | User's mark / the object's id |
 | **Status** | — | In IFC4 this is a **property**, `Pset_<Class>Common.Status` (`NEW`, `EXISTING`, `DEMOLISH`, `TEMPORARY`, `OTHER`, `NOTKNOWN`, `UNSET`), not an entity attribute |
 | Class-specific (`IfcDoor.OperationType`, `IfcWindow.PartitioningType`, `IfcReinforcingBar.SteelGrade / BarSurface`, `IfcSpace.LongName`, `IfcPile.ConstructionType`…) | partly | From the schema table, editable where meaningful |
 | **Type object** (`IfcWallType`, `IfcDoorType`… via `IfcRelDefinesByType`) | — | "This wall is a *Muro de ladrillo KK 15 cm*": shared psets, material and PredefinedType for many instances |
@@ -242,7 +242,7 @@ versions and ARM). The table removes the main weakness of the
 hand-written writer: attribute positions counted by hand (`_ATTR_COUNT`).
 ifcopenshell stays a **dev/test dependency** that checks our output.
 
-**Licensing (checked 2026-10-27).** IngeTrazo is GPL-3.0. buildingSMART
+**Licensing (checked 2026-10-27).** FORMO · 方墨 is GPL-3.0. buildingSMART
 publishes the formal IFC releases (EXPRESS schema, pset templates) under
 **CC BY-ND 4.0**. The repository notice also says the material may be "used
 in software development, or translated into another computer language,
@@ -275,7 +275,7 @@ This is an engineering reading, not legal advice.
 - `.igz` gains a `bim` section (the registry). The format version goes up.
   The loader migrates old `{"id","class","name"}` tags: one BimObject per
   old id or tagged group, with fresh GUIDs that are stable from then on.
-  Old IngeTrazo versions reading a new file lose the tags (acceptable,
+  Old FORMO · 方墨 versions reading a new file lose the tags (acceptable,
   document it), or we keep writing the legacy dict for one release.
 - Every registry edit is a `History` command (retag, set property, assign
   storey…), like geometry edits. Tags already survive undo; properties must
@@ -317,12 +317,12 @@ IngePresupuestos.
    Tests: a moved group and a component whose geometry lives in a nested
    placement land at their world position.
 2. Mass and plane-angle units in the unit assignment; `Tag` empty instead of
-   `'IngeTrazo'` (which also left `IfcSpace.LongName` empty).
+   `'FORMO · 方墨'` (which also left `IfcSpace.LongName` empty).
 3. Header with `ViewDefinition [ReferenceView_V1.2]` and the application
    version. The file name is escaped like any IFC string (a name with `ñ`
    used to abort the export with `UnicodeEncodeError`).
    `IfcOwnerHistory` + `IfcApplication` **moved to M4**: a valid
-   `IfcPerson` needs a name, and IngeTrazo has no author setting yet.
+   `IfcPerson` needs a name, and FORMO · 方墨 has no author setting yet.
    Inventing one, or writing the OS login into a file that gets shared, is
    worse than the optional attribute left empty.
 4. `Body` sub-context.
@@ -380,7 +380,7 @@ riskiest step, so it lands alone.
    `IfcOwnerHistory` + `IfcPersonAndOrganization` + `IfcApplication`.
 
 ### M5 — Materials, styles, layers, classification
-1. `IfcMaterial` from the IngeTrazo material; layer sets for walls/slabs
+1. `IfcMaterial` from the FORMO · 方墨 material; layer sets for walls/slabs
    (thickness measured, as with `Width` today).
 2. `IfcStyledItem` colours.
 3. `IfcPresentationLayerAssignment` from layers.

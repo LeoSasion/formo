@@ -32,7 +32,7 @@ SIZE = 512
 #: The setting that turns the picture off.
 SETTING = "save_thumbnail"
 
-_log = logging.getLogger("ingetrazo.thumbnail")
+_log = logging.getLogger("formo.thumbnail")
 #: Seconds the last picture took (the test and the measurements read it).
 last_seconds = [0.0]
 

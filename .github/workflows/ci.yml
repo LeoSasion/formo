@@ -67,7 +67,7 @@ jobs:
       - name: Test-only dependencies
         # ifcopenshell is the independent IFC reader the export is validated
         # against (tests/test_ifc_validation.py). Test-only, never in
-        # requirements.txt, and excluded from the frozen app (ingetrazo.spec);
+        # requirements.txt, and excluded from the frozen app (formo.spec);
         # pinned so a new release can't turn the gate red on its own.
         run: |
           python -m pip install --quiet ifcopenshell==0.8.5

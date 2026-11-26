@@ -57,7 +57,7 @@ def test_extension_restart_relaunches_the_current_document(
 
         @staticmethod
         def _new_window_command():
-            return ["ingetrazo", "--new-window"]
+            return ["formo", "--new-window"]
 
         @staticmethod
         def _save_window_settings():
@@ -78,7 +78,7 @@ def test_extension_restart_relaunches_the_current_document(
                      launched.append((program, args)) or True))
     assert MainWindow._launch_extension_restart(win)
     assert launched == [
-        ("ingetrazo", ["--new-window", str(tmp_path / "drawing.igz")])]
+        ("formo", ["--new-window", str(tmp_path / "drawing.igz")])]
     assert win.closed
     assert win._restart_confirmed
 

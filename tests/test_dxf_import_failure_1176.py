@@ -184,7 +184,7 @@ def test_a_dwg_with_nothing_to_import_goes_the_same_way(win, errors, tmp_path,
     _edit(win)
     mine = win.active_document()
     dxf = _dxf(tmp_path, name="converted.dxf")
-    temp = tmp_path / "ingetrazo-dwg-x" / "intermediate.dxf"
+    temp = tmp_path / "formo-dwg-x" / "intermediate.dxf"
     temp.parent.mkdir()
 
     def convert(self, _dwg):

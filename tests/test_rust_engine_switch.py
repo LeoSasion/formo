@@ -214,8 +214,8 @@ def test_asking_for_rust_without_the_module_fails():
     """INGETRAZO_RUST=1 with no compiled module would quietly run every
     test on Python and report it as the Rust engine: refuse instead."""
     assert _native.available() is not None, (
-        "INGETRAZO_RUST=1 but ingetrazo_core is not installed in this venv: "
-        "maturin build --release -m rust/ingetrazo_core/Cargo.toml, then "
+        "INGETRAZO_RUST=1 but formo_core is not installed in this venv: "
+        "maturin build --release -m rust/formo_core/Cargo.toml, then "
         "pip install the wheel")
 
 
@@ -240,10 +240,10 @@ def test_the_installed_module_matches_its_sources():
     mod = _native.available()
     if mod is None:
         pytest.skip("covered by the test above")
-    src = Path(__file__).resolve().parents[1] / "rust" / "ingetrazo_core"
+    src = Path(__file__).resolve().parents[1] / "rust" / "formo_core"
     if not src.is_dir():
         pytest.skip("not a source checkout")
     built = getattr(mod, "SOURCE_HASH", None)
     assert built == _source_hash(src), (
-        "ingetrazo_core was built from other sources than rust/: "
+        "formo_core was built from other sources than rust/: "
         "run scripts/build_native.sh")

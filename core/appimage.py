@@ -22,8 +22,8 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
-DESKTOP_NAME = "ingetrazo.desktop"
-ICON_NAME = "ingetrazo.png"
+DESKTOP_NAME = "formo.desktop"
+ICON_NAME = "formo.png"
 
 
 def appimage_path() -> Optional[Path]:
@@ -68,18 +68,18 @@ def _desktop_entry(appimage: Path) -> str:
     return (
         "[Desktop Entry]\n"
         "Type=Application\n"
-        "Name=IngeTrazo\n"
+        "Name=FORMO · 方墨\n"
         "GenericName=3D Modeler\n"
         "GenericName[es]=Modelador 3D\n"
         "Comment=Free 3D modeler for civil engineering and architecture\n"
         "Comment[es]=Modelador 3D libre para ingeniería civil y arquitectura\n"
         f'Exec="{exe}" %f\n'
         f'TryExec={exe}\n'
-        "Icon=ingetrazo\n"
+        "Icon=formo\n"
         "Terminal=false\n"
         "Categories=Graphics;3DGraphics;Engineering;\n"
-        "MimeType=application/x-ingetrazo;model/vnd.collada+xml;application/vnd.sketchup.skp;\n"
-        "StartupWMClass=ingetrazo\n"
+        "MimeType=application/x-formo;model/vnd.collada+xml;application/vnd.sketchup.skp;\n"
+        "StartupWMClass=formo\n"
         "X-AppImage-Integrated=true\n"
     )
 

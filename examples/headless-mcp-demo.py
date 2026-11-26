@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""A window-less IngeTrazo driven over MCP, end to end — what an agent in a
+"""A window-less FORMO · 方墨 driven over MCP, end to end — what an agent in a
 CI runner does, played by a small script.
 
     python examples/headless-mcp-demo.py [OUTPUT_FOLDER]
 
-(from the IngeTrazo folder; the output defaults to ``headless-demo/``). It
+(from the FORMO · 方墨 folder; the output defaults to ``headless-demo/``). It
 starts the MCP server in its one-command form
 
-    scripts/ingetrazo_mcp.py --headless --allow-save --save-format json
+    scripts/formo_mcp.py --headless --allow-save --save-format json
                              --allow-shutdown
 
-which starts an IngeTrazo of its own with no window, and then speaks MCP
+which starts an FORMO · 方墨 of its own with no window, and then speaks MCP
 JSON-RPC to it exactly as Claude would:
 
     initialize → tools/list → run_python (build a small house) →
@@ -40,7 +40,7 @@ class McpClient:
     def __init__(self, *server_args: str) -> None:
         env = {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
         self.proc = subprocess.Popen(
-            [sys.executable, str(ROOT / "scripts" / "ingetrazo_mcp.py"),
+            [sys.executable, str(ROOT / "scripts" / "formo_mcp.py"),
              *server_args],
             cwd=str(ROOT), env=env, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -135,7 +135,7 @@ def main() -> int:
                     "--allow-shutdown")
     info = mcp.rpc("initialize", {})["result"]["serverInfo"]
     print(f"MCP server {info['name']} {info['version']} with a headless "
-          f"IngeTrazo, ready in {time.monotonic() - t0:.1f} s")
+          f"FORMO · 方墨, ready in {time.monotonic() - t0:.1f} s")
     tools = [t["name"] for t in mcp.rpc("tools/list")["result"]["tools"]]
     print("tools:", ", ".join(tools))
 

@@ -319,7 +319,7 @@ def save_stl(scene, path, unit: str = "m") -> None:
     scale = 1.0 / STL_UNITS[unit]
     tris = list(iter_triangles(scene))
     with open(Path(path), "wb") as f:
-        f.write(b"IngeTrazo STL export".ljust(80, b"\x00"))  # 80-byte header
+        f.write("FORMO · 方墨 STL export".encode("utf-8").ljust(80, b"\x00"))  # 80-byte header
         f.write(struct.pack("<I", len(tris)))
         for a, b, c in tris:
             n = _normal(a, b, c)    # unit length: the scale leaves it alone
