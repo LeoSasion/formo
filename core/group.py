@@ -460,85 +460,112 @@ def world_mesh(group, placements=None) -> Mesh:
     return _merged_placements(group, placements)
 
 
-def _merged_placements(group, placements=None) -> Mesh:
-    """Every placement of ``group`` welded into ONE mesh, in a single
-    vectorized pass.
-
-    Folding the children by copying each subtree and appending it face by
-    face cost 20 s on the hedge against 4.5 s for the old single
-    ``transformed_mesh`` — the per-entity walk this codebase already learned
-    to avoid. Here each placement's corners are transformed as one array and
-    the whole component welds once, the same recipe ``transformed_mesh`` and
-    the ``.igz`` loader use."""
+def _bulk_placement_rows(src, matrix, *, joined=False):
+    """Positions in the edge-then-face order used to weld an instance."""
     import numpy as np
     from core.topology import _maximal_holes
+
+    mirror = _is_mirror(matrix)
+    edge_points = [v.position.toTuple() for e in src.edges for v in (e.v0, e.v1)]
+    face_points, sizes, counts = [], [], []
+    for face in src.faces:
+        outer, holes = face.vertices, face.holes
+        if len(holes) > 1:
+            holes = _maximal_holes(holes)
+        counts.append(1 + len(holes))
+        for ring in (outer, *holes):
+            sizes.append(len(ring))
+            face_points.extend(p.toTuple() for p in _ring(ring, mirror))
+
+    def points(rows):
+        return np.asarray(rows, dtype=np.float64).reshape(-1, 3)
+
+    if matrix is None:
+        return points(edge_points), points(face_points), sizes, counts
+    rot, trans = np_affine(matrix)
+    if joined:
+        # The single-placement copy maps all points in one operation.
+        flat = points(edge_points + face_points) @ rot.T + trans
+        stop = len(edge_points)
+        return flat[:stop], flat[stop:], sizes, counts
+    return (points(edge_points) @ rot.T + trans,
+            points(face_points) @ rot.T + trans, sizes, counts)
+
+
+def _merged_placements(group, placements=None) -> Mesh:
+    """Fold placements into one editable mesh, welding their boundary rows."""
+    import numpy as np
+
     new = Mesh()
-    edge_parts: list = []
-    face_parts: list = []
-    edge_flags: list = []
-    ring_sizes: list = []
-    ring_counts: list = []
-    attrs_list: list = []
-    for g, m in (iter_placements(group) if placements is None
-                 else placements):
+    edge_parts, face_parts, edge_flags = [], [], []
+    sizes, counts, attrs = [], [], []
+    for g, m in iter_placements(group) if placements is None else placements:
         src = g.mesh
-        mirror = _is_mirror(m)
-        epts: list = []
-        fpts: list = []
-        for e in src.edges:
-            epts.append((e.a.x(), e.a.y(), e.a.z()))
-            epts.append((e.b.x(), e.b.y(), e.b.z()))
-            edge_flags.append((e.soft, e.curve, None, e.hidden,
-                               copy.deepcopy(e.material) if e.material else None))
-        for f in src.faces:
-            holes = f.holes or []
-            if len(holes) > 1:
-                holes = _maximal_holes([list(h) for h in holes])
-            ring_counts.append(1 + len(holes))
-            ring_sizes.append(len(f.vertices))
-            fpts.extend((v.x(), v.y(), v.z())
-                        for v in _ring(f.vertices, mirror))
-            for h in holes:
-                ring_sizes.append(len(h))
-                fpts.extend((v.x(), v.y(), v.z()) for v in _ring(h, mirror))
-            # The texture's world->UV map travels with the placement, so a
-            # nested leaf keeps its wood grain instead of inheriting the
-            # parent's frame.
-            attrs_list.append(transformed_attrs(f.attrs, m)
-                              if (f.attrs and m is not None)
-                              else (dict(f.attrs) if f.attrs else None))
-        if m is not None:
-            rot, trans = np_affine(m)
-            if epts:
-                epts = np.asarray(epts, dtype=np.float64) @ rot.T + trans
-            if fpts:
-                fpts = np.asarray(fpts, dtype=np.float64) @ rot.T + trans
-        else:
-            epts = np.asarray(epts, dtype=np.float64) if epts else None
-            fpts = np.asarray(fpts, dtype=np.float64) if fpts else None
-        if epts is not None and len(epts):
-            edge_parts.append(epts)
-        if fpts is not None and len(fpts):
-            face_parts.append(fpts)
-    e_all = (np.concatenate(edge_parts) if edge_parts
-             else np.empty((0, 3), dtype=np.float64))
-    f_all = (np.concatenate(face_parts) if face_parts
-             else np.empty((0, 3), dtype=np.float64))
-    if not len(e_all) and not len(f_all):
-        return new
-    pts = np.concatenate([e_all, f_all])
-    n_edge_pts = len(e_all)
-    vobjs, inverse = new.bulk_weld(pts)
-    emap = None
-    if n_edge_pts:
-        emap = new.add_edges_welded(
-            vobjs, inverse[0:n_edge_pts:2], inverse[1:n_edge_pts:2],
-            edge_flags)
-    if ring_counts:
-        new.add_faces_welded(vobjs, inverse[n_edge_pts:], ring_sizes,
-                             ring_counts, attrs_list, edge_map=emap)
-    new.resplit_curves()
+        e, f, ring_sizes, ring_counts = _bulk_placement_rows(src, m)
+        edge_parts.append(e)
+        face_parts.append(f)
+        sizes.extend(ring_sizes)
+        counts.extend(ring_counts)
+        edge_flags.extend((e.soft, e.curve, None, e.hidden,
+                           copy.deepcopy(e.material) if e.material else None)
+                          for e in src.edges)
+        attrs.extend(transformed_attrs(face.attrs, m)
+                     if face.attrs and m is not None
+                     else (dict(face.attrs) if face.attrs else None)
+                     for face in src.faces)
+    n_edge_pts = sum(map(len, edge_parts))
+    if n_edge_pts or any(map(len, face_parts)):
+        vobjs, inverse = new.bulk_weld(np.concatenate(edge_parts + face_parts))
+        emap = None
+        if n_edge_pts:
+            emap = new.add_edges_welded(
+                vobjs, inverse[:n_edge_pts:2], inverse[1:n_edge_pts:2], edge_flags)
+        if counts:
+            new.add_faces_welded(vobjs, inverse[n_edge_pts:], sizes, counts,
+                                 attrs, edge_map=emap)
+        new.resplit_curves()
     return new
+
+
+def _uses_bulk_transform(src):
+    return len(src.edges) * 2 + len(src.faces) * 4 >= 1024
+
+
+def drawing_world_plan(group, placements, owner):
+    """The folded geometry for vector drawing, with source face attributes.
+
+    The small single-placement copy has its own sequential weld and edge
+    insertion order, so only bulk placement copies produce a plan here.
+    """
+    import numpy as np
+    from core.lazy_mesh import plan
+
+    nested = bool(group.children)
+    if not nested:
+        if group.xform is None or not _uses_bulk_transform(group.mesh):
+            return None
+        placements = [(group, group.xform, owner)]
+    edge_parts, face_parts, flags = [], [], []
+    sizes, counts, attributes, owners = [], [], [], []
+    for placement, matrix, layer in placements:
+        src = placement.mesh
+        e, f, ring_sizes, ring_counts = _bulk_placement_rows(
+            src, matrix, joined=not nested)
+        edge_parts.append(e)
+        face_parts.append(f)
+        sizes.extend(ring_sizes)
+        counts.extend(ring_counts)
+        flags.extend(edge.soft | (edge.hidden << 1) for edge in src.edges)
+        attributes.extend(face.attrs for face in src.faces)
+        owners.extend([layer] * len(ring_counts))
+    n_edge_pts = sum(map(len, edge_parts))
+    points = (np.concatenate(edge_parts + face_parts) if edge_parts
+              else np.empty((0, 3)))
+    topology = plan(
+        points, np.arange(n_edge_pts, dtype=np.int64).reshape(-1, 2),
+        np.asarray(flags, dtype=np.uint8), None, None, [],
+        np.arange(n_edge_pts, len(points), dtype=np.int64), sizes, counts)
+    return topology, attributes, owners
 
 
 def iter_placements(group, base=None):
@@ -683,45 +710,24 @@ def transformed_mesh(src: Mesh, m) -> Mesh:
     the UI for ~16 s copying a 17k-face plant group (piscina report) — and
     ran TWICE, once at copy and once per paste stamp. Small meshes keep the
     plain walk (the bulk pass's fixed cost loses there)."""
-    if len(src.edges) * 2 + len(src.faces) * 4 < 1024:
+    if not _uses_bulk_transform(src):
         return _transformed_mesh_walk(src, m)
     import numpy as np
-    from core.topology import _maximal_holes
+
     new = Mesh()
-    mirror = _is_mirror(m)
-    flat: list = []
-    for e in src.edges:
-        flat.append((e.a.x(), e.a.y(), e.a.z()))
-        flat.append((e.b.x(), e.b.y(), e.b.z()))
-    n_edge_pts = len(flat)
-    ring_sizes: list = []
-    ring_counts: list = []
-    attrs_list: list = []
-    for f in src.faces:
-        holes = f.holes or []
-        if len(holes) > 1:
-            holes = _maximal_holes([list(h) for h in holes])
-        ring_counts.append(1 + len(holes))
-        ring_sizes.append(len(f.vertices))
-        flat.extend((v.x(), v.y(), v.z()) for v in _ring(f.vertices, mirror))
-        for h in holes:
-            ring_sizes.append(len(h))
-            flat.extend((v.x(), v.y(), v.z()) for v in _ring(h, mirror))
-        attrs_list.append(dict(f.attrs) if f.attrs else None)
-    if not flat:
-        return new
-    rot, trans = np_affine(m)
-    pts = np.array(flat, dtype=np.float64) @ rot.T + trans
-    vobjs, inverse = new.bulk_weld(pts)
+    edge_points, face_points, sizes, counts = _bulk_placement_rows(src, m, joined=True)
+    n_edge_pts = len(edge_points)
+    vobjs, inverse = new.bulk_weld(np.concatenate((edge_points, face_points)))
+    flags = [(e.soft, e.curve, None, e.hidden,
+              copy.deepcopy(e.material) if e.material else None) for e in src.edges]
     emap = None
-    if src.edges:
-        flags = [(e.soft, e.curve, None, e.hidden,
-                  copy.deepcopy(e.material) if e.material else None) for e in src.edges]
+    if n_edge_pts:
         emap = new.add_edges_welded(
-            vobjs, inverse[0:n_edge_pts:2], inverse[1:n_edge_pts:2], flags)
-    if ring_counts:
-        new.add_faces_welded(vobjs, inverse[n_edge_pts:], ring_sizes,
-                             ring_counts, attrs_list, edge_map=emap)
+            vobjs, inverse[:n_edge_pts:2], inverse[1:n_edge_pts:2], flags)
+    if counts:
+        attrs = [dict(f.attrs) if f.attrs else None for f in src.faces]
+        new.add_faces_welded(vobjs, inverse[n_edge_pts:], sizes, counts,
+                             attrs, edge_map=emap)
     new.resplit_curves()
     _remap_uvws(new, m)
     return new

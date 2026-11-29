@@ -19,6 +19,7 @@ mod gltape;
 mod hlr;
 mod hlr_hidden;
 mod hlr_merge;
+mod hlr_mesh;
 mod hlr_section;
 mod hlr_spans;
 mod instances;
@@ -49,6 +50,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(hlr_spans::drawing_spans, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_section::clip_section_triangles, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_section::clip_section_edges, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_mesh::drawing_edge_rows, m)?)?;
     m.add_function(wrap_pyfunction!(touching_boxes, m)?)?;
     m.add_function(wrap_pyfunction!(intersect::face_crossings, m)?)?;
     m.add_function(wrap_pyfunction!(intersect::clip_projected_crossings, m)?)?;

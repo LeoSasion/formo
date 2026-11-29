@@ -89,20 +89,33 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
     import sys
 
     from core._native import qt_hypot
-    from core.group import visible_placements, world_mesh
+    from core.group import drawing_world_plan, visible_placements, world_mesh
     from core.layers import DEFAULT_LAYER, layer_of
     from core.profile_edges import edge_normal_sign
 
-    points, ring_starts, face_starts = [], [0], [0]
-    hard, soft, adjacent, directions = [], [], [], []
+    point_parts, ring_starts, face_starts = [], [0], [0]
+    hard_parts, soft_parts, adjacent_parts, sign_parts = [], [], [], []
     hard_l, soft_l, face_l = [], [], []
     hypot = qt_hypot()
     qt_normals, qt_projection = [], []
     if hypot is None:
         from PySide6.QtGui import QVector3D
+        from core.mesh import Face, Vertex
         from core.triangulate import plane_axes
 
+    def project_face(normal, rings):
+        qt_normals.append(normal.toTuple())
+        u, v = plane_axes(normal)
+        origin = rings[0][0] if len(rings[0]) else QVector3D()
+        for ring in rings:
+            for point in ring:
+                p = point - origin
+                qt_projection.append((QVector3D.dotProduct(p, u),
+                                      QVector3D.dotProduct(p, v)))
+
     def eat_mesh(mesh, visible, owner=DEFAULT_LAYER, owners=None):
+        points, hard, soft, adjacent, signs = [], [], [], [], []
+        point_offset = ring_starts[-1]
         windings = {}
         face_rows = {}
         vertex_positions = {}
@@ -124,18 +137,11 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
                     owners[i] if owners is not None else owner))
             rings = (face.loop, *(h for h in face.hole_loops if len(h) >= 3))
             if hypot is None:
-                n = face.normal()
-                qt_normals.append(n.toTuple())
-                u, v = plane_axes(n)
-                origin = face.loop[0].position if face.loop else QVector3D()
+                project_face(face.normal(), [[vertex.position for vertex in r]
+                                             for r in rings])
             for ring in rings:
                 points.extend(map(position, ring))
-                ring_starts.append(len(points))
-                if hypot is None:
-                    for vertex in ring:
-                        p = vertex.position - origin
-                        qt_projection.append((QVector3D.dotProduct(p, u),
-                                              QVector3D.dotProduct(p, v)))
+                ring_starts.append(point_offset + len(points))
             face_starts.append(len(ring_starts) - 1)
         for e in mesh.edges:
             if getattr(e, "hidden", False) or not visible(e):
@@ -149,7 +155,7 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
                     continue
                 soft.append((position(e.v0), position(e.v1)))
                 adjacent.append((fs[0], fs[1] if len(fs) > 1 else -1))
-                directions.append(edge_normal_sign(e, windings) if len(fs) > 1 else 1)
+                signs.append(edge_normal_sign(e, windings) if len(fs) > 1 else 1)
                 if layers:
                     soft_l.append(tag)
             else:
@@ -157,35 +163,85 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
                 if layers:
                     hard_l.append(tag)
 
+        point_parts.append(np.asarray(points, dtype=np.float32).reshape(-1, 3))
+        hard_parts.append(np.asarray(hard, dtype=np.float64).reshape(-1, 2, 3))
+        soft_parts.append(np.asarray(soft, dtype=np.float64).reshape(-1, 2, 3))
+        adjacent_parts.append(np.asarray(adjacent, dtype=np.int64).reshape(-1, 2))
+        sign_parts.append(np.asarray(signs, dtype=np.int8))
+
+    def eat_plan(plan, attributes, owners, owner):
+        def visible_face(attrs):
+            _progress.tick()
+            return not attrs.get("hidden")
+
+        visible = np.fromiter(map(visible_face, attributes), dtype=bool,
+                              count=len(attributes))
+        face_offsets = np.concatenate(([0], np.cumsum(plan.ring_counts)))
+        ring_offsets = np.concatenate(([0], np.cumsum(plan.ring_sizes)))
+        points = plan.pos.astype(np.float32)
+        qt_reverse = None
+        if hypot is None:
+            def ring_vectors(row):
+                corners = plan.corners[ring_offsets[row]:ring_offsets[row + 1]]
+                return [QVector3D(*p) for p in points[corners].tolist()]
+
+            def ring_normal(vectors):
+                return Face([Vertex(p) for p in vectors]).normal()
+
+            qt_reverse = np.zeros(len(plan.ring_sizes), dtype=bool)
+            for lo, hi in zip(face_offsets[:-1], face_offsets[1:]):
+                if hi - lo > 1:
+                    n = ring_normal(ring_vectors(lo))
+                    for row in range(lo + 1, hi):
+                        hn = ring_normal(ring_vectors(row))
+                        qt_reverse[row] = QVector3D.dotProduct(hn, n) > 0
+            for face in np.flatnonzero(visible):
+                lo, hi = face_offsets[face:face + 2]
+                outer = ring_vectors(lo)
+                rings = [outer] + [ring_vectors(row) for row in range(lo + 1, hi)
+                                   if plan.ring_sizes[row] >= 3]
+                project_face(ring_normal(outer), rings)
+
+        hard_rows, soft_rows, adjacent, signs = require().drawing_edge_rows(
+            points, (plan.corners, ring_offsets, face_offsets),
+            (plan.edges, plan.ef_start, plan.ef_face, plan.soft, plan.hidden),
+            visible, hypot, qt_reverse)
+        remap = np.empty(len(visible) + 1, dtype=np.int64)
+        remap[:-1] = np.cumsum(visible) + len(face_starts) - 2
+        remap[-1] = -1
+        adjacent_parts.append(remap[adjacent])
+        hard_parts.append(plan.pos[plan.edges[hard_rows]])
+        soft_parts.append(plan.pos[plan.edges[soft_rows]])
+        sign_parts.append(signs)
+
+        ring_faces = np.repeat(np.arange(len(visible)), plan.ring_counts)
+        outer = np.arange(len(ring_faces)) == face_offsets[ring_faces]
+        keep = visible[ring_faces] & (outer | (plan.ring_sizes >= 3))
+        point_parts.append(points[plan.corners[np.repeat(keep, plan.ring_sizes)]])
+        ring_starts.extend((ring_starts[-1] + np.cumsum(plan.ring_sizes[keep])).tolist())
+        keep_counts = np.bincount(ring_faces[keep], minlength=len(visible))[visible]
+        face_starts.extend((face_starts[-1] + np.cumsum(keep_counts)).tolist())
+        if layers:
+            for i in np.flatnonzero(visible):
+                own = attributes[i].get("layer") or DEFAULT_LAYER
+                face_l.append(own if own != DEFAULT_LAYER else owners[i])
+            hard_l.extend([owner] * len(hard_rows))
+            soft_l.extend([owner] * len(soft_rows))
+
     eat_mesh(scene.loose_mesh, visible=scene.entity_visible)
-    for g in scene.groups:
-        if not scene.entity_visible(g) or getattr(g, "billboard", False):
+    for group in scene.groups:
+        if not scene.entity_visible(group) or getattr(group, "billboard", False):
             continue
-        placed = None
-        if g.children:
-            if layers:
-                # The fold welds every placement's faces into one mesh, in
-                # placement order and one face per source face — so each
-                # face keeps the layer of the placement it came from, the
-                # nearest container's, not the top-level object's (#1503).
-                placed = list(visible_placements(scene, g, with_layer=True))
-                mesh = world_mesh(g, [(pg, m) for pg, m, _ly in placed])
-            else:
-                mesh = world_mesh(g, visible_placements(scene, g))
+        owner = layer_of(group) if layers else DEFAULT_LAYER
+        placements = (list(visible_placements(scene, group, with_layer=True))
+                      if group.children else None)
+        planned = drawing_world_plan(group, placements, owner)
+        if planned is not None:
+            eat_plan(*planned, owner)
         else:
-            mesh = world_mesh(g) if g.xform is not None else g.mesh
-        # A face hidden inside a group (Edit ▸ Hide) leaves the group's
-        # chunk in the viewport; it leaves the sheet too.
-        owners = None
-        if placed is not None:
-            owners = [ly for pg, _m, ly in placed
-                      for _ in range(len(pg.mesh.faces))]
-            if len(owners) != len(mesh.faces):
-                owners = None     # never mis-tag on a miscount
-        eat_mesh(mesh, visible=lambda e: not scene.entity_hidden(e),
-                 owner=layer_of(g) if layers else DEFAULT_LAYER, owners=owners)
-    coords = np.asarray(points, dtype=np.float32).reshape(-1, 3)
-    points.clear()
+            mesh = world_mesh(group) if group.xform is not None else group.mesh
+            eat_mesh(mesh, visible=lambda e: not scene.entity_hidden(e), owner=owner)
+    coords = np.concatenate(point_parts)
     projection = (np.asarray(qt_projection, dtype=np.float64).reshape(-1, 2)
                   if hypot is None else None)
     indices, counts, probes = require().triangulate_faces(
@@ -194,21 +250,22 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
     tri = coords[indices].astype(np.float64)
     normals = qt_normals if hypot is None else [probe[0] for probe in probes]
     norm = np.asarray([*normals, (np.nan,) * 3], dtype=np.float64)
-    soft_norm = norm[np.asarray(adjacent, dtype=np.intp).reshape(-1, 2)]
-    soft_norm[:, 1] *= np.asarray(directions)[:, None]
+    soft_norm = norm[np.concatenate(adjacent_parts)]
+    soft_norm[:, 1] *= np.concatenate(sign_parts)[:, None]
+    hard = np.concatenate(hard_parts)
+    soft = np.concatenate(soft_parts)
     tri_l = (np.repeat(np.asarray(face_l, dtype=object), counts.astype(np.intp))
              if layers else None)
     if arrays:
-        hard_arr = np.asarray(hard, dtype=np.float64).reshape(-1, 2, 3)
-        soft_arr = np.asarray(soft, dtype=np.float64).reshape(-1, 2, 3)
-        geometry = (tri, hard_arr, soft_arr, soft_norm)
+        geometry = (tri, hard, soft, soft_norm)
         if layers:
             geometry += (tri_l, np.asarray(hard_l, dtype=object),
                          np.asarray(soft_l, dtype=object))
         return geometry
     tris = [tuple(map(tuple, t)) for t in tri.tolist()]
-    soft = [(a, b, tuple(na), None if math.isnan(nb[0]) else tuple(nb))
-            for (a, b), (na, nb) in zip(soft, soft_norm.tolist())]
+    hard = [tuple(map(tuple, edge)) for edge in hard.tolist()]
+    soft = [(tuple(a), tuple(b), tuple(na), None if math.isnan(nb[0]) else tuple(nb))
+            for (a, b), (na, nb) in zip(soft.tolist(), soft_norm.tolist())]
     if layers:
         return tris, hard, soft, hard_l, soft_l, tri_l.tolist()
     return tris, hard, soft
