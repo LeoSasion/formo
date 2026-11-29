@@ -164,6 +164,24 @@ def test_section_cap_keeps_hole_and_drawing_order():
                                           [0., 1.], [0., 1.]])
 
 
+def test_merging_uses_the_first_matching_endpoint_in_the_cell():
+    segs = np.array([[0., 0., 1., 0.], [1., 0., 3., 0.],
+                     [1., 0., 2., 0.], [1., 0., 2.5, 0.]])
+    world = np.zeros((4, 2, 3))
+    world[:, :, :2] = segs.reshape(4, 2, 2)
+    kinds = np.full(4, hlr.KIND_EDGE, dtype=np.int8)
+    layers = ["walls", "trim", "".join(("wa", "lls")), "walls"]
+
+    lines, endpoints, classes, tags = hlr._merge_collinear(
+        segs, world, kinds, 1e-9, layers)
+
+    expected = np.array([[0., 0., 2., 0.], [1., 0., 3., 0.], [1., 0., 2.5, 0.]])
+    np.testing.assert_array_equal(lines, expected)
+    np.testing.assert_array_equal(endpoints[:, :, :2], expected.reshape(3, 2, 2))
+    np.testing.assert_array_equal(classes, kinds[:3])
+    assert tags.tolist() == ["walls", "trim", "walls"]
+
+
 def test_merging_lines_can_be_cancelled(monkeypatch):
     from core import progress
 

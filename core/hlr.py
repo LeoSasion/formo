@@ -847,28 +847,10 @@ def _drop_hidden_under_visible(segs, world, kinds, tol: float, tags=None):
     if not hidden.any() or hidden.all():
         return (segs, world, kinds) + tagged
 
-    x0, y0, x1, y1 = segs.T
-    dx, dy = x1 - x0, y1 - y0
-    # Keep the exact scalar math used to define the line bins and parameters.
-    length = np.fromiter(map(math.hypot, dx, dy), dtype=np.float64, count=len(segs))
-    valid = ~(length < 1e-15)
-    if not (valid & ~hidden).any():
+    runs = require().hidden_line_runs(np.ascontiguousarray(segs, dtype=np.float64), hidden, tol)
+    if runs is None:
         return (segs, world, kinds) + tagged
-    divisor = np.where(valid, length, 1.0)
-    ux, uy = dx / divisor, dy / divisor
-    forward = (ux > 1e-12) | ((abs(ux) <= 1e-12) & (uy > 0))
-    flip = (ux < -1e-12) | ((abs(ux) <= 1e-12) & (uy < 0))
-    ux[flip] *= -1
-    uy[flip] *= -1
-    angle = np.fromiter(map(math.atan2, uy, ux), dtype=np.float64, count=len(segs))
-    offset = ux * y0 - uy * x0
-    t0, t1 = ux * x0 + uy * y0, ux * x1 + uy * y1
-    lines = np.column_stack((np.rint(angle / 1e-6),
-                             np.rint(offset * (1.0 / max(tol, 1e-12))),
-                             np.where(t1 < t0, t1, t0),
-                             np.where(t1 > t0, t1, t0)))
-
-    source, spans = require().hidden_line_runs(lines, hidden, valid, forward)
+    source, spans = runs
     clipped = ~np.isnan(spans[:, 0])
     at = spans[clipped, :, None]
 
@@ -892,19 +874,16 @@ def _merge_collinear(segs, world, kinds, tol: float, tags=None):
     n = len(segs)
     if n < 2:
         return (segs, world, kinds) + ((tags,) if tags is not None else ())
-    codes = None
     if tags is not None:
-        ids: dict = {}
-        codes = np.fromiter((ids.setdefault(tag, len(ids)) for tag in tags),
-                            dtype=np.int64, count=n)
+        tags = np.asarray(tags, dtype=object)
     segs = np.ascontiguousarray(segs, dtype=np.float64)
     world = np.ascontiguousarray(world, dtype=np.float64)
     kinds = np.ascontiguousarray(kinds, dtype=np.int8)
-    runs = require().merge_collinear(segs, world, kinds, tol, codes, _progress._report)
+    runs = require().merge_collinear(segs, world, kinds, tol, tags, _progress._report)
     seeds, ends = runs[:, 0], runs[:, 1:]
     out = (segs.reshape(-1, 2)[ends].reshape(-1, 4),
            world.reshape(-1, 3)[ends], kinds[seeds])
-    return out + ((np.asarray(tags, dtype=object)[seeds],) if tags is not None else ())
+    return out + ((tags[seeds],) if tags is not None else ())
 
 
 def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,

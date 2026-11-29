@@ -18,7 +18,7 @@ type Cell = (i64, i64, i64);
 /// result. The standard hasher was half the weld (#1092). A file crafted to
 /// collide would only open slowly.
 #[derive(Default)]
-struct CellHasher(u64);
+pub(crate) struct CellHasher(u64);
 
 impl Hasher for CellHasher {
     fn write(&mut self, bytes: &[u8]) {
@@ -27,7 +27,10 @@ impl Hasher for CellHasher {
         }
     }
     fn write_i64(&mut self, v: i64) {
-        self.0 = (self.0.rotate_left(5) ^ v as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+        self.write_u64(v as u64);
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
     fn finish(&self) -> u64 {
         self.0 ^ (self.0 >> 29)

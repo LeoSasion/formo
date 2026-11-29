@@ -2,11 +2,14 @@
 // Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
 
 use std::collections::HashMap;
+use std::hash::BuildHasherDefault;
 
 use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3};
-use pyo3::{exceptions::PyValueError, prelude::*};
+use pyo3::{exceptions::PyValueError, prelude::*, types::PyDict};
 
-type Cell = [u64; 2];
+use crate::weld::CellHasher;
+
+pub(crate) type LineMap<V> = HashMap<(u64, u64), V, BuildHasherDefault<CellHasher>>;
 
 pub(crate) fn cell_key(x: f64) -> u64 {
     if x == 0.0 { 0 } else { x.to_bits() }
@@ -38,7 +41,8 @@ struct Lines<'a> {
     world: &'a [[f64; 3]],
     kinds: &'a [i8],
     tags: Option<&'a [i64]>,
-    cells: HashMap<Cell, Vec<usize>>,
+    cells: LineMap<(usize, usize)>,
+    next_in_cell: Vec<usize>,
     tol: f64,
     inv: f64,
 }
@@ -46,6 +50,14 @@ struct Lines<'a> {
 impl Lines<'_> {
     fn cell(&self, index: usize) -> [f64; 2] {
         self.screen[index].map(|x| (x * self.inv).floor())
+    }
+
+    fn insert_endpoint(&mut self, x: f64, y: f64, index: usize) {
+        let (_, last) = self.cells.entry((cell_key(x), cell_key(y))).or_insert((index, index));
+        if *last != index {
+            self.next_in_cell[*last] = index;
+            *last = index;
+        }
     }
 
     fn follow(&self, mut end: usize, dir: [f64; 3], seed: usize, used: &mut [bool]) -> usize {
@@ -56,8 +68,12 @@ impl Lines<'_> {
             let mut next = None;
             'search: for x in neighbours(x).into_iter().flatten() {
                 for y in neighbours(y).into_iter().flatten() {
-                    let Some(bucket) = self.cells.get(&[x, y]) else { continue; };
-                    for &candidate in bucket {
+                    let Some(&(first, _)) = self.cells.get(&(x, y)) else { continue; };
+                    let candidates = std::iter::successors(Some(first), |&i| {
+                        let next = self.next_in_cell[i];
+                        (next != usize::MAX).then_some(next)
+                    });
+                    for candidate in candidates {
                         let row = candidate / 2;
                         if used[row] || self.kinds[row] != self.kinds[seed]
                             || self.tags.is_some_and(|t| t[row] != t[seed])
@@ -93,6 +109,29 @@ impl Lines<'_> {
     }
 }
 
+fn layer_ids(py: Python<'_>, tags: PyReadonlyArray1<'_, Py<PyAny>>) -> PyResult<Vec<i64>> {
+    let ids = PyDict::new(py);
+    let mut previous = std::ptr::null_mut();
+    let mut id = 0;
+    let tags = tags.as_array();
+    let mut codes = Vec::with_capacity(tags.len());
+    for tag in tags {
+        if tag.as_ptr() != previous {
+            let key = tag.bind(py);
+            id = if let Some(value) = ids.get_item(key)? {
+                value.extract()?
+            } else {
+                let index = ids.len() as i64;
+                ids.set_item(key, index)?;
+                index
+            };
+            previous = tag.as_ptr();
+        }
+        codes.push(id);
+    }
+    Ok(codes)
+}
+
 /// Rows [seed segment, first endpoint, last endpoint] of merged line runs.
 /// Endpoint indices address the flattened input endpoints, so no coordinates
 /// are recomputed. Cell order and insertion order break ties as in Python.
@@ -103,12 +142,13 @@ pub fn merge_collinear<'py>(
     world: PyReadonlyArray3<'_, f64>,
     kinds: PyReadonlyArray1<'_, i8>,
     tol: f64,
-    tags: Option<PyReadonlyArray1<'_, i64>>,
+    tags: Option<PyReadonlyArray1<'_, Py<PyAny>>>,
     progress: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyArray2<usize>>> {
     let kinds = kinds.as_slice()?;
     let n = kinds.len();
-    let tags = tags.as_ref().map(|a| a.as_slice()).transpose()?;
+    let tags = tags.map(|a| layer_ids(py, a)).transpose()?;
+    let tags = tags.as_deref();
     if segments.as_array().shape() != [n, 4] || world.as_array().shape() != [n, 2, 3]
         || tags.is_some_and(|a| a.len() != n) || !tol.is_finite() || tol <= 0.0
     {
@@ -126,7 +166,8 @@ pub fn merge_collinear<'py>(
     };
     let output = py.detach(|| -> PyResult<Vec<usize>> {
         let mut lines = Lines {
-            screen, world, kinds, tags, cells: HashMap::with_capacity(n),
+            screen, world, kinds, tags, cells: LineMap::with_capacity_and_hasher(n, Default::default()),
+            next_in_cell: vec![usize::MAX; screen.len()],
             tol, inv: 1.0 / tol,
         };
         for i in 0..n {
@@ -136,7 +177,7 @@ pub fn merge_collinear<'py>(
                 if !x.is_finite() || !y.is_finite() {
                     return Err(PyValueError::new_err("Non-finite hidden-line endpoint"));
                 }
-                lines.cells.entry([cell_key(x), cell_key(y)]).or_default().push(j);
+                lines.insert_endpoint(x, y, j);
             }
         }
         let mut used = vec![false; n];
