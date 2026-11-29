@@ -863,6 +863,44 @@ class InstancingMixin:
         boxes, supported = kernel(np.asarray(bounds, dtype=np.float32), matrices)
         return local_frames, boxes.tolist(), supported.tolist()
 
+    def _batch_pool_boxes(self, groups, rows, codes, protos, matrices, matrix_data):
+        """World bounds for newly added pool rows, in their placement order."""
+        from core import _native
+        import numpy as np
+
+        kernel = _native.qt_world_boxes()
+        if kernel is None:
+            return None
+        unknown = (np.nan,) * 6
+        local = {}
+        bounds = []
+        for i in rows:
+            code = codes[i]
+            if code not in local:
+                mesh, paint, _mirrored = protos[code]
+                base = self._proto_base_chunk(mesh, paint)
+                box = base.get("bbox")
+                local[code] = (base.get("uid"), base.get("rev"),
+                               box[0] + box[1] if box else unknown)
+            bounds.append(local[code][2] if type(groups[i].xform) is QMatrix4x4
+                          else unknown)
+        boxes, supported = kernel(np.asarray(bounds, dtype=np.float32), matrices)
+        cache = getattr(self, "_placement_frames", None)
+        if cache is None or len(cache) + len(rows) > 4 * max(64, len(groups)):
+            cache = self._placement_frames = {}
+        result = []
+        for i, data, vec, ok in zip(rows, matrix_data, boxes.tolist(), supported.tolist()):
+            g = groups[i]
+            if not ok:
+                result.append(self._placement_bbox(g))
+                continue
+            uid, rev, _ = local[codes[i]]
+            box = tuple(vec[:3]), tuple(vec[3:])
+            inv, invertible = g.xform.inverted()
+            cache[id(g)] = ((uid, rev, data), (box, inv if invertible else None))
+            result.append(box)
+        return result
+
     def _front_face(self, mirrored: bool) -> None:
         """Clockwise front faces for a MIRRORED batch — the mirror flips the
         winding of every prototype triangle, and GL decides front and back
@@ -1015,9 +1053,17 @@ class InstancingMixin:
             o_pk = [(id(m), _material_sig(p), mir) for m, p, mir in o_protos]
             o_live: dict = {}
         placements = self._placements()
+        # The static pass already checked these same placements this frame.
+        static = getattr(self, "_static_groups_memo", None)
+        classified = (not row and static is not None and len(static) > 4
+                      and static[4] is not None
+                      and static[0] == key[0] and static[2] is self.scene.mesh
+                      and static[1] == tuple(map(id, placements)))
+        if classified:
+            placements = static[4]
         top_of = self._placement_top
         groups: list = []
-        boxes: list = []                  # a box, or the old row's index
+        source_rows: list = []            # the old row's index, or -1
         codes: list = []
         protos: list = []                 # code → (mesh, paint, mirrored)
         code_of: dict = {}
@@ -1048,15 +1094,14 @@ class InstancingMixin:
                     c = code_of[pk] = len(protos)
                     protos.append(o_protos[int(o_codes[i])])
                 groups.append(g)
-                boxes.append(i)
+                source_rows.append(i)
                 codes.append(c)
                 continue
-            if not self.scene.entity_visible(g):
-                continue
-            if not self._instanced_eligible(g):
+            if not classified and (not self.scene.entity_visible(g)
+                                   or not self._instanced_eligible(g)):
                 continue
             groups.append(g)
-            boxes.append(self._placement_bbox(g))
+            source_rows.append(-1)
             # Which pool (prototype, container paint, mirror) it draws
             # in, and its matrix: fixed while the placements are, so
             # not worked out again per frame (#158: 21 406 placements).
@@ -1072,10 +1117,8 @@ class InstancingMixin:
         lo = np.empty((n, 3), dtype=np.float64)
         hi = np.empty((n, 3), dtype=np.float64)
         mats = np.empty((n, 16), dtype=np.float32)
-        new_rows = []
         if row:
-            src = np.fromiter((b if type(b) is int else -1 for b in boxes),
-                              np.int64, count=n)
+            src = np.asarray(source_rows, dtype=np.int64)
             old_at = np.flatnonzero(src >= 0)
             lo[old_at] = o_lo[src[old_at]]
             hi[old_at] = o_hi[src[old_at]]
@@ -1083,13 +1126,20 @@ class InstancingMixin:
             new_rows = np.flatnonzero(src < 0).tolist()
         else:
             new_rows = range(n)
-        for j in new_rows:
-            # Boxless chunks (unknown extents) always draw: give them an
-            # infinite box so the vectorised test keeps them.
-            b = boxes[j]
-            lo[j] = b[0] if b else (-np.inf,) * 3
-            hi[j] = b[1] if b else (np.inf,) * 3
-            mats[j] = groups[j].xform.data()
+        if new_rows:
+            data = [tuple(groups[j].xform.data()) for j in new_rows]
+            matrices = np.asarray(data, dtype=np.float32)
+            mats[new_rows] = matrices
+            boxes = None
+            if (len(new_rows) >= 64 and
+                    getattr(self, "_can_prepare_placement_frames", lambda: False)()):
+                boxes = self._batch_pool_boxes(groups, new_rows, codes, protos,
+                                               matrices, data)
+            if boxes is None:
+                boxes = [self._placement_bbox(groups[j]) for j in new_rows]
+            # Unknown extents always draw.
+            lo[new_rows] = [b[0] if b else (-np.inf,) * 3 for b in boxes]
+            hi[new_rows] = [b[1] if b else (np.inf,) * 3 for b in boxes]
         codes_a = np.asarray(codes, dtype=np.int64)
         by_code = np.argsort(codes_a, kind="stable")
         # Gather the visible placement objects by array index when batching.

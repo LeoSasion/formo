@@ -347,9 +347,13 @@ class ChunkCacheMixin:
             # closed too (~0.12 s each way on the plant of #158).
             out = self._refilter(memo[0], memo[3], groups, static, memo[1],
                                  ctx=memo[2] is not self.scene.mesh)
+        instanced = None
         if out is None:
-            out = [g for g in groups if static(g)]
-        self._static_groups_memo = (epoch, ids, self.scene.mesh, out)
+            out, instanced = [], []
+            for g in groups:
+                if self.scene.entity_visible(g) and not getattr(g, "billboard", False):
+                    (instanced if self._instanced_eligible(g) else out).append(g)
+        self._static_groups_memo = (epoch, ids, self.scene.mesh, out, instanced)
         return out
 
     #: Past this many objects gone, or this many bytes of their zeros in

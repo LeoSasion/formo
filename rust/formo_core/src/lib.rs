@@ -666,12 +666,24 @@ fn qt_world_box(local: &[f32; 6], m: &[f32; 16]) -> Option<[f32; 6]> {
             // Float operations are monotone along each signed coefficient.
             // Keep QVector3D's float32 order at the extremal corners.
             let value = |i: usize| local[i + 3 * (high ^ usize::from(coeff[i] < 0.0))];
-            bounds[axis + 3 * high] =
+            let bound =
                 value(0) * coeff[0] + value(1) * coeff[1] + value(2) * coeff[2] + m[axis + 12];
+            if !bound.is_finite() {
+                return None;
+            }
+            // Qt's matrix fast paths and tied corners can change the sign
+            // of zero. An untranslated, positively scaled, nonnegative
+            // axis gives +0 in every path, including rotations around it.
+            if bound == 0.0 && !(m[axis + 12].to_bits() == 0 && coeff[axis] > 0.0
+                && !local[axis].is_sign_negative() && !local[axis + 3].is_sign_negative()
+                && coeff.iter().enumerate().all(|(i, &v)| i == axis || v == 0.0))
+            {
+                return None;
+            }
+            bounds[axis + 3 * high] = bound;
         }
     }
-    // Qt's fast matrix modes and Python's first tied corner can affect zero signs.
-    bounds.iter().all(|v| v.is_finite() && *v != 0.0).then_some(bounds)
+    Some(bounds)
 }
 
 /// Float32 local and world box rows are lx,ly,lz,hx,hy,hz. Matrices are

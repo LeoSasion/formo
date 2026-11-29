@@ -89,6 +89,37 @@ def test_batches_are_the_walks():
         win.close()
 
 
+def test_full_static_pass_supplies_the_same_instance_pool(monkeypatch):
+    from views.main_window import MainWindow
+
+    win = MainWindow()
+    try:
+        vp = win.viewport
+        _scene(win, random.Random(15))
+        groups = vp.scene.groups
+        groups[0].hidden = True
+        groups[1].billboard = True
+        groups[2].material = {"opacity": 0.25}
+        groups[3].xform = None
+        placements = vp._placements()
+        key = (vp._placements_epoch(), id(vp.scene.mesh))
+        expected = vp._inst_pool_build(key)
+        assert groups[3] in vp._static_draw_groups(placements)
+
+        def repeated_eligibility(_group):
+            raise AssertionError("the static pass already classified these placements")
+
+        monkeypatch.setattr(vp, "_instanced_eligible", repeated_eligibility)
+        actual = vp._inst_pool_build(key)
+        assert actual[1].tolist() == expected[1].tolist()
+        assert actual[5] == expected[5]
+        for column in (2, 3, 4, 6, 7):
+            assert actual[column].tobytes() == expected[column].tobytes()
+    finally:
+        win._saved_version = win.viewport.scene.version
+        win.close()
+
+
 def test_batch_order_tracks_the_first_visible_placement_after_a_move():
     from views.main_window import MainWindow
 

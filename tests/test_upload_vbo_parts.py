@@ -63,6 +63,26 @@ def test_a_shorter_part_sends_from_it_on():
     assert vbo.sent == 64 * 14
 
 
+def test_large_initial_parts_write_at_their_offsets():
+    vp = SimpleNamespace(_vbo_parts={})
+    vbo = FakeVBO()
+    parts = [b"a" * (4 << 20), b"", b"b" * (4 << 20), b"tail"]
+    writes = []
+    write = vbo.write
+
+    def record(offset, raw, n):
+        writes.append((offset, raw is parts[0] or raw is parts[2] or raw is parts[3]))
+        write(offset, raw, n)
+
+    vbo.write = record
+    _up(vp, vbo, parts)
+    assert writes == [(0, True), (4 << 20, True), (8 << 20, True)]
+    writes.clear()
+    parts[3] = b"last"
+    _up(vp, vbo, parts)
+    assert writes == [(8 << 20, True)]
+
+
 def test_random_sequences_always_read_as_the_parts():
     rng = random.Random(5)
     vp = SimpleNamespace(_vbo_parts={})
