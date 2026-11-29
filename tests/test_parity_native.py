@@ -201,15 +201,54 @@ def _solid_mesh(rng):
 def test_orient_outward_same_result(monkeypatch, seed):
     results = []
     production = orient.ray_parity_outside
+    production_batch = orient._face_side_states
+
+    def reference_batch(faces, boundary, seed, packed, comp_idx, fidx, all_tris, _cache):
+        rng = random.Random(seed)
+        probes = {}
+        active = np.isin(packed.face_idx, [fidx[f] for f in boundary])
+        comps = comp_idx[packed.face_idx]
+        return [orient._face_side_state(f, boundary, rng, packed=packed,
+                    mask=active & (comps == comp_idx[fidx[f]]), skip=fidx[f],
+                    probes=probes, all_tris=all_tris) for f in faces]
+
     for use in (False, True):
         m = _solid_mesh(random.Random(seed))
         monkeypatch.setattr(orient, "ray_parity_outside",
                             production if use else _reference_outside)
+        monkeypatch.setattr(orient, "_face_side_states",
+                            production_batch if use else reference_batch)
         flipped = orient.orient_outward(m)
         results.append((sorted(m.faces.index(f) for f in flipped),
                         [f.interior for f in m.faces],
                         [[v.toTuple() for v in f.vertices] for f in m.faces]))
     assert results[0] == results[1]
+
+
+def test_ordered_batch_preserves_the_draws_for_front_back_and_skipped_probes():
+    def slab(z):
+        return [(QVector3D(-4, -4, z), QVector3D(4, -4, z), QVector3D(0, 4, z))]
+
+    packed = orient._pack_lists([[], slab(1), slab(-1), []])
+    index = _native.native.OrientationTris(packed.a, packed.e1, packed.e2,
+                                         packed.face_idx, [0, 0, 0, 3])
+    probes = [(0, (0, 0, 0), (0, 0, 0)), (3, (0, 0, 1), (0, 0, 0)),
+              (0, (0, 0, 1), (0, 0, 0)), (0, (0, 0, 1), (0, 0, 2))]
+    # One front and back for the interior probe, then a front outside.
+    rng = random.Random(31)
+    expected = [tuple(rng.random() for _ in range(12)) for _ in range(4)]
+    seen = []
+
+    def rays(normal, draws):
+        seen.append(tuple(draws))
+        return orient._qt_jittered_rays(normal, draws)
+
+    actual = index.classify(probes, np.ones(4, dtype=bool),
+                            random.Random(31).randbytes(192 * len(probes)),
+                            orient._JITTER, None, rays)
+    assert actual == [None, "outward", "interior", "outward"]
+    # The empty component also consumes its front draws, without casting rays.
+    assert seen == expected[1:]
 
 
 def test_rays_starting_on_and_just_off_a_face():

@@ -83,11 +83,26 @@ def test_a_misread_flip_through_an_open_mesh_is_taken_back(monkeypatch):
     victim.attrs = {"color": [200, 10, 10, 255]}
     loop = list(victim.loop)
     real = orient._face_side_state
+    batch = orient._face_side_states
+    misreads = []
 
     def misread(f, *a, **k):
-        return "inward" if f is victim else real(f, *a, **k)
+        if f is victim:
+            misreads.append(f)
+            return "inward"
+        return real(f, *a, **k)
+
+    def misread_batch(faces, *a, **k):
+        states = batch(faces, *a, **k)
+        for i, face in enumerate(faces):
+            if face is victim:
+                states[i] = "inward"
+                misreads.append(face)
+        return states
 
     monkeypatch.setattr(orient, "_face_side_state", misread)
+    monkeypatch.setattr(orient, "_face_side_states", misread_batch)
     assert orient.orient_outward(scene.mesh, only=[victim]) == []
+    assert misreads
     assert victim.loop == loop
     assert victim.attrs == {"color": [200, 10, 10, 255]}

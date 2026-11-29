@@ -23,6 +23,33 @@ def V(x: float, y: float, z: float = 0.0) -> QVector3D:
     return QVector3D(float(x), float(y), float(z))
 
 
+def test_segment_index_matches_outer_loop_keys_and_append_order():
+    from itertools import product
+
+    import numpy as np
+
+    from core._native import native
+    from core.topology import _KEY_DECIMALS, _key, _loop_edges
+
+    a, b, c = V(0.03125, -0.0), V(-0.09375, 5), V(3.0e35, 0)
+    d, e = V(0.0312, 0), V(-0.0938, 5)
+    initial = [[a, b, c, b], [], [e, d, V(0, 8)]]
+    appended = [d, b, a, V(0, -1)]
+    starts = [0]
+    for loop in initial:
+        starts.append(starts[-1] + len(loop))
+    coords = np.asarray([p.toTuple() for loop in initial for p in loop], dtype=np.float32)
+    index = native.SegmentFaces(coords, starts, _KEY_DECIMALS)
+    index.insert(len(initial), [p.toTuple() for p in appended])
+    reference = {}
+    for row, loop in enumerate([*initial, appended]):
+        for edge in _loop_edges(loop):
+            reference.setdefault(edge, []).append(row)
+    for p, q in product([a, b, c, d, e, appended[-1]], repeat=2):
+        key = frozenset((_key(p), _key(q)))
+        assert index.faces(p.toTuple(), q.toTuple()) == reference.get(key, [])
+
+
 def _offset_ring():
     """A 4×4 face offset outward by 0.5, built the way OffsetTool._commit
     builds it: a ring (offset loop, original as its hole) + the original

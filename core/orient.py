@@ -448,15 +448,57 @@ def ray_parity_outside(origin: QVector3D, direction: QVector3D,
     if hypot is not None:
         return index.outside_jittered(origin.toTuple(), direction.toTuple(),
                                       draws, _JITTER, hypot, mask, skip)
-    # Qt supplies the vector arithmetic on builds with a different hypot.
-    # Both paths use the same Rust intersection and voting kernel.
-    n = direction.normalized()
+    return index.outside(origin.toTuple(), _qt_jittered_rays(direction.toTuple(), draws),
+                         mask, skip)
+
+
+def _qt_jittered_rays(direction, draws):
+    """Supply the ray coordinates when this Qt's vector math differs."""
+    n = QVector3D(*direction).normalized()
     u, v = _basis(n)
     offsets = [-_JITTER + (2 * _JITTER) * draw for draw in draws]
     rays = [n.toTuple()]
     rays.extend((n + u * offsets[i] + v * offsets[i + 1]).normalized().toTuple()
                 for i in range(0, len(offsets), 2))
-    return index.outside(origin.toTuple(), rays, mask, skip)
+    return rays
+
+
+def _face_side_states(faces, boundary, seed, packed, comp_idx, fidx, all_tris, cache):
+    """One ordered Rust query for a round of the orientation pass."""
+    import numpy as np
+    from core._native import native, qt_hypot
+
+    if not faces:
+        return []
+    index = cache.get("index")
+    if index is None:
+        index = cache["index"] = native.OrientationTris(
+            packed.a, packed.e1, packed.e2, packed.face_idx, comp_idx.tolist())
+        cache["probes"] = {}
+    known = cache["probes"]
+    hypot = qt_hypot()
+    probes = []
+    for face in faces:
+        row = known.get(face)
+        if row is None:
+            tris = all_tris[face]
+            probe = tris.probe if isinstance(tris, _FaceTriangles) else None
+            if probe is not None and (probe[2] or not tris):
+                normal, point, _inside = probe
+            else:
+                normal_vec, point_vec = _face_probe(face, tris)
+                normal = ((0.0, 0.0, 0.0) if hypot is None and normal_vec.length() < 1e-9
+                          else normal_vec.toTuple())
+                point = point_vec.toTuple()
+            row = known[face] = (fidx[face], normal, point)
+        probes.append(row)
+    active = np.zeros(len(fidx), dtype=bool)
+    active[[fidx[f] for f in boundary]] = True
+    # A seeded stream for the whole round. Each side uses twelve doubles,
+    # two 32-bit words per double, and only an inside front takes the second side.
+    words = random.Random(seed).randbytes(len(probes) * len(_RAY_DRAWS) * 2 * 8)
+    return index.classify(probes, active, words, _JITTER, hypot,
+                          _qt_jittered_rays if hypot is None else None)
 
 
 def _face_side_state(face, tris_by_face: dict, rng: random.Random,
@@ -676,12 +718,6 @@ def orient_outward(mesh, seed: int = 12345, only=None, _ctx=None) -> list:
     if comp_of is None:
         comp_of = _face_components(mesh)
     comp_idx = np.asarray([comp_of[f] for f in faces], dtype=np.int64)
-    row_comp = (comp_idx[packed.face_idx] if len(packed.face_idx)
-                else np.zeros(0, dtype=np.int64))
-    comp_rows = _component_triangle_rows(comp_idx, row_comp)
-    sub = {c: _PackedTris(packed.a[r], packed.e1[r], packed.e2[r],
-                          packed.face_idx[r])
-           for c, r in comp_rows.items()}
 
     # Faces this call decides. Out-of-scope faces stay in ``boundary`` (so the
     # in-scope components' masks are built the same way) but are never queried
@@ -715,8 +751,13 @@ def orient_outward(mesh, seed: int = 12345, only=None, _ctx=None) -> list:
     boundary = {f: t for f, t in all_tris.items() if f not in seeds}
     mesh_closed = is_closed(mesh)
     shells = _coherent_shells(scope, comp_of) if scope else set()
+    sub = {}
+    if shells:
+        comp_rows = _component_triangle_rows(comp_idx, comp_idx[packed.face_idx])
+        sub = {c: _PackedTris(packed.a[r], packed.e1[r], packed.e2[r], packed.face_idx[r])
+               for c, r in comp_rows.items() if c in shells}
     read = dict(comp_of=comp_of, all_tris=all_tris, fidx=fidx,
-                packed=packed, comp_rows=comp_rows, sub=sub, scope=scope,
+                packed=packed, comp_idx=comp_idx, sub=sub, scope=scope, ray_cache={},
                 boundary=boundary, mesh_closed=mesh_closed, shells=shells)
     if _ctx is not None and only is not None and len(only) == 1:
         for f in comp_of:
@@ -725,24 +766,18 @@ def orient_outward(mesh, seed: int = 12345, only=None, _ctx=None) -> list:
 
 
 def _orient_scoped(mesh, seed, only, _ctx, comp_of, all_tris, fidx, packed,
-                   comp_rows, sub, scope, boundary, mesh_closed,
-                   shells) -> list:
+                   comp_idx, sub, scope, boundary, mesh_closed,
+                   shells, ray_cache) -> list:
     """The deciding half of :func:`orient_outward`, from what it read of
     the mesh. ``_ctx`` is emptied as soon as a face is turned: what was
     read no longer holds."""
     import numpy as np
 
-    def _boundary_base(boundary_set):
-        # ONE isin per round — rebuilding the boundary-id array and running
-        # isin over every packed triangle PER FACE repeated identical work
-        # F times per round (imported brick barbecue: the push click hung
-        # for minutes at 195% CPU; SIGUSR1 autopsy pinned np.isin here).
-        ids = np.fromiter((fidx[f] for f in boundary_set), dtype=np.int64,
-                          count=len(boundary_set))
-        base = np.isin(packed.face_idx, ids)
-        return {c: base[r] for c, r in comp_rows.items()}
-
     probes: dict = {}
+
+    def classify(faces):
+        return _face_side_states(faces, boundary, seed, packed, comp_idx, fidx,
+                                 all_tris, ray_cache)
 
     # A closed skin wound one way is decided by a few of its faces, not by
     # every one: its faces can only all look out or all look in, so the
@@ -756,7 +791,7 @@ def _orient_scoped(mesh, seed, only, _ctx, comp_of, all_tris, fidx, packed,
             if comp_of[f] in shells:
                 by_comp.setdefault(comp_of[f], []).append(f)
         asked_first = set(only) if only is not None else set()
-        all_true = {c: np.ones(len(comp_rows[c]), dtype=bool) for c in by_comp}
+        all_true = {c: np.ones(len(sub[c].face_idx), dtype=bool) for c in by_comp}
         decided = set()
         for c, members in by_comp.items():
             verdict = _shell_verdict(
@@ -782,16 +817,9 @@ def _orient_scoped(mesh, seed, only, _ctx, comp_of, all_tris, fidx, packed,
 
     to_flip = None
     for _ in range(4):
-        rng = random.Random(seed)
-        base_by_comp = _boundary_base(set(boundary))
         interior_now = set()
         inward_now = []
-        for f in scope:
-            c = comp_of[f]
-            sp = sub[c]
-            state = _face_side_state(
-                f, boundary, rng, packed=sp, mask=base_by_comp[c],
-                skip=fidx[f], probes=probes, all_tris=all_tris)
+        for f, state in zip(scope, classify(scope), strict=True):
             if state == "interior":
                 interior_now.add(f)
             elif state == "inward":
@@ -844,17 +872,9 @@ def _orient_scoped(mesh, seed, only, _ctx, comp_of, all_tris, fidx, packed,
         if not scope:
             return shell_flips
     if to_flip is None:
-        rng = random.Random(seed)
-        base_by_comp = _boundary_base(set(boundary))
-        to_flip = []
-        for f in scope:
-            if f not in boundary:
-                continue
-            c = comp_of[f]
-            if _face_side_state(f, boundary, rng, packed=sub[c],
-                                mask=base_by_comp[c], skip=fidx[f],
-                                probes=probes, all_tris=all_tris) == "inward":
-                to_flip.append(f)
+        faces = [f for f in scope if f in boundary]
+        to_flip = [f for f, state in zip(faces, classify(faces), strict=True)
+                   if state == "inward"]
     # Through an open mesh (the scoped path above) the flips are checked
     # before they stay: a solid whose shared edges disagree MORE after the
     # flips than before was misread by the parity rays, and keeps the

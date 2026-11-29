@@ -643,21 +643,31 @@ class EraseSelectionCommand(Command):
         # Built on the first cascade that reads it, from the faces there are
         # then (a merge before it is already among them): a line that only
         # reunites two faces never needs it.
-        seg_box: list = []
+        seg_index = None
+        indexed_faces = []
 
-        def _seg_faces() -> dict:
-            if not seg_box:
-                idx: dict = {}
-                for f in m.faces:
-                    for ek in _loop_edges(f.vertices):
-                        idx.setdefault(ek, []).append(f)
-                seg_box.append(idx)
-            return seg_box[0]
+        def _seg_faces(edge) -> list:
+            nonlocal seg_index, indexed_faces
+            if seg_index is None:
+                import numpy as np
+                from core._native import native
+                from core.topology import _KEY_DECIMALS
+
+                indexed_faces = list(m.faces)
+                starts = [0]
+                for f in indexed_faces:
+                    starts.append(starts[-1] + len(f.loop))
+                corners = np.fromiter(
+                    (c for f in indexed_faces for v in f.loop for c in v.position.toTuple()),
+                    dtype=np.float32, count=3 * starts[-1]).reshape(-1, 3)
+                seg_index = native.SegmentFaces(corners, starts, _KEY_DECIMALS)
+            ids = seg_index.faces(edge.v0.position.toTuple(), edge.v1.position.toTuple())
+            return [indexed_faces[i] for i in ids]
 
         def _index_face(f) -> None:
-            if seg_box:
-                for ek in _loop_edges(f.vertices):
-                    seg_box[0].setdefault(ek, []).append(f)
+            if seg_index is not None:
+                seg_index.insert(len(indexed_faces), [v.position.toTuple() for v in f.loop])
+                indexed_faces.append(f)
         dead_faces: set = set()
         rebuild_planes: list = []
         across: list = []
@@ -726,9 +736,7 @@ class EraseSelectionCommand(Command):
             if merged is None:
                 # Cascade: the edge and every face bounding it (a face can't
                 # outlive a bounding edge) go away.
-                ekey = frozenset((_key(edge.v0.position), _key(edge.v1.position)))
-                dying = [f for f in _seg_faces().get(ekey, ())
-                         if id(f) not in dead_faces]
+                dying = [f for f in _seg_faces(edge) if id(f) not in dead_faces]
                 # A hole is not a boundary the face dies with — the face
                 # CAN outlive a hole edge, as the same face with the
                 # opening filled in. Erasing one edge of a hole (an offset

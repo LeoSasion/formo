@@ -151,6 +151,10 @@ impl Tris {
         self.a.len()
     }
 
+    pub(crate) fn face_mask(&self, boundary: &[bool]) -> Vec<bool> {
+        self.face.iter().map(|&i| boundary[i as usize]).collect()
+    }
+
     #[inline]
     fn hits_box(n: &Node, o: [f64; 3], inv: [f64; 3]) -> bool {
         let mut tmin = f64::NEG_INFINITY;
@@ -172,49 +176,44 @@ impl Tris {
     /// Crossings ahead of `o` along each of `dirs`, counting only the
     /// triangles with `mask[i]` (all when `None`) and not of face `skip`.
     pub fn crossings(&self, o: [f64; 3], dirs: &[[f64; 3]], mask: Option<&[bool]>, skip: Option<i64>) -> Vec<i64> {
-        let mut out = Vec::with_capacity(dirs.len());
         let mut stack: Vec<u32> = Vec::with_capacity(64);
-        for &d in dirs {
-            let mut count = 0i64;
-            if self.nodes.is_empty() {
-                out.push(0);
+        dirs.iter().map(|&d| self.crossing_count(o, d, mask, skip, &mut stack)).collect()
+    }
+
+    fn crossing_count(&self, o: [f64; 3], d: [f64; 3], mask: Option<&[bool]>, skip: Option<i64>, stack: &mut Vec<u32>) -> i64 {
+        let mut count = 0;
+        if self.nodes.is_empty() {
+            return count;
+        }
+        let inv = d.map(|v| 1.0 / if v.abs() < 1e-30 { 1e-30 } else { v });
+        stack.clear();
+        stack.push(0);
+        while let Some(ni) = stack.pop() {
+            let n = &self.nodes[ni as usize];
+            if !Self::hits_box(n, o, inv) {
                 continue;
             }
-            let mut inv = [0.0; 3];
-            for k in 0..3 {
-                let dv = if d[k].abs() < 1e-30 { 1e-30 } else { d[k] };
-                inv[k] = 1.0 / dv;
+            if !n.leaf {
+                stack.push(n.left);
+                stack.push(n.left + 1);
+                continue;
             }
-            stack.clear();
-            stack.push(0);
-            while let Some(ni) = stack.pop() {
-                let n = &self.nodes[ni as usize];
-                if !Self::hits_box(n, o, inv) {
-                    continue;
-                }
-                if !n.leaf {
-                    stack.push(n.left);
-                    stack.push(n.left + 1);
-                    continue;
-                }
-                for &r in &self.order[n.start as usize..n.end as usize] {
-                    let r = r as usize;
-                    if let Some(m) = mask {
-                        if !m[r] {
-                            continue;
-                        }
-                    }
-                    if skip == Some(self.face[r]) {
+            for &r in &self.order[n.start as usize..n.end as usize] {
+                let r = r as usize;
+                if let Some(m) = mask {
+                    if !m[r] {
                         continue;
                     }
-                    if self.hit(r, o, d) {
-                        count += 1;
-                    }
+                }
+                if skip == Some(self.face[r]) {
+                    continue;
+                }
+                if self.hit(r, o, d) {
+                    count += 1;
                 }
             }
-            out.push(count);
         }
-        out
+        count
     }
 
     pub fn outside(&self, origin: [f64; 3], dirs: &[[f64; 3]], mask: Option<&[bool]>, skip: Option<i64>) -> Option<bool> {
@@ -225,6 +224,20 @@ impl Tris {
             std::cmp::Ordering::Greater => Some(true),
             std::cmp::Ordering::Less => Some(false),
         }
+    }
+
+    pub(crate) fn outside_with_stack(&self, origin: [f64; 3], dirs: &[[f64; 3]],
+                                      mask: Option<&[bool]>, skip: Option<i64>,
+                                      stack: &mut Vec<u32>) -> Option<bool> {
+        let mut votes = [0; 2];
+        for &d in dirs {
+            let odd = (self.crossing_count(origin, d, mask, skip, stack) & 1) as usize;
+            votes[odd] += 1;
+            if votes[odd] > dirs.len() / 2 {
+                return Some(odd == 0);
+            }
+        }
+        None
     }
 
     /// The exact intersection test for one triangle and one ray.
