@@ -11,7 +11,7 @@ Destroying them per test was tried (08-10) and turned up Qt/Python
 lifetime crashes file by file; batches bound the memory without changing
 what the tests do. A batch that crashes counts as a failure, by name.
 
-    scripts/pytest_batches.py [-m 'not slow'] [--batches 6] [tests]
+    scripts/pytest_batches.py [-m 'not slow'] [--batches 6] [--shard INDEX] [tests]
 """
 from __future__ import annotations
 
@@ -39,6 +39,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("-m", dest="marker", default=None)
     ap.add_argument("--batches", type=int, default=6)
+    ap.add_argument("--shard", type=int,
+                    help="Run one zero-based batch and its share of theme tests")
     ap.add_argument("path", nargs="?", default="tests")
     args = ap.parse_args()
 
@@ -54,8 +56,13 @@ def main() -> int:
     themed = [f for f in files if _switches_theme(f)]
     files = [f for f in files if f not in themed]
     n = max(1, min(args.batches, len(files)))
+    if args.shard is not None and not 0 <= args.shard < n:
+        ap.error(f"--shard must be between 0 and {n - 1}")
+    indices = range(n) if args.shard is None else (args.shard,)
+    if args.shard is not None:
+        themed = themed[args.shard::n]
     chunks = [[f] for f in themed]
-    chunks += [files[i::n] for i in range(n)]   # interleaved: even weights
+    chunks += [files[i::n] for i in indices]   # interleaved: even weights
     n = len(chunks)
     totals: dict[str, int] = {}
     crashed = []

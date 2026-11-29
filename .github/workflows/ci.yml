@@ -30,13 +30,17 @@ permissions:
 
 jobs:
   tests:
-    name: pytest (not slow)
+    name: pytest (not slow, shard ${{ matrix.shard }})
     # In the private development repository Actions minutes are counted, and a
     # push to main has already passed both suites locally before it went up:
     # there the gate runs on pull requests (and by hand) only. The public
     # repository keeps every trigger — its minutes are free.
     if: github.event_name != 'push' || !github.event.repository.private
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - uses: actions/checkout@v4
 
@@ -89,7 +93,9 @@ jobs:
         # scripts/pytest_batches.py).
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python scripts/pytest_batches.py -m "not slow" tests
+        # Run the same set across independent jobs so a runner shutdown cannot
+        # terminate the entire Linux suite in the middle of one long job.
+        run: python scripts/pytest_batches.py -m "not slow" --batches 12 --shard ${{ matrix.shard }} tests
 
   macos-accessibility:
     name: Cocoa accessibility (${{ matrix.runner }})
