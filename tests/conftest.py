@@ -131,6 +131,14 @@ def _world_drawing_axes():
     axes.sync(None)
 
 
+@pytest.fixture(autouse=True)
+def _finish_thread_pool_tasks(monkeypatch):
+    """Drain Qt worker jobs while the test's stubs are still installed."""
+    yield
+    from PySide6.QtCore import QThreadPool
+    assert QThreadPool.globalInstance().waitForDone(30000)
+
+
 _exit_status = [0]
 
 

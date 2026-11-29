@@ -371,6 +371,10 @@ def test_first_show_refreshes_catalog_without_manual_refresh(
     dialog = dialog_module.ExtensionManagerDialog()
     try:
         dialog.show()
+        assert dialog._initial_load_timer.isActive()
+        dialog.hide()
+        assert not dialog._initial_load_timer.isActive()
+        dialog.show()
         loop = QEventLoop()
         timer = QTimer()
         timer.setInterval(10)
