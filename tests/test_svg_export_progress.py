@@ -122,8 +122,21 @@ def test_every_stretch_of_the_work_is_heard(monkeypatch):
     # And the hidden lines drawn over them (8.7 s of the plaza's export
     # after the faces, with nothing said).
     from core.hlr import hlr_drawing
+    native = _native.require()
+    merge = native.merge_collinear
     heard.clear()
-    with P.reporting(lambda done: None):
+    reports = []
+
+    def check_merge(*args):
+        before = len(reports)
+        result = merge(*args)
+        assert len(reports) > before
+        heard.append("_merge_collinear")
+        return result
+
+    monkeypatch.setattr(P, "REPORT_EVERY", 0.0)
+    monkeypatch.setattr(native, "merge_collinear", check_merge)
+    with P.reporting(reports.append):
         hlr_drawing(scene, cam)
     assert {"eat_mesh", "_merge_collinear"} <= set(heard)
 

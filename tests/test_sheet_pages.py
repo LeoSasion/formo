@@ -104,9 +104,8 @@ def _drag_tab(tabs, src: int, to_x: int) -> None:
     start = tabs.tabRect(src).center()
     QTest.mousePress(tabs, Qt.LeftButton, Qt.NoModifier, start)
     x = start.x()
-    step = 6 if to_x > x else -6
-    while (to_x - x) * step > 0:
-        x += step
+    while x != to_x:
+        x += max(-6, min(6, to_x - x))
         QTest.mouseMove(tabs, QPoint(x, start.y()))
         _app.processEvents()
     QTest.mouseRelease(tabs, Qt.LeftButton, Qt.NoModifier,
@@ -122,7 +121,7 @@ def test_dragging_a_sheet_tab_reorders_the_sheets_with_undo(composer):
     version = scene.version
     before_win = composer._window._saved_version
     # «A» (tab 1) dragged past «C»: B C A D.
-    _drag_tab(tabs, 1, tabs.tabRect(3).right() - 2)
+    _drag_tab(tabs, 1, tabs.tabRect(3).center().x())
     assert _order(composer) == ["B", "C", "A", "D"]
     assert tabs.names() == ["Model", "B", "C", "A", "D"]
     assert composer.comp.name == "A"                  # still the sheet open

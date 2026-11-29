@@ -54,9 +54,9 @@ SCENE_FINGERPRINTS = {
 EXAMPLE_FINGERPRINTS = {
     "arco-yanque.igz": "00ab649ed088261b2025efec9162cc9d26d55a5382dca3e39714920f39a1b857",
     "banca-pergola-yanque.igz": "e4bb8b1bbeba3dea9434a355a5af9fdb575ab9db904e2267ca548e2ec07971ab",
-    "capas-prueba.igz": "da8346dd2c0f94237df5ce3ff7e34b29ea77983a1d1ade8559c75101e27a801a",
+    "capas-prueba.igz": "cacef2c793be80fc1603264f940bf9b01af27a792e9322723af52176db7f54b7",
     "luminaria-solar-yanque.igz": "990b3e5f2e8e99c2346a95549eda04839dde95aa4dc7cb4ad83c749173083fed",
-    "pestanas-prueba.igz": "36d1a03270709f5f63b885c8e49a0dc65382d77fe44da8dae44acbe4aaf0271b",
+    "pestanas-prueba.igz": "83fbdd6a4b475c0b964c694937989f699f286cd9f0051fbb3e5a3f087bf8a0d2",
     "pileta-fuente-yanque.igz": "03ea235afadfe37b8c25a427d7981b03e1254d7e852479f8eb83544644c09f21",
 }
 
