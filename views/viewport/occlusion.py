@@ -178,11 +178,12 @@ class OcclusionMixin:
             nearest = self._ray_hits(idx, origin, d, idx.ent_vis,
                                      reduce_global=True)
             return nearest is not None and nearest < dist - 1e-3
-        face_t = self._ray_hits(idx, origin, d, idx.ent_vis)
-        if face_t is None:
+        hits = self._ray_hits(idx, origin, d, idx.ent_vis, compact=True)
+        if hits is None:
             return False
+        _, face_t = hits
         import numpy as np
-        hit = np.isfinite(face_t) & (face_t < dist - 1e-3)
+        hit = face_t < dist - 1e-3
         if not hit.any():
             return False
         # An active cut removes what it hides, so a hit on the clipped-away

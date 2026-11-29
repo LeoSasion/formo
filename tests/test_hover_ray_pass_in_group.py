@@ -76,13 +76,14 @@ def _count_cursor_passes(monkeypatch, vp, px, py):
     real = Viewport._ray_hits
 
     def spy(self, idx, origin, direction, ent_mask, reduce_global=False,
-            reach=None, own=True):
+            reach=None, own=True, *, compact=False):
         ray = (origin.x(), origin.y(), origin.z(),
                direction.x(), direction.y(), direction.z())
         if ray in want and not reduce_global and ent_mask is not idx.ent_vis:
             calls.append(ent_mask)
         return real(self, idx, origin, direction, ent_mask,
-                    reduce_global=reduce_global, reach=reach, own=own)
+                    reduce_global=reduce_global, reach=reach, own=own,
+                    compact=compact)
 
     monkeypatch.setattr(Viewport, "_ray_hits", spy)
     # A fresh pointer: nothing kept from the hover before.

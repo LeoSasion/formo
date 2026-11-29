@@ -298,17 +298,47 @@ pub fn ray_tris<'py>(py: Python<'py>, o: (f64, f64, f64), d: (f64, f64, f64),
     Ok((PyArray1::from_vec(py, t), PyArray1::from_vec(py, hit)))
 }
 
+/// The nearest finite hit for each reached face, in entity order.
+#[pyclass]
+#[derive(Default)]
+pub struct RayFaceHits(Vec<(usize, f64)>);
+
+#[pymethods]
+impl RayFaceHits {
+    #[new]
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn take<'py>(&mut self, py: Python<'py>) -> (Bound<'py, PyArray1<i64>>, Bound<'py, PyArray1<f64>>) {
+        let mut hits = std::mem::take(&mut self.0);
+        hits.sort_unstable_by_key(|&(entity, _)| entity);
+        let mut rows = Vec::new();
+        let mut distances: Vec<f64> = Vec::new();
+        for (entity, t) in hits {
+            let row = entity as i64;
+            if rows.last() == Some(&row) {
+                let last = distances.last_mut().unwrap();
+                *last = last.min(t);
+            } else {
+                rows.push(row);
+                distances.push(t);
+            }
+        }
+        (PyArray1::from_vec(py, rows), PyArray1::from_vec(py, distances))
+    }
+}
+
 /// One pass of `Viewport._ray_hits`'s loop: `_moller_trumbore` over the
 /// rows of `(v0, e1, e2)` that `rows` or `ranges` name (all when neither,
 /// in that order: the row count picks `q @ d`'s mode as NumPy's would),
 /// the hits whose entity `te[row] + ent_off` passes `ent_mask`, and then
-/// `np.minimum.at(face_t, entity, t)` over them when `face_t` is given, or
-/// the least of `best` and their t when it is not. Returns that least (or
-/// `best` with `face_t`). A minimum takes no rounding, so the order the
-/// hits come in cannot change it.
+/// `np.minimum.at(face_t, entity, t)` over them when `face_t` is given,
+/// appends them to `compact` when supplied, or returns the least of `best`
+/// and their t. A minimum takes no rounding, so hit order cannot change it.
 #[pyfunction]
 #[pyo3(signature = (o, d, v0, e1, e2, te, ent_off, ent_mask, modes, rows=None, ranges=None,
-                    face_t=None, best=f64::INFINITY))]
+                    face_t=None, best=f64::INFINITY, compact=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn ray_face_min<'py>(py: Python<'py>, o: (f64, f64, f64), d: (f64, f64, f64),
                          v0: PyReadonlyArray2<'py, f64>, e1: PyReadonlyArray2<'py, f64>,
@@ -317,8 +347,12 @@ pub fn ray_face_min<'py>(py: Python<'py>, o: (f64, f64, f64), d: (f64, f64, f64)
                          modes: (u8, u8, u8, u8, u8),
                          rows: Option<PyReadonlyArray1<'py, i64>>,
                          ranges: Option<PyReadonlyArray2<'py, i64>>,
-                         face_t: Option<PyReadwriteArray1<'py, f64>>, best: f64)
+                         face_t: Option<PyReadwriteArray1<'py, f64>>, best: f64,
+                         compact: Option<PyRefMut<'py, RayFaceHits>>)
     -> PyResult<f64> {
+    if face_t.is_some() && compact.is_some() {
+        return Err(pyo3::exceptions::PyValueError::new_err("choose face_t or compact"));
+    }
     let m = Modes::of(modes)?;
     let tr = tris(&v0, &e1, &e2, rows, ranges)?;
     let te = te.as_array();
@@ -338,6 +372,10 @@ pub fn ray_face_min<'py>(py: Python<'py>, o: (f64, f64, f64), d: (f64, f64, f64)
         if hit && mask[e as usize] {
             hits.push((e as usize, t));
         }
+    }
+    if let Some(mut compact) = compact {
+        compact.0.extend(hits.into_iter().filter(|&(_, t)| t.is_finite()));
+        return Ok(best);
     }
     match face_t {
         Some(mut ft) => {

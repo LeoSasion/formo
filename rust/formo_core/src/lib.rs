@@ -96,6 +96,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(snap::snap_feet_near, m)?)?;
     m.add_function(wrap_pyfunction!(rays::ray_dot3_probe, m)?)?;
     m.add_function(wrap_pyfunction!(rays::ray_tris, m)?)?;
+    m.add_class::<rays::RayFaceHits>()?;
     m.add_function(wrap_pyfunction!(rays::ray_face_min, m)?)?;
     m.add_function(wrap_pyfunction!(nearest_within, m)?)?;
     m.add_function(wrap_pyfunction!(project_px, m)?)?;

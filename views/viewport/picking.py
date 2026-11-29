@@ -126,11 +126,13 @@ class PickingMixin:
                 mask = getattr(idx, "ent_infer", idx.ent_sel)
             else:
                 mask = idx.ent_vis
-            face_t = self._ray_hits(idx, o, d, mask, own=False)
-            if face_t is not None and len(face_t):
-                i = int(np.argmin(face_t))
-                if np.isfinite(face_t[i]):
-                    best_t = float(face_t[i])
+            hit = self._ray_hits(idx, o, d, mask, own=False, compact=True)
+            if hit is not None:
+                rows, distances = hit
+                if len(rows):
+                    nearest = int(np.argmin(distances))
+                    i = int(rows[nearest])
+                    best_t = float(distances[nearest])
                     pidx = getattr(idx, "ent_place_idx", None)
                     place = (idx.ent_placements[int(pidx[i])]
                              if pidx is not None and i < len(pidx)
@@ -1810,7 +1812,7 @@ class PickingMixin:
 
     def _ray_hits(self, idx, origin, direction, ent_mask,
                   reduce_global: bool = False, reach: float | None = None,
-                  own: bool = True):
+                  own: bool = True, *, compact: bool = False):
         """:meth:`_ray_hits_np`, through the native engine when its ray
         pass gives this NumPy's bits (:func:`_mt_native`): the same rows,
         the same per-entity minima, without the row gathers and the NumPy
@@ -1823,21 +1825,25 @@ class PickingMixin:
                 (idx.tri_v0, idx.tri_e1, idx.tri_e2)
                 if getattr(idx, "tri_v0", None) is not None else ())):
             return Viewport._ray_hits_np(self, idx, origin, direction,
-                                         ent_mask, reduce_global, reach, own)
+                                         ent_mask, reduce_global, reach, own,
+                                         compact=compact)
         try:
             got = Viewport._ray_hits_np(self, idx, origin, direction,
                                         ent_mask, reduce_global, reach, own,
-                                        nat=nat)
+                                        nat=nat, compact=compact)
         except (ValueError, TypeError):
             got = _MT_FAILED
         if got is not _MT_FAILED and _MT_SHADOW[0] <= 0:
             return got
         want = Viewport._ray_hits_np(self, idx, origin, direction, ent_mask,
-                                     reduce_global, reach, own)
+                                     reduce_global, reach, own, compact=compact)
         if got is not _MT_FAILED:
             if want is None or got is None or reduce_global:
                 same = (want is got if want is None or got is None
                         else _mt_same(np.float64(got), np.float64(want)))
+            elif compact:
+                same = (np.array_equal(got[0], want[0])
+                        and _mt_same(got[1], want[1]))
             else:
                 same = _mt_same(got, want)
             _mt_judge(same)
@@ -1845,10 +1851,11 @@ class PickingMixin:
 
     def _ray_hits_np(self, idx, origin, direction, ent_mask,
                      reduce_global: bool = False, reach: float | None = None,
-                     own: bool = True, nat=None):
+                     own: bool = True, nat=None, *, compact: bool = False):
         """Per-entity nearest ray parameter over the index triangles whose
         entity passes ``ent_mask``. Returns an (E,) array of t (``inf`` = no
-        hit), the single nearest t as a float when ``reduce_global``, or
+        hit), ``(rows, distances)`` of finite hits in entity order when
+        ``compact``, the single nearest t as a float when ``reduce_global``, or
         ``None`` when the index has no triangles. Same acceptance
         thresholds as :func:`_ray_triangle`.
 
@@ -1905,7 +1912,9 @@ class PickingMixin:
         d3 = (float(d[0]), float(d[1]), float(d[2]))
         lim = float("inf") if reach is None else float(reach)
         best = float("inf")
-        face_t = None if reduce_global else np.full(len(idx.entities), np.inf)
+        collect_hits = compact and nat is not None and not reduce_global
+        face_t = (None if reduce_global or collect_hits
+                  else np.full(len(idx.entities), np.inf))
 
         # The static spans the ray meets go through Möller–Trumbore in ONE
         # pass: with the span grid a ray meets dozens of small spans, and a
@@ -1922,7 +1931,7 @@ class PickingMixin:
         if nat is not None:
             return Viewport._ray_pass_native(
                 idx, nat, o3, d3, lim, fast, ranges, rest, ent_mask,
-                face_t, reduce_global)
+                face_t, reduce_global, collect_hits)
         if ranges:
             if len(ranges) == 1:
                 s0, n = ranges[0]
@@ -1969,23 +1978,28 @@ class PickingMixin:
                     # hits (a handful) — over the full array it alone cost
                     # ~100 ms per snap hover.
                     np.minimum.at(face_t, te[hit_rows], t[hit_rows])
-        return best if reduce_global else face_t
+        if reduce_global:
+            return best
+        if compact:
+            rows = np.flatnonzero(np.isfinite(face_t))
+            return rows, face_t[rows]
+        return face_t
 
     @staticmethod
     def _ray_pass_native(idx, nat, o3, d3, lim, fast, ranges, rest,
-                         ent_mask, face_t, reduce_global):
+                         ent_mask, face_t, reduce_global, collect_hits):
         """The end of :meth:`_ray_hits_np` in the native engine
         (core/rays.rs): the index rows the BVH named (``fast``) or the
         span ``ranges`` the ray's boxes kept, read in place as ONE pass
         (its row count picks the gemv's mode, as NumPy's one pass would),
         then the lazy placements' own spans (``rest``) one by one; each
-        pass's hits are masked and folded into ``face_t`` or the global
+        pass contributes to the per-face distances, compact hits or global
         minimum there. Raises TypeError where the engine cannot read the
         arrays as they are (then NumPy answers the call)."""
         import numpy as np
         mod, modes = nat
         best = float("inf")
-        ft = None if reduce_global else face_t
+        hits = mod.RayFaceHits() if collect_hits else None
 
         def run(v0, e1, e2, te, eoff, rows=None, rng=None):
             if not _mt_arrays_ok(v0, e1, e2):
@@ -1995,7 +2009,7 @@ class PickingMixin:
                 te = te.astype(np.int64)
             return mod.ray_face_min(o3, d3, v0, e1, e2, te, int(eoff),
                                     ent_mask, modes, rows=rows, ranges=rng,
-                                    face_t=ft, best=best)
+                                    face_t=face_t, best=best, compact=hits)
         if fast is not None and len(fast):
             best = run(idx.tri_v0, idx.tri_e1, idx.tri_e2, idx.tri_ent, 0,
                        rows=np.ascontiguousarray(fast, dtype=np.int64))
@@ -2009,6 +2023,8 @@ class PickingMixin:
             if bb is not None and not _ray_aabb(o3, d3, bb[0], bb[1], lim):
                 continue
             best = run(v0, e1, e2, te_local, eoff)
+        if hits is not None:
+            return hits.take()
         return best if reduce_global else face_t
 
     @staticmethod
@@ -2033,8 +2049,8 @@ class PickingMixin:
 
     def _ray_hits_sel_infer(self, idx, origin, direction, nat, union):
         """:meth:`_ray_hits` over the entities that are selectable OR
-        inferable, memoised for this ray, index and scene version: ``(t,
-        rows)`` — the per-entity nearest t and the rows the ray met — that
+        inferable, memoised for this ray, index and scene version: the
+        matching entity rows and their nearest distances that
         both :meth:`_face_hits` "sel" and "infer" mask afterwards (#1392),
         or None. Read-only: the two share it."""
         key = (origin.x(), origin.y(), origin.z(),
@@ -2051,16 +2067,13 @@ class PickingMixin:
                     and memo[3] is nat and memo[4] is union):
                 return memo[1]
         self._ray_union_prev = last
-        face_t = self._ray_hits(idx, origin, direction, union,
-                                own=nat is None)
-        if face_t is not None:
-            import numpy as np
-            face_t.flags.writeable = False
-            hit = np.flatnonzero(np.isfinite(face_t))
-            hit.flags.writeable = False
-            face_t = (face_t, hit)
-        self._ray_union_memo = (key, face_t, idx, nat, union)
-        return face_t
+        hit = self._ray_hits(idx, origin, direction, union,
+                             own=nat is None, compact=True)
+        if hit is not None:
+            hit[0].flags.writeable = False
+            hit[1].flags.writeable = False
+        self._ray_union_memo = (key, hit, idx, nat, union)
+        return hit
 
     def _ray_near(self, x: float, y: float):
         """What a ray pick at widget pixel ``(x, y)`` asks the pick index
@@ -2095,10 +2108,8 @@ class PickingMixin:
             mask = idx.ent_vis
         union = (Viewport._sel_infer_union(idx)
                  if which in ("sel", "infer") else None)
-        rows = None
-        if not len(idx.entities):
-            face_t = None
-        elif union is not None:
+        hit = None
+        if len(idx.entities) and union is not None:
             # Inside an open group a hover asks for both readings of the
             # same ray — the snap engine's ("infer", #1327) and the pick's
             # ("sel": the «Face center» of #736, the tools' planes): one
@@ -2107,20 +2118,18 @@ class PickingMixin:
             # and the pass costs the same whatever the mask (#1392).
             shared = Viewport._ray_hits_sel_infer(self, idx, origin,
                                                   direction, nat, union)
-            face_t = None if shared is None else shared[0]
-            if face_t is not None:
-                hit = shared[1]                 # the union's rows met
-                rows = hit[mask[hit]]
-        else:
-            face_t = self._ray_hits(idx, origin, direction, mask,
-                                    own=nat is None)
+            if shared is not None:
+                rows, distances = shared
+                keep = mask[rows]
+                hit = rows[keep], distances[keep]
+        elif len(idx.entities):
+            hit = self._ray_hits(idx, origin, direction, mask,
+                                 own=nat is None, compact=True)
         lazy = (Viewport._lazy_face_hits(self, nat, origin, direction, which)
                 if nat is not None else None)
-        if face_t is None and lazy is None:
+        if hit is None and lazy is None:
             return None
-        if rows is None:
-            rows = (np.flatnonzero(np.isfinite(face_t)) if face_t is not None
-                    else np.empty(0, np.int64))
+        rows, t = hit if hit is not None else (np.empty(0, np.int64), np.empty(0))
         pidx = getattr(idx, "ent_place_idx", None)
         n = len(rows)
 
@@ -2141,7 +2150,6 @@ class PickingMixin:
                     return idx.ent_placements[int(pidx[i])]
                 return _entity_owner(idx.entities, i)
             return lazy[4](k - n)
-        t = face_t[rows] if n else np.empty(0)
         area = idx.ent_area[rows] if n else np.empty(0)
         loose = idx.ent_loose[rows] if n else np.empty(0, bool)
         if lazy is not None:
