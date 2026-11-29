@@ -17,6 +17,8 @@ leaves an orphan frame to flag, never a broken one.
 """
 from __future__ import annotations
 
+from core import layers, parts
+
 
 def walk(groups, parent=None, depth: int = 0):
     """``(group, parent, depth)`` for every group, depth first, in the
@@ -90,8 +92,7 @@ def instance_counts(groups) -> dict:
 
 def layer_name(group) -> str:
     """The layer the group is on (the default layer's name when none)."""
-    from core.layers import layer_of
-    return layer_of(group)
+    return layers.layer_of(group)
 
 
 def layer_rank(scene) -> dict:
@@ -511,8 +512,7 @@ def custom_kind(group, providers) -> dict | None:
 def material_name(group) -> str:
     """The paint the container wears as a whole, as a person names it
     ('' when it has none)."""
-    from core.parts import _material_label
-    return _material_label(getattr(group, "material", None)) or ""
+    return parts._material_label(getattr(group, "material", None)) or ""
 
 
 # ---- A plan of a group ----------------------------------------------------------

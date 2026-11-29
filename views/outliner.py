@@ -32,6 +32,8 @@ sheet, frame) and renames and hides are the usual undoable commands.
 """
 from __future__ import annotations
 
+from functools import cache
+
 from PySide6.QtCore import QItemSelectionModel, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (QColor, QFont, QIcon, QPainter,
                            QPalette, QPen, QPixmap)
@@ -380,6 +382,13 @@ def inherited_states(groups) -> dict:
                  g if getattr(g, "locked", False) else lock)
     walk(groups, None, None)
     return out
+
+
+def _type_label(kind, copies) -> str:
+    if kind == "component":
+        return (tr("Component") if copies < 2
+                else tr("Component ({n} copies)", n=copies))
+    return tr({"group": "Group", "image": "Image", "text": "3D Text"}[kind])
 
 
 def node_icon(key: str) -> QIcon:
@@ -1418,10 +1427,11 @@ class OutlinerPanel(QWidget):
         was = self._updating
         self._updating = True
         try:
+            icons = (cache(node_icon), cache(mark_icon), cache(isolate_icon))
             for key, item in list(getattr(self, "_items", {}).items()):
                 state = self._state.get(key)
                 if state is not None:
-                    self._paint(item, None, state)
+                    self._paint(item, None, state, icons)
         finally:
             self._updating = was
         self._sec_state = {}
@@ -1482,14 +1492,14 @@ class OutlinerPanel(QWidget):
                     and hist is not None
                     and getattr(hist, "groups_cv", {}).get("rows")
                     == rows_key[0])
-        patched = False
+        rows_built = False
         if shape != self._shape:
             order_same = (self._shape is not None
                           and shape[1:] == self._shape[1:])
-            patched = (groups_only and order_same and not self._heads
-                       and self._patch_rows(scene, struct))
-            if not patched:
+            if not (groups_only and order_same and not self._heads
+                    and self._patch_rows(scene, struct)):
                 self._rebuild(scene)
+            rows_built = True
             self._shape = shape
             self._struct_shape = struct
         # Nor does a Move (History.rows_cv) — unless an extension's kind
@@ -1502,7 +1512,7 @@ class OutlinerPanel(QWidget):
             if ctx_only:
                 self._update_some_rows(scene, set(old_key[3])
                                        | set(rows_key[3]))
-            elif not patched:
+            elif not rows_built:
                 self._update_rows(scene)
             if hist is not None:
                 hist.rows_cv = rows_key[0]
@@ -1582,16 +1592,17 @@ class OutlinerPanel(QWidget):
             self._items = {}
             self._groups = {}
             self._state = {}
-            root = self._root = QTreeWidgetItem(["", "", "", "", ""])
+            root = self._root = QTreeWidgetItem([self._document_name(), "", "", "", ""])
             root.setIcon(COL_NAME, node_icon("document"))
             root.setFlags(Qt.ItemIsEnabled | Qt.ItemIsDropEnabled)
             font = QFont(root.font(COL_NAME))
             font.setBold(True)
             root.setFont(COL_NAME, font)
-            self.tree.addTopLevelItem(root)
             self._heads = self._make_heads(scene, root)
             editable = Qt.ItemIsEditable
             around = inherited_states(scene.groups)
+            icons = (cache(node_icon), cache(mark_icon), cache(isolate_icon))
+            children = {}
             for g, parent, _depth in self._display_walk(scene):
                 key = id(g)
                 state = self._row_state(g, counts, opened,
@@ -1601,23 +1612,21 @@ class OutlinerPanel(QWidget):
                                         state[9]])
                 item.setData(COL_NAME, Qt.UserRole, g)
                 item.setFlags(item.flags() | editable)
-                self._paint(item, None, state)
+                self._paint(item, None, state, icons)
                 if parent is not None:
                     holder = self._items[id(parent)]
                 else:
                     holder = self._heads.get(("layer", state[2]), root)
-                holder.addChild(item)
+                children.setdefault(holder, []).append(item)
                 self._items[key] = item
                 self._groups[key] = g
                 self._state[key] = state
-            root.setExpanded(True)
-            for key, head in self._heads.items():
-                head.setExpanded(key not in self._heads_closed)
+            for holder, items in children.items():
+                holder.addChildren(items)
             sec = self._sec_root = QTreeWidgetItem(["", "", "", "", ""])
             sec.setIcon(COL_NAME, node_icon("sections"))
             sec.setFlags(Qt.ItemIsEnabled)
             sec.setFont(COL_NAME, font)
-            self.tree.addTopLevelItem(sec)
             self._sec_items = {}
             self._sec_shape = None
             self._sec_state = {}
@@ -1626,11 +1635,14 @@ class OutlinerPanel(QWidget):
             box.setIcon(COL_NAME, node_icon("sections"))
             box.setFlags(Qt.ItemIsEnabled)
             box.setFont(COL_NAME, font)
-            self.tree.addTopLevelItem(box)
             self._box_items = {}
             self._box_shape = None
             self._box_state = {}
             self._box_folder = None
+            self.tree.addTopLevelItems([root, sec, box])
+            root.setExpanded(True)
+            for key, head in self._heads.items():
+                head.setExpanded(key not in self._heads_closed)
             for key, item in self._items.items():
                 if self._groups[key].uid in expanded:
                     item.setExpanded(True)
@@ -1725,9 +1737,6 @@ class OutlinerPanel(QWidget):
         self.tree.verticalScrollBar().setValue(scroll)
         return True
 
-    def _kind(self, group) -> str:
-        return "ifc" if outliner.ifc_class(group) else outliner.kind(group)
-
     def _providers(self):
         # Read once per refresh (see refresh): asked per row, the lookup of
         # a missing attribute on the Qt window cost ~1 s on 10 000 rows.
@@ -1741,12 +1750,8 @@ class OutlinerPanel(QWidget):
         if cls:
             return cls
         kind = outliner.kind(group)
-        if kind == "component":
-            n = counts.get(id(group.mesh), 1)
-            return (tr("Component") if n < 2
-                    else tr("Component ({n} copies)", n=n))
-        return {"group": tr("Group"), "image": tr("Image"),
-                "text": tr("3D Text")}[kind]
+        copies = counts.get(id(group.mesh), 1) if kind == "component" else 1
+        return _type_label(kind, copies)
 
     def _row_state(self, g, counts, opened, inherited=(None, None)) -> tuple:
         """Everything a row shows: ``(name, type, layer, kind, hidden,
@@ -1758,13 +1763,14 @@ class OutlinerPanel(QWidget):
         custom = outliner.custom_kind(g, self._providers())
         props = "\n".join(f"{k}: {v}" for k, v in custom["props"]) \
             if custom else ""
-        copies = (str(counts.get(id(g.mesh), 1)) if g.is_component()
-                  else "")
+        cls = outliner.ifc_class(g)
+        kind = "ifc" if cls else outliner.kind(g)
+        copies = counts.get(id(g.mesh), 1) if g.is_component() else None
         return (g.name or tr("Unnamed group"),
-                custom["type"] if custom else self._type_text(g, counts),
-                outliner.layer_name(g), self._kind(g), bool(g.hidden),
+                custom["type"] if custom else cls or _type_label(kind, copies),
+                outliner.layer_name(g), kind, bool(g.hidden),
                 id(g) in opened, bool(getattr(g, "locked", False)),
-                outliner.material_name(g), copies, outliner.ifc_class(g),
+                outliner.material_name(g), str(copies) if copies is not None else "", cls,
                 props,
                 (inherited[0].name or tr("Unnamed group"))
                 if inherited[0] is not None else "",
@@ -1772,9 +1778,10 @@ class OutlinerPanel(QWidget):
                 if inherited[1] is not None else "",
                 id(g) in getattr(self, "_alone_ids", ()))
 
-    def _paint(self, item, old, new) -> None:
+    def _paint(self, item, old, new, icons=None) -> None:
         """Bring ``item`` from the ``old`` state (``None``: just made, texts
         already in) to ``new``, touching only what differs."""
+        node, mark, isolate = icons or (node_icon, mark_icon, isolate_icon)
         if old is not None:
             for col, i in ((COL_NAME, 0), (COL_TYPE, 1), (COL_LAYER, 2),
                            (COL_MATERIAL, 7), (COL_COPIES, 8),
@@ -1794,20 +1801,20 @@ class OutlinerPanel(QWidget):
         kind, hidden, bold = new[3], new[4], new[5]
         if old is None or old[3] != kind:
             item.setData(COL_TYPE, Qt.UserRole, kind)
-            item.setIcon(COL_NAME, node_icon(kind))
+            item.setIcon(COL_NAME, node(kind))
         hidden_by = new[11]
         if old is None or old[4] != hidden or old[11] != hidden_by:
             item.setData(COL_EYE, Qt.UserRole, hidden)
             if hidden:
-                item.setIcon(COL_EYE, mark_icon("eye_off"))
+                item.setIcon(COL_EYE, mark("eye_off"))
                 item.setToolTip(COL_EYE, "")
             elif hidden_by:
                 # Hidden by the group around it: closed, faded, not its own.
-                item.setIcon(COL_EYE, mark_icon("eye_off", inherited=True))
+                item.setIcon(COL_EYE, mark("eye_off", inherited=True))
                 item.setToolTip(COL_EYE, tr("Hidden by «{name}»",
                                             name=hidden_by))
             else:
-                item.setIcon(COL_EYE, mark_icon("eye"))
+                item.setIcon(COL_EYE, mark("eye"))
                 item.setToolTip(COL_EYE, "")
             grey = hidden or bool(hidden_by)
             if grey or old is not None:
@@ -1822,20 +1829,20 @@ class OutlinerPanel(QWidget):
         if old is None or old[6] != locked or old[12] != locked_by:
             item.setData(COL_LOCK, Qt.UserRole, locked)
             if locked:
-                item.setIcon(COL_LOCK, mark_icon("lock"))
+                item.setIcon(COL_LOCK, mark("lock"))
                 item.setToolTip(COL_LOCK, "")
             elif locked_by:
-                item.setIcon(COL_LOCK, mark_icon("lock", inherited=True))
+                item.setIcon(COL_LOCK, mark("lock", inherited=True))
                 item.setToolTip(COL_LOCK, tr("Locked by «{name}»",
                                              name=locked_by))
             else:
-                item.setIcon(COL_LOCK, mark_icon("lock_open"))
+                item.setIcon(COL_LOCK, mark("lock_open"))
                 item.setToolTip(COL_LOCK, "")
         alone = new[13]
         if old is None or old[13] != alone:
             # The Layers tab's own mark, so a target reads the same in
             # both lists: faint when idle, solid when the row is alone.
-            item.setIcon(COL_ISOLATE, isolate_icon(alone))
+            item.setIcon(COL_ISOLATE, isolate(alone))
             item.setToolTip(COL_ISOLATE, tr(
                 "Shown alone — click to show back what Isolate hid") if alone
                 else tr("Isolate: show only this group"))

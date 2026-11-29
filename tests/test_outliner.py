@@ -84,6 +84,32 @@ def _row(panel, group):
     return panel._items[id(group)]
 
 
+def test_rebuild_paints_each_row_once_and_preserves_expansion(monkeypatch):
+    building, tree = _building()
+    win, scene, panel = _window_with(building, tree)
+    try:
+        _row(panel, building).setExpanded(True)
+        scene.selection.add(tree)
+        calls = []
+        original = panel._row_state
+
+        def row_state(group, *args, **kwargs):
+            calls.append(group)
+            return original(group, *args, **kwargs)
+
+        monkeypatch.setattr(panel, "_row_state", row_state)
+        monkeypatch.setattr(panel, "_document_name", lambda: "Renamed model")
+        panel._shape = None
+        panel.refresh(rows_if_changed=True)
+        assert calls == [g for g, _, _ in panel._display_walk(scene)]
+        assert panel._root.text(0) == "Renamed model"
+        assert _row(panel, building).isExpanded()
+        assert _row(panel, tree).isSelected()
+    finally:
+        _close(win)
+        win.close()
+
+
 def _eye(panel, group):
     """Click the row's eye."""
     panel._on_item_clicked(_row(panel, group), COL_EYE)
