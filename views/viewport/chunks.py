@@ -570,22 +570,29 @@ class ChunkCacheMixin:
         else:
             self._slot_layout = None
 
+        # The edge and face passes can reuse a chunk resolved in this sync.
+        # The cached edge spans alone are not proof that a chunk is current.
+        edge_chunks = {}
+
+        def _append_edges(g, parts, spans, rel):
+            ch = self._group_chunk(g)
+            gid = id(g)
+            edge_chunks[gid] = ch
+            raw = ch["edges"]
+            n = len(raw) // 12
+            if gid in pv:
+                # A mover keeps its place as zeros (see _pv_hole).
+                parts.append(_pv_hole(raw))
+            else:
+                parts.append(raw)
+                spans.append((ch.get("bbox"), rel, n))
+            return rel + n
+
         def _collect(groups, rel):
             parts: list = []
             spans: list = []                  # (bbox, start RELATIVE, n)
             for g in groups:
-                if (self.scene.entity_visible(g)
-                        and not getattr(g, "billboard", False)
-                        and not self._instanced_eligible(g)):
-                    ch = self._group_chunk(g)
-                    n = len(ch["edges"]) // 12
-                    if id(g) in pv:
-                        # A mover keeps its place as zeros (see _pv_hole).
-                        parts.append(_pv_hole(ch["edges"]))
-                    else:
-                        parts.append(ch["edges"])
-                        spans.append((ch.get("bbox"), rel, n))
-                    rel += n
+                rel = _append_edges(g, parts, spans, rel)
             return parts, spans, rel
 
         def _collect_slots(slots):
@@ -598,12 +605,9 @@ class ChunkCacheMixin:
                     if n:
                         parts.append(_zeros(n))
                         rel += n // 12
-                    continue
-                got, sp, rel2 = _collect((sl.g,), rel)
-                sl.sizes["e"] = sum(len(p) for p in got)
-                parts += got
-                spans += sp
-                rel = rel2
+                else:
+                    rel = _append_edges(sl.g, parts, spans, rel)
+                    sl.sizes["e"] = len(parts[-1])
             return parts, spans, rel
 
         gcache = getattr(self, "_edge_groups_cache", None)
@@ -621,7 +625,12 @@ class ChunkCacheMixin:
         # being edited was a nested placement (the list holds its proxy) —
         # and with no split, NOTHING faded.
         split_rel = head_n if editing else None
-        subj_parts, subj_spans, _n = _collect(subject, head_n)
+        static_subject = {id(g) for g in subject
+                          if (self.scene.entity_visible(g)
+                              and not getattr(g, "billboard", False)
+                              and not self._instanced_eligible(g))}
+        subj_parts, subj_spans, _n = _collect(
+            (g for g in subject if id(g) in static_subject), head_n)
         group_parts = head_parts + subj_parts
         group_spans = head_spans + subj_spans
         edge_parts += group_parts
@@ -816,9 +825,12 @@ class ChunkCacheMixin:
         if slots is None:
             if static_head is None:
                 static_head = self._static_draw_groups(head)
+            static_count = len(static_head)
             walk = static_head + subject if subject else static_head
             slots = [(_Slot(g), False) for g in walk]
-        for sl, gone in slots:        # context first, edited group last
+        else:
+            static_count = len(slots)
+        for i, (sl, gone) in enumerate(slots):  # context first, edited group last
             if gone:
                 # A gone object's place: zeros of what it took (see
                 # ``_static_slots``), so what follows keeps its offset.
@@ -858,17 +870,18 @@ class ChunkCacheMixin:
                 # nothing faded at all (Marco, 2026-09-11, second level).
                 self._edit_split_f = gface_start   # made absolute below
                 self._edit_split_db = dback_start  # same rule, same moment
-            if (not self.scene.entity_visible(g)
-                    or getattr(g, "billboard", False)
-                    or self._instanced_eligible(g)):
+            gid = id(g)
+            if i >= static_count and gid not in static_subject:
                 continue
-            if id(g) in pv_faces:
+            chunk = edge_chunks.get(gid)
+            if gid in pv_faces:
                 # A mover leaves the buffers as zeros of its own size, not
                 # as a gap: everything after it keeps its offset, so picking
                 # it up and putting it down re-send its part alone. Closing
                 # the gap re-sent the whole tail — up to 0.4 GB of faces on
                 # the plant of #158, ~0.3 s each way.
-                chunk = self._group_chunk(g)
+                if chunk is None:
+                    chunk = self._group_chunk(g)
                 if chunk.get("dback"):
                     dback_parts.append(_pv_hole(chunk["dback"]))
                     dback_start += len(chunk["dback"]) // 12
@@ -881,7 +894,6 @@ class ChunkCacheMixin:
                     f=len(chunk["vcol"]), d=len(chunk.get("dback") or b""),
                     t={p: len(r) for p, r in chunk["by_texture"].items()})
                 continue
-            chunk = None
             hides = bool(suppressed_faces) and any(
                 f in suppressed_faces for f in g.mesh.faces)
             if hides:

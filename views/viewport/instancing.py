@@ -732,32 +732,33 @@ class InstancingMixin:
         n = max(1, len(groups))
         from views import array_bake
         array_bake.prefetch(g.mesh for g in groups)
-        from core.materials import material_sig
-        painted = [(g, _paint_of(self, g)) for g in groups
-                   if not getattr(g, "billboard", False)]
-        array_bake.prebake(self, ((g.mesh, p, material_sig(p))
-                                  for g, p in painted))
+        painted = []
+        for i, g in enumerate(groups):
+            if not getattr(g, "billboard", False):
+                paint = _paint_of(self, g)
+                painted.append((i, g, paint, _material_sig(paint)))
+        array_bake.prebake(self, ((g.mesh, paint, msig)
+                                  for _, g, paint, msig in painted))
         last = time.monotonic()
         done: set = set()
-        for i, g in enumerate(groups):
-            if getattr(g, "billboard", False):
-                continue
+        for i, g, paint, msig in painted:
             try:
                 if getattr(g, "xform", None) is not None:
-                    key = (id(g.mesh), _material_sig(_paint_of(self, g)))
+                    key = (id(g.mesh), msig)
                     if key not in done:
                         done.add(key)
-                        self._proto_base_chunk(g.mesh, _paint_of(self, g))
+                        self._proto_base_chunk(g.mesh, paint)
                     if not self._instanced_eligible(g):
                         self._group_chunk(g)
                 else:
                     self._group_chunk(g)
             except Exception:                  # noqa: BLE001 - paint retries
                 pass
-            now = time.monotonic()
-            if progress is not None and now - last > 0.25:
-                progress(i / n, "Preparing the drawing…")
-                last = now
+            if progress is not None:
+                now = time.monotonic()
+                if now - last > 0.25:
+                    progress(i / n, "Preparing the drawing…")
+                    last = now
         self._prebaked = None                # those no placement asked for
 
     def _placement_bbox(self, g):
