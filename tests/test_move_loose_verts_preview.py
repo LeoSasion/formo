@@ -181,7 +181,7 @@ def test_the_loose_buffers_leave_out_what_moves(win):
     tool, ctx = _grab(win, vp, _block(mesh, 3, 6))
     vpv = vp._verts_preview
     assert vpv is not None and vpv["loose"] and vpv["stay"] is None
-    vp.repaint()
+    assert not vp.grabFramebuffer().isNull()
     assert vp._faces_count == faces0 - 6 * len(vpv["hide"])
     assert vp._edges_count == edges0 - 2 * len(vpv["hide_e"])
     # No frame after it walks the loose model.
@@ -190,12 +190,12 @@ def test_the_loose_buffers_leave_out_what_moves(win):
     vp._tris_of = lambda f: walked.append(f) or real(f)
     for k in range(1, 5):
         tool.on_hover(_ctx(vp, ctx.world + V(0, 0, 0.2 * k), 20 + k))
-        vp.repaint()
+        assert not vp.grabFramebuffer().isNull()
     assert not walked
     assert tool.preview_faces()                  # the stretched faces drawn
     del vp._tris_of
     tool.on_cancel(vp)
-    vp.repaint()
+    assert not vp.grabFramebuffer().isNull()
     assert vp._verts_preview is None
     assert vp._faces_count == faces0 and vp._edges_count == edges0
 
