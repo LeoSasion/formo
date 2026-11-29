@@ -11,6 +11,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
 mod boxes;
+mod draw_bake;
 mod earcut;
 mod facegeom;
 mod facesview;
@@ -51,6 +52,8 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(orientation_probe, m)?)?;
     m.add_function(wrap_pyfunction!(occlusion_span, m)?)?;
     m.add_function(wrap_pyfunction!(face_geometry, m)?)?;
+    m.add_function(wrap_pyfunction!(draw_bake::shade_factors, m)?)?;
+    m.add_function(wrap_pyfunction!(draw_bake::pick_and_edge_buffers, m)?)?;
     m.add_function(wrap_pyfunction!(heal_face_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(triangulate_faces, m)?)?;
     m.add_function(wrap_pyfunction!(qt_vector_probe, m)?)?;

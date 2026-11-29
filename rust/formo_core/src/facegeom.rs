@@ -132,7 +132,11 @@ fn fuzzy_null(f: f32) -> bool {
 /// `QVector3D::normalized()`.
 #[inline]
 pub fn normalized(v: V3, h: Hypot) -> V3 {
-    let len = length(v, h);
+    normalized_with_length(v, length(v, h))
+}
+
+#[inline]
+pub(crate) fn normalized_with_length(v: V3, len: f32) -> V3 {
     if fuzzy_null(len - 1.0) {
         v
     } else if fuzzy_null(len) {

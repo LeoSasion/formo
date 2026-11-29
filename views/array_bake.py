@@ -303,18 +303,8 @@ def _dot_rows(a, b):
 
 
 def shade_factors(vp, vecs):
-    """``vp._shade_factor`` of each row of ``vecs`` (N,3) float32 — Qt's
-    normalized() from the kernel, the float32 dot with the light, then the
-    same float rounding (``np.rint`` ties to even, as ``round``)."""
-    n = len(vecs)
-    if not n:
-        return np.zeros(0)
-    ln, unit, _u, _v = _native.native.qt_vector_probe(
-        np.ascontiguousarray(vecs, dtype=np.float32), _native.qt_hypot())
-    light = np.asarray(vp._LIGHT.toTuple(), dtype=np.float32)
-    d = np.abs(_dot_rows(unit, light))
-    f = np.rint((0.62 + 0.38 * d.astype(np.float64)) * 32.0) / 32.0
-    return np.where(ln.astype(np.float64) < 1e-9, 0.84375, f)
+    """The viewport's shade factors, with the installed Qt's vector arithmetic."""
+    return _native.native.shade_factors(vecs, vp._LIGHT.toTuple(), _native.qt_hypot())
 
 
 def shaded_colors(base, shade):
@@ -488,34 +478,25 @@ def _bake_arrays(vp, mesh, paint, msig, plan, geometry, table, face_attr,
     draw_index = np.full(nf, -1, dtype=np.int64)
     draw_index[drawn] = np.arange(len(drawn))
 
-    # The two triangle streams: by the plain normal (colour faces, pick)
-    # and by the unit normal (textures, back sides).
     tfa = tri_face.astype(np.int64)
-    tva = tris_v.astype(np.int64)
-    tpa = pos32[tva]
-    tfb = tri_face_u.astype(np.int64)
-    tpb = pos32[tris_u.astype(np.int64)]
-    has_tris = np.bincount(tfa, minlength=nf) > 0 if nf else \
-        np.zeros(0, dtype=bool)
-
-    # The shade of every face, by both normals, vectorized.
+    tpa = pos32[tris_v]
     shade_a = shade_factors(vp, normal)
-    shade_bv = shade_factors(vp, unit)
-    shade_b_vals, shade_ix = np.unique(shade_bv, return_inverse=True)
-    shade_b = shade_b_vals.tolist()
-    shade_ix = shade_ix.reshape(-1)
+    has_back = any(e["back"] is not None for e in ent)
+    if has_back or any(e["textured"] for e in ent):
+        # Texture coordinates and explicit back paint use unit-normal triangles.
+        tfb = tri_face_u.astype(np.int64)
+        tpb = pos32[tris_u]
+        shade_bv = shade_factors(vp, unit)
+        shade_b_vals, shade_ix = np.unique(shade_bv, return_inverse=True)
+        shade_b = shade_b_vals.tolist()
+        shade_ix = shade_ix.reshape(-1)
+        nbits_a = normal.view(np.uint32).reshape(nf, 3)
 
     # ---- back sides (two-side paint) -----------------------------------
     back_vcol_parts: list = []
     back_tex: dict = {}
     back_tcol: dict = {}
     back_ttex: dict = {}
-    bcode = np.full(nf, -1, dtype=np.int64)       # face → back bucket
-    b_rgb = np.zeros((nf, 3), dtype=np.float64)
-    bnames: dict = {}                             # code → bucket key
-    nbits_a = normal.view(np.uint32).reshape(nf, 3) if nf else \
-        np.zeros((0, 3), np.uint32)
-
     def uv_maps(faces_ix, tex_of_key):
         """Per face of ``faces_ix``, its world→UV map (texture of its key,
         the plain normal): once per distinct pair. ``(gu, cu, gv, cv)``
@@ -557,66 +538,69 @@ def _bake_arrays(vp, mesh, paint, msig, plan, geometry, table, face_attr,
                               + cv[mi][:, None]).astype(np.float32)
         return _corner_stream(tpb, uv)
 
-    kinds_b = np.array([e["back"][0] if e["back"] else "" for e in ent])
-    fkind_b = kinds_b[fk] if nf else np.zeros(0, dtype=kinds_b.dtype)
-    # Colour backs: the bucket is the key's; the shade the unit normal's.
-    cb = np.flatnonzero(is_drawn & np.isin(fkind_b, ["vcol", "tcol"]))
-    if len(cb):
-        bases_b = np.array([e["back"][1][:3] if e["back"] and e["back"][0]
-                            in ("vcol", "tcol") else (0.0, 0.0, 0.0)
-                            for e in ent], dtype=np.float64)
-        b_rgb[cb] = shaded_colors(bases_b[fk[cb]], shade_bv[cb])
-        key_code = {}
-        for i, e in enumerate(ent):
-            if e["back"] and e["back"][0] in ("vcol", "tcol"):
-                name = ("bvcol",) if e["back"][0] == "vcol" else \
-                    ("btcol", e["back"][2])
-                key_code[i] = bnames.setdefault(name, len(bnames))
-        kc = np.full(len(ent), -1, dtype=np.int64)
-        for i, c in key_code.items():
-            kc[i] = c
-        bcode[cb] = kc[fk[cb]]
-    # Textured backs: the bucket is (texture, shade of the unit normal).
-    tb = np.flatnonzero(is_drawn & np.isin(fkind_b, ["tex", "ttex"]))
-    b_map = np.full(nf, -1, dtype=np.int64)
-    b_maps = None
-    if len(tb):
-        pairs = np.stack([fk[tb], shade_ix[tb]], axis=1)
-        u, inv = np.unique(pairs, axis=0, return_inverse=True)
-        codes = []
-        for k, si in u.tolist():
-            kind, btex, bop = ent[k]["back"]
-            tkey = (btex["path"], shade_b[si])
-            name = ("btex", tkey) if kind == "tex" else ("bttex", (tkey, bop))
-            codes.append(bnames.setdefault(name, len(bnames)))
-        bcode[tb] = np.asarray(codes, dtype=np.int64)[inv.reshape(-1)]
-        tex_b = [e["back"][1] if e["back"] else None for e in ent]
-        b_map, b_maps = uv_maps(tb, tex_b)
-    # The buckets in the order their first face fills them.
-    names_of = {c: n for n, c in bnames.items()}
-    bt_code = bcode[tfb] if len(tfb) else np.zeros(0, dtype=np.int64)
-    if len(cb):
-        col_b = _corner_stream(tpb, np.repeat(b_rgb[tfb][:, None, :], 3,
-                                              axis=1))
-    if len(tb):
-        uvs_b = uv_stream(b_map, b_maps)
-    for code in _ordered(bcode):
-        name = names_of[code]
-        if name[0] == "bvcol":
-            back_vcol_parts.append(_rows(col_b, bt_code, code))
-        elif name[0] == "btcol":
-            back_tcol.setdefault(name[1], []).append(
-                _rows(col_b, bt_code, code))
-        elif name[0] == "btex":
-            back_tex.setdefault(name[1], []).append(
-                _rows(uvs_b, bt_code, code))
-        else:
-            back_ttex.setdefault(name[1], []).append(
-                _rows(uvs_b, bt_code, code))
+    if has_back:
+        bcode = np.full(nf, -1, dtype=np.int64)
+        b_rgb = np.zeros((nf, 3), dtype=np.float64)
+        bnames: dict = {}
+        kinds_b = np.array([e["back"][0] if e["back"] else "" for e in ent])
+        fkind_b = kinds_b[fk] if nf else np.zeros(0, dtype=kinds_b.dtype)
+        # Colour backs: the bucket is the key's; the shade the unit normal's.
+        cb = np.flatnonzero(is_drawn & np.isin(fkind_b, ["vcol", "tcol"]))
+        if len(cb):
+            bases_b = np.array([e["back"][1][:3] if e["back"] and e["back"][0]
+                                in ("vcol", "tcol") else (0.0, 0.0, 0.0)
+                                for e in ent], dtype=np.float64)
+            b_rgb[cb] = shaded_colors(bases_b[fk[cb]], shade_bv[cb])
+            key_code = {}
+            for i, e in enumerate(ent):
+                if e["back"] and e["back"][0] in ("vcol", "tcol"):
+                    name = ("bvcol",) if e["back"][0] == "vcol" else \
+                        ("btcol", e["back"][2])
+                    key_code[i] = bnames.setdefault(name, len(bnames))
+            kc = np.full(len(ent), -1, dtype=np.int64)
+            for i, c in key_code.items():
+                kc[i] = c
+            bcode[cb] = kc[fk[cb]]
+        # Textured backs: the bucket is (texture, shade of the unit normal).
+        tb = np.flatnonzero(is_drawn & np.isin(fkind_b, ["tex", "ttex"]))
+        b_map = np.full(nf, -1, dtype=np.int64)
+        b_maps = None
+        if len(tb):
+            pairs = np.stack([fk[tb], shade_ix[tb]], axis=1)
+            u, inv = np.unique(pairs, axis=0, return_inverse=True)
+            codes = []
+            for k, si in u.tolist():
+                kind, btex, bop = ent[k]["back"]
+                tkey = (btex["path"], shade_b[si])
+                name = ("btex", tkey) if kind == "tex" else ("bttex", (tkey, bop))
+                codes.append(bnames.setdefault(name, len(bnames)))
+            bcode[tb] = np.asarray(codes, dtype=np.int64)[inv.reshape(-1)]
+            tex_b = [e["back"][1] if e["back"] else None for e in ent]
+            b_map, b_maps = uv_maps(tb, tex_b)
+        # The buckets in the order their first face fills them.
+        names_of = {c: n for n, c in bnames.items()}
+        bt_code = bcode[tfb] if len(tfb) else np.zeros(0, dtype=np.int64)
+        if len(cb):
+            col_b = _corner_stream(tpb, b_rgb[tfb][:, None, :])
+        if len(tb):
+            uvs_b = uv_stream(b_map, b_maps)
+        for code in _ordered(bcode):
+            name = names_of[code]
+            if name[0] == "bvcol":
+                back_vcol_parts.append(_rows(col_b, bt_code, code))
+            elif name[0] == "btcol":
+                back_tcol.setdefault(name[1], []).append(
+                    _rows(col_b, bt_code, code))
+            elif name[0] == "btex":
+                back_tex.setdefault(name[1], []).append(
+                    _rows(uvs_b, bt_code, code))
+            else:
+                back_ttex.setdefault(name[1], []).append(
+                    _rows(uvs_b, bt_code, code))
 
     # ---- fronts ---------------------------------------------------------
     textured = per_key("textured") & is_drawn
-    plain = ~per_key("textured") & is_drawn
+    plain = ~textured & is_drawn
     op = per_key("op", np.float64)
     fcull = per_key("fcull", np.int64)
     by_texture: dict = {}
@@ -666,7 +650,7 @@ def _bake_arrays(vp, mesh, paint, msig, plan, geometry, table, face_attr,
         ccode[f] = cnames.setdefault(key, 2 + len(cnames))
     cnames_of = {c: n for n, c in cnames.items()}
     ct_code = ccode[tfa] if len(tfa) else np.zeros(0, dtype=np.int64)
-    col_a = _corner_stream(tpa, np.repeat(f_rgb[tfa][:, None, :], 3, axis=1))
+    col_a = _corner_stream(tpa, f_rgb[tfa][:, None, :])
     if built_faces is not None and len(pf):
         _round_curved(vp, mesh, built_faces, plain, ent, fk, f_rgb, tfa,
                       tpa, col_a)
@@ -676,20 +660,8 @@ def _bake_arrays(vp, mesh, paint, msig, plan, geometry, table, face_attr,
     for code in _ordered(np.where(ccode >= 2, ccode, -1)):
         tcol[cnames_of[code]] = _rows(col_a, ct_code, code)
 
-    # Pick triangles, areas, the default-back tint.
     areas = (0.5 * ln.astype(np.float64))[drawn]
-    tkeep = is_drawn[tfa] if len(tfa) else np.zeros(0, dtype=bool)
-    tf = tfa[tkeep]
-    dback = is_drawn & has_tris & per_key("dback")
-    if len(tf):
-        t = tpa[tkeep].astype(np.float64)
-        v0, e1, e2 = t[:, 0], t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
-        tri_ent_a = draw_index[tf]
-        dback_raw = (t[dback[tf]].astype(np.float32).tobytes()
-                     if dback.any() else b"")
-    else:
-        v0 = e1 = e2 = tri_ent_a = None
-        dback_raw = b""
+    dback = is_drawn & per_key("dback")
     by_texture_b = by_texture
     by_ttexture_b = by_ttexture
 
@@ -698,14 +670,15 @@ def _bake_arrays(vp, mesh, paint, msig, plan, geometry, table, face_attr,
     vis = ~plan.hidden
     ef_n = np.diff(plan.ef_start)
     hard = np.flatnonzero(vis & ~plan.soft)
-    edges_data = pos32[plan.edges[hard]].reshape(-1).tobytes() \
-        if len(hard) else b""
+    pick, dback_raw, edges_data, bbox = _native.native.pick_and_edge_buffers(
+        pos32, tris_v, tri_face, draw_index, dback, plan.edges, hard)
+    v0, e1, e2, tri_ent_a = pick if pick is not None else (None,) * 4
     softs = np.flatnonzero(vis & plan.soft & ((ef_n == 1) | (ef_n == 2)))
     # The layer each drawn edge carries of its own (None: its object's), in
     # the order of ``edges`` and of ``soft_pts``: what a sheet inks a line
     # with, read here so the hidden-line pass need not walk the mesh.
-    edge_layer = [plan.layer[int(k)] for k in hard]
-    soft_layer = [plan.layer[int(k)] for k in softs]
+    edge_layer = [plan.layer[k] for k in hard.tolist()]
+    soft_layer = [plan.layer[k] for k in softs.tolist()]
     fn = normal.astype(np.float64)
     fc = cen.astype(np.float64)
     short = np.isnan(fc[:, 0]) if nf else np.zeros(0, dtype=bool)
@@ -738,21 +711,9 @@ def _bake_arrays(vp, mesh, paint, msig, plan, geometry, table, face_attr,
         soft_n0 = soft_c0 = soft_n1 = soft_c1 = np.zeros((0,))
         soft_single = np.zeros(0, dtype=bool)
 
-    blo = bhi = None
-    if v0 is not None:
-        allv = np.concatenate((v0, v0 + e1, v0 + e2))
-        blo, bhi = allv.min(axis=0), allv.max(axis=0)
-    if len(edges_data):
-        ea = np.frombuffer(edges_data, dtype=np.float32).reshape(-1, 3)
-        elo, ehi = ea.min(axis=0), ea.max(axis=0)
-        blo = elo if blo is None else np.minimum(blo, elo)
-        bhi = ehi if bhi is None else np.maximum(bhi, ehi)
-    bbox = (((float(blo[0]), float(blo[1]), float(blo[2])),
-             (float(bhi[0]), float(bhi[1]), float(bhi[2])))
-            if blo is not None else None)
     nv = len(plan.pos)
     idxs = sorted({k * max(nv - 1, 0) // 31 for k in range(32)}) if nv else []
-    samples = [(i, tuple(plan.pos[i].tolist())) for i in idxs]
+    samples = [(i, tuple(p)) for i, p in zip(idxs, plan.pos[idxs].tolist())]
     return {"fp": fp, "vkey": None, "rev": 0, "uid": None,
             "msig": msig, "serial": None,
             "flags_gen": getattr(mesh, "_flags_gen", 0),

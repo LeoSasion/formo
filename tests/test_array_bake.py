@@ -105,6 +105,28 @@ _KINDS = ("by_texture", "tcol", "ttex", "back_vcol", "back_tex",
           "back_tcol", "back_ttex", "fvcol", "dback", "vcol", "edges")
 
 
+def test_pick_buffers_keep_order_and_reconstruct_bounds():
+    pos = np.array([[0.0, 1e30, -0.0], [0.0, 1.0, -0.0],
+                    [0.0, 2.0, -0.0], [0.0, -1e30, -0.0]], dtype=np.float32)
+    triangles = np.array([[0, 1, 2], [3, 1, 2]], dtype=np.uint32)
+    face = np.array([0, 1], dtype=np.uint32)
+    drawn = np.array([0, -1], dtype=np.int64)
+    back = np.array([True, True])
+    edges = np.array([[3, 1], [2, 1]], dtype=np.int64)
+    hard = np.array([1], dtype=np.int64)
+    pick, neutral_back, hard_edges, bounds = _native.require().pick_and_edge_buffers(
+        pos, triangles, face, drawn, back, edges, hard)
+    v0, e1, e2, owners = pick
+    a, b, c = pos[triangles[0]].astype(np.float64)
+    assert [v.tobytes() for v in (v0[0], e1[0], e2[0])] == [
+        v.tobytes() for v in (a, b - a, c - a)]
+    assert owners.tolist() == [0]
+    assert neutral_back == pos[triangles[0]].tobytes()
+    assert hard_edges == pos[edges[1]].tobytes()
+    assert bounds[0][1] == 0.0         # p0 + (p1 - p0), in double precision
+    assert np.signbit(bounds[0][2])
+
+
 def _with_alpha(scene, rng):
     """Front and back colours as imported ones may come: some with their
     alpha as a fourth value, beside plain RGB ones."""
