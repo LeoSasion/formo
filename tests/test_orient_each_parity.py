@@ -243,9 +243,9 @@ def reads(monkeypatch):
     calls = []
     real = orient_mod._face_triangles
 
-    def counting(mesh, only=None):
+    def counting(mesh, only=None, outer_loops=None):
         calls.append(None)
-        return real(mesh, only)
+        return real(mesh, only, outer_loops)
     monkeypatch.setattr(orient_mod, "_face_triangles", counting)
     return calls
 

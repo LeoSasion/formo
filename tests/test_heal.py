@@ -3,6 +3,7 @@
 """Heal: drop a redundant 'mother' face left overlapping its own subdivisions."""
 from __future__ import annotations
 
+import pytest
 from PySide6.QtGui import QVector3D
 
 from core.mesh import Mesh
@@ -11,6 +12,31 @@ from core.topology import heal_overlapping_faces
 
 def V(x: float, y: float, z: float = 0.0) -> QVector3D:
     return QVector3D(float(x), float(y), float(z))
+
+
+@pytest.mark.parametrize("qt_lengths", [False, True])
+def test_batched_heal_geometry_matches_face_geometry(monkeypatch, qt_lengths):
+    import numpy as np
+
+    from core import _native
+    from core.mesh import Face, Vertex
+    from core.topology import _heal_geometry
+
+    outer = [V(1, 2, 4), V(4, 2, 7), V(4, 5, 8), V(1, 5, 5)]
+    thin = [V(0, 0), V(1e-4, 0), V(0, 2e-5)]
+    collinear = [V(-2, 0), V(-1, 0), V(1, 0)]
+    faces = [Face([Vertex(p) for p in loop])
+             for loop in (outer, list(reversed(outer)), thin, collinear, outer[:2])]
+    faces[0].hole_loops.append([Vertex(p) for p in (V(-8, -8), V(-9, -8), V(-9, -9))])
+    if qt_lengths:
+        monkeypatch.setattr(_native, "qt_hypot", lambda: None)
+    normals, areas, lower, upper, loops = _heal_geometry(faces)
+    assert normals.tolist() == [list(f.normal().toTuple()) for f in faces]
+    assert areas.tolist() == [f.area() for f in faces]
+    assert loops == [tuple(p.toTuple() for p in f.vertices) for f in faces]
+    for lo, hi, loop in zip(lower, upper, loops, strict=True):
+        assert np.array_equal(lo, np.min(loop, axis=0))
+        assert np.array_equal(hi, np.max(loop, axis=0))
 
 
 def test_heal_removes_mother_covered_by_inset_subdivisions():

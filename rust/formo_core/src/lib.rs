@@ -43,6 +43,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(orientation_probe, m)?)?;
     m.add_function(wrap_pyfunction!(occlusion_span, m)?)?;
     m.add_function(wrap_pyfunction!(face_geometry, m)?)?;
+    m.add_function(wrap_pyfunction!(heal_face_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(triangulate_faces, m)?)?;
     m.add_function(wrap_pyfunction!(qt_vector_probe, m)?)?;
     m.add_function(wrap_pyfunction!(qt_dot_rows, m)?)?;
@@ -880,6 +881,55 @@ fn face_geometry<'py>(
     Ok((flat3(py, normal)?, PyArray1::from_vec(py, ln), flat3(py, cen)?, flat3(py, tris)?,
         PyArray1::from_vec(py, tri_face), flat3(py, unit)?, flat3(py, tris_u)?,
         PyArray1::from_vec(py, tri_face_u)))
+}
+
+/// Outer-loop bounds, areas and normals for overlap healing. If the Qt
+/// length formula is unknown, return the raw Newell vectors for Qt to finish.
+#[pyfunction(signature = (pos, starts, hypot=None))]
+fn heal_face_geometry<'py>(
+    py: Python<'py>, pos: PyReadonlyArray2<'_, f32>, starts: Vec<usize>, hypot: Option<&str>,
+) -> PyResult<(Bound<'py, PyArray2<f64>>, Bound<'py, PyArray1<f64>>,
+               Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<f64>>)> {
+    use facegeom::V3;
+    let h = hypot.map(hypot_of).transpose()?;
+    let pos = pos.as_array();
+    if pos.ncols() != 3 || starts.first() != Some(&0) || starts.last() != Some(&pos.nrows())
+        || starts.windows(2).any(|p| p[0] >= p[1])
+    {
+        return Err(pyo3::exceptions::PyValueError::new_err("invalid heal face loops"));
+    }
+    let (normals, areas, lower, upper) = py.detach(|| {
+        let n = starts.len() - 1;
+        let mut normals = Vec::with_capacity(3 * n);
+        let mut areas = Vec::with_capacity(n);
+        let mut lower = Vec::with_capacity(3 * n);
+        let mut upper = Vec::with_capacity(3 * n);
+        for span in starts.windows(2) {
+            let first = span[0];
+            let loop_end = span[1];
+            let points = (first..loop_end).map(|i| V3(pos[[i, 0]], pos[[i, 1]], pos[[i, 2]]));
+            let raw = if loop_end - first >= 3 { facegeom::newell(points.clone()) }
+                      else { V3(0.0, 0.0, 0.0) };
+            let (V3(x, y, z), area) = if let Some(h) = h {
+                let len = facegeom::length(raw, h);
+                (facegeom::mesh_normal_from_newell(raw, len), 0.5 * f64::from(len))
+            } else { (raw, 0.0) };
+            normals.extend([f64::from(x), f64::from(y), f64::from(z)]);
+            areas.push(area);
+            let mut lo = [f32::INFINITY; 3];
+            let mut hi = [f32::NEG_INFINITY; 3];
+            for V3(x, y, z) in points {
+                for (k, p) in [x, y, z].into_iter().enumerate() {
+                    if p.is_nan() || p <= lo[k] { lo[k] = p; }
+                    if p.is_nan() || p >= hi[k] { hi[k] = p; }
+                }
+            }
+            lower.extend(lo.map(f64::from));
+            upper.extend(hi.map(f64::from));
+        }
+        (normals, areas, lower, upper)
+    });
+    Ok((flat3(py, normals)?, PyArray1::from_vec(py, areas), flat3(py, lower)?, flat3(py, upper)?))
 }
 
 /// Ordered triangles for the orientation pass. Each face owns a span of

@@ -109,10 +109,12 @@ class _FaceTriangles:
             yield QVector3D(*a), QVector3D(*b), QVector3D(*c)
 
 
-def _face_shape(face) -> tuple:
+def _face_shape(face, outer=None) -> tuple:
     """Everything a face's triangulation is made from: where each corner of
     its loop and of its holes is, in order."""
-    return (tuple(v.position.toTuple() for v in face.loop),
+    if outer is None:
+        outer = tuple(v.position.toTuple() for v in face.loop)
+    return (outer,
             tuple(tuple(v.position.toTuple() for v in h)
                   for h in face.hole_loops))
 
@@ -158,7 +160,7 @@ def _triangulate_batch(shapes):
         start = end
 
 
-def _face_triangles(mesh, only=None) -> dict:
+def _face_triangles(mesh, only=None, outer_loops=None) -> dict:
     """Triangulate every face once. Returns each face's ordered triangles in world
     space (holes included via the face's own earcut triangulation) — of the
     faces in ``only`` alone when given, in mesh order.
@@ -173,10 +175,11 @@ def _face_triangles(mesh, only=None) -> dict:
         memo = {}
     kept: dict = {}
     changed: dict = {}
+    known_outer = {} if outer_loops is None else outer_loops
     for f in mesh.faces:
         if only is not None and f not in only:
             continue
-        shape = _face_shape(f)
+        shape = _face_shape(f, known_outer.get(f))
         known = memo.get(f)
         if known is None or known[0] != shape:
             changed[f] = shape
@@ -653,7 +656,7 @@ def orient_outward_each(mesh, faces, seed: int = 12345) -> list:
     return flipped
 
 
-def orient_outward(mesh, seed: int = 12345, only=None, _ctx=None) -> list:
+def orient_outward(mesh, seed: int = 12345, only=None, _ctx=None, *, _outer_loops=None) -> list:
     """Flip the faces of a closed solid so every boundary normal points
     outward, and mark interior partitions (``face.interior``). Returns the
     faces that were flipped.
@@ -705,7 +708,7 @@ def orient_outward(mesh, seed: int = 12345, only=None, _ctx=None) -> list:
         _flood_components(only, set(mesh.faces), comp_of, 0)
         if not comp_of:
             return []
-    all_tris = _face_triangles(mesh, comp_of)
+    all_tris = _face_triangles(mesh, comp_of, _outer_loops)
     faces = list(all_tris)
     fidx = {f: i for i, f in enumerate(faces)}
     # Pack every triangle once; per-face queries exclude by mask instead of

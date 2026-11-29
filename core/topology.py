@@ -2313,18 +2313,30 @@ def _heal_partners(N, A, LO, HI) -> dict:
     return out
 
 
-def _outer_boxes(faces):
-    """``(lo, hi)``: per face, the bounding box of its outer loop."""
+def _heal_geometry(faces):
+    """Read outer loops once for overlap checks and subsequent winding."""
+    from itertools import chain
+
     import numpy as np
-    if not faces:
-        return np.empty((0, 3)), np.empty((0, 3))
-    lo = np.empty((len(faces), 3))
-    hi = np.empty((len(faces), 3))
-    for i, f in enumerate(faces):
-        pts = np.array([(v.x(), v.y(), v.z()) for v in f.vertices])
-        lo[i] = pts.min(axis=0)
-        hi[i] = pts.max(axis=0)
-    return lo, hi
+    from core._native import native, qt_hypot
+
+    loops = [tuple(v.position.toTuple() for v in f.loop) for f in faces]
+    starts = [0]
+    for loop in loops:
+        starts.append(starts[-1] + len(loop))
+    coords = np.fromiter(chain.from_iterable(chain.from_iterable(loops)),
+                         dtype=np.float32, count=3 * starts[-1]).reshape(-1, 3)
+    hypot = qt_hypot()
+    normals, areas, lower, upper = native.heal_face_geometry(coords, starts, hypot)
+    if hypot is None:
+        # On a build with different QVector3D arithmetic, Qt finishes the
+        # lengths and division. Newell and the bounds still come from Rust.
+        for i, coords in enumerate(normals.tolist()):
+            n = QVector3D(*coords)
+            length = n.length()
+            areas[i] = 0.5 * length
+            normals[i] = (0.0, 0.0, 1.0) if length < 1e-9 else (n / length).toTuple()
+    return normals, areas, lower, upper, loops
 
 
 def heal_overlapping_faces(mesh, coverage: float = 0.5, partial=None,
@@ -2382,7 +2394,7 @@ def heal_overlapping_faces(mesh, coverage: float = 0.5, partial=None,
 
     # 1. Dedupe nested holes by rebuilding the face with the outermost holes.
     for face in list(mesh.faces):
-        if len(face.holes) < 2:
+        if len(face.hole_loops) < 2:
             continue
         keep = _maximal_holes(face.holes)
         if len(keep) != len(face.holes):
@@ -2402,10 +2414,7 @@ def heal_overlapping_faces(mesh, coverage: float = 0.5, partial=None,
     # cached id can be reused under us.
     import numpy as np
     snap = list(mesh.faces)
-    N = np.array([[(n := f.normal()).x(), n.y(), n.z()] for f in snap],
-                 dtype=np.float64) if snap else np.empty((0, 3))
-    A = np.array([f.area() for f in snap], dtype=np.float64)
-    LO, HI = _outer_boxes(snap)
+    N, A, LO, HI, outer = _heal_geometry(snap)
     gone: set = set()
     partners = _heal_partners(N, A, LO, HI)
     for i, face in enumerate(snap):
@@ -2440,18 +2449,13 @@ def heal_overlapping_faces(mesh, coverage: float = 0.5, partial=None,
     #    they no longer overlap. The small face fills that hole.
     if partial:
         from collections import defaultdict
-        # Rebuilt for THIS pass: pass 2 removed faces and the earlier passes
-        # may have rebuilt some, so the pass-2 caches no longer cover the
-        # mesh. Same reason as there — the sweep is O(F^2).
-        snap3 = list(mesh.faces)
-        N3 = np.array([[(n := f.normal()).x(), n.y(), n.z()] for f in snap3],
-                      dtype=np.float64) if snap3 else np.empty((0, 3))
-        A3 = np.array([f.area() for f in snap3], dtype=np.float64)
-        LO3, HI3 = _outer_boxes(snap3)
+        # The redundant-face pass only removes faces. The surviving geometry
+        # and its order are still the ones read above.
+        rows = [i for i, f in enumerate(snap) if id(f) not in gone]
+        snap3 = [snap[i] for i in rows]
+        N3, A3, LO3, HI3 = N[rows], A[rows], LO[rows], HI[rows]
         punch: dict = defaultdict(list)
         for i3, face in enumerate(snap3):
-            if id(face) in gone:
-                continue
             # Guaranteed-interior probes: triangle centroids. A concave face's
             # polygon centroid can fall OUTSIDE itself (an L around a circular
             # sector lands inside the sector) and used to punch a bogus hole in
@@ -2496,7 +2500,7 @@ def heal_overlapping_faces(mesh, coverage: float = 0.5, partial=None,
     #    re-mark interior partitions). No-op on open meshes.
     if not flat:
         from core.orient import orient_outward
-        orient_outward(mesh)
+        orient_outward(mesh, _outer_loops=dict(zip(snap, outer, strict=True)))
     return removed
 
 

@@ -694,7 +694,7 @@ pub(crate) fn projected_triangles(
     tris
 }
 
-fn newell(points: impl Iterator<Item = V3> + Clone) -> V3 {
+pub(crate) fn newell(points: impl Iterator<Item = V3> + Clone) -> V3 {
     // Face._newell: doubles over the float32 positions.
     let (mut nx, mut ny, mut nz) = (0.0f64, 0.0f64, 0.0f64);
     for (c, n) in points.clone().zip(points.clone().skip(1).chain(points.take(1))) {
@@ -721,15 +721,16 @@ fn loop_centroid(points: impl ExactSizeIterator<Item = V3> + Clone, compensated:
 }
 
 fn mesh_normal(outer: &[V3], h: Hypot) -> V3 {
-    let mut normal = V3(0.0, 0.0, 1.0);
     if outer.len() >= 3 {
         let raw = newell(outer.iter().copied());
-        let len = length(raw, h);
-        if !((len as f64) < 1e-9) {
-            normal = raw.div(len);
-        }
+        mesh_normal_from_newell(raw, length(raw, h))
+    } else {
+        V3(0.0, 0.0, 1.0)
     }
-    normal
+}
+
+pub(crate) fn mesh_normal_from_newell(raw: V3, len: f32) -> V3 {
+    if (len as f64) < 1e-9 { V3(0.0, 0.0, 1.0) } else { raw.div(len) }
 }
 
 pub(crate) fn probe_frame(outer: &[V3], h: Hypot, compensated: bool) -> (V3, V3, V3, V3) {
