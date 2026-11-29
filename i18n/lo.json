@@ -3127,6 +3127,7 @@
  "Red": "ສີແດງ",
  "Purple": "ສີມ່ວງ",
  "Yellow": "ສີເຫຼືອງ",
+ "Accent for active tools, scene tabs and the default selection in the 3D view. «Same as the system» uses the desktop's accent colour. Applies when you confirm.": "ສີເນັ້ນສຳລັບເຄື່ອງມືທີ່ໃຊ້ຢູ່, ແຖບສາກ ແລະ ການເລືອກເລີ່ມຕົ້ນໃນມຸມມອງ 3D. «ຄືກັບລະບົບ» ໃຊ້ສີເນັ້ນຂອງເດສທັອບ. ມີຜົນເມື່ອຢືນຢັນ.",
  "Colour of the details of the icons and of the toolbar buttons under the mouse. «Same as the system» uses the desktop's accent colour. The selection in the 3D view stays orange. Applies at once.": "ສີລາຍລະອຽດຂອງໄອຄອນ ແລະ ປຸ່ມແຖບເຄື່ອງມືເມື່ອເອົາເມົ້າຊີ້ໃສ່. «ຄືກັນກັບລະບົບ» ຈະໃຊ້ສີເນັ້ນຂອງໜ້າຈໍຄອມພິວເຕີ. ສ່ວນການເລືອກໃນມຸມມອງ 3D ຈະຍັງຄົງເປັນສີສົ້ມ. ມີຜົນທັນທີ.",
  "Export STL": "ສົ່ງອອກ STL",
  "Unit of the STL file (3D printing programs expect millimetres)": "ຫົວໜ່ວຍຂອງຟາຍ STL (ໂປຣແກຣມພິມ 3D ມັກຈະໃຊ້ຫົວໜ່ວຍເປັນມິນລິແມັດ)",

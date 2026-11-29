@@ -3142,6 +3142,7 @@
  "Red": "Rouge",
  "Purple": "Violet",
  "Yellow": "Jaune",
+ "Accent for active tools, scene tabs and the default selection in the 3D view. «Same as the system» uses the desktop's accent colour. Applies when you confirm.": "Couleur d’accentuation des outils actifs, des onglets de scène et de la sélection par défaut dans la vue 3D. « Comme le système » reprend la couleur d’accentuation du bureau. Le changement s’applique à la validation.",
  "Colour of the details of the icons and of the toolbar buttons under the mouse. «Same as the system» uses the desktop's accent colour. The selection in the 3D view stays orange. Applies at once.": "Couleur des détails des icônes et des boutons des barres sous la souris. « Identique au système » utilise la couleur d'accent du bureau. La sélection dans la vue 3D reste orange. S'applique immédiatement.",
  "Export STL": "Exporter en STL",
  "Unit of the STL file (3D printing programs expect millimetres)": "Unité du fichier STL (les logiciels d'impression 3D attendent des millimètres)",

@@ -3141,6 +3141,7 @@
  "Red": "Червоний",
  "Purple": "Фіолетовий",
  "Yellow": "Жовтий",
+ "Accent for active tools, scene tabs and the default selection in the 3D view. «Same as the system» uses the desktop's accent colour. Applies when you confirm.": "Колір акценту для активних інструментів, вкладок сцен і типового виділення в 3D-вигляді. «Як у системі» використовує колір акценту стільниці. Застосовується після підтвердження.",
  "Colour of the details of the icons and of the toolbar buttons under the mouse. «Same as the system» uses the desktop's accent colour. The selection in the 3D view stays orange. Applies at once.": "Колір деталей значків і кнопок панелей інструментів під курсором миші. «Як у системі» використовує акцентний колір робочого столу. Виділення в 3D-виді залишається помаранчевим. Застосовується одразу.",
  "Export STL": "Експорт STL",
  "Unit of the STL file (3D printing programs expect millimetres)": "Одиниця файлу STL (програми для 3D-друку очікують міліметри)",

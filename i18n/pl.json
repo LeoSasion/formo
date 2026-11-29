@@ -3148,6 +3148,7 @@
  "Red": "Czerwony",
  "Purple": "Fioletowy",
  "Yellow": "Żółty",
+ "Accent for active tools, scene tabs and the default selection in the 3D view. «Same as the system» uses the desktop's accent colour. Applies when you confirm.": "Kolor akcentu aktywnych narzędzi, kart scen i domyślnego zaznaczenia w widoku 3D. „Jak w systemie” używa koloru akcentu pulpitu. Zmiana obowiązuje po zatwierdzeniu.",
  "Colour of the details of the icons and of the toolbar buttons under the mouse. «Same as the system» uses the desktop's accent colour. The selection in the 3D view stays orange. Applies at once.": "Kolor detali ikon i przycisków pasków pod kursorem myszy. „Taki sam jak system” używa koloru akcentu pulpitu. Zaznaczenie w widoku 3D pozostaje pomarańczowe. Działa od razu.",
  "Export STL": "Eksportuj STL",
  "Unit of the STL file (3D printing programs expect millimetres)": "Jednostka pliku STL (programy do druku 3D oczekują milimetrów)",

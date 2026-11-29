@@ -3127,6 +3127,7 @@
  "Red": "Màu đỏ",
  "Purple": "Màu tím",
  "Yellow": "Vàng",
+ "Accent for active tools, scene tabs and the default selection in the 3D view. «Same as the system» uses the desktop's accent colour. Applies when you confirm.": "Màu nhấn cho công cụ đang dùng, thẻ cảnh và vùng chọn mặc định trong khung nhìn 3D. «Giống hệ thống» dùng màu nhấn của màn hình nền. Áp dụng khi bạn xác nhận.",
  "Colour of the details of the icons and of the toolbar buttons under the mouse. «Same as the system» uses the desktop's accent colour. The selection in the 3D view stays orange. Applies at once.": "Màu chi tiết của các biểu tượng và nút thanh công cụ khi rê chuột. «Giống hệ thống» sẽ dùng màu chủ đạo của hệ điều hành. Vùng chọn trong khung nhìn 3D giữ nguyên màu cam. Áp dụng ngay lập tức.",
  "Export STL": "Xuất tệp STL",
  "Unit of the STL file (3D printing programs expect millimetres)": "Đơn vị của tệp STL (chương trình in 3D yêu cầu milimet)",

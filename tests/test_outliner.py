@@ -1540,9 +1540,11 @@ def test_the_side_tabs_show_the_open_ones_name_as_inkscape():
     comp_win.move_page("items", "left")
     i = left.indexOf(comp_win._pages["items"])
     assert not left.tabIcon(i).isNull()
-    old = left.tabIcon(i).cacheKey()
+    from PySide6.QtGui import QIcon
+    expected = left.tabIcon(i).pixmap(24, 24).toImage()
+    left.setTabIcon(i, QIcon())
     theme._redraw_icons(_app)
-    assert left.tabIcon(i).cacheKey() != old
+    assert left.tabIcon(i).pixmap(24, 24).toImage() == expected
     comp_win.hide()
     comp_win._saved_version = scene.version
     QSettings().remove("composer/tab_layout")         # leave it as found

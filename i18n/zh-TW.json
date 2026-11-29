@@ -3153,6 +3153,7 @@
  "Red": "紅色",
  "Purple": "紫色",
  "Yellow": "黃色",
+ "Colour of the details of the icons and of the toolbar buttons under the mouse. «Same as the system» uses the desktop's accent colour. The selection in the 3D view stays orange. Applies at once.": "圖示細節與滑鼠所指工具列按鈕的顏色。「與系統相同」會使用桌面的強調色。3D 檢視中的選取項目維持橘色。立即生效。",
  "Accent for active tools, scene tabs and the default selection in the 3D view. «Same as the system» uses the desktop's accent colour. Applies when you confirm.": "用於目前工具、場景頁籤及 3D 檢視預設選取狀態的顏色。選擇「與系統相同」會使用桌面的強調色。按下確定後生效。",
  "Export STL": "匯出 STL",
  "Unit of the STL file (3D printing programs expect millimetres)": "STL 檔案的單位（3D 列印程式預期使用公釐）",
