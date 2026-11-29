@@ -6,12 +6,66 @@ use crate::parity::{self, Tris};
 use numpy::{PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use pyo3::types::PyList;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 
 type Point = [f64; 3];
 type Probe = (usize, [f32; 3], [f32; 3]);
 type Rays = [Point; 7];
+
+fn component_root(parents: &mut [usize], mut row: usize) -> usize {
+    while parents[row] != row {
+        parents[row] = parents[parents[row]];
+        row = parents[row];
+    }
+    row
+}
+
+type FaceIncidence = (Vec<isize>, Vec<usize>, Vec<usize>);
+
+/// First live incident face per edge, minimum row per component, and faces
+/// whose incident edge lists all have at least three entries. Scoped callers
+/// already have component labels and only need the last result.
+#[pyfunction]
+pub fn face_incidence(
+    faces: &Bound<'_, PyList>, edge_faces: &Bound<'_, PyList>, label_components: bool,
+) -> PyResult<FaceIncidence> {
+    // Mesh faces use object identity. Keep the Python lists borrowed through
+    // the pass, so every key is the identity of a live object.
+    let rows: HashMap<_, _> = faces.iter().enumerate().map(|(i, face)| (face.as_ptr(), i)).collect();
+    let mut marks = vec![0u8; faces.len()];
+    let mut parents: Vec<_> = if label_components { (0..faces.len()).collect() } else { Vec::new() };
+    let mut first_rows = Vec::new();
+    if label_components {
+        first_rows.reserve(edge_faces.len());
+    }
+    for incident in edge_faces.iter() {
+        let incident = incident.cast::<PyList>()?;
+        let mark = if incident.len() < 3 { 1 } else { 2 };
+        let mut first = None;
+        for face in incident.iter() {
+            let Some(&row) = rows.get(&face.as_ptr()) else { continue; };
+            marks[row] |= mark;
+            if !label_components {
+                continue;
+            }
+            if let Some(other) = first {
+                let a = component_root(&mut parents, other);
+                let b = component_root(&mut parents, row);
+                parents[a.max(b)] = a.min(b);
+            } else {
+                first = Some(row);
+            }
+        }
+        if label_components {
+            first_rows.push(first.map_or_else(|| if incident.is_empty() { -2 } else { -1 }, |row| row as isize));
+        }
+    }
+    let labels = (0..parents.len()).map(|row| component_root(&mut parents, row)).collect();
+    let partitions = marks.into_iter().enumerate().filter_map(|(i, mark)| (mark == 2).then_some(i)).collect();
+    Ok((first_rows, labels, partitions))
+}
 
 /// Components with any loop segment other than two opposite walks.
 #[pyfunction]

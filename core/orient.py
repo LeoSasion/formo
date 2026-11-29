@@ -295,53 +295,20 @@ def _component_arrays(mesh):
     component), ``-1`` when none of its faces is in the mesh and ``-2`` when
     it has none.
 
-    The union-find walked in Python, 11 times over the whole 9 674-face
-    group for one push in the Plaza (~45 ms each, night of 19-11): now one
-    pass gathers the face pairs and NumPy hooks and jumps the labels."""
+    The Rust pass labels components and identifies partition candidates
+    from the same edge incidence data."""
     import numpy as np
+
     faces = list(mesh.faces)
     edges = list(mesh.edges)
-    get = {f: i for i, f in enumerate(faces)}.get
-    first_of: list = []
-    pa: list = []
-    pb: list = []
-    add_e, add_a, add_b = first_of.append, pa.append, pb.append
-    for e in edges:
-        fs = e.faces
-        if len(fs) == 2:
-            a, b = get(fs[0]), get(fs[1])
-            if a is not None and b is not None:
-                add_e(a)
-                add_a(a)
-                add_b(b)
-                continue
-        first = -1 if fs else -2
-        for f in fs:
-            j = get(f)
-            if j is None:
-                continue
-            if first < 0:
-                first = j
-            else:
-                add_a(first)
-                add_b(j)
-        add_e(first)
-    lab = np.arange(len(faces), dtype=np.int64)
-    a = np.asarray(pa, dtype=np.int64)
-    b = np.asarray(pb, dtype=np.int64)
-    while len(a):
-        la, lb = lab[a], lab[b]
-        if np.array_equal(la, lb):
-            break
-        # Hook each pair's higher root under its lower one, then jump every
-        # face to its root: labels only fall, so it settles.
-        np.minimum.at(lab, np.maximum(la, lb), np.minimum(la, lb))
-        while True:
-            up = lab[lab]
-            if np.array_equal(up, lab):
-                break
-            lab = up
-    return faces, edges, np.asarray(first_of, dtype=np.int64), lab
+    first, labels, _partitions = _face_incidence(faces, edges, label_components=True)
+    return faces, edges, np.asarray(first, dtype=np.int64), np.asarray(labels, dtype=np.int64)
+
+
+def _face_incidence(faces, edges, *, label_components):
+    from core._native import native
+
+    return native.face_incidence(faces, [e.faces for e in edges], label_components)
 
 
 class _PackedTris:
@@ -701,39 +668,25 @@ def orient_outward(mesh, seed: int = 12345, only=None, _ctx=None, *, _outer_loop
     # :func:`_face_components`): slice the packed rows per component up front.
     # A single-component mesh gets exactly one slice — the whole array — so
     # drawn geometry behaves bit-identically to the unsliced pass.
+    # Face winding and the interior mark change only in the affected
+    # components. Whole-mesh calls obtain the labels and partition seeds
+    # in one scan. Scoped calls have labels from their earlier flood.
     if comp_of is None:
-        comp_of = _face_components(mesh)
-    comp_idx = np.asarray([comp_of[f] for f in faces], dtype=np.int64)
-
-    # Faces this call decides. Out-of-scope faces stay in ``boundary`` (so the
-    # in-scope components' masks are built the same way) but are never queried
-    # and never re-marked.
-    if only is None:
         scope = list(mesh.faces)
+        _first, labels, partition_rows = _face_incidence(scope, mesh.edges, label_components=True)
+        comp_of = dict(zip(scope, labels))
     else:
         live_comps = {comp_of[f] for f in only if f in comp_of}
         if not live_comps:
             return []
         scope = [f for f in mesh.faces if comp_of.get(f) in live_comps]
+        _first, _labels, partition_rows = _face_incidence(scope, mesh.edges, label_components=False)
+    comp_idx = np.asarray([comp_of[f] for f in faces], dtype=np.int64)
 
-    # Start with the likely partitions already peeled off: a face whose every
-    # edge is shared by three or more faces (a kept Ctrl-push base standing
-    # on its belt). Two such slabs in a row hide each other otherwise — a
-    # ray from one crosses the other, reads it as a wall of the solid, and
-    # neither is ever taken for interior; the second one was then flipped
-    # and the next push refused («rompería el sólido»). A face peeled here
-    # that is really boundary reads outward/inward in the first round and
-    # goes back, so the fixpoint below still has the last word.
-    touches_manifold = set()
-    edge_count: dict = {}
-    for e in mesh.edges:
-        for f in e.faces:
-            edge_count[f] = edge_count.get(f, 0) + 1
-            if len(e.faces) < 3:
-                touches_manifold.add(f)
-    in_scope = set(scope)
-    seeds = {f for f in in_scope
-             if f in all_tris and edge_count.get(f) and f not in touches_manifold}
+    # Tentatively peel faces bounded only by non-manifold edges. Two
+    # interior slabs in a row can otherwise hide each other from the
+    # parity rays. The fixpoint below brings genuine boundary faces back.
+    seeds = {scope[row] for row in partition_rows if scope[row] in all_tris}
     boundary = {f: t for f, t in all_tris.items() if f not in seeds}
     mesh_closed = is_closed(mesh)
     shells = _coherent_shells(scope, comp_of) if scope else set()

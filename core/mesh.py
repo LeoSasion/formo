@@ -706,16 +706,16 @@ class Mesh:
         is not enough on its own: the corners of a face with no free edges
         would go with it. Both are checked.
         """
-        used = set()
-        for f in self.faces:
-            for v in f.loop:
-                used.add(id(v))
-            for hole in f.hole_loops:
-                for v in hole:
-                    used.add(id(v))
-        doomed = {id(v) for v in self.vertices
-                  if not v.edges and id(v) not in used}
-        live = {id(v) for v in self.vertices if id(v) not in doomed}
+        doomed = {id(v) for v in self.vertices if not v.edges}
+        if doomed:
+            for f in self.faces:
+                doomed.difference_update(map(id, f.loop))
+                for hole in f.hole_loops:
+                    doomed.difference_update(map(id, hole))
+                if not doomed:
+                    break
+        live = set(map(id, self.vertices))
+        live.difference_update(doomed)
         ghosts = [k for k, v in self._registry.items() if id(v) not in live]
         for k in list(self._displaced):
             waiting = [v for v in self._displaced[k] if id(v) in live]
@@ -1166,17 +1166,11 @@ class Mesh:
             "registry": dict(self._registry),
             "vpos": {v: QVector3D(v.position) for v in self.vertices},
             "vedges": {v: set(v.edges) for v in self.vertices},
-            "efaces": {e: list(e.faces) for e in self.edges},
-            "esoft": {e: e.soft for e in self.edges},
-            "ehidden": {e: e.hidden for e in self.edges},
-            "elayer": {e: e.layer for e in self.edges},
-            "ecurve": {e: e.curve for e in self.edges},
-            "floop": {f: list(f.loop) for f in self.faces},
-            "fholes": {f: [list(h) for h in f.hole_loops] for f in self.faces},
-            "fattrs": {f: dict(f.attrs) for f in self.faces},
-            # orient_outward re-marks interior partitions inside a push, so a
-            # restore that skipped the flag could leave it changed after Esc.
-            "finterior": {f: f.interior for f in self.faces},
+            "edge_state": [(list(e.faces), e.soft, e.hidden, e.layer, e.curve)
+                           for e in self.edges],
+            # Winding and the interior flag can change during the edit.
+            "face_state": [(list(f.loop), [list(h) for h in f.hole_loops],
+                            dict(f.attrs), f.interior) for f in self.faces],
         }
 
     def restore_state(self, snap: dict) -> None:
@@ -1197,23 +1191,16 @@ class Mesh:
             v.position = QVector3D(p)
         for v, es in snap["vedges"].items():
             v.edges = set(es)
-        for e, fs in snap["efaces"].items():
+        for e, (fs, soft, hidden, layer, curve) in zip(self.edges, snap["edge_state"]):
             e.faces = list(fs)
-        for e, soft in snap.get("esoft", {}).items():
             e.soft = soft
-        for e, hidden in snap.get("ehidden", {}).items():
             e.hidden = hidden
-        for e, layer in snap.get("elayer", {}).items():
             e.layer = layer
-        for e, cid in snap.get("ecurve", {}).items():
-            e.curve = cid
-        for f, loop in snap["floop"].items():
+            e.curve = curve
+        for f, (loop, holes, attrs, interior) in zip(self.faces, snap["face_state"]):
             f.loop = list(loop)
-        for f, holes in snap["fholes"].items():
             f.hole_loops = [list(h) for h in holes]
-        for f, attrs in snap.get("fattrs", {}).items():
             f.attrs = dict(attrs)
-        for f, interior in snap.get("finterior", {}).items():
             f.interior = interior
 
     def note_rewound(self) -> None:
