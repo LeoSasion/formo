@@ -4,13 +4,10 @@
 operations, timed, each with the functions that cost the most (cProfile).
 
 The viewport side (orbit, hover with inferences, move, undo) is
-``bench_interaction.py``; this one needs no window. Run it once per engine
-to compare (the engine is fixed per process):
+``bench_interaction.py``; this one needs no window. Run it with the same
+document on each checkout to compare versions:
 
-    INGETRAZO_RUST=0 venv/bin/python scripts/bench_engine.py ~/Descargas/plaza.igz \\
-        --out py.json
-    INGETRAZO_RUST=1 venv/bin/python scripts/bench_engine.py ~/Descargas/plaza.igz \\
-        --out rs.json
+    venv/bin/python scripts/bench_engine.py ~/Descargas/plaza.igz --out bench.json
 
 ``--only open,save`` picks operations; ``--top 15`` the rows of each
 profile; ``--no-profile`` times without cProfile (its overhead is ~2×

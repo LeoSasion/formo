@@ -167,12 +167,13 @@ def test_bulk_weld_preserves_exact_order_at_cell_boundaries(seed, existing):
 
 
 def test_bulk_weld_resave_matches_scalar_oracle(tmp_path, monkeypatch):
+    from core import _native
     from core.scene import Scene
     from formats import igz
     from tests.test_deferred_mesh import _painted_scene
     from tests.test_igz_format3 import _canonical
 
-    monkeypatch.setenv("INGETRAZO_RUST", "0")
+    monkeypatch.setattr(_native, "wanted", lambda: False)
     monkeypatch.setattr(igz, "_LARGE_DOCUMENT", 0)
     monkeypatch.setattr(igz, "_BULK_MIN", 1)
     source = tmp_path / "source.igz"

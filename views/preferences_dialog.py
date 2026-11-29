@@ -43,7 +43,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core import _native
 from core import general_settings as _gs
 from core.i18n import LANGUAGE_NAMES as _LANGUAGE_NAMES
 from core.i18n import SYSTEM as SYSTEM_LANGUAGE
@@ -418,23 +417,6 @@ class PreferencesDialog(QDialog):
             self._platform.setParent(general)
             self._platform.hide()
 
-        # The Rust engine (core._native): on by default, read
-        # once at start. Greyed out in a build that does not carry it.
-        self._rust = QCheckBox(tr("Rust engine"))
-        self._rust.setChecked(str(_gs.value(_native.SETTING, _native.DEFAULT, st)) == "1")
-        if _native.available() is None:
-            self._rust.setEnabled(False)
-            self._rust.setToolTip(tr("This build of FORMO · 方墨 does not carry "
-                                     "the Rust engine."))
-        else:
-            self._rust.setToolTip(tr(
-                "Computes the heavy parts (opening big files, hidden lines "
-                "of the sheets, intersections, snapping) with the native "
-                "engine, much faster on big models, with the same results. "
-                "On by default: turn it off only if something looks "
-                "different, and report it with the label rust-engine. "
-                "Takes effect at the next start."))
-        form.addRow("", self._rust)
         tabs.addTab(_ScrollingPage(general), tr("General"))
 
         # ---- 3D mouse (issue #108) -------------------------------------------
@@ -1067,8 +1049,6 @@ class PreferencesDialog(QDialog):
         pick(self._icon_px, default_toolbar_icon_px())
         pick(self._ext_menus, "auto")
         pick(self._platform, AUTO)
-        if self._rust.isEnabled():
-            self._rust.setChecked(_native.DEFAULT == "1")
 
         # The 3D Mouse page has its own reset (Original mapping, every axis
         # at 100 %, nothing inverted); the saved named profiles stay.
@@ -1183,14 +1163,6 @@ class PreferencesDialog(QDialog):
         if history is not None:
             history.max_steps = int(self._undo_steps.value())
         _gs.set_value("platform", self._platform.currentData(), st)
-        rust = "1" if self._rust.isChecked() else "0"
-        if self._rust.isEnabled() and rust != str(
-                _gs.value(_native.SETTING, _native.DEFAULT, st)):
-            _gs.set_value(_native.SETTING, rust, st)
-            _native.chosen_by_user(st)
-            QMessageBox.information(
-                self, tr("Rust engine"),
-                tr("Restart FORMO · 方墨 to switch the engine."))
         setup = getattr(self._window, "_setup_autosave", None)
         if callable(setup):
             setup()                     # re-arm the timer with the new pace

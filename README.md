@@ -32,8 +32,11 @@ minor versions, and rough edges exist — please
 
 ## Run from source
 
+Install the Rust toolchain and activate a Python virtual environment first.
+
 ```bash
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt maturin
+maturin develop --release -m rust/formo_core/Cargo.toml
 python main.py
 ```
 
@@ -179,7 +182,8 @@ Deliberately minimal — heavy dependencies arrive only when a feature needs the
 python3 -m venv venv
 source venv/bin/activate          # Linux / macOS
 # .\venv\Scripts\activate         # Windows
-pip install -r requirements.txt
+python -m pip install -r requirements.txt maturin
+maturin develop --release -m rust/formo_core/Cargo.toml
 python main.py
 ```
 

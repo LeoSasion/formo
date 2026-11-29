@@ -45,8 +45,9 @@ numbers in the commit message, like the marathon did.
 - **The engine moves to Rust, piece by piece** (decided 2026-11-11, after
   the SVG export of a villa took 13 minutes in Python + NumPy). Each piece
   is a kernel in `rust/formo_core` behind the same Python interface,
-  held to the Python pass by a parity test, with both engines runnable
-  (`INGETRAZO_RUST=1|0`) until the Python one is retired. By 0.6.5 no code
+  checked against reference geometry and undo/redo behavior. The verified
+  implementation replaces the old one, and FORMO requires the Rust engine.
+  By 0.6.5 no code
   of our own depends on NumPy; ezdxf and openskp keep it for now.
 - **The Python app stays Python.** Windows, dialogs, tools and the
   document model are where the velocity (solo dev + AI pair) comes from;

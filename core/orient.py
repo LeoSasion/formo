@@ -614,7 +614,7 @@ def _face_side_state(face, tris_by_face: dict, rng: random.Random,
     # the cap. The largest triangle's centroid always lies on material.
     if probe is None:
         probe = _interior_probe(
-            face, all_tris.get(face) if all_tris is not None else None)
+            face, n, all_tris.get(face) if all_tris is not None else None)
         if probes is not None:
             probes[face] = (n, probe)
     # The region just past the probe along the normal being outside is
@@ -632,7 +632,7 @@ def _face_side_state(face, tris_by_face: dict, rng: random.Random,
     return "interior" if behind is False else None
 
 
-def _interior_probe(face, tris=None) -> QVector3D:
+def _interior_probe(face, normal, tris=None) -> QVector3D:
     """A point on the face's solid material.
 
     For a HOLED face the loop centroid falls in the hole (an annular tube cap
@@ -642,7 +642,7 @@ def _interior_probe(face, tris=None) -> QVector3D:
     seeds (prism 151, plan 179, cube 214) for no gain."""
     if not face.hole_loops:
         c = face.centroid()
-        if _on_face(face, c):
+        if _on_face(face, c, normal):
             return c
         # A NON-CONVEX face (an L, a U) can have its vertex average off its
         # own material — in the notch, where a step's pulled-up square now
@@ -660,16 +660,18 @@ def _interior_probe(face, tris=None) -> QVector3D:
     return (t0 + t1 + t2) / 3.0
 
 
-def _on_face(face, p: QVector3D) -> bool:
+def _on_face(face, p: QVector3D, normal: QVector3D) -> bool:
     """Whether ``p`` (on the face's plane) lies inside its outer loop."""
     from core.arrangement import _point_in_polygon, plane_basis
-    n = face.normal()
-    if n.length() < 1e-12:
+    if normal.length() < 1e-12:
         return True
-    u, v = plane_basis(n.normalized())
-    loop = [((q - p).x() * u.x() + (q - p).y() * u.y() + (q - p).z() * u.z(),
-             (q - p).x() * v.x() + (q - p).y() * v.y() + (q - p).z() * v.z())
-            for q in face.vertices]
+    u, v = plane_basis(normal.normalized())
+    ux, uy, uz = u.toTuple()
+    vx, vy, vz = v.toTuple()
+    loop = []
+    for q in face.vertices:
+        x, y, z = (q - p).toTuple()
+        loop.append((x * ux + y * uy + z * uz, x * vx + y * vy + z * vz))
     return _point_in_polygon((0.0, 0.0), loop)
 
 

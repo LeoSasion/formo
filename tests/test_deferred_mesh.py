@@ -189,10 +189,9 @@ def test_a_deep_copy_is_its_own_mesh(binary, monkeypatch, tmp_path):
     assert len(c.edges) == len(m.edges) + 1
 
 
-def test_off_by_default_nothing_deferred(binary, monkeypatch, tmp_path):
+def test_eager_reference_builds_plain_meshes(binary, monkeypatch, tmp_path):
     path = tmp_path / "doc.igz"
     igz.save_scene(_random_scene(random.Random(2)), path)
-    monkeypatch.delenv("INGETRAZO_RUST", raising=False)
     monkeypatch.setattr(_native, "wanted", lambda: False)
     scene = Scene()
     igz.load_into(scene, path)

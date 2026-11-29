@@ -64,6 +64,14 @@ jobs:
           python -m pip install --quiet -r requirements.txt
           python -c "import PySide6, numpy, openskp, openskp.legacy; print('deps OK')"
 
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust engine
+        run: |
+          python -m pip install --quiet maturin
+          maturin build --release -m rust/formo_core/Cargo.toml -o "$RUNNER_TEMP/wheels"
+          python -m pip install "$RUNNER_TEMP"/wheels/formo_core-*.whl
+
       - name: Test-only dependencies
         # ifcopenshell is the independent IFC reader the export is validated
         # against (tests/test_ifc_validation.py). Test-only, never in
@@ -98,6 +106,12 @@ jobs:
           python-version: "3.12"
       - name: Python dependencies
         run: python -m pip install -r requirements.txt
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust engine
+        run: |
+          python -m pip install maturin
+          maturin build --release -m rust/formo_core/Cargo.toml -o "$RUNNER_TEMP/wheels"
+          python -m pip install "$RUNNER_TEMP"/wheels/formo_core-*.whl
       - name: Native ownership and startup regression tests
         # Cocoa's event loop and autorelease pools are essential here;
         # the offscreen Linux suite cannot reproduce these crashes.

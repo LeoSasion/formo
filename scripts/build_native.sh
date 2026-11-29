@@ -8,4 +8,4 @@ trap 'rm -rf "$out"' EXIT
 ./venv/bin/python -m pip install --quiet maturin
 ./venv/bin/maturin build --release -m rust/formo_core/Cargo.toml -o "$out"
 ./venv/bin/python -m pip install --quiet --force-reinstall --no-deps "$out"/formo_core-*.whl
-INGETRAZO_RUST=1 ./venv/bin/python -m pytest -q tests/test_rust_engine_switch.py
+./venv/bin/python -m pytest -q tests/test_required_rust_engine.py

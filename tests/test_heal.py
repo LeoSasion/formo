@@ -137,3 +137,42 @@ def test_heal_skips_import_scale_meshes():
     assert topology.heal_overlapping_faces(m) == []
     assert time.time() - t0 < 0.05
     m.faces[:] = real_faces
+
+
+def test_spatial_heal_partners_match_the_numpy_blocks():
+    import numpy as np
+    from core import topology
+
+    rng = np.random.default_rng(74)
+    normals = rng.normal(size=(530, 3))
+    normals /= np.linalg.norm(normals, axis=1)[:, None]
+    lower = rng.uniform(-2.0, 2.0, size=(530, 3))
+    size = rng.uniform(0.1, 1.0, size=(530, 3))
+    upper = lower + size
+    areas = size[:, 0] * size[:, 1]
+    # A containing plane in the second block, with antiparallel, threshold
+    # and just-outside-padding candidates earlier in the first block.
+    lower[-1], upper[-1], areas[-1] = (-1, -1, 0), (1, 1, 0), 4
+    normals[-1] = (0, 0, 1)
+    lower[:4] = (0, 0, 0)
+    upper[:4] = (0.75, 0.75, 0)
+    upper[0, 0] = 1 + topology._BOX_PAD
+    upper[1, 0] = np.nextafter(upper[0, 0], np.inf)
+    normals[:2] = (0, 0, -1)
+    normals[2] = (np.sqrt(1 - 0.999**2), 0, 0.999)
+    normals[3] = (0, 0, 1)
+    areas[:4] = 0.5
+
+    expected = {}
+    for start in range(0, len(areas), 512):
+        rows = slice(start, start + 512)
+        ii, jj = np.nonzero((np.abs(normals[rows] @ normals.T) > 0.999)
+                            & (areas[None, :] < areas[rows, None]))
+        for i, j in zip(ii + start, jj):
+            if ((lower[j] >= lower[i] - topology._BOX_PAD).all()
+                    and (upper[j] <= upper[i] + topology._BOX_PAD).all()):
+                expected.setdefault(i, []).append(j)
+    pairs = topology._heal_partners(normals, areas, lower, upper)
+    actual = {i: row.tolist() for i, row in pairs.items()}
+    assert actual == expected
+    assert actual[529] == [0, 3]

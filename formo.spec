@@ -151,13 +151,9 @@ hiddenimports += ['truststore']
 # Copy/Paste between windows (#76): imported lazily by the viewport and
 # the main window.
 hiddenimports += ['formats.clip']
-# The optional native kernels (rust/formo_core, built with maturin):
-# shipped when the build environment has them installed, and simply
-# absent otherwise (core._native falls back to Python).
-import importlib.util as _ilu
-hiddenimports += ['core._native']
-if _ilu.find_spec('formo_core') is not None:
-    hiddenimports += ['formo_core']
+# FORMO needs the Rust extension at runtime. Fail here if the build forgot it.
+import formo_core
+hiddenimports += ['core._native', 'formo_core']
 if sys.platform == 'darwin':
     hiddenimports += ['hid', 'views.ndof_hid', 'views.ndof_macos']
 hiddenimports += [

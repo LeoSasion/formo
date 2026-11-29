@@ -1762,8 +1762,7 @@ def _collinear_overlapping(e1, e2) -> bool:
 
 
 def sweep_tjunctions(mesh, seedkeys=None) -> None:
-    """Split every edge that runs past a vertex belonging to another face, in
-    ONE vectorised pass per round instead of a Python walk per edge.
+    """Split edges at interior vertices found by a 3D box query per round.
 
     ``seedkeys`` (``core.topology._key`` tuples — positions rounded to the weld
     tolerance, NOT ``core.mesh._key``'s integer cells) bound the sweep to an
@@ -1771,15 +1770,20 @@ def sweep_tjunctions(mesh, seedkeys=None) -> None:
     every T-junction the op can have created and none it merely found lying
     around. ``None`` sweeps the whole mesh, which is what a repair pass wants.
 
-    The scalar form was O(splits x E x V) — ``interior_vertex_on`` walked EVERY
-    vertex in Python and the loop restarted from edge zero after each split. On
-    the imported brick barbecue (3054 faces) one pass alone measured 24.8 s
-    (6983 edges x 3993 vertices), and the pass repeats per split: that is the
-    hang Marco hit deleting a few faces inside it, and the same hang the push
-    preview hit before phase 1 was batched. ONE implementation now serves both.
     """
     import numpy as np
+    from core._native import native
     from core.mesh import _STITCH_TOL
+    verts = mesh.vertices
+    if not verts or not mesh.edges:
+        return
+    touching_boxes = native.touching_boxes
+    # Splits reuse existing vertices, so all rounds share these arrays.
+    vpos = np.fromiter((c for v in verts for c in v.position.toTuple()),
+                       dtype=np.float64, count=3 * len(verts)).reshape(-1, 3)
+    vslot = {id(v): i for i, v in enumerate(verts)}
+    orders = tuple(np.argsort(vpos[:, k], kind="stable") for k in range(3))
+    xyz = tuple(vpos[order, k] for k, order in enumerate(orders))
     tol2 = _STITCH_TOL * _STITCH_TOL
     # Cap on candidate pairs materialised at once, so a model-spanning edge
     # whose slab holds every vertex can't blow memory: edges run in chunks.
@@ -1794,15 +1798,7 @@ def sweep_tjunctions(mesh, seedkeys=None) -> None:
         seed_lo = skeys.min(axis=0) - _STITCH_TOL
         seed_hi = skeys.max(axis=0) + _STITCH_TOL
     while True:
-        verts = mesh.vertices
         edges = list(mesh.edges)
-        if not verts or not edges:
-            break
-        # Flat passes (the lists of rows were ~3× slower; twice a push).
-        vpos = np.fromiter((c for v in verts for c in v.position.toTuple()),
-                           dtype=np.float64,
-                           count=3 * len(verts)).reshape(-1, 3)
-        vslot = {id(v): i for i, v in enumerate(verts)}
         ends = np.fromiter((vslot[id(v)] for e in edges for v in (e.v0, e.v1)),
                            dtype=np.int64, count=2 * len(edges)).reshape(-1, 2)
         va, vb = vpos[ends[:, 0]], vpos[ends[:, 1]]
@@ -1814,22 +1810,18 @@ def sweep_tjunctions(mesh, seedkeys=None) -> None:
                     & (elo <= seed_hi).all(axis=1))
         # Degenerate edges never split.
         seg_all = vb - va
-        live &= np.einsum("ij,ij->i", seg_all, seg_all) > tol2
+        lengths2 = np.einsum("ij,ij->i", seg_all, seg_all)
+        live &= lengths2 > tol2
         pick = np.flatnonzero(live)
         if not len(pick):
             break
-        # Broad phase over the scoped edges: a splitting vertex sits in the
-        # edge's box, so only that slice of the x-sorted vertices is tested.
-        order = np.argsort(vpos[:, 0], kind="stable")
-        xs = vpos[order, 0]
-        lo = np.searchsorted(xs, elo[pick, 0] - _STITCH_TOL, side="left")
-        counts = np.searchsorted(xs, ehi[pick, 0] + _STITCH_TOL,
-                                 side="right") - lo
-        counts = np.maximum(counts, 0)
-        # Lowest-indexed interior vertex per edge — the scalar sweep walked
-        # ``mesh.vertices`` in order, and which vertex splits first must not
-        # depend on the x-sort. ``len(verts)`` is the "none" sentinel so
-        # ``np.minimum.at`` can reduce into it.
+        # Any axis bounds the batch size. Use the tightest bound per edge.
+        lower = elo[pick] - _STITCH_TOL
+        upper = ehi[pick] + _STITCH_TOL
+        counts = np.minimum.reduce([
+            np.searchsorted(col, upper[:, k], side="right")
+            - np.searchsorted(col, lower[:, k]) for k, col in enumerate(xyz)
+        ])
         hit_e, hit_v, hit_t = [], [], []
         cum = np.cumsum(counts)
         p0 = 0
@@ -1838,32 +1830,17 @@ def sweep_tjunctions(mesh, seedkeys=None) -> None:
             p1 = max(int(np.searchsorted(cum, base + pair_cap, side="right")),
                      p0 + 1)
             block = slice(p0, p1)
-            c = counts[block]
-            total = int(c.sum())
             p0 = p1
-            if not total:
-                continue
-            eidx = np.repeat(pick[block], c)
-            rank = np.arange(total) - np.repeat(np.cumsum(c) - c, c)
-            vidx = order[np.repeat(lo[block], c) + rank]
+            vidx, ei = touching_boxes(vpos, vpos, lower[block], upper[block],
+                                      False, 0.0)
+            eidx = pick[block][ei]
             keep = (vidx != ends[eidx, 0]) & (vidx != ends[eidx, 1])
-            # Narrow the x-slab down the other two axes before projecting.
-            # One axis at a time on 1-D gathers is far cheaper than pulling
-            # the (N, 3) vertex/edge rows the projection needs, and on a dense
-            # model it is what keeps the slab's false positives off that step.
-            for ax in (1, 2):
-                if not keep.any():
-                    break
-                on = eidx[keep]
-                coord = vpos[vidx[keep], ax]
-                keep[keep] = ((coord >= elo[on, ax] - _STITCH_TOL)
-                              & (coord <= ehi[on, ax] + _STITCH_TOL))
             if not keep.any():
                 continue
             eidx, vidx = eidx[keep], vidx[keep]
             seg = seg_all[eidx]
             rel = vpos[vidx] - va[eidx]
-            l2 = np.einsum("ij,ij->i", seg, seg)
+            l2 = lengths2[eidx]
             t = np.einsum("ij,ij->i", rel, seg) / l2
             tol_t = _STITCH_TOL / np.sqrt(l2)
             ok = (t > tol_t) & (t < 1.0 - tol_t)
@@ -1935,7 +1912,13 @@ def sweep_tjunctions(mesh, seedkeys=None) -> None:
             if l2 <= tol2:
                 continue
             lo3, hi3 = np.minimum(a, b) - _STITCH_TOL, np.maximum(a, b) + _STITCH_TOL
-            cand = np.flatnonzero(((vpos >= lo3) & (vpos <= hi3)).all(axis=1))
+            low = [np.searchsorted(col, lo3[k]) for k, col in enumerate(xyz)]
+            high = [np.searchsorted(col, hi3[k], side="right")
+                    for k, col in enumerate(xyz)]
+            k = min(range(3), key=lambda j: high[j] - low[j])
+            slab = orders[k][low[k]:high[k]]
+            pts = vpos[slab]
+            cand = np.sort(slab[((pts >= lo3) & (pts <= hi3)).all(axis=1)])
             cand = cand[(cand != ia) & (cand != ib)]
             if not len(cand):
                 continue
@@ -2380,24 +2363,26 @@ def _heal_partners(N, A, LO, HI) -> dict:
     box lies inside its own — the only ones that can be lying on top of it.
     Faces with none are left out.
 
-    The same test, asked for a block of faces at a time: asked face by
-    face it was four array passes over the whole model per face, and with
-    2000 faces that alone was a fifth of a second after every stroke."""
+    The native box search excludes distant faces before the containment
+    and normal tests."""
     import numpy as np
+    from core._native import native
     out: dict = {}
     n = len(A)
+    lower, upper = LO - _BOX_PAD, HI + _BOX_PAD
     for start in range(0, n, 512):
         rows = slice(start, min(start + 512, n))
-        # Parallel and smaller first: few pairs pass, and only those have
-        # their boxes compared.
-        ii, jj = np.nonzero((np.abs(N[rows] @ N.T) > 0.999)
-                            & (A[None, :] < A[rows, None]))
+        ii, jj = native.touching_boxes(lower[rows], upper[rows], LO, HI, False, 0.0)
+        gi = ii + start
+        ok = ((A[jj] < A[gi])
+              & (LO[jj] >= lower[gi]).all(axis=1)
+              & (HI[jj] <= upper[gi]).all(axis=1))
+        ii, jj = ii[ok], jj[ok]
         if not len(ii):
             continue
-        gi = ii + start
-        ok = ((LO[jj] >= LO[gi] - _BOX_PAD).all(axis=1)
-              & (HI[jj] <= HI[gi] + _BOX_PAD).all(axis=1))
-        gi, jj = gi[ok], jj[ok]
+        # Keep the same matmul shape at the strict parallel cutoff.
+        ok = np.abs((N[rows] @ N.T)[ii, jj]) > 0.999
+        gi, jj = ii[ok] + start, jj[ok]
         if not len(gi):
             continue
         cuts = np.flatnonzero(np.diff(gi)) + 1
