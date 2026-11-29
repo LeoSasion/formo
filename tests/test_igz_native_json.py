@@ -283,10 +283,11 @@ def test_equal_attributes_are_one_entry_once_textures_are_unpacked(
     assert len(sa["meta"]["face_attrs"]) == 1
 
 
-def test_with_the_engine_off_the_plain_parser_reads(monkeypatch):
+def test_large_json_requires_the_rust_engine(monkeypatch):
     monkeypatch.setattr(igz, "_NATIVE_JSON_MIN", 0)
-    monkeypatch.setattr(_native, "native", None, raising=False)
-    assert igz._parse_native(json.dumps(document()).encode()) is None
+    monkeypatch.setattr(_native, "_module", None)
+    with pytest.raises(ImportError, match="requires the formo_core Rust engine"):
+        igz._parse_native(json.dumps(document()).encode())
 
 
 def test_a_texture_in_a_block_read_by_the_engine_is_unpacked(
@@ -336,7 +337,7 @@ def test_a_block_that_is_not_empty_when_read_builds_at_once(any_size):
 
 
 def test_a_long_member_is_read_whole_and_checked(tmp_path, monkeypatch):
-    monkeypatch.setattr(igz, "_NATIVE_JSON_MIN", 10)
+    monkeypatch.setattr(igz, "_FLAT_MEMBER_MIN", 10)
     payload = bytes(range(256)) * 200_000      # past one piece of the reader
     p = tmp_path / "m.zip"
     with zipfile.ZipFile(p, "w", zipfile.ZIP_DEFLATED) as z:

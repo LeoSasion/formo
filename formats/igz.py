@@ -71,12 +71,13 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 import math
+from operator import itemgetter
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4, uuid5
 
 from core.version import __version__
 
-from PySide6.QtGui import QVector3D
+from PySide6.QtGui import QMatrix4x4, QVector3D
 
 from core.dimension import Dimension
 from core.group import Group
@@ -137,7 +138,10 @@ _LARGE_DOCUMENT = 20_000
 _GEOM_PREFIX = "geom/"
 _BULK_MIN = 1024
 #: A document this long has its mesh blocks read by the engine (_parse_native).
-_NATIVE_JSON_MIN = 32 << 20
+_NATIVE_JSON_MIN = 2 << 20
+# The preallocated inflater reduces peak memory for much larger ZIP members.
+_FLAT_MEMBER_MIN = 32 << 20
+_PARALLEL_MEMBER_MIN = 512 << 10
 #: The dtypes a geometry block may declare — anything else is refused, so a
 #: crafted document cannot make the reader build arbitrary objects.
 _GEOM_DTYPES = frozenset(("<f4", "<i4", "<i8", "|u1"))
@@ -1564,16 +1568,13 @@ def _adopt_native_blocks(data, blocks) -> None:
 def _parse_native(raw: bytes):
     """A document's tree with its mesh blocks' arrays read by the engine
     (under ``"_arrays"``, for :func:`_load_mesh`), or ``None`` when it should
-    go through the plain parser: the engine is off, the document is small, or
-    anything in it is not plain enough (jsondoc.rs). The tree of a 3.3 GB
-    document was 8.8 GB, for the loader to flatten into arrays and drop."""
+    go through the plain parser for small documents or encodings outside the
+    native reader's subset (jsondoc.rs). A 3.3 GB document once allocated an
+    8.8 GB tree just to flatten it into arrays and drop it."""
     if len(raw) < _NATIVE_JSON_MIN:
         return None
-    from core import _native
-    mod = _native.native
-    if mod is None or not hasattr(mod, "json_mesh_blocks"):
-        return None
-    got = mod.json_mesh_blocks(raw)
+    from core._native import require
+    got = require().json_mesh_blocks(raw)
     if got is None:
         return None
     text, blocks = got
@@ -1608,7 +1609,7 @@ def _read_member_flat(archive, name):
     a piece at a time: read() grows its result as it inflates, and for an
     instant holds the whole of it twice (6.6 GB for the document of #158)."""
     info = archive.getinfo(name)
-    if info.file_size < _NATIVE_JSON_MIN:
+    if info.file_size < _FLAT_MEMBER_MIN:
         return archive.read(name)
     buf = bytearray(info.file_size)
     view = memoryview(buf)
@@ -1629,9 +1630,10 @@ def _read_document(path: Path, pump=None):
     """``(data, archive)`` for a document of either shape — the archive is
     ``None`` for a plain-JSON one, and stays open while the caller extracts
     embedded images."""
-    raw = path.read_bytes()
-    if not raw.startswith(_ZIP_MAGIC):
-        return _parse_document(lambda: raw, pump), None
+    with path.open("rb") as f:
+        if f.read(len(_ZIP_MAGIC)) != _ZIP_MAGIC:
+            f.seek(0)
+            return _parse_document(f.read, pump), None
     import zipfile
     from core import zip_limits
     archive = zipfile.ZipFile(path)
@@ -1639,24 +1641,30 @@ def _read_document(path: Path, pump=None):
         # Every later read (geometry blocks, textures, the survey) is from
         # this archive: one check covers them all.
         zip_limits.check(archive, path.name)
-    except zipfile.BadZipFile:
-        archive.close()
-        raise
-    try:
         data = _parse_document(lambda: _read_member_flat(archive, _DOC_ENTRY),
                                pump)
     except KeyError:
         archive.close()
         raise ValueError(
             f"{path.name} is not an FORMO · 方墨 document (no {_DOC_ENTRY}).")
+    except BaseException:
+        archive.close()
+        raise
     return data, archive
 
 
 def _read_members(archive, names: list) -> dict:
-    """``{name: bytes}``, inflated side by side (zlib lets go of the
-    interpreter; a big document has hundreds of blocks). A damaged member
-    raises what it raises read alone, the first in ``names`` first."""
-    if len(names) < 2:
+    """Inflate geometry in member order, reporting the first damaged block.
+
+    Small blocks are quick to inflate and share one archive seek lock.
+    A large block leaves enough time to inflate other blocks in parallel.
+    """
+    try:
+        parallel = len(names) > 1 and any(
+            archive.getinfo(n).file_size >= _PARALLEL_MEMBER_MIN for n in names)
+    except KeyError:
+        parallel = False  # report any missing member in its requested order
+    if not parallel:
         return {n: archive.read(n) for n in names}
     import os
     from concurrent.futures import ThreadPoolExecutor
@@ -1980,32 +1988,25 @@ def _load_into_inner(scene, path: Path, progress=None) -> None:
             tick(0.35 + 0.25 * k / max(1, len(raw_protos)),
                  "Building geometry…")
             last = _time.monotonic()
-    names: list = []
-
     legacy_group_index = 0
+    namespace = UUID(scene.ifc_namespace)
+    from core.image_plane import ImagePlane
 
     def _group_from(raw, depth=0):
         nonlocal legacy_group_index
         legacy_group_index += 1
-        legacy_index = legacy_group_index
         name = raw.get("name") or None
-        if name:
-            names.append(name)
+        uid = raw.get("uid")
+        # Preserve element identities in older files that predate group IDs.
+        uid = str(uid) if uid else uuid5(namespace, f"legacy-group:{legacy_group_index}").hex
         if raw.get("xform") is not None and "proto" in raw:
-            from PySide6.QtGui import QMatrix4x4
-            group = Group(proto_meshes[int(raw["proto"])], name=name)
-            vals = [float(x) for x in raw["xform"]]
-            # data() is column-major; the constructor takes row-major.
-            rm = [vals[col * 4 + row] for row in range(4) for col in range(4)]
-            group.xform = QMatrix4x4(*rm)
+            group = Group(proto_meshes[int(raw["proto"])], name=name, uid=uid)
+            group.xform = _matrix_from_columns(raw["xform"])
         else:
-            group = Group(name=name)
+            group = Group(name=name, uid=uid)
             _load_mesh(group.mesh, raw, geom)
         if isinstance(raw.get("axes"), list) and len(raw["axes"]) == 16:
-            from PySide6.QtGui import QMatrix4x4
-            vals = [float(x) for x in raw["axes"]]
-            group.axes = QMatrix4x4(*[vals[col * 4 + row] for row in range(4)
-                                      for col in range(4)])
+            group.axes = _matrix_from_columns(raw["axes"])
         if raw.get("layer"):
             group.layer = raw["layer"]
         if raw.get("ifc"):
@@ -2016,13 +2017,6 @@ def _load_into_inner(scene, path: Path, progress=None) -> None:
             group.text3d = dict(raw["text3d"])
         if isinstance(raw.get("ext"), dict):
             group.ext = raw["ext"]
-        if raw.get("uid"):
-            group.uid = str(raw["uid"])
-        else:
-            # Pre-uid files must not generate new element IDs on every open.
-            import uuid
-            group.uid = uuid.uuid5(uuid.UUID(scene.ifc_namespace),
-                                   f"legacy-group:{legacy_index}").hex
         if raw.get("hidden"):
             group.hidden = True
         if raw.get("locked"):
@@ -2036,17 +2030,15 @@ def _load_into_inner(scene, path: Path, progress=None) -> None:
         off = raw.get("explode_offset")
         if isinstance(off, list) and len(off) == 3:
             group.explode_offset = tuple(float(v) for v in off)
-        from core.image_plane import ImagePlane
         group.images = [ImagePlane.from_dict(image)
                         for image in raw.get("images", [])
                         if isinstance(image, dict)]
-        if depth < 32:              # a corrupt document must not spin
-            group.adopt(_group_from(c, depth + 1)
-                        for c in raw.get("children", []) or [])
+        children = raw.get("children", []) or []
+        if children and depth < 32:
+            group.adopt(_group_from(c, depth + 1) for c in children)
         if "component" in raw:
             group.component = bool(raw["component"])
-        elif any(isinstance(c, dict) and "xform" not in c
-                 for c in raw.get("children", []) or []):
+        elif any(isinstance(c, dict) and "xform" not in c for c in children):
             # Saved before the key existed (issue #90): a container holding
             # a CLASSIC group can only be Make Group's — a .skp import
             # places every child with a matrix. A group, then.
@@ -2087,9 +2079,6 @@ def _load_into_inner(scene, path: Path, progress=None) -> None:
                         if isinstance(raw, dict))
             if t.is_component()]
     tick(0.96, "Finishing…")
-    if names:
-        from core.group import reserve_group_names
-        reserve_group_names(names)   # new groups never reuse a stored "Group N"
 
     # Until #765 every open-and-save doubled the dimensions: a file can hold
     # each one 128 times over (1024 entries for 8, reported). The copies
@@ -2229,7 +2218,6 @@ def _load_into_inner(scene, path: Path, progress=None) -> None:
     # What had to be left out, for the window to say so.
     scene.load_repairs = _dropped_nonfinite[0]
 
-    from core.image_plane import ImagePlane
     scene.image_planes.clear()
     for raw in payload.get("image_planes", []):
         scene.image_planes.append(ImagePlane.from_dict(raw))
@@ -2238,6 +2226,14 @@ def _load_into_inner(scene, path: Path, progress=None) -> None:
         _release_in_steps(data, lambda: tick(0.98, "Finishing…"))
     data = payload = None
     scene.version += 1
+
+
+_matrix_rows = itemgetter(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15)
+
+
+def _matrix_from_columns(values):
+    # data() stores columns; QMatrix4x4's scalar constructor takes rows.
+    return QMatrix4x4(*_matrix_rows(tuple(map(float, values))))
 
 
 def _bulky(node) -> bool:
@@ -2345,17 +2341,19 @@ def _load_mesh(mesh, payload, geom=None) -> None:
     then the edges and faces are created vectorized — the per-entity
     ``add_edge``/``add_face`` walk dominated opening big documents. Small
     groups take the plain walk (the bulk pass's fixed cost loses there).
-    A format-3 block (``"geom"``) is read from ``geom``, the document's
-    binary members."""
-    import numpy as np
+    A format-3 block (``"geom"``) is transferred from the parsed payload to
+    the mesh and its arrays are read from the document's binary members."""
     import core.mesh as _mesh_mod
-    from core.topology import _maximal_holes
 
     if "geom" in payload:
-        _load_geometry(mesh, payload["geom"], geom or {})
+        # This loader owns the parsed tree and dismantles it after opening.
+        # Detach the whole block so the deferred mesh owns its metadata.
+        _load_geometry(mesh, payload.pop("geom"), geom or {})
         return
 
     src = payload.get("_arrays")
+    if src is None and payload.get("edges", []) == [] and payload.get("faces", []) == []:
+        return
     if src is not None:
         _merge_native_attrs(src)
     else:
@@ -2694,15 +2692,6 @@ def _load_geometry(mesh, meta, geom: dict) -> None:
             _mesh_mod._CURVE_COUNTER = top + 1
 
     from core import _native
-    if _native.wanted():
-        # Owned, not borrowed: a deferred mesh is built (or saved, or its
-        # materials counted) after load_into has emptied the parsed tree in
-        # place (_release_in_steps) — its face_attrs table came back empty
-        # and the mesh lost every face, in the file too once saved (#1533).
-        # (A pickle round trip: a deep copy, ~5× faster than copy's.)
-        import pickle
-        meta = pickle.loads(pickle.dumps(meta, pickle.HIGHEST_PROTOCOL))
-
     def build(mesh):
         _build_geometry(mesh, meta, pos, edges, flags, curves, layers,
                         rings, sizes, counts, face_attr)
