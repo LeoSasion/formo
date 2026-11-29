@@ -395,8 +395,12 @@ class Face:
 
     def triangulate(self, normal: QVector3D | None = None
                     ) -> list[tuple[QVector3D, QVector3D, QVector3D]]:
-        if len(self.loop) < 3:
+        n = len(self.loop)
+        if n < 3:
             return []
+        if n == 3 and not self.hole_loops:
+            a, b, c = self.loop
+            return [(a.position, b.position, c.position)]
         from core.triangulate import triangulate
 
         return triangulate(self.vertices, self.holes,

@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from core.mesh import Face as MeshFace
+
 # Cream painted on faces with no material colour (mirrors the viewport default).
 _DEFAULT_COLOR = (0.96, 0.95, 0.925)
 
@@ -21,15 +23,20 @@ _DEFAULT_COLOR = (0.96, 0.95, 0.925)
 _MIN_TRI_AREA = 1e-9
 
 
-def export_triangles(face):
+def export_triangles(face, normal=None):
     """``face.triangulate()`` without the zero-area slivers. A face with
     collinear corners along a mitred or subdivided edge triangulates into
     some; a door of 1 156 faces carried 56 of them, and one other modeller
     rejected the whole COLLADA file for it (#314, @ales-limon)."""
-    for tri in face.triangulate():
+    tris = (face.triangulate(normal) if normal is not None and type(face) is MeshFace
+            else face.triangulate())
+    for tri in tris:
         a, b, c = tri
-        ab = (b.x() - a.x(), b.y() - a.y(), b.z() - a.z())
-        ac = (c.x() - a.x(), c.y() - a.y(), c.z() - a.z())
+        ax, ay, az = a.toTuple()
+        bx, by, bz = b.toTuple()
+        cx, cy, cz = c.toTuple()
+        ab = (bx - ax, by - ay, bz - az)
+        ac = (cx - ax, cy - ay, cz - az)
         cx = ab[1] * ac[2] - ab[2] * ac[1]
         cy = ab[2] * ac[0] - ab[0] * ac[2]
         cz = ab[0] * ac[1] - ab[1] * ac[0]
@@ -539,7 +546,7 @@ def _add_side(face, attrs, materials, prims, smoother=None, key=None,
         sh = tex.get("sh", 1.0) or 1.0
         rot = float(tex.get("rot", 0.0))
         uvw = tex.get("uvw")
-        for tri in export_triangles(face):
+        for tri in export_triangles(face, flat):
             pts = list(tri)
             uv = affine_uv(uvw, pts) if uvw else planar_uv(
                 flat, pts, sw, sh, rot)
@@ -556,7 +563,7 @@ def _add_side(face, attrs, materials, prims, smoother=None, key=None,
                                    "opacity": op})
         if attrs.get("mat") and "mat" not in materials[key]:
             materials[key]["mat"] = attrs["mat"]
-        for tri in export_triangles(face):
+        for tri in export_triangles(face, flat):
             pts = list(tri)
             corners = [(pts[k], None, nrm(pts[k])) for k in range(3)]
             if reverse:

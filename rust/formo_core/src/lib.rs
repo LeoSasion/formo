@@ -22,6 +22,7 @@ mod intersect;
 mod jsondoc;
 mod mesh_plan;
 mod junction;
+mod obj;
 mod occlusion;
 mod orientation;
 mod parity;
@@ -63,6 +64,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mesh_plan::first_use_indices, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::nested_hole_faces, m)?)?;
     m.add_function(wrap_pyfunction!(stl::binary_facets, m)?)?;
+    m.add_class::<obj::ObjMesh>()?;
     m.add_function(wrap_pyfunction!(json_mesh_blocks, m)?)?;
     m.add_function(wrap_pyfunction!(boxes_near_px, m)?)?;
     m.add_function(wrap_pyfunction!(points_near_px, m)?)?;
