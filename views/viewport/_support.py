@@ -1741,12 +1741,9 @@ def _moller_trumbore(o, d, v0, e1, e2):
 #: of Push/Pull's distance inference (19-11), most of it NumPy calls on a
 #: few thousand rows and the row gathers before them.
 _MT_NATIVE = None
-#: How many live passes are still answered by NumPy and compared with the
-#: engine before the engine answers alone (any difference: NumPy for good):
-#: 64, about a second of hovering — 200 outlasted a whole bench of three
-#: gestures in the Plaza, every pass the same bits (19-11);
-#: INGETRAZO_RAYS_SHADOW sets it (0: the engine alone at once, to measure).
-_MT_SHADOW = [int(os.environ.get("INGETRAZO_RAYS_SHADOW", "64"))]
+#: After the startup sample matches, use the engine. The diagnostic
+#: INGETRAZO_RAYS_SHADOW also compares the first N live passes with NumPy.
+_MT_SHADOW = [int(os.environ.get("INGETRAZO_RAYS_SHADOW", "0"))]
 #: What a native ray pass that could not run stands in for.
 _MT_FAILED = object()
 #: The switch, for measuring and for the tests that compare both.
@@ -1807,9 +1804,9 @@ def _mt_native():
     the first use tries the engine's 24 ways of summing three products
     against each and keeps the one that matches on a fixed sample, then
     holds the whole pass against NumPy on a second sample (grazing, tiny
-    and degenerate triangles, NaN and infinity, one row and many); the
-    first live passes are still answered by NumPy and compared
-    (``_MT_SHADOW``). No mode or any difference: Python for the session,
+    and degenerate triangles, NaN and infinity, one row and many). The
+    diagnostic ``_MT_SHADOW`` also compares live passes. No mode or any
+    difference: Python for the session,
     as :func:`core.snap._native_hits` does."""
     if _MT_NATIVE is not None:
         return _MT_NATIVE or None

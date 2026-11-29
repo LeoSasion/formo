@@ -242,6 +242,22 @@ fn tris<'a>(v0: &'a PyReadonlyArray2<'_, f64>, e1: &'a PyReadonlyArray2<'_, f64>
     Ok(Tris { v0: a, e1: b, e2: c, rows: rows_of(a.len() / 3, rows, ranges)? })
 }
 
+#[inline(always)]
+fn dot_rows(x: &[f64], y: &[f64], mode: u8) -> Vec<f64> {
+    let rows = x.len() / 3;
+    let mut out = Vec::with_capacity(rows);
+    for row in 0..rows {
+        out.push(dot3(row3(x, row), row3(y, row), mode));
+    }
+    out
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "fma")]
+unsafe fn dot_rows_fma(x: &[f64], y: &[f64], mode: u8) -> Vec<f64> {
+    dot_rows(x, y, mode)
+}
+
 /// The dot product of each row of `a` and `b` (N, 3) summed as `mode`
 /// says: what `_mt_native` holds against NumPy's to pick the modes.
 #[pyfunction]
@@ -252,8 +268,14 @@ pub fn ray_dot3_probe<'py>(py: Python<'py>, a: PyReadonlyArray2<'py, f64>,
     if x.len() != y.len() || mode >= MODES {
         return Err(pyo3::exceptions::PyValueError::new_err("a, b, mode"));
     }
-    let out: Vec<f64> = (0..x.len() / 3).map(|r| dot3(row3(x, r), row3(y, r), mode)).collect();
-    Ok(PyArray1::from_vec(py, out))
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("fma") {
+        // Use the same fused instruction as the ray pass. The Windows GNU
+        // toolchain's library call can round differently near cancellation.
+        // SAFETY: the CPU has just been found to have FMA.
+        return Ok(PyArray1::from_vec(py, unsafe { dot_rows_fma(x, y, mode) }));
+    }
+    Ok(PyArray1::from_vec(py, dot_rows(x, y, mode)))
 }
 
 /// `views.viewport._moller_trumbore(o, d, v0, e1, e2)` with the modes of
