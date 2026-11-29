@@ -714,80 +714,6 @@ def cap_ring_edges(loops):
     return P, Q
 
 
-def _inside_cap(px: float, py: float, P, Q) -> bool:
-    """Even-odd point-in-region over the stacked ring edges (ray to +x)."""
-    y0 = P[:, 1]
-    y1 = Q[:, 1]
-    hit = (y0 > py) != (y1 > py)
-    if not hit.any():
-        return False
-    ya, yb = y0[hit], y1[hit]
-    xa, xb = P[hit, 0], Q[hit, 0]
-    xi = xa + (xb - xa) * (py - ya) / (yb - ya)
-    return bool(int((xi > px).sum()) & 1)
-
-
-def cap_hidden_spans(a2, b2, az, bz, P, Q, abg, eps: float):
-    """t-intervals of ONE edge that the section cap hides: behind the cut
-    plane AND inside the filled region. Sorted and disjoint."""
-    d2 = b2 - a2
-    behind = _interval_from_linear(
-        float(az - (abg[0] * a2[0] + abg[1] * a2[1] + abg[2]) - eps),
-        float((bz - az) - (abg[0] * d2[0] + abg[1] * d2[1])))
-    if behind is None:
-        return []
-    lo, hi = max(0.0, behind[0]), min(1.0, behind[1])
-    if hi - lo <= _T_EPS:
-        return []
-    # Where the edge crosses the outline, the parity — and so the answer —
-    # flips: cut it there and ask each piece once, at its midpoint. A
-    # crossing counted twice only splits a piece in two that agree.
-    e = Q - P
-    w = P - a2
-    denom = d2[0] * e[:, 1] - d2[1] * e[:, 0]
-    ok = np.abs(denom) > 1e-15
-    cuts = np.empty(0, dtype=np.float64)
-    if ok.any():
-        dn = denom[ok]
-        t = (w[ok, 0] * e[ok, 1] - w[ok, 1] * e[ok, 0]) / dn
-        s = (w[ok, 0] * d2[1] - w[ok, 1] * d2[0]) / dn
-        m = (s >= 0.0) & (s <= 1.0) & (t > lo) & (t < hi)
-        cuts = np.sort(t[m])
-    bounds = np.concatenate(([lo], cuts, [hi]))
-    out: list = []
-    for i in range(len(bounds) - 1):
-        t0, t1 = float(bounds[i]), float(bounds[i + 1])
-        if t1 - t0 <= _T_EPS:
-            continue
-        tm = (t0 + t1) * 0.5
-        if _inside_cap(a2[0] + tm * d2[0], a2[1] + tm * d2[1], P, Q):
-            if out and t0 - out[-1][1] <= _T_EPS:
-                out[-1] = (out[-1][0], t1)
-            else:
-                out.append((t0, t1))
-    return out
-
-
-def subtract_spans(spans, hidden):
-    """``spans`` minus ``hidden`` (both sorted, disjoint, within [0,1])."""
-    if not hidden:
-        return spans
-    out: list = []
-    for lo, hi in spans:
-        cur = lo
-        for c0, c1 in hidden:
-            if c1 <= cur or c0 >= hi:
-                continue
-            if c0 - cur > _T_EPS:
-                out.append((cur, min(c0, hi)))
-            cur = max(cur, c1)
-            if cur >= hi:
-                break
-        if hi - cur > _T_EPS:
-            out.append((cur, hi))
-    return out
-
-
 def _geometry_as_lists(tris, hard, soft, soft_n):
     """Array geometry → the tuple lists ``clip_to_section`` walks."""
     t = [tuple(map(tuple, tri)) for tri in np.asarray(tris).tolist()]
@@ -1096,9 +1022,6 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
         # depth-based epsilon: relative to the scene's depth span
         span = float(tvz.max() - tvz.min()) or 1.0
         eps = max(span * 1e-4, 1e-9)
-        tmin = tv2.min(axis=1)                          # (T,2)
-        tmax = tv2.max(axis=1)
-        tzmin = tvz.min(axis=1)
         # the sideways probe of the profile test: a hair, in drawing units
         ext = float((tv2.reshape(-1, 2).max(axis=0)
                      - tv2.reshape(-1, 2).min(axis=0)).max()) or 1.0
@@ -1107,7 +1030,7 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
         # faces are silhouettes to the eye anyway
         ptol = eps + delta * 10.0
     else:
-        tv2 = tvz = None
+        TC = None
         eps = 0.0
         delta = ptol = 0.0
 
@@ -1119,7 +1042,7 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
     loops: list = []
     loop_tags: list | None = [] if htags is not None else None
     loop_depths: list = []
-    cap_list: list = []                 # (P, Q, abg, box) per plane
+    cap_list: list = []                 # (P, Q, abg, lower, upper)
     cap_eps = 0.0
     rings = (section_rings(whole, planes,
                            whole_tags if htags is not None else None)
@@ -1161,133 +1084,54 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
         abg = cap_depth_affine(plane, eye, right, up, fwd) if caps else None
         if abg is not None and flat:
             cap_P, cap_Q = cap_ring_edges(flat)
-            cap_list.append((cap_P, cap_Q, abg,
-                             (cap_P.min(axis=0), cap_P.max(axis=0))))
-    out: list = []
-    out_w: list = []
-    out_k: list = []
-    # The native kernels (core._native) answer the two costly questions —
-    # every edge's visible spans, and the Profiles probes — for all rows at
-    # once, with the same arithmetic; the rest of the pass stays here.
-    from core._native import native
-    occ = n_off = n_spans = None
-    probes: list = []                   # (row in out, mid, nrm, zm)
-    if native is not None and tv2 is not None:
-        occ = native.HlrOccluders(np.ascontiguousarray(TC))
-        n_off, n_spans = occ.visible_spans(
-            np.ascontiguousarray(A), np.ascontiguousarray(B), float(eps))
-    out_t: list = []
-    row_tags = (list(htags) + list(cut_tags)
-                if htags is not None else None)
-    for i in range(len(A)):
-        a2, b2 = A[i, :2], B[i, :2]
-        az, bz = A[i, 2], B[i, 2]
-        is_cut = i >= n_hard + n_sil
-        base_kind = (KIND_CUT if is_cut
-                     else KIND_PROFILE if i >= n_hard else KIND_EDGE)
-        if occ is not None:
-            spans = [(float(s0), float(s1))
-                     for s0, s1 in n_spans[n_off[i]:n_off[i + 1]]]
-            idx = None
-        elif tv2 is None:
-            spans = [(0.0, 1.0)]
-            idx = None
-        else:
-            lo = np.minimum(a2, b2) - 1e-9
-            hi = np.maximum(a2, b2) + 1e-9
-            cand = ~((tmax[:, 0] < lo[0]) | (tmin[:, 0] > hi[0])
-                     | (tmax[:, 1] < lo[1]) | (tmin[:, 1] > hi[1]))
-            # a triangle entirely behind both endpoints' nearest depth can
-            # never occlude — quick reject
-            cand &= tzmin < max(az, bz)
-            idx = np.nonzero(cand)[0]
-            if len(idx) == 0:
-                spans = [(0.0, 1.0)]
-            else:
-                spans = visible_spans(a2, b2, az, bz,
-                                      tv2[idx], tvz[idx], eps)
-        # The hidden part: the rest of the edge, before the section cap
-        # takes what lies inside the material (that is not drawn at all).
-        hid = (subtract_spans([(0.0, 1.0)], spans)
-               if hidden and i < n_hard else [])
-        if cap_list and (spans or hid):
-            elo = np.minimum(a2, b2)
-            ehi = np.maximum(a2, b2)
-            for cap_P, cap_Q, cap_abg, cap_box in cap_list:
-                if (ehi[0] < cap_box[0][0] or elo[0] > cap_box[1][0]
-                        or ehi[1] < cap_box[0][1]
-                        or elo[1] > cap_box[1][1]):
-                    continue
-                inside = cap_hidden_spans(a2, b2, az, bz, cap_P, cap_Q,
-                                          cap_abg, cap_eps)
-                spans = subtract_spans(spans, inside)
-                hid = subtract_spans(hid, inside)
-        for t0, t1 in hid:
-            if (t1 - t0) < 1e-9:
-                continue
-            p = a2 + t0 * (b2 - a2)
-            q = a2 + t1 * (b2 - a2)
-            if math.hypot(q[0] - p[0], q[1] - p[1]) < zero_len:
-                continue
-            out.append((p[0], p[1], q[0], q[1]))
-            out_k.append(KIND_HIDDEN)
-            out_t.append(row_tags[i] if row_tags is not None else None)
-            w0, w1 = E[i, 0, :], E[i, 1, :]
-            out_w.append((w0 + t0 * (w1 - w0), w0 + t1 * (w1 - w0)))
-        for t0, t1 in spans:
-            if (t1 - t0) < 1e-9:
-                continue
-            p = a2 + t0 * (b2 - a2)
-            q = a2 + t1 * (b2 - a2)
-            if math.hypot(q[0] - p[0], q[1] - p[1]) < zero_len:
-                continue
-            kind = base_kind
-            if (profiles and kind == KIND_EDGE and tv2 is not None):
-                # Profile test: probe a hair to each side of the visible
-                # span's midpoint; background on either side = outline.
-                d = q - p
-                ln = math.hypot(d[0], d[1])
-                if ln > 1e-12 and occ is not None:
-                    nrm = np.array([-d[1] / ln, d[0] / ln]) * delta
-                    mid = (p + q) * 0.5
-                    tm = (t0 + t1) * 0.5
-                    zm = az + tm * (bz - az)
-                    probes.append((len(out), mid, nrm, zm))
-                elif ln > 1e-12:
-                    nrm = np.array([-d[1] / ln, d[0] / ln]) * delta
-                    mid = (p + q) * 0.5
-                    tm = (t0 + t1) * 0.5
-                    zm = az + tm * (bz - az)
-                    lo2 = mid - delta * 1.001
-                    hi2 = mid + delta * 1.001
-                    near = ~((tmax[:, 0] < lo2[0]) | (tmin[:, 0] > hi2[0])
-                             | (tmax[:, 1] < lo2[1]) | (tmin[:, 1] > hi2[1]))
-                    near &= tzmin <= zm + ptol
-                    nid = np.nonzero(near)[0]
-                    if (not _surface_at(mid + nrm, zm, tv2[nid], tvz[nid],
-                                        ptol)
-                            or not _surface_at(mid - nrm, zm, tv2[nid],
-                                               tvz[nid], ptol)):
-                        kind = KIND_PROFILE
-            out.append((p[0], p[1], q[0], q[1]))
-            out_k.append(kind)
-            out_t.append(row_tags[i] if row_tags is not None else None)
-            w0, w1 = E[i, 0, :], E[i, 1, :]
-            out_w.append((w0 + t0 * (w1 - w0), w0 + t1 * (w1 - w0)))
-    if probes:
-        flags = occ.profile_flags(
-            np.array([pr[1] for pr in probes], dtype=np.float64),
-            np.array([pr[2] for pr in probes], dtype=np.float64),
-            np.array([pr[3] for pr in probes], dtype=np.float64),
-            float(delta), float(ptol))
-        for (row, _m, _n, _z), outline in zip(probes, flags):
-            if outline:
-                out_k[row] = KIND_PROFILE
-    segs = np.asarray(out) if out else np.empty((0, 4))
-    world = np.asarray(out_w) if out_w else np.empty((0, 2, 3))
-    kinds = (np.asarray(out_k, dtype=np.int8) if out_k
-             else np.empty((0,), dtype=np.int8))
-    tags = np.asarray(out_t, dtype=object) if row_tags is not None else None
+            cap_list.append((np.ascontiguousarray(cap_P),
+                             np.ascontiguousarray(cap_Q), abg.tolist(),
+                             cap_P.min(axis=0).tolist(),
+                             cap_P.max(axis=0).tolist()))
+
+    from core._native import require
+
+    native = require()
+    occ = native.HlrOccluders(np.ascontiguousarray(TC)) if TC is not None else None
+    if occ is None:
+        offsets = np.arange(len(A) + 1, dtype=np.int64)
+        spans = np.tile([0., 1.], (len(A), 1))
+    else:
+        offsets, spans = occ.visible_spans(A, B, eps)
+    rows, intervals, kinds = native.drawing_spans(
+        A, B, offsets, spans, n_hard, n_hard + n_sil, hidden, cap_list, cap_eps)
+
+    # Interpolate in camera and world space from the same ordered intervals.
+    start_xy = A[rows, :2]
+    direction = B[rows, :2] - start_xy
+    p = start_xy + intervals[:, :1] * direction
+    q = start_xy + intervals[:, 1:] * direction
+    dp = q - p
+    lengths = np.fromiter(map(math.hypot, dp[:, 0], dp[:, 1]),
+                          dtype=np.float64, count=len(dp))
+    keep = ~(lengths < zero_len)
+    rows, intervals, kinds = rows[keep], intervals[keep], kinds[keep]
+    p, q = p[keep], q[keep]
+
+    if profiles and occ is not None:
+        lengths = lengths[keep]
+        probe = (kinds == KIND_EDGE) & (lengths > 1e-12)
+        if probe.any():
+            dx, dy = dp[keep][probe].T
+            ln = lengths[probe]
+            nrm = np.column_stack((-dy / ln, dx / ln)) * delta
+            mid = (p[probe] + q[probe]) * 0.5
+            t_mid = (intervals[probe, 0] + intervals[probe, 1]) * 0.5
+            az = A[rows[probe], 2]
+            zm = az + t_mid * (B[rows[probe], 2] - az)
+            outlines = occ.profile_flags(mid, nrm, zm, delta, ptol)
+            kinds[np.flatnonzero(probe)[outlines]] = KIND_PROFILE
+
+    segs = np.concatenate((p, q), axis=1)
+    edges = E[rows]
+    world = edges[:, :1] + intervals[:, :, None] * (edges[:, 1:] - edges[:, :1])
+    tags = (np.asarray(list(htags) + list(cut_tags), dtype=object)[rows]
+            if htags is not None else None)
     if len(segs) > 1:
         merged = _merge_collinear(segs, world, kinds, ext_e * 1e-9, tags)
         segs, world, kinds = merged[:3]

@@ -19,6 +19,7 @@ mod gltape;
 mod hlr;
 mod hlr_hidden;
 mod hlr_merge;
+mod hlr_spans;
 mod instances;
 mod intersect;
 mod jsondoc;
@@ -44,6 +45,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<HlrOccluders>()?;
     m.add_function(wrap_pyfunction!(hlr_merge::merge_collinear, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_hidden::hidden_line_runs, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_spans::drawing_spans, m)?)?;
     m.add_function(wrap_pyfunction!(touching_boxes, m)?)?;
     m.add_function(wrap_pyfunction!(intersect::face_crossings, m)?)?;
     m.add_function(wrap_pyfunction!(intersect::clip_projected_crossings, m)?)?;
@@ -156,13 +158,12 @@ impl HlrOccluders {
             .collect();
         let inner = &self.inner;
         let (offsets, spans) = py.detach(|| inner.visible_spans_all(&edges, eps));
-        let flat: Vec<Vec<f64>> = spans.iter().map(|s| vec![s.0, s.1]).collect();
+        use numpy::PyArrayMethods;
+
+        let count = spans.len();
+        let flat = spans.into_iter().flat_map(|(start, end)| [start, end]).collect();
         let off = PyArray1::from_vec(py, offsets);
-        let sp = if flat.is_empty() {
-            PyArray2::zeros(py, [0, 2], false)
-        } else {
-            PyArray2::from_vec2(py, &flat)?
-        };
+        let sp = PyArray1::from_vec(py, flat).reshape([count, 2])?;
         Ok((off, sp))
     }
 

@@ -302,7 +302,7 @@ impl Occluders {
 
 /// core.hlr._interval_from_linear: c0 + c1·t ≥ 0 over [0,1].
 #[inline]
-fn interval_from_linear(c0: f64, c1: f64) -> Option<(f64, f64)> {
+pub(crate) fn interval_from_linear(c0: f64, c1: f64) -> Option<(f64, f64)> {
     if c1.abs() < 1e-15 {
         return if c0 >= 0.0 { Some((0.0, 1.0)) } else { None };
     }

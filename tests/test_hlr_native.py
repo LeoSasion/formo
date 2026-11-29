@@ -1,10 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""The native hidden-line kernel (rust/formo_core) must draw exactly
-what the Python code draws: same segments, same kinds, coordinates within
-rounding. Random scenes of overlapping, tilted boxes at several heights,
-seen from several cameras, with and without a section cut. Skipped when
-the module is not built."""
+"""Compare the native occluder with a brute-force Python reference on
+overlapping tilted boxes, with and without a section cut."""
 from __future__ import annotations
 
 import os
@@ -25,10 +22,6 @@ from core.section import SectionPlane  # noqa: E402
 
 _app = QApplication.instance() or QApplication([])
 
-pytestmark = pytest.mark.skipif(_native.native is None,
-                                reason="native module not built")
-
-
 def _box(scene, rng):
     w, d, h = rng.uniform(0.3, 2), rng.uniform(0.3, 2), rng.uniform(0.2, 3)
     m = QMatrix4x4()
@@ -43,17 +36,41 @@ def _box(scene, rng):
         scene.mesh.add_face([p[i] for i in loop])
 
 
-def _draw(scene, cam, use_native: bool, **kw):
-    saved = _native.native
-    _native.native = saved if use_native else None
-    try:
-        return hlr.hlr_drawing(scene, cam, **kw)
-    finally:
-        _native.native = saved
+class _ReferenceOccluders:
+    def __init__(self, triangles):
+        self.xy, self.z = triangles[:, :, :2], triangles[:, :, 2]
+        self.lo = self.xy.min(axis=1)
+        self.hi = self.xy.max(axis=1)
+        self.near = self.z.min(axis=1)
+
+    def _intersects(self, lo, hi):
+        return ((self.hi >= lo) & (self.lo <= hi)).all(axis=1)
+
+    def visible_spans(self, a, b, eps):
+        offsets, spans = [0], []
+        for start, end in zip(a, b):
+            az, bz = start[2], end[2]
+            lo = np.minimum(start[:2], end[:2]) - 1e-9
+            hi = np.maximum(start[:2], end[:2]) + 1e-9
+            near = self._intersects(lo, hi) & (self.near < max(az, bz))
+            spans.extend(hlr.visible_spans(
+                start[:2], end[:2], az, bz, self.xy[near], self.z[near], eps))
+            offsets.append(len(spans))
+        return np.asarray(offsets, dtype=np.int64), np.asarray(spans).reshape(-1, 2)
+
+    def profile_flags(self, mid, normal, depth, delta, ptol):
+        flags = []
+        for point, offset, z in zip(mid, normal, depth):
+            pad = delta * 1.001
+            near = self._intersects(point - pad, point + pad) & (self.near <= z + ptol)
+            xy, depths = self.xy[near], self.z[near]
+            flags.append(not hlr._surface_at(point + offset, z, xy, depths, ptol)
+                         or not hlr._surface_at(point - offset, z, xy, depths, ptol))
+        return np.asarray(flags, dtype=bool)
 
 
 @pytest.mark.parametrize("seed", range(12))
-def test_native_draws_what_python_draws(seed):
+def test_native_draws_what_python_draws(seed, monkeypatch):
     rng = random.Random(seed)
     scene = Scene()
     for _ in range(rng.randint(3, 9)):
@@ -68,12 +85,34 @@ def test_native_draws_what_python_draws(seed):
         lo, hi = scene.bounds()
         cam.fit_to(lo, hi)
         for hidden in (False, True):
-            a = _draw(scene, cam, False, hidden=hidden)
-            b = _draw(scene, cam, True, hidden=hidden)
+            with monkeypatch.context() as reference:
+                reference.setattr(_native.require(), "HlrOccluders", _ReferenceOccluders)
+                a = hlr.hlr_drawing(scene, cam, hidden=hidden)
+            b = hlr.hlr_drawing(scene, cam, hidden=hidden)
             assert a.segs.shape == b.segs.shape, (view, hidden)
             assert (a.kinds == b.kinds).all(), (view, hidden)
             if len(a.segs):
                 assert np.abs(a.segs - b.segs).max() < 1e-7, (view, hidden)
+
+
+def test_section_cap_keeps_hole_and_drawing_order():
+    a = np.array([[0., 0., 2.], [0., 0., -1.], [0., 0., -1.]])
+    b = a + [1., 0., 0.]
+    offsets = np.array([0, 2, 3, 4], dtype=np.int64)
+    visible = np.array([[0., .3], [.7, 1.], [0., 1.], [0., 1.]])
+    outer = np.array([[.2, -1.], [.8, -1.], [.8, 1.], [.2, 1.]])
+    hole = np.array([[.4, -.5], [.6, -.5], [.6, .5], [.4, .5]])
+    p, q = hlr.cap_ring_edges([outer, hole])
+    cap = (p, q, [0., 0., 0.], [.2, -1.], [.8, 1.])
+
+    rows, spans, kinds = _native.require().drawing_spans(
+        a, b, offsets, visible, 1, 2, True, [cap, cap], 1e-9)
+
+    assert rows.tolist() == [0, 0, 0, 1, 2]
+    assert kinds.tolist() == [hlr.KIND_HIDDEN, hlr.KIND_EDGE, hlr.KIND_EDGE,
+                              hlr.KIND_PROFILE, hlr.KIND_CUT]
+    np.testing.assert_array_equal(spans, [[.4, .6], [0., .2], [.8, 1.],
+                                          [0., 1.], [0., 1.]])
 
 
 def test_merging_lines_can_be_cancelled(monkeypatch):
