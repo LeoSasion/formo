@@ -58,6 +58,11 @@ def _stub_catalog(monkeypatch, module, extensions, reviewed=None):
     monkeypatch.setattr(module, "load_cached_catalog", lambda: snapshot)
     monkeypatch.setattr(module, "refresh_catalog", lambda: snapshot)
     monkeypatch.setattr(module, "load_extension_sources", lambda: [])
+    # Run the in-memory catalog on the next Qt event turn. The UI still
+    # receives the queued completion without depending on the global pool.
+    queue = SimpleNamespace(start=lambda task: QTimer.singleShot(0, task.run))
+    monkeypatch.setattr(module, "QThreadPool",
+                        SimpleNamespace(globalInstance=lambda: queue))
     if hasattr(module, "bundled_extensions"):
         # Only the catalog under test: the extensions shipped with the app
         # have their own test (test_extension_manager_hand_installed.py).
@@ -104,18 +109,6 @@ def _wait_for_catalog(dialog, app):
     timer.stop()
     assert dialog._catalog_worker is None
     assert not page["dirty"]
-
-
-def _wait_for_stub_catalog(dialog, app, monkeypatch):
-    from views import extension_manager_dialog as dialog_module
-
-    # In-memory catalog tasks can run on the next event turn, independent
-    # of other network and image jobs in the global thread pool.
-    queue = SimpleNamespace(start=lambda task: QTimer.singleShot(0, task.run))
-    with monkeypatch.context() as startup:
-        startup.setattr(dialog_module, "QThreadPool",
-                        SimpleNamespace(globalInstance=lambda: queue))
-        _wait_for_catalog(dialog, app)
 
 
 def _wait_for_page_render(dialog, app, key):
@@ -1265,7 +1258,7 @@ def test_extension_views_use_two_columns_and_16_by_10_previews(
     monkeypatch.setattr(manager, "user_plugins_dir", lambda: tmp_path)
     dialog = dialog_module.ExtensionManagerDialog()
     try:
-        _wait_for_stub_catalog(dialog, app, monkeypatch)
+        _wait_for_catalog(dialog, app)
         dialog.resize(1180, 800)
         dialog.show()
         app.processEvents()

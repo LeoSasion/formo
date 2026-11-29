@@ -17,8 +17,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QPushButton
 from core import extension_manager as manager
 from core.extensions import discover_plugins
 from tests.test_extension_manager import (
-    TOOL_SOURCE, _extension, _stub_catalog, _wait_for_catalog,
-    _wait_for_stub_catalog)
+    TOOL_SOURCE, _extension, _stub_catalog, _wait_for_catalog)
 
 
 def _hand_package(root, name, source=TOOL_SOURCE):
@@ -107,7 +106,7 @@ def _dialog(monkeypatch, tmp_path, extensions):
     _stub_catalog(monkeypatch, dialog_module, extensions)
     monkeypatch.setattr(manager, "user_plugins_dir", lambda: tmp_path)
     dialog = dialog_module.ExtensionManagerDialog()
-    _wait_for_stub_catalog(dialog, app, monkeypatch)
+    _wait_for_catalog(dialog, app)
     dialog._tabs.setCurrentIndex(1)                  # Installed
     dialog._render_page("installed")
     from tests.test_extension_manager import _wait_for_page_render
