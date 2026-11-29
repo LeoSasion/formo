@@ -6,6 +6,7 @@ import io
 import json
 import threading
 import zipfile
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QBuffer, QEventLoop, QIODevice, QObject, QTimer, Signal
@@ -103,6 +104,18 @@ def _wait_for_catalog(dialog, app):
     timer.stop()
     assert dialog._catalog_worker is None
     assert not page["dirty"]
+
+
+def _wait_for_stub_catalog(dialog, app, monkeypatch):
+    from views import extension_manager_dialog as dialog_module
+
+    # In-memory catalog tasks can run on the next event turn, independent
+    # of other network and image jobs in the global thread pool.
+    queue = SimpleNamespace(start=lambda task: QTimer.singleShot(0, task.run))
+    with monkeypatch.context() as startup:
+        startup.setattr(dialog_module, "QThreadPool",
+                        SimpleNamespace(globalInstance=lambda: queue))
+        _wait_for_catalog(dialog, app)
 
 
 def _wait_for_page_render(dialog, app, key):
@@ -1252,7 +1265,7 @@ def test_extension_views_use_two_columns_and_16_by_10_previews(
     monkeypatch.setattr(manager, "user_plugins_dir", lambda: tmp_path)
     dialog = dialog_module.ExtensionManagerDialog()
     try:
-        _wait_for_catalog(dialog, app)
+        _wait_for_stub_catalog(dialog, app, monkeypatch)
         dialog.resize(1180, 800)
         dialog.show()
         app.processEvents()
