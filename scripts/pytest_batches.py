@@ -29,6 +29,7 @@ _COUNT = re.compile(r"(\d+) (passed|failed|skipped|errors?|xfailed|xpassed|"
 
 _OPENGL_TESTS = {
     "test_mixed_drag_preview.py",
+    "test_move_epoch_verts_preview.py",
     "test_move_loose_verts_preview.py",
     "test_move_preview_native.py",
     "test_move_verts_preview.py",
