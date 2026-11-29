@@ -66,7 +66,7 @@ def _to_cam(points: np.ndarray, eye, right, up, fwd) -> np.ndarray:
 
 # ── Scene collection ────────────────────────────────────────────────────────
 
-def collect_geometry(scene, layers: bool = False):
+def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
     """World-space triangles (T,3,3) and edge segments (E,2,3) of every
     visible, non-billboard entity; instance groups are baked through their
     transform. Soft edges come back separately with their two face normals
@@ -79,65 +79,81 @@ def collect_geometry(scene, layers: bool = False):
     triangle, whose layer its section cut is inked and filled with:
     ``(tris, hard, soft, hard_layers, soft_layers, tri_layers)``.
 
+    With ``arrays=True``, return the same arrays as ``Viewport.hlr_geometry``,
+    keeping positions and soft normals separate.
+
     The hard and soft edges of a folded group still take the top-level
     object's layer: the fold welds them, so a shared edge no longer knows
     which placement it came from — only the triangles carry the nearest
     container's layer there (#1503)."""
+    import sys
+
+    from core._native import qt_hypot
     from core.group import visible_placements, world_mesh
     from core.layers import DEFAULT_LAYER, layer_of
     from core.profile_edges import edge_normal_sign
 
-    tris: list = []
-    hard: list = []
-    soft: list = []          # (p0, p1, n_a, n_b) — n_b None for boundaries
-    hard_l: list = []
-    soft_l: list = []
-    tri_l: list = []
+    points, ring_starts, face_starts = [], [0], [0]
+    hard, soft, adjacent, directions = [], [], [], []
+    hard_l, soft_l, face_l = [], [], []
+    hypot = qt_hypot()
+    qt_normals, qt_projection = [], []
+    if hypot is None:
+        from PySide6.QtGui import QVector3D
+        from core.triangulate import plane_axes
 
-    def eat_mesh(mesh, visible=lambda _e: True, owner=DEFAULT_LAYER,
-                 owners=None):
+    def eat_mesh(mesh, visible, owner=DEFAULT_LAYER, owners=None):
         windings = {}
-        normals = {}
+        face_rows = {}
+        vertex_positions = {}
 
-        def normal_of(face):
-            normal = normals.get(face)
-            if normal is None:
-                normal = normals[face] = face.normal()
-            return normal
+        def position(vertex):
+            xyz = vertex_positions.get(vertex)
+            if xyz is None:
+                xyz = vertex_positions[vertex] = vertex.position.toTuple()
+            return xyz
 
         for i, face in enumerate(mesh.faces):
             _progress.tick()
             if not visible(face):
                 continue
-            face_tris = face.triangulate()
+            face_rows[face] = len(face_starts) - 1
             if layers:
                 own = layer_of(face)
-                tag = own if own != DEFAULT_LAYER else (
-                    owners[i] if owners is not None else owner)
-                tri_l.extend([tag] * len(face_tris))
-            for a, b, c in face_tris:
-                tris.append((a.toTuple(), b.toTuple(), c.toTuple()))
+                face_l.append(own if own != DEFAULT_LAYER else (
+                    owners[i] if owners is not None else owner))
+            rings = (face.loop, *(h for h in face.hole_loops if len(h) >= 3))
+            if hypot is None:
+                n = face.normal()
+                qt_normals.append(n.toTuple())
+                u, v = plane_axes(n)
+                origin = face.loop[0].position if face.loop else QVector3D()
+            for ring in rings:
+                points.extend(map(position, ring))
+                ring_starts.append(len(points))
+                if hypot is None:
+                    for vertex in ring:
+                        p = vertex.position - origin
+                        qt_projection.append((QVector3D.dotProduct(p, u),
+                                              QVector3D.dotProduct(p, v)))
+            face_starts.append(len(ring_starts) - 1)
         for e in mesh.edges:
-            if not visible(e) or getattr(e, "hidden", False):
+            if getattr(e, "hidden", False) or not visible(e):
                 continue
-            p0, p1 = e.v0.position.toTuple(), e.v1.position.toTuple()
             if layers:
                 own = layer_of(e)
                 tag = own if own != DEFAULT_LAYER else owner
             if getattr(e, "soft", False):
-                fs = [f for f in e.faces if visible(f)]
+                fs = [face_rows[f] for f in e.faces if f in face_rows]
                 if not fs:
                     continue
-                na = normal_of(fs[0])
-                # The winding sign belongs to this edge, not the cached face.
-                nb = (normal_of(fs[1]) * edge_normal_sign(e, windings)
-                      if len(fs) > 1 else None)
-                soft.append((p0, p1, na.toTuple(),
-                             None if nb is None else nb.toTuple()))
+                soft.append((position(e.v0), position(e.v1)))
+                adjacent.append((fs[0], fs[1] if len(fs) > 1 else -1))
+                directions.append(edge_normal_sign(e, windings) if len(fs) > 1 else 1)
                 if layers:
                     soft_l.append(tag)
             else:
-                hard.append((p0, p1))
+                hard.append((position(e.v0), position(e.v1)))
                 if layers:
                     hard_l.append(tag)
 
@@ -168,10 +184,34 @@ def collect_geometry(scene, layers: bool = False):
                 owners = None     # never mis-tag on a miscount
         eat_mesh(mesh, visible=lambda e: not scene.entity_hidden(e),
                  owner=layer_of(g) if layers else DEFAULT_LAYER, owners=owners)
+    coords = np.asarray(points, dtype=np.float32).reshape(-1, 3)
+    points.clear()
+    projection = (np.asarray(qt_projection, dtype=np.float64).reshape(-1, 2)
+                  if hypot is None else None)
+    indices, counts, probes = require().triangulate_faces(
+        coords, ring_starts, face_starts, sys.version_info >= (3, 12),
+        hypot, projection)
+    tri = coords[indices].astype(np.float64)
+    normals = qt_normals if hypot is None else [probe[0] for probe in probes]
+    norm = np.asarray([*normals, (np.nan,) * 3], dtype=np.float64)
+    soft_norm = norm[np.asarray(adjacent, dtype=np.intp).reshape(-1, 2)]
+    soft_norm[:, 1] *= np.asarray(directions)[:, None]
+    tri_l = (np.repeat(np.asarray(face_l, dtype=object), counts.astype(np.intp))
+             if layers else None)
+    if arrays:
+        hard_arr = np.asarray(hard, dtype=np.float64).reshape(-1, 2, 3)
+        soft_arr = np.asarray(soft, dtype=np.float64).reshape(-1, 2, 3)
+        geometry = (tri, hard_arr, soft_arr, soft_norm)
+        if layers:
+            geometry += (tri_l, np.asarray(hard_l, dtype=object),
+                         np.asarray(soft_l, dtype=object))
+        return geometry
+    tris = [tuple(map(tuple, t)) for t in tri.tolist()]
+    soft = [(a, b, tuple(na), None if math.isnan(nb[0]) else tuple(nb))
+            for (a, b), (na, nb) in zip(soft, soft_norm.tolist())]
     if layers:
-        return tris, hard, soft, hard_l, soft_l, tri_l
+        return tris, hard, soft, hard_l, soft_l, tri_l.tolist()
     return tris, hard, soft
-
 
 def collect_circles(scene) -> list:
     """Every circle and arc the model carries, as ``(centre, radius,
@@ -701,7 +741,7 @@ def cap_ring_edges(loops):
     return P, Q
 
 
-def _section_normal_dots(normals, forward):
+def _scalar_normal_dots(normals, forward):
     """Keep the scalar dot's sign where cancellation can change it."""
     dots = normals @ forward
     scale = np.abs(normals) @ np.abs(forward)
@@ -881,9 +921,8 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
     ``geometry`` — optional pre-collected arrays ``(tris, hard, soft,
     soft_n)`` as ``Viewport.hlr_geometry()`` returns them (world space:
     tris (T,3,3), hard (E,2,3), soft (S,2,3), soft_n (S,2,3) with NaN for
-    an open boundary's missing second normal). Skips the per-face Python
-    walk of :func:`collect_geometry` — 5 s on a 106k-triangle fountain —
-    and runs the silhouette rule vectorised.
+    an open boundary's missing second normal). Skips the scene walk of
+    :func:`collect_geometry`.
 
     `layers=True` tags every segment with the layer it is inked with
     (`HlrDrawing.layers`) — what a sheet needs to draw each layer with its
@@ -898,19 +937,17 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
     layers, how far its solid runs through the plane
     (``HlrDrawing.loop_depths``, :func:`solid_depth`): where timber is cut
     across its grain or along it."""
-    soft_n = None
     htags = stags = ttags = None
     cut_tags = ()
-    if layers and geometry is not None and len(geometry) == 7:
-        tris, hard, soft, soft_n, ttags, htags, stags = geometry
-        ttags, htags, stags = list(ttags), list(htags), list(stags)
-    elif layers:
-        tris, hard, soft, htags, stags, ttags = collect_geometry(
-            scene, layers=True)
-    elif geometry is None:
-        tris, hard, soft = collect_geometry(scene)
-    else:
-        tris, hard, soft, soft_n = geometry
+    walked = geometry is None or (layers and len(geometry) != 7)
+    if walked:
+        geometry = collect_geometry(scene, layers=layers, arrays=True)
+    tris, hard, soft, soft_n = geometry[:4]
+    scalar_dots = walked or soft_n is None
+    if soft_n is None:
+        tris, hard, soft, soft_n = _geometry_arrays(tris, hard, soft, soft_n)
+    if layers:
+        ttags, htags, stags = geometry[4:]
     # The section cut: the composer's sheets honour it — the whole
     # reason sections exist here (plans and cross-cuts on paper). The
     # active plane and the section box's faces, each cutting.
@@ -930,40 +967,23 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
                           np.empty((0,), dtype=np.int8), [])
 
     n_hard = len(hard)
-    if soft_n is not None:
-        # silhouette rule, vectorised: a soft edge is a profile where its
-        # two faces face opposite ways, or where it bounds an open surface.
-        hard = np.asarray(hard, dtype=np.float64).reshape(-1, 2, 3)
-        if len(soft):
-            if planes:
-                fa = _section_normal_dots(soft_n[:, 0], fwd)
-                fb = _section_normal_dots(soft_n[:, 1], fwd)
-            else:
-                fa = np.asarray(soft_n)[:, 0] @ fwd
-                fb = np.asarray(soft_n)[:, 1] @ fwd
-            mask = np.isnan(fb) | ((fa < 0.0) != (fb < 0.0))
-            hard = np.concatenate(
-                [hard, np.asarray(soft, dtype=np.float64)[mask]])
-            if htags is not None:       # the silhouettes keep their layer
-                htags = list(htags) + [stags[k] for k in
-                                       np.flatnonzero(mask).tolist()]
-        if not len(hard) and not len(cut_edges):
-            return empty_drawing()
-    else:
-        # silhouette rule for soft edges
-        for si, (p0, p1, na, nb) in enumerate(soft):
-            fa = float(np.dot(np.asarray(na), fwd))
-            if nb is None:
-                hard.append((p0, p1))   # open boundary: always a profile
-            else:
-                fb = float(np.dot(np.asarray(nb), fwd))
-                if (fa < 0.0) == (fb < 0.0):
-                    continue
-                hard.append((p0, p1))
-            if htags is not None:
-                htags.append(stags[si])
-        if not hard and not cut_edges:
-            return empty_drawing()
+    # Profiles are where the neighboring faces see opposite sides of the
+    # camera, or where the second face of an open surface is missing.
+    if len(soft):
+        soft_n = np.asarray(soft_n)
+        if planes or scalar_dots:
+            fa = _scalar_normal_dots(soft_n[:, 0], fwd)
+            fb = _scalar_normal_dots(soft_n[:, 1], fwd)
+        else:
+            fa = soft_n[:, 0] @ fwd
+            fb = soft_n[:, 1] @ fwd
+        mask = np.isnan(fb) | ((fa < 0.0) != (fb < 0.0))
+        hard = np.concatenate((np.asarray(hard, dtype=np.float64).reshape(-1, 2, 3),
+                               np.asarray(soft, dtype=np.float64)[mask]))
+        if htags is not None:
+            htags = np.concatenate((htags, np.asarray(stags, dtype=object)[mask]))
+    if not len(hard) and not len(cut_edges):
+        return empty_drawing()
     # Row layout of E: [hard edges | soft silhouettes | cut chords] — the
     # class of a row follows from its index.
     n_sil = len(hard) - n_hard
@@ -1195,14 +1215,12 @@ def hlr_perspective(scene, camera, geometry=None) -> np.ndarray:
     model; its poché does not hide what lies behind it here."""
     from core.camera import OrbitCamera
 
-    soft_n = None
     if geometry is None:
-        tris, hard, soft = collect_geometry(scene)
+        geometry = collect_geometry(scene, arrays=True)
     else:
-        tris, hard, soft, soft_n = geometry
+        geometry = _geometry_arrays(*geometry)
     planes = scene_cut_planes(scene)
     cut = np.empty((0, 2, 3))
-    geometry = _geometry_arrays(tris, hard, soft, soft_n)
     if planes:
         geometry, _, cut, _ = _clip_to_planes(geometry, planes)
     tris, hard, soft, soft_n = geometry

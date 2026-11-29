@@ -112,10 +112,14 @@ def test_section_loops_keep_a_hollow_wall_hollow_and_skip_open_chains():
 
 # ---- line classes -------------------------------------------------------------
 
-def test_soft_edges_share_normals_without_changing_winding(monkeypatch):
+@pytest.mark.parametrize("qt_projection", [False, True])
+def test_soft_edges_share_normals_without_changing_winding(monkeypatch, qt_projection):
+    from core import _native
     from core.hlr import collect_geometry
     from core.mesh import Face
 
+    if qt_projection:
+        monkeypatch.setattr(_native, "qt_hypot", lambda: None)
     scene = Scene()
     p, q, r = V(0, 0, 0), V(1, 0, 0), V(0, 1, 0)
     scene.mesh.add_face([p, q, V(0, -1, 1)])
@@ -138,7 +142,7 @@ def test_soft_edges_share_normals_without_changing_winding(monkeypatch):
     assert len(soft) == 2
     assert soft[0][3] == (0.0, 0.0, -1.0)
     assert soft[1][2] == (0.0, 0.0, 1.0)
-    assert len(calls) == 1  # A triangle only needs the normal shared by its soft edges.
+    assert len(calls) <= 1  # The batch shares one normal across both edges.
 
 
 def test_a_cut_box_from_above_draws_cut_lines_and_fills_the_ring():
