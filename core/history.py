@@ -264,7 +264,7 @@ class History:
         from core import openings
         openings_before = openings.records(self.scene)
         try:
-            if type(cmd) is MoveVerticesCommand:
+            if type(cmd) in (MoveVerticesCommand, EraseSelectionCommand):
                 cmd.do(self.scene, _rollback_snapshot=snapshot)
             else:
                 cmd.do(self.scene)
@@ -616,9 +616,9 @@ class EraseSelectionCommand(Command):
         self._face_loops = [[QVector3D(v) for v in f.vertices] for f in faces]
         self.snapshot: Optional[dict] = None
 
-    def do(self, scene) -> None:
+    def do(self, scene, *, _rollback_snapshot: dict | None = None) -> None:
         m = scene.mesh
-        self.snapshot = m.capture_state()
+        self.snapshot = m.capture_state() if _rollback_snapshot is None else _rollback_snapshot
         footprint = winding_footprint(m)
         # Loop->face lookups through ONE index: _find_face_by_loop scans the
         # whole mesh per call, and deleting thousands of box-selected faces
@@ -626,16 +626,29 @@ class EraseSelectionCommand(Command):
         # Built only when faces are erased: rubbing out one line inside a
         # 9 674-face group walked every face twice for indexes it never
         # read (night of 18-11).
-        by_loop: dict = {}
-        for f in (m.faces if self._face_loops else ()):
-            by_loop.setdefault(
-                frozenset(_key(p) for p in f.vertices), []).append(f)
-        for loop in self._face_loops:
-            bucket = by_loop.get(frozenset(_key(p) for p in loop))
-            f = bucket.pop(0) if bucket else None
-            if f is not None:
-                m.remove_face(f)
-                scene.selection.discard(f)
+        def packed_outer_loops(faces):
+            import numpy as np
+
+            starts = [0]
+            for f in faces:
+                starts.append(starts[-1] + len(f.loop))
+            corners = np.fromiter(
+                (c for f in faces for v in f.loop for c in v.position.toTuple()),
+                dtype=np.float32, count=3 * starts[-1]).reshape(-1, 3)
+            return corners, starts
+
+        from core._native import native
+        from core.topology import _KEY_DECIMALS
+
+        if self._face_loops:
+            faces = list(m.faces)
+            corners, starts = packed_outer_loops(faces)
+            wanted = [[p.toTuple() for p in loop] for loop in self._face_loops]
+            for row in native.erase_face_rows(corners, starts, wanted, _KEY_DECIMALS):
+                if row is not None:
+                    f = faces[row]
+                    m.remove_face(f)
+                    scene.selection.discard(f)
         # One segment->faces index for the cascade below: the per-edge scan
         # over every face was O(edges x faces) — deleting a curved tiled
         # wall (hundreds of curve segments) took 30+ s on an exploded
@@ -649,17 +662,8 @@ class EraseSelectionCommand(Command):
         def _seg_faces(edge) -> list:
             nonlocal seg_index, indexed_faces
             if seg_index is None:
-                import numpy as np
-                from core._native import native
-                from core.topology import _KEY_DECIMALS
-
                 indexed_faces = list(m.faces)
-                starts = [0]
-                for f in indexed_faces:
-                    starts.append(starts[-1] + len(f.loop))
-                corners = np.fromiter(
-                    (c for f in indexed_faces for v in f.loop for c in v.position.toTuple()),
-                    dtype=np.float32, count=3 * starts[-1]).reshape(-1, 3)
+                corners, starts = packed_outer_loops(indexed_faces)
                 seg_index = native.SegmentFaces(corners, starts, _KEY_DECIMALS)
             ids = seg_index.faces(edge.v0.position.toTuple(), edge.v1.position.toTuple())
             return [indexed_faces[i] for i in ids]

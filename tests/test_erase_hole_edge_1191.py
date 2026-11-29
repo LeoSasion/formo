@@ -50,6 +50,22 @@ def test_segment_index_matches_outer_loop_keys_and_append_order():
         assert index.faces(p.toTuple(), q.toTuple()) == reference.get(key, [])
 
 
+def test_erase_face_lookup_matches_rounded_loop_sets_in_mesh_order():
+    import numpy as np
+
+    from core._native import native
+    from core.topology import _KEY_DECIMALS
+
+    a, b, c, d = V(0.03125, -0.0), V(3, 0), V(3, 4), V(0, 4)
+    near = V(0.0312, 0)
+    loops = [[a, b, c], [a, b, d], [c, b, near, b]]
+    requested = [[near, c, b], [d, b, a], [b, c, a], [a, b, c]]
+    starts = [0, 3, 6, 10]
+    corners = np.asarray([p.toTuple() for loop in loops for p in loop], dtype=np.float32)
+    queries = [[p.toTuple() for p in loop] for loop in requested]
+    assert native.erase_face_rows(corners, starts, queries, _KEY_DECIMALS) == [0, 1, 2, None]
+
+
 def _offset_ring():
     """A 4×4 face offset outward by 0.5, built the way OffsetTool._commit
     builds it: a ring (offset loop, original as its hole) + the original

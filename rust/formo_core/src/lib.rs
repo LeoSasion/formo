@@ -40,6 +40,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ParityTris>()?;
     m.add_class::<orientation::OrientationTris>()?;
     m.add_class::<segment_faces::SegmentFaces>()?;
+    m.add_function(wrap_pyfunction!(segment_faces::erase_face_rows, m)?)?;
     m.add_function(wrap_pyfunction!(orientation_probe, m)?)?;
     m.add_function(wrap_pyfunction!(occlusion_span, m)?)?;
     m.add_function(wrap_pyfunction!(face_geometry, m)?)?;
