@@ -8,11 +8,14 @@ use numpy::{
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use rayon::prelude::*;
 
 use crate::hlr::{interval_from_linear, T_EPS};
 
 type Span = [f64; 2];
 const WHOLE_EDGE: [Span; 1] = [[0.0, 1.0]];
+const ROWS_PER_CHUNK: usize = 2048;
+const PARALLEL_CAP_WORK: usize = 8_000_000;
 
 // core.hlr.KIND_*
 const EDGE: i8 = 0;
@@ -20,15 +23,69 @@ const PROFILE: i8 = 1;
 const CUT: i8 = 2;
 const HIDDEN: i8 = 3;
 
-struct Cap<'a> {
-    p: &'a [[f64; 2]],
-    q: &'a [[f64; 2]],
+struct CapEdge {
+    px: f64,
+    py: f64,
+    qy: f64,
+    ex: f64,
+    ey: f64,
+}
+
+impl CapEdge {
+    fn crosses_ray(&self, x: f64, y: f64) -> bool {
+        (self.py > y) != (self.qy > y)
+            && self.px + self.ex * (y - self.py) / self.ey > x
+    }
+}
+
+struct YBins {
+    lower: f64,
+    scale: f64,
+    cells: Vec<Vec<usize>>,
+}
+
+impl YBins {
+    fn new(edges: &[CapEdge]) -> Option<Self> {
+        let count = edges.len().div_ceil(16).min(64);
+        if count < 2 || edges.iter().any(|e| !e.py.is_finite() || !e.qy.is_finite()) {
+            return None;
+        }
+        let lower = edges.iter().fold(f64::INFINITY, |y, e| y.min(e.py.min(e.qy)));
+        let upper = edges.iter().fold(f64::NEG_INFINITY, |y, e| y.max(e.py.max(e.qy)));
+        let scale = count as f64 / (upper - lower);
+        if !scale.is_finite() || scale <= 0.0 {
+            return None;
+        }
+        let mut bins = Self { lower, scale, cells: vec![Vec::new(); count] };
+        let mut entries_left = edges.len().saturating_mul(4);
+        for (i, edge) in edges.iter().enumerate() {
+            if edge.py != edge.qy {
+                let lo = bins.cell(edge.py.min(edge.qy));
+                let hi = bins.cell(edge.py.max(edge.qy));
+                // Long edges in many buckets can cost more than scanning.
+                entries_left = entries_left.checked_sub(hi - lo + 1)?;
+                for cell in &mut bins.cells[lo..=hi] {
+                    cell.push(i);
+                }
+            }
+        }
+        Some(bins)
+    }
+
+    fn cell(&self, y: f64) -> usize {
+        (((y - self.lower) * self.scale) as usize).min(self.cells.len() - 1)
+    }
+}
+
+struct Cap {
+    edges: Vec<CapEdge>,
+    bins: Option<YBins>,
     abg: [f64; 3],
     lower: [f64; 2],
     upper: [f64; 2],
 }
 
-impl Cap<'_> {
+impl Cap {
     fn cover(
         &self,
         a: [f64; 3],
@@ -58,15 +115,16 @@ impl Cap<'_> {
         // Ring crossings split the interval into pieces of constant parity.
         bounds.clear();
         bounds.push(lo);
-        for (&[px, py], &[qx, qy]) in self.p.iter().zip(self.q) {
-            let (ex, ey) = (qx - px, qy - py);
+        for &CapEdge { px, py, ex, ey, .. } in &self.edges {
             let (wx, wy) = (px - x, py - y);
             let denom = dx * ey - dy * ex;
             if denom.abs() > 1e-15 {
-                let t = (wx * ey - wy * ex) / denom;
                 let s = (wx * dy - wy * dx) / denom;
-                if (0.0..=1.0).contains(&s) && lo < t && t < hi {
-                    bounds.push(t);
+                if (0.0..=1.0).contains(&s) {
+                    let t = (wx * ey - wy * ex) / denom;
+                    if lo < t && t < hi {
+                        bounds.push(t);
+                    }
                 }
             }
         }
@@ -90,9 +148,14 @@ impl Cap<'_> {
 
     fn contains(&self, x: f64, y: f64) -> bool {
         let mut inside = false;
-        for (&[px, py], &[qx, qy]) in self.p.iter().zip(self.q) {
-            if (py > y) != (qy > y) {
-                inside ^= px + (qx - px) * (y - py) / (qy - py) > x;
+        // A horizontal ray can only cross edges spanning its Y coordinate.
+        if let Some(bins) = &self.bins {
+            for &i in &bins.cells[bins.cell(y)] {
+                inside ^= self.edges[i].crosses_ray(x, y);
+            }
+        } else {
+            for edge in &self.edges {
+                inside ^= edge.crosses_ray(x, y);
             }
         }
         inside
@@ -176,25 +239,26 @@ pub(crate) fn drawing_spans<'py>(
         if p.shape()[1] != 2 || p.shape() != q.shape() {
             return Err(PyValueError::new_err("invalid section cap edge shape"));
         }
-        Ok(Cap {
-            p: p.as_slice()?.as_chunks::<2>().0,
-            q: q.as_slice()?.as_chunks::<2>().0,
-            abg: *abg,
-            lower: *lower,
-            upper: *upper,
-        })
+        let p = p.as_slice()?.as_chunks::<2>().0;
+        let q = q.as_slice()?.as_chunks::<2>().0;
+        let edges: Vec<_> = p.iter().zip(q).map(|(&[px, py], &[qx, qy])| {
+            CapEdge { px, py, qy, ex: qx - px, ey: qy - py }
+        }).collect();
+        let bins = YBins::new(&edges);
+        Ok(Cap { edges, bins, abg: *abg, lower: *lower, upper: *upper })
     }).collect::<PyResult<Vec<_>>>()?;
 
-    let (source, intervals, kinds) = py.detach(|| {
-        let mut source = Vec::with_capacity(spans.len());
-        let mut intervals = Vec::with_capacity(spans.len() * 2);
-        let mut kinds = Vec::with_capacity(spans.len());
+    let draw_rows = |first: usize, last: usize| {
+        let expected = (offsets[last] - offsets[first]) as usize;
+        let mut source = Vec::with_capacity(expected);
+        let mut intervals = Vec::with_capacity(expected * 2);
+        let mut kinds = Vec::with_capacity(expected);
         let mut visible = Vec::new();
         let mut invisible = Vec::new();
         let mut cover = Vec::new();
         let mut bounds = Vec::new();
         let mut scratch = Vec::new();
-        for i in 0..rows {
+        for i in first..last {
             let base = &spans[offsets[i] as usize..offsets[i + 1] as usize];
             invisible.clear();
             if hidden && i < hard_end {
@@ -226,6 +290,34 @@ pub(crate) fn drawing_spans<'py>(
                     kinds.push(kind);
                 }
             }
+        }
+        (source, intervals, kinds)
+    };
+
+    let (source, intervals, kinds) = py.detach(|| {
+        let ring_edges: usize = caps.iter().map(|cap| cap.edges.len()).sum();
+        if rows < 4 * ROWS_PER_CHUNK || rows.saturating_mul(ring_edges) < PARALLEL_CAP_WORK
+            || rayon::current_num_threads() == 1
+        {
+            return draw_rows(0, rows);
+        }
+
+        // Every row owns its intervals. Collect indexed chunks in row order.
+        let chunks: Vec<_> = (0..rows.div_ceil(ROWS_PER_CHUNK))
+            .into_par_iter()
+            .map(|i| {
+                let start = i * ROWS_PER_CHUNK;
+                draw_rows(start, (start + ROWS_PER_CHUNK).min(rows))
+            })
+            .collect();
+        let count = chunks.iter().map(|(source, _, _)| source.len()).sum();
+        let mut source = Vec::with_capacity(count);
+        let mut intervals = Vec::with_capacity(count * 2);
+        let mut kinds = Vec::with_capacity(count);
+        for (mut rows, mut spans, mut styles) in chunks {
+            source.append(&mut rows);
+            intervals.append(&mut spans);
+            kinds.append(&mut styles);
         }
         (source, intervals, kinds)
     });

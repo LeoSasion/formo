@@ -164,6 +164,32 @@ def test_section_cap_keeps_hole_and_drawing_order():
                                           [0., 1.], [0., 1.]])
 
 
+def test_section_cap_keeps_vertex_parity_across_row_chunks():
+    outer = np.array([[.125, -1.], [.875, -1.], [.875, 1.], [.125, 1.]])
+    hole = np.array([[.375, -.5], [.625, -.5], [.625, .5], [.375, .5]])
+    fraction = np.arange(128)[None, :, None] / 128
+    rings = [(ring[:, None] + fraction * (np.roll(ring, -1, axis=0) - ring)[:, None])
+             .reshape(-1, 2) for ring in (outer, hole)]
+    p, q = hlr.cap_ring_edges(rings)
+    cap = (p, q, [0., 0., 0.], [.125, -1.], [.875, 1.])
+    size = 8193
+    first = np.tile([0., -.5, 1.], (size, 1))
+    first[1::2, 1] = .5
+    kinds = np.full(size, hlr.KIND_EDGE, dtype=np.int8)
+    kinds[-2:] = [hlr.KIND_PROFILE, hlr.KIND_CUT]
+
+    rows, spans, styles = _native.require().drawing_spans(
+        first, first + [1., 0., 0.], np.arange(size + 1, dtype=np.int64),
+        np.tile([0., 1.], (size, 1)), size - 2, size - 1, True, [cap], 0.)
+
+    counts = np.full(size, 3)
+    counts[1::2] = 2
+    expected = [[0., .125], [.375, .625], [.875, 1.], [0., .125], [.875, 1.]]
+    np.testing.assert_array_equal(rows, np.repeat(np.arange(size), counts))
+    np.testing.assert_array_equal(spans, np.tile(expected, (size // 2 + 1, 1))[:sum(counts)])
+    np.testing.assert_array_equal(styles, np.repeat(kinds, counts))
+
+
 def test_merging_uses_the_first_matching_endpoint_in_the_cell():
     segs = np.array([[0., 0., 1., 0.], [1., 0., 3., 0.],
                      [1., 0., 2., 0.], [1., 0., 2.5, 0.]])
