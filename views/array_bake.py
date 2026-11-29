@@ -478,11 +478,10 @@ def _bake_arrays(vp, mesh, paint, msig, plan, geometry, table, face_attr,
     draw_index = np.full(nf, -1, dtype=np.int64)
     draw_index[drawn] = np.arange(len(drawn))
 
-    tfa = tri_face.astype(np.int64)
-    tpa = pos32[tris_v]
     shade_a = shade_factors(vp, normal)
     has_back = any(e["back"] is not None for e in ent)
-    if has_back or any(e["textured"] for e in ent):
+    has_texture = any(e["textured"] for e in ent)
+    if has_back or has_texture:
         # Texture coordinates and explicit back paint use unit-normal triangles.
         tfb = tri_face_u.astype(np.int64)
         tpb = pos32[tris_u]
@@ -599,16 +598,12 @@ def _bake_arrays(vp, mesh, paint, msig, plan, geometry, table, face_attr,
                     _rows(uvs_b, bt_code, code))
 
     # ---- fronts ---------------------------------------------------------
-    textured = per_key("textured") & is_drawn
-    plain = ~textured & is_drawn
-    op = per_key("op", np.float64)
-    fcull = per_key("fcull", np.int64)
     by_texture: dict = {}
     by_ttexture: dict = {}
-    tcode = np.full(nf, -1, dtype=np.int64)
-    tnames: dict = {}
-    tf_ix = np.flatnonzero(textured)
-    if len(tf_ix):
+    textured = per_key("textured") & is_drawn if has_texture else None
+    if has_texture and len(tf_ix := np.flatnonzero(textured)):
+        tcode = np.full(nf, -1, dtype=np.int64)
+        tnames: dict = {}
         pairs = np.stack([fk[tf_ix], shade_ix[tf_ix]], axis=1)
         u, inv = np.unique(pairs, axis=0, return_inverse=True)
         codes = []
@@ -623,42 +618,54 @@ def _bake_arrays(vp, mesh, paint, msig, plan, geometry, table, face_attr,
         f_map, f_maps = uv_maps(tf_ix, tex_f)
         uvs_f = uv_stream(f_map, f_maps)
         tt_code = tcode[tfb]
-    tnames_of = {c: n for n, c in tnames.items()}
-    for code in _ordered(tcode):
-        name = tnames_of[code]
-        rows = _rows(uvs_f, tt_code, code)
-        if len(name) == 1:
-            by_texture[name[0]] = rows
-        else:
-            by_ttexture.setdefault(name[0], {})[name[1]] = rows
+        tnames_of = {c: n for n, c in tnames.items()}
+        for code in _ordered(tcode):
+            name = tnames_of[code]
+            rows = _rows(uvs_f, tt_code, code)
+            if len(name) == 1:
+                by_texture[name[0]] = rows
+            else:
+                by_ttexture.setdefault(name[0], {})[name[1]] = rows
 
-    # Colour faces: their shade by the plain normal.
-    f_rgb = np.zeros((nf, 3), dtype=np.float64)
-    pf = np.flatnonzero(plain)
-    if len(pf):
-        # RGB only: an imported colour may carry its alpha as a fourth
-        # value (opacity is its own attr), which the object bake ignores.
-        bases = np.array([e["base"][:3] for e in ent], dtype=np.float64)
-        f_rgb[pf] = shaded_colors(bases[fk[pf]], shade_a[pf])
-    ccode = np.full(nf, -1, dtype=np.int64)     # 0 vcol, 1 fvcol, 2+ tcol
-    cnames = {}
-    translucent = plain & (op < 0.999)
-    ccode[plain & ~translucent & (fcull == 1)] = 1
-    ccode[plain & ~translucent & (fcull == 0)] = 0
-    for f in np.flatnonzero(translucent).tolist():
-        key = (round(float(op[f]), 3), int(fcull[f]))
-        ccode[f] = cnames.setdefault(key, 2 + len(cnames))
-    cnames_of = {c: n for n, c in cnames.items()}
-    ct_code = ccode[tfa] if len(tfa) else np.zeros(0, dtype=np.int64)
-    col_a = _corner_stream(tpa, f_rgb[tfa][:, None, :])
-    if built_faces is not None and len(pf):
-        _round_curved(vp, mesh, built_faces, plain, ent, fk, f_rgb, tfa,
-                      tpa, col_a)
-    vcol = _rows(col_a, ct_code, 0)
-    fcull_vcol = _rows(col_a, ct_code, 1)
+    solid_front = None
+    vcol = fcull_vcol = b""
     tcol = {}
-    for code in _ordered(np.where(ccode >= 2, ccode, -1)):
-        tcol[cnames_of[code]] = _rows(col_a, ct_code, code)
+    if (built_faces is None and not has_back and not has_texture
+            and all(e["op"] >= 0.999 for e in ent)):
+        # Flat opaque fronts share one buffer. The picker already reads
+        # their vertices in draw order, so pack colours in the same pass.
+        bases = np.array([e["base"][:3] for e in ent], dtype=np.float64)
+        solid_front = shaded_colors(bases[fk], shade_a)
+    else:
+        plain = is_drawn if textured is None else ~textured & is_drawn
+        op = per_key("op", np.float64)
+        fcull = per_key("fcull", np.int64)
+        f_rgb = np.zeros((nf, 3), dtype=np.float64)
+        pf = np.flatnonzero(plain)
+        if len(pf):
+            # An imported colour may also carry alpha. Opacity has its own attr.
+            bases = np.array([e["base"][:3] for e in ent], dtype=np.float64)
+            f_rgb[pf] = shaded_colors(bases[fk[pf]], shade_a[pf])
+        ccode = np.full(nf, -1, dtype=np.int64)     # 0 vcol, 1 fvcol, 2+ tcol
+        cnames = {}
+        translucent = plain & (op < 0.999)
+        ccode[plain & ~translucent & (fcull == 1)] = 1
+        ccode[plain & ~translucent & (fcull == 0)] = 0
+        for f in np.flatnonzero(translucent).tolist():
+            key = (round(float(op[f]), 3), int(fcull[f]))
+            ccode[f] = cnames.setdefault(key, 2 + len(cnames))
+        cnames_of = {c: n for n, c in cnames.items()}
+        tfa = tri_face.astype(np.int64)
+        tpa = pos32[tris_v]
+        ct_code = ccode[tfa]
+        col_a = _corner_stream(tpa, f_rgb[tfa][:, None, :])
+        if built_faces is not None and len(pf):
+            _round_curved(vp, mesh, built_faces, plain, ent, fk, f_rgb, tfa,
+                          tpa, col_a)
+        vcol = _rows(col_a, ct_code, 0)
+        fcull_vcol = _rows(col_a, ct_code, 1)
+        for code in _ordered(np.where(ccode >= 2, ccode, -1)):
+            tcol[cnames_of[code]] = _rows(col_a, ct_code, code)
 
     areas = (0.5 * ln.astype(np.float64))[drawn]
     dback = is_drawn & per_key("dback")
@@ -670,8 +677,10 @@ def _bake_arrays(vp, mesh, paint, msig, plan, geometry, table, face_attr,
     vis = ~plan.hidden
     ef_n = np.diff(plan.ef_start)
     hard = np.flatnonzero(vis & ~plan.soft)
-    pick, dback_raw, edges_data, bbox = _native.native.pick_and_edge_buffers(
-        pos32, tris_v, tri_face, draw_index, dback, plan.edges, hard)
+    pick, dback_raw, edges_data, bbox, front = _native.native.draw_buffers(
+        pos32, tris_v, tri_face, draw_index, dback, plan.edges, hard, solid_front)
+    if solid_front is not None:
+        vcol = front
     v0, e1, e2, tri_ent_a = pick if pick is not None else (None,) * 4
     softs = np.flatnonzero(vis & plan.soft & ((ef_n == 1) | (ef_n == 2)))
     # The layer each drawn edge carries of its own (None: its object's), in

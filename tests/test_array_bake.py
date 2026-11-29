@@ -105,7 +105,7 @@ _KINDS = ("by_texture", "tcol", "ttex", "back_vcol", "back_tex",
           "back_tcol", "back_ttex", "fvcol", "dback", "vcol", "edges")
 
 
-def test_pick_buffers_keep_order_and_reconstruct_bounds():
+def test_draw_buffers_keep_order_and_reconstruct_bounds():
     pos = np.array([[0.0, 1e30, -0.0], [0.0, 1.0, -0.0],
                     [0.0, 2.0, -0.0], [0.0, -1e30, -0.0]], dtype=np.float32)
     triangles = np.array([[0, 1, 2], [3, 1, 2]], dtype=np.uint32)
@@ -114,8 +114,9 @@ def test_pick_buffers_keep_order_and_reconstruct_bounds():
     back = np.array([True, True])
     edges = np.array([[3, 1], [2, 1]], dtype=np.int64)
     hard = np.array([1], dtype=np.int64)
-    pick, neutral_back, hard_edges, bounds = _native.require().pick_and_edge_buffers(
-        pos, triangles, face, drawn, back, edges, hard)
+    rgb = np.array([[0.25, 0.5, 0.75], [0.5, 1.0, 0.0]])
+    pick, neutral_back, hard_edges, bounds, front = _native.require().draw_buffers(
+        pos, triangles, face, drawn, back, edges, hard, rgb)
     v0, e1, e2, owners = pick
     a, b, c = pos[triangles[0]].astype(np.float64)
     assert [v.tobytes() for v in (v0[0], e1[0], e2[0])] == [
@@ -123,6 +124,8 @@ def test_pick_buffers_keep_order_and_reconstruct_bounds():
     assert owners.tolist() == [0]
     assert neutral_back == pos[triangles[0]].tobytes()
     assert hard_edges == pos[edges[1]].tobytes()
+    expected_front = np.column_stack((pos[triangles[0]], np.tile(rgb[0], (3, 1))))
+    assert front == expected_front.astype(np.float32).tobytes()
     assert bounds[0][1] == 0.0         # p0 + (p1 - p0), in double precision
     assert np.signbit(bounds[0][2])
 

@@ -75,13 +75,15 @@ type Bake<'py> = (
     Bound<'py, PyBytes>,
     Bound<'py, PyBytes>,
     Option<BoundsTuple>,
+    Bound<'py, PyBytes>,
 );
 
 /// Emit the ordered pick triangles, neutral back triangles, hard edges and
-/// local bounds of an array bake. The pick endpoints are reconstructed from
-/// `v0 + e1/e2` for the bounds, matching the renderer's double arithmetic.
+/// local bounds of an array bake. A solid-colour front can use the same
+/// triangle walk. Reconstruct the pick endpoints for the bounds as the
+/// renderer does, with `v0 + e1/e2` in double precision.
 #[pyfunction]
-pub fn pick_and_edge_buffers<'py>(
+pub fn draw_buffers<'py>(
     py: Python<'py>,
     positions: PyReadonlyArray2<'_, f32>,
     triangles: PyReadonlyArray2<'_, u32>,
@@ -90,6 +92,7 @@ pub fn pick_and_edge_buffers<'py>(
     default_back: PyReadonlyArray1<'_, bool>,
     edges: PyReadonlyArray2<'_, i64>,
     hard: PyReadonlyArray1<'_, i64>,
+    solid_front: Option<PyReadonlyArray2<'_, f64>>,
 ) -> PyResult<Bake<'py>> {
     if positions.as_array().ncols() != 3
         || triangles.as_array().ncols() != 3
@@ -107,7 +110,15 @@ pub fn pick_and_edge_buffers<'py>(
     if tri.len() != tri_faces.len() || drawn.len() != backs.len() {
         return Err(PyValueError::new_err("invalid viewport geometry lengths"));
     }
-    let (v0, e1, e2, owners, back_bytes, edge_bytes, bounds) = py.detach(|| {
+    let front = if let Some(rows) = &solid_front {
+        if rows.as_array().dim() != (drawn.len(), 3) {
+            return Err(PyValueError::new_err("expected a colour for each face"));
+        }
+        Some(rows.as_slice()?.as_chunks::<3>().0)
+    } else {
+        None
+    };
+    let (v0, e1, e2, owners, back_bytes, edge_bytes, bounds, front_bytes) = py.detach(|| {
         let point = |id: usize| pos.get(id).copied().ok_or("invalid viewport vertex");
         let visible = if drawn.iter().any(|&slot| slot < 0) {
             tri_faces
@@ -123,6 +134,7 @@ pub fn pick_and_edge_buffers<'py>(
         let mut owners = Vec::with_capacity(visible);
         let mut back_bytes = Vec::new();
         let mut edge_bytes = Vec::with_capacity(24 * hard.len());
+        let mut front_bytes = Vec::with_capacity(if front.is_some() { 72 * visible } else { 0 });
         let mut corners = [Bounds::EMPTY; 3];
         for (&[i, j, k], &face) in tri.iter().zip(tri_faces) {
             let face = face as usize;
@@ -148,6 +160,14 @@ pub fn pick_and_edge_buffers<'py>(
                     back_bytes.extend_from_slice(&f.to_ne_bytes());
                 }
             }
+            if let Some(front) = front {
+                let rgb = front[face].map(|c| c as f32);
+                for p in pts {
+                    for f in p.into_iter().chain(rgb) {
+                        front_bytes.extend_from_slice(&f.to_ne_bytes());
+                    }
+                }
+            }
         }
         let mut bounds = corners[0];
         for b in &corners[1..] {
@@ -165,7 +185,7 @@ pub fn pick_and_edge_buffers<'py>(
             }
         }
         let bounds = (!owners.is_empty() || !hard.is_empty()).then_some((bounds.lo, bounds.hi));
-        Ok::<_, &'static str>((v0, e1, e2, owners, back_bytes, edge_bytes, bounds))
+        Ok::<_, &'static str>((v0, e1, e2, owners, back_bytes, edge_bytes, bounds, front_bytes))
     }).map_err(PyValueError::new_err)?;
     let pick = if owners.is_empty() {
         None
@@ -174,5 +194,6 @@ pub fn pick_and_edge_buffers<'py>(
               crate::flat3(py, e2)?, PyArray1::from_vec(py, owners)))
     };
     let bounds = bounds.map(|([x0, y0, z0], [x1, y1, z1])| ((x0, y0, z0), (x1, y1, z1)));
-    Ok((pick, PyBytes::new(py, &back_bytes), PyBytes::new(py, &edge_bytes), bounds))
+    Ok((pick, PyBytes::new(py, &back_bytes), PyBytes::new(py, &edge_bytes), bounds,
+        PyBytes::new(py, &front_bytes)))
 }

@@ -53,7 +53,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(occlusion_span, m)?)?;
     m.add_function(wrap_pyfunction!(face_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(draw_bake::shade_factors, m)?)?;
-    m.add_function(wrap_pyfunction!(draw_bake::pick_and_edge_buffers, m)?)?;
+    m.add_function(wrap_pyfunction!(draw_bake::draw_buffers, m)?)?;
     m.add_function(wrap_pyfunction!(heal_face_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(triangulate_faces, m)?)?;
     m.add_function(wrap_pyfunction!(qt_vector_probe, m)?)?;
@@ -870,10 +870,14 @@ fn face_geometry<'py>(
         if r != sizes.len() {
             return Err("ring counts");
         }
-        let geoms: Vec<facegeom::FaceGeom> = (0..counts.len()).into_par_iter().map(|f| {
-            let rings: Vec<&[u32]> = (face_ring[f]..face_ring[f + 1])
-                .map(|k| &corners[ring_start[k]..ring_start[k + 1]]).collect();
-            facegeom::face_geometry(&pts, &rings, h, compensated_sum)
+        let ring = |k: usize| &corners[ring_start[k]..ring_start[k + 1]];
+        let geoms: Vec<facegeom::FaceGeom> = face_ring.par_windows(2).map(|span| {
+            if span[1] - span[0] == 1 {
+                facegeom::face_geometry(&pts, &[ring(span[0])], h, compensated_sum)
+            } else {
+                let rings: Vec<_> = (span[0]..span[1]).map(ring).collect();
+                facegeom::face_geometry(&pts, &rings, h, compensated_sum)
+            }
         }).collect();
         let nf = geoms.len();
         let mut normal = Vec::with_capacity(3 * nf);
@@ -886,7 +890,7 @@ fn face_geometry<'py>(
         let mut tri_face_u = Vec::new();
         for (f, g) in geoms.into_iter().enumerate() {
             unit.extend_from_slice(&[g.unit.0, g.unit.1, g.unit.2]);
-            for t in g.tris_unit.as_ref().unwrap_or(&g.tris) {
+            for t in g.tris_unit.as_ref().unwrap_or(&g.tris).as_slice() {
                 tris_u.extend_from_slice(&t[..]);
                 tri_face_u.push(f as u32);
             }
@@ -896,7 +900,7 @@ fn face_geometry<'py>(
                 Some(c) => cen.extend_from_slice(&[c.0, c.1, c.2]),
                 None => cen.extend_from_slice(&[f32::NAN; 3]),
             }
-            for t in g.tris {
+            for t in g.tris.as_slice() {
                 tris.extend_from_slice(&t[..]);
                 tri_face.push(f as u32);
             }
@@ -1008,9 +1012,10 @@ fn triangulate_faces<'py>(
                 (tris, None)
             }
         }).collect();
-        let counts = faces.iter().map(|(tris, _)| tris.len()).collect();
+        let counts = faces.iter().map(|(tris, _)| tris.as_slice().len()).collect();
         let probes = faces.iter().map(|(_, probe)| *probe).collect();
-        let triangles = faces.into_iter().flat_map(|(tris, _)| tris).flatten().collect();
+        let triangles = faces.iter()
+            .flat_map(|(tris, _)| tris.as_slice().iter().flatten().copied()).collect();
         (triangles, counts, probes)
     });
     Ok((flat3(py, triangles)?, PyArray1::from_vec(py, counts), probes))

@@ -647,18 +647,39 @@ pub struct FaceGeom {
     pub ln: f32,
     pub centroid: Option<V3>,
     /// Corner vertex indices, three per triangle.
-    pub tris: Vec<[u32; 3]>,
+    pub tris: Triangles,
     /// The viewport's `_normal_of` (Qt's `normalized()`, not a division)
     /// and `_tris_of` (triangulated with it): what textured and two-side
     /// faces are drawn with. `None`: the same triangles as `tris`.
     pub unit: V3,
-    pub tris_unit: Option<Vec<[u32; 3]>>,
+    pub tris_unit: Option<Triangles>,
 }
 
-pub(crate) fn triangles(pos: &[V3], rings: &[&[u32]], normal: V3, h: Hypot) -> Vec<[u32; 3]> {
+pub(crate) enum Triangles {
+    Empty,
+    One([u32; 3]),
+    Two([[u32; 3]; 2]),
+    Many(Vec<[u32; 3]>),
+}
+
+impl Triangles {
+    pub(crate) fn as_slice(&self) -> &[[u32; 3]] {
+        match self {
+            Self::Empty => &[],
+            Self::One(tri) => std::slice::from_ref(tri),
+            Self::Two(tris) => tris,
+            Self::Many(tris) => tris,
+        }
+    }
+}
+
+pub(crate) fn triangles(pos: &[V3], rings: &[&[u32]], normal: V3, h: Hypot) -> Triangles {
     let outer = rings[0];
     if outer.len() < 3 {
-        return Vec::new();
+        return Triangles::Empty;
+    }
+    if let ([a, b, c], []) = (outer, &rings[1..]) {
+        return Triangles::One([*a, *b, *c]);
     }
     let (u, v) = plane_axes(normal, h);
     let origin = pos[outer[0] as usize];
@@ -670,21 +691,36 @@ pub(crate) fn triangles(pos: &[V3], rings: &[&[u32]], normal: V3, h: Hypot) -> V
 
 pub(crate) fn projected_triangles(
     rings: &[&[u32]], proj: impl Fn(u32) -> (f64, f64),
-) -> Vec<[u32; 3]> {
+) -> Triangles {
     let outer = rings[0];
     let m = outer.len();
     if m < 3 {
-        return Vec::new();
+        return Triangles::Empty;
     }
     let holes = rings[1..].iter().copied().filter(|r| r.len() >= 3);
-    let mut pts: Vec<_> = outer.iter().map(|&i| proj(i)).collect();
-    let mut tris = Vec::new();
-    if holes.clone().next().is_none() && is_convex(&pts) {
-        for k in 1..m - 1 {
-            tris.push([outer[0], outer[k], outer[k + 1]]);
+    let no_holes = holes.clone().next().is_none();
+    let mut pts = if no_holes {
+        match *outer {
+            [a, b, c] => return Triangles::One([a, b, c]),
+            [a, b, c, d] => {
+                let projected = [proj(a), proj(b), proj(c), proj(d)];
+                if is_convex(&projected) {
+                    return Triangles::Two([[a, b, c], [a, c, d]]);
+                }
+                projected.to_vec()
+            }
+            _ => {
+                let projected: Vec<_> = outer.iter().map(|&i| proj(i)).collect();
+                if is_convex(&projected) {
+                    return Triangles::Many(outer[1..].windows(2)
+                        .map(|p| [outer[0], p[0], p[1]]).collect());
+                }
+                projected
+            }
         }
-        return tris;
-    }
+    } else {
+        outer.iter().map(|&i| proj(i)).collect()
+    };
     let mut master: Vec<u32> = outer.to_vec();
     let mut hole_idx = Vec::new();
     for hr in holes {
@@ -692,10 +728,8 @@ pub(crate) fn projected_triangles(
         master.extend_from_slice(hr);
         pts.extend(hr.iter().map(|&i| proj(i)));
     }
-    for t in earcut(&pts, &hole_idx) {
-        tris.push([master[t[0]], master[t[1]], master[t[2]]]);
-    }
-    tris
+    Triangles::Many(earcut(&pts, &hole_idx).into_iter()
+        .map(|t| [master[t[0]], master[t[1]], master[t[2]]]).collect())
 }
 
 pub(crate) fn newell(points: impl Iterator<Item = V3> + Clone) -> V3 {
@@ -774,21 +808,25 @@ pub(crate) fn probe_center_inside(outer: &[V3], center: V3, u: V3, v: V3) -> boo
 pub fn face_geometry(pos: &[V3], rings: &[&[u32]], h: Hypot, compensated: bool) -> FaceGeom {
     let outer = rings[0];
     if outer.len() < 3 {
-        return FaceGeom { normal: V3(0.0, 0.0, 1.0), ln: 0.0, centroid: None, tris: Vec::new(),
+        return FaceGeom { normal: V3(0.0, 0.0, 1.0), ln: 0.0, centroid: None, tris: Triangles::Empty,
                           unit: V3(0.0, 0.0, 1.0), tris_unit: None };
     }
     let points = outer.iter().map(|&i| pos[i as usize]);
     let n_raw = newell(points.clone());
     let ln = length(n_raw, h);
     let normal = if (ln as f64) > 1e-9 { n_raw.div(ln) } else { V3(0.0, 0.0, 1.0) };
-    let unit = if (ln as f64) > 1e-9 { normalized(n_raw, h) } else { V3(0.0, 0.0, 1.0) };
+    let unit = if (ln as f64) > 1e-9 { normalized_with_length(n_raw, ln) } else { V3(0.0, 0.0, 1.0) };
     let centroid = loop_centroid(points, compensated);
     // core.triangulate.triangulate(loop, holes, normal), and again with
     // the unit normal when that is another vector.
     let tris = triangles(pos, rings, normal, h);
     let same = unit.0.to_bits() == normal.0.to_bits() && unit.1.to_bits() == normal.1.to_bits()
         && unit.2.to_bits() == normal.2.to_bits();
-    let tris_unit = if same { None } else { Some(triangles(pos, rings, unit, h)) };
+    let tris_unit = if same || (outer.len() == 3 && rings.len() == 1) {
+        None
+    } else {
+        Some(triangles(pos, rings, unit, h))
+    };
     FaceGeom { normal, ln, centroid: Some(centroid), tris, unit, tris_unit }
 }
 
