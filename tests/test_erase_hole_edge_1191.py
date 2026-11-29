@@ -66,6 +66,23 @@ def test_erase_face_lookup_matches_rounded_loop_sets_in_mesh_order():
     assert native.erase_face_rows(corners, starts, queries, _KEY_DECIMALS) == [0, 1, 2, None]
 
 
+def test_cascade_reads_the_new_outer_loop_after_an_earlier_merge():
+    scene = Scene()
+    mesh = scene.mesh
+
+    def rectangle(x):
+        return mesh.add_face([V(x, 0), V(x + 1, 0), V(x + 1, 1), V(x, 1)])
+
+    original = [rectangle(x) for x in (0, 1, 5)]
+    shared = _edge(scene, (1, 0), (1, 1))
+    rim = _edge(scene, (0, 0), (0, 1))
+    history = History(scene)
+    assert history.execute(EraseSelectionCommand([shared, rim], [original[-1]]))
+    assert not mesh.faces
+    assert history.undo() and mesh.faces == original
+    assert history.redo() and not mesh.faces
+
+
 def _offset_ring():
     """A 4×4 face offset outward by 0.5, built the way OffsetTool._commit
     builds it: a ring (offset loop, original as its hole) + the original

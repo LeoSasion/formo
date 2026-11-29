@@ -39,6 +39,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<junction::JunctionIndex>()?;
     m.add_class::<ParityTris>()?;
     m.add_class::<orientation::OrientationTris>()?;
+    m.add_function(wrap_pyfunction!(orientation::incoherent_shell_components, m)?)?;
     m.add_class::<segment_faces::SegmentFaces>()?;
     m.add_function(wrap_pyfunction!(segment_faces::erase_face_rows, m)?)?;
     m.add_function(wrap_pyfunction!(orientation_probe, m)?)?;

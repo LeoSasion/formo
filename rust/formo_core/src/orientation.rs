@@ -7,10 +7,41 @@ use numpy::{PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use rayon::prelude::*;
+use std::collections::{HashMap, HashSet};
 
 type Point = [f64; 3];
 type Probe = (usize, [f32; 3], [f32; 3]);
 type Rays = [Point; 7];
+
+/// Components with any loop segment other than two opposite walks.
+#[pyfunction]
+pub fn incoherent_shell_components(
+    py: Python<'_>, loops: Vec<(usize, bool, Vec<usize>)>,
+) -> Vec<usize> {
+    py.detach(|| {
+        let mut uses = HashMap::<(usize, usize, usize), (usize, i64)>::new();
+        for (component, reversed, vertices) in loops {
+            let Some(&last) = vertices.last() else { continue; };
+            let turn = if reversed { -1 } else { 1 };
+            let mut prev = last;
+            for cur in vertices {
+                let (key, way) = if prev < cur {
+                    ((component, prev, cur), turn)
+                } else {
+                    ((component, cur, prev), -turn)
+                };
+                let entry = uses.entry(key).or_default();
+                entry.0 += 1;
+                entry.1 += way;
+                prev = cur;
+            }
+        }
+        let bad: HashSet<_> = uses.into_iter().filter_map(|((c, _, _), walks)| {
+            (walks != (2, 0)).then_some(c)
+        }).collect();
+        bad.into_iter().collect()
+    })
+}
 
 #[derive(Clone, Default)]
 struct Component {

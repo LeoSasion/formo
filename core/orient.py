@@ -224,33 +224,16 @@ def _coherent_shells(faces, comp_of: dict) -> set:
 
     Such a skin has no partitions (a partition's edges carry three faces)
     and its faces cannot disagree: all of them look out, or all look in."""
-    uses: dict = {}
+    from core._native import native
+
+    loops = []
     for f in faces:
         c = comp_of[f]
-        for k, loop in enumerate((f.loop, *f.hole_loops)):
-            n = len(loop)
-            # A face keeps its material on the left of its loop and on the
-            # right of a hole wound the same way round: such a hole is read
-            # backwards, and then the two loops speak the same language.
-            turn = -1 if k and _winds_like(loop, f) else 1
-            prev = id(loop[-1]) if n else 0
-            for i in range(n):
-                cur = id(loop[i])
-                if prev < cur:
-                    key, way = (c, prev, cur), turn
-                else:
-                    key, way = (c, cur, prev), -turn
-                seen = uses.get(key)
-                # (times walked, net direction): two walks, one each way,
-                # read (2, 0).
-                uses[key] = ((1, way) if seen is None
-                             else (seen[0] + 1, seen[1] + way))
-                prev = cur
-    good = set(comp_of.values())
-    for key, walked in uses.items():
-        if walked != (2, 0):
-            good.discard(key[0])
-    return good
+        loops.append((c, False, list(map(id, f.loop))))
+        # Same-wound holes put material on the opposite side of their walk.
+        for hole in f.hole_loops:
+            loops.append((c, _winds_like(hole, f), list(map(id, hole))))
+    return set(comp_of.values()).difference(native.incoherent_shell_components(loops))
 
 
 def _face_components(mesh) -> dict:

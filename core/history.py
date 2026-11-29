@@ -640,15 +640,19 @@ class EraseSelectionCommand(Command):
         from core._native import native
         from core.topology import _KEY_DECIMALS
 
+        selected_face_pack = None
         if self._face_loops:
             faces = list(m.faces)
             corners, starts = packed_outer_loops(faces)
             wanted = [[p.toTuple() for p in loop] for loop in self._face_loops]
-            for row in native.erase_face_rows(corners, starts, wanted, _KEY_DECIMALS):
-                if row is not None:
-                    f = faces[row]
-                    m.remove_face(f)
-                    scene.selection.discard(f)
+            selected_rows = [i for i in native.erase_face_rows(corners, starts, wanted, _KEY_DECIMALS)
+                             if i is not None]
+            if self._edge_endpoints:
+                selected_face_pack = (corners, starts, selected_rows)
+            for row in selected_rows:
+                f = faces[row]
+                m.remove_face(f)
+                scene.selection.discard(f)
         # One segment->faces index for the cascade below: the per-edge scan
         # over every face was O(edges x faces) — deleting a curved tiled
         # wall (hundreds of curve segments) took 30+ s on an exploded
@@ -663,15 +667,32 @@ class EraseSelectionCommand(Command):
             nonlocal seg_index, indexed_faces
             if seg_index is None:
                 indexed_faces = list(m.faces)
-                corners, starts = packed_outer_loops(indexed_faces)
+                if selected_face_pack is None:
+                    corners, starts = packed_outer_loops(indexed_faces)
+                else:
+                    # Only removals since the selection read. Compact the
+                    # same corners in the unchanged face order.
+                    corners, starts, removed_rows = selected_face_pack
+                    if removed_rows:
+                        import numpy as np
+
+                        widths = np.diff(starts)
+                        keep = np.ones(len(widths), dtype=bool)
+                        keep[removed_rows] = False
+                        corners = corners[keep.repeat(widths)]
+                        starts = [0, *np.cumsum(widths[keep]).tolist()]
                 seg_index = native.SegmentFaces(corners, starts, _KEY_DECIMALS)
             ids = seg_index.faces(edge.v0.position.toTuple(), edge.v1.position.toTuple())
             return [indexed_faces[i] for i in ids]
 
         def _index_face(f) -> None:
+            nonlocal selected_face_pack
             if seg_index is not None:
                 seg_index.insert(len(indexed_faces), [v.position.toTuple() for v in f.loop])
                 indexed_faces.append(f)
+            else:
+                # A merge changed the face order and created a new loop.
+                selected_face_pack = None
         dead_faces: set = set()
         rebuild_planes: list = []
         across: list = []
