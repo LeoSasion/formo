@@ -19,7 +19,7 @@ from typing import Callable
 from PySide6.QtCore import QSettings, QSize, Qt, Signal
 from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QHBoxLayout, QInputDialog,
+    QAbstractItemView, QApplication, QCheckBox, QHBoxLayout, QInputDialog,
     QLineEdit, QMenu, QMessageBox, QSizePolicy, QStyle, QToolButton,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -239,7 +239,7 @@ class ComponentTree(QWidget):
         in the same square so the labels of folders and components line up."""
         from PySide6.QtCore import QRect
         from PySide6.QtGui import QPainter, QPixmap
-        small = self.style().standardIcon(QStyle.SP_DirIcon).pixmap(
+        small = QApplication.style().standardIcon(QStyle.SP_DirIcon).pixmap(
             QSize(20, 20))
         canvas = QPixmap(ICON_PX, ICON_PX)
         canvas.fill(Qt.transparent)

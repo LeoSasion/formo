@@ -25,6 +25,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QPoint, QRect, QSettings, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QCheckBox,
     QColorDialog,
@@ -4069,7 +4070,7 @@ class StylesPanel(QWidget):
         layout.setContentsMargins(8, 10, 8, 8)
         nav = QHBoxLayout()
         self._home = QToolButton()
-        self._home.setIcon(self.style().standardIcon(QStyle.SP_DirHomeIcon))
+        self._home.setIcon(QApplication.style().standardIcon(QStyle.SP_DirHomeIcon))
         self._home.setToolTip(tr("Style collections"))
         self._home.setAccessibleName(tr("Style collections"))
         self._home.clicked.connect(self._go_home)
@@ -4462,7 +4463,7 @@ class StylesPanel(QWidget):
             self._library_key = key
             self._library.clear()
             if not collection:
-                folder_icon = self.style().standardIcon(QStyle.SP_DirIcon)
+                folder_icon = QApplication.style().standardIcon(QStyle.SP_DirIcon)
                 for folder, title in (("builtin", "Built-in styles"),
                                       ("user", "My styles")):
                     item = QListWidgetItem(folder_icon, tr(title))

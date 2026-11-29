@@ -3506,7 +3506,7 @@ class MainWindow(QMainWindow):
         # begin: told the arrows are wider by a «+», it leaves that room
         # free of tabs, and _place_add_panels_button gives the arrows back
         # their own width at the bar's end with the «+» just before them.
-        arrow = bar.style().pixelMetric(
+        arrow = QApplication.style().pixelMetric(
             QStyle.PM_TabBarScrollButtonWidth, None, bar)
         bar.setProperty("ingetrazo_arrow_px", arrow)
         room = (2 * arrow + self._PLUS_PX + 2 * self._PLUS_GAP
