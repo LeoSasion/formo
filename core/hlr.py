@@ -89,7 +89,8 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
     import sys
 
     from core._native import qt_hypot
-    from core.group import drawing_world_plan, visible_placements, world_mesh
+    from core.group import (DrawingPlanCache, drawing_world_plan,
+                            visible_placements, world_mesh)
     from core.layers import DEFAULT_LAYER, layer_of
     from core.profile_edges import edge_normal_sign
 
@@ -97,6 +98,11 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
     hard_parts, soft_parts, adjacent_parts, sign_parts = [], [], [], []
     hard_l, soft_l, face_l = [], [], []
     hypot = qt_hypot()
+    document_id = getattr(scene, "document_id", None)
+    cache = getattr(scene, "_drawing_world_plans", None)
+    if cache is None or cache.document_id != document_id:
+        cache = DrawingPlanCache(document_id)
+        getattr(scene, "__dict__", {})["_drawing_world_plans"] = cache
     qt_normals, qt_projection = [], []
     if hypot is None:
         from PySide6.QtGui import QVector3D
@@ -202,10 +208,15 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
                                    if plan.ring_sizes[row] >= 3]
                 project_face(ring_normal(outer), rings)
 
-        hard_rows, soft_rows, adjacent, signs = require().drawing_edge_rows(
-            points, (plan.corners, ring_offsets, face_offsets),
-            (plan.edges, plan.ef_start, plan.ef_face, plan.soft, plan.hidden),
-            visible, hypot, qt_reverse)
+        edge_key = (hypot, visible.tobytes())
+        saved = plan.extra.get("drawing_edges")
+        if saved is None or saved[0] != edge_key:
+            edges = require().drawing_edge_rows(
+                points, (plan.corners, ring_offsets, face_offsets),
+                (plan.edges, plan.ef_start, plan.ef_face, plan.soft, plan.hidden),
+                visible, hypot, qt_reverse)
+            saved = plan.extra["drawing_edges"] = (edge_key, edges)
+        hard_rows, soft_rows, adjacent, signs = saved[1]
         remap = np.empty(len(visible) + 1, dtype=np.int64)
         remap[:-1] = np.cumsum(visible) + len(face_starts) - 2
         remap[-1] = -1
@@ -241,7 +252,7 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
         owner = layer_of(group) if layers else DEFAULT_LAYER
         placements = (list(visible_placements(scene, group, with_layer=True))
                       if group.children else None)
-        planned = drawing_world_plan(group, placements, owner)
+        planned = drawing_world_plan(group, placements, owner, cache)
         if planned is not None:
             eat_plan(*planned, owner)
         else:

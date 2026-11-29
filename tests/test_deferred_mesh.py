@@ -203,10 +203,17 @@ def test_vector_drawing_keeps_prototypes_deferred_through_first_edit(
     lazy = _open(monkeypatch, path, True)
     assert lazy.groups[0].mesh is lazy.groups[1].mesh
 
-    planned = collect_geometry(lazy, layers=True, arrays=True)
-    built = collect_geometry(eager, layers=True, arrays=True)
-    for a, b in zip(planned, built):
-        np.testing.assert_array_equal(a, b)
+    def same_drawing():
+        planned = collect_geometry(lazy, layers=True, arrays=True)
+        built = collect_geometry(eager, layers=True, arrays=True)
+        for a, b in zip(planned, built):
+            np.testing.assert_array_equal(a, b)
+
+    same_drawing()
+    same_drawing()
+    for scene in (lazy, eager):
+        scene.groups[1].xform.translate(2., 3., 1.)
+    same_drawing()
     assert all(type(g.mesh) is M.DeferredMesh for g in lazy.groups)
 
     def edit(scene):
@@ -227,6 +234,66 @@ def test_vector_drawing_keeps_prototypes_deferred_through_first_edit(
         return _canonical(scene)
 
     assert edit(lazy) == edit(eager)
+    same_drawing()
+
+
+def test_repeated_folded_drawing_updates_layers_and_visibility(monkeypatch, tmp_path):
+    from core.history import HideCommand, History
+    from core.hlr import collect_geometry
+    from core.layers import Layer
+
+    scene = Scene()
+    scene.layers.extend([Layer("Shell"), Layer("Fittings"), Layer("Panels")])
+    parent, child = Group(name="parent"), Group(name="child")
+    parent.layer, child.layer = "Shell", "Fittings"
+    for g, x in ((parent, 0), (child, 2)):
+        g.mesh.add_face([V(x, 0, 0), V(x + 1, 0, 0), V(x + 1, 1, 0), V(x, 1, 0)])
+    parent.children.append(child)
+    child.owner = parent
+    scene.groups.append(parent)
+    path = tmp_path / "folded.igz"
+    igz.save_scene(scene, path)
+    loaded = _open(monkeypatch, path, True)
+    parent = loaded.groups[0]
+    child = parent.children[0]
+
+    engine = _native.require()
+    weld = engine.weld_points
+    welds = []
+
+    def count(*args, **kwargs):
+        welds.append(1)
+        return weld(*args, **kwargs)
+
+    monkeypatch.setattr(engine, "weld_points", count)
+
+    def draw():
+        return collect_geometry(loaded, layers=True, arrays=True)
+
+    first = draw()
+    assert welds
+    count_after_first = len(welds)
+    child.layer = "Panels"
+    relabelled = draw()
+    assert len(welds) == count_after_first
+    np.testing.assert_array_equal(first[0], relabelled[0])
+    assert relabelled[4].tolist() == ["Shell", "Shell", "Panels", "Panels"]
+
+    history = History(loaded)
+    history.execute(HideCommand([child], hidden=True))
+    assert draw()[4].tolist() == ["Shell", "Shell"]
+    assert history.undo()
+    for expected, actual in zip(relabelled, draw()):
+        np.testing.assert_array_equal(expected, actual)
+    assert history.redo()
+    assert draw()[4].tolist() == ["Shell", "Shell"]
+    assert type(parent.mesh) is type(child.mesh) is M.DeferredMesh
+
+    old_cache = loaded._drawing_world_plans
+    igz.load_into(loaded, path)
+    for expected, actual in zip(first, draw()):
+        np.testing.assert_array_equal(expected, actual)
+    assert loaded._drawing_world_plans is not old_cache
 
 
 def test_a_deep_copy_is_its_own_mesh(binary, monkeypatch, tmp_path):

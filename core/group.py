@@ -14,7 +14,10 @@ from __future__ import annotations
 
 import copy
 import itertools
+import struct
+import sys
 import uuid
+from threading import Lock
 
 from core.mesh import Mesh
 
@@ -535,7 +538,47 @@ def _uses_bulk_transform(edge_count, face_count):
     return edge_count * 2 + face_count * 4 >= 1024
 
 
-def drawing_world_plan(group, placements, owner):
+class DrawingPlanCache:
+    """The most recently drawn world topologies for one document."""
+
+    MAX_BYTES = 32 * 1024**2
+
+    def __init__(self, document_id):
+        self.document_id = document_id
+        self._plans = {}
+        self._bytes = 0
+        self._lock = Lock()
+
+    def get(self, group_id, key):
+        with self._lock:
+            entry = self._plans.pop(group_id, None)
+            if entry is None:
+                return None
+            if entry[0] == key:
+                self._plans[group_id] = entry
+                return entry[1]
+            self._bytes -= entry[2]
+            return None
+
+    def put(self, group_id, key, topology):
+        # Reserve a row index, two face indices and a sign for each
+        # edge, plus the face visibility mask cached by the drawing pass.
+        size = sum(getattr(item, "nbytes", sys.getsizeof(item))
+                   for item in vars(topology).values())
+        size += 25 * len(topology.edges) + topology.nfaces
+        if size > self.MAX_BYTES:
+            return
+        with self._lock:
+            old = self._plans.pop(group_id, None)
+            if old is not None:
+                self._bytes -= old[2]
+            while self._bytes + size > self.MAX_BYTES:
+                self._bytes -= self._plans.pop(next(iter(self._plans)))[2]
+            self._plans[group_id] = (key, topology, size)
+            self._bytes += size
+
+
+def drawing_world_plan(group, placements, owner, cache=None):
     """Array topology and source attributes for vector drawing.
 
     The small single-placement copy has its own sequential weld and edge
@@ -557,20 +600,46 @@ def drawing_world_plan(group, placements, owner):
         if not bulk:
             return None
         placements = [(group, group.xform, owner)]
-    edge_parts, face_parts, flags = [], [], []
-    sizes, counts, attributes, owners = [], [], [], []
+    rows, attributes, owners = [], [], []
     for placement, matrix, layer in placements:
         src = placement.mesh
         source = drawing_source(src) if nested else local
+        if source is None:
+            face_attrs = [face.attrs for face in src.faces]
+        else:
+            _, face_attrs = source
+        attributes.extend(face_attrs)
+        owners.extend([layer] * len(face_attrs))
+        rows.append((src, matrix, source))
+
+    key = None
+    if cache is not None and all(source is not None for _, _, source in rows):
+        from PySide6.QtGui import QMatrix4x4
+
+        rows = [(src, QMatrix4x4(matrix) if matrix is not None else None, source)
+                for src, matrix, source in rows]
+        # A source plan disappears when its deferred mesh is opened for editing.
+        # Matrix bytes distinguish signed zero and changes to a matrix in place.
+        key = (nested, tuple(
+            (source[0].extra.setdefault("world_drawing_token", object()),
+             None if matrix is None else struct.pack("=16f", *matrix.data()),
+             _is_mirror(matrix))
+            for _, matrix, source in rows))
+        cached = cache.get(id(group), key)
+        if cached is not None:
+            return cached, attributes, owners
+
+    edge_parts, face_parts, flags = [], [], []
+    sizes, counts = [], []
+    for src, matrix, source in rows:
         if source is None:
             e, f, ring_sizes, ring_counts = _bulk_placement_rows(
                 src, matrix, joined=not nested)
             flags.append(np.fromiter(
                 (edge.soft | (edge.hidden << 1) for edge in src.edges),
                 dtype=np.uint8, count=len(src.edges)))
-            attributes.extend(face.attrs for face in src.faces)
         else:
-            topology, face_attrs = source
+            topology, _ = source
             corners, ring_sizes, ring_counts = maximal_rings(topology)
             if _is_mirror(matrix):
                 ends = np.cumsum(ring_sizes)
@@ -581,12 +650,10 @@ def drawing_world_plan(group, placements, owner):
                                        topology.pos[corners], matrix, not nested)
             flags.append(topology.soft.astype(np.uint8)
                          | (topology.hidden.astype(np.uint8) << 1))
-            attributes.extend(face_attrs)
         edge_parts.append(e)
         face_parts.append(f)
         sizes.extend(ring_sizes)
         counts.extend(ring_counts)
-        owners.extend([layer] * len(ring_counts))
     n_edge_pts = sum(map(len, edge_parts))
     points = (np.concatenate(edge_parts + face_parts) if edge_parts
               else np.empty((0, 3)))
@@ -595,6 +662,8 @@ def drawing_world_plan(group, placements, owner):
         np.concatenate(flags) if flags else np.empty(0, dtype=np.uint8),
         None, None, [],
         np.arange(n_edge_pts, len(points), dtype=np.int64), sizes, counts)
+    if key is not None:
+        cache.put(id(group), key, topology)
     return topology, attributes, owners
 
 
