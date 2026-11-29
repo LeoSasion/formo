@@ -104,6 +104,31 @@ def test_the_batch_hides_exactly_what_the_rays_hide(viewport, view):
         assert vp._occluded_many(xyz[k:k + 40]) == one[k:k + 40]
 
 
+def test_fixed_faces_indexed_by_a_batch_are_reused_by_single_rays(viewport, monkeypatch):
+    from views.viewport import occlusion
+
+    vp = viewport
+    monkeypatch.setattr(vp, "_lazy_native", lambda: None)
+    vp.camera.set_view("iso")
+    vp.camera.fit_to(V(-5, -3, 0), V(5, 3, 4))
+    pts = _scene_points(vp.scene, random.Random(29), 90)
+    index = vp._pick_index()
+    index.__dict__.pop("_static_occl", None)
+
+    expected = [vp._is_occluded(p) for p in pts]
+    assert any(expected) and not all(expected)
+    assert getattr(index, "_static_occl", None) is None
+    with monkeypatch.context() as capped:
+        capped.setattr(occlusion, "_MAX_COLD_STATIC_TRIANGLES", 1)
+        assert vp._occluded_many(pts) == expected
+        assert getattr(index, "_static_occl", None) is None
+    assert vp._occluded_many(pts) == expected
+
+    built = index._static_occl
+    assert [vp._is_occluded(p) for p in pts] == expected
+    assert vp._pick_index()._static_occl is built
+
+
 def test_without_the_array_rays_the_batch_still_matches(viewport,
                                                         monkeypatch):
     # A C++ library whose QVector3D length rounds otherwise: the rays are
@@ -397,6 +422,8 @@ def test_a_narrow_cone_of_rays_hides_what_the_rays_hide(viewport, view,
     one by one, and some spans were left out."""
     import numpy as np
     vp = viewport
+    # Exercise cone pruning on the span path used while no fixed BVH is ready.
+    monkeypatch.setattr(vp, "_static_occluders", lambda _idx: None)
     vp.camera.set_view(view)
     vp.camera.fit_to(V(-60, -40, -20), V(60, 40, 40))
     _app.processEvents()

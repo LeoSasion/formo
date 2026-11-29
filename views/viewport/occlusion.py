@@ -13,6 +13,10 @@ from views.viewport._support import (_active_cut, GL_FLOAT,
                                      _qv_hypot3, _unit_rays, _occlusion_block,
                                      _occlusion_det_ok, _slab_far, _slab_near)
 
+# A cold fixed-geometry BVH over 736,000 triangles took 80 ms. Bound
+# new work on the hover thread while still reusing any already-built BVH.
+_MAX_COLD_STATIC_TRIANGLES = 65_536
+
 
 class OcclusionMixin:
     """Screen-depth occlusion for the overlay's annotations and the snap."""
@@ -157,6 +161,17 @@ class OcclusionMixin:
         d = delta / dist
         sp = _active_cut(self.scene)
         if sp is None:
+            # A previous batch may already have indexed the fixed faces.
+            # Keep single rays cheap on newly edited or unindexed geometry.
+            stat = getattr(idx, "_static_occl", None)
+            if stat is not None and not getattr(idx, "own_spans", None):
+                import numpy as np
+
+                hidden, doubt = stat[0].occluded(
+                    stat[1], origin.toTuple(), np.array([d.toTuple()]),
+                    np.array([dist - 1e-3]))
+                if hidden[0] or not doubt[0]:
+                    return bool(hidden[0])
             # Nothing to sort out per face: the single nearest hit decides,
             # and asking for it skips allocating a per-face array on every
             # query (this fires dozens of times a frame).
@@ -340,8 +355,13 @@ class OcclusionMixin:
         o = np.array([origin.x(), origin.y(), origin.z()])
         best = np.full(len(rows), np.inf)
         settled = None
-        stat = (self._static_occluders(idx) if nat is not None
-                and getattr(idx, "tri_v0", None) is not None else None)
+        stat = None
+        triangles = getattr(idx, "tri_v0", None)
+        if not own and triangles is not None:
+            stat = getattr(idx, "_static_occl", None)
+            if stat is None and (nat is not None or
+                                 (len(rows) > 1 and len(triangles) <= _MAX_COLD_STATIC_TRIANGLES)):
+                stat = self._static_occluders(idx)
         if stat is not None:
             # The loose and fixed triangles in the engine too: span by span
             # in NumPy, the tens of thousands of corners a roof hides from
@@ -352,6 +372,10 @@ class OcclusionMixin:
                 D, np.array(dists) - 1e-3)
             best[hid] = -np.inf
             settled = hid | ~doubt
+            if nat is None and settled.all():
+                for i, hidden in zip(rows, hid, strict=True):
+                    out[i] = bool(hidden)
+                return out
         whole = None
         if settled is not None and settled.any() and not settled.all():
             # The spans below for the rays the engine left open only: the
