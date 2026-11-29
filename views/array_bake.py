@@ -176,14 +176,14 @@ class DeferredFaces:
         return (src["meta"].get("face_attrs") or [])[a].get("layer") or None
 
 
-def _geometry(mesh, plan):
+def _geometry(mesh, plan, *, parallel=True):
     d = mesh.__dict__
     hit = d.get("_deferred_geom")
     if hit is None:
         hit = d["_deferred_geom"] = _native.native.face_geometry(
             plan.pos.astype(np.float32), plan.corners, plan.ring_sizes,
             plan.ring_counts, _native.qt_hypot(),
-            sys.version_info >= (3, 12))
+            sys.version_info >= (3, 12), parallel)
     return hit
 
 
@@ -200,7 +200,10 @@ def prefetch(meshes) -> None:
 
     def work(m):
         try:
-            _geometry(m, lazy_mesh.plan_of(m))
+            plan = lazy_mesh.plan_of(m)
+            # The pool already runs small meshes side by side. Keep Rayon
+            # for a large individual mesh that can benefit from more workers.
+            _geometry(m, plan, parallel=len(plan.corners) >= 4096)
         except Exception:          # noqa: BLE001 — the bake will retry
             pass
     with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 2)) as ex:
@@ -686,8 +689,12 @@ def _bake_arrays(vp, mesh, paint, msig, plan, geometry, table, face_attr,
     # The layer each drawn edge carries of its own (None: its object's), in
     # the order of ``edges`` and of ``soft_pts``: what a sheet inks a line
     # with, read here so the hidden-line pass need not walk the mesh.
-    edge_layer = [plan.layer[k] for k in hard.tolist()]
-    soft_layer = [plan.layer[k] for k in softs.tolist()]
+    if plan.layer.count(None) == len(plan.layer):
+        edge_layer = [None] * len(hard)
+        soft_layer = [None] * len(softs)
+    else:
+        edge_layer = [plan.layer[k] for k in hard.tolist()]
+        soft_layer = [plan.layer[k] for k in softs.tolist()]
     fn = normal.astype(np.float64)
     fc = cen.astype(np.float64)
     short = np.isnan(fc[:, 0]) if nf else np.zeros(0, dtype=bool)

@@ -9,15 +9,15 @@ use pyo3::prelude::*;
 
 struct Edge {
     ends: [i64; 2],
-    flags: u8,
-    curve: Option<i64>,
-    layer: Option<i64>,
     uses: usize,
+    curve: i64,
+    layer: i64,
+    flags: u8,
 }
 
 impl Edge {
     fn new(ends: [i64; 2]) -> Self {
-        Self { ends, flags: 0, curve: None, layer: None, uses: 0 }
+        Self { ends, uses: 0, curve: -1, layer: -1, flags: 0 }
     }
 }
 
@@ -29,8 +29,8 @@ type Topology<'py> = (
     Bound<'py, PyArray2<i64>>,
     Bound<'py, PyArray1<bool>>,
     Bound<'py, PyArray1<bool>>,
-    Vec<Option<i64>>,
-    Vec<Option<i64>>,
+    Option<Vec<Option<i64>>>,
+    Option<Vec<Option<i64>>>,
     Bound<'py, PyArray1<i64>>,
     Bound<'py, PyArray1<i64>>,
     Bound<'py, PyArray1<i64>>,
@@ -65,7 +65,7 @@ pub fn planned_topology<'py>(
         return Err(PyValueError::new_err("Invalid deferred mesh edge arrays"));
     }
 
-    let (rows, corners, offsets, incidents) = py.detach(|| {
+    let (ends, soft, hidden, curve, layer, corners, offsets, incidents) = py.detach(|| {
         let vertex = |row: i64| inverse.get(row as usize).copied().ok_or("Invalid vertex index");
         let mut rows = Vec::with_capacity(n);
         let mut edge_of = HashMap::with_capacity(n);
@@ -83,10 +83,10 @@ pub fn planned_topology<'py>(
                 let row = &mut rows[slot];
                 row.flags |= flags[i];
                 if let Some(c) = curves.map(|a| a[i]).filter(|&c| c >= 0) {
-                    row.curve = Some(c);
+                    row.curve = c;
                 }
                 if let Some(l) = layers.map(|a| a[i]).filter(|&l| l >= 0) {
-                    row.layer = Some(l);
+                    row.layer = l;
                 }
             }
         }
@@ -134,16 +134,26 @@ pub fn planned_topology<'py>(
             incidents[heads[edge]] = face;
             heads[edge] += 1;
         }
-        Ok((rows, corners, offsets, incidents))
+        let ends: Vec<_> = rows.iter().flat_map(|e| e.ends).collect();
+        let soft = rows.iter().map(|e| e.flags & 1 != 0).collect();
+        let hidden = rows.iter().map(|e| e.flags & 2 != 0).collect();
+        // Unlabelled meshes need no per-edge Python metadata conversion.
+        let curve = (flags.is_some() && curves.is_some()).then(|| {
+            rows.iter().map(|e| (e.curve >= 0).then_some(e.curve)).collect()
+        });
+        let layer = (flags.is_some() && layers.is_some()).then(|| {
+            rows.iter().map(|e| (e.layer >= 0).then_some(e.layer)).collect()
+        });
+        Ok((ends, soft, hidden, curve, layer, corners, offsets, incidents))
     }).map_err(PyValueError::new_err)?;
 
-    let ends = rows.iter().flat_map(|e| e.ends).collect();
+    let edge_count = ends.len() / 2;
     Ok((
-        PyArray1::from_vec(py, ends).reshape([rows.len(), 2])?,
-        PyArray1::from_vec(py, rows.iter().map(|e| e.flags & 1 != 0).collect()),
-        PyArray1::from_vec(py, rows.iter().map(|e| e.flags & 2 != 0).collect()),
-        rows.iter().map(|e| e.curve).collect(),
-        rows.iter().map(|e| e.layer).collect(),
+        PyArray1::from_vec(py, ends).reshape([edge_count, 2])?,
+        PyArray1::from_vec(py, soft),
+        PyArray1::from_vec(py, hidden),
+        curve,
+        layer,
         PyArray1::from_vec(py, corners),
         PyArray1::from_vec(py, offsets),
         PyArray1::from_vec(py, incidents),

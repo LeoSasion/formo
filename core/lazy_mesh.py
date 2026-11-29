@@ -89,7 +89,10 @@ def plan(pos, edges, flags, curves, layers, layer_names, rings, sizes,
             i64(layers) if layers is not None else None,
         )
     )
-    layer = [layer_names[i] if i is not None else None for i in layer_ids]
+    if curve is None:
+        curve = [None] * len(all_edges)
+    layer = ([None] * len(all_edges) if layer_ids is None else
+             [layer_names[i] if i is not None else None for i in layer_ids])
     return Plan(vpos, all_edges, soft, hidden, curve, layer, corners,
                 sizes, counts, ef_start, ef_face)
 

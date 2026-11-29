@@ -820,7 +820,7 @@ fn qt_dot_rows<'py>(
 /// each face's triangles in order. ``unit`` and its triangles are the
 /// viewport's ``_normal_of`` / ``_tris_of`` (Qt's normalized()).
 /// ``compensated_sum``: this Python's sum() of floats is Neumaier's (3.12+).
-#[pyfunction]
+#[pyfunction(signature = (pos, corners, ring_sizes, ring_counts, hypot, compensated_sum, parallel=true))]
 fn face_geometry<'py>(
     py: Python<'py>,
     pos: PyReadonlyArray2<'_, f32>,
@@ -829,6 +829,7 @@ fn face_geometry<'py>(
     ring_counts: PyReadonlyArray1<'_, i64>,
     hypot: &str,
     compensated_sum: bool,
+    parallel: bool,
 ) -> PyResult<(Bound<'py, PyArray2<f32>>, Bound<'py, PyArray1<f32>>,
                Bound<'py, PyArray2<f32>>, Bound<'py, PyArray2<u32>>,
                Bound<'py, PyArray1<u32>>, Bound<'py, PyArray2<f32>>,
@@ -871,14 +872,19 @@ fn face_geometry<'py>(
             return Err("ring counts");
         }
         let ring = |k: usize| &corners[ring_start[k]..ring_start[k + 1]];
-        let geoms: Vec<facegeom::FaceGeom> = face_ring.par_windows(2).map(|span| {
+        let geometry = |span: &[usize]| {
             if span[1] - span[0] == 1 {
                 facegeom::face_geometry(&pts, &[ring(span[0])], h, compensated_sum)
             } else {
                 let rings: Vec<_> = (span[0]..span[1]).map(ring).collect();
                 facegeom::face_geometry(&pts, &rings, h, compensated_sum)
             }
-        }).collect();
+        };
+        let geoms: Vec<_> = if parallel {
+            face_ring.par_windows(2).map(geometry).collect()
+        } else {
+            face_ring.windows(2).map(geometry).collect()
+        };
         let nf = geoms.len();
         let mut normal = Vec::with_capacity(3 * nf);
         let mut ln = Vec::with_capacity(nf);
