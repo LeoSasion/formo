@@ -11,12 +11,14 @@ use numpy::{
 use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
+use rayon::prelude::*;
 
 use crate::hlr_merge::{cell_key, neighbours};
 
 type Point = [f64; 3];
 type GeometryRows<'py> = (Bound<'py, PyArray3<f64>>, Bound<'py, PyArray1<usize>>);
 const EPS: f64 = 1e-9;
+const CLIP_CHUNK: usize = 4096;
 
 fn distance([x, y, z]: Point, [nx, ny, nz, offset]: [f64; 4]) -> f64 {
     x * nx + y * ny + z * nz - offset
@@ -27,16 +29,80 @@ fn crossing(a: Point, b: Point, da: f64, db: f64) -> Point {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
 }
 
-fn geometry_rows<'py>(
-    py: Python<'py>,
+#[derive(Default)]
+struct ClipRows {
     flat: Vec<f64>,
     rows: Vec<usize>,
-    width: usize,
-) -> PyResult<GeometryRows<'py>> {
-    Ok((
-        PyArray1::from_vec(py, flat).reshape([rows.len(), width, 3])?,
-        PyArray1::from_vec(py, rows),
-    ))
+}
+
+impl ClipRows {
+    fn clear(&mut self) {
+        self.flat.clear();
+        self.rows.clear();
+    }
+
+    fn append(&mut self, mut other: Self) {
+        self.flat.append(&mut other.flat);
+        self.rows.append(&mut other.rows);
+    }
+
+    fn into_python(self, py: Python<'_>, width: usize) -> PyResult<GeometryRows<'_>> {
+        Ok((
+            PyArray1::from_vec(py, self.flat).reshape([self.rows.len(), width, 3])?,
+            PyArray1::from_vec(py, self.rows),
+        ))
+    }
+}
+
+fn clip_triangles<'a>(
+    triangles: impl Iterator<Item = (usize, &'a [f64; 9])>,
+    plane: [f64; 4],
+    chords_only: bool,
+    kept: &mut ClipRows,
+    chords: &mut ClipRows,
+) {
+    for (row, triangle) in triangles {
+        let points = triangle.as_chunks::<3>().0;
+        let d = std::array::from_fn::<_, 3, _>(|i| distance(points[i], plane));
+        let hidden = d.map(|depth| depth > EPS);
+        match hidden {
+            [false, false, false] => {
+                if !chords_only {
+                    kept.flat.extend_from_slice(triangle);
+                    kept.rows.push(row);
+                }
+                continue;
+            }
+            [true, true, true] => continue,
+            _ => {}
+        }
+
+        // A triangle clipped by one plane has at most four vertices.
+        let mut polygon = [[0.0; 3]; 4];
+        let mut n = 0;
+        for i in 0..3 {
+            let j = (i + 1) % 3;
+            if !chords_only && d[i] <= EPS {
+                polygon[n] = points[i];
+                n += 1;
+            }
+            if hidden[i] != hidden[j] {
+                let p = crossing(points[i], points[j], d[i], d[j]);
+                chords.flat.extend(p);
+                if !chords_only {
+                    polygon[n] = p;
+                    n += 1;
+                }
+            }
+        }
+        chords.rows.push(row);
+        for i in 1..n.saturating_sub(1) {
+            kept.flat.extend(polygon[0]);
+            kept.flat.extend(polygon[i]);
+            kept.flat.extend(polygon[i + 1]);
+            kept.rows.push(row);
+        }
+    }
 }
 
 #[pyfunction]
@@ -50,59 +116,104 @@ pub(crate) fn clip_section_triangles<'py>(
         return Err(PyValueError::new_err("expected C-order (N, 3, 3) triangles"));
     }
     let triangles = triangles.as_slice()?.as_chunks::<9>().0;
-    let (kept, kept_rows, chords, chord_rows) = py.detach(|| {
-        let mut kept = Vec::new();
-        let mut kept_rows = Vec::new();
-        let mut chords = Vec::new();
-        let mut chord_rows = Vec::new();
-        for (row, triangle) in triangles.iter().enumerate() {
-            let points = triangle.as_chunks::<3>().0;
-            let d = std::array::from_fn::<_, 3, _>(|i| distance(points[i], plane));
-            let hidden = d.map(|depth| depth > EPS);
-            match hidden {
-                [false, false, false] => {
-                    if !chords_only {
-                        kept.extend_from_slice(triangle);
-                        kept_rows.push(row);
-                    }
-                    continue;
-                }
-                [true, true, true] => continue,
-                _ => {}
-            }
+    let (kept, chords) = py.detach(|| {
+        let mut kept = ClipRows::default();
+        let mut chords = ClipRows::default();
+        clip_triangles(triangles.iter().enumerate(), plane, chords_only, &mut kept, &mut chords);
+        (kept, chords)
+    });
+    Ok((kept.into_python(py, 3)?, chords.into_python(py, 2)?))
+}
 
-            // A triangle clipped by one plane has at most four vertices.
-            let mut polygon = [[0.0; 3]; 4];
-            let mut n = 0;
-            for i in 0..3 {
-                let j = (i + 1) % 3;
-                if !chords_only && d[i] <= EPS {
-                    polygon[n] = points[i];
-                    n += 1;
-                }
-                if hidden[i] != hidden[j] {
-                    let p = crossing(points[i], points[j], d[i], d[j]);
-                    chords.extend(p);
-                    if !chords_only {
-                        polygon[n] = p;
-                        n += 1;
-                    }
-                }
-            }
-            chord_rows.push(row);
-            for i in 1..n.saturating_sub(1) {
-                kept.extend(polygon[0]);
-                kept.extend(polygon[i]);
-                kept.extend(polygon[i + 1]);
-                kept_rows.push(row);
+fn clip_triangle_chunk(
+    triangles: &[[f64; 9]],
+    start: usize,
+    first: [f64; 4],
+    rest: &[[f64; 4]],
+) -> (ClipRows, Vec<ClipRows>) {
+    let mut kept = ClipRows::default();
+    let mut spare = ClipRows::default();
+    let mut chords = Vec::with_capacity(rest.len() + 1);
+    let mut cut = ClipRows::default();
+    clip_triangles((start..).zip(triangles), first, false, &mut kept, &mut cut);
+    chords.push(cut);
+    for &plane in rest {
+        let mut cut = ClipRows::default();
+        spare.clear();
+        let input = kept.rows.iter().copied().zip(kept.flat.as_chunks::<9>().0);
+        clip_triangles(input, plane, false, &mut spare, &mut cut);
+        chords.push(cut);
+        std::mem::swap(&mut kept, &mut spare);
+    }
+    (kept, chords)
+}
+
+/// Keep each block in Rust through all planes. Chords are returned separately
+/// for each plane, in the same order as a full pass over its input triangles.
+#[pyfunction]
+pub(crate) fn clip_section_triangle_planes<'py>(
+    py: Python<'py>,
+    triangles: PyReadonlyArray3<'py, f64>,
+    planes: Vec<[f64; 4]>,
+) -> PyResult<(GeometryRows<'py>, Vec<GeometryRows<'py>>)> {
+    if triangles.shape()[1..] != [3, 3] || !triangles.is_c_contiguous() {
+        return Err(PyValueError::new_err("expected C-order (N, 3, 3) triangles"));
+    }
+    let Some((&first, rest)) = planes.split_first() else {
+        return Err(PyValueError::new_err("expected at least one cutting plane"));
+    };
+    let triangles = triangles.as_slice()?.as_chunks::<9>().0;
+    let (kept, chords) = py.detach(|| {
+        // A single pass needs no block buffers or output merge.
+        if rest.is_empty() || triangles.len() <= CLIP_CHUNK {
+            return clip_triangle_chunk(triangles, 0, first, rest);
+        }
+        let mut chunks = triangles
+            .par_chunks(CLIP_CHUNK)
+            .enumerate()
+            .map(|(i, chunk)| clip_triangle_chunk(chunk, i * CLIP_CHUNK, first, rest))
+            .collect::<Vec<_>>()
+            .into_iter();
+        let (mut kept, mut chords) = chunks.next().unwrap();
+        for (rows, cuts) in chunks {
+            kept.append(rows);
+            for (out, set) in chords.iter_mut().zip(cuts) {
+                out.append(set);
             }
         }
-        (kept, kept_rows, chords, chord_rows)
+        (kept, chords)
     });
-    Ok((
-        geometry_rows(py, kept, kept_rows, 3)?,
-        geometry_rows(py, chords, chord_rows, 2)?,
-    ))
+    let chords = chords
+        .into_iter()
+        .map(|cut| cut.into_python(py, 2))
+        .collect::<PyResult<_>>()?;
+    Ok((kept.into_python(py, 3)?, chords))
+}
+
+fn clip_edge_chunk(edges: &[[f64; 6]], start: usize, planes: &[[f64; 4]]) -> ClipRows {
+    let mut kept = ClipRows::default();
+    'edges: for (row, &[ax, ay, az, bx, by, bz]) in (start..).zip(edges) {
+        let (mut a, mut b) = ([ax, ay, az], [bx, by, bz]);
+        for &plane in planes {
+            let (da, db) = (distance(a, plane), distance(b, plane));
+            if da > EPS && db > EPS {
+                continue 'edges;
+            }
+            if da <= EPS && db <= EPS {
+                continue;
+            }
+            let p = crossing(a, b, da, db);
+            if da <= EPS {
+                b = p;
+            } else {
+                a = p;
+            }
+        }
+        kept.flat.extend(a);
+        kept.flat.extend(b);
+        kept.rows.push(row);
+    }
+    kept
 }
 
 #[pyfunction]
@@ -115,29 +226,36 @@ pub(crate) fn clip_section_edges<'py>(
         return Err(PyValueError::new_err("expected C-order (N, 2, 3) edges"));
     }
     let edges = edges.as_slice()?.as_chunks::<6>().0;
-    let (kept, rows) = py.detach(|| {
-        let mut kept = Vec::new();
-        let mut rows = Vec::new();
-        for (row, edge) in edges.iter().enumerate() {
-            let points = edge.as_chunks::<3>().0;
-            let (a, b) = (points[0], points[1]);
-            let (da, db) = (distance(a, plane), distance(b, plane));
-            if da > EPS && db > EPS {
-                continue;
-            }
-            if da <= EPS && db <= EPS {
-                kept.extend_from_slice(edge);
-            } else {
-                let p = crossing(a, b, da, db);
-                let (a, b) = if da <= EPS { (a, p) } else { (p, b) };
-                kept.extend(a);
-                kept.extend(b);
-            }
-            rows.push(row);
+    py.detach(|| clip_edge_chunk(edges, 0, &[plane])).into_python(py, 2)
+}
+
+#[pyfunction]
+pub(crate) fn clip_section_edge_planes<'py>(
+    py: Python<'py>,
+    edges: PyReadonlyArray3<'py, f64>,
+    planes: Vec<[f64; 4]>,
+) -> PyResult<GeometryRows<'py>> {
+    if edges.shape()[1..] != [2, 3] || !edges.is_c_contiguous() {
+        return Err(PyValueError::new_err("expected C-order (N, 2, 3) edges"));
+    }
+    let edges = edges.as_slice()?.as_chunks::<6>().0;
+    let kept = py.detach(|| {
+        if planes.len() <= 1 || edges.len() <= CLIP_CHUNK {
+            return clip_edge_chunk(edges, 0, &planes);
         }
-        (kept, rows)
+        let mut chunks = edges
+            .par_chunks(CLIP_CHUNK)
+            .enumerate()
+            .map(|(i, chunk)| clip_edge_chunk(chunk, i * CLIP_CHUNK, &planes))
+            .collect::<Vec<_>>()
+            .into_iter();
+        let mut kept = chunks.next().unwrap();
+        for rows in chunks {
+            kept.append(rows);
+        }
+        kept
     });
-    geometry_rows(py, kept, rows, 2)
+    kept.into_python(py, 2)
 }
 
 type ClippedRings<'py> = (

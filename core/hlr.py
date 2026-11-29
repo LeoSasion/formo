@@ -447,21 +447,22 @@ def _clip_to_planes(geometry, planes, tags=None):
     stags, (soft, soft_n) = _sort_section_data(stags, soft, soft_n)
     cuts = np.empty((0, 2, 3))
     cut_tags = np.empty(0, dtype=object) if tags is not None else None
+    if not planes:
+        return (tris, hard, soft, soft_n), (htags, stags), cuts, cut_tags
     native = require()
-    for plane in planes:
-        equation = _section_equation(plane)
+    equations = [_section_equation(plane) for plane in planes]
+    (tris, _), chord_batches = native.clip_section_triangle_planes(tris, equations)
+    hard, hard_rows = native.clip_section_edge_planes(hard, equations)
+    soft, soft_rows = native.clip_section_edge_planes(soft, equations)
+    soft_n = soft_n[soft_rows]
+    if htags is not None:
+        htags, stags = htags[hard_rows], stags[soft_rows]
+    for equation, (chords, chord_rows) in zip(equations, chord_batches):
         cut_tags, (cuts,) = _sort_section_data(cut_tags, cuts)
         cuts, cut_rows = native.clip_section_edges(cuts, equation)
-        (tris, tri_rows), (chords, chord_rows) = native.clip_section_triangles(
-            tris, equation, False)
-        hard, hard_rows = native.clip_section_edges(hard, equation)
-        soft, soft_rows = native.clip_section_edges(soft, equation)
         cuts = np.concatenate((cuts, chords))
-        soft_n = soft_n[soft_rows]
         if htags is not None:
             cut_tags = np.concatenate((cut_tags[cut_rows], ttags[chord_rows]))
-            ttags = ttags[tri_rows]
-            htags, stags = htags[hard_rows], stags[soft_rows]
     if len(planes) > 1:
         corners = corner_lines(geometry[0], planes)
         cuts = np.concatenate((cuts, corners))

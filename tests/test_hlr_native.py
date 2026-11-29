@@ -113,6 +113,37 @@ def test_nearly_covered_edge_keeps_only_gaps_above_tolerance(gap):
             spans, [[0., gap], [1. - gap, 1.], [0., 1.]], rtol=0, atol=1e-14)
 
 
+def test_batched_section_preserves_chord_order_and_source_rows():
+    native = _native.require()
+    planes = [(1., 0., 0., 0.), (0., 1., 0., 0.)]
+    # Rows survive, split across two cuts, or disappear, including across blocks.
+    triangle = np.array([[-2., -2., 0.], [2., -2., 0.], [-2., 2., 0.]])
+    triangles = np.tile(triangle, (4200, 1, 1))
+    triangles[::3, :, 0] -= 3.
+    triangles[1::3, :, 0] += 3.
+    triangles[:, :, 2] = np.arange(len(triangles))[:, None]
+    edges = triangles[:, :2].copy()
+    expected_tris, expected_edges = triangles, edges
+    tri_rows = edge_rows = np.arange(len(triangles))
+
+    (cut_tris, sources), chord_batches = native.clip_section_triangle_planes(triangles, planes)
+    cut_edges, edge_sources = native.clip_section_edge_planes(edges, planes)
+    assert len(chord_batches) == len(planes)
+    for plane, (chords, chord_sources) in zip(planes, chord_batches):
+        (expected_tris, rows), (expected_chords, indices) = native.clip_section_triangles(
+            expected_tris, plane, False)
+        np.testing.assert_array_equal(chords, expected_chords)
+        np.testing.assert_array_equal(chord_sources, tri_rows[indices])
+        tri_rows = tri_rows[rows]
+        expected_edges, rows = native.clip_section_edges(expected_edges, plane)
+        edge_rows = edge_rows[rows]
+
+    np.testing.assert_array_equal(cut_tris, expected_tris)
+    np.testing.assert_array_equal(sources, tri_rows)
+    np.testing.assert_array_equal(cut_edges, expected_edges)
+    np.testing.assert_array_equal(edge_sources, edge_rows)
+
+
 def test_section_cap_keeps_hole_and_drawing_order():
     a = np.array([[0., 0., 2.], [0., 0., -1.], [0., 0., -1.]])
     b = a + [1., 0., 0.]
