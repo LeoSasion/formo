@@ -2780,6 +2780,11 @@ def _parse_length_field(field: str):
     return parse_length_field(field)
 
 
+_ALT_KEY_PRESS = QEvent.KeyPress
+_ALT_KEY_RELEASE = QEvent.KeyRelease
+_ALT_MOUSE_PRESS = QEvent.MouseButtonPress
+
+
 class _AltWatch(QObject):
     """Hears Alt at APPLICATION level, without taking it, for the Paint
     tool's eyedropper pointer (@pacaeiro, #47: «press Alt and release it —
@@ -2831,19 +2836,18 @@ class _AltWatch(QObject):
 
     def eventFilter(self, obj, ev) -> bool:
         t = ev.type()
-        if t == QEvent.MouseButtonPress:
-            # Alt+click is a sample of its own, not a tap.
-            self._clean = False
-            return False
-        if t != QEvent.KeyPress and t != QEvent.KeyRelease:
+        if t != _ALT_KEY_PRESS and t != _ALT_KEY_RELEASE:
+            if t == _ALT_MOUSE_PRESS:
+                # Alt+click is a sample of its own, not a tap.
+                self._clean = False
             return False
         if ev.isAutoRepeat():
             return False
         if ev.key() != Qt.Key_Alt:
-            if t == QEvent.KeyPress:
+            if t == _ALT_KEY_PRESS:
                 self._clean = False           # Alt+Tab, Alt+F… is no tap
             return False
-        down = t == QEvent.KeyPress
+        down = t == _ALT_KEY_PRESS
         tap = not down and self._clean
         self._clean = down
         for vp in list(self._viewports):

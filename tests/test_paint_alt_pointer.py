@@ -11,8 +11,8 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QEvent, Qt  # noqa: E402
-from PySide6.QtGui import QKeyEvent  # noqa: E402
+from PySide6.QtCore import QEvent, QPointF, Qt  # noqa: E402
+from PySide6.QtGui import QKeyEvent, QMouseEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMenuBar  # noqa: E402
 
 if QApplication.instance() is None:
@@ -106,5 +106,22 @@ def test_alt_tab_is_not_a_tap():
                                               Qt.AltModifier))
         _key(bar, False)
         assert PaintTool.sample_armed is False
+    finally:
+        PaintTool.sample_armed = False
+
+
+def test_alt_click_is_not_a_tap():
+    from tools.paint import PaintTool
+    PaintTool.sample_armed = False
+    vp = _paint_viewport()
+    bar = QMenuBar()
+    try:
+        _key(bar, True)
+        QApplication.sendEvent(bar, QMouseEvent(
+            QEvent.MouseButtonPress, QPointF(1, 1), QPointF(1, 1),
+            Qt.LeftButton, Qt.LeftButton, Qt.AltModifier))
+        _key(bar, False)
+        assert not vp._alt_down
+        assert not PaintTool.sample_armed
     finally:
         PaintTool.sample_armed = False
