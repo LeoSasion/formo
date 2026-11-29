@@ -653,28 +653,37 @@ pub struct FaceGeom {
 
 pub(crate) fn triangles(pos: &[V3], rings: &[&[u32]], normal: V3, h: Hypot) -> Vec<[u32; 3]> {
     let outer = rings[0];
-    let m = outer.len();
-    let holes: Vec<&[u32]> = rings[1..].iter().copied().filter(|r| r.len() >= 3).collect();
+    if outer.len() < 3 {
+        return Vec::new();
+    }
     let (u, v) = plane_axes(normal, h);
     let origin = pos[outer[0] as usize];
-    let proj = |i: u32| {
+    projected_triangles(rings, |i| {
         let rel = pos[i as usize].sub(origin);
         (rel.dot(u, h) as f64, rel.dot(v, h) as f64)
-    };
+    })
+}
+
+pub(crate) fn projected_triangles(
+    rings: &[&[u32]], proj: impl Fn(u32) -> (f64, f64),
+) -> Vec<[u32; 3]> {
+    let outer = rings[0];
+    let m = outer.len();
+    if m < 3 {
+        return Vec::new();
+    }
+    let holes = rings[1..].iter().copied().filter(|r| r.len() >= 3);
+    let mut pts: Vec<_> = outer.iter().map(|&i| proj(i)).collect();
     let mut tris = Vec::new();
-    if holes.is_empty() {
-        let poly: Vec<(f64, f64)> = outer.iter().map(|&i| proj(i)).collect();
-        if is_convex(&poly) {
-            for k in 1..m - 1 {
-                tris.push([outer[0], outer[k], outer[k + 1]]);
-            }
-            return tris;
+    if holes.clone().next().is_none() && is_convex(&pts) {
+        for k in 1..m - 1 {
+            tris.push([outer[0], outer[k], outer[k + 1]]);
         }
+        return tris;
     }
     let mut master: Vec<u32> = outer.to_vec();
-    let mut pts: Vec<(f64, f64)> = outer.iter().map(|&i| proj(i)).collect();
     let mut hole_idx = Vec::new();
-    for hr in &holes {
+    for hr in holes {
         hole_idx.push(master.len());
         master.extend_from_slice(hr);
         pts.extend(hr.iter().map(|&i| proj(i)));
@@ -711,7 +720,7 @@ fn loop_centroid(points: impl ExactSizeIterator<Item = V3> + Clone, compensated:
     V3((cx / cnt) as f32, (cy / cnt) as f32, (cz / cnt) as f32)
 }
 
-pub(crate) fn probe_frame(outer: &[V3], h: Hypot, compensated: bool) -> (V3, V3, V3, V3) {
+fn mesh_normal(outer: &[V3], h: Hypot) -> V3 {
     let mut normal = V3(0.0, 0.0, 1.0);
     if outer.len() >= 3 {
         let raw = newell(outer.iter().copied());
@@ -720,6 +729,11 @@ pub(crate) fn probe_frame(outer: &[V3], h: Hypot, compensated: bool) -> (V3, V3,
             normal = raw.div(len);
         }
     }
+    normal
+}
+
+pub(crate) fn probe_frame(outer: &[V3], h: Hypot, compensated: bool) -> (V3, V3, V3, V3) {
+    let normal = mesh_normal(outer, h);
     let center = loop_centroid(outer.iter().copied(), compensated);
     // core.orient._on_face calls arrangement.plane_basis on a normalized normal.
     let n = normalized(normalized(normal, h), h);

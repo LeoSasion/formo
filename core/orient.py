@@ -26,6 +26,7 @@ from __future__ import annotations
 import random
 import sys
 import weakref
+from itertools import chain
 from typing import Optional
 
 from PySide6.QtGui import QVector3D
@@ -91,6 +92,23 @@ def _basis(n: QVector3D) -> tuple[QVector3D, QVector3D]:
 _TRI_MEMO: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 
 
+class _FaceTriangles:
+    """Ordered triangle coordinates for parity, with Qt vectors read on demand."""
+
+    __slots__ = ("xyz", "probe")
+
+    def __init__(self, xyz, probe) -> None:
+        self.xyz = xyz
+        self.probe = probe
+
+    def __len__(self) -> int:
+        return len(self.xyz)
+
+    def __iter__(self):
+        for a, b, c in self.xyz.tolist():
+            yield QVector3D(*a), QVector3D(*b), QVector3D(*c)
+
+
 def _face_shape(face) -> tuple:
     """Everything a face's triangulation is made from: where each corner of
     its loop and of its holes is, in order."""
@@ -99,8 +117,49 @@ def _face_shape(face) -> tuple:
                   for h in face.hole_loops))
 
 
+def _triangulate_batch(shapes):
+    """Triangulate changed faces from geometry already read for the memo."""
+    import numpy as np
+    from core._native import native, qt_hypot
+
+    points, ring_starts, face_starts = [], [0], [0]
+    for outer, holes in shapes.values():
+        for ring in (outer, *holes):
+            points.extend(ring)
+            ring_starts.append(len(points))
+        face_starts.append(len(ring_starts) - 1)
+    coords = np.fromiter(chain.from_iterable(points), dtype=np.float32,
+                         count=3 * len(points)).reshape(-1, 3)
+    hypot = qt_hypot()
+    projection = None
+    if hypot is None:
+        # Qt can supply the exact plane projection on builds with different
+        # QVector3D arithmetic. The same Rust triangulation consumes it.
+        from core.triangulate import plane_axes
+        projected = []
+        for face in shapes:
+            u, v = plane_axes(face.normal())
+            origin = face.loop[0].position if face.loop else QVector3D()
+            for ring in (face.loop, *face.hole_loops):
+                for vertex in ring:
+                    rel = vertex.position - origin
+                    projected.append((QVector3D.dotProduct(rel, u),
+                                      QVector3D.dotProduct(rel, v)))
+        projection = np.asarray(projected, dtype=np.float64).reshape(-1, 2)
+    indices, counts, probes = native.triangulate_faces(
+        coords, ring_starts, face_starts, sys.version_info >= (3, 12), hypot, projection)
+    xyz = coords[indices]
+    start = 0
+    for count, probe in zip(counts.tolist(), probes, strict=True):
+        end = start + count
+        # A cached face keeps only its own triangles, even if its batch had
+        # thousands of other faces that have since been edited or deleted.
+        yield _FaceTriangles(xyz[start:end].copy(), probe)
+        start = end
+
+
 def _face_triangles(mesh, only=None) -> dict:
-    """Triangulate every face once. Returns ``{face: [Triangle, …]}`` in world
+    """Triangulate every face once. Returns each face's ordered triangles in world
     space (holes included via the face's own earcut triangulation) — of the
     faces in ``only`` alone when given, in mesh order.
 
@@ -112,19 +171,19 @@ def _face_triangles(mesh, only=None) -> dict:
         memo = _TRI_MEMO.setdefault(mesh, {})
     except TypeError:               # a stand-in mesh nothing can refer to
         memo = {}
-    tris: dict = {}
     kept: dict = {}
+    changed: dict = {}
     for f in mesh.faces:
         if only is not None and f not in only:
             continue
         shape = _face_shape(f)
         known = memo.get(f)
-        if known is not None and known[0] == shape:
-            t = known[1]
-        else:
-            t = f.triangulate()
-        tris[f] = t
-        kept[f] = (shape, t)
+        if known is None or known[0] != shape:
+            changed[f] = shape
+        kept[f] = known
+    if changed:
+        for (f, shape), triangles in zip(changed.items(), _triangulate_batch(changed), strict=True):
+            kept[f] = (shape, triangles)
     if only is None:
         memo.clear()
     else:
@@ -132,7 +191,7 @@ def _face_triangles(mesh, only=None) -> dict:
         for f in memo.keys() - set(mesh.faces):
             del memo[f]
     memo.update(kept)
-    return tris
+    return {f: triangles for f, (_shape, triangles) in kept.items()}
 
 
 #: Faces of a shell asked by ray before the whole shell is taken at their
@@ -328,14 +387,30 @@ def _pack_lists(triangle_lists, face_ids=None) -> _PackedTris:
     if not n:
         return _PackedTris(np.zeros((0, 3)), np.zeros((0, 3)),
                            np.zeros((0, 3)), np.zeros(0, dtype=np.int64))
-    xyz = np.fromiter((c for tlist in lists for tri in tlist for p in tri
-                       for c in p.toTuple()),
-                      dtype=np.float64, count=9 * n).reshape(n, 3, 3)
+    if all(isinstance(t, _FaceTriangles) for t in lists):
+        xyz = np.concatenate([t.xyz for t in lists], dtype=np.float64)
+    else:
+        xyz = np.fromiter((c for tlist in lists for tri in tlist for p in tri
+                           for c in p.toTuple()),
+                          dtype=np.float64, count=9 * n).reshape(n, 3, 3)
     ids = (np.arange(len(lists), dtype=np.int64) if face_ids is None
            else np.asarray(face_ids[:len(lists)], dtype=np.int64))
     idx = np.repeat(ids, sizes)
     a = np.ascontiguousarray(xyz[:, 0])
     return _PackedTris(a, xyz[:, 1] - a, xyz[:, 2] - a, idx)
+
+
+def _component_triangle_rows(face_components, triangle_components) -> dict:
+    """Triangle row indices in their original order for each component."""
+    import numpy as np
+
+    labels = np.unique(face_components)
+    if len(labels) == 1:
+        return {int(labels[0]): np.arange(len(triangle_components), dtype=np.intp)}
+    order = np.argsort(triangle_components, kind="stable")
+    starts = np.searchsorted(triangle_components[order], labels)
+    ends = np.r_[starts[1:], len(order)]
+    return {int(c): order[a:b] for c, a, b in zip(labels, starts, ends)}
 
 
 def ray_parity_outside(origin: QVector3D, direction: QVector3D,
@@ -434,18 +509,21 @@ def _face_side_state(face, tris_by_face: dict, rng: random.Random,
 
 def _face_probe(face, tris=None) -> tuple[QVector3D, QVector3D]:
     """Compute the face's normal and a point on its solid material."""
-    from core._native import native, qt_hypot
+    probe = tris.probe if isinstance(tris, _FaceTriangles) else None
+    if probe is None:
+        from core._native import native, qt_hypot
 
-    hypot = qt_hypot()
-    frame = None
-    if hypot is None:
-        from core.arrangement import plane_basis
-        n = face.normal()
-        u, v = plane_basis(n.normalized())
-        frame = (n.toTuple(), face.centroid().toTuple(), u.toTuple(), v.toTuple())
-    normal, center, inside = native.orientation_probe(
-        [vertex.position.toTuple() for vertex in face.loop], bool(face.hole_loops),
-        sys.version_info >= (3, 12), hypot, frame)
+        hypot = qt_hypot()
+        frame = None
+        if hypot is None:
+            from core.arrangement import plane_basis
+            n = face.normal()
+            u, v = plane_basis(n.normalized())
+            frame = (n.toTuple(), face.centroid().toTuple(), u.toTuple(), v.toTuple())
+        probe = native.orientation_probe(
+            [vertex.position.toTuple() for vertex in face.loop], bool(face.hole_loops),
+            sys.version_info >= (3, 12), hypot, frame)
+    normal, center, inside = probe
     n = QVector3D(*normal)
     if inside:
         return n, QVector3D(*center)
@@ -600,8 +678,7 @@ def orient_outward(mesh, seed: int = 12345, only=None, _ctx=None) -> list:
     comp_idx = np.asarray([comp_of[f] for f in faces], dtype=np.int64)
     row_comp = (comp_idx[packed.face_idx] if len(packed.face_idx)
                 else np.zeros(0, dtype=np.int64))
-    comp_rows = {int(c): np.flatnonzero(row_comp == c)
-                 for c in np.unique(comp_idx)}
+    comp_rows = _component_triangle_rows(comp_idx, row_comp)
     sub = {c: _PackedTris(packed.a[r], packed.e1[r], packed.e2[r],
                           packed.face_idx[r])
            for c, r in comp_rows.items()}

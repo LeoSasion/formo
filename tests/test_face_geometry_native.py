@@ -95,6 +95,32 @@ def _geometry_python(face):
     return _face_geometry(face, None, triangulate)
 
 
+@pytest.mark.parametrize("qt_projection", (False, True))
+def test_orientation_batch_matches_ordered_face_triangles(monkeypatch, qt_projection):
+    from core.orient import _face_probe, _face_triangles, _pack_lists
+
+    rng = random.Random(209)
+    mesh = Mesh()
+    for _ in range(120):
+        outer, holes = _polygon(rng)
+        try:
+            mesh.add_face(outer, holes)
+        except ValueError:
+            continue
+    reference = [face.triangulate() for face in mesh.faces]
+    if qt_projection:
+        monkeypatch.setattr(_native, "qt_hypot", lambda: None)
+    batch = _face_triangles(mesh)
+    assert list(batch) == mesh.faces
+    assert len(batch) > 100
+    assert [list(triangles) for triangles in batch.values()] == reference
+    for (face, triangles), expected in zip(batch.items(), reference, strict=True):
+        assert _face_probe(face, triangles) == _face_probe(face, expected)
+    packed, expected = _pack_lists(list(batch.values())), _pack_lists(reference)
+    for name in ("a", "e1", "e2", "face_idx"):
+        assert getattr(packed, name).tobytes() == getattr(expected, name).tobytes()
+
+
 @pytest.mark.parametrize("seed", range(6))
 def test_face_geometry_is_the_python_one(seed):
     rng = random.Random(seed)

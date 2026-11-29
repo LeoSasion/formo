@@ -39,6 +39,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(orientation_probe, m)?)?;
     m.add_function(wrap_pyfunction!(occlusion_span, m)?)?;
     m.add_function(wrap_pyfunction!(face_geometry, m)?)?;
+    m.add_function(wrap_pyfunction!(triangulate_faces, m)?)?;
     m.add_function(wrap_pyfunction!(qt_vector_probe, m)?)?;
     m.add_function(wrap_pyfunction!(qt_dot_rows, m)?)?;
     m.add_function(wrap_pyfunction!(weld_points, m)?)?;
@@ -275,6 +276,7 @@ impl ParityTris {
 }
 
 type ProbeFrame = [[f32; 3]; 4];
+type FaceProbe = ([f32; 3], [f32; 3], bool);
 
 /// The normal and loop centroid, plus whether that centroid lies on material.
 #[pyfunction(signature = (outer, has_holes, compensated, hypot=None, qt_frame=None))]
@@ -284,7 +286,7 @@ fn orientation_probe(
     compensated: bool,
     hypot: Option<&str>,
     qt_frame: Option<ProbeFrame>,
-) -> PyResult<([f32; 3], [f32; 3], bool)> {
+) -> PyResult<FaceProbe> {
     use facegeom::V3;
     let v3 = |[x, y, z]: [f32; 3]| V3(x, y, z);
     let outer: Vec<_> = outer.into_iter().map(v3).collect();
@@ -874,6 +876,63 @@ fn face_geometry<'py>(
     Ok((flat3(py, normal)?, PyArray1::from_vec(py, ln), flat3(py, cen)?, flat3(py, tris)?,
         PyArray1::from_vec(py, tri_face), flat3(py, unit)?, flat3(py, tris_u)?,
         PyArray1::from_vec(py, tri_face_u)))
+}
+
+/// Ordered triangles for the orientation pass. Each face owns a span of
+/// rings; each ring owns a span of consecutive corner positions.
+#[pyfunction(signature = (pos, ring_starts, face_starts, compensated_sum, hypot=None, projection=None))]
+fn triangulate_faces<'py>(
+    py: Python<'py>,
+    pos: PyReadonlyArray2<'_, f32>,
+    ring_starts: Vec<usize>,
+    face_starts: Vec<usize>,
+    compensated_sum: bool,
+    hypot: Option<&str>,
+    projection: Option<PyReadonlyArray2<'_, f64>>,
+) -> PyResult<(Bound<'py, PyArray2<u32>>, Bound<'py, PyArray1<usize>>, Vec<Option<FaceProbe>>)> {
+    use rayon::prelude::*;
+    let h = hypot.map(hypot_of).transpose()?;
+    let pos = pos.as_array();
+    let projection = projection.as_ref().map(|p| p.as_array());
+    let points = pos.nrows();
+    let valid_starts = |starts: &[usize], end: usize| {
+        starts.first() == Some(&0) && starts.last() == Some(&end)
+            && starts.windows(2).all(|p| p[0] <= p[1])
+    };
+    if pos.ncols() != 3 || points > u32::MAX as usize
+        || !valid_starts(&ring_starts, points)
+        || !valid_starts(&face_starts, ring_starts.len() - 1)
+        || face_starts.windows(2).any(|p| p[0] == p[1])
+        || (h.is_none() && !projection.as_ref().is_some_and(|p| p.dim() == (points, 2)))
+    {
+        return Err(pyo3::exceptions::PyValueError::new_err("invalid face rings or projection"));
+    }
+    let (triangles, counts, probes) = py.detach(|| {
+        let pts: Vec<_> = pos.rows().into_iter()
+            .map(|row| facegeom::V3(row[0], row[1], row[2])).collect();
+        let ids: Vec<_> = (0..points as u32).collect();
+        let faces: Vec<_> = face_starts.par_windows(2).map(|pair| {
+            let rings: Vec<_> = (pair[0]..pair[1])
+                .map(|r| &ids[ring_starts[r]..ring_starts[r + 1]]).collect();
+            if let Some(h) = h {
+                let outer = &pts[ring_starts[pair[0]]..ring_starts[pair[0] + 1]];
+                let (normal, center, u, v) = facegeom::probe_frame(outer, h, compensated_sum);
+                let inside = rings.len() == 1 && facegeom::probe_center_inside(outer, center, u, v);
+                let xyz = |facegeom::V3(x, y, z)| [x, y, z];
+                let probe = Some((xyz(normal), xyz(center), inside));
+                (facegeom::triangles(&pts, &rings, normal, h), probe)
+            } else {
+                let p = projection.as_ref().unwrap();
+                let tris = facegeom::projected_triangles(&rings, |i| (p[[i as usize, 0]], p[[i as usize, 1]]));
+                (tris, None)
+            }
+        }).collect();
+        let counts = faces.iter().map(|(tris, _)| tris.len()).collect();
+        let probes = faces.iter().map(|(_, probe)| *probe).collect();
+        let triangles = faces.into_iter().flat_map(|(tris, _)| tris).flatten().collect();
+        (triangles, counts, probes)
+    });
+    Ok((flat3(py, triangles)?, PyArray1::from_vec(py, counts), probes))
 }
 
 /// core.lazy_mesh.weld (Mesh.bulk_weld on an empty mesh): ``pos`` (N,3)

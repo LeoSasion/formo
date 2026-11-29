@@ -60,10 +60,18 @@ def test_an_orientation_pass_triangulates_each_face_once(monkeypatch):
     # cut again at all) is forgotten, so this pass starts from nothing.
     orient._TRI_MEMO.pop(scene.mesh, None)
     calls = []
-    real = Face.triangulate
+    real = orient._triangulate_batch
+
+    def batch(shapes):
+        calls.extend(shapes)
+        return real(shapes)
+
+    direct = []
+    triangulate = Face.triangulate
+    monkeypatch.setattr(orient, "_triangulate_batch", batch)
     monkeypatch.setattr(
         Face, "triangulate",
-        lambda self, *a, **k: calls.append(self) or real(self, *a, **k))
+        lambda self, *a, **k: direct.append(self) or triangulate(self, *a, **k))
     assert orient.orient_outward(scene.mesh) == []      # already outward
     per_face = {}
     for f in calls:
@@ -74,6 +82,7 @@ def test_an_orientation_pass_triangulates_each_face_once(monkeypatch):
     calls.clear()
     assert orient.orient_outward(scene.mesh) == []
     assert calls == []
+    assert direct == []
 
 
 def test_a_push_lists_each_neighbours_edges_once_per_question(monkeypatch):
