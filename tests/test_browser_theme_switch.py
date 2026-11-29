@@ -1,10 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""The Browser repaints its rows' marks when the theme changes with the
-app open (views/outliner.py, OutlinerPanel.refresh_icons): its rows set
-their icons once, so Light's black eyes and padlocks stayed on Dark's rows
-— the Layers tab's #1086, for the Browser.
-"""
+"""The Browser and Layers repaint their marks when the theme changes."""
 from __future__ import annotations
 
 import os
@@ -29,11 +25,10 @@ def _g(name):
     return g
 
 
-def _lightest(icon) -> int:
-    img = (icon if hasattr(icon, "toImage") else icon.pixmap(18, 18)).toImage()
-    return max((img.pixelColor(x, y).lightness()
-                for x in range(img.width()) for y in range(img.height())
-                if img.pixelColor(x, y).alpha() > 200), default=0)
+def _ink(icon):
+    image = (icon if hasattr(icon, "toImage") else icon.pixmap(18, 18)).toImage()
+    return max((image.pixelColor(x, y) for x in range(image.width())
+                for y in range(image.height())), key=lambda color: color.alpha())
 
 
 @pytest.fixture
@@ -51,36 +46,32 @@ def win():
     w._saved_version = w.viewport.scene.version
     w.close()
     theme.save_theme(before)
-    theme.apply_theme(app, theme.DARK)
+    theme.apply_theme(app, before)
 
 
-@pytest.mark.parametrize("then", [theme.DARK, theme.SLATE])
+@pytest.mark.parametrize("then", [theme.FORMO_CHARCOAL, theme.FORMO])
 def test_rows_take_the_new_theme_s_ink(win, then):
     app = QApplication.instance()
     panel = win.project_browser.outliner
     item = next(iter(panel._items.values()))
-    assert _lightest(item.icon(COL_EYE)) < 100        # Light: a dark ink
+    assert _ink(item.icon(COL_EYE)) == app.palette().text().color()
     theme.apply_theme(app, then)
     win._refresh_toolbar_icons()        # what the palette change triggers
     for col in (COL_EYE, COL_LOCK):
-        assert _lightest(item.icon(col)) > 150, col  # Dark: a light ink
+        assert _ink(item.icon(col)) == app.palette().text().color(), col
     head = panel.tree.headerItem()
-    assert _lightest(head.icon(COL_EYE)) > 150
+    assert _ink(head.icon(COL_EYE)) == app.palette().text().color()
 
 
 def test_and_back_to_light(win):
     app = QApplication.instance()
     panel = win.project_browser.outliner
     item = next(iter(panel._items.values()))
-    theme.apply_theme(app, theme.DARK)
+    theme.apply_theme(app, theme.FORMO_CHARCOAL)
     win._refresh_toolbar_icons()
     theme.apply_theme(app, theme.LIGHT)
     win._refresh_toolbar_icons()
-    img = item.icon(COL_EYE).pixmap(18, 18).toImage()
-    darkest = min(img.pixelColor(x, y).lightness()
-                  for x in range(18) for y in range(18)
-                  if img.pixelColor(x, y).alpha() > 200)
-    assert darkest < 100
+    assert _ink(item.icon(COL_EYE)) == app.palette().text().color()
 
 
 def _stale(app, top):
@@ -95,9 +86,9 @@ def _stale(app, top):
 
 
 @pytest.mark.parametrize("modes", [
-    (theme.SLATE, theme.DARK, theme.LIGHT),
-    (theme.LIGHT, theme.SLATE, theme.DARK, theme.LIGHT),
-    (theme.SLATE, theme.DARK, theme.SLATE, theme.LIGHT),
+    (theme.FORMO, theme.FORMO_CHARCOAL, theme.LIGHT),
+    (theme.LIGHT, theme.FORMO, theme.FORMO_CHARCOAL, theme.LIGHT),
+    (theme.FORMO, theme.FORMO_CHARCOAL, theme.FORMO, theme.LIGHT),
 ])
 def test_no_panel_keeps_an_old_theme(win, modes):
     """Round 19: after Slate's sheet came and went, hundreds of widgets
@@ -111,7 +102,7 @@ def test_no_panel_keeps_an_old_theme(win, modes):
     assert _stale(app, win) == []
 
 
-@pytest.mark.parametrize("then", [theme.DARK, theme.SLATE])
+@pytest.mark.parametrize("then", [theme.FORMO_CHARCOAL, theme.FORMO])
 def test_the_layers_drop_down_takes_the_new_ink(win, then):
     """Round 20: the closed Layers drop-down kept Light's dark eye and
     padlock on Dark and Slate — its rows are drawn once per set of layers."""
@@ -125,9 +116,13 @@ def test_the_layers_drop_down_takes_the_new_ink(win, then):
         from views.layers_toolbar import _SWATCH_X
         size = combo.iconSize()
         pm = combo.itemIcon(0).pixmap(size)
-        return _lightest(pm.copy(0, 0, _SWATCH_X - 6, pm.height()))
+        return _ink(pm.copy(0, 0, _SWATCH_X - 6, pm.height()))
     before = eye_and_padlock()
     theme.apply_theme(app, then)
     win._refresh_toolbar_icons()
     after = eye_and_padlock()
-    assert before < 100 < 150 < after
+    assert after != before
+    ink = app.palette().text().color()
+    assert abs(after.red() - ink.red()) <= 2
+    assert abs(after.green() - ink.green()) <= 2
+    assert abs(after.blue() - ink.blue()) <= 2

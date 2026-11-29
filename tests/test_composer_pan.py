@@ -3,6 +3,7 @@
 """Panning the sheet: the middle button anywhere, or the Pan tool."""
 from __future__ import annotations
 
+from views.icons import platform_cursor
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QGraphicsScene
@@ -65,7 +66,7 @@ def test_pan_tool_pans_with_the_left_button_only_in_pan_mode():
         h0 = view.horizontalScrollBar().value()
         _drag(view, Qt.LeftButton, 100, 100, 130, 100)
         assert view.horizontalScrollBar().value() == h0 - 30
-        assert view.viewport().cursor().shape() == Qt.OpenHandCursor
+        assert view.viewport().cursor().pixmap().toImage() == platform_cursor(Qt.OpenHandCursor).pixmap().toImage()
         view.composer.tool_mode = "select"
         h1 = view.horizontalScrollBar().value()
         _drag(view, Qt.LeftButton, 100, 100, 130, 100)    # rubber band, no pan

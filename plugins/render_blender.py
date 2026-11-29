@@ -825,8 +825,11 @@ class RenderPanel(QWidget):
             _store(self.app, st)
 
     def _open_shadows(self) -> None:
-        """Drop the Shadows panel down from its toolbar button, where the
-        date and the time of the sun are set."""
+        """Open the workspace's editor for the sun's date and time."""
+        show_panel = getattr(self.app.window, "show_shadows_panel", None)
+        if show_panel is not None:
+            show_panel()
+            return
         from PySide6.QtWidgets import QToolButton, QWidgetAction
         # Found by the panel it holds: its tooltip is the title plus a
         # line of help, so comparing it with «Shadows» never matched.

@@ -2178,12 +2178,19 @@ SELECTION_DOT_COLOR = (0.95, 0.45, 0.16)
 SELECTION_DOT_ALT_COLOR = (0.10, 0.25, 0.85)
 
 
-def selection_dot_color(surface) -> tuple:
+def selection_dot_color(surface, accent=None) -> tuple:
     """The dot colour that reads on a face side painted ``surface`` (an RGB
     triple, or ``None`` when unknown, e.g. a texture): the selection orange,
     unless the surface is orange-ish or red-ish itself (hue within ~50° of
     red, with enough saturation and value to look coloured), where the dots
-    turn blue so a selected face still tells itself apart."""
+    turn blue so a selected face still tells itself apart. Other accent
+    colours use a light or dark neutral on a similarly painted face."""
+    if accent is not None:
+        if surface is not None and sum((a - b) ** 2 for a, b in zip(surface, accent)) < .12:
+            brightness = sum(c * weight for c, weight in zip(surface, (.2126, .7152, .0722)))
+            level = .12 if brightness > .46 else .98
+            return (level, level, level)
+        return accent
     if surface is None:
         return SELECTION_DOT_COLOR
     import colorsys

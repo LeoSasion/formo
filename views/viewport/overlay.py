@@ -378,74 +378,19 @@ class OverlayMixin:
                 vis = self._clip_pixel_line(gp0, gp1)
                 if vis is not None:
                     painter.drawLine(QPointF(*vis[0]), QPointF(*vis[1]))
-        # A white halo under the marker lifts it off busy geometry, then
-        # the coloured marker on top — bigger and bolder than before so the
-        # snap point reads at a glance (a common request: the dots were too
-        # small to aim with).
-        halo = QPen(QColor(255, 255, 255, 230), 4.5)
-        mark = QPen(color, 2.6)
-        painter.setBrush(QColor.fromRgbF(r, g, b, 0.30))
+        from views.glyphs import marker
         px, py = pixel
-        if snap.kind == "intersection":
-            # X marker at the crossing (drawn line × projected guide).
-            for pen in (halo, mark):
-                painter.setPen(pen)
-                painter.drawLine(QPointF(px - 8, py - 8), QPointF(px + 8, py + 8))
-                painter.drawLine(QPointF(px - 8, py + 8), QPointF(px + 8, py - 8))
-        elif snap.kind == "center":
-            # The centre of a circle: a filled dot.
-            painter.setPen(halo)
-            painter.setBrush(Qt.NoBrush)
-            painter.drawEllipse(QPointF(px, py), 6.5, 6.5)
-            painter.setPen(mark)
-            painter.setBrush(QColor.fromRgbF(r, g, b, 0.85))
-            painter.drawEllipse(QPointF(px, py), 6.5, 6.5)
-        elif square_snap:
-            rect = QRectF(px - 7, py - 7, 14, 14)
-            painter.setPen(halo)
-            painter.setBrush(Qt.NoBrush)
-            painter.drawRect(rect)
-            painter.setPen(mark)
-            painter.setBrush(QColor.fromRgbF(r, g, b, 0.30))
-            painter.drawRect(rect)
-        elif snap.kind in ("midpoint", "arc_midpoint", "quadrant"):
-            # Cyan diamond.
-            diamond = QPolygonF([
-                QPointF(px, py - 9), QPointF(px + 9, py),
-                QPointF(px, py + 9), QPointF(px - 9, py),
-            ])
-            painter.setPen(halo)
-            painter.setBrush(Qt.NoBrush)
-            painter.drawPolygon(diamond)
-            painter.setPen(mark)
-            painter.setBrush(QColor.fromRgbF(r, g, b, 0.30))
-            painter.drawPolygon(diamond)
-        elif snap.kind == "on_face":
-            painter.setPen(halo)
-            painter.drawEllipse(QPointF(px, py), 5.5, 5.5)
-            painter.setPen(mark)
-            painter.drawEllipse(QPointF(px, py), 5.5, 5.5)
-        elif snap.kind == "face_center":
-            # A filled ring with a cross inside: the one point of the face,
-            # not just somewhere on it. The size of the endpoint's square
-            # (14 px), so every point marker reads the same.
-            for pen in (halo, mark):
-                painter.setPen(pen)
-                painter.setBrush(Qt.NoBrush if pen is halo
-                                 else QColor.fromRgbF(r, g, b, 0.30))
-                painter.drawEllipse(QPointF(px, py), 7.0, 7.0)
-                painter.drawLine(QPointF(px - 7, py), QPointF(px + 7, py))
-                painter.drawLine(QPointF(px, py - 7), QPointF(px, py + 7))
-        elif snap.kind == "close":
-            painter.setPen(halo)
-            painter.drawEllipse(QPointF(px, py), 9.0, 9.0)
-            painter.setPen(mark)
-            painter.drawEllipse(QPointF(px, py), 9.0, 9.0)
-        elif snap.kind in ("reference", "through_point", "perp_face"):
-            painter.setPen(halo)
-            painter.drawEllipse(QPointF(px, py), 6.5, 6.5)
-            painter.setPen(mark)
-            painter.drawEllipse(QPointF(px, py), 6.5, 6.5)
+        kind = snap.kind
+        if square_snap:
+            kind = "square"
+        elif kind in ("midpoint", "arc_midpoint", "quadrant"):
+            kind = "diamond"
+        if kind in ("square", "diamond", "intersection", "center", "on_face",
+                    "face_center", "close", "reference", "through_point", "perp_face"):
+            size = 20 if kind == "face_center" else 22
+            image = marker("snap_" + kind, color.name(), size,
+                           painter.device().devicePixelRatioF())
+            painter.drawPixmap(QPointF(px - size / 2, py - size / 2), image)
 
         # Tooltip text next to the marker ("On Edge", etc.).
         label = self._SNAP_LABELS.get(snap.kind)
@@ -656,7 +601,7 @@ class OverlayMixin:
         style = getattr(self.scene, "dimension_style", {})
         col = style.get("color", [45, 55, 75])
         default_ink = QColor(col[0], col[1], col[2])
-        sel_ink = QColor(243, 115, 41)
+        sel_ink = QColor.fromRgbF(*self._modeling_color("selected"))
         selection = self.scene.selection
         font = QFont()
         font.setPointSize(int(style.get("font_size", 9)))
@@ -699,7 +644,7 @@ class OverlayMixin:
         style = getattr(self.scene, "dimension_style", {})
         col = style.get("color", [45, 55, 75])
         default_ink = QColor(col[0], col[1], col[2])
-        sel_ink = QColor(243, 115, 41)  # selection orange
+        sel_ink = QColor.fromRgbF(*self._modeling_color("selected"))
         selection = self.scene.selection
         font = QFont()
         font.setPointSize(int(style.get("font_size", 9)))

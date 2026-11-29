@@ -629,8 +629,9 @@ def _section(title: str) -> QLabel:
 
 def _nav_button(arrow, tip: str) -> QToolButton:
     btn = QToolButton()
-    from views.rtl import set_arrow
-    set_arrow(btn, arrow)
+    from views.icons import tool_icon
+    left = (arrow == Qt.LeftArrow) != btn.isRightToLeft()
+    btn.setIcon(tool_icon("chevron_left" if left else "chevron_right"))
     btn.setToolTip(tip)
     btn.setAutoRaise(True)
     btn.setFixedSize(30, 28)
@@ -827,7 +828,11 @@ class SolidInspectorPanel(QWidget):
         self._problem_label = QLabel()
         self._problem_label.setTextFormat(Qt.RichText)
         self._problem_label.setWordWrap(True)
-        card.addWidget(self._problem_label)
+        details = QHBoxLayout()
+        self._problem_mark = QLabel()
+        details.addWidget(self._problem_mark)
+        details.addWidget(self._problem_label, 1)
+        card.addLayout(details)
         step = QHBoxLayout()
         step.setSpacing(4)
         self._prev_btn = _nav_button(Qt.LeftArrow, tr("Previous problem"))
@@ -1138,6 +1143,7 @@ class SolidInspectorPanel(QWidget):
 
     def _show_label(self, note: str = "") -> None:
         cur = self._current
+        self._problem_mark.setVisible(cur is not None)
         if cur is None and self._painted and not note:
             counts: dict = {}
             for item in self._painted:
@@ -1162,9 +1168,10 @@ class SolidInspectorPanel(QWidget):
             self._edge(None)
             return
         name, color = KINDS[cur["item"]["kind"]]
-        text = (f'<span style="color:{color.name()}; font-size:16px">■</span> '
-                + tr("Problem {i} of {n}: {kind}", i=cur["index"] + 1,
-                     n=cur["count"], kind=tr(name)))
+        from views.icons import tool_icon
+        self._problem_mark.setPixmap(tool_icon("issue_" + cur["item"]["kind"]).pixmap(20, 20))
+        text = tr("Problem {i} of {n}: {kind}", i=cur["index"] + 1,
+                  n=cur["count"], kind=tr(name))
         reason = why_not_repairable(cur["mesh"], cur["item"])
         if reason:
             text += f'<br><span style="color:#c85a3c">{reason}</span>'
@@ -1201,6 +1208,7 @@ class SolidInspectorPanel(QWidget):
 
         fill = QColor(color)
         fill.setAlpha(110)
+        anchor = None
         for ent in item["ents"]:
             if hasattr(ent, "loop"):
                 pts = [px(v.position) for v in ent.loop]
@@ -1209,16 +1217,26 @@ class SolidInspectorPanel(QWidget):
                 painter.setPen(QPen(color, 3))
                 painter.setBrush(fill)
                 painter.drawPolygon(QPolygonF(pts))
+                if pts and anchor is None:
+                    anchor = sum(pts, QPointF()) / len(pts)
             else:
                 a, b = px(ent.v0.position), px(ent.v1.position)
                 if a is None or b is None:
                     continue
                 painter.setPen(QPen(color, 5, Qt.SolidLine, Qt.RoundCap))
                 painter.drawLine(a, b)
+                if anchor is None:
+                    anchor = (a + b) / 2
                 painter.setBrush(color)
                 painter.setPen(Qt.NoPen)
                 for q in (a, b):
                     painter.drawEllipse(q, 4.0, 4.0)
+
+        if anchor is not None:
+            from views.glyphs import marker
+            badge = marker("issue_" + item["kind"], "#282828", 24,
+                           painter.device().devicePixelRatioF())
+            painter.drawPixmap(anchor - QPointF(12, 12), badge)
 
     def repair_current(self) -> Optional[dict]:
         """Repair the problem on screen (one undo step) and show the next

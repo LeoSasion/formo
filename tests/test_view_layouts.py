@@ -11,6 +11,7 @@ from __future__ import annotations
 import sys
 
 import pytest
+from views.icons import platform_cursor
 from PySide6.QtCore import QPointF
 from PySide6.QtGui import QEnterEvent, QVector3D as V
 from PySide6.QtWidgets import QApplication
@@ -511,8 +512,8 @@ def _drag(handle, to, release=True):
 def test_a_line_shows_the_drag_arrow(win):
     from PySide6.QtCore import Qt
     grid = _four(win)
-    assert grid.col_a.handle(1).cursor().shape() == Qt.SizeVerCursor
-    assert grid.columns.handle(1).cursor().shape() == Qt.SizeHorCursor
+    assert grid.col_a.handle(1).cursor().pixmap().toImage() == platform_cursor(Qt.SizeVerCursor).pixmap().toImage()
+    assert grid.columns.handle(1).cursor().pixmap().toImage() == platform_cursor(Qt.SizeHorCursor).pixmap().toImage()
 
 
 def test_a_line_drags_alone(win):
@@ -647,7 +648,7 @@ def test_the_square_comes_only_near_a_crossing(win):
     grid.pointer_moved(grid.mapToGlobal(at + QPoint(10, -10)))
     assert cross.isVisible()
     assert cross.centre() == at
-    assert cross.cursor().shape() == Qt.SizeAllCursor
+    assert cross.cursor().pixmap().toImage() == platform_cursor(Qt.SizeAllCursor).pixmap().toImage()
     grid.pointer_moved(grid.mapToGlobal(at + QPoint(120, 0)))
     assert not cross.isVisible(), "further along the line, it drags alone"
 

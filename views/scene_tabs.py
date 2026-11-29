@@ -30,6 +30,7 @@ does the showing and the adding (``MainWindow._refresh_scene_tabs``).
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QStyle,
                                QStyleOptionTab, QTabBar, QToolButton, QWidget)
 
@@ -61,6 +62,8 @@ class SceneTabBar(QTabBar):
         self.setUsesScrollButtons(True)
         self.setElideMode(Qt.ElideRight)
         self.views: list = []
+        self.underline_color = None
+        self.underline_px = self.LINE_PX
         #: The button of the press that ``tabBarClicked`` follows: Qt sends
         #: that signal for any button, and a right-click showed the scene.
         self.pressed_button = Qt.LeftButton
@@ -196,18 +199,17 @@ class SceneTabBar(QTabBar):
         width = min(self.fontMetrics().horizontalAdvance(opt.text),
                     text.width())
         tab = self.tabRect(i)
-        y = tab.bottom() - self.LINE_GAP - self.LINE_PX + 1
-        return QRect(text.center().x() - width // 2, y, width, self.LINE_PX)
+        y = tab.bottom() - self.LINE_GAP - self.underline_px + 1
+        return QRect(text.center().x() - width // 2, y, width, self.underline_px)
 
     def paintEvent(self, ev) -> None:  # noqa: N802 — Qt override
         super().paintEvent(ev)
         rect = self.underline_rect()
         if rect is None:
             return
-        from PySide6.QtGui import QPainter
         from views.theme import accent_color
         p = QPainter(self)
-        p.fillRect(rect, accent_color())
+        p.fillRect(rect, self.underline_color or accent_color())
         p.end()
 
 
@@ -228,6 +230,7 @@ class SceneTabRow(QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("scene_tabs")
+        self.bottom_border = False
         row = QHBoxLayout(self)
         row.setContentsMargins(6, 0, 6, 0)
         row.setSpacing(0)
@@ -247,7 +250,7 @@ class SceneTabRow(QWidget):
         from views.icons import tool_icon
         plus.setProperty("icon_key", "plus")     # repainted with the theme
         plus.setIcon(tool_icon("plus"))
-        # The same «+» as after the project tabs: icon, size, hover.
+        # The same «+» as after the project tabs, with a flat background.
         from views.documents import PLUS_ICON
         plus.setIconSize(QSize(PLUS_ICON, PLUS_ICON))
         plus.setToolButtonStyle(Qt.ToolButtonIconOnly)
@@ -258,14 +261,18 @@ class SceneTabRow(QWidget):
         plus.clicked.connect(self.addRequested.emit)
         row.addWidget(plus, 0, Qt.AlignTop)
         row.addStretch(1)
-        from views.theme import style as theme_style
-        theme_style(self,
-            "#scene_tabs {{ background: palette(window); }}"
-            "QToolButton#scene_tab_new {{ border: none; border-radius: 6px;"
-            " background: transparent; padding: 0px; }}"
-            "QToolButton#scene_tab_new:hover {{"
-            " background: rgba({accent_rgb}, 36); }}")
+        self.setStyleSheet(
+            "#scene_tabs { background: palette(window); }"
+            "QToolButton#scene_tab_new { border: none; border-radius: 6px;"
+            " background: transparent; padding: 0px; }")
         self._match_plus()
+
+    def paintEvent(self, ev) -> None:  # noqa: N802 — Qt override
+        super().paintEvent(ev)
+        if self.bottom_border:
+            painter = QPainter(self)
+            painter.fillRect(0, self.height() - 1, self.width(), 1, self.palette().midlight())
+            painter.end()
 
     def _match_plus(self) -> None:
         """«+» as tall as a scene tab, level with the tabs."""

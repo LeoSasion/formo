@@ -15,7 +15,7 @@ from typing import Optional
 
 from PySide6.QtCore import (Qt, QSettings, QEvent, QCoreApplication, QPoint,
                             QRect, QSize, QTimer, Signal)
-from PySide6.QtGui import (QAction, QActionGroup, QCursor, QIcon,
+from PySide6.QtGui import (QAction, QActionGroup, QCursor, QFont, QIcon,
                            QKeySequence, QVector3D)
 from PySide6.QtWidgets import (
     QApplication,
@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMenu,
+    QMenuBar,
     QMessageBox,
     QStatusBar,
     QSlider,
@@ -41,6 +42,8 @@ from core import general_settings as _gs
 from core.branding import APP_NAME
 from core.i18n import (LANGUAGE_NAMES, SYSTEM, available_languages,
                        current_language, resolve_language, set_language, tr)
+from views import theme
+from views.formo_icons import PANEL_ICONS, formo_icon
 from views.theme import style as theme_style
 from core.units import fmt_pair
 from views.filedialogs import file_dialogs
@@ -183,7 +186,7 @@ _VERTICAL_TABS = (QTabBar.RoundedEast, QTabBar.RoundedWest,
 
 
 def _tab_end_room(bar) -> int:
-    """What a tray tab bar keeps after its last tab: the «+» and the gear."""
+    """The space a tray tab bar keeps for its panel options button."""
     return 0 if bar is None else int(bar.property("ingetrazo_end_room") or 0)
 
 
@@ -195,26 +198,6 @@ def _cut_to_own_size(rect, own: int, shape, rtl: bool) -> QRect:
         return rect.adjusted(0, 0, 0, min(0, own - rect.height()))
     cut = max(0, rect.width() - own)
     return rect.adjusted(cut, 0, 0, 0) if rtl else rect.adjusted(0, 0, -cut, 0)
-
-
-def _keep_on_top(bar, *ours) -> None:
-    """``ours`` (the gear and the «+») above the rest of ``bar``'s
-    children — the tabs' scroll arrows — raising them only when something
-    else is above them. This runs at every paint of the bar, and a raise
-    restacks and repaints it: raising the two in turn swapped them at
-    every paint, a repaint that never ended, and with the window covered
-    (the sheet composer in front of it) each paint waited up to a second
-    for the screen."""
-    ours = [w for w in ours if w is not None]
-    if not ours:
-        return
-    from PySide6.QtWidgets import QWidget
-    kids = [c for c in bar.children() if isinstance(c, QWidget)]
-    if {id(w) for w in kids[-len(ours):]} == {id(w) for w in ours}:
-        return
-    for w in ours:
-        w.raise_()
-
 
 
 #: Show or hide the scenes as tabs: Ctrl+E (shown in the menus), and Alt+E
@@ -245,6 +228,14 @@ class _IconTabStyle(QProxyStyle):
         if (element in (QStyle.CE_TabBarTabShape, QStyle.CE_TabBarTabLabel)
                 and isinstance(option, QStyleOptionTab)):
             option = self._without_end_room(option, widget)
+            if element == QStyle.CE_TabBarTabShape and self.is_flat(widget):
+                if option.state & QStyle.State_MouseOver:
+                    painter.fillRect(option.rect.adjusted(4, 3, -4, -4), option.palette.midlight())
+                if option.state & QStyle.State_Selected:
+                    line = option.rect.bottom()
+                    painter.fillRect(option.rect.left() + 8, line - 1,
+                                     option.rect.width() - 16, 2, option.palette.midlight())
+                return
         if (element == QStyle.CE_TabBarTabLabel
                 and isinstance(option, QStyleOptionTab)):
             # The icon alone, centred and upright, whichever way the bar
@@ -262,8 +253,19 @@ class _IconTabStyle(QProxyStyle):
             return
         super().drawControl(element, option, painter, widget)
 
+    def drawPrimitive(self, element, option, painter, widget=None):
+        if element == QStyle.PE_FrameTabBarBase and self.is_flat(widget):
+            rect = option.rect
+            painter.fillRect(rect.left(), rect.top(), rect.width(), 1, option.palette.midlight())
+            return
+        super().drawPrimitive(element, option, painter, widget)
+
     #: The room a tab keeps on each side of its icon.
     PAD = 8
+
+    @staticmethod
+    def is_flat(bar) -> bool:
+        return bar is not None and bool(bar.property("formo_flat_tabs"))
 
     def sizeFromContents(self, kind, option, size, widget=None):
         size = super().sizeFromContents(kind, option, size, widget)
@@ -279,8 +281,8 @@ class _IconTabStyle(QProxyStyle):
                 size = QSize(size.width(),
                              option.iconSize.height() + 2 * self.PAD + room)
             else:
-                size = QSize(option.iconSize.width() + 2 * self.PAD + room,
-                             size.height())
+                height = max(43, size.height()) if self.is_flat(widget) else size.height()
+                size = QSize(option.iconSize.width() + 2 * self.PAD + room, height)
         return size
 
 
@@ -318,16 +320,6 @@ class _DockTitleTab(QTabBar):
     def _retitle(self, title: str) -> None:
         self.setTabText(0, title)
         self.setTabToolTip(0, title)
-
-    def sizeHint(self) -> QSize:
-        # The tab and, after it, the «+» (MainWindow._add_panels_button).
-        hint = super().sizeHint()
-        extra = MainWindow._PLUS_PX + 2 * MainWindow._PLUS_GAP
-        return QSize(hint.width() + extra, hint.height())
-
-    def minimumSizeHint(self) -> QSize:
-        return self.sizeHint()
-
 
 class _DockHeader(QWidget):
     """The top of a side tray, where its title bar was: its name, since
@@ -505,7 +497,7 @@ FLOAT_AREA = Qt.DockWidgetArea.TopDockWidgetArea
 
 class _FloatingPanels(QMainWindow):
     """The side trays' own window while they float: the same panels, tabs,
-    «+» and gear, in a tool window over FORMO · 方墨 that can go to another
+    and options in a tool window over FORMO · 方墨 that can go to another
     screen. Its docks sit in its right area; MainWindow treats that as the
     side :data:`FLOAT_AREA`. Closing it docks the panels back."""
 
@@ -588,6 +580,10 @@ class MainWindow(QMainWindow):
 
     def __init__(self, defer_extensions: bool = False, *, default_workspace="original") -> None:
         super().__init__()
+        self._windows_titlebar = None
+        if sys.platform == "win32" and QApplication.platformName() == "windows":
+            from views.window_chrome import WindowsTitleBar
+            self._windows_titlebar = WindowsTitleBar(self)
         # main.py passes True: the plugins' setup runs once the window is up
         # (see load_extensions). Set first — the menu bar is built below.
         self._defer_extensions = bool(defer_extensions)
@@ -803,7 +799,11 @@ class MainWindow(QMainWindow):
         # blob when one is shipped. Restored AFTER every toolbar and dock
         # exists — saveState matches them by objectName.
         st = QSettings()
-        state = st.value("ui/window_state")
+        profiles = self.workspace_profiles
+        state = (st.value(f"workspace_profiles/{profiles.current}/state")
+                 if profiles.enabled else None)
+        if state is None:
+            state = st.value("ui/window_state")
         # A first run: the side tray takes the factory width once the
         # window is up (see showEvent), not the one the blob was saved at.
         self._tray_width_pending = state is None
@@ -843,6 +843,8 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event) -> None:  # noqa: N802 — Qt override
         super().showEvent(event)
+        if self._windows_titlebar is not None:
+            self._windows_titlebar.refresh()
         if not getattr(self, "_toolbars_packed", True):
             from PySide6.QtCore import QTimer
             self._toolbars_packed = True
@@ -856,6 +858,14 @@ class MainWindow(QMainWindow):
             # Floating panels come back once the window is up, over it.
             self._float_restored = True
             QTimer.singleShot(0, self, self._restore_floating_panels)
+
+    def nativeEvent(self, event_type, message):  # noqa: N802 — Qt override
+        frame = getattr(self, "_windows_titlebar", None)
+        if frame is not None and bytes(event_type) == b"windows_generic_MSG":
+            result = frame.native_event(message)
+            if result is not None:
+                return result
+        return super().nativeEvent(event_type, message)
 
     # ---- 3D mouse (issue #108) ----------------------------------------------
     def _route_window_toggle(self, name: str, own):
@@ -1074,9 +1084,7 @@ class MainWindow(QMainWindow):
         if not factory.is_file():
             return
         own = list(self.toolbars.values())
-        panels_tb = self.findChild(QToolBar, "panels_toolbar")
-        if panels_tb is not None:
-            own.append(panels_tb)
+        own.append(self.panels_toolbar)
         hidden = {self.toolbars.get(k) for k in TOOLBARS_HIDDEN_BY_DEFAULT}
         for tb in own:
             self.removeToolBar(tb)
@@ -1129,12 +1137,24 @@ class MainWindow(QMainWindow):
                 rows.append((row, front))
         return rows
 
+    def menuBar(self):  # noqa: N802 — Qt override
+        region = self.menuWidget()
+        if region is not None and not isinstance(region, QMenuBar):
+            bar = region.findChild(QMenuBar, options=Qt.FindDirectChildrenOnly)
+            if bar is not None:
+                return bar
+        return super().menuBar()
+
     def createPopupMenu(self):  # noqa: N802 — Qt override
         """Right-click over a toolbar: Qt's list of toolbars and panels,
         and under it the way back to the factory toolbars."""
         menu = super().createPopupMenu()
         if menu is None:
             menu = QMenu(self)
+        if hasattr(self, "foldline"):
+            menu.removeAction(self.foldline.header.toggleViewAction())
+            if self.foldline.active:
+                menu.removeAction(self.panels_toolbar.toggleViewAction())
         act = getattr(self, "_act_reset_toolbars", None)
         if act is not None:
             menu.addSeparator()
@@ -1310,7 +1330,7 @@ class MainWindow(QMainWindow):
 
         # Styles stays open in its own window while the user models.
         # Fog (#1139), Shadows and Dimension style remain toolbar dropdowns.
-        from PySide6.QtWidgets import QToolButton, QWidgetAction
+        from PySide6.QtWidgets import QToolButton, QVBoxLayout, QWidgetAction
         from views.tray import (DimensionStylePanel, FogPanel, ShadowsPanel,
                                 StylesPanel)
         self.styles_panel = StylesPanel(self)
@@ -1318,7 +1338,8 @@ class MainWindow(QMainWindow):
         self.fog_panel = FogPanel(self)
         self.shadows_panel = ShadowsPanel(self)
         self.dimstyle_panel = DimensionStylePanel(self)
-        panels_tb = self._new_toolbar(tr("Panels"), "panels_toolbar")
+        panels_tb = self.panels_toolbar = self._new_toolbar(tr("Panels"), "panels_toolbar")
+        self._model_settings = {}
         for panel, key, title, tip in (
                 (self.styles_panel, "styles", tr("Styles"),
                  tr("How the model looks: faces, edges, background and "
@@ -1334,6 +1355,7 @@ class MainWindow(QMainWindow):
             btn = QToolButton(panels_tb)
             btn.setIcon(tool_icon(key))
             btn.setToolTip(f"{title}\n{tip}")
+            legacy_layout = None
             if key == "styles":
                 btn.setObjectName("styles_button")
                 btn.clicked.connect(self._on_styles)
@@ -1343,9 +1365,16 @@ class MainWindow(QMainWindow):
                     "QToolButton::menu-indicator { image: none; }")
                 menu = QMenu(btn)
                 wa = QWidgetAction(menu)
-                wa.setDefaultWidget(panel)
+                host = QWidget()
+                legacy_layout = QVBoxLayout(host)
+                legacy_layout.setContentsMargins(0, 0, 0, 0)
+                legacy_layout.addWidget(panel)
+                wa.setDefaultWidget(host)
                 menu.addAction(wa)
                 btn.setMenu(menu)
+                if key == "shadows":
+                    self._shadows_button = btn
+            self._model_settings[key] = (title, panel, legacy_layout)
             panels_tb.addWidget(btn)
             self._icon_actions.append((btn, key))
 
@@ -1357,6 +1386,9 @@ class MainWindow(QMainWindow):
 
     def _on_styles(self) -> None:
         """Open or bring back the same modeless Styles window."""
+        if self.foldline.active:
+            self.set_tray_shown(self.foldline.settings_docks["styles"], True)
+            return
         if self._styles_window is None:
             from views.styles_window import StylesWindow
             self._styles_window = StylesWindow(self, self.styles_panel)
@@ -1364,6 +1396,12 @@ class MainWindow(QMainWindow):
         self._styles_window.show()
         self._styles_window.raise_()
         self._styles_window.activateWindow()
+
+    def show_shadows_panel(self) -> None:
+        if self.foldline.active:
+            self.set_tray_shown(self.foldline.settings_docks["shadows"], True)
+        else:
+            self._shadows_button.showMenu()
 
     def _new_toolbar(self, title: str, object_name: str) -> QToolBar:
         """A separate, independently draggable/floatable icons-only toolbar
@@ -1766,7 +1804,8 @@ class MainWindow(QMainWindow):
             if letter and dock.parent() is self:
                 dock.setWindowIcon(letter_icon(str(letter)))
         for btn in self.findChildren(QToolButton, "panel_options_button"):
-            btn.setIcon(tool_icon("panel_options"))
+            flat = _IconTabStyle.is_flat(btn.parentWidget())
+            btn.setIcon(formo_icon("panel_options") if flat else tool_icon("panel_options"))
         self._sync_tab_icons()
         layers = getattr(getattr(self, "layers_dock", None), "panel", None)
         if layers is not None:
@@ -1787,6 +1826,8 @@ class MainWindow(QMainWindow):
             QEvent.ThemeChange,
         ):
             self._refresh_toolbar_icons()
+        if event.type() == QEvent.WindowStateChange and hasattr(self, "foldline"):
+            self.foldline.sync_window_buttons()
         if event.type() in (QEvent.ActivationChange, QEvent.WindowStateChange):
             self.sync_covered_paint()
             # What waited while the composer covered this window (each
@@ -2804,7 +2845,8 @@ class MainWindow(QMainWindow):
     #: Properties first, the model's tree next, then the workspaces.
     def _default_tray_order(self) -> list:
         return [self.tray, self.project_browser, self.layers_dock,
-                self.scenes_dock, self.bim_tray, self.georef_tray]
+                self.scenes_dock, self.bim_tray, self.georef_tray,
+                *self._formo_settings_docks()]
 
     def _lay_out_trays(self) -> None:
         """The trays in their factory place: every one on the right, tabbed
@@ -2972,6 +3014,7 @@ class MainWindow(QMainWindow):
                             getattr(self, "project_browser", None),
                             getattr(self, "layers_dock", None),
                             getattr(self, "scenes_dock", None),
+                            *self._formo_settings_docks(),
                             *getattr(self, "_extension_docks", ()),
                             # Camera from Photo's tab, only while it is
                             # there (show_photo_dock): never kept as one.
@@ -2979,6 +3022,10 @@ class MainWindow(QMainWindow):
                              if getattr(self, "_photo_dock_live", False)
                              else None))
                 if d is not None]
+
+    def _formo_settings_docks(self):
+        formo = getattr(self, "foldline", None)
+        return formo.settings_docks.values() if formo is not None and formo.active else ()
 
     def _build_sidebar_handle(self) -> None:
         """LibreOffice's sidebar handle: a slim button sitting ON the line
@@ -3046,6 +3093,9 @@ class MainWindow(QMainWindow):
         empty = bool(self.__dict__.get("_empty_on"))
         edge = area.mapTo(self, QPoint(area.width(), 0))
         x = edge.x() - btn.width() // 2
+        formo = getattr(self, "foldline", None)
+        if formo and formo.active and self._side_docks(Qt.RightDockWidgetArea):
+            x = edge.x() - btn.width()
         x = max(0, min(x, self.width() - btn.width()))
         y = edge.y() + (area.height() - btn.height()) // 2
         btn.move(x, max(0, y))
@@ -3120,7 +3170,7 @@ class MainWindow(QMainWindow):
             release_shortcuts(self, getattr(self, "_clean_screen_actions", None))
             self._clean_screen_actions = keep_shortcuts_alive(self)
             for tb in self.findChildren(QToolBar):
-                if tb is not self.foldline.command_tools:
+                if not self.foldline.commands.isAncestorOf(tb):
                     tb.hide()
             for dock in self.findChildren(QDockWidget):
                 if not self._floats(dock):
@@ -3149,6 +3199,7 @@ class MainWindow(QMainWindow):
             win = self.__dict__.get("_panels_float")
             if win is not None and self.panels_floating():
                 win.show()
+            self.foldline.header.setVisible(self.foldline.active or self._windows_titlebar is not None)
             self.menuBar().setVisible(self.workspace_profiles.current != "foldline")
             self.statusBar().show()
             from PySide6.QtCore import QTimer
@@ -3266,6 +3317,7 @@ class MainWindow(QMainWindow):
     def set_dock_tabs_vertical(self, on: bool) -> None:
         QSettings().setValue("ui/dock_tabs_vertical", "1" if on else "0")
         self._apply_dock_tabs_position()
+        self._schedule_dock_tabs()
         QTimer.singleShot(0, self, self._place_sidebar_handle)
 
     def _apply_dock_tabs_position(self) -> None:
@@ -3290,6 +3342,8 @@ class MainWindow(QMainWindow):
             self.removeToolBar(legacy)
         legacy.setParent(None)
         legacy.deleteLater()
+        if self.foldline.active:
+            self.panels_toolbar.hide()
         self._apply_dock_tabs_position()
         return restored
 
@@ -3363,9 +3417,12 @@ class MainWindow(QMainWindow):
                 continue
             for i in range(tb.count()):
                 d = self._tab_panel(tb, i, docks)
-                if d is not None and \
-                        tb.tabIcon(i).cacheKey() != d.windowIcon().cacheKey():
-                    tb.setTabIcon(i, d.windowIcon())
+                if d is not None:
+                    key = d.property("icon_key")
+                    icon = (formo_icon(key) if _IconTabStyle.is_flat(tb) and key in PANEL_ICONS
+                            else d.windowIcon())
+                    if tb.tabIcon(i).cacheKey() != icon.cacheKey():
+                        tb.setTabIcon(i, icon)
 
     def _show_tab_tip(self, bar, event) -> None:
         """The name of the tray under the pointer. Qt's own tray tab bars
@@ -3407,6 +3464,7 @@ class MainWindow(QMainWindow):
         if not getattr(self, "_tab_icons_due", False):
             self._tab_icons_due = True
             QTimer.singleShot(0, self, self._settle_tab_icons)
+        formo = getattr(self, "foldline", None)
         for tb in self._dock_tab_bars():
             if not isValid(tb):
                 continue
@@ -3414,9 +3472,6 @@ class MainWindow(QMainWindow):
             tb.setUsesScrollButtons(True)
             if not tb.property("ingetrazo_watched"):
                 tb.setProperty("ingetrazo_watched", True)
-                tb.setProperty("ingetrazo_options_px", self._OPTIONS_CELL)
-                tb.setProperty("ingetrazo_end_room", self._OPTIONS_CELL
-                               + self._PLUS_PX + 2 * self._PLUS_GAP)
                 tb.setAcceptDrops(True)
                 tb.installEventFilter(self)
                 tb.setIconSize(QSize(DOCK_TAB_ICON_PX, DOCK_TAB_ICON_PX))
@@ -3424,7 +3479,15 @@ class MainWindow(QMainWindow):
                 self._add_options_button(tb)
                 tb.tabMoved.connect(lambda *_a, bar=tb: QTimer.singleShot(
                     0, bar, lambda: self._measure_tabs_again(bar)))
-            self._add_panels_button(tb)
+            flat = bool(formo and formo.active and tb.shape() not in _VERTICAL_TABS)
+            if _IconTabStyle.is_flat(tb) != flat:
+                tb.setProperty("formo_flat_tabs", flat)
+                px = 30 if flat else DOCK_TAB_ICON_PX
+                tb.setIconSize(QSize(px, px))
+                btn = tb.findChild(QToolButton, "panel_options_button")
+                btn.setIcon(formo_icon("panel_options") if flat else tool_icon("panel_options"))
+                px = 24 if flat else 18
+                btn.setIconSize(QSize(px, px))
         # A tray alone on its side has no tab bar from Qt — only its title
         # bar, an empty strip: it gets a tab of its own there, so it can
         # still be dragged across, right-clicked and dropped on.
@@ -3442,15 +3505,14 @@ class MainWindow(QMainWindow):
             if not isinstance(current, _DockHeader) \
                     or (current.tab is not None) != alone:
                 header = _DockHeader(self, d, alone)
-                if header.tab is not None:
-                    self._add_panels_button(header.tab)
                 d.setTitleBarWidget(header)
                 if current is not None:
                     current.deleteLater()
+                current = header
+            if d is self.project_browser and current.tab is None:
+                margins = (18, 4, 16, 3) if formo and formo.active else (8, 4, 8, 3)
+                current.layout().setContentsMargins(*margins)
 
-    #: The «+» after the tray tabs, and the gap it keeps from the arrows.
-    _PLUS_PX = 20
-    _PLUS_GAP = 4
     #: The gear, and the cell it keeps fixed at the end of a tray tab bar.
     _OPTIONS_PX = 24
     _OPTIONS_CELL = 30
@@ -3469,12 +3531,17 @@ class MainWindow(QMainWindow):
         return btn
 
     def _add_options_button(self, bar) -> None:
+        arrow = QApplication.style().pixelMetric(QStyle.PM_TabBarScrollButtonWidth, None, bar)
+        bar.setProperty("ingetrazo_arrow_px", arrow)
+        bar.setProperty("ingetrazo_end_room", self._OPTIONS_CELL)
+        room = 2 * arrow + self._OPTIONS_CELL
+        bar.setStyleSheet(bar.styleSheet() + f" QTabBar::scroller {{ width: {room}px; }}")
         btn = self._panel_options_button(bar)
         btn.show()
+        self._place_panel_options_button(bar)
 
     def _real_tab_rect(self, bar, index: int):
-        """Tab ``index`` as it shows: a last tab without the room it keeps
-        for the «+» and the gear."""
+        """Tab ``index`` without the space reserved for panel options."""
         rect = bar.tabRect(index)
         if not _tab_end_room(bar):
             return rect
@@ -3495,128 +3562,39 @@ class MainWindow(QMainWindow):
         i = bar.tabAt(pos)
         return i if i >= 0 and self._real_tab_rect(bar, i).contains(pos) else -1
 
-    def _add_panels_button(self, bar) -> None:
-        """A «+» right after the last tab of a tray tab bar: the Window ▸
-        Panels list, so it shows at a glance that more panels can be
-        added. Once per bar; the bar's own events keep it in place."""
-        from PySide6.QtWidgets import QStyle, QToolButton
-        if bar.findChild(QToolButton, "add_panels_button") is not None:
-            return
-        # With more tabs than fit, Qt ends them where its scroll arrows
-        # begin: told the arrows are wider by a «+», it leaves that room
-        # free of tabs, and _place_add_panels_button gives the arrows back
-        # their own width at the bar's end with the «+» just before them.
-        arrow = QApplication.style().pixelMetric(
-            QStyle.PM_TabBarScrollButtonWidth, None, bar)
-        bar.setProperty("ingetrazo_arrow_px", arrow)
-        room = (2 * arrow + self._PLUS_PX + 2 * self._PLUS_GAP
-                + int(bar.property("ingetrazo_options_px") or 0))
-        bar.setStyleSheet(bar.styleSheet()
-                          + f" QTabBar::scroller {{ width: {room}px; }}")
-        btn = QToolButton(bar)
-        btn.setObjectName("add_panels_button")
-        btn.setText("+")
-        btn.setToolTip(tr("Add panels…"))
-        btn.setStatusTip(tr("Choose which panels the sidebar shows."))
-        btn.setCursor(Qt.PointingHandCursor)
-        btn.setAutoRaise(True)
-        btn.setFixedSize(self._PLUS_PX, self._PLUS_PX)
-        theme_style(btn,             # {accent_rgb}: Preferences ▸ Accent colour
-            # Opaque: over the tabs cut by the arrows it ends them cleanly.
-            "QToolButton {{ border: none; border-radius: 4px;"
-            " background: palette(window); font-weight: bold; font-size: 14px; padding: 0 0 2px 0; }}"
-            "QToolButton:hover {{ background: rgb({accent_rgb});"
-            " color: white; }}")
-        btn.clicked.connect(lambda: self._open_panels_menu(btn))
-        btn.show()
-        self._place_add_panels_button(bar)
-
-    def _place_add_panels_button(self, bar) -> None:
-        """After the last tab while they all fit; when they do not, in the
-        room kept before the scroll arrows, which go back to their own
-        width at the bar's end."""
-        from PySide6.QtCore import QPoint, QRect
-        from PySide6.QtWidgets import QToolButton
-        btn = bar.findChild(QToolButton, "add_panels_button")
-        if btn is None or bar.count() == 0:
-            return
-        gear = bar.findChild(QToolButton, "panel_options_button")
-        cell = int(bar.property("ingetrazo_options_px") or 0)
-        if bar.shape() in _VERTICAL_TABS:
-            self._place_add_panels_button_down(bar, btn, gear, cell)
-            return
-        # Worked out left to right; a right-to-left bar (#1067) mirrors
-        # every place, so the room and the arrows sit at its other end.
+    def _place_panel_options_button(self, bar) -> None:
+        """Keep the options button after the tabs and their scroll arrows."""
         from views.rtl import visual_rect
+        button = bar.findChild(QToolButton, "panel_options_button")
+        if button is None or bar.count() == 0:
+            return
+        vertical = bar.shape() in _VERTICAL_TABS
         whole = bar.rect()
-        if gear is not None:             # fixed at the bar's end, whatever comes
-            geo = visual_rect(bar, whole, QRect(
-                bar.width() - cell, 0, cell, bar.height()))
-            if gear.geometry() != geo:
-                gear.setFixedSize(geo.size())
-                gear.setGeometry(geo)
-        last = visual_rect(bar, whole,
-                           self._real_tab_rect(bar, bar.count() - 1))
-        y = max(0, last.center().y() - btn.height() // 2 + 1)
-        rtl = bar.isRightToLeft()
-        arrows = sorted((b for b in bar.findChildren(QToolButton)
-                         if b is not btn and b is not gear and b.isVisible()),
-                        key=(lambda b: -b.x()) if rtl else (lambda b: b.x()))
-        if arrows:
-            w = int(bar.property("ingetrazo_arrow_px") or arrows[0].width())
-            x = bar.width() - cell
-            for b in reversed(arrows):
-                x -= w
-                geo = visual_rect(bar, whole, QRect(x, b.y(), w, b.height()))
-                if b.geometry() != geo:
-                    b.setGeometry(geo)
-            # The whole room, top to bottom: the cut tab ends at its edge.
-            plus = self._PLUS_PX + 2 * self._PLUS_GAP
-            geo = QRect(max(0, x - plus), 0, plus, bar.height())
+        cell = self._OPTIONS_CELL
+        trailing = (QRect(0, bar.height() - cell, bar.width(), cell) if vertical
+                    else visual_rect(bar, whole, QRect(bar.width() - cell, 0, cell, bar.height())))
+        if button.geometry() != trailing:
+            button.setFixedSize(trailing.size())
+            button.setGeometry(trailing)
+        arrows = [item for item in bar.findChildren(QToolButton)
+                  if item is not button and item.isVisible()]
+        width = int(bar.property("ingetrazo_arrow_px") or 0)
+        if vertical:
+            arrows.sort(key=QToolButton.y)
         else:
-            geo = QRect(max(0, min(last.right() + 3,
-                                   bar.width() - cell - self._PLUS_PX - 2)), y,
-                        self._PLUS_PX, self._PLUS_PX)
-        geo = visual_rect(bar, whole, geo)
-        if btn.geometry() != geo:
-            btn.setFixedSize(geo.size())
-            btn.setGeometry(geo)
-        _keep_on_top(bar, gear, btn)
-
-    def _place_add_panels_button_down(self, bar, btn, gear, cell) -> None:
-        """The same on a bar that runs top to bottom: under the last tab
-        while they all fit; when they do not, above the arrows, with the
-        gear fixed at its end."""
-        from PySide6.QtCore import QRect
-        from PySide6.QtWidgets import QToolButton
-        if gear is not None:
-            geo = QRect(0, bar.height() - cell, bar.width(), cell)
-            if gear.geometry() != geo:
-                gear.setFixedSize(geo.size())
-                gear.setGeometry(geo)
-        arrows = sorted((b for b in bar.findChildren(QToolButton)
-                         if b is not btn and b is not gear and b.isVisible()),
-                        key=lambda b: b.y())
-        if arrows:
-            h = int(bar.property("ingetrazo_arrow_px") or arrows[0].height())
-            y = bar.height() - cell
-            for b in reversed(arrows):
-                y -= h
-                geo = QRect(b.x(), y, b.width(), h)
-                if b.geometry() != geo:
-                    b.setGeometry(geo)
-            plus = self._PLUS_PX + 2 * self._PLUS_GAP
-            geo = QRect(0, max(0, y - plus), bar.width(), plus)
-        else:
-            last = self._real_tab_rect(bar, bar.count() - 1)
-            geo = QRect(max(0, (bar.width() - self._PLUS_PX) // 2),
-                        max(0, min(last.bottom() + 3,
-                                   bar.height() - cell - self._PLUS_PX - 2)),
-                        self._PLUS_PX, self._PLUS_PX)
-        if btn.geometry() != geo:
-            btn.setFixedSize(geo.size())
-            btn.setGeometry(geo)
-        _keep_on_top(bar, gear, btn)
+            arrows.sort(key=QToolButton.x, reverse=bar.isRightToLeft())
+        for index, arrow in enumerate(reversed(arrows), 1):
+            if vertical:
+                rect = QRect(arrow.x(), trailing.top() - index * width, arrow.width(), width)
+            else:
+                x = bar.width() - cell - index * width
+                rect = visual_rect(bar, whole, QRect(x, arrow.y(), width, arrow.height()))
+            if arrow.geometry() != rect:
+                arrow.setGeometry(rect)
+        # This runs on paint, so only restack when a scroll arrow is above it.
+        children = [child for child in bar.children() if isinstance(child, QWidget)]
+        if children[-1] is not button:
+            button.raise_()
 
     def _area_of_bar(self, bar):
         """The side a tab bar is on, from the trays on its tabs."""
@@ -3625,11 +3603,6 @@ class MainWindow(QMainWindow):
             if dock is not None:
                 return self.dockWidgetArea(dock)
         return None
-
-    def _open_panels_menu(self, btn) -> None:
-        menu = _StayOpenMenu(self)
-        self._fill_panels_menu(menu, self._area_of_bar(btn.parentWidget()))
-        self._popup_menu(menu, btn.mapToGlobal(btn.rect().bottomLeft()))
 
     def _open_panel_options(self, btn, dock=None) -> None:
         """The gear: of ``dock``, or of the tray in front on the tab bar
@@ -3772,11 +3745,8 @@ class MainWindow(QMainWindow):
         is_bar = bool(obj.property("ingetrazo_watched")) \
             if hasattr(obj, "property") else False
         if is_bar:
-            # The «+» follows the last tab: tabs come, go, get renamed and
-            # dragged along the bar with no signal of their own, but each
-            # of those repaints the bar.
             if t in (QEvent.Paint, QEvent.Resize, QEvent.Show):
-                self._place_add_panels_button(obj)
+                self._place_panel_options_button(obj)
             if t == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
                 pos = event.position().toPoint()
                 i = self._tab_on_bar_at(obj, pos)
@@ -5024,6 +4994,7 @@ class MainWindow(QMainWindow):
         # on the same row as the measurements box (AutoCAD's Model / Layout
         # tabs): one click from the model to any sheet.
         from views.sheet_tabs import SheetStatusBar
+        from views.ui_fonts import set_measurement_font
         bar = SheetStatusBar(self, on_model=self._show_model,
                              on_sheet=self._show_strip_sheet,
                              on_new=self._show_new_sheet,
@@ -5059,7 +5030,8 @@ class MainWindow(QMainWindow):
         # goes on a plan, into a GPS, and into a report. Only shown once the
         # scene has a datum — there is no coordinate without one.
         self._coord_label = QLabel("")
-        theme_style(self._coord_label, "color:{status_muted}; padding:0 8px;")
+        set_measurement_font(self._coord_label)
+        theme_style(self._coord_label, "color:{muted}; padding:0 8px;")
         bar.addPermanentWidget(self._coord_label)
 
         # What Repeat would run, on the right while Select is up — the VCB
@@ -5067,7 +5039,7 @@ class MainWindow(QMainWindow):
         # Select hint: in Spanish that line would pass the 112-character
         # cap and lose its end (test_status_hints_fit).
         self._repeat_label = QLabel("")
-        theme_style(self._repeat_label, "color:{status_muted}; padding:0 8px;")
+        theme_style(self._repeat_label, "color:{muted}; padding:0 8px;")
         self._repeat_label.hide()
         bar.addPermanentWidget(self._repeat_label)
 
@@ -5077,8 +5049,9 @@ class MainWindow(QMainWindow):
         self._vcb_buffer = ""
         self._vcb_live = ""
         self._vcb_name = QLabel("")
-        theme_style(self._vcb_name, "color:{status_muted}; padding:0 4px;")
+        theme_style(self._vcb_name, "color:{muted}; padding:0 4px;")
         self._vcb_value = QLabel("")
+        set_measurement_font(self._vcb_value, QFont.Weight.Medium)
         self._vcb_value.setMinimumWidth(130)
         self._vcb_value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self._vcb_value.setStyleSheet(self._VCB_IDLE_STYLE)
@@ -5110,6 +5083,15 @@ class MainWindow(QMainWindow):
     _VCB_ACTIVE_STYLE = (
         "color:#0F141B; background:#FFF3C4; border:1px solid #E0A800;"
         "border-radius:3px; padding:2px 8px;"
+    )
+    _VCB_FORMO_IDLE_STYLE = (
+        "color:palette(text); background:palette(base);"
+        "border:1px solid {edge};"
+        "border-radius:3px; padding:2px 8px; margin:4px 0;"
+    )
+    _VCB_FORMO_ACTIVE_STYLE = (
+        "color:palette(text); background:{fill}; border:1px solid {marker};"
+        "border-radius:3px; padding:2px 8px; margin:4px 0;"
     )
 
     def _on_value_buffer(self, text: str) -> None:
@@ -5229,8 +5211,17 @@ class MainWindow(QMainWindow):
         # (19-11). Only what changed is set now.
         if self._vcb_name.text() != tr(caption):
             self._vcb_name.setText(tr(caption))
-        text, style = ((f"{self._vcb_buffer}", self._VCB_ACTIVE_STYLE)
-                       if self._vcb_buffer else (live, self._VCB_IDLE_STYLE))
+        formo = getattr(self, "foldline", None)
+        modern = formo and formo.active
+        if self._vcb_buffer:
+            text = self._vcb_buffer
+            style = (self._VCB_FORMO_ACTIVE_STYLE.format(fill=formo.accent.fill,
+                                                        marker=formo.accent.marker)
+                     if modern else self._VCB_ACTIVE_STYLE)
+        else:
+            text = live
+            style = (self._VCB_FORMO_IDLE_STYLE.format(edge=theme.formo_colours()["edge"])
+                     if modern else self._VCB_IDLE_STYLE)
         # Held at its widest while the number runs (views/status_hold.py).
         set_text_held(self._vcb_value, text, 130)
         if self._vcb_value.styleSheet() != style:
@@ -6375,6 +6366,9 @@ class MainWindow(QMainWindow):
         if panel is not None:
             panel.refresh()
         panel = getattr(self, "shadows_panel", None)
+        if panel is not None:
+            panel.refresh()
+        panel = getattr(self, "dimstyle_panel", None)
         if panel is not None:
             panel.refresh()
 

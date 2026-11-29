@@ -359,7 +359,7 @@ def test_a_tab_is_drawn_in_its_own_size_even_if_carried_wider():
 
 
 def test_the_tabs_bring_out_the_arrows_before_reaching_the_gear(win):
-    # The «+» and the gear count: the arrows come before tabs go under them.
+    # The options button has its own space, even when the tabs fill the row.
     from PySide6.QtWidgets import QToolButton
     from views.extension_api import ExtensionApp
     app = ExtensionApp(win, "fill_up")
@@ -369,13 +369,12 @@ def test_the_tabs_bring_out_the_arrows_before_reaching_the_gear(win):
         win._style_dock_tabs()
         _app.processEvents()
         bar, _i = _bar_of(win, win.tray)
-        plus = bar.findChild(QToolButton, "add_panels_button")
+        gear = _gear(bar)
         arrows = [b for b in bar.findChildren(QToolButton)
-                  if b not in (plus, _gear(bar)) and b.isVisible()]
+                  if b is not gear and b.isVisible()]
         if not arrows:
             last = win._real_tab_rect(bar, bar.count() - 1)
-            assert last.right() < plus.x()
-            assert plus.geometry().right() < _gear(bar).x()
+            assert last.right() < gear.x()
     assert arrows
 
 
@@ -463,26 +462,23 @@ def _open_on(win, monkeypatch, opener, dock):
     _app.processEvents()
 
 
-def test_a_closed_panel_opens_on_the_side_of_the_plus(win, monkeypatch):
-    from PySide6.QtWidgets import QToolButton
+def test_a_closed_panel_opens_on_the_side_of_the_options_menu(win, monkeypatch):
     win.set_tray_shown(win.georef_tray, False)
     win.move_dock(win.project_browser, Qt.LeftDockWidgetArea)
     _app.processEvents()
     win._style_dock_tabs()
     _app.processEvents()
     assert win.dockWidgetArea(win.georef_tray) == Qt.RightDockWidgetArea
-    # The left side holds one tray alone: the «+» of its own tab.
-    tab = win.project_browser.titleBarWidget().tab
-    plus = tab.findChild(QToolButton, "add_panels_button")
-    _open_on(win, monkeypatch, plus.click, win.georef_tray)
+    # A lone tray has its options button beside the title.
+    options = win.project_browser.titleBarWidget().options
+    _open_on(win, monkeypatch, options.click, win.georef_tray)
     assert win.dockWidgetArea(win.georef_tray) == Qt.LeftDockWidgetArea
     assert not win.georef_tray.isHidden()
     assert win.georef_tray in win.tabifiedDockWidgets(win.project_browser)
-    # Now tabbed there, another one comes by the bar's «+», or by its gear.
+    # With multiple trays, the options button lives on the tab bar.
     win.set_tray_shown(win.bim_tray, False)
     bar, _i = _bar_of(win, win.project_browser)
-    plus = bar.findChild(QToolButton, "add_panels_button")
-    _open_on(win, monkeypatch, plus.click, win.bim_tray)
+    _open_on(win, monkeypatch, _gear(bar).click, win.bim_tray)
     assert win.dockWidgetArea(win.bim_tray) == Qt.LeftDockWidgetArea
     win.set_tray_shown(win.bim_tray, False)
     win.move_dock(win.bim_tray, Qt.RightDockWidgetArea)
@@ -564,22 +560,17 @@ def test_a_vertical_tab_paints_its_icon_upright():
     assert img.pixelColor(20, 26).alpha() == 0
 
 
-def test_the_plus_follows_the_vertical_tabs(win):
+def test_the_options_button_follows_the_vertical_tabs(win):
     _set_vertical(win, True)
-    from PySide6.QtWidgets import QToolButton
     bar, _i = _bar_of(win, win.tray)
-    btn = bar.findChild(QToolButton, "add_panels_button")
+    options = _gear(bar)
     last = win._real_tab_rect(bar, bar.count() - 1)
-    assert btn.isVisible()
-    assert last.bottom() < btn.y() <= last.bottom() + 6
-    assert 0 <= btn.x() and btn.geometry().right() < bar.width()
-    # The gear, at the column's end.
-    assert _gear(bar).geometry().bottom() == bar.height() - 1
-    assert btn.geometry().bottom() < _gear(bar).y()
+    assert options.isVisible() and last.bottom() < options.y()
+    assert options.geometry().bottom() == bar.height() - 1
     _set_vertical(win, False)
 
 
-def test_the_plus_stays_inside_a_vertical_bar_that_overflows(win):
+def test_the_options_button_stays_at_the_end_of_an_overflowing_vertical_bar(win):
     from PySide6.QtWidgets import QToolButton
     from views.extension_api import ExtensionApp
     app = ExtensionApp(win, "many_down")
@@ -588,15 +579,11 @@ def test_the_plus_stays_inside_a_vertical_bar_that_overflows(win):
     win._show_all_trays()
     _set_vertical(win, True)
     bar, _i = _bar_of(win, win.tray)
-    btn = bar.findChild(QToolButton, "add_panels_button")
     gear = _gear(bar)
     arrows = [b for b in bar.findChildren(QToolButton)
-              if b not in (btn, gear) and b.isVisible()]
-    assert arrows                                   # they really do not fit
-    for arrow in arrows:
-        assert not btn.geometry().intersects(arrow.geometry())
-        assert arrow.y() > btn.y()                  # «+», then the arrows,
-    # and the gear at the end.
+              if b is not gear and b.isVisible()]
+    assert arrows
+    assert all(arrow.geometry().bottom() < gear.y() for arrow in arrows)
     assert max(a.geometry().bottom() for a in arrows) == gear.y() - 1
     assert gear.geometry().bottom() == bar.height() - 1
     _set_vertical(win, False)

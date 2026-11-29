@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import time as _time_mod
 from array import array
+from struct import Struct
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QVector3D
 from core.group import Group
@@ -24,6 +25,8 @@ from views.viewport._support import (_PERF, _plog, _chunk_uid, _pv_hole,
 #: The Viewport class, set by views/viewport/__init__.py once it exists: a
 #: method here that names ``Viewport.X`` reads (and writes) the class itself.
 Viewport = None
+
+_POSITION_KEY = Struct("@P3f").pack
 
 
 def _corner_bytes(out) -> bytes:
@@ -52,6 +55,56 @@ class ChunkCacheMixin:
     #: :meth:`_seed_textured_native`); None between walks.
     _tex_keys_now = None
 
+    def _reuse_loose_face_geometry(self) -> None:
+        """Carry the last loose bake forward for faces with unchanged rings."""
+        scene = self.scene
+        mesh = scene.loose_mesh
+        previous = getattr(self, "_loose_face_geometry", None)
+        if (scene.edit_group is not None
+                or getattr(self, "_frozen_cache_version", None) is not None
+                or not mesh.faces):
+            self._loose_face_geometry = None
+            return
+        version = _cache_ver(self)
+        if previous is not None and previous[0] is mesh and previous[1] == version:
+            return
+
+        # Keep position identity as well as bits: cached triangles may hold
+        # the original QVector3D objects. Undo can replace those objects even
+        # when their coordinates are the same.
+        vertices = {}
+
+        def ring(loop):
+            keys = []
+            for vertex in loop:
+                key = vertices.get(vertex)
+                if key is None:
+                    p = vertex.position
+                    key = vertices[vertex] = _POSITION_KEY(id(p), *p.toTuple())
+                keys.append(key)
+            return tuple(keys)
+
+        keys = {id(f): (ring(f.loop), tuple(ring(h) for h in f.hole_loops))
+                for f in mesh.faces}
+        tri_memo = getattr(self, "_tri_memo", None)
+        if tri_memo is None or tri_memo[0] != version:
+            tri_memo = self._tri_memo = (version, {})
+        newell_memo = getattr(self, "_newell_memo", None)
+        if newell_memo is None or newell_memo[0] != version:
+            newell_memo = self._newell_memo = (version, {})
+        if previous is not None and previous[0] is mesh:
+            _, _, old_keys, old_tri, old_newell = previous
+            for f in mesh.faces:
+                i = id(f)
+                if keys[i] != old_keys.get(i):
+                    continue
+                t, n = old_tri.get(i), old_newell.get(i)
+                if t is not None and t[0] is f:
+                    tri_memo[1].setdefault(i, t)
+                if n is not None and n[0] is f:
+                    newell_memo[1].setdefault(i, n)
+        self._loose_face_geometry = (mesh, version, keys, tri_memo[1], newell_memo[1])
+
     def _newell_of(self, face):
         """The face's raw Newell vector, memoised per scene version — ONE
         computation feeds normal, area and triangulation (each used to pay
@@ -76,7 +129,7 @@ class ChunkCacheMixin:
         triangulates every loose face for the colour VBOs, the textured
         VBOs AND the pick index — 3x the earcut/_newell cost on an exploded
         import. The memo holds the face itself so a recycled id() can never
-        alias, and drops wholesale on the next version bump."""
+        alias. A full viewport sync can carry unchanged loose faces forward."""
         if not hasattr(face, "loop"):
             return face.triangulate()   # preview face: own earcut, no memo
         memo = getattr(self, "_tri_memo", None)
@@ -404,8 +457,9 @@ class ChunkCacheMixin:
         tint = (None if getattr(self, "plano_style", None) is not None
                 else _front_tint(getattr(self, "style_override", None)
                                  or self._view_style()))
-        selected_color = tuple(getattr(self._view_style(), "modeling_colors",
-                                       {}).get("selected", ()))
+        selection_style = getattr(self, "_frame_style", None) or self._view_style()
+        selected_color = (tuple(getattr(selection_style, "modeling_colors", {}).get("selected", ())),
+                          getattr(self, "_selection_accent", None))
         layer_look = _layer_look_sig(self.scene)
         if _cache_ver(self) == self._edges_version \
                 and tint == getattr(self, "_edges_front_tint", None) \
@@ -486,6 +540,8 @@ class ChunkCacheMixin:
             self._edges_version = _cache_ver(self)
             self._announce_after_paint(self._edges_version)
             return
+
+        self._reuse_loose_face_geometry()
 
         # Inside a group, the surroundings can fade out or leave the frame
         # altogether (Model Info ▸ Components). Hidden means gone

@@ -74,17 +74,24 @@ def _quiet():
 
 
 def _can_create(fmt) -> bool:
-    """Whether this platform can give us a context with *fmt*.
+    """Whether this platform can give us a usable desktop GL context.
 
     A context needs no surface to be created, which is what makes this
     cheap enough to run on every start.
     """
     from PySide6.QtGui import QOpenGLContext
+    from core.glinfo import REQUIRED_GL
+
     context = QOpenGLContext()
     context.setFormat(fmt)
     try:
         with _quiet():
-            return bool(context.create())
+            if not context.create():
+                return False
+        # A successful create may fall back to an older context on Windows.
+        actual = context.format()
+        return (not context.isOpenGLES()
+                and (actual.majorVersion(), actual.minorVersion()) >= REQUIRED_GL)
     except Exception:        # a platform plugin with no GL at all
         return False
 

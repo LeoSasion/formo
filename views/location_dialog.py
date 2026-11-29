@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 
+from views.icons import platform_cursor
 from PySide6.QtCore import QByteArray, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 from PySide6.QtWidgets import (
@@ -48,7 +49,7 @@ class MapPicker(QWidget):
     def __init__(self, source, parent=None) -> None:
         super().__init__(parent)
         self.setMinimumSize(480, 340)
-        self.setCursor(Qt.OpenHandCursor)
+        self.setCursor(platform_cursor(Qt.OpenHandCursor))
         self._source = source
         self._lat, self._lon = -12.0464, -77.0428
         self._zoom = 5
@@ -89,7 +90,7 @@ class MapPicker(QWidget):
 
     def set_rect_mode(self, on: bool) -> None:
         self._rect_mode = bool(on)
-        self.setCursor(Qt.CrossCursor if on else Qt.OpenHandCursor)
+        self.setCursor(platform_cursor(Qt.CrossCursor if on else Qt.OpenHandCursor))
 
     # ---- Screen ↔ geographic -------------------------------------------------
     def _screen_to_ll(self, sx, sy):
@@ -160,16 +161,9 @@ class MapPicker(QWidget):
 
         # Centre pin — the selected point.
         cx, cy = w / 2, h / 2
-        p.setPen(QPen(QColor(255, 255, 255), 3))
-        p.drawLine(QPointF(cx - 11, cy), QPointF(cx + 11, cy))
-        p.drawLine(QPointF(cx, cy - 11), QPointF(cx, cy + 11))
-        p.setPen(QPen(QColor(230, 60, 40), 1.5))
-        p.setBrush(QColor(230, 60, 40))
-        p.drawEllipse(QPointF(cx, cy), 4, 4)
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(255, 255, 255), 1))
-        p.drawLine(QPointF(cx - 11, cy), QPointF(cx + 11, cy))
-        p.drawLine(QPointF(cx, cy - 11), QPointF(cx, cy + 11))
+        from views.glyphs import marker
+        p.drawPixmap(QPointF(cx - 12, cy - 12),
+                     marker("map_origin", "#292929", 24, self.devicePixelRatioF()))
         # this point becomes the model's local origin — say so on the map
         p.setPen(QColor(255, 255, 255))
         p.drawText(QPointF(cx + 14, cy + 16), tr("origin (0,0)"))
@@ -240,7 +234,7 @@ class MapPicker(QWidget):
             self._rect_clamped = False
         else:
             self._drag = ev.position()
-            self.setCursor(Qt.ClosedHandCursor)
+            self.setCursor(platform_cursor(Qt.ClosedHandCursor))
 
     def mouseMoveEvent(self, ev) -> None:
         if self._rect_mode and self._drawing:
@@ -270,7 +264,7 @@ class MapPicker(QWidget):
             self.update()
             return
         self._drag = None
-        self.setCursor(Qt.CrossCursor if self._rect_mode else Qt.OpenHandCursor)
+        self.setCursor(platform_cursor(Qt.CrossCursor if self._rect_mode else Qt.OpenHandCursor))
 
     def wheelEvent(self, ev) -> None:
         step = 1 if ev.angleDelta().y() > 0 else -1

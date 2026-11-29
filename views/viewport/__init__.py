@@ -188,6 +188,9 @@ class Viewport(InteractionMixin, ValueInputMixin, SnappingMixin, PickingMixin,
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
+        from views.theme import canvas_colour, modeling_accent
+        self._selection_accent = modeling_accent()
+        self._canvas_colour = canvas_colour()
         # The model and its camera are the same in every language: a right-
         # to-left interface (#1067) does not mirror what is drawn here.
         from views.rtl import keep_ltr
@@ -474,6 +477,16 @@ class Viewport(InteractionMixin, ValueInputMixin, SnappingMixin, PickingMixin,
         self._photo_ranges = []
 
     # ---- Dynamic uploads ----------------------------------------------------
+    def set_canvas_colour(self, colour) -> None:
+        if self._canvas_colour != colour:
+            self._canvas_colour = colour
+            self.update()
+
+    def set_selection_accent(self, accent) -> None:
+        if self._selection_accent != accent:
+            self._selection_accent = accent
+            self.update()
+
     def notify_scene_changed(self) -> None:
         """Force a redraw and emit the version-changed signal.
 

@@ -138,7 +138,8 @@ def test_restore_puts_every_control_back_to_its_default(settings_file):
     assert dlg._msaa.currentData() == 4
     assert dlg._ext_menus.currentData() == "auto"
     assert dlg._rest.currentData() == "fade"
-    assert dlg._theme.currentData() == "foldline"
+    assert dlg._titlebar_brightness.currentData() == "light"
+    assert dlg._window_temperature.value() == 5000
     assert dlg._accent.currentData() == "orange"
     assert dlg._obj_unit.currentData() == "m"
     assert dlg._dxf_unit.currentData() == "mm"

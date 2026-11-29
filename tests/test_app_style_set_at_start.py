@@ -16,5 +16,5 @@ def test_applying_a_theme_does_not_set_the_style_again(monkeypatch):
     app = QApplication.instance()
     calls = []
     monkeypatch.setattr(app, "setStyle", calls.append)
-    theme.apply_theme(app, theme.DARK)
+    theme.apply_theme(app, theme.FORMO_CHARCOAL)
     assert calls == []

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from views.icons import tool_icon
 from PySide6.QtCore import QSettings, QSize, Qt, Signal
 from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import (
@@ -110,7 +111,7 @@ class ComponentTree(QWidget):
         self.show_all.toggled.connect(self._on_show_all)
         bar.addWidget(self.show_all, 1)
         self.add_btn = QToolButton()
-        self.add_btn.setText("＋")
+        self.add_btn.setIcon(tool_icon("plus"))
         self.add_btn.setToolTip(tr("New category"))
         self.add_btn.clicked.connect(lambda: self.prompt_new_category(None))
         bar.addWidget(self.add_btn)

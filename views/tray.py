@@ -22,7 +22,9 @@ import math
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QPoint, QRect, QSettings, QSize, Qt, Signal
+from views.icons import tool_icon
+from PySide6.QtCore import (QObject, QPoint, QRect, QSettings, QSignalBlocker,
+                            QSize, Qt, Signal)
 from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -131,6 +133,8 @@ class _Section(QWidget):
     def __init__(self, title: str, content: QWidget, *, settings_key=None,
                  full_width=False) -> None:
         super().__init__()
+        self._title = title
+        self._disclosure_icon = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -149,7 +153,7 @@ class _Section(QWidget):
         self._btn.setStyleSheet(
             "QToolButton { font-weight: bold; padding: 6px 4px; border: none;"
             " border-bottom: 1px solid palette(mid); text-align: left; }"
-            "QToolButton:hover { background: palette(midlight); }")
+            + ("QToolButton:hover { background: palette(midlight); }" if not full_width else ""))
         self._btn.toggled.connect(self._on_toggle)
         self._content = content
         lay.addWidget(self._btn)
@@ -163,9 +167,18 @@ class _Section(QWidget):
         if str(QSettings().value(self._key, "0")) == "1":
             self._btn.setChecked(False)
 
+    def set_disclosure_icon(self, icon=None) -> None:
+        self._disclosure_icon = icon
+        self._btn.setText(f" {self._title}" if icon is not None else f"  {self._title}")
+        self._btn.setArrowType(Qt.NoArrow)
+        self._btn.setIcon(icon if icon is not None else QIcon())
+        if icon is None:
+            set_arrow(self._btn, Qt.DownArrow if self._btn.isChecked() else Qt.RightArrow)
+
     def _on_toggle(self, on: bool) -> None:
         self._content.setVisible(on)
-        set_arrow(self._btn, Qt.DownArrow if on else Qt.RightArrow)
+        if self._disclosure_icon is None:
+            set_arrow(self._btn, Qt.DownArrow if on else Qt.RightArrow)
         key = getattr(self, "_key", None)
         if key is not None:
             from PySide6.QtCore import QSettings
@@ -2583,7 +2596,7 @@ class MaterialsPanel(QWidget):
         self._tint_btn.clicked.connect(self._on_pick_tint)
         tint_row.addWidget(self._tint_btn)
         self._tint_clear = QToolButton()
-        self._tint_clear.setText("×")
+        self._tint_clear.setIcon(tool_icon("clear_tint"))
         self._tint_clear.setToolTip(tr("Remove the colour (back to the "
                                        "original image)"))
         self._tint_clear.clicked.connect(self._on_clear_tint)
@@ -3891,12 +3904,10 @@ class DimensionStylePanel(QWidget):
         self._window = window
         grid = QGridLayout(self)
         grid.setContentsMargins(8, 6, 8, 8)
-        style = self._style()
 
         grid.addWidget(QLabel(tr("Decimals:")), 0, 0)
         self._decimals = QSpinBox()
         self._decimals.setRange(0, 4)
-        self._decimals.setValue(int(style.get("decimals", 2)))
         self._decimals.valueChanged.connect(self._apply)
         grid.addWidget(self._decimals, 0, 1)
 
@@ -3904,21 +3915,18 @@ class DimensionStylePanel(QWidget):
         self._units = QComboBox()
         from core.units import UNIT_CHOICES
         self._units.addItems(list(UNIT_CHOICES))
-        self._units.setCurrentText(style.get("units", "m"))
         self._units.currentTextChanged.connect(self._apply)
         grid.addWidget(self._units, 1, 1)
 
         # «1.30» instead of «1.30 m»: many drawings state the unit once, in
         # the title block or a note (#374).
         self._show_unit = QCheckBox(tr("Show unit"))
-        self._show_unit.setChecked(bool(style.get("show_unit", True)))
         self._show_unit.toggled.connect(self._apply)
         grid.addWidget(self._show_unit, 2, 1)
 
         grid.addWidget(QLabel(tr("Font:")), 3, 0)
         self._font = QSpinBox()
         self._font.setRange(6, 28)
-        self._font.setValue(int(style.get("font_size", 9)))
         self._font.valueChanged.connect(self._apply)
         grid.addWidget(self._font, 3, 1)
 
@@ -3926,7 +3934,6 @@ class DimensionStylePanel(QWidget):
         self._color_btn = QPushButton()
         self._color_btn.clicked.connect(self._pick_color)
         grid.addWidget(self._color_btn, 4, 1)
-        self._refresh_color_btn()
 
         # The drafting standard (``dimension_style["norma"]``) stays in the
         # document, but ISO is the only one offered for now: the
@@ -3943,8 +3950,6 @@ class DimensionStylePanel(QWidget):
                            (tr("Oblique ticks"), "tick"),
                            (tr("None"), "none")):
             self._ends.addItem(label, key)
-        i = self._ends.findData(str(style.get("ends", "arrow") or "arrow"))
-        self._ends.setCurrentIndex(max(i, 0))
         self._ends.currentIndexChanged.connect(self._apply)
         grid.addWidget(self._ends, 5, 1)
 
@@ -3955,15 +3960,29 @@ class DimensionStylePanel(QWidget):
         self._base_step.setSingleStep(0.5)
         self._base_step.setDecimals(1)
         self._base_step.setSuffix(" mm")
-        self._base_step.setValue(float(style.get("base_step_mm", 8.0)))
         self._base_step.setToolTip(tr(
             "How far apart the rows of a baseline dimension run sit on "
             "paper. It travels with the document."))
         self._base_step.valueChanged.connect(self._apply)
         grid.addWidget(self._base_step, 6, 1)
+        self.refresh()
 
     def _style(self) -> dict:
         return self._window.viewport.scene.dimension_style
+
+    def refresh(self) -> None:
+        style = self._style()
+        with (QSignalBlocker(self._decimals), QSignalBlocker(self._units),
+              QSignalBlocker(self._show_unit), QSignalBlocker(self._font),
+              QSignalBlocker(self._ends), QSignalBlocker(self._base_step)):
+            self._decimals.setValue(int(style.get("decimals", 2)))
+            self._units.setCurrentText(style.get("units", "m"))
+            self._show_unit.setChecked(bool(style.get("show_unit", True)))
+            self._font.setValue(int(style.get("font_size", 9)))
+            ends = self._ends.findData(style.get("ends", "arrow"))
+            self._ends.setCurrentIndex(max(0, ends))
+            self._base_step.setValue(float(style.get("base_step_mm", 8.0)))
+        self._refresh_color_btn()
 
     def _apply(self) -> None:
         style = self._style()
@@ -4070,7 +4089,7 @@ class StylesPanel(QWidget):
         layout.setContentsMargins(8, 10, 8, 8)
         nav = QHBoxLayout()
         self._home = QToolButton()
-        self._home.setIcon(QApplication.style().standardIcon(QStyle.SP_DirHomeIcon))
+        self._home.setIcon(tool_icon("tree-document"))
         self._home.setToolTip(tr("Style collections"))
         self._home.setAccessibleName(tr("Style collections"))
         self._home.clicked.connect(self._go_home)
@@ -4103,7 +4122,6 @@ class StylesPanel(QWidget):
         return page
 
     def _build_editor(self) -> QWidget:
-        from views.icons import tool_icon
 
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -4160,7 +4178,6 @@ class StylesPanel(QWidget):
         face_modes = QHBoxLayout()
         face_modes.setSpacing(3)
         self._face_modes = QButtonGroup(self)
-        from views.icons import tool_icon
         for index, (key, label) in enumerate(self._MODES):
             button = QToolButton()
             button.setCheckable(True)
@@ -4532,7 +4549,6 @@ class StylesPanel(QWidget):
         return field
 
     def _edge_shapes(self, layout, choices) -> QButtonGroup:
-        from views.icons import tool_icon
 
         group = QButtonGroup(self)
         for index, (value, icon, title) in enumerate(choices):
@@ -6111,7 +6127,6 @@ class ScenesPanel(QWidget):
         from PySide6.QtGui import QActionGroup
         from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout,
                                        QVBoxLayout)
-        from views.icons import tool_icon
         self._window = window
         self._updating = False
         self._shape = None
@@ -6225,7 +6240,6 @@ class ScenesPanel(QWidget):
 
     @staticmethod
     def _tool_button(key: str, tip: str, slot) -> QToolButton:
-        from views.icons import tool_icon
         btn = QToolButton()
         btn.setIcon(tool_icon(key))
         # Drawn in the theme's ink when made: named, so a change of theme
@@ -6260,7 +6274,6 @@ class ScenesPanel(QWidget):
         self.refresh()
 
     def _show_view_mode(self) -> None:
-        from views.icons import tool_icon
         self.thumbs_action.setChecked(self.thumbnails)
         self.list_action.setChecked(not self.thumbnails)
         key = "scenes_thumbs" if self.thumbnails else "scenes_list"
@@ -6678,7 +6691,6 @@ class ScenesPanel(QWidget):
             scene = self._scene()
             edit = getattr(self._window, "edit_scene_camera", None)
             if edit is not None:
-                from views.icons import tool_icon
                 act = menu.addAction(tool_icon("camera_settings"),
                                      tr("Camera Settings…"))
                 act.setStatusTip(tr(

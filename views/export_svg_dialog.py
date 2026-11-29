@@ -110,74 +110,8 @@ def _face_texts() -> dict:
 
 def cube_preview(key: str, size: int = 56, ink: QColor | None = None
                  ) -> QPixmap:
-    """A small cube drawn the way choice ``key`` exports it: textured,
-    in flat colours, in the default white, as a picture with its shadow,
-    or as lines alone — those in ``ink`` (the theme's text colour, so they
-    show on a dark dialog)."""
-    pm = QPixmap(size, size)
-    pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing)
-    s = size / 56.0
-    # The whole cube inside the picture: its top corner at 5, its foot at
-    # 49 (out of 56) — the picture used to cut the top corner off.
-    c = QPointF(28 * s, 38 * s)
-    dx, dy, h = 20 * s, 11 * s, 22 * s
-    top = QPolygonF([c + QPointF(0, -2 * dy) + QPointF(0, -h / 2),
-                     c + QPointF(dx, -dy) + QPointF(0, -h / 2),
-                     c + QPointF(0, 0) + QPointF(0, -h / 2),
-                     c + QPointF(-dx, -dy) + QPointF(0, -h / 2)])
-    left = QPolygonF([top[3], top[2], top[2] + QPointF(0, h),
-                      top[3] + QPointF(0, h)])
-    right = QPolygonF([top[2], top[1], top[1] + QPointF(0, h),
-                       top[2] + QPointF(0, h)])
-    if key == "view":
-        # Its shadow on the ground, and the frame of a picture round it.
-        foot = [left[3], left[2], right[2]]
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, 90))
-        p.drawPolygon(QPolygonF(foot + [right[2] + QPointF(-14 * s, 5 * s),
-                                        left[3] + QPointF(-14 * s, 5 * s)]))
-    light = {"top": 1.0, "left": 0.78, "right": 0.66}
-    if key in ("full", "colours", "view"):
-        base = (QColor(176, 82, 58), QColor(150, 60, 45))
-    else:
-        base = (QColor(245, 242, 236), QColor(245, 242, 236))
-    if key != "none":
-        for name, poly in (("left", left), ("right", right), ("top", top)):
-            col = base[1] if name == "top" and key != "default" else base[0]
-            f = light[name] * (0.75 if key == "view" and name == "left"
-                               else 1.0)
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(int(col.red() * f), int(col.green() * f),
-                              int(col.blue() * f)))
-            p.drawPolygon(poly)
-            if key in ("full", "view") and name != "top":
-                # Courses of brick along the face, the joints staggered.
-                p.setPen(QPen(QColor(225, 210, 195), max(1.0, 0.7 * s)))
-                a, b, d = poly[0], poly[1], poly[3] - poly[0]
-                rows = 4
-                for k in range(1, rows):
-                    p.drawLine(a + d * (k / rows), b + d * (k / rows))
-                for k in range(rows):
-                    for j in ((1, 3) if k % 2 else (2,)):
-                        x = a + (b - a) * (j / 4.0)
-                        p.drawLine(x + d * (k / rows),
-                                   x + d * ((k + 1) / rows))
-    if key != "none" or ink is None:
-        edge = QColor(30, 30, 30)
-    else:
-        edge = ink
-    p.setPen(QPen(edge, max(1.0, 1.1 * s)))
-    p.setBrush(Qt.NoBrush)
-    for poly in (top, left, right):
-        p.drawPolygon(poly)
-    if key == "view":
-        p.setPen(QPen(ink if ink is not None else QColor(90, 90, 90),
-                      max(1.0, 1.0 * s)))
-        p.drawRoundedRect(QRectF(2 * s, 4 * s, 52 * s, 50 * s), 3 * s, 3 * s)
-    p.end()
-    return pm
+    from views.glyphs import pixmap
+    return pixmap("svg_" + key, size, ink or QColor("#252525"))
 
 
 class ExportSvgDialog(QDialog):
@@ -1292,27 +1226,8 @@ def _title(text: str) -> QLabel:
 
 
 def _sheet_icon(key: str, ink: QColor, size: int = 18) -> QPixmap:
-    """The small icons: a sheet lying down (landscape) or standing up
-    (portrait), a padlock closed (lock) or open (unlock)."""
-    pm = QPixmap(size, size)
-    pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing)
-    p.setPen(QPen(ink, 1.4))
-    s = size / 18.0
-    if key == "landscape":
-        p.drawRect(QRectF(2 * s, 5 * s, 14 * s, 9 * s))
-    elif key in ("lock", "unlock"):
-        p.drawRoundedRect(QRectF(4 * s, 8 * s, 10 * s, 8 * s), 1.5, 1.5)
-        if key == "lock":
-            p.drawArc(QRectF(5.5 * s, 2.5 * s, 7 * s, 9 * s), 0, 180 * 16)
-        else:
-            # The shackle open, swung up to the right.
-            p.drawArc(QRectF(8.5 * s, 1.0 * s, 7 * s, 9 * s), 0, 180 * 16)
-    else:
-        p.drawRect(QRectF(4.5 * s, 2 * s, 9 * s, 14 * s))
-    p.end()
-    return pm
+    from views.glyphs import pixmap
+    return pixmap("paper_" + key, size, ink)
 
 
 def svg_thumbnail(text: str, width: int, height: int) -> QPixmap:

@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from itertools import islice
 
-from PySide6.QtCore import QSize, Qt, QTimer
+from views.icons import tool_icon
+from PySide6.QtCore import QRect, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen
 from PySide6.QtWidgets import (QFormLayout, QHBoxLayout, QLabel, QLineEdit,
                                QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
@@ -12,8 +14,30 @@ from core.group_scale import group_scale, scale_command
 from core.history import RenameGroupCommand
 from core.i18n import tr
 from core.units import format_length, model_units_of, parse
+from views import theme
+from views.formo_icons import disclosure_icon
+from views.icons import mark_pixmap
 from views.outliner import MaterialPopup, _paint_icon
 from views.tray import _Section
+from views.ui_fonts import set_measurement_font
+
+
+def _material_swatch(paint, size, outline):
+    swatch = _paint_icon(paint, size - 6)
+    icon = QIcon()
+    for state in (QIcon.Off, QIcon.On):
+        pixmap = mark_pixmap(size)
+        painter = QPainter(pixmap)
+        swatch.paint(painter, QRect(3, 3, size - 6, size - 6))
+        painter.setPen(QPen(theme.icon_ink(), 0.65))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawRect(QRect(3, 3, size - 7, size - 7))
+        if state == QIcon.On:
+            painter.setPen(QPen(QColor(outline), 1))
+            painter.drawRoundedRect(0, 0, size - 1, size - 1, 3, 3)
+        painter.end()
+        icon.addPixmap(pixmap, QIcon.Normal, state)
+    return icon
 
 
 class SelectionInspector(QWidget):
@@ -30,15 +54,15 @@ class SelectionInspector(QWidget):
         layout.setSpacing(5)
         entity = QWidget()
         col = QVBoxLayout(entity)
-        col.setContentsMargins(7, 7, 7, 8)
+        col.setContentsMargins(12, 7, 0, 8)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         col.addWidget(self.summary)
         self.fields = QWidget()
         form = QFormLayout(self.fields)
         form.setContentsMargins(0, 0, 0, 0)
-        form.setVerticalSpacing(8)
-        form.setHorizontalSpacing(18)
+        form.setVerticalSpacing(6)
+        form.setHorizontalSpacing(66)
         form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         self.name = QLineEdit()
         self.name.editingFinished.connect(self._rename)
@@ -46,61 +70,70 @@ class SelectionInspector(QWidget):
         self.dimensions = []
         for axis, caption in enumerate(("Width", "Depth", "Height")):
             edit = QLineEdit()
+            set_measurement_font(edit)
             edit.editingFinished.connect(lambda k=axis: self._resize(k))
             form.addRow(tr(caption), edit)
             self.dimensions.append(edit)
         self.material = QToolButton()
         self.material.setObjectName("foldline_material")
         self.material.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.material.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.material.clicked.connect(self._choose_material)
         form.addRow(tr("Material"), self.material)
         col.addWidget(self.fields)
-        layout.addWidget(_Section(tr("Entity info"), entity, settings_key="FoldlineEntity",
-                                  full_width=True))
+        self._entity_section = _Section(tr("Entity info"), entity, settings_key="FoldlineEntity",
+                                        full_width=True)
+        layout.addWidget(self._entity_section)
         swatches = QWidget()
         self.row = QHBoxLayout(swatches)
-        self.row.setContentsMargins(4, 8, 4, 8)
-        self.row.setSpacing(2)
+        self.row.setContentsMargins(11, 8, 0, 8)
+        self.row.setSpacing(6)
         self.choices = []
         for index in range(4):
             b = QToolButton()
+            b.setObjectName("formo_swatch")
             b.setAutoRaise(True)
             b.setCheckable(True)
             b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-            b.setIconSize(QSize(46, 46))
+            b.setIconSize(QSize(62, 62))
             b.clicked.connect(lambda _on, i=index: self._pick(i))
             self.row.addWidget(b)
             self.choices.append(b)
         self.more = QToolButton()
-        self.more.setText("…")
+        self.more.setIcon(tool_icon("panel_options"))
         self.more.setAccessibleName(tr("Material library"))
         self.more.setToolTip(tr("Material library"))
         self.more.clicked.connect(self._show_library)
         self.row.addWidget(self.more)
         self.row.addStretch()
-        layout.addWidget(_Section(tr("Materials"), swatches, settings_key="FoldlineMaterials",
-                                  full_width=True))
+        self._material_section = _Section(tr("Materials"), swatches, settings_key="FoldlineMaterials",
+                                          full_width=True)
+        layout.addWidget(self._material_section)
         layout.addStretch()
         # Selection changes can arrive while the GL viewport paints. Lay out
         # fields after that frame, collapsing a burst to one refresh.
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.refresh)
+        self.refresh_colours()
 
-    def set_formo_layout(self, active):
-        font = "font-family:'Segoe UI'; font-size:18px;" if active else "font-size:14px;"
-        self.setStyleSheet(f"QLabel, QLineEdit, QToolButton {{{font}}}"
-                           "QLineEdit {min-height:24px;}" + (
-                               "QToolButton#section_toggle {font-size:21px;}"
-                               "QToolButton#foldline_material {text-align:left; padding:3px 6px;}"
-                               "QToolButton:checked {border:1px solid #cb4b13; border-radius:4px;}"
-                               if active else ""))
-        self.fields.layout().setHorizontalSpacing(54 if active else 18)
-        self.material.setSizePolicy(QSizePolicy.Expanding if active else QSizePolicy.Fixed,
-                                    QSizePolicy.Fixed)
-        for swatch in self.choices:
-            swatch.setIconSize(QSize(64, 64) if active else QSize(46, 46))
-        self._swatch_key = None
+    def refresh_colours(self):
+        self.accent = theme.selection_accent()
+        chevron = disclosure_icon(self.isRightToLeft())
+        self._entity_section.set_disclosure_icon(chevron)
+        self._material_section.set_disclosure_icon(chevron)
+        self.setStyleSheet(
+            "QLabel, QLineEdit, QToolButton {font-size:18px;}"
+            "QLineEdit {min-height:24px;}"
+            "QToolButton#section_toggle {font-size:21px;}"
+            "QToolButton#foldline_material {text-align:left; padding:3px 6px;}"
+            "QLineEdit, QToolButton#foldline_material {background:transparent;"
+            "border:1px solid transparent; border-radius:0;"
+            f"border-bottom-color:{theme.formo_colours()['edge']};}}"
+            "QLineEdit:focus, QToolButton#foldline_material:focus "
+            f"{{border-color:{self.accent.marker};}}"
+            "QToolButton#formo_swatch {padding:1px; border:1px solid transparent;"
+            " background:transparent;}")
         self.queue_refresh()
 
     def queue_refresh(self):
@@ -149,7 +182,7 @@ class SelectionInspector(QWidget):
                 self._paint = dict(paint)
                 self.material.setIcon(_paint_icon(paint))
         materials = list(islice(scene.materials.values(), len(self.choices)))
-        swatch_key = [(m.name, m.face_attrs()) for m in materials]
+        swatch_key = (self.accent.line, [(m.name, m.face_attrs()) for m in materials])
         if self._swatch_key != swatch_key:
             self._swatch_key = swatch_key
             for i, b in enumerate(self.choices):
@@ -159,7 +192,7 @@ class SelectionInspector(QWidget):
                     b.setText(b.fontMetrics().elidedText(
                         m.name, Qt.ElideRight, b.iconSize().width() + 14))
                     b.setToolTip(m.name)
-                    b.setIcon(_paint_icon(m.face_attrs(), b.iconSize().width()))
+                    b.setIcon(_material_swatch(m.face_attrs(), b.iconSize().width(), self.accent.line))
         current = (group.material or {}).get("mat") if group else None
         for b, mat in zip(self.choices, materials):
             b.setChecked(current == mat.name)

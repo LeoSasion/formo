@@ -1,48 +1,35 @@
-"""Light / dark UI chrome that follows the desktop, or a fixed choice.
-
-Window ▸ Preferences ▸ Theme stores the General setting ``theme``. The default
-FORMO · 方墨 palette uses warm off-whites. Charcoal and Light are the other
-choices in Preferences. The 3D viewport keeps the model's display style.
-
-The palettes are complete on purpose (Light/Midlight/Mid/Dark/Shadow too):
-stylesheets reference ``palette(mid)`` and ``palette(midlight)``, and a role
-left unset falls back to whatever the platform theme hands Qt, which is how
-a dark window ends up with light hover strips.
-
-Secondary text in stylesheets is written with ``{muted}`` through
-:func:`style`, which re-applies the rule on every theme change — a literal
-grey is always too dark on one of the two backgrounds.
-
-Dark is a blue-grey near black, Light a soft light grey. Slate is an
-opt-in neutral mid-dark grey with one application-wide stylesheet
-(:data:`SLATE_SHEET`) for the chrome Qt draws on its own — toolbars, menus,
-docks, the status bar, buttons, fields and scroll bars; being app-wide, the
-panels, toolbars and docks added later or by extensions get the same look.
-Tabs keep FORMO · 方墨's own. Dark and Light keep no app stylesheet at all: on
-Windows any one makes Qt paint the checked tool in the desktop's accent.
-
-What every theme shares is drawn by :class:`ChromeStyle`: the toolbars' grip
-and separators as one thin grey line, and the active tool as a thin outline
-with nothing inside. The icons' grey and stroke live in views/icons.py.
-"""
+"""Window colour temperature, title bar brightness, and selection accents."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRect, QRectF, Qt
+from functools import lru_cache
+from typing import NamedTuple
+
+from PySide6.QtCore import QRect, QRectF, QSettings, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QProxyStyle, QStyle
 
-SYSTEM, LIGHT, DARK, SLATE = "system", "light", "dark", "slate"
-# The themes after the colour schemes Linux users keep in their terminals:
-# each is a table of shades on Slate's pattern (see SHEET_THEMES).
-SOLARIZED, CAMPBELL, SAND = "solarized", "campbell", "sand"
-# And one after the 3D suites' neutral studio grey.
-STUDIO = "studio"
+LIGHT = "light"
 FORMO = "foldline"
 FORMO_CHARCOAL = "foldline_charcoal"
-THEME_LABELS = {FORMO: "FORMO · 方墨 Light", FORMO_CHARCOAL: "FORMO · 方墨 Charcoal", LIGHT: "Light"}
-THEMES = tuple(THEME_LABELS)
+THEMES = (FORMO, FORMO_CHARCOAL, LIGHT)
 _KEY = "theme"          # a General setting: core.general_settings (#266)
+TITLE_LIGHT, TITLE_DARK = "light", "dark"
+MIN_TEMPERATURE, MAX_TEMPERATURE = 3500, 8500
+WARM_TEMPERATURE, NEUTRAL_TEMPERATURE, COOL_TEMPERATURE = 5000, 6000, 7000
+
+
+class Appearance(NamedTuple):
+    titlebar: str = TITLE_LIGHT
+    temperature: int = WARM_TEMPERATURE
+
+
+_TITLE_KEY = "titlebar_brightness"
+_TEMPERATURE_KEY = "window_temperature_kelvin"
+_LEGACY_APPEARANCES = {
+    FORMO: Appearance(), FORMO_CHARCOAL: Appearance(TITLE_DARK),
+    LIGHT: Appearance(TITLE_LIGHT, COOL_TEMPERATURE),
+}
 
 # The one accent both themes share — selection and the FORMO · 方墨 blue.
 _HIGHLIGHT = QColor(42, 93, 143)
@@ -50,10 +37,7 @@ _HIGHLIGHT = QColor(42, 93, 143)
 # ---- accent colour of the icons and toolbars --------------------------------
 # Preferences ▸ General ▸ Accent colour (#393, Peter Mican by e-mail; Marco
 # 12-10: «the orange suits Ubuntu, maybe not other systems»). It paints the
-# icons' dots and handles, the hover of the toolbar buttons and the
-# docking hints. The 3D view's selection stays orange: it is how a user
-# recognises what is selected. Orange stays the default, so nobody sees a
-# change until they choose one.
+# icons, selection marks and docking hints. Orange is the default.
 ORANGE, SYSTEM_ACCENT = "orange", "system"
 ACCENTS = (
     (ORANGE, "FORMO · 方墨 orange", (243, 115, 41)),
@@ -106,62 +90,55 @@ def _remember_system_accent(app) -> None:
         _system_accent = QColor(app.palette().color(role))
 
 
+def _supported_theme(mode: str) -> str:
+    return mode if mode in THEMES else FORMO
+
+
 def saved_theme() -> str:
     from core import general_settings
     mode = str(general_settings.value(_KEY, FORMO) or FORMO)
-    return mode if mode in THEMES else FORMO
+    return _supported_theme(mode)
 
 
 def save_theme(mode: str) -> None:
     from core import general_settings
-    general_settings.set_value(_KEY, mode if mode in THEMES else FORMO)
+    general_settings.set_value(_KEY, _supported_theme(mode))
+    save_appearance(_LEGACY_APPEARANCES[_supported_theme(mode)])
 
 
-def is_dark(mode: str, system_scheme: Qt.ColorScheme) -> bool:
-    """Which palette a mode resolves to. The system saying nothing (an old
-    desktop, a bare X session) keeps the dark chrome FORMO · 方墨 always had."""
-    if mode == LIGHT:
-        return False
-    if mode == DARK:
-        return True
-    if mode in SHEET_THEMES:
-        return mode not in LIGHT_SHEET_THEMES
-    return system_scheme != Qt.ColorScheme.Light
+def saved_appearance() -> Appearance:
+    from core import general_settings
+    legacy = _LEGACY_APPEARANCES[saved_theme()]
+    title = general_settings.value(_TITLE_KEY, legacy.titlebar)
+    raw = general_settings.value(_TEMPERATURE_KEY)
+    temperature = legacy.temperature
+    try:
+        if raw is not None:
+            temperature = int(raw)
+        else:
+            # The original scale ran from -100 (cool) to 100 (warm).
+            old = general_settings.value("window_temperature")
+            if old is not None:
+                temperature = NEUTRAL_TEMPERATURE - int(old) * 10
+                temperature = max(WARM_TEMPERATURE, min(COOL_TEMPERATURE, temperature))
+    except (TypeError, ValueError, OverflowError):
+        pass
+    temperature = max(MIN_TEMPERATURE, min(MAX_TEMPERATURE, temperature))
+    return Appearance(title if title in (TITLE_LIGHT, TITLE_DARK) else legacy.titlebar,
+                      temperature)
 
 
-def dark_palette() -> QPalette:
-    # Blue-grey, near black: the first Slate's shades, moved here when Slate
-    # took the neutral grey of the user's reference (0.6.1). Dark stays the
-    # darkest theme.
-    window = QColor(0x22, 0x29, 0x33)
-    text = QColor(0xdd, 0xe2, 0xe8)
-    disabled = QColor(0x6c, 0x75, 0x81)
-    p = QPalette()
-    p.setColor(QPalette.Window, window)
-    p.setColor(QPalette.WindowText, text)
-    p.setColor(QPalette.Base, QColor(0x1b, 0x20, 0x28))
-    p.setColor(QPalette.AlternateBase, window)
-    p.setColor(QPalette.Text, text)
-    p.setColor(QPalette.PlaceholderText, disabled)
-    p.setColor(QPalette.Button, QColor(0x29, 0x30, 0x3a))
-    p.setColor(QPalette.ButtonText, text)
-    p.setColor(QPalette.BrightText, QColor(255, 104, 104))
-    p.setColor(QPalette.ToolTipBase, QColor(0x33, 0x3a, 0x45))
-    p.setColor(QPalette.ToolTipText, QColor(0xf0, 0xf3, 0xf7))
-    p.setColor(QPalette.Highlight, _HIGHLIGHT)
-    p.setColor(QPalette.HighlightedText, QColor(255, 255, 255))
-    p.setColor(QPalette.Link, QColor(96, 166, 226))
-    # The shades Fusion draws bevels and frames with — pinned so the look
-    # does not move with the platform theme.
-    p.setColor(QPalette.Light, QColor(0x34, 0x3a, 0x44))
-    p.setColor(QPalette.Midlight, QColor(0x29, 0x30, 0x3a))
-    p.setColor(QPalette.Mid, QColor(0x29, 0x30, 0x3a))
-    p.setColor(QPalette.Dark, QColor(0x1b, 0x20, 0x28))
-    p.setColor(QPalette.Shadow, QColor(0x0a, 0x0c, 0x0f))
-    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText,
-                 QPalette.HighlightedText):
-        p.setColor(QPalette.Disabled, role, disabled)
-    return p
+def save_appearance(appearance: Appearance) -> None:
+    from core import general_settings
+    settings = QSettings()
+    general_settings.set_value(_TITLE_KEY, appearance.titlebar, settings)
+    general_settings.set_value(_TEMPERATURE_KEY, appearance.temperature, settings)
+
+
+def _appearance(mode=None) -> Appearance:
+    if isinstance(mode, str):
+        return _LEGACY_APPEARANCES[_supported_theme(mode)]
+    return mode or _applied or saved_appearance()
 
 
 def light_palette() -> QPalette:
@@ -200,91 +177,12 @@ def light_palette() -> QPalette:
     return p
 
 
-# ---- Slate ------------------------------------------------------------------
-# One set of shades, used by both the palette and the stylesheet so the two
-# never drift apart: a neutral mid-dark grey with the faintest cool cast,
-# hairlines darker than the panels (as in image editors' tool columns), and
-# a muted steel blue for the active tool only.
-SLATE_COLOURS = {
-    "deep": "#2a2b2d",      # fields, lists, the status and menu bars
-    "window": "#323335",    # the window and the panels
-    "raised": "#38393b",    # toolbars, menus, dock titles
-    "button": "#444548",    # push buttons
-    "border": "#262728",    # hairlines between areas: darker, not lighter
-    "edge": "#4d4f53",      # the outline of buttons and fields
-    "thumb": "#55575b",     # scroll-bar handles
-    "grip": "#5a5c60",      # the toolbars' grip line: grey, never bright
-    "active": "#6a6e76",    # the active tool's thin outline
-    "text": "#d6d7d9",
-    "bright": "#eeeff1",    # the brightest text
-    "muted": "#9a9ca1",
-    "disabled": "#707276",
-}
-
-
-# ---- the themes drawn on Slate's pattern ------------------------------------
-# Each is the same table of shades (the roles of SLATE_COLOURS) with the
-# extras a theme of its own colour wants (SHEET_EXTRAS): the icons' ink, the
-# selection and the links. They take their shades from the colour schemes
-# Linux users keep in their terminals — Solarized's dark blue-green and its
-# light warm sand (Sand), the classic console's Campbell — so the window
-# can go with the terminal beside it — and Studio, the 3D suites' look.
-# Nothing else differs from Slate: the same
-# stylesheet, the same grip and outline drawn by ChromeStyle.
-SOLARIZED_COLOURS = {
-    # Solarized's dark: its deep blue-green ground, the text a step
-    # brighter than the scheme's own soft grey — a window is read in
-    # small type, not a terminal's.
-    "deep": "#002730", "window": "#002b36", "raised": "#073642",
-    "button": "#0d4452", "border": "#00202a", "edge": "#2a5561",
-    "thumb": "#2f5f6b", "grip": "#3d6b76", "active": "#4f7f8c",
-    "text": "#b4c0c0", "bright": "#eee8d5", "muted": "#839496",
-    "disabled": "#586e75",
-}
-CAMPBELL_COLOURS = {
-    # The classic console's near black and light grey, with its bright
-    # blue for the selection.
-    "deep": "#0c0c0c", "window": "#161616", "raised": "#1f1f1f",
-    "button": "#2d2d2d", "border": "#000000", "edge": "#3a3a3a",
-    "thumb": "#3c3c3c", "grip": "#444444", "active": "#4a6fb5",
-    "text": "#cccccc", "bright": "#f2f2f2", "muted": "#8a8a8a",
-    "disabled": "#5a5a5a",
-}
-STUDIO_COLOURS = {
-    # The 3D suites' studio look, the other way round from Slate: the
-    # bars (menus, toolbars, dock titles, status) near black above lighter
-    # mid-grey panels, fields as dark as the bars, buttons a clearly
-    # lighter grey, and a soft blue for the active tool and the selection.
-    "deep": "#1b1b1b", "window": "#404040", "raised": "#1f1f1f",
-    "button": "#5c5c5c", "border": "#121212", "edge": "#585858",
-    "thumb": "#646464", "grip": "#5a5a5a", "active": "#5a7fb8",
-    "text": "#e6e6e6", "bright": "#ffffff", "muted": "#a0a0a0",
-    "disabled": "#7a7a7a",
-}
-SAND_COLOURS = {
-    # A light theme: the fields are the lightest, the hairlines a step
-    # darker than the panels, the text a deep blue-black, not the soft
-    # grey such schemes print with (the rows' icons drawn in it washed out
-    # at 16 px on Light, see light_palette).
-    "deep": "#fdf6e3", "window": "#eee8d5", "raised": "#e6dfca",
-    "button": "#f6f0dd", "border": "#d3cbb4", "edge": "#c5bda5",
-    "thumb": "#c9c1a9", "grip": "#bdb59c", "active": "#93a1a1",
-    "text": "#1f3138", "bright": "#073642", "muted": "#657b83",
-    "disabled": "#a3a89a",
-}
-
-#: Every theme drawn with :data:`SLATE_SHEET`, by its shades.
-FORMO_COLOURS = {
-    "deep": "#faf8f5", "window": "#f5f2ee", "raised": "#f4f1ed",
-    "button": "#fffdfb", "border": "#d8d3cc", "edge": "#c8c1b9",
-    "thumb": "#c5beb6", "grip": "#bcb4ab", "active": "#bd4c16",
-    "text": "#292724", "bright": "#211f1c", "muted": "#655f58",
-    "disabled": "#938a80",
-}
 FORMO_LIGHT_COLOURS = {
-    **FORMO_COLOURS, "deep": "#faf8f8", "window": "#f5efec",
-    "raised": "#f4eeea", "button": "#faf7f6", "border": "#d2cbc6",
-    "edge": "#b9b3b0", "text": "#181716", "bright": "#101010",
+    "deep": "#faf9f7", "window": "#f6f5f2",
+    "raised": "#f5f4f2", "button": "#faf9f7", "border": "#deddd8",
+    "edge": "#b8b5af", "thumb": "#c8c5be", "grip": "#d4d1cb",
+    "text": "#181716", "bright": "#101010", "muted": "#655f58",
+    "disabled": "#938a80", "active": "#bd4c16",
 }
 COOL_LIGHT_COLOURS = {
     "deep": "#fbfbfc", "window": "#edeef0", "raised": "#edeef0",
@@ -293,57 +191,29 @@ COOL_LIGHT_COLOURS = {
     "text": "#14161a", "bright": "#14161a", "muted": "#5a6472",
     "disabled": "#a0a3a8",
 }
-FORMO_CANVAS = (240 / 255, 235 / 255, 234 / 255)
-SHEET_THEMES = {FORMO: FORMO_LIGHT_COLOURS, FORMO_CHARCOAL: FORMO_COLOURS,
-                SLATE: SLATE_COLOURS,
-                SOLARIZED: SOLARIZED_COLOURS, CAMPBELL: CAMPBELL_COLOURS,
-                SAND: SAND_COLOURS, STUDIO: STUDIO_COLOURS}
-#: Those of them that are light.
-LIGHT_SHEET_THEMES = frozenset({SAND, FORMO, FORMO_CHARCOAL})
-#: What a theme of its own colour adds: the icons' ink, the selection, its
-#: text and the links. Slate keeps FORMO · 方墨's blue.
-SHEET_EXTRAS = {
-    FORMO: {"ink": "#322e2a", "highlight": "#a63f0d", "link": "#a63f0d",
-               "shadow": "#c4bcb2"},
-    SLATE: {"ink": "#c3c4c7"},
-    SOLARIZED: {"ink": "#93a1a1", "highlight": "#268bd2", "link": "#2aa198"},
-    CAMPBELL: {"ink": "#c0c0c0", "highlight": "#3b78ff", "link": "#61d6d6"},
-    STUDIO: {"ink": "#d0d0d0", "highlight": "#4772b3", "link": "#71a8ff"},
-    SAND: {"ink": "#586e75", "highlight": "#268bd2", "link": "#1d6fa5",
-           "shadow": "#8a8470"},
-}
-SHEET_EXTRAS[FORMO_CHARCOAL] = SHEET_EXTRAS[FORMO]
+FORMO_CANVAS = (244 / 255, 244 / 255, 242 / 255)
+FORMO_SELECTION_MARKER_PX = 3
+SHEET_THEMES = {FORMO: FORMO_LIGHT_COLOURS, FORMO_CHARCOAL: FORMO_LIGHT_COLOURS,
+                LIGHT: COOL_LIGHT_COLOURS}
 
 # This scheme keeps the document and form surfaces light. Dark areas are
 # explicitly scoped so popups and shared command buttons keep their own ink.
 FORMO_TYPE = """
-QStatusBar QLabel { font-family:'Segoe UI'; font-size:18px; }
-QLabel#dock_header_name { font-family:'Segoe UI'; font-size:20px; }
+QStatusBar QLabel { font-size:18px; }
+QLabel#dock_header_name { font-size:20px; }
 """
 
-CHARCOAL_SHEET = """
-QMenuBar, QStatusBar, QToolBar#foldline_header,
-QWidget#dock_header { background: #393632; }
-QStatusBar { border-top-color: transparent; }
-QMenuBar::item, QStatusBar QLabel, QLabel#dock_header_name,
-QToolBar#foldline_header QLabel, QToolBar#foldline_header QToolButton,
-QToolBar#foldline_tools QToolButton { color: #faf7f2; }
-QMenuBar::item:selected, QToolBar#foldline_header QToolButton:hover,
-QToolBar#foldline_tools QToolButton:hover { background: #514b45; color: #ffffff; }
-QToolBar#foldline_header QToolButton#model_mode { color: #272420; }
-QToolBar#foldline_tools { background: #292724; }
-QToolBar#foldline_tools QToolButton:checked { color: #923706; background: #f8decb; }
-QWidget#dock_header QToolButton { background: #ebe6df; color: #282522; border-radius: 3px; }
-QWidget#foldline_inspector QToolButton#section_toggle { background: #393632; color: #faf7f2; }
-QWidget#foldline_inspector QToolButton#section_toggle:hover { color: #292724; }
+# The centre pixel is the line. The full separator stays draggable.
+FORMO_SEPARATOR = """
+QMainWindow::separator:vertical {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 {window}, stop:0.333 {window}, stop:0.334 {grip},
+        stop:0.666 {grip}, stop:0.667 {window}, stop:1 {window});
+}}
 """
 
-
-def sheet_palette(mode: str) -> QPalette:
-    """The palette of a theme on Slate's pattern (:data:`SHEET_THEMES`)."""
-    c = {k: QColor(v) for k, v in SHEET_THEMES[mode].items()}
-    extra = SHEET_EXTRAS.get(mode, {})
-    light = mode in LIGHT_SHEET_THEMES
+def _warm_palette() -> QPalette:
+    c = {key: QColor(value) for key, value in FORMO_LIGHT_COLOURS.items()}
     p = QPalette()
     p.setColor(QPalette.Window, c["window"])
     p.setColor(QPalette.WindowText, c["text"])
@@ -353,34 +223,73 @@ def sheet_palette(mode: str) -> QPalette:
     p.setColor(QPalette.PlaceholderText, c["disabled"])
     p.setColor(QPalette.Button, c["raised"])
     p.setColor(QPalette.ButtonText, c["text"])
-    p.setColor(QPalette.BrightText, QColor(200, 30, 30) if light
-               else QColor(255, 104, 104))
+    p.setColor(QPalette.BrightText, QColor(200, 30, 30))
     p.setColor(QPalette.ToolTipBase, c["button"])
     p.setColor(QPalette.ToolTipText, c["bright"])
-    p.setColor(QPalette.Highlight, QColor(extra.get("highlight", _HIGHLIGHT)))
+    p.setColor(QPalette.Highlight, QColor("#a63f0d"))
     p.setColor(QPalette.HighlightedText, QColor(255, 255, 255))
-    p.setColor(QPalette.Link, QColor(extra.get("link", "#60a6e2")))
+    p.setColor(QPalette.Link, QColor("#a63f0d"))
     p.setColor(QPalette.Light, c["border"])
     p.setColor(QPalette.Midlight, c["border"])
     p.setColor(QPalette.Mid, c["raised"])
     p.setColor(QPalette.Dark, c["deep"])
-    p.setColor(QPalette.Shadow, QColor(extra.get("shadow", "#0a0c0f")))
+    p.setColor(QPalette.Shadow, QColor("#c4bcb2"))
     for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText,
                  QPalette.HighlightedText):
         p.setColor(QPalette.Disabled, role, c["disabled"])
     return p
 
 
-def slate_palette() -> QPalette:
-    return sheet_palette(SLATE)
+def _temperature_colour(temperature: int, warm: QColor, cool: QColor, *, surface=False) -> QColor:
+    # Keep the original curve across 5000–7000 K, including its neutral grey.
+    warm_side = temperature <= NEUTRAL_TEMPERATURE
+    endpoint = warm if warm_side else cool
+    grey = warm.lightness() if surface else round((warm.lightness() + cool.lightness()) / 2)
+    centre = endpoint.lightness() if surface else grey
+    distance = abs(temperature - NEUTRAL_TEMPERATURE)
+    standard_span = COOL_TEMPERATURE - NEUTRAL_TEMPERATURE
+    weight = min(distance, standard_span) / standard_span
+    channels = [grey + (channel - centre) * weight for channel in endpoint.getRgb()[:3]]
+    if surface and distance > standard_span:
+        # At a lightness of 244 the approved endpoint colours are #fcf4ec and #ecf4fc.
+        chroma = min(8, grey, 255 - grey)
+        if not warm_side:
+            chroma = -chroma
+        target = (grey + chroma, grey, grey - chroma)
+        extension = (distance - standard_span) / (MAX_TEMPERATURE - COOL_TEMPERATURE)
+        channels = [start + (end - start) * extension for start, end in zip(channels, target)]
+    return QColor(*(max(0, min(255, round(channel))) for channel in channels))
 
 
-#: The Slate chrome. Only type selectors and sub-controls: a widget that
+def sheet_palette(mode=None) -> QPalette:
+    temperature = _appearance(mode).temperature
+    warm = _warm_palette()
+    if temperature == WARM_TEMPERATURE:
+        return warm
+    cool = light_palette()
+    result = QPalette(warm)
+    surfaces = (QPalette.Window, QPalette.Base, QPalette.AlternateBase,
+                QPalette.Button, QPalette.ToolTipBase)
+    for group in (QPalette.Active, QPalette.Inactive, QPalette.Disabled):
+        for role in QPalette.ColorRole:
+            if role.value >= QPalette.NColorRoles.value or role == QPalette.NoRole:
+                continue
+            if role in (QPalette.Highlight, QPalette.HighlightedText, QPalette.Link,
+                        QPalette.LinkVisited, QPalette.BrightText,
+                        getattr(QPalette.ColorRole, "Accent", QPalette.Highlight)):
+                continue
+            result.setColor(group, role, _temperature_colour(
+                temperature, warm.color(group, role), cool.color(group, role),
+                surface=role in surfaces))
+    return result
+
+
+#: Shared chrome. Only type selectors and sub-controls: a widget that
 #: sets its own stylesheet (the colour swatches, the measurements box…)
 #: still wins. The grip is not here: :class:`ChromeStyle` draws it.
 #: ``{accent_rgb}`` is Preferences ▸ Accent colour; the doubled braces are
 #: literal ones for :meth:`str.format`.
-SLATE_SHEET = """
+CHROME_SHEET = """
 QMainWindow::separator {{ background: {deep}; width: 3px; height: 3px; }}
 QMenuBar {{ background: {deep}; }}
 QMenuBar::item {{ background: transparent; padding: 3px 8px 2px 8px;
@@ -397,8 +306,8 @@ QToolBar::separator {{ background: {border}; width: 1px; height: 1px;
 QToolBar QToolButton {{ background: transparent;
     border: 1px solid transparent; border-radius: 4px;
     padding: 1px 1px 1px 2px; }}
-QToolBar QToolButton:hover {{ background: rgba({accent_rgb}, 38);
-    border-color: rgba({accent_rgb}, 110); }}
+QToolBar QToolButton:hover:!checked:!pressed {{ background: transparent;
+    border-color: transparent; }}
 QToolBar QToolButton:checked, QToolBar QToolButton:pressed {{
     background: transparent; border-color: {active}; border-radius: 3px; }}
 QToolBar QToolButton[popupMode="1"] {{ padding-right: 13px; }}
@@ -433,63 +342,78 @@ QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 
 #: The grip's grey on each theme's toolbar: a step off the background,
 #: like the dots it replaces.
-GRIP_COLOURS = {DARK: "#485462", LIGHT: "#c8cbd0",
-                **{k: c["grip"] for k, c in SHEET_THEMES.items()}}
+GRIP_COLOURS = {key: colours["grip"] for key, colours in SHEET_THEMES.items()}
+
+
+@lru_cache(maxsize=201)
+def _temperature_colours(temperature: int) -> dict[str, str]:
+    return {key: _temperature_colour(temperature, QColor(value),
+                                     QColor(COOL_LIGHT_COLOURS[key]),
+                                     surface=key in ("deep", "window", "raised", "button")).name()
+            for key, value in FORMO_LIGHT_COLOURS.items()}
+
+
+def formo_colours(mode=None) -> dict[str, str]:
+    """The colours used by the shared workspace controls."""
+    return _temperature_colours(_appearance(mode).temperature)
 
 
 def sheet_for(mode: str) -> str:
-    """:data:`SLATE_SHEET` with ``mode``'s shades and the accent in force."""
+    """:data:`CHROME_SHEET` with ``mode``'s shades and the accent in force."""
     accent = accent_color()
-    return SLATE_SHEET.format(
+    return CHROME_SHEET.format(
         accent_rgb=f"{accent.red()}, {accent.green()}, {accent.blue()}",
-        **(COOL_LIGHT_COLOURS if mode == LIGHT else SHEET_THEMES[mode]))
+        **formo_colours(mode))
 
 
-def slate_sheet() -> str:
-    """:data:`SLATE_SHEET` with the shades and the accent in force."""
-    return sheet_for(SLATE)
-
-
-def app_sheet(mode: str) -> str:
+def app_sheet(mode) -> str:
     """The shared Qt chrome with the chosen theme's colours and accents."""
-    if mode == FORMO_CHARCOAL:
-        return sheet_for(mode) + FORMO_TYPE + CHARCOAL_SHEET
-    if mode == FORMO:
-        return sheet_for(mode) + FORMO_TYPE + """
-QStatusBar { background:#f4eeea; }
-"""
-    if mode == LIGHT:
-        return sheet_for(mode) + FORMO_TYPE + (
-            f"QToolBar::separator {{ background: {GRIP_COLOURS[LIGHT]}; }}")
-    return sheet_for(mode) if mode in SHEET_THEMES else ""
+    appearance = _appearance(mode)
+    colours = formo_colours(appearance)
+    sheet = (sheet_for(appearance) + FORMO_TYPE + FORMO_SEPARATOR.format(**colours)
+             + f"QStatusBar {{ background: {colours['raised']}; }}")
+    if appearance.titlebar == TITLE_DARK:
+        background = _temperature_colour(appearance.temperature, QColor("#393632"),
+                                         QColor("#33363b"), surface=True).name()
+        sheet += (f"QToolBar#formo_titlebar {{ background: {background}; }}"
+                  "QToolBar#formo_titlebar QLabel, QToolBar#formo_titlebar QToolButton"
+                  " { color: #faf7f2; }")
+    return sheet
+
+
+def canvas_colour() -> tuple[float, float, float]:
+    temperature = _appearance().temperature
+    if temperature == WARM_TEMPERATURE:
+        return FORMO_CANVAS
+    colour = _temperature_colour(temperature, QColor("#f4f4f2"), QColor("#f1f3f7"), surface=True)
+    return tuple(channel / 255 for channel in colour.getRgb()[:3])
 
 
 #: The active tool's outline on each theme: a thin, quiet grey border and
 #: nothing inside, as FORMO · 方墨 always had it — Fusion's bright edge read
 #: too heavy, a fill too loud (the user, 0.6.1).
-ACTIVE_COLOURS = {DARK: "#5b6676", LIGHT: "#a7aeb8",
-                  **{k: c["active"] for k, c in SHEET_THEMES.items()}}
+ACTIVE_COLOURS = {key: colours["active"] for key, colours in SHEET_THEMES.items()}
 
 
 def active_tool_colour() -> QColor:
     """The active tool's outline for the theme in force."""
-    return QColor(ACTIVE_COLOURS.get(_grip_key, ACTIVE_COLOURS[DARK]))
+    return QColor(formo_colours()["active"])
 
 
 #: The icons' ink on each theme: a very light or very dark grey, softer
 #: than the text — pure white or black lines glared (the user, 0.6.1).
-ICON_INKS = {DARK: "#d9dce1", LIGHT: "#55595f",
-             **{k: e["ink"] for k, e in SHEET_EXTRAS.items()}}
+ICON_INKS = {FORMO: "#322e2a", FORMO_CHARCOAL: "#322e2a", LIGHT: "#55595f"}
 
 
 def icon_ink() -> QColor:
     """The icons' ink for the theme in force."""
-    return QColor(ICON_INKS.get(_grip_key, ICON_INKS[DARK]))
+    return _temperature_colour(_appearance().temperature, QColor(ICON_INKS[FORMO]),
+                               QColor(ICON_INKS[LIGHT]))
 
 
 def grip_colour() -> QColor:
     """The grip's grey for the theme in force."""
-    return QColor(GRIP_COLOURS.get(_grip_key, GRIP_COLOURS[DARK]))
+    return QColor(formo_colours()["grip"])
 
 
 def _in_toolbar(widget) -> bool:
@@ -510,6 +434,8 @@ class ChromeStyle(QProxyStyle):
     GRIP_INSET = 6
 
     def pixelMetric(self, metric, option=None, widget=None):
+        if metric == QStyle.PM_ToolBarExtensionExtent:
+            return 20  # Room for the reviewed 16 px overflow glyph.
         if metric == QStyle.PM_ToolBarHandleExtent:
             return self.GRIP_EXTENT
         return super().pixelMetric(metric, option, widget)
@@ -517,7 +443,29 @@ class ChromeStyle(QProxyStyle):
     #: Corner radius of the active tool's outline.
     ACTIVE_RADIUS = 3
 
+    _ARROWS = {QStyle.PE_IndicatorArrowDown: "chevron_down",
+                  QStyle.PE_IndicatorArrowUp: "chevron_up",
+                  QStyle.PE_IndicatorArrowLeft: "chevron_left",
+                  QStyle.PE_IndicatorArrowRight: "chevron_right"}
+
+    def standardIcon(self, which, option=None, widget=None):
+        if which == QStyle.SP_LineEditClearButton:
+            from views.icons import tool_icon
+            return tool_icon("window_close")
+        return super().standardIcon(which, option, widget)
+
     def drawPrimitive(self, element, option, painter, widget=None):
+        mark = self._ARROWS.get(element)
+        if element == QStyle.PE_IndicatorCheckBox and not option.state & QStyle.State_NoChange:
+            mark = "check_on" if option.state & QStyle.State_On else "check_off"
+        if mark:
+            from views.glyphs import draw
+            rect = QRectF(option.rect)
+            size = min(rect.width(), rect.height(), 20)
+            bounds = QRectF(0, 0, size, size)
+            bounds.moveCenter(rect.center())
+            draw(painter, mark, bounds, option.palette.buttonText().color(), small=size <= 16)
+            return
         if (element == QStyle.PE_PanelButtonTool
                 and option.state & QStyle.State_On
                 and _in_toolbar(widget)):
@@ -564,6 +512,49 @@ def _luminance(colour: QColor) -> float:
             + 0.0722 * lin(colour.blueF()))
 
 
+class SelectionAccent(NamedTuple):
+    line: str
+    fill: str
+    marker: str
+    text: str
+    icon: str
+
+
+_ORANGE_ACCENT = QColor(*ACCENTS[0][2]).name()
+
+
+def selection_accent() -> SelectionAccent:
+    return _selection_colours(accent_color().name())
+
+
+def modeling_accent() -> tuple[float, float, float] | None:
+    base = accent_color().name()
+    if base == _ORANGE_ACCENT:
+        return None  # Keep the modeling tools' existing orange defaults.
+    return QColor(_selection_colours(base).line).getRgbF()[:3]
+
+
+@lru_cache(maxsize=16)
+def _selection_colours(base: str) -> SelectionAccent:
+    if base == _ORANGE_ACCENT:
+        return SelectionAccent("#ee5d19", "#fce1cf", "#b72e07", "#bf3b06", "#cc4108")
+    accent = QColor(base)
+    # Composite over a shared paper colour so the rail and tree tint match.
+    paper = QColor("#faf9f7").getRgb()[:3]
+    fill = QColor(*(round(.82 * bg + .18 * ink)
+                    for bg, ink in zip(paper, accent.getRgb()[:3])))
+
+    def ink_on(colour, background, contrast):
+        target = (_luminance(background) + .05) / contrast - .05
+        while _luminance(colour) > target:
+            colour = colour.darker(110)
+        return colour
+
+    line = ink_on(accent, QColor("#edeef0"), 3).name()
+    marker = ink_on(accent, fill, 4.5).name()
+    return SelectionAccent(line, fill.name(), marker, marker, marker)
+
+
 def text_on(background: QColor) -> QColor:
     """The text colour that reads on ``background``: black on a light one
     (the White and Light grey accents, a pale system accent), else white."""
@@ -581,7 +572,6 @@ def tokens() -> dict[str, str]:
     accent = accent_color()
     muted = "#8a94a0" if dark else "#5a6472"
     return {"muted": muted,
-            "status_muted": "#e7dfd5" if charcoal_chrome() else muted,
             "accent_rgb": f"{accent.red()}, {accent.green()}, "
                           f"{accent.blue()}",
             "accent_text": text_on(accent).name()}
@@ -688,18 +678,23 @@ def _redraw_icons(app) -> None:
 def apply_accent(app) -> None:
     """Repaint what wears the accent after Preferences changed it."""
     from views import icons, outliner
+    from views.viewport import Viewport
     icons.clear_cursor_cache()
     # The Browser's and the Layers tab's row and button icons are kept per
     # palette, and the accent is not in the palette: drawn again.
     outliner.clear_icon_cache()
-    if _applied == LIGHT or _applied in SHEET_THEMES:  # its hovers wear the accent
+    if _applied:
         _set_app_sheet(app, app_sheet(_applied))
     _restyle()
     _redraw_icons(app)
+    accent = modeling_accent()
     for top in app.topLevelWidgets():
         refresh = getattr(top, "_refresh_toolbar_icons", None)
         if callable(refresh):
             refresh()
+        viewports = [top] if isinstance(top, Viewport) else top.findChildren(Viewport)
+        for viewport in viewports:
+            viewport.set_selection_accent(accent)
         top.update()
 
 
@@ -707,16 +702,15 @@ def apply_accent(app) -> None:
 # never replaced or cleared: only ours is ours to change.
 _app_sheet = ""
 _app_style = None                       # the app's ChromeStyle, kept alive
-_applied = ""                           # the mode apply_theme last set
-_grip_key = DARK                        # whose grip grey is in force
+_applied = None                         # the appearance apply_theme last set
 
 
-def charcoal_chrome() -> bool:
-    return _applied == FORMO_CHARCOAL
+def charcoal_header() -> bool:
+    return _appearance().titlebar == TITLE_DARK
 
 
-def formo_warm_chrome() -> bool:
-    return (_applied or saved_theme()) == FORMO
+def formo_header_ink() -> str:
+    return "#faf7f2" if charcoal_header() else "#252421"
 
 
 def _set_app_sheet(app, sheet: str) -> None:
@@ -728,28 +722,12 @@ def _set_app_sheet(app, sheet: str) -> None:
     _app_sheet = sheet
 
 
-def _system_scheme(app) -> Qt.ColorScheme:
-    # With the override cleared (see apply_theme) styleHints reports the
-    # desktop's own scheme.
-    return app.styleHints().colorScheme()
-
-
-def apply_theme(app, mode: str | None = None) -> bool:
-    """Set the palette for ``mode`` (default: the saved one). Returns True
-    when the dark palette was applied."""
-    mode = saved_theme() if mode is None else mode
+def apply_theme(app, mode: str | Appearance | None = None) -> bool:
+    """Apply the two appearance settings to the running windows."""
+    appearance = saved_appearance() if mode is None else _appearance(mode)
     _remember_system_accent(app)
-    hints = app.styleHints()
-    # Clear any earlier override first so the desktop's answer is readable,
-    # then pin the resolved scheme: it drives the platform pieces the
-    # palette cannot reach (Wayland client-side title bar, native menus).
-    hints.unsetColorScheme()
-    dark = is_dark(mode, _system_scheme(app))
-    if mode != SYSTEM:
-        hints.setColorScheme(Qt.ColorScheme.Dark if dark
-                             else Qt.ColorScheme.Light)
-    global _app_style, _grip_key
-    _grip_key = mode if mode in SHEET_THEMES else (DARK if dark else LIGHT)
+    app.styleHints().setColorScheme(Qt.ColorScheme.Light)
+    global _app_style
     # A nonempty Qt stylesheet wraps the installed base in QStyleSheetStyle.
     # Replacing its live base on each palette change can leave child widgets
     # repolishing through a deleted style.
@@ -760,13 +738,18 @@ def apply_theme(app, mode: str | None = None) -> bool:
             wrapped and _app_style is not None and isValid(_app_style)):
         _app_style = ChromeStyle("Fusion")
         app.setStyle(_app_style)
-    app.setPalette(sheet_palette(mode) if mode in SHEET_THEMES
-                   else dark_palette() if dark else light_palette())
-    _set_app_sheet(app, app_sheet(mode))
-    _reinherit_palettes(app)
     global _applied
-    _applied = mode
+    _applied = appearance
+    app.setPalette(sheet_palette(appearance))
+    _set_app_sheet(app, app_sheet(appearance))
+    _reinherit_palettes(app)
     _restyle()
     _repolish(app)
     _redraw_icons(app)
-    return dark
+    from views.viewport import Viewport
+    colour = canvas_colour()
+    for top in app.topLevelWidgets():
+        viewports = [top] if isinstance(top, Viewport) else top.findChildren(Viewport)
+        for viewport in viewports:
+            viewport.set_canvas_colour(colour)
+    return False

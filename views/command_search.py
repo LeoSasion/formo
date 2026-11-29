@@ -85,7 +85,9 @@ def _menubar(window):
     composer has none, and ``menuBar()`` would give it an empty one), and
     none either for a window that is not a main window."""
     bar = window.menuWidget() if isinstance(window, QMainWindow) else None
-    return bar if isinstance(bar, QMenuBar) else None
+    if bar is None or isinstance(bar, QMenuBar):
+        return bar
+    return bar.findChild(QMenuBar, options=Qt.FindDirectChildrenOnly)
 
 
 def _submenus(window) -> dict:

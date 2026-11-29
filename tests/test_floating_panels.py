@@ -106,14 +106,14 @@ def test_the_side_floats_in_its_order_and_comes_back(settings_file):
         _close(win)
 
 
-def test_the_floating_tabs_keep_their_gear_and_plus(settings_file):
+def test_the_floating_tabs_keep_their_panel_options(settings_file):
     win = _window()
     try:
         win.set_panels_floating(True, win.tray)
         _settle()
         bar = _float_bar(win)
         assert bar.findChild(QToolButton, "panel_options_button") is not None
-        assert bar.findChild(QToolButton, "add_panels_button") is not None
+        assert not any(btn.text() == "+" for btn in bar.findChildren(QToolButton))
         assert bar.property("ingetrazo_watched")
         # The gear's menu there: the option ticked, unticking docks back.
         from PySide6.QtWidgets import QMenu

@@ -27,12 +27,12 @@ import html
 import threading
 import uuid
 
+from views.icons import tool_icon
 from PySide6.QtCore import (QBuffer, QEvent, QIODevice, QSettings, Qt,
                             QUrl, Signal)
 from PySide6.QtGui import (QImage, QImageReader, QPalette, QPixmap,
                            QTextDocument)
 from PySide6.QtWidgets import (
-    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -45,7 +45,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSplitter,
     QTextBrowser,
-    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -399,7 +398,7 @@ class AsistentePanel(QWidget):
             "can use"))
         row3.addWidget(self._model, 1)
         self._send = QPushButton(
-            QApplication.style().standardIcon(QStyle.SP_ArrowForward), tr("Send"))
+            tool_icon("ai_send"), tr("Send"))
         self._send.clicked.connect(self._on_send_clicked)
         row3.addWidget(self._send)
         layout.addLayout(row3)
@@ -894,7 +893,7 @@ class AsistentePanel(QWidget):
     def _next_turn(self) -> None:
         self._busy = True
         self._send.setText(tr("Stop"))
-        self._send.setIcon(QApplication.style().standardIcon(QStyle.SP_MediaStop))
+        self._send.setIcon(tool_icon("ai_stop"))
         self._status.setText(tr("thinking…"))
         self._status.setVisible(True)
         self._bar.setVisible(True)
@@ -1091,7 +1090,7 @@ class AsistentePanel(QWidget):
         self._busy = False
         self._send.setEnabled(True)
         self._send.setText(tr("Send"))
-        self._send.setIcon(QApplication.style().standardIcon(QStyle.SP_ArrowForward))
+        self._send.setIcon(tool_icon("ai_send"))
         self._status.setVisible(False)
         self._bar.setVisible(False)
 

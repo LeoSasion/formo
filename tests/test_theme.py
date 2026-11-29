@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""Light / dark chrome: follow the desktop, or pin one (views/theme.py).
+"""The supported palettes and migration of retired settings.
 
 The suite's QSettings live in a throwaway store (tests/conftest.py), so the
 saved mode here never reaches the user's.
@@ -31,24 +31,12 @@ def app():
     a = QApplication.instance()
     before = theme.saved_theme()
     yield a
-    # Leave the rest of the suite on the dark chrome it always had.
     theme.save_theme(before)
-    theme.apply_theme(a, theme.DARK)
+    theme.apply_theme(a, before)
 
 
 def _window_is_dark(a) -> bool:
     return a.palette().color(QPalette.Window).lightness() < 128
-
-
-def test_mode_resolution():
-    L, D, U = Qt.ColorScheme.Light, Qt.ColorScheme.Dark, Qt.ColorScheme.Unknown
-    assert theme.is_dark(theme.SYSTEM, L) is False
-    assert theme.is_dark(theme.SYSTEM, D) is True
-    # A desktop that says nothing keeps FORMO · 方墨's historic dark chrome.
-    assert theme.is_dark(theme.SYSTEM, U) is True
-    for scheme in (L, D, U):
-        assert theme.is_dark(theme.LIGHT, scheme) is False
-        assert theme.is_dark(theme.DARK, scheme) is True
 
 
 def test_foldline_is_the_default(app):
@@ -61,57 +49,57 @@ def test_foldline_is_the_default(app):
     assert not _window_is_dark(app)
 
 
-def test_pinned_modes_set_the_palette(app):
-    assert theme.apply_theme(app, theme.LIGHT) is False
-    assert not _window_is_dark(app)
-    assert theme.apply_theme(app, theme.DARK) is True
-    assert _window_is_dark(app)
+@pytest.mark.parametrize("mode", theme.THEMES)
+def test_supported_modes_set_the_palette(app, mode):
+    assert theme.apply_theme(app, mode) is False
+    assert app.palette().color(QPalette.Window) == QColor(theme.formo_colours(mode)["window"])
 
 
-def test_both_palettes_define_the_shades_stylesheets_use():
+def test_palettes_define_the_shades_stylesheets_use():
     # palette(mid)/palette(midlight) in the tray and the sidebar handle; a
     # role left unset would come from the platform theme instead.
-    for pal, dark in ((theme.dark_palette(), True),
-                      (theme.light_palette(), False)):
+    for mode in theme.THEMES:
+        pal = theme.sheet_palette(mode)
         for role in (QPalette.Light, QPalette.Midlight, QPalette.Mid,
                      QPalette.Dark, QPalette.Shadow):
             assert pal.isBrushSet(QPalette.Active, role)
         text = pal.color(QPalette.WindowText).lightness()
         window = pal.color(QPalette.Window).lightness()
-        assert (text > window) is dark
+        assert text < window
 
 
-def test_muted_template_follows_the_theme(app):
+def test_charcoal_header_uses_the_warm_white_base(app):
     lbl = QLabel("hint")
     theme.style(lbl, "color:{muted}; font-size:11px;")
-    theme.apply_theme(app, theme.LIGHT)
-    on_light = lbl.styleSheet()
-    theme.apply_theme(app, theme.DARK)
-    on_dark = lbl.styleSheet()
-    assert on_light != on_dark
-    assert "{muted}" not in on_light and "{muted}" not in on_dark
+    theme.apply_theme(app, theme.FORMO)
+    warm_palette = app.palette()
+    warm_style = lbl.styleSheet()
+    theme.apply_theme(app, theme.FORMO_CHARCOAL)
+    assert app.palette() == warm_palette
+    assert lbl.styleSheet() == warm_style and "{muted}" not in warm_style
+    assert app.styleSheet() == theme.app_sheet(theme.FORMO_CHARCOAL)
+    assert "#393632" in app.styleSheet()
 
 
 def test_a_sheet_with_palette_refs_repaints_after_a_switch(app):
     # The tray headers stayed light grey on the light theme until the sheet
     # was re-polished: the text colour is resolved once, at polish time.
-    theme.apply_theme(app, theme.DARK)
+    theme.apply_theme(app, theme.FORMO_CHARCOAL)
     host = QWidget()
     btn = QToolButton(host)
     btn.setText("Capas")
     btn.setStyleSheet("QToolButton { border-bottom: 1px solid palette(mid); }")
     host.show()
     app.processEvents()
-    dark_ink = btn.palette().color(QPalette.ButtonText).lightness()
+    assert btn.palette().color(QPalette.ButtonText) == app.palette().color(QPalette.ButtonText)
     theme.apply_theme(app, theme.LIGHT)
     app.processEvents()
-    light_ink = btn.palette().color(QPalette.ButtonText).lightness()
-    assert dark_ink > 128 > light_ink
+    assert btn.palette().color(QPalette.ButtonText) == app.palette().color(QPalette.ButtonText)
     host.close()
 
 
 def test_tagged_icons_are_redrawn_in_the_new_ink(app):
-    theme.apply_theme(app, theme.DARK)
+    theme.apply_theme(app, theme.FORMO_CHARCOAL)
     host = QWidget()
     btn = QToolButton(host)
     from views.icons import tool_icon
@@ -123,18 +111,20 @@ def test_tagged_icons_are_redrawn_in_the_new_ink(app):
     host.close()
 
 
-@pytest.mark.parametrize("mode", ["dark", "slate", "studio", "solarized", "campbell", "sand", "system"])
+@pytest.mark.parametrize("mode", ["dark", "slate", "studio", "solarized", "campbell", "sand", "system", "unknown"])
 def test_retired_theme_settings_fall_back_to_warm_white(app, mode):
     QSettings().setValue("General/theme", mode)
     assert theme.saved_theme() == theme.FORMO
     theme.apply_theme(app)
     assert app.palette().color(QPalette.Window) == QColor(theme.FORMO_LIGHT_COLOURS["window"])
+    theme.apply_theme(app, theme.FORMO_CHARCOAL)
+    theme.apply_theme(app, mode)
+    assert app.palette().color(QPalette.Window) == QColor(theme.FORMO_LIGHT_COLOURS["window"])
+    assert app.styleSheet() == theme.app_sheet(theme.FORMO)
 
 
-def test_a_pinned_mode_ignores_the_desktop(app, monkeypatch):
+def test_a_pinned_mode_ignores_the_desktop(app):
     theme.save_theme(theme.LIGHT)
-    theme.apply_theme(app)
-    monkeypatch.setattr(theme, "_system_scheme",
-                        lambda _a: Qt.ColorScheme.Dark)
+    app.styleHints().setColorScheme(Qt.ColorScheme.Dark)
     theme.apply_theme(app)
     assert not _window_is_dark(app)

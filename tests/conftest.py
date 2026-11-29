@@ -121,6 +121,18 @@ def monkeypatch():
         yield patch
 
 
+@pytest.fixture
+def dark_surface_palette():
+    """A synthetic dark surface for palette-inheritance tests."""
+    from PySide6.QtGui import QColor, QPalette
+    palette = QPalette(QApplication.instance().palette())
+    for role in (QPalette.Window, QPalette.Base, QPalette.Button):
+        palette.setColor(role, QColor("#242629"))
+    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+        palette.setColor(role, QColor("#efefef"))
+    return palette
+
+
 @pytest.fixture(autouse=True)
 def _world_drawing_axes():
     """The drawing axes are process-wide (core.axes, issue #44): a test that

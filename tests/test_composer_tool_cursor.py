@@ -4,6 +4,7 @@ pointer has crossed an item with a cursor of its own (#79, @pacaeiro:
 Select, default cursor»)."""
 from __future__ import annotations
 
+from views.icons import platform_cursor
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
@@ -26,7 +27,7 @@ def test_each_tool_shows_its_cursor_after_an_item_hover(monkeypatch):
             # leaves an item with a cursor of its own.
             vp.setCursor(Qt.SizeAllCursor)
             comp._tool_actions[mode].trigger()
-            assert vp.cursor().shape() == shape, mode
+            assert vp.cursor().pixmap().toImage() == platform_cursor(shape).pixmap().toImage(), mode
     finally:
         comp.close()
         win._saved_version = win.viewport.scene.version

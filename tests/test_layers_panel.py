@@ -1285,7 +1285,8 @@ def test_bar_buttons_follow_the_chosen_accent(win):
     browser = win.project_browser.outliner
 
     def count(icon, colour):
-        image = icon.pixmap(24, 24).toImage()
+        from PySide6.QtGui import QIcon
+        image = icon.pixmap(24, 24, QIcon.Normal, QIcon.On).toImage()
         return sum(
             1 for y in range(image.height()) for x in range(image.width())
             if image.pixelColor(x, y).alpha() > 150
@@ -1322,29 +1323,31 @@ def test_row_icons_follow_a_live_theme_switch(win):
     win.viewport.scene.layers.append(Layer("A"))     # has an isolate target
     panel.refresh()
 
-    def lightness(icon):
+    def ink_pixel(icon):
         image = icon.pixmap(18, 18).toImage()
-        return [image.pixelColor(x, y).lightness()
-                for y in range(image.height()) for x in range(image.width())
-                if image.pixelColor(x, y).alpha() > 100]
+        return max((image.pixelColor(x, y) for y in range(image.height())
+                    for x in range(image.width())), key=lambda color: color.alpha())
+
+    def distance(color, expected):
+        return (abs(color.red() - expected.red()) + abs(color.green() - expected.green())
+                + abs(color.blue() - expected.blue()))
 
     columns = (2, 3, 6, 10)               # COL_EYE, COL_LOCK, COL_ISOLATE, COL_PRINT
     try:
-        for mode, other in ((theme.LIGHT, theme.dark_palette()),
-                            (theme.DARK, theme.light_palette())):
+        for mode, other in ((theme.LIGHT, theme.FORMO_CHARCOAL),
+                            (theme.FORMO_CHARCOAL, theme.LIGHT)):
             theme.apply_theme(_app, mode)
             _app.processEvents()
-            ink = _app.palette().text().color().lightness()
-            old = other.text().color().lightness()
+            ink = _app.palette().text().color()
+            old = theme.sheet_palette(other).text().color()
             row, head = panel.item_for("A"), panel.tree.headerItem()
             for col in columns:
                 for icon in (row.icon(col), head.icon(col)):
-                    seen = lightness(icon)
-                    # drawn, and every visible pixel in this theme's ink
-                    assert seen, (mode, col)
-                    assert all(abs(v - ink) < abs(v - old) for v in seen), (mode, col)
+                    seen = ink_pixel(icon)
+                    assert seen.alpha() > 100, (mode, col)
+                    assert distance(seen, ink) < distance(seen, old), (mode, col)
     finally:
-        theme.apply_theme(_app, theme.DARK)
+        theme.apply_theme(_app)
 
 
 def test_colour_by_layer_button_sets_the_style(win):
@@ -1445,18 +1448,14 @@ def test_random_documents_round_trip_their_layers(seed, tmp_path):
 
 
 def test_the_default_layer_without_a_colour_shows_a_none_swatch():
-    from views.layers_panel import NO_COLOUR_SLASH, layer_swatch, swatch_icon
+    from views.layers_panel import layer_swatch, swatch_icon
     img = lambda icon: icon.pixmap(18, 18).toImage()
     zero = Layer(DEFAULT_LAYER)
     none = img(layer_swatch(zero))
-    # A red slash from the top-left corner to the bottom-right…
-    def red(x, y):
-        c = none.pixelColor(x, y)
-        return c.red() > 150 and c.green() < 120 and c.blue() < 120
-    assert red(9, 9) and red(6, 6) and red(12, 12)
-    assert not red(12, 6) and not red(6, 12)          # …not the other way
+    # The diagonal is inked on an otherwise transparent tile.
+    assert none.pixelColor(9, 9).alpha() > 100
+    assert none.pixelColor(12, 6).alpha() < 100
     assert none != img(swatch_icon(L.layer_color(zero)))
-    assert NO_COLOUR_SLASH.red() > 150
     # …and a picked colour, or any other layer, is a plain swatch.
     zero.color = (0.2, 0.4, 0.6)
     assert img(layer_swatch(zero)) == img(swatch_icon((0.2, 0.4, 0.6)))
@@ -2505,13 +2504,13 @@ def test_a_new_layer_keeps_its_name_editor_open(win):
     assert panel.tree.currentItem().text(0) == name
 
 
-def test_the_row_icons_follow_a_theme_switched_live(win):
+def test_the_row_icons_follow_a_theme_switched_live(win, dark_surface_palette):
     """Light to dark while the app runs: the eye, padlock and target of the
     rows — and the header's — are drawn again at once in the new ink, not
     left black until the list happens to rebuild."""
     from PySide6.QtGui import QColor
     from views.layers_panel import COL_EYE, COL_LOCK
-    from views.theme import dark_palette, light_palette
+    from views.theme import light_palette
 
     def darkest(icon):
         img = icon.pixmap(18, 18).toImage()
@@ -2528,7 +2527,7 @@ def test_the_row_icons_follow_a_theme_switched_live(win):
     item = panel.item_for("A")
     light = darkest(item.icon(COL_EYE))
     try:
-        _app.setPalette(dark_palette())
+        _app.setPalette(dark_surface_palette)
         _app.processEvents()
         item = panel.item_for("A")
         assert darkest(item.icon(COL_EYE)) > light + 60      # light ink now

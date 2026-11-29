@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
 
 from core import extension_manager as manager
 from core.extensions import discover_plugins
-from views.theme import dark_palette
 
 
 TOOL_SOURCE = """
@@ -1300,7 +1299,7 @@ def test_extension_views_use_two_columns_and_16_by_10_previews(
         app.processEvents()
 
 
-def test_extension_manager_styles_follow_dark_palette(tmp_path, monkeypatch):
+def test_extension_manager_styles_follow_dark_palette(tmp_path, monkeypatch, dark_surface_palette):
     app = QApplication.instance() or QApplication([])
     original_palette = app.palette()
     extension = _extension(TOOL_SOURCE.encode())
@@ -1308,7 +1307,7 @@ def test_extension_manager_styles_follow_dark_palette(tmp_path, monkeypatch):
     _stub_catalog(monkeypatch, dialog_module, [extension])
     monkeypatch.setattr(manager, "user_plugins_dir", lambda: tmp_path)
     try:
-        app.setPalette(dark_palette())
+        app.setPalette(dark_surface_palette)
         dialog = dialog_module.ExtensionManagerDialog()
         try:
             _wait_for_catalog(dialog, app)

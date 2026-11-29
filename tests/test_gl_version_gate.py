@@ -15,8 +15,8 @@ import core.glinfo
 from core.glinfo import GL_RENDERER, GL_VENDOR, GL_VERSION
 from PySide6.QtCore import Qt
 
-from views import viewport as viewport_module
 from views.viewport import GL_COLOR_BUFFER_BIT, GL_DEPTH_BUFFER_BIT, Viewport
+from views.viewport import gl_setup
 
 
 class _FakeGL:
@@ -101,7 +101,7 @@ def viewport(monkeypatch):
 
 def _initialize(viewport, monkeypatch, version):
     fake = _FakeGL(version)
-    monkeypatch.setattr(viewport_module, "QOpenGLFunctions", lambda context: fake)
+    monkeypatch.setattr(gl_setup, "QOpenGLFunctions", lambda context: fake)
     Viewport.initializeGL(viewport)
     return fake
 

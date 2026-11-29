@@ -14,6 +14,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from views.icons import platform_cursor
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication, QGraphicsScene
@@ -1173,12 +1174,12 @@ class TestLostMouseRelease:
         _mouse(view, QEvent.MouseButtonPress, 300, 300, button=Qt.MiddleButton,
                buttons=Qt.MiddleButton)
         assert view._pan_last is not None
-        assert view.viewport().cursor().shape() == Qt.ClosedHandCursor
+        assert view.viewport().cursor().pixmap().toImage() == platform_cursor(Qt.ClosedHandCursor).pixmap().toImage()
         h0 = view.horizontalScrollBar().value()
         # the release went somewhere else; the next move has no buttons
         _mouse(view, QEvent.MouseMove, 380, 360, buttons=Qt.NoButton)
         assert view._pan_last is None
-        assert view.viewport().cursor().shape() == Qt.CrossCursor  # the Cota tool's (#79)
+        assert view.viewport().cursor().pixmap().toImage() == platform_cursor(Qt.CrossCursor).pixmap().toImage()  # the Cota tool's (#79)
         # …and it did NOT drag the page on the way out
         assert view.horizontalScrollBar().value() == h0
 
@@ -1189,7 +1190,7 @@ class TestLostMouseRelease:
         _mouse(view, QEvent.MouseMove, 340, 330, button=Qt.NoButton,
                buttons=Qt.MiddleButton)
         assert view._pan_last is not None
-        assert view.viewport().cursor().shape() == Qt.ClosedHandCursor
+        assert view.viewport().cursor().pixmap().toImage() == platform_cursor(Qt.ClosedHandCursor).pixmap().toImage()
 
     def test_coming_back_into_the_view_with_nothing_pressed_ends_it(self):
         from PySide6.QtCore import QPointF
@@ -1201,14 +1202,14 @@ class TestLostMouseRelease:
         view.enterEvent(QEnterEvent(QPointF(10, 10), QPointF(10, 10),
                                     QPointF(10, 10)))
         assert view._pan_last is None
-        assert view.viewport().cursor().shape() == Qt.CrossCursor  # the Cota tool's (#79)
+        assert view.viewport().cursor().pixmap().toImage() == platform_cursor(Qt.CrossCursor).pixmap().toImage()  # the Cota tool's (#79)
 
     def test_the_pan_tool_gets_its_open_hand_back(self):
         view, comp = _view("pan")
         _mouse(view, QEvent.MouseButtonPress, 300, 300, button=Qt.MiddleButton,
                buttons=Qt.MiddleButton)
         _mouse(view, QEvent.MouseMove, 380, 360, buttons=Qt.NoButton)
-        assert view.viewport().cursor().shape() == Qt.OpenHandCursor
+        assert view.viewport().cursor().pixmap().toImage() == platform_cursor(Qt.OpenHandCursor).pixmap().toImage()
 
 
 class TestReanchorByDraggingBack1053:
