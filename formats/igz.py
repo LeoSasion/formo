@@ -2067,11 +2067,15 @@ def _load_into_inner(scene, path: Path, progress=None) -> None:
 
     from core.group import document_name_scope
     raw_groups = payload.get("groups", []) or []
+    next_placement_tick = 0.0
     with document_name_scope(stored_names):
         for i, raw in enumerate(raw_groups):
-            if i % 50 == 0:
+            if progress is not None and _time.monotonic() >= next_placement_tick:
                 tick(0.6 + 0.35 * i / max(1, len(raw_groups)),
                      "Placing groups…")
+                # A burst of small groups can finish in less than a single
+                # progress step. Keep pumping during slow placements.
+                next_placement_tick = _time.monotonic() + 0.05
             scene.groups.append(_group_from(raw))
         scene.kept_components = [
             t for t in (_group_from(raw) for raw in

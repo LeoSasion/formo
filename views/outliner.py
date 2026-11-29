@@ -1447,6 +1447,11 @@ class OutlinerPanel(QWidget):
         the user unfolded. ``rows_if_changed`` (the model's own change
         notice): the rows are read again only if the content or the open
         path changed since they last were."""
+        if getattr(self._window, "_open_in_progress", False):
+            # Progress events can deliver a pending refresh before all
+            # groups, materials and the document name have arrived.
+            self.on_scene_changed()
+            return
         if self.tree.state() == QAbstractItemView.EditingState:
             return                      # a rename in progress: leave it be
         self._stale = False

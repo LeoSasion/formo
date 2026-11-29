@@ -10373,6 +10373,8 @@ class MainWindow(QMainWindow):
             if self._open_aborted:
                 raise _OpenAborted()
             cb(frac, text)
+            if self._open_aborted:
+                raise _OpenAborted()
 
         # The viewport stays still while the document comes in: each
         # progress tick lets the window repaint, and a paint over a model
@@ -10403,7 +10405,7 @@ class MainWindow(QMainWindow):
             # go, long enough for the desktop to call the app «not
             # responding»: it is built here, under the same dialog (#158).
             try:
-                self.viewport.prepare_drawing(cb)
+                self.viewport.prepare_drawing(guarded_cb)
             except Exception:  # noqa: BLE001 - the first paint builds it anyway
                 pass
         finally:
