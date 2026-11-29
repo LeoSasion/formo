@@ -136,3 +136,34 @@ P0 is half a session. P1 and P3 are a session each and pay the most
 "feel" per line. P2 is the big one (touches chunks, picks, move/rotate
 paths) — a full session with the regression suite as the net. P4 rides
 wherever the telemetry points. P5 only on evidence.
+
+## 方墨全产品优化基线
+
+以 `bd18a346` 为起点，在 Windows 上用 fast-anything 0.9.0 跑实际模型。Arco Yanque 的 CPU 负载涵盖 IGZ 打开与保存、OBJ/STL 导出、俯视与轴测出图、三角化、朝向和面求交。Courtyard Pavilion 加测了 12 次推拉和 15 条交线的提交。文件读写和视口绘制分别计时。
+
+Arco 的完整面求交、OBJ 导出和隐藏线出图是当前代表模型上的主要 CPU 开销。组件世界网格在多个流程中出现。两个原型分别减少 Qt 坐标访问、复用 Rust 的空网格焊接，Arco 的 STL 和 OBJ 改善约 1–5%，隐藏线收益低于 1%，小模型结果有波动。生产路径保留原实现。
+
+### STL 批量写入
+
+逐三角形的二进制记录改由 Rust 成批生成。保留三角形次序、Qt 法向计算、选定单位、浮点范围检查和 STL 记录布局。对于向量算术配置未经识别的 Qt 构建，由 Qt 提供法向量，Rust 写入相同的记录格式。
+
+同一场景中三种实现交替采样 19 轮。计时从 STL 导出入口开始，到文件写入结束。五种单位的输出在每个模型上与起点逐字节一致。
+
+| 模型 | 三角面 | 原版中位数 | Rust 中位数 | 耗时下降 | P95 |
+|---|---:|---:|---:|---:|---:|
+| Arco Yanque | 26,876 | 439.64 ms | 329.20 ms | 25.1% | 519.75 → 404.02 ms |
+| Pileta Fuente Yanque | 77,080 | 1,112.69 ms | 835.82 ms | 24.9% | 1,181.13 → 891.64 ms |
+| Courtyard Pavilion | 420 | 5.19 ms | 3.86 ms | 25.7% | 6.95 → 5.09 ms |
+
+同一 Rust 写入器使用 Qt 提供的法向量时，三个模型的中位数分别为 363.93、974.49 和 4.29 ms。
+
+### Windows 硬件视口基线
+
+上下文回报 `NVIDIA RTX PRO 6000 Blackwell Workstation Edition` 与 `OpenGL 3.3.0 NVIDIA 591.86`。模型打开后的实际视口为 841 × 594。用真实 Qt 事件覆盖旋转、平移、滚轮、悬停和点击，并用移动命令与撤销核对编辑入口。旋转绘制采样 60 次，计时包括 GL 提交和 `glFinish`。悬停表列只计算拾取与吸附处理时间。
+
+| 模型 | 旋转绘制中位数 | 选择悬停中位数 | 画线悬停中位数 | 画线悬停 P95 |
+|---|---:|---:|---:|---:|
+| Arco Yanque | 1.31 ms | 1.32 ms | 7.81 ms | 15.16 ms |
+| Courtyard Pavilion | 0.75 ms | 0.72 ms | 1.99 ms | 4.38 ms |
+
+后续优先复测画线吸附及求交。前者在视口剖析中进入 `InferenceEngine.snap` 与 `compute_snap`；后者在 CPU 剖析中累计 73,794 次面配对测试。求交基线在不同进程中出现了 22,720 与 22,725 条结果，后续 A/B 需在同一个场景实例上固定选择及输入顺序，并比较线段和提交后的拓扑。

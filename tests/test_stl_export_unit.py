@@ -67,6 +67,39 @@ def test_exported_in_mm_and_imported_as_mm_keeps_the_size(tmp_path):
     assert w == pytest.approx(0.015, rel=1e-5)
 
 
+@pytest.mark.parametrize("use_qt_normals", [False, True])
+def test_stl_batches_keep_the_exact_qt_records(tmp_path, monkeypatch, use_qt_normals):
+    from core import _native
+
+    triangles = [
+        (V(-0.0, 0.3, 0.2), V(0.21, -0.4, 0.15), V(0.27, 0.66, 0.09)),
+        (V(-1, -3, 0), V(2, 0, -1), V(3, -1, 5)),
+        (V(0, 0, 0), V(1e-7, 0, 0), V(0, 1e-7, 0)),
+    ]
+    monkeypatch.setattr(stl_format, "iter_triangles", lambda scene: iter(triangles))
+    monkeypatch.setattr(stl_format, "_BATCH_SIZE", 2)
+    if use_qt_normals:
+        monkeypatch.setattr(_native, "qt_hypot", lambda: None)
+
+    path = tmp_path / "batched.stl"
+    stl_format.save_stl(_part(), path, "ft")
+    scale = 1.0 / stl_format.STL_UNITS["ft"]
+    expected = b"".join(
+        struct.pack("<12fH", *stl_format._normal(*tri).toTuple(),
+                    *(c * scale for p in tri for c in p.toTuple()), 0)
+        for tri in triangles
+    )
+    assert path.read_bytes()[80:] == struct.pack("<I", len(triangles)) + expected
+
+
+def test_stl_batch_rejects_scaling_past_float32(tmp_path, monkeypatch):
+    triangles = [(V(3.4e38, 0, 0), V(0, 1, 0), V(0, 0, 1))]
+    monkeypatch.setattr(stl_format, "iter_triangles", lambda scene: iter(triangles))
+
+    with pytest.raises(ValueError, match="outside the supported range"):
+        stl_format.save_stl(_part(), tmp_path / "overflow.stl", "mm")
+
+
 def test_the_menu_asks_and_defaults_to_millimetres(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QDialog
     import views.main_window as mw
