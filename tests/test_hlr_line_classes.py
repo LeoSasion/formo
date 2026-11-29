@@ -110,6 +110,19 @@ def test_section_loops_keep_a_hollow_wall_hollow_and_skip_open_chains():
     assert areas == pytest.approx([4.0, 16.0])              # two rings, no chain
 
 
+def test_section_loops_keep_walk_order_and_source_chord_rows():
+    a, b, c, d = (0., 0., 0.), (2., 0., 0.), (2., 2., 0.), (0., 2., 0.)
+    e, f, g = (4., 0., 0.), (5., 0., 0.), (4., 1., 0.)
+    chords = [(a, b), (c, b), (b, b), (d, c), (a, d), (b, (3., 0., 0.)),
+              (f, e), (e, g), (g, f)]
+    members = []
+    rings = section_loops(chords, members=members)
+
+    assert members == [[0, 1, 3, 4], [6, 7, 8]]
+    np.testing.assert_array_equal(rings[0], [a, b, c, d])
+    np.testing.assert_array_equal(rings[1], [f, e, g])
+
+
 # ---- line classes -------------------------------------------------------------
 
 @pytest.mark.parametrize("qt_projection", [False, True])

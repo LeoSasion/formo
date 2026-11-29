@@ -424,13 +424,17 @@ def _sort_section_data(tags, *columns):
     if tags is None:
         return tags, columns
     tags = np.asarray(tags, dtype=object)
-    groups: dict = {}
-    for row, tag in enumerate(tags):
-        groups.setdefault(tag, []).append(row)
-    if len(groups) < 2:
+    order, _ = require().stable_layer_rows(tags)
+    if order is None:
         return tags, columns
-    order = np.concatenate(list(groups.values()))
     return tags[order], tuple(column[order] for column in columns)
+
+
+def _layer_groups(tags, order, offsets):
+    if order is None:
+        order = np.arange(len(tags))
+    for lo, hi in zip(offsets, offsets[1:]):
+        yield tags[order[lo]], order[lo:hi]
 
 
 def _clip_to_planes(geometry, planes, tags=None):
@@ -485,23 +489,29 @@ def corner_lines(tris, planes):
     return np.concatenate(out) if out else np.empty((0, 2, 3))
 
 
-def _clip_ring(ring, plane):
-    """A closed 3D ring clipped to the kept side of ``plane``
-    (Sutherland–Hodgman); fewer than three points when nothing is left."""
-    n = np.array([plane.normal.x(), plane.normal.y(), plane.normal.z()])
-    c = float(n @ [plane.point.x(), plane.point.y(), plane.point.z()])
-    pts = np.asarray(ring, dtype=np.float64)
-    d = pts @ n - c
-    out = []
-    k = len(pts)
-    for i in range(k):
-        a, b = pts[i], pts[(i + 1) % k]
-        da, db = d[i], d[(i + 1) % k]
-        if da <= 1e-9:
-            out.append(a)
-        if (da > 1e-9) != (db > 1e-9):
-            out.append(a + (b - a) * (da / (da - db)))
-    return np.asarray(out, dtype=np.float64).reshape(-1, 3)
+def _clip_rings(rings, planes):
+    """Clip one plane's rings by the other cuts, keeping their layer order."""
+    if not rings or not planes:
+        return rings
+    points = np.concatenate([ring for ring, _tag in rings])
+    offsets = np.concatenate(([0], np.cumsum([len(ring) for ring, _tag in rings],
+                                             dtype=np.int64)))
+    tags = [tag for _ring, tag in rings]
+    native = require()
+    for plane in planes:
+        n = np.array([plane.normal.x(), plane.normal.y(), plane.normal.z()])
+        c = float(n @ [plane.point.x(), plane.point.y(), plane.point.z()])
+        starts = offsets.tolist()
+        # Preserve NumPy's per-ring projection, including near the cut.
+        distances = np.concatenate([points[lo:hi] @ n - c
+                                    for lo, hi in zip(starts, starts[1:])])
+        points, offsets, kept = native.clip_section_rings(points, offsets, distances)
+        tags = [tags[i] for i in kept.tolist()]
+        if not tags:
+            return []
+    starts = offsets.tolist()
+    return [(points[lo:hi].copy(), tag)
+            for lo, hi, tag in zip(starts, starts[1:], tags)]
 
 
 def section_rings(tris, planes, tags=None) -> list:
@@ -518,23 +528,19 @@ def section_rings(tris, planes, tags=None) -> list:
     out = []
     native = require()
     tags, (tris,) = _sort_section_data(tags, tris)
+    tris = np.ascontiguousarray(tris)
     for i, plane in enumerate(planes):
         _, (chords, rows) = native.clip_section_triangles(
             tris, _section_equation(plane), True)
         if tags is None:
             rings = [(ring, None) for ring in section_loops(chords)]
         else:
-            by_tag: dict = {}
-            for row, tag in enumerate(closing_tags(chords, tags[rows])):
-                by_tag.setdefault(tag, []).append(row)
-            rings = [(ring, tag) for tag, rows in by_tag.items()
-                     for ring in section_loops(chords[rows])]
-        for j, other in enumerate(planes):
-            if j == i or not rings:
-                continue
-            rings = [(r, tag) for r, tag in
-                     ((_clip_ring(r, other), tag) for r, tag in rings)
-                     if len(r) >= 3]
+            ring_tags = np.fromiter(closing_tags(chords, tags[rows]), dtype=object,
+                                    count=len(chords))
+            order, offsets = native.stable_layer_rows(ring_tags)
+            rings = [(ring, tag) for tag, indices in _layer_groups(ring_tags, order, offsets)
+                     for ring in section_loops(chords[indices])]
+        rings = _clip_rings(rings, [other for j, other in enumerate(planes) if j != i])
         if rings:
             out.append((plane, rings))
     return out
@@ -558,80 +564,19 @@ def section_loops(cut_edges, tol: float | None = None,
     rows of ``cut_edges`` it was chained from."""
     if not len(cut_edges):
         return []
-    E = np.asarray(cut_edges, dtype=np.float64).reshape(-1, 2, 3)
+    edges = np.ascontiguousarray(cut_edges, dtype=np.float64).reshape(-1, 2, 3)
     if tol is None:
-        span = float((E.max(axis=(0, 1)) - E.min(axis=(0, 1))).max())
+        span = float((edges.max(axis=(0, 1)) - edges.min(axis=(0, 1))).max())
         tol = max(span * 1e-7, 1e-9)
-    # Endpoints → node ids, merging anything closer than tol (a 3×3×3
-    # neighbourhood of quantised cells, so a point on a cell boundary still
-    # finds its twin on the other side).
-    cells: dict = {}
-    nodes: list = []
-    inv = 1.0 / tol
-
-    def node_of(pt) -> int:
-        cx, cy, cz = (int(math.floor(pt[0] * inv)),
-                      int(math.floor(pt[1] * inv)),
-                      int(math.floor(pt[2] * inv)))
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for dz in (-1, 0, 1):
-                    for i in cells.get((cx + dx, cy + dy, cz + dz), ()):
-                        q = nodes[i]
-                        if (abs(q[0] - pt[0]) <= tol
-                                and abs(q[1] - pt[1]) <= tol
-                                and abs(q[2] - pt[2]) <= tol):
-                            return i
-        nodes.append((float(pt[0]), float(pt[1]), float(pt[2])))
-        cells.setdefault((cx, cy, cz), []).append(len(nodes) - 1)
-        return len(nodes) - 1
-
-    adj: dict = {}
-    chords: list = []
-    rows: list = []                     # chord → its row of cut_edges
-    for k in range(len(E)):
-        a = node_of(E[k, 0])
-        b = node_of(E[k, 1])
-        if a == b:
-            continue                    # a triangle touching the plane at a point
-        idx = len(chords)
-        chords.append((a, b))
-        rows.append(k)
-        adj.setdefault(a, []).append(idx)
-        adj.setdefault(b, []).append(idx)
-    used = [False] * len(chords)
-    loops: list = []
-    for start in range(len(chords)):
-        if used[start]:
-            continue
-        a0, b0 = chords[start]
-        used[start] = True
-        ring = [a0, b0]
-        walked = [start]
-        cur, prev_chord = b0, start
-        closed = False
-        while True:
-            nxt = None
-            for c in adj.get(cur, ()):
-                if c != prev_chord and not used[c]:
-                    nxt = c
-                    break
-            if nxt is None:
-                break
-            used[nxt] = True
-            walked.append(nxt)
-            x, y = chords[nxt]
-            cur = y if x == cur else x
-            prev_chord = nxt
-            if cur == a0:
-                closed = True
-                break
-            ring.append(cur)
-        if closed and len(ring) >= 3:
-            loops.append(np.asarray([nodes[i] for i in ring],
-                                    dtype=np.float64))
-            if members is not None:
-                members.append([rows[c] for c in walked])
+    indices, offsets, chord_rows = require().section_loop_rows(
+        edges, tol, 1.0 / tol, members is not None)
+    cuts = offsets.tolist()
+    points = edges.reshape(-1, 3)
+    loops = []
+    for lo, hi in zip(cuts, cuts[1:]):
+        loops.append(points[indices[lo:hi]])
+        if members is not None:
+            members.append(chord_rows[lo:hi].tolist())
     return loops
 
 
@@ -646,18 +591,19 @@ def closing_tags(cut_edges, cut_tags) -> list:
     together, whatever their layers, and each ring found that way goes to
     the layer most of its outline belongs to."""
     tags = list(cut_tags)
-    if len(set(tags)) < 2:
+    tag_rows = np.fromiter(tags, dtype=object, count=len(tags))
+    order, offsets = require().stable_layer_rows(tag_rows)
+    if len(offsets) <= 2:
         return tags
     E = np.asarray(cut_edges, dtype=np.float64).reshape(-1, 2, 3)
-    by_tag: dict = {}
-    for k, tag in enumerate(tags):
-        by_tag.setdefault(tag, []).append(k)
     loose: list = []
-    for tag, idx in by_tag.items():
+    for _, idx in _layer_groups(tag_rows, order, offsets):
         closed: list = []
         section_loops(E[idx], members=closed)
-        inside = {j for ring in closed for j in ring}
-        loose.extend(k for j, k in enumerate(idx) if j not in inside)
+        remaining = np.ones(len(idx), dtype=bool)
+        for ring in closed:
+            remaining[ring] = False
+        loose.extend(idx[remaining].tolist())
     if not loose or len({tags[k] for k in loose}) < 2:
         return tags
     mixed: list = []
