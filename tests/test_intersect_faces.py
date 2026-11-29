@@ -122,10 +122,14 @@ def test_nearly_parallel_faces_do_not_divide_by_zero():
     assert X.cross(a, b) == []                        # no crossing, no crash
 
 
-def test_the_numpy_box_test_finds_the_same_pairs():
-    """The box test runs in NumPy blocks now; it must pick exactly the
-    pairs the one-by-one ``_boxes_touch`` picked."""
+def test_the_native_box_test_finds_the_same_pairs():
+    """The box index keeps exactly the pairs a scalar box check picks."""
     import random
+
+    def touch(a, b):
+        return all(a.lo[i] <= b.hi[i] + 1e-6 and b.lo[i] <= a.hi[i] + 1e-6
+                   for i in range(3))
+
     rnd = random.Random(3)
     polys = []
     for _ in range(120):
@@ -135,15 +139,15 @@ def test_the_numpy_box_test_finds_the_same_pairs():
             z + rnd.uniform(0.2, 2), RED).mesh.faces) if p is not None]
     lo, hi = X._boxes(polys)
     same = {(i, j) for i in range(len(polys)) for j in range(i + 1, len(polys))
-            if X._boxes_touch(polys[i], polys[j])}
-    assert set(X._touching(lo, hi, lo, hi, same=True)) == same
+            if touch(polys[i], polys[j])}
+    assert set(zip(*X._touching_rows(lo, hi, lo, hi, same=True))) == same
     half = len(polys) // 2
     a, b = polys[:half], polys[half:]
     la, ha = X._boxes(a)
     lb, hb = X._boxes(b)
     cross_pairs = {(i, j) for i in range(len(a)) for j in range(len(b))
-                   if X._boxes_touch(a[i], b[j])}
-    assert set(X._touching(la, ha, lb, hb, same=False)) == cross_pairs
+                   if touch(a[i], b[j])}
+    assert set(zip(*X._touching_rows(la, ha, lb, hb, same=False))) == cross_pairs
 
 
 def test_with_model_and_everything_selected_still_cuts():

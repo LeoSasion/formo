@@ -17,6 +17,7 @@ mod facesview;
 mod gltape;
 mod hlr;
 mod instances;
+mod intersect;
 mod jsondoc;
 mod junction;
 mod occlusion;
@@ -37,6 +38,8 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("SOURCE_HASH", env!("INGETRAZO_SOURCE_HASH"))?;
     m.add_class::<HlrOccluders>()?;
     m.add_function(wrap_pyfunction!(touching_boxes, m)?)?;
+    m.add_function(wrap_pyfunction!(intersect::face_crossings, m)?)?;
+    m.add_function(wrap_pyfunction!(intersect::clip_projected_crossings, m)?)?;
     m.add_class::<junction::JunctionIndex>()?;
     m.add_class::<ParityTris>()?;
     m.add_class::<orientation::OrientationTris>()?;

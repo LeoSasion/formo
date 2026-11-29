@@ -4,12 +4,13 @@
 the pairs the NumPy code gives, in the same order: random boxes of mixed
 sizes, boxes that touch within eps or miss by a hair, a huge pavement under
 the rest, flat boxes, both one list against itself and two lists. Then
-Intersect Faces itself, both ways, on random tilted plates. Skipped when
-the module is not built."""
+Intersect Faces itself with Qt and native vector arithmetic on random
+tilted plates."""
 from __future__ import annotations
 
 import os
 import random
+import struct
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -18,9 +19,6 @@ import pytest  # noqa: E402
 
 import core._native as _native  # noqa: E402
 from core import intersect  # noqa: E402
-
-pytestmark = pytest.mark.skipif(_native.native is None,
-                                reason="native module not built")
 
 EPS = 1e-6
 
@@ -53,33 +51,40 @@ def _random_boxes(rng, n):
     return lo, hi
 
 
-def _pairs(monkeypatch, use_native, *args):
-    monkeypatch.setattr(_native, "native",
-                        _native.available() if use_native else None)
-    return list(intersect._touching(*args))
+def _numpy_pairs(lo_a, hi_a, lo_b, hi_b, same):
+    overlaps = np.all((lo_a[:, None] <= hi_b[None, :] + EPS)
+                      & (lo_b[None, :] <= hi_a[:, None] + EPS), axis=2)
+    if same:
+        overlaps &= np.arange(len(lo_b)) > np.arange(len(lo_a))[:, None]
+    i, j = np.nonzero(overlaps)
+    return list(zip(i.tolist(), j.tolist()))
+
+
+def _native_pairs(*args):
+    i, j = intersect._touching_rows(*args)
+    return list(zip(i.tolist(), j.tolist()))
 
 
 @pytest.mark.parametrize("seed", range(8))
-def test_same_pairs_as_numpy(monkeypatch, seed):
+def test_same_pairs_as_numpy(seed):
     rng = random.Random(seed)
     lo_a, hi_a = _random_boxes(rng, rng.randrange(1, 900))
     lo_b, hi_b = _random_boxes(rng, rng.randrange(1, 900))
     for args in ((lo_a, hi_a, lo_a, hi_a, True),
                  (lo_a, hi_a, lo_b, hi_b, False)):
-        want = _pairs(monkeypatch, False, *args)
-        got = _pairs(monkeypatch, True, *args)
+        want = _numpy_pairs(*args)
+        got = _native_pairs(*args)
         assert got == want
     assert want, "the scene should have touching boxes"
 
 
-def test_one_box_and_empty(monkeypatch):
+def test_one_box_and_empty():
     lo = np.zeros((1, 3))
     hi = np.ones((1, 3))
     empty = np.zeros((0, 3))
     for args in ((lo, hi, lo, hi, True), (lo, hi, lo, hi, False),
                  (lo, hi, empty, empty, False)):
-        assert _pairs(monkeypatch, True, *args) == \
-            _pairs(monkeypatch, False, *args)
+        assert _native_pairs(*args) == _numpy_pairs(*args)
 
 
 def _plates(rng, n):
@@ -88,7 +93,7 @@ def _plates(rng, n):
 
     from core.scene import Scene
     scene = Scene()
-    for _ in range(n):
+    for i in range(n):
         m = QMatrix4x4()
         m.translate(*(rng.uniform(-3, 3) for _ in range(3)))
         m.rotate(rng.uniform(0, 360), rng.random(), rng.random(),
@@ -96,8 +101,12 @@ def _plates(rng, n):
         w, d = rng.uniform(0.5, 3), rng.uniform(0.5, 3)
         pts = [m.map(QVector3D(x, y, 0)) for x, y in
                ((0, 0), (w, 0), (w, d), (0, d))]
+        holes = None
+        if i % 4 == 0:
+            holes = [[m.map(QVector3D(x * w, y * d, 0)) for x, y in
+                      ((0.25, 0.25), (0.25, 0.75), (0.75, 0.75), (0.75, 0.25))]]
         try:
-            scene.mesh.add_face(pts)
+            scene.mesh.add_face(pts, holes)
         except ValueError:
             pass
     return scene
@@ -108,17 +117,17 @@ def test_intersect_faces_same_segments(monkeypatch, seed):
     from core.intersect import WITH_SELECTION, segments_for
     scene = _plates(random.Random(100 + seed), 40)
     scene.selection.update(scene.mesh.faces)
-    out = []
-    for use in (False, True):
-        monkeypatch.setattr(_native, "native",
-                            _native.available() if use else None)
-        out.append([(p.toTuple(), q.toTuple())
-                    for p, q in segments_for(scene, WITH_SELECTION)])
-    assert out[0] == out[1]
-    assert out[0], "random plates should cross somewhere"
+    def signature():
+        return [struct.pack("<6f", *p.toTuple(), *q.toTuple())
+                for p, q in segments_for(scene, WITH_SELECTION)]
+
+    expected = signature()
+    monkeypatch.setattr(_native, "qt_hypot", lambda: None)
+    assert signature() == expected
+    assert expected, "random plates should cross somewhere"
 
 
-def test_boxes_on_cell_borders_and_a_giant(monkeypatch):
+def test_boxes_on_cell_borders_and_a_giant():
     """Unit boxes on an integer lattice that stop half an eps short of the
     next one (they touch only through eps, across a cell border of the
     grid), plus one box far bigger than the grid's cell budget."""
@@ -136,5 +145,4 @@ def test_boxes_on_cell_borders_and_a_giant(monkeypatch):
         small_lo, small_hi = lattice[0] + 0.25, lattice[1] - 0.25
         for args in ((lo, hi, lo, hi, True), (lo, hi, lo, hi, False),
                      (small_lo, small_hi, lo, hi, False)):
-            want = _pairs(monkeypatch, False, *args)
-            assert _pairs(monkeypatch, True, *args) == want
+            assert _native_pairs(*args) == _numpy_pairs(*args)
