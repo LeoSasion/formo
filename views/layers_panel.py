@@ -3047,7 +3047,7 @@ class LayersPanel(QWidget):
         self.color_by_layer.blockSignals(False)
         self._updating = False
         self._drawn_signature = self._signature()
-        self._count_timer.start(300)
+        self._schedule_counts()
         self._tell_order()
 
     def display_outline(self) -> list:
@@ -3367,7 +3367,23 @@ class LayersPanel(QWidget):
         item.setData(COL_COUNT, Qt.UserRole + 1, n)
         item.setTextAlignment(COL_COUNT, Qt.AlignRight | Qt.AlignVCenter)
 
+    def _needs_counts(self) -> bool:
+        return self._sort[0] == COL_COUNT or not self.tree.isColumnHidden(COL_COUNT)
+
+    def _schedule_counts(self) -> None:
+        if self._needs_counts():
+            self._count_timer.start(300)
+        else:
+            self._count_timer.stop()
+            self._count_timer._waiting_since = None
+
     def _counts_when_still(self) -> None:
+        if not self._needs_counts():
+            return
+        if getattr(self._window, "_open_in_progress", False):
+            # The progress bar pumps events while the document is incomplete.
+            self._schedule_counts()
+            return
         from views.viewport import wait_for_still_view
         if wait_for_still_view(getattr(self._window, "viewport", None),
                                self._count_timer):
@@ -3387,6 +3403,9 @@ class LayersPanel(QWidget):
             if kind == KIND_LAYER:
                 self._set_count(it, counts.get(name, 0))
         self._updating = False
+        if self._sort[0] == COL_COUNT:
+            self.tree.sortItems(*self._sort)
+            self._tell_order()
 
     def _all_items(self):
         """Every row, folders inside folders included, depth first."""
@@ -5338,7 +5357,7 @@ class LayersPanel(QWidget):
             self._mark_selection()
             self._apply_filter()
             if self._scene().content_version != self._counted_version:
-                self._count_timer.start(300)
+                self._schedule_counts()
             return
         self.refresh()
 
