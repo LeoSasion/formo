@@ -2882,7 +2882,7 @@ class MainWindow(QMainWindow):
         # window opened with — the layout is saved on closing, so a tray
         # left wide opened wide, and «restoring» to that changed nothing.
         self._give_tray_factory_width()
-        QTimer.singleShot(0, self, self._style_dock_tabs)
+        self._schedule_dock_tabs()
         QTimer.singleShot(0, self, self._place_sidebar_handle)
 
     def _fill_panels_menu(self, menu, area=None) -> None:
@@ -3255,7 +3255,7 @@ class MainWindow(QMainWindow):
         btn.clicked.connect(lambda: act.setChecked(not act.isChecked()))
         self._left_handle = btn
         from PySide6.QtCore import QTimer
-        QTimer.singleShot(0, self, self._style_dock_tabs)
+        self._schedule_dock_tabs()
         QTimer.singleShot(0, self, self._place_sidebar_handle)
 
     def dock_tabs_vertical(self) -> bool:
@@ -3385,14 +3385,25 @@ class MainWindow(QMainWindow):
         return [tb for tb in self.findChildren(QTabBar)
                 if tb.parent() in hosts]
 
+    def _schedule_dock_tabs(self, *_args) -> None:
+        """Style the bars once after a burst of Qt layout changes."""
+        if self.__dict__.get("_dock_tabs_due", False):
+            return
+        self._dock_tabs_due = True
+
+        def refresh():
+            self._dock_tabs_due = False
+            self._style_dock_tabs()
+
+        QTimer.singleShot(0, self, refresh)
+
     def _style_dock_tabs(self) -> None:
         """Icons only (the name is the tooltip and heads the panel), scroll
         arrows when even so they do not fit. Qt makes a tab bar per tabbed
         group as they form, so this runs again as children come; each bar
         is watched once (drags out of it, drops on it)."""
         from shiboken6 import isValid
-        # This runs hundreds of times while the window is built (for every
-        # child that comes): the icons once, when it settles.
+        # Qt copies titles as tab bars settle, so sync the icons afterwards.
         if not getattr(self, "_tab_icons_due", False):
             self._tab_icons_due = True
             QTimer.singleShot(0, self, self._settle_tab_icons)
@@ -3420,10 +3431,9 @@ class MainWindow(QMainWindow):
         for d in self._sidebar_docks():
             if d.property("ingetrazo_titles") is None:
                 d.setProperty("ingetrazo_titles", True)
-                bump = lambda *_a: QTimer.singleShot(0, self, self._style_dock_tabs)
-                d.visibilityChanged.connect(bump)
-                d.dockLocationChanged.connect(bump)
-                d.windowIconChanged.connect(bump)
+                d.visibilityChanged.connect(self._schedule_dock_tabs)
+                d.dockLocationChanged.connect(self._schedule_dock_tabs)
+                d.windowIconChanged.connect(self._schedule_dock_tabs)
             # Its name on top. Tabbed with others, Qt's tab bar holds its
             # tab; alone on its side, its own tab goes beside the name.
             alone = not any(not o.isHidden()
@@ -3726,7 +3736,7 @@ class MainWindow(QMainWindow):
             act.blockSignals(True)
             act.setChecked(True)
             act.blockSignals(False)
-        QTimer.singleShot(0, self, self._style_dock_tabs)
+        self._schedule_dock_tabs()
         QTimer.singleShot(0, self, self._place_sidebar_handle)
 
     def _set_left_sidebar_visible(self, on: bool) -> None:
@@ -3757,7 +3767,7 @@ class MainWindow(QMainWindow):
         t = event.type()
         if obj is self or obj is self.__dict__.get("_panels_float"):
             if t == QEvent.ChildAdded:
-                QTimer.singleShot(0, self, self._style_dock_tabs)
+                self._schedule_dock_tabs()
             return False
         is_bar = bool(obj.property("ingetrazo_watched")) \
             if hasattr(obj, "property") else False
@@ -3942,7 +3952,7 @@ class MainWindow(QMainWindow):
             st.setValue("ui/panels_floating", "0")
             if win is not None:
                 win.hide()
-        QTimer.singleShot(0, self, self._style_dock_tabs)
+        self._schedule_dock_tabs()
         QTimer.singleShot(0, self, self._place_sidebar_handle)
 
     def _float_docks(self, docks, front) -> None:
@@ -4061,7 +4071,7 @@ class MainWindow(QMainWindow):
             return
         front = trays.get(str(st.value("ui/panels_float_front", "")))
         self._float_docks(docks, front if front in docks else docks[0])
-        QTimer.singleShot(0, self, self._style_dock_tabs)
+        self._schedule_dock_tabs()
         QTimer.singleShot(0, self, self._place_sidebar_handle)
 
     def _dock_panels_for_saving(self) -> None:
@@ -8728,7 +8738,7 @@ class MainWindow(QMainWindow):
         dock.setFeatures(QDockWidget.DockWidgetMovable)
         dock.show()
         dock.raise_()
-        QTimer.singleShot(0, self, self._style_dock_tabs)
+        self._schedule_dock_tabs()
 
     def hide_photo_dock(self) -> None:
         """The editing ended: the tab goes, and the one that was in front
@@ -8742,7 +8752,7 @@ class MainWindow(QMainWindow):
         self._photo_dock_prev = None
         if prev is not None and not prev.isHidden():
             prev.raise_()
-        QTimer.singleShot(0, self, self._style_dock_tabs)
+        self._schedule_dock_tabs()
 
     def edit_photo_lines(self, view=None):
         """Lay the lines of the photo scene ``view`` — by default the one

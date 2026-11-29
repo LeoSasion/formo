@@ -42,6 +42,26 @@ def test_tray_tabs_sit_on_top_with_their_whole_names():
     _close(win)
 
 
+def test_dock_tab_style_updates_coalesce(monkeypatch):
+    win = _window()
+    dock = win.bim_tray
+    calls = []
+    monkeypatch.setattr(win, "_style_dock_tabs", lambda: calls.append(None))
+    try:
+        dock.visibilityChanged.emit(True)
+        dock.dockLocationChanged.emit(win.dockWidgetArea(dock))
+        dock.windowIconChanged.emit(dock.windowIcon())
+        assert len(calls) == 0
+        _app.processEvents()
+        assert len(calls) == 1
+
+        dock.visibilityChanged.emit(False)
+        _app.processEvents()
+        assert len(calls) == 2
+    finally:
+        _close(win)
+
+
 def test_a_tray_moves_to_the_left_and_back():
     win = _window()
     dock = win.bim_tray
