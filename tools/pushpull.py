@@ -3556,14 +3556,13 @@ class PushPullTool(Tool):
             return best
 
         by_low: dict = {}
-        indexed: set = set()
+        live = None
 
-        def users_own(added, before, fresh):
+        def users_own(added, before, fresh, unindexed):
             """The faces of ``added`` with the shape of a face of
             ``before`` that is not fresh: the user's own, handed back."""
-            for f in before - indexed:
+            for f in unindexed:
                 by_low.setdefault(low(f), []).append(f)
-                indexed.add(f)
             out = set()
             for g in added:
                 sg = None
@@ -3600,10 +3599,15 @@ class PushPullTool(Tool):
             changed = False
             for key in sorted(planes):
                 origin, plane_n = planes[key]
-                before_faces = set(mesh.faces)
+                if live is None:
+                    live = set(mesh.faces)
+                    # Later planes only need to index the previous rebuild's additions.
+                    unindexed = live
+                removed, added = set(), set()
                 if apply_rebuild(mesh, origin, plane_n, fresh, keep_mode,
                                  removing, op=op_rims, cache=cache,
-                                 keep_edges=keep_edges):
+                                 keep_edges=keep_edges, removed=removed,
+                                 added=added):
                     changed = True
                     # A rebuild replaces every face of the plane, so the
                     # user's own faces there come back as new objects. One
@@ -3611,11 +3615,13 @@ class PushPullTool(Tool):
                     # op's: counted as fresh, the next round read a free
                     # sheet (a triangle drawn on the ground beside the
                     # solid) as op debris and deleted it (#552).
-                    added = set(mesh.faces) - before_faces
-                    fresh |= added - users_own(added, before_faces, fresh)
+                    fresh |= added - users_own(added, live, fresh, unindexed)
+                    live.difference_update(removed)
+                    live.update(added)
+                    unindexed = added
             if not changed:
                 break
-            fresh = {f for f in fresh if f in mesh.faces}
+            fresh = {f for f in fresh if f in live}
         # The dissolved seams can leave redundant collinear vertices on the
         # rebuilt faces' borders (the old cap ring's corners); one more
         # connectivity pass collapses them. No merge — rebuild already did.
