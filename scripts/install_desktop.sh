@@ -53,7 +53,7 @@ sed "s|^Exec=.*|Exec=$ROOT/venv/bin/python $ROOT/main.py %f|" \
 for size in "${APP_SIZES[@]}"; do
   dir="$ICONS_HICOLOR/${size}x${size}/apps"
   mkdir -p "$dir"
-  cp "$ROOT/resources/icons/ingetrazo_${size}.png" "$dir/formo.png"
+  cp "$ROOT/resources/icons/formo_${size}.png" "$dir/formo.png"
 done
 # The scalable SVG too, since 2026-08-07 there is one: a theme that prefers
 # scalable gets it crisp at any size the shell asks for, instead of upscaling

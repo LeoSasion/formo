@@ -514,39 +514,23 @@ def hatch_swatch(key, w: int, h: int, ink: QColor | None = None,
 
 def any_colour_chip(w: int, h: int, colour: QColor | None = None,
                     dpr: float = 1.0, strokes: bool = False) -> QPixmap:
-    """The «Other colour…» chip, the size and frame of :func:`colour_chip`:
-    every hue across it, lighter at the top — or, once a colour is picked,
-    that colour (as strokes for an ink) with a corner of hues left to say
-    it can be changed."""
-    from PySide6.QtGui import QLinearGradient, QPolygonF
-    base = colour_chip(w, h, colour, dpr, strokes=strokes) \
-        if colour is not None else None
-    img = QImage(int(w * dpr), int(h * dpr), QImage.Format_ARGB32_Premultiplied)
-    img.setDevicePixelRatio(dpr)
-    img.fill(QColor(255, 255, 255))
-    p = QPainter(img)
-    p.setRenderHint(QPainter.Antialiasing)
-    hues = QLinearGradient(0, 0, w, 0)
-    for i in range(7):
-        hues.setColorAt(i / 6.0, QColor.fromHsvF((i % 6) / 6.0, 0.8, 0.95))
-    if base is not None:
-        p.drawPixmap(0, 0, base)
-        corner = QPolygonF([QPointF(w * 0.55, h), QPointF(w, h),
-                            QPointF(w, h * 0.35)])
-        p.setPen(Qt.NoPen)
-        p.setBrush(QBrush(hues))
-        p.drawPolygon(corner)
+    """Custom colour entry, retaining the actual picked ink or paper colour."""
+    from views.glyphs import draw
+    from views.icons import _ink
+    pm = QPixmap(round(w * dpr), round(h * dpr))
+    pm.setDevicePixelRatio(dpr)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    if colour is not None:
+        p.drawPixmap(0, 0, colour_chip(w, h, colour, dpr, strokes=strokes))
+        side = min(w, h) * .60
+        rect = QRectF(w - side, h - side, side, side)
+        p.fillRect(rect, QColor("white"))
     else:
-        p.fillRect(QRectF(0, 0, w, h), QBrush(hues))
-        fade = QLinearGradient(0, 0, 0, h)
-        fade.setColorAt(0.0, QColor(255, 255, 255, 170))
-        fade.setColorAt(0.6, QColor(255, 255, 255, 0))
-        p.fillRect(QRectF(0, 0, w, h), QBrush(fade))
-    p.setPen(QPen(QColor(70, 76, 86), 1.0))
-    p.setBrush(Qt.NoBrush)
-    p.drawRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0))
+        rect = QRectF(0, 0, w, h)
+    draw(p, "swatch_other", rect, _ink(), small=min(w,h) <= 16)
     p.end()
-    return QPixmap.fromImage(img)
+    return pm
 
 
 def colour_chip(w: int, h: int, colour: QColor | None, dpr: float = 1.0,

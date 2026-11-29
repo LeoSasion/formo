@@ -25,6 +25,7 @@ style that, for the one press the strip passes on, calls the whole bar
 the grip; drawn, the grip stays where it was."""
 from __future__ import annotations
 
+from views.icons import tool_icon
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel,
@@ -72,7 +73,7 @@ class _TitleStrip(QWidget):
         btn.setObjectName("float_close_button")
         # «×» (Latin-1), not «✕» (Dingbats): every font has it, and a
         # character no font has sends Qt hunting for one (#658).
-        btn.setText("×")
+        btn.setIcon(tool_icon("window_close"))
         btn.setToolTip(tr("Close this toolbar"))
         btn.setAutoRaise(True)
         btn.setFocusPolicy(Qt.NoFocus)

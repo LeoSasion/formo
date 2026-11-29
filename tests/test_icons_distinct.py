@@ -24,8 +24,9 @@ def _pixels(icon):
 def test_every_tool_key_returns_a_drawn_icon(app):
     from views import icons
 
-    assert icons._DRAW, "no icons registered"
-    for key in icons._DRAW:
+    from views import glyphs
+    assert glyphs.GLYPHS, "no icons registered"
+    for key in glyphs.GLYPHS.keys() | glyphs.ALIASES.keys():
         icon = icons.tool_icon(key)
         assert not icon.isNull(), key
         assert any(_pixels(icon)), f"{key} draws nothing"
@@ -44,7 +45,8 @@ def test_the_standard_views_are_all_different(app):
 def test_the_solid_tools_are_all_different(app):
     from views import icons
 
-    keys = list(icons._SOLID_ICONS)
+    keys = ("outer_shell", "solid_union", "solid_trim", "solid_split",
+            "solid_intersect", "solid_subtract")
     assert len(keys) == 6
     drawn = {key: _pixels(icons.tool_icon(key)) for key in keys}
     assert len(set(drawn.values())) == len(keys)

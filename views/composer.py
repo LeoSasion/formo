@@ -18,6 +18,8 @@ import math
 import re
 from typing import Optional
 
+from views.icons import tool_icon
+from views.icons import platform_cursor
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import (QBrush, QColor, QFont, QImage, QKeySequence,
                            QPageLayout, QPageSize, QPainter, QPalette,
@@ -3025,8 +3027,8 @@ class GuideItem(QGraphicsLineItem):
             self.setFlag(QGraphicsItem.ItemIsSelectable, True)
             self.setFlag(QGraphicsItem.ItemSendsGeometryChanges, True)
             self.setAcceptHoverEvents(True)
-            self.setCursor(Qt.SizeHorCursor if axis == "v"
-                           else Qt.SizeVerCursor)
+            self.setCursor(platform_cursor(Qt.SizeHorCursor if axis == "v"
+                           else Qt.SizeVerCursor))
         self.setPos(self.mm if axis == "v" else 0.0,
                     self.mm if axis == "h" else 0.0)
 
@@ -3367,7 +3369,7 @@ class _SheetItem(QGraphicsItem):
     def hoverMoveEvent(self, event) -> None:
         if (not getattr(self.model, "locked", False)
                 and self._on_resize_handle(event.pos())):
-            self.setCursor(Qt.SizeFDiagCursor)
+            self.setCursor(platform_cursor(Qt.SizeFDiagCursor))
         else:
             self.unsetCursor()
         super().hoverMoveEvent(event)
@@ -3401,7 +3403,6 @@ class _SheetItem(QGraphicsItem):
         arrange = menu.addMenu(tr("Arrange"))
         n_sel = len(self.composer._selected_sheet_items())
         arrange_slots: dict = {}
-        from views.icons import tool_icon
         arrange.setToolTipsVisible(True)
         for icon, label, tip, slot in self.composer._arrange_entries()[:8]:
             act = arrange.addAction(tool_icon(icon), label)
@@ -3908,9 +3909,9 @@ class EtiquetaCanvasItem(_SheetItem):
     def hoverMoveEvent(self, event) -> None:
         locked = getattr(self.model, "locked", False)
         if not locked and self._on_anchor_handle(event.pos()):
-            self.setCursor(Qt.CrossCursor)
+            self.setCursor(platform_cursor(Qt.CrossCursor))
         elif not locked and self._on_resize_handle(event.pos()):
-            self.setCursor(Qt.SizeHorCursor)     # width only: height follows the text
+            self.setCursor(platform_cursor(Qt.SizeHorCursor))     # width only: height follows the text
         else:
             self.unsetCursor()
         super(_SheetItem, self).hoverMoveEvent(event)
@@ -4079,7 +4080,7 @@ class LlamadaCanvasItem(_SheetItem):
     def hoverMoveEvent(self, event) -> None:
         if not getattr(self.model, "locked", False) and \
                 self._on_bubble(event.pos()):
-            self.setCursor(Qt.CrossCursor)
+            self.setCursor(platform_cursor(Qt.CrossCursor))
             QGraphicsItem.hoverMoveEvent(self, event)
             return
         super().hoverMoveEvent(event)
@@ -4257,7 +4258,7 @@ class CotaAngularCanvasItem(_SheetItem):
     def hoverMoveEvent(self, event) -> None:
         if not getattr(self.model, "locked", False) and \
                 self._on_radius_handle(event.pos()):
-            self.setCursor(Qt.SizeAllCursor)
+            self.setCursor(platform_cursor(Qt.SizeAllCursor))
         else:
             self.unsetCursor()
         super(_SheetItem, self).hoverMoveEvent(event)
@@ -4357,7 +4358,7 @@ class CotaRadialCanvasItem(_SheetItem):
     def hoverMoveEvent(self, event) -> None:
         if not getattr(self.model, "locked", False) and \
                 self._on_arc_handle(event.pos()):
-            self.setCursor(Qt.SizeAllCursor)
+            self.setCursor(platform_cursor(Qt.SizeAllCursor))
         else:
             self.unsetCursor()
         super(_SheetItem, self).hoverMoveEvent(event)
@@ -4429,7 +4430,7 @@ class CotaCanvasItem(_SheetItem):
                 self._on_sep_handle(event.pos())
                 or self._on_resize_handle(event.pos())
                 or self._label_path().contains(event.pos())):
-            self.setCursor(Qt.SizeAllCursor)
+            self.setCursor(platform_cursor(Qt.SizeAllCursor))
         else:
             self.unsetCursor()
         super(_SheetItem, self).hoverMoveEvent(event)
@@ -5193,7 +5194,7 @@ class ComposerCanvasView(QGraphicsView):
                 event.button() == Qt.LeftButton and mode == "pan"):
             # Pan the sheet: the middle button anywhere, or the Pan tool.
             self._pan_last = event.position().toPoint()
-            self.viewport().setCursor(Qt.ClosedHandCursor)
+            self.viewport().setCursor(platform_cursor(Qt.ClosedHandCursor))
             event.accept()
             return
         if mode == "zoom" and event.button() == Qt.LeftButton:
@@ -5946,7 +5947,7 @@ class ComposerCanvasView(QGraphicsView):
         always the Select»): once the pointer has crossed an item with a
         cursor of its own, QGraphicsView hands the viewport an explicit
         cursor of its own, and from then on the view's never shows."""
-        self.viewport().setCursor(self.tool_cursor())
+        self.viewport().setCursor(platform_cursor(self.tool_cursor()))
 
     def _end_pan(self) -> None:
         """Stop panning and give the cursor back to the armed tool."""
@@ -6965,7 +6966,6 @@ class ComposerWindow(QMainWindow):
     def _build_tools_toolbar(self) -> None:
         from PySide6.QtGui import QAction, QActionGroup
         from PySide6.QtWidgets import QToolBar
-        from views.icons import tool_icon
         tb = QToolBar(tr("Composer tools"), self)
         tb.toggleViewAction().setStatusTip(tr("Show or hide this toolbar."))
         tb.setObjectName("composer_tools")
@@ -7717,7 +7717,6 @@ class ComposerWindow(QMainWindow):
         image, print preview."""
         from PySide6.QtGui import QAction
         from PySide6.QtWidgets import QToolBar
-        from views.icons import tool_icon
         tb = QToolBar(tr("Sheet"), self)
         tb.toggleViewAction().setStatusTip(tr("Show or hide this toolbar."))
         tb.setObjectName("sheet_toolbar")
@@ -8256,7 +8255,7 @@ class ComposerWindow(QMainWindow):
         form.addRow(self.ley_rows)
         bar = QHBoxLayout()
         self.ley_add_btn = QToolButton()
-        self.ley_add_btn.setText("+")
+        self.ley_add_btn.setIcon(tool_icon("plus"))
         self.ley_add_btn.setToolTip(tr("Add a row"))
         self.ley_add_menu = QMenu(self.ley_add_btn)
         self.ley_add_menu.aboutToShow.connect(self._fill_ley_add_menu)
@@ -11121,7 +11120,6 @@ class ComposerWindow(QMainWindow):
         tb.toggleViewAction().setStatusTip(tr("Show or hide this toolbar."))
         tb.setObjectName("arrange_toolbar")
         tb.setIconSize(QSize(toolbar_icon_px(), toolbar_icon_px()))
-        from views.icons import tool_icon
         for icon, label, tip, slot in self._arrange_entries():
             act = QAction(tool_icon(icon), label, self)
             act.setProperty("icon_key", icon)
@@ -15378,7 +15376,7 @@ class ComposerWindow(QMainWindow):
             hold=self._window.viewport)
         if not ok:
             return
-        QApplication.setOverrideCursor(Qt.WaitCursor)
+        QApplication.setOverrideCursor(platform_cursor(Qt.WaitCursor))
         try:
             with faces_progress(self, self._window.viewport):
                 self.export_frame_svg(frame, path, faces=opts, paper=paper,
@@ -15950,7 +15948,6 @@ class ComposerWindow(QMainWindow):
                 other.removeTab(j)
         i = tabs.count() if index is None else max(0, min(index,
                                                           tabs.count()))
-        from views.icons import tool_icon
         icon_key = _PanelTabs.PAGE_ICONS.get(key)
         title = self._page_titles[key]
         if icon_key:
@@ -16047,7 +16044,6 @@ class ComposerWindow(QMainWindow):
         """Ctrl+F6 / the left handle: the left panel folds away and back,
         remembered — as the right one does with Ctrl+F5."""
         from PySide6.QtCore import QSettings
-        from views.icons import tool_icon
         if on:
             self._left_panel.show()
         else:
@@ -16065,7 +16061,6 @@ class ComposerWindow(QMainWindow):
 
     def _set_sidebar_visible(self, on: bool) -> None:
         from PySide6.QtCore import QSettings
-        from views.icons import tool_icon
         panel = self._panel
         if on:
             panel.show()
@@ -16088,7 +16083,6 @@ class ComposerWindow(QMainWindow):
         «en composiciones implementa ese mismo botón»)."""
         from PySide6.QtCore import QSize
         from PySide6.QtWidgets import QToolButton
-        from views.icons import tool_icon
         btn = QToolButton(self)
         btn.setObjectName("sidebar_handle")
         btn.setFixedSize(14, 56)
@@ -16096,7 +16090,7 @@ class ComposerWindow(QMainWindow):
         btn.setIcon(tool_icon("side_collapse"))
         btn.setProperty("icon_key", "side_collapse")
         btn.setToolTip(self._act_sidebar.toolTip())
-        btn.setCursor(Qt.PointingHandCursor)
+        btn.setCursor(platform_cursor(Qt.PointingHandCursor))
         btn.setAutoRaise(True)
         from views.theme import style as theme_style
         theme_style(btn,             # {accent_rgb}: Preferences ▸ Accent colour
@@ -16117,7 +16111,7 @@ class ComposerWindow(QMainWindow):
         left.setIcon(tool_icon(key))
         left.setProperty("icon_key", key)
         left.setToolTip(self._act_views.toolTip())
-        left.setCursor(Qt.PointingHandCursor)
+        left.setCursor(platform_cursor(Qt.PointingHandCursor))
         left.setAutoRaise(True)
         left.setStyleSheet(btn.styleSheet())
         left.clicked.connect(
@@ -16203,7 +16197,7 @@ class ComposerWindow(QMainWindow):
         btn.setObjectName("clean_screen_exit")
         btn.setText("✕  " + tr("Exit clean screen"))
         btn.setToolTip(tr("Back to the workspace (Ctrl+0)"))
-        btn.setCursor(Qt.PointingHandCursor)
+        btn.setCursor(platform_cursor(Qt.PointingHandCursor))
         btn.setAutoRaise(True)
         from views.theme import style as theme_style
         theme_style(btn,

@@ -800,6 +800,7 @@ def test_an_image_draws_its_border_only_while_selected():
                               entity_visible=lambda e: True),
         _clip_segment_front=lambda a, b: (a, b),
         _world_to_pixel=lambda p: (p.x(), p.y()))
+    vp._view_style = Viewport._view_style.__get__(vp)
     vp._modeling_color = Viewport._modeling_color.__get__(vp)
     Viewport._draw_image_outlines(vp, painter)
     assert lines == []                     # nothing selected: no border

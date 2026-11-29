@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 from core.branding import APP_NAME, COPYRIGHT_NOTICE
 from core.i18n import tr
 from core.paths import app_root
+from views.ui_fonts import BRAND
 
 def _DIR() -> str:  # noqa: N802
     """A paragraph's direction attribute: rich text picks each paragraph's
@@ -123,7 +124,7 @@ class AboutDialog(QDialog):
         from core.update_check import RELEASES_PAGE
         news_text = tr("What's New")
         news = f" · <a href='{RELEASES_PAGE}'>{news_text}</a>"
-        para(f"<b style='font-size:15px'>{APP_NAME}</b> "
+        para(f'<span style="font-family: \'{BRAND}\'; font-size:15px; font-weight:400">{APP_NAME}</span> '
              f"{tr('Version')} {version}{news}{gl}<br>"
              f"{tr('Free 3D modeler for architecture, engineering and 3D design.')}")
         license_url = QUrl.fromLocalFile(str(app_root() / "LICENSE")).toString()

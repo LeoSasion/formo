@@ -333,5 +333,5 @@ def test_change_date_and_time_drops_the_shadows_panel(window, monkeypatch):
                         lambda self: opened.append(self.menu()))
     _panel(window)._open_shadows()
     assert len(opened) == 1
-    assert window.shadows_panel in [a.defaultWidget() for a in opened[0].actions()
-                                    if hasattr(a, "defaultWidget")]
+    assert any(a.defaultWidget().isAncestorOf(window.shadows_panel)
+               for a in opened[0].actions() if hasattr(a, "defaultWidget"))

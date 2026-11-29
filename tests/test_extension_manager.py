@@ -6,6 +6,7 @@ import io
 import json
 import threading
 import zipfile
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QBuffer, QEventLoop, QIODevice, QObject, QTimer, Signal
@@ -21,7 +22,6 @@ from PySide6.QtWidgets import (
 
 from core import extension_manager as manager
 from core.extensions import discover_plugins
-from views.theme import dark_palette
 
 
 TOOL_SOURCE = """
@@ -58,6 +58,11 @@ def _stub_catalog(monkeypatch, module, extensions, reviewed=None):
     monkeypatch.setattr(module, "load_cached_catalog", lambda: snapshot)
     monkeypatch.setattr(module, "refresh_catalog", lambda: snapshot)
     monkeypatch.setattr(module, "load_extension_sources", lambda: [])
+    # Run the in-memory catalog on the next Qt event turn. The UI still
+    # receives the queued completion without depending on the global pool.
+    queue = SimpleNamespace(start=lambda task: QTimer.singleShot(0, task.run))
+    monkeypatch.setattr(module, "QThreadPool",
+                        SimpleNamespace(globalInstance=lambda: queue))
     if hasattr(module, "bundled_extensions"):
         # Only the catalog under test: the extensions shipped with the app
         # have their own test (test_extension_manager_hand_installed.py).
@@ -1300,7 +1305,7 @@ def test_extension_views_use_two_columns_and_16_by_10_previews(
         app.processEvents()
 
 
-def test_extension_manager_styles_follow_dark_palette(tmp_path, monkeypatch):
+def test_extension_manager_styles_follow_dark_palette(tmp_path, monkeypatch, dark_surface_palette):
     app = QApplication.instance() or QApplication([])
     original_palette = app.palette()
     extension = _extension(TOOL_SOURCE.encode())
@@ -1308,7 +1313,7 @@ def test_extension_manager_styles_follow_dark_palette(tmp_path, monkeypatch):
     _stub_catalog(monkeypatch, dialog_module, [extension])
     monkeypatch.setattr(manager, "user_plugins_dir", lambda: tmp_path)
     try:
-        app.setPalette(dark_palette())
+        app.setPalette(dark_surface_palette)
         dialog = dialog_module.ExtensionManagerDialog()
         try:
             _wait_for_catalog(dialog, app)

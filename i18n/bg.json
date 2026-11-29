@@ -3133,6 +3133,7 @@
  "Red": "Червено",
  "Purple": "Лилаво",
  "Yellow": "Жълто",
+ "Accent for active tools, scene tabs and the default selection in the 3D view. «Same as the system» uses the desktop's accent colour. Applies when you confirm.": "Акцентен цвят за активните инструменти, разделите на сцените и стандартната селекция в 3D изгледа. „Като системата“ използва акцентния цвят на работния плот. Прилага се при потвърждение.",
  "Colour of the details of the icons and of the toolbar buttons under the mouse. «Same as the system» uses the desktop's accent colour. The selection in the 3D view stays orange. Applies at once.": "Цвят на детайлите в иконите и на бутоните в лентите с инструменти при посочване с мишката. „Като системния“ използва акцентния цвят на работната среда. Избраните обекти в 3D изгледа остават оранжеви. Прилага се незабавно.",
  "Export STL": "Експортиране в STL",
  "Unit of the STL file (3D printing programs expect millimetres)": "Мерна единица на STL файла (програмите за 3D печат очакват милиметри)",

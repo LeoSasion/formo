@@ -143,14 +143,62 @@ class PreferencesDialog(QDialog):
         self._lang.setCurrentIndex(max(0, self._lang.findData(pending)))
         form.addRow(tr("Language:"), self._lang)
 
-        from views.theme import THEME_LABELS, saved_theme
-        self._theme = QComboBox()
-        for key, label in THEME_LABELS.items():
-            self._theme.addItem(tr(label), key)
-        self._theme.setCurrentIndex(max(0, self._theme.findData(
-            saved_theme())))
-        self._theme.setToolTip(tr("Colours of menus, panels and toolbars. Applies at once."))
-        form.addRow(tr("Theme:"), self._theme)
+        from views.theme import (COOL_TEMPERATURE, MAX_TEMPERATURE, MIN_TEMPERATURE,
+                                 NEUTRAL_TEMPERATURE, TITLE_DARK, TITLE_LIGHT,
+                                 WARM_TEMPERATURE, saved_appearance)
+        appearance = saved_appearance()
+        self._titlebar_brightness = QComboBox()
+        self._titlebar_brightness.addItem(tr("Light"), TITLE_LIGHT)
+        self._titlebar_brightness.addItem(tr("Dark"), TITLE_DARK)
+        self._titlebar_brightness.setCurrentIndex(self._titlebar_brightness.findData(appearance.titlebar))
+        form.addRow(tr("Title bar brightness:"), self._titlebar_brightness)
+
+        temperature = QWidget()
+        temperature.setLayoutDirection(Qt.LeftToRight)
+        row = QHBoxLayout(temperature)
+        row.setContentsMargins(0, 0, 0, 0)
+        bar = QVBoxLayout()
+        bar.setSpacing(0)
+        row.addLayout(bar, 1)
+        self._window_temperature = QSlider(Qt.Horizontal)
+        self._window_temperature.setRange(MIN_TEMPERATURE, MAX_TEMPERATURE)
+        self._window_temperature.setSingleStep(50)
+        self._window_temperature.setPageStep(250)
+        self._window_temperature.setValue(appearance.temperature)
+        self._window_temperature.setMinimumHeight(23)
+        self._window_temperature.setAccessibleName(tr("Window colour temperature"))
+        self._window_temperature.setToolTip(tr("Cool, neutral or warm tint for the window. Applies when you confirm."))
+        self._window_temperature.setStyleSheet(
+            "QSlider::groove:horizontal {height:10px; border-radius:5px;"
+            " border:1px solid #b5b3b2;"
+            " background:qlineargradient(x1:0,y1:0,x2:1,y2:0,"
+            " stop:0 #edc39a, stop:0.3 #f1d9bc, stop:0.5 #f9f9f9,"
+            " stop:0.7 #d4e0f8, stop:1 #b4caf0); }"
+            "QSlider::handle:horizontal {width:14px; height:14px; margin:-3px 0;"
+            " background:#ffffff; border:1px solid #524e4b; border-radius:8px; }"
+            "QSlider::handle:horizontal:focus {border:2px solid #354c6c; }")
+        bar.addWidget(self._window_temperature)
+        scale = QHBoxLayout()
+        scale.setSpacing(0)
+        for degrees, alignment in ((MIN_TEMPERATURE, Qt.AlignLeft),
+                                   (WARM_TEMPERATURE, Qt.AlignHCenter),
+                                   (NEUTRAL_TEMPERATURE, Qt.AlignHCenter),
+                                   (COOL_TEMPERATURE, Qt.AlignHCenter),
+                                   (MAX_TEMPERATURE, Qt.AlignRight)):
+            label = QLabel(str(degrees))
+            label.setAlignment(alignment)
+            label.setStyleSheet("font-size:11px;")
+            scale.addWidget(label, 1)
+        bar.addLayout(scale)
+
+        from views.ui_fonts import set_measurement_font
+        self._window_temperature_value = QLabel(f"{appearance.temperature} K")
+        set_measurement_font(self._window_temperature_value)
+        self._window_temperature_value.setContentsMargins(4, 4, 0, 0)
+        row.addWidget(self._window_temperature_value, 0, Qt.AlignTop)
+        self._window_temperature.valueChanged.connect(
+            lambda degrees: self._window_temperature_value.setText(f"{degrees} K"))
+        form.addRow(tr("Window colour temperature:"), temperature)
 
         from views.theme import ACCENTS, accent_color, saved_accent
         self._accent = QComboBox()
@@ -161,10 +209,8 @@ class PreferencesDialog(QDialog):
         self._accent.setCurrentIndex(max(0, self._accent.findData(
             saved_accent())))
         self._accent.setToolTip(tr(
-            "Colour of the details of the icons and of the toolbar buttons "
-            "under the mouse. «Same as the system» uses the desktop's "
-            "accent colour. The selection in the 3D view stays orange. "
-            "Applies at once."))
+            "Accent for active tools, scene tabs and the default selection in the 3D view. "
+            "«Same as the system» uses the desktop's accent colour. Applies when you confirm."))
         form.addRow(tr("Accent colour:"), self._accent)
 
         self._rest = QComboBox()
@@ -1019,12 +1065,13 @@ class PreferencesDialog(QDialog):
         from core.platform_choice import AUTO
         from tools.walkthrough import DEFAULT_LOOK_SENSITIVITY
         from views.icons import default_toolbar_icon_px
-        from views.theme import FORMO, ORANGE
+        from views.theme import Appearance, ORANGE
 
         def pick(combo, data):
             combo.setCurrentIndex(max(0, combo.findData(data)))
 
-        pick(self._theme, FORMO)
+        pick(self._titlebar_brightness, Appearance().titlebar)
+        self._window_temperature.setValue(Appearance().temperature)
         pick(self._accent, ORANGE)
         pick(self._rest, "fade")
         from views.viewport import EDIT_REST_FADE
@@ -1110,13 +1157,12 @@ class PreferencesDialog(QDialog):
                     self, tr("Language changed"),
                     tr("Restart FORMO · 方墨 to apply the new language."))
 
-        # Theme: applies at once (a no-op re-apply is cheap).
-        from views.theme import apply_theme, save_theme, saved_theme
-        theme = self._theme.currentData()
-        if theme != saved_theme():
-            save_theme(theme)
+        from views.theme import Appearance, apply_theme, save_appearance, saved_appearance
+        appearance = Appearance(self._titlebar_brightness.currentData(), self._window_temperature.value())
+        if appearance != saved_appearance():
+            save_appearance(appearance)
             from PySide6.QtWidgets import QApplication
-            apply_theme(QApplication.instance(), theme)
+            apply_theme(QApplication.instance(), appearance)
 
         from views.theme import apply_accent, save_accent, saved_accent
         accent = self._accent.currentData()

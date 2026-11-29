@@ -1237,7 +1237,13 @@ class ExtensionManagerDialog(QDialog):
         if load_error:
             error_label = QLabel(tr("Failed to load at startup"))
             error_label.setObjectName("extError")
-            details.addWidget(error_label)
+            from views.icons import tool_icon
+            error_row = QHBoxLayout()
+            mark = QLabel()
+            mark.setPixmap(tool_icon("tree-warning").pixmap(16, 16))
+            error_row.addWidget(mark)
+            error_row.addWidget(error_label, 1)
+            details.addLayout(error_row)
             error_button = QPushButton(tr("View load error"))
             error_button.clicked.connect(
                 lambda _checked=False, e=extension, failure=load_error:

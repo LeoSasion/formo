@@ -69,35 +69,11 @@ def _submenu(menu, title):
 
 
 def _pencil_icon(on: bool) -> QIcon:
-    """The active layer's mark: the toolbar's «Make active» pencil, drawn
-    in the chosen accent on the active row and as a faint outline on the
-    others (where clicking makes it active)."""
-    from PySide6.QtWidgets import QApplication
-    from views.icons import pencil_glyph
-    from views.theme import accent_color
-    ink = QApplication.palette().text().color()
-    pm = mark_pixmap(18)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing)
-    # The glyph's 16.5-unit box in the 48 canvas onto the 18 px cell.
-    k = 15.0 / 16.5
-    p.translate(1.5, 1.5)
-    p.scale(k, k)
-    p.translate(-27, -25.5)
+    from views.icons import tool_icon
     if on:
-        pen = QPen(ink, 1.6 / k)
-        p.setBrush(accent_color())
-    else:
-        faint = QColor(ink)
-        faint.setAlpha(80)
-        pen = QPen(faint, 1.2 / k)
-        p.setBrush(Qt.NoBrush)
-    pen.setJoinStyle(Qt.RoundJoin)
-    pen.setCapStyle(Qt.RoundCap)
-    p.setPen(pen)
-    pencil_glyph(p)
-    p.end()
-    return QIcon(pm)
+        from views import glyphs, theme
+        return glyphs.icon("layer_active", theme.accent_color().name())
+    return tool_icon("layer_inactive")
 
 
 def add_icon(kind: str) -> QIcon:
@@ -108,29 +84,8 @@ def add_icon(kind: str) -> QIcon:
 
 
 def printer_icon(on: bool) -> QIcon:
-    """The print mark of a row: a printer in ink when the layer goes onto
-    the sheets; faint and struck through when it stays off them."""
-    from PySide6.QtWidgets import QApplication
-    ink = QColor(QApplication.palette().text().color())
-    if not on:
-        ink.setAlpha(110)
-    pm = mark_pixmap(18)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing)
-    pen = QPen(ink, 1.2)
-    pen.setJoinStyle(Qt.RoundJoin)
-    p.setPen(pen)
-    p.setBrush(Qt.NoBrush)
-    p.drawRect(QRectF(5.5, 2.5, 7, 4))              # the paper going in
-    p.drawRoundedRect(QRectF(2.5, 6.5, 13, 6), 1.5, 1.5)   # the body
-    p.drawRect(QRectF(5.5, 10.5, 7, 5))             # the sheet coming out
-    if not on:
-        strike = QPen(ink, 1.6)
-        strike.setCapStyle(Qt.RoundCap)
-        p.setPen(strike)
-        p.drawLine(QPointF(2.5, 15.5), QPointF(15.5, 2.5))
-    p.end()
-    return QIcon(pm)
+    from views.outliner import node_icon
+    return node_icon("print" if on else "print_off")
 
 
 def swatch_icon(rgba) -> QIcon:
@@ -193,10 +148,6 @@ def swatch_icon(rgba) -> QIcon:
     return QIcon(pm)
 
 
-#: The «no colour» slash of the default layer's swatch.
-NO_COLOUR_SLASH = QColor(214, 48, 49)
-
-
 def layers_signature(scene) -> tuple:
     """Everything the Layers rows are drawn from — each layer's own state,
     the folders, the active layer and «colour by layer». The same value
@@ -221,31 +172,8 @@ def layer_swatch(ly) -> QIcon:
 
 
 def none_swatch() -> QIcon:
-    """The «none» swatch: empty (base-coloured), crossed by a red slash —
-    a layer with no colour of its own, a layer with no hatch."""
-    from PySide6.QtGui import QPainterPath
-    from PySide6.QtWidgets import QApplication
-    pal = QApplication.palette()
-    pm = mark_pixmap(18)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing)
-    box = QRectF(2.5, 3.5, 13, 11)
-    path = QPainterPath()
-    path.addRoundedRect(box, 2, 2)
-    p.setPen(Qt.NoPen)
-    p.setBrush(pal.base().color())
-    p.drawPath(path)
-    p.setClipPath(path)
-    slash = QPen(NO_COLOUR_SLASH, 1.8)
-    slash.setCapStyle(Qt.FlatCap)
-    p.setPen(slash)
-    p.drawLine(box.topLeft(), box.bottomRight())
-    p.setClipping(False)
-    p.setPen(QPen(pal.text().color(), 1.0))
-    p.setBrush(Qt.NoBrush)
-    p.drawRoundedRect(box, 2, 2)
-    p.end()
-    return QIcon(pm)
+    from views.icons import tool_icon
+    return tool_icon("swatch_none")
 
 
 #: The orders of the panel's rows: by name, as they were made, the visible

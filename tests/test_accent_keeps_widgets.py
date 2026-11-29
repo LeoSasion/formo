@@ -58,9 +58,8 @@ def test_the_accent_repaint_leaves_the_panels_and_menus_alive():
 
 
 def test_the_accent_still_repaints_what_carries_an_icon_key():
-    """Skipping the menus must not skip the icons: an action on a toolbar
-    and a button in a panel both take the new accent."""
-    from PySide6.QtGui import QAction
+    """Tagged controls refresh their active glyphs on an accent change."""
+    from PySide6.QtGui import QAction, QIcon
     from PySide6.QtWidgets import QApplication, QToolButton
     from views import theme
     from views.icons import tool_icon
@@ -77,16 +76,16 @@ def test_the_accent_still_repaints_what_carries_an_icon_key():
     btn.setProperty("icon_key", "line")
 
     def image(obj):
-        return obj.icon().pixmap(32, 32).toImage()
+        return obj.icon().pixmap(32, 32, QIcon.Normal, QIcon.On).toImage()
     try:
         _settle(app)
         before = image(act), image(btn)
         theme.save_accent("blue")
         theme.apply_accent(app)
         _settle(app)
-        assert image(act) != before[0]
-        assert image(btn) != before[1]
-        assert image(act) == tool_icon("line").pixmap(32, 32).toImage()
+        expected = tool_icon("line").pixmap(32, 32, QIcon.Normal, QIcon.On).toImage()
+        assert expected != before[0] and expected != before[1]
+        assert image(act) == expected and image(btn) == expected
     finally:
         theme.save_accent(theme.ORANGE)
         win._saved_version = win.viewport.scene.version

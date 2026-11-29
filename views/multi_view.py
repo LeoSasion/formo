@@ -33,6 +33,7 @@ of the views (a line also to its other half), and Esc leaves them as they were.
 """
 from __future__ import annotations
 
+from views.icons import platform_cursor
 from PySide6.QtCore import (QEvent, QLine, QObject, QPoint, QPointF, QRectF,
                             QSettings, QSize, Qt, Signal)
 from PySide6.QtGui import QColor, QCursor, QKeySequence, QPainter, QPen
@@ -122,7 +123,7 @@ class _CellHeader(QToolButton):
         self.setProperty("active", False)
         self.setPopupMode(QToolButton.InstantPopup)
         self.setToolButtonStyle(Qt.ToolButtonTextOnly)
-        self.setCursor(Qt.PointingHandCursor)
+        self.setCursor(platform_cursor(Qt.PointingHandCursor))
         from views.theme import style
         style(self, _CHIP)
         self.setToolTip(tr("Maximize this view, change it or its style, "
@@ -443,7 +444,7 @@ class _LayoutButton(QToolButton):
         self.setAutoRaise(True)
         self.setToolTip(tr(label))
         self.setAccessibleName(tr(label))
-        self.setCursor(Qt.PointingHandCursor)
+        self.setCursor(platform_cursor(Qt.PointingHandCursor))
         self.setFixedSize(QSize(76, 56))
 
     def paintEvent(self, _ev) -> None:  # noqa: N802 — Qt override
@@ -463,18 +464,8 @@ class _LayoutButton(QToolButton):
             p.setBrush(back)
             p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 6, 6)
         box = QRectF(self.rect()).adjusted(8, 8, -8, -8)
-        gap = 3.0
-        fill = QColor(ink)
-        fill.setAlpha(40)
-        edge = QColor(accent if self.isChecked() else ink)
-        edge.setAlpha(255 if self.isChecked() else 140)
-        p.setPen(QPen(edge, 1.2))
-        p.setBrush(fill)
-        for x, y, w, h in self.PANES[self.key]:
-            r = QRectF(box.x() + x * box.width(), box.y() + y * box.height(),
-                       w * box.width(), h * box.height())
-            p.drawRoundedRect(r.adjusted(gap / 2, gap / 2, -gap / 2, -gap / 2),
-                              3, 3)
+        from views.glyphs import draw
+        draw(p, "layout_" + self.key, box, accent if self.isChecked() else ink)
         p.end()
 
 
@@ -597,8 +588,8 @@ class _ViewSplitterHandle(QSplitterHandle):
 
     def __init__(self, orientation, splitter) -> None:
         super().__init__(orientation, splitter)
-        self.setCursor(Qt.SizeHorCursor if orientation == Qt.Horizontal
-                       else Qt.SizeVerCursor)
+        self.setCursor(platform_cursor(Qt.SizeHorCursor if orientation == Qt.Horizontal
+                       else Qt.SizeVerCursor))
         self.setMouseTracking(True)         # the crossing's square, nearby
         self._drag_offset = None
         self._landing = None
@@ -721,7 +712,7 @@ class _CrossHandle(QWidget):
         super().__init__(grid)
         self._grid = grid
         self.setFixedSize(self.SIDE, self.SIDE)
-        self.setCursor(Qt.SizeAllCursor)
+        self.setCursor(platform_cursor(Qt.SizeAllCursor))
         self.setToolTip(tr("Drag: move these views' lines together"))
         self.hide()
         self._drag_offset = None
@@ -743,12 +734,8 @@ class _CrossHandle(QWidget):
         p.setBrush(accent_color() if self._drag_offset is not None
                    else QColor(32, 36, 42, 215))
         p.drawRoundedRect(self.rect(), 3, 3)
-        p.translate(self.width() / 2, self.height() / 2)
-        p.setBrush(QColor("white"))
-        for _ in range(4):
-            p.drawRect(QRectF(-1, -6, 2, 6))
-            p.drawPolygon([QPointF(0, -9), QPointF(-3.5, -5), QPointF(3.5, -5)])
-            p.rotate(90)
+        from views.glyphs import draw
+        draw(p, "move", QRectF(self.rect()).adjusted(1, 1, -1, -1), QColor("white"))
         p.end()
 
     def _show_landing(self, global_pos: QPoint) -> None:

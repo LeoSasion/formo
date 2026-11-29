@@ -78,6 +78,11 @@ class WorkspaceProfiles:
         else:
             win.foldline.set_active(self.current == "foldline",
                                     restore_visibility=not self.enabled)
+            if self.current == "foldline":
+                win.foldline.seat_settings_docks()
+                hidden = win._hidden_tray_names(QSettings())
+                for dock in win.foldline.settings_docks.values():
+                    dock.setVisible(dock.objectName() not in hidden)
 
     def restore_controls(self, fresh: bool = False) -> None:
         """Restore fold buttons and their remembered panels, not just Qt's blob."""
@@ -128,6 +133,8 @@ class WorkspaceProfiles:
         win.foldline.set_active(key == "foldline")
         if saved is not None:
             win.restoreState(saved)
+            if key == "foldline":
+                win.foldline.seat_settings_docks()
             hidden = st.value(prefix + "/hidden", []) or []
             if isinstance(hidden, str):
                 hidden = [hidden]

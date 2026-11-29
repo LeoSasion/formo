@@ -3127,6 +3127,7 @@
  "Red": "أحمر",
  "Purple": "أرجواني",
  "Yellow": "أصفر",
+ "Accent for active tools, scene tabs and the default selection in the 3D view. «Same as the system» uses the desktop's accent colour. Applies when you confirm.": "لون التمييز للأدوات النشطة وألسنة المشاهد والتحديد الافتراضي في العرض ثلاثي الأبعاد. يستخدم «مثل النظام» لون تمييز سطح المكتب. يسري التغيير عند التأكيد.",
  "Colour of the details of the icons and of the toolbar buttons under the mouse. «Same as the system» uses the desktop's accent colour. The selection in the 3D view stays orange. Applies at once.": "لون تفاصيل الأيقونات وأزرار شريط الأدوات الموجودة أسفل الماوس. يستخدم «نفس النظام» لون تمييز سطح المكتب. يظل التحديد في العرض ثلاثي الأبعاد باللون البرتقالي. ينطبق في وقت واحد.",
  "Export STL": "تصدير المحكمة الخاصة بلبنان",
  "Unit of the STL file (3D printing programs expect millimetres)": "وحدة ملف STL (تتوقع برامج الطباعة ثلاثية الأبعاد ملليمترات)",

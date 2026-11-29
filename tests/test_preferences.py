@@ -170,32 +170,39 @@ def test_toolbar_icon_size_lives_in_preferences_and_reaches_every_toolbar(settin
         monkeypatch.undo()
 
 
-def test_theme_choice_applies_at_once(settings_file):
+def test_appearance_controls_save_and_apply_together(settings_file):
     from views import theme
     app = QApplication.instance()
-    before = theme.saved_theme()
+    before = theme.saved_appearance()
     try:
         # Keep the parent referenced: a bare ``_Win()`` is collected at
         # once and takes the dialog (its child, tabs and all) with it —
         # the use-after-free behind the suite's exit segfault.
         win = _Win()
         dlg = PreferencesDialog(win)
-        dlg._theme.setCurrentIndex(dlg._theme.findData(theme.LIGHT))
+        dlg._titlebar_brightness.setCurrentIndex(dlg._titlebar_brightness.findData(theme.TITLE_DARK))
+        dlg._window_temperature.setValue(6550)
         dlg.accept()
-        assert theme.saved_theme() == theme.LIGHT
+        assert theme.saved_appearance() == theme.Appearance(theme.TITLE_DARK, 6550)
+        assert theme.charcoal_header()
         assert app.palette().window().color().lightness() > 128
     finally:
-        theme.save_theme(before)
-        theme.apply_theme(app, theme.DARK)
+        theme.save_appearance(before)
+        theme.apply_theme(app, before)
 
 
-def test_preferences_offer_only_the_three_selected_palettes(settings_file):
+def test_preferences_offer_titlebar_and_temperature(settings_file):
     from views import theme
     win = _Win()
     dlg = PreferencesDialog(win)
-    assert [dlg._theme.itemData(i) for i in range(dlg._theme.count())] == [
-        theme.FORMO, theme.FORMO_CHARCOAL, theme.LIGHT,
+    combo = dlg._titlebar_brightness
+    assert [combo.itemData(i) for i in range(combo.count())] == [
+        theme.TITLE_LIGHT, theme.TITLE_DARK,
     ]
+    slider = dlg._window_temperature
+    assert (slider.minimum(), slider.maximum(), slider.value()) == (3500, 8500, 5000)
+    slider.setValue(6200)
+    assert dlg._window_temperature_value.text() == "6200 K"
 
 
 def test_the_3d_mouse_page_shows_the_device_live(settings_file, monkeypatch):

@@ -756,7 +756,7 @@ class GeoMixin:
         if not paths:
             return
         base_ink = QColor(0, 190, 210)          # cyan — reads over terrain
-        sel_ink = QColor(243, 115, 41)          # selection orange
+        sel_ink = QColor.fromRgbF(*self._modeling_color("selected"))
         selection = self.scene.selection
         hover_node = getattr(self, "_hover_geo_node", None)
         for path in paths:

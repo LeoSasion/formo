@@ -34,15 +34,15 @@ from __future__ import annotations
 
 from functools import cache
 
-from PySide6.QtCore import QItemSelectionModel, QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QItemSelectionModel, QSize, Qt
 from PySide6.QtGui import (QColor, QFont, QIcon, QPainter,
-                           QPalette, QPen, QPixmap)
+                           QPalette, QPixmap)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog,
                                QDockWidget,
                                QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QStyle,
                                QStyledItemDelegate,
-                               QToolButton, QTreeWidget,
+                               QToolButton,
                                QTreeWidgetItem, QVBoxLayout, QWidget,
                                QFrame)
 
@@ -50,9 +50,9 @@ from core import outliner
 from core.group import Group
 from core.i18n import tr
 from core.section import SectionBox, SectionPlane
-from views.icons import mark_pixmap
 from views.layers_toolbar import isolate_icon
 from views.side_tree import SideTree, StayOpenMenu, _HeaderButton
+from views.theme import FORMO_SELECTION_MARKER_PX
 
 # Model tab columns.
 (COL_NAME, COL_EYE, COL_LOCK, COL_TYPE, COL_LAYER, COL_MATERIAL, COL_COPIES,
@@ -134,24 +134,6 @@ def _ink() -> QColor:
     return QApplication.palette().text().color()
 
 
-def _accent() -> QColor:
-    from PySide6.QtWidgets import QApplication
-    return QApplication.palette().highlight().color()
-
-
-def _cube(p, ink, fill=None) -> None:
-    """A small box in cavalier view: the group's mark."""
-    front = QRectF(2.5, 6.5, 9, 8)
-    if fill is not None:
-        p.setBrush(fill)
-    p.drawPolygon([QPointF(2.5, 6.5), QPointF(6.5, 2.5), QPointF(15.5, 2.5),
-                   QPointF(15.5, 10.5), QPointF(11.5, 14.5),
-                   QPointF(2.5, 14.5)])
-    p.setBrush(Qt.NoBrush)
-    p.drawRect(front)
-    p.drawLine(QPointF(11.5, 6.5), QPointF(15.5, 2.5))
-
-
 #: The pixel ratios the drawn icons are kept at (plus the window's own):
 #: the common screen scales, so Qt paints the exact drawing instead of
 #: scaling another one by a non-whole factor, which blurs the thin lines.
@@ -172,167 +154,12 @@ def _draw(key: str) -> QIcon:
 
 
 def _draw_pixmap(key: str, ratio: float = 1):
-    def _w(width: float) -> float:
-        # On a fractional screen, a stroke a whole number of device pixels
-        # wide: 1.2 px at 125 % is 1.5 pixels, which antialiasing smears
-        # over two. Whole ratios keep the drawing as it always was.
-        if abs(ratio - round(ratio)) < 1e-6:
-            return width
-        return max(1, round(width * ratio)) / ratio
-
-    ink = _ink()
-    pm = QPixmap(round(18 * ratio), round(18 * ratio))
+    from views import glyphs
+    name = "tree-" + key
+    if name not in glyphs.GLYPHS and name not in glyphs.ALIASES:
+        return QPixmap()
+    pm = glyphs.pixmap(name, round(MARK_SIZE * ratio), _ink())
     pm.setDevicePixelRatio(ratio)
-    pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing)
-    p.setPen(QPen(ink, _w(1.2)))
-    if key == "group":
-        _cube(p, ink)
-    elif key == "component":
-        # A component is a box FILLED: the definition its copies share.
-        fill = QColor(_accent())
-        fill.setAlpha(110)
-        _cube(p, ink, fill)
-    elif key == "ifc":
-        _cube(p, ink)
-        p.setPen(Qt.NoPen)
-        p.setBrush(_accent())
-        p.drawEllipse(QRectF(10, 10, 7.5, 7.5))
-    elif key == "rename":
-        # A pencil, point down-left, over the line it writes.
-        p.drawPolygon([QPointF(4.7, 11.0), QPointF(12.9, 2.9),
-                       QPointF(15.1, 5.1), QPointF(7.0, 13.3)])
-        p.drawPolygon([QPointF(4.7, 11.0), QPointF(7.0, 13.3),
-                       QPointF(2.6, 15.4)])
-        p.drawLine(QPointF(11.1, 4.6), QPointF(13.4, 6.9))
-        p.drawLine(QPointF(9.5, 16.2), QPointF(16.2, 16.2))
-    elif key in ("isolate", "isolate_on"):
-        # Drawn, not the ◎ / ◉ characters: few interface fonts have them,
-        # and looking for one that does is where the 0.5.8 Flatpak died at
-        # start-up on a machine with a broken user font (#658).
-        p.setBrush(Qt.NoBrush)
-        p.drawEllipse(QRectF(2.5, 2.5, 13, 13))
-        if key == "isolate_on":
-            p.setPen(Qt.NoPen)
-            p.setBrush(_accent())
-            p.drawEllipse(QRectF(5.5, 5.5, 7, 7))
-        else:
-            p.drawEllipse(QRectF(6, 6, 6, 6))
-    elif key in ("expand_all", "collapse_all"):
-        # ⊞ / ⊟, drawn for the same reason as Isolate's (#658).
-        p.setBrush(Qt.NoBrush)
-        p.drawRect(QRectF(2.5, 2.5, 13, 13))
-        p.drawLine(QPointF(5.5, 9), QPointF(12.5, 9))
-        if key == "expand_all":
-            p.drawLine(QPointF(9, 5.5), QPointF(9, 12.5))
-    elif key == "document":
-        p.drawPolygon([QPointF(2, 9), QPointF(9, 3), QPointF(16, 9)])
-        p.drawRect(QRectF(4, 9, 10, 7))
-    elif key == "sheet":
-        p.drawPolygon([QPointF(3.5, 1.5), QPointF(11.5, 1.5),
-                       QPointF(14.5, 4.5), QPointF(14.5, 16.5),
-                       QPointF(3.5, 16.5)])
-        p.drawLine(QPointF(11.5, 1.5), QPointF(11.5, 4.5))
-        p.drawLine(QPointF(11.5, 4.5), QPointF(14.5, 4.5))
-        p.drawLine(QPointF(6, 12), QPointF(12, 12))
-        p.drawLine(QPointF(6, 14), QPointF(10, 14))
-    elif key == "frame":
-        p.drawRect(QRectF(2.5, 4.5, 13, 10))
-        p.drawPolyline([QPointF(4, 13), QPointF(8, 8), QPointF(11, 11),
-                        QPointF(14, 7)])
-    elif key == "scene":
-        # A camera: what a saved scene remembers.
-        p.drawRect(QRectF(2.5, 6.5, 9, 7))
-        p.drawPolygon([QPointF(11.5, 9), QPointF(15.5, 6.5),
-                       QPointF(15.5, 13.5)])
-    elif key in ("cut", "cut_off"):
-        # A box sliced: the cut half filled when the plane cuts.
-        if key == "cut":
-            fill = QColor(_accent())
-            fill.setAlpha(160)
-            p.setPen(Qt.NoPen)
-            p.setBrush(fill)
-            p.drawPolygon([QPointF(3, 3), QPointF(15, 3), QPointF(3, 15)])
-            p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(ink, _w(1.2)))
-        else:
-            faint = QColor(ink)
-            faint.setAlpha(110)
-            p.setPen(QPen(faint, _w(1.2)))
-        p.drawRect(QRectF(3, 3, 12, 12))
-        p.drawLine(QPointF(1.5, 16.5), QPointF(16.5, 1.5))
-    elif key in ("lock", "lock_open"):
-        # The shackle closed over the body, or swung up and open.
-        p.drawRoundedRect(QRectF(4, 8.5, 10, 7.5), 1.5, 1.5)
-        if key == "lock":
-            p.drawArc(QRectF(5.5, 2.5, 7, 10), 0, 180 * 16)
-            p.drawLine(QPointF(5.5, 7.5), QPointF(5.5, 8.5))
-            p.drawLine(QPointF(12.5, 7.5), QPointF(12.5, 8.5))
-        else:
-            faint = QColor(ink)
-            faint.setAlpha(110)
-            p.setPen(QPen(faint, _w(1.2)))
-            p.drawRoundedRect(QRectF(4, 8.5, 10, 7.5), 1.5, 1.5)
-            p.drawArc(QRectF(8.5, 1.5, 7, 9), 0, 180 * 16)
-            p.drawLine(QPointF(8.5, 6), QPointF(8.5, 8.5))
-    elif key in ("print", "print_off"):
-        # A printer: the paper in, the body, the sheet coming out.
-        if key == "print_off":
-            p.setPen(QPen(QColor(ink.red(), ink.green(), ink.blue(), 110),
-                          _w(1.2)))
-        p.drawRect(QRectF(5.5, 2.5, 7, 4))
-        p.drawRoundedRect(QRectF(2.5, 6.5, 13, 6.5), 1.2, 1.2)
-        p.drawRect(QRectF(5.5, 10.5, 7, 5.5))
-        p.drawLine(QPointF(7, 13), QPointF(11, 13))
-    elif key in ("sheet_add", "folder_add"):
-        if key == "sheet_add":
-            p.drawPolygon([QPointF(2.5, 1.5), QPointF(9.5, 1.5),
-                           QPointF(12.5, 4.5), QPointF(12.5, 13),
-                           QPointF(2.5, 13)])
-            p.drawLine(QPointF(9.5, 1.5), QPointF(9.5, 4.5))
-            p.drawLine(QPointF(9.5, 4.5), QPointF(12.5, 4.5))
-        else:
-            p.drawPolygon([QPointF(1.5, 4), QPointF(6, 4), QPointF(7.5, 5.5),
-                           QPointF(13.5, 5.5), QPointF(13.5, 13),
-                           QPointF(1.5, 13)])
-        # The plus, in the accent colour, bottom-right.
-        p.setPen(QPen(_accent(), 2.0))
-        p.drawLine(QPointF(13.5, 10.5), QPointF(13.5, 17))
-        p.drawLine(QPointF(10.25, 13.75), QPointF(16.75, 13.75))
-    elif key == "delete":
-        # A bin: the lid with its handle, the can with its ribs.
-        p.drawLine(QPointF(3, 4.5), QPointF(15, 4.5))
-        p.drawRect(QRectF(7, 2, 4, 2.5))
-        p.drawPolygon([QPointF(4.5, 4.5), QPointF(13.5, 4.5),
-                       QPointF(12.5, 16), QPointF(5.5, 16)])
-        p.drawLine(QPointF(7.5, 7), QPointF(7.75, 13.5))
-        p.drawLine(QPointF(10.5, 7), QPointF(10.25, 13.5))
-    elif key == "pdf":
-        # A page with an arrow down into a tray: export to a file.
-        p.drawPolygon([QPointF(3.5, 1.5), QPointF(10.5, 1.5),
-                       QPointF(13.5, 4.5), QPointF(13.5, 10),
-                       QPointF(3.5, 10)])
-        p.drawLine(QPointF(10.5, 1.5), QPointF(10.5, 4.5))
-        p.drawLine(QPointF(10.5, 4.5), QPointF(13.5, 4.5))
-        p.setPen(QPen(_accent(), _w(1.6)))
-        p.drawLine(QPointF(8.5, 5), QPointF(8.5, 14))
-        p.drawPolyline([QPointF(5.5, 11), QPointF(8.5, 14),
-                        QPointF(11.5, 11)])
-        p.setPen(QPen(ink, _w(1.2)))
-        p.drawPolyline([QPointF(2.5, 13.5), QPointF(2.5, 16.5),
-                        QPointF(14.5, 16.5), QPointF(14.5, 13.5)])
-    elif key in ("eye", "eye_off"):
-        if key == "eye_off":
-            p.setPen(QPen(QColor(ink.red(), ink.green(), ink.blue(), 110),
-                          _w(1.2)))
-        p.drawEllipse(QRectF(2, 5.5, 14, 7))
-        p.setBrush(p.pen().color())
-        p.drawEllipse(QRectF(7, 7, 4, 4))
-        if key == "eye_off":
-            p.setPen(QPen(ink, _w(1.4)))
-            p.drawLine(QPointF(3, 15), QPointF(15, 3))
-    p.end()
     return pm
 
 
@@ -404,7 +231,11 @@ def node_icon(key: str) -> QIcon:
     # per row, and reading the colours cost a 20 000-row refresh 0.2 s.
     slot = (key, QApplication.palette().cacheKey())
     if slot not in _ICONS:
-        if key.startswith("layers_"):
+        from views import glyphs
+        name = "tree-" + key
+        if name in glyphs.GLYPHS or name in glyphs.ALIASES:
+            _ICONS[slot] = _draw(key)
+        elif key.startswith("layers_"):
             # The Layers bar's icons (views/icons.py): the two trees draw
             # the same buttons with the same set.
             from views.icons import tool_icon
@@ -413,38 +244,19 @@ def node_icon(key: str) -> QIcon:
             from views.icons import tool_icon
             _ICONS[slot] = tool_icon({"image": "image", "text": "text3d",
                                       "sections": "section_planes"}[key])
-        elif key == "warning":
-            _ICONS[slot] = QApplication.style().standardIcon(
-                QStyle.SP_MessageBoxWarning)
-        elif key == "folder":
-            _ICONS[slot] = QApplication.style().standardIcon(QStyle.SP_DirIcon)
         else:
-            _ICONS[slot] = _draw(key)
+            _ICONS[slot] = QIcon()
     return _ICONS[slot]
 
 
 def fill_icon(color, on: bool) -> QIcon:
     """The section fill as a swatch: the style's fill colour, hatched, or
     an empty faint square when the fill is off."""
-    ink = _ink()
-    pm = mark_pixmap(18)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing)
-    if on:
-        r, g, b = (max(0, min(255, round(c * 255))) for c in color[:3])
-        p.setBrush(QColor(r, g, b))
-        p.setPen(QPen(ink, 1.2))
-        p.drawRect(QRectF(3, 3, 12, 12))
-        p.setPen(QPen(QColor(255, 255, 255, 140), 1.0))
-        for k in (6, 10, 14):
-            p.drawLine(QPointF(3, 3 + k), QPointF(3 + k, 3))
-    else:
-        faint = QColor(ink)
-        faint.setAlpha(110)
-        p.setPen(QPen(faint, 1.2, Qt.DashLine))
-        p.drawRect(QRectF(3, 3, 12, 12))
-    p.end()
-    return QIcon(pm)
+    from views.icons import tool_icon
+    if not on:
+        return tool_icon("fill_off")
+    from views.layers_panel import swatch_icon
+    return swatch_icon(color[:3])
 
 
 def _remember_widths(header, key: str, columns, quiet=None) -> None:
@@ -966,6 +778,15 @@ class _Tree(SideTree):
     #: with rows that already sat inside another group — beside one of
     #: those lands inside its parent.
     BESIDE_BAND = 0.18
+    selection_marker = None
+
+    def drawRow(self, painter, option, index) -> None:  # noqa: N802
+        super().drawRow(painter, option, index)
+        if self.selection_marker is not None and self.selectionModel().isSelected(index):
+            name = self.visualRect(index.siblingAtColumn(COL_NAME))
+            width = FORMO_SELECTION_MARKER_PX
+            x = name.right() + 1 - width if self.isRightToLeft() else name.left()
+            painter.fillRect(x, name.top(), width, name.height(), self.selection_marker)
 
     def mousePressEvent(self, ev) -> None:      # noqa: N802 — Qt override
         """A press on a Material cell's ▾ opens the material list at once,
@@ -1143,6 +964,7 @@ class OutlinerPanel(QWidget):
         self._kept: list = []
         self._shown_path: tuple = ()
         self._query = ""
+        self._search_icon = None
         #: The funnel's quick filter and whether it is inverted: seen in
         #: the rows, never written to the document.
         self.state_filter = "all"
@@ -1203,6 +1025,7 @@ class OutlinerPanel(QWidget):
         bar.addWidget(self._order_btn)
         lay.addLayout(bar)
         self.tree = _Tree(self)
+        self._default_icon_size = self.tree.iconSize()
         self.tree.setColumnCount(9)
         self.tree.setHeaderLabels([tr("Name"), "", "", tr("Type"),
                                    tr("Layer"), tr("Material"), tr("Copies"),
@@ -1327,6 +1150,24 @@ class OutlinerPanel(QWidget):
         self.refresh()
 
     # ---- Model → view --------------------------------------------------------
+    def _style_compact(self, enabled: bool) -> None:
+        from views.formo_icons import formo_icon
+        margins = (18, 6, 16, 6) if enabled else (6, 6, 6, 6)
+        self.layout().setContentsMargins(*margins)
+        self.search.setStyleSheet("font-size:15px; min-height:20px;" if enabled else "")
+        if not enabled:
+            self.search.setPalette(QPalette())
+        if enabled:
+            if self._search_icon is None:
+                self._search_icon = self.search.addAction(
+                    formo_icon("search"), QLineEdit.LeadingPosition)
+                self._search_icon.triggered.connect(lambda: self.search.setFocus(Qt.MouseFocusReason))
+            self._search_icon.setVisible(True)
+        elif self._search_icon is not None:
+            self._search_icon.setVisible(False)
+        self.tree.setIconSize(QSize(22, 22) if enabled else self._default_icon_size)
+        self.refresh_icons()
+
     def set_compact(self, compact: bool) -> None:
         """Use the name and visibility columns in the FORMO · 方墨 inspector."""
         head = self.tree.header()
@@ -1351,6 +1192,7 @@ class OutlinerPanel(QWidget):
         for control in (self._columns_button, self.filter_btn, self._rename_btn,
                         self._order_btn, self._expand_btn, self.summary):
             control.setVisible(not compact)
+        self._style_compact(compact)
         self._place_columns_button()
         self.tree.updateGeometries()
 
@@ -1406,12 +1248,20 @@ class OutlinerPanel(QWidget):
             return path.name
         return getattr(w, "_import_name", None) or tr("Untitled")
 
+    def refresh_search_palette(self) -> None:
+        if getattr(self, "_full_header", None) is not None:
+            from views.theme import formo_colours
+            palette = QPalette()
+            palette.setColor(QPalette.PlaceholderText, QColor(formo_colours()["muted"]))
+            self.search.setPalette(palette)
+
     def refresh_icons(self) -> None:
         """Repaint every mark drawn in the palette's ink and accent after
         the theme or the accent changes — the header's, the buttons' and
         every row's. The rows set theirs once and only touch what changed,
         so a theme switched with the app open left Light's black eyes and
         padlocks on Dark's rows (the Layers tab's #1086, for the Browser)."""
+        self.refresh_search_palette()
         hi = self.tree.headerItem()
         hi.setIcon(COL_EYE, node_icon("eye"))
         hi.setIcon(COL_LOCK, node_icon("lock"))

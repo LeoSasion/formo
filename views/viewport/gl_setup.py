@@ -642,6 +642,8 @@ class GLSetupMixin:
         self._inst_obb = None
         self._pick_warm_due = False
         if not keep_bakes:
+            self._loose_face_geometry = None
+            self._tri_memo = self._newell_memo = None
             self._inst_proto_cache = None
             self._inst_pool = self._inst_bounds_memo = None
             self._inst_sphere_memo = self._inst_pv_memo = None

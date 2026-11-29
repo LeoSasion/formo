@@ -244,6 +244,13 @@ class UserLibraryWidget(QWidget):
         if self._blank is None:
             pm = QPixmap(ICON, ICON)
             pm.fill(Qt.transparent)
+            from views.icons import tool_icon
+            from PySide6.QtGui import QPainter
+            p = QPainter(pm)
+            side = 20
+            p.drawPixmap((ICON - side) // 2, (ICON - side) // 2,
+                         tool_icon("library_pending").pixmap(side, side))
+            p.end()
             self._blank = QIcon(pm)
         return self._blank
 

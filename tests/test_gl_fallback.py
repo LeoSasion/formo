@@ -74,6 +74,32 @@ def test_a_working_driver_costs_one_probe_and_nothing_else(monkeypatch):
     assert gl_fallback.ensure_gl_context(_App()) == "ok"
 
 
+@pytest.mark.parametrize("version,gles,usable", [
+    ((1, 1), False, False), ((3, 0), False, False),
+    ((3, 3), False, True), ((4, 6), False, True), ((3, 3), True, False),
+])
+def test_probe_checks_the_actual_context_when_create_succeeds(monkeypatch, version, gles, usable):
+    from PySide6 import QtGui
+
+    class Context:
+        def setFormat(self, fmt):
+            pass
+
+        def create(self):
+            return True
+
+        def format(self):
+            actual = QSurfaceFormat()
+            actual.setVersion(*version)
+            return actual
+
+        def isOpenGLES(self):
+            return gles
+
+    monkeypatch.setattr(QtGui, "QOpenGLContext", Context)
+    assert gl_fallback._can_create(_format()) is usable
+
+
 def test_the_lean_format_is_tried_before_giving_up_on_wayland(monkeypatch):
     QSurfaceFormat.setDefaultFormat(_format(stencil=8, samples=4))
     monkeypatch.setattr(gl_fallback, "_can_create",

@@ -3143,6 +3143,7 @@
  "Red": "Merah",
  "Purple": "Ungu",
  "Yellow": "Kuning",
+ "Accent for active tools, scene tabs and the default selection in the 3D view. «Same as the system» uses the desktop's accent colour. Applies when you confirm.": "Warna aksen untuk alat aktif, tab adegan, dan seleksi bawaan dalam tampilan 3D. «Sama dengan sistem» memakai warna aksen desktop. Berlaku saat Anda mengonfirmasi.",
  "Colour of the details of the icons and of the toolbar buttons under the mouse. «Same as the system» uses the desktop's accent colour. The selection in the 3D view stays orange. Applies at once.": "Warna detail ikon dan tombol bilah alat saat ditunjuk mouse. «Sama dengan sistem» mengikuti warna aksen desktop. Objek terpilih di tampilan 3D tetap berwarna oranye. Perubahan langsung diterapkan.",
  "Export STL": "Ekspor STL",
  "Unit of the STL file (3D printing programs expect millimetres)": "Satuan berkas STL (program cetak 3D mengharapkan milimeter)",

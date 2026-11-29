@@ -664,8 +664,8 @@ def test_a_tight_budget_scrolls_and_never_squeezes_a_name(budget):
 
 
 def test_five_long_names_fit_at_the_laptops_width_and_model_stays(monkeypatch):
-    """Marco's screen, 1536 logical px, at the tests' 9 pt font: going to
-    the last sheet scrolled «Model» out with room to spare."""
+    """Keep the model, all five tabs and the composer message visible
+    together at a width of 1536 logical pixels."""
     win = _window(monkeypatch)
     try:
         from core.composition import Composicion
@@ -686,9 +686,12 @@ def test_five_long_names_fit_at_the_laptops_width_and_model_stays(monkeypatch):
         last = tabs.tabRect(tabs.currentIndex())
         assert last.right() <= tabs.width()
         _assert_right_end_untouched(comp)
-        chars = comp.statusBar()._msg.width() \
-            / comp.statusBar()._msg.fontMetrics().averageCharWidth()
-        assert chars >= 40                              # the hint's room stays
+        bar = comp.statusBar()
+        label = bar._msg
+        metrics = label.fontMetrics()
+        assert label.width() >= bar.MESSAGE_MIN_CHARS * metrics.averageCharWidth()
+        bar.showMessage("Ungrouped.")
+        assert label.width() >= metrics.horizontalAdvance("Ungrouped.")
     finally:
         _close(win)
 

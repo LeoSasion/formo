@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""Preferences ▸ General ▸ Accent colour (#393): the icons' dots and the
-toolbar hovers follow it; orange stays the default."""
-from PySide6.QtGui import QColor
+"""Preferences ▸ General ▸ Accent colour (#393): active glyphs and toolbar
+hovers follow it; orange stays the default."""
+from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import QApplication, QToolButton
 
 from views import theme
@@ -12,7 +12,7 @@ ORANGE = QColor(243, 115, 41)
 
 
 def _has(icon, colour: QColor) -> bool:
-    image = icon.pixmap(48, 48).toImage()
+    image = icon.pixmap(48, 48, QIcon.Normal, QIcon.On).toImage()
     for y in range(image.height()):
         for x in range(image.width()):
             c = image.pixelColor(x, y)

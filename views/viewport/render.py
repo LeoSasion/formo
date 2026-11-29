@@ -1303,7 +1303,8 @@ class RenderMixin:
         except TypeError:
             look = repr(style)
         return (tuple(mvp.data()), w, h, getattr(self, "_msaa", 4), mode,
-                look, id(self.style_override), id(sc), sc.version,
+                look, getattr(self, "_selection_accent", None),
+                id(self.style_override), id(sc), sc.version,
                 _content_ver(self), _cache_ver(self),
                 getattr(self, "_gpu_epoch", 0),
                 id(sc.edit_group), self._edit_rest_mode,
@@ -1483,7 +1484,10 @@ class RenderMixin:
 
     def _modeling_color(self, key, default=None) -> tuple:
         from core.modeling_style import modeling_color
-        style = getattr(self, "_frame_style", None) or self.scene.display_style
+        style = getattr(self, "_frame_style", None) or self._view_style()
+        accent = getattr(self, "_selection_accent", None)
+        if accent is not None and key == "selected":
+            default = accent
         return modeling_color(style, key, default)
 
     def _draw_locked_selection(self) -> None:
@@ -1524,7 +1528,7 @@ class RenderMixin:
         tint) and ``dots`` (a dict remembering each colour's dot) let a
         caller asking for thousands of faces find those once."""
         from core.materials import effective_attrs
-        style = self._view_style()
+        style = getattr(self, "_frame_style", None) or self._view_style()
         if "selected" in getattr(style, "modeling_colors", {}):
             color = self._modeling_color("selected")
             return color, color
@@ -1545,12 +1549,13 @@ class RenderMixin:
         else:
             back = (back_default if back_default is not None
                     else effective_back_color(self._view_style(), self.scene))
+        accent = getattr(self, "_selection_accent", None)
         if dots is None:
-            return selection_dot_color(front), selection_dot_color(back)
+            return selection_dot_color(front, accent), selection_dot_color(back, accent)
         out = dots.get((front, back))
         if out is None:
-            out = dots[(front, back)] = (selection_dot_color(front),
-                                         selection_dot_color(back))
+            out = dots[(front, back)] = (selection_dot_color(front, accent),
+                                         selection_dot_color(back, accent))
         return out
 
     def _set_back_face_color(self) -> None:
@@ -2251,7 +2256,7 @@ class RenderMixin:
             self._program.setUniformValue(self._loc_use_tex, 0)
         n = getattr(self, "_pv_edges_count", 0)
         if n:
-            self._set_color(1.0, 0.45, 0.0, 1.0)   # selection orange: moving
+            self._set_color(*self._modeling_color("selected", (1.0, 0.45, 0.0)), 1.0)
             self._pv_edges_vao.bind()
             self._gl.glDrawArrays(GL_LINES, 0, n)
             self._pv_edges_vao.release()
@@ -4066,7 +4071,14 @@ class RenderMixin:
                          background=(1.0, 1.0, 1.0))
         if self.style_override is not None:
             return self.style_override
-        return self._view_style() or Style()
+        style = self._view_style() or Style()
+        from views.theme import FORMO_CANVAS
+        colour = getattr(self, "_canvas_colour", FORMO_CANVAS)
+        if (colour != FORMO_CANVAS and self._export_size is None
+                and not style.sky and not style.ground and style.background == FORMO_CANVAS):
+            from dataclasses import replace
+            return replace(style, background=colour)
+        return style
 
     def _view_style(self):
         """The style this view shows outside the composer: its own when it

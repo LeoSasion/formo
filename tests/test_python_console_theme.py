@@ -5,12 +5,12 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QApplication
 
-from views.theme import dark_palette, light_palette
+from views.theme import light_palette
 
 _app = QApplication.instance() or QApplication([])
 
 
-def test_the_console_takes_the_theme_and_follows_it(monkeypatch):
+def test_the_console_takes_the_theme_and_follows_it(dark_surface_palette):
     from plugins.python_console import _PALETTES, PythonConsoleDialog
     from views.main_window import MainWindow
     before = _app.palette()
@@ -21,7 +21,7 @@ def test_the_console_takes_the_theme_and_follows_it(monkeypatch):
         light = _PALETTES["light"]
         assert light["bg"] in dlg._output.styleSheet()
         assert light["title"] in dlg._output.document().toHtml()
-        _app.setPalette(dark_palette())
+        _app.setPalette(dark_surface_palette)
         _app.processEvents()
         dark = _PALETTES["dark"]
         assert dark["bg"] in dlg._output.styleSheet()

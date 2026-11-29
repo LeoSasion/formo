@@ -1,69 +1,56 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""Rasterize the application icon from ``resources/icons/formo.svg``.
-
-    python scripts/gen_app_icon.py
-
-Outputs, all committed because a clone must be installable without Inkscape:
-
-    resources/icons/ingetrazo_<size>.png   16..512, for hicolor and the web
-    resources/icons/formo.ico          for formo.spec and the Inno setup
-
-Run ``scripts/gen_doc_icons.py`` AFTER this one: the .igz document icons
-composite ``formo_256.png`` as their badge, so they must come second.
-
-HISTORY, because it changes how you edit the icon. Until 2026-08-07 the master
-was ``formo_master.png`` (816 px) and this script only rescaled it — there
-was no vector source at all, so the mark could not be changed without redrawing
-it, and 816 px was a hard ceiling. The SVG is now the single source of truth: it
-was rebuilt as geometry from that raster and verified against it at 96.2 % IoU on
-the blue area, the remainder being exactly the hairline outline the raster had.
-
-Needs Inkscape and ImageMagick on PATH. Inkscape rather than QImage's SVG
-loader because the same renderer then produces these and the ones
-``install_desktop.sh`` writes into the icon theme.
-"""
-from __future__ import annotations
-
-import shutil
-import subprocess
+"""Generate desktop application icons from the shared FORMO glyph library."""
+import struct
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from PySide6.QtCore import QBuffer, QIODevice
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QApplication
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from views import glyphs
+
 ICONS = ROOT / "resources" / "icons"
-SVG = ICONS / "formo.svg"
-
-SIZES = (512, 256, 128, 64, 48, 32, 16)
-# 512 stays out of the .ico: it adds about a megabyte and Windows never asks for
-# more than 256.
-ICO_SIZES = (256, 128, 64, 48, 32, 16)
 
 
-def main() -> int:
-    for tool in ("inkscape", "magick"):
-        if not shutil.which(tool):
-            print(f"!! {tool} is not on PATH", file=sys.stderr)
-            return 1
-    if not SVG.is_file():
-        print(f"!! missing {SVG}", file=sys.stderr)
-        return 1
+def png(key, size):
+    pm = glyphs.pixmap(key, size, QColor("#252525"))
+    buffer = QBuffer()
+    buffer.open(QIODevice.WriteOnly)
+    if not pm.save(buffer, "PNG"):
+        raise RuntimeError(f"Could not encode {key} at {size} px")
+    return bytes(buffer.data())
 
-    for size in SIZES:
-        out = ICONS / f"ingetrazo_{size}.png"
-        subprocess.run(["inkscape", "-w", str(size), "-h", str(size),
-                        str(SVG), "-o", str(out)], check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        print("wrote", out.name)
 
-    ico = ICONS / "formo.ico"
-    subprocess.run(["magick", *[str(ICONS / f"ingetrazo_{s}.png") for s in ICO_SIZES],
-                    str(ico)], check=True,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    print("wrote", ico.name)
-    print("\nNow run: python scripts/gen_doc_icons.py")
-    return 0
+def write_ico(path, images):
+    images = {s: data for s, data in images.items() if s <= 256}
+    offset = 6 + 16 * len(images)
+    entries = bytearray()
+    for size, data in images.items():
+        entries.extend(struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0,
+                                   1, 32, len(data), offset))
+        offset += len(data)
+    path.write_bytes(struct.pack("<HHH", 0, 1, len(images)) + entries
+                     + b"".join(images.values()))
+
+
+def main():
+    app = QApplication.instance() or QApplication([])
+    images = {s: png("foldline", s) for s in (16, 32, 48, 64, 128, 256, 512)}
+    for size, data in images.items():
+        (ICONS / f"formo_{size}.png").write_bytes(data)
+    (ICONS / "formo_master.png").write_bytes(png("foldline", 1024))
+    (ICONS / "formo.svg").write_text(
+        glyphs.svg_data("foldline", "#252525", False).decode(), encoding="utf-8")
+    write_ico(ICONS / "formo.ico", images)
+    chunks = bytearray()
+    for tag, size in ((b"icp4", 16), (b"icp5", 32), (b"icp6", 64),
+                      (b"ic07", 128), (b"ic08", 256), (b"ic09", 512)):
+        data = images[size]
+        chunks.extend(tag + struct.pack(">I", len(data) + 8) + data)
+    (ICONS / "formo.icns").write_bytes(b"icns" + struct.pack(">I", len(chunks) + 8) + chunks)
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()

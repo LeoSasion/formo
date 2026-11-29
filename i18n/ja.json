@@ -3124,6 +3124,7 @@
  "Red": "赤",
  "Purple": "紫",
  "Yellow": "黄",
+ "Accent for active tools, scene tabs and the default selection in the 3D view. «Same as the system» uses the desktop's accent colour. Applies when you confirm.": "使用中のツール、シーンタブ、3D ビューの既定の選択表示に使うアクセント色です。「システムと同じ」はデスクトップのアクセント色を使います。確定すると適用されます。",
  "Colour of the details of the icons and of the toolbar buttons under the mouse. «Same as the system» uses the desktop's accent colour. The selection in the 3D view stays orange. Applies at once.": "アイコンの細部と、マウスを重ねたツールバーボタンの色です。「システムと同じ」ではデスクトップのアクセントカラーを使います。3D ビューの選択色はオレンジのままです。すぐに反映されます。",
  "Export STL": "STL をエクスポート",
  "Unit of the STL file (3D printing programs expect millimetres)": "STL ファイルの単位（3D 印刷ソフトでは通常ミリメートルを使用します）",

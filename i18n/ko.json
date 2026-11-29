@@ -3125,6 +3125,7 @@
  "Red": "빨강",
  "Purple": "보라",
  "Yellow": "노랑",
+ "Accent for active tools, scene tabs and the default selection in the 3D view. «Same as the system» uses the desktop's accent colour. Applies when you confirm.": "활성 도구, 장면 탭, 3D 뷰의 기본 선택에 사용하는 강조 색상입니다. «시스템과 동일»을 선택하면 데스크톱의 강조 색상을 사용합니다. 확인하면 적용됩니다.",
  "Colour of the details of the icons and of the toolbar buttons under the mouse. «Same as the system» uses the desktop's accent colour. The selection in the 3D view stays orange. Applies at once.": "아이콘 세부와 마우스 아래 도구 모음 버튼의 색상입니다. «시스템과 동일»은 데스크톱의 강조 색상을 사용합니다. 3D 뷰의 선택 표시는 주황색으로 유지됩니다. 즉시 적용됩니다.",
  "Export STL": "STL 내보내기",
  "Unit of the STL file (3D printing programs expect millimetres)": "STL 파일 단위 (3D 프린팅 프로그램은 밀리미터를 기대함)",

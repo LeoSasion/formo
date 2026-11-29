@@ -29,7 +29,7 @@ class OrientationCube(QWidget):
         self.hide()
 
     def follow(self, viewport):
-        origin = viewport.mapTo(self.parentWidget(), QPoint(viewport.width() - 94, 8))
+        origin = viewport.mapTo(self.parentWidget(), QPoint(viewport.width() - self.width() - 20, 11))
         if self.pos() != origin:
             self.move(origin)
         if self.isHidden():
@@ -57,7 +57,7 @@ class OrientationCube(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         font = painter.font()
-        font.setPixelSize(10)
+        font.setPixelSize(11)
         painter.setFont(font)
         for key, label, facing, polygon in self.faces:
             pal = self.palette()
