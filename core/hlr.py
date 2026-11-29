@@ -870,96 +870,48 @@ def _surface_at(p, depth, tv2, tvz, tol) -> bool:
 
 
 def _drop_hidden_under_visible(segs, world, kinds, tol: float, tags=None):
-    """A hidden line that falls on a visible one is not drawn — the
-    visible line wins (the back edges of a wall seen from the front lie
-    exactly under its front outline). Segments are grouped by their line
-    (direction and offset, rounded), so this stays linear in the drawing
-    and each hidden piece is only compared with the visible pieces on its
-    own line."""
-    def done(*arrays):
-        return arrays if tags is not None else arrays[:3]
+    """Keep hidden portions not covered by visible or earlier hidden lines."""
+    tagged = (tags,) if tags is not None else ()
+    hidden = kinds == KIND_HIDDEN
+    if not hidden.any() or hidden.all():
+        return (segs, world, kinds) + tagged
 
-    hid = np.nonzero(kinds == KIND_HIDDEN)[0]
-    if not len(hid):
-        return done(segs, world, kinds, tags)
-    atol = 1e-6                                   # radians
-    inv_d = 1.0 / max(tol, 1e-12)
+    x0, y0, x1, y1 = segs.T
+    dx, dy = x1 - x0, y1 - y0
+    # Keep the exact scalar math used to define the line bins and parameters.
+    length = np.fromiter(map(math.hypot, dx, dy), dtype=np.float64, count=len(segs))
+    valid = ~(length < 1e-15)
+    if not (valid & ~hidden).any():
+        return (segs, world, kinds) + tagged
+    divisor = np.where(valid, length, 1.0)
+    ux, uy = dx / divisor, dy / divisor
+    forward = (ux > 1e-12) | ((abs(ux) <= 1e-12) & (uy > 0))
+    flip = (ux < -1e-12) | ((abs(ux) <= 1e-12) & (uy < 0))
+    ux[flip] *= -1
+    uy[flip] *= -1
+    angle = np.fromiter(map(math.atan2, uy, ux), dtype=np.float64, count=len(segs))
+    offset = ux * y0 - uy * x0
+    t0, t1 = ux * x0 + uy * y0, ux * x1 + uy * y1
+    lines = np.column_stack((np.rint(angle / 1e-6),
+                             np.rint(offset * (1.0 / max(tol, 1e-12))),
+                             np.where(t1 < t0, t1, t0),
+                             np.where(t1 > t0, t1, t0)))
 
-    def key_and_span(row):
-        x0, y0, x1, y1 = row
-        dx, dy = x1 - x0, y1 - y0
-        ln = math.hypot(dx, dy)
-        if ln < 1e-15:
-            return None
-        ux, uy = dx / ln, dy / ln
-        if ux < -1e-12 or (abs(ux) <= 1e-12 and uy < 0):
-            ux, uy = -ux, -uy                     # one direction per line
-        ang = math.atan2(uy, ux)
-        off = ux * y0 - uy * x0                   # signed distance of line
-        t0, t1 = ux * x0 + uy * y0, ux * x1 + uy * y1
-        return ((round(ang / atol), round(off * inv_d)),
-                (min(t0, t1), max(t0, t1)))
+    from core._native import require
 
-    lines: dict = {}
-    for i in np.nonzero(kinds != KIND_HIDDEN)[0]:
-        ks = key_and_span(segs[i])
-        if ks is not None:
-            lines.setdefault(ks[0], []).append(ks[1])
-    if not lines:
-        return done(segs, world, kinds, tags)
-    keep_s, keep_w, keep_k, keep_t = [], [], [], []
-    for i in range(len(segs)):
-        tag = tags[i] if tags is not None else None
-        if kinds[i] != KIND_HIDDEN:
-            keep_s.append(segs[i]); keep_w.append(world[i])
-            keep_k.append(kinds[i]); keep_t.append(tag)
-            continue
-        ks = key_and_span(segs[i])
-        if ks is None:
-            continue
-        (ka, ko), (lo, hi) = ks
-        # Hidden pieces already kept cover the line too: a box's front and
-        # back edges fall on the same line on paper, once is enough.
-        lines_here = lines
-        cover = []
-        for da in (-1, 0, 1):
-            for do in (-1, 0, 1):
-                cover.extend(lines.get((ka + da, ko + do), ()))
-        if not cover:
-            keep_s.append(segs[i]); keep_w.append(world[i])
-            keep_k.append(kinds[i]); keep_t.append(tag)
-            lines_here.setdefault((ka, ko), []).append((lo, hi))
-            continue
-        span = hi - lo
-        if span < 1e-15:
-            continue
-        cover = sorted(((max(0.0, (c0 - lo) / span),
-                         min(1.0, (c1 - lo) / span))
-                        for c0, c1 in cover if c1 > lo and c0 < hi))
-        merged: list = []
-        for c0, c1 in cover:
-            if merged and c0 <= merged[-1][1]:
-                merged[-1] = (merged[-1][0], max(merged[-1][1], c1))
-            else:
-                merged.append((c0, c1))
-        # The segment may run either way along its line.
-        x0, y0, x1, y1 = segs[i]
-        ux = (x1 - x0) / (math.hypot(x1 - x0, y1 - y0))
-        uy = (y1 - y0) / (math.hypot(x1 - x0, y1 - y0))
-        forward = ux > 1e-12 or (abs(ux) <= 1e-12 and uy > 0)
-        w0, w1 = world[i, 0, :], world[i, 1, :]
-        for t0, t1 in subtract_spans([(0.0, 1.0)], merged):
-            a, b = (t0, t1) if forward else (1.0 - t1, 1.0 - t0)
-            keep_s.append((x0 + a * (x1 - x0), y0 + a * (y1 - y0),
-                           x0 + b * (x1 - x0), y0 + b * (y1 - y0)))
-            keep_w.append((w0 + a * (w1 - w0), w0 + b * (w1 - w0)))
-            keep_k.append(KIND_HIDDEN); keep_t.append(tag)
-            lines_here.setdefault((ka, ko), []).append(
-                (lo + t0 * span, lo + t1 * span))
-    return done(np.asarray(keep_s, dtype=float).reshape(-1, 4),
-                np.asarray(keep_w, dtype=float).reshape(-1, 2, 3),
-                np.asarray(keep_k, dtype=np.int8),
-                np.asarray(keep_t, dtype=object))
+    source, spans = require().hidden_line_runs(lines, hidden, valid, forward)
+    clipped = ~np.isnan(spans[:, 0])
+    at = spans[clipped, :, None]
+
+    def cut(rows):
+        out = rows[source]
+        rows = out[clipped]
+        out[clipped] = rows[:, :1] + at * (rows[:, 1:] - rows[:, :1])
+        return out
+
+    out = (cut(segs.reshape(-1, 2, 2)).reshape(-1, 4),
+           cut(world), kinds[source])
+    return out + ((np.asarray(tags, dtype=object)[source],) if tags is not None else ())
 
 
 def _merge_collinear(segs, world, kinds, tol: float, tags=None):

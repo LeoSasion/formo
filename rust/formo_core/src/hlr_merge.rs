@@ -8,11 +8,11 @@ use pyo3::{exceptions::PyValueError, prelude::*};
 
 type Cell = [u64; 2];
 
-fn cell_key(x: f64) -> u64 {
+pub(crate) fn cell_key(x: f64) -> u64 {
     if x == 0.0 { 0 } else { x.to_bits() }
 }
 
-fn neighbours(x: f64) -> [Option<u64>; 3] {
+pub(crate) fn neighbours(x: f64) -> [Option<u64>; 3] {
     let lo = x - 1.0;
     let hi = x + 1.0;
     // Above 2^53 some integer neighbours do not exist in the float input.

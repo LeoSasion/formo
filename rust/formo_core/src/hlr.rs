@@ -12,7 +12,7 @@
 
 use rayon::prelude::*;
 
-const T_EPS: f64 = 1e-6; // core.hlr._T_EPS
+pub(crate) const T_EPS: f64 = 1e-6; // core.hlr._T_EPS
 
 /// One thread's working buffers: a visit stamp per triangle (so the grid's
 /// candidates come out once each) and two index lists.
