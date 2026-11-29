@@ -95,6 +95,24 @@ def test_native_draws_what_python_draws(seed, monkeypatch):
                 assert np.abs(a.segs - b.segs).max() < 1e-7, (view, hidden)
 
 
+@pytest.mark.parametrize("gap", [0.5e-6, 2e-6])
+def test_nearly_covered_edge_keeps_only_gaps_above_tolerance(gap):
+    triangles = np.array([[[gap, 0., 0.], [1. - gap, 0., 0.], [gap, 1., 0.]]])
+    start = np.array([[0., 0., 1.], [0., -1., 1.]])
+    end = start + [1., 0., 0.]
+    occluders = _native.require().HlrOccluders(triangles)
+
+    offsets, spans = occluders.visible_spans(start, end, 1e-8)
+
+    if gap < 1e-6:
+        assert offsets.tolist() == [0, 0, 1]
+        np.testing.assert_array_equal(spans, [[0., 1.]])
+    else:
+        assert offsets.tolist() == [0, 2, 3]
+        np.testing.assert_allclose(
+            spans, [[0., gap], [1. - gap, 1.], [0., 1.]], rtol=0, atol=1e-14)
+
+
 def test_section_cap_keeps_hole_and_drawing_order():
     a = np.array([[0., 0., 2.], [0., 0., -1.], [0., 0., -1.]])
     b = a + [1., 0., 0.]

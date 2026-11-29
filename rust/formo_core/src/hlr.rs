@@ -4,28 +4,31 @@
 //! `visible_spans` (with `_interval_from_linear`) and `_surface_at`, plus
 //! the candidate filters `hlr_drawing` applies before calling them.
 //!
-//! What is new is only HOW candidates are found: a uniform 2D grid over the
-//! triangles' bounding boxes instead of testing every triangle for every
-//! edge. The grid returns a superset; the exact Python filter then runs on
-//! it, so the candidate SET is identical. Order does not matter: the
-//! occluded intervals are sorted before they are merged, as in Python.
+//! The triangles' bounding boxes are indexed by a uniform 2D grid. The grid
+//! returns a superset and the exact filter determines the candidates. Depth
+//! planes are shared by the edges in each view.
+
+use std::ops::ControlFlow;
 
 use rayon::prelude::*;
 
 pub(crate) const T_EPS: f64 = 1e-6; // core.hlr._T_EPS
 
 /// One thread's working buffers: a visit stamp per triangle (so the grid's
-/// candidates come out once each) and two index lists.
+/// candidates come out once each), plus profile probes and interval scratch.
 struct Scratch {
     stamp: Vec<u32>,
     tick: u32,
-    pool: Vec<u32>,
     idx: Vec<u32>,
+    occluded: Vec<(f64, f64)>,
 }
 
 impl Scratch {
     fn new(n: usize) -> Self {
-        Scratch { stamp: vec![0u32; n], tick: 0, pool: Vec::new(), idx: Vec::new() }
+        Scratch {
+            stamp: vec![0u32; n], tick: 0, idx: Vec::new(),
+            occluded: Vec::new(),
+        }
     }
 
     fn next_tick(&mut self) -> u32 {
@@ -40,6 +43,7 @@ impl Scratch {
 
 pub struct Occluders {
     tris: Vec<[[f64; 3]; 3]>,
+    planes: Vec<Option<DepthPlane>>,
     tmin: Vec<[f64; 2]>,
     tmax: Vec<[f64; 2]>,
     tzmin: Vec<f64>,
@@ -84,6 +88,26 @@ impl Grid {
 
 const MAX_CELLS_PER_TRI: usize = 4096;
 
+struct DepthPlane {
+    coefficients: [f64; 3],
+    reversed: bool,
+}
+
+impl DepthPlane {
+    fn new(triangle: &[[f64; 3]; 3]) -> Option<Self> {
+        let [a, b, c] = triangle;
+        let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        if area.abs() < 1e-14 {
+            return None; // edge-on: its own edges draw it
+        }
+        let reversed = area < 0.0;
+        let vertices = if reversed { [c, b, a] } else { [a, b, c] };
+        let m = vertices.map(|p| [p[0], p[1], 1.0]);
+        let coefficients = solve3(m, vertices.map(|p| p[2]))?;
+        Some(Self { coefficients, reversed })
+    }
+}
+
 impl Occluders {
     pub fn new(tris: Vec<[[f64; 3]; 3]>) -> Self {
         let n = tris.len();
@@ -102,8 +126,9 @@ impl Occluders {
             ]);
             tzmin.push(v[0][2].min(v[1][2]).min(v[2][2]));
         }
+        let planes = tris.par_iter().map(DepthPlane::new).collect();
         let grid = Self::build_grid(&tmin, &tmax);
-        Occluders { tris, tmin, tmax, tzmin, grid }
+        Occluders { tris, planes, tmin, tmax, tzmin, grid }
     }
 
     fn build_grid(tmin: &[[f64; 2]], tmax: &[[f64; 2]]) -> Grid {
@@ -152,24 +177,37 @@ impl Occluders {
         grid
     }
 
-    /// Every triangle whose grid cells meet the box, each once (superset).
-    fn gather(&self, lo: [f64; 2], hi: [f64; 2], stamp: &mut Vec<u32>, tick: u32, out: &mut Vec<u32>) {
-        out.clear();
-        out.extend_from_slice(&self.grid.always);
+    /// Visit each triangle whose grid cells meet the box at most once.
+    fn visit_candidates(
+        &self,
+        lo: [f64; 2],
+        hi: [f64; 2],
+        stamp: &mut [u32],
+        tick: u32,
+        mut visit: impl FnMut(usize) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
         for &i in &self.grid.always {
             stamp[i as usize] = tick;
+            visit(i as usize)?;
         }
         let (cx0, cx1, cy0, cy1) = self.grid.cell_range(lo, hi);
         for cy in cy0..=cy1 {
             for cx in cx0..=cx1 {
                 for &i in &self.grid.cells[cy * self.grid.nx + cx] {
-                    if stamp[i as usize] != tick {
-                        stamp[i as usize] = tick;
-                        out.push(i);
+                    let i = i as usize;
+                    if stamp[i] != tick {
+                        stamp[i] = tick;
+                        visit(i)?;
                     }
                 }
             }
         }
+        ControlFlow::Continue(())
+    }
+
+    fn meets_bounds(&self, i: usize, lo: [f64; 2], hi: [f64; 2]) -> bool {
+        !(self.tmax[i][0] < lo[0] || self.tmin[i][0] > hi[0]
+            || self.tmax[i][1] < lo[1] || self.tmin[i][1] > hi[1])
     }
 
     /// Every edge's visible spans. Edges are independent, so they are
@@ -218,22 +256,85 @@ impl Occluders {
         let lo = [a2[0].min(b2[0]) - 1e-9, a2[1].min(b2[1]) - 1e-9];
         let hi = [a2[0].max(b2[0]) + 1e-9, a2[1].max(b2[1]) + 1e-9];
         let zmax = if az >= bz { az } else { bz }; // Python max(az, bz)
+        let d = [b[0] - a[0], b[1] - a[1], bz - az];
         let tick = s.next_tick();
-        self.gather(lo, hi, &mut s.stamp, tick, &mut s.pool);
-        s.idx.clear();
-        for &i in &s.pool {
-            let i = i as usize;
-            let away = self.tmax[i][0] < lo[0] || self.tmin[i][0] > hi[0] || self.tmax[i][1] < lo[1] || self.tmin[i][1] > hi[1];
-            if !away && self.tzmin[i] < zmax {
-                s.idx.push(i as u32);
+        let occluded = &mut s.occluded;
+        occluded.clear();
+        let visited = self.visit_candidates(lo, hi, &mut s.stamp, tick, |i| {
+            if self.tzmin[i] < zmax && self.meets_bounds(i, lo, hi) {
+                if let Some((start, end)) = self.occluded_interval(i, a, d, eps) {
+                    // The old complement suppresses both gaps at these limits.
+                    // Any further occlusion can only remove more of the edge.
+                    if start <= T_EPS && end >= 1.0 - T_EPS {
+                        return ControlFlow::Break(());
+                    }
+                    occluded.push((start, end));
+                }
+            }
+            ControlFlow::Continue(())
+        });
+        if visited.is_break() {
+            return;
+        }
+        if occluded.is_empty() {
+            out.push((0.0, 1.0));
+            return;
+        }
+        // Endpoints are finite (0 <= lo < hi <= 1), and ties have identical
+        // bits since clipping retains the positive zero used to start lo.
+        occluded.sort_unstable_by(|p, q| p.0.total_cmp(&q.0).then(p.1.total_cmp(&q.1)));
+        let mut used = 1;
+        for i in 1..occluded.len() {
+            let (lo, hi) = occluded[i];
+            let last = &mut occluded[used - 1];
+            if lo <= last.1 + T_EPS {
+                last.1 = py_max(last.1, hi);
+            } else {
+                occluded[used] = (lo, hi);
+                used += 1;
             }
         }
-        if s.idx.is_empty() {
-            out.push((0.0, 1.0));
-        } else {
-            s.idx.sort_unstable(); // Python visits candidates in index order
-            visible_spans(a2, b2, az, bz, &self.tris, &s.idx, eps, out);
+        let mut cursor = 0.0f64;
+        for &(lo, hi) in &occluded[..used] {
+            if lo > cursor + T_EPS {
+                out.push((cursor, py_min(lo, 1.0)));
+            }
+            cursor = py_max(cursor, hi);
+            if cursor >= 1.0 {
+                break;
+            }
         }
+        if cursor < 1.0 - T_EPS {
+            out.push((cursor, 1.0));
+        }
+    }
+
+    /// Clip one edge against a triangle's half planes and beam depth.
+    fn occluded_interval(&self, row: usize, a: [f64; 3], d: [f64; 3], eps: f64) -> Option<(f64, f64)> {
+        let plane = self.planes[row].as_ref()?;
+        let [p, q, r] = &self.tris[row];
+        let v = if plane.reversed { [r, q, p] } else { [p, q, r] };
+        let (mut lo, mut hi) = (0.0, 1.0);
+        for i in 0..3 {
+            let n = (i + 1) % 3;
+            let ex = v[n][0] - v[i][0];
+            let ey = v[n][1] - v[i][1];
+            let c0 = ex * (a[1] - v[i][1]) - ey * (a[0] - v[i][0]);
+            let c1 = ex * d[1] - ey * d[0];
+            let (l, h) = interval_from_linear(c0, c1)?;
+            lo = py_max(lo, l);
+            hi = py_min(hi, h);
+            if lo >= hi {
+                return None;
+            }
+        }
+        let [alpha, beta, gamma] = plane.coefficients;
+        let c0 = a[2] - (alpha * a[0] + beta * a[1] + gamma) - eps;
+        let c1 = d[2] - (alpha * d[0] + beta * d[1]);
+        let (l, h) = interval_from_linear(c0, c1)?;
+        lo = py_max(lo, l);
+        hi = py_min(hi, h);
+        (lo < hi).then_some((lo, hi))
     }
 
     /// hlr_drawing's Profiles test: true = the span is an outline.
@@ -256,14 +357,12 @@ impl Occluders {
         s.idx.clear();
         if !self.tris.is_empty() {
             let tick = s.next_tick();
-            self.gather(lo2, hi2, &mut s.stamp, tick, &mut s.pool);
-            for &i in &s.pool {
-                let i = i as usize;
-                let away = self.tmax[i][0] < lo2[0] || self.tmin[i][0] > hi2[0] || self.tmax[i][1] < lo2[1] || self.tmin[i][1] > hi2[1];
-                if !away && self.tzmin[i] <= zlim {
+            let _ = self.visit_candidates(lo2, hi2, &mut s.stamp, tick, |i| {
+                if self.tzmin[i] <= zlim && self.meets_bounds(i, lo2, hi2) {
                     s.idx.push(i as u32);
                 }
-            }
+                ControlFlow::Continue(())
+            });
         }
         let p1 = [mid[0] + nrm[0], mid[1] + nrm[1]];
         let p2 = [mid[0] - nrm[0], mid[1] - nrm[1]];
@@ -359,104 +458,6 @@ fn solve3(m: [[f64; 3]; 3], z: [f64; 3]) -> Option<[f64; 3]> {
         y[i] /= a[i][i];
     }
     Some(y)
-}
-
-/// core.hlr.visible_spans for one edge against the candidates ``idx``.
-fn visible_spans(
-    a2: [f64; 2],
-    b2: [f64; 2],
-    az: f64,
-    bz: f64,
-    tris: &[[[f64; 3]; 3]],
-    idx: &[u32],
-    eps: f64,
-    out: &mut Vec<(f64, f64)>,
-) {
-    let d2 = [b2[0] - a2[0], b2[1] - a2[1]];
-    let mut occluded: Vec<(f64, f64)> = Vec::new();
-    for &k in idx {
-        let t = &tris[k as usize];
-        let mut v = [[t[0][0], t[0][1]], [t[1][0], t[1][1]], [t[2][0], t[2][1]]];
-        let mut z = [t[0][2], t[1][2], t[2][2]];
-        let area2 = (v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) - (v[1][1] - v[0][1]) * (v[2][0] - v[0][0]);
-        if area2.abs() < 1e-14 {
-            continue; // edge-on: its own edges draw it
-        }
-        if area2 < 0.0 {
-            v.reverse(); // enforce CCW
-            z.reverse();
-        }
-        let (mut lo, mut hi) = (0.0f64, 1.0f64);
-        let mut dead = false;
-        for i in 0..3 {
-            let n = (i + 1) % 3;
-            let ex = v[n][0] - v[i][0];
-            let ey = v[n][1] - v[i][1];
-            let c0 = ex * (a2[1] - v[i][1]) - ey * (a2[0] - v[i][0]);
-            let c1 = ex * d2[1] - ey * d2[0];
-            match interval_from_linear(c0, c1) {
-                None => {
-                    dead = true;
-                    break;
-                }
-                Some((l, h)) => {
-                    lo = py_max(lo, l);
-                    hi = py_min(hi, h);
-                    if lo >= hi {
-                        dead = true;
-                        break;
-                    }
-                }
-            }
-        }
-        if dead {
-            continue;
-        }
-        let m = [[v[0][0], v[0][1], 1.0], [v[1][0], v[1][1], 1.0], [v[2][0], v[2][1], 1.0]];
-        let abg = match solve3(m, z) {
-            Some(x) => x,
-            None => continue,
-        };
-        let c0 = az - (abg[0] * a2[0] + abg[1] * a2[1] + abg[2]) - eps;
-        let c1 = (bz - az) - (abg[0] * d2[0] + abg[1] * d2[1]);
-        let iv = match interval_from_linear(c0, c1) {
-            Some(x) => x,
-            None => continue,
-        };
-        lo = py_max(lo, iv.0);
-        hi = py_min(hi, iv.1);
-        if lo < hi {
-            occluded.push((lo, hi));
-        }
-    }
-    if occluded.is_empty() {
-        out.push((0.0, 1.0));
-        return;
-    }
-    // Python's tuple sort
-    occluded.sort_by(|p, q| p.0.partial_cmp(&q.0).unwrap_or(std::cmp::Ordering::Equal).then(p.1.partial_cmp(&q.1).unwrap_or(std::cmp::Ordering::Equal)));
-    let mut merged: Vec<(f64, f64)> = vec![occluded[0]];
-    for &(lo, hi) in &occluded[1..] {
-        let last = merged.last_mut().unwrap();
-        if lo <= last.1 + T_EPS {
-            last.1 = py_max(last.1, hi);
-        } else {
-            merged.push((lo, hi));
-        }
-    }
-    let mut cursor = 0.0f64;
-    for &(lo, hi) in &merged {
-        if lo > cursor + T_EPS {
-            out.push((cursor, py_min(lo, 1.0)));
-        }
-        cursor = py_max(cursor, hi);
-        if cursor >= 1.0 {
-            break;
-        }
-    }
-    if cursor < 1.0 - T_EPS {
-        out.push((cursor, 1.0));
-    }
 }
 
 /// Python's built-in max(a, b): a unless b is greater (NaN stays as a).
