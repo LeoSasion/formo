@@ -11,7 +11,7 @@ from views.viewport._support import (_active_cut, GL_FLOAT,
                                      _occlusion_native, _OCCLUSION_MEMO,
                                      _FIRST_CLEAR, _cache_ver, _content_ver,
                                      _qv_hypot3, _unit_rays, _occlusion_block,
-                                     _occlusion_det_ok, _slab_far, _slab_near)
+                                     _occlusion_det_ok)
 
 # A cold fixed-geometry BVH over 736,000 triangles took 80 ms. Bound
 # new work on the hover thread while still reusing any already-built BVH.
@@ -297,9 +297,9 @@ class OcclusionMixin:
         each paid for its own span cull and a Möller–Trumbore pass per span
         it met, in small NumPy calls whose overhead was the cost (0.8 ms a
         ray, ~41 rays a hover on a 330 k-face city, 60 % of the inference
-        pass). Here the rays share it: one box test for all of them against
-        every span, then each span's triangles against the rays that reach
-        it. Same rays (built with the same QVector3D arithmetic), same
+        pass). The rays share a span box index and test each span's
+        triangles against the rays that reach it. Same rays, built with
+        the same QVector3D arithmetic, and the same
         acceptance as ``_ray_hits``; with an active section cut — per-face
         rules — it asks ``_is_occluded`` point by point.
 
@@ -384,94 +384,36 @@ class OcclusionMixin:
             whole = (np.flatnonzero(~settled), D, best, np.asarray(dists))
             D, best = D[whole[0]], best[whole[0]]
             dists, settled = whole[3][whole[0]], None
-        spans = ([] if idx.tri_v0 is None
-                 or (settled is not None and settled.all()) else
-                 list(getattr(idx, "tri_spans", None)
-                      or [(None, 0, len(idx.tri_v0))]))
-        spans += list(own)
-        inf = float("inf")
-        boxes = getattr(idx, "_span_boxes", None)
-        if not spans:
-            boxes = (0, np.empty((0, 3)), np.empty((0, 3)))   # not kept
-        elif boxes is None or boxes[0] != len(spans):
-            blo = np.array([sp[0][0] if sp[0] is not None else (-inf,) * 3
-                            for sp in spans], dtype=np.float64).reshape(-1, 3)
-            bhi = np.array([sp[0][1] if sp[0] is not None else (inf,) * 3
-                            for sp in spans], dtype=np.float64).reshape(-1, 3)
-            boxes = idx._span_boxes = (len(spans), blo, bhi)
-        _n, blo, bhi = boxes
-        # The rays leave one eye inside a cone; a span whose bounding
-        # sphere lies outside it meets none of them, and is left out of the
-        # box test below (rays x spans x 3: zoomed out over the plant of
-        # #158, hundreds of rays against 1 700 spans, most of them far off
-        # to the side). Conservative, so the answer is the same; the
-        # regime below is still chosen by the whole count.
-        sel = np.arange(len(spans))
-        if len(rows) > 1 and len(spans) > 64:
-            axis = D.sum(axis=0)
-            na = float(np.linalg.norm(axis))
-            cos_min = float((D @ axis).min()) / na if na > 0 else -1.0
-            fin = np.isfinite(blo).all(axis=1) & np.isfinite(bhi).all(axis=1)
-            if cos_min > 0.5 and fin.any():
-                a = axis / na
-                theta = float(np.arccos(min(cos_min, 1.0)))
-                with np.errstate(divide="ignore", invalid="ignore"):
-                    c = (blo + bhi) * 0.5 - o           # unboxed: kept anyway
-                    rad = (np.linalg.norm(bhi - blo, axis=1) * 0.5
-                           * (1 + 1e-6) + 1e-6)
-                    L = np.linalg.norm(c, axis=1)
-                    ang = np.arccos(np.clip((c @ a) / L, -1.0, 1.0))
-                    widen = np.arcsin(np.clip(rad / L, 0.0, 1.0))
-                keep = (~fin | (L <= rad)
-                        | (ang - widen <= theta + 1e-6))
-                if not keep.all():
-                    sel = np.flatnonzero(keep)
-        many_spans = len(spans) > 64
-        blo, bhi = blo[sel], bhi[sel]
-        # The box prefilter _ray_hits applies, in both its regimes: the
-        # vectorised slab past 64 spans, ``_ray_aabb`` (with its tolerance
-        # for a ray parallel to an axis) below — they differ on exactly
-        # those rays, the standard views'.
-        with np.errstate(divide="ignore", invalid="ignore"):
-            if many_spans:
-                inv_d = 1.0 / np.where(np.abs(D) > 1e-12, D, 1e-12)  # (R, 3)
-                t1 = (blo[None, :, :] - o) * inv_d[:, None, :]        # (R, S, 3)
-                t2 = (bhi[None, :, :] - o) * inv_d[:, None, :]
-                tmin = _slab_far(np.minimum(t1, t2))
-                tmax = _slab_near(np.maximum(t1, t2))
-                meet = tmax >= np.maximum(tmin, 0.0)
-            else:
-                par = np.abs(D) < 1e-12                               # (R, 3)
-                inv_d = 1.0 / np.where(par, 1.0, D)
-                t1 = (blo[None, :, :] - o) * inv_d[:, None, :]
-                t2 = (bhi[None, :, :] - o) * inv_d[:, None, :]
-                lo_t = np.where(par[:, None, :], -inf, np.minimum(t1, t2))
-                hi_t = np.where(par[:, None, :], inf, np.maximum(t1, t2))
-                tmin = np.maximum(lo_t.max(axis=2), 0.0)
-                tmax = hi_t.min(axis=2)
-                inside = (o >= blo - 1e-9) & (o <= bhi + 1e-9)        # (S, 3)
-                meet = ((~par[:, None, :] | inside[None, :, :]).all(axis=2)
-                        & (tmin <= tmax))
-                unboxed = np.array([spans[j][0] is None for j in sel],
-                                   dtype=bool)
-                meet |= unboxed[None, :]
-                tmin = np.where(unboxed[None, :], -inf, tmin)
-        limit = np.array(dists) - 1e-3                                # (R,)
-        # Only what lies BEFORE the point can hide it: a span whose box the
-        # ray enters past the point is skipped (an occluding hit at t < limit
-        # enters its box before that), and spans go nearest first so a ray
-        # settled as hidden stops asking.
-        meet = meet & (tmin < limit[:, None])                         # (R, S)
-        if settled is not None:
-            meet &= ~settled[:, None]
+        fixed = idx.tri_v0 is not None and (settled is None or not settled.all())
+        fixed_spans = getattr(idx, "tri_spans", None) if fixed else None
+        cached = getattr(idx, "_occlusion_span_index", None)
+        if (cached is None or cached[0] != fixed or cached[1] is not fixed_spans
+                or cached[2] is not own):
+            spans = (list(fixed_spans or [(None, 0, len(idx.tri_v0))])
+                     if fixed else [])
+            spans.extend(own)
+            index = None
+            if spans:
+                from core._native import require
+                inf = float("inf")
+                bounds = [sp[0] if sp[0] is not None else ((-inf,) * 3, (inf,) * 3)
+                          for sp in spans]
+                lo, hi = zip(*bounds)
+                index = require().OcclusionSpanIndex(
+                    np.asarray(lo, dtype=np.float64), np.asarray(hi, dtype=np.float64),
+                    np.asarray([sp[0] is None for sp in spans], dtype=bool))
+            cached = (fixed, fixed_spans, own, spans, index)
+            if index is not None:
+                idx._occlusion_span_index = cached
+        _, _, _, spans, index = cached
+        limit = np.asarray(dists) - 1e-3
         ent_mask = idx.ent_vis
         native = _occlusion_native()
         o3 = (float(o[0]), float(o[1]), float(o[2]))
-        live_spans = np.flatnonzero(meet.any(axis=0))
-        order = np.argsort(np.where(meet[:, live_spans],
-                                    tmin[:, live_spans], np.inf).min(axis=0))
-        for si in live_spans[order]:
-            span = spans[sel[si]]
+        live_spans, offsets, rays = (index.schedule(o3, D, limit) if index is not None
+                                     else ((), (), ()))
+        for slot, si in enumerate(live_spans):
+            span = spans[si]
             if len(span) == 3:
                 _bb, s0, n = span
                 if not n:
@@ -490,7 +432,8 @@ class OcclusionMixin:
                 continue
             if not live.all():
                 v0, e1, e2 = v0[live], e1[live], e2[live]
-            r_all = np.flatnonzero(meet[:, si] & (best >= limit))
+            r_all = rays[offsets[slot]:offsets[slot + 1]]
+            r_all = r_all[best[r_all] >= limit[r_all]]
             if not len(r_all):
                 continue
             if native is not None:

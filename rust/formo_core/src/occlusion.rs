@@ -17,13 +17,137 @@
 //! `views.viewport._occlusion_det_ok` reads it (#1294): det is
 //! (e1 × e2)·d, so a 1 mm square met head-on (det ≈ 6e-7) hid nothing.
 
+use numpy::{PyArray1, PyReadonlyArray1, PyReadonlyArray2};
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
 use rayon::prelude::*;
 
 use crate::facegeom::{hypot3, Hypot};
+use crate::instances::PlaceBvh;
+use crate::pick::{slab_entry, slab_inverse};
 
 const DET_MIN: f64 = 1e-6;
 const T_MIN: f64 = 1e-6;
 const EPS_M: f64 = f64::EPSILON;
+
+/// Cached box hierarchy for the span prefilter in batched viewport occlusion.
+#[pyclass]
+pub(crate) struct OcclusionSpanIndex {
+    boxes: Vec<([f64; 3], [f64; 3])>,
+    unboxed: Vec<bool>,
+    tree: Option<PlaceBvh>,
+}
+
+// The small-span rule uses a different tolerance for parallel directions.
+fn small_span_entry(o: [f64; 3], d: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> Option<f64> {
+    let mut near = 0.0f64;
+    let mut far = f64::INFINITY;
+    for k in 0..3 {
+        if d[k].abs() < 1e-12 {
+            if !(o[k] >= lo[k] - 1e-9 && o[k] <= hi[k] + 1e-9) {
+                return None;
+            }
+        } else {
+            let inv = 1.0 / d[k];
+            let a = (lo[k] - o[k]) * inv;
+            let b = (hi[k] - o[k]) * inv;
+            if a.is_nan() || b.is_nan() {
+                return None;
+            }
+            near = near.max(a.min(b));
+            far = far.min(a.max(b));
+        }
+    }
+    (near <= far).then_some(near)
+}
+
+type SpanSchedule<'py> = (Bound<'py, PyArray1<i64>>,
+                          Bound<'py, PyArray1<i64>>,
+                          Bound<'py, PyArray1<i64>>);
+
+#[pymethods]
+impl OcclusionSpanIndex {
+    #[new]
+    fn new(lo: PyReadonlyArray2<'_, f64>, hi: PyReadonlyArray2<'_, f64>,
+           unboxed: PyReadonlyArray1<'_, bool>) -> PyResult<Self> {
+        let (lo, hi, unboxed) = (lo.as_array(), hi.as_array(), unboxed.as_array());
+        if lo.ncols() != 3 || lo.dim() != hi.dim() || lo.nrows() != unboxed.len()
+            || lo.nrows() > u32::MAX as usize {
+            return Err(PyValueError::new_err("expected matching span boxes and flags"));
+        }
+        let boxes: Vec<_> = lo.rows().into_iter().zip(hi.rows())
+            .map(|(a, b)| ([a[0], a[1], a[2]], [b[0], b[1], b[2]])).collect();
+        let tree = (boxes.len() > 64).then(|| PlaceBvh::from_boxes(
+            boxes.iter().enumerate().map(|(i, &(lo, hi))| {
+                if (0..3).any(|k| lo[k] > hi[k]) {
+                    // Let the exact leaf test decide for inverted bounds.
+                    (i, [f64::NEG_INFINITY; 3], [f64::INFINITY; 3])
+                } else {
+                    (i, lo, hi)
+                }
+            }),
+        ));
+        Ok(Self { boxes, unboxed: unboxed.iter().copied().collect(), tree })
+    }
+
+    /// Span IDs in entry-distance order, with CSR offsets into ray IDs.
+    fn schedule<'py>(&self, py: Python<'py>, origin: [f64; 3],
+                     directions: PyReadonlyArray2<'py, f64>,
+                     limits: PyReadonlyArray1<'py, f64>) -> PyResult<SpanSchedule<'py>> {
+        let (directions, limits) = (directions.as_array(), limits.as_array());
+        if directions.ncols() != 3 || directions.nrows() != limits.len() {
+            return Err(PyValueError::new_err("expected a limit for every three-component ray"));
+        }
+        let (spans, offsets, rays) = py.detach(|| {
+            let mut hits = Vec::new();
+            for (ray, (row, &limit)) in directions.rows().into_iter().zip(limits.iter()).enumerate() {
+                let direction = [row[0], row[1], row[2]];
+                if let Some(tree) = &self.tree {
+                    let inv = slab_inverse(direction);
+                    let meets = |lo, hi| slab_entry(origin, inv, lo, hi).filter(|&t| t < limit);
+                    let mut collect = |span: usize| {
+                        let (lo, hi) = self.boxes[span];
+                        if let Some(t) = meets(lo, hi) {
+                            hits.push((span, ray, t));
+                        }
+                        true
+                    };
+                    if origin.iter().chain(direction.iter()).all(|v| v.is_finite()) {
+                        tree.visit(|lo, hi| meets(lo, hi).is_some(), collect);
+                    } else {
+                        (0..self.boxes.len()).for_each(|i| { collect(i); });
+                    }
+                } else {
+                    for (span, &(lo, hi)) in self.boxes.iter().enumerate() {
+                        let entry = if self.unboxed[span] { Some(f64::NEG_INFINITY) }
+                                    else { small_span_entry(origin, direction, lo, hi) };
+                        if let Some(t) = entry.filter(|&t| t < limit) {
+                            hits.push((span, ray, t));
+                        }
+                    }
+                }
+            }
+            hits.sort_unstable_by_key(|&(span, ray, _)| (span, ray));
+            let mut by_span: Vec<_> = hits.chunk_by(|a, b| a.0 == b.0).map(|group| {
+                let start = group.iter().map(|&(_, _, t)| t).fold(f64::INFINITY, f64::min);
+                (start, group)
+            }).collect();
+            by_span.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1[0].0.cmp(&b.1[0].0)));
+            let mut spans = Vec::with_capacity(by_span.len());
+            let mut offsets = Vec::with_capacity(by_span.len() + 1);
+            let mut rays = Vec::with_capacity(hits.len());
+            offsets.push(0);
+            for (_, group) in by_span {
+                spans.push(group[0].0 as i64);
+                rays.extend(group.iter().map(|&(_, ray, _)| ray as i64));
+                offsets.push(rays.len() as i64);
+            }
+            (spans, offsets, rays)
+        });
+        Ok((PyArray1::from_vec(py, spans), PyArray1::from_vec(py, offsets),
+            PyArray1::from_vec(py, rays)))
+    }
+}
 
 #[inline]
 fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {

@@ -14,7 +14,7 @@ turns out hidden. Neither may change which point is snapped to:
 - ``compute_snap`` picks the same candidate with and without the batch,
   and never calls it while the nearest candidate is visible.
 
-Rays ask the pick index (NumPy), so this runs headless, GL or not.
+Rays ask the pick index, so this runs headless, GL or not.
 """
 from __future__ import annotations
 
@@ -49,6 +49,58 @@ def _scene_points(sc, rng, n):
             pts.append(g.xform.map(p) if g.xform is not None else p)
         pts.append(V(rng.uniform(-6, 6), rng.uniform(-6, 6), rng.uniform(0, 4)))
     return pts
+
+
+@pytest.mark.parametrize("span_count", [8, 64, 65, 500])
+def test_span_schedule_matches_the_slab_rules(span_count):
+    import numpy as np
+    from core._native import require
+    from views.viewport._support import _slab_far, _slab_near
+
+    rng = np.random.default_rng(2911)
+    lo = rng.uniform(-6, 6, (span_count, 3))
+    hi = lo + rng.uniform(0, 3, lo.shape)
+    lo[:4] = [[-np.inf] * 3, [0, 0, 0], [np.nan, -2, 0], [2, 1, 1]]
+    hi[:4] = [[np.inf] * 3, [1, 1, 1], [1, 2, 1], [1, 3, 3]]
+    unboxed = np.arange(span_count) == 0
+    dirs = np.concatenate((rng.normal(size=(120, 3)), [
+        [0, 1, 0], [-1e-12, 1, 1e-12], [-1e-13, 1, 0],
+        [np.nan, 1, 0], [0, np.inf, -1], [1, 0, 0],
+    ]))
+    limits = rng.uniform(0, 20, len(dirs))
+    limits[-6:] = [np.inf, 1, 1, np.inf, np.inf, 0]
+    index = require().OcclusionSpanIndex(lo, hi, unboxed)
+    for eye in (np.zeros(3), np.array([0.5, -1.0, 1.0]), np.array([2.0, 2.0, 2.0])):
+        with np.errstate(invalid="ignore"):
+            par = np.abs(dirs) < 1e-12
+            if span_count > 64:
+                inv = 1 / np.where(np.abs(dirs) > 1e-12, dirs, 1e-12)
+            else:
+                inv = 1 / np.where(par, 1, dirs)
+            a, b = ((bounds - eye) * inv[:, None, :] for bounds in (lo, hi))
+            low, high = np.minimum(a, b), np.maximum(a, b)
+            if span_count > 64:
+                entry = _slab_far(low)
+                meet = _slab_near(high) >= np.maximum(entry, 0)
+            else:
+                entry = np.maximum(np.where(par[:, None, :], -np.inf, low).max(axis=2), 0)
+                leave = np.where(par[:, None, :], np.inf, high).min(axis=2)
+                inside = (eye >= lo - 1e-9) & (eye <= hi + 1e-9)
+                meet = ((~par[:, None, :] | inside[None, :, :]).all(axis=2)
+                        & (entry <= leave))
+                meet[:, unboxed] = True
+                entry[:, unboxed] = -np.inf
+            meet &= entry < limits[:, None]
+
+        spans, offsets, rays = index.schedule(tuple(eye), dirs, limits)
+        assert np.array_equal(np.sort(spans), np.flatnonzero(meet.any(axis=0)))
+        assert offsets[0] == 0 and offsets[-1] == len(rays)
+        nearest = []
+        for i, span in enumerate(spans):
+            want = np.flatnonzero(meet[:, span])
+            assert np.array_equal(rays[offsets[i]:offsets[i + 1]], want)
+            nearest.append(float(entry[want, span].min()))
+        assert nearest == sorted(nearest)
 
 
 @pytest.fixture(params=[4, 80], ids=["few-spans", "many-spans"])
@@ -414,15 +466,12 @@ def test_the_native_rays_hide_exactly_what_numpy_hides(viewport, view,
 
 
 @pytest.mark.parametrize("view", ["iso", "front", "back", "left"])
-def test_a_narrow_cone_of_rays_hides_what_the_rays_hide(viewport, view,
-                                                        monkeypatch):
-    """Rays crowded onto a few blocks seen from afar (zoomed out over the
-    plant of #158, ~65 000 corners under the cursor): the spans outside
-    their cone are left out of the box test — the answer stays the rays'
-    one by one, and some spans were left out."""
-    import numpy as np
+def test_the_span_index_limits_clustered_rays(viewport, view, monkeypatch):
+    """The batch matches single rays and tests only spans reached by the rays."""
+    from core._native import require
+
     vp = viewport
-    # Exercise cone pruning on the span path used while no fixed BVH is ready.
+    # Use the span path while the fixed-geometry triangle index is absent.
     monkeypatch.setattr(vp, "_static_occluders", lambda _idx: None)
     vp.camera.set_view(view)
     vp.camera.fit_to(V(-60, -40, -20), V(60, 40, 40))
@@ -441,18 +490,26 @@ def test_a_narrow_cone_of_rays_hides_what_the_rays_hide(viewport, view,
     one = [vp._is_occluded(p) for p in pts]
     assert any(one) and not all(one)
     widths = []
-    real = np.flatnonzero
+    mod = require()
+    real = mod.OcclusionSpanIndex
 
-    def spy(a):
-        r = real(a)
-        if a.dtype == bool and a.ndim == 1 and len(a) > 64:
-            widths.append((len(r), len(a)))
-        return r
-    monkeypatch.setattr(np, "flatnonzero", spy)
+    class IndexSpy:
+        def __init__(self, lo, hi, unboxed):
+            self.total = len(lo)
+            self.index = real(lo, hi, unboxed)
+
+        def schedule(self, *args):
+            result = self.index.schedule(*args)
+            widths.append((len(result[0]), self.total))
+            return result
+
+    vp._pick_index().__dict__.pop("_occlusion_span_index", None)
+    monkeypatch.setattr(mod, "OcclusionSpanIndex", IndexSpy)
     got = vp._occluded_many(pts)
-    monkeypatch.setattr(np, "flatnonzero", real)
     assert got == one
-    assert any(k < n for k, n in widths), widths     # the cone left some out
+    assert widths
+    if widths[0][1] > 64:
+        assert any(k < n for k, n in widths), widths
 
 
 def test_pick_vertex_asks_a_shared_corner_once(viewport, monkeypatch):

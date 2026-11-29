@@ -140,40 +140,42 @@ fn np_fmin(a: f64, b: f64) -> f64 {
     if a.is_nan() { b } else if b.is_nan() { a } else if b < a { b } else { a }
 }
 
-/// ``Viewport._ray_hits_np``'s slab test over every span box at once:
-/// whether the forward ray from ``o`` along ``d`` meets box ``i``
-/// (``lo[i]``–``hi[i]``), and not past ``reach`` when there is one. The
-/// NumPy pass, value by value: ``inv_d`` from ``d`` with its tiny
-/// components replaced by 1e-12, ``t1``/``t2`` per axis, ``np.minimum`` /
-/// ``np.maximum`` of them, ``_slab_far`` / ``_slab_near`` (``fmax`` /
-/// ``fmin`` over x, y, z in that order), then ``tmax >= max(tmin, 0)``.
+pub(crate) fn slab_inverse(d: [f64; 3]) -> [f64; 3] {
+    d.map(|dk| {
+        // np.where(np.abs(d) > 1e-12, d, 1e-12): a NaN fails the test.
+        1.0 / if dk.abs() > 1e-12 { dk } else { 1e-12 }
+    })
+}
+
+/// Entry parameter of a forward ray under the NumPy span slab rule.
+/// The inverse direction has already had tiny components replaced.
+#[inline]
+pub(crate) fn slab_entry(o: [f64; 3], inv: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> Option<f64> {
+    let mut mn = [0.0f64; 3];
+    let mut mx = [0.0f64; 3];
+    for k in 0..3 {
+        let t1 = (lo[k] - o[k]) * inv[k];
+        let t2 = (hi[k] - o[k]) * inv[k];
+        mn[k] = np_min(t1, t2);
+        mx[k] = np_max(t1, t2);
+    }
+    let tmin = np_fmax(np_fmax(mn[0], mn[1]), mn[2]);
+    let tmax = np_fmin(np_fmin(mx[0], mx[1]), mx[2]);
+    // tmax >= np.maximum(tmin, 0.0): any NaN is no meeting.
+    (tmax >= np_max(tmin, 0.0)).then_some(tmin)
+}
+
+/// Indices of span boxes a forward ray meets, at or before `reach`.
 pub fn boxes_meet(o: [f64; 3], d: [f64; 3], lo: &[f64], hi: &[f64],
                   reach: Option<f64>) -> Vec<i64> {
-    let mut inv = [0.0f64; 3];
-    for k in 0..3 {
-        // np.where(np.abs(d) > 1e-12, d, 1e-12): a NaN fails the test.
-        let dk = if d[k].abs() > 1e-12 { d[k] } else { 1e-12 };
-        inv[k] = 1.0 / dk;
-    }
+    let inv = slab_inverse(d);
     let n = lo.len() / 3;
     let mut out = Vec::new();
     for i in 0..n {
-        let mut mn = [0.0f64; 3];
-        let mut mx = [0.0f64; 3];
-        for k in 0..3 {
-            let t1 = (lo[3 * i + k] - o[k]) * inv[k];
-            let t2 = (hi[3 * i + k] - o[k]) * inv[k];
-            mn[k] = np_min(t1, t2);
-            mx[k] = np_max(t1, t2);
-        }
-        let tmin = np_fmax(np_fmax(mn[0], mn[1]), mn[2]);
-        let tmax = np_fmin(np_fmin(mx[0], mx[1]), mx[2]);
-        // tmax >= np.maximum(tmin, 0.0): any NaN is no meeting.
-        let mut meet = tmax >= np_max(tmin, 0.0);
-        if let Some(r) = reach {
-            meet = meet && tmin <= r;
-        }
-        if meet {
+        let j = 3 * i;
+        let start = slab_entry(o, inv, [lo[j], lo[j + 1], lo[j + 2]],
+                               [hi[j], hi[j + 1], hi[j + 2]]);
+        if start.is_some_and(|t| reach.is_none_or(|r| t <= r)) {
             out.push(i as i64);
         }
     }
