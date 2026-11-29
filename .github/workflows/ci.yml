@@ -55,7 +55,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             libegl1 libgl1 libxkbcommon-x11-0 \
-            libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0
+            libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 \
+            libgl1-mesa-dri xvfb xauth
 
       - name: Python dependencies
         # Straight from requirements.txt — the single source of truth. That
@@ -87,15 +88,16 @@ jobs:
 
       - name: Tests
         # The slow marker is long fuzz sweeps; the PR gate is the fast set,
-        # same as the release gate. Offscreen so no test can accidentally
-        # depend on a display. In batches, one process each: the fast suite
+        # same as the release gate. Use offscreen Qt except for the
+        # OpenGL preview tests, which need a window surface. The fast suite
         # no longer fits in a runner's memory as one process (see
         # scripts/pytest_batches.py).
         env:
           QT_QPA_PLATFORM: offscreen
+          PYTEST_ADDOPTS: -vv
         # Run the same set across independent jobs so a runner shutdown cannot
         # terminate the entire Linux suite in the middle of one long job.
-        run: python scripts/pytest_batches.py -m "not slow" --batches 12 --shard ${{ matrix.shard }} tests
+        run: python scripts/pytest_batches.py -m "not slow" --batches 12 --shard ${{ matrix.shard }} --xvfb tests
 
   macos-accessibility:
     name: Cocoa accessibility (${{ matrix.runner }})
