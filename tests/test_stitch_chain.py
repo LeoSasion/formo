@@ -57,3 +57,57 @@ def test_stitching_the_comb_merges_the_treads_with_the_stringer():
     run_stitch(m, seed, set(m.faces), coplanar_merge=True)
     assert time.perf_counter() - t < 10.0
     assert len(m.faces) == 1                     # one flat plate again
+
+
+def test_rust_chain_matches_the_strict_projection_and_tie_order():
+    import numpy as np
+    from core._native import native
+    from core.mesh import _STITCH_TOL as tol
+
+    probe = np.array([[1e16, -1e16, 1], [1e16, 1, -1e16], [1, 1e16, -1e16]])
+    order = int(np.argmax(np.einsum("ij,ij->i", probe, np.ones_like(probe))))
+    rng = np.random.default_rng(31)
+    for _ in range(40):
+        a, b = rng.uniform(-4, 4, (2, 3))
+        segment = b - a
+        perp = np.cross(segment, (0, 0, 1))
+        perp /= np.linalg.norm(perp)
+        near = tol / np.linalg.norm(segment)
+        params = [np.nextafter(near, 0), near, np.nextafter(near, 1), 0.25, 0.5, 0.5, 0.75, 1 - near]
+        offsets = [0, np.nextafter(tol, 0), tol, np.nextafter(tol, 1), -tol]
+        rows = [a + t * segment + off * perp for t in params for off in offsets]
+        p = np.asarray([a, b, *rows])
+        candidates = np.flatnonzero(((p >= np.minimum(a, b) - tol)
+                                     & (p <= np.maximum(a, b) + tol)).all(axis=1))
+        candidates = candidates[candidates >= 2]
+        seg = np.repeat(segment[None, :], len(candidates), axis=0)
+        rel = p[candidates] - a
+        l2 = np.einsum("ij,ij->i", seg, seg)
+        t = np.einsum("ij,ij->i", rel, seg) / l2
+        t_min = tol / np.sqrt(l2)
+        d = rel - seg * t[:, None]
+        ok = ((t > t_min) & (t < 1 - t_min) & (np.einsum("ij,ij->i", d, d) < tol * tol))
+        expected = candidates[ok][np.lexsort((candidates[ok], t[ok]))].tolist()
+        result = native.JunctionIndex(p, tol, order).scan(np.array([[0, 1]], dtype=np.uintp))
+        assert result == [(0, expected)]
+
+
+def test_sweep_compacts_detached_edges_when_a_split_raises(monkeypatch):
+    import pytest
+
+    m = _comb(10)
+    split = Mesh.split_edge_at
+    original_edges = list(m.edges)
+    record = {}
+
+    def interrupt(mesh, edge, mid, **kwargs):
+        record.update(split(mesh, edge, mid, **kwargs))
+        raise RuntimeError("interrupted split")
+
+    monkeypatch.setattr(Mesh, "split_edge_at", interrupt)
+    with pytest.raises(RuntimeError, match="interrupted split"):
+        sweep_tjunctions(m)
+    expected = [e for e in original_edges if e is not record["edge"]]
+    expected.extend(record[k] for k in ("e0", "e1") if record[k + "_new"])
+    assert m.edges == expected
+    assert set(m.edges) == {e for v in m.vertices for e in v.edges}

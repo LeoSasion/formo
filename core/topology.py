@@ -1777,159 +1777,81 @@ def sweep_tjunctions(mesh, seedkeys=None) -> None:
     verts = mesh.vertices
     if not verts or not mesh.edges:
         return
-    touching_boxes = native.touching_boxes
-    # Splits reuse existing vertices, so all rounds share these arrays.
+    # The original three-term NumPy dot reduction uses the implementation's
+    # SIMD summation order. Preserve strict endpoint and distance cutoffs.
+    probe = np.array([[1e16, -1e16, 1], [1e16, 1, -1e16], [1, 1e16, -1e16]])
+    sum_order = int(np.argmax(np.einsum("ij,ij->i", probe, np.ones_like(probe))))
     vpos = np.fromiter((c for v in verts for c in v.position.toTuple()),
                        dtype=np.float64, count=3 * len(verts)).reshape(-1, 3)
-    vslot = {id(v): i for i, v in enumerate(verts)}
-    orders = tuple(np.argsort(vpos[:, k], kind="stable") for k in range(3))
-    xyz = tuple(vpos[order, k] for k, order in enumerate(orders))
+    vslot = {v: i for i, v in enumerate(verts)}
+    index = native.JunctionIndex(vpos, _STITCH_TOL, sum_order)
     tol2 = _STITCH_TOL * _STITCH_TOL
-    # Cap on candidate pairs materialised at once, so a model-spanning edge
-    # whose slab holds every vertex can't blow memory: edges run in chunks.
-    pair_cap = 1 << 21
-    # ``seedkeys`` are ``core.topology._key`` tuples — the seed positions
-    # rounded to the weld tolerance, so they ARE coordinates and bound the
-    # operation directly. (Not ``core.mesh._key``, whose integer cell indices
-    # would read as positions 10⁴× too small and shrink the scope to nothing.)
-    seed_lo = seed_hi = None
+    scope = None
     if seedkeys:
         skeys = np.array(sorted(seedkeys), dtype=np.float64)
-        seed_lo = skeys.min(axis=0) - _STITCH_TOL
-        seed_hi = skeys.max(axis=0) + _STITCH_TOL
-    while True:
-        edges = list(mesh.edges)
-        ends = np.fromiter((vslot[id(v)] for e in edges for v in (e.v0, e.v1)),
-                           dtype=np.int64, count=2 * len(edges)).reshape(-1, 2)
-        va, vb = vpos[ends[:, 0]], vpos[ends[:, 1]]
-        elo, ehi = np.minimum(va, vb), np.maximum(va, vb)
-        if seed_lo is None:
-            live = np.ones(len(edges), dtype=bool)
-        else:
-            live = ((ehi >= seed_lo).all(axis=1)
-                    & (elo <= seed_hi).all(axis=1))
-        # Degenerate edges never split.
-        seg_all = vb - va
-        lengths2 = np.einsum("ij,ij->i", seg_all, seg_all)
-        live &= lengths2 > tol2
-        pick = np.flatnonzero(live)
-        if not len(pick):
-            break
-        # Any axis bounds the batch size. Use the tightest bound per edge.
-        lower = elo[pick] - _STITCH_TOL
-        upper = ehi[pick] + _STITCH_TOL
-        counts = np.minimum.reduce([
-            np.searchsorted(col, upper[:, k], side="right")
-            - np.searchsorted(col, lower[:, k]) for k, col in enumerate(xyz)
-        ])
-        hit_e, hit_v, hit_t = [], [], []
-        cum = np.cumsum(counts)
-        p0 = 0
-        while p0 < len(pick):
-            base = int(cum[p0] - counts[p0])
-            p1 = max(int(np.searchsorted(cum, base + pair_cap, side="right")),
-                     p0 + 1)
-            block = slice(p0, p1)
-            p0 = p1
-            vidx, ei = touching_boxes(vpos, vpos, lower[block], upper[block],
-                                      False, 0.0)
-            eidx = pick[block][ei]
-            keep = (vidx != ends[eidx, 0]) & (vidx != ends[eidx, 1])
-            if not keep.any():
-                continue
-            eidx, vidx = eidx[keep], vidx[keep]
-            seg = seg_all[eidx]
-            rel = vpos[vidx] - va[eidx]
-            l2 = lengths2[eidx]
-            t = np.einsum("ij,ij->i", rel, seg) / l2
-            tol_t = _STITCH_TOL / np.sqrt(l2)
-            ok = (t > tol_t) & (t < 1.0 - tol_t)
-            d = rel - seg * t[:, None]
-            ok &= np.einsum("ij,ij->i", d, d) < tol2
-            if ok.any():
-                hit_e.append(eidx[ok])
-                hit_v.append(vidx[ok])
-                hit_t.append(t[ok])
-        if not hit_e:
-            break
-        he = np.concatenate(hit_e)
-        hv = np.concatenate(hit_v)
-        ht = np.concatenate(hit_t)
-        # Split each edge at ALL the vertices lying on it in this one round,
-        # walking from its first end. One split per edge per round made a
-        # long edge run past N vertices (a stair stringer's edge beside a
-        # finely triangulated tread line) cost N full rounds — the arrays
-        # rebuilt each time — which hung the import of real stair models.
-        # Sorting by edge then by position along it keeps the order
-        # deterministic; each split hands back the far sub-edge, which is
-        # where the next vertex lies.
-        o = np.lexsort((hv, ht, he))
-        he, hv, ht = he[o], hv[o], ht[o]
-        work = []
+        scope = ((skeys.min(axis=0) - _STITCH_TOL).tolist(),
+                 (skeys.max(axis=0) + _STITCH_TOL).tolist())
 
-        def split_chain(e, vis):
-            last = None
-            for vi in vis:
-                if vi == last:
-                    continue             # the same vertex reached twice
-                if e not in e.v0.edges:
-                    break                # already split by another chain
-                rec = mesh.split_edge_at(e, verts[vi])
-                for k in ("e0", "e1"):
-                    if rec[k + "_new"]:
-                        work.append(rec[k])
-                e, last = rec["e1"], vi
+    detached = set()
+    edges = list(mesh.edges)
 
-        cur, run = None, []
-        for i in range(len(he)):
-            ei = int(he[i])
-            if ei != cur:
-                if run:
-                    split_chain(edges[cur], run)
-                cur, run = ei, []
-            run.append(int(hv[i]))
-        if run:
-            split_chain(edges[cur], run)
-        # A split moves the edge's line by up to the weld tolerance, which can
-        # bring the next vertex of a nearly straight chain (a stringer edge
-        # beside its tread lines) within reach of the new sub-edge. Check the
-        # new sub-edges against the vertices right away — one small vectorised
-        # test each — instead of paying a whole round (every array rebuilt)
-        # per vertex of the chain. Vertices are never added, so ``vpos`` and
-        # ``vslot`` stay valid.
-        guard = 0
-        while work and guard < 100000:
-            guard += 1
-            e = work.pop()
-            if e not in e.v0.edges:
-                continue                 # split again since: not an edge any more
-            ia, ib = vslot.get(id(e.v0)), vslot.get(id(e.v1))
-            if ia is None or ib is None:
-                continue
-            a, b = vpos[ia], vpos[ib]
-            seg = b - a
-            l2 = float(seg @ seg)
-            if l2 <= tol2:
-                continue
-            lo3, hi3 = np.minimum(a, b) - _STITCH_TOL, np.maximum(a, b) + _STITCH_TOL
-            low = [np.searchsorted(col, lo3[k]) for k, col in enumerate(xyz)]
-            high = [np.searchsorted(col, hi3[k], side="right")
-                    for k, col in enumerate(xyz)]
-            k = min(range(3), key=lambda j: high[j] - low[j])
-            slab = orders[k][low[k]:high[k]]
-            pts = vpos[slab]
-            cand = np.sort(slab[((pts >= lo3) & (pts <= hi3)).all(axis=1)])
-            cand = cand[(cand != ia) & (cand != ib)]
-            if not len(cand):
-                continue
-            rel = vpos[cand] - a
-            t = rel @ seg / l2
-            tol_t = _STITCH_TOL / np.sqrt(l2)
-            d = rel - np.outer(t, seg)
-            ok = (t > tol_t) & (t < 1.0 - tol_t) & (np.einsum("ij,ij->i", d, d) < tol2)
-            if ok.any():
-                sel = np.lexsort((cand[ok], t[ok]))
-                split_chain(e, [int(c) for c in cand[ok][sel]])
+    def split_chain(edge, vertices):
+        for vi in vertices:
+            if edge not in edge.v0.edges:
+                break  # a preceding chain has already split this edge
+            rec = mesh.split_edge_at(edge, verts[vi], _detached=detached)
+            for k in ("e0", "e1"):
+                if rec[k + "_new"]:
+                    created.append(rec[k])
+                    work.append(rec[k])
+            edge = rec["e1"]
+
+    try:
+        while edges:
+            ends = np.fromiter((i for e in edges for i in (vslot[e.v0], vslot[e.v1])),
+                               dtype=np.uintp, count=2 * len(edges)).reshape(-1, 2)
+            chains = index.scan(ends, scope)
+            if not chains:
+                break
+            created, work = [], []
+            for ei, vertices in chains:
+                split_chain(edges[ei], vertices)
+            # A slightly bent chain can bring another vertex into range when
+            # its line moves. Process new edges in their original LIFO order.
+            guard = 0
+            while work and guard < 100000:
+                guard += 1
+                edge = work.pop()
+                if edge not in edge.v0.edges:
+                    continue
+                ia, ib = vslot[edge.v0], vslot[edge.v1]
+                cand = index.candidates(ia, ib)
+                if not cand:
+                    continue
+                a, b = vpos[ia], vpos[ib]
+                seg = b - a
+                l2 = float(seg @ seg)
+                if l2 <= tol2:
+                    continue
+                # Keep BLAS's row order and arithmetic for this local check.
+                # The native index supplies just its sorted, non-endpoint rows.
+                cand = np.asarray(cand, dtype=np.intp)
+                rel = vpos[cand] - a
+                t = rel @ seg / l2
+                tol_t = _STITCH_TOL / np.sqrt(l2)
+                d = rel - np.outer(t, seg)
+                ok = ((t > tol_t) & (t < 1.0 - tol_t)
+                      & (np.einsum("ij,ij->i", d, d) < tol2))
+                if ok.any():
+                    sel = np.lexsort((cand[ok], t[ok]))
+                    split_chain(edge, cand[ok][sel].tolist())
+            # All round-start edges with hits have been split or detached.
+            # The vertex set is fixed, so only newly created edges can need
+            # another bulk check. They are already in mesh append order.
+            edges = [e for e in created if e not in detached]
+    finally:
+        if detached:
+            mesh.edges[:] = [e for e in mesh.edges if e not in detached]
 
 
 def resolve_tjunctions(mesh, max_iter: int = 1000) -> None:

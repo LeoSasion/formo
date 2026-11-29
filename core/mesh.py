@@ -650,13 +650,16 @@ class Mesh:
             raise ValueError("degenerate edge: endpoints weld to one vertex")
         return self._link_edge(v0, v1)
 
-    def remove_edge(self, e: Edge) -> None:
-        """Detach and drop an edge. Callers remove any incident faces first when
-        needed; this does not cascade."""
+    def _detach_edge(self, e: Edge) -> None:
         self._chunk_dirty = True
         self._mut_serial += 1
         e.v0.edges.discard(e)
         e.v1.edges.discard(e)
+
+    def remove_edge(self, e: Edge) -> None:
+        """Detach and drop an edge. Callers remove any incident faces first when
+        needed; this does not cascade."""
+        self._detach_edge(e)
         if e in self.edges:
             self.edges.remove(e)
 
@@ -1581,17 +1584,25 @@ class Mesh:
                 return v
         return None
 
-    def split_edge_at(self, edge: Edge, mid: Vertex) -> dict:
+    def split_edge_at(self, edge: Edge, mid: Vertex, *,
+                      _detached: set[Edge] | None = None) -> dict:
         """Split ``edge`` at the *existing* vertex ``mid`` on its interior.
         Returns a reversible record consumed by :meth:`revert_stitch`.
 
         A sub-edge may already exist — the T-junction's other face owns it — in
         which case :meth:`_link_edge` reuses it. The record tracks which sub-edges
         this split *created* so undo removes only those and merely detaches the
-        face from the reused ones (never deleting a neighbour's edge)."""
+        face from the reused ones (never deleting a neighbour's edge).
+
+        The junction sweep can collect detached edges and compact the ordered
+        mesh edge list once. Incidence is updated immediately in either case."""
         v0, v1 = edge.v0, edge.v1
         incident = list(edge.faces)
-        self.remove_edge(edge)
+        if _detached is None:
+            self.remove_edge(edge)
+        else:
+            self._detach_edge(edge)
+            _detached.add(edge)
         e0_new = self.find_edge(v0, mid) is None
         e0 = self._link_edge(v0, mid)
         e1_new = self.find_edge(mid, v1) is None
