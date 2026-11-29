@@ -678,39 +678,10 @@ def _pack_plan(mesh, plan, sink: dict) -> dict:
     (``plan``, core.lazy_mesh), from its arrays: the same point numbering,
     rings, attribute and layer tables, flags — the same bytes."""
     import numpy as np
-    from core.topology import _maximal_holes
+    from core.lazy_mesh import maximal_rings
 
     src = mesh.__dict__["_deferred_source"]
-    corners_v = plan.corners
-    sizes = plan.ring_sizes
-    counts = plan.ring_counts
-    # Faces with more than one hole drop the nested ones, as the object
-    # writer does (by their positions).
-    if len(counts) and (counts > 2).any():
-        # A plan does not change: the next save (the autosave) has it.
-        keep_ring = plan.extra.get("keep_ring")
-        if keep_ring is None:
-            from core._native import native
-            possible = native.nested_hole_faces(plan.pos, corners_v, sizes, counts)
-            keep_ring = np.ones(len(sizes), dtype=bool)
-            if possible:
-                rs = np.concatenate([[0], np.cumsum(sizes)])
-                fr = np.concatenate([[0], np.cumsum(counts)])
-                for f in possible:
-                    hk = range(int(fr[f]) + 1, int(fr[f + 1]))
-                    pos = [[QVector3D(*p) for p in plan.pos[
-                        corners_v[int(rs[k]):int(rs[k + 1])]].tolist()]
-                        for k in hk]
-                    kept = {id(x) for x in _maximal_holes(pos)}
-                    for k, p in zip(hk, pos):
-                        keep_ring[k] = id(p) in kept
-            plan.extra["keep_ring"] = keep_ring
-        if not keep_ring.all():
-            corners_v = corners_v[np.repeat(keep_ring, sizes)]
-            ring_face = np.repeat(np.arange(len(counts)), counts)
-            counts = np.bincount(ring_face[keep_ring],
-                                 minlength=len(counts))
-            sizes = sizes[keep_ring]
+    corners_v, sizes, counts = maximal_rings(plan)
     corners = np.concatenate([plan.edges.reshape(-1), corners_v]) \
         if len(plan.edges) else corners_v
     order, index = _plan_vertex_indices(corners, len(plan.pos))

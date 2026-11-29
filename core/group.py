@@ -477,19 +477,23 @@ def _bulk_placement_rows(src, matrix, *, joined=False):
             sizes.append(len(ring))
             face_points.extend(p.toTuple() for p in _ring(ring, mirror))
 
-    def points(rows):
-        return np.asarray(rows, dtype=np.float64).reshape(-1, 3)
+    edges, faces = _map_placement_rows(edge_points, face_points, matrix, joined)
+    return edges, faces, sizes, counts
 
+
+def _map_placement_rows(edges, faces, matrix, joined):
+    import numpy as np
+
+    edges = np.asarray(edges, dtype=np.float64).reshape(-1, 3)
+    faces = np.asarray(faces, dtype=np.float64).reshape(-1, 3)
     if matrix is None:
-        return points(edge_points), points(face_points), sizes, counts
+        return edges, faces
     rot, trans = np_affine(matrix)
     if joined:
         # The single-placement copy maps all points in one operation.
-        flat = points(edge_points + face_points) @ rot.T + trans
-        stop = len(edge_points)
-        return flat[:stop], flat[stop:], sizes, counts
-    return (points(edge_points) @ rot.T + trans,
-            points(face_points) @ rot.T + trans, sizes, counts)
+        flat = np.concatenate((edges, faces)) @ rot.T + trans
+        return flat[:len(edges)], flat[len(edges):]
+    return edges @ rot.T + trans, faces @ rot.T + trans
 
 
 def _merged_placements(group, placements=None) -> Mesh:
@@ -527,43 +531,69 @@ def _merged_placements(group, placements=None) -> Mesh:
     return new
 
 
-def _uses_bulk_transform(src):
-    return len(src.edges) * 2 + len(src.faces) * 4 >= 1024
+def _uses_bulk_transform(edge_count, face_count):
+    return edge_count * 2 + face_count * 4 >= 1024
 
 
 def drawing_world_plan(group, placements, owner):
-    """The folded geometry for vector drawing, with source face attributes.
+    """Array topology and source attributes for vector drawing.
 
     The small single-placement copy has its own sequential weld and edge
-    insertion order, so only bulk placement copies produce a plan here.
+    insertion order. Classic groups keep their original edge layers.
     """
     import numpy as np
-    from core.lazy_mesh import plan
+    from core.lazy_mesh import drawing_source, maximal_rings, plan
 
     nested = bool(group.children)
     if not nested:
-        if group.xform is None or not _uses_bulk_transform(group.mesh):
+        local = drawing_source(group.mesh)
+        if group.xform is None:
+            return (*local, None) if local is not None else None
+        if local is None:
+            bulk = _uses_bulk_transform(len(group.mesh.edges), len(group.mesh.faces))
+        else:
+            topology = local[0]
+            bulk = _uses_bulk_transform(len(topology.edges), topology.nfaces)
+        if not bulk:
             return None
         placements = [(group, group.xform, owner)]
     edge_parts, face_parts, flags = [], [], []
     sizes, counts, attributes, owners = [], [], [], []
     for placement, matrix, layer in placements:
         src = placement.mesh
-        e, f, ring_sizes, ring_counts = _bulk_placement_rows(
-            src, matrix, joined=not nested)
+        source = drawing_source(src) if nested else local
+        if source is None:
+            e, f, ring_sizes, ring_counts = _bulk_placement_rows(
+                src, matrix, joined=not nested)
+            flags.append(np.fromiter(
+                (edge.soft | (edge.hidden << 1) for edge in src.edges),
+                dtype=np.uint8, count=len(src.edges)))
+            attributes.extend(face.attrs for face in src.faces)
+        else:
+            topology, face_attrs = source
+            corners, ring_sizes, ring_counts = maximal_rings(topology)
+            if _is_mirror(matrix):
+                ends = np.cumsum(ring_sizes)
+                starts = ends - ring_sizes
+                reversed_rows = np.repeat(starts + ends - 1, ring_sizes) - np.arange(len(corners))
+                corners = corners[reversed_rows]
+            e, f = _map_placement_rows(topology.pos[topology.edges],
+                                       topology.pos[corners], matrix, not nested)
+            flags.append(topology.soft.astype(np.uint8)
+                         | (topology.hidden.astype(np.uint8) << 1))
+            attributes.extend(face_attrs)
         edge_parts.append(e)
         face_parts.append(f)
         sizes.extend(ring_sizes)
         counts.extend(ring_counts)
-        flags.extend(edge.soft | (edge.hidden << 1) for edge in src.edges)
-        attributes.extend(face.attrs for face in src.faces)
         owners.extend([layer] * len(ring_counts))
     n_edge_pts = sum(map(len, edge_parts))
     points = (np.concatenate(edge_parts + face_parts) if edge_parts
               else np.empty((0, 3)))
     topology = plan(
         points, np.arange(n_edge_pts, dtype=np.int64).reshape(-1, 2),
-        np.asarray(flags, dtype=np.uint8), None, None, [],
+        np.concatenate(flags) if flags else np.empty(0, dtype=np.uint8),
+        None, None, [],
         np.arange(n_edge_pts, len(points), dtype=np.int64), sizes, counts)
     return topology, attributes, owners
 
@@ -710,7 +740,7 @@ def transformed_mesh(src: Mesh, m) -> Mesh:
     the UI for ~16 s copying a 17k-face plant group (piscina report) — and
     ran TWICE, once at copy and once per paste stamp. Small meshes keep the
     plain walk (the bulk pass's fixed cost loses there)."""
-    if not _uses_bulk_transform(src):
+    if not _uses_bulk_transform(len(src.edges), len(src.faces)):
         return _transformed_mesh_walk(src, m)
     import numpy as np
 

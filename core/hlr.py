@@ -224,9 +224,15 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
         if layers:
             for i in np.flatnonzero(visible):
                 own = attributes[i].get("layer") or DEFAULT_LAYER
-                face_l.append(own if own != DEFAULT_LAYER else owners[i])
-            hard_l.extend([owner] * len(hard_rows))
-            soft_l.extend([owner] * len(soft_rows))
+                inherited = owner if owners is None else owners[i]
+                face_l.append(own if own != DEFAULT_LAYER else inherited)
+            if owners is None:
+                for rows, tags in ((hard_rows, hard_l), (soft_rows, soft_l)):
+                    edge_layers = (plan.layer[i] or DEFAULT_LAYER for i in rows.tolist())
+                    tags.extend(own if own != DEFAULT_LAYER else owner for own in edge_layers)
+            else:
+                hard_l.extend([owner] * len(hard_rows))
+                soft_l.extend([owner] * len(soft_rows))
 
     eat_mesh(scene.loose_mesh, visible=scene.entity_visible)
     for group in scene.groups:

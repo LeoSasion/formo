@@ -113,6 +113,61 @@ def plan_of(mesh) -> Plan | None:
     return hit
 
 
+def drawing_source(mesh):
+    """A deferred mesh's exact drawable topology and face attribute rows."""
+    if type(mesh) is not _mesh.DeferredMesh:
+        return None
+    source = mesh.__dict__.get("_deferred_source")
+    if source is None:
+        return None
+    points = source["pos"]
+    extent = max(float(points.max(initial=0.0)), -float(points.min(initial=0.0)))
+    # The editable builder also guards the range of its weld-cell integers.
+    limit = 2**63 / _mesh._KEY_SCALE
+    if not np.isfinite(extent) or extent >= np.nextafter(np.float32(limit), np.float32(0)):
+        return None
+    topology = plan_of(mesh)
+    if topology is None:
+        return None
+    table = source["meta"].get("face_attrs") or []
+    empty = {}
+    return topology, [table[i] if i >= 0 else empty for i in source["face_attr"].tolist()]
+
+
+def maximal_rings(plan):
+    """Corners and ring sizes after the copy and save paths drop nested holes."""
+    corners, sizes, counts = plan.corners, plan.ring_sizes, plan.ring_counts
+    if not (counts > 2).any():
+        return corners, sizes, counts
+
+    keep = plan.extra.get("keep_ring")
+    if keep is None:
+        from PySide6.QtGui import QVector3D
+
+        from core._native import require
+        from core.topology import _maximal_holes
+
+        possible = require().nested_hole_faces(plan.pos, corners, sizes, counts)
+        keep = np.ones(len(sizes), dtype=bool)
+        if possible:
+            rs = np.concatenate(([0], np.cumsum(sizes)))
+            fr = np.concatenate(([0], np.cumsum(counts)))
+            for face in possible:
+                rows = range(int(fr[face]) + 1, int(fr[face + 1]))
+                holes = [[QVector3D(*p) for p in plan.pos[corners[rs[k]:rs[k + 1]]].tolist()]
+                         for k in rows]
+                kept = {id(hole) for hole in _maximal_holes(holes)}
+                for row, hole in zip(rows, holes):
+                    keep[row] = id(hole) in kept
+        plan.extra["keep_ring"] = keep
+    if not keep.all():
+        corners = corners[np.repeat(keep, sizes)]
+        ring_face = np.repeat(np.arange(len(counts)), counts)
+        counts = np.bincount(ring_face[keep], minlength=len(counts))
+        sizes = sizes[keep]
+    return corners, sizes, counts
+
+
 def entity_count(mesh) -> int:
     """``len(mesh.faces) + len(mesh.edges)``, a lazy mesh left unbuilt."""
     plan = plan_of(mesh)

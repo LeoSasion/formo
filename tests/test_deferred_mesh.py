@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import random
 
+import numpy as np
 import pytest
 from PySide6.QtGui import QVector3D as V
 
@@ -173,6 +174,59 @@ def test_a_view_plan_builds_the_same_editable_binary_mesh(binary, monkeypatch,
                     if key.startswith("geom/")}
 
     assert geometry_bytes(warm, "warm.igz") == geometry_bytes(cold, "cold.igz")
+
+
+@pytest.mark.parametrize("binary", [False, True])
+def test_vector_drawing_keeps_prototypes_deferred_through_first_edit(
+        monkeypatch, tmp_path, binary):
+    from core.history import History, SnapshotMutation
+    from core.hlr import collect_geometry
+
+    monkeypatch.setattr(igz, "_LARGE_DOCUMENT", 0 if binary else 10**9)
+    if binary:
+        monkeypatch.setattr(igz, "_BULK_MIN", 1)
+    original = _random_scene(random.Random(11))
+    classic = original.groups[-1]
+    classic.layer = "Structure"
+    classic.mesh.edges[0].layer = "Outline"
+    classic.mesh.faces[0].attrs["layer"] = "Walls"
+    prototype = original.groups[0].mesh
+    for x in range(200, 400, 2):
+        face = prototype.add_face([V(x, 0, 0), V(x + 1, 0, 0),
+                                   V(x + 1, 1, 0), V(x, 1, 0)])
+        if x % 8 == 0:
+            face.attrs["hidden"] = True
+    original.groups[1].xform.scale(-1., 1.25, 1.)
+    path = tmp_path / "drawing.igz"
+    igz.save_scene(original, path)
+    eager = _open(monkeypatch, path, False)
+    lazy = _open(monkeypatch, path, True)
+    assert lazy.groups[0].mesh is lazy.groups[1].mesh
+
+    planned = collect_geometry(lazy, layers=True, arrays=True)
+    built = collect_geometry(eager, layers=True, arrays=True)
+    for a, b in zip(planned, built):
+        np.testing.assert_array_equal(a, b)
+    assert all(type(g.mesh) is M.DeferredMesh for g in lazy.groups)
+
+    def edit(scene):
+        group = scene.groups[0]
+        prototype = group.mesh
+        scene.begin_group_edit(group)
+        assert type(prototype) is M.Mesh
+        before = _canonical(scene)
+        history = History(scene)
+        history.execute(SnapshotMutation(lambda s: s.mesh.add_face(
+            [V(200, 0, 2), V(201, 0, 2), V(201, 1, 2), V(200, 1, 2)])))
+        after = _canonical(scene)
+        assert after != before
+        assert history.undo() and _canonical(scene) == before
+        assert history.redo() and _canonical(scene) == after
+        scene.end_group_edit()
+        assert scene.groups[0].mesh is scene.groups[1].mesh is prototype
+        return _canonical(scene)
+
+    assert edit(lazy) == edit(eager)
 
 
 def test_a_deep_copy_is_its_own_mesh(binary, monkeypatch, tmp_path):
