@@ -1387,17 +1387,19 @@ def _nearest_order(d, thr):
     return order
 
 
-def _nearest_within(d, radius, cap):
+def _nearest_within(d, radius, cap, *, full_count=None):
     """The indices of ``d`` under ``radius``: all of them in order, or past
     ``cap`` the nearest ``cap`` by distance and then index. The native
     engine picks those in one pass (475 000 fixed group edges lay within
     the radius over the plant of #158: ~4 ms of NumPy, twice a move); the
     same ones, by distance and index, whose order a stable sort by
-    distance keeps."""
+    distance keeps. For compact grid results, ``full_count`` is the length
+    before removing unqueried rows, so the selection rule stays the same."""
     import numpy as np
     from core import _native
     mod = _native.native
-    if (_NEAREST_NATIVE and cap > 0 and len(d) > 4096 and mod is not None
+    count = len(d) if full_count is None else full_count
+    if (_NEAREST_NATIVE and cap > 0 and count > 4096 and mod is not None
             and hasattr(mod, "nearest_within")):
         return np.asarray(mod.nearest_within(
             np.ascontiguousarray(d, dtype=np.float64), float(radius),

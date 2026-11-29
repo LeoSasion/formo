@@ -27,6 +27,15 @@ def _numpy(d, radius, cap, monkeypatch):
         return _nearest_within(d, radius, cap)
 
 
+@pytest.mark.parametrize("size", [4096, 4097])
+def test_compact_distances_use_the_original_ordering_rule(size):
+    rows = np.array([7, 29, size - 1])
+    dense = np.full(size, np.inf)
+    dense[rows] = [3.0, 1.0, 3.0]
+    compact = _nearest_within(dense[rows], 8.0, 4, full_count=size)
+    np.testing.assert_array_equal(rows[compact], _nearest_within(dense, 8.0, 4))
+
+
 @pytest.mark.parametrize("seed", range(6))
 def test_the_native_pick_is_numpys(seed, monkeypatch):
     rng = np.random.default_rng(4800 + seed)
