@@ -20,9 +20,8 @@ alone, so it answers exactly what it answered walking them all. Distances
 on screen are compared in the engine on a radius widened a hair
 (``math.hypot`` is CPython's own); the body asks ``math.hypot`` again.
 
-Without the engine, below :data:`_MIN_EDGES` edges, or when the search's
-projector is not the viewport's (a test's stand-in), there is no batch and
-every pass walks the edges as before. ``INGETRAZO_RUST=0`` is that path."""
+Below :data:`_MIN_EDGES` edges, or when the search's projector is a test
+stand-in, there is no batch and every pass walks the edges directly."""
 from __future__ import annotations
 
 import math

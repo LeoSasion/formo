@@ -308,7 +308,7 @@ def save_dae(scene, path, project_name: str = "FORMO · 方墨 model") -> None:
             slot = prims.setdefault(key, {"vc": [], "poly": [], "tri": [],
                                           "runs": []})
             if face.hole_loops or not _convex(face.vertices, n):
-                tris_of_face = list(export_triangles(face))
+                tris_of_face = list(export_triangles(face, n))
                 slot["runs"].append(len(tris_of_face))
                 for tri in tris_of_face:
                     pts = list(tri)

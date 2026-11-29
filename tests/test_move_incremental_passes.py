@@ -487,6 +487,7 @@ def test_dense_parent_move_and_undo_match_fresh_pool_and_frames(monkeypatch):
         command = MoveGroupCommand(parent, V(2.25, -.875, .625))
         for apply in (lambda: vp.history.execute(command), vp.history.undo):
             prepared.clear()
+            masks.clear()
             assert apply() and vp._gather_instanced()
             moved = vp._inst_pool
             assert moved[1] is old[1]

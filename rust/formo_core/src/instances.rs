@@ -605,19 +605,22 @@ pub struct PlaceBvh {
 
 impl PlaceBvh {
     pub fn new(places: &[Placement], may_meet: impl Fn(&Placement) -> bool) -> PlaceBvh {
+        Self::from_boxes(places.iter().enumerate()
+            .filter(|(_, p)| may_meet(p))
+            .map(|(i, p)| (i, p.lo, p.hi)))
+    }
+
+    pub(crate) fn from_boxes(boxes: impl IntoIterator<Item = (usize, [f64; 3], [f64; 3])>) -> Self {
         let mut ids = Vec::new();
         let mut always = Vec::new();
         let (mut lo, mut hi, mut cen) = (Vec::new(), Vec::new(), Vec::new());
-        for (i, p) in places.iter().enumerate() {
-            if !may_meet(p) {
-                continue;
-            }
-            if p.lo.iter().chain(p.hi.iter()).all(|v| v.is_finite()) {
+        for (i, lower, upper) in boxes {
+            if lower.iter().chain(upper.iter()).all(|v| v.is_finite()) {
                 ids.push(i as u32);
-                lo.push(p.lo);
-                hi.push(p.hi);
-                cen.push([(p.lo[0] + p.hi[0]) * 0.5, (p.lo[1] + p.hi[1]) * 0.5,
-                          (p.lo[2] + p.hi[2]) * 0.5]);
+                lo.push(lower);
+                hi.push(upper);
+                cen.push([(lower[0] + upper[0]) * 0.5, (lower[1] + upper[1]) * 0.5,
+                          (lower[2] + upper[2]) * 0.5]);
             } else {
                 always.push(i as u32);
             }
@@ -630,7 +633,12 @@ impl PlaceBvh {
     /// Calls ``f`` with every placement whose branch the ray meets before
     /// ``limit`` (a superset of those whose own box it meets), until ``f``
     /// returns false.
-    pub fn on_ray(&self, o: [f64; 3], d: [f64; 3], limit: f64, mut f: impl FnMut(usize) -> bool) {
+    pub fn on_ray(&self, o: [f64; 3], d: [f64; 3], limit: f64, f: impl FnMut(usize) -> bool) {
+        self.visit(|lo, hi| ray_meets(lo, hi, o, d, limit), f)
+    }
+
+    pub(crate) fn visit(&self, passes: impl Fn([f64; 3], [f64; 3]) -> bool,
+                        mut f: impl FnMut(usize) -> bool) {
         for &i in &self.always {
             if !f(i as usize) {
                 return;
@@ -642,7 +650,7 @@ impl PlaceBvh {
         let mut stack: Vec<u32> = vec![0];
         while let Some(ni) = stack.pop() {
             let n = &self.nodes[ni as usize];
-            if !ray_meets(n.lo, n.hi, o, d, limit) {
+            if !passes(n.lo, n.hi) {
                 continue;
             }
             if n.leaf {

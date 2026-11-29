@@ -12,11 +12,12 @@ cd formo
 python3 -m venv venv
 source venv/bin/activate          # Linux / macOS
 .\venv\Scripts\Activate         # Windows (PowerShell)
-pip install -r requirements.txt
+python -m pip install -r requirements.txt maturin
+maturin develop --release -m rust/formo_core/Cargo.toml
 python main.py
 ```
 
-Requires Python 3.12+.
+Requires Python 3.12+ and the Rust toolchain. Rebuild the extension after changing `rust/formo_core`.
 
 ## Tests and CI
 

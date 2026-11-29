@@ -130,6 +130,78 @@ def test_closing_the_bar_during_the_load_closes_the_window(doc, monkeypatch):
     assert not win.isVisible()
 
 
+@pytest.mark.parametrize("during_drawing", [False, True])
+def test_close_inside_a_progress_callback_stops_remaining_work(
+        doc, monkeypatch, during_drawing):
+    from views.main_window import MainWindow
+
+    win = MainWindow(defer_extensions=True)
+    make_progress = win._import_progress
+    drawing = []
+
+    def prepare(progress):
+        drawing.append("started")
+        progress(0.75, "Preparing the drawing…")
+        drawing.append("continued")
+
+    def close_at_milestone(title):
+        dialog, report = make_progress(title)
+
+        def closing(frac, text):
+            report(frac, text)
+            if (during_drawing and text == "Preparing the drawing…"
+                    or not during_drawing and frac == 0.96):
+                dialog.close()
+
+        return dialog, closing
+
+    monkeypatch.setattr(win.viewport, "prepare_drawing", prepare)
+    monkeypatch.setattr(win, "_import_progress", close_at_milestone)
+    try:
+        assert win.open_path(doc) is False
+        assert drawing == (["started"] if during_drawing else [])
+        _app.processEvents()
+        assert win._closed
+    finally:
+        if not win._closed:
+            win._saved_version = win.viewport.scene.version
+            win.close()
+
+
+def test_outliner_refresh_during_open_waits_for_the_loaded_document(doc, monkeypatch):
+    from formats import igz
+    from views.main_window import MainWindow
+    from views.outliner import COL_NAME
+
+    win = MainWindow(defer_extensions=True)
+    panel = win.project_browser.outliner
+    load = igz.load_into
+    pending = []
+    names = {f"B{i}" for i in range(6)}
+
+    def load_with_pending_refresh(scene, path, progress):
+        def refresh_during_load(frac, text):
+            if frac == 0.96:
+                panel.refresh(rows_if_changed=True)
+                groups = [g for g in scene.groups if g.name in names]
+                has_loaded_rows = any(id(g) in panel._items for g in groups)
+                pending.append((len(groups), has_loaded_rows))
+            progress(frac, text)
+        return load(scene, path, progress=refresh_during_load)
+
+    monkeypatch.setattr(igz, "load_into", load_with_pending_refresh)
+    try:
+        assert win.open_path(doc) is True
+        assert pending == [(6, False)]
+        panel.refresh()
+        assert panel._root.text(COL_NAME) == doc.name
+        assert {g.name for g in win.viewport.scene.groups
+                if g.name in names and id(g) in panel._items} == names
+    finally:
+        win._saved_version = win.viewport.scene.version
+        win.close()
+
+
 def test_the_bar_closing_after_the_load_leaves_the_window_open(doc):
     """The bar closes itself once the document is in: that is no close."""
     from views.main_window import MainWindow

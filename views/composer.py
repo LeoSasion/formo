@@ -14271,21 +14271,9 @@ class ComposerWindow(QMainWindow):
         return self._geom_cache
 
     def _collect_geometry_arrays(self):
-        """collect_geometry(scene) as the arrays :meth:`_scene_geometry`
-        hands out — the slow Python walk, which honours the layers as they
-        are switched NOW."""
+        """Collect geometry for the scene's current layer visibility."""
         from core.hlr import collect_geometry
-        import numpy as np
-        tris, hard, soft = collect_geometry(self._scene())
-        nan3 = (float("nan"),) * 3
-        return (
-            np.asarray(tris, dtype=np.float64).reshape(-1, 3, 3),
-            np.asarray(hard, dtype=np.float64).reshape(-1, 2, 3),
-            np.asarray([(p0, p1) for p0, p1, _a, _b in soft],
-                       dtype=np.float64).reshape(-1, 2, 3),
-            np.asarray([(na, nan3 if nb is None else nb)
-                        for _p0, _p1, na, nb in soft],
-                       dtype=np.float64).reshape(-1, 2, 3))
+        return collect_geometry(self._scene(), arrays=True)
 
     def _visibility_sig(self) -> tuple:
         """Which layers and map / terrain objects are switched on, now —

@@ -64,6 +64,25 @@ def test_world_boxes_refuse_ambiguous_rows(kernel):
     assert out[7].tobytes() == local[7].tobytes()
 
 
+def test_world_boxes_accept_grounded_rotations(kernel):
+    rotated = QMatrix4x4()
+    rotated.translate(13.0, 7.0, 0.0)
+    rotated.rotate(123.0, 0.0, 0.0, 1.0)
+    rotated.scale(0.75)
+    matrices = [QMatrix4x4(), rotated, QMatrix4x4(*rotated.copyDataTo())]
+    local = np.tile(np.array([-2., -1., 0., 2., 1., 4.], np.float32), (3, 1))
+    rows = np.asarray([m.data() for m in matrices], dtype=np.float32)
+    boxes, supported = kernel(local, rows)
+    expected = []
+    for m in matrices:
+        pts = [m.map(QVector3D(x, y, z)).toTuple()
+               for x in (-2., 2.) for y in (-1., 1.) for z in (0., 4.)]
+        axes = tuple(zip(*pts))
+        expected.append((*map(min, axes), *map(max, axes)))
+    assert supported.all()
+    assert boxes.tobytes() == np.asarray(expected, dtype=np.float32).tobytes()
+
+
 def test_world_box_shapes(kernel):
     empty, supported = kernel(np.empty((0, 6), np.float32), np.empty((0, 16), np.float32))
     assert empty.shape == (0, 6) and supported.shape == (0,)

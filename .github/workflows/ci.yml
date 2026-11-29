@@ -30,13 +30,17 @@ permissions:
 
 jobs:
   tests:
-    name: pytest (not slow)
+    name: pytest (not slow, shard ${{ matrix.shard }})
     # In the private development repository Actions minutes are counted, and a
     # push to main has already passed both suites locally before it went up:
     # there the gate runs on pull requests (and by hand) only. The public
     # repository keeps every trigger — its minutes are free.
     if: github.event_name != 'push' || !github.event.repository.private
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - uses: actions/checkout@v4
 
@@ -51,7 +55,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             libegl1 libgl1 libxkbcommon-x11-0 \
-            libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0
+            libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 \
+            libgl1-mesa-dri xvfb xauth
 
       - name: Python dependencies
         # Straight from requirements.txt — the single source of truth. That
@@ -64,6 +69,14 @@ jobs:
           python -m pip install --quiet -r requirements.txt
           python -c "import PySide6, numpy, openskp, openskp.legacy; print('deps OK')"
 
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust engine
+        run: |
+          python -m pip install --quiet maturin
+          maturin build --release -m rust/formo_core/Cargo.toml -o "$RUNNER_TEMP/wheels"
+          python -m pip install "$RUNNER_TEMP"/wheels/formo_core-*.whl
+
       - name: Test-only dependencies
         # ifcopenshell is the independent IFC reader the export is validated
         # against (tests/test_ifc_validation.py). Test-only, never in
@@ -75,13 +88,16 @@ jobs:
 
       - name: Tests
         # The slow marker is long fuzz sweeps; the PR gate is the fast set,
-        # same as the release gate. Offscreen so no test can accidentally
-        # depend on a display. In batches, one process each: the fast suite
+        # same as the release gate. Use offscreen Qt except for the
+        # OpenGL preview tests, which need a window surface. The fast suite
         # no longer fits in a runner's memory as one process (see
         # scripts/pytest_batches.py).
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python scripts/pytest_batches.py -m "not slow" tests
+          PYTEST_ADDOPTS: -vv
+        # Run the same set across independent jobs so a runner shutdown cannot
+        # terminate the entire Linux suite in the middle of one long job.
+        run: python scripts/pytest_batches.py -m "not slow" --batches 12 --shard ${{ matrix.shard }} --xvfb tests
 
   macos-accessibility:
     name: Cocoa accessibility (${{ matrix.runner }})
@@ -89,7 +105,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-14, macos-15-intel]
+        runner: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -98,6 +114,12 @@ jobs:
           python-version: "3.12"
       - name: Python dependencies
         run: python -m pip install -r requirements.txt
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust engine
+        run: |
+          python -m pip install maturin
+          maturin build --release -m rust/formo_core/Cargo.toml -o "$RUNNER_TEMP/wheels"
+          python -m pip install "$RUNNER_TEMP"/wheels/formo_core-*.whl
       - name: Native ownership and startup regression tests
         # Cocoa's event loop and autorelease pools are essential here;
         # the offscreen Linux suite cannot reproduce these crashes.

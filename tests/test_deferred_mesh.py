@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import random
 
+import numpy as np
 import pytest
 from PySide6.QtGui import QVector3D as V
 
@@ -175,6 +176,126 @@ def test_a_view_plan_builds_the_same_editable_binary_mesh(binary, monkeypatch,
     assert geometry_bytes(warm, "warm.igz") == geometry_bytes(cold, "cold.igz")
 
 
+@pytest.mark.parametrize("binary", [False, True])
+def test_vector_drawing_keeps_prototypes_deferred_through_first_edit(
+        monkeypatch, tmp_path, binary):
+    from core.history import History, SnapshotMutation
+    from core.hlr import collect_geometry
+
+    monkeypatch.setattr(igz, "_LARGE_DOCUMENT", 0 if binary else 10**9)
+    if binary:
+        monkeypatch.setattr(igz, "_BULK_MIN", 1)
+    original = _random_scene(random.Random(11))
+    classic = original.groups[-1]
+    classic.layer = "Structure"
+    classic.mesh.edges[0].layer = "Outline"
+    classic.mesh.faces[0].attrs["layer"] = "Walls"
+    prototype = original.groups[0].mesh
+    for x in range(200, 400, 2):
+        face = prototype.add_face([V(x, 0, 0), V(x + 1, 0, 0),
+                                   V(x + 1, 1, 0), V(x, 1, 0)])
+        if x % 8 == 0:
+            face.attrs["hidden"] = True
+    original.groups[1].xform.scale(-1., 1.25, 1.)
+    path = tmp_path / "drawing.igz"
+    igz.save_scene(original, path)
+    eager = _open(monkeypatch, path, False)
+    lazy = _open(monkeypatch, path, True)
+    assert lazy.groups[0].mesh is lazy.groups[1].mesh
+
+    def same_drawing():
+        planned = collect_geometry(lazy, layers=True, arrays=True)
+        built = collect_geometry(eager, layers=True, arrays=True)
+        for a, b in zip(planned, built):
+            np.testing.assert_array_equal(a, b)
+
+    same_drawing()
+    same_drawing()
+    for scene in (lazy, eager):
+        scene.groups[1].xform.translate(2., 3., 1.)
+    same_drawing()
+    assert all(type(g.mesh) is M.DeferredMesh for g in lazy.groups)
+
+    def edit(scene):
+        group = scene.groups[0]
+        prototype = group.mesh
+        scene.begin_group_edit(group)
+        assert type(prototype) is M.Mesh
+        before = _canonical(scene)
+        history = History(scene)
+        history.execute(SnapshotMutation(lambda s: s.mesh.add_face(
+            [V(200, 0, 2), V(201, 0, 2), V(201, 1, 2), V(200, 1, 2)])))
+        after = _canonical(scene)
+        assert after != before
+        assert history.undo() and _canonical(scene) == before
+        assert history.redo() and _canonical(scene) == after
+        scene.end_group_edit()
+        assert scene.groups[0].mesh is scene.groups[1].mesh is prototype
+        return _canonical(scene)
+
+    assert edit(lazy) == edit(eager)
+    same_drawing()
+
+
+def test_repeated_folded_drawing_updates_layers_and_visibility(monkeypatch, tmp_path):
+    from core.history import HideCommand, History
+    from core.hlr import collect_geometry
+    from core.layers import Layer
+
+    scene = Scene()
+    scene.layers.extend([Layer("Shell"), Layer("Fittings"), Layer("Panels")])
+    parent, child = Group(name="parent"), Group(name="child")
+    parent.layer, child.layer = "Shell", "Fittings"
+    for g, x in ((parent, 0), (child, 2)):
+        g.mesh.add_face([V(x, 0, 0), V(x + 1, 0, 0), V(x + 1, 1, 0), V(x, 1, 0)])
+    parent.children.append(child)
+    child.owner = parent
+    scene.groups.append(parent)
+    path = tmp_path / "folded.igz"
+    igz.save_scene(scene, path)
+    loaded = _open(monkeypatch, path, True)
+    parent = loaded.groups[0]
+    child = parent.children[0]
+
+    engine = _native.require()
+    weld = engine.weld_points
+    welds = []
+
+    def count(*args, **kwargs):
+        welds.append(1)
+        return weld(*args, **kwargs)
+
+    monkeypatch.setattr(engine, "weld_points", count)
+
+    def draw():
+        return collect_geometry(loaded, layers=True, arrays=True)
+
+    first = draw()
+    assert welds
+    count_after_first = len(welds)
+    child.layer = "Panels"
+    relabelled = draw()
+    assert len(welds) == count_after_first
+    np.testing.assert_array_equal(first[0], relabelled[0])
+    assert relabelled[4].tolist() == ["Shell", "Shell", "Panels", "Panels"]
+
+    history = History(loaded)
+    history.execute(HideCommand([child], hidden=True))
+    assert draw()[4].tolist() == ["Shell", "Shell"]
+    assert history.undo()
+    for expected, actual in zip(relabelled, draw()):
+        np.testing.assert_array_equal(expected, actual)
+    assert history.redo()
+    assert draw()[4].tolist() == ["Shell", "Shell"]
+    assert type(parent.mesh) is type(child.mesh) is M.DeferredMesh
+
+    old_cache = loaded._drawing_world_plans
+    igz.load_into(loaded, path)
+    for expected, actual in zip(first, draw()):
+        np.testing.assert_array_equal(expected, actual)
+    assert loaded._drawing_world_plans is not old_cache
+
+
 def test_a_deep_copy_is_its_own_mesh(binary, monkeypatch, tmp_path):
     path = tmp_path / "doc.igz"
     igz.save_scene(_random_scene(random.Random(4)), path)
@@ -189,10 +310,9 @@ def test_a_deep_copy_is_its_own_mesh(binary, monkeypatch, tmp_path):
     assert len(c.edges) == len(m.edges) + 1
 
 
-def test_off_by_default_nothing_deferred(binary, monkeypatch, tmp_path):
+def test_eager_reference_builds_plain_meshes(binary, monkeypatch, tmp_path):
     path = tmp_path / "doc.igz"
     igz.save_scene(_random_scene(random.Random(2)), path)
-    monkeypatch.delenv("INGETRAZO_RUST", raising=False)
     monkeypatch.setattr(_native, "wanted", lambda: False)
     scene = Scene()
     igz.load_into(scene, path)

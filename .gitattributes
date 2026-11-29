@@ -1,0 +1,2 @@
+# Keep exact sample bytes for legacy IFC IDs and resave tests.
+examples/*.igz -text

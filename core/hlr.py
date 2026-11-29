@@ -20,8 +20,8 @@ view (one toward the camera, one away) — the same silhouette rule the
 viewport draws with; soft edges with a single face are open boundaries
 and always profile.
 
-Everything here is NumPy over camera-space arrays; Qt types appear only
-while reading the scene.
+Geometry kernels work over NumPy arrays and the native Rust engine.
+Qt types appear while reading the scene and camera.
 """
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ import math
 import numpy as np
 
 from core import progress as _progress
+from core._native import require
 
 #: Merge tolerance for the union of occluded intervals, in edge-parameter
 #: units — gaps smaller than this are drafting dust, not visibility.
@@ -65,7 +66,7 @@ def _to_cam(points: np.ndarray, eye, right, up, fwd) -> np.ndarray:
 
 # ── Scene collection ────────────────────────────────────────────────────────
 
-def collect_geometry(scene, layers: bool = False):
+def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
     """World-space triangles (T,3,3) and edge segments (E,2,3) of every
     visible, non-billboard entity; instance groups are baked through their
     transform. Soft edges come back separately with their two face normals
@@ -78,99 +79,213 @@ def collect_geometry(scene, layers: bool = False):
     triangle, whose layer its section cut is inked and filled with:
     ``(tris, hard, soft, hard_layers, soft_layers, tri_layers)``.
 
+    With ``arrays=True``, return the same arrays as ``Viewport.hlr_geometry``,
+    keeping positions and soft normals separate.
+
     The hard and soft edges of a folded group still take the top-level
     object's layer: the fold welds them, so a shared edge no longer knows
     which placement it came from — only the triangles carry the nearest
     container's layer there (#1503)."""
-    from core.group import visible_placements, world_mesh
+    import sys
+
+    from core._native import qt_hypot
+    from core.group import (DrawingPlanCache, drawing_world_plan,
+                            visible_placements, world_mesh)
     from core.layers import DEFAULT_LAYER, layer_of
     from core.profile_edges import edge_normal_sign
 
-    tris: list = []
-    hard: list = []
-    soft: list = []          # (p0, p1, n_a, n_b) — n_b None for boundaries
-    hard_l: list = []
-    soft_l: list = []
-    tri_l: list = []
+    point_parts, ring_starts, face_starts = [], [0], [0]
+    hard_parts, soft_parts, adjacent_parts, sign_parts = [], [], [], []
+    hard_l, soft_l, face_l = [], [], []
+    hypot = qt_hypot()
+    document_id = getattr(scene, "document_id", None)
+    cache = getattr(scene, "_drawing_world_plans", None)
+    if cache is None or cache.document_id != document_id:
+        cache = DrawingPlanCache(document_id)
+        getattr(scene, "__dict__", {})["_drawing_world_plans"] = cache
+    qt_normals, qt_projection = [], []
+    if hypot is None:
+        from PySide6.QtGui import QVector3D
+        from core.mesh import Face, Vertex
+        from core.triangulate import plane_axes
 
-    def eat_mesh(mesh, visible=lambda _e: True, owner=DEFAULT_LAYER,
-                 owners=None):
+    def project_face(normal, rings):
+        qt_normals.append(normal.toTuple())
+        u, v = plane_axes(normal)
+        origin = rings[0][0] if len(rings[0]) else QVector3D()
+        for ring in rings:
+            for point in ring:
+                p = point - origin
+                qt_projection.append((QVector3D.dotProduct(p, u),
+                                      QVector3D.dotProduct(p, v)))
+
+    def eat_mesh(mesh, visible, owner=DEFAULT_LAYER, owners=None):
+        points, hard, soft, adjacent, signs = [], [], [], [], []
+        point_offset = ring_starts[-1]
         windings = {}
-        normals = {}
+        face_rows = {}
+        vertex_positions = {}
 
-        def normal_of(face):
-            normal = normals.get(face)
-            if normal is None:
-                normal = normals[face] = face.normal()
-            return normal
+        def position(vertex):
+            xyz = vertex_positions.get(vertex)
+            if xyz is None:
+                xyz = vertex_positions[vertex] = vertex.position.toTuple()
+            return xyz
 
         for i, face in enumerate(mesh.faces):
             _progress.tick()
             if not visible(face):
                 continue
-            face_tris = face.triangulate()
+            face_rows[face] = len(face_starts) - 1
             if layers:
                 own = layer_of(face)
-                tag = own if own != DEFAULT_LAYER else (
-                    owners[i] if owners is not None else owner)
-                tri_l.extend([tag] * len(face_tris))
-            for a, b, c in face_tris:
-                tris.append((a.toTuple(), b.toTuple(), c.toTuple()))
+                face_l.append(own if own != DEFAULT_LAYER else (
+                    owners[i] if owners is not None else owner))
+            rings = (face.loop, *(h for h in face.hole_loops if len(h) >= 3))
+            if hypot is None:
+                project_face(face.normal(), [[vertex.position for vertex in r]
+                                             for r in rings])
+            for ring in rings:
+                points.extend(map(position, ring))
+                ring_starts.append(point_offset + len(points))
+            face_starts.append(len(ring_starts) - 1)
         for e in mesh.edges:
-            if not visible(e) or getattr(e, "hidden", False):
+            if getattr(e, "hidden", False) or not visible(e):
                 continue
-            p0, p1 = e.v0.position.toTuple(), e.v1.position.toTuple()
             if layers:
                 own = layer_of(e)
                 tag = own if own != DEFAULT_LAYER else owner
             if getattr(e, "soft", False):
-                fs = [f for f in e.faces if visible(f)]
+                fs = [face_rows[f] for f in e.faces if f in face_rows]
                 if not fs:
                     continue
-                na = normal_of(fs[0])
-                # The winding sign belongs to this edge, not the cached face.
-                nb = (normal_of(fs[1]) * edge_normal_sign(e, windings)
-                      if len(fs) > 1 else None)
-                soft.append((p0, p1, na.toTuple(),
-                             None if nb is None else nb.toTuple()))
+                soft.append((position(e.v0), position(e.v1)))
+                adjacent.append((fs[0], fs[1] if len(fs) > 1 else -1))
+                signs.append(edge_normal_sign(e, windings) if len(fs) > 1 else 1)
                 if layers:
                     soft_l.append(tag)
             else:
-                hard.append((p0, p1))
+                hard.append((position(e.v0), position(e.v1)))
                 if layers:
                     hard_l.append(tag)
 
-    eat_mesh(scene.loose_mesh, visible=scene.entity_visible)
-    for g in scene.groups:
-        if not scene.entity_visible(g) or getattr(g, "billboard", False):
-            continue
-        placed = None
-        if g.children:
-            if layers:
-                # The fold welds every placement's faces into one mesh, in
-                # placement order and one face per source face — so each
-                # face keeps the layer of the placement it came from, the
-                # nearest container's, not the top-level object's (#1503).
-                placed = list(visible_placements(scene, g, with_layer=True))
-                mesh = world_mesh(g, [(pg, m) for pg, m, _ly in placed])
-            else:
-                mesh = world_mesh(g, visible_placements(scene, g))
-        else:
-            mesh = world_mesh(g) if g.xform is not None else g.mesh
-        # A face hidden inside a group (Edit ▸ Hide) leaves the group's
-        # chunk in the viewport; it leaves the sheet too.
-        owners = None
-        if placed is not None:
-            owners = [ly for pg, _m, ly in placed
-                      for _ in range(len(pg.mesh.faces))]
-            if len(owners) != len(mesh.faces):
-                owners = None     # never mis-tag on a miscount
-        eat_mesh(mesh, visible=lambda e: not scene.entity_hidden(e),
-                 owner=layer_of(g) if layers else DEFAULT_LAYER, owners=owners)
-    if layers:
-        return tris, hard, soft, hard_l, soft_l, tri_l
-    return tris, hard, soft
+        point_parts.append(np.asarray(points, dtype=np.float32).reshape(-1, 3))
+        hard_parts.append(np.asarray(hard, dtype=np.float64).reshape(-1, 2, 3))
+        soft_parts.append(np.asarray(soft, dtype=np.float64).reshape(-1, 2, 3))
+        adjacent_parts.append(np.asarray(adjacent, dtype=np.int64).reshape(-1, 2))
+        sign_parts.append(np.asarray(signs, dtype=np.int8))
 
+    def eat_plan(plan, attributes, owners, owner):
+        def visible_face(attrs):
+            _progress.tick()
+            return not attrs.get("hidden")
+
+        visible = np.fromiter(map(visible_face, attributes), dtype=bool,
+                              count=len(attributes))
+        face_offsets = np.concatenate(([0], np.cumsum(plan.ring_counts)))
+        ring_offsets = np.concatenate(([0], np.cumsum(plan.ring_sizes)))
+        points = plan.pos.astype(np.float32)
+        qt_reverse = None
+        if hypot is None:
+            def ring_vectors(row):
+                corners = plan.corners[ring_offsets[row]:ring_offsets[row + 1]]
+                return [QVector3D(*p) for p in points[corners].tolist()]
+
+            def ring_normal(vectors):
+                return Face([Vertex(p) for p in vectors]).normal()
+
+            qt_reverse = np.zeros(len(plan.ring_sizes), dtype=bool)
+            for lo, hi in zip(face_offsets[:-1], face_offsets[1:]):
+                if hi - lo > 1:
+                    n = ring_normal(ring_vectors(lo))
+                    for row in range(lo + 1, hi):
+                        hn = ring_normal(ring_vectors(row))
+                        qt_reverse[row] = QVector3D.dotProduct(hn, n) > 0
+            for face in np.flatnonzero(visible):
+                lo, hi = face_offsets[face:face + 2]
+                outer = ring_vectors(lo)
+                rings = [outer] + [ring_vectors(row) for row in range(lo + 1, hi)
+                                   if plan.ring_sizes[row] >= 3]
+                project_face(ring_normal(outer), rings)
+
+        edge_key = (hypot, visible.tobytes())
+        saved = plan.extra.get("drawing_edges")
+        if saved is None or saved[0] != edge_key:
+            edges = require().drawing_edge_rows(
+                points, (plan.corners, ring_offsets, face_offsets),
+                (plan.edges, plan.ef_start, plan.ef_face, plan.soft, plan.hidden),
+                visible, hypot, qt_reverse)
+            saved = plan.extra["drawing_edges"] = (edge_key, edges)
+        hard_rows, soft_rows, adjacent, signs = saved[1]
+        remap = np.empty(len(visible) + 1, dtype=np.int64)
+        remap[:-1] = np.cumsum(visible) + len(face_starts) - 2
+        remap[-1] = -1
+        adjacent_parts.append(remap[adjacent])
+        hard_parts.append(plan.pos[plan.edges[hard_rows]])
+        soft_parts.append(plan.pos[plan.edges[soft_rows]])
+        sign_parts.append(signs)
+
+        ring_faces = np.repeat(np.arange(len(visible)), plan.ring_counts)
+        outer = np.arange(len(ring_faces)) == face_offsets[ring_faces]
+        keep = visible[ring_faces] & (outer | (plan.ring_sizes >= 3))
+        point_parts.append(points[plan.corners[np.repeat(keep, plan.ring_sizes)]])
+        ring_starts.extend((ring_starts[-1] + np.cumsum(plan.ring_sizes[keep])).tolist())
+        keep_counts = np.bincount(ring_faces[keep], minlength=len(visible))[visible]
+        face_starts.extend((face_starts[-1] + np.cumsum(keep_counts)).tolist())
+        if layers:
+            for i in np.flatnonzero(visible):
+                own = attributes[i].get("layer") or DEFAULT_LAYER
+                inherited = owner if owners is None else owners[i]
+                face_l.append(own if own != DEFAULT_LAYER else inherited)
+            if owners is None:
+                for rows, tags in ((hard_rows, hard_l), (soft_rows, soft_l)):
+                    edge_layers = (plan.layer[i] or DEFAULT_LAYER for i in rows.tolist())
+                    tags.extend(own if own != DEFAULT_LAYER else owner for own in edge_layers)
+            else:
+                hard_l.extend([owner] * len(hard_rows))
+                soft_l.extend([owner] * len(soft_rows))
+
+    eat_mesh(scene.loose_mesh, visible=scene.entity_visible)
+    for group in scene.groups:
+        if not scene.entity_visible(group) or getattr(group, "billboard", False):
+            continue
+        owner = layer_of(group) if layers else DEFAULT_LAYER
+        placements = (list(visible_placements(scene, group, with_layer=True))
+                      if group.children else None)
+        planned = drawing_world_plan(group, placements, owner, cache)
+        if planned is not None:
+            eat_plan(*planned, owner)
+        else:
+            mesh = world_mesh(group) if group.xform is not None else group.mesh
+            eat_mesh(mesh, visible=lambda e: not scene.entity_hidden(e), owner=owner)
+    coords = np.concatenate(point_parts)
+    projection = (np.asarray(qt_projection, dtype=np.float64).reshape(-1, 2)
+                  if hypot is None else None)
+    indices, counts, probes = require().triangulate_faces(
+        coords, ring_starts, face_starts, sys.version_info >= (3, 12),
+        hypot, projection)
+    tri = coords[indices].astype(np.float64)
+    normals = qt_normals if hypot is None else [probe[0] for probe in probes]
+    norm = np.asarray([*normals, (np.nan,) * 3], dtype=np.float64)
+    soft_norm = norm[np.concatenate(adjacent_parts)]
+    soft_norm[:, 1] *= np.concatenate(sign_parts)[:, None]
+    hard = np.concatenate(hard_parts)
+    soft = np.concatenate(soft_parts)
+    tri_l = (np.repeat(np.asarray(face_l, dtype=object), counts.astype(np.intp))
+             if layers else None)
+    if arrays:
+        geometry = (tri, hard, soft, soft_norm)
+        if layers:
+            geometry += (tri_l, np.asarray(hard_l, dtype=object),
+                         np.asarray(soft_l, dtype=object))
+        return geometry
+    tris = [tuple(map(tuple, t)) for t in tri.tolist()]
+    hard = [tuple(map(tuple, edge)) for edge in hard.tolist()]
+    soft = [(tuple(a), tuple(b), tuple(na), None if math.isnan(nb[0]) else tuple(nb))
+            for (a, b), (na, nb) in zip(soft.tolist(), soft_norm.tolist())]
+    if layers:
+        return tris, hard, soft, hard_l, soft_l, tri_l.tolist()
+    return tris, hard, soft
 
 def collect_circles(scene) -> list:
     """Every circle and arc the model carries, as ``(centre, radius,
@@ -217,86 +332,42 @@ def collect_circles(scene) -> list:
     return out
 
 
+def _section_equation(plane):
+    nx, ny, nz = plane.normal.x(), plane.normal.y(), plane.normal.z()
+    p = plane.point
+    return nx, ny, nz, nx * p.x() + ny * p.y() + nz * p.z()
+
+
+def _geometry_arrays(tris, hard, soft, soft_n):
+    """Pack collected geometry once and keep it in arrays across cuts."""
+    if soft_n is None:
+        soft_n = [(na, nb if nb is not None else (np.nan,) * 3)
+                  for _p0, _p1, na, nb in soft]
+        soft = [(p0, p1) for p0, p1, _na, _nb in soft]
+    return tuple(np.ascontiguousarray(rows, dtype=np.float64).reshape(-1, width, 3)
+                 for rows, width in ((tris, 3), (hard, 2), (soft, 2), (soft_n, 2)))
+
+
 def clip_to_section(tris, hard, soft, plane, split_cuts: bool = False):
-    """Clip collected geometry to the KEPT side of the active section plane
-    (S5 — the point of the sections track): triangles are cut, edges are
-    shortened, and the plane∩triangle intersection segments join the hard
-    edges — the sheet composer's hidden-line pass then draws real plans and
-    cross-sections. ``plane`` is a core.section.SectionPlane; the hidden
-    side is where ``plane.side(p) > 0``.
+    """Clip collected geometry to the section's kept side, as tuple lists.
 
-    With ``split_cuts`` the chords come back as a fourth list instead of
-    joining the hard edges — the drawing that inks them thicker and fills
-    the poché needs to know which lines are the cut."""
-    nx = plane.normal.x()
-    ny = plane.normal.y()
-    nz = plane.normal.z()
-    c = (nx * plane.point.x() + ny * plane.point.y()
-         + nz * plane.point.z())
-    eps = 1e-9
-
-    def dist(p):
-        return p[0] * nx + p[1] * ny + p[2] * nz - c
-
-    def lerp(a, b, da, db):
-        t = da / (da - db)
-        return (a[0] + (b[0] - a[0]) * t,
-                a[1] + (b[1] - a[1]) * t,
-                a[2] + (b[2] - a[2]) * t)
-
-    out_tris: list = []
-    cut_edges: list = []
-    for tri in tris:
-        d = (dist(tri[0]), dist(tri[1]), dist(tri[2]))
-        hidden = [di > eps for di in d]
-        nh = sum(hidden)
-        if nh == 0:
-            out_tris.append(tri)
-            continue
-        if nh == 3:
-            continue
-        # Clip the polygon against the plane (Sutherland–Hodgman, keep
-        # d <= 0) and remember the crossing chord — the section-cut line.
-        poly: list = []
-        crossings: list = []
-        for i in range(3):
-            a, b = tri[i], tri[(i + 1) % 3]
-            da, db = d[i], d[(i + 1) % 3]
-            if da <= eps:
-                poly.append(a)
-            if (da > eps) != (db > eps):
-                x = lerp(a, b, da, db)
-                poly.append(x)
-                crossings.append(x)
-        if len(crossings) == 2:
-            cut_edges.append((crossings[0], crossings[1]))
-        for i in range(1, len(poly) - 1):     # fan
-            out_tris.append((poly[0], poly[i], poly[i + 1]))
-
-    def clip_seg(p0, p1):
-        d0, d1 = dist(p0), dist(p1)
-        if d0 > eps and d1 > eps:
-            return None
-        if d0 <= eps and d1 <= eps:
-            return (p0, p1)
-        x = lerp(p0, p1, d0, d1)
-        return (p0, x) if d0 <= eps else (x, p1)
-
-    out_hard: list = []
-    for p0, p1 in hard:
-        seg = clip_seg(p0, p1)
-        if seg is not None:
-            out_hard.append(seg)
-    if not split_cuts:
-        out_hard.extend(cut_edges)
-    out_soft: list = []
-    for p0, p1, na, nb in soft:
-        seg = clip_seg(p0, p1)
-        if seg is not None:
-            out_soft.append((seg[0], seg[1], na, nb))
+    Chords join the hard edges unless split_cuts asks for a fourth list.
+    """
+    tris, hard, edges, _ = _geometry_arrays(tris, hard, soft, None)
+    native = require()
+    equation = _section_equation(plane)
+    (tris, _), (chords, _) = native.clip_section_triangles(tris, equation, False)
+    hard, _ = native.clip_section_edges(hard, equation)
+    edges, rows = native.clip_section_edges(edges, equation)
+    tris = [tuple(map(tuple, tri)) for tri in tris.tolist()]
+    hard = [tuple(map(tuple, edge)) for edge in hard.tolist()]
+    chords = [tuple(map(tuple, edge)) for edge in chords.tolist()]
+    soft = [(tuple(a), tuple(b), *soft[row][2:])
+            for (a, b), row in zip(edges.tolist(), rows)]
     if split_cuts:
-        return out_tris, out_hard, out_soft, cut_edges
-    return out_tris, out_hard, out_soft
+        return tris, hard, soft, chords
+    hard.extend(chords)
+    return tris, hard, soft
 
 
 def solid_depth(ring, tris, normal) -> float | None:
@@ -348,61 +419,100 @@ def scene_cut_planes(scene) -> list:
     return cut_planes(scene)
 
 
-def clip_to_planes(tris, hard, soft, planes):
-    """:func:`clip_to_section` through several planes in turn — the active
-    plane and the section box's faces: what any of them hides goes. The cut
-    chords come back as a fourth list, each plane's trimmed by the others
-    (a box face's chords stop at the box)."""
-    cut_edges: list = []
-    for plane in planes:
-        if cut_edges:
-            _t, cut_edges, _s, _c = clip_to_section([], cut_edges, [],
-                                                    plane, True)
-        tris, hard, soft, chords = clip_to_section(tris, hard, soft, plane,
-                                                   split_cuts=True)
-        cut_edges = list(cut_edges) + list(chords)
-    return tris, hard, soft, cut_edges
+def _sort_section_data(tags, *columns):
+    """Group geometry by layer in first-seen order."""
+    if tags is None:
+        return tags, columns
+    tags = np.asarray(tags, dtype=object)
+    order, _ = require().stable_layer_rows(tags)
+    if order is None:
+        return tags, columns
+    return tags[order], tuple(column[order] for column in columns)
 
 
-def corner_lines(tris, planes) -> list:
-    """The cut lines where two cutting planes meet inside the material (a
-    box's corner, the plane through a box's face), trimmed by the other
-    planes: no edge of the model runs there, the cuts make them."""
+def _layer_groups(tags, order, offsets):
+    if order is None:
+        order = np.arange(len(tags))
+    for lo, hi in zip(offsets, offsets[1:]):
+        yield tags[order[lo]], order[lo:hi]
+
+
+def _clip_to_planes(geometry, planes, tags=None):
+    """Clip geometry and earlier chords through each plane in order."""
+    tris, hard, soft, soft_n = geometry
+    ttags, htags, stags = tags if tags is not None else (None, None, None)
+    # Clipping preserves order, so group the fixed input just once.
+    ttags, (tris,) = _sort_section_data(ttags, tris)
+    htags, (hard,) = _sort_section_data(htags, hard)
+    stags, (soft, soft_n) = _sort_section_data(stags, soft, soft_n)
+    cuts = np.empty((0, 2, 3))
+    cut_tags = np.empty(0, dtype=object) if tags is not None else None
+    if not planes:
+        return (tris, hard, soft, soft_n), (htags, stags), cuts, cut_tags
+    native = require()
+    equations = [_section_equation(plane) for plane in planes]
+    (tris, _), chord_batches = native.clip_section_triangle_planes(tris, equations)
+    hard, hard_rows = native.clip_section_edge_planes(hard, equations)
+    soft, soft_rows = native.clip_section_edge_planes(soft, equations)
+    soft_n = soft_n[soft_rows]
+    if htags is not None:
+        htags, stags = htags[hard_rows], stags[soft_rows]
+    for equation, (chords, chord_rows) in zip(equations, chord_batches):
+        cut_tags, (cuts,) = _sort_section_data(cut_tags, cuts)
+        cuts, cut_rows = native.clip_section_edges(cuts, equation)
+        cuts = np.concatenate((cuts, chords))
+        if htags is not None:
+            cut_tags = np.concatenate((cut_tags[cut_rows], ttags[chord_rows]))
+    if len(planes) > 1:
+        corners = corner_lines(geometry[0], planes)
+        cuts = np.concatenate((cuts, corners))
+        if cut_tags is not None:
+            cut_tags = np.concatenate((cut_tags, [None] * len(corners)))
+    return (tris, hard, soft, soft_n), (htags, stags), cuts, cut_tags
+
+
+def corner_lines(tris, planes):
+    """Lines where two cutting planes meet inside material."""
     from core.section import plane_pair_line
-    out: list = []
-    chords: dict = {}
-    for i, a in enumerate(planes):
-        for j in range(i + 1, len(planes)):
-            if i not in chords:
-                chords[i] = clip_to_section(tris, [], [], a, True)[3]
-            segs = plane_pair_line(a, planes[j], chords[i])
-            if segs is None:
-                continue
-            lines = [(tuple(p), tuple(q)) for p, q in segs.tolist()]
-            for k, other in enumerate(planes):
-                if k not in (i, j):
-                    lines = clip_to_section([], lines, [], other, True)[1]
-            out.extend(lines)
-    return out
-
-
-def _clip_ring(ring, plane):
-    """A closed 3D ring clipped to the kept side of ``plane``
-    (Sutherland–Hodgman); fewer than three points when nothing is left."""
-    n = np.array([plane.normal.x(), plane.normal.y(), plane.normal.z()])
-    c = float(n @ [plane.point.x(), plane.point.y(), plane.point.z()])
-    pts = np.asarray(ring, dtype=np.float64)
-    d = pts @ n - c
     out = []
-    k = len(pts)
-    for i in range(k):
-        a, b = pts[i], pts[(i + 1) % k]
-        da, db = d[i], d[(i + 1) % k]
-        if da <= 1e-9:
-            out.append(a)
-        if (da > 1e-9) != (db > 1e-9):
-            out.append(a + (b - a) * (da / (da - db)))
-    return np.asarray(out, dtype=np.float64).reshape(-1, 3)
+    native = require()
+    equations = [_section_equation(p) for p in planes]
+    for i, a in enumerate(planes[:-1]):
+        _, (chords, _) = native.clip_section_triangles(tris, equations[i], True)
+        for j in range(i + 1, len(planes)):
+            lines = plane_pair_line(a, planes[j], chords)
+            if lines is None:
+                continue
+            for k, equation in enumerate(equations):
+                if k not in (i, j):
+                    lines, _ = native.clip_section_edges(lines, equation)
+            out.append(lines)
+    return np.concatenate(out) if out else np.empty((0, 2, 3))
+
+
+def _clip_rings(rings, planes):
+    """Clip one plane's rings by the other cuts, keeping their layer order."""
+    if not rings or not planes:
+        return rings
+    points = np.concatenate([ring for ring, _tag in rings])
+    offsets = np.concatenate(([0], np.cumsum([len(ring) for ring, _tag in rings],
+                                             dtype=np.int64)))
+    tags = [tag for _ring, tag in rings]
+    native = require()
+    for plane in planes:
+        n = np.array([plane.normal.x(), plane.normal.y(), plane.normal.z()])
+        c = float(n @ [plane.point.x(), plane.point.y(), plane.point.z()])
+        starts = offsets.tolist()
+        # Preserve NumPy's per-ring projection, including near the cut.
+        distances = np.concatenate([points[lo:hi] @ n - c
+                                    for lo, hi in zip(starts, starts[1:])])
+        points, offsets, kept = native.clip_section_rings(points, offsets, distances)
+        tags = [tags[i] for i in kept.tolist()]
+        if not tags:
+            return []
+    starts = offsets.tolist()
+    return [(points[lo:hi].copy(), tag)
+            for lo, hi, tag in zip(starts, starts[1:], tags)]
 
 
 def section_rings(tris, planes, tags=None) -> list:
@@ -417,23 +527,21 @@ def section_rings(tris, planes, tags=None) -> list:
     layer at a time (:func:`closing_tags`), each with its layer; without,
     the layer is ``None``."""
     out = []
+    native = require()
+    tags, (tris,) = _sort_section_data(tags, tris)
+    tris = np.ascontiguousarray(tris)
     for i, plane in enumerate(planes):
+        _, (chords, rows) = native.clip_section_triangles(
+            tris, _section_equation(plane), True)
         if tags is None:
-            chords = clip_to_section(tris, [], [], plane, True)[3]
             rings = [(ring, None) for ring in section_loops(chords)]
         else:
-            _k, _kt, chords, ctags = _clip_tris_tagged_kept(tris, tags, plane)
-            by_tag: dict = {}
-            for edge, tag in zip(chords, closing_tags(chords, ctags)):
-                by_tag.setdefault(tag, []).append(edge)
-            rings = [(ring, tag) for tag, edges in by_tag.items()
-                     for ring in section_loops(edges)]
-        for j, other in enumerate(planes):
-            if j == i or not rings:
-                continue
-            rings = [(r, tag) for r, tag in
-                     ((_clip_ring(r, other), tag) for r, tag in rings)
-                     if len(r) >= 3]
+            ring_tags = np.fromiter(closing_tags(chords, tags[rows]), dtype=object,
+                                    count=len(chords))
+            order, offsets = native.stable_layer_rows(ring_tags)
+            rings = [(ring, tag) for tag, indices in _layer_groups(ring_tags, order, offsets)
+                     for ring in section_loops(chords[indices])]
+        rings = _clip_rings(rings, [other for j, other in enumerate(planes) if j != i])
         if rings:
             out.append((plane, rings))
     return out
@@ -457,80 +565,19 @@ def section_loops(cut_edges, tol: float | None = None,
     rows of ``cut_edges`` it was chained from."""
     if not len(cut_edges):
         return []
-    E = np.asarray(cut_edges, dtype=np.float64).reshape(-1, 2, 3)
+    edges = np.ascontiguousarray(cut_edges, dtype=np.float64).reshape(-1, 2, 3)
     if tol is None:
-        span = float((E.max(axis=(0, 1)) - E.min(axis=(0, 1))).max())
+        span = float((edges.max(axis=(0, 1)) - edges.min(axis=(0, 1))).max())
         tol = max(span * 1e-7, 1e-9)
-    # Endpoints → node ids, merging anything closer than tol (a 3×3×3
-    # neighbourhood of quantised cells, so a point on a cell boundary still
-    # finds its twin on the other side).
-    cells: dict = {}
-    nodes: list = []
-    inv = 1.0 / tol
-
-    def node_of(pt) -> int:
-        cx, cy, cz = (int(math.floor(pt[0] * inv)),
-                      int(math.floor(pt[1] * inv)),
-                      int(math.floor(pt[2] * inv)))
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for dz in (-1, 0, 1):
-                    for i in cells.get((cx + dx, cy + dy, cz + dz), ()):
-                        q = nodes[i]
-                        if (abs(q[0] - pt[0]) <= tol
-                                and abs(q[1] - pt[1]) <= tol
-                                and abs(q[2] - pt[2]) <= tol):
-                            return i
-        nodes.append((float(pt[0]), float(pt[1]), float(pt[2])))
-        cells.setdefault((cx, cy, cz), []).append(len(nodes) - 1)
-        return len(nodes) - 1
-
-    adj: dict = {}
-    chords: list = []
-    rows: list = []                     # chord → its row of cut_edges
-    for k in range(len(E)):
-        a = node_of(E[k, 0])
-        b = node_of(E[k, 1])
-        if a == b:
-            continue                    # a triangle touching the plane at a point
-        idx = len(chords)
-        chords.append((a, b))
-        rows.append(k)
-        adj.setdefault(a, []).append(idx)
-        adj.setdefault(b, []).append(idx)
-    used = [False] * len(chords)
-    loops: list = []
-    for start in range(len(chords)):
-        if used[start]:
-            continue
-        a0, b0 = chords[start]
-        used[start] = True
-        ring = [a0, b0]
-        walked = [start]
-        cur, prev_chord = b0, start
-        closed = False
-        while True:
-            nxt = None
-            for c in adj.get(cur, ()):
-                if c != prev_chord and not used[c]:
-                    nxt = c
-                    break
-            if nxt is None:
-                break
-            used[nxt] = True
-            walked.append(nxt)
-            x, y = chords[nxt]
-            cur = y if x == cur else x
-            prev_chord = nxt
-            if cur == a0:
-                closed = True
-                break
-            ring.append(cur)
-        if closed and len(ring) >= 3:
-            loops.append(np.asarray([nodes[i] for i in ring],
-                                    dtype=np.float64))
-            if members is not None:
-                members.append([rows[c] for c in walked])
+    indices, offsets, chord_rows = require().section_loop_rows(
+        edges, tol, 1.0 / tol, members is not None)
+    cuts = offsets.tolist()
+    points = edges.reshape(-1, 3)
+    loops = []
+    for lo, hi in zip(cuts, cuts[1:]):
+        loops.append(points[indices[lo:hi]])
+        if members is not None:
+            members.append(chord_rows[lo:hi].tolist())
     return loops
 
 
@@ -545,18 +592,19 @@ def closing_tags(cut_edges, cut_tags) -> list:
     together, whatever their layers, and each ring found that way goes to
     the layer most of its outline belongs to."""
     tags = list(cut_tags)
-    if len(set(tags)) < 2:
+    tag_rows = np.fromiter(tags, dtype=object, count=len(tags))
+    order, offsets = require().stable_layer_rows(tag_rows)
+    if len(offsets) <= 2:
         return tags
     E = np.asarray(cut_edges, dtype=np.float64).reshape(-1, 2, 3)
-    by_tag: dict = {}
-    for k, tag in enumerate(tags):
-        by_tag.setdefault(tag, []).append(k)
     loose: list = []
-    for tag, idx in by_tag.items():
+    for _, idx in _layer_groups(tag_rows, order, offsets):
         closed: list = []
         section_loops(E[idx], members=closed)
-        inside = {j for ring in closed for j in ring}
-        loose.extend(k for j, k in enumerate(idx) if j not in inside)
+        remaining = np.ones(len(idx), dtype=bool)
+        for ring in closed:
+            remaining[ring] = False
+        loose.extend(idx[remaining].tolist())
     if not loose or len({tags[k] for k in loose}) < 2:
         return tags
     mixed: list = []
@@ -714,91 +762,14 @@ def cap_ring_edges(loops):
     return P, Q
 
 
-def _inside_cap(px: float, py: float, P, Q) -> bool:
-    """Even-odd point-in-region over the stacked ring edges (ray to +x)."""
-    y0 = P[:, 1]
-    y1 = Q[:, 1]
-    hit = (y0 > py) != (y1 > py)
-    if not hit.any():
-        return False
-    ya, yb = y0[hit], y1[hit]
-    xa, xb = P[hit, 0], Q[hit, 0]
-    xi = xa + (xb - xa) * (py - ya) / (yb - ya)
-    return bool(int((xi > px).sum()) & 1)
-
-
-def cap_hidden_spans(a2, b2, az, bz, P, Q, abg, eps: float):
-    """t-intervals of ONE edge that the section cap hides: behind the cut
-    plane AND inside the filled region. Sorted and disjoint."""
-    d2 = b2 - a2
-    behind = _interval_from_linear(
-        float(az - (abg[0] * a2[0] + abg[1] * a2[1] + abg[2]) - eps),
-        float((bz - az) - (abg[0] * d2[0] + abg[1] * d2[1])))
-    if behind is None:
-        return []
-    lo, hi = max(0.0, behind[0]), min(1.0, behind[1])
-    if hi - lo <= _T_EPS:
-        return []
-    # Where the edge crosses the outline, the parity — and so the answer —
-    # flips: cut it there and ask each piece once, at its midpoint. A
-    # crossing counted twice only splits a piece in two that agree.
-    e = Q - P
-    w = P - a2
-    denom = d2[0] * e[:, 1] - d2[1] * e[:, 0]
-    ok = np.abs(denom) > 1e-15
-    cuts = np.empty(0, dtype=np.float64)
-    if ok.any():
-        dn = denom[ok]
-        t = (w[ok, 0] * e[ok, 1] - w[ok, 1] * e[ok, 0]) / dn
-        s = (w[ok, 0] * d2[1] - w[ok, 1] * d2[0]) / dn
-        m = (s >= 0.0) & (s <= 1.0) & (t > lo) & (t < hi)
-        cuts = np.sort(t[m])
-    bounds = np.concatenate(([lo], cuts, [hi]))
-    out: list = []
-    for i in range(len(bounds) - 1):
-        t0, t1 = float(bounds[i]), float(bounds[i + 1])
-        if t1 - t0 <= _T_EPS:
-            continue
-        tm = (t0 + t1) * 0.5
-        if _inside_cap(a2[0] + tm * d2[0], a2[1] + tm * d2[1], P, Q):
-            if out and t0 - out[-1][1] <= _T_EPS:
-                out[-1] = (out[-1][0], t1)
-            else:
-                out.append((t0, t1))
-    return out
-
-
-def subtract_spans(spans, hidden):
-    """``spans`` minus ``hidden`` (both sorted, disjoint, within [0,1])."""
-    if not hidden:
-        return spans
-    out: list = []
-    for lo, hi in spans:
-        cur = lo
-        for c0, c1 in hidden:
-            if c1 <= cur or c0 >= hi:
-                continue
-            if c0 - cur > _T_EPS:
-                out.append((cur, min(c0, hi)))
-            cur = max(cur, c1)
-            if cur >= hi:
-                break
-        if hi - cur > _T_EPS:
-            out.append((cur, hi))
-    return out
-
-
-def _geometry_as_lists(tris, hard, soft, soft_n):
-    """Array geometry → the tuple lists ``clip_to_section`` walks."""
-    t = [tuple(map(tuple, tri)) for tri in np.asarray(tris).tolist()]
-    h = [(tuple(a), tuple(b)) for a, b in np.asarray(hard).tolist()]
-    s = []
-    for (p0, p1), (na, nb) in zip(np.asarray(soft).tolist(),
-                                  np.asarray(soft_n).tolist()):
-        open_edge = any(x != x for x in nb)            # NaN = no 2nd face
-        s.append((tuple(p0), tuple(p1), tuple(na),
-                  None if open_edge else tuple(nb)))
-    return t, h, s
+def _scalar_normal_dots(normals, forward):
+    """Keep the scalar dot's sign where cancellation can change it."""
+    dots = normals @ forward
+    scale = np.abs(normals) @ np.abs(forward)
+    near_zero = (scale > 0.) & (np.abs(dots) <= 8 * np.finfo(float).eps * scale)
+    for row in np.flatnonzero(near_zero):
+        dots[row] = np.dot(normals[row], forward)
+    return dots
 
 
 #: Line classes of a drawing, per segment (``HlrDrawing.kinds``).
@@ -870,96 +841,28 @@ def _surface_at(p, depth, tv2, tvz, tol) -> bool:
 
 
 def _drop_hidden_under_visible(segs, world, kinds, tol: float, tags=None):
-    """A hidden line that falls on a visible one is not drawn — the
-    visible line wins (the back edges of a wall seen from the front lie
-    exactly under its front outline). Segments are grouped by their line
-    (direction and offset, rounded), so this stays linear in the drawing
-    and each hidden piece is only compared with the visible pieces on its
-    own line."""
-    def done(*arrays):
-        return arrays if tags is not None else arrays[:3]
+    """Keep hidden portions not covered by visible or earlier hidden lines."""
+    tagged = (tags,) if tags is not None else ()
+    hidden = kinds == KIND_HIDDEN
+    if not hidden.any() or hidden.all():
+        return (segs, world, kinds) + tagged
 
-    hid = np.nonzero(kinds == KIND_HIDDEN)[0]
-    if not len(hid):
-        return done(segs, world, kinds, tags)
-    atol = 1e-6                                   # radians
-    inv_d = 1.0 / max(tol, 1e-12)
+    runs = require().hidden_line_runs(np.ascontiguousarray(segs, dtype=np.float64), hidden, tol)
+    if runs is None:
+        return (segs, world, kinds) + tagged
+    source, spans = runs
+    clipped = ~np.isnan(spans[:, 0])
+    at = spans[clipped, :, None]
 
-    def key_and_span(row):
-        x0, y0, x1, y1 = row
-        dx, dy = x1 - x0, y1 - y0
-        ln = math.hypot(dx, dy)
-        if ln < 1e-15:
-            return None
-        ux, uy = dx / ln, dy / ln
-        if ux < -1e-12 or (abs(ux) <= 1e-12 and uy < 0):
-            ux, uy = -ux, -uy                     # one direction per line
-        ang = math.atan2(uy, ux)
-        off = ux * y0 - uy * x0                   # signed distance of line
-        t0, t1 = ux * x0 + uy * y0, ux * x1 + uy * y1
-        return ((round(ang / atol), round(off * inv_d)),
-                (min(t0, t1), max(t0, t1)))
+    def cut(rows):
+        out = rows[source]
+        rows = out[clipped]
+        out[clipped] = rows[:, :1] + at * (rows[:, 1:] - rows[:, :1])
+        return out
 
-    lines: dict = {}
-    for i in np.nonzero(kinds != KIND_HIDDEN)[0]:
-        ks = key_and_span(segs[i])
-        if ks is not None:
-            lines.setdefault(ks[0], []).append(ks[1])
-    if not lines:
-        return done(segs, world, kinds, tags)
-    keep_s, keep_w, keep_k, keep_t = [], [], [], []
-    for i in range(len(segs)):
-        tag = tags[i] if tags is not None else None
-        if kinds[i] != KIND_HIDDEN:
-            keep_s.append(segs[i]); keep_w.append(world[i])
-            keep_k.append(kinds[i]); keep_t.append(tag)
-            continue
-        ks = key_and_span(segs[i])
-        if ks is None:
-            continue
-        (ka, ko), (lo, hi) = ks
-        # Hidden pieces already kept cover the line too: a box's front and
-        # back edges fall on the same line on paper, once is enough.
-        lines_here = lines
-        cover = []
-        for da in (-1, 0, 1):
-            for do in (-1, 0, 1):
-                cover.extend(lines.get((ka + da, ko + do), ()))
-        if not cover:
-            keep_s.append(segs[i]); keep_w.append(world[i])
-            keep_k.append(kinds[i]); keep_t.append(tag)
-            lines_here.setdefault((ka, ko), []).append((lo, hi))
-            continue
-        span = hi - lo
-        if span < 1e-15:
-            continue
-        cover = sorted(((max(0.0, (c0 - lo) / span),
-                         min(1.0, (c1 - lo) / span))
-                        for c0, c1 in cover if c1 > lo and c0 < hi))
-        merged: list = []
-        for c0, c1 in cover:
-            if merged and c0 <= merged[-1][1]:
-                merged[-1] = (merged[-1][0], max(merged[-1][1], c1))
-            else:
-                merged.append((c0, c1))
-        # The segment may run either way along its line.
-        x0, y0, x1, y1 = segs[i]
-        ux = (x1 - x0) / (math.hypot(x1 - x0, y1 - y0))
-        uy = (y1 - y0) / (math.hypot(x1 - x0, y1 - y0))
-        forward = ux > 1e-12 or (abs(ux) <= 1e-12 and uy > 0)
-        w0, w1 = world[i, 0, :], world[i, 1, :]
-        for t0, t1 in subtract_spans([(0.0, 1.0)], merged):
-            a, b = (t0, t1) if forward else (1.0 - t1, 1.0 - t0)
-            keep_s.append((x0 + a * (x1 - x0), y0 + a * (y1 - y0),
-                           x0 + b * (x1 - x0), y0 + b * (y1 - y0)))
-            keep_w.append((w0 + a * (w1 - w0), w0 + b * (w1 - w0)))
-            keep_k.append(KIND_HIDDEN); keep_t.append(tag)
-            lines_here.setdefault((ka, ko), []).append(
-                (lo + t0 * span, lo + t1 * span))
-    return done(np.asarray(keep_s, dtype=float).reshape(-1, 4),
-                np.asarray(keep_w, dtype=float).reshape(-1, 2, 3),
-                np.asarray(keep_k, dtype=np.int8),
-                np.asarray(keep_t, dtype=object))
+    out = (cut(segs.reshape(-1, 2, 2)).reshape(-1, 4),
+           cut(world), kinds[source])
+    return out + ((np.asarray(tags, dtype=object)[source],) if tags is not None else ())
 
 
 def _merge_collinear(segs, world, kinds, tol: float, tags=None):
@@ -971,82 +874,16 @@ def _merge_collinear(segs, world, kinds, tol: float, tags=None):
     n = len(segs)
     if n < 2:
         return (segs, world, kinds) + ((tags,) if tags is not None else ())
-    inv = 1.0 / tol
-    cells: dict = {}
-    for i in range(n):
-        _progress.tick()
-        for end in (0, 1):
-            x, y = segs[i, 2 * end], segs[i, 2 * end + 1]
-            cells.setdefault((int(math.floor(x * inv)),
-                              int(math.floor(y * inv))), []).append((i, end))
-
-    def at(x, y):
-        cx, cy = int(math.floor(x * inv)), int(math.floor(y * inv))
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for i, end in cells.get((cx + dx, cy + dy), ()):
-                    yield i, end
-
-    used = np.zeros(n, dtype=bool)
-    out_s, out_w, out_k, out_t = [], [], [], []
-
-    def follow(i, end, wdir):
-        """From segment i's endpoint ``end`` walk over collinear
-        neighbours; returns the far endpoint reached (2D, world)."""
-        p2 = segs[i, 2 * end:2 * end + 2]
-        pw = world[i, end]
-        while True:
-            nxt = None
-            for j, jend in at(p2[0], p2[1]):
-                if j == i or used[j] or kinds[j] != kinds[i]:
-                    continue
-                if tags is not None and tags[j] != tags[i]:
-                    continue            # one layer's line never joins another's
-                q2 = segs[j, 2 * jend:2 * jend + 2]
-                if abs(q2[0] - p2[0]) > tol or abs(q2[1] - p2[1]) > tol:
-                    continue
-                if np.max(np.abs(world[j, jend] - pw)) > tol:
-                    continue
-                other = world[j, 1 - jend] - world[j, jend]
-                ln = float(np.linalg.norm(other))
-                if ln < 1e-15:
-                    continue
-                cr = np.cross(wdir, other / ln)
-                if float(np.dot(cr, cr)) > 1e-14 or float(np.dot(wdir, other)) <= 0:
-                    continue
-                nxt = (j, jend)
-                break
-            if nxt is None:
-                return p2, pw
-            j, jend = nxt
-            used[j] = True
-            p2 = segs[j, 2 * (1 - jend):2 * (1 - jend) + 2]
-            pw = world[j, 1 - jend]
-
-    for i in range(n):
-        _progress.tick()
-        if used[i]:
-            continue
-        used[i] = True
-        d = world[i, 1] - world[i, 0]
-        ln = float(np.linalg.norm(d))
-        tag = tags[i] if tags is not None else None
-        if ln < 1e-15:
-            out_s.append(segs[i]); out_w.append(world[i]); out_k.append(kinds[i])
-            out_t.append(tag)
-            continue
-        wdir = d / ln
-        b2, bw = follow(i, 1, wdir)
-        a2, aw = follow(i, 0, -wdir)
-        out_s.append((a2[0], a2[1], b2[0], b2[1]))
-        out_w.append((aw, bw))
-        out_k.append(kinds[i])
-        out_t.append(tag)
-    out = (np.asarray(out_s, dtype=np.float64).reshape(-1, 4),
-           np.asarray(out_w, dtype=np.float64).reshape(-1, 2, 3),
-           np.asarray(out_k, dtype=np.int8))
-    return out + ((np.asarray(out_t, dtype=object),) if tags is not None
-                  else ())
+    if tags is not None:
+        tags = np.asarray(tags, dtype=object)
+    segs = np.ascontiguousarray(segs, dtype=np.float64)
+    world = np.ascontiguousarray(world, dtype=np.float64)
+    kinds = np.ascontiguousarray(kinds, dtype=np.int8)
+    runs = require().merge_collinear(segs, world, kinds, tol, tags, _progress._report)
+    seeds, ends = runs[:, 0], runs[:, 1:]
+    out = (segs.reshape(-1, 2)[ends].reshape(-1, 4),
+           world.reshape(-1, 3)[ends], kinds[seeds])
+    return out + ((tags[seeds],) if tags is not None else ())
 
 
 def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
@@ -1084,9 +921,8 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
     ``geometry`` — optional pre-collected arrays ``(tris, hard, soft,
     soft_n)`` as ``Viewport.hlr_geometry()`` returns them (world space:
     tris (T,3,3), hard (E,2,3), soft (S,2,3), soft_n (S,2,3) with NaN for
-    an open boundary's missing second normal). Skips the per-face Python
-    walk of :func:`collect_geometry` — 5 s on a 106k-triangle fountain —
-    and runs the silhouette rule vectorised.
+    an open boundary's missing second normal). Skips the scene walk of
+    :func:`collect_geometry`.
 
     `layers=True` tags every segment with the layer it is inked with
     (`HlrDrawing.layers`) — what a sheet needs to draw each layer with its
@@ -1101,55 +937,29 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
     layers, how far its solid runs through the plane
     (``HlrDrawing.loop_depths``, :func:`solid_depth`): where timber is cut
     across its grain or along it."""
-    soft_n = None
     htags = stags = ttags = None
-    whole_tris = whole_tags = ()
-    cut_tags: list = []
-    if layers and geometry is not None and len(geometry) == 7:
-        tris, hard, soft, soft_n, ttags, htags, stags = geometry
-        ttags, htags, stags = list(ttags), list(htags), list(stags)
-    elif layers:
-        tris, hard, soft, htags, stags, ttags = collect_geometry(
-            scene, layers=True)
-    elif geometry is None:
-        tris, hard, soft = collect_geometry(scene)
-    else:
-        tris, hard, soft, soft_n = geometry
+    cut_tags = ()
+    walked = geometry is None or (layers and len(geometry) != 7)
+    if walked:
+        geometry = collect_geometry(scene, layers=layers, arrays=True)
+    tris, hard, soft, soft_n = geometry[:4]
+    scalar_dots = walked or soft_n is None
+    if soft_n is None:
+        tris, hard, soft, soft_n = _geometry_arrays(tris, hard, soft, soft_n)
+    if layers:
+        ttags, htags, stags = geometry[4:]
     # The section cut: the composer's sheets honour it — the whole
     # reason sections exist here (plans and cross-cuts on paper). The
     # active plane and the section box's faces, each cutting.
     planes = scene_cut_planes(scene)
-    cut_edges: list = []
-    rings: list = []
+    cut_edges = ()
     if planes:
-        if soft_n is not None:          # the clipper walks tuple lists
-            tris, hard, soft = _geometry_as_lists(tris, hard, soft, soft_n)
-            soft_n = None
-        whole = tris
-        if htags is None:
-            tris, hard, soft, cut_edges = clip_to_planes(tris, hard, soft,
-                                                         planes)
-        else:
-            # The solids whole, for how deep each cut runs (depth_layers).
-            whole_tris, whole_tags = tris, ttags
-            # Clipped layer by layer, so each piece keeps its tag.
-            # Through every plane in turn, as clip_to_planes does: each
-            # plane's chords trimmed by the planes after it.
-            for sp in planes:
-                if cut_edges:
-                    cut_edges, cut_tags = _clip_tagged(cut_edges, cut_tags,
-                                                       sp, soft=False)
-                tris, ttags, chords, ctags = _clip_tris_tagged_kept(
-                    tris, ttags, sp)
-                cut_edges = list(cut_edges) + list(chords)
-                cut_tags = list(cut_tags) + list(ctags)
-                hard, htags = _clip_tagged(hard, htags, sp, soft=False)
-                soft, stags = _clip_tagged(soft, stags, sp, soft=True)
-        if len(planes) > 1:
-            corners = corner_lines(whole, planes)
-            cut_edges = list(cut_edges) + corners
-            if htags is not None:
-                cut_tags = list(cut_tags) + [None] * len(corners)
+        geometry = _geometry_arrays(tris, hard, soft, soft_n)
+        whole_tris = geometry[0]
+        tags = (ttags, htags, stags) if htags is not None else None
+        whole_tags = np.asarray(ttags, dtype=object) if tags is not None else None
+        (tris, hard, soft, soft_n), (htags, stags), cut_edges, cut_tags = (
+            _clip_to_planes(geometry, planes, tags))
     _e, _r, _u, fwd = camera_basis(camera)
 
     def empty_drawing():
@@ -1157,36 +967,23 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
                           np.empty((0,), dtype=np.int8), [])
 
     n_hard = len(hard)
-    if soft_n is not None:
-        # silhouette rule, vectorised: a soft edge is a profile where its
-        # two faces face opposite ways, or where it bounds an open surface.
-        hard = np.asarray(hard, dtype=np.float64).reshape(-1, 2, 3)
-        if len(soft):
-            fa = np.asarray(soft_n)[:, 0, :] @ fwd
-            fb = np.asarray(soft_n)[:, 1, :] @ fwd
-            mask = np.isnan(fb) | ((fa < 0.0) != (fb < 0.0))
-            hard = np.concatenate(
-                [hard, np.asarray(soft, dtype=np.float64)[mask]])
-            if htags is not None:       # the silhouettes keep their layer
-                htags = list(htags) + [stags[k] for k in
-                                       np.flatnonzero(mask).tolist()]
-        if not len(hard) and not len(cut_edges):
-            return empty_drawing()
-    else:
-        # silhouette rule for soft edges
-        for si, (p0, p1, na, nb) in enumerate(soft):
-            fa = float(np.dot(np.asarray(na), fwd))
-            if nb is None:
-                hard.append((p0, p1))   # open boundary: always a profile
-            else:
-                fb = float(np.dot(np.asarray(nb), fwd))
-                if (fa < 0.0) == (fb < 0.0):
-                    continue
-                hard.append((p0, p1))
-            if htags is not None:
-                htags.append(stags[si])
-        if not hard and not cut_edges:
-            return empty_drawing()
+    # Profiles are where the neighboring faces see opposite sides of the
+    # camera, or where the second face of an open surface is missing.
+    if len(soft):
+        soft_n = np.asarray(soft_n)
+        if planes or scalar_dots:
+            fa = _scalar_normal_dots(soft_n[:, 0], fwd)
+            fb = _scalar_normal_dots(soft_n[:, 1], fwd)
+        else:
+            fa = soft_n[:, 0] @ fwd
+            fb = soft_n[:, 1] @ fwd
+        mask = np.isnan(fb) | ((fa < 0.0) != (fb < 0.0))
+        hard = np.concatenate((np.asarray(hard, dtype=np.float64).reshape(-1, 2, 3),
+                               np.asarray(soft, dtype=np.float64)[mask]))
+        if htags is not None:
+            htags = np.concatenate((htags, np.asarray(stags, dtype=object)[mask]))
+    if not len(hard) and not len(cut_edges):
+        return empty_drawing()
     # Row layout of E: [hard edges | soft silhouettes | cut chords] — the
     # class of a row follows from its index.
     n_sil = len(hard) - n_hard
@@ -1205,9 +1002,6 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
         # depth-based epsilon: relative to the scene's depth span
         span = float(tvz.max() - tvz.min()) or 1.0
         eps = max(span * 1e-4, 1e-9)
-        tmin = tv2.min(axis=1)                          # (T,2)
-        tmax = tv2.max(axis=1)
-        tzmin = tvz.min(axis=1)
         # the sideways probe of the profile test: a hair, in drawing units
         ext = float((tv2.reshape(-1, 2).max(axis=0)
                      - tv2.reshape(-1, 2).min(axis=0)).max()) or 1.0
@@ -1216,7 +1010,7 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
         # faces are silhouettes to the eye anyway
         ptol = eps + delta * 10.0
     else:
-        tv2 = tvz = None
+        TC = None
         eps = 0.0
         delta = ptol = 0.0
 
@@ -1228,9 +1022,9 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
     loops: list = []
     loop_tags: list | None = [] if htags is not None else None
     loop_depths: list = []
-    cap_list: list = []                 # (P, Q, abg, box) per plane
+    cap_list: list = []                 # (P, Q, abg, lower, upper)
     cap_eps = 0.0
-    rings = (section_rings(whole, planes,
+    rings = (section_rings(whole_tris, planes,
                            whole_tags if htags is not None else None)
              if planes and len(cut_edges) and (fills or caps) else [])
     if rings:
@@ -1254,13 +1048,7 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
             if wanted:
                 if tag in wanted:
                     if tag not in by_layer_tris:
-                        if isinstance(whole_tris, np.ndarray):
-                            by_layer_tris[tag] = whole_tris[
-                                np.asarray(whole_tags, dtype=object) == tag]
-                        else:
-                            by_layer_tris[tag] = [
-                                t for t, g in zip(whole_tris, whole_tags)
-                                if g == tag]
+                        by_layer_tris[tag] = whole_tris[whole_tags == tag]
                     n = plane.normal
                     loop_depths.append(solid_depth(
                         ring, by_layer_tris[tag], (n.x(), n.y(), n.z())))
@@ -1270,133 +1058,28 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
         abg = cap_depth_affine(plane, eye, right, up, fwd) if caps else None
         if abg is not None and flat:
             cap_P, cap_Q = cap_ring_edges(flat)
-            cap_list.append((cap_P, cap_Q, abg,
-                             (cap_P.min(axis=0), cap_P.max(axis=0))))
-    out: list = []
-    out_w: list = []
-    out_k: list = []
-    # The native kernels (core._native) answer the two costly questions —
-    # every edge's visible spans, and the Profiles probes — for all rows at
-    # once, with the same arithmetic; the rest of the pass stays here.
-    from core._native import native
-    occ = n_off = n_spans = None
-    probes: list = []                   # (row in out, mid, nrm, zm)
-    if native is not None and tv2 is not None:
-        occ = native.HlrOccluders(np.ascontiguousarray(TC))
-        n_off, n_spans = occ.visible_spans(
-            np.ascontiguousarray(A), np.ascontiguousarray(B), float(eps))
-    out_t: list = []
-    row_tags = (list(htags) + list(cut_tags)
-                if htags is not None else None)
-    for i in range(len(A)):
-        a2, b2 = A[i, :2], B[i, :2]
-        az, bz = A[i, 2], B[i, 2]
-        is_cut = i >= n_hard + n_sil
-        base_kind = (KIND_CUT if is_cut
-                     else KIND_PROFILE if i >= n_hard else KIND_EDGE)
-        if occ is not None:
-            spans = [(float(s0), float(s1))
-                     for s0, s1 in n_spans[n_off[i]:n_off[i + 1]]]
-            idx = None
-        elif tv2 is None:
-            spans = [(0.0, 1.0)]
-            idx = None
-        else:
-            lo = np.minimum(a2, b2) - 1e-9
-            hi = np.maximum(a2, b2) + 1e-9
-            cand = ~((tmax[:, 0] < lo[0]) | (tmin[:, 0] > hi[0])
-                     | (tmax[:, 1] < lo[1]) | (tmin[:, 1] > hi[1]))
-            # a triangle entirely behind both endpoints' nearest depth can
-            # never occlude — quick reject
-            cand &= tzmin < max(az, bz)
-            idx = np.nonzero(cand)[0]
-            if len(idx) == 0:
-                spans = [(0.0, 1.0)]
-            else:
-                spans = visible_spans(a2, b2, az, bz,
-                                      tv2[idx], tvz[idx], eps)
-        # The hidden part: the rest of the edge, before the section cap
-        # takes what lies inside the material (that is not drawn at all).
-        hid = (subtract_spans([(0.0, 1.0)], spans)
-               if hidden and i < n_hard else [])
-        if cap_list and (spans or hid):
-            elo = np.minimum(a2, b2)
-            ehi = np.maximum(a2, b2)
-            for cap_P, cap_Q, cap_abg, cap_box in cap_list:
-                if (ehi[0] < cap_box[0][0] or elo[0] > cap_box[1][0]
-                        or ehi[1] < cap_box[0][1]
-                        or elo[1] > cap_box[1][1]):
-                    continue
-                inside = cap_hidden_spans(a2, b2, az, bz, cap_P, cap_Q,
-                                          cap_abg, cap_eps)
-                spans = subtract_spans(spans, inside)
-                hid = subtract_spans(hid, inside)
-        for t0, t1 in hid:
-            if (t1 - t0) < 1e-9:
-                continue
-            p = a2 + t0 * (b2 - a2)
-            q = a2 + t1 * (b2 - a2)
-            if math.hypot(q[0] - p[0], q[1] - p[1]) < zero_len:
-                continue
-            out.append((p[0], p[1], q[0], q[1]))
-            out_k.append(KIND_HIDDEN)
-            out_t.append(row_tags[i] if row_tags is not None else None)
-            w0, w1 = E[i, 0, :], E[i, 1, :]
-            out_w.append((w0 + t0 * (w1 - w0), w0 + t1 * (w1 - w0)))
-        for t0, t1 in spans:
-            if (t1 - t0) < 1e-9:
-                continue
-            p = a2 + t0 * (b2 - a2)
-            q = a2 + t1 * (b2 - a2)
-            if math.hypot(q[0] - p[0], q[1] - p[1]) < zero_len:
-                continue
-            kind = base_kind
-            if (profiles and kind == KIND_EDGE and tv2 is not None):
-                # Profile test: probe a hair to each side of the visible
-                # span's midpoint; background on either side = outline.
-                d = q - p
-                ln = math.hypot(d[0], d[1])
-                if ln > 1e-12 and occ is not None:
-                    nrm = np.array([-d[1] / ln, d[0] / ln]) * delta
-                    mid = (p + q) * 0.5
-                    tm = (t0 + t1) * 0.5
-                    zm = az + tm * (bz - az)
-                    probes.append((len(out), mid, nrm, zm))
-                elif ln > 1e-12:
-                    nrm = np.array([-d[1] / ln, d[0] / ln]) * delta
-                    mid = (p + q) * 0.5
-                    tm = (t0 + t1) * 0.5
-                    zm = az + tm * (bz - az)
-                    lo2 = mid - delta * 1.001
-                    hi2 = mid + delta * 1.001
-                    near = ~((tmax[:, 0] < lo2[0]) | (tmin[:, 0] > hi2[0])
-                             | (tmax[:, 1] < lo2[1]) | (tmin[:, 1] > hi2[1]))
-                    near &= tzmin <= zm + ptol
-                    nid = np.nonzero(near)[0]
-                    if (not _surface_at(mid + nrm, zm, tv2[nid], tvz[nid],
-                                        ptol)
-                            or not _surface_at(mid - nrm, zm, tv2[nid],
-                                               tvz[nid], ptol)):
-                        kind = KIND_PROFILE
-            out.append((p[0], p[1], q[0], q[1]))
-            out_k.append(kind)
-            out_t.append(row_tags[i] if row_tags is not None else None)
-            w0, w1 = E[i, 0, :], E[i, 1, :]
-            out_w.append((w0 + t0 * (w1 - w0), w0 + t1 * (w1 - w0)))
-    if probes:
-        flags = occ.profile_flags(
-            np.array([pr[1] for pr in probes], dtype=np.float64),
-            np.array([pr[2] for pr in probes], dtype=np.float64),
-            np.array([pr[3] for pr in probes], dtype=np.float64),
-            float(delta), float(ptol))
-        for (row, _m, _n, _z), outline in zip(probes, flags):
-            if outline:
-                out_k[row] = KIND_PROFILE
-    segs = np.asarray(out) if out else np.empty((0, 4))
-    world = np.asarray(out_w) if out_w else np.empty((0, 2, 3))
-    kinds = (np.asarray(out_k, dtype=np.int8) if out_k
-             else np.empty((0,), dtype=np.int8))
-    tags = np.asarray(out_t, dtype=object) if row_tags is not None else None
+            cap_list.append((np.ascontiguousarray(cap_P),
+                             np.ascontiguousarray(cap_Q), abg.tolist(),
+                             cap_P.min(axis=0).tolist(),
+                             cap_P.max(axis=0).tolist()))
+
+    native = require()
+    occ = native.HlrOccluders(np.ascontiguousarray(TC)) if TC is not None else None
+    if occ is None:
+        offsets = np.arange(len(A) + 1, dtype=np.int64)
+        spans = np.tile([0., 1.], (len(A), 1))
+    else:
+        offsets, spans = occ.visible_spans(A, B, eps)
+    rows, intervals, kinds = native.drawing_spans(
+        A, B, offsets, spans, n_hard, n_hard + n_sil, hidden, cap_list, cap_eps)
+
+    (segs, world, rows, kinds), probes = native.segment_geometry(
+        A, B, np.ascontiguousarray(E), rows, intervals, kinds, zero_len,
+        delta if profiles and occ is not None else None)
+    if probes is not None:
+        indices, mid, nrm, zm = probes
+        kinds[indices[occ.profile_flags(mid, nrm, zm, delta, ptol)]] = KIND_PROFILE
+    tags = np.concatenate((htags, cut_tags), dtype=object)[rows] if htags is not None else None
     if len(segs) > 1:
         merged = _merge_collinear(segs, world, kinds, ext_e * 1e-9, tags)
         segs, world, kinds = merged[:3]
@@ -1410,55 +1093,6 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
                       (loop_tags if fills else []) if loop_tags is not None
                       else None,
                       (loop_depths if fills and depth_layers else None))
-
-
-def _clip_tris_tagged(tris, tags, plane):
-    """`clip_to_section` for triangles that carry a layer tag each: the
-    kept triangles, and the cut chords with the tag of the triangle each
-    one crosses — clipped one tag at a time, like `_clip_tagged`."""
-    by_tag: dict = {}
-    for tri, tag in zip(tris, tags):
-        by_tag.setdefault(tag, []).append(tri)
-    out, cuts, cut_tags = [], [], []
-    for tag, group in by_tag.items():
-        kept, _h, _s, chords = clip_to_section(group, [], [], plane, True)
-        out.extend(kept)
-        cuts.extend(chords)
-        cut_tags.extend([tag] * len(chords))
-    return out, cuts, cut_tags
-
-
-def _clip_tris_tagged_kept(tris, tags, plane):
-    """`_clip_tris_tagged`, also giving back the layer of every kept
-    triangle — what the next plane of a section box clips by."""
-    by_tag: dict = {}
-    for tri, tag in zip(tris, tags):
-        by_tag.setdefault(tag, []).append(tri)
-    out, out_tags, cuts, cut_tags = [], [], [], []
-    for tag, group in by_tag.items():
-        kept, _h, _s, chords = clip_to_section(group, [], [], plane, True)
-        out.extend(kept)
-        out_tags.extend([tag] * len(kept))
-        cuts.extend(chords)
-        cut_tags.extend([tag] * len(chords))
-    return out, out_tags, cuts, cut_tags
-
-
-def _clip_tagged(items, tags, plane, soft: bool):
-    """`clip_to_section` for edges that carry a layer tag each: clipped
-    one tag at a time, so every surviving piece keeps its own."""
-    by_tag: dict = {}
-    for item, tag in zip(items, tags):
-        by_tag.setdefault(tag, []).append(item)
-    out, out_tags = [], []
-    for tag, group in by_tag.items():
-        if soft:
-            _t, _h, kept, _c = clip_to_section([], [], group, plane, True)
-        else:
-            _t, kept, _s, _c = clip_to_section([], group, [], plane, True)
-        out.extend(kept)
-        out_tags.extend([tag] * len(kept))
-    return out, out_tags
 
 
 def hlr_view(scene, camera, return_world: bool = False, geometry=None):
@@ -1557,32 +1191,16 @@ def hlr_perspective(scene, camera, geometry=None) -> np.ndarray:
     model; its poché does not hide what lies behind it here."""
     from core.camera import OrbitCamera
 
-    soft_n = None
     if geometry is None:
-        tris, hard, soft = collect_geometry(scene)
+        geometry = collect_geometry(scene, arrays=True)
     else:
-        tris, hard, soft, soft_n = geometry
+        geometry = _geometry_arrays(*geometry)
     planes = scene_cut_planes(scene)
-    cut: list = []
+    cut = np.empty((0, 2, 3))
     if planes:
-        if soft_n is not None:
-            tris, hard, soft = _geometry_as_lists(tris, hard, soft, soft_n)
-            soft_n = None
-        whole = tris
-        tris, hard, soft, cut = clip_to_planes(tris, hard, soft, planes)
-        if len(planes) > 1:
-            cut = list(cut) + corner_lines(whole, planes)
-    if soft_n is None:                  # tuple lists → arrays
-        soft_n = np.array([[na, nb if nb is not None else (np.nan,) * 3]
-                           for _p0, _p1, na, nb in soft],
-                          dtype=np.float64).reshape(-1, 2, 3)
-        soft = np.array([[p0, p1] for p0, p1, _na, _nb in soft],
-                        dtype=np.float64).reshape(-1, 2, 3)
-    tris = np.asarray(tris, dtype=np.float64).reshape(-1, 3, 3)
-    soft = np.asarray(soft, dtype=np.float64).reshape(-1, 2, 3)
-    soft_n = np.asarray(soft_n, dtype=np.float64).reshape(-1, 2, 3)
-    lines = [np.asarray(hard, dtype=np.float64).reshape(-1, 2, 3),
-             np.asarray(cut, dtype=np.float64).reshape(-1, 2, 3)]
+        geometry, _, cut, _ = _clip_to_planes(geometry, planes)
+    tris, hard, soft, soft_n = geometry
+    lines = [hard, cut]
     if len(soft):
         # A soft edge is a profile where its two faces turn opposite ways
         # to the EYE — in perspective the sight line differs per edge.

@@ -14,7 +14,10 @@ from __future__ import annotations
 
 import copy
 import itertools
+import struct
+import sys
 import uuid
+from threading import Lock
 
 from core.mesh import Mesh
 
@@ -82,7 +85,8 @@ class Group:
                  "material", "axes", "component", "exploded",
                  "explode_offset", "ext", "locked", "images", "source")
 
-    def __init__(self, mesh: Mesh | None = None, name: str | None = None) -> None:
+    def __init__(self, mesh: Mesh | None = None, name: str | None = None,
+                 *, uid: str | None = None) -> None:
         self.mesh = mesh if mesh is not None else Mesh()
         self.name = name or f"Group {next(_counter)}"
         # Layer / tag name (None = default layer).
@@ -124,7 +128,7 @@ class Group:
         # Stable identity that survives save/load — what a scene names when
         # it remembers which objects it hides. Fresh per object; a copy gets
         # its own (see ``copy_group``).
-        self.uid = new_uid()
+        self.uid = new_uid() if uid is None else uid
         #: The container's own paint (the usual convention: a group or component
         #: instance takes a material, and every face inside that wears the
         #: default material shows it; a face painted itself keeps its own —
@@ -459,85 +463,208 @@ def world_mesh(group, placements=None) -> Mesh:
     return _merged_placements(group, placements)
 
 
-def _merged_placements(group, placements=None) -> Mesh:
-    """Every placement of ``group`` welded into ONE mesh, in a single
-    vectorized pass.
-
-    Folding the children by copying each subtree and appending it face by
-    face cost 20 s on the hedge against 4.5 s for the old single
-    ``transformed_mesh`` — the per-entity walk this codebase already learned
-    to avoid. Here each placement's corners are transformed as one array and
-    the whole component welds once, the same recipe ``transformed_mesh`` and
-    the ``.igz`` loader use."""
+def _bulk_placement_rows(src, matrix, *, joined=False):
+    """Positions in the edge-then-face order used to weld an instance."""
     import numpy as np
     from core.topology import _maximal_holes
+
+    mirror = _is_mirror(matrix)
+    edge_points = [v.position.toTuple() for e in src.edges for v in (e.v0, e.v1)]
+    face_points, sizes, counts = [], [], []
+    for face in src.faces:
+        outer, holes = face.vertices, face.holes
+        if len(holes) > 1:
+            holes = _maximal_holes(holes)
+        counts.append(1 + len(holes))
+        for ring in (outer, *holes):
+            sizes.append(len(ring))
+            face_points.extend(p.toTuple() for p in _ring(ring, mirror))
+
+    edges, faces = _map_placement_rows(edge_points, face_points, matrix, joined)
+    return edges, faces, sizes, counts
+
+
+def _map_placement_rows(edges, faces, matrix, joined):
+    import numpy as np
+
+    edges = np.asarray(edges, dtype=np.float64).reshape(-1, 3)
+    faces = np.asarray(faces, dtype=np.float64).reshape(-1, 3)
+    if matrix is None:
+        return edges, faces
+    rot, trans = np_affine(matrix)
+    if joined:
+        # The single-placement copy maps all points in one operation.
+        flat = np.concatenate((edges, faces)) @ rot.T + trans
+        return flat[:len(edges)], flat[len(edges):]
+    return edges @ rot.T + trans, faces @ rot.T + trans
+
+
+def _merged_placements(group, placements=None) -> Mesh:
+    """Fold placements into one editable mesh, welding their boundary rows."""
+    import numpy as np
+
     new = Mesh()
-    edge_parts: list = []
-    face_parts: list = []
-    edge_flags: list = []
-    ring_sizes: list = []
-    ring_counts: list = []
-    attrs_list: list = []
-    for g, m in (iter_placements(group) if placements is None
-                 else placements):
+    edge_parts, face_parts, edge_flags = [], [], []
+    sizes, counts, attrs = [], [], []
+    for g, m in iter_placements(group) if placements is None else placements:
         src = g.mesh
-        mirror = _is_mirror(m)
-        epts: list = []
-        fpts: list = []
-        for e in src.edges:
-            epts.append((e.a.x(), e.a.y(), e.a.z()))
-            epts.append((e.b.x(), e.b.y(), e.b.z()))
-            edge_flags.append((e.soft, e.curve, None, e.hidden,
-                               copy.deepcopy(e.material) if e.material else None))
-        for f in src.faces:
-            holes = f.holes or []
-            if len(holes) > 1:
-                holes = _maximal_holes([list(h) for h in holes])
-            ring_counts.append(1 + len(holes))
-            ring_sizes.append(len(f.vertices))
-            fpts.extend((v.x(), v.y(), v.z())
-                        for v in _ring(f.vertices, mirror))
-            for h in holes:
-                ring_sizes.append(len(h))
-                fpts.extend((v.x(), v.y(), v.z()) for v in _ring(h, mirror))
-            # The texture's world->UV map travels with the placement, so a
-            # nested leaf keeps its wood grain instead of inheriting the
-            # parent's frame.
-            attrs_list.append(transformed_attrs(f.attrs, m)
-                              if (f.attrs and m is not None)
-                              else (dict(f.attrs) if f.attrs else None))
-        if m is not None:
-            rot, trans = np_affine(m)
-            if epts:
-                epts = np.asarray(epts, dtype=np.float64) @ rot.T + trans
-            if fpts:
-                fpts = np.asarray(fpts, dtype=np.float64) @ rot.T + trans
-        else:
-            epts = np.asarray(epts, dtype=np.float64) if epts else None
-            fpts = np.asarray(fpts, dtype=np.float64) if fpts else None
-        if epts is not None and len(epts):
-            edge_parts.append(epts)
-        if fpts is not None and len(fpts):
-            face_parts.append(fpts)
-    e_all = (np.concatenate(edge_parts) if edge_parts
-             else np.empty((0, 3), dtype=np.float64))
-    f_all = (np.concatenate(face_parts) if face_parts
-             else np.empty((0, 3), dtype=np.float64))
-    if not len(e_all) and not len(f_all):
-        return new
-    pts = np.concatenate([e_all, f_all])
-    n_edge_pts = len(e_all)
-    vobjs, inverse = new.bulk_weld(pts)
-    emap = None
-    if n_edge_pts:
-        emap = new.add_edges_welded(
-            vobjs, inverse[0:n_edge_pts:2], inverse[1:n_edge_pts:2],
-            edge_flags)
-    if ring_counts:
-        new.add_faces_welded(vobjs, inverse[n_edge_pts:], ring_sizes,
-                             ring_counts, attrs_list, edge_map=emap)
-    new.resplit_curves()
+        e, f, ring_sizes, ring_counts = _bulk_placement_rows(src, m)
+        edge_parts.append(e)
+        face_parts.append(f)
+        sizes.extend(ring_sizes)
+        counts.extend(ring_counts)
+        edge_flags.extend((e.soft, e.curve, None, e.hidden,
+                           copy.deepcopy(e.material) if e.material else None)
+                          for e in src.edges)
+        attrs.extend(transformed_attrs(face.attrs, m)
+                     if face.attrs and m is not None
+                     else (dict(face.attrs) if face.attrs else None)
+                     for face in src.faces)
+    n_edge_pts = sum(map(len, edge_parts))
+    if n_edge_pts or any(map(len, face_parts)):
+        vobjs, inverse = new.bulk_weld(np.concatenate(edge_parts + face_parts))
+        emap = None
+        if n_edge_pts:
+            emap = new.add_edges_welded(
+                vobjs, inverse[:n_edge_pts:2], inverse[1:n_edge_pts:2], edge_flags)
+        if counts:
+            new.add_faces_welded(vobjs, inverse[n_edge_pts:], sizes, counts,
+                                 attrs, edge_map=emap)
+        new.resplit_curves()
     return new
+
+
+def _uses_bulk_transform(edge_count, face_count):
+    return edge_count * 2 + face_count * 4 >= 1024
+
+
+class DrawingPlanCache:
+    """The most recently drawn world topologies for one document."""
+
+    MAX_BYTES = 32 * 1024**2
+
+    def __init__(self, document_id):
+        self.document_id = document_id
+        self._plans = {}
+        self._bytes = 0
+        self._lock = Lock()
+
+    def get(self, group_id, key):
+        with self._lock:
+            entry = self._plans.pop(group_id, None)
+            if entry is None:
+                return None
+            if entry[0] == key:
+                self._plans[group_id] = entry
+                return entry[1]
+            self._bytes -= entry[2]
+            return None
+
+    def put(self, group_id, key, topology):
+        # Reserve a row index, two face indices and a sign for each
+        # edge, plus the face visibility mask cached by the drawing pass.
+        size = sum(getattr(item, "nbytes", sys.getsizeof(item))
+                   for item in vars(topology).values())
+        size += 25 * len(topology.edges) + topology.nfaces
+        if size > self.MAX_BYTES:
+            return
+        with self._lock:
+            old = self._plans.pop(group_id, None)
+            if old is not None:
+                self._bytes -= old[2]
+            while self._bytes + size > self.MAX_BYTES:
+                self._bytes -= self._plans.pop(next(iter(self._plans)))[2]
+            self._plans[group_id] = (key, topology, size)
+            self._bytes += size
+
+
+def drawing_world_plan(group, placements, owner, cache=None):
+    """Array topology and source attributes for vector drawing.
+
+    The small single-placement copy has its own sequential weld and edge
+    insertion order. Classic groups keep their original edge layers.
+    """
+    import numpy as np
+    from core.lazy_mesh import drawing_source, maximal_rings, plan
+
+    nested = bool(group.children)
+    if not nested:
+        local = drawing_source(group.mesh)
+        if group.xform is None:
+            return (*local, None) if local is not None else None
+        if local is None:
+            bulk = _uses_bulk_transform(len(group.mesh.edges), len(group.mesh.faces))
+        else:
+            topology = local[0]
+            bulk = _uses_bulk_transform(len(topology.edges), topology.nfaces)
+        if not bulk:
+            return None
+        placements = [(group, group.xform, owner)]
+    rows, attributes, owners = [], [], []
+    for placement, matrix, layer in placements:
+        src = placement.mesh
+        source = drawing_source(src) if nested else local
+        if source is None:
+            face_attrs = [face.attrs for face in src.faces]
+        else:
+            _, face_attrs = source
+        attributes.extend(face_attrs)
+        owners.extend([layer] * len(face_attrs))
+        rows.append((src, matrix, source))
+
+    key = None
+    if cache is not None and all(source is not None for _, _, source in rows):
+        from PySide6.QtGui import QMatrix4x4
+
+        rows = [(src, QMatrix4x4(matrix) if matrix is not None else None, source)
+                for src, matrix, source in rows]
+        # A source plan disappears when its deferred mesh is opened for editing.
+        # Matrix bytes distinguish signed zero and changes to a matrix in place.
+        key = (nested, tuple(
+            (source[0].extra.setdefault("world_drawing_token", object()),
+             None if matrix is None else struct.pack("=16f", *matrix.data()),
+             _is_mirror(matrix))
+            for _, matrix, source in rows))
+        cached = cache.get(id(group), key)
+        if cached is not None:
+            return cached, attributes, owners
+
+    edge_parts, face_parts, flags = [], [], []
+    sizes, counts = [], []
+    for src, matrix, source in rows:
+        if source is None:
+            e, f, ring_sizes, ring_counts = _bulk_placement_rows(
+                src, matrix, joined=not nested)
+            flags.append(np.fromiter(
+                (edge.soft | (edge.hidden << 1) for edge in src.edges),
+                dtype=np.uint8, count=len(src.edges)))
+        else:
+            topology, _ = source
+            corners, ring_sizes, ring_counts = maximal_rings(topology)
+            if _is_mirror(matrix):
+                ends = np.cumsum(ring_sizes)
+                starts = ends - ring_sizes
+                reversed_rows = np.repeat(starts + ends - 1, ring_sizes) - np.arange(len(corners))
+                corners = corners[reversed_rows]
+            e, f = _map_placement_rows(topology.pos[topology.edges],
+                                       topology.pos[corners], matrix, not nested)
+            flags.append(topology.soft.astype(np.uint8)
+                         | (topology.hidden.astype(np.uint8) << 1))
+        edge_parts.append(e)
+        face_parts.append(f)
+        sizes.extend(ring_sizes)
+        counts.extend(ring_counts)
+    n_edge_pts = sum(map(len, edge_parts))
+    points = (np.concatenate(edge_parts + face_parts) if edge_parts
+              else np.empty((0, 3)))
+    topology = plan(
+        points, np.arange(n_edge_pts, dtype=np.int64).reshape(-1, 2),
+        np.concatenate(flags) if flags else np.empty(0, dtype=np.uint8),
+        None, None, [],
+        np.arange(n_edge_pts, len(points), dtype=np.int64), sizes, counts)
+    if key is not None:
+        cache.put(id(group), key, topology)
+    return topology, attributes, owners
 
 
 def iter_placements(group, base=None):
@@ -682,45 +809,24 @@ def transformed_mesh(src: Mesh, m) -> Mesh:
     the UI for ~16 s copying a 17k-face plant group (piscina report) — and
     ran TWICE, once at copy and once per paste stamp. Small meshes keep the
     plain walk (the bulk pass's fixed cost loses there)."""
-    if len(src.edges) * 2 + len(src.faces) * 4 < 1024:
+    if not _uses_bulk_transform(len(src.edges), len(src.faces)):
         return _transformed_mesh_walk(src, m)
     import numpy as np
-    from core.topology import _maximal_holes
+
     new = Mesh()
-    mirror = _is_mirror(m)
-    flat: list = []
-    for e in src.edges:
-        flat.append((e.a.x(), e.a.y(), e.a.z()))
-        flat.append((e.b.x(), e.b.y(), e.b.z()))
-    n_edge_pts = len(flat)
-    ring_sizes: list = []
-    ring_counts: list = []
-    attrs_list: list = []
-    for f in src.faces:
-        holes = f.holes or []
-        if len(holes) > 1:
-            holes = _maximal_holes([list(h) for h in holes])
-        ring_counts.append(1 + len(holes))
-        ring_sizes.append(len(f.vertices))
-        flat.extend((v.x(), v.y(), v.z()) for v in _ring(f.vertices, mirror))
-        for h in holes:
-            ring_sizes.append(len(h))
-            flat.extend((v.x(), v.y(), v.z()) for v in _ring(h, mirror))
-        attrs_list.append(dict(f.attrs) if f.attrs else None)
-    if not flat:
-        return new
-    rot, trans = np_affine(m)
-    pts = np.array(flat, dtype=np.float64) @ rot.T + trans
-    vobjs, inverse = new.bulk_weld(pts)
+    edge_points, face_points, sizes, counts = _bulk_placement_rows(src, m, joined=True)
+    n_edge_pts = len(edge_points)
+    vobjs, inverse = new.bulk_weld(np.concatenate((edge_points, face_points)))
+    flags = [(e.soft, e.curve, None, e.hidden,
+              copy.deepcopy(e.material) if e.material else None) for e in src.edges]
     emap = None
-    if src.edges:
-        flags = [(e.soft, e.curve, None, e.hidden,
-                  copy.deepcopy(e.material) if e.material else None) for e in src.edges]
+    if n_edge_pts:
         emap = new.add_edges_welded(
-            vobjs, inverse[0:n_edge_pts:2], inverse[1:n_edge_pts:2], flags)
-    if ring_counts:
-        new.add_faces_welded(vobjs, inverse[n_edge_pts:], ring_sizes,
-                             ring_counts, attrs_list, edge_map=emap)
+            vobjs, inverse[:n_edge_pts:2], inverse[1:n_edge_pts:2], flags)
+    if counts:
+        attrs = [dict(f.attrs) if f.attrs else None for f in src.faces]
+        new.add_faces_welded(vobjs, inverse[n_edge_pts:], sizes, counts,
+                             attrs, edge_map=emap)
     new.resplit_curves()
     _remap_uvws(new, m)
     return new

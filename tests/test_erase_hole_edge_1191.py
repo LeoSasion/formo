@@ -23,6 +23,66 @@ def V(x: float, y: float, z: float = 0.0) -> QVector3D:
     return QVector3D(float(x), float(y), float(z))
 
 
+def test_segment_index_matches_outer_loop_keys_and_append_order():
+    from itertools import product
+
+    import numpy as np
+
+    from core._native import native
+    from core.topology import _KEY_DECIMALS, _key, _loop_edges
+
+    a, b, c = V(0.03125, -0.0), V(-0.09375, 5), V(3.0e35, 0)
+    d, e = V(0.0312, 0), V(-0.0938, 5)
+    initial = [[a, b, c, b], [], [e, d, V(0, 8)]]
+    appended = [d, b, a, V(0, -1)]
+    starts = [0]
+    for loop in initial:
+        starts.append(starts[-1] + len(loop))
+    coords = np.asarray([p.toTuple() for loop in initial for p in loop], dtype=np.float32)
+    index = native.SegmentFaces(coords, starts, _KEY_DECIMALS)
+    index.insert(len(initial), [p.toTuple() for p in appended])
+    reference = {}
+    for row, loop in enumerate([*initial, appended]):
+        for edge in _loop_edges(loop):
+            reference.setdefault(edge, []).append(row)
+    for p, q in product([a, b, c, d, e, appended[-1]], repeat=2):
+        key = frozenset((_key(p), _key(q)))
+        assert index.faces(p.toTuple(), q.toTuple()) == reference.get(key, [])
+
+
+def test_erase_face_lookup_matches_rounded_loop_sets_in_mesh_order():
+    import numpy as np
+
+    from core._native import native
+    from core.topology import _KEY_DECIMALS
+
+    a, b, c, d = V(0.03125, -0.0), V(3, 0), V(3, 4), V(0, 4)
+    near = V(0.0312, 0)
+    loops = [[a, b, c], [a, b, d], [c, b, near, b]]
+    requested = [[near, c, b], [d, b, a], [b, c, a], [a, b, c]]
+    starts = [0, 3, 6, 10]
+    corners = np.asarray([p.toTuple() for loop in loops for p in loop], dtype=np.float32)
+    queries = [[p.toTuple() for p in loop] for loop in requested]
+    assert native.erase_face_rows(corners, starts, queries, _KEY_DECIMALS) == [0, 1, 2, None]
+
+
+def test_cascade_reads_the_new_outer_loop_after_an_earlier_merge():
+    scene = Scene()
+    mesh = scene.mesh
+
+    def rectangle(x):
+        return mesh.add_face([V(x, 0), V(x + 1, 0), V(x + 1, 1), V(x, 1)])
+
+    original = [rectangle(x) for x in (0, 1, 5)]
+    shared = _edge(scene, (1, 0), (1, 1))
+    rim = _edge(scene, (0, 0), (0, 1))
+    history = History(scene)
+    assert history.execute(EraseSelectionCommand([shared, rim], [original[-1]]))
+    assert not mesh.faces
+    assert history.undo() and mesh.faces == original
+    assert history.redo() and not mesh.faces
+
+
 def _offset_ring():
     """A 4×4 face offset outward by 0.5, built the way OffsetTool._commit
     builds it: a ring (offset loop, original as its hole) + the original

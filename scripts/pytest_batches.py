@@ -11,7 +11,7 @@ Destroying them per test was tried (08-10) and turned up Qt/Python
 lifetime crashes file by file; batches bound the memory without changing
 what the tests do. A batch that crashes counts as a failure, by name.
 
-    scripts/pytest_batches.py [-m 'not slow'] [--batches 6] [tests]
+    scripts/pytest_batches.py [-m 'not slow'] [--batches 6] [--shard INDEX] [--xvfb] [tests]
 """
 from __future__ import annotations
 
@@ -27,7 +27,22 @@ _COUNT = re.compile(r"(\d+) (passed|failed|skipped|errors?|xfailed|xpassed|"
                     r"deselected|warnings?)")
 
 
-def _switches_theme(path: str) -> bool:
+_OPENGL_TESTS = {
+    "test_mixed_drag_preview.py",
+    "test_move_epoch_verts_preview.py",
+    "test_move_loose_verts_preview.py",
+    "test_move_preview_native.py",
+    "test_move_verts_preview.py",
+    "test_rotate_verts_preview.py",
+    "test_scale_groups_preview.py",
+    "test_scale_verts_preview.py",
+}
+
+
+def _needs_own_process(path: str) -> bool:
+    if Path(path).name == "test_pushpull_big_drag_overlay.py":
+        # qWait processes posted events from any window still in the process.
+        return True
     try:
         text = Path(path).read_text(encoding="utf-8")
     except OSError:
@@ -39,6 +54,10 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("-m", dest="marker", default=None)
     ap.add_argument("--batches", type=int, default=6)
+    ap.add_argument("--shard", type=int,
+                    help="Run one zero-based batch and its share of isolated tests")
+    ap.add_argument("--xvfb", action="store_true",
+                    help="Run OpenGL preview tests under a virtual X display")
     ap.add_argument("path", nargs="?", default="tests")
     args = ap.parse_args()
 
@@ -51,11 +70,23 @@ def main() -> int:
     # 250 switches with the app's own windows never did (13-11). Together
     # in one process they still walked test_layers_panel's windows, ~30 s
     # a switch: 37 min, against 2.3 min one file per process (14-11).
-    themed = [f for f in files if _switches_theme(f)]
-    files = [f for f in files if f not in themed]
+    isolated = [f for f in files if _needs_own_process(f)]
+    files = [f for f in files if f not in isolated]
     n = max(1, min(args.batches, len(files)))
-    chunks = [[f] for f in themed]
-    chunks += [files[i::n] for i in range(n)]   # interleaved: even weights
+    if args.shard is not None and not 0 <= args.shard < n:
+        ap.error(f"--shard must be between 0 and {n - 1}")
+    indices = range(n) if args.shard is None else (args.shard,)
+    if args.shard is not None:
+        isolated = isolated[args.shard::n]
+    chunks = [[f] for f in isolated]
+    chunks += [files[i::n] for i in indices]   # interleaved: even weights
+    gl_tests = []
+    if args.xvfb:
+        gl_tests = [f for chunk in chunks for f in chunk
+                    if Path(f).name in _OPENGL_TESTS]
+        if gl_tests:
+            chunks = [[f for f in chunk if f not in gl_tests] for chunk in chunks]
+            chunks = [chunk for chunk in chunks if chunk] + [gl_tests]
     n = len(chunks)
     totals: dict[str, int] = {}
     crashed = []
@@ -69,7 +100,11 @@ def main() -> int:
         # pytest writes UTF-8; text=True alone decodes with the locale's
         # codepage (cp1252 on Windows), which died on the first byte it
         # has no character for and left stdout None (ronda Windows 0.5.9).
-        proc = subprocess.run(cmd + chunk, env=env, capture_output=True,
+        run_env = env
+        if chunk is gl_tests:
+            cmd = ["xvfb-run", "-a", "-s", "-screen 0 1680x1050x24", *cmd]
+            run_env = dict(env, QT_QPA_PLATFORM="xcb", LIBGL_ALWAYS_SOFTWARE="1")
+        proc = subprocess.run(cmd + chunk, env=run_env, capture_output=True,
                               text=True, encoding="utf-8", errors="replace")
         lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
         last = lines[-1] if lines else ""

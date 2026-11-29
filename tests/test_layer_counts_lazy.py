@@ -66,3 +66,43 @@ def test_an_eager_document_counts_as_before(tmp_path):
     scene = _labelled(random.Random(7))
     built = Counter(layer_of(e) for e in layer_carriers(scene))
     assert layer_counts(scene) == dict(built)
+
+
+def test_used_layers_skips_topology_when_only_faces_and_groups_are_tagged(binary, tmp_path):
+    scene = _labelled(random.Random(13))
+    for mesh in _meshes(scene):
+        for edge in mesh.edges:
+            edge.layer = None
+    expected = {DEFAULT_LAYER} | {layer_of(e) for e in layer_carriers(scene)}
+    path = tmp_path / "no-edge-layers.igz"
+    igz.save_scene(scene, path)
+    reopened = Scene()
+    igz.load_into(reopened, path)
+    lazy = [mesh for mesh in _meshes(reopened) if type(mesh) is M.DeferredMesh]
+
+    assert lazy and used_layers(reopened) == expected
+    assert all("_deferred_plan" not in mesh.__dict__ for mesh in lazy)
+
+
+def test_counting_after_a_deferred_mesh_is_edited_and_undone(binary, tmp_path):
+    from core.history import AssignLayerCommand, History
+
+    path = tmp_path / "edited-layer.igz"
+    igz.save_scene(_labelled(random.Random(23)), path)
+    scene = Scene()
+    igz.load_into(scene, path)
+    mesh = next(m for m in _meshes(scene)
+                if type(m) is M.DeferredMesh and M.face_count(m))
+    before = layer_counts(scene)
+    face = mesh.faces[0]
+    previous = layer_of(face)
+    history = History(scene)
+    history.execute(AssignLayerCommand([face], "After edit"))
+    edited = layer_counts(scene)
+    assert edited["After edit"] == 1
+    assert edited.get(previous, 0) == before[previous] - 1
+
+    history.undo()
+    assert layer_counts(scene) == before
+    history.redo()
+    assert layer_counts(scene) == edited

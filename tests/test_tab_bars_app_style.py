@@ -74,6 +74,8 @@ def test_windows_leave_no_style_sheet_style_wrappers_behind(themed):
     # One wrapper more per window was the leak: 1 to 25 with 24 windows
     # in the issue. Three windows, their tabs measured and drawn.
     from views.main_window import MainWindow
+    # Keep the shared application style alive while counting per-window wrappers.
+    app_style = QApplication.style()
     start = _sheet_style_wrappers()
     wins = []
     try:
@@ -84,6 +86,7 @@ def test_windows_leave_no_style_sheet_style_wrappers_behind(themed):
             _measure(w._project_tabs.tabs)
             wins.append(w)
         assert _sheet_style_wrappers() - start == 0
+        assert QApplication.style() is app_style
     finally:
         for w in wins:
             w._saved_version = w.viewport.scene.version

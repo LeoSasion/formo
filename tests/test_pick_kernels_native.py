@@ -350,12 +350,14 @@ def _answers(vp, x, y):
            Viewport._ray_hits(vp, idx, o, d, idx.ent_sel))
     reach = (None if o is None else
              Viewport._ray_hits(vp, idx, o, d, idx.ent_vis, reach=12.5))
-    return (_fkey(face), getattr(owner, "name", None),
-            _fkey(inf_face), getattr(inf_place, "name", None),
-            getattr(grp, "name", None), _bits(ray), _bits(reach),
-            _ekey(vp.pick_edge_any(x, y)), _ekey(vp.pick_edge(x, y)),
-            _ekey(vp.pick_visible_edge(x, y)),
-            _bits(vp._gedge_dist(x, y)), _key(vp.pick_vertex(x, y)))
+    picked = (_fkey(face), getattr(owner, "name", None),
+              _fkey(inf_face), getattr(inf_place, "name", None),
+              getattr(grp, "name", None), _bits(ray), _bits(reach),
+              _ekey(vp.pick_edge_any(x, y)), _ekey(vp.pick_edge(x, y)),
+              _ekey(vp.pick_visible_edge(x, y)))
+    edge_rows, distances = vp._gedge_dist(x, y)
+    return (*picked, (_bits(edge_rows), _bits(distances)),
+            _key(vp.pick_vertex(x, y)))
 
 
 @pytest.fixture
@@ -412,8 +414,8 @@ def test_the_picks_under_the_cursor_are_pythons(pair, view, monkeypatch):
     assert calls["meet"] > 0 and calls["near"] > 0
 
 
-def test_the_picks_answer_without_the_engine(pair, monkeypatch):
-    # Python alone (the engine off) answers what the kernels' fallback does.
+def test_the_picks_answer_without_optional_native_pick_kernels(pair, monkeypatch):
+    # Component placement still uses the required engine in both paths.
     va, vb = pair
     monkeypatch.setattr(_native, "native", None)
     _set_view(va, VIEWS[0])

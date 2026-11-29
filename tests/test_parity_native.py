@@ -3,9 +3,8 @@
 """The Rust parity rays (core.orient.ray_parity_outside, behind orientation
 and the push/pull rebuild) must count exactly what the NumPy code counts:
 ray by ray over random triangle soups — rays through vertices and along
-edges of human-valued coordinates, masks, a skipped face, sets big enough
-for the NumPy side's own index — and then whole orientation passes on
-random solids. Skipped when the module is not built."""
+edges of human-valued coordinates, masks and a skipped face — and then
+whole orientation passes on random solids."""
 from __future__ import annotations
 
 import os
@@ -19,10 +18,6 @@ from PySide6.QtGui import QVector3D  # noqa: E402
 
 import core._native as _native  # noqa: E402
 from core import orient  # noqa: E402
-
-pytestmark = pytest.mark.skipif(_native.native is None,
-                                reason="native module not built")
-
 
 def _soup(rng, n, grid):
     """``n`` triangles; on ``grid`` their corners sit on a 0.5 lattice, so
@@ -46,20 +41,46 @@ def _soup(rng, n, grid):
     return orient._pack_lists([lists[k] for k in sorted(lists)])
 
 
-def _counts(monkeypatch, use_native, origin, direction, packed, mask, skip,
-            seed):
-    monkeypatch.setattr(_native, "native",
-                        _native.available() if use_native else None)
-    return orient.ray_parity_outside(origin, direction, None,
-                                     random.Random(seed), packed=packed,
-                                     mask=mask, skip=skip)
+def _reference_crossings(origin, rays, packed, mask=None, skip=None):
+    """Brute-force Möller–Trumbore with the geometry tolerances."""
+    a, e1, e2 = packed.a, packed.e1, packed.e2
+    use = np.ones(len(a), dtype=bool) if mask is None else mask.copy()
+    if skip is not None:
+        use &= packed.face_idx != skip
+    tvec = np.asarray(origin) - a[use]
+    e1, e2 = e1[use], e2[use]
+    q = np.cross(tvec, e1)
+    distance = (e2 * q).sum(axis=1)
+    counts = []
+    for ray in rays:
+        p = np.cross(ray, e2)
+        det = (p * e1).sum(axis=1)
+        live = np.abs(det) >= 1e-7
+        inv = np.divide(1.0, det, out=np.zeros_like(det), where=live)
+        u = (tvec * p).sum(axis=1) * inv
+        v = (q * ray).sum(axis=1) * inv
+        live &= (u >= -1e-7) & (u <= 1 + 1e-7) & (v >= -1e-7)
+        live &= (u + v <= 1 + 1e-7) & (distance * inv > 1e-6)
+        counts.append(int(live.sum()))
+    return counts
+
+
+def _reference_outside(origin, direction, triangles, rng, packed=None, mask=None, skip=None):
+    if packed is None:
+        packed = orient._pack_lists(triangles)
+    n = direction.normalized()
+    u, v = orient._basis(n)
+    rays = [n] + [(n + u * rng.uniform(-3e-4, 3e-4)
+                   + v * rng.uniform(-3e-4, 3e-4)).normalized()
+                  for _ in range(6)]
+    return sum(c % 2 == 0 for c in _reference_crossings(
+        origin.toTuple(), [r.toTuple() for r in rays], packed, mask, skip)) >= 4
 
 
 @pytest.mark.parametrize("seed", range(10))
-def test_same_verdicts_as_numpy(monkeypatch, seed):
+def test_same_verdicts_as_numpy(seed):
     rng = random.Random(seed)
     grid = seed % 2 == 0
-    # Above orient._BVH_MIN_TRIS the NumPy side uses its own index: both.
     n = rng.choice([40, 300, 2600])
     packed = _soup(rng, n, grid)
     nf = int(packed.face_idx.max()) + 1
@@ -75,12 +96,27 @@ def test_same_verdicts_as_numpy(monkeypatch, seed):
         mask = None if q % 3 else (np.array(
             [rng.random() < 0.7 for _ in range(len(packed.a))]))
         skip = rng.randrange(nf) if q % 2 else None
-        want = _counts(monkeypatch, False, o, d, packed, mask, skip, q)
-        got = _counts(monkeypatch, True, o, d, packed, mask, skip, q)
+        before, after = random.Random(q), random.Random(q)
+        want = _reference_outside(o, d, None, before, packed, mask, skip)
+        got = orient.ray_parity_outside(o, d, None, after, packed, mask, skip)
         assert got == want, (q, want, got)
+        assert before.getstate() == after.getstate()
 
 
-def test_raw_counts_match(monkeypatch):
+def test_qt_ray_directions_still_use_native_parity(monkeypatch):
+    packed = _soup(random.Random(71), 150, True)
+    mask = np.ones(300, dtype=bool)[::2]
+    mask[1::3] = False
+    origin, direction = QVector3D(1.5, 0.5, -2), QVector3D(1, 2, 3)
+    before, after = random.Random(22), random.Random(22)
+    want = _reference_outside(origin, direction, None, before, packed, mask, 2)
+    monkeypatch.setattr(_native, "qt_hypot", lambda: None)
+    assert orient.ray_parity_outside(origin, direction, None, after, packed, mask, 2) == want
+    assert before.getstate() == after.getstate()
+    assert isinstance(packed.native, _native.native.ParityTris)
+
+
+def test_raw_counts_match():
     """Below the vote: the crossing counts themselves, ray by ray."""
     rng = random.Random(7)
     packed = _soup(rng, 3000, True)
@@ -98,10 +134,45 @@ def test_raw_counts_match(monkeypatch):
         rays = [n] + [(n + u * rng.uniform(-3e-4, 3e-4)
                        + v * rng.uniform(-3e-4, 3e-4)).normalized()
                       for _ in range(6)]
-        want = orient._python_crossings(o, n, rays, packed, None, None)
-        dirs = np.array([[r.x(), r.y(), r.z()] for r in rays])
-        got = nt.crossings((o.x(), o.y(), o.z()), dirs)
+        dirs = np.array([r.toTuple() for r in rays])
+        want = _reference_crossings(o.toTuple(), dirs, packed)
+        got = nt.crossings(o.toTuple(), dirs)
         assert got == want
+
+
+@pytest.mark.parametrize("use_qt_frame", (False, True))
+def test_face_probes_match_qt_for_convex_concave_and_holed_faces(monkeypatch, use_qt_frame):
+    from core.arrangement import _point_in_polygon, plane_basis
+    from core.mesh import Mesh
+
+    if use_qt_frame:
+        monkeypatch.setattr(_native, "qt_hypot", lambda: None)
+    rectangle = [(0, 0), (5, 0), (5, 5), (0, 5)]
+    notch = [(0, 0), (5, 0), (5, 5), (4, 5), (4, 1), (1, 1), (1, 5), (0, 5)]
+    hole = [(1, 1), (1, 4), (4, 4), (4, 1)]
+
+    def points(loop):
+        return [QVector3D(x / 3 + 1, y / 3 - 2, (2 * x + y) / 6) for x, y in loop]
+
+    for outer, holes, center_on_face in ((rectangle, [], True), (notch, [], False),
+                                          (rectangle, [hole], False)):
+        face = Mesh().add_face(points(outer), [points(h) for h in holes])
+        n, center = face.normal(), face.centroid()
+        u, v = plane_basis(n.normalized())
+        loop = []
+        for p in face.vertices:
+            x, y, z = (p - center).toTuple()
+            loop.append((x * u.x() + y * u.y() + z * u.z(),
+                         x * v.x() + y * v.y() + z * v.z()))
+        assert (not holes and _point_in_polygon((0, 0), loop)) == center_on_face
+        tris = face.triangulate()
+        if not center_on_face:
+            a, b, c = max(tris, key=lambda t: QVector3D.crossProduct(
+                t[1] - t[0], t[2] - t[0]).lengthSquared())
+            center = (a + b + c) / 3.0
+        normal, probe = orient._face_probe(face, tris)
+        assert normal.toTuple() == n.toTuple()
+        assert probe.toTuple() == center.toTuple()
 
 
 def _solid_mesh(rng):
@@ -129,10 +200,24 @@ def _solid_mesh(rng):
 @pytest.mark.parametrize("seed", range(12))
 def test_orient_outward_same_result(monkeypatch, seed):
     results = []
+    production = orient.ray_parity_outside
+    production_batch = orient._face_side_states
+
+    def reference_batch(faces, boundary, seed, packed, comp_idx, fidx, all_tris, _cache):
+        rng = random.Random(seed)
+        probes = {}
+        active = np.isin(packed.face_idx, [fidx[f] for f in boundary])
+        comps = comp_idx[packed.face_idx]
+        return [orient._face_side_state(f, boundary, rng, packed=packed,
+                    mask=active & (comps == comp_idx[fidx[f]]), skip=fidx[f],
+                    probes=probes, all_tris=all_tris) for f in faces]
+
     for use in (False, True):
         m = _solid_mesh(random.Random(seed))
-        monkeypatch.setattr(_native, "native",
-                            _native.available() if use else None)
+        monkeypatch.setattr(orient, "ray_parity_outside",
+                            production if use else _reference_outside)
+        monkeypatch.setattr(orient, "_face_side_states",
+                            production_batch if use else reference_batch)
         flipped = orient.orient_outward(m)
         results.append((sorted(m.faces.index(f) for f in flipped),
                         [f.interior for f in m.faces],
@@ -140,7 +225,33 @@ def test_orient_outward_same_result(monkeypatch, seed):
     assert results[0] == results[1]
 
 
-def test_rays_starting_on_and_just_off_a_face(monkeypatch):
+def test_ordered_batch_preserves_the_draws_for_front_back_and_skipped_probes():
+    def slab(z):
+        return [(QVector3D(-4, -4, z), QVector3D(4, -4, z), QVector3D(0, 4, z))]
+
+    packed = orient._pack_lists([[], slab(1), slab(-1), []])
+    index = _native.native.OrientationTris(packed.a, packed.e1, packed.e2,
+                                         packed.face_idx, [0, 0, 0, 3])
+    probes = [(0, (0, 0, 0), (0, 0, 0)), (3, (0, 0, 1), (0, 0, 0)),
+              (0, (0, 0, 1), (0, 0, 0)), (0, (0, 0, 1), (0, 0, 2))]
+    # One front and back for the interior probe, then a front outside.
+    rng = random.Random(31)
+    expected = [tuple(rng.random() for _ in range(12)) for _ in range(4)]
+    seen = []
+
+    def rays(normal, draws):
+        seen.append(tuple(draws))
+        return orient._qt_jittered_rays(normal, draws)
+
+    actual = index.classify(probes, np.ones(4, dtype=bool),
+                            random.Random(31).randbytes(192 * len(probes)),
+                            orient._JITTER, None, rays)
+    assert actual == [None, "outward", "interior", "outward"]
+    # The empty component also consumes its front draws, without casting rays.
+    assert seen == expected[1:]
+
+
+def test_rays_starting_on_and_just_off_a_face():
     """The probes of orientation sit ON a face and those of the rebuild
     1 mm off one: rays that start at, just behind or just past a triangle
     (t around the test's 1e-6 floor)."""
@@ -160,10 +271,7 @@ def test_rays_starting_on_and_just_off_a_face(monkeypatch):
         n = n / np.linalg.norm(n)
         back = rng.choice([0.0, 5e-7, 2e-6, 1e-4, 1e-3, -5e-7, -2e-6])
         o = on - n * back
-        d = QVector3D(*n)
-        rays = [d]
-        want = orient._python_crossings(QVector3D(*o), d, rays, packed,
-                                        None, None)
+        want = _reference_crossings(tuple(o), [n], packed)
         got = nt.crossings(tuple(o), np.array([n]))
         assert got == want, (back, want, got)
         checked += 1

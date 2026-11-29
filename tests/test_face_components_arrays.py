@@ -1,10 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""Face components are labelled with NumPy instead of a Python union-find,
-and a rebuild narrowed to the operation's solids floods only their
-components (night of 19-11): the same partition of the faces, the same
-rebuild scope — faces and edges, in order — and the same parity set as
-with the union-find's labels."""
+"""Whole-mesh labels and scoped floods agree on the partition of the faces,
+the ordered rebuild scope, and the triangles used for parity."""
 from __future__ import annotations
 
 import random
@@ -15,7 +12,7 @@ from PySide6.QtGui import QVector3D as V
 
 from core.cap_rebuild import RebuildCache
 from core.mesh import Mesh
-from core.orient import _face_components
+from core.orient import _component_arrays, _face_components
 
 
 def _union_find(mesh) -> dict:
@@ -85,10 +82,17 @@ def test_the_same_components(seed):
     new, old = _face_components(m), _union_find(m)
     assert new.keys() == old.keys()
     assert _partition(new, m.faces) == _partition(old, m.faces)
-    # The label names the component's first face.
+    # Each component label names its lowest face row. Edge rows keep the
+    # first live incidence, including distinct sentinels for stale and free edges.
     order = {f: i for i, f in enumerate(m.faces)}
-    for f, c in new.items():
-        assert c <= order[f]
+    lowest = {}
+    for f, c in old.items():
+        lowest.setdefault(c, order[f])
+    assert new == {f: lowest[c] for f, c in old.items()}
+    faces, edges, first, _ = _component_arrays(m)
+    assert faces == list(m.faces) and edges == list(m.edges)
+    assert first.tolist() == [next((order[f] for f in e.faces if f in order),
+                                   -1 if e.faces else -2) for e in edges]
 
 
 @pytest.mark.parametrize("seed", range(40))

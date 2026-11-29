@@ -858,7 +858,15 @@ class GLSetupMixin:
             if total > cap:
                 cap = max(int(total * 1.25) + 4096, empty)
                 vbo.allocate(cap)      # reserve; a realloc keeps no contents
-            if total:
+            if total >= 8 << 20 and total >= (16 << 10) * len(sizes):
+                # Large mesh parts already own their bytes. Write each into
+                # the new buffer and avoid a second full copy on the CPU.
+                offset = 0
+                for part, n in zip(parts, sizes):
+                    if n:
+                        vbo.write(offset, part, n)
+                        offset += n
+            elif total:
                 vbo.write(0, b"".join(parts), total)
             self._gpu_epoch = getattr(self, "_gpu_epoch", 0) + 1
         vbo.release()

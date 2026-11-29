@@ -18,16 +18,17 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import numpy as np
 import pytest
 from PySide6.QtGui import QMatrix4x4, QVector3D as V
 from PySide6.QtWidgets import QApplication
 
 _app = QApplication.instance() or QApplication([])
 
-from core.group import Group
+from core.group import Group, world_mesh
 from core.history import HideCommand, History
 from core.hlr import collect_circles, collect_geometry
-from core.layers import Layer
+from core.layers import DEFAULT_LAYER, Layer
 from core.mesh import Mesh
 from core.scene import Scene
 
@@ -119,6 +120,40 @@ def test_nothing_hidden_keeps_every_placement_through_its_transform():
     assert max(p[2] for t in tris for p in t) == pytest.approx(13.0)
     from core.group import visible_placements
     assert [g for g, _m in visible_placements(scene, top)] == [top, child]
+
+
+def test_mirrored_child_hole_draws_like_its_welded_editable_mesh():
+    scene = Scene()
+    scene.layers.extend([Layer("Shell"), Layer("Wall")])
+    owner = _box(-10, "container")
+    owner.layer = "Shell"
+    mesh = Mesh()
+    outer = [V(0, 0, 0), V(5, 0, 0), V(5, 4, 0), V(0, 4, 0)]
+    hole = [V(1, 1, 0), V(2, 1, 0), V(2, 2, 0), V(1, 2, 0)]
+    panel = mesh.add_face(outer, [hole])
+    panel.attrs["layer"] = DEFAULT_LAYER
+    wall = mesh.add_face([hole[0], hole[1], V(2, 1, 1), V(1, 1, 1)])
+    for edge in mesh.edges:
+        edge.soft = len(edge.faces) == 2
+    child = _nest(owner, Group(mesh, "child"))
+    child.layer = "Wall"
+    child.xform = QMatrix4x4()
+    child.xform.translate(8., 0., 0.)
+    child.xform.scale(-1., 1.5, 1.)
+    scene.groups.append(owner)
+
+    actual = collect_geometry(scene, layers=True, arrays=True)
+    folded = world_mesh(owner)
+    for face in folded.faces[len(owner.mesh.faces):]:
+        face.attrs["layer"] = "Wall"
+    expected = Scene()
+    expected.layers.extend(scene.layers[1:])
+    editable = Group(folded, "flattened")
+    editable.layer = "Shell"
+    expected.groups.append(editable)
+    for planned, built in zip(actual, collect_geometry(expected, layers=True, arrays=True)):
+        np.testing.assert_array_equal(planned, built)
+    assert panel.attrs["layer"] == DEFAULT_LAYER and wall.attrs == {}
 
 
 def test_a_hidden_childs_circles_are_not_offered():

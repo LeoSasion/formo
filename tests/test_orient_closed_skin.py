@@ -58,9 +58,13 @@ def _every_face(monkeypatch):
 def _count_questions(monkeypatch) -> list:
     asked = []
     real = orient._face_side_state
+    batch = orient._face_side_states
     monkeypatch.setattr(
         orient, "_face_side_state",
         lambda face, *a, **k: asked.append(face) or real(face, *a, **k))
+    monkeypatch.setattr(
+        orient, "_face_side_states",
+        lambda faces, *a, **k: asked.extend(faces) or batch(faces, *a, **k))
     return asked
 
 

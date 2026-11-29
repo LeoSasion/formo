@@ -18,7 +18,7 @@ type Cell = (i64, i64, i64);
 /// result. The standard hasher was half the weld (#1092). A file crafted to
 /// collide would only open slowly.
 #[derive(Default)]
-struct CellHasher(u64);
+pub(crate) struct CellHasher(u64);
 
 impl Hasher for CellHasher {
     fn write(&mut self, bytes: &[u8]) {
@@ -27,7 +27,10 @@ impl Hasher for CellHasher {
         }
     }
     fn write_i64(&mut self, v: i64) {
-        self.0 = (self.0.rotate_left(5) ^ v as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+        self.write_u64(v as u64);
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
     fn finish(&self) -> u64 {
         self.0 ^ (self.0 >> 29)
@@ -35,6 +38,43 @@ impl Hasher for CellHasher {
 }
 
 type CellMap<V> = HashMap<Cell, V, BuildHasherDefault<CellHasher>>;
+
+fn cell_block((x, y, z): Cell) -> (Cell, u8) {
+    let slot = (x & 1) | ((y & 1) << 1) | ((z & 1) << 2);
+    ((x >> 1, y >> 1, z >> 1), 1 << slot)
+}
+
+/// A 3×3×3 neighbourhood intersects at most eight 2×2×2 blocks. Each
+/// block's occupied-cell mask makes the lookup exact, including across zero.
+fn candidates(cells: &[Cell]) -> Vec<bool> {
+    let mut blocks: CellMap<u8> = CellMap::with_capacity_and_hasher(cells.len(), Default::default());
+    for &cell in cells {
+        let (block, bit) = cell_block(cell);
+        *blocks.entry(block).or_default() |= bit;
+    }
+    let adjacent = |axis: i64, lower: u8, upper: u8| {
+        if axis & 1 == 0 {
+            (axis.wrapping_sub(1) >> 1, upper)
+        } else {
+            (axis.wrapping_add(1) >> 1, lower)
+        }
+    };
+    cells.iter().map(|&cell| {
+        let (block, bit) = cell_block(cell);
+        if blocks[&block] & !bit != 0 {
+            return true;
+        }
+        let xs = [(block.0, 0xff), adjacent(cell.0, 0x55, 0xaa)];
+        let ys = [(block.1, 0xff), adjacent(cell.1, 0x33, 0xcc)];
+        let zs = [(block.2, 0xff), adjacent(cell.2, 0x0f, 0xf0)];
+        (1..8).any(|axes| {
+            let (x, mx) = xs[axes & 1];
+            let (y, my) = ys[(axes >> 1) & 1];
+            let (z, mz) = zs[axes >> 2];
+            blocks.get(&(x, y, z)).is_some_and(|&mask| mask & mx & my & mz != 0)
+        })
+    }).collect()
+}
 
 /// ``(vertex positions as float32, point → vertex, the point each vertex
 /// was made at)``, vertices in the order bulk_weld's vertex list holds
@@ -61,31 +101,15 @@ pub fn weld(pos: &[[f32; 3]], scale: f64, tol2: f64) -> (Vec<[f32; 3]>, Vec<i64>
         point_cell.push(k);
     }
     let nu = cells.len();
-    let mut candidate = vec![false; nu];
-    for (u, c) in cells.iter().enumerate() {
-        'probe: for dx in -1..=1i64 {
-            for dy in -1..=1i64 {
-                for dz in -1..=1i64 {
-                    if dx == 0 && dy == 0 && dz == 0 {
-                        continue;
-                    }
-                    if index.contains_key(&(c.0 + dx, c.1 + dy, c.2 + dz)) {
-                        candidate[u] = true;
-                        break 'probe;
-                    }
-                }
-            }
-        }
-    }
+    drop(index);
+    let candidate = candidates(&cells);
     // Lone cells first, in creation order: one vertex each.
     let mut vpos: Vec<[f32; 3]> = Vec::new();
     let mut origin: Vec<i64> = Vec::new();
     let mut cell_vid = vec![-1i64; nu];
-    let mut registry: CellMap<usize> = CellMap::default();
     for u in 0..nu {
         if !candidate[u] {
             cell_vid[u] = vpos.len() as i64;
-            registry.insert(cells[u], vpos.len());
             vpos.push(pos[first[u]]);
             origin.push(first[u] as i64);
         }
@@ -97,7 +121,9 @@ pub fn weld(pos: &[[f32; 3]], scale: f64, tol2: f64) -> (Vec<[f32; 3]>, Vec<i64>
             ids[i] = cell_vid[u];
         }
     }
-    // Candidate points, replayed in input order.
+    // Candidate points, replayed in input order. A lone cell cannot be
+    // reached by any of these neighbour probes.
+    let mut registry: CellMap<usize> = CellMap::default();
     for i in 0..n {
         let u = point_cell[i];
         if !candidate[u] {
@@ -142,4 +168,34 @@ pub fn weld(pos: &[[f32; 3]], scale: f64, tol2: f64) -> (Vec<[f32; 3]>, Vec<i64>
         ids[i] = vid as i64;
     }
     (vpos, ids, origin)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn block_masks_find_exact_neighbours() {
+        let mut cells = vec![(i64::MIN, 0, 0), (i64::MAX, 0, 0)];
+        for x in -8..9i64 {
+            for y in -7..8i64 {
+                for z in -6..7i64 {
+                    if (x * 71 + y * 13 + z * 37).rem_euclid(61) < 7 {
+                        cells.push((x, y, z));
+                    }
+                }
+            }
+        }
+        cells.extend((-20..20i64).map(|i| (100 + i * 3, i * 4, i * 7)));
+        let set: HashSet<_> = cells.iter().copied().collect();
+        let got = candidates(&cells);
+        for ((x, y, z), found) in cells.into_iter().zip(got) {
+            let expected = (-1..=1i64).any(|dx| (-1..=1i64).any(|dy| (-1..=1i64).any(|dz| {
+                (dx != 0 || dy != 0 || dz != 0) && set.contains(&(
+                    x.wrapping_add(dx), y.wrapping_add(dy), z.wrapping_add(dz)))
+            })));
+            assert_eq!(found, expected, "{x}, {y}, {z}");
+        }
+    }
 }

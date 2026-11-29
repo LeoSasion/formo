@@ -222,7 +222,7 @@ def _old_answers(vp, x, y):
 
 
 def test_the_corner_and_the_edge_under_the_cursor_are_as_they_were(pair):
-    """On Python, the new passes answer as the old ones at every pixel."""
+    """With optional native pick kernels disabled, compare both pick passes."""
     va, vb = pair
     saved = _native.native
     _native.native = None
@@ -244,7 +244,7 @@ def test_the_corner_and_the_edge_under_the_cursor_are_as_they_were(pair):
 
 @needs_native
 def test_the_corner_and_the_edge_under_the_cursor_are_pythons(pair):
-    """With the engine, the answers of the old passes on Python."""
+    """Compare the native pick kernels with the Python reference passes."""
     va, vb = pair
     idx = va._pick_index(near="skip")
     assert len(idx.edge_a) >= vv._PROJECT_NATIVE_MIN

@@ -60,6 +60,21 @@ def test_a_vertex_still_used_by_a_face_survives():
     assert len(m.vertices) == 4, "the square keeps its four corners"
 
 
+def test_purge_keeps_outer_and_hole_corners_without_incident_edges():
+    mesh = Scene().mesh
+    face = mesh.add_face([V(0, 0), V(4, 0), V(4, 4), V(0, 4)],
+                         [[V(1, 1), V(1, 2), V(2, 2), V(2, 1)]])
+    used = list(mesh.vertices)
+    for edge in list(mesh.edges):
+        mesh.remove_edge(edge)
+    mesh.vertex(V(8, 8))
+
+    assert mesh.purge_debris() == (1, 1)
+    assert mesh.faces == [face]
+    assert mesh.vertices == used
+    assert mesh.vertex_at(V(8, 8)) is None
+
+
 def test_undo_brings_the_vertices_back():
     scene = _scene_with_a_loose_line()
     history = History(scene)

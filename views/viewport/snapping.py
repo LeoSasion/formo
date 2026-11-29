@@ -405,9 +405,10 @@ class SnappingMixin:
             Viewport.GEDGE_REACH_PX))
 
     def _gedge_dist(self, px: float, py: float):
-        """Screen distance from the cursor to every group hard edge, shared
-        by the hovered-edge pick and the snap prefilter (both used to
-        compute it); see ``GEDGE_NEAR_PX`` for how far it is exact.
+        """Edge rows and screen distances shared by hover and snapping.
+
+        Rows are sorted original edge indices, or None for a full pass.
+        See ``GEDGE_NEAR_PX`` for the grid's distance coverage.
 
         On a 330 k-face city the full pass was ~30 ms of every mouse move
         for the few dozen edges that matter. A camera that stays put for a
@@ -420,7 +421,6 @@ class SnappingMixin:
         changes every event (the camera moving) never pays for a grid it
         would use once. City-L, the interaction benchmark: hover with Line
         103 -> 60 ms, a Move drag 101 -> 49 ms per event (median)."""
-        import numpy as np
         from core.edge_grid import EdgeGrid, segment_distances
         proj = self._gedge_screen()
         # Whole pixels: the hovered-edge pick gets the float position and
@@ -431,7 +431,7 @@ class SnappingMixin:
                 and cached[2] is proj):
             return cached[1]
         ax, ay, bx, by, ok = proj
-        d = None
+        distances = None
         if (not _NO_SNAP_FAST and len(ax) >= Viewport.GEDGE_GRID_MIN
                 and getattr(self, "pick_threshold_px", 0.0)
                 <= Viewport.GEDGE_REACH_PX):
@@ -454,13 +454,12 @@ class SnappingMixin:
                     sub = segment_distances(ax, ay, bx, by, ok, px, py, ids)
                     if (reach >= Viewport.GEDGE_REACH_PX
                             or int((sub < reach).sum()) >= Viewport.GEDGE_ENOUGH):
-                        d = np.full(len(ax), np.inf)
-                        d[ids] = sub
+                        distances = (ids, sub)
                         break
-        if d is None:
-            d = segment_distances(ax, ay, bx, by, ok, px, py)
-        self._gedge_dist_cache = (key, d, proj)
-        return d
+        if distances is None:
+            distances = (None, segment_distances(ax, ay, bx, by, ok, px, py))
+        self._gedge_dist_cache = (key, distances, proj)
+        return distances
 
     def _ledge_screen(self):
         """Screen-projected endpoints of every loose edge — the
@@ -552,10 +551,10 @@ class SnappingMixin:
         if radius_px > Viewport.GEDGE_REACH_PX or cap > Viewport.GEDGE_ENOUGH:
             # Past what _gedge_dist promises (GEDGE_NEAR_PX): every edge.
             from core.edge_grid import segment_distances
-            d = segment_distances(*proj, px, py)
+            rows, d = None, segment_distances(*proj, px, py)
         else:
-            d = (dist(px, py) if dist is not None
-                 else Viewport._gedge_dist(self, px, py))
+            rows, d = (dist(px, py) if dist is not None
+                       else Viewport._gedge_dist(self, px, py))
         cand = np.where(d < radius_px)[0]
         if len(cand) > cap:
             # The nearest ``cap`` first, then those in order: sorting all
@@ -566,6 +565,8 @@ class SnappingMixin:
                 part = np.argpartition(dc, cap - 1)[:cap]
                 cand, dc = cand[part], dc[part]
             cand = cand[np.lexsort((cand, dc))[:cap]]
+        if rows is not None:
+            cand = rows[cand]
         return [_group_pseudo_edge(idx, int(i)) for i in cand]
 
     def _nearby_edges_unbaked(self, px, py, radius, cap, nat,
@@ -613,10 +614,13 @@ class SnappingMixin:
         fx = getattr(idx, "gedge_fixed", None)
         m = fx[1] if fx is not None else 0
         out = []                           # (d, edge)
-        if m and self._gedge_screen() is not None:
-            d = self._gedge_dist(px, py)[:m]
-            cand = _nearest_within(d, radius, cap)
-            out += [(float(d[i]), _group_pseudo_edge(idx, int(i)))
+        projection = self._gedge_screen() if m else None
+        if projection is not None:
+            rows, d = self._gedge_dist(px, py)
+            count = min(m, len(projection[0]))
+            stop = count if rows is None else int(rows.searchsorted(count))
+            cand = _nearest_within(d[:stop], radius, cap, full_count=count)
+            out += [(float(d[i]), _group_pseudo_edge(idx, int(i if rows is None else rows[i])))
                     for i in cand]
         table = self._pick_lazy_table()
         rows = self._footprint_need(table, float(px), float(py), radius)
@@ -744,7 +748,9 @@ class SnappingMixin:
         ax, ay, bx, by, ok = proj
         if not ok.any():
             return loose
-        d = self._gedge_dist(screen_x, screen_y)
+        rows, d = self._gedge_dist(screen_x, screen_y)
+        if not len(d):
+            return loose
         i = int(np.argmin(d))
         if d[i] >= self.pick_threshold_px:
             return loose
@@ -756,7 +762,7 @@ class SnappingMixin:
                 dl, _t = _closest_on_segment_2d((screen_x, screen_y), pa, pb)
                 if dl <= d[i]:
                     return loose
-        return _group_pseudo_edge(idx, i)
+        return _group_pseudo_edge(idx, i if rows is None else int(rows[i]))
 
     #: How close (px) the cursor must come to a component's origin or an
     #: arc's midpoint for it to enter the snap scene at all.

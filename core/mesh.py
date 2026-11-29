@@ -395,8 +395,12 @@ class Face:
 
     def triangulate(self, normal: QVector3D | None = None
                     ) -> list[tuple[QVector3D, QVector3D, QVector3D]]:
-        if len(self.loop) < 3:
+        n = len(self.loop)
+        if n < 3:
             return []
+        if n == 3 and not self.hole_loops:
+            a, b, c = self.loop
+            return [(a.position, b.position, c.position)]
         from core.triangulate import triangulate
 
         return triangulate(self.vertices, self.holes,
@@ -650,13 +654,16 @@ class Mesh:
             raise ValueError("degenerate edge: endpoints weld to one vertex")
         return self._link_edge(v0, v1)
 
-    def remove_edge(self, e: Edge) -> None:
-        """Detach and drop an edge. Callers remove any incident faces first when
-        needed; this does not cascade."""
+    def _detach_edge(self, e: Edge) -> None:
         self._chunk_dirty = True
         self._mut_serial += 1
         e.v0.edges.discard(e)
         e.v1.edges.discard(e)
+
+    def remove_edge(self, e: Edge) -> None:
+        """Detach and drop an edge. Callers remove any incident faces first when
+        needed; this does not cascade."""
+        self._detach_edge(e)
         if e in self.edges:
             self.edges.remove(e)
 
@@ -703,16 +710,16 @@ class Mesh:
         is not enough on its own: the corners of a face with no free edges
         would go with it. Both are checked.
         """
-        used = set()
-        for f in self.faces:
-            for v in f.loop:
-                used.add(id(v))
-            for hole in f.hole_loops:
-                for v in hole:
-                    used.add(id(v))
-        doomed = {id(v) for v in self.vertices
-                  if not v.edges and id(v) not in used}
-        live = {id(v) for v in self.vertices if id(v) not in doomed}
+        doomed = {id(v) for v in self.vertices if not v.edges}
+        if doomed:
+            for f in self.faces:
+                doomed.difference_update(map(id, f.loop))
+                for hole in f.hole_loops:
+                    doomed.difference_update(map(id, hole))
+                if not doomed:
+                    break
+        live = set(map(id, self.vertices))
+        live.difference_update(doomed)
         ghosts = [k for k, v in self._registry.items() if id(v) not in live]
         for k in list(self._displaced):
             waiting = [v for v in self._displaced[k] if id(v) in live]
@@ -1163,17 +1170,11 @@ class Mesh:
             "registry": dict(self._registry),
             "vpos": {v: QVector3D(v.position) for v in self.vertices},
             "vedges": {v: set(v.edges) for v in self.vertices},
-            "efaces": {e: list(e.faces) for e in self.edges},
-            "esoft": {e: e.soft for e in self.edges},
-            "ehidden": {e: e.hidden for e in self.edges},
-            "elayer": {e: e.layer for e in self.edges},
-            "ecurve": {e: e.curve for e in self.edges},
-            "floop": {f: list(f.loop) for f in self.faces},
-            "fholes": {f: [list(h) for h in f.hole_loops] for f in self.faces},
-            "fattrs": {f: dict(f.attrs) for f in self.faces},
-            # orient_outward re-marks interior partitions inside a push, so a
-            # restore that skipped the flag could leave it changed after Esc.
-            "finterior": {f: f.interior for f in self.faces},
+            "edge_state": [(list(e.faces), e.soft, e.hidden, e.layer, e.curve)
+                           for e in self.edges],
+            # Winding and the interior flag can change during the edit.
+            "face_state": [(list(f.loop), [list(h) for h in f.hole_loops],
+                            dict(f.attrs), f.interior) for f in self.faces],
         }
 
     def restore_state(self, snap: dict) -> None:
@@ -1194,23 +1195,16 @@ class Mesh:
             v.position = QVector3D(p)
         for v, es in snap["vedges"].items():
             v.edges = set(es)
-        for e, fs in snap["efaces"].items():
+        for e, (fs, soft, hidden, layer, curve) in zip(self.edges, snap["edge_state"]):
             e.faces = list(fs)
-        for e, soft in snap.get("esoft", {}).items():
             e.soft = soft
-        for e, hidden in snap.get("ehidden", {}).items():
             e.hidden = hidden
-        for e, layer in snap.get("elayer", {}).items():
             e.layer = layer
-        for e, cid in snap.get("ecurve", {}).items():
-            e.curve = cid
-        for f, loop in snap["floop"].items():
+            e.curve = curve
+        for f, (loop, holes, attrs, interior) in zip(self.faces, snap["face_state"]):
             f.loop = list(loop)
-        for f, holes in snap["fholes"].items():
             f.hole_loops = [list(h) for h in holes]
-        for f, attrs in snap.get("fattrs", {}).items():
             f.attrs = dict(attrs)
-        for f, interior in snap.get("finterior", {}).items():
             f.interior = interior
 
     def note_rewound(self) -> None:
@@ -1581,17 +1575,25 @@ class Mesh:
                 return v
         return None
 
-    def split_edge_at(self, edge: Edge, mid: Vertex) -> dict:
+    def split_edge_at(self, edge: Edge, mid: Vertex, *,
+                      _detached: set[Edge] | None = None) -> dict:
         """Split ``edge`` at the *existing* vertex ``mid`` on its interior.
         Returns a reversible record consumed by :meth:`revert_stitch`.
 
         A sub-edge may already exist — the T-junction's other face owns it — in
         which case :meth:`_link_edge` reuses it. The record tracks which sub-edges
         this split *created* so undo removes only those and merely detaches the
-        face from the reused ones (never deleting a neighbour's edge)."""
+        face from the reused ones (never deleting a neighbour's edge).
+
+        The junction sweep can collect detached edges and compact the ordered
+        mesh edge list once. Incidence is updated immediately in either case."""
         v0, v1 = edge.v0, edge.v1
         incident = list(edge.faces)
-        self.remove_edge(edge)
+        if _detached is None:
+            self.remove_edge(edge)
+        else:
+            self._detach_edge(edge)
+            _detached.add(edge)
         e0_new = self.find_edge(v0, mid) is None
         e0 = self._link_edge(v0, mid)
         e1_new = self.find_edge(mid, v1) is None

@@ -54,8 +54,11 @@ def _layers(win):
 
 
 def test_the_layer_counts_wait_while_the_view_moves(win, monkeypatch):
+    from views.layers_panel import COL_COUNT
+
     vp = win.viewport
     panel = _layers(win)
+    panel.tree.setColumnHidden(COL_COUNT, False)
     ran = []
     real = panel.update_counts
     monkeypatch.setattr(panel, "update_counts",
@@ -68,6 +71,55 @@ def test_the_layer_counts_wait_while_the_view_moves(win, monkeypatch):
     busy[0] = False
     QTest.qWait(300)
     assert ran == [1] and not panel._count_timer.isActive()
+
+
+def test_layer_counts_wait_for_a_visible_column_and_completed_open(win, monkeypatch):
+    from views.layers_panel import COL_COUNT
+
+    panel = _layers(win)
+    ran = []
+    monkeypatch.setattr(panel, "update_counts", lambda: ran.append(1))
+    monkeypatch.setattr(win.viewport, "view_busy", lambda: False)
+    panel.tree.setColumnHidden(COL_COUNT, True)
+    panel.refresh()
+    assert not panel._count_timer.isActive()
+    panel._counts_when_still()  # a timeout already queued before hiding
+    assert ran == []
+
+    panel.tree.setColumnHidden(COL_COUNT, False)
+    panel.refresh()
+    assert panel._count_timer.isActive()
+    try:
+        win._open_in_progress = True
+        panel._count_timer.start(0)
+        _app.processEvents()
+        assert ran == [] and panel._count_timer.isActive()
+    finally:
+        win._open_in_progress = False
+    panel._count_timer.start(0)
+    _app.processEvents()
+    assert ran == [1]
+
+
+def test_count_sort_keeps_up_when_its_column_is_hidden(win, monkeypatch):
+    from PySide6.QtGui import QVector3D as V
+    from core.layers import Layer, assign_layer
+    from views.layers_panel import COL_COUNT
+
+    scene = win.viewport.scene
+    scene.layers += [Layer("alfa"), Layer("zeta")]
+    face = scene.loose_mesh.add_face([V(0, 0, 0), V(1, 0, 0), V(1, 1, 0)])
+    assign_layer(face, "alfa")
+    panel = _layers(win)
+    monkeypatch.setattr(win.viewport, "view_busy", lambda: False)
+    panel.tree.setColumnHidden(COL_COUNT, False)
+    panel._on_header_clicked(COL_COUNT)
+    panel.tree.setColumnHidden(COL_COUNT, True)
+    panel.refresh()
+    assert panel._count_timer.isActive()
+    panel._count_timer.start(0)
+    _app.processEvents()
+    assert [name for _kind, name, _depth in panel.display_outline()][-2:] == ["zeta", "alfa"]
 
 
 def test_the_in_model_lists_wait_while_the_view_moves(win, monkeypatch):

@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from PySide6.QtGui import QVector3D as V
 
-from core.orient import _pack_lists
+from core.orient import _component_triangle_rows, _pack_lists
 
 
 def _rows(triangle_lists, face_ids=None):
@@ -53,3 +53,18 @@ def test_the_same_arrays(seed, ids):
     # From a generator too.
     g = _pack_lists(iter(lists), fids)
     assert np.array_equal(g.e2, want[2]) and np.array_equal(g.face_idx, want[3])
+
+
+@pytest.mark.parametrize("faces, triangles", [
+    ([7, 2, 5, 7, 1], [7, 2, 7, 2, 1]),
+    ([7, 7], [7, 7, 7]),
+    ([7, 2], []),
+    ([], []),
+])
+def test_component_groups_keep_triangle_order_and_empty_components(faces, triangles):
+    faces = np.asarray(faces, dtype=np.int64)
+    triangles = np.asarray(triangles, dtype=np.int64)
+    want = {int(c): np.flatnonzero(triangles == c).tolist() for c in np.unique(faces)}
+    groups = _component_triangle_rows(faces, triangles)
+    assert list(groups) == list(want)
+    assert {c: rows.tolist() for c, rows in groups.items()} == want

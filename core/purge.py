@@ -20,26 +20,24 @@ flat list would delete a layer out from under a component's insides.
 """
 from __future__ import annotations
 
+from collections import Counter
+from itertools import chain
+
 from core.layers import DEFAULT_LAYER, layer_of
 
 
 def iter_groups(groups):
     """Every group in ``groups``, nested placements included, each once.
 
-    ``core.group.iter_placements`` is the canonical descent — unfiltered,
-    which is what a sweep needs: a hidden group's layer is still in use, and
-    so is a face-me billboard's (``Scene.placements`` drops both, on purpose,
-    because it answers "what do I draw"). Instances share prototype meshes by
-    identity, so ``seen`` keeps one from being counted twice.
+    Hidden groups and face-me billboards count too. Only the labels matter
+    here, so walk the hierarchy without composing placement matrices.
     """
-    from core.group import iter_placements
+    from core.outliner import walk
     seen: set[int] = set()
-    for g in groups or ():
-        for pg, _m in iter_placements(g):
-            if id(pg) in seen:
-                continue
-            seen.add(id(pg))
-            yield pg
+    for group, _parent, _depth in walk(groups or ()):
+        if id(group) not in seen:
+            seen.add(id(group))
+            yield group
 
 
 def _document_groups(scene) -> list:
@@ -58,10 +56,12 @@ def iter_meshes(scene):
     edit the two differ, and sweeping the model while the user is in a group
     must still see the geometry they left outside.
     """
+    yield from _distinct_meshes(scene.loose_mesh, iter_groups(_document_groups(scene)))
+
+
+def _distinct_meshes(loose_mesh, groups):
     seen: set[int] = set()
-    meshes = [scene.loose_mesh]
-    meshes += [g.mesh for g in iter_groups(_document_groups(scene))]
-    for m in meshes:
+    for m in chain((loose_mesh,), (g.mesh for g in groups)):
         if m is not None and id(m) not in seen:
             seen.add(id(m))
             yield m
@@ -89,24 +89,37 @@ def layer_carriers(scene):
         yield photo
 
 
-def layer_counts(scene, *, photo: bool = True) -> dict[str, int]:
-    """How many of :func:`layer_carriers` carry each layer name — without
-    building a lazy mesh. Reading ``mesh.faces`` of a group the loader left
-    unbuilt builds it: the Layers panel counting on every open built all
-    888 of plaza's group meshes (95 MB more, release_check 0.5.11). A lazy
-    mesh is counted from what it was read from: each edge's layer from its
-    plan, each face's from the attribute table of its source."""
-    from collections import Counter
+def _deferred_face_counts(src) -> Counter:
+    """Count faces by their stored attribute rows, without planning edges."""
+    face_attr = src.get("face_attr")
+    names = [(row or {}).get("layer") for row in src["meta"].get("face_attrs") or ()]
+    if face_attr is None or not any(names):
+        return Counter({None: len(src["counts"])})
 
     import numpy as np
 
-    from core import lazy_mesh
-    from core.mesh import Edge as _Edge, Face as _Face
+    rows = np.asarray(face_attr)
+    per_row = np.bincount(rows[rows >= 0], minlength=len(names))
+    tally = Counter({None: int(rows.size - per_row.sum())})
+    for name, n in zip(names, per_row.tolist()):
+        if n:
+            tally[name] += n
+    return tally
 
+
+def layer_counts(scene, *, photo: bool = True) -> dict[str, int]:
+    """Count :func:`layer_carriers` without materializing deferred meshes."""
+    return _layer_tally(scene, photo=photo, totals=True)
+
+
+def _layer_tally(scene, *, photo, totals):
+    from core import lazy_mesh
+    from core.mesh import DeferredMesh, Edge as _Edge, Face as _Face
+
+    groups = list(iter_groups(_document_groups(scene)))
     tally: Counter = Counter()          # raw names; None folds in at the end
-    for mesh in iter_meshes(scene):
-        plan = lazy_mesh.plan_of(mesh)
-        if plan is None:
+    for mesh in _distinct_meshes(scene.loose_mesh, groups):
+        if type(mesh) is not DeferredMesh:
             # The plain mesh's own faces and edges read in place (a call to
             # layer_of each was ~0.1 s of every refresh in a 9 674-face
             # group, night of 19-11); the names fold into the default
@@ -121,21 +134,20 @@ def layer_counts(scene, *, photo: bool = True) -> dict[str, int]:
             else:
                 tally.update(layer_of(e) for e in edges)
             continue
-        tally.update(plan.layer)
         src = mesh.__dict__["_deferred_source"]
-        face_attr = src.get("face_attr")
-        if face_attr is None:
-            tally[None] += plan.nfaces
+        if not totals and src.get("layers") is None:
+            # Untagged edges can only add the default layer, already in used_layers.
+            tally.update(_deferred_face_counts(src))
             continue
-        # One pass over the face → attribute-row index (14 M faces on the
-        # plant of #158: a Python loop per face was 0.5 s on every edit).
-        table = src["meta"].get("face_attrs") or []
-        rows = np.asarray(face_attr)
-        per_row = np.bincount(rows[rows >= 0], minlength=len(table))
-        tally[None] += int(rows.size - per_row.sum())
-        for raw, n in zip(table, per_row.tolist()):
-            if n:
-                tally[(raw or {}).get("layer")] += n
+        plan = lazy_mesh.plan_of(mesh)
+        counts = plan.extra.get("layer_tally")
+        if counts is None:
+            counts = (Counter({None: len(plan.edges)}) if src.get("layers") is None
+                      else Counter(plan.layer))
+            counts.update(_deferred_face_counts(src))
+            # The source is immutable until an edit materializes the mesh.
+            plan.extra["layer_tally"] = counts
+        tally.update(counts)
     counts: dict[str, int] = {}
 
     def add(name, n=1):
@@ -144,7 +156,7 @@ def layer_counts(scene, *, photo: bool = True) -> dict[str, int]:
 
     for name, n in tally.items():
         add(name, n)
-    for ent in iter_groups(_document_groups(scene)):
+    for ent in groups:
         add(layer_of(ent))
     for ent in _annotations(scene):
         add(layer_of(ent))
@@ -155,11 +167,8 @@ def layer_counts(scene, *, photo: bool = True) -> dict[str, int]:
 
 
 def used_layers(scene) -> set[str]:
-    """Every layer name something in the document carries — counted as the
-    Layers panel counts, so a lazy group mesh is not built to answer (the
-    «In use» and «Unused» filters ask on every edit). The survey's layer is
-    left out, as it always was."""
-    return {DEFAULT_LAYER} | set(layer_counts(scene, photo=False))
+    """Every layer carried by the document's entities, excluding the survey."""
+    return {DEFAULT_LAYER} | set(_layer_tally(scene, photo=False, totals=False))
 
 
 def layers_held_by_scenes(scene) -> set[str]:

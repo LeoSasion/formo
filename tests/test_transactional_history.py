@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from PySide6.QtGui import QVector3D
 
-from core.history import AddEdgeCommand, Command, History
+from core.history import AddEdgeCommand, Command, EraseSelectionCommand, History
 from core.scene import Scene
 
 
@@ -50,3 +50,52 @@ def test_successful_command_clears_last_error():
     hist.last_error = "stale"
     hist.execute(AddEdgeCommand(QVector3D(0, 0, 0), QVector3D(1, 1, 0)))
     assert hist.last_error is None
+
+
+def test_erase_shares_the_snapshot_and_preserves_undo_and_redo(monkeypatch):
+    from core.mesh import Mesh
+
+    scene = Scene()
+    mesh = scene.mesh
+    face = mesh.add_face([QVector3D(0, 0, 0), QVector3D(1, 0, 0), QVector3D(1, 1, 0)])
+    captures = []
+    real = Mesh.capture_state
+
+    def capture(m):
+        state = real(m)
+        captures.append(state)
+        return state
+
+    monkeypatch.setattr(Mesh, "capture_state", capture)
+    history = History(scene)
+    command = EraseSelectionCommand([], [face])
+    assert history.execute(command)
+    assert len(captures) == 1 and command.snapshot is captures[0]
+    assert not mesh.faces
+    assert history.undo() and mesh.faces == [face]
+    assert history.redo() and not mesh.faces
+    assert len(captures) == 2 and command.snapshot is captures[1]
+    assert history.undo() and mesh.faces == [face]
+
+
+def test_a_failed_erase_restores_the_shared_snapshot(monkeypatch, tmp_path):
+    from core import history as history_module
+
+    scene = Scene()
+    mesh = scene.mesh
+    face = mesh.add_face([QVector3D(0, 0, 0), QVector3D(1, 0, 0), QVector3D(1, 1, 0)])
+    before = list(mesh.vertices), list(mesh.edges)
+
+    def fail(m, **kwargs):
+        assert face not in m.faces
+        raise ValueError("injected erase failure")
+
+    monkeypatch.setattr(history_module, "heal_overlapping_faces", fail)
+    history = History(scene)
+    history.error_log = str(tmp_path / "erase.log")
+    assert not history.execute(EraseSelectionCommand([], [face]))
+    assert mesh.faces == [face]
+    assert (mesh.vertices, mesh.edges) == before
+    assert all(face in e.faces for e in mesh.edges)
+    assert not history.undo_stack and not history.redo_stack
+    assert "injected erase failure" in history.last_error

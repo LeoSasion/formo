@@ -1387,17 +1387,19 @@ def _nearest_order(d, thr):
     return order
 
 
-def _nearest_within(d, radius, cap):
+def _nearest_within(d, radius, cap, *, full_count=None):
     """The indices of ``d`` under ``radius``: all of them in order, or past
     ``cap`` the nearest ``cap`` by distance and then index. The native
     engine picks those in one pass (475 000 fixed group edges lay within
     the radius over the plant of #158: ~4 ms of NumPy, twice a move); the
     same ones, by distance and index, whose order a stable sort by
-    distance keeps."""
+    distance keeps. For compact grid results, ``full_count`` is the length
+    before removing unqueried rows, so the selection rule stays the same."""
     import numpy as np
     from core import _native
     mod = _native.native
-    if (_NEAREST_NATIVE and cap > 0 and len(d) > 4096 and mod is not None
+    count = len(d) if full_count is None else full_count
+    if (_NEAREST_NATIVE and cap > 0 and count > 4096 and mod is not None
             and hasattr(mod, "nearest_within")):
         return np.asarray(mod.nearest_within(
             np.ascontiguousarray(d, dtype=np.float64), float(radius),
@@ -1511,12 +1513,9 @@ def _unit_rays(eye, pts):
     kind = _qv_hypot3()
     if not kind:
         return None
+    from core._native import require
     w = np.asarray(pts, dtype=np.float32).reshape(-1, 3)
-    dl = w - np.array([eye.x(), eye.y(), eye.z()], dtype=np.float32)
-    L = _hypot3_f32(dl, kind)
-    rows = np.flatnonzero(L.astype(np.float64) >= 1e-9)
-    D = (dl[rows] / L[rows, None]).astype(np.float64)
-    return rows, D, L[rows].astype(np.float64)
+    return require().occlusion_unit_rays((eye.x(), eye.y(), eye.z()), w, kind)
 
 
 def _occlusion_block(o, d, v0, e1, e2):
@@ -1739,12 +1738,9 @@ def _moller_trumbore(o, d, v0, e1, e2):
 #: of Push/Pull's distance inference (19-11), most of it NumPy calls on a
 #: few thousand rows and the row gathers before them.
 _MT_NATIVE = None
-#: How many live passes are still answered by NumPy and compared with the
-#: engine before the engine answers alone (any difference: NumPy for good):
-#: 64, about a second of hovering — 200 outlasted a whole bench of three
-#: gestures in the Plaza, every pass the same bits (19-11);
-#: INGETRAZO_RAYS_SHADOW sets it (0: the engine alone at once, to measure).
-_MT_SHADOW = [int(os.environ.get("INGETRAZO_RAYS_SHADOW", "64"))]
+#: After the startup sample matches, use the engine. The diagnostic
+#: INGETRAZO_RAYS_SHADOW also compares the first N live passes with NumPy.
+_MT_SHADOW = [int(os.environ.get("INGETRAZO_RAYS_SHADOW", "0"))]
 #: What a native ray pass that could not run stands in for.
 _MT_FAILED = object()
 #: The switch, for measuring and for the tests that compare both.
@@ -1805,9 +1801,9 @@ def _mt_native():
     the first use tries the engine's 24 ways of summing three products
     against each and keeps the one that matches on a fixed sample, then
     holds the whole pass against NumPy on a second sample (grazing, tiny
-    and degenerate triangles, NaN and infinity, one row and many); the
-    first live passes are still answered by NumPy and compared
-    (``_MT_SHADOW``). No mode or any difference: Python for the session,
+    and degenerate triangles, NaN and infinity, one row and many). The
+    diagnostic ``_MT_SHADOW`` also compares live passes. No mode or any
+    difference: Python for the session,
     as :func:`core.snap._native_hits` does."""
     if _MT_NATIVE is not None:
         return _MT_NATIVE or None
@@ -2780,6 +2776,11 @@ def _parse_length_field(field: str):
     return parse_length_field(field)
 
 
+_ALT_KEY_PRESS = QEvent.KeyPress
+_ALT_KEY_RELEASE = QEvent.KeyRelease
+_ALT_MOUSE_PRESS = QEvent.MouseButtonPress
+
+
 class _AltWatch(QObject):
     """Hears Alt at APPLICATION level, without taking it, for the Paint
     tool's eyedropper pointer (@pacaeiro, #47: «press Alt and release it —
@@ -2831,19 +2832,18 @@ class _AltWatch(QObject):
 
     def eventFilter(self, obj, ev) -> bool:
         t = ev.type()
-        if t == QEvent.MouseButtonPress:
-            # Alt+click is a sample of its own, not a tap.
-            self._clean = False
-            return False
-        if t != QEvent.KeyPress and t != QEvent.KeyRelease:
+        if t != _ALT_KEY_PRESS and t != _ALT_KEY_RELEASE:
+            if t == _ALT_MOUSE_PRESS:
+                # Alt+click is a sample of its own, not a tap.
+                self._clean = False
             return False
         if ev.isAutoRepeat():
             return False
         if ev.key() != Qt.Key_Alt:
-            if t == QEvent.KeyPress:
+            if t == _ALT_KEY_PRESS:
                 self._clean = False           # Alt+Tab, Alt+F… is no tap
             return False
-        down = t == QEvent.KeyPress
+        down = t == _ALT_KEY_PRESS
         tap = not down and self._clean
         self._clean = down
         for vp in list(self._viewports):

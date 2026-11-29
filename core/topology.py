@@ -1762,8 +1762,7 @@ def _collinear_overlapping(e1, e2) -> bool:
 
 
 def sweep_tjunctions(mesh, seedkeys=None) -> None:
-    """Split every edge that runs past a vertex belonging to another face, in
-    ONE vectorised pass per round instead of a Python walk per edge.
+    """Split edges at interior vertices found by a 3D box query per round.
 
     ``seedkeys`` (``core.topology._key`` tuples — positions rounded to the weld
     tolerance, NOT ``core.mesh._key``'s integer cells) bound the sweep to an
@@ -1771,182 +1770,88 @@ def sweep_tjunctions(mesh, seedkeys=None) -> None:
     every T-junction the op can have created and none it merely found lying
     around. ``None`` sweeps the whole mesh, which is what a repair pass wants.
 
-    The scalar form was O(splits x E x V) — ``interior_vertex_on`` walked EVERY
-    vertex in Python and the loop restarted from edge zero after each split. On
-    the imported brick barbecue (3054 faces) one pass alone measured 24.8 s
-    (6983 edges x 3993 vertices), and the pass repeats per split: that is the
-    hang Marco hit deleting a few faces inside it, and the same hang the push
-    preview hit before phase 1 was batched. ONE implementation now serves both.
     """
     import numpy as np
+    from core._native import native
     from core.mesh import _STITCH_TOL
+    verts = mesh.vertices
+    if not verts or not mesh.edges:
+        return
+    # The original three-term NumPy dot reduction uses the implementation's
+    # SIMD summation order. Preserve strict endpoint and distance cutoffs.
+    probe = np.array([[1e16, -1e16, 1], [1e16, 1, -1e16], [1, 1e16, -1e16]])
+    sum_order = int(np.argmax(np.einsum("ij,ij->i", probe, np.ones_like(probe))))
+    vpos = np.fromiter((c for v in verts for c in v.position.toTuple()),
+                       dtype=np.float64, count=3 * len(verts)).reshape(-1, 3)
+    vslot = {v: i for i, v in enumerate(verts)}
+    index = native.JunctionIndex(vpos, _STITCH_TOL, sum_order)
     tol2 = _STITCH_TOL * _STITCH_TOL
-    # Cap on candidate pairs materialised at once, so a model-spanning edge
-    # whose slab holds every vertex can't blow memory: edges run in chunks.
-    pair_cap = 1 << 21
-    # ``seedkeys`` are ``core.topology._key`` tuples — the seed positions
-    # rounded to the weld tolerance, so they ARE coordinates and bound the
-    # operation directly. (Not ``core.mesh._key``, whose integer cell indices
-    # would read as positions 10⁴× too small and shrink the scope to nothing.)
-    seed_lo = seed_hi = None
+    scope = None
     if seedkeys:
         skeys = np.array(sorted(seedkeys), dtype=np.float64)
-        seed_lo = skeys.min(axis=0) - _STITCH_TOL
-        seed_hi = skeys.max(axis=0) + _STITCH_TOL
-    while True:
-        verts = mesh.vertices
-        edges = list(mesh.edges)
-        if not verts or not edges:
-            break
-        # Flat passes (the lists of rows were ~3× slower; twice a push).
-        vpos = np.fromiter((c for v in verts for c in v.position.toTuple()),
-                           dtype=np.float64,
-                           count=3 * len(verts)).reshape(-1, 3)
-        vslot = {id(v): i for i, v in enumerate(verts)}
-        ends = np.fromiter((vslot[id(v)] for e in edges for v in (e.v0, e.v1)),
-                           dtype=np.int64, count=2 * len(edges)).reshape(-1, 2)
-        va, vb = vpos[ends[:, 0]], vpos[ends[:, 1]]
-        elo, ehi = np.minimum(va, vb), np.maximum(va, vb)
-        if seed_lo is None:
-            live = np.ones(len(edges), dtype=bool)
-        else:
-            live = ((ehi >= seed_lo).all(axis=1)
-                    & (elo <= seed_hi).all(axis=1))
-        # Degenerate edges never split.
-        seg_all = vb - va
-        live &= np.einsum("ij,ij->i", seg_all, seg_all) > tol2
-        pick = np.flatnonzero(live)
-        if not len(pick):
-            break
-        # Broad phase over the scoped edges: a splitting vertex sits in the
-        # edge's box, so only that slice of the x-sorted vertices is tested.
-        order = np.argsort(vpos[:, 0], kind="stable")
-        xs = vpos[order, 0]
-        lo = np.searchsorted(xs, elo[pick, 0] - _STITCH_TOL, side="left")
-        counts = np.searchsorted(xs, ehi[pick, 0] + _STITCH_TOL,
-                                 side="right") - lo
-        counts = np.maximum(counts, 0)
-        # Lowest-indexed interior vertex per edge — the scalar sweep walked
-        # ``mesh.vertices`` in order, and which vertex splits first must not
-        # depend on the x-sort. ``len(verts)`` is the "none" sentinel so
-        # ``np.minimum.at`` can reduce into it.
-        hit_e, hit_v, hit_t = [], [], []
-        cum = np.cumsum(counts)
-        p0 = 0
-        while p0 < len(pick):
-            base = int(cum[p0] - counts[p0])
-            p1 = max(int(np.searchsorted(cum, base + pair_cap, side="right")),
-                     p0 + 1)
-            block = slice(p0, p1)
-            c = counts[block]
-            total = int(c.sum())
-            p0 = p1
-            if not total:
-                continue
-            eidx = np.repeat(pick[block], c)
-            rank = np.arange(total) - np.repeat(np.cumsum(c) - c, c)
-            vidx = order[np.repeat(lo[block], c) + rank]
-            keep = (vidx != ends[eidx, 0]) & (vidx != ends[eidx, 1])
-            # Narrow the x-slab down the other two axes before projecting.
-            # One axis at a time on 1-D gathers is far cheaper than pulling
-            # the (N, 3) vertex/edge rows the projection needs, and on a dense
-            # model it is what keeps the slab's false positives off that step.
-            for ax in (1, 2):
-                if not keep.any():
-                    break
-                on = eidx[keep]
-                coord = vpos[vidx[keep], ax]
-                keep[keep] = ((coord >= elo[on, ax] - _STITCH_TOL)
-                              & (coord <= ehi[on, ax] + _STITCH_TOL))
-            if not keep.any():
-                continue
-            eidx, vidx = eidx[keep], vidx[keep]
-            seg = seg_all[eidx]
-            rel = vpos[vidx] - va[eidx]
-            l2 = np.einsum("ij,ij->i", seg, seg)
-            t = np.einsum("ij,ij->i", rel, seg) / l2
-            tol_t = _STITCH_TOL / np.sqrt(l2)
-            ok = (t > tol_t) & (t < 1.0 - tol_t)
-            d = rel - seg * t[:, None]
-            ok &= np.einsum("ij,ij->i", d, d) < tol2
-            if ok.any():
-                hit_e.append(eidx[ok])
-                hit_v.append(vidx[ok])
-                hit_t.append(t[ok])
-        if not hit_e:
-            break
-        he = np.concatenate(hit_e)
-        hv = np.concatenate(hit_v)
-        ht = np.concatenate(hit_t)
-        # Split each edge at ALL the vertices lying on it in this one round,
-        # walking from its first end. One split per edge per round made a
-        # long edge run past N vertices (a stair stringer's edge beside a
-        # finely triangulated tread line) cost N full rounds — the arrays
-        # rebuilt each time — which hung the import of real stair models.
-        # Sorting by edge then by position along it keeps the order
-        # deterministic; each split hands back the far sub-edge, which is
-        # where the next vertex lies.
-        o = np.lexsort((hv, ht, he))
-        he, hv, ht = he[o], hv[o], ht[o]
-        work = []
+        scope = ((skeys.min(axis=0) - _STITCH_TOL).tolist(),
+                 (skeys.max(axis=0) + _STITCH_TOL).tolist())
 
-        def split_chain(e, vis):
-            last = None
-            for vi in vis:
-                if vi == last:
-                    continue             # the same vertex reached twice
-                if e not in e.v0.edges:
-                    break                # already split by another chain
-                rec = mesh.split_edge_at(e, verts[vi])
-                for k in ("e0", "e1"):
-                    if rec[k + "_new"]:
-                        work.append(rec[k])
-                e, last = rec["e1"], vi
+    detached = set()
+    edges = list(mesh.edges)
 
-        cur, run = None, []
-        for i in range(len(he)):
-            ei = int(he[i])
-            if ei != cur:
-                if run:
-                    split_chain(edges[cur], run)
-                cur, run = ei, []
-            run.append(int(hv[i]))
-        if run:
-            split_chain(edges[cur], run)
-        # A split moves the edge's line by up to the weld tolerance, which can
-        # bring the next vertex of a nearly straight chain (a stringer edge
-        # beside its tread lines) within reach of the new sub-edge. Check the
-        # new sub-edges against the vertices right away — one small vectorised
-        # test each — instead of paying a whole round (every array rebuilt)
-        # per vertex of the chain. Vertices are never added, so ``vpos`` and
-        # ``vslot`` stay valid.
-        guard = 0
-        while work and guard < 100000:
-            guard += 1
-            e = work.pop()
-            if e not in e.v0.edges:
-                continue                 # split again since: not an edge any more
-            ia, ib = vslot.get(id(e.v0)), vslot.get(id(e.v1))
-            if ia is None or ib is None:
-                continue
-            a, b = vpos[ia], vpos[ib]
-            seg = b - a
-            l2 = float(seg @ seg)
-            if l2 <= tol2:
-                continue
-            lo3, hi3 = np.minimum(a, b) - _STITCH_TOL, np.maximum(a, b) + _STITCH_TOL
-            cand = np.flatnonzero(((vpos >= lo3) & (vpos <= hi3)).all(axis=1))
-            cand = cand[(cand != ia) & (cand != ib)]
-            if not len(cand):
-                continue
-            rel = vpos[cand] - a
-            t = rel @ seg / l2
-            tol_t = _STITCH_TOL / np.sqrt(l2)
-            d = rel - np.outer(t, seg)
-            ok = (t > tol_t) & (t < 1.0 - tol_t) & (np.einsum("ij,ij->i", d, d) < tol2)
-            if ok.any():
-                sel = np.lexsort((cand[ok], t[ok]))
-                split_chain(e, [int(c) for c in cand[ok][sel]])
+    def split_chain(edge, vertices):
+        for vi in vertices:
+            if edge not in edge.v0.edges:
+                break  # a preceding chain has already split this edge
+            rec = mesh.split_edge_at(edge, verts[vi], _detached=detached)
+            for k in ("e0", "e1"):
+                if rec[k + "_new"]:
+                    created.append(rec[k])
+                    work.append(rec[k])
+            edge = rec["e1"]
+
+    try:
+        while edges:
+            ends = np.fromiter((i for e in edges for i in (vslot[e.v0], vslot[e.v1])),
+                               dtype=np.uintp, count=2 * len(edges)).reshape(-1, 2)
+            chains = index.scan(ends, scope)
+            if not chains:
+                break
+            created, work = [], []
+            for ei, vertices in chains:
+                split_chain(edges[ei], vertices)
+            # A slightly bent chain can bring another vertex into range when
+            # its line moves. Process new edges in their original LIFO order.
+            guard = 0
+            while work and guard < 100000:
+                guard += 1
+                edge = work.pop()
+                if edge not in edge.v0.edges:
+                    continue
+                ia, ib = vslot[edge.v0], vslot[edge.v1]
+                cand = index.candidates(ia, ib)
+                if not cand:
+                    continue
+                a, b = vpos[ia], vpos[ib]
+                seg = b - a
+                l2 = float(seg @ seg)
+                if l2 <= tol2:
+                    continue
+                # Keep BLAS's row order and arithmetic for this local check.
+                # The native index supplies just its sorted, non-endpoint rows.
+                cand = np.asarray(cand, dtype=np.intp)
+                rel = vpos[cand] - a
+                t = rel @ seg / l2
+                tol_t = _STITCH_TOL / np.sqrt(l2)
+                d = rel - np.outer(t, seg)
+                ok = ((t > tol_t) & (t < 1.0 - tol_t)
+                      & (np.einsum("ij,ij->i", d, d) < tol2))
+                if ok.any():
+                    sel = np.lexsort((cand[ok], t[ok]))
+                    split_chain(edge, cand[ok][sel].tolist())
+            # All round-start edges with hits have been split or detached.
+            # The vertex set is fixed, so only newly created edges can need
+            # another bulk check. They are already in mesh append order.
+            edges = [e for e in created if e not in detached]
+    finally:
+        if detached:
+            mesh.edges[:] = [e for e in mesh.edges if e not in detached]
 
 
 def resolve_tjunctions(mesh, max_iter: int = 1000) -> None:
@@ -2380,24 +2285,26 @@ def _heal_partners(N, A, LO, HI) -> dict:
     box lies inside its own — the only ones that can be lying on top of it.
     Faces with none are left out.
 
-    The same test, asked for a block of faces at a time: asked face by
-    face it was four array passes over the whole model per face, and with
-    2000 faces that alone was a fifth of a second after every stroke."""
+    The native box search excludes distant faces before the containment
+    and normal tests."""
     import numpy as np
+    from core._native import native
     out: dict = {}
     n = len(A)
+    lower, upper = LO - _BOX_PAD, HI + _BOX_PAD
     for start in range(0, n, 512):
         rows = slice(start, min(start + 512, n))
-        # Parallel and smaller first: few pairs pass, and only those have
-        # their boxes compared.
-        ii, jj = np.nonzero((np.abs(N[rows] @ N.T) > 0.999)
-                            & (A[None, :] < A[rows, None]))
+        ii, jj = native.touching_boxes(lower[rows], upper[rows], LO, HI, False, 0.0)
+        gi = ii + start
+        ok = ((A[jj] < A[gi])
+              & (LO[jj] >= lower[gi]).all(axis=1)
+              & (HI[jj] <= upper[gi]).all(axis=1))
+        ii, jj = ii[ok], jj[ok]
         if not len(ii):
             continue
-        gi = ii + start
-        ok = ((LO[jj] >= LO[gi] - _BOX_PAD).all(axis=1)
-              & (HI[jj] <= HI[gi] + _BOX_PAD).all(axis=1))
-        gi, jj = gi[ok], jj[ok]
+        # Keep the same matmul shape at the strict parallel cutoff.
+        ok = np.abs((N[rows] @ N.T)[ii, jj]) > 0.999
+        gi, jj = ii[ok] + start, jj[ok]
         if not len(gi):
             continue
         cuts = np.flatnonzero(np.diff(gi)) + 1
@@ -2406,18 +2313,30 @@ def _heal_partners(N, A, LO, HI) -> dict:
     return out
 
 
-def _outer_boxes(faces):
-    """``(lo, hi)``: per face, the bounding box of its outer loop."""
+def _heal_geometry(faces):
+    """Read outer loops once for overlap checks and subsequent winding."""
+    from itertools import chain
+
     import numpy as np
-    if not faces:
-        return np.empty((0, 3)), np.empty((0, 3))
-    lo = np.empty((len(faces), 3))
-    hi = np.empty((len(faces), 3))
-    for i, f in enumerate(faces):
-        pts = np.array([(v.x(), v.y(), v.z()) for v in f.vertices])
-        lo[i] = pts.min(axis=0)
-        hi[i] = pts.max(axis=0)
-    return lo, hi
+    from core._native import native, qt_hypot
+
+    loops = [tuple(v.position.toTuple() for v in f.loop) for f in faces]
+    starts = [0]
+    for loop in loops:
+        starts.append(starts[-1] + len(loop))
+    coords = np.fromiter(chain.from_iterable(chain.from_iterable(loops)),
+                         dtype=np.float32, count=3 * starts[-1]).reshape(-1, 3)
+    hypot = qt_hypot()
+    normals, areas, lower, upper = native.heal_face_geometry(coords, starts, hypot)
+    if hypot is None:
+        # On a build with different QVector3D arithmetic, Qt finishes the
+        # lengths and division. Newell and the bounds still come from Rust.
+        for i, coords in enumerate(normals.tolist()):
+            n = QVector3D(*coords)
+            length = n.length()
+            areas[i] = 0.5 * length
+            normals[i] = (0.0, 0.0, 1.0) if length < 1e-9 else (n / length).toTuple()
+    return normals, areas, lower, upper, loops
 
 
 def heal_overlapping_faces(mesh, coverage: float = 0.5, partial=None,
@@ -2475,7 +2394,7 @@ def heal_overlapping_faces(mesh, coverage: float = 0.5, partial=None,
 
     # 1. Dedupe nested holes by rebuilding the face with the outermost holes.
     for face in list(mesh.faces):
-        if len(face.holes) < 2:
+        if len(face.hole_loops) < 2:
             continue
         keep = _maximal_holes(face.holes)
         if len(keep) != len(face.holes):
@@ -2495,10 +2414,7 @@ def heal_overlapping_faces(mesh, coverage: float = 0.5, partial=None,
     # cached id can be reused under us.
     import numpy as np
     snap = list(mesh.faces)
-    N = np.array([[(n := f.normal()).x(), n.y(), n.z()] for f in snap],
-                 dtype=np.float64) if snap else np.empty((0, 3))
-    A = np.array([f.area() for f in snap], dtype=np.float64)
-    LO, HI = _outer_boxes(snap)
+    N, A, LO, HI, outer = _heal_geometry(snap)
     gone: set = set()
     partners = _heal_partners(N, A, LO, HI)
     for i, face in enumerate(snap):
@@ -2533,18 +2449,13 @@ def heal_overlapping_faces(mesh, coverage: float = 0.5, partial=None,
     #    they no longer overlap. The small face fills that hole.
     if partial:
         from collections import defaultdict
-        # Rebuilt for THIS pass: pass 2 removed faces and the earlier passes
-        # may have rebuilt some, so the pass-2 caches no longer cover the
-        # mesh. Same reason as there — the sweep is O(F^2).
-        snap3 = list(mesh.faces)
-        N3 = np.array([[(n := f.normal()).x(), n.y(), n.z()] for f in snap3],
-                      dtype=np.float64) if snap3 else np.empty((0, 3))
-        A3 = np.array([f.area() for f in snap3], dtype=np.float64)
-        LO3, HI3 = _outer_boxes(snap3)
+        # The redundant-face pass only removes faces. The surviving geometry
+        # and its order are still the ones read above.
+        rows = [i for i, f in enumerate(snap) if id(f) not in gone]
+        snap3 = [snap[i] for i in rows]
+        N3, A3, LO3, HI3 = N[rows], A[rows], LO[rows], HI[rows]
         punch: dict = defaultdict(list)
         for i3, face in enumerate(snap3):
-            if id(face) in gone:
-                continue
             # Guaranteed-interior probes: triangle centroids. A concave face's
             # polygon centroid can fall OUTSIDE itself (an L around a circular
             # sector lands inside the sector) and used to punch a bogus hole in
@@ -2589,7 +2500,7 @@ def heal_overlapping_faces(mesh, coverage: float = 0.5, partial=None,
     #    re-mark interior partitions). No-op on open meshes.
     if not flat:
         from core.orient import orient_outward
-        orient_outward(mesh)
+        orient_outward(mesh, _outer_loops=dict(zip(snap, outer, strict=True)))
     return removed
 
 

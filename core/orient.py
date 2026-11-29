@@ -23,9 +23,10 @@ open sheets have no inside/outside, so the entry points no-op on them.
 """
 from __future__ import annotations
 
-import math
 import random
+import sys
 import weakref
+from itertools import chain
 from typing import Optional
 
 from PySide6.QtGui import QVector3D
@@ -44,7 +45,7 @@ _T_MIN = 1e-6
 # at 4 m deviated by ±0.32 m, so most rays missed it and the vote read "no
 # material" by seed luck. 3e-4 keeps the deviation ~2 cm even 60 m out while
 # still dodging exact edge/vertex grazes of human-valued coordinates.
-_RAYS = 7
+_RAY_DRAWS = range(12)
 _JITTER = 3e-4
 
 
@@ -91,16 +92,76 @@ def _basis(n: QVector3D) -> tuple[QVector3D, QVector3D]:
 _TRI_MEMO: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 
 
-def _face_shape(face) -> tuple:
+class _FaceTriangles:
+    """Ordered triangle coordinates for parity, with Qt vectors read on demand."""
+
+    __slots__ = ("xyz", "probe")
+
+    def __init__(self, xyz, probe) -> None:
+        self.xyz = xyz
+        self.probe = probe
+
+    def __len__(self) -> int:
+        return len(self.xyz)
+
+    def __iter__(self):
+        for a, b, c in self.xyz.tolist():
+            yield QVector3D(*a), QVector3D(*b), QVector3D(*c)
+
+
+def _face_shape(face, outer=None) -> tuple:
     """Everything a face's triangulation is made from: where each corner of
     its loop and of its holes is, in order."""
-    return (tuple(v.position.toTuple() for v in face.loop),
+    if outer is None:
+        outer = tuple(v.position.toTuple() for v in face.loop)
+    return (outer,
             tuple(tuple(v.position.toTuple() for v in h)
                   for h in face.hole_loops))
 
 
-def _face_triangles(mesh, only=None) -> dict:
-    """Triangulate every face once. Returns ``{face: [Triangle, …]}`` in world
+def _triangulate_batch(shapes):
+    """Triangulate changed faces from geometry already read for the memo."""
+    import numpy as np
+    from core._native import native, qt_hypot
+
+    points, ring_starts, face_starts = [], [0], [0]
+    for outer, holes in shapes.values():
+        for ring in (outer, *holes):
+            points.extend(ring)
+            ring_starts.append(len(points))
+        face_starts.append(len(ring_starts) - 1)
+    coords = np.fromiter(chain.from_iterable(points), dtype=np.float32,
+                         count=3 * len(points)).reshape(-1, 3)
+    hypot = qt_hypot()
+    projection = None
+    if hypot is None:
+        # Qt can supply the exact plane projection on builds with different
+        # QVector3D arithmetic. The same Rust triangulation consumes it.
+        from core.triangulate import plane_axes
+        projected = []
+        for face in shapes:
+            u, v = plane_axes(face.normal())
+            origin = face.loop[0].position if face.loop else QVector3D()
+            for ring in (face.loop, *face.hole_loops):
+                for vertex in ring:
+                    rel = vertex.position - origin
+                    projected.append((QVector3D.dotProduct(rel, u),
+                                      QVector3D.dotProduct(rel, v)))
+        projection = np.asarray(projected, dtype=np.float64).reshape(-1, 2)
+    indices, counts, probes = native.triangulate_faces(
+        coords, ring_starts, face_starts, sys.version_info >= (3, 12), hypot, projection)
+    xyz = coords[indices]
+    start = 0
+    for count, probe in zip(counts.tolist(), probes, strict=True):
+        end = start + count
+        # A cached face keeps only its own triangles, even if its batch had
+        # thousands of other faces that have since been edited or deleted.
+        yield _FaceTriangles(xyz[start:end].copy(), probe)
+        start = end
+
+
+def _face_triangles(mesh, only=None, outer_loops=None) -> dict:
+    """Triangulate every face once. Returns each face's ordered triangles in world
     space (holes included via the face's own earcut triangulation) — of the
     faces in ``only`` alone when given, in mesh order.
 
@@ -112,19 +173,20 @@ def _face_triangles(mesh, only=None) -> dict:
         memo = _TRI_MEMO.setdefault(mesh, {})
     except TypeError:               # a stand-in mesh nothing can refer to
         memo = {}
-    tris: dict = {}
     kept: dict = {}
+    changed: dict = {}
+    known_outer = {} if outer_loops is None else outer_loops
     for f in mesh.faces:
         if only is not None and f not in only:
             continue
-        shape = _face_shape(f)
+        shape = _face_shape(f, known_outer.get(f))
         known = memo.get(f)
-        if known is not None and known[0] == shape:
-            t = known[1]
-        else:
-            t = f.triangulate()
-        tris[f] = t
-        kept[f] = (shape, t)
+        if known is None or known[0] != shape:
+            changed[f] = shape
+        kept[f] = known
+    if changed:
+        for (f, shape), triangles in zip(changed.items(), _triangulate_batch(changed), strict=True):
+            kept[f] = (shape, triangles)
     if only is None:
         memo.clear()
     else:
@@ -132,7 +194,7 @@ def _face_triangles(mesh, only=None) -> dict:
         for f in memo.keys() - set(mesh.faces):
             del memo[f]
     memo.update(kept)
-    return tris
+    return {f: triangles for f, (_shape, triangles) in kept.items()}
 
 
 #: Faces of a shell asked by ray before the whole shell is taken at their
@@ -162,33 +224,16 @@ def _coherent_shells(faces, comp_of: dict) -> set:
 
     Such a skin has no partitions (a partition's edges carry three faces)
     and its faces cannot disagree: all of them look out, or all look in."""
-    uses: dict = {}
+    from core._native import native
+
+    loops = []
     for f in faces:
         c = comp_of[f]
-        for k, loop in enumerate((f.loop, *f.hole_loops)):
-            n = len(loop)
-            # A face keeps its material on the left of its loop and on the
-            # right of a hole wound the same way round: such a hole is read
-            # backwards, and then the two loops speak the same language.
-            turn = -1 if k and _winds_like(loop, f) else 1
-            prev = id(loop[-1]) if n else 0
-            for i in range(n):
-                cur = id(loop[i])
-                if prev < cur:
-                    key, way = (c, prev, cur), turn
-                else:
-                    key, way = (c, cur, prev), -turn
-                seen = uses.get(key)
-                # (times walked, net direction): two walks, one each way,
-                # read (2, 0).
-                uses[key] = ((1, way) if seen is None
-                             else (seen[0] + 1, seen[1] + way))
-                prev = cur
-    good = set(comp_of.values())
-    for key, walked in uses.items():
-        if walked != (2, 0):
-            good.discard(key[0])
-    return good
+        loops.append((c, False, list(map(id, f.loop))))
+        # Same-wound holes put material on the opposite side of their walk.
+        for hole in f.hole_loops:
+            loops.append((c, _winds_like(hole, f), list(map(id, hole))))
+    return set(comp_of.values()).difference(native.incoherent_shell_components(loops))
 
 
 def _face_components(mesh) -> dict:
@@ -250,139 +295,36 @@ def _component_arrays(mesh):
     component), ``-1`` when none of its faces is in the mesh and ``-2`` when
     it has none.
 
-    The union-find walked in Python, 11 times over the whole 9 674-face
-    group for one push in the Plaza (~45 ms each, night of 19-11): now one
-    pass gathers the face pairs and NumPy hooks and jumps the labels."""
+    The Rust pass labels components and identifies partition candidates
+    from the same edge incidence data."""
     import numpy as np
+
     faces = list(mesh.faces)
     edges = list(mesh.edges)
-    get = {f: i for i, f in enumerate(faces)}.get
-    first_of: list = []
-    pa: list = []
-    pb: list = []
-    add_e, add_a, add_b = first_of.append, pa.append, pb.append
-    for e in edges:
-        fs = e.faces
-        if len(fs) == 2:
-            a, b = get(fs[0]), get(fs[1])
-            if a is not None and b is not None:
-                add_e(a)
-                add_a(a)
-                add_b(b)
-                continue
-        first = -1 if fs else -2
-        for f in fs:
-            j = get(f)
-            if j is None:
-                continue
-            if first < 0:
-                first = j
-            else:
-                add_a(first)
-                add_b(j)
-        add_e(first)
-    lab = np.arange(len(faces), dtype=np.int64)
-    a = np.asarray(pa, dtype=np.int64)
-    b = np.asarray(pb, dtype=np.int64)
-    while len(a):
-        la, lb = lab[a], lab[b]
-        if np.array_equal(la, lb):
-            break
-        # Hook each pair's higher root under its lower one, then jump every
-        # face to its root: labels only fall, so it settles.
-        np.minimum.at(lab, np.maximum(la, lb), np.minimum(la, lb))
-        while True:
-            up = lab[lab]
-            if np.array_equal(up, lab):
-                break
-            lab = up
-    return faces, edges, np.asarray(first_of, dtype=np.int64), lab
+    first, labels, _partitions = _face_incidence(faces, edges, label_components=True)
+    return faces, edges, np.asarray(first, dtype=np.int64), np.asarray(labels, dtype=np.int64)
+
+
+def _face_incidence(faces, edges, *, label_components):
+    from core._native import native
+
+    return native.face_incidence(faces, [e.faces for e in edges], label_components)
 
 
 class _PackedTris:
-    """Triangles flattened to NumPy arrays for batched Möller–Trumbore.
+    """Triangle arrays and the Rust ray index built on first use."""
 
-    ``a``/``e1``/``e2`` are (N, 3) float64 (vertex A and the two edge vectors);
-    ``face_idx`` maps each triangle to its face's index so a query can exclude
-    faces without repacking. The parity primitive used to test each ray against
-    every triangle in pure Python — the O(F²·T) hot loop that froze the app as
-    solids grew; one vectorised pass per ray replaces it."""
-
-    __slots__ = ("a", "e1", "e2", "face_idx", "bvh", "native")
+    __slots__ = ("a", "e1", "e2", "face_idx", "native")
 
     def __init__(self, a, e1, e2, face_idx) -> None:
         self.a, self.e1, self.e2, self.face_idx = a, e1, e2, face_idx
-        self.bvh = None             # _Clusters, built on first use
-        self.native = None          # the Rust engine's copy, ditto
+        self.native = None
 
-
-#: Below this many triangles a ray just tests them all.
-_BVH_MIN_TRIS = 2048
-#: Triangles per cluster of the ray index.
-_BVH_LEAF = 32
-
-
-class _Clusters:
-    """A one-level ray index over a packed triangle set: triangles sorted
-    along a Morton curve of their centroids, cut into clusters of
-    ``_BVH_LEAF`` neighbours, each with a box grown far beyond the ray test's
-    tolerances (barycentric 1e-7, t > 1e-6). A ray keeps only the clusters
-    whose box it crosses; the exact Möller–Trumbore count then runs on those
-    triangles alone — the same count, since every triangle the exact test
-    would accept lies inside its cluster's box. Orienting one 25 797-face
-    component cast ~360 000 rays against every triangle: 3 minutes for one
-    push on the Plaza's terrain (09-10)."""
-
-    def __init__(self, packed: "_PackedTris") -> None:
-        import numpy as np
-        a, e1, e2 = packed.a, packed.e1, packed.e2
-        b, c = a + e1, a + e2
-        lo = np.minimum(np.minimum(a, b), c)
-        hi = np.maximum(np.maximum(a, b), c)
-        cen = (lo + hi) * 0.5
-        span = cen.max(axis=0) - cen.min(axis=0)
-        span[span <= 0] = 1.0
-        q = ((cen - cen.min(axis=0)) / span * 1023).astype(np.int64)
-        code = np.zeros(len(q), dtype=np.int64)
-        for bit in range(10):
-            for axis in range(3):
-                code |= ((q[:, axis] >> bit) & 1) << (3 * bit + axis)
-        order = np.argsort(code, kind="stable")
-        n = len(order)
-        starts = np.arange(0, n, _BVH_LEAF)
-        clo = np.minimum.reduceat(lo[order], starts, axis=0)
-        chi = np.maximum.reduceat(hi[order], starts, axis=0)
-        ext = (chi - clo).max(axis=1, keepdims=True)
-        big = np.maximum(np.abs(clo).max(axis=1, keepdims=True),
-                         np.abs(chi).max(axis=1, keepdims=True))
-        margin = 1e-5 + 1e-6 * big + 1e-5 * ext
-        self.lo, self.hi = clo - margin, chi + margin
-        self.cen = (self.lo + self.hi) * 0.5
-        self.half = np.linalg.norm(self.hi - self.lo, axis=1) * 0.5
-        self.order = order
-        self.counts = np.diff(np.append(starts, n))
-
-    def rows(self, origin, direction, spread: float):
-        """Rows of the triangles in a cluster any ray from ``origin`` within
-        ``spread`` radians of ``direction`` can cross: ONE slab test along
-        ``direction`` against each box grown by how far such a ray can stray
-        before leaving it (spread × the box's farthest distance) — the
-        jittered rays of one parity query differ by < 0.03°."""
-        import numpy as np
-        o = np.asarray(origin, dtype=np.float64)
-        reach = np.linalg.norm(self.cen - o, axis=1) + self.half
-        grow = (spread * reach)[:, None]
-        lo, hi = self.lo - grow, self.hi + grow
-        dv = np.asarray(direction, dtype=np.float64)
-        dv = np.where(np.abs(dv) < 1e-30, 1e-30, dv)
-        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-            inv = 1.0 / dv
-            t1 = (lo - o) * inv
-            t2 = (hi - o) * inv
-            tmin = np.minimum(t1, t2).max(axis=1)
-            tmax = np.maximum(t1, t2).min(axis=1)
-        hit = (tmax >= tmin) & (tmax >= 0.0)
-        return self.order[np.repeat(hit, self.counts)]
+    def rust_index(self):
+        if self.native is None:
+            from core._native import native
+            self.native = native.ParityTris(self.a, self.e1, self.e2, self.face_idx)
+        return self.native
 
 
 def _pack_lists(triangle_lists, face_ids=None) -> _PackedTris:
@@ -398,9 +340,12 @@ def _pack_lists(triangle_lists, face_ids=None) -> _PackedTris:
     if not n:
         return _PackedTris(np.zeros((0, 3)), np.zeros((0, 3)),
                            np.zeros((0, 3)), np.zeros(0, dtype=np.int64))
-    xyz = np.fromiter((c for tlist in lists for tri in tlist for p in tri
-                       for c in p.toTuple()),
-                      dtype=np.float64, count=9 * n).reshape(n, 3, 3)
+    if all(isinstance(t, _FaceTriangles) for t in lists):
+        xyz = np.concatenate([t.xyz for t in lists], dtype=np.float64)
+    else:
+        xyz = np.fromiter((c for tlist in lists for tri in tlist for p in tri
+                           for c in p.toTuple()),
+                          dtype=np.float64, count=9 * n).reshape(n, 3, 3)
     ids = (np.arange(len(lists), dtype=np.int64) if face_ids is None
            else np.asarray(face_ids[:len(lists)], dtype=np.int64))
     idx = np.repeat(ids, sizes)
@@ -408,85 +353,17 @@ def _pack_lists(triangle_lists, face_ids=None) -> _PackedTris:
     return _PackedTris(a, xyz[:, 1] - a, xyz[:, 2] - a, idx)
 
 
-def _cross_rows(a, b):
-    """Row-wise cross product without np.cross's moveaxis overhead.
-    ``a`` is (3,) or (N,3); ``b`` is (N,3)."""
+def _component_triangle_rows(face_components, triangle_components) -> dict:
+    """Triangle row indices in their original order for each component."""
     import numpy as np
-    ax, ay, az = (a[..., 0], a[..., 1], a[..., 2])
-    bx, by, bz = b[:, 0], b[:, 1], b[:, 2]
-    return np.stack((ay * bz - az * by,
-                     az * bx - ax * bz,
-                     ax * by - ay * bx), axis=-1)
 
-
-class _ParityQuery:
-    """One origin, many jittered rays: everything that depends only on the
-    origin (tvec, q, e2·q) is computed once; each ray then costs a couple of
-    vector ops. Same eps/t-min semantics as the scalar Möller–Trumbore."""
-
-    def __init__(self, origin: QVector3D, packed: _PackedTris, mask=None) -> None:
-        import numpy as np
-        self.n = packed.a.shape[0]
-        if self.n == 0:
-            return
-        o = np.asarray(origin.toTuple(), dtype=np.float64)
-        self.e1, self.e2 = packed.e1, packed.e2
-        self.base = np.ones(self.n, dtype=bool) if mask is None else mask
-        self.tvec = o - packed.a
-        self.q = _cross_rows(self.tvec, packed.e1)
-        self.e2q = np.einsum("ij,ij->i", packed.e2, self.q)
-
-    def crossings(self, d: QVector3D) -> int:
-        import numpy as np
-        if self.n == 0:
-            return 0
-        dv = np.array([d.x(), d.y(), d.z()], dtype=np.float64)
-        p = _cross_rows(dv, self.e2)
-        det = np.einsum("ij,ij->i", self.e1, p)
-        ok = (np.abs(det) >= _EPS) & self.base
-        if not ok.any():
-            return 0
-        inv = np.zeros(self.n)
-        inv[ok] = 1.0 / det[ok]
-        u = np.einsum("ij,ij->i", self.tvec, p) * inv
-        ok &= (u >= -_EPS) & (u <= 1.0 + _EPS)
-        v = (self.q @ dv) * inv
-        ok &= (v >= -_EPS) & (u + v <= 1.0 + _EPS)
-        t = self.e2q * inv
-        ok &= t > _T_MIN
-        return int(ok.sum())
-
-    def crossings_many(self, dirs) -> list:
-        """``crossings`` for several rays at once: the same arithmetic,
-        element by element, over a (rays × triangles) block instead of one
-        NumPy pass per ray (tests/test_orient_batched_rays.py checks the
-        counts against ``crossings`` itself)."""
-        import numpy as np
-        r = len(dirs)
-        if self.n == 0 or r == 0:
-            return [0] * r
-        D = np.array([d.toTuple() for d in dirs], dtype=np.float64)
-        ax, ay, az = D[:, 0:1], D[:, 1:2], D[:, 2:3]
-        bx, by, bz = self.e2[:, 0], self.e2[:, 1], self.e2[:, 2]
-        p = np.empty((r, self.n, 3), dtype=np.float64)
-        p[..., 0] = ay * bz - az * by
-        p[..., 1] = az * bx - ax * bz
-        p[..., 2] = ax * by - ay * bx
-        det = np.einsum("ij,rij->ri", self.e1, p)
-        ok = (np.abs(det) >= _EPS) & self.base
-        inv = np.zeros_like(det)
-        np.divide(1.0, det, out=inv, where=ok)
-        u = np.einsum("ij,rij->ri", self.tvec, p)
-        u *= inv
-        ok &= (u >= -_EPS) & (u <= 1.0 + _EPS)
-        v = np.empty_like(inv)
-        for direction, row in zip(D, v):
-            np.matmul(self.q, direction, out=row)
-        v *= inv
-        ok &= (v >= -_EPS) & (u + v <= 1.0 + _EPS)
-        t = self.e2q * inv
-        ok &= t > _T_MIN
-        return [int(c) for c in ok.sum(axis=1)]
+    labels = np.unique(face_components)
+    if len(labels) == 1:
+        return {int(labels[0]): np.arange(len(triangle_components), dtype=np.intp)}
+    order = np.argsort(triangle_components, kind="stable")
+    starts = np.searchsorted(triangle_components[order], labels)
+    ends = np.r_[starts[1:], len(order)]
+    return {int(c): order[a:b] for c, a, b in zip(labels, starts, ends)}
 
 
 def ray_parity_outside(origin: QVector3D, direction: QVector3D,
@@ -506,73 +383,75 @@ def ray_parity_outside(origin: QVector3D, direction: QVector3D,
 
     Pass ``packed`` (+ optional boolean ``mask`` over its triangles) to reuse a
     prebuilt triangle set across many queries; otherwise ``triangle_lists`` is
-    packed on the fly. Either way the crossing count is vectorised.
+    packed on the fly. Rust performs the crossing test and the vote.
     ``skip``: a face index of ``packed`` whose triangles do not count (the
     face asking), on top of ``mask``."""
     if packed is None:
         packed = _pack_lists(triangle_lists)
         mask = None
         skip = None
-    n = direction.normalized()
-    u, v = _basis(n)
-    # The rays first (the same draws from ``rng``, in the same order).
-    rays = []
-    for r in range(_RAYS):
-        if r == 0:
-            d = n
-        else:
-            d = (n
-                 + u * rng.uniform(-_JITTER, _JITTER)
-                 + v * rng.uniform(-_JITTER, _JITTER)).normalized()
-        rays.append(d)
-    from core._native import native
-    if native is not None and packed.a.shape[0]:
-        # The Rust engine: the same exact test over the same triangles,
-        # found through its own ray index.
+    if mask is not None:
         import numpy as np
-        if packed.native is None:
-            packed.native = native.ParityTris(
-                np.ascontiguousarray(packed.a, dtype=np.float64),
-                np.ascontiguousarray(packed.e1, dtype=np.float64),
-                np.ascontiguousarray(packed.e2, dtype=np.float64),
-                np.ascontiguousarray(packed.face_idx, dtype=np.int64))
-        dirs = np.array([d.toTuple() for d in rays], dtype=np.float64)
-        counts = packed.native.crossings(
-            origin.toTuple(), dirs,
-            None if mask is None else np.ascontiguousarray(mask, dtype=bool),
-            None if skip is None else int(skip))
-    else:
-        counts = _python_crossings(origin, n, rays, packed, mask, skip)
-    outside_votes = 0
-    inside_votes = 0
-    for crossings in counts:
-        if crossings % 2 == 0:
-            outside_votes += 1
-        else:
-            inside_votes += 1
-    if outside_votes == inside_votes:
-        return None
-    return outside_votes > inside_votes
+        mask = np.ascontiguousarray(mask, dtype=bool)
+    from core._native import qt_hypot
+
+    index = packed.rust_index()
+    draws = [rng.random() for _ in _RAY_DRAWS]
+    hypot = qt_hypot()
+    if hypot is not None:
+        return index.outside_jittered(origin.toTuple(), direction.toTuple(),
+                                      draws, _JITTER, hypot, mask, skip)
+    return index.outside(origin.toTuple(), _qt_jittered_rays(direction.toTuple(), draws),
+                         mask, skip)
 
 
-def _python_crossings(origin, n, rays, packed, mask, skip) -> list:
-    """Crossing counts of ``rays`` from ``origin`` (NumPy)."""
-    if skip is not None:
-        keep = packed.face_idx != skip
-        mask = keep if mask is None else mask & keep
-    if packed.a.shape[0] >= _BVH_MIN_TRIS:
-        if packed.bvh is None:
-            packed.bvh = _Clusters(packed)
-        # Each jittered ray is within 2·√2·_JITTER of ``n`` (a unit vector
-        # nudged by two perpendicular offsets of at most _JITTER, then
-        # renormalised); the index is asked with three times that.
-        rows = packed.bvh.rows((origin.x(), origin.y(), origin.z()),
-                               (n.x(), n.y(), n.z()), 3.0 * 2.83 * _JITTER)
-        packed = _PackedTris(packed.a[rows], packed.e1[rows],
-                             packed.e2[rows], packed.face_idx[rows])
-        if mask is not None:
-            mask = mask[rows]
-    return _ParityQuery(origin, packed, mask).crossings_many(rays)
+def _qt_jittered_rays(direction, draws):
+    """Supply the ray coordinates when this Qt's vector math differs."""
+    n = QVector3D(*direction).normalized()
+    u, v = _basis(n)
+    offsets = [-_JITTER + (2 * _JITTER) * draw for draw in draws]
+    rays = [n.toTuple()]
+    rays.extend((n + u * offsets[i] + v * offsets[i + 1]).normalized().toTuple()
+                for i in range(0, len(offsets), 2))
+    return rays
+
+
+def _face_side_states(faces, boundary, seed, packed, comp_idx, fidx, all_tris, cache):
+    """One ordered Rust query for a round of the orientation pass."""
+    import numpy as np
+    from core._native import native, qt_hypot
+
+    if not faces:
+        return []
+    index = cache.get("index")
+    if index is None:
+        index = cache["index"] = native.OrientationTris(
+            packed.a, packed.e1, packed.e2, packed.face_idx, comp_idx.tolist())
+        cache["probes"] = {}
+    known = cache["probes"]
+    hypot = qt_hypot()
+    probes = []
+    for face in faces:
+        row = known.get(face)
+        if row is None:
+            tris = all_tris[face]
+            probe = tris.probe if isinstance(tris, _FaceTriangles) else None
+            if probe is not None and (probe[2] or not tris):
+                normal, point, _inside = probe
+            else:
+                normal_vec, point_vec = _face_probe(face, tris)
+                normal = ((0.0, 0.0, 0.0) if hypot is None and normal_vec.length() < 1e-9
+                          else normal_vec.toTuple())
+                point = point_vec.toTuple()
+            row = known[face] = (fidx[face], normal, point)
+        probes.append(row)
+    active = np.zeros(len(fidx), dtype=bool)
+    active[[fidx[f] for f in boundary]] = True
+    # A seeded stream for the whole round. Each side uses twelve doubles,
+    # two 32-bit words per double, and only an inside front takes the second side.
+    words = random.Random(seed).randbytes(len(probes) * len(_RAY_DRAWS) * 2 * 8)
+    return index.classify(probes, active, words, _JITTER, hypot,
+                          _qt_jittered_rays if hypot is None else None)
 
 
 def _face_side_state(face, tris_by_face: dict, rng: random.Random,
@@ -597,26 +476,17 @@ def _face_side_state(face, tris_by_face: dict, rng: random.Random,
     re-triangulating its face — and the one cap holed by sixty cylinders
     is 0.1 s of ear clipping every time."""
     known = probes.get(face) if probes is not None else None
-    if known is not None:
-        n, probe = known
-    else:
-        n = face.normal()
-        probe = None
+    if known is None:
+        known = _face_probe(face, all_tris.get(face) if all_tris is not None else None)
+        if probes is not None:
+            probes[face] = known
+    n, probe = known
     if n.length() < 1e-9:
         return None
     if packed is None:
         others = [t for f, t in tris_by_face.items() if f is not face]
     else:
         others = None
-    # Probe from a point INSIDE the face's solid region. The loop centroid is
-    # wrong for a ring face: it falls in the hole (an annular cap's centroid
-    # sits in the tube's channel), and rays cast from the void misclassify
-    # the cap. The largest triangle's centroid always lies on material.
-    if probe is None:
-        probe = _interior_probe(
-            face, all_tris.get(face) if all_tris is not None else None)
-        if probes is not None:
-            probes[face] = (n, probe)
     # The region just past the probe along the normal being outside is
     # exactly the normal pointing outward.
     ahead = ray_parity_outside(probe, n, others, rng,
@@ -632,45 +502,37 @@ def _face_side_state(face, tris_by_face: dict, rng: random.Random,
     return "interior" if behind is False else None
 
 
-def _interior_probe(face, tris=None) -> QVector3D:
-    """A point on the face's solid material.
+def _face_probe(face, tris=None) -> tuple[QVector3D, QVector3D]:
+    """Compute the face's normal and a point on its solid material."""
+    probe = tris.probe if isinstance(tris, _FaceTriangles) else None
+    if probe is None:
+        from core._native import native, qt_hypot
 
-    For a HOLED face the loop centroid falls in the hole (an annular tube cap
-    probes from the channel void and flips) — use the largest triangle's
-    centroid instead. Hole-free faces keep the plain centroid: the fuzz
-    rule-set is hardened around it, and switching those probes destabilised
-    seeds (prism 151, plan 179, cube 214) for no gain."""
-    if not face.hole_loops:
-        c = face.centroid()
-        if _on_face(face, c):
-            return c
-        # A NON-CONVEX face (an L, a U) can have its vertex average off its
-        # own material — in the notch, where a step's pulled-up square now
-        # stands — and probing from there read a boundary wall and floor as
-        # interior partitions: a closed, correct solid whose volume came out
-        # 2.3 m³ short (issue #94). Only then the largest triangle.
+        hypot = qt_hypot()
+        frame = None
+        if hypot is None:
+            from core.arrangement import plane_basis
+            n = face.normal()
+            u, v = plane_basis(n.normalized())
+            frame = (n.toTuple(), face.centroid().toTuple(), u.toTuple(), v.toTuple())
+        probe = native.orientation_probe(
+            [vertex.position.toTuple() for vertex in face.loop], bool(face.hole_loops),
+            sys.version_info >= (3, 12), hypot, frame)
+    normal, center, inside = probe
+    n = QVector3D(*normal)
+    if inside:
+        return n, QVector3D(*center)
+    # A concave loop's centroid can be in a notch, and an annular face's in
+    # its hole. Use the largest triangle's centroid in those cases.
     if tris is None:
-        tris = face.triangulate()
+        tris = face.triangulate(n)
     if not tris:
-        return face.centroid()
+        return n, QVector3D(*center)
     t0, t1, t2 = max(
         tris,
         key=lambda t: QVector3D.crossProduct(t[1] - t[0],
                                              t[2] - t[0]).lengthSquared())
-    return (t0 + t1 + t2) / 3.0
-
-
-def _on_face(face, p: QVector3D) -> bool:
-    """Whether ``p`` (on the face's plane) lies inside its outer loop."""
-    from core.arrangement import _point_in_polygon, plane_basis
-    n = face.normal()
-    if n.length() < 1e-12:
-        return True
-    u, v = plane_basis(n.normalized())
-    loop = [((q - p).x() * u.x() + (q - p).y() * u.y() + (q - p).z() * u.z(),
-             (q - p).x() * v.x() + (q - p).y() * v.y() + (q - p).z() * v.z())
-            for q in face.vertices]
-    return _point_in_polygon((0.0, 0.0), loop)
+    return n, (t0 + t1 + t2) / 3.0
 
 
 # ---- Public API ------------------------------------------------------------
@@ -744,7 +606,7 @@ def orient_outward_each(mesh, faces, seed: int = 12345) -> list:
     return flipped
 
 
-def orient_outward(mesh, seed: int = 12345, only=None, _ctx=None) -> list:
+def orient_outward(mesh, seed: int = 12345, only=None, _ctx=None, *, _outer_loops=None) -> list:
     """Flip the faces of a closed solid so every boundary normal points
     outward, and mark interior partitions (``face.interior``). Returns the
     faces that were flipped.
@@ -796,7 +658,7 @@ def orient_outward(mesh, seed: int = 12345, only=None, _ctx=None) -> list:
         _flood_components(only, set(mesh.faces), comp_of, 0)
         if not comp_of:
             return []
-    all_tris = _face_triangles(mesh, comp_of)
+    all_tris = _face_triangles(mesh, comp_of, _outer_loops)
     faces = list(all_tris)
     fidx = {f: i for i, f in enumerate(faces)}
     # Pack every triangle once; per-face queries exclude by mask instead of
@@ -806,51 +668,35 @@ def orient_outward(mesh, seed: int = 12345, only=None, _ctx=None) -> list:
     # :func:`_face_components`): slice the packed rows per component up front.
     # A single-component mesh gets exactly one slice — the whole array — so
     # drawn geometry behaves bit-identically to the unsliced pass.
+    # Face winding and the interior mark change only in the affected
+    # components. Whole-mesh calls obtain the labels and partition seeds
+    # in one scan. Scoped calls have labels from their earlier flood.
     if comp_of is None:
-        comp_of = _face_components(mesh)
-    comp_idx = np.asarray([comp_of[f] for f in faces], dtype=np.int64)
-    row_comp = (comp_idx[packed.face_idx] if len(packed.face_idx)
-                else np.zeros(0, dtype=np.int64))
-    comp_rows = {int(c): np.flatnonzero(row_comp == c)
-                 for c in np.unique(comp_idx)}
-    sub = {c: _PackedTris(packed.a[r], packed.e1[r], packed.e2[r],
-                          packed.face_idx[r])
-           for c, r in comp_rows.items()}
-
-    # Faces this call decides. Out-of-scope faces stay in ``boundary`` (so the
-    # in-scope components' masks are built the same way) but are never queried
-    # and never re-marked.
-    if only is None:
         scope = list(mesh.faces)
+        _first, labels, partition_rows = _face_incidence(scope, mesh.edges, label_components=True)
+        comp_of = dict(zip(scope, labels))
     else:
         live_comps = {comp_of[f] for f in only if f in comp_of}
         if not live_comps:
             return []
         scope = [f for f in mesh.faces if comp_of.get(f) in live_comps]
+        _first, _labels, partition_rows = _face_incidence(scope, mesh.edges, label_components=False)
+    comp_idx = np.asarray([comp_of[f] for f in faces], dtype=np.int64)
 
-    # Start with the likely partitions already peeled off: a face whose every
-    # edge is shared by three or more faces (a kept Ctrl-push base standing
-    # on its belt). Two such slabs in a row hide each other otherwise — a
-    # ray from one crosses the other, reads it as a wall of the solid, and
-    # neither is ever taken for interior; the second one was then flipped
-    # and the next push refused («rompería el sólido»). A face peeled here
-    # that is really boundary reads outward/inward in the first round and
-    # goes back, so the fixpoint below still has the last word.
-    touches_manifold = set()
-    edge_count: dict = {}
-    for e in mesh.edges:
-        for f in e.faces:
-            edge_count[f] = edge_count.get(f, 0) + 1
-            if len(e.faces) < 3:
-                touches_manifold.add(f)
-    in_scope = set(scope)
-    seeds = {f for f in in_scope
-             if f in all_tris and edge_count.get(f) and f not in touches_manifold}
+    # Tentatively peel faces bounded only by non-manifold edges. Two
+    # interior slabs in a row can otherwise hide each other from the
+    # parity rays. The fixpoint below brings genuine boundary faces back.
+    seeds = {scope[row] for row in partition_rows if scope[row] in all_tris}
     boundary = {f: t for f, t in all_tris.items() if f not in seeds}
     mesh_closed = is_closed(mesh)
     shells = _coherent_shells(scope, comp_of) if scope else set()
+    sub = {}
+    if shells:
+        comp_rows = _component_triangle_rows(comp_idx, comp_idx[packed.face_idx])
+        sub = {c: _PackedTris(packed.a[r], packed.e1[r], packed.e2[r], packed.face_idx[r])
+               for c, r in comp_rows.items() if c in shells}
     read = dict(comp_of=comp_of, all_tris=all_tris, fidx=fidx,
-                packed=packed, comp_rows=comp_rows, sub=sub, scope=scope,
+                packed=packed, comp_idx=comp_idx, sub=sub, scope=scope, ray_cache={},
                 boundary=boundary, mesh_closed=mesh_closed, shells=shells)
     if _ctx is not None and only is not None and len(only) == 1:
         for f in comp_of:
@@ -859,24 +705,18 @@ def orient_outward(mesh, seed: int = 12345, only=None, _ctx=None) -> list:
 
 
 def _orient_scoped(mesh, seed, only, _ctx, comp_of, all_tris, fidx, packed,
-                   comp_rows, sub, scope, boundary, mesh_closed,
-                   shells) -> list:
+                   comp_idx, sub, scope, boundary, mesh_closed,
+                   shells, ray_cache) -> list:
     """The deciding half of :func:`orient_outward`, from what it read of
     the mesh. ``_ctx`` is emptied as soon as a face is turned: what was
     read no longer holds."""
     import numpy as np
 
-    def _boundary_base(boundary_set):
-        # ONE isin per round — rebuilding the boundary-id array and running
-        # isin over every packed triangle PER FACE repeated identical work
-        # F times per round (imported brick barbecue: the push click hung
-        # for minutes at 195% CPU; SIGUSR1 autopsy pinned np.isin here).
-        ids = np.fromiter((fidx[f] for f in boundary_set), dtype=np.int64,
-                          count=len(boundary_set))
-        base = np.isin(packed.face_idx, ids)
-        return {c: base[r] for c, r in comp_rows.items()}
-
     probes: dict = {}
+
+    def classify(faces):
+        return _face_side_states(faces, boundary, seed, packed, comp_idx, fidx,
+                                 all_tris, ray_cache)
 
     # A closed skin wound one way is decided by a few of its faces, not by
     # every one: its faces can only all look out or all look in, so the
@@ -890,7 +730,7 @@ def _orient_scoped(mesh, seed, only, _ctx, comp_of, all_tris, fidx, packed,
             if comp_of[f] in shells:
                 by_comp.setdefault(comp_of[f], []).append(f)
         asked_first = set(only) if only is not None else set()
-        all_true = {c: np.ones(len(comp_rows[c]), dtype=bool) for c in by_comp}
+        all_true = {c: np.ones(len(sub[c].face_idx), dtype=bool) for c in by_comp}
         decided = set()
         for c, members in by_comp.items():
             verdict = _shell_verdict(
@@ -916,16 +756,9 @@ def _orient_scoped(mesh, seed, only, _ctx, comp_of, all_tris, fidx, packed,
 
     to_flip = None
     for _ in range(4):
-        rng = random.Random(seed)
-        base_by_comp = _boundary_base(set(boundary))
         interior_now = set()
         inward_now = []
-        for f in scope:
-            c = comp_of[f]
-            sp = sub[c]
-            state = _face_side_state(
-                f, boundary, rng, packed=sp, mask=base_by_comp[c],
-                skip=fidx[f], probes=probes, all_tris=all_tris)
+        for f, state in zip(scope, classify(scope), strict=True):
             if state == "interior":
                 interior_now.add(f)
             elif state == "inward":
@@ -978,17 +811,9 @@ def _orient_scoped(mesh, seed, only, _ctx, comp_of, all_tris, fidx, packed,
         if not scope:
             return shell_flips
     if to_flip is None:
-        rng = random.Random(seed)
-        base_by_comp = _boundary_base(set(boundary))
-        to_flip = []
-        for f in scope:
-            if f not in boundary:
-                continue
-            c = comp_of[f]
-            if _face_side_state(f, boundary, rng, packed=sub[c],
-                                mask=base_by_comp[c], skip=fidx[f],
-                                probes=probes, all_tris=all_tris) == "inward":
-                to_flip.append(f)
+        faces = [f for f in scope if f in boundary]
+        to_flip = [f for f, state in zip(faces, classify(faces), strict=True)
+                   if state == "inward"]
     # Through an open mesh (the scoped path above) the flips are checked
     # before they stay: a solid whose shared edges disagree MORE after the
     # flips than before was misread by the parity rays, and keeps the

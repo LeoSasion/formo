@@ -52,6 +52,33 @@ def _ring_area(ring) -> float:
 
 # ---- section_loops ---------------------------------------------------------
 
+def test_section_arrays_keep_first_seen_layer_order_and_soft_normals():
+    from core.hlr import _clip_to_planes
+
+    tris = np.array([
+        [[0., 0., 1.], [1., 0., 1.], [0., 0., 2.]],
+        [[4., 0., -1.], [5., 0., -1.], [4., 0., 1.]],
+        [[8., 0., -1.], [9., 0., -1.], [8., 0., 1.]],
+    ])
+    hard = tris[:, [0, 2]]
+    soft = hard + [0., 1., 0.]
+    normals = np.array([[[1., 0., 0.], [0., 1., 0.]],
+                        [[0., 1., 0.], [0., 0., 1.]],
+                        [[0., 0., 1.], [np.nan, np.nan, np.nan]]])
+    tags = ["A", "B", "A"]
+    plane = SectionPlane(V(0, 0, 0), V(0, 0, 1))
+
+    geometry, (hard_tags, soft_tags), chords, cut_tags = _clip_to_planes(
+        (tris, hard, soft, normals), [plane], (tags, tags, tags))
+
+    kept, hard, soft, kept_normals = geometry
+    assert kept[:, 0, 0].tolist() == [8., 8., 4., 4.]
+    assert chords[:, 0, 0].tolist() == [8.5, 4.5]
+    assert hard_tags.tolist() == soft_tags.tolist() == cut_tags.tolist() == ["A", "B"]
+    assert hard[:, 1, 2].tolist() == soft[:, 1, 2].tolist() == [0., 0.]
+    np.testing.assert_array_equal(kept_normals, normals[[2, 1]])
+
+
 def test_section_loops_close_the_ring_of_a_cut_solid():
     from core.hlr import clip_to_section, collect_geometry
     scene = Scene()
@@ -83,12 +110,29 @@ def test_section_loops_keep_a_hollow_wall_hollow_and_skip_open_chains():
     assert areas == pytest.approx([4.0, 16.0])              # two rings, no chain
 
 
+def test_section_loops_keep_walk_order_and_source_chord_rows():
+    a, b, c, d = (0., 0., 0.), (2., 0., 0.), (2., 2., 0.), (0., 2., 0.)
+    e, f, g = (4., 0., 0.), (5., 0., 0.), (4., 1., 0.)
+    chords = [(a, b), (c, b), (b, b), (d, c), (a, d), (b, (3., 0., 0.)),
+              (f, e), (e, g), (g, f)]
+    members = []
+    rings = section_loops(chords, members=members)
+
+    assert members == [[0, 1, 3, 4], [6, 7, 8]]
+    np.testing.assert_array_equal(rings[0], [a, b, c, d])
+    np.testing.assert_array_equal(rings[1], [f, e, g])
+
+
 # ---- line classes -------------------------------------------------------------
 
-def test_soft_edges_share_normals_without_changing_winding(monkeypatch):
+@pytest.mark.parametrize("qt_projection", [False, True])
+def test_soft_edges_share_normals_without_changing_winding(monkeypatch, qt_projection):
+    from core import _native
     from core.hlr import collect_geometry
     from core.mesh import Face
 
+    if qt_projection:
+        monkeypatch.setattr(_native, "qt_hypot", lambda: None)
     scene = Scene()
     p, q, r = V(0, 0, 0), V(1, 0, 0), V(0, 1, 0)
     scene.mesh.add_face([p, q, V(0, -1, 1)])
@@ -111,7 +155,7 @@ def test_soft_edges_share_normals_without_changing_winding(monkeypatch):
     assert len(soft) == 2
     assert soft[0][3] == (0.0, 0.0, -1.0)
     assert soft[1][2] == (0.0, 0.0, 1.0)
-    assert len(calls) == 2  # One triangulation and one shared soft-edge normal.
+    assert len(calls) <= 1  # The batch shares one normal across both edges.
 
 
 def test_a_cut_box_from_above_draws_cut_lines_and_fills_the_ring():

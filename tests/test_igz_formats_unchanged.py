@@ -14,6 +14,10 @@ uid a pre-uid group now derives from it instead of a fresh random one
 (#1236, so IFC GlobalIds stay stable across opens), and the five fog
 fields a non-default display style now writes (#1139).
 
+The example fingerprints use FORMO main at fa59dd2e. Its legacy IFC
+namespace seed changes the stored namespace and the derived group IDs.
+The optimized writer produces the same files as that FORMO baseline.
+
 A plain-JSON document is fingerprinted byte for byte. A ZIP container by
 its members — name, compression method, timestamp and uncompressed bytes —
 so the fingerprint holds on any zlib build (a different deflate library
@@ -48,17 +52,12 @@ SCENE_FINGERPRINTS = {
     "format3": "dbd3015084bf45dee3548f6e687e05057b1d5635c27ddcaa44eab5fc8d9a1799",
 }
 EXAMPLE_FINGERPRINTS = {
-    "arco-yanque.igz": "618fe8eed2a53e39f0eb9826fa7f9a4237a296048f2f117c906a3732d68219a2",
-    "banca-pergola-yanque.igz": "0794d9b73bbe9b6654340927068cb85c2561c1363c014029f1f1b5c3526472ca",
-    # Re-recorded on the 0.6.3 base (n63-tanda-e, c511b2e7) when PR #1494
-    # was merged: that example has a legend, and 0.6.3 writes a legend's
-    # new optional fields (editable rows, a background) — added with
-    # defaults, an older file opens the same. The PR's writer gives the
-    # same document as that base, which is what this test guards.
-    "capas-prueba.igz": "9d1e0b1828801a4863dfc57e94161367f7d3a7c0e800d5cc81772b0c1730013e",
-    "luminaria-solar-yanque.igz": "06479e076ed3cab8f9a97c40b6d963b093eb397dba413030087657728f521e99",
-    "pestanas-prueba.igz": "5fe020d57bc410ebadfe34ec4db91e75d248753e28d89707a79df65550fd39b6",
-    "pileta-fuente-yanque.igz": "4fa5286c8afe2d14882c68c82a6e6030b0b3618a73093f9fdbab12ae58ed21c9",
+    "arco-yanque.igz": "00ab649ed088261b2025efec9162cc9d26d55a5382dca3e39714920f39a1b857",
+    "banca-pergola-yanque.igz": "e4bb8b1bbeba3dea9434a355a5af9fdb575ab9db904e2267ca548e2ec07971ab",
+    "capas-prueba.igz": "cacef2c793be80fc1603264f940bf9b01af27a792e9322723af52176db7f54b7",
+    "luminaria-solar-yanque.igz": "990b3e5f2e8e99c2346a95549eda04839dde95aa4dc7cb4ad83c749173083fed",
+    "pestanas-prueba.igz": "83fbdd6a4b475c0b964c694937989f699f286cd9f0051fbb3e5a3f087bf8a0d2",
+    "pileta-fuente-yanque.igz": "03ea235afadfe37b8c25a427d7981b03e1254d7e852479f8eb83544644c09f21",
 }
 
 

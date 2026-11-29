@@ -316,18 +316,21 @@ def save_stl(scene, path, unit: str = "m") -> None:
     """Write the scene as a binary STL to ``path``, its coordinates in
     ``unit`` (a key of ``STL_UNITS``). The model is in metres; a slicer reads
     an STL as millimetres, so a metre file came in 1000x too small (#513)."""
+    import numpy as np
+
+    from core._native import native, qt_hypot
+
     scale = 1.0 / STL_UNITS[unit]
     tris = list(iter_triangles(scene))
+    hypot = qt_hypot()
     with open(Path(path), "wb") as f:
         f.write("FORMO · 方墨 STL export".encode("utf-8").ljust(80, b"\x00"))  # 80-byte header
         f.write(struct.pack("<I", len(tris)))
-        for a, b, c in tris:
-            n = _normal(a, b, c)    # unit length: the scale leaves it alone
-            f.write(struct.pack(
-                "<12fH",
-                n.x(), n.y(), n.z(),
-                *_scaled_point((a.x(), a.y(), a.z()), scale),
-                *_scaled_point((b.x(), b.y(), b.z()), scale),
-                *_scaled_point((c.x(), c.y(), c.z()), scale),
-                0,  # attribute byte count
-            ))
+        for start in range(0, len(tris), _BATCH_SIZE):
+            batch = tris[start:start + _BATCH_SIZE]
+            points = np.fromiter((c for tri in batch for p in tri for c in p.toTuple()),
+                                 dtype=np.float32, count=9 * len(batch)).reshape(-1, 3, 3)
+            normals = None
+            if hypot is None:
+                normals = np.asarray([_normal(*tri).toTuple() for tri in batch], dtype=np.float32)
+            f.write(native.binary_facets(points, scale, hypot, normals))

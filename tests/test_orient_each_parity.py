@@ -243,9 +243,9 @@ def reads(monkeypatch):
     calls = []
     real = orient_mod._face_triangles
 
-    def counting(mesh, only=None):
+    def counting(mesh, only=None, outer_loops=None):
         calls.append(None)
-        return real(mesh, only)
+        return real(mesh, only, outer_loops)
     monkeypatch.setattr(orient_mod, "_face_triangles", counting)
     return calls
 
@@ -291,10 +291,10 @@ def test_stable_boundary_reuses_face_votes(monkeypatch):
     inward = mesh.faces[3]
     queried = []
 
-    def classify(face, *_args, **_kwargs):
-        queried.append(face)
-        return "inward" if face is inward else "outward"
+    def classify(faces, *_args, **_kwargs):
+        queried.extend(faces)
+        return ["inward" if face is inward else "outward" for face in faces]
 
-    monkeypatch.setattr(orient_mod, "_face_side_state", classify)
+    monkeypatch.setattr(orient_mod, "_face_side_states", classify)
     assert orient_outward(mesh) == [inward]
     assert queried == mesh.faces

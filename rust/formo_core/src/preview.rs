@@ -149,17 +149,18 @@ pub fn bake(faces: &[PFace], mats: &[Mat], light: V3, h: Hypot) -> Option<Baked>
     for f in faces {
         let outer: &[u32] = &f.rings[0];
         let nrm = face_normal(&f.pos, outer, h);
-        let tris = if outer.len() < 3 {
-            Vec::new()
+        let tris = if f.rings.len() == 1 {
+            triangles(&f.pos, &[outer], nrm, h)
         } else {
             let rings: Vec<&[u32]> = f.rings.iter().map(|r| r.as_slice()).collect();
             triangles(&f.pos, &rings, nrm, h)
         };
+        let tris = tris.as_slice();
         let shade = shade_factor(nrm, light, h)?;
         match mats[f.mat] {
             Mat::Color => {
                 let start = (out.color.len() / 3) as u32;
-                for t in &tris {
+                for t in tris {
                     for &i in t {
                         let p = f.pos[i as usize];
                         out.color.extend_from_slice(&[p.0, p.1, p.2]);
@@ -178,7 +179,7 @@ pub fn bake(faces: &[PFace], mats: &[Mat], light: V3, h: Hypot) -> Option<Baked>
                 };
                 let (gu, cu, gv, cv) = uv_axes(uvw, rot, sw, sh, nrm);
                 let buf = &mut out.tex[k].2;
-                for t in &tris {
+                for t in tris {
                     for &i in t {
                         let p = f.pos[i as usize];
                         buf.extend_from_slice(&[
@@ -259,7 +260,7 @@ pub fn bake_textured(faces: &[PFace], mats: &[Mat], light: V3, h: Hypot) -> TexB
             let g = crate::facegeom::face_geometry(&f.pos, &rings, h, false);
             if let Some(s) = shade_factor(g.unit, light, h) {
                 shade = s;
-                let tris = g.tris_unit.as_ref().unwrap_or(&g.tris);
+                let tris = g.tris_unit.as_ref().unwrap_or(&g.tris).as_slice();
                 let (gu, cu, gv, cv) = uv_axes(&uvw, rot, sw, sh, g.normal);
                 for t in tris {
                     for &i in t {

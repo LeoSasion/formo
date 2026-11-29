@@ -344,21 +344,14 @@ def _self_check() -> int:
     if dwg is None and is_frozen() and sys.platform != "darwin":
         problems.append("DWG converter")
 
-    # The optional native kernels (rust/formo_core): without them the
-    # Python code runs, so a missing module is not a fault — except in a
-    # build that promises them, which sets INGETRAZO_REQUIRE_RUST. The
-    # engine is off by default (Preferences), so the check asks whether
-    # the module is there and loads, not whether it is on.
-    from core._native import available, engine
+    from core._native import available, qt_hypot
     mod = available()
-    print(f"  engine         : {engine()}"
-          + (f" (Rust {mod.__version__} available)" if mod else ""))
-    if mod is None and os.environ.get("INGETRAZO_REQUIRE_RUST") == "1":
+    print(f"  engine         : {f'Rust {mod.__version__}' if mod else 'MISSING'}")
+    if mod is None:
         problems.append("native engine")
-    if mod is not None:
+    else:
         # Which C++ library's QVector3D length the kernels copy bit for bit
         # (none: those kernels stay in Python, e.g. Qt built another way).
-        from core._native import qt_hypot
         print(f"  vector length  : {qt_hypot() or 'Python (no formula matches)'}")
 
     # ``formo --mcp`` runs scripts/formo_mcp.py by path, and that
@@ -853,6 +846,13 @@ def main() -> int:
     app.setApplicationDisplayName(APP_NAME)
     app.setOrganizationName(APP_ORGANIZATION)
     app.setProperty("gpu_pref", gpu_pref)
+    from core import _native
+    try:
+        _native.require()
+    except ImportError as exc:
+        from PySide6.QtWidgets import QMessageBox
+        QMessageBox.critical(None, APP_NAME, str(exc))
+        return 1
     # A driver that cannot serve the format we just asked for takes the
     # whole app down with it, window included — and Qt's own
     # "wayland;xcb" list never retries, because it is spent before the
@@ -893,11 +893,6 @@ def main() -> int:
     from views.tooltips import WrappingToolTips
     tooltips = WrappingToolTips(app)
     app.installEventFilter(tooltips)
-    # The Rust engine: if the last start with it on never
-    # drew its first frame, this one goes back to the normal engine (and
-    # says so below); --python-engine does it for one run.
-    from core import _native
-    engine_fell_back = _native.start_guard(sys.argv[1:])
     # The extensions' setup waits until the window is on screen (#440).
     window = MainWindow(defer_extensions=True, default_workspace="foldline")
     # From here on, a FileOpen Apple Event (macOS double-click / Open With,
@@ -918,8 +913,7 @@ def main() -> int:
     # NOT hand over to the running one like a double-click does, or the
     # new window never appears (issue #76).
     new_window = "--new-window" in sys.argv[1:]
-    args = [a for a in sys.argv[1:]
-            if a not in ("--new-window", _native.FLAG)]
+    args = [a for a in sys.argv[1:] if a != "--new-window"]
     arg = args[0] if args else ""
     if not arg and app.pending_open_path is not None:
         # A cold macOS launch by double-click: no argv, the path arrived as
@@ -938,9 +932,6 @@ def main() -> int:
         # the 'it does not open' failure). No ack in 1.5s → launch anyway.
         if probe.waitForReadyRead(1500) and bytes(probe.readAll()).startswith(b"ok"):
             probe.disconnectFromServer()
-            # The running instance took over: this start ends here, with
-            # nothing wrong (the engine guard must not count it as failed).
-            _native.start_ok()
             return 0
         probe.disconnectFromServer()
     # No responsive server — become one. A stale socket (crash / unresponsive
@@ -986,23 +977,6 @@ def main() -> int:
 
     window.show()
     from PySide6.QtCore import QTimer
-
-    def _first_frame_drawn():
-        # This start reached the screen: the engine guard is satisfied.
-        try:
-            window.viewport.frameSwapped.disconnect(_first_frame_drawn)
-        except (RuntimeError, TypeError):
-            pass
-        _native.start_ok()
-    window.viewport.frameSwapped.connect(_first_frame_drawn)
-    if engine_fell_back:
-        from PySide6.QtWidgets import QMessageBox
-        from core.i18n import tr
-        QTimer.singleShot(0, lambda: QMessageBox.information(
-            window, tr("Rust engine"),
-            tr("FORMO · 方墨 did not open the last time with the Rust engine "
-               "on, so it is back on the Python engine. You can turn it on "
-               "again in Preferences ▸ General.")))
 
     def _after_first_frame():
         if getattr(window, "_closed", False):

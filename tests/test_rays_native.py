@@ -257,6 +257,23 @@ def test_out_of_range_rows_and_entities_are_refused():
         mod.ray_tris((0, 0, 1), (0, 0, -1), v0, v0, v0, (48, 0, 0, 0, 0))
 
 
+@needs_native
+def test_compact_hits_keep_the_nearest_face_distance_across_passes(modes):
+    v0 = np.array([[-1.0, -1.0, z] for z in (2.0, 1.0, 3.0, 4.0)])
+    e1 = np.tile([2.0, 0.0, 0.0], (4, 1))
+    e2 = np.tile([0.0, 2.0, 0.0], (4, 1))
+    te = np.array([2, 0, 2, 0], np.int64)
+    mask = np.ones(3, bool)
+    compact = mod.RayFaceHits()
+    for start in (0, 2):
+        mod.ray_face_min((-0.5, -0.5, 5), (0, 0, -1), v0, e1, e2, te,
+                         0, mask, modes, ranges=np.array([[start, 2]], np.int64),
+                         compact=compact)
+    rows, distances = compact.take()
+    assert rows.tolist() == [0, 2]
+    assert distances.tolist() == [1.0, 2.0]
+
+
 def _stub_index(rng, n_span=90, per=40, n_own=3):
     """A bare pick index: ``n_span`` boxed spans (past 64: the vectorised
     box test) and lazy placements' own spans."""
@@ -328,6 +345,12 @@ def test_ray_hits_with_the_engine_and_without(modes, monkeypatch):
                             assert got == want
                         else:
                             assert _same(got, want)
+                            rows, distances = Viewport._ray_hits(
+                                host, idx, org, dirn, idx.ent_vis, glob,
+                                reach, own, compact=True)
+                            assert np.array_equal(
+                                rows, np.flatnonzero(np.isfinite(want)))
+                            assert _same(distances, want[rows])
                             hits += int(np.isfinite(want).sum())
         assert vv._MT_NATIVE                      # never turned off
     assert spy.calls > 100 and hits > 100

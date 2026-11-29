@@ -347,9 +347,13 @@ class ChunkCacheMixin:
             # closed too (~0.12 s each way on the plant of #158).
             out = self._refilter(memo[0], memo[3], groups, static, memo[1],
                                  ctx=memo[2] is not self.scene.mesh)
+        instanced = None
         if out is None:
-            out = [g for g in groups if static(g)]
-        self._static_groups_memo = (epoch, ids, self.scene.mesh, out)
+            out, instanced = [], []
+            for g in groups:
+                if self.scene.entity_visible(g) and not getattr(g, "billboard", False):
+                    (instanced if self._instanced_eligible(g) else out).append(g)
+        self._static_groups_memo = (epoch, ids, self.scene.mesh, out, instanced)
         return out
 
     #: Past this many objects gone, or this many bytes of their zeros in
@@ -566,22 +570,29 @@ class ChunkCacheMixin:
         else:
             self._slot_layout = None
 
+        # The edge and face passes can reuse a chunk resolved in this sync.
+        # The cached edge spans alone are not proof that a chunk is current.
+        edge_chunks = {}
+
+        def _append_edges(g, parts, spans, rel):
+            ch = self._group_chunk(g)
+            gid = id(g)
+            edge_chunks[gid] = ch
+            raw = ch["edges"]
+            n = len(raw) // 12
+            if gid in pv:
+                # A mover keeps its place as zeros (see _pv_hole).
+                parts.append(_pv_hole(raw))
+            else:
+                parts.append(raw)
+                spans.append((ch.get("bbox"), rel, n))
+            return rel + n
+
         def _collect(groups, rel):
             parts: list = []
             spans: list = []                  # (bbox, start RELATIVE, n)
             for g in groups:
-                if (self.scene.entity_visible(g)
-                        and not getattr(g, "billboard", False)
-                        and not self._instanced_eligible(g)):
-                    ch = self._group_chunk(g)
-                    n = len(ch["edges"]) // 12
-                    if id(g) in pv:
-                        # A mover keeps its place as zeros (see _pv_hole).
-                        parts.append(_pv_hole(ch["edges"]))
-                    else:
-                        parts.append(ch["edges"])
-                        spans.append((ch.get("bbox"), rel, n))
-                    rel += n
+                rel = _append_edges(g, parts, spans, rel)
             return parts, spans, rel
 
         def _collect_slots(slots):
@@ -594,12 +605,9 @@ class ChunkCacheMixin:
                     if n:
                         parts.append(_zeros(n))
                         rel += n // 12
-                    continue
-                got, sp, rel2 = _collect((sl.g,), rel)
-                sl.sizes["e"] = sum(len(p) for p in got)
-                parts += got
-                spans += sp
-                rel = rel2
+                else:
+                    rel = _append_edges(sl.g, parts, spans, rel)
+                    sl.sizes["e"] = len(parts[-1])
             return parts, spans, rel
 
         gcache = getattr(self, "_edge_groups_cache", None)
@@ -617,7 +625,12 @@ class ChunkCacheMixin:
         # being edited was a nested placement (the list holds its proxy) —
         # and with no split, NOTHING faded.
         split_rel = head_n if editing else None
-        subj_parts, subj_spans, _n = _collect(subject, head_n)
+        static_subject = {id(g) for g in subject
+                          if (self.scene.entity_visible(g)
+                              and not getattr(g, "billboard", False)
+                              and not self._instanced_eligible(g))}
+        subj_parts, subj_spans, _n = _collect(
+            (g for g in subject if id(g) in static_subject), head_n)
         group_parts = head_parts + subj_parts
         group_spans = head_spans + subj_spans
         edge_parts += group_parts
@@ -812,9 +825,12 @@ class ChunkCacheMixin:
         if slots is None:
             if static_head is None:
                 static_head = self._static_draw_groups(head)
+            static_count = len(static_head)
             walk = static_head + subject if subject else static_head
             slots = [(_Slot(g), False) for g in walk]
-        for sl, gone in slots:        # context first, edited group last
+        else:
+            static_count = len(slots)
+        for i, (sl, gone) in enumerate(slots):  # context first, edited group last
             if gone:
                 # A gone object's place: zeros of what it took (see
                 # ``_static_slots``), so what follows keeps its offset.
@@ -854,17 +870,18 @@ class ChunkCacheMixin:
                 # nothing faded at all (Marco, 2026-09-11, second level).
                 self._edit_split_f = gface_start   # made absolute below
                 self._edit_split_db = dback_start  # same rule, same moment
-            if (not self.scene.entity_visible(g)
-                    or getattr(g, "billboard", False)
-                    or self._instanced_eligible(g)):
+            gid = id(g)
+            if i >= static_count and gid not in static_subject:
                 continue
-            if id(g) in pv_faces:
+            chunk = edge_chunks.get(gid)
+            if gid in pv_faces:
                 # A mover leaves the buffers as zeros of its own size, not
                 # as a gap: everything after it keeps its offset, so picking
                 # it up and putting it down re-send its part alone. Closing
                 # the gap re-sent the whole tail — up to 0.4 GB of faces on
                 # the plant of #158, ~0.3 s each way.
-                chunk = self._group_chunk(g)
+                if chunk is None:
+                    chunk = self._group_chunk(g)
                 if chunk.get("dback"):
                     dback_parts.append(_pv_hole(chunk["dback"]))
                     dback_start += len(chunk["dback"]) // 12
@@ -877,7 +894,6 @@ class ChunkCacheMixin:
                     f=len(chunk["vcol"]), d=len(chunk.get("dback") or b""),
                     t={p: len(r) for p, r in chunk["by_texture"].items()})
                 continue
-            chunk = None
             hides = bool(suppressed_faces) and any(
                 f in suppressed_faces for f in g.mesh.faces)
             if hides:
@@ -1698,6 +1714,15 @@ class ChunkCacheMixin:
         cur = cache.get(id(group))
         if cur is not None and cur["ikey"] == key:
             return cur
+
+        from core._native import require
+        local_edges = np.frombuffer(base["edges"], np.float32).reshape(-1, 3)
+        local_triangles = ((base["v0"], base["e1"], base["e2"])
+                           if base["v0"] is not None else None)
+        edges, triangles = require().placed_pick_geometry(
+            key[1], local_edges, local_triangles)
+        v0, e1, e2 = triangles if triangles is not None else (None, None, None)
+
         if (cur is not None and cur["ikey"][0] == base["uid"]
                 and cur["ikey"][2] == key[2]):
             old, new = cur["ikey"][1], key[1]
@@ -1711,26 +1736,20 @@ class ChunkCacheMixin:
                 # it: shifted, it was the old bake plus a float32 offset,
                 # which the native engine — answering for placements it
                 # does not bake (#158) — cannot know.
-                _L, tv, tp = _placed_maps(xf)
-                a = np.frombuffer(base["edges"], np.float32).reshape(-1, 3)
-                cur["edges"] = tp(a.astype(np.float64)).astype(
-                    np.float32).tobytes()
-                if base["v0"] is not None:
-                    cur["v0"] = tp(base["v0"])
-                    cur["e1"] = tv(base["e1"])
-                    cur["e2"] = tv(base["e2"])
+                cur["edges"] = edges
+                cur["v0"], cur["e1"], cur["e2"] = v0, e1, e2
                 cur["ikey"] = key
                 cur["rev"] += 1
                 return cur
-        L, tv, tp = _placed_maps(xf)
+        L, _tv, tp = _placed_maps(xf)
 
         det = float(np.linalg.det(L))
         mirrored = det < 0.0
 
-        def tp32(raw, stride, cols=3, tris=True):
+        def tp32(raw, stride, cols=3):
             a = np.frombuffer(raw, np.float32).reshape(-1, stride).copy()
             a[:, :cols] = tp(a[:, :cols].astype(np.float64)).astype(np.float32)
-            if mirrored and tris and len(a) % 3 == 0:
+            if mirrored and len(a) % 3 == 0:
                 # A mirror turns every triangle inside out: what wound
                 # counter-clockwise now winds clockwise, and GL would call
                 # the painted side the BACK — the flipped lamp post came
@@ -1740,14 +1759,17 @@ class ChunkCacheMixin:
                 # each triangle keeps the front the front.
                 a = a.reshape(-1, 3, stride)[:, [0, 2, 1], :].reshape(-1, stride)
             return a.tobytes()
-        try:
-            n_mat = np.linalg.inv(L).T
-        except np.linalg.LinAlgError:
-            n_mat = np.eye(3)
+        n_mat = None
 
         def tn(a):                       # unit normals
+            nonlocal n_mat
             if not len(a):
                 return a
+            if n_mat is None:
+                try:
+                    n_mat = np.linalg.inv(L).T
+                except np.linalg.LinAlgError:
+                    n_mat = np.eye(3)
             out = a @ n_mat.T
             ln = np.linalg.norm(out, axis=1, keepdims=True)
             return out / np.where(ln > 1e-12, ln, 1.0)
@@ -1759,9 +1781,15 @@ class ChunkCacheMixin:
 
         # Only a turn (or a mirror, or an uneven scale) changes the light; a
         # copy that is just moved or evenly scaled keeps the bake as it is.
-        diag = np.diag(L)
-        turned = not (np.allclose(L, np.diag(diag), atol=1e-9)
-                      and diag[0] > 0.0 and np.allclose(diag, diag[0]))
+        is_turned = None
+
+        def turned():
+            nonlocal is_turned
+            if is_turned is None:
+                diag = np.diag(L)
+                is_turned = not (np.allclose(L, np.diag(diag), atol=1e-9)
+                                 and diag[0] > 0.0 and np.allclose(diag, diag[0]))
+            return is_turned
 
         def matte(tri, quantise=False):  # (n, 3, 3) corners → shade (n,)
             n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
@@ -1777,8 +1805,8 @@ class ChunkCacheMixin:
             return a[:, :, :3].astype(np.float64)
 
         def reshade6(raw, placed):      # pos(3)+rgb(3), local → placed
-            if (not turned or not raw or len(raw) % 72
-                    or len(placed) != len(raw)):
+            if (not raw or len(raw) % 72 or len(placed) != len(raw)
+                    or not turned()):
                 return placed
             k = (matte(tri_pos(placed, 6), quantise=True)
                  / matte(tri_pos(raw, 6), quantise=True))
@@ -1795,7 +1823,7 @@ class ChunkCacheMixin:
             return ((key[0][0], s),) + tuple(key[1:])
 
         def rekey5(placed):             # {key: pos(3)+uv(2)} by new shade
-            if not turned:
+            if not placed or not turned():
                 return placed
             out: dict = {}
             for key, raw in placed.items():
@@ -1825,12 +1853,12 @@ class ChunkCacheMixin:
             "uid": next(_chunk_uid),
             "rev": (cur["rev"] + 1) if cur is not None else 0,
             "nv": base["nv"], "ne": base["ne"], "nf": base["nf"],
-            "edges": tp32(base["edges"], 3, tris=False),
+            "edges": edges,
             "faces": base["faces"],
             "areas": base["areas"] * (abs(det) ** (2.0 / 3.0)),
-            "v0": tp(base["v0"]) if base["v0"] is not None else None,
-            "e1": tv(base["e1"]) if base["e1"] is not None else None,
-            "e2": tv(base["e2"]) if base["e2"] is not None else None,
+            "v0": v0,
+            "e1": e1,
+            "e2": e2,
             "tri_ent": base["tri_ent"],
             "soft_single": base["soft_single"],
         }, {

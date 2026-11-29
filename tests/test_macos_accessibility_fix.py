@@ -56,7 +56,7 @@ def source(cocoa, tmp_path):
 def _native_library(status=0, message=b"unsupported native layout"):
     return SimpleNamespace(
         ingetrazo_install_cocoa_accessibility_fix=_Function(status),
-        formo_cocoa_accessibility_fix_error=_Function(message))
+        ingetrazo_cocoa_accessibility_fix_error=_Function(message))
 
 
 def _must_not_run(*_args, **_kwargs):
@@ -146,7 +146,7 @@ def test_source_launch_builds_before_load_and_keeps_library(cocoa, monkeypatch, 
     assert native.ingetrazo_install_cocoa_accessibility_fix.calls == 1
     assert native.ingetrazo_install_cocoa_accessibility_fix.argtypes == []
     assert native.ingetrazo_install_cocoa_accessibility_fix.restype is ctypes.c_int
-    assert native.formo_cocoa_accessibility_fix_error.restype is ctypes.c_char_p
+    assert native.ingetrazo_cocoa_accessibility_fix_error.restype is ctypes.c_char_p
     assert fix.install_cocoa_accessibility_fix(cocoa) is True
     assert events == ["build", "load"]
     assert native.ingetrazo_install_cocoa_accessibility_fix.calls == 1

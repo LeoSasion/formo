@@ -264,7 +264,7 @@ class History:
         from core import openings
         openings_before = openings.records(self.scene)
         try:
-            if type(cmd) is MoveVerticesCommand:
+            if type(cmd) in (MoveVerticesCommand, EraseSelectionCommand):
                 cmd.do(self.scene, _rollback_snapshot=snapshot)
             else:
                 cmd.do(self.scene)
@@ -616,9 +616,9 @@ class EraseSelectionCommand(Command):
         self._face_loops = [[QVector3D(v) for v in f.vertices] for f in faces]
         self.snapshot: Optional[dict] = None
 
-    def do(self, scene) -> None:
+    def do(self, scene, *, _rollback_snapshot: dict | None = None) -> None:
         m = scene.mesh
-        self.snapshot = m.capture_state()
+        self.snapshot = m.capture_state() if _rollback_snapshot is None else _rollback_snapshot
         footprint = winding_footprint(m)
         # Loop->face lookups through ONE index: _find_face_by_loop scans the
         # whole mesh per call, and deleting thousands of box-selected faces
@@ -626,14 +626,31 @@ class EraseSelectionCommand(Command):
         # Built only when faces are erased: rubbing out one line inside a
         # 9 674-face group walked every face twice for indexes it never
         # read (night of 18-11).
-        by_loop: dict = {}
-        for f in (m.faces if self._face_loops else ()):
-            by_loop.setdefault(
-                frozenset(_key(p) for p in f.vertices), []).append(f)
-        for loop in self._face_loops:
-            bucket = by_loop.get(frozenset(_key(p) for p in loop))
-            f = bucket.pop(0) if bucket else None
-            if f is not None:
+        def packed_outer_loops(faces):
+            import numpy as np
+
+            starts = [0]
+            for f in faces:
+                starts.append(starts[-1] + len(f.loop))
+            corners = np.fromiter(
+                (c for f in faces for v in f.loop for c in v.position.toTuple()),
+                dtype=np.float32, count=3 * starts[-1]).reshape(-1, 3)
+            return corners, starts
+
+        from core._native import native
+        from core.topology import _KEY_DECIMALS
+
+        selected_face_pack = None
+        if self._face_loops:
+            faces = list(m.faces)
+            corners, starts = packed_outer_loops(faces)
+            wanted = [[p.toTuple() for p in loop] for loop in self._face_loops]
+            selected_rows = [i for i in native.erase_face_rows(corners, starts, wanted, _KEY_DECIMALS)
+                             if i is not None]
+            if self._edge_endpoints:
+                selected_face_pack = (corners, starts, selected_rows)
+            for row in selected_rows:
+                f = faces[row]
                 m.remove_face(f)
                 scene.selection.discard(f)
         # One segment->faces index for the cascade below: the per-edge scan
@@ -643,21 +660,39 @@ class EraseSelectionCommand(Command):
         # Built on the first cascade that reads it, from the faces there are
         # then (a merge before it is already among them): a line that only
         # reunites two faces never needs it.
-        seg_box: list = []
+        seg_index = None
+        indexed_faces = []
 
-        def _seg_faces() -> dict:
-            if not seg_box:
-                idx: dict = {}
-                for f in m.faces:
-                    for ek in _loop_edges(f.vertices):
-                        idx.setdefault(ek, []).append(f)
-                seg_box.append(idx)
-            return seg_box[0]
+        def _seg_faces(edge) -> list:
+            nonlocal seg_index, indexed_faces
+            if seg_index is None:
+                indexed_faces = list(m.faces)
+                if selected_face_pack is None:
+                    corners, starts = packed_outer_loops(indexed_faces)
+                else:
+                    # Only removals since the selection read. Compact the
+                    # same corners in the unchanged face order.
+                    corners, starts, removed_rows = selected_face_pack
+                    if removed_rows:
+                        import numpy as np
+
+                        widths = np.diff(starts)
+                        keep = np.ones(len(widths), dtype=bool)
+                        keep[removed_rows] = False
+                        corners = corners[keep.repeat(widths)]
+                        starts = [0, *np.cumsum(widths[keep]).tolist()]
+                seg_index = native.SegmentFaces(corners, starts, _KEY_DECIMALS)
+            ids = seg_index.faces(edge.v0.position.toTuple(), edge.v1.position.toTuple())
+            return [indexed_faces[i] for i in ids]
 
         def _index_face(f) -> None:
-            if seg_box:
-                for ek in _loop_edges(f.vertices):
-                    seg_box[0].setdefault(ek, []).append(f)
+            nonlocal selected_face_pack
+            if seg_index is not None:
+                seg_index.insert(len(indexed_faces), [v.position.toTuple() for v in f.loop])
+                indexed_faces.append(f)
+            else:
+                # A merge changed the face order and created a new loop.
+                selected_face_pack = None
         dead_faces: set = set()
         rebuild_planes: list = []
         across: list = []
@@ -726,9 +761,7 @@ class EraseSelectionCommand(Command):
             if merged is None:
                 # Cascade: the edge and every face bounding it (a face can't
                 # outlive a bounding edge) go away.
-                ekey = frozenset((_key(edge.v0.position), _key(edge.v1.position)))
-                dying = [f for f in _seg_faces().get(ekey, ())
-                         if id(f) not in dead_faces]
+                dying = [f for f in _seg_faces(edge) if id(f) not in dead_faces]
                 # A hole is not a boundary the face dies with — the face
                 # CAN outlive a hole edge, as the same face with the
                 # opening filled in. Erasing one edge of a hole (an offset

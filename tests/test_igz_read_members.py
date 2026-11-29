@@ -35,14 +35,17 @@ def test_none_and_one(tmp_path):
         assert igz._read_members(zf, ["geom/0.bin"]) == {"geom/0.bin": b"x"}
 
 
-def test_a_damaged_member_fails_as_alone(tmp_path):
-    members = {f"geom/{k}.bin": bytes(range(256)) * 40 for k in range(6)}
+@pytest.mark.parametrize("blocks_per_member", [40, 2048])
+def test_a_damaged_member_fails_as_alone(tmp_path, blocks_per_member):
+    members = {f"geom/{k}.bin": bytes(range(256)) * blocks_per_member for k in range(6)}
     path = tmp_path / "a.zip"
     with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as zf:
         for name, data in members.items():
             zf.writestr(name, data)
     raw = bytearray(path.read_bytes())
     at = raw.index(b"geom/3.bin") + 200
+    raw[at] ^= 0xFF
+    at = raw.index(b"geom/5.bin") + 200
     raw[at] ^= 0xFF
     path.write_bytes(raw)
     with zipfile.ZipFile(path) as zf:

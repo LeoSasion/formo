@@ -144,7 +144,7 @@ def install_cocoa_accessibility_fix(app) -> bool:
         install = _library.ingetrazo_install_cocoa_accessibility_fix
         install.argtypes = []
         install.restype = ctypes.c_int
-        error_message = _library.formo_cocoa_accessibility_fix_error
+        error_message = _library.ingetrazo_cocoa_accessibility_fix_error
         error_message.argtypes = []
         error_message.restype = ctypes.c_char_p
     except AttributeError as error:

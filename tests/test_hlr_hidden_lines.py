@@ -60,6 +60,27 @@ def test_a_fully_visible_model_has_no_hidden_lines_from_above():
     assert np.all(d.kinds[d.kinds == KIND_HIDDEN] == KIND_HIDDEN)
 
 
+def test_hidden_coverage_keeps_piece_order_and_source_layers():
+    from core.hlr import KIND_EDGE, _drop_hidden_under_visible
+
+    segs = np.array([[6., 0., 0., 0.], [2., 0., 4., 0.], [1., 0., 7., 0.]])
+    world = np.zeros((3, 2, 3))
+    world[:, :, :2] = segs.reshape(3, 2, 2)
+    world[:, :, 2] = np.array([5., 0., 11.])[:, None]
+    kinds = np.array([KIND_HIDDEN, KIND_EDGE, KIND_HIDDEN], dtype=np.int8)
+    layers = np.array(["far wall", "outline", "rear edge"], dtype=object)
+
+    lines, ends, classes, tags = _drop_hidden_under_visible(
+        segs, world, kinds, 1e-6, layers)
+
+    np.testing.assert_allclose(lines, [[2., 0., 0., 0.], [6., 0., 4., 0.],
+                                       [2., 0., 4., 0.], [6., 0., 7., 0.]])
+    np.testing.assert_array_equal(ends[:, :, 2], [[5., 5.], [5., 5.],
+                                                 [0., 0.], [11., 11.]])
+    assert classes.tolist() == [KIND_HIDDEN, KIND_HIDDEN, KIND_EDGE, KIND_HIDDEN]
+    assert tags.tolist() == ["far wall", "far wall", "outline", "rear edge"]
+
+
 def test_the_sheet_inks_them_dashed_and_the_dxf_puts_them_apart(tmp_path):
     from core.composition import MarcoVista
     from core.hlr import KIND_EDGE

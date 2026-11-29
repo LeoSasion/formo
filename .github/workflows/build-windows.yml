@@ -21,10 +21,6 @@ on:
 permissions:
   contents: write
 
-# The bundle's --check fails if the Rust engine is missing (core._native).
-env:
-  INGETRAZO_REQUIRE_RUST: "1"
-
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -75,9 +71,7 @@ jobs:
           pip install "openskp @ git+https://github.com/iamahsanmehmood/openskp@291700bc213655a00461838de71e5f206311e619#subdirectory=packages/python"
           python -c "import openskp, openskp.legacy; print('openskp OK:', openskp.__name__)" 
 
-      # El motor Rust (rust/formo_core, Preferencias ▸
-      # General; encendido por defecto desde la 0.5.10). Si no compila, falla aquí: nunca
-      # publicar un instalador que lo promete y no lo trae.
+      # El instalador necesita el motor Rust (rust/formo_core).
       - name: Rust
         uses: dtolnay/rust-toolchain@stable
 
@@ -87,7 +81,7 @@ jobs:
           pip install maturin
           maturin build --release -m rust/formo_core/Cargo.toml -o "$RUNNER_TEMP/wheels"
           pip install "$RUNNER_TEMP"/wheels/formo_core-*.whl
-          INGETRAZO_RUST=1 python -c "import core._native as n; assert n.native is not None; print('motor:', n.engine())"
+          python -c "import formo_core; print('motor:', formo_core.__version__)"
 
       # La miniatura de los .igz en el Explorador (installer/thumbnail): la
       # DLL que lee el thumbnail.png del documento, con el MSVC del runner.

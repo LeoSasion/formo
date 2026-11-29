@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 
 from PySide6.QtGui import QVector3D
 
-from .meshexport import (SmoothNormals, _corner, export_triangles,
+from .meshexport import (SmoothNormals, export_triangles,
                          material_key, world_faces_painted)
 
 # Cream painted on faces with no material colour (mirrors the viewport default).
@@ -30,21 +30,27 @@ def save_obj(scene, path) -> None:
     across soft edges, so curved surfaces open round, and the face's own
     flat normal everywhere else."""
     import shutil
-    from core.texture import planar_uv
+    import numpy as np
+    from core._native import require
+    from core.texture import affine_uv, planar_uv
 
     path = Path(path)
-    verts: list[tuple[float, float, float]] = []
-    vindex: dict[tuple, int] = {}
+    geometry = require().ObjMesh()
     uvs: list[tuple[float, float]] = []
     uvindex: dict[tuple, int] = {}
+    positions = []
+    normals = []
+    texture_indices = []
+    material_indices = []
 
-    def vidx(p) -> int:
-        key = (round(p.x(), 6), round(p.y(), 6), round(p.z(), 6))
-        i = vindex.get(key)
-        if i is None:
-            verts.append((p.x(), p.y(), p.z()))
-            i = vindex[key] = len(verts)  # OBJ indices are 1-based
-        return i
+    def flush() -> None:
+        geometry.add_triangles(np.asarray(positions, dtype=np.float32),
+                               np.asarray(normals, dtype=np.float32),
+                               texture_indices, material_indices)
+        positions.clear()
+        normals.clear()
+        texture_indices.clear()
+        material_indices.clear()
 
     def uvidx(uv) -> int:
         key = (round(uv[0], 6), round(uv[1], 6))
@@ -54,63 +60,52 @@ def save_obj(scene, path) -> None:
             i = uvindex[key] = len(uvs)
         return i
 
-    nrms: list[tuple[float, float, float]] = []
-    nindex: dict[tuple, int] = {}
-
-    def nidx(n) -> int:
-        key = (round(n.x(), 5), round(n.y(), 5), round(n.z(), 5))
-        i = nindex.get(key)
-        if i is None:
-            nrms.append((n.x(), n.y(), n.z()))
-            i = nindex[key] = len(nrms)
-        return i
-
-    def corner_n(smooth, flat, p) -> int:
-        """``vn`` index of a corner: smooth across soft edges, else flat."""
-        return nidx(smooth.get(_corner(p), flat) if smooth else flat)
-
-    # material key -> {"color": rgb, "map": basename|None} and its triangles
-    # (each triangle a list of (vi, ti|None, ni)).
+    # Order materials by their first emitted triangle.
     materials: dict[tuple, dict] = {}
-    groups: dict[tuple, list] = {}
+    groups: dict[tuple, int] = {}
     # Every face as it SHOWS: the paint of a group or component reaches the
     # faces inside that wear the default material, as in the viewport.
     smoother = SmoothNormals()
     for face, attrs in world_faces_painted(scene):
-        tex = attrs.get("texture")
+        tex = attrs.get("texture") or {}
         key = material_key(attrs, with_opacity=False)
         flat = smoother.flat(face)
+        flat_xyz = flat.toTuple()
         smooth = smoother.corners(face)
-        if tex is not None and tex.get("path"):
+        textured = bool(tex.get("path"))
+        if textured:
             src = Path(tex["path"])
             materials.setdefault(key, {"color": (1.0, 1.0, 1.0),
                                        "map": src.name, "src": src})
-            if attrs.get("mat") and "mat" not in materials[key]:
-                materials[key]["mat"] = attrs["mat"]
-            n = flat
             sw = tex.get("sw", 1.0) or 1.0
             sh = tex.get("sh", 1.0) or 1.0
             rot = float(tex.get("rot", 0.0))
             uvw = tex.get("uvw")
-            for tri in export_triangles(face):
-                if uvw:
-                    from core.texture import affine_uv
-                    uv = affine_uv(uvw, list(tri))   # imported explicit UVs
-                else:
-                    uv = planar_uv(n, list(tri), sw, sh, rot)
-                groups.setdefault(key, []).append(
-                    [(vidx(tri[k]), uvidx(uv[k]), corner_n(smooth, flat, tri[k]))
-                     for k in range(3)])
         else:
             # RGB only: an AI recipe's (r, g, b, 1.0) broke the .mtl writer.
             col = tuple(attrs.get("color") or _DEFAULT_COLOR)[:3]
             materials.setdefault(key, {"color": col, "map": None})
-            if attrs.get("mat") and "mat" not in materials[key]:
-                materials[key]["mat"] = attrs["mat"]
-            for tri in export_triangles(face):
-                groups.setdefault(key, []).append(
-                    [(vidx(tri[k]), None, corner_n(smooth, flat, tri[k]))
-                     for k in range(3)])
+        if attrs.get("mat") and "mat" not in materials[key]:
+            materials[key]["mat"] = attrs["mat"]
+
+        for tri in export_triangles(face, flat):
+            corners = [p.toTuple() for p in tri]
+            positions.extend(corners)
+            if smooth:
+                normals.extend(smooth.get(p, flat).toTuple() for p in corners)
+            else:
+                normals.extend((flat_xyz,) * 3)
+            if textured:
+                pts = list(tri)
+                uv = affine_uv(uvw, pts) if uvw else planar_uv(flat, pts, sw, sh, rot)
+                texture_indices.extend(uvidx(uv[k]) for k in range(3))
+            else:
+                texture_indices.extend((0, 0, 0))
+            material_indices.append(groups.setdefault(key, len(groups)))
+            if len(material_indices) == 4096:
+                flush()
+    if material_indices:
+        flush()
 
     keys = list(groups.keys())
     # Registry identities (attrs["mat"]) export under their real name —
@@ -145,21 +140,7 @@ def save_obj(scene, path) -> None:
                 m.write(f"map_Kd {mat['map']}\n")
             m.write("\n")
 
-    with open(path, "w", encoding="utf-8") as o:
-        o.write("# FORMO · 方墨 OBJ export\n")
-        o.write(f"mtllib {mtl_path.name}\n")
-        for x, y, z in verts:
-            o.write(f"v {x:.6f} {y:.6f} {z:.6f}\n")
-        for u, v in uvs:
-            o.write(f"vt {u:.6f} {v:.6f}\n")
-        for x, y, z in nrms:
-            o.write(f"vn {x:.6f} {y:.6f} {z:.6f}\n")
-        for k in keys:
-            o.write(f"usemtl {matname[k]}\n")
-            for tri in groups[k]:
-                toks = [(f"{vi}/{ti}/{ni}" if ti is not None else f"{vi}//{ni}")
-                        for vi, ti, ni in tri]
-                o.write("f " + " ".join(toks) + "\n")
+    geometry.write(path, mtl_path.name, [matname[k] for k in keys], uvs)
 
 
 # ---- Import --------------------------------------------------------------------

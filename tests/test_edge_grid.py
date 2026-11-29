@@ -97,6 +97,15 @@ class _StubVP:
         return int(H)
 
 
+def _dense_distances(result, size):
+    rows, distances = result
+    if rows is None:
+        return distances
+    dense = np.full(size, np.inf)
+    dense[rows] = distances
+    return dense
+
+
 @pytest.mark.parametrize("density", ["sparse", "dense"])
 def test_viewport_readers_see_what_the_full_pass_sees(density):
     from views.viewport import Viewport
@@ -120,7 +129,9 @@ def test_viewport_readers_see_what_the_full_pass_sees(density):
     for px, py in cursors:
         full = segment_distances(*proj, px, py)
         Viewport._gedge_dist(vp, px + 5.0, py)     # a first hover: no grid yet
-        d = Viewport._gedge_dist(vp, px, py)
+        result = Viewport._gedge_dist(vp, px, py)
+        assert result[0] is not None
+        d = _dense_distances(result, n)
         assert getattr(vp, "_gedge_grid_cache", (None, None))[1] is not None
         # The hovered-edge pick: argmin under pick_threshold_px.
         i, j = int(np.argmin(d)), int(np.argmin(full))
@@ -144,7 +155,8 @@ def test_the_kill_switch_runs_the_full_pass(monkeypatch):
     proj = _segments(rng, Viewport.GEDGE_GRID_MIN + 1)
     vp = _StubVP(proj)
     for px, py in ((400.0, 300.0), (401.0, 300.0), (900.0, 500.0)):
-        d = Viewport._gedge_dist(vp, px, py)
+        rows, d = Viewport._gedge_dist(vp, px, py)
+        assert rows is None
         np.testing.assert_array_equal(d, segment_distances(*proj, px, py))
     assert getattr(vp, "_gedge_grid_cache", None) is None
 
@@ -258,7 +270,7 @@ def test_a_warmed_grid_answers_the_first_hover_as_the_second_would(monkeypatch):
     assert vp._gedge_grid_cache[1] is slot[1]
     for px, py in zip(rng.uniform(0, W, 20), rng.uniform(0, H, 20)):
         vp._gedge_dist_cache = None
-        d = Viewport._gedge_dist(vp, px, py)
+        d = _dense_distances(Viewport._gedge_dist(vp, px, py), len(proj[0]))
         full = segment_distances(*proj, px, py)
         near = full < 48.0
         np.testing.assert_array_equal(d[near], full[near])

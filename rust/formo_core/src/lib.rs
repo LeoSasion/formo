@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-//! Native kernels for FORMO · 方墨. Optional: `core/_native.py` imports this
-//! module when it is built and falls back to the Python code otherwise.
+//! Native kernels for FORMO · 方墨, loaded by `core/_native.py`.
 //!
 //! Every kernel here mirrors a Python function line by line — the same
 //! arithmetic in the same order — so both give the same drawing. The only
@@ -12,19 +11,32 @@ use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
 mod boxes;
+mod draw_bake;
 mod earcut;
 mod facegeom;
 mod facesview;
 mod gltape;
 mod hlr;
+mod hlr_hidden;
+mod hlr_merge;
+mod hlr_mesh;
+mod hlr_section;
+mod hlr_spans;
 mod instances;
+mod intersect;
 mod jsondoc;
+mod mesh_plan;
+mod junction;
+mod obj;
 mod occlusion;
+mod orientation;
 mod parity;
 mod pick;
 mod preview;
 mod rays;
+mod segment_faces;
 mod snap;
+mod stl;
 mod visible;
 mod weld;
 
@@ -33,13 +45,46 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add("SOURCE_HASH", env!("INGETRAZO_SOURCE_HASH"))?;
     m.add_class::<HlrOccluders>()?;
+    m.add_function(wrap_pyfunction!(hlr_merge::merge_collinear, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_hidden::hidden_line_runs, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_spans::drawing_spans, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_spans::segment_geometry, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_section::clip_section_triangles, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_section::clip_section_edges, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_section::clip_section_triangle_planes, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_section::clip_section_edge_planes, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_section::clip_section_rings, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_section::section_loop_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_section::stable_layer_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_mesh::drawing_edge_rows, m)?)?;
     m.add_function(wrap_pyfunction!(touching_boxes, m)?)?;
+    m.add_function(wrap_pyfunction!(intersect::face_crossings, m)?)?;
+    m.add_function(wrap_pyfunction!(intersect::clip_projected_crossings, m)?)?;
+    m.add_class::<junction::JunctionIndex>()?;
     m.add_class::<ParityTris>()?;
+    m.add_class::<orientation::OrientationTris>()?;
+    m.add_function(wrap_pyfunction!(orientation::face_incidence, m)?)?;
+    m.add_function(wrap_pyfunction!(orientation::incoherent_shell_components, m)?)?;
+    m.add_class::<segment_faces::SegmentFaces>()?;
+    m.add_function(wrap_pyfunction!(segment_faces::erase_face_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(orientation_probe, m)?)?;
+    m.add_class::<occlusion::OcclusionSpanIndex>()?;
+    m.add_function(wrap_pyfunction!(occlusion::occlusion_unit_rays, m)?)?;
     m.add_function(wrap_pyfunction!(occlusion_span, m)?)?;
+    m.add_function(wrap_pyfunction!(occlusion_span_rows, m)?)?;
     m.add_function(wrap_pyfunction!(face_geometry, m)?)?;
+    m.add_function(wrap_pyfunction!(draw_bake::shade_factors, m)?)?;
+    m.add_function(wrap_pyfunction!(draw_bake::draw_buffers, m)?)?;
+    m.add_function(wrap_pyfunction!(heal_face_geometry, m)?)?;
+    m.add_function(wrap_pyfunction!(triangulate_faces, m)?)?;
     m.add_function(wrap_pyfunction!(qt_vector_probe, m)?)?;
     m.add_function(wrap_pyfunction!(qt_dot_rows, m)?)?;
     m.add_function(wrap_pyfunction!(weld_points, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::planned_topology, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::first_use_indices, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::nested_hole_faces, m)?)?;
+    m.add_function(wrap_pyfunction!(stl::binary_facets, m)?)?;
+    m.add_class::<obj::ObjMesh>()?;
     m.add_function(wrap_pyfunction!(json_mesh_blocks, m)?)?;
     m.add_function(wrap_pyfunction!(boxes_near_px, m)?)?;
     m.add_function(wrap_pyfunction!(points_near_px, m)?)?;
@@ -54,6 +99,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(snap::snap_feet_near, m)?)?;
     m.add_function(wrap_pyfunction!(rays::ray_dot3_probe, m)?)?;
     m.add_function(wrap_pyfunction!(rays::ray_tris, m)?)?;
+    m.add_class::<rays::RayFaceHits>()?;
     m.add_function(wrap_pyfunction!(rays::ray_face_min, m)?)?;
     m.add_function(wrap_pyfunction!(nearest_within, m)?)?;
     m.add_function(wrap_pyfunction!(project_px, m)?)?;
@@ -63,6 +109,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Bloque 6a: the hover's picks under the cursor (pick.rs).
     m.add_function(wrap_pyfunction!(pick::ray_boxes_meet, m)?)?;
     m.add_function(wrap_pyfunction!(pick::edge_grid_near, m)?)?;
+    m.add_function(wrap_pyfunction!(placed_pick_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(visible_parts, m)?)?;
     m.add_function(wrap_pyfunction!(earcut_indices, m)?)?;
     m.add_function(wrap_pyfunction!(faces_view, m)?)?;
@@ -127,13 +174,12 @@ impl HlrOccluders {
             .collect();
         let inner = &self.inner;
         let (offsets, spans) = py.detach(|| inner.visible_spans_all(&edges, eps));
-        let flat: Vec<Vec<f64>> = spans.iter().map(|s| vec![s.0, s.1]).collect();
+        use numpy::PyArrayMethods;
+
+        let count = spans.len();
+        let flat = spans.into_iter().flat_map(|(start, end)| [start, end]).collect();
         let off = PyArray1::from_vec(py, offsets);
-        let sp = if flat.is_empty() {
-            PyArray2::zeros(py, [0, 2], false)
-        } else {
-            PyArray2::from_vec2(py, &flat)?
-        };
+        let sp = PyArray1::from_vec(py, flat).reshape([count, 2])?;
         Ok((off, sp))
     }
 
@@ -238,6 +284,63 @@ impl ParityTris {
         let o = [origin.0, origin.1, origin.2];
         Ok(py.detach(|| inner.crossings(o, &d, m.as_deref(), skip)))
     }
+
+    #[pyo3(signature = (origin, direction, draws, spread, hypot, mask=None, skip=None))]
+    fn outside_jittered(
+        &self,
+        origin: [f64; 3],
+        direction: [f32; 3],
+        draws: [f64; 12],
+        spread: f64,
+        hypot: &str,
+        mask: Option<PyReadonlyArray1<'_, bool>>,
+        skip: Option<i64>,
+    ) -> PyResult<Option<bool>> {
+        let [x, y, z] = direction;
+        let dirs = parity::jittered_rays(facegeom::V3(x, y, z), draws, spread, hypot_of(hypot)?);
+        self.outside(origin, dirs.to_vec(), mask, skip)
+    }
+
+    /// Ray directions supplied by Qt on builds with different vector arithmetic.
+    #[pyo3(signature = (origin, dirs, mask=None, skip=None))]
+    fn outside(
+        &self,
+        origin: [f64; 3],
+        dirs: Vec<[f64; 3]>,
+        mask: Option<PyReadonlyArray1<'_, bool>>,
+        skip: Option<i64>,
+    ) -> PyResult<Option<bool>> {
+        let mask = mask.as_ref().map(|m| m.as_slice()).transpose()?;
+        if mask.is_some_and(|m| m.len() != self.inner.len()) {
+            return Err(pyo3::exceptions::PyValueError::new_err("mask length"));
+        }
+        Ok(self.inner.outside(origin, &dirs, mask, skip))
+    }
+}
+
+type ProbeFrame = [[f32; 3]; 4];
+type FaceProbe = ([f32; 3], [f32; 3], bool);
+
+/// The normal and loop centroid, plus whether that centroid lies on material.
+#[pyfunction(signature = (outer, has_holes, compensated, hypot=None, qt_frame=None))]
+fn orientation_probe(
+    outer: Vec<[f32; 3]>,
+    has_holes: bool,
+    compensated: bool,
+    hypot: Option<&str>,
+    qt_frame: Option<ProbeFrame>,
+) -> PyResult<FaceProbe> {
+    use facegeom::V3;
+    let v3 = |[x, y, z]: [f32; 3]| V3(x, y, z);
+    let outer: Vec<_> = outer.into_iter().map(v3).collect();
+    let (n, c, u, v) = match (hypot, qt_frame) {
+        (Some(h), _) => facegeom::probe_frame(&outer, hypot_of(h)?, compensated),
+        (_, Some([n, c, u, v])) => (v3(n), v3(c), v3(u), v3(v)),
+        _ => return Err(pyo3::exceptions::PyValueError::new_err("expected hypot or a Qt frame")),
+    };
+    let inside = !has_holes && facegeom::probe_center_inside(&outer, c, u, v);
+    let xyz = |V3(x, y, z)| [x, y, z];
+    Ok((xyz(n), xyz(c), inside))
 }
 
 fn hypot_of(name: &str) -> PyResult<facegeom::Hypot> {
@@ -586,12 +689,24 @@ fn qt_world_box(local: &[f32; 6], m: &[f32; 16]) -> Option<[f32; 6]> {
             // Float operations are monotone along each signed coefficient.
             // Keep QVector3D's float32 order at the extremal corners.
             let value = |i: usize| local[i + 3 * (high ^ usize::from(coeff[i] < 0.0))];
-            bounds[axis + 3 * high] =
+            let bound =
                 value(0) * coeff[0] + value(1) * coeff[1] + value(2) * coeff[2] + m[axis + 12];
+            if !bound.is_finite() {
+                return None;
+            }
+            // Qt's matrix fast paths and tied corners can change the sign
+            // of zero. An untranslated, positively scaled, nonnegative
+            // axis gives +0 in every path, including rotations around it.
+            if bound == 0.0 && !(m[axis + 12].to_bits() == 0 && coeff[axis] > 0.0
+                && !local[axis].is_sign_negative() && !local[axis + 3].is_sign_negative()
+                && coeff.iter().enumerate().all(|(i, &v)| i == axis || v == 0.0))
+            {
+                return None;
+            }
+            bounds[axis + 3 * high] = bound;
         }
     }
-    // Qt's fast matrix modes and Python's first tied corner can affect zero signs.
-    bounds.iter().all(|v| v.is_finite() && *v != 0.0).then_some(bounds)
+    Some(bounds)
 }
 
 /// Float32 local and world box rows are lx,ly,lz,hx,hy,hz. Matrices are
@@ -667,6 +782,64 @@ fn flat3<'py, T: numpy::Element>(py: Python<'py>, flat: Vec<T>) -> PyResult<Boun
     PyArray1::from_vec(py, flat).reshape([n, 3])
 }
 
+type LocalPickTriangles<'py> = (
+    PyReadonlyArray2<'py, f64>,
+    PyReadonlyArray2<'py, f64>,
+    PyReadonlyArray2<'py, f64>,
+);
+type WorldPickTriangles<'py> = (
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray2<f64>>,
+);
+
+/// Bake the world-space coordinates shared by the face and edge pick indexes.
+#[pyfunction]
+fn placed_pick_geometry<'py>(
+    py: Python<'py>,
+    matrix: [f64; 16],
+    edges: PyReadonlyArray2<'py, f32>,
+    triangles: Option<LocalPickTriangles<'py>>,
+) -> PyResult<(Bound<'py, PyBytes>, Option<WorldPickTriangles<'py>>)> {
+    use pyo3::exceptions::PyValueError;
+
+    let edges = edges.as_array();
+    if edges.ncols() != 3 {
+        return Err(PyValueError::new_err("expected three coordinates per edge endpoint"));
+    }
+    let edge_bytes = PyBytes::new_with(py, 12 * edges.nrows(), |bytes| {
+        for (row, dest) in edges.rows().into_iter().zip(bytes.chunks_exact_mut(12)) {
+            let placed = instances::tp(&matrix, [row[0] as f64, row[1] as f64, row[2] as f64]);
+            for (value, dst) in placed.into_iter().zip(dest.chunks_exact_mut(4)) {
+                dst.copy_from_slice(&(value as f32).to_ne_bytes());
+            }
+        }
+        Ok(())
+    })?;
+
+    let world_triangles = if let Some((v0, e1, e2)) = triangles {
+        let v0 = v0.as_array();
+        let e1 = e1.as_array();
+        let e2 = e2.as_array();
+        if v0.ncols() != 3 || v0.dim() != e1.dim() || v0.dim() != e2.dim() {
+            return Err(PyValueError::new_err("expected matching (N, 3) triangle arrays"));
+        }
+        let positions = v0.rows().into_iter()
+            .flat_map(|row| instances::tp(&matrix, [row[0], row[1], row[2]]));
+        let directions = |rows: numpy::ndarray::ArrayView2<'_, f64>| {
+            rows.rows().into_iter()
+                .flat_map(|row| instances::tv(&matrix, [row[0], row[1], row[2]]))
+                .collect()
+        };
+        Some((flat3(py, positions.collect())?,
+              flat3(py, directions(e1))?,
+              flat3(py, directions(e2))?))
+    } else {
+        None
+    };
+    Ok((edge_bytes, world_triangles))
+}
+
 /// QVector3D's own arithmetic on each row of ``v`` (N,3) float32, for the
 /// start-up check that ``hypot`` is this Qt's: ``(length (N,), normalized
 /// (N,3), plane u (N,3), plane v (N,3))`` — core.triangulate.plane_axes.
@@ -728,7 +901,7 @@ fn qt_dot_rows<'py>(
 /// each face's triangles in order. ``unit`` and its triangles are the
 /// viewport's ``_normal_of`` / ``_tris_of`` (Qt's normalized()).
 /// ``compensated_sum``: this Python's sum() of floats is Neumaier's (3.12+).
-#[pyfunction]
+#[pyfunction(signature = (pos, corners, ring_sizes, ring_counts, hypot, compensated_sum, parallel=true))]
 fn face_geometry<'py>(
     py: Python<'py>,
     pos: PyReadonlyArray2<'_, f32>,
@@ -737,6 +910,7 @@ fn face_geometry<'py>(
     ring_counts: PyReadonlyArray1<'_, i64>,
     hypot: &str,
     compensated_sum: bool,
+    parallel: bool,
 ) -> PyResult<(Bound<'py, PyArray2<f32>>, Bound<'py, PyArray1<f32>>,
                Bound<'py, PyArray2<f32>>, Bound<'py, PyArray2<u32>>,
                Bound<'py, PyArray1<u32>>, Bound<'py, PyArray2<f32>>,
@@ -778,11 +952,20 @@ fn face_geometry<'py>(
         if r != sizes.len() {
             return Err("ring counts");
         }
-        let geoms: Vec<facegeom::FaceGeom> = (0..counts.len()).into_par_iter().map(|f| {
-            let rings: Vec<&[u32]> = (face_ring[f]..face_ring[f + 1])
-                .map(|k| &corners[ring_start[k]..ring_start[k + 1]]).collect();
-            facegeom::face_geometry(&pts, &rings, h, compensated_sum)
-        }).collect();
+        let ring = |k: usize| &corners[ring_start[k]..ring_start[k + 1]];
+        let geometry = |span: &[usize]| {
+            if span[1] - span[0] == 1 {
+                facegeom::face_geometry(&pts, &[ring(span[0])], h, compensated_sum)
+            } else {
+                let rings: Vec<_> = (span[0]..span[1]).map(ring).collect();
+                facegeom::face_geometry(&pts, &rings, h, compensated_sum)
+            }
+        };
+        let geoms: Vec<_> = if parallel {
+            face_ring.par_windows(2).map(geometry).collect()
+        } else {
+            face_ring.windows(2).map(geometry).collect()
+        };
         let nf = geoms.len();
         let mut normal = Vec::with_capacity(3 * nf);
         let mut ln = Vec::with_capacity(nf);
@@ -794,7 +977,7 @@ fn face_geometry<'py>(
         let mut tri_face_u = Vec::new();
         for (f, g) in geoms.into_iter().enumerate() {
             unit.extend_from_slice(&[g.unit.0, g.unit.1, g.unit.2]);
-            for t in g.tris_unit.as_ref().unwrap_or(&g.tris) {
+            for t in g.tris_unit.as_ref().unwrap_or(&g.tris).as_slice() {
                 tris_u.extend_from_slice(&t[..]);
                 tri_face_u.push(f as u32);
             }
@@ -804,7 +987,7 @@ fn face_geometry<'py>(
                 Some(c) => cen.extend_from_slice(&[c.0, c.1, c.2]),
                 None => cen.extend_from_slice(&[f32::NAN; 3]),
             }
-            for t in g.tris {
+            for t in g.tris.as_slice() {
                 tris.extend_from_slice(&t[..]);
                 tri_face.push(f as u32);
             }
@@ -816,6 +999,113 @@ fn face_geometry<'py>(
     Ok((flat3(py, normal)?, PyArray1::from_vec(py, ln), flat3(py, cen)?, flat3(py, tris)?,
         PyArray1::from_vec(py, tri_face), flat3(py, unit)?, flat3(py, tris_u)?,
         PyArray1::from_vec(py, tri_face_u)))
+}
+
+/// Outer-loop bounds, areas and normals for overlap healing. If the Qt
+/// length formula is unknown, return the raw Newell vectors for Qt to finish.
+#[pyfunction(signature = (pos, starts, hypot=None))]
+fn heal_face_geometry<'py>(
+    py: Python<'py>, pos: PyReadonlyArray2<'_, f32>, starts: Vec<usize>, hypot: Option<&str>,
+) -> PyResult<(Bound<'py, PyArray2<f64>>, Bound<'py, PyArray1<f64>>,
+               Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<f64>>)> {
+    use facegeom::V3;
+    let h = hypot.map(hypot_of).transpose()?;
+    let pos = pos.as_array();
+    if pos.ncols() != 3 || starts.first() != Some(&0) || starts.last() != Some(&pos.nrows())
+        || starts.windows(2).any(|p| p[0] >= p[1])
+    {
+        return Err(pyo3::exceptions::PyValueError::new_err("invalid heal face loops"));
+    }
+    let (normals, areas, lower, upper) = py.detach(|| {
+        let n = starts.len() - 1;
+        let mut normals = Vec::with_capacity(3 * n);
+        let mut areas = Vec::with_capacity(n);
+        let mut lower = Vec::with_capacity(3 * n);
+        let mut upper = Vec::with_capacity(3 * n);
+        for span in starts.windows(2) {
+            let first = span[0];
+            let loop_end = span[1];
+            let points = (first..loop_end).map(|i| V3(pos[[i, 0]], pos[[i, 1]], pos[[i, 2]]));
+            let raw = if loop_end - first >= 3 { facegeom::newell(points.clone()) }
+                      else { V3(0.0, 0.0, 0.0) };
+            let (V3(x, y, z), area) = if let Some(h) = h {
+                let len = facegeom::length(raw, h);
+                (facegeom::mesh_normal_from_newell(raw, len), 0.5 * f64::from(len))
+            } else { (raw, 0.0) };
+            normals.extend([f64::from(x), f64::from(y), f64::from(z)]);
+            areas.push(area);
+            let mut lo = [f32::INFINITY; 3];
+            let mut hi = [f32::NEG_INFINITY; 3];
+            for V3(x, y, z) in points {
+                for (k, p) in [x, y, z].into_iter().enumerate() {
+                    if p.is_nan() || p <= lo[k] { lo[k] = p; }
+                    if p.is_nan() || p >= hi[k] { hi[k] = p; }
+                }
+            }
+            lower.extend(lo.map(f64::from));
+            upper.extend(hi.map(f64::from));
+        }
+        (normals, areas, lower, upper)
+    });
+    Ok((flat3(py, normals)?, PyArray1::from_vec(py, areas), flat3(py, lower)?, flat3(py, upper)?))
+}
+
+/// Ordered triangles for the orientation pass. Each face owns a span of
+/// rings; each ring owns a span of consecutive corner positions.
+#[pyfunction(signature = (pos, ring_starts, face_starts, compensated_sum, hypot=None, projection=None))]
+fn triangulate_faces<'py>(
+    py: Python<'py>,
+    pos: PyReadonlyArray2<'_, f32>,
+    ring_starts: Vec<usize>,
+    face_starts: Vec<usize>,
+    compensated_sum: bool,
+    hypot: Option<&str>,
+    projection: Option<PyReadonlyArray2<'_, f64>>,
+) -> PyResult<(Bound<'py, PyArray2<u32>>, Bound<'py, PyArray1<usize>>, Vec<Option<FaceProbe>>)> {
+    use rayon::prelude::*;
+    let h = hypot.map(hypot_of).transpose()?;
+    let pos = pos.as_array();
+    let projection = projection.as_ref().map(|p| p.as_array());
+    let points = pos.nrows();
+    let valid_starts = |starts: &[usize], end: usize| {
+        starts.first() == Some(&0) && starts.last() == Some(&end)
+            && starts.windows(2).all(|p| p[0] <= p[1])
+    };
+    if pos.ncols() != 3 || points > u32::MAX as usize
+        || !valid_starts(&ring_starts, points)
+        || !valid_starts(&face_starts, ring_starts.len() - 1)
+        || face_starts.windows(2).any(|p| p[0] == p[1])
+        || (h.is_none() && !projection.as_ref().is_some_and(|p| p.dim() == (points, 2)))
+    {
+        return Err(pyo3::exceptions::PyValueError::new_err("invalid face rings or projection"));
+    }
+    let (triangles, counts, probes) = py.detach(|| {
+        let pts: Vec<_> = pos.rows().into_iter()
+            .map(|row| facegeom::V3(row[0], row[1], row[2])).collect();
+        let ids: Vec<_> = (0..points as u32).collect();
+        let faces: Vec<_> = face_starts.par_windows(2).map(|pair| {
+            let rings: Vec<_> = (pair[0]..pair[1])
+                .map(|r| &ids[ring_starts[r]..ring_starts[r + 1]]).collect();
+            if let Some(h) = h {
+                let outer = &pts[ring_starts[pair[0]]..ring_starts[pair[0] + 1]];
+                let (normal, center, u, v) = facegeom::probe_frame(outer, h, compensated_sum);
+                let inside = rings.len() == 1 && facegeom::probe_center_inside(outer, center, u, v);
+                let xyz = |facegeom::V3(x, y, z)| [x, y, z];
+                let probe = Some((xyz(normal), xyz(center), inside));
+                (facegeom::triangles(&pts, &rings, normal, h), probe)
+            } else {
+                let p = projection.as_ref().unwrap();
+                let tris = facegeom::projected_triangles(&rings, |i| (p[[i as usize, 0]], p[[i as usize, 1]]));
+                (tris, None)
+            }
+        }).collect();
+        let counts = faces.iter().map(|(tris, _)| tris.as_slice().len()).collect();
+        let probes = faces.iter().map(|(_, probe)| *probe).collect();
+        let triangles = faces.iter()
+            .flat_map(|(tris, _)| tris.as_slice().iter().flatten().copied()).collect();
+        (triangles, counts, probes)
+    });
+    Ok((flat3(py, triangles)?, PyArray1::from_vec(py, counts), probes))
 }
 
 /// core.lazy_mesh.weld (Mesh.bulk_weld on an empty mesh): ``pos`` (N,3)
@@ -1513,6 +1803,29 @@ impl InstanceSet {
     }
 }
 
+fn occlusion_xyz<'a>(
+    rows: &'a numpy::ndarray::ArrayView2<'_, f64>,
+) -> PyResult<std::borrow::Cow<'a, [[f64; 3]]>> {
+    use std::borrow::Cow;
+    if rows.ncols() != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("expected (N, 3) coordinates"));
+    }
+    Ok(match standard_rows(rows) {
+        Some(rows) => Cow::Borrowed(rows),
+        None => Cow::Owned(rows3(rows)),
+    })
+}
+
+fn occlusion_values<'a, T: Clone>(
+    rows: &'a numpy::ndarray::ArrayView1<'_, T>,
+) -> std::borrow::Cow<'a, [T]> {
+    use std::borrow::Cow;
+    match rows.as_slice() {
+        Some(rows) => Cow::Borrowed(rows),
+        None => Cow::Owned(rows.to_vec()),
+    }
+}
+
 /// ``Viewport._occluded_many``'s block for one span: rays from ``origin``
 /// along the rows of ``dirs`` (R,3), against the span's triangles ``v0``,
 /// ``e1``, ``e2`` (N,3). Returns ``(best, doubt)``: per ray, the minimum of
@@ -1531,12 +1844,56 @@ fn occlusion_span<'py>(
     e2: PyReadonlyArray2<'py, f64>,
 ) -> PyResult<(Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<bool>>)> {
     let o = [origin.0, origin.1, origin.2];
-    let d = rows3(&dirs.as_array());
-    let b = best.as_array().to_vec();
-    let l = limit.as_array().to_vec();
-    let (a, x, y) = (rows3(&v0.as_array()), rows3(&e1.as_array()), rows3(&e2.as_array()));
+    let (d, b, l) = (dirs.as_array(), best.as_array(), limit.as_array());
+    let (a, x, y) = (v0.as_array(), e1.as_array(), e2.as_array());
+    if a.dim() != x.dim() || a.dim() != y.dim() || d.nrows() != b.len() || d.nrows() != l.len() {
+        return Err(pyo3::exceptions::PyValueError::new_err("incompatible occlusion arrays"));
+    }
+    let (d, b, l) = (occlusion_xyz(&d)?, occlusion_values(&b), occlusion_values(&l));
+    let (a, x, y) = (occlusion_xyz(&a)?, occlusion_xyz(&x)?, occlusion_xyz(&y)?);
     let (nb, doubt) = py.detach(|| occlusion::span(o, &d, &b, &l, &a, &x, &y));
     Ok((PyArray1::from_vec(py, nb), PyArray1::from_vec(py, doubt)))
+}
+
+/// Update the selected rays' best distances and return the doubtful rows.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn occlusion_span_rows<'py>(
+    py: Python<'py>,
+    origin: [f64; 3],
+    dirs: PyReadonlyArray2<'py, f64>,
+    mut best: numpy::PyReadwriteArray1<'py, f64>,
+    limit: PyReadonlyArray1<'py, f64>,
+    v0: PyReadonlyArray2<'py, f64>,
+    e1: PyReadonlyArray2<'py, f64>,
+    e2: PyReadonlyArray2<'py, f64>,
+    rows: PyReadonlyArray1<'py, i64>,
+) -> PyResult<Bound<'py, PyArray1<i64>>> {
+    let (d, l, ids) = (dirs.as_array(), limit.as_array(), rows.as_array());
+    let (a, x, y) = (v0.as_array(), e1.as_array(), e2.as_array());
+    let mut output = best.as_array_mut();
+    if a.dim() != x.dim() || a.dim() != y.dim() || d.nrows() != output.len()
+        || d.nrows() != l.len() || ids.iter().any(|&row| row < 0 || row as usize >= output.len())
+    {
+        return Err(pyo3::exceptions::PyValueError::new_err("incompatible occlusion arrays or rows"));
+    }
+    let (d, l) = (occlusion_xyz(&d)?, occlusion_values(&l));
+    let (a, x, y) = (occlusion_xyz(&a)?, occlusion_xyz(&x)?, occlusion_xyz(&y)?);
+    let ids = occlusion_values(&ids);
+    let results = {
+        let prior = output.view();
+        let b = occlusion_values(&prior);
+        py.detach(|| occlusion::span_rows(origin, &d, &b, &l, &a, &x, &y, Some(&ids)))
+    };
+    let mut doubtful = Vec::new();
+    for (&row, (distance, doubt)) in ids.iter().zip(results) {
+        if doubt {
+            doubtful.push(row);
+        } else {
+            output[row as usize] = distance;
+        }
+    }
+    Ok(PyArray1::from_vec(py, doubtful))
 }
 
 /// Each face of a view cut down to what nothing in front of it covers —

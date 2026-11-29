@@ -3,8 +3,10 @@
 """Seekable scratch storage for one large IGZ save, never a document cache."""
 import json
 import tempfile
+from json.encoder import encode_basestring_ascii
 
 _CHUNK = 1024 * 1024
+_COMPACT = json.JSONEncoder(separators=(",", ":"), allow_nan=False).encode
 
 
 class Fragment:
@@ -51,7 +53,8 @@ class SaveStream:
         return self.geometry[member]
 
     def __setitem__(self, member, data):
-        self.geometry[member] = self.store((data,))
+        start = self.file.seek(0, 2)
+        self.geometry[member] = Fragment(self.file, start, self.file.write(data))
 
     def store(self, chunks):
         # A document can read existing ranges of this SAME file while being
@@ -89,7 +92,7 @@ def plain_json_chunks(value):
         for i, (key, item) in enumerate(value.items()):
             if i:
                 yield b","
-            header = json.dumps({key: None}, separators=(",", ":"), allow_nan=False)
+            header = _COMPACT({key: None})
             yield header[1:-5].encode("utf-8")
             yield from plain_json_chunks(item)
         yield b"}"
@@ -98,12 +101,11 @@ def plain_json_chunks(value):
         for start in range(0, len(value), 256):
             if start:
                 yield b","
-            batch = json.dumps(value[start:start + 256], separators=(",", ":"),
-                               allow_nan=False)
+            batch = _COMPACT(value[start:start + 256])
             yield batch[1:-1].encode("utf-8")
         yield b"]"
     else:
-        yield json.dumps(value, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        yield _COMPACT(value).encode("utf-8")
 
 
 def json_chunks(value):
@@ -121,12 +123,12 @@ def json_chunks(value):
             if i:
                 yield b","
             if isinstance(key, str):
-                yield json.dumps(key).encode("utf-8")
+                yield encode_basestring_ascii(key).encode("utf-8")
                 yield b":"
             else:
                 # Let the stdlib convert supported non-string keys and reject
                 # unsupported ones, exactly as for the complete document.
-                header = json.dumps({key: None}, separators=(",", ":"), allow_nan=False)
+                header = _COMPACT({key: None})
                 yield header[1:-5].encode("utf-8")
             yield from json_chunks(item)
         yield b"}"
@@ -139,4 +141,4 @@ def json_chunks(value):
             yield from json_chunks(item)
         yield b"]"
     else:
-        yield json.dumps(value, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        yield _COMPACT(value).encode("utf-8")

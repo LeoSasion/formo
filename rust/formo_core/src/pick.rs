@@ -140,40 +140,42 @@ fn np_fmin(a: f64, b: f64) -> f64 {
     if a.is_nan() { b } else if b.is_nan() { a } else if b < a { b } else { a }
 }
 
-/// ``Viewport._ray_hits_np``'s slab test over every span box at once:
-/// whether the forward ray from ``o`` along ``d`` meets box ``i``
-/// (``lo[i]``–``hi[i]``), and not past ``reach`` when there is one. The
-/// NumPy pass, value by value: ``inv_d`` from ``d`` with its tiny
-/// components replaced by 1e-12, ``t1``/``t2`` per axis, ``np.minimum`` /
-/// ``np.maximum`` of them, ``_slab_far`` / ``_slab_near`` (``fmax`` /
-/// ``fmin`` over x, y, z in that order), then ``tmax >= max(tmin, 0)``.
+pub(crate) fn slab_inverse(d: [f64; 3]) -> [f64; 3] {
+    d.map(|dk| {
+        // np.where(np.abs(d) > 1e-12, d, 1e-12): a NaN fails the test.
+        1.0 / if dk.abs() > 1e-12 { dk } else { 1e-12 }
+    })
+}
+
+/// Entry parameter of a forward ray under the NumPy span slab rule.
+/// The inverse direction has already had tiny components replaced.
+#[inline]
+pub(crate) fn slab_entry(o: [f64; 3], inv: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> Option<f64> {
+    let mut mn = [0.0f64; 3];
+    let mut mx = [0.0f64; 3];
+    for k in 0..3 {
+        let t1 = (lo[k] - o[k]) * inv[k];
+        let t2 = (hi[k] - o[k]) * inv[k];
+        mn[k] = np_min(t1, t2);
+        mx[k] = np_max(t1, t2);
+    }
+    let tmin = np_fmax(np_fmax(mn[0], mn[1]), mn[2]);
+    let tmax = np_fmin(np_fmin(mx[0], mx[1]), mx[2]);
+    // tmax >= np.maximum(tmin, 0.0): any NaN is no meeting.
+    (tmax >= np_max(tmin, 0.0)).then_some(tmin)
+}
+
+/// Indices of span boxes a forward ray meets, at or before `reach`.
 pub fn boxes_meet(o: [f64; 3], d: [f64; 3], lo: &[f64], hi: &[f64],
                   reach: Option<f64>) -> Vec<i64> {
-    let mut inv = [0.0f64; 3];
-    for k in 0..3 {
-        // np.where(np.abs(d) > 1e-12, d, 1e-12): a NaN fails the test.
-        let dk = if d[k].abs() > 1e-12 { d[k] } else { 1e-12 };
-        inv[k] = 1.0 / dk;
-    }
+    let inv = slab_inverse(d);
     let n = lo.len() / 3;
     let mut out = Vec::new();
     for i in 0..n {
-        let mut mn = [0.0f64; 3];
-        let mut mx = [0.0f64; 3];
-        for k in 0..3 {
-            let t1 = (lo[3 * i + k] - o[k]) * inv[k];
-            let t2 = (hi[3 * i + k] - o[k]) * inv[k];
-            mn[k] = np_min(t1, t2);
-            mx[k] = np_max(t1, t2);
-        }
-        let tmin = np_fmax(np_fmax(mn[0], mn[1]), mn[2]);
-        let tmax = np_fmin(np_fmin(mx[0], mx[1]), mx[2]);
-        // tmax >= np.maximum(tmin, 0.0): any NaN is no meeting.
-        let mut meet = tmax >= np_max(tmin, 0.0);
-        if let Some(r) = reach {
-            meet = meet && tmin <= r;
-        }
-        if meet {
+        let j = 3 * i;
+        let start = slab_entry(o, inv, [lo[j], lo[j + 1], lo[j + 2]],
+                               [hi[j], hi[j + 1], hi[j + 2]]);
+        if start.is_some_and(|t| reach.is_none_or(|r| t <= r)) {
             out.push(i as i64);
         }
     }
@@ -186,7 +188,7 @@ pub fn boxes_meet(o: [f64; 3], d: [f64; 3], lo: &[f64], hi: &[f64],
 /// repeats — what ``np.unique`` or the mask over all ``n`` gives.
 #[allow(clippy::too_many_arguments)]
 pub fn grid_near(keys: &[i64], ids: &[i64], long_ids: &[i64], ncx: i64, x0: i64, x1: i64,
-                 y0: i64, y1: i64, n: usize) -> Vec<i64> {
+                 y0: i64, y1: i64, n: usize) -> Option<Vec<i64>> {
     let mut cand: Vec<i64> = long_ids.to_vec();
     for row in y0..=y1 {
         let a = row * ncx + x0;
@@ -198,16 +200,28 @@ pub fn grid_near(keys: &[i64], ids: &[i64], long_ids: &[i64], ncx: i64, x0: i64,
             cand.extend_from_slice(&ids[lo..hi]);
         }
     }
-    if cand.len() * 16 < n {
+    if cand.len().saturating_mul(16) < n {
+        if cand.iter().any(|&i| usize::try_from(i).map_or(true, |i| i >= n)) {
+            return None;
+        }
         cand.sort_unstable();
         cand.dedup();
-        return cand;
+        return Some(cand);
     }
-    let mut mark = vec![false; n];
-    for &i in &cand {
-        mark[i as usize] = true;
+    let mut seen = vec![0u64; n.div_ceil(64)];
+    for i in cand {
+        let i = usize::try_from(i).ok().filter(|&i| i < n)?;
+        seen[i / 64] |= 1 << (i % 64);
     }
-    mark.iter().enumerate().filter(|(_, &m)| m).map(|(i, _)| i as i64).collect()
+    let mut found = Vec::new();
+    for (word, mut bits) in seen.into_iter().enumerate() {
+        while bits != 0 {
+            let bit = bits.trailing_zeros() as usize;
+            found.push((word * 64 + bit) as i64);
+            bits &= bits - 1;
+        }
+    }
+    Some(found)
 }
 
 use numpy::{PyArray1, PyReadonlyArray1, PyReadonlyArray2};
@@ -250,10 +264,11 @@ pub fn edge_grid_near<'py>(py: Python<'py>, keys: PyReadonlyArray1<'py, i64>,
         (Some(a), Some(b), Some(c)) => (a, b, c),
         _ => return Err(pyo3::exceptions::PyTypeError::new_err("contiguous")),
     };
-    if keys.len() != ids.len() || ids.iter().chain(long_ids).any(|&i| i < 0 || i as usize >= n) {
+    if keys.len() != ids.len() {
         return Err(pyo3::exceptions::PyValueError::new_err("ids"));
     }
-    let out = grid_near(keys, ids, long_ids, ncx, x0, x1, y0, y1, n);
+    let out = grid_near(keys, ids, long_ids, ncx, x0, x1, y0, y1, n)
+        .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("ids"))?;
     Ok(PyArray1::from_vec(py, out))
 }
 
@@ -281,8 +296,10 @@ mod tests {
         let keys = [0, 1, 1, 2, 3];
         let ids = [5, 3, 1, 3, 0];
         let got = grid_near(&keys, &ids, &[4], 4, 1, 2, 0, 0, 100);
-        assert_eq!(got, vec![1, 3, 4]);
+        assert_eq!(got, Some(vec![1, 3, 4]));
         let got = grid_near(&keys, &ids, &[4], 4, 1, 2, 0, 0, 6);
-        assert_eq!(got, vec![1, 3, 4]);
+        assert_eq!(got, Some(vec![1, 3, 4]));
+        assert!(grid_near(&keys, &ids, &[6], 4, 1, 2, 0, 0, 6).is_none());
+        assert!(grid_near(&keys, &ids, &[-1], 4, 1, 2, 0, 0, 100).is_none());
     }
 }

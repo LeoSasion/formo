@@ -1053,6 +1053,11 @@ class ExtensionManagerDialog(QDialog):
             # Never left invisible, whatever happens to the first paint.
             QTimer.singleShot(600, self._reveal)
 
+    def hideEvent(self, event) -> None:
+        # A hidden dialog has no need to start the delayed initial refresh.
+        self._initial_load_timer.stop()
+        super().hideEvent(event)
+
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
         if self._waiting_first_paint:
