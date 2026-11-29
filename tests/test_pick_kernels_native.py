@@ -414,8 +414,8 @@ def test_the_picks_under_the_cursor_are_pythons(pair, view, monkeypatch):
     assert calls["meet"] > 0 and calls["near"] > 0
 
 
-def test_the_picks_answer_without_the_engine(pair, monkeypatch):
-    # Python alone (the engine off) answers what the kernels' fallback does.
+def test_the_picks_answer_without_optional_native_pick_kernels(pair, monkeypatch):
+    # Component placement still uses the required engine in both paths.
     va, vb = pair
     monkeypatch.setattr(_native, "native", None)
     _set_view(va, VIEWS[0])

@@ -105,6 +105,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Bloque 6a: the hover's picks under the cursor (pick.rs).
     m.add_function(wrap_pyfunction!(pick::ray_boxes_meet, m)?)?;
     m.add_function(wrap_pyfunction!(pick::edge_grid_near, m)?)?;
+    m.add_function(wrap_pyfunction!(placed_pick_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(visible_parts, m)?)?;
     m.add_function(wrap_pyfunction!(earcut_indices, m)?)?;
     m.add_function(wrap_pyfunction!(faces_view, m)?)?;
@@ -775,6 +776,64 @@ fn flat3<'py, T: numpy::Element>(py: Python<'py>, flat: Vec<T>) -> PyResult<Boun
     let n = flat.len() / 3;
     use numpy::PyArrayMethods;
     PyArray1::from_vec(py, flat).reshape([n, 3])
+}
+
+type LocalPickTriangles<'py> = (
+    PyReadonlyArray2<'py, f64>,
+    PyReadonlyArray2<'py, f64>,
+    PyReadonlyArray2<'py, f64>,
+);
+type WorldPickTriangles<'py> = (
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray2<f64>>,
+);
+
+/// Bake the world-space coordinates shared by the face and edge pick indexes.
+#[pyfunction]
+fn placed_pick_geometry<'py>(
+    py: Python<'py>,
+    matrix: [f64; 16],
+    edges: PyReadonlyArray2<'py, f32>,
+    triangles: Option<LocalPickTriangles<'py>>,
+) -> PyResult<(Bound<'py, PyBytes>, Option<WorldPickTriangles<'py>>)> {
+    use pyo3::exceptions::PyValueError;
+
+    let edges = edges.as_array();
+    if edges.ncols() != 3 {
+        return Err(PyValueError::new_err("expected three coordinates per edge endpoint"));
+    }
+    let edge_bytes = PyBytes::new_with(py, 12 * edges.nrows(), |bytes| {
+        for (row, dest) in edges.rows().into_iter().zip(bytes.chunks_exact_mut(12)) {
+            let placed = instances::tp(&matrix, [row[0] as f64, row[1] as f64, row[2] as f64]);
+            for (value, dst) in placed.into_iter().zip(dest.chunks_exact_mut(4)) {
+                dst.copy_from_slice(&(value as f32).to_ne_bytes());
+            }
+        }
+        Ok(())
+    })?;
+
+    let world_triangles = if let Some((v0, e1, e2)) = triangles {
+        let v0 = v0.as_array();
+        let e1 = e1.as_array();
+        let e2 = e2.as_array();
+        if v0.ncols() != 3 || v0.dim() != e1.dim() || v0.dim() != e2.dim() {
+            return Err(PyValueError::new_err("expected matching (N, 3) triangle arrays"));
+        }
+        let positions = v0.rows().into_iter()
+            .flat_map(|row| instances::tp(&matrix, [row[0], row[1], row[2]]));
+        let directions = |rows: numpy::ndarray::ArrayView2<'_, f64>| {
+            rows.rows().into_iter()
+                .flat_map(|row| instances::tv(&matrix, [row[0], row[1], row[2]]))
+                .collect()
+        };
+        Some((flat3(py, positions.collect())?,
+              flat3(py, directions(e1))?,
+              flat3(py, directions(e2))?))
+    } else {
+        None
+    };
+    Ok((edge_bytes, world_triangles))
 }
 
 /// QVector3D's own arithmetic on each row of ``v`` (N,3) float32, for the

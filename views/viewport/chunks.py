@@ -1714,6 +1714,15 @@ class ChunkCacheMixin:
         cur = cache.get(id(group))
         if cur is not None and cur["ikey"] == key:
             return cur
+
+        from core._native import require
+        local_edges = np.frombuffer(base["edges"], np.float32).reshape(-1, 3)
+        local_triangles = ((base["v0"], base["e1"], base["e2"])
+                           if base["v0"] is not None else None)
+        edges, triangles = require().placed_pick_geometry(
+            key[1], local_edges, local_triangles)
+        v0, e1, e2 = triangles if triangles is not None else (None, None, None)
+
         if (cur is not None and cur["ikey"][0] == base["uid"]
                 and cur["ikey"][2] == key[2]):
             old, new = cur["ikey"][1], key[1]
@@ -1727,26 +1736,20 @@ class ChunkCacheMixin:
                 # it: shifted, it was the old bake plus a float32 offset,
                 # which the native engine — answering for placements it
                 # does not bake (#158) — cannot know.
-                _L, tv, tp = _placed_maps(xf)
-                a = np.frombuffer(base["edges"], np.float32).reshape(-1, 3)
-                cur["edges"] = tp(a.astype(np.float64)).astype(
-                    np.float32).tobytes()
-                if base["v0"] is not None:
-                    cur["v0"] = tp(base["v0"])
-                    cur["e1"] = tv(base["e1"])
-                    cur["e2"] = tv(base["e2"])
+                cur["edges"] = edges
+                cur["v0"], cur["e1"], cur["e2"] = v0, e1, e2
                 cur["ikey"] = key
                 cur["rev"] += 1
                 return cur
-        L, tv, tp = _placed_maps(xf)
+        L, _tv, tp = _placed_maps(xf)
 
         det = float(np.linalg.det(L))
         mirrored = det < 0.0
 
-        def tp32(raw, stride, cols=3, tris=True):
+        def tp32(raw, stride, cols=3):
             a = np.frombuffer(raw, np.float32).reshape(-1, stride).copy()
             a[:, :cols] = tp(a[:, :cols].astype(np.float64)).astype(np.float32)
-            if mirrored and tris and len(a) % 3 == 0:
+            if mirrored and len(a) % 3 == 0:
                 # A mirror turns every triangle inside out: what wound
                 # counter-clockwise now winds clockwise, and GL would call
                 # the painted side the BACK — the flipped lamp post came
@@ -1756,14 +1759,17 @@ class ChunkCacheMixin:
                 # each triangle keeps the front the front.
                 a = a.reshape(-1, 3, stride)[:, [0, 2, 1], :].reshape(-1, stride)
             return a.tobytes()
-        try:
-            n_mat = np.linalg.inv(L).T
-        except np.linalg.LinAlgError:
-            n_mat = np.eye(3)
+        n_mat = None
 
         def tn(a):                       # unit normals
+            nonlocal n_mat
             if not len(a):
                 return a
+            if n_mat is None:
+                try:
+                    n_mat = np.linalg.inv(L).T
+                except np.linalg.LinAlgError:
+                    n_mat = np.eye(3)
             out = a @ n_mat.T
             ln = np.linalg.norm(out, axis=1, keepdims=True)
             return out / np.where(ln > 1e-12, ln, 1.0)
@@ -1775,9 +1781,15 @@ class ChunkCacheMixin:
 
         # Only a turn (or a mirror, or an uneven scale) changes the light; a
         # copy that is just moved or evenly scaled keeps the bake as it is.
-        diag = np.diag(L)
-        turned = not (np.allclose(L, np.diag(diag), atol=1e-9)
-                      and diag[0] > 0.0 and np.allclose(diag, diag[0]))
+        is_turned = None
+
+        def turned():
+            nonlocal is_turned
+            if is_turned is None:
+                diag = np.diag(L)
+                is_turned = not (np.allclose(L, np.diag(diag), atol=1e-9)
+                                 and diag[0] > 0.0 and np.allclose(diag, diag[0]))
+            return is_turned
 
         def matte(tri, quantise=False):  # (n, 3, 3) corners → shade (n,)
             n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
@@ -1793,8 +1805,8 @@ class ChunkCacheMixin:
             return a[:, :, :3].astype(np.float64)
 
         def reshade6(raw, placed):      # pos(3)+rgb(3), local → placed
-            if (not turned or not raw or len(raw) % 72
-                    or len(placed) != len(raw)):
+            if (not raw or len(raw) % 72 or len(placed) != len(raw)
+                    or not turned()):
                 return placed
             k = (matte(tri_pos(placed, 6), quantise=True)
                  / matte(tri_pos(raw, 6), quantise=True))
@@ -1811,7 +1823,7 @@ class ChunkCacheMixin:
             return ((key[0][0], s),) + tuple(key[1:])
 
         def rekey5(placed):             # {key: pos(3)+uv(2)} by new shade
-            if not turned:
+            if not placed or not turned():
                 return placed
             out: dict = {}
             for key, raw in placed.items():
@@ -1841,12 +1853,12 @@ class ChunkCacheMixin:
             "uid": next(_chunk_uid),
             "rev": (cur["rev"] + 1) if cur is not None else 0,
             "nv": base["nv"], "ne": base["ne"], "nf": base["nf"],
-            "edges": tp32(base["edges"], 3, tris=False),
+            "edges": edges,
             "faces": base["faces"],
             "areas": base["areas"] * (abs(det) ** (2.0 / 3.0)),
-            "v0": tp(base["v0"]) if base["v0"] is not None else None,
-            "e1": tv(base["e1"]) if base["e1"] is not None else None,
-            "e2": tv(base["e2"]) if base["e2"] is not None else None,
+            "v0": v0,
+            "e1": e1,
+            "e2": e2,
             "tri_ent": base["tri_ent"],
             "soft_single": base["soft_single"],
         }, {
