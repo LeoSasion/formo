@@ -2,15 +2,18 @@
 // Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
 //! Visible, hidden and section-cut spans in drawing order.
 
+use std::collections::hash_map::Entry;
+
 use numpy::{
-    PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
-    PyUntypedArrayMethods,
+    PyArray1, PyArray2, PyArray3, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
+    PyReadonlyArray3, PyUntypedArrayMethods,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use rayon::prelude::*;
 
 use crate::hlr::{interval_from_linear, T_EPS};
+use crate::hlr_merge::LineMap;
 
 type Span = [f64; 2];
 const WHOLE_EDGE: [Span; 1] = [[0.0, 1.0]];
@@ -327,4 +330,109 @@ pub(crate) fn drawing_spans<'py>(
         PyArray1::from_vec(py, intervals).reshape([count, 2])?,
         PyArray1::from_vec(py, kinds),
     ))
+}
+
+type DrawingGeometry<'py> = (
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray3<f64>>,
+    Bound<'py, PyArray1<usize>>,
+    Bound<'py, PyArray1<i8>>,
+);
+
+type ProfileProbes<'py> = (
+    Bound<'py, PyArray1<usize>>,
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray1<f64>>,
+);
+
+/// Interpolate kept spans in both coordinate spaces and pack profile probes.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn segment_geometry<'py>(
+    py: Python<'py>,
+    a: PyReadonlyArray2<'py, f64>,
+    b: PyReadonlyArray2<'py, f64>,
+    edges: PyReadonlyArray3<'py, f64>,
+    rows: PyReadonlyArray1<'py, usize>,
+    intervals: PyReadonlyArray2<'py, f64>,
+    kinds: PyReadonlyArray1<'py, i8>,
+    zero_len: f64,
+    profile_delta: Option<f64>,
+) -> PyResult<(DrawingGeometry<'py>, Option<ProfileProbes<'py>>)> {
+    let count = a.shape()[0];
+    let rows = rows.as_slice()?;
+    let kinds = kinds.as_slice()?;
+    let n = rows.len();
+    if a.shape() != [count, 3] || b.shape() != [count, 3] || edges.shape() != [count, 2, 3]
+        || intervals.shape() != [n, 2] || kinds.len() != n || rows.iter().any(|&row| row >= count)
+    {
+        return Err(PyValueError::new_err("invalid drawing geometry arrays"));
+    }
+    let a = a.as_slice()?.as_chunks::<3>().0;
+    let b = b.as_slice()?.as_chunks::<3>().0;
+    let edges = edges.as_slice()?.as_chunks::<6>().0;
+    let intervals = intervals.as_slice()?.as_chunks::<2>().0;
+    let mut segs = Vec::with_capacity(n * 4);
+    let mut world = Vec::with_capacity(n * 6);
+    let mut kept = Vec::with_capacity(n);
+    let mut styles = Vec::with_capacity(n);
+    let mut probes = Vec::new();
+    let mut mid = Vec::new();
+    let mut normal = Vec::new();
+    let mut depth = Vec::new();
+    let hypot = py.import("math")?.getattr("hypot")?;
+    let mut lengths = LineMap::default();
+
+    for ((&row, &[lo, hi]), &kind) in rows.iter().zip(intervals).zip(kinds) {
+        let [ax, ay, az] = a[row];
+        let [bx, by, bz] = b[row];
+        let (vx, vy) = (bx - ax, by - ay);
+        let (px, py) = (ax + lo * vx, ay + lo * vy);
+        let (qx, qy) = (ax + hi * vx, ay + hi * vy);
+        let (dx, dy) = (qx - px, qy - py);
+        // Python's scalar length defines the short-line and outline cutoffs.
+        let length: f64 = match lengths.entry((dx.to_bits(), dy.to_bits())) {
+            Entry::Occupied(entry) => *entry.get(),
+            Entry::Vacant(entry) => *entry.insert(hypot.call1((dx, dy))?.extract()?),
+        };
+        if length < zero_len {
+            continue;
+        }
+        if let Some(delta) = profile_delta.filter(|_| kind == EDGE && length > 1e-12) {
+            probes.push(kept.len());
+            mid.extend([(px + qx) * 0.5, (py + qy) * 0.5]);
+            normal.extend([(-dy / length) * delta, (dx / length) * delta]);
+            depth.push(az + ((lo + hi) * 0.5) * (bz - az));
+        }
+        segs.extend([px, py, qx, qy]);
+        let edge = &edges[row];
+        for t in [lo, hi] {
+            world.extend(std::array::from_fn::<_, 3, _>(|i| {
+                edge[i] + t * (edge[i + 3] - edge[i])
+            }));
+        }
+        kept.push(row);
+        styles.push(kind);
+    }
+
+    let size = kept.len();
+    let geometry = (
+        PyArray1::from_vec(py, segs).reshape([size, 4])?,
+        PyArray1::from_vec(py, world).reshape([size, 2, 3])?,
+        PyArray1::from_vec(py, kept),
+        PyArray1::from_vec(py, styles),
+    );
+    let size = probes.len();
+    let probes = if size == 0 {
+        None
+    } else {
+        Some((
+            PyArray1::from_vec(py, probes),
+            PyArray1::from_vec(py, mid).reshape([size, 2])?,
+            PyArray1::from_vec(py, normal).reshape([size, 2])?,
+            PyArray1::from_vec(py, depth),
+        ))
+    };
+    Ok((geometry, probes))
 }

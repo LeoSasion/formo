@@ -190,6 +190,32 @@ def test_section_cap_keeps_vertex_parity_across_row_chunks():
     np.testing.assert_array_equal(styles, np.repeat(kinds, counts))
 
 
+def test_segment_geometry_keeps_source_order_and_indexes_probes_after_filtering():
+    a = np.array([[0., 0., 0.], [0., 0., 2.], [0., 0., 10.]])
+    b = a + [[2., 0., 4.], [2., 0., 4.], [0., 0., 4.]]
+    world_edges = np.stack((a + 10., b + 10.), axis=1)
+    rows = np.array([1, 2, 0, 0, 1], dtype=np.uintp)
+    spans = np.array([[.25, .75], [0., 1.], [.125, .5], [.5, 1.], [.5, .75]])
+    kinds = np.array([hlr.KIND_HIDDEN, hlr.KIND_CUT, hlr.KIND_EDGE,
+                      hlr.KIND_PROFILE, hlr.KIND_EDGE], dtype=np.int8)
+
+    (lines, world, sources, styles), probes = _native.require().segment_geometry(
+        a, b, world_edges, rows, spans, kinds, .75, .125)
+
+    np.testing.assert_array_equal(lines, [[.5, 0., 1.5, 0.],
+                                          [.25, 0., 1., 0.], [1., 0., 2., 0.]])
+    np.testing.assert_array_equal(world, [[[10.5, 10., 13.], [11.5, 10., 15.]],
+                                          [[10.25, 10., 10.5], [11., 10., 12.]],
+                                          [[11., 10., 12.], [12., 10., 14.]]])
+    np.testing.assert_array_equal(sources, [1, 0, 0])
+    np.testing.assert_array_equal(styles, kinds[[0, 2, 3]])
+    indices, midpoints, normals, depths = probes
+    np.testing.assert_array_equal(indices, [1])
+    np.testing.assert_array_equal(midpoints, [[.625, 0.]])
+    np.testing.assert_array_equal(normals, [[0., .125]])
+    np.testing.assert_array_equal(depths, [1.25])
+
+
 def test_merging_uses_the_first_matching_endpoint_in_the_cell():
     segs = np.array([[0., 0., 1., 0.], [1., 0., 3., 0.],
                      [1., 0., 2., 0.], [1., 0., 2.5, 0.]])

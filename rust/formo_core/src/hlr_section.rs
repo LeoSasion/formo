@@ -3,6 +3,7 @@
 //! Section-plane clipping for vector drawings, in input and winding order.
 
 use std::collections::HashMap;
+use std::hash::BuildHasherDefault;
 
 use numpy::{
     PyArray1, PyArray2, PyArray3, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3,
@@ -14,6 +15,7 @@ use pyo3::types::PyDict;
 use rayon::prelude::*;
 
 use crate::hlr_merge::{cell_key, neighbours};
+use crate::weld::CellHasher;
 
 type Point = [f64; 3];
 type GeometryRows<'py> = (Bound<'py, PyArray3<f64>>, Bound<'py, PyArray1<usize>>);
@@ -314,7 +316,7 @@ pub(crate) fn clip_section_rings<'py>(
         PyArray1::from_vec(py, ends), PyArray1::from_vec(py, kept)))
 }
 
-type Cell = [u64; 3];
+type SectionCells = HashMap<(u64, u64, u64), Vec<usize>, BuildHasherDefault<CellHasher>>;
 type SectionLoopRows<'py> = (
     Bound<'py, PyArray1<usize>>,
     Bound<'py, PyArray1<usize>>,
@@ -325,16 +327,29 @@ fn node_of(
     index: usize,
     points: &[Point],
     cells_of: &[Point],
+    bounds: [Point; 2],
     tol: f64,
-    cells: &mut HashMap<Cell, Vec<usize>>,
+    cells: &mut SectionCells,
     nodes: &mut Vec<usize>,
 ) -> usize {
     let p = points[index];
-    let [x, y, z] = cells_of[index];
-    for x in neighbours(x).into_iter().flatten() {
-        for y in neighbours(y).into_iter().flatten() {
-            for z in neighbours(z).into_iter().flatten() {
-                let Some(bucket) = cells.get(&[x, y, z]) else { continue; };
+    let cell = cells_of[index];
+    // Bounding the neighbour cells is especially useful for axis-aligned cuts.
+    let [xs, ys, zs] = std::array::from_fn(|axis| {
+        let x = cell[axis];
+        let mut keys = neighbours(x);
+        if x == bounds[0][axis] {
+            keys[0] = None;
+        }
+        if x == bounds[1][axis] {
+            keys[2] = None;
+        }
+        keys
+    });
+    for x in xs.into_iter().flatten() {
+        for y in ys.into_iter().flatten() {
+            for z in zs.into_iter().flatten() {
+                let Some(bucket) = cells.get(&(x, y, z)) else { continue; };
                 for &node in bucket {
                     let q = points[nodes[node]];
                     if (0..3).all(|d| (q[d] - p[d]).abs() <= tol) {
@@ -346,7 +361,8 @@ fn node_of(
     }
     let node = nodes.len();
     nodes.push(index);
-    cells.entry(cells_of[index].map(cell_key)).or_default().push(node);
+    let [x, y, z] = cell.map(cell_key);
+    cells.entry((x, y, z)).or_default().push(node);
     node
 }
 
@@ -366,25 +382,28 @@ pub(crate) fn section_loop_rows<'py>(
     let points = edges.as_slice()?.as_chunks::<3>().0;
     let (endpoints, offsets, members) = py.detach(|| {
         let mut cells_of = Vec::with_capacity(points.len());
+        let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
         for &point in points {
             let cell = point.map(|x| (x * inv).floor());
-            for x in cell {
+            for (axis, x) in cell.into_iter().enumerate() {
                 if x.is_nan() {
                     return Err(PyValueError::new_err("cannot convert float NaN to integer"));
                 }
                 if x.is_infinite() {
                     return Err(PyOverflowError::new_err("cannot convert float infinity to integer"));
                 }
+                bounds[0][axis] = bounds[0][axis].min(x);
+                bounds[1][axis] = bounds[1][axis].max(x);
             }
             cells_of.push(cell);
         }
-        let mut cells = HashMap::new();
+        let mut cells = SectionCells::with_capacity_and_hasher(points.len() / 2, Default::default());
         let mut nodes = Vec::new();
         let mut chords = Vec::with_capacity(points.len() / 2);
         let mut adjacency: Vec<Vec<usize>> = Vec::new();
         for row in 0..points.len() / 2 {
-            let a = node_of(2 * row, points, &cells_of, tol, &mut cells, &mut nodes);
-            let b = node_of(2 * row + 1, points, &cells_of, tol, &mut cells, &mut nodes);
+            let a = node_of(2 * row, points, &cells_of, bounds, tol, &mut cells, &mut nodes);
+            let b = node_of(2 * row + 1, points, &cells_of, bounds, tol, &mut cells, &mut nodes);
             if a == b {
                 continue;
             }

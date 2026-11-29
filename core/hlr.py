@@ -1073,37 +1073,13 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
     rows, intervals, kinds = native.drawing_spans(
         A, B, offsets, spans, n_hard, n_hard + n_sil, hidden, cap_list, cap_eps)
 
-    # Interpolate in camera and world space from the same ordered intervals.
-    start_xy = A[rows, :2]
-    direction = B[rows, :2] - start_xy
-    p = start_xy + intervals[:, :1] * direction
-    q = start_xy + intervals[:, 1:] * direction
-    dp = q - p
-    lengths = np.fromiter(map(math.hypot, dp[:, 0], dp[:, 1]),
-                          dtype=np.float64, count=len(dp))
-    keep = ~(lengths < zero_len)
-    rows, intervals, kinds = rows[keep], intervals[keep], kinds[keep]
-    p, q = p[keep], q[keep]
-
-    if profiles and occ is not None:
-        lengths = lengths[keep]
-        probe = (kinds == KIND_EDGE) & (lengths > 1e-12)
-        if probe.any():
-            dx, dy = dp[keep][probe].T
-            ln = lengths[probe]
-            nrm = np.column_stack((-dy / ln, dx / ln)) * delta
-            mid = (p[probe] + q[probe]) * 0.5
-            t_mid = (intervals[probe, 0] + intervals[probe, 1]) * 0.5
-            az = A[rows[probe], 2]
-            zm = az + t_mid * (B[rows[probe], 2] - az)
-            outlines = occ.profile_flags(mid, nrm, zm, delta, ptol)
-            kinds[np.flatnonzero(probe)[outlines]] = KIND_PROFILE
-
-    segs = np.concatenate((p, q), axis=1)
-    edges = E[rows]
-    world = edges[:, :1] + intervals[:, :, None] * (edges[:, 1:] - edges[:, :1])
-    tags = (np.asarray(list(htags) + list(cut_tags), dtype=object)[rows]
-            if htags is not None else None)
+    (segs, world, rows, kinds), probes = native.segment_geometry(
+        A, B, np.ascontiguousarray(E), rows, intervals, kinds, zero_len,
+        delta if profiles and occ is not None else None)
+    if probes is not None:
+        indices, mid, nrm, zm = probes
+        kinds[indices[occ.profile_flags(mid, nrm, zm, delta, ptol)]] = KIND_PROFILE
+    tags = np.concatenate((htags, cut_tags), dtype=object)[rows] if htags is not None else None
     if len(segs) > 1:
         merged = _merge_collinear(segs, world, kinds, ext_e * 1e-9, tags)
         segs, world, kinds = merged[:3]

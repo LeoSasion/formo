@@ -48,6 +48,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(hlr_merge::merge_collinear, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_hidden::hidden_line_runs, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_spans::drawing_spans, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_spans::segment_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_section::clip_section_triangles, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_section::clip_section_edges, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_section::clip_section_triangle_planes, m)?)?;
