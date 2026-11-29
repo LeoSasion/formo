@@ -235,9 +235,26 @@ def test_apply_rebuild_noop_on_stable_plane():
     m = sc.mesh
     wall = _walls(sc)[0]
     n = wall.normal().normalized()
-    before = len(m.faces)
-    assert apply_rebuild(m, wall.centroid(), n) is False
-    assert len(m.faces) == before
+    before = list(m.faces)
+    removed, added = set(), set()
+    assert apply_rebuild(m, wall.centroid(), n, removed=removed, added=added) is False
+    assert m.faces == before
+    assert not removed and not added
+
+
+def test_apply_rebuild_reports_replaced_face_objects():
+    from core.cap_rebuild import apply_rebuild
+
+    m = _prism()
+    cap = m.faces[1]
+    duplicate = m.add_face(reversed(cap.vertices))
+    before = set(m.faces)
+    removed, added = set(), set()
+    assert apply_rebuild(m, cap.centroid(), V(0, 0, 1),
+                         removed=removed, added=added) is True
+    assert removed == before - set(m.faces) == {cap, duplicate}
+    assert added == set(m.faces) - before
+    assert len(added) == 1
 
 
 def test_rebuild_order_independent_on_overhang():

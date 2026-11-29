@@ -840,7 +840,7 @@ def apply_rebuild(mesh, origin: QVector3D, normal: QVector3D,
                   fresh=(), keep_mode: bool = False,
                   removing: bool = True, prune: bool = True,
                   op=None, cache: Optional[RebuildCache] = None,
-                  keep_edges=()) -> bool:
+                  keep_edges=(), *, removed=None, added=None) -> bool:
     """Rebuild one plane of ``mesh`` in place: replace its coplanar faces with the
     deterministic solid faces from :func:`rebuild_plane`, and prune the edges left
     interior to the plane (a dissolved seam) that now border nothing. Returns
@@ -857,6 +857,9 @@ def apply_rebuild(mesh, origin: QVector3D, normal: QVector3D,
     dirty coincidences, and a later round can only re-trace it if its edges
     survive — the caller prunes once the loop converges
     (:func:`prune_plane_debris`).
+
+    When supplied, the ``removed`` and ``added`` sets collect the face objects
+    replaced and created by this call.
 
     The caller snapshots for undo (the push wraps the whole mutation), so this
     keeps no inverse of its own."""
@@ -893,8 +896,12 @@ def apply_rebuild(mesh, origin: QVector3D, normal: QVector3D,
     ]
     for f in old:
         mesh.remove_face(f)
+    if removed is not None:
+        removed.update(old)
     for outer, holes, interior in rebuilt:
         nf = mesh.add_face(outer, holes or None)
+        if added is not None:
+            added.add(nf)
         nf.interior = interior
         if donors:
             ip = _region_test_point([to2d(p) for p in outer],
