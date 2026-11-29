@@ -95,6 +95,31 @@ os.environ.setdefault("INGETRAZO_CATEGORIES_DB",
 
 import pytest  # noqa: E402
 
+_UNSET = object()
+
+
+class _ViewportMonkeyPatch(pytest.MonkeyPatch):
+    def setattr(self, target, name, value=_UNSET, raising=True):
+        if value is _UNSET:
+            return super().setattr(target, name, raising=raising)
+        if target is sys.modules.get("views.viewport", _UNSET) and isinstance(name, str):
+            # The viewport package forwards writes to its parts. Record the
+            # real entries so pytest restores each part after a test.
+            owners = [vars(part) for part in target._PARTS if name in vars(part)]
+            if owners:
+                if name in vars(target):
+                    owners.append(vars(target))
+                for namespace in owners:
+                    self.setitem(namespace, name, value)
+                return
+        super().setattr(target, name, value, raising=raising)
+
+
+@pytest.fixture
+def monkeypatch():
+    with _ViewportMonkeyPatch.context() as patch:
+        yield patch
+
 
 @pytest.fixture(autouse=True)
 def _world_drawing_axes():

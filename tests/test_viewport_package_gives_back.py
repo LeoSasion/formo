@@ -4,8 +4,6 @@ again: a faked ``sys`` left in one part made later tests crash."""
 import sys
 from types import SimpleNamespace
 
-import pytest
-
 from views import viewport as viewport_module
 
 
@@ -15,13 +13,13 @@ def _parts_holding_sys():
             and "sys" in vars(m)]
 
 
-def test_a_faked_sys_given_back_is_the_real_one_in_every_part():
-    assert _parts_holding_sys()
-    mp = pytest.MonkeyPatch()
-    mp.setattr(viewport_module, "sys", SimpleNamespace(platform="darwin"))
-    assert all(vars(m)["sys"].platform == "darwin" for m in _parts_holding_sys())
-    mp.undo()
-    assert all(vars(m)["sys"] is sys for m in _parts_holding_sys())
+def test_a_faked_sys_given_back_is_the_real_one_in_every_part(monkeypatch):
+    parts = _parts_holding_sys()
+    assert parts
+    with monkeypatch.context() as patch:
+        patch.setattr(viewport_module, "sys", SimpleNamespace(platform="darwin"))
+        assert all(vars(part)["sys"].platform == "darwin" for part in parts)
+    assert all(vars(part)["sys"] is sys for part in parts)
 
 
 def test_importing_a_part_does_not_spread_it_over_the_others():
