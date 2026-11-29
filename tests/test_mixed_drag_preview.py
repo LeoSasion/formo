@@ -537,13 +537,15 @@ def test_what_rides_keeps_the_selection_look(win):
              if e.faces and all(id(f) in inside for f in e.faces)]
     picked = [edges[0], edges[3]]
     vp.scene.select(block + picked + list(objs))
-    vp.repaint()
+    # Wait for a real frame before reading the uploaded selection counts.
+    assert not vp.grabFramebuffer().isNull()
     dots0 = vp._sel_faces_count
+    assert dots0 > 0
     win._tool_actions["move"].trigger()
     tool = vp.active_tool
     tool.on_click(_ctx(vp, CENTRE))
     vpv = vp._verts_preview
-    vp.repaint()
+    assert not vp.grabFramebuffer().isNull()
     assert vp._sel_faces_count == 0               # all of them ride
     assert len(vpv["dots"]) // 12 == dots0
     assert sum(n for _f, _b, _s, n in vpv["dot_spans"]) == dots0
