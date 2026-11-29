@@ -582,18 +582,11 @@ def _pack_geometry(mesh, sink: dict) -> dict:
             previous_color, previous_mat, previous_index = remember_color, mat, k
 
     # Number the vertex objects by first appearance.
-    ids = np.fromiter(map(id, corners), dtype=np.uint64,
-                      count=len(corners))
-    unique_ids, first, inverse = np.unique(ids, return_index=True,
-                                          return_inverse=True)
-    del ids, unique_ids
-    order = np.argsort(first, kind="stable")
-    rank = np.empty(len(order), dtype=np.int32)
-    rank[order] = np.arange(len(order), dtype=np.int32)
-    index = rank[inverse.reshape(-1)]
-    del rank, inverse
-    pos = np.array([corners[i].position.toTuple()
-                    for i in first[order].tolist()],
+    from core._native import native
+
+    ids = np.fromiter(map(id, corners), dtype=np.uint64, count=len(corners))
+    first, index = native.first_use_indices(ids.view(np.int64), None)
+    pos = np.array([corners[i].position.toTuple() for i in first.tolist()],
                    dtype=np.float32).reshape(-1, 3)
     if not np.isfinite(pos).all():
         raise NonFiniteDocumentError("geometry")
@@ -651,11 +644,13 @@ def _write_geometry(arrays, table, layer_table, sink: dict) -> dict:
     offset = 0
     for name, arr in arrays.items():
         arr = np.ascontiguousarray(arr)
-        data = arr.tobytes()
         layout[name] = [arr.dtype.str, list(arr.shape), offset]
-        pad = (-len(data)) % 8
-        chunks.append(data + b"\0" * pad)
-        offset += len(data) + pad
+        if arr.nbytes:
+            chunks.append(memoryview(arr).cast("B"))
+        pad = (-arr.nbytes) % 8
+        if pad:
+            chunks.append(b"\0" * pad)
+        offset += arr.nbytes + pad
     member = f"{_GEOM_PREFIX}{len(sink)}.bin"
     sink[member] = b"".join(chunks)
     meta = {"member": member, "arrays": layout}
@@ -668,29 +663,10 @@ def _write_geometry(arrays, table, layer_table, sink: dict) -> dict:
 
 def _plan_vertex_indices(corners, vertex_count):
     """Vertex IDs in first-use order and their int32 indices on disk."""
-    import numpy as np
+    from core._native import native
 
-    count = len(corners)
-    if vertex_count > count:
-        # A file can carry many vertices these edges and rings never use.
-        _, first, inverse = np.unique(corners, return_index=True,
-                                      return_inverse=True)
-        order = np.argsort(first, kind="stable")
-        rank = np.empty(len(order), dtype=np.int32)
-        rank[order] = np.arange(len(order), dtype=np.int32)
-        return corners[first[order]], rank[inverse.reshape(-1)]
-
-    first = np.full(vertex_count, count, dtype=np.intp)
-    np.minimum.at(first, corners, np.arange(count, dtype=np.intp))
-    # Mark first uses in traversal order. The last slot absorbs unused IDs.
-    is_first = np.zeros(count + 1, dtype=bool)
-    is_first[first] = True
-    del first
-    order = corners[is_first[:-1]]
-    del is_first
-    rank = np.empty(vertex_count, dtype=np.int32)
-    rank[order] = np.arange(len(order), dtype=np.int32)
-    return order, rank[corners]
+    first, index = native.first_use_indices(corners, vertex_count)
+    return corners[first], index
 
 
 def _pack_plan(mesh, plan, sink: dict) -> dict:
@@ -710,17 +686,20 @@ def _pack_plan(mesh, plan, sink: dict) -> dict:
         # A plan does not change: the next save (the autosave) has it.
         keep_ring = plan.extra.get("keep_ring")
         if keep_ring is None:
-            rs = np.concatenate([[0], np.cumsum(sizes)])
-            fr = np.concatenate([[0], np.cumsum(counts)])
+            from core._native import native
+            possible = native.nested_hole_faces(plan.pos, corners_v, sizes, counts)
             keep_ring = np.ones(len(sizes), dtype=bool)
-            for f in np.flatnonzero(counts > 2).tolist():
-                hk = list(range(int(fr[f]) + 1, int(fr[f + 1])))
-                pos = [[QVector3D(*p) for p in plan.pos[
-                    corners_v[int(rs[k]):int(rs[k + 1])]].tolist()]
-                    for k in hk]
-                kept = {id(x) for x in _maximal_holes(pos)}
-                for k, p in zip(hk, pos):
-                    keep_ring[k] = id(p) in kept
+            if possible:
+                rs = np.concatenate([[0], np.cumsum(sizes)])
+                fr = np.concatenate([[0], np.cumsum(counts)])
+                for f in possible:
+                    hk = range(int(fr[f]) + 1, int(fr[f + 1]))
+                    pos = [[QVector3D(*p) for p in plan.pos[
+                        corners_v[int(rs[k]):int(rs[k + 1])]].tolist()]
+                        for k in hk]
+                    kept = {id(x) for x in _maximal_holes(pos)}
+                    for k, p in zip(hk, pos):
+                        keep_ring[k] = id(p) in kept
             plan.extra["keep_ring"] = keep_ring
         if not keep_ring.all():
             corners_v = corners_v[np.repeat(keep_ring, sizes)]

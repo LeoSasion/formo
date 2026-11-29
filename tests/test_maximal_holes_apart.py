@@ -4,10 +4,12 @@
 the boxes of two holes far apart settle it (#158)."""
 import random
 
+import numpy as np
 import pytest
 from PySide6.QtGui import QVector3D as V
 
 from core import topology
+from core._native import require
 from core.topology import _HolesApart, _loop_inside_loop, _maximal_holes
 
 
@@ -82,6 +84,27 @@ def test_loops_off_the_plane_are_seen_along_the_normal():
     small = ring(0.0, 0.0, 0.2, z=0.0)
     assert plain_answer([small, big]) == [big]
     assert _maximal_holes([small, big]) == [big]
+
+
+def test_deferred_hole_filter_preserves_exact_containment_candidates():
+    cases = [
+        [ring(0, 0, 1), ring(5, 0, 0.25)],
+        [ring(0, 0, 1), ring(0, 0, 0.25)],
+        [ring(0, 0, 1, tilt=0.3), ring(0, 0, 0.25, tilt=0.3)],
+        [ring(0, 0, 1, z=5), ring(0, 0, 0.25)],
+        [[V(x, 0, z) for x, z in ((0, 0), (2, 0), (2, 2), (0, 2))],
+         [V(x, 0, z) for x, z in ((0, 0), (1, 0), (1, 1), (0, 1))]],
+    ]
+    outer = ring(0, 0, 10)
+    rings = [ring for holes in cases for ring in [outer, *holes]]
+    pos = np.array([p.toTuple() for points in rings for p in points])
+    candidates = require().nested_hole_faces(
+        pos, np.arange(len(pos), dtype=np.int64),
+        np.array([len(points) for points in rings], dtype=np.int64),
+        np.full(len(cases), 3, dtype=np.int64))
+    assert candidates == [1, 2, 3]
+    for i, holes in enumerate(cases):
+        assert (_maximal_holes(holes) if i in candidates else holes) == plain_answer(holes)
 
 
 @pytest.mark.parametrize("seed", range(40))
