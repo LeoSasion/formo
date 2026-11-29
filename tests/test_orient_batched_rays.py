@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from PySide6.QtGui import QVector3D
 
-from core.orient import _pack_lists, _ParityQuery
+from core.orient import _pack_lists
 
 
 @pytest.mark.parametrize("mask, expected", [
@@ -18,10 +18,10 @@ def test_batched_crossings_match_each_ray(mask, expected):
         [(QVector3D(0, 0, z), QVector3D(2, 0, z), QVector3D(0, 2, z))]
         for z in (-1, 1, 2)
     ])
-    query = _ParityQuery(QVector3D(0.25, 0.25, 0), packed,
-                         None if mask is None else np.asarray(mask))
-    rays = [QVector3D(0, 0, 1), QVector3D(0, 0, -1), QVector3D(1, 0, 0),
-            QVector3D(1, 0, 1), QVector3D(-0.25, -0.25, 1)]
-    assert query.crossings_many(rays) == [query.crossings(ray) for ray in rays] == expected
-    assert query.crossings_many([]) == []
-    assert _ParityQuery(QVector3D(), _pack_lists([])).crossings_many(rays) == [0] * len(rays)
+    query = packed.rust_index()
+    mask = None if mask is None else np.asarray(mask)
+    rays = np.array([(0, 0, 1), (0, 0, -1), (1, 0, 0), (1, 0, 1), (-0.25, -0.25, 1)])
+    origin = (0.25, 0.25, 0)
+    assert query.crossings(origin, rays, mask) == expected
+    assert query.crossings(origin, rays[:0], mask) == []
+    assert _pack_lists([]).rust_index().crossings((0, 0, 0), rays) == [0] * len(rays)

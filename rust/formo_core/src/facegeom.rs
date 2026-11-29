@@ -28,6 +28,10 @@ pub struct V3(pub f32, pub f32, pub f32);
 
 impl V3 {
     #[inline]
+    pub(crate) fn add(self, o: V3) -> V3 {
+        V3(self.0 + o.0, self.1 + o.1, self.2 + o.2)
+    }
+    #[inline]
     pub(crate) fn sub(self, o: V3) -> V3 {
         V3(self.0 - o.0, self.1 - o.1, self.2 - o.2)
     }
@@ -681,35 +685,85 @@ pub(crate) fn triangles(pos: &[V3], rings: &[&[u32]], normal: V3, h: Hypot) -> V
     tris
 }
 
-pub fn face_geometry(pos: &[V3], rings: &[&[u32]], h: Hypot, compensated: bool) -> FaceGeom {
-    let outer = rings[0];
-    if outer.len() < 3 {
-        return FaceGeom { normal: V3(0.0, 0.0, 1.0), ln: 0.0, centroid: None, tris: Vec::new(),
-                          unit: V3(0.0, 0.0, 1.0), tris_unit: None };
-    }
+fn newell(points: impl Iterator<Item = V3> + Clone) -> V3 {
     // Face._newell: doubles over the float32 positions.
     let (mut nx, mut ny, mut nz) = (0.0f64, 0.0f64, 0.0f64);
-    let m = outer.len();
-    for k in 0..m {
-        let c = pos[outer[k] as usize];
-        let n = pos[outer[(k + 1) % m] as usize];
+    for (c, n) in points.clone().zip(points.clone().skip(1).chain(points.take(1))) {
         let (x0, y0, z0) = (c.0 as f64, c.1 as f64, c.2 as f64);
         let (x1, y1, z1) = (n.0 as f64, n.1 as f64, n.2 as f64);
         nx += (y0 - y1) * (z0 + z1);
         ny += (z0 - z1) * (x0 + x1);
         nz += (x0 - x1) * (y0 + y1);
     }
-    let n_raw = V3(nx as f32, ny as f32, nz as f32);
+    V3(nx as f32, ny as f32, nz as f32)
+}
+
+fn loop_centroid(points: impl ExactSizeIterator<Item = V3> + Clone, compensated: bool) -> V3 {
+    // Face.centroid: Python's sum() over the loop (compensated, as
+    // CPython 3.12+ adds floats), / count.
+    let cnt = points.len() as f64;
+    if cnt == 0.0 {
+        return V3(0.0, 0.0, 0.0);
+    }
+    let cx = py_sum(points.clone().map(|p| p.0 as f64), compensated);
+    let cy = py_sum(points.clone().map(|p| p.1 as f64), compensated);
+    let cz = py_sum(points.map(|p| p.2 as f64), compensated);
+    V3((cx / cnt) as f32, (cy / cnt) as f32, (cz / cnt) as f32)
+}
+
+pub(crate) fn probe_frame(outer: &[V3], h: Hypot, compensated: bool) -> (V3, V3, V3, V3) {
+    let mut normal = V3(0.0, 0.0, 1.0);
+    if outer.len() >= 3 {
+        let raw = newell(outer.iter().copied());
+        let len = length(raw, h);
+        if !((len as f64) < 1e-9) {
+            normal = raw.div(len);
+        }
+    }
+    let center = loop_centroid(outer.iter().copied(), compensated);
+    // core.orient._on_face calls arrangement.plane_basis on a normalized normal.
+    let n = normalized(normalized(normal, h), h);
+    let mut reference = V3(1.0, 0.0, 0.0);
+    if (reference.dot(n, h).abs() as f64) > 0.9 {
+        reference = V3(0.0, 1.0, 0.0);
+    }
+    let u = normalized(reference.sub(n.mul(reference.dot(n, h))), h);
+    let v = normalized(n.cross(u, h), h);
+    (normal, center, u, v)
+}
+
+/// The existing even-odd test at (0, 0) in the face's projection frame.
+pub(crate) fn probe_center_inside(outer: &[V3], center: V3, u: V3, v: V3) -> bool {
+    let project = |p: V3| {
+        let V3(x, y, z) = p.sub(center);
+        let dot = |a: V3| x as f64 * a.0 as f64 + y as f64 * a.1 as f64 + z as f64 * a.2 as f64;
+        (dot(u), dot(v))
+    };
+    let Some(&last) = outer.last() else { return false; };
+    let (mut xj, mut yj) = project(last);
+    let mut inside = false;
+    for &p in outer {
+        let (xi, yi) = project(p);
+        if (yi > 0.0) != (yj > 0.0) && 0.0 < (xj - xi) * (0.0 - yi) / (yj - yi + 1e-30) + xi {
+            inside = !inside;
+        }
+        (xj, yj) = (xi, yi);
+    }
+    inside
+}
+
+pub fn face_geometry(pos: &[V3], rings: &[&[u32]], h: Hypot, compensated: bool) -> FaceGeom {
+    let outer = rings[0];
+    if outer.len() < 3 {
+        return FaceGeom { normal: V3(0.0, 0.0, 1.0), ln: 0.0, centroid: None, tris: Vec::new(),
+                          unit: V3(0.0, 0.0, 1.0), tris_unit: None };
+    }
+    let points = outer.iter().map(|&i| pos[i as usize]);
+    let n_raw = newell(points.clone());
     let ln = length(n_raw, h);
     let normal = if (ln as f64) > 1e-9 { n_raw.div(ln) } else { V3(0.0, 0.0, 1.0) };
     let unit = if (ln as f64) > 1e-9 { normalized(n_raw, h) } else { V3(0.0, 0.0, 1.0) };
-    // Face.centroid: Python's sum() over the loop (compensated, as
-    // CPython 3.12+ adds floats), / count.
-    let cnt = m as f64;
-    let cx = py_sum(outer.iter().map(|&i| pos[i as usize].0 as f64), compensated);
-    let cy = py_sum(outer.iter().map(|&i| pos[i as usize].1 as f64), compensated);
-    let cz = py_sum(outer.iter().map(|&i| pos[i as usize].2 as f64), compensated);
-    let centroid = V3((cx / cnt) as f32, (cy / cnt) as f32, (cz / cnt) as f32);
+    let centroid = loop_centroid(points, compensated);
     // core.triangulate.triangulate(loop, holes, normal), and again with
     // the unit normal when that is another vector.
     let tris = triangles(pos, rings, normal, h);

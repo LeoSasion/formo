@@ -2,10 +2,11 @@
 // Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
 //! Ray crossing counts for `core.orient.ray_parity_outside` — the engine's
 //! one volumetric primitive (orientation, and the per-plane rebuild of a
-//! push/pull). The exact test is `_ParityQuery.crossings_many`'s
-//! Möller–Trumbore, operation for operation in f64; a BVH whose boxes are
+//! push/pull). The exact test is Möller–Trumbore in f64; a BVH whose boxes are
 //! grown well past the test's tolerances only skips triangles the exact
 //! test would refuse anyway, so the counts are the same.
+
+use crate::facegeom::{normalized, Hypot, V3};
 
 const EPS: f64 = 1e-7;
 const T_MIN: f64 = 1e-6;
@@ -19,6 +20,27 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 #[inline]
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// Seven Qt-float rays, using one pair of Python random draws per perturbed ray.
+pub fn jittered_rays(direction: V3, draws: [f64; 12], spread: f64, h: Hypot) -> [[f64; 3]; 7] {
+    let n = normalized(direction, h);
+    let mut reference = V3(1.0, 0.0, 0.0);
+    if (reference.dot(n, h).abs() as f64) > 0.9 {
+        reference = V3(0.0, 1.0, 0.0);
+    }
+    let u = normalized(n.cross(reference, h), h);
+    let v = normalized(n.cross(u, h), h);
+    let uniform = |draw: f64| (-spread + (spread - (-spread)) * draw) as f32;
+    std::array::from_fn(|i| {
+        let V3(x, y, z) = if i == 0 {
+            n
+        } else {
+            normalized(n.add(u.mul(uniform(draws[2 * i - 2])))
+                        .add(v.mul(uniform(draws[2 * i - 1]))), h)
+        };
+        [x as f64, y as f64, z as f64]
+    })
 }
 
 struct Node {
@@ -41,8 +63,7 @@ pub struct Tris {
 }
 
 fn grown(lo: [f64; 3], hi: [f64; 3]) -> ([f64; 3], [f64; 3]) {
-    // The same margin as core.orient._Clusters: far beyond the exact test's
-    // barycentric 1e-7 and t > 1e-6.
+    // Far beyond the exact test's barycentric 1e-7 and t > 1e-6.
     let mut ext = 0.0f64;
     let mut big = 0.0f64;
     for k in 0..3 {
@@ -196,7 +217,17 @@ impl Tris {
         out
     }
 
-    /// `_ParityQuery.crossings_many` for one triangle and one ray.
+    pub fn outside(&self, origin: [f64; 3], dirs: &[[f64; 3]], mask: Option<&[bool]>, skip: Option<i64>) -> Option<bool> {
+        let even = self.crossings(origin, dirs, mask, skip).into_iter()
+            .filter(|count| count % 2 == 0).count();
+        match even.cmp(&(dirs.len() - even)) {
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => Some(true),
+            std::cmp::Ordering::Less => Some(false),
+        }
+    }
+
+    /// The exact intersection test for one triangle and one ray.
     #[inline]
     fn hit(&self, r: usize, o: [f64; 3], d: [f64; 3]) -> bool {
         let e1 = self.e1[r];

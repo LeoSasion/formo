@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-//! Native kernels for FORMO · 方墨. Optional: `core/_native.py` imports this
-//! module when it is built and falls back to the Python code otherwise.
+//! Native kernels for FORMO · 方墨, loaded by `core/_native.py`.
 //!
 //! Every kernel here mirrors a Python function line by line — the same
 //! arithmetic in the same order — so both give the same drawing. The only
@@ -35,6 +34,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<HlrOccluders>()?;
     m.add_function(wrap_pyfunction!(touching_boxes, m)?)?;
     m.add_class::<ParityTris>()?;
+    m.add_function(wrap_pyfunction!(orientation_probe, m)?)?;
     m.add_function(wrap_pyfunction!(occlusion_span, m)?)?;
     m.add_function(wrap_pyfunction!(face_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(qt_vector_probe, m)?)?;
@@ -238,6 +238,62 @@ impl ParityTris {
         let o = [origin.0, origin.1, origin.2];
         Ok(py.detach(|| inner.crossings(o, &d, m.as_deref(), skip)))
     }
+
+    #[pyo3(signature = (origin, direction, draws, spread, hypot, mask=None, skip=None))]
+    fn outside_jittered(
+        &self,
+        origin: [f64; 3],
+        direction: [f32; 3],
+        draws: [f64; 12],
+        spread: f64,
+        hypot: &str,
+        mask: Option<PyReadonlyArray1<'_, bool>>,
+        skip: Option<i64>,
+    ) -> PyResult<Option<bool>> {
+        let [x, y, z] = direction;
+        let dirs = parity::jittered_rays(facegeom::V3(x, y, z), draws, spread, hypot_of(hypot)?);
+        self.outside(origin, dirs.to_vec(), mask, skip)
+    }
+
+    /// Ray directions supplied by Qt on builds with different vector arithmetic.
+    #[pyo3(signature = (origin, dirs, mask=None, skip=None))]
+    fn outside(
+        &self,
+        origin: [f64; 3],
+        dirs: Vec<[f64; 3]>,
+        mask: Option<PyReadonlyArray1<'_, bool>>,
+        skip: Option<i64>,
+    ) -> PyResult<Option<bool>> {
+        let mask = mask.as_ref().map(|m| m.as_slice()).transpose()?;
+        if mask.is_some_and(|m| m.len() != self.inner.len()) {
+            return Err(pyo3::exceptions::PyValueError::new_err("mask length"));
+        }
+        Ok(self.inner.outside(origin, &dirs, mask, skip))
+    }
+}
+
+type ProbeFrame = [[f32; 3]; 4];
+
+/// The normal and loop centroid, plus whether that centroid lies on material.
+#[pyfunction(signature = (outer, has_holes, compensated, hypot=None, qt_frame=None))]
+fn orientation_probe(
+    outer: Vec<[f32; 3]>,
+    has_holes: bool,
+    compensated: bool,
+    hypot: Option<&str>,
+    qt_frame: Option<ProbeFrame>,
+) -> PyResult<([f32; 3], [f32; 3], bool)> {
+    use facegeom::V3;
+    let v3 = |[x, y, z]: [f32; 3]| V3(x, y, z);
+    let outer: Vec<_> = outer.into_iter().map(v3).collect();
+    let (n, c, u, v) = match (hypot, qt_frame) {
+        (Some(h), _) => facegeom::probe_frame(&outer, hypot_of(h)?, compensated),
+        (_, Some([n, c, u, v])) => (v3(n), v3(c), v3(u), v3(v)),
+        _ => return Err(pyo3::exceptions::PyValueError::new_err("expected hypot or a Qt frame")),
+    };
+    let inside = !has_holes && facegeom::probe_center_inside(&outer, c, u, v);
+    let xyz = |V3(x, y, z)| [x, y, z];
+    Ok((xyz(n), xyz(c), inside))
 }
 
 fn hypot_of(name: &str) -> PyResult<facegeom::Hypot> {
