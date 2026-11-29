@@ -17,7 +17,7 @@
 //! `views.viewport._occlusion_det_ok` reads it (#1294): det is
 //! (e1 × e2)·d, so a 1 mm square met head-on (det ≈ 6e-7) hid nothing.
 
-use numpy::{PyArray1, PyReadonlyArray1, PyReadonlyArray2};
+use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use rayon::prelude::*;
@@ -261,16 +261,24 @@ fn one_ray(o: [f64; 3], d: [f64; 3], best: f64, limit: f64,
 /// `best[r]` and every accepted hit in the span, and the doubt flag.
 pub fn span(o: [f64; 3], dirs: &[[f64; 3]], best: &[f64], limit: &[f64],
             v0: &[[f64; 3]], e1: &[[f64; 3]], e2: &[[f64; 3]]) -> (Vec<f64>, Vec<bool>) {
-    let out: Vec<(f64, bool)> = if dirs.len() * v0.len() >= 4096 {
-        (0..dirs.len()).into_par_iter()
-            .map(|r| one_ray(o, dirs[r], best[r], limit[r], v0, e1, e2))
-            .collect()
-    } else {
-        (0..dirs.len())
-            .map(|r| one_ray(o, dirs[r], best[r], limit[r], v0, e1, e2))
-            .collect()
+    span_rows(o, dirs, best, limit, v0, e1, e2, None).into_iter().unzip()
+}
+
+/// Evaluate a span in the order of the supplied indices, or all rays.
+pub(crate) fn span_rows(
+    o: [f64; 3], dirs: &[[f64; 3]], best: &[f64], limit: &[f64],
+    v0: &[[f64; 3]], e1: &[[f64; 3]], e2: &[[f64; 3]], rows: Option<&[i64]>,
+) -> Vec<(f64, bool)> {
+    let n = rows.map_or(dirs.len(), |rows| rows.len());
+    let cast = |i: usize| {
+        let r = rows.map_or(i, |rows| rows[i] as usize);
+        one_ray(o, dirs[r], best[r], limit[r], v0, e1, e2)
     };
-    out.into_iter().unzip()
+    if n > 1 && n * v0.len() >= 4096 {
+        (0..n).into_par_iter().map(cast).collect()
+    } else {
+        (0..n).map(cast).collect()
+    }
 }
 
 /// ``x ≥ thr`` when ``x`` may be off by ``err``: Some when sure, None when
@@ -356,11 +364,51 @@ pub fn hypot3_f32(v: [f32; 3], h: Hypot) -> f32 {
 #[inline]
 pub fn unit_ray(eye: [f32; 3], p: [f64; 3], h: Hypot) -> Option<([f64; 3], f64)> {
     let dl = [p[0] as f32 - eye[0], p[1] as f32 - eye[1], p[2] as f32 - eye[2]];
-    let l = hypot3_f32(dl, h);
+    unit_direction(dl, hypot3_f32(dl, h))
+}
+
+#[inline]
+fn unit_direction(dl: [f32; 3], l: f32) -> Option<([f64; 3], f64)> {
     if !((l as f64) >= 1e-9) {
         return None;
     }
     Some(([(dl[0] / l) as f64, (dl[1] / l) as f64, (dl[2] / l) as f64], l as f64))
+}
+
+#[pyfunction]
+pub(crate) fn occlusion_unit_rays<'py>(
+    py: Python<'py>, eye: [f32; 3], points: PyReadonlyArray2<'py, f32>, hypot: &str,
+) -> PyResult<(Bound<'py, PyArray1<i64>>, Bound<'py, PyArray2<f64>>, Bound<'py, PyArray1<f64>>)> {
+    let h = crate::hypot_of(hypot)?;
+    let points = points.as_array();
+    if points.ncols() != 3 {
+        return Err(PyValueError::new_err("expected three coordinates per point"));
+    }
+    let (rows, directions, distances) = py.detach(|| {
+        let mut rows = Vec::with_capacity(points.nrows());
+        let mut directions = Vec::with_capacity(3 * points.nrows());
+        let mut distances = Vec::with_capacity(points.nrows());
+        for (row, p) in points.rows().into_iter().enumerate() {
+            let d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
+            let length = if h == Hypot::LibCxx {
+                // Keep the NumPy probe's double intermediates at float32 ties.
+                let [x, y, z] = d.map(f64::from);
+                let yy = (y * y) as f32;
+                let xy = (x * x + f64::from(yy)) as f32;
+                ((z * z + f64::from(xy)) as f32).sqrt()
+            } else {
+                hypot3_f32(d, h)
+            };
+            if let Some((direction, distance)) = unit_direction(d, length) {
+                rows.push(row as i64);
+                directions.extend_from_slice(&direction);
+                distances.push(distance);
+            }
+        }
+        (rows, directions, distances)
+    });
+    Ok((PyArray1::from_vec(py, rows), crate::flat3(py, directions)?,
+        PyArray1::from_vec(py, distances)))
 }
 
 #[cfg(test)]

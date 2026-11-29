@@ -440,12 +440,7 @@ class OcclusionMixin:
                 # The same block in the native engine; the rays it cannot
                 # call bit for bit (core/occlusion.rs) come back to NumPy
                 # below, from where they stood before this span.
-                before = best[r_all]
-                nb, doubt = native.occlusion_span(
-                    o3, np.ascontiguousarray(D[r_all]), before,
-                    np.ascontiguousarray(limit[r_all]), v0, e1, e2)
-                best[r_all] = np.where(doubt, before, nb)
-                r_all = r_all[doubt]
+                r_all = native.occlusion_span_rows(o3, D, best, limit, v0, e1, e2, r_all)
                 if not len(r_all):
                     continue
             s = o - v0                                                # (n, 3)

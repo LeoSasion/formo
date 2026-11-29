@@ -103,6 +103,29 @@ def test_span_schedule_matches_the_slab_rules(span_count):
         assert nearest == sorted(nearest)
 
 
+def test_span_updates_selected_rays_and_leaves_doubtful_distances_untouched():
+    import numpy as np
+    from core._native import require
+
+    native = require()
+    eye = (0.0, 0.0, 2.0)
+    dirs = np.asfortranarray([[0.0, 0.0, -1.0], [0.25, 0.25, -1.0],
+                              [2.0, 0.0, -1.0], [0.0, 0.25, -1.0]])
+    best = np.full(8, 10.0)[::2]
+    limit = np.full(4, 3.0)
+    v0 = np.array([[0.0, 0.0, 0.0]])
+    e1 = np.array([[2.0, 0.0, 0.0]])
+    e2 = np.array([[0.0, 2.0, 0.0]])
+    rows = np.array([3, 0, 1], dtype=np.int64)[::-1]
+    want, doubt = native.occlusion_span(eye, dirs[rows], best[rows], limit[rows],
+                                        v0, e1, e2)
+    assert doubt.any() and (~doubt).any()
+    actual = native.occlusion_span_rows(eye, dirs, best, limit, v0, e1, e2, rows)
+    assert np.array_equal(actual, rows[doubt])
+    assert np.array_equal(best[rows], np.where(doubt, 10.0, want))
+    assert best[2] == 10.0
+
+
 @pytest.fixture(params=[4, 80], ids=["few-spans", "many-spans"])
 def viewport(request):
     # 4 blocks: the pick index's spans stay under 64 (``_ray_aabb`` per
@@ -451,9 +474,9 @@ def test_the_native_rays_hide_exactly_what_numpy_hides(viewport, view,
     real = vv._occlusion_native()
 
     class Spy:
-        def occlusion_span(self, *a):
-            out = real.occlusion_span(*a)
-            calls.append(int(out[1].sum()))
+        def occlusion_span_rows(self, *a):
+            out = real.occlusion_span_rows(*a)
+            calls.append(len(out))
             return out
     monkeypatch.setattr(vv, "_occlusion_native", lambda: Spy())
     native = [h for k in range(0, len(pts), 40)

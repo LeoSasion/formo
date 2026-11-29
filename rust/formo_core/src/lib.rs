@@ -69,7 +69,9 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(segment_faces::erase_face_rows, m)?)?;
     m.add_function(wrap_pyfunction!(orientation_probe, m)?)?;
     m.add_class::<occlusion::OcclusionSpanIndex>()?;
+    m.add_function(wrap_pyfunction!(occlusion::occlusion_unit_rays, m)?)?;
     m.add_function(wrap_pyfunction!(occlusion_span, m)?)?;
+    m.add_function(wrap_pyfunction!(occlusion_span_rows, m)?)?;
     m.add_function(wrap_pyfunction!(face_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(draw_bake::shade_factors, m)?)?;
     m.add_function(wrap_pyfunction!(draw_bake::draw_buffers, m)?)?;
@@ -1801,6 +1803,29 @@ impl InstanceSet {
     }
 }
 
+fn occlusion_xyz<'a>(
+    rows: &'a numpy::ndarray::ArrayView2<'_, f64>,
+) -> PyResult<std::borrow::Cow<'a, [[f64; 3]]>> {
+    use std::borrow::Cow;
+    if rows.ncols() != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("expected (N, 3) coordinates"));
+    }
+    Ok(match standard_rows(rows) {
+        Some(rows) => Cow::Borrowed(rows),
+        None => Cow::Owned(rows3(rows)),
+    })
+}
+
+fn occlusion_values<'a, T: Clone>(
+    rows: &'a numpy::ndarray::ArrayView1<'_, T>,
+) -> std::borrow::Cow<'a, [T]> {
+    use std::borrow::Cow;
+    match rows.as_slice() {
+        Some(rows) => Cow::Borrowed(rows),
+        None => Cow::Owned(rows.to_vec()),
+    }
+}
+
 /// ``Viewport._occluded_many``'s block for one span: rays from ``origin``
 /// along the rows of ``dirs`` (R,3), against the span's triangles ``v0``,
 /// ``e1``, ``e2`` (N,3). Returns ``(best, doubt)``: per ray, the minimum of
@@ -1819,12 +1844,56 @@ fn occlusion_span<'py>(
     e2: PyReadonlyArray2<'py, f64>,
 ) -> PyResult<(Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<bool>>)> {
     let o = [origin.0, origin.1, origin.2];
-    let d = rows3(&dirs.as_array());
-    let b = best.as_array().to_vec();
-    let l = limit.as_array().to_vec();
-    let (a, x, y) = (rows3(&v0.as_array()), rows3(&e1.as_array()), rows3(&e2.as_array()));
+    let (d, b, l) = (dirs.as_array(), best.as_array(), limit.as_array());
+    let (a, x, y) = (v0.as_array(), e1.as_array(), e2.as_array());
+    if a.dim() != x.dim() || a.dim() != y.dim() || d.nrows() != b.len() || d.nrows() != l.len() {
+        return Err(pyo3::exceptions::PyValueError::new_err("incompatible occlusion arrays"));
+    }
+    let (d, b, l) = (occlusion_xyz(&d)?, occlusion_values(&b), occlusion_values(&l));
+    let (a, x, y) = (occlusion_xyz(&a)?, occlusion_xyz(&x)?, occlusion_xyz(&y)?);
     let (nb, doubt) = py.detach(|| occlusion::span(o, &d, &b, &l, &a, &x, &y));
     Ok((PyArray1::from_vec(py, nb), PyArray1::from_vec(py, doubt)))
+}
+
+/// Update the selected rays' best distances and return the doubtful rows.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn occlusion_span_rows<'py>(
+    py: Python<'py>,
+    origin: [f64; 3],
+    dirs: PyReadonlyArray2<'py, f64>,
+    mut best: numpy::PyReadwriteArray1<'py, f64>,
+    limit: PyReadonlyArray1<'py, f64>,
+    v0: PyReadonlyArray2<'py, f64>,
+    e1: PyReadonlyArray2<'py, f64>,
+    e2: PyReadonlyArray2<'py, f64>,
+    rows: PyReadonlyArray1<'py, i64>,
+) -> PyResult<Bound<'py, PyArray1<i64>>> {
+    let (d, l, ids) = (dirs.as_array(), limit.as_array(), rows.as_array());
+    let (a, x, y) = (v0.as_array(), e1.as_array(), e2.as_array());
+    let mut output = best.as_array_mut();
+    if a.dim() != x.dim() || a.dim() != y.dim() || d.nrows() != output.len()
+        || d.nrows() != l.len() || ids.iter().any(|&row| row < 0 || row as usize >= output.len())
+    {
+        return Err(pyo3::exceptions::PyValueError::new_err("incompatible occlusion arrays or rows"));
+    }
+    let (d, l) = (occlusion_xyz(&d)?, occlusion_values(&l));
+    let (a, x, y) = (occlusion_xyz(&a)?, occlusion_xyz(&x)?, occlusion_xyz(&y)?);
+    let ids = occlusion_values(&ids);
+    let results = {
+        let prior = output.view();
+        let b = occlusion_values(&prior);
+        py.detach(|| occlusion::span_rows(origin, &d, &b, &l, &a, &x, &y, Some(&ids)))
+    };
+    let mut doubtful = Vec::new();
+    for (&row, (distance, doubt)) in ids.iter().zip(results) {
+        if doubt {
+            doubtful.push(row);
+        } else {
+            output[row as usize] = distance;
+        }
+    }
+    Ok(PyArray1::from_vec(py, doubtful))
 }
 
 /// Each face of a view cut down to what nothing in front of it covers —

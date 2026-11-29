@@ -1513,12 +1513,9 @@ def _unit_rays(eye, pts):
     kind = _qv_hypot3()
     if not kind:
         return None
+    from core._native import require
     w = np.asarray(pts, dtype=np.float32).reshape(-1, 3)
-    dl = w - np.array([eye.x(), eye.y(), eye.z()], dtype=np.float32)
-    L = _hypot3_f32(dl, kind)
-    rows = np.flatnonzero(L.astype(np.float64) >= 1e-9)
-    D = (dl[rows] / L[rows, None]).astype(np.float64)
-    return rows, D, L[rows].astype(np.float64)
+    return require().occlusion_unit_rays((eye.x(), eye.y(), eye.z()), w, kind)
 
 
 def _occlusion_block(o, d, v0, e1, e2):
