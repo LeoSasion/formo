@@ -36,6 +36,7 @@ from typing import Optional
 
 from PySide6.QtGui import QVector3D
 
+from core import _native
 from core.arrangement import (
     _TOL,
     _area_floor,
@@ -312,13 +313,11 @@ def _union_outline(solid_regions_xy, keep_segs=None) -> list:
                 coords[kb] = b
                 dir_count[(ka, kb)] += 1
 
-    def _is_crease(ka, kb) -> bool:
-        if not keep_segs:
-            return False
-        pa, pb = coords[ka], coords[kb]
-        mid = ((pa[0] + pb[0]) / 2.0, (pa[1] + pb[1]) / 2.0)
-        return any(_on_seg2(mid, a, b) and _on_seg2(pa, a, b)
-                   and _on_seg2(pb, a, b) for a, b in keep_segs)
+    creases = set()
+    if keep_segs and dir_count:
+        segments = [(coords[a], coords[b]) for a, b in dir_count]
+        mask = _native.require().plane_crease_mask(segments, keep_segs, _TOL / 2)
+        creases = {edge for edge, keep in zip(dir_count, mask) if keep}
 
     # Net direction per undirected edge: interior edges cancel (a→b and b→a),
     # boundary edges survive in the direction that keeps the solid on the left.
@@ -326,7 +325,7 @@ def _union_outline(solid_regions_xy, keep_segs=None) -> list:
     # trace closes one loop on each side of the crease.
     survivors: dict = defaultdict(int)
     for (ka, kb), c in dir_count.items():
-        if _is_crease(ka, kb):
+        if (ka, kb) in creases:
             survivors[(ka, kb)] += c
             continue
         net = c - dir_count.get((kb, ka), 0)
@@ -350,7 +349,7 @@ def _union_outline(solid_regions_xy, keep_segs=None) -> list:
         if len(links[k]) != 1:
             continue
         other = next(iter(links[k]))
-        if not _is_crease(k, other):
+        if (k, other) not in creases and (other, k) not in creases:
             continue
         survivors[(k, other)] = 0
         survivors[(other, k)] = 0

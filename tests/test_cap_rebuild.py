@@ -22,6 +22,26 @@ from tools.pushpull import PushPullTool
 from core.topology import classify_push_edge, refine_loop_with_points
 
 
+def test_plane_crease_mask_matches_inclusive_segment_limits():
+    from core import _native
+    from core.arrangement import _TOL
+
+    tol = _TOL / 2
+    keep = [((1.0, 0.0), (0.0, 0.0))]
+    edges = [
+        ((0.2, 0.0), (0.6, 0.0)),
+        ((0.6, 0.0), (0.2, 0.0)),
+        ((0.1, tol), (0.9, tol)),
+        ((0.1, 2 * tol), (0.9, 2 * tol)),
+        ((-0.1, 0.0), (0.5, 0.0)),
+        ((0.5, -1.0), (0.5, 1.0)),
+    ]
+    mask = _native.require().plane_crease_mask
+    assert mask(edges, keep, tol) == [True, True, True, False, False, False]
+    assert mask(edges, [], tol) == [False] * len(edges)
+    assert mask(edges, [((2.0, 1.0), (2.0, 1.0))], tol) == [True] * len(edges)
+
+
 def V(x, y, z=0.0):
     return QVector3D(float(x), float(y), float(z))
 

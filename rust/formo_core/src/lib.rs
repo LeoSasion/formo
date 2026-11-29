@@ -11,6 +11,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
 mod boxes;
+mod cap_rebuild;
 mod draw_bake;
 mod earcut;
 mod facegeom;
@@ -44,6 +45,7 @@ mod weld;
 fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add("SOURCE_HASH", env!("INGETRAZO_SOURCE_HASH"))?;
+    m.add_function(wrap_pyfunction!(cap_rebuild::plane_crease_mask, m)?)?;
     m.add_class::<HlrOccluders>()?;
     m.add_function(wrap_pyfunction!(hlr_merge::merge_collinear, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_hidden::hidden_line_runs, m)?)?;
