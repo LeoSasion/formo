@@ -971,82 +971,21 @@ def _merge_collinear(segs, world, kinds, tol: float, tags=None):
     n = len(segs)
     if n < 2:
         return (segs, world, kinds) + ((tags,) if tags is not None else ())
-    inv = 1.0 / tol
-    cells: dict = {}
-    for i in range(n):
-        _progress.tick()
-        for end in (0, 1):
-            x, y = segs[i, 2 * end], segs[i, 2 * end + 1]
-            cells.setdefault((int(math.floor(x * inv)),
-                              int(math.floor(y * inv))), []).append((i, end))
+    from core._native import require
 
-    def at(x, y):
-        cx, cy = int(math.floor(x * inv)), int(math.floor(y * inv))
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for i, end in cells.get((cx + dx, cy + dy), ()):
-                    yield i, end
-
-    used = np.zeros(n, dtype=bool)
-    out_s, out_w, out_k, out_t = [], [], [], []
-
-    def follow(i, end, wdir):
-        """From segment i's endpoint ``end`` walk over collinear
-        neighbours; returns the far endpoint reached (2D, world)."""
-        p2 = segs[i, 2 * end:2 * end + 2]
-        pw = world[i, end]
-        while True:
-            nxt = None
-            for j, jend in at(p2[0], p2[1]):
-                if j == i or used[j] or kinds[j] != kinds[i]:
-                    continue
-                if tags is not None and tags[j] != tags[i]:
-                    continue            # one layer's line never joins another's
-                q2 = segs[j, 2 * jend:2 * jend + 2]
-                if abs(q2[0] - p2[0]) > tol or abs(q2[1] - p2[1]) > tol:
-                    continue
-                if np.max(np.abs(world[j, jend] - pw)) > tol:
-                    continue
-                other = world[j, 1 - jend] - world[j, jend]
-                ln = float(np.linalg.norm(other))
-                if ln < 1e-15:
-                    continue
-                cr = np.cross(wdir, other / ln)
-                if float(np.dot(cr, cr)) > 1e-14 or float(np.dot(wdir, other)) <= 0:
-                    continue
-                nxt = (j, jend)
-                break
-            if nxt is None:
-                return p2, pw
-            j, jend = nxt
-            used[j] = True
-            p2 = segs[j, 2 * (1 - jend):2 * (1 - jend) + 2]
-            pw = world[j, 1 - jend]
-
-    for i in range(n):
-        _progress.tick()
-        if used[i]:
-            continue
-        used[i] = True
-        d = world[i, 1] - world[i, 0]
-        ln = float(np.linalg.norm(d))
-        tag = tags[i] if tags is not None else None
-        if ln < 1e-15:
-            out_s.append(segs[i]); out_w.append(world[i]); out_k.append(kinds[i])
-            out_t.append(tag)
-            continue
-        wdir = d / ln
-        b2, bw = follow(i, 1, wdir)
-        a2, aw = follow(i, 0, -wdir)
-        out_s.append((a2[0], a2[1], b2[0], b2[1]))
-        out_w.append((aw, bw))
-        out_k.append(kinds[i])
-        out_t.append(tag)
-    out = (np.asarray(out_s, dtype=np.float64).reshape(-1, 4),
-           np.asarray(out_w, dtype=np.float64).reshape(-1, 2, 3),
-           np.asarray(out_k, dtype=np.int8))
-    return out + ((np.asarray(out_t, dtype=object),) if tags is not None
-                  else ())
+    codes = None
+    if tags is not None:
+        ids: dict = {}
+        codes = np.fromiter((ids.setdefault(tag, len(ids)) for tag in tags),
+                            dtype=np.int64, count=n)
+    segs = np.ascontiguousarray(segs, dtype=np.float64)
+    world = np.ascontiguousarray(world, dtype=np.float64)
+    kinds = np.ascontiguousarray(kinds, dtype=np.int8)
+    runs = require().merge_collinear(segs, world, kinds, tol, codes, _progress._report)
+    seeds, ends = runs[:, 0], runs[:, 1:]
+    out = (segs.reshape(-1, 2)[ends].reshape(-1, 4),
+           world.reshape(-1, 3)[ends], kinds[seeds])
+    return out + ((np.asarray(tags, dtype=object)[seeds],) if tags is not None else ())
 
 
 def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,

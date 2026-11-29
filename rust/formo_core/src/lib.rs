@@ -17,6 +17,7 @@ mod facegeom;
 mod facesview;
 mod gltape;
 mod hlr;
+mod hlr_merge;
 mod instances;
 mod intersect;
 mod jsondoc;
@@ -40,6 +41,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add("SOURCE_HASH", env!("INGETRAZO_SOURCE_HASH"))?;
     m.add_class::<HlrOccluders>()?;
+    m.add_function(wrap_pyfunction!(hlr_merge::merge_collinear, m)?)?;
     m.add_function(wrap_pyfunction!(touching_boxes, m)?)?;
     m.add_function(wrap_pyfunction!(intersect::face_crossings, m)?)?;
     m.add_function(wrap_pyfunction!(intersect::clip_projected_crossings, m)?)?;

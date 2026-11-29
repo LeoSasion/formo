@@ -74,3 +74,19 @@ def test_native_draws_what_python_draws(seed):
             assert (a.kinds == b.kinds).all(), (view, hidden)
             if len(a.segs):
                 assert np.abs(a.segs - b.segs).max() < 1e-7, (view, hidden)
+
+
+def test_merging_lines_can_be_cancelled(monkeypatch):
+    from core import progress
+
+    segs = np.array([[0., 0., 1., 0.], [1., 0., 2., 0.]])
+    world = np.zeros((2, 2, 3))
+    world[:, :, :2] = segs.reshape(2, 2, 2)
+    kinds = np.zeros(2, dtype=np.int8)
+    monkeypatch.setattr(progress, "REPORT_EVERY", 0.0)
+
+    def cancel(_done):
+        raise InterruptedError("stopped")
+
+    with progress.reporting(cancel), pytest.raises(InterruptedError, match="stopped"):
+        hlr._merge_collinear(segs, world, kinds, 1e-9)

@@ -111,7 +111,7 @@ def test_soft_edges_share_normals_without_changing_winding(monkeypatch):
     assert len(soft) == 2
     assert soft[0][3] == (0.0, 0.0, -1.0)
     assert soft[1][2] == (0.0, 0.0, 1.0)
-    assert len(calls) == 2  # One triangulation and one shared soft-edge normal.
+    assert len(calls) == 1  # A triangle only needs the normal shared by its soft edges.
 
 
 def test_a_cut_box_from_above_draws_cut_lines_and_fills_the_ring():
