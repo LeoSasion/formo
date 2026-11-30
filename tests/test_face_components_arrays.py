@@ -152,5 +152,9 @@ def test_the_packed_parity_set_is_the_same_by_either_labelling(seed):
     part = b.components_of(m, roots)
     pa = a.packed(m, set(), {full[f] for f in roots})
     pb = b.packed(m, set(), {part[f] for f in roots}, part)
-    for name in ("a", "e1", "e2"):
-        assert np.array_equal(getattr(pa, name), getattr(pb, name))
+    assert tuple(a.tris) == tuple(b.tris)
+    for face, triangles in a.tris.items():
+        assert np.array_equal(triangles.xyz, b.tris[face].xyz)
+        expected = [tuple(p.toTuple() for p in tri) for tri in face.triangulate()]
+        assert np.array_equal(triangles.xyz, np.asarray(expected).reshape(-1, 3, 3))
+    assert len(pa) == len(pb) == sum(len(triangles) for triangles in a.tris.values())
