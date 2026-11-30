@@ -39,10 +39,6 @@ _EPS = 1e-7
 _ON_SEG = 1e-4
 
 
-def _key(x: float, y: float) -> tuple[int, int]:
-    return (round(x / _TOL), round(y / _TOL))
-
-
 def _area_floor(xy) -> float:
     """The least area a traced loop needs to be a face rather than noise.
 
@@ -104,24 +100,12 @@ def _build_graph(segments_2d):
     """Split all segments at intersections and return ``(coords, adjacency)``:
     ``coords`` maps a vertex key to its (x, y); ``adjacency`` maps a key to the
     set of neighbour keys (undirected, deduplicated, no self-loops)."""
-    split_pts = _native.require().arrangement_split_segments(
-        segments_2d, _ON_SEG, _EPS)
-    coords: dict = {}
-    adj: dict = {}
-
-    def vert(p):
-        k = _key(p[0], p[1])
-        if k not in coords:
-            coords[k] = (p[0], p[1])
-            adj[k] = set()
-        return k
-
-    for pts in split_pts:
-        for k in range(len(pts) - 1):
-            ka, kb = vert(pts[k]), vert(pts[k + 1])
-            if ka != kb:
-                adj[ka].add(kb)
-                adj[kb].add(ka)
+    rows = _native.require().arrangement_graph_rows(
+        segments_2d, _TOL, _ON_SEG, _EPS)
+    keys = [(int(x), int(y)) for (x, y), _, _ in rows]
+    coords = {key: point for key, (_, point, _) in zip(keys, rows)}
+    adj = {key: {keys[i] for i in neighbours}
+           for key, (_, _, neighbours) in zip(keys, rows)}
     return coords, adj
 
 

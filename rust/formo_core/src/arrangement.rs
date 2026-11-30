@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Segment splitting for the planar arrangement.
+//! Segment splitting and graph assembly for the planar arrangement.
+
+use std::collections::{HashMap, HashSet};
 
 use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::prelude::*;
@@ -7,6 +9,7 @@ use pyo3::prelude::*;
 type Point = (f64, f64);
 type Piece = (Point, Point);
 type Split = (f64, Point);
+type GraphRow = (Point, Point, Vec<usize>);
 const PARALLEL_EPS: f64 = 1e-9;
 
 struct Segment {
@@ -111,9 +114,9 @@ fn box_neighbours(segments: &[Segment], on_seg: f64, eps: f64) -> Vec<Vec<usize>
 }
 
 #[pyfunction]
-pub(crate) fn arrangement_split_segments(
-    py: Python<'_>, segments: Vec<Piece>, on_seg: f64, eps: f64,
-) -> PyResult<Vec<Vec<Point>>> {
+pub(crate) fn arrangement_graph_rows(
+    py: Python<'_>, segments: Vec<Piece>, grid: f64, on_seg: f64, eps: f64,
+) -> PyResult<Vec<GraphRow>> {
     for (a, b) in &segments {
         for value in [a.0, a.1, b.0, b.1] {
             if value.is_nan() {
@@ -124,11 +127,14 @@ pub(crate) fn arrangement_split_segments(
             }
         }
     }
-    Ok(py.detach(|| {
+    py.detach(|| {
         let segments: Vec<_> = segments.into_iter().map(Segment::new).collect();
         let near = box_neighbours(&segments, on_seg, eps);
         let distance2 = on_seg * on_seg;
-        segments.iter().zip(near).map(|(s, neighbours)| {
+        let mut vertices = HashMap::with_capacity(segments.len());
+        let mut edges = HashSet::with_capacity(segments.len());
+        let mut rows: Vec<GraphRow> = Vec::with_capacity(segments.len());
+        for (s, neighbours) in segments.iter().zip(near) {
             let mut splits = vec![
                 (s.parameter(s.a, distance2, eps).unwrap_or(0.0), s.a),
                 (s.parameter(s.b, distance2, eps).unwrap_or(0.0), s.b),
@@ -137,7 +143,30 @@ pub(crate) fn arrangement_split_segments(
                 s.append_splits(&segments[j], distance2, eps, &mut splits);
             }
             splits.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-            splits.into_iter().map(|(_, p)| p).collect()
-        }).collect()
-    }))
+            let mut previous: Option<usize> = None;
+            for (_, point) in splits {
+                // Rounded floats represent every integer key that the float
+                // division can produce, including keys beyond i64.
+                let rounded = ((point.0 / grid).round_ties_even() + 0.0,
+                               (point.1 / grid).round_ties_even() + 0.0);
+                if !rounded.0.is_finite() || !rounded.1.is_finite() {
+                    return Err(PyOverflowError::new_err("cannot convert float infinity to integer"));
+                }
+                let index = *vertices.entry((rounded.0.to_bits(), rounded.1.to_bits()))
+                    .or_insert_with(|| {
+                        let index = rows.len();
+                        rows.push((rounded, point, Vec::new()));
+                        index
+                    });
+                if let Some(from) = previous {
+                    if from != index && edges.insert((from.min(index), from.max(index))) {
+                        rows[from].2.push(index);
+                        rows[index].2.push(from);
+                    }
+                }
+                previous = Some(index);
+            }
+        }
+        Ok(rows)
+    })
 }

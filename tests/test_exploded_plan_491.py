@@ -127,7 +127,7 @@ def _full_scan_graph(segments_2d):
         pts.sort(key=lambda p: _on_seg(p, a, b) or 0.0)
         keys = []
         for p in pts:
-            k = ar._key(p[0], p[1])
+            k = (round(p[0] / ar._TOL), round(p[1] / ar._TOL))
             if k not in coords:
                 coords[k] = (p[0], p[1])
                 adj[k] = set()
@@ -164,6 +164,16 @@ def test_the_box_filter_builds_the_graph_the_full_scan_built():
         ref_coords, ref_adj = _full_scan_graph(segs)
         assert list(coords.items()) == list(ref_coords.items())
         assert adj == ref_adj
+
+
+def test_arrangement_keeps_weld_keys_beyond_the_machine_integer_range():
+    origin, end = 1e20, 1e20 + 1e8
+    segs = [((origin, 0.0), (end, 0.0)),
+            ((end, 0.0), (end, 1.0))]
+    coords, adj = ar._build_graph(segs)
+    ref_coords, ref_adj = _full_scan_graph(segs)
+    assert list(coords.items()) == list(ref_coords.items())
+    assert adj == ref_adj
 
 
 def test_the_flag_grid_never_misses_an_edge_the_point_lies_on():
