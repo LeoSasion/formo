@@ -46,6 +46,37 @@ def V(x, y, z=0.0):
     return QVector3D(float(x), float(y), float(z))
 
 
+def test_coplanar_batch_keeps_qt_thresholds_and_winding_order():
+    from math import sqrt
+    from core.cap_rebuild import RebuildCache, _ON_PLANE
+
+    class Probe:
+        def __init__(self, normal, center):
+            self._normal, self._center = normal, center
+
+        def normal(self):
+            return self._normal
+
+        def centroid(self):
+            return self._center
+
+    origin, normal = V(0, 0), V(0, 0, 1)
+    faces = []
+    for cosine in (0.0, 0.99899998, 0.999, 0.99900002, 1.0, -1.0):
+        for z in (0.0, _ON_PLANE * 0.9999999, _ON_PLANE, _ON_PLANE * 1.0000001):
+            faces.append(Probe(V(sqrt(1 - cosine * cosine), 0, cosine), V(0, 0, z)))
+
+    expected = []
+    for f in faces:
+        dot = QVector3D.dotProduct(f.normal().normalized(), normal)
+        distance = QVector3D.dotProduct(f.centroid() - origin, normal)
+        if abs(dot) > 0.999 and abs(distance) < _ON_PLANE:
+            expected.append((f, dot > 0))
+    cache = RebuildCache()
+    assert cache.coplanar(faces, origin, normal) == expected
+    assert cache.coplanar(faces, origin, normal) == expected
+
+
 def _loop_area(loop):
     n = QVector3D(0, 0, 0)
     m = len(loop)

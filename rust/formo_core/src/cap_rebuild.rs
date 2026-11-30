@@ -2,9 +2,52 @@
 //! Crease coverage in the 2D outline union of a rebuilt plane.
 
 use pyo3::prelude::*;
+use pyo3::exceptions::PyValueError;
 
 type Point = (f64, f64);
 type Segment = (Point, Point);
+type Point3 = (f32, f32, f32);
+
+// Qt returns a float dot product. Bound the error even if its compiler fuses
+// products and sums; at the predicate boundary the caller uses Qt itself.
+fn dot_with_error(a: Point3, b: Point3) -> (f64, f64) {
+    let x = f64::from(a.0) * f64::from(b.0);
+    let y = f64::from(a.1) * f64::from(b.1);
+    let z = f64::from(a.2) * f64::from(b.2);
+    let magnitude = x.abs() + y.abs() + z.abs();
+    let error = if magnitude.is_finite() && magnitude < f64::from(f32::MAX) {
+        magnitude * 1e-6 + 1e-37
+    } else {
+        f64::INFINITY
+    };
+    (x + y + z, error)
+}
+
+#[pyfunction]
+pub(crate) fn coplanar_face_rows(
+    normals: Vec<Point3>, centers: Vec<Point3>, origin: Point3, normal: Point3,
+    tol: f64,
+) -> PyResult<Vec<(usize, i8)>> {
+    if normals.len() != centers.len() {
+        return Err(PyValueError::new_err("normal and centroid counts differ"));
+    }
+    let mut out = Vec::new();
+    for (i, (n, c)) in normals.into_iter().zip(centers).enumerate() {
+        let (alignment, a_err) = dot_with_error(n, normal);
+        if alignment.abs() + a_err <= 0.999 {
+            continue;
+        }
+        let delta = (c.0 - origin.0, c.1 - origin.1, c.2 - origin.2);
+        let (distance, d_err) = dot_with_error(delta, normal);
+        if distance.abs() - d_err >= tol {
+            continue;
+        }
+        let certain = alignment.abs() - a_err > 0.999 && distance.abs() + d_err < tol;
+        let winding = if !certain { 0 } else if alignment > 0.0 { 1 } else { -1 };
+        out.push((i, winding));
+    }
+    Ok(out)
+}
 
 struct Crease {
     start: Point,

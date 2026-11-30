@@ -79,7 +79,7 @@ class RebuildCache:
     __slots__ = ("tris", "norm", "cent", "token", "_packed", "_comp",
                  "_comp_arrays", "_comp_token", "seed_faces", "_scope",
                  "_scope_token", "dropped", "_part", "_part_token",
-                 "_part_next", "_part_live")
+                 "_part_next", "_part_live", "_coplanar")
 
     def __init__(self) -> None:
         #: Outlines (3D segment pairs) of the strips a rebuild found inside
@@ -108,6 +108,7 @@ class RebuildCache:
         self.seed_faces: set = set()
         self._scope: Optional[tuple] = None
         self._scope_token = -1
+        self._coplanar = None
 
     def components(self, mesh) -> dict:
         """Face → edge-connected component label, recomputed when the mesh
@@ -202,6 +203,15 @@ class RebuildCache:
             c = f.centroid()
             self.cent[f] = c
         return c
+
+    def coplanar(self, faces, origin, normal):
+        key = (self.token, origin.toTuple(), normal.toTuple())
+        old = self._coplanar
+        if old is not None and old[0] is faces and old[1] == key:
+            return old[2]
+        result = _coplanar_faces(faces, origin, normal, self)
+        self._coplanar = (faces, key, result)
+        return result
 
     def packed(self, mesh, shadowed, want=None, comp=None):
         """The packed parity triangles of the counted faces (boundary, not
@@ -485,6 +495,8 @@ def rebuild_plane(mesh, origin: QVector3D, normal: QVector3D,
     regions_3d = planar_arrangement(segs, origin, normal)
     if not regions_3d:
         return None
+    plane_faces = (_coplanar_faces(scope_faces, origin, normal) if cache is None
+                   else cache.coplanar(scope_faces, origin, normal))
 
     # Material presence per side is volumetric: parity ray-casting from a point
     # just off the region's interior, away from the plane (so the ray never
@@ -556,8 +568,7 @@ def rebuild_plane(mesh, origin: QVector3D, normal: QVector3D,
         # (and of the fresh faces') are all it reads; else every face's.
         comp = (cache.components_of(mesh, fresh_set) if scope is not None
                 else cache.components(mesh))
-        want = {comp[f] for f in scope_faces
-                if f in comp and _coplanar_on(f, origin, normal, cache)}
+        want = {comp[f] for f, _ in plane_faces if f in comp}
         # A push welding a new wall onto a neighbouring solid must see both.
         want |= {comp[f] for f in fresh_set if f in comp}
         packed = cache.packed(mesh, shadowed, want or None, comp)
@@ -566,13 +577,9 @@ def rebuild_plane(mesh, origin: QVector3D, normal: QVector3D,
     def _fnormal(f):
         return f.normal().normalized() if cache is None else cache.normal(f)
 
-    def _proj_polys(faces):
-        return [
-            (([to2d(p) for p in f.vertices],
-              [[to2d(p) for p in h] for h in f.holes]),
-             QVector3D.dotProduct(_fnormal(f), normal) > 0)
-            for f in faces if _coplanar_on(f, origin, normal, cache)
-        ]
+    def _proj_poly(face, forward):
+        return (([to2d(p) for p in face.vertices],
+                 [[to2d(p) for p in h] for h in face.holes]), forward)
 
     def _poly_covers(poly, pt_xy) -> bool:
         outer_xy, holes_xy = poly
@@ -588,11 +595,9 @@ def rebuild_plane(mesh, origin: QVector3D, normal: QVector3D,
     # side — the sweep envelops old boundary faces that still miscount); a
     # Ctrl push never declares (it removes nothing and its quads are
     # divisions).
-    fresh_polys = ([] if keep_mode else
-                   _proj_polys(f for f in fresh_set if not f.interior))
-    fresh_cover_polys = _proj_polys(f for f in fresh_set if not f.interior)
-    old_polys = _proj_polys(f for f in scope_faces
-                            if f not in fresh_set or f.interior)
+    fresh_cover_polys = [_proj_poly(f, forward) for f, forward in _coplanar_faces(
+        [f for f in fresh_set if not f.interior], origin, normal, cache)]
+    fresh_polys = [] if keep_mode else fresh_cover_polys
     # An OUTWARD push whose side lands back to back on a boundary face — the
     # riser a step's pulled-up square rises against: the old face and the
     # fresh side cover the same spot with OPPOSITE windings, and material
@@ -602,8 +607,14 @@ def rebuild_plane(mesh, origin: QVector3D, normal: QVector3D,
     # and the guard refused the pull (issue #94, @xyont: «cannot pull up…
     # push down working properly»). Only that exact pairing: any other old
     # face covering a both-sides region keeps its partition role.
-    old_boundary_polys = _proj_polys(f for f in scope_faces
-                                     if f not in fresh_set and not f.interior)
+    old_polys = []
+    old_boundary_polys = []
+    for face, forward in plane_faces:
+        if face.interior or face not in fresh_set:
+            projected = _proj_poly(face, forward)
+            old_polys.append(projected)
+            if not face.interior:
+                old_boundary_polys.append(projected)
     # The kept bases of earlier Ctrl-pushes: a strip that would go as inside
     # the solid (below) but shares an edge with one of them carries that
     # division on instead — the two cells the slab parts still meet there.
@@ -808,12 +819,24 @@ def rebuild_plane(mesh, origin: QVector3D, normal: QVector3D,
     return result
 
 
-def _coplanar_on(face, origin, normal, cache=None) -> bool:
-    fn = face.normal().normalized() if cache is None else cache.normal(face)
-    if abs(QVector3D.dotProduct(fn, normal)) <= 0.999:
-        return False
-    fc = face.centroid() if cache is None else cache.centroid(face)
-    return _on_plane(fc, origin, normal)
+def _coplanar_faces(faces, origin, normal, cache=None):
+    if not faces:
+        return []
+    normals = [f.normal().normalized() if cache is None else cache.normal(f) for f in faces]
+    centers = [f.centroid() if cache is None else cache.centroid(f) for f in faces]
+    candidates = _native.require().coplanar_face_rows(
+        [n.toTuple() for n in normals], [c.toTuple() for c in centers],
+        origin.toTuple(), normal.toTuple(), _ON_PLANE)
+    result = []
+    for i, winding in candidates:
+        if winding == 0:
+            # Let Qt settle a predicate within the floating-point error bound.
+            dot = QVector3D.dotProduct(normals[i], normal)
+            if abs(dot) <= 0.999 or not _on_plane(centers[i], origin, normal):
+                continue
+            winding = 1 if dot > 0 else -1
+        result.append((faces[i], winding > 0))
+    return result
 
 
 def _canon_loop(loop) -> tuple:
@@ -867,8 +890,10 @@ def apply_rebuild(mesh, origin: QVector3D, normal: QVector3D,
     if rebuilt is None:
         return False
     scope = cache.scope(mesh) if cache is not None else None
-    old = [f for f in (mesh.faces if scope is None else scope[0])
-           if _coplanar_on(f, origin, normal, cache)]
+    faces = mesh.faces if scope is None else scope[0]
+    rows = (_coplanar_faces(faces, origin, normal) if cache is None
+            else cache.coplanar(faces, origin, normal))
+    old = [f for f, _ in rows]
     if _canon_faces(rebuilt) == _canon_faces(
         [(list(f.vertices), [list(h) for h in f.holes], f.interior)
          for f in old]
