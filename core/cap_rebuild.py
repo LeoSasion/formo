@@ -577,13 +577,9 @@ def rebuild_plane(mesh, origin: QVector3D, normal: QVector3D,
     def _fnormal(f):
         return f.normal().normalized() if cache is None else cache.normal(f)
 
-    def _proj_polys(rows):
-        return [
-            (([to2d(p) for p in f.vertices],
-              [[to2d(p) for p in h] for h in f.holes]),
-             forward)
-            for f, forward in rows
-        ]
+    def _proj_poly(face, forward):
+        return (([to2d(p) for p in face.vertices],
+                 [[to2d(p) for p in h] for h in face.holes]), forward)
 
     def _poly_covers(poly, pt_xy) -> bool:
         outer_xy, holes_xy = poly
@@ -599,11 +595,9 @@ def rebuild_plane(mesh, origin: QVector3D, normal: QVector3D,
     # side — the sweep envelops old boundary faces that still miscount); a
     # Ctrl push never declares (it removes nothing and its quads are
     # divisions).
-    fresh_cover_polys = _proj_polys(_coplanar_faces(
-        [f for f in fresh_set if not f.interior], origin, normal, cache))
+    fresh_cover_polys = [_proj_poly(f, forward) for f, forward in _coplanar_faces(
+        [f for f in fresh_set if not f.interior], origin, normal, cache)]
     fresh_polys = [] if keep_mode else fresh_cover_polys
-    old_polys = _proj_polys(row for row in plane_faces
-                           if row[0] not in fresh_set or row[0].interior)
     # An OUTWARD push whose side lands back to back on a boundary face — the
     # riser a step's pulled-up square rises against: the old face and the
     # fresh side cover the same spot with OPPOSITE windings, and material
@@ -613,8 +607,14 @@ def rebuild_plane(mesh, origin: QVector3D, normal: QVector3D,
     # and the guard refused the pull (issue #94, @xyont: «cannot pull up…
     # push down working properly»). Only that exact pairing: any other old
     # face covering a both-sides region keeps its partition role.
-    old_boundary_polys = _proj_polys(row for row in plane_faces
-                                    if row[0] not in fresh_set and not row[0].interior)
+    old_polys = []
+    old_boundary_polys = []
+    for face, forward in plane_faces:
+        if face.interior or face not in fresh_set:
+            projected = _proj_poly(face, forward)
+            old_polys.append(projected)
+            if not face.interior:
+                old_boundary_polys.append(projected)
     # The kept bases of earlier Ctrl-pushes: a strip that would go as inside
     # the solid (below) but shares an edge with one of them carries that
     # division on instead — the two cells the slab parts still meet there.
