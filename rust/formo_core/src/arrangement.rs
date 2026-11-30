@@ -143,6 +143,8 @@ pub(crate) fn arrangement_graph_rows(
                 s.append_splits(&segments[j], distance2, eps, &mut splits);
             }
             splits.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+            // Repeated hits at one endpoint weld to the same vertex.
+            splits.dedup_by(|a, b| a.1 == b.1);
             let mut previous: Option<usize> = None;
             for (_, point) in splits {
                 // Rounded floats represent every integer key that the float
