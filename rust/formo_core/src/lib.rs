@@ -48,6 +48,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("SOURCE_HASH", env!("INGETRAZO_SOURCE_HASH"))?;
     m.add_function(wrap_pyfunction!(arrangement::arrangement_graph_rows, m)?)?;
     m.add_function(wrap_pyfunction!(cap_rebuild::plane_crease_mask, m)?)?;
+    m.add_function(wrap_pyfunction!(cap_rebuild::coplanar_face_rows, m)?)?;
     m.add_class::<HlrOccluders>()?;
     m.add_function(wrap_pyfunction!(hlr_merge::merge_collinear, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_hidden::hidden_line_runs, m)?)?;
