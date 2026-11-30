@@ -69,6 +69,45 @@ def test_a_hair_short_edge_is_dropped_instead_of_undoing_the_stroke():
     assert len(scene.mesh.edges) == len(_HAIR)
 
 
+def _on_seg(p, a, b):
+    """Parameter ``t`` of ``p`` on segment ``a``–``b`` (clamped to [0,1]) if it
+    lies on it within ``ar._ON_SEG``, else ``None``."""
+    abx, aby = b[0] - a[0], b[1] - a[1]
+    l2 = abx * abx + aby * aby
+    if l2 < 1e-12:
+        return None
+    t = ((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / l2
+    px, py = a[0] + t * abx, a[1] + t * aby
+    if (p[0] - px) ** 2 + (p[1] - py) ** 2 > ar._ON_SEG * ar._ON_SEG:
+        return None
+    if t < -ar._EPS or t > 1.0 + ar._EPS:
+        return None
+    return min(1.0, max(0.0, t))
+
+
+def _intersections(a, b, c, d) -> list:
+    """All meeting points of segments ``a``–``b`` and ``c``–``d``: the proper
+    crossing, or the overlap endpoints when collinear."""
+    rx, ry = b[0] - a[0], b[1] - a[1]
+    sx, sy = d[0] - c[0], d[1] - c[1]
+    rxs = rx * sy - ry * sx
+    qpx, qpy = c[0] - a[0], c[1] - a[1]
+    pts = []
+    if abs(rxs) > 1e-9:
+        t = (qpx * sy - qpy * sx) / rxs
+        u = (qpx * ry - qpy * rx) / rxs
+        if -ar._EPS <= t <= 1.0 + ar._EPS and -ar._EPS <= u <= 1.0 + ar._EPS:
+            pts.append((a[0] + t * rx, a[1] + t * ry))
+    elif abs(qpx * ry - qpy * rx) < 1e-9:  # collinear
+        for p in (c, d):
+            if _on_seg(p, a, b) is not None:
+                pts.append(p)
+        for p in (a, b):
+            if _on_seg(p, c, d) is not None:
+                pts.append(p)
+    return pts
+
+
 def _full_scan_graph(segments_2d):
     n = len(segments_2d)
     split_pts = [list(seg) for seg in segments_2d]
@@ -77,15 +116,15 @@ def _full_scan_graph(segments_2d):
         for j in range(n):
             if i != j:
                 c, d = segments_2d[j]
-                for p in ar._intersections(a, b, c, d):
-                    if ar._on_seg(p, a, b) is not None:
+                for p in _intersections(a, b, c, d):
+                    if _on_seg(p, a, b) is not None:
                         split_pts[i].append(p)
     coords: dict = {}
     adj: dict = {}
     for i in range(n):
         a, b = segments_2d[i]
         pts = split_pts[i]
-        pts.sort(key=lambda p: ar._on_seg(p, a, b) or 0.0)
+        pts.sort(key=lambda p: _on_seg(p, a, b) or 0.0)
         keys = []
         for p in pts:
             k = ar._key(p[0], p[1])
