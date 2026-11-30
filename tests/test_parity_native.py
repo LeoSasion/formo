@@ -19,6 +19,22 @@ from PySide6.QtGui import QVector3D  # noqa: E402
 import core._native as _native  # noqa: E402
 from core import orient  # noqa: E402
 
+
+def test_native_triangle_packing_keeps_order_and_empty_face_ids():
+    pts = np.array([[[0, 0, 0], [2, 0, 0], [0, 2, 0]]], dtype=np.float32)
+    xyz = [pts, pts[:0], pts + np.array([0, 0, 1], dtype=np.float32)]
+    reference = orient._pack_lists([orient._FaceTriangles(face, None) for face in xyz])
+    packed = _native.require().ParityTris.from_face_triangles(xyz)
+    origin = (0.5, 0.5, -1.0)
+    rays = np.array([[0, 0, 1], [0, 0, -1]], dtype=np.float64)
+
+    assert packed.crossings(origin, rays) == [2, 0]
+    for skip in range(len(xyz)):
+        for mask in (None, np.array([False, True])):
+            assert packed.crossings(origin, rays, mask, skip) == (
+                reference.rust_index().crossings(origin, rays, mask, skip))
+
+
 def _soup(rng, n, grid):
     """``n`` triangles; on ``grid`` their corners sit on a 0.5 lattice, so
     rays meet shared edges and vertices exactly."""

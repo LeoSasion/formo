@@ -119,7 +119,7 @@ def _face_shape(face, outer=None) -> tuple:
                   for h in face.hole_loops))
 
 
-def _triangulate_batch(shapes):
+def _triangulate_batch(shapes, *, probes=True):
     """Triangulate changed faces from geometry already read for the memo."""
     import numpy as np
     from core._native import native, qt_hypot
@@ -149,7 +149,8 @@ def _triangulate_batch(shapes):
                                       QVector3D.dotProduct(rel, v)))
         projection = np.asarray(projected, dtype=np.float64).reshape(-1, 2)
     indices, counts, probes = native.triangulate_faces(
-        coords, ring_starts, face_starts, sys.version_info >= (3, 12), hypot, projection)
+        coords, ring_starts, face_starts, sys.version_info >= (3, 12), hypot, projection,
+        probes=probes)
     xyz = coords[indices]
     start = 0
     for count, probe in zip(counts.tolist(), probes, strict=True):
@@ -368,7 +369,7 @@ def _component_triangle_rows(face_components, triangle_components) -> dict:
 
 def ray_parity_outside(origin: QVector3D, direction: QVector3D,
                        triangle_lists, rng: random.Random,
-                       packed: Optional[_PackedTris] = None,
+                       packed=None,
                        mask=None, skip: Optional[int] = None) -> Optional[bool]:
     """Whether ``origin`` sits *outside* the volume bounded by the triangles, by
     crossing parity along jittered rays around ``direction`` (majority vote —
@@ -382,7 +383,7 @@ def ray_parity_outside(origin: QVector3D, direction: QVector3D,
     answer is right even mid-cleanup, in any plane order.
 
     Pass ``packed`` (+ optional boolean ``mask`` over its triangles) to reuse a
-    prebuilt triangle set across many queries; otherwise ``triangle_lists`` is
+    packed set or a Rust parity index across queries; otherwise ``triangle_lists`` is
     packed on the fly. Rust performs the crossing test and the vote.
     ``skip``: a face index of ``packed`` whose triangles do not count (the
     face asking), on top of ``mask``."""

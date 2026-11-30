@@ -49,9 +49,10 @@ from core.arrangement import (
 from core.mesh import _key as _vkey
 from core.orient import (
     _component_arrays,
+    _face_shape,
     _flood_components,
     _face_triangles,
-    _pack_lists,
+    _triangulate_batch,
     ray_parity_outside,
 )
 
@@ -188,13 +189,6 @@ class RebuildCache:
         self._scope_token = self.token
         return self._scope
 
-    def triangles(self, f):
-        t = self.tris.get(f)
-        if t is None:
-            t = f.triangulate()
-            self.tris[f] = t
-        return t
-
     def normal(self, f):
         n = self.norm.get(f)
         if n is None:
@@ -222,10 +216,14 @@ class RebuildCache:
             return val
         if want is not None and comp is None:
             comp = self.components(mesh)
-        val = _pack_lists([
-            self.triangles(f) for f in mesh.faces
-            if not f.interior and f not in shadowed
-            and (want is None or comp.get(f) in want)])
+        faces = [f for f in mesh.faces if not f.interior and f not in shadowed
+                 and (want is None or comp.get(f) in want)]
+        missing = {f: _face_shape(f) for f in faces if f not in self.tris}
+        if missing:
+            self.tris.update(zip(missing, _triangulate_batch(missing, probes=False),
+                                 strict=True))
+        val = _native.require().ParityTris.from_face_triangles(
+            [self.tris[f].xyz for f in faces])
         self._packed = (self.token, key, val)
         return val
 
@@ -550,8 +548,9 @@ def rebuild_plane(mesh, origin: QVector3D, normal: QVector3D,
     # could, by adding a lone third crossing. A single-component mesh gets the
     # whole mesh, so ordinary drawn geometry is unaffected.
     if cache is None:
-        packed = _pack_lists([t for f, t in _face_triangles(mesh).items()
-                              if not f.interior and f not in shadowed])
+        packed = _native.require().ParityTris.from_face_triangles(
+            [t.xyz for f, t in _face_triangles(mesh).items()
+             if not f.interior and f not in shadowed])
     else:
         # Narrowed to the operation's solids, the labels of their components
         # (and of the fresh faces') are all it reads; else every face's.

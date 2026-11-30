@@ -265,6 +265,40 @@ impl ParityTris {
         self.inner.len()
     }
 
+    /// Construct the index directly from ordered per-face XYZ triangles.
+    #[staticmethod]
+    fn from_face_triangles(py: Python<'_>, faces: Vec<PyReadonlyArray3<'_, f32>>) -> PyResult<Self> {
+        let faces: Vec<_> = faces.iter().map(|face| face.as_array()).collect();
+        let mut count = 0usize;
+        for face in &faces {
+            let (n, corners, axes) = face.dim();
+            if (corners, axes) != (3, 3) || n > u32::MAX as usize - count {
+                return Err(pyo3::exceptions::PyValueError::new_err("invalid parity triangles"));
+            }
+            count += n;
+        }
+        Ok(py.detach(|| {
+            let mut a: Vec<[f64; 3]> = Vec::with_capacity(count);
+            let mut e1 = Vec::with_capacity(count);
+            let mut e2 = Vec::with_capacity(count);
+            let mut ids = Vec::with_capacity(count);
+            for (id, face) in faces.into_iter().enumerate() {
+                for tri in face.outer_iter() {
+                    let origin = std::array::from_fn(|axis| f64::from(tri[[0, axis]]));
+                    a.push(origin);
+                    e1.push(std::array::from_fn(|axis| f64::from(tri[[1, axis]]) - origin[axis]));
+                    e2.push(std::array::from_fn(|axis| f64::from(tri[[2, axis]]) - origin[axis]));
+                    ids.push(id as i64);
+                }
+            }
+            Self { inner: parity::Tris::new(a, e1, e2, ids) }
+        }))
+    }
+
+    fn rust_index(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
     /// Crossings ahead of ``origin`` (3,) along each row of ``dirs`` (R,3),
     /// over the triangles with ``mask`` True (all when None) that are not of
     /// face ``skip``. Returns a list of R ints.
@@ -1056,7 +1090,7 @@ fn heal_face_geometry<'py>(
 
 /// Ordered triangles for the orientation pass. Each face owns a span of
 /// rings; each ring owns a span of consecutive corner positions.
-#[pyfunction(signature = (pos, ring_starts, face_starts, compensated_sum, hypot=None, projection=None))]
+#[pyfunction(signature = (pos, ring_starts, face_starts, compensated_sum, hypot=None, projection=None, *, probes=true))]
 fn triangulate_faces<'py>(
     py: Python<'py>,
     pos: PyReadonlyArray2<'_, f32>,
@@ -1065,6 +1099,7 @@ fn triangulate_faces<'py>(
     compensated_sum: bool,
     hypot: Option<&str>,
     projection: Option<PyReadonlyArray2<'_, f64>>,
+    probes: bool,
 ) -> PyResult<(Bound<'py, PyArray2<u32>>, Bound<'py, PyArray1<usize>>, Vec<Option<FaceProbe>>)> {
     use rayon::prelude::*;
     let h = hypot.map(hypot_of).transpose()?;
@@ -1087,11 +1122,15 @@ fn triangulate_faces<'py>(
         let pts: Vec<_> = pos.rows().into_iter()
             .map(|row| facegeom::V3(row[0], row[1], row[2])).collect();
         let ids: Vec<_> = (0..points as u32).collect();
-        let faces: Vec<_> = face_starts.par_windows(2).map(|pair| {
+        let triangulate = |pair: &[usize]| {
             let rings: Vec<_> = (pair[0]..pair[1])
                 .map(|r| &ids[ring_starts[r]..ring_starts[r + 1]]).collect();
             if let Some(h) = h {
                 let outer = &pts[ring_starts[pair[0]]..ring_starts[pair[0] + 1]];
+                if !probes {
+                    return (facegeom::triangles(&pts, &rings, facegeom::mesh_normal(outer, h), h),
+                            None);
+                }
                 let (normal, center, u, v) = facegeom::probe_frame(outer, h, compensated_sum);
                 let inside = rings.len() == 1 && facegeom::probe_center_inside(outer, center, u, v);
                 let xyz = |facegeom::V3(x, y, z)| [x, y, z];
@@ -1102,7 +1141,12 @@ fn triangulate_faces<'py>(
                 let tris = facegeom::projected_triangles(&rings, |i| (p[[i as usize, 0]], p[[i as usize, 1]]));
                 (tris, None)
             }
-        }).collect();
+        };
+        let faces: Vec<_> = if probes {
+            face_starts.par_windows(2).map(triangulate).collect()
+        } else {
+            face_starts.windows(2).map(triangulate).collect()
+        };
         let counts = faces.iter().map(|(tris, _)| tris.as_slice().len()).collect();
         let probes = faces.iter().map(|(_, probe)| *probe).collect();
         let triangles = faces.iter()

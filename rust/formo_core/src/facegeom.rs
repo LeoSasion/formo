@@ -758,7 +758,7 @@ fn loop_centroid(points: impl ExactSizeIterator<Item = V3> + Clone, compensated:
     V3((cx / cnt) as f32, (cy / cnt) as f32, (cz / cnt) as f32)
 }
 
-fn mesh_normal(outer: &[V3], h: Hypot) -> V3 {
+pub(crate) fn mesh_normal(outer: &[V3], h: Hypot) -> V3 {
     if outer.len() >= 3 {
         let raw = newell(outer.iter().copied());
         mesh_normal_from_newell(raw, length(raw, h))
