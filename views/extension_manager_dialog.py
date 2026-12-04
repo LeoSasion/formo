@@ -487,6 +487,8 @@ class ExtensionManagerDialog(QDialog):
         return page
 
     def _load(self) -> None:
+        # An explicit refresh supersedes the pending first-show refresh.
+        self._initial_load_timer.stop()
         if self._catalog_worker is not None:
             return
         cached = load_cached_catalog()

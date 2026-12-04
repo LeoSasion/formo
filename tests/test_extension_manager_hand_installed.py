@@ -100,6 +100,25 @@ def test_a_failed_replacement_puts_the_hand_copy_back(tmp_path, monkeypatch):
     assert [p.name for p in tmp_path.iterdir()] == ["sample"]
 
 
+def test_manual_catalog_refresh_consumes_the_delayed_startup_refresh(
+        tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    from views import extension_manager_dialog as dialog_module
+    _stub_catalog(monkeypatch, dialog_module, [_extension(b"catalog")])
+    monkeypatch.setattr(manager, "user_plugins_dir", lambda: tmp_path)
+    dialog = dialog_module.ExtensionManagerDialog()
+    try:
+        dialog.show()
+        assert dialog._initial_load_timer.isActive()
+        dialog._refresh.click()
+        assert not dialog._initial_load_timer.isActive()
+        _wait_for_catalog(dialog, app)
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        app.processEvents()
+
+
 def _dialog(monkeypatch, tmp_path, extensions):
     app = QApplication.instance() or QApplication([])
     from views import extension_manager_dialog as dialog_module
