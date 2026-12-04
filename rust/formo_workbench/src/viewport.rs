@@ -27,6 +27,8 @@ mod capture;
 mod edges;
 #[path = "viewport_edit.rs"]
 mod edit;
+#[path = "viewport_face_pick.rs"]
+mod face_pick;
 #[path = "viewport_material.rs"]
 mod material;
 #[path = "viewport_patch.rs"]
@@ -40,6 +42,10 @@ mod placements;
 #[path = "viewport_preview.rs"]
 mod preview;
 use picking::{PICK_BLOCK, pick_blocks};
+#[path = "viewport_shared_faces.rs"]
+mod shared_faces;
+#[path = "viewport_shared_geometry.rs"]
+pub(crate) mod shared_geometry;
 #[path = "viewport_shadow.rs"]
 mod shadow;
 #[path = "viewport_watermark.rs"]
@@ -60,6 +66,10 @@ const EDGE_PICK_RADIUS: f32 = 6.0;
 pub struct RenderScene {
     pub triangles: Vec<Triangle>,
     pub edges: Vec<Edge>,
+    #[serde(default)]
+    geometry_prototypes: Vec<shared_geometry::Prototype>,
+    #[serde(default)]
+    prototype_placements: Vec<shared_geometry::Placement>,
     #[serde(default)]
     textures: HashMap<String, SurfaceAsset>,
     #[serde(default)]
@@ -634,6 +644,7 @@ impl Viewport {
             .insert(ViewportGpus {
                 format: render.target_format,
                 panes: std::array::from_fn(|_| None),
+                shared_faces: shared_faces::DeviceFaces::default(),
             });
         let mut viewport = Self::empty(1);
         viewport.capture = Some(CaptureTarget::new(
@@ -649,8 +660,18 @@ impl Viewport {
         viewport
     }
 
+    pub(crate) fn retain_gpu_panes(render: &egui_wgpu::RenderState, retained: [bool; 4]) {
+        if let Some(views) = render
+            .renderer
+            .write()
+            .callback_resources
+            .get_mut::<ViewportGpus>()
+        {
+            views.retain_panes(retained);
+        }
+    }
+
     // Start the active pane's pipeline creation while the initial document is in flight.
-    #[cfg(target_arch = "wasm32")]
     pub(crate) fn sync_connecting_gpu(&self, render: &egui_wgpu::RenderState, pending: bool) {
         let mut renderer = render.renderer.write();
         let views: &mut ViewportGpus = renderer
@@ -695,6 +716,10 @@ impl Viewport {
 
     pub(crate) fn slot(&self) -> usize {
         self.slot
+    }
+
+    pub(crate) fn shows_model(&self) -> bool {
+        self.photo.as_ref().is_none_or(|photo| photo.show_model)
     }
 
     pub(crate) fn standard_view(&self) -> Option<CubeFace> {
@@ -792,6 +817,7 @@ impl Viewport {
     fn replace_geometry(&mut self, geometry: Geometry) {
         let was_empty = self.geometry.faces.is_empty() && self.geometry.edges.is_empty();
         self.geometry = Arc::new(geometry);
+        self.clear_capture_scene();
         self.scale_cage_cache = None;
         self.wheel_focus = None;
         self.eraser = EraseStroke::default();
@@ -3138,7 +3164,7 @@ struct Geometry {
     grid: Vec<Vertex>,
     axes: Vec<Vertex>,
     edge_pick_blocks: std::sync::OnceLock<Vec<Bounds>>,
-    face_pick_blocks: std::sync::OnceLock<Vec<Bounds>>,
+    face_pick_index: std::sync::OnceLock<face_pick::FacePickIndex>,
     triangles: Vec<Triangle>,
     textures: HashMap<String, SurfaceAsset>,
     watermarks: Arc<WatermarkSet>,
@@ -3149,6 +3175,7 @@ struct Geometry {
     instance_placements: HashMap<String, Mat4>,
     draw_epoch: Arc<()>,
     placement_bases: HashMap<String, Arc<placement::PlacementBasis>>,
+    shared_prototypes: Arc<placement::PrototypesByObject>,
     guides: Vec<Guide>,
     dimensions: Vec<Dimension>,
     text_labels: Vec<LeaderText>,
@@ -3333,6 +3360,7 @@ impl Geometry {
         geometry.line_segments = scene.edges;
         geometry.draw_epoch = scene.placement_sources.draw_epoch.unwrap_or_default();
         geometry.placement_bases = scene.placement_sources.bases;
+        geometry.shared_prototypes = scene.placement_sources.prototypes;
         geometry.instance_placements = scene
             .instance_placements
             .into_iter()
@@ -3380,24 +3408,9 @@ impl Geometry {
     }
 
     fn first_hit(&self, ray: Ray) -> Option<(f32, &Triangle)> {
-        let blocks = self
-            .face_pick_blocks
-            .get_or_init(|| pick_blocks(&self.triangles, |t| t.points));
-        let inverse = ray.direction.recip();
-        self.triangles
-            .chunks(PICK_BLOCK)
-            .enumerate()
-            .filter(|(i, _)| {
-                blocks
-                    .get(*i)
-                    .is_none_or(|b| b.intersects_ray(ray, inverse))
-            })
-            .flat_map(|(_, chunk)| chunk)
-            .filter_map(|triangle| {
-                ray.triangle(triangle.points.map(Vec3::from_array))
-                    .map(|distance| (distance, triangle))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
+        self.face_pick_index
+            .get_or_init(|| face_pick::FacePickIndex::new(&self.triangles))
+            .first_hit(&self.triangles, ray)
     }
 
     fn pick(&self, ray: Ray) -> Option<String> {
@@ -4486,7 +4499,20 @@ impl ModelPipelines {
         depth_write_enabled: bool,
         with_vertices: bool,
     ) -> wgpu::RenderPipeline {
-        let vertex_layout = [Vertex::layout()];
+        let vertex_layout = [Vertex::layout(), shared_faces::FaceInstance::layout()];
+        let buffers = if !with_vertices {
+            &[][..]
+        } else if vertex == "vs_face_shared" {
+            &vertex_layout[..]
+        } else {
+            &vertex_layout[..1]
+        };
+        let fragment = match (vertex, self.format.is_srgb()) {
+            ("vs_backdrop_solid", true) => "fs_backdrop_solid_linear",
+            ("vs_backdrop_solid", false) => "fs_backdrop_solid_gamma",
+            (_, true) => "fs_linear",
+            (_, false) => "fs_gamma",
+        };
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("FORMO model"),
             layout: Some(&self.layout),
@@ -4494,7 +4520,7 @@ impl ModelPipelines {
                 module: &self.shader,
                 entry_point: Some(vertex),
                 compilation_options: Default::default(),
-                buffers: if with_vertices { &vertex_layout } else { &[] },
+                buffers,
             },
             primitive: wgpu::PrimitiveState {
                 topology,
@@ -4520,11 +4546,7 @@ impl ModelPipelines {
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &self.shader,
-                entry_point: Some(if self.format.is_srgb() {
-                    "fs_linear"
-                } else {
-                    "fs_gamma"
-                }),
+                entry_point: Some(fragment),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: self.format,
@@ -4548,10 +4570,12 @@ struct Gpu {
     members: preview::PreviewMembers,
     copies: u32,
     bind: wgpu::BindGroup,
-    face_pipeline: wgpu::RenderPipeline,
+    face_pipeline: Option<wgpu::RenderPipeline>,
     transparent_pipeline: Option<wgpu::RenderPipeline>,
+    shared_face_pipeline: Option<wgpu::RenderPipeline>,
     line_pipeline: wgpu::RenderPipeline,
     backdrop_pipeline: wgpu::RenderPipeline,
+    gradient_backdrop_pipeline: Option<wgpu::RenderPipeline>,
     ground_shadow_pipeline: Option<wgpu::RenderPipeline>,
     uploaded: Option<Arc<Geometry>>,
     draw_base: Option<Arc<Geometry>>,
@@ -4560,6 +4584,7 @@ struct Gpu {
     shadows: shadow::Shadows,
     shadow_active: bool,
     opaque_background: bool,
+    gradient_background: bool,
     surfaces: SurfaceDraws,
     watermarks: WatermarkDraws,
     edges: edges::ModelEdges,
@@ -4646,14 +4671,17 @@ impl Gpu {
         });
         let edges = edges::ModelEdges::new(device, format, &bind_layout, &shader);
         let model_pipelines = ModelPipelines { shader, layout, format };
-        let face_pipeline = model_pipelines.create(
-            device, "vs_face", wgpu::PrimitiveTopology::TriangleList, true, true,
-        );
+        // Web warms this pipeline while the first document request is in flight.
+        let face_pipeline = cfg!(target_arch = "wasm32").then(|| {
+            model_pipelines.create(
+                device, "vs_face", wgpu::PrimitiveTopology::TriangleList, true, true,
+            )
+        });
         let line_pipeline = model_pipelines.create(
             device, "vs_line", wgpu::PrimitiveTopology::LineList, false, true,
         );
         let backdrop_pipeline = model_pipelines.create(
-            device, "vs_backdrop", wgpu::PrimitiveTopology::TriangleList, false, false,
+            device, "vs_backdrop_solid", wgpu::PrimitiveTopology::TriangleList, false, false,
         );
         Self {
             model_pipelines,
@@ -4667,8 +4695,10 @@ impl Gpu {
             bind,
             face_pipeline,
             transparent_pipeline: None,
+            shared_face_pipeline: None,
             line_pipeline,
             backdrop_pipeline,
+            gradient_backdrop_pipeline: None,
             ground_shadow_pipeline: None,
             uploaded: None,
             draw_base: None,
@@ -4677,6 +4707,7 @@ impl Gpu {
             shadows,
             shadow_active: false,
             opaque_background: true,
+            gradient_background: false,
             surfaces,
             watermarks: WatermarkDraws::new(format),
             edges,
@@ -4694,6 +4725,19 @@ impl Gpu {
         uniform: &Uniform,
         display: DisplayOptions,
         preview: Option<&TransformPreview>,
+    ) {
+        self.prepare_model(device, queue, geometry, uniform, display, preview, None);
+    }
+
+    fn prepare_model(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        geometry: &Arc<Geometry>,
+        uniform: &Uniform,
+        display: DisplayOptions,
+        preview: Option<&TransformPreview>,
+        cache: Option<&mut shared_faces::DeviceFaces>,
     ) {
         #[cfg(all(test, not(target_arch = "wasm32")))]
         let bench_start = std::time::Instant::now();
@@ -4726,8 +4770,11 @@ impl Gpu {
         }
         let alpha = display.alpha_rule();
         if replace_mesh || self.surface_alpha != alpha {
+            let shared = cache
+                .filter(|_| alpha != SurfaceAlpha::Xray)
+                .and_then(|cache| cache.acquire(device, base));
             self.surfaces
-                .upload(device, queue, base, self.draw_base.as_deref(), alpha);
+                .upload(device, queue, base, self.draw_base.as_deref(), alpha, shared);
             self.surface_alpha = alpha;
         }
         if replace_mesh {
@@ -4832,6 +4879,21 @@ impl Gpu {
             &self.members,
             &self.placements,
         );
+        if display.draws_filled_faces() {
+            if self.surfaces.has_shared_faces() {
+                self.shared_face_pipeline.get_or_insert_with(|| {
+                    self.model_pipelines.create(
+                        device, "vs_face_shared", wgpu::PrimitiveTopology::TriangleList, true, true,
+                    )
+                });
+            } else if self.surfaces.has_opaque_batches() {
+                self.face_pipeline.get_or_insert_with(|| {
+                    self.model_pipelines.create(
+                        device, "vs_face", wgpu::PrimitiveTopology::TriangleList, true, true,
+                    )
+                });
+            }
+        }
         if display.draws_filled_faces() && self.surfaces.has_translucent_batches() {
             self.transparent_pipeline.get_or_insert_with(|| {
                 self.model_pipelines.create(
@@ -4847,6 +4909,14 @@ impl Gpu {
             .prepare(device, queue, geometry, display, &mut camera);
         self.shadow_active = false;
         self.opaque_background = camera.selection[2] < 0.5;
+        self.gradient_background = camera.sky[3] >= 0.5 || camera.ground[3] >= 0.5;
+        if self.opaque_background && self.gradient_background {
+            self.gradient_backdrop_pipeline.get_or_insert_with(|| {
+                self.model_pipelines.create(
+                    device, "vs_backdrop", wgpu::PrimitiveTopology::TriangleList, false, false,
+                )
+            });
+        }
         if let Some(style) = display.appearance
             && let Some(direction) = style.shadow_vector
         {
@@ -4905,7 +4975,12 @@ impl Gpu {
 
     fn paint_backdrop(&self, render: &mut wgpu::RenderPass<'_>) {
         if self.opaque_background {
-            render.set_pipeline(&self.backdrop_pipeline);
+            let pipeline = if self.gradient_background {
+                self.gradient_backdrop_pipeline.as_ref().expect("prepared gradient backdrop")
+            } else {
+                &self.backdrop_pipeline
+            };
+            render.set_pipeline(pipeline);
             self.bind_scene(render);
             render.draw(0..3, 0..1);
         }
@@ -4932,9 +5007,16 @@ impl Gpu {
             render.draw(0..6, 0..1);
         }
         if display.draws_filled_faces() {
-            render.set_pipeline(&self.face_pipeline);
-            self.bind_scene(render);
-            self.surfaces.draw_opaque(render, self.copies);
+            if self.surfaces.has_opaque_batches() {
+                let pipeline = if self.surfaces.has_shared_faces() {
+                    &self.shared_face_pipeline
+                } else {
+                    &self.face_pipeline
+                };
+                render.set_pipeline(pipeline.as_ref().expect("prepared opaque face pipeline"));
+                self.bind_scene(render);
+                self.surfaces.draw_opaque(render, self.copies);
+            }
             if self.surfaces.has_translucent_batches() {
                 render.set_pipeline(
                     self.transparent_pipeline
@@ -5014,12 +5096,23 @@ struct Paint {
 struct ViewportGpus {
     format: wgpu::TextureFormat,
     panes: [Option<Gpu>; 4],
+    shared_faces: shared_faces::DeviceFaces,
 }
 
 impl ViewportGpus {
-    fn pane(&mut self, slot: usize, device: &wgpu::Device) -> &mut Gpu {
+    fn retain_panes(&mut self, retained: [bool; 4]) {
+        for (pane, keep) in self.panes.iter_mut().zip(retained) {
+            if !keep {
+                *pane = None;
+            }
+        }
+        self.shared_faces.prune();
+    }
+
+    fn pane(&mut self, slot: usize, device: &wgpu::Device) -> (&mut Gpu, &mut shared_faces::DeviceFaces) {
         let format = self.format;
-        self.panes[slot].get_or_insert_with(|| Gpu::new(device, format))
+        let gpu = self.panes[slot].get_or_insert_with(|| Gpu::new(device, format));
+        (gpu, &mut self.shared_faces)
     }
 }
 
@@ -5033,7 +5126,7 @@ impl egui_wgpu::CallbackTrait for Paint {
         resources: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         let views: &mut ViewportGpus = resources.get_mut().expect("FORMO viewport resources");
-        let gpu = views.pane(self.slot, device);
+        let (gpu, shared_faces) = views.pane(self.slot, device);
         let view = egui::PaintCallbackInfo {
             viewport: self.rect,
             clip_rect: self.rect,
@@ -5046,13 +5139,14 @@ impl egui_wgpu::CallbackTrait for Paint {
             view.height_px as f32,
             screen.pixels_per_point,
         );
-        gpu.prepare(
+        gpu.prepare_model(
             device,
             queue,
             &self.geometry,
             &uniform,
             self.display,
             self.preview.as_ref(),
+            Some(shared_faces),
         );
         if let Some(watermarks) = &self.watermarks {
             watermarks.prepare(device, queue, &mut gpu.watermarks);

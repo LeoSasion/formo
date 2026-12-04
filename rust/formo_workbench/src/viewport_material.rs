@@ -7,7 +7,8 @@ use std::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use png::{ColorType, Decoder, Transformations};
 
-use super::{BackMaterial, DrawBuffer, Geometry, Mat4, SurfaceAlpha, Vec3, Vertex, wgpu};
+use std::sync::Arc;
+use super::{BackMaterial, DrawBuffer, Geometry, Mat4, SurfaceAlpha, Vec3, Vertex, shared_faces::SharedFaceDraw, wgpu};
 
 #[derive(Clone, serde::Deserialize)]
 pub(super) struct SurfaceAsset {
@@ -116,6 +117,7 @@ pub(super) struct SurfaceDraws {
     textures: HashMap<String, wgpu::BindGroup>,
     opaque: Batches,
     direct_opaque: bool,
+    shared_opaque: Option<Arc<SharedFaceDraw>>,
     translucent: Batches,
     transparent_faces: Vec<TranslucentTriangle>,
     last_transform: Option<[[f32; 4]; 4]>,
@@ -163,6 +165,7 @@ impl SurfaceDraws {
             textures: HashMap::new(),
             opaque: Batches::default(),
             direct_opaque: false,
+            shared_opaque: None,
             translucent: Batches::default(),
             transparent_faces: Vec::new(),
             last_transform: None,
@@ -229,6 +232,7 @@ impl SurfaceDraws {
         geometry: &Geometry,
         previous: Option<&Geometry>,
         alpha: SurfaceAlpha,
+        shared: Option<Arc<SharedFaceDraw>>,
     ) {
         if self.white.is_none() {
             self.white = Some(self.bind_image(device, queue, [1, 1], &[255; 4]));
@@ -249,13 +253,18 @@ impl SurfaceDraws {
         self.last_transform = None;
         self.uploaded_order.clear();
         self.translucent.ranges.clear();
+        self.shared_opaque = shared;
         if geometry.simple_opaque && alpha != SurfaceAlpha::Xray {
-            // These vertices are already in draw order; the confirmed Geometry
-            // owns the comparison data and no extra CPU batch is needed.
-            let old = previous
-                .filter(|_| self.direct_opaque)
-                .map_or(&[][..], |g| g.faces.as_slice());
-            DrawBuffer::update(&mut self.opaque.buffer, device, queue, old, &geometry.faces);
+            if self.shared_opaque.is_some() {
+                self.opaque.buffer = None;
+            } else {
+                // These vertices are already in draw order; the confirmed Geometry
+                // owns the comparison data and no extra CPU batch is needed.
+                let old = previous
+                    .filter(|_| self.direct_opaque)
+                    .map_or(&[][..], |g| g.faces.as_slice());
+                DrawBuffer::update(&mut self.opaque.buffer, device, queue, old, &geometry.faces);
+            }
             if !self.direct_opaque {
                 self.translucent = Batches::default();
                 self.transparent_faces = Vec::new();
@@ -474,8 +483,26 @@ impl SurfaceDraws {
         );
     }
 
+    pub fn has_shared_faces(&self) -> bool {
+        self.shared_opaque.is_some()
+    }
+
+    pub fn has_opaque_batches(&self) -> bool {
+        self.has_shared_faces() || (self.opaque.buffer.is_some() && !self.opaque.ranges.is_empty())
+    }
+
+    #[cfg(test)]
+    pub(super) fn shared_draw_for_test(&self) -> Option<&Arc<SharedFaceDraw>> {
+        self.shared_opaque.as_ref()
+    }
+
     pub fn draw_opaque(&self, render: &mut wgpu::RenderPass<'_>, copies: u32) {
-        self.opaque.draw(render, self, copies);
+        if let Some(shared) = &self.shared_opaque {
+            self.clear_texture(render);
+            shared.draw(render, copies);
+        } else {
+            self.opaque.draw(render, self, copies);
+        }
     }
 
     pub fn has_translucent_batches(&self) -> bool {

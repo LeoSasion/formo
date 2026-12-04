@@ -1,0 +1,5069 @@
+{
+  "status": "hold_full_acceptance_on_rtx_desktop_shared_cold_start",
+  "head": "dc8a40c717038ab6763b747c3a389f3d68cb1c99",
+  "rust_core_source_hash": "3f45855bcff866b0",
+  "source_sha256": {
+    "rust/formo_workbench/Cargo.lock": "b273d27bfda44cca7d9e0dd1c551071a8f5c978a3a828f4831efc2794605bd2f",
+    "rust/formo_workbench/Cargo.toml": "4ac1ccc841cf05839699a7d309348a097d320fdad63360591f59ec1515b9c193",
+    "rust/formo_workbench/index.html": "bfc510802b93712496b9ee6abca8d6186a91d3d7ba713798053fd969ff9267ca",
+    "rust/formo_workbench/src/actions.rs": "970ab78ae2277391b174400695c72bc8f775a4262eeb50a4ef116ad8cceeca8a",
+    "rust/formo_workbench/src/annotations.rs": "37b842b8a7b3153cadf01abf85c4a4522056b95ce7a1ee0d828f65f2c08646c0",
+    "rust/formo_workbench/src/api.rs": "65d98f849c1bab27dcc8ce1638a562ba8cdef921634c040599b9e8d4c409c883",
+    "rust/formo_workbench/src/app.rs": "5411a104ea2b07133195c9426c3d159eef6e30c5ba6a52ce19662a09312ba0a3",
+    "rust/formo_workbench/src/appearance/editor.rs": "27f7a220d68dfcdf5ffe35950758a32ea687e41a2648eff24c10a0c5f0b10741",
+    "rust/formo_workbench/src/appearance/library.rs": "c2f81c850082304527a9b6bd6fb36f56dc3a04496b13b9d2a88dd4d0bad1bff2",
+    "rust/formo_workbench/src/appearance/mix.rs": "3b979ee8eb15de3ceb1a58d6e56751d52266dc64ae26efc65f002a65cab609f7",
+    "rust/formo_workbench/src/appearance/watermarks.rs": "8ab7697226095c2b07e00dcaa695a04ade053c075608f77b345288320c1097ed",
+    "rust/formo_workbench/src/appearance.rs": "a61eb430f7818880859ab455bace5ea8eb0a413da90ec332366a3c28b9e3b8b0",
+    "rust/formo_workbench/src/bevel.rs": "37da33b355a8723d855703f96d2f4aaea3ccca1f465da7139d06aa8b575e206e",
+    "rust/formo_workbench/src/bim.rs": "0850966ef1ea02ad64317ca3c549558631cf7f60659bf98b404dd03fb0d90ae6",
+    "rust/formo_workbench/src/camera_settings.rs": "70be8aa375452d1a396421877ae084962a64c942c1a12ea536a7b28acc708ca7",
+    "rust/formo_workbench/src/chrome.rs": "4caa7e183d95a91ca8e8e596d9143f8274ff40f939a51d3e5fc9ea588d036c61",
+    "rust/formo_workbench/src/components.rs": "870840ad5491efdde31f97d16caee2b197365c36635932f050eee9e10a9ff742",
+    "rust/formo_workbench/src/delivery.rs": "ad9a884ad9bd08191984ead4c38adbd01c0150d157ecc4097338a628c73a06ad",
+    "rust/formo_workbench/src/delivery_video.rs": "8fd206c23c22c41457b0a109d443a8ef161c79644de7ce72d15dc59f9c3b8f0e",
+    "rust/formo_workbench/src/extensions.rs": "4fa6c30efbcb89b03ba60a7b54e2f77a1a585d7dcd4204a9f32c2e94795c2304",
+    "rust/formo_workbench/src/imports.rs": "8aba361b4e879d26a5b0667265b4ba5f94ab066e738175614cf5a58ff47f7f11",
+    "rust/formo_workbench/src/inspector.rs": "37eedfe88673c9f782e0bb46708105a450c70df8901eed6b331f3f82b0a1150f",
+    "rust/formo_workbench/src/lib.rs": "740c5dc3c06bd1a55b17f0f82d56db7e068061ef0c1ffd467c79018bfd0c057e",
+    "rust/formo_workbench/src/main.rs": "bcf85aae1171872415ee5f6278aba773d863834446a808bf93c97fd5d98a481d",
+    "rust/formo_workbench/src/materials.rs": "b5d52e0e2eb1ef3fce62eb90e91e14e3860bdce54f63781110510b0ba97c88b9",
+    "rust/formo_workbench/src/modeling_tools.rs": "524ec519eed378d04f2aa73e306420a4c014d7d087cffba02494adc6e7cf5326",
+    "rust/formo_workbench/src/photo_match.rs": "4771c43b8edf557ab584b0bffdf3ba595443022d5597ea39d64b4876d722c908",
+    "rust/formo_workbench/src/presentation.rs": "d7e38d51775e18b24ce02937a2594b30de29794982708f27814844b293c97e7e",
+    "rust/formo_workbench/src/project_store.rs": "4b5d291ff07b95a06433417fd524c4a142fbe5ce43f54ef848fd4b1ece911d1a",
+    "rust/formo_workbench/src/projects.rs": "df760bdc3585e7bcee50fd9f3719242427e3c2a2f67c086e0de5057d4690fa45",
+    "rust/formo_workbench/src/sheets.rs": "0629fda0b855e55e2f82ae7a28de8c9b94b28b78ee39400b02e55e9bb86f83d4",
+    "rust/formo_workbench/src/shortcuts.rs": "940a1a2350ac90c373ea8d29a5f09deb8aabf9105b5f2ca08b2216566bafed68",
+    "rust/formo_workbench/src/terrain.rs": "a1cafedb1f900d402aad8cbb7db5398c83454e5931c236c6eed9e216713f9bca",
+    "rust/formo_workbench/src/tool_values.rs": "45939b0bb8c5b8483224fd03a4716bfb10a4fb8e60469b0951b0bcc723b5a7ec",
+    "rust/formo_workbench/src/units.rs": "b1217956018b647112c200c0bd6b6eff66e785b77705f5eb69688f5d5bd325c9",
+    "rust/formo_workbench/src/view_benchmark.rs": "973a2a045fbc59bceb0769bb014b85a48a6b2b3e655c6c83ff3cc392b9de4e12",
+    "rust/formo_workbench/src/view_grid.rs": "596ab2ce48f6442872e7b83e5230f7ccef5078213213dbe82af63da541440dda",
+    "rust/formo_workbench/src/viewport.rs": "2c9ee9bfddf5897c44bbf3f02860fc5937c71dbcba44c779e889028f1fdc2dc3",
+    "rust/formo_workbench/src/viewport.wgsl": "685e09d49e0ffc2f0631de4ce710805b74fdee9c1364876d7a78d97c8a1782b0",
+    "rust/formo_workbench/src/viewport_axis.rs": "32d167de92c1c6e949cdda505face6a14ab96e73dfa434db9bf668874a285da1",
+    "rust/formo_workbench/src/viewport_capture.rs": "685acf0fd13be07decb77686e6d75349d6bc47be71799047f3cba941053cd17b",
+    "rust/formo_workbench/src/viewport_edges.rs": "71cd85302ae92b9cb83566a7c3b754f272040af8ecfa7e685e36eeffeb75f2b7",
+    "rust/formo_workbench/src/viewport_edges.wgsl": "1f13c2536f87c814574825696f9d703c4665c1c9af01c0a5f5bc670c1e5d971a",
+    "rust/formo_workbench/src/viewport_edit.rs": "f7ba60c53a7cba027fc530d2dfe8f7a6c1b54d15adb08bab7a3b0cdd77532246",
+    "rust/formo_workbench/src/viewport_face_pick.rs": "a098f362ff06b03d9e299c1645fc37a0fc4631a0d9cf59de55615bdd2a91b003",
+    "rust/formo_workbench/src/viewport_face_pick_perf.rs": "8a49fd662f3aa017970ade9153cbae8e6e91029e50db13c03b069f8cde809e2d",
+    "rust/formo_workbench/src/viewport_material.rs": "386b74b62fa60c726c6a6d602e025203ac70a99747859a5fef6a6f0c5c9213d9",
+    "rust/formo_workbench/src/viewport_patch.rs": "204cb2c73c8bf7059b71dfa596b93caab5da86422d376ab94b02983fe6f35397",
+    "rust/formo_workbench/src/viewport_perf.rs": "2a16ad5a77ad52f542151178c7994d42a329c95f83d05f3ac82fbd77266190c2",
+    "rust/formo_workbench/src/viewport_pick.rs": "45b15ac78767a17397c9bdda901c89b0ba80f36084619b3c2887fb1f6ffec699",
+    "rust/formo_workbench/src/viewport_placement.rs": "a7a76608e20889ff738e3a537fda287f0a12dbad4984c368418d66ab4f62dd78",
+    "rust/formo_workbench/src/viewport_placement_gpu.rs": "74bd993a596fd3eb8dd1a5c5a417edadaae824ffe027d117d87167c5b9092c30",
+    "rust/formo_workbench/src/viewport_preview.rs": "258d69095736db7e598fbe00685612de97be90596e9084092b298f00fd617137",
+    "rust/formo_workbench/src/viewport_scale_perf.rs": "12c0ab49ed2efa5b704f8c36c1232b355c5c8fba8ac3165757d550e00539e7ce",
+    "rust/formo_workbench/src/viewport_shadow.rs": "68e1b40457ff7045183677a62ae79018c75633d611523b130f92fa5e25bc20e5",
+    "rust/formo_workbench/src/viewport_shared_faces.rs": "1063a3a526ad5127578f083a3ee9bf80365337ee447a5deaab90aa8ae160fe53",
+    "rust/formo_workbench/src/viewport_shared_geometry.rs": "fb8e17f596cad5f6ec7101d545498011d5e144d3146c7c7db63e061873ec7896",
+    "rust/formo_workbench/src/viewport_watermark.rs": "1f3880bbcb33d0bb1c563b3d1bae30591a6a0d69a613569b6a16893375701083",
+    "rust/formo_workbench/src/viewport_watermark.wgsl": "ec10f82c80963f9336dfcb54dbafcc65a1c3cb4f72a7952166e40d9da98eecc0",
+    "rust/formo_workbench/src/web_cursor.rs": "239655dd41e44147c5db8dafb0842b5d3a27dcffa064d7a1d89df54d18b98724",
+    "rust/formo_workbench/src/windows_frame.rs": "a1f62e36d1c4e65ec4cb4fac03aa7665764e8fba0d5e925f61dbcd4419353b45",
+    "scripts/formo_workbench.py": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e"
+  },
+  "artifact_sha256": {
+    "production_desktop": "a50976ab79201d0393c5674416d464a74026ab54ce3ebebc1994f7e75020f6c7",
+    "production_web": "b3d2939d8987df3c8e1c25e137fd033064d6c65d19b0166ab26fb98f1afd3890",
+    "production_web_js": "8112833c9a7c2097bfe4e669079c3b7a890490dc824cb173f34a280f3d9cc524",
+    "candidate_desktop_scale": "5fc297d4e86c8114c07b51a65b8dafcc35951ea7b635d8d807010312337f7039",
+    "candidate_web_scale": "8fc71dd780d86327ca72aa3f795eb016aa3577dad2c3bad3b7f659dc2510a625",
+    "candidate_desktop_lifecycle": "125e3e9b257f0c209b7555356469be870c1d935ba948a29aff097c6050dd117f",
+    "candidate_web_lifecycle": "871270bb62080a7f38a3ba0bd4b5d6a45c46ed56e23795704182890739e84ce8",
+    "candidate_desktop_history": "1bf39ec6c919c259f16247ed9be3e2c60c83d118c301262b77b8ec71c0bba3fd",
+    "candidate_web_history": "2b3ea62c931672c693fff353c3b439af5252b5508aa699ecb7c401ff7516a081"
+  },
+  "lifecycle": {
+    "desktop": {
+      "raw": "lifecycle-desktop/desktop-rtx-01/result.json",
+      "adapter_evidence": {
+        "backend": "Dx12",
+        "device": 11185,
+        "device_type": "DiscreteGpu",
+        "driver": "32.0.15.9186",
+        "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "surface_format": "Bgra8Unorm",
+        "vendor": 4318
+      },
+      "probe": {
+        "checks": [
+          "split aliases one GPU face batch",
+          "collapse releases every hidden GPU slot",
+          "reopen preserves the locked hidden camera",
+          "maximizing releases hidden GPU slots",
+          "document replacement releases old CPU/GPU scene and capture; readback completes",
+          "desktop project switch restores expanded pane and drops previous main GPU slot",
+          "desktop last close releases every GPU slot and CPU scene"
+        ],
+        "observations": [
+          {
+            "capture_cache_warm": false,
+            "capture_readback": null,
+            "gpu": {
+              "aliases": true,
+              "occupied": [
+                false,
+                true,
+                false,
+                false
+              ],
+              "owners": 1,
+              "shared": [
+                false,
+                true,
+                false,
+                false
+              ],
+              "uploaded": [
+                false,
+                true,
+                false,
+                false
+              ]
+            },
+            "old_geometry_live": false,
+            "phase": 0,
+            "view": 1
+          },
+          {
+            "capture_cache_warm": false,
+            "capture_readback": null,
+            "gpu": {
+              "aliases": true,
+              "occupied": [
+                true,
+                true,
+                true,
+                true
+              ],
+              "owners": 4,
+              "shared": [
+                true,
+                true,
+                true,
+                true
+              ],
+              "uploaded": [
+                true,
+                true,
+                true,
+                true
+              ]
+            },
+            "old_geometry_live": false,
+            "phase": 1,
+            "view": 1
+          },
+          {
+            "capture_cache_warm": false,
+            "capture_readback": null,
+            "gpu": {
+              "aliases": true,
+              "occupied": [
+                false,
+                true,
+                false,
+                false
+              ],
+              "owners": 1,
+              "shared": [
+                false,
+                true,
+                false,
+                false
+              ],
+              "uploaded": [
+                false,
+                true,
+                false,
+                false
+              ]
+            },
+            "old_geometry_live": false,
+            "phase": 2,
+            "view": 1
+          },
+          {
+            "capture_cache_warm": false,
+            "capture_readback": null,
+            "gpu": {
+              "aliases": true,
+              "occupied": [
+                true,
+                true,
+                true,
+                true
+              ],
+              "owners": 4,
+              "shared": [
+                true,
+                true,
+                true,
+                true
+              ],
+              "uploaded": [
+                true,
+                true,
+                true,
+                true
+              ]
+            },
+            "old_geometry_live": false,
+            "phase": 3,
+            "view": 1
+          },
+          {
+            "capture_cache_warm": true,
+            "capture_readback": 1,
+            "gpu": {
+              "aliases": true,
+              "occupied": [
+                true,
+                false,
+                false,
+                false
+              ],
+              "owners": 1,
+              "shared": [
+                true,
+                false,
+                false,
+                false
+              ],
+              "uploaded": [
+                true,
+                false,
+                false,
+                false
+              ]
+            },
+            "old_geometry_live": true,
+            "phase": 4,
+            "view": 0
+          },
+          {
+            "capture_cache_warm": false,
+            "capture_readback": 1,
+            "gpu": {
+              "aliases": true,
+              "occupied": [
+                false,
+                true,
+                false,
+                false
+              ],
+              "owners": 0,
+              "shared": [
+                false,
+                false,
+                false,
+                false
+              ],
+              "uploaded": [
+                false,
+                true,
+                false,
+                false
+              ]
+            },
+            "old_geometry_live": false,
+            "phase": 5,
+            "view": 1
+          },
+          {
+            "capture_cache_warm": false,
+            "capture_readback": 1,
+            "gpu": {
+              "aliases": true,
+              "occupied": [
+                true,
+                false,
+                false,
+                false
+              ],
+              "owners": 1,
+              "shared": [
+                true,
+                false,
+                false,
+                false
+              ],
+              "uploaded": [
+                true,
+                false,
+                false,
+                false
+              ]
+            },
+            "old_geometry_live": false,
+            "phase": 6,
+            "view": 0
+          },
+          {
+            "capture_cache_warm": false,
+            "capture_readback": 1,
+            "gpu": {
+              "aliases": true,
+              "occupied": [
+                false,
+                false,
+                false,
+                false
+              ],
+              "owners": 0,
+              "shared": [
+                false,
+                false,
+                false,
+                false
+              ],
+              "uploaded": [
+                false,
+                false,
+                false,
+                false
+              ]
+            },
+            "old_geometry_live": false,
+            "phase": 7,
+            "view": 1
+          }
+        ],
+        "ok": true,
+        "renderer": {
+          "backend": "Dx12",
+          "device": 11185,
+          "device_type": "DiscreteGpu",
+          "driver": "32.0.15.9186",
+          "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+          "surface_format": "Bgra8Unorm",
+          "vendor": 4318
+        }
+      }
+    },
+    "web": {
+      "raw": "lifecycle-web/web-01/result.json",
+      "adapter_evidence": [
+        {
+          "vendor": "nvidia",
+          "architecture": "blackwell",
+          "device": "0x2bb1",
+          "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+          "isFallbackAdapter": false
+        },
+        {
+          "vendor": "nvidia",
+          "architecture": "blackwell",
+          "device": "0x2bb1",
+          "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+          "isFallbackAdapter": false
+        }
+      ],
+      "probe": {
+        "checks": [
+          "split aliases one GPU face batch",
+          "collapse releases every hidden GPU slot",
+          "reopen preserves the locked hidden camera",
+          "maximizing releases hidden GPU slots",
+          "document replacement releases old CPU/GPU scene and capture; readback completes"
+        ],
+        "observations": [
+          {
+            "capture_cache_warm": false,
+            "capture_readback": null,
+            "gpu": {
+              "aliases": true,
+              "occupied": [
+                false,
+                true,
+                false,
+                false
+              ],
+              "owners": 1,
+              "shared": [
+                false,
+                true,
+                false,
+                false
+              ],
+              "uploaded": [
+                false,
+                true,
+                false,
+                false
+              ]
+            },
+            "old_geometry_live": false,
+            "phase": 0,
+            "view": 1
+          },
+          {
+            "capture_cache_warm": false,
+            "capture_readback": null,
+            "gpu": {
+              "aliases": true,
+              "occupied": [
+                true,
+                true,
+                false,
+                false
+              ],
+              "owners": 2,
+              "shared": [
+                true,
+                true,
+                false,
+                false
+              ],
+              "uploaded": [
+                true,
+                true,
+                false,
+                false
+              ]
+            },
+            "old_geometry_live": false,
+            "phase": 1,
+            "view": 1
+          },
+          {
+            "capture_cache_warm": false,
+            "capture_readback": null,
+            "gpu": {
+              "aliases": true,
+              "occupied": [
+                false,
+                true,
+                false,
+                false
+              ],
+              "owners": 1,
+              "shared": [
+                false,
+                true,
+                false,
+                false
+              ],
+              "uploaded": [
+                false,
+                true,
+                false,
+                false
+              ]
+            },
+            "old_geometry_live": false,
+            "phase": 2,
+            "view": 1
+          },
+          {
+            "capture_cache_warm": false,
+            "capture_readback": null,
+            "gpu": {
+              "aliases": true,
+              "occupied": [
+                true,
+                true,
+                false,
+                false
+              ],
+              "owners": 2,
+              "shared": [
+                true,
+                true,
+                false,
+                false
+              ],
+              "uploaded": [
+                true,
+                true,
+                false,
+                false
+              ]
+            },
+            "old_geometry_live": false,
+            "phase": 3,
+            "view": 1
+          },
+          {
+            "capture_cache_warm": true,
+            "capture_readback": 0,
+            "gpu": {
+              "aliases": true,
+              "occupied": [
+                true,
+                false,
+                false,
+                false
+              ],
+              "owners": 1,
+              "shared": [
+                true,
+                false,
+                false,
+                false
+              ],
+              "uploaded": [
+                true,
+                false,
+                false,
+                false
+              ]
+            },
+            "old_geometry_live": true,
+            "phase": 4,
+            "view": 0
+          },
+          {
+            "capture_cache_warm": false,
+            "capture_readback": 1,
+            "gpu": {
+              "aliases": true,
+              "occupied": [
+                false,
+                true,
+                false,
+                false
+              ],
+              "owners": 0,
+              "shared": [
+                false,
+                false,
+                false,
+                false
+              ],
+              "uploaded": [
+                false,
+                true,
+                false,
+                false
+              ]
+            },
+            "old_geometry_live": false,
+            "phase": 5,
+            "view": 1
+          }
+        ],
+        "ok": true,
+        "renderer": {
+          "backend": "BrowserWebGpu",
+          "device": 0,
+          "device_type": "Other",
+          "driver": "",
+          "name": "",
+          "surface_format": "Bgra8Unorm",
+          "vendor": 0
+        }
+      }
+    }
+  },
+  "view_pick_and_history": {
+    "desktop": {
+      "raw": "history-desktop-confirmed/desktop-attempt-02/result.json",
+      "adapter_evidence": {
+        "backend": "Dx12",
+        "device": 11185,
+        "device_type": "DiscreteGpu",
+        "driver": "32.0.15.9186",
+        "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "vendor": 4318
+      },
+      "screen_rays": 72,
+      "hits": 31,
+      "misses": 41,
+      "commands": [
+        "move",
+        "undo",
+        "redo",
+        "delete",
+        "move",
+        "scale",
+        "undo",
+        "redo"
+      ],
+      "acks": [
+        {
+          "placement_only": false,
+          "returned_primitives": [
+            8,
+            16
+          ],
+          "revision": "f4ffdb40e6504561a323c5b8eced12eb-0",
+          "splices": false
+        },
+        {
+          "placement_only": false,
+          "returned_primitives": [
+            2,
+            4
+          ],
+          "revision": "f4ffdb40e6504561a323c5b8eced12eb-1",
+          "splices": true
+        },
+        {
+          "placement_only": false,
+          "returned_primitives": [
+            2,
+            4
+          ],
+          "revision": "f4ffdb40e6504561a323c5b8eced12eb-2",
+          "splices": true
+        },
+        {
+          "placement_only": false,
+          "returned_primitives": [
+            2,
+            4
+          ],
+          "revision": "f4ffdb40e6504561a323c5b8eced12eb-3",
+          "splices": true
+        },
+        {
+          "placement_only": false,
+          "returned_primitives": [
+            6,
+            12
+          ],
+          "revision": "f4ffdb40e6504561a323c5b8eced12eb-4",
+          "splices": false
+        },
+        {
+          "placement_only": true,
+          "returned_primitives": [
+            0,
+            0
+          ],
+          "revision": "f4ffdb40e6504561a323c5b8eced12eb-5",
+          "splices": false
+        },
+        {
+          "placement_only": true,
+          "returned_primitives": [
+            0,
+            0
+          ],
+          "revision": "f4ffdb40e6504561a323c5b8eced12eb-6",
+          "splices": false
+        },
+        {
+          "placement_only": true,
+          "returned_primitives": [
+            0,
+            0
+          ],
+          "revision": "f4ffdb40e6504561a323c5b8eced12eb-7",
+          "splices": false
+        },
+        {
+          "placement_only": true,
+          "returned_primitives": [
+            0,
+            0
+          ],
+          "revision": "f4ffdb40e6504561a323c5b8eced12eb-8",
+          "splices": false
+        }
+      ],
+      "states": [
+        {
+          "can_redo": false,
+          "can_undo": false,
+          "frame_size_px": [
+            1500,
+            880
+          ],
+          "phase": "initial",
+          "rgb": [
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ]
+          ],
+          "samples": [
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 47.99999237060547,
+                "owner": "3e642a09f4dd4122",
+                "world": [
+                  1.0,
+                  0.40000009536743164,
+                  1.0
+                ]
+              },
+              "picked": "3e642a09f4dd4122"
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 48.99999237060547,
+                "owner": "beb63faa8a2145d7",
+                "world": [
+                  4.999999046325684,
+                  4.399999618530273,
+                  0.0
+                ]
+              },
+              "picked": "beb63faa8a2145d7"
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 48.99999237060547,
+                "owner": "73a64c6701874dbb",
+                "world": [
+                  14.999998092651367,
+                  4.399999618530273,
+                  0.0
+                ]
+              },
+              "picked": "73a64c6701874dbb"
+            },
+            {
+              "face": {
+                "distance": 48.99999237060547,
+                "owner": "63cb97a570d54e96",
+                "world": [
+                  25.0,
+                  4.399999618530273,
+                  0.0
+                ]
+              },
+              "picked": "63cb97a570d54e96"
+            }
+          ],
+          "screen_pixels": [
+            [
+              878.5863037109375,
+              522.1954345703125
+            ],
+            [
+              642.2410888671875,
+              553.7081298828125
+            ],
+            [
+              543.763916015625,
+              553.7081298828125
+            ],
+            [
+              721.0228271484375,
+              474.9263916015625
+            ],
+            [
+              760.4136962890625,
+              435.5355224609375
+            ],
+            [
+              721.0228271484375,
+              435.5355224609375
+            ],
+            [
+              917.9771728515625,
+              474.9263916015625
+            ],
+            [
+              1114.9315185546875,
+              474.9263916015625
+            ]
+          ],
+          "shared_gpu_faces": false
+        },
+        {
+          "can_redo": false,
+          "can_undo": true,
+          "frame_size_px": [
+            1500,
+            880
+          ],
+          "phase": "ordinary_splice",
+          "rgb": [
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ]
+          ],
+          "samples": [
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 48.000003814697266,
+                "owner": "3e642a09f4dd4122",
+                "world": [
+                  -4.000001907348633,
+                  0.40000057220458984,
+                  1.0
+                ]
+              },
+              "picked": "3e642a09f4dd4122"
+            },
+            {
+              "face": {
+                "distance": 49.000003814697266,
+                "owner": "beb63faa8a2145d7",
+                "world": [
+                  4.999998569488525,
+                  4.40000057220459,
+                  0.0
+                ]
+              },
+              "picked": "beb63faa8a2145d7"
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49.000003814697266,
+                "owner": "73a64c6701874dbb",
+                "world": [
+                  14.999999046325684,
+                  4.40000057220459,
+                  0.0
+                ]
+              },
+              "picked": "73a64c6701874dbb"
+            },
+            {
+              "face": {
+                "distance": 49.000003814697266,
+                "owner": "63cb97a570d54e96",
+                "world": [
+                  25.000001907348633,
+                  4.40000057220459,
+                  0.0
+                ]
+              },
+              "picked": "63cb97a570d54e96"
+            }
+          ],
+          "screen_pixels": [
+            [
+              878.5863037109375,
+              522.1954345703125
+            ],
+            [
+              642.2410888671875,
+              553.7081298828125
+            ],
+            [
+              543.763916015625,
+              553.7081298828125
+            ],
+            [
+              721.0228271484375,
+              474.9263916015625
+            ],
+            [
+              760.4136962890625,
+              435.5355224609375
+            ],
+            [
+              721.0228271484375,
+              435.5355224609375
+            ],
+            [
+              917.9771728515625,
+              474.9263916015625
+            ],
+            [
+              1114.9315185546875,
+              474.9263916015625
+            ]
+          ],
+          "shared_gpu_faces": false
+        },
+        {
+          "can_redo": true,
+          "can_undo": false,
+          "frame_size_px": [
+            1500,
+            880
+          ],
+          "phase": "ordinary_undo",
+          "rgb": [
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ]
+          ],
+          "samples": [
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 47.99999237060547,
+                "owner": "3e642a09f4dd4122",
+                "world": [
+                  1.0,
+                  0.40000009536743164,
+                  1.0
+                ]
+              },
+              "picked": "3e642a09f4dd4122"
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 48.99999237060547,
+                "owner": "beb63faa8a2145d7",
+                "world": [
+                  4.999999046325684,
+                  4.399999618530273,
+                  0.0
+                ]
+              },
+              "picked": "beb63faa8a2145d7"
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 48.99999237060547,
+                "owner": "73a64c6701874dbb",
+                "world": [
+                  14.999998092651367,
+                  4.399999618530273,
+                  0.0
+                ]
+              },
+              "picked": "73a64c6701874dbb"
+            },
+            {
+              "face": {
+                "distance": 48.99999237060547,
+                "owner": "63cb97a570d54e96",
+                "world": [
+                  25.0,
+                  4.399999618530273,
+                  0.0
+                ]
+              },
+              "picked": "63cb97a570d54e96"
+            }
+          ],
+          "screen_pixels": [
+            [
+              878.5863037109375,
+              522.1954345703125
+            ],
+            [
+              642.2410888671875,
+              553.7081298828125
+            ],
+            [
+              543.763916015625,
+              553.7081298828125
+            ],
+            [
+              721.0228271484375,
+              474.9263916015625
+            ],
+            [
+              760.4136962890625,
+              435.5355224609375
+            ],
+            [
+              721.0228271484375,
+              435.5355224609375
+            ],
+            [
+              917.9771728515625,
+              474.9263916015625
+            ],
+            [
+              1114.9315185546875,
+              474.9263916015625
+            ]
+          ],
+          "shared_gpu_faces": false
+        },
+        {
+          "can_redo": false,
+          "can_undo": true,
+          "frame_size_px": [
+            1500,
+            880
+          ],
+          "phase": "ordinary_redo",
+          "rgb": [
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ]
+          ],
+          "samples": [
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 48.000003814697266,
+                "owner": "3e642a09f4dd4122",
+                "world": [
+                  -4.000001907348633,
+                  0.40000057220458984,
+                  1.0
+                ]
+              },
+              "picked": "3e642a09f4dd4122"
+            },
+            {
+              "face": {
+                "distance": 49.000003814697266,
+                "owner": "beb63faa8a2145d7",
+                "world": [
+                  4.999998569488525,
+                  4.40000057220459,
+                  0.0
+                ]
+              },
+              "picked": "beb63faa8a2145d7"
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49.000003814697266,
+                "owner": "73a64c6701874dbb",
+                "world": [
+                  14.999999046325684,
+                  4.40000057220459,
+                  0.0
+                ]
+              },
+              "picked": "73a64c6701874dbb"
+            },
+            {
+              "face": {
+                "distance": 49.000003814697266,
+                "owner": "63cb97a570d54e96",
+                "world": [
+                  25.000001907348633,
+                  4.40000057220459,
+                  0.0
+                ]
+              },
+              "picked": "63cb97a570d54e96"
+            }
+          ],
+          "screen_pixels": [
+            [
+              878.5863037109375,
+              522.1954345703125
+            ],
+            [
+              642.2410888671875,
+              553.7081298828125
+            ],
+            [
+              543.763916015625,
+              553.7081298828125
+            ],
+            [
+              721.0228271484375,
+              474.9263916015625
+            ],
+            [
+              760.4136962890625,
+              435.5355224609375
+            ],
+            [
+              721.0228271484375,
+              435.5355224609375
+            ],
+            [
+              917.9771728515625,
+              474.9263916015625
+            ],
+            [
+              1114.9315185546875,
+              474.9263916015625
+            ]
+          ],
+          "shared_gpu_faces": false
+        },
+        {
+          "can_redo": false,
+          "can_undo": true,
+          "frame_size_px": [
+            1500,
+            880
+          ],
+          "phase": "delete_ordinary",
+          "rgb": [
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ]
+          ],
+          "samples": [
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49.0,
+                "owner": "beb63faa8a2145d7",
+                "world": [
+                  4.999999046325684,
+                  4.40000057220459,
+                  0.0
+                ]
+              },
+              "picked": "beb63faa8a2145d7"
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49.0,
+                "owner": "73a64c6701874dbb",
+                "world": [
+                  14.999998092651367,
+                  4.40000057220459,
+                  0.0
+                ]
+              },
+              "picked": "73a64c6701874dbb"
+            },
+            {
+              "face": {
+                "distance": 49.0,
+                "owner": "63cb97a570d54e96",
+                "world": [
+                  25.0,
+                  4.40000057220459,
+                  0.0
+                ]
+              },
+              "picked": "63cb97a570d54e96"
+            }
+          ],
+          "screen_pixels": [
+            [
+              878.5863037109375,
+              522.1954345703125
+            ],
+            [
+              642.2410888671875,
+              553.7081298828125
+            ],
+            [
+              543.763916015625,
+              553.7081298828125
+            ],
+            [
+              721.0228271484375,
+              474.9263916015625
+            ],
+            [
+              760.4136962890625,
+              435.5355224609375
+            ],
+            [
+              721.0228271484375,
+              435.5355224609375
+            ],
+            [
+              917.9771728515625,
+              474.9263916015625
+            ],
+            [
+              1114.9315185546875,
+              474.9263916015625
+            ]
+          ],
+          "shared_gpu_faces": true
+        },
+        {
+          "can_redo": false,
+          "can_undo": true,
+          "frame_size_px": [
+            1500,
+            880
+          ],
+          "phase": "shared_move",
+          "rgb": [
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ]
+          ],
+          "samples": [
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49.000003814697266,
+                "owner": "beb63faa8a2145d7",
+                "world": [
+                  7.000000953674316,
+                  6.399999618530273,
+                  0.0
+                ]
+              },
+              "picked": "beb63faa8a2145d7"
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49.000003814697266,
+                "owner": "73a64c6701874dbb",
+                "world": [
+                  14.999998092651367,
+                  4.400000095367432,
+                  0.0
+                ]
+              },
+              "picked": "73a64c6701874dbb"
+            },
+            {
+              "face": {
+                "distance": 49.000003814697266,
+                "owner": "63cb97a570d54e96",
+                "world": [
+                  25.0,
+                  4.400000095367432,
+                  0.0
+                ]
+              },
+              "picked": "63cb97a570d54e96"
+            }
+          ],
+          "screen_pixels": [
+            [
+              878.5863037109375,
+              522.1954345703125
+            ],
+            [
+              642.2410888671875,
+              553.7081298828125
+            ],
+            [
+              543.763916015625,
+              553.7081298828125
+            ],
+            [
+              721.0228271484375,
+              474.9263916015625
+            ],
+            [
+              760.4136962890625,
+              435.5355224609375
+            ],
+            [
+              721.0228271484375,
+              435.5355224609375
+            ],
+            [
+              917.9771728515625,
+              474.9263916015625
+            ],
+            [
+              1114.9315185546875,
+              474.9263916015625
+            ]
+          ],
+          "shared_gpu_faces": true
+        },
+        {
+          "can_redo": false,
+          "can_undo": true,
+          "frame_size_px": [
+            1500,
+            880
+          ],
+          "phase": "shared_mirror",
+          "rgb": [
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ]
+          ],
+          "samples": [
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49.0,
+                "owner": "beb63faa8a2145d7",
+                "world": [
+                  4.999998569488525,
+                  6.400000095367432,
+                  0.0
+                ]
+              },
+              "picked": "beb63faa8a2145d7"
+            },
+            {
+              "face": {
+                "distance": 49.0,
+                "owner": "73a64c6701874dbb",
+                "world": [
+                  14.999999046325684,
+                  4.40000057220459,
+                  0.0
+                ]
+              },
+              "picked": "73a64c6701874dbb"
+            },
+            {
+              "face": {
+                "distance": 49.0,
+                "owner": "63cb97a570d54e96",
+                "world": [
+                  25.000001907348633,
+                  4.40000057220459,
+                  0.0
+                ]
+              },
+              "picked": "63cb97a570d54e96"
+            }
+          ],
+          "screen_pixels": [
+            [
+              878.5863037109375,
+              522.1954345703125
+            ],
+            [
+              642.2410888671875,
+              553.7081298828125
+            ],
+            [
+              543.763916015625,
+              553.7081298828125
+            ],
+            [
+              721.0228271484375,
+              474.9263916015625
+            ],
+            [
+              760.4136962890625,
+              435.5355224609375
+            ],
+            [
+              721.0228271484375,
+              435.5355224609375
+            ],
+            [
+              917.9771728515625,
+              474.9263916015625
+            ],
+            [
+              1114.9315185546875,
+              474.9263916015625
+            ]
+          ],
+          "shared_gpu_faces": true
+        },
+        {
+          "can_redo": true,
+          "can_undo": true,
+          "frame_size_px": [
+            1500,
+            880
+          ],
+          "phase": "shared_undo",
+          "rgb": [
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ]
+          ],
+          "samples": [
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49.000003814697266,
+                "owner": "beb63faa8a2145d7",
+                "world": [
+                  7.000000953674316,
+                  6.399999618530273,
+                  0.0
+                ]
+              },
+              "picked": "beb63faa8a2145d7"
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49.000003814697266,
+                "owner": "73a64c6701874dbb",
+                "world": [
+                  14.999998092651367,
+                  4.400000095367432,
+                  0.0
+                ]
+              },
+              "picked": "73a64c6701874dbb"
+            },
+            {
+              "face": {
+                "distance": 49.000003814697266,
+                "owner": "63cb97a570d54e96",
+                "world": [
+                  25.0,
+                  4.400000095367432,
+                  0.0
+                ]
+              },
+              "picked": "63cb97a570d54e96"
+            }
+          ],
+          "screen_pixels": [
+            [
+              878.5863037109375,
+              522.1954345703125
+            ],
+            [
+              642.2410888671875,
+              553.7081298828125
+            ],
+            [
+              543.763916015625,
+              553.7081298828125
+            ],
+            [
+              721.0228271484375,
+              474.9263916015625
+            ],
+            [
+              760.4136962890625,
+              435.5355224609375
+            ],
+            [
+              721.0228271484375,
+              435.5355224609375
+            ],
+            [
+              917.9771728515625,
+              474.9263916015625
+            ],
+            [
+              1114.9315185546875,
+              474.9263916015625
+            ]
+          ],
+          "shared_gpu_faces": true
+        },
+        {
+          "can_redo": false,
+          "can_undo": true,
+          "frame_size_px": [
+            1500,
+            880
+          ],
+          "phase": "shared_redo",
+          "rgb": [
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ]
+          ],
+          "samples": [
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49.0,
+                "owner": "beb63faa8a2145d7",
+                "world": [
+                  4.999998569488525,
+                  6.400000095367432,
+                  0.0
+                ]
+              },
+              "picked": "beb63faa8a2145d7"
+            },
+            {
+              "face": {
+                "distance": 49.0,
+                "owner": "73a64c6701874dbb",
+                "world": [
+                  14.999999046325684,
+                  4.40000057220459,
+                  0.0
+                ]
+              },
+              "picked": "73a64c6701874dbb"
+            },
+            {
+              "face": {
+                "distance": 49.0,
+                "owner": "63cb97a570d54e96",
+                "world": [
+                  25.000001907348633,
+                  4.40000057220459,
+                  0.0
+                ]
+              },
+              "picked": "63cb97a570d54e96"
+            }
+          ],
+          "screen_pixels": [
+            [
+              878.5863037109375,
+              522.1954345703125
+            ],
+            [
+              642.2410888671875,
+              553.7081298828125
+            ],
+            [
+              543.763916015625,
+              553.7081298828125
+            ],
+            [
+              721.0228271484375,
+              474.9263916015625
+            ],
+            [
+              760.4136962890625,
+              435.5355224609375
+            ],
+            [
+              721.0228271484375,
+              435.5355224609375
+            ],
+            [
+              917.9771728515625,
+              474.9263916015625
+            ],
+            [
+              1114.9315185546875,
+              474.9263916015625
+            ]
+          ],
+          "shared_gpu_faces": true
+        }
+      ]
+    },
+    "web": {
+      "raw": "history-web/web/result.json",
+      "adapter_evidence": {
+        "vendor": "nvidia",
+        "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "architecture": "blackwell",
+        "device": "0x2bb1"
+      },
+      "screen_rays": 72,
+      "hits": 31,
+      "misses": 41,
+      "commands": [
+        "move",
+        "undo",
+        "redo",
+        "delete",
+        "move",
+        "scale",
+        "undo",
+        "redo"
+      ],
+      "acks": [
+        {
+          "placement_only": false,
+          "returned_primitives": [
+            8,
+            16
+          ],
+          "revision": "67b5e631e1ff472c92060444b3af3993-0",
+          "splices": false
+        },
+        {
+          "placement_only": false,
+          "returned_primitives": [
+            2,
+            4
+          ],
+          "revision": "67b5e631e1ff472c92060444b3af3993-1",
+          "splices": true
+        },
+        {
+          "placement_only": false,
+          "returned_primitives": [
+            2,
+            4
+          ],
+          "revision": "67b5e631e1ff472c92060444b3af3993-2",
+          "splices": true
+        },
+        {
+          "placement_only": false,
+          "returned_primitives": [
+            2,
+            4
+          ],
+          "revision": "67b5e631e1ff472c92060444b3af3993-3",
+          "splices": true
+        },
+        {
+          "placement_only": false,
+          "returned_primitives": [
+            6,
+            12
+          ],
+          "revision": "67b5e631e1ff472c92060444b3af3993-4",
+          "splices": false
+        },
+        {
+          "placement_only": true,
+          "returned_primitives": [
+            0,
+            0
+          ],
+          "revision": "67b5e631e1ff472c92060444b3af3993-5",
+          "splices": false
+        },
+        {
+          "placement_only": true,
+          "returned_primitives": [
+            0,
+            0
+          ],
+          "revision": "67b5e631e1ff472c92060444b3af3993-6",
+          "splices": false
+        },
+        {
+          "placement_only": true,
+          "returned_primitives": [
+            0,
+            0
+          ],
+          "revision": "67b5e631e1ff472c92060444b3af3993-7",
+          "splices": false
+        },
+        {
+          "placement_only": true,
+          "returned_primitives": [
+            0,
+            0
+          ],
+          "revision": "67b5e631e1ff472c92060444b3af3993-8",
+          "splices": false
+        }
+      ],
+      "states": [
+        {
+          "can_redo": false,
+          "can_undo": false,
+          "frame_size_px": [
+            1500,
+            880
+          ],
+          "phase": "initial",
+          "rgb": [
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ]
+          ],
+          "samples": [
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 48.000003814697266,
+                "owner": "3e642a09f4dd4122",
+                "world": [
+                  1.000001072883606,
+                  0.40000012516975403,
+                  1
+                ]
+              },
+              "picked": "3e642a09f4dd4122"
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49.000003814697266,
+                "owner": "beb63faa8a2145d7",
+                "world": [
+                  4.999999046325684,
+                  4.400001049041748,
+                  0
+                ]
+              },
+              "picked": "beb63faa8a2145d7"
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49.000003814697266,
+                "owner": "73a64c6701874dbb",
+                "world": [
+                  15,
+                  4.400001049041748,
+                  0
+                ]
+              },
+              "picked": "73a64c6701874dbb"
+            },
+            {
+              "face": {
+                "distance": 49.000003814697266,
+                "owner": "63cb97a570d54e96",
+                "world": [
+                  25.000003814697266,
+                  4.400001049041748,
+                  0
+                ]
+              },
+              "picked": "63cb97a570d54e96"
+            }
+          ],
+          "screen_pixels": [
+            [
+              878.5863037109375,
+              522.1954345703125
+            ],
+            [
+              642.2411499023438,
+              553.7081298828125
+            ],
+            [
+              543.763916015625,
+              553.7081298828125
+            ],
+            [
+              721.0228271484375,
+              474.9263916015625
+            ],
+            [
+              760.4136962890625,
+              435.5355224609375
+            ],
+            [
+              721.0228271484375,
+              435.5355224609375
+            ],
+            [
+              917.9771728515625,
+              474.9263916015625
+            ],
+            [
+              1114.9315185546875,
+              474.9263916015625
+            ]
+          ],
+          "shared_gpu_faces": false
+        },
+        {
+          "can_redo": false,
+          "can_undo": true,
+          "frame_size_px": [
+            1500,
+            880
+          ],
+          "phase": "ordinary_splice",
+          "rgb": [
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ]
+          ],
+          "samples": [
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 48,
+                "owner": "3e642a09f4dd4122",
+                "world": [
+                  -4.000003814697266,
+                  0.40000009536743164,
+                  1
+                ]
+              },
+              "picked": "3e642a09f4dd4122"
+            },
+            {
+              "face": {
+                "distance": 49,
+                "owner": "beb63faa8a2145d7",
+                "world": [
+                  4.999998092651367,
+                  4.40000057220459,
+                  0
+                ]
+              },
+              "picked": "beb63faa8a2145d7"
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49,
+                "owner": "73a64c6701874dbb",
+                "world": [
+                  15,
+                  4.40000057220459,
+                  0
+                ]
+              },
+              "picked": "73a64c6701874dbb"
+            },
+            {
+              "face": {
+                "distance": 49,
+                "owner": "63cb97a570d54e96",
+                "world": [
+                  25.000003814697266,
+                  4.40000057220459,
+                  0
+                ]
+              },
+              "picked": "63cb97a570d54e96"
+            }
+          ],
+          "screen_pixels": [
+            [
+              878.5863037109375,
+              522.1954345703125
+            ],
+            [
+              642.2411499023438,
+              553.7081298828125
+            ],
+            [
+              543.763916015625,
+              553.7081298828125
+            ],
+            [
+              721.0228271484375,
+              474.9263916015625
+            ],
+            [
+              760.4136962890625,
+              435.5355224609375
+            ],
+            [
+              721.0228271484375,
+              435.5355224609375
+            ],
+            [
+              917.9771728515625,
+              474.9263916015625
+            ],
+            [
+              1114.9315185546875,
+              474.9263916015625
+            ]
+          ],
+          "shared_gpu_faces": false
+        },
+        {
+          "can_redo": true,
+          "can_undo": false,
+          "frame_size_px": [
+            1500,
+            880
+          ],
+          "phase": "ordinary_undo",
+          "rgb": [
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ]
+          ],
+          "samples": [
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 48.000003814697266,
+                "owner": "3e642a09f4dd4122",
+                "world": [
+                  1.000001072883606,
+                  0.40000012516975403,
+                  1
+                ]
+              },
+              "picked": "3e642a09f4dd4122"
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49.000003814697266,
+                "owner": "beb63faa8a2145d7",
+                "world": [
+                  4.999999046325684,
+                  4.400001049041748,
+                  0
+                ]
+              },
+              "picked": "beb63faa8a2145d7"
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49.000003814697266,
+                "owner": "73a64c6701874dbb",
+                "world": [
+                  15,
+                  4.400001049041748,
+                  0
+                ]
+              },
+              "picked": "73a64c6701874dbb"
+            },
+            {
+              "face": {
+                "distance": 49.000003814697266,
+                "owner": "63cb97a570d54e96",
+                "world": [
+                  25.000003814697266,
+                  4.400001049041748,
+                  0
+                ]
+              },
+              "picked": "63cb97a570d54e96"
+            }
+          ],
+          "screen_pixels": [
+            [
+              878.5863037109375,
+              522.1954345703125
+            ],
+            [
+              642.2411499023438,
+              553.7081298828125
+            ],
+            [
+              543.763916015625,
+              553.7081298828125
+            ],
+            [
+              721.0228271484375,
+              474.9263916015625
+            ],
+            [
+              760.4136962890625,
+              435.5355224609375
+            ],
+            [
+              721.0228271484375,
+              435.5355224609375
+            ],
+            [
+              917.9771728515625,
+              474.9263916015625
+            ],
+            [
+              1114.9315185546875,
+              474.9263916015625
+            ]
+          ],
+          "shared_gpu_faces": false
+        },
+        {
+          "can_redo": false,
+          "can_undo": true,
+          "frame_size_px": [
+            1500,
+            880
+          ],
+          "phase": "ordinary_redo",
+          "rgb": [
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ]
+          ],
+          "samples": [
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 48,
+                "owner": "3e642a09f4dd4122",
+                "world": [
+                  -4.000003814697266,
+                  0.40000009536743164,
+                  1
+                ]
+              },
+              "picked": "3e642a09f4dd4122"
+            },
+            {
+              "face": {
+                "distance": 49,
+                "owner": "beb63faa8a2145d7",
+                "world": [
+                  4.999998092651367,
+                  4.40000057220459,
+                  0
+                ]
+              },
+              "picked": "beb63faa8a2145d7"
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49,
+                "owner": "73a64c6701874dbb",
+                "world": [
+                  15,
+                  4.40000057220459,
+                  0
+                ]
+              },
+              "picked": "73a64c6701874dbb"
+            },
+            {
+              "face": {
+                "distance": 49,
+                "owner": "63cb97a570d54e96",
+                "world": [
+                  25.000003814697266,
+                  4.40000057220459,
+                  0
+                ]
+              },
+              "picked": "63cb97a570d54e96"
+            }
+          ],
+          "screen_pixels": [
+            [
+              878.5863037109375,
+              522.1954345703125
+            ],
+            [
+              642.2411499023438,
+              553.7081298828125
+            ],
+            [
+              543.763916015625,
+              553.7081298828125
+            ],
+            [
+              721.0228271484375,
+              474.9263916015625
+            ],
+            [
+              760.4136962890625,
+              435.5355224609375
+            ],
+            [
+              721.0228271484375,
+              435.5355224609375
+            ],
+            [
+              917.9771728515625,
+              474.9263916015625
+            ],
+            [
+              1114.9315185546875,
+              474.9263916015625
+            ]
+          ],
+          "shared_gpu_faces": false
+        },
+        {
+          "can_redo": false,
+          "can_undo": true,
+          "frame_size_px": [
+            1500,
+            880
+          ],
+          "phase": "delete_ordinary",
+          "rgb": [
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ]
+          ],
+          "samples": [
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49,
+                "owner": "beb63faa8a2145d7",
+                "world": [
+                  4.999999046325684,
+                  4.400000095367432,
+                  0
+                ]
+              },
+              "picked": "beb63faa8a2145d7"
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49,
+                "owner": "73a64c6701874dbb",
+                "world": [
+                  15,
+                  4.400000095367432,
+                  0
+                ]
+              },
+              "picked": "73a64c6701874dbb"
+            },
+            {
+              "face": {
+                "distance": 49,
+                "owner": "63cb97a570d54e96",
+                "world": [
+                  25.000003814697266,
+                  4.400000095367432,
+                  0
+                ]
+              },
+              "picked": "63cb97a570d54e96"
+            }
+          ],
+          "screen_pixels": [
+            [
+              878.5863037109375,
+              522.1954345703125
+            ],
+            [
+              642.2411499023438,
+              553.7081298828125
+            ],
+            [
+              543.763916015625,
+              553.7081298828125
+            ],
+            [
+              721.0228271484375,
+              474.9263916015625
+            ],
+            [
+              760.4136962890625,
+              435.5355224609375
+            ],
+            [
+              721.0228271484375,
+              435.5355224609375
+            ],
+            [
+              917.9771728515625,
+              474.9263916015625
+            ],
+            [
+              1114.9315185546875,
+              474.9263916015625
+            ]
+          ],
+          "shared_gpu_faces": true
+        },
+        {
+          "can_redo": false,
+          "can_undo": true,
+          "frame_size_px": [
+            1500,
+            880
+          ],
+          "phase": "shared_move",
+          "rgb": [
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ]
+          ],
+          "samples": [
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49.00000762939453,
+                "owner": "beb63faa8a2145d7",
+                "world": [
+                  7.000000953674316,
+                  6.40000057220459,
+                  0
+                ]
+              },
+              "picked": "beb63faa8a2145d7"
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49.00000762939453,
+                "owner": "73a64c6701874dbb",
+                "world": [
+                  15.000000953674316,
+                  4.40000057220459,
+                  0
+                ]
+              },
+              "picked": "73a64c6701874dbb"
+            },
+            {
+              "face": {
+                "distance": 49.00000762939453,
+                "owner": "63cb97a570d54e96",
+                "world": [
+                  25.000003814697266,
+                  4.40000057220459,
+                  0
+                ]
+              },
+              "picked": "63cb97a570d54e96"
+            }
+          ],
+          "screen_pixels": [
+            [
+              878.5863037109375,
+              522.1954345703125
+            ],
+            [
+              642.2411499023438,
+              553.7081298828125
+            ],
+            [
+              543.763916015625,
+              553.7081298828125
+            ],
+            [
+              721.0228271484375,
+              474.9263916015625
+            ],
+            [
+              760.4136962890625,
+              435.5355224609375
+            ],
+            [
+              721.0228271484375,
+              435.5355224609375
+            ],
+            [
+              917.9771728515625,
+              474.9263916015625
+            ],
+            [
+              1114.9315185546875,
+              474.9263916015625
+            ]
+          ],
+          "shared_gpu_faces": true
+        },
+        {
+          "can_redo": false,
+          "can_undo": true,
+          "frame_size_px": [
+            1500,
+            880
+          ],
+          "phase": "shared_mirror",
+          "rgb": [
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ]
+          ],
+          "samples": [
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49,
+                "owner": "beb63faa8a2145d7",
+                "world": [
+                  4.999997615814209,
+                  6.399999618530273,
+                  0
+                ]
+              },
+              "picked": "beb63faa8a2145d7"
+            },
+            {
+              "face": {
+                "distance": 49,
+                "owner": "73a64c6701874dbb",
+                "world": [
+                  14.999998092651367,
+                  4.40000057220459,
+                  0
+                ]
+              },
+              "picked": "73a64c6701874dbb"
+            },
+            {
+              "face": {
+                "distance": 49,
+                "owner": "63cb97a570d54e96",
+                "world": [
+                  25,
+                  4.40000057220459,
+                  0
+                ]
+              },
+              "picked": "63cb97a570d54e96"
+            }
+          ],
+          "screen_pixels": [
+            [
+              878.5863037109375,
+              522.1954345703125
+            ],
+            [
+              642.2411499023438,
+              553.7081298828125
+            ],
+            [
+              543.763916015625,
+              553.7081298828125
+            ],
+            [
+              721.0228271484375,
+              474.9263916015625
+            ],
+            [
+              760.4136962890625,
+              435.5355224609375
+            ],
+            [
+              721.0228271484375,
+              435.5355224609375
+            ],
+            [
+              917.9771728515625,
+              474.9263916015625
+            ],
+            [
+              1114.9315185546875,
+              474.9263916015625
+            ]
+          ],
+          "shared_gpu_faces": true
+        },
+        {
+          "can_redo": true,
+          "can_undo": true,
+          "frame_size_px": [
+            1500,
+            880
+          ],
+          "phase": "shared_undo",
+          "rgb": [
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ]
+          ],
+          "samples": [
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49.00000762939453,
+                "owner": "beb63faa8a2145d7",
+                "world": [
+                  7.000000953674316,
+                  6.40000057220459,
+                  0
+                ]
+              },
+              "picked": "beb63faa8a2145d7"
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49.00000762939453,
+                "owner": "73a64c6701874dbb",
+                "world": [
+                  15.000000953674316,
+                  4.40000057220459,
+                  0
+                ]
+              },
+              "picked": "73a64c6701874dbb"
+            },
+            {
+              "face": {
+                "distance": 49.00000762939453,
+                "owner": "63cb97a570d54e96",
+                "world": [
+                  25.000003814697266,
+                  4.40000057220459,
+                  0
+                ]
+              },
+              "picked": "63cb97a570d54e96"
+            }
+          ],
+          "screen_pixels": [
+            [
+              878.5863037109375,
+              522.1954345703125
+            ],
+            [
+              642.2411499023438,
+              553.7081298828125
+            ],
+            [
+              543.763916015625,
+              553.7081298828125
+            ],
+            [
+              721.0228271484375,
+              474.9263916015625
+            ],
+            [
+              760.4136962890625,
+              435.5355224609375
+            ],
+            [
+              721.0228271484375,
+              435.5355224609375
+            ],
+            [
+              917.9771728515625,
+              474.9263916015625
+            ],
+            [
+              1114.9315185546875,
+              474.9263916015625
+            ]
+          ],
+          "shared_gpu_faces": true
+        },
+        {
+          "can_redo": false,
+          "can_undo": true,
+          "frame_size_px": [
+            1500,
+            880
+          ],
+          "phase": "shared_redo",
+          "rgb": [
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              244,
+              244,
+              242
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ],
+            [
+              239,
+              235,
+              227
+            ]
+          ],
+          "samples": [
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": null,
+              "picked": null
+            },
+            {
+              "face": {
+                "distance": 49,
+                "owner": "beb63faa8a2145d7",
+                "world": [
+                  4.999997615814209,
+                  6.399999618530273,
+                  0
+                ]
+              },
+              "picked": "beb63faa8a2145d7"
+            },
+            {
+              "face": {
+                "distance": 49,
+                "owner": "73a64c6701874dbb",
+                "world": [
+                  14.999998092651367,
+                  4.40000057220459,
+                  0
+                ]
+              },
+              "picked": "73a64c6701874dbb"
+            },
+            {
+              "face": {
+                "distance": 49,
+                "owner": "63cb97a570d54e96",
+                "world": [
+                  25,
+                  4.40000057220459,
+                  0
+                ]
+              },
+              "picked": "63cb97a570d54e96"
+            }
+          ],
+          "screen_pixels": [
+            [
+              878.5863037109375,
+              522.1954345703125
+            ],
+            [
+              642.2411499023438,
+              553.7081298828125
+            ],
+            [
+              543.763916015625,
+              553.7081298828125
+            ],
+            [
+              721.0228271484375,
+              474.9263916015625
+            ],
+            [
+              760.4136962890625,
+              435.5355224609375
+            ],
+            [
+              721.0228271484375,
+              435.5355224609375
+            ],
+            [
+              917.9771728515625,
+              474.9263916015625
+            ],
+            [
+              1114.9315185546875,
+              474.9263916015625
+            ]
+          ],
+          "shared_gpu_faces": true
+        }
+      ]
+    }
+  },
+  "rtx_performance_raw_review": {
+    "groups": {
+      "rtx-desktop-shared-verified": {
+        "manifest": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-desktop-shared-verified\\manifest.json",
+        "manifest_sha256": "9fcce412bdbba30855e83978cc9ac010ced29854b6974a82d62988f98a7da4c8",
+        "fixture": {
+          "case": "shared",
+          "scale": 10000,
+          "root_objects": 10000,
+          "logical_objects": 10000,
+          "nested_placements": 0,
+          "prototypes": 1,
+          "levels": 1,
+          "expected_triangles": 20000,
+          "expected_edges": 40000,
+          "sha256": "987c21b95da8d11d9a543bf93c2d869f43f352f8aa95a5e2a7a73a0e06f885f1",
+          "bytes": 1486013
+        },
+        "fingerprints": {
+          "base": {
+            "native": "e47f231c01ab7c83713464cfd8f23e1baa8b141bb83a8b9a42f544b0de4457b3"
+          },
+          "prototype": {
+            "native": "5fc297d4e86c8114c07b51a65b8dafcc35951ea7b635d8d807010312337f7039"
+          }
+        },
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "formo_core_source_hash": "3f45855bcff866b0",
+        "failed_startups": [],
+        "pairs": [
+          {
+            "pair": 1,
+            "order": [
+              "base",
+              "prototype"
+            ],
+            "wire_session_response_bytes": 6666838,
+            "base": {
+              "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-desktop-shared-verified\\01-base\\result.json",
+              "sha256": "ced143ad64310fb3a9013cb20e246da0789e2524cbfd27dd2abc71a9cddc9cae",
+              "adapter": {
+                "backend": "Dx12",
+                "device": 11185,
+                "device_type": "DiscreteGpu",
+                "driver": "32.0.15.9186",
+                "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "vendor": 4318
+              },
+              "hover": {
+                "input_to_paint_callback_ms": {
+                  "samples": 120,
+                  "p50": 14.587800000000243,
+                  "p95": 15.233400000000074
+                },
+                "eframe_cpu_ms": {
+                  "samples": 120,
+                  "p50": 3.079199232161045,
+                  "p95": 3.8236984983086586
+                },
+                "frame_interval_ms": {
+                  "samples": 120,
+                  "p50": 16.672099999999773,
+                  "p95": 17.58309999999983
+                },
+                "face_query_ms": {
+                  "samples": 190,
+                  "p50": 0.09270000000014988,
+                  "p95": 0.10710000000017317
+                }
+              },
+              "first_ready_to_callback_ms": 184.98720000000003,
+              "first_app_to_callback_ms": 701.3907,
+              "first_navigation_to_callback_ms": null,
+              "frame_count_pointer": 120,
+              "face_hits": 42,
+              "first_geometry_write_bytes": 5371336,
+              "warm_geometry_write_bytes": 0,
+              "loaded_idle_process_working_set_mib": 132.30859375,
+              "loaded_idle_sample_count": 4,
+              "scope_gpu": "native_renderer_pid",
+              "gpu_luid_nonempty_rows": 0,
+              "gpu_local_memory_nonempty_rows": 0,
+              "resources_csv_rows": 10,
+              "hover_egui_gpu_ms": null
+            },
+            "prototype": {
+              "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-desktop-shared-verified\\01-prototype\\result.json",
+              "sha256": "881c6b185992532ea9ee3d5dbc6737f49be80997a9123ede5e46856a8efd2e2e",
+              "adapter": {
+                "backend": "Dx12",
+                "device": 11185,
+                "device_type": "DiscreteGpu",
+                "driver": "32.0.15.9186",
+                "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "vendor": 4318
+              },
+              "hover": {
+                "input_to_paint_callback_ms": {
+                  "samples": 120,
+                  "p50": 14.679300000000694,
+                  "p95": 15.320499999999356
+                },
+                "eframe_cpu_ms": {
+                  "samples": 120,
+                  "p50": 2.910199575126171,
+                  "p95": 3.71599942445755
+                },
+                "frame_interval_ms": {
+                  "samples": 120,
+                  "p50": 16.703199999999924,
+                  "p95": 17.665600000000268
+                },
+                "face_query_ms": {
+                  "samples": 190,
+                  "p50": 0.009199999999964348,
+                  "p95": 0.023199999999633292
+                }
+              },
+              "first_ready_to_callback_ms": 231.98649999999998,
+              "first_app_to_callback_ms": 765.2634,
+              "first_navigation_to_callback_ms": null,
+              "frame_count_pointer": 120,
+              "face_hits": 42,
+              "first_geometry_write_bytes": 2731648,
+              "warm_geometry_write_bytes": 0,
+              "loaded_idle_process_working_set_mib": 130.78125,
+              "loaded_idle_sample_count": 4,
+              "scope_gpu": "native_renderer_pid",
+              "gpu_luid_nonempty_rows": 0,
+              "gpu_local_memory_nonempty_rows": 0,
+              "resources_csv_rows": 11,
+              "hover_egui_gpu_ms": null
+            }
+          },
+          {
+            "pair": 2,
+            "order": [
+              "prototype",
+              "base"
+            ],
+            "wire_session_response_bytes": 6666838,
+            "base": {
+              "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-desktop-shared-verified\\02-base\\result.json",
+              "sha256": "7969f0cb2cb91044c52bf3b16b9a57167c7dd83174bdcb968793b7acc4f3ae38",
+              "adapter": {
+                "backend": "Dx12",
+                "device": 11185,
+                "device_type": "DiscreteGpu",
+                "driver": "32.0.15.9186",
+                "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "vendor": 4318
+              },
+              "hover": {
+                "input_to_paint_callback_ms": {
+                  "samples": 120,
+                  "p50": 14.36790000000019,
+                  "p95": 15.369400000000041
+                },
+                "eframe_cpu_ms": {
+                  "samples": 120,
+                  "p50": 3.0621979385614395,
+                  "p95": 3.893299028277397
+                },
+                "frame_interval_ms": {
+                  "samples": 120,
+                  "p50": 16.685699999999997,
+                  "p95": 17.754800000000614
+                },
+                "face_query_ms": {
+                  "samples": 190,
+                  "p50": 0.09320000000025175,
+                  "p95": 0.11619999999993524
+                }
+              },
+              "first_ready_to_callback_ms": 186.70799999999997,
+              "first_app_to_callback_ms": 741.9689,
+              "first_navigation_to_callback_ms": null,
+              "frame_count_pointer": 120,
+              "face_hits": 42,
+              "first_geometry_write_bytes": 5371336,
+              "warm_geometry_write_bytes": 0,
+              "loaded_idle_process_working_set_mib": 144.16796875,
+              "loaded_idle_sample_count": 3,
+              "scope_gpu": "native_renderer_pid",
+              "gpu_luid_nonempty_rows": 0,
+              "gpu_local_memory_nonempty_rows": 0,
+              "resources_csv_rows": 10,
+              "hover_egui_gpu_ms": null
+            },
+            "prototype": {
+              "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-desktop-shared-verified\\02-prototype\\result.json",
+              "sha256": "ae9b2a9fadee3a78b99630fdfe91031d19af0a0e63fb58b3b2314c844f998cc8",
+              "adapter": {
+                "backend": "Dx12",
+                "device": 11185,
+                "device_type": "DiscreteGpu",
+                "driver": "32.0.15.9186",
+                "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "vendor": 4318
+              },
+              "hover": {
+                "input_to_paint_callback_ms": {
+                  "samples": 120,
+                  "p50": 14.481399999999667,
+                  "p95": 15.303899999999885
+                },
+                "eframe_cpu_ms": {
+                  "samples": 120,
+                  "p50": 2.9998989775776863,
+                  "p95": 3.7925997748970985
+                },
+                "frame_interval_ms": {
+                  "samples": 120,
+                  "p50": 16.707799999999224,
+                  "p95": 17.827000000000226
+                },
+                "face_query_ms": {
+                  "samples": 190,
+                  "p50": 0.010599999999612919,
+                  "p95": 0.023700000000189902
+                }
+              },
+              "first_ready_to_callback_ms": 227.07190000000003,
+              "first_app_to_callback_ms": 747.337,
+              "first_navigation_to_callback_ms": null,
+              "frame_count_pointer": 120,
+              "face_hits": 42,
+              "first_geometry_write_bytes": 2731648,
+              "warm_geometry_write_bytes": 0,
+              "loaded_idle_process_working_set_mib": 144.5625,
+              "loaded_idle_sample_count": 3,
+              "scope_gpu": "native_renderer_pid",
+              "gpu_luid_nonempty_rows": 0,
+              "gpu_local_memory_nonempty_rows": 0,
+              "resources_csv_rows": 10,
+              "hover_egui_gpu_ms": null
+            }
+          }
+        ],
+        "hover_egui_gpu_pooled_ms": {},
+        "hover_input_callback_observed_grid_ms": 0.0001
+      },
+      "rtx-desktop-independent-verified": {
+        "manifest": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-desktop-independent-verified\\manifest.json",
+        "manifest_sha256": "8fae8415713b87876a9fe43cbd738ebb4260d1d3c7ff028f83237e93191c338f",
+        "fixture": {
+          "case": "small",
+          "scale": 10000,
+          "root_objects": 10000,
+          "logical_objects": 10000,
+          "nested_placements": 0,
+          "prototypes": 0,
+          "levels": 1,
+          "expected_triangles": 20000,
+          "expected_edges": 40000,
+          "sha256": "4f27fd7f506fa8ecfe9cb62bbc872ebf0f942aa925ebf3732c5f8dd094ee3f55",
+          "bytes": 4119405
+        },
+        "fingerprints": {
+          "base": {
+            "native": "e47f231c01ab7c83713464cfd8f23e1baa8b141bb83a8b9a42f544b0de4457b3"
+          },
+          "prototype": {
+            "native": "5fc297d4e86c8114c07b51a65b8dafcc35951ea7b635d8d807010312337f7039"
+          }
+        },
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "formo_core_source_hash": "3f45855bcff866b0",
+        "failed_startups": [
+          {
+            "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-desktop-independent-verified\\02-base",
+            "error": "Error: Wgpu(CustomNativeAdapterSelectionError(\"No presentable adapter named NVIDIA RTX PRO 6000 Blackwell Workstation Edition\"))"
+          }
+        ],
+        "pairs": [
+          {
+            "pair": 1,
+            "order": [
+              "base",
+              "prototype"
+            ],
+            "wire_session_response_bytes": 13941148,
+            "base": {
+              "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-desktop-independent-verified\\01-base\\result.json",
+              "sha256": "eb2f31f27bba601b570bb6e17efe42ab3fd1536dd2d5431364ef33ba830e5466",
+              "adapter": {
+                "backend": "Dx12",
+                "device": 11185,
+                "device_type": "DiscreteGpu",
+                "driver": "32.0.15.9186",
+                "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "vendor": 4318
+              },
+              "hover": {
+                "input_to_paint_callback_ms": {
+                  "samples": 120,
+                  "p50": 14.636700000000019,
+                  "p95": 15.507300000000214
+                },
+                "eframe_cpu_ms": {
+                  "samples": 120,
+                  "p50": 2.9205987229943275,
+                  "p95": 3.8777999579906464
+                },
+                "frame_interval_ms": {
+                  "samples": 120,
+                  "p50": 16.63550000000032,
+                  "p95": 17.71640000000025
+                },
+                "face_query_ms": {
+                  "samples": 190,
+                  "p50": 0.0945000000001528,
+                  "p95": 0.13029999999980646
+                }
+              },
+              "first_ready_to_callback_ms": 282.21489999999994,
+              "first_app_to_callback_ms": 2779.7325,
+              "first_navigation_to_callback_ms": null,
+              "frame_count_pointer": 120,
+              "face_hits": 42,
+              "first_geometry_write_bytes": 5371336,
+              "warm_geometry_write_bytes": 0,
+              "loaded_idle_process_working_set_mib": 160.609375,
+              "loaded_idle_sample_count": 4,
+              "scope_gpu": "native_renderer_pid",
+              "gpu_luid_nonempty_rows": 0,
+              "gpu_local_memory_nonempty_rows": 0,
+              "resources_csv_rows": 15,
+              "hover_egui_gpu_ms": null
+            },
+            "prototype": {
+              "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-desktop-independent-verified\\01-prototype\\result.json",
+              "sha256": "9cd3211f65b72b16848c35d63a5b3b042de839baab8eb99c179a1b652e9b7eea",
+              "adapter": {
+                "backend": "Dx12",
+                "device": 11185,
+                "device_type": "DiscreteGpu",
+                "driver": "32.0.15.9186",
+                "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "vendor": 4318
+              },
+              "hover": {
+                "input_to_paint_callback_ms": {
+                  "samples": 120,
+                  "p50": 14.396599999999125,
+                  "p95": 15.306000000001404
+                },
+                "eframe_cpu_ms": {
+                  "samples": 120,
+                  "p50": 3.1380001455545425,
+                  "p95": 4.153798334300518
+                },
+                "frame_interval_ms": {
+                  "samples": 120,
+                  "p50": 16.69750000000022,
+                  "p95": 17.788300000000163
+                },
+                "face_query_ms": {
+                  "samples": 190,
+                  "p50": 0.010199999999713327,
+                  "p95": 0.022100000000136788
+                }
+              },
+              "first_ready_to_callback_ms": 208.7123999999999,
+              "first_app_to_callback_ms": 2906.0363999999995,
+              "first_navigation_to_callback_ms": null,
+              "frame_count_pointer": 120,
+              "face_hits": 42,
+              "first_geometry_write_bytes": 5371336,
+              "warm_geometry_write_bytes": 0,
+              "loaded_idle_process_working_set_mib": 160.0859375,
+              "loaded_idle_sample_count": 4,
+              "scope_gpu": "native_renderer_pid",
+              "gpu_luid_nonempty_rows": 0,
+              "gpu_local_memory_nonempty_rows": 0,
+              "resources_csv_rows": 15,
+              "hover_egui_gpu_ms": null
+            }
+          },
+          {
+            "pair": 2,
+            "order": [
+              "prototype",
+              "base"
+            ],
+            "wire_session_response_bytes": 13941148,
+            "base": {
+              "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-desktop-independent-verified\\02-base-retry-1\\result.json",
+              "sha256": "486dd1bfdfb02e5828d38f69cfc0ada90006af7eed5e7f309fa6db1c2bdf3d35",
+              "adapter": {
+                "backend": "Dx12",
+                "device": 11185,
+                "device_type": "DiscreteGpu",
+                "driver": "32.0.15.9186",
+                "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "vendor": 4318
+              },
+              "hover": {
+                "input_to_paint_callback_ms": {
+                  "samples": 120,
+                  "p50": 14.164499999999862,
+                  "p95": 15.257599999999911
+                },
+                "eframe_cpu_ms": {
+                  "samples": 120,
+                  "p50": 3.060000017285347,
+                  "p95": 4.07630018889904
+                },
+                "frame_interval_ms": {
+                  "samples": 120,
+                  "p50": 16.659700000000157,
+                  "p95": 17.83640000000014
+                },
+                "face_query_ms": {
+                  "samples": 190,
+                  "p50": 0.09399999999914144,
+                  "p95": 0.1352999999999156
+                }
+              },
+              "first_ready_to_callback_ms": 183.27080000000024,
+              "first_app_to_callback_ms": 2786.5512,
+              "first_navigation_to_callback_ms": null,
+              "frame_count_pointer": 120,
+              "face_hits": 42,
+              "first_geometry_write_bytes": 5371336,
+              "warm_geometry_write_bytes": 0,
+              "loaded_idle_process_working_set_mib": 140.41796875,
+              "loaded_idle_sample_count": 4,
+              "scope_gpu": "native_renderer_pid",
+              "gpu_luid_nonempty_rows": 0,
+              "gpu_local_memory_nonempty_rows": 0,
+              "resources_csv_rows": 15,
+              "hover_egui_gpu_ms": null
+            },
+            "prototype": {
+              "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-desktop-independent-verified\\02-prototype\\result.json",
+              "sha256": "882c8a72e223faa496619c2b6710b7ebde4fa5b1a25f1d3630cb5f43166b5f7a",
+              "adapter": {
+                "backend": "Dx12",
+                "device": 11185,
+                "device_type": "DiscreteGpu",
+                "driver": "32.0.15.9186",
+                "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "vendor": 4318
+              },
+              "hover": {
+                "input_to_paint_callback_ms": {
+                  "samples": 120,
+                  "p50": 14.403299999999945,
+                  "p95": 15.273600000000442
+                },
+                "eframe_cpu_ms": {
+                  "samples": 120,
+                  "p50": 2.9023010283708572,
+                  "p95": 3.8749994710087776
+                },
+                "frame_interval_ms": {
+                  "samples": 120,
+                  "p50": 16.571200000000317,
+                  "p95": 17.855899999999565
+                },
+                "face_query_ms": {
+                  "samples": 190,
+                  "p50": 0.010299999999915599,
+                  "p95": 0.022199999999429565
+                }
+              },
+              "first_ready_to_callback_ms": 184.76219999999967,
+              "first_app_to_callback_ms": 2806.9202999999998,
+              "first_navigation_to_callback_ms": null,
+              "frame_count_pointer": 120,
+              "face_hits": 42,
+              "first_geometry_write_bytes": 5371336,
+              "warm_geometry_write_bytes": 0,
+              "loaded_idle_process_working_set_mib": 140.8828125,
+              "loaded_idle_sample_count": 4,
+              "scope_gpu": "native_renderer_pid",
+              "gpu_luid_nonempty_rows": 0,
+              "gpu_local_memory_nonempty_rows": 0,
+              "resources_csv_rows": 15,
+              "hover_egui_gpu_ms": null
+            }
+          }
+        ],
+        "hover_egui_gpu_pooled_ms": {},
+        "hover_input_callback_observed_grid_ms": 0.0001
+      },
+      "rtx-web-shared": {
+        "manifest": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-web-shared\\manifest.json",
+        "manifest_sha256": "2927eeabd733074955f893ecc1b80a9dff8155add726c99b0e1df42efc64ed60",
+        "fixture": {
+          "case": "shared",
+          "scale": 100000,
+          "root_objects": 100000,
+          "logical_objects": 100000,
+          "nested_placements": 0,
+          "prototypes": 1,
+          "levels": 1,
+          "expected_triangles": 200000,
+          "expected_edges": 400000,
+          "sha256": "2218536c1a2d186f77494d8195f74eaa86e60735f80ad6e48e6049c1d8e267e2",
+          "bytes": 15040063
+        },
+        "fingerprints": {
+          "base": {
+            "index.html": "bfc510802b93712496b9ee6abca8d6186a91d3d7ba713798053fd969ff9267ca",
+            "formo_workbench.js": "8f3dea6625fb1c6b0d05ca21d28544f93f91978159b102a3644afb8bf9bfded6",
+            "formo_workbench_bg.wasm": "1e6fc497a8bedb90681c5d8cfe0ab7d0025455346d7f190ea3f7e8e548924cbd"
+          },
+          "prototype": {
+            "index.html": "bfc510802b93712496b9ee6abca8d6186a91d3d7ba713798053fd969ff9267ca",
+            "formo_workbench.js": "b987c8fc17f5073c1bb7e3e10c64f36c751d79eea8510b3468cf937edf115572",
+            "formo_workbench_bg.wasm": "8fc71dd780d86327ca72aa3f795eb016aa3577dad2c3bad3b7f659dc2510a625"
+          }
+        },
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "formo_core_source_hash": "3f45855bcff866b0",
+        "failed_startups": [],
+        "pairs": [
+          {
+            "pair": 1,
+            "order": [
+              "base",
+              "prototype"
+            ],
+            "wire_session_response_bytes": 66855155,
+            "base": {
+              "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-web-shared\\01-base\\result.json",
+              "sha256": "440d2c8866b2e325da1e794ac7123b1b417db33d687922763fa8300650201d4c",
+              "adapter": {
+                "vendor": "nvidia",
+                "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "architecture": "blackwell",
+                "device": "0x2bb1"
+              },
+              "hover": {
+                "input_to_paint_callback_ms": {
+                  "samples": 120,
+                  "p50": 1.8999999910593033,
+                  "p95": 2.2999999970197678
+                },
+                "eframe_cpu_ms": {
+                  "samples": 120,
+                  "p50": 1.999999862164259,
+                  "p95": 2.3999998811632395
+                },
+                "frame_interval_ms": {
+                  "samples": 120,
+                  "p50": 16.799999997019768,
+                  "p95": 17.399999991059303
+                },
+                "face_query_ms": {
+                  "samples": 190,
+                  "p50": 0.09999999403953552,
+                  "p95": 0.10000000894069672
+                }
+              },
+              "first_ready_to_callback_ms": 126.8999999910593,
+              "first_app_to_callback_ms": 4209.29999999702,
+              "first_navigation_to_callback_ms": 4727.5,
+              "frame_count_pointer": 120,
+              "face_hits": 50,
+              "first_geometry_write_bytes": 53611336,
+              "warm_geometry_write_bytes": 0,
+              "loaded_idle_process_working_set_mib": 869.4609375,
+              "loaded_idle_sample_count": 4,
+              "scope_gpu": "cdp_gpu_process",
+              "gpu_luid_nonempty_rows": 0,
+              "gpu_local_memory_nonempty_rows": 0,
+              "resources_csv_rows": 19,
+              "hover_egui_gpu_ms": null
+            },
+            "prototype": {
+              "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-web-shared\\01-prototype\\result.json",
+              "sha256": "450772a15435f3eb18b9e79c3ee0413ccd239f87154664f21b4ee7ff69cbd16b",
+              "adapter": {
+                "vendor": "nvidia",
+                "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "architecture": "blackwell",
+                "device": "0x2bb1"
+              },
+              "hover": {
+                "input_to_paint_callback_ms": {
+                  "samples": 120,
+                  "p50": 1.800000011920929,
+                  "p95": 2.3999999910593033
+                },
+                "eframe_cpu_ms": {
+                  "samples": 120,
+                  "p50": 1.8999999156221747,
+                  "p95": 2.3999998811632395
+                },
+                "frame_interval_ms": {
+                  "samples": 120,
+                  "p50": 16.799999997019768,
+                  "p95": 17.399999991059303
+                },
+                "face_query_ms": {
+                  "samples": 190,
+                  "p50": 0,
+                  "p95": 0.09999999403953552
+                }
+              },
+              "first_ready_to_callback_ms": 107.59999999403954,
+              "first_app_to_callback_ms": 4097.399999991059,
+              "first_navigation_to_callback_ms": 4559.70000000298,
+              "frame_count_pointer": 120,
+              "face_hits": 50,
+              "first_geometry_write_bytes": 27211648,
+              "warm_geometry_write_bytes": 0,
+              "loaded_idle_process_working_set_mib": 826.5390625,
+              "loaded_idle_sample_count": 4,
+              "scope_gpu": "cdp_gpu_process",
+              "gpu_luid_nonempty_rows": 0,
+              "gpu_local_memory_nonempty_rows": 0,
+              "resources_csv_rows": 19,
+              "hover_egui_gpu_ms": null
+            }
+          },
+          {
+            "pair": 2,
+            "order": [
+              "prototype",
+              "base"
+            ],
+            "wire_session_response_bytes": 66855155,
+            "base": {
+              "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-web-shared\\02-base\\result.json",
+              "sha256": "c0a374dbecb16468323a59327c9d7e6c396b32f4f10205d6297578a5c5690406",
+              "adapter": {
+                "vendor": "nvidia",
+                "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "architecture": "blackwell",
+                "device": "0x2bb1"
+              },
+              "hover": {
+                "input_to_paint_callback_ms": {
+                  "samples": 120,
+                  "p50": 1.9000000059604645,
+                  "p95": 2.5
+                },
+                "eframe_cpu_ms": {
+                  "samples": 120,
+                  "p50": 2.099999925121665,
+                  "p95": 2.699999837204814
+                },
+                "frame_interval_ms": {
+                  "samples": 120,
+                  "p50": 16.899999991059303,
+                  "p95": 17.30000001192093
+                },
+                "face_query_ms": {
+                  "samples": 190,
+                  "p50": 0.09999999403953552,
+                  "p95": 0.10000000894069672
+                }
+              },
+              "first_ready_to_callback_ms": 126.0,
+              "first_app_to_callback_ms": 4195.5,
+              "first_navigation_to_callback_ms": 4657.20000000298,
+              "frame_count_pointer": 120,
+              "face_hits": 50,
+              "first_geometry_write_bytes": 53611336,
+              "warm_geometry_write_bytes": 0,
+              "loaded_idle_process_working_set_mib": 867.76171875,
+              "loaded_idle_sample_count": 4,
+              "scope_gpu": "cdp_gpu_process",
+              "gpu_luid_nonempty_rows": 0,
+              "gpu_local_memory_nonempty_rows": 0,
+              "resources_csv_rows": 19,
+              "hover_egui_gpu_ms": null
+            },
+            "prototype": {
+              "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-web-shared\\02-prototype\\result.json",
+              "sha256": "dd7da68debfc1656d3ff32655e8f3b019d5030129ea2a0acf769a3c998cefe50",
+              "adapter": {
+                "vendor": "nvidia",
+                "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "architecture": "blackwell",
+                "device": "0x2bb1"
+              },
+              "hover": {
+                "input_to_paint_callback_ms": {
+                  "samples": 120,
+                  "p50": 2,
+                  "p95": 2.6000000089406967
+                },
+                "eframe_cpu_ms": {
+                  "samples": 120,
+                  "p50": 2.199999988079071,
+                  "p95": 2.79999990016222
+                },
+                "frame_interval_ms": {
+                  "samples": 120,
+                  "p50": 16.899999991059303,
+                  "p95": 17.299999997019768
+                },
+                "face_query_ms": {
+                  "samples": 190,
+                  "p50": 0,
+                  "p95": 0.09999999403953552
+                }
+              },
+              "first_ready_to_callback_ms": 90.59999999403954,
+              "first_app_to_callback_ms": 4212.29999999702,
+              "first_navigation_to_callback_ms": 4671.29999999702,
+              "frame_count_pointer": 120,
+              "face_hits": 50,
+              "first_geometry_write_bytes": 27211648,
+              "warm_geometry_write_bytes": 0,
+              "loaded_idle_process_working_set_mib": 812.9921875,
+              "loaded_idle_sample_count": 5,
+              "scope_gpu": "cdp_gpu_process",
+              "gpu_luid_nonempty_rows": 0,
+              "gpu_local_memory_nonempty_rows": 0,
+              "resources_csv_rows": 22,
+              "hover_egui_gpu_ms": null
+            }
+          }
+        ],
+        "hover_egui_gpu_pooled_ms": {},
+        "hover_input_callback_observed_grid_ms": 0.1
+      },
+      "rtx-web-independent": {
+        "manifest": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-web-independent\\manifest.json",
+        "manifest_sha256": "691b1bf535ab55dcf5d2c5df70ca560be135d8f4808f7679148f39010a589044",
+        "fixture": {
+          "case": "small",
+          "scale": 10000,
+          "root_objects": 10000,
+          "logical_objects": 10000,
+          "nested_placements": 0,
+          "prototypes": 0,
+          "levels": 1,
+          "expected_triangles": 20000,
+          "expected_edges": 40000,
+          "sha256": "4f27fd7f506fa8ecfe9cb62bbc872ebf0f942aa925ebf3732c5f8dd094ee3f55",
+          "bytes": 4119405
+        },
+        "fingerprints": {
+          "base": {
+            "index.html": "bfc510802b93712496b9ee6abca8d6186a91d3d7ba713798053fd969ff9267ca",
+            "formo_workbench.js": "8f3dea6625fb1c6b0d05ca21d28544f93f91978159b102a3644afb8bf9bfded6",
+            "formo_workbench_bg.wasm": "1e6fc497a8bedb90681c5d8cfe0ab7d0025455346d7f190ea3f7e8e548924cbd"
+          },
+          "prototype": {
+            "index.html": "bfc510802b93712496b9ee6abca8d6186a91d3d7ba713798053fd969ff9267ca",
+            "formo_workbench.js": "b987c8fc17f5073c1bb7e3e10c64f36c751d79eea8510b3468cf937edf115572",
+            "formo_workbench_bg.wasm": "8fc71dd780d86327ca72aa3f795eb016aa3577dad2c3bad3b7f659dc2510a625"
+          }
+        },
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "formo_core_source_hash": "3f45855bcff866b0",
+        "failed_startups": [],
+        "pairs": [
+          {
+            "pair": 1,
+            "order": [
+              "base",
+              "prototype"
+            ],
+            "wire_session_response_bytes": 13941148,
+            "base": {
+              "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-web-independent\\01-base\\result.json",
+              "sha256": "918c58ab5db8abab6144d22857105cffd73284cbd8f46be82cf7db2462a6a964",
+              "adapter": {
+                "vendor": "nvidia",
+                "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "architecture": "blackwell",
+                "device": "0x2bb1"
+              },
+              "hover": {
+                "input_to_paint_callback_ms": {
+                  "samples": 120,
+                  "p50": 1.7000000029802322,
+                  "p95": 2
+                },
+                "eframe_cpu_ms": {
+                  "samples": 120,
+                  "p50": 1.8999999156221747,
+                  "p95": 2.199999988079071
+                },
+                "frame_interval_ms": {
+                  "samples": 120,
+                  "p50": 16.899999991059303,
+                  "p95": 17.400000005960464
+                },
+                "face_query_ms": {
+                  "samples": 190,
+                  "p50": 0,
+                  "p95": 0.09999999403953552
+                }
+              },
+              "first_ready_to_callback_ms": 17.900000005960464,
+              "first_app_to_callback_ms": 2420.6000000089407,
+              "first_navigation_to_callback_ms": 2849.5,
+              "frame_count_pointer": 120,
+              "face_hits": 41,
+              "first_geometry_write_bytes": 5371336,
+              "warm_geometry_write_bytes": 0,
+              "loaded_idle_process_working_set_mib": 577.41796875,
+              "loaded_idle_sample_count": 4,
+              "scope_gpu": "cdp_gpu_process",
+              "gpu_luid_nonempty_rows": 0,
+              "gpu_local_memory_nonempty_rows": 0,
+              "resources_csv_rows": 15,
+              "hover_egui_gpu_ms": null
+            },
+            "prototype": {
+              "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-web-independent\\01-prototype\\result.json",
+              "sha256": "3ecee3d71c951a583c0ff69fc47f6e302e817d6f9921a6505d7c9bd91d579933",
+              "adapter": {
+                "vendor": "nvidia",
+                "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "architecture": "blackwell",
+                "device": "0x2bb1"
+              },
+              "hover": {
+                "input_to_paint_callback_ms": {
+                  "samples": 120,
+                  "p50": 1.7000000029802322,
+                  "p95": 1.9000000059604645
+                },
+                "eframe_cpu_ms": {
+                  "samples": 120,
+                  "p50": 1.7999999690800905,
+                  "p95": 2.099999925121665
+                },
+                "frame_interval_ms": {
+                  "samples": 120,
+                  "p50": 16.899999991059303,
+                  "p95": 17.200000002980232
+                },
+                "face_query_ms": {
+                  "samples": 190,
+                  "p50": 0,
+                  "p95": 0
+                }
+              },
+              "first_ready_to_callback_ms": 18.0,
+              "first_app_to_callback_ms": 2297.6000000089407,
+              "first_navigation_to_callback_ms": 2720.9000000059605,
+              "frame_count_pointer": 120,
+              "face_hits": 41,
+              "first_geometry_write_bytes": 5371336,
+              "warm_geometry_write_bytes": 0,
+              "loaded_idle_process_working_set_mib": 570.5625,
+              "loaded_idle_sample_count": 4,
+              "scope_gpu": "cdp_gpu_process",
+              "gpu_luid_nonempty_rows": 0,
+              "gpu_local_memory_nonempty_rows": 0,
+              "resources_csv_rows": 15,
+              "hover_egui_gpu_ms": null
+            }
+          },
+          {
+            "pair": 2,
+            "order": [
+              "prototype",
+              "base"
+            ],
+            "wire_session_response_bytes": 13941148,
+            "base": {
+              "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-web-independent\\02-base\\result.json",
+              "sha256": "15cb48005073d809435ce504d18d1be2e9cb02f44f3c89dcecfd9294a09a9344",
+              "adapter": {
+                "vendor": "nvidia",
+                "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "architecture": "blackwell",
+                "device": "0x2bb1"
+              },
+              "hover": {
+                "input_to_paint_callback_ms": {
+                  "samples": 120,
+                  "p50": 1.7000000029802322,
+                  "p95": 1.9000000059604645
+                },
+                "eframe_cpu_ms": {
+                  "samples": 120,
+                  "p50": 1.7999999690800905,
+                  "p95": 2.099999925121665
+                },
+                "frame_interval_ms": {
+                  "samples": 120,
+                  "p50": 16.799999997019768,
+                  "p95": 17.200000002980232
+                },
+                "face_query_ms": {
+                  "samples": 190,
+                  "p50": 0,
+                  "p95": 0.09999999403953552
+                }
+              },
+              "first_ready_to_callback_ms": 18.099999994039536,
+              "first_app_to_callback_ms": 2429.2000000029802,
+              "first_navigation_to_callback_ms": 2853,
+              "frame_count_pointer": 120,
+              "face_hits": 41,
+              "first_geometry_write_bytes": 5371336,
+              "warm_geometry_write_bytes": 0,
+              "loaded_idle_process_working_set_mib": 581.51953125,
+              "loaded_idle_sample_count": 4,
+              "scope_gpu": "cdp_gpu_process",
+              "gpu_luid_nonempty_rows": 0,
+              "gpu_local_memory_nonempty_rows": 0,
+              "resources_csv_rows": 15,
+              "hover_egui_gpu_ms": null
+            },
+            "prototype": {
+              "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-web-independent\\02-prototype\\result.json",
+              "sha256": "1360caf142eeb34743645a917cd11cbae2e99f201b5b4a0a0909fe2605ccc2ec",
+              "adapter": {
+                "vendor": "nvidia",
+                "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "architecture": "blackwell",
+                "device": "0x2bb1"
+              },
+              "hover": {
+                "input_to_paint_callback_ms": {
+                  "samples": 120,
+                  "p50": 1.7999999970197678,
+                  "p95": 2.2999999970197678
+                },
+                "eframe_cpu_ms": {
+                  "samples": 120,
+                  "p50": 1.8999999156221747,
+                  "p95": 2.6000000070780516
+                },
+                "frame_interval_ms": {
+                  "samples": 120,
+                  "p50": 16.899999991059303,
+                  "p95": 17.399999991059303
+                },
+                "face_query_ms": {
+                  "samples": 190,
+                  "p50": 0,
+                  "p95": 0
+                }
+              },
+              "first_ready_to_callback_ms": 18.700000002980232,
+              "first_app_to_callback_ms": 2274.7000000029802,
+              "first_navigation_to_callback_ms": 2703.7999999970198,
+              "frame_count_pointer": 120,
+              "face_hits": 41,
+              "first_geometry_write_bytes": 5371336,
+              "warm_geometry_write_bytes": 0,
+              "loaded_idle_process_working_set_mib": 573.6171875,
+              "loaded_idle_sample_count": 4,
+              "scope_gpu": "cdp_gpu_process",
+              "gpu_luid_nonempty_rows": 0,
+              "gpu_local_memory_nonempty_rows": 0,
+              "resources_csv_rows": 15,
+              "hover_egui_gpu_ms": null
+            }
+          }
+        ],
+        "hover_egui_gpu_pooled_ms": {},
+        "hover_input_callback_observed_grid_ms": 0.1
+      },
+      "rtx-web-shared-timestamps": {
+        "manifest": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-web-shared-timestamps\\manifest.json",
+        "manifest_sha256": "cf1cd1489976125c8d840e1ffd590d5b0c2b10cda19cfdd1997912e062286c0c",
+        "fixture": {
+          "case": "shared",
+          "scale": 100000,
+          "root_objects": 100000,
+          "logical_objects": 100000,
+          "nested_placements": 0,
+          "prototypes": 1,
+          "levels": 1,
+          "expected_triangles": 200000,
+          "expected_edges": 400000,
+          "sha256": "2218536c1a2d186f77494d8195f74eaa86e60735f80ad6e48e6049c1d8e267e2",
+          "bytes": 15040063
+        },
+        "fingerprints": {
+          "base": {
+            "index.html": "bfc510802b93712496b9ee6abca8d6186a91d3d7ba713798053fd969ff9267ca",
+            "formo_workbench.js": "8f3dea6625fb1c6b0d05ca21d28544f93f91978159b102a3644afb8bf9bfded6",
+            "formo_workbench_bg.wasm": "1e6fc497a8bedb90681c5d8cfe0ab7d0025455346d7f190ea3f7e8e548924cbd"
+          },
+          "prototype": {
+            "index.html": "bfc510802b93712496b9ee6abca8d6186a91d3d7ba713798053fd969ff9267ca",
+            "formo_workbench.js": "b987c8fc17f5073c1bb7e3e10c64f36c751d79eea8510b3468cf937edf115572",
+            "formo_workbench_bg.wasm": "8fc71dd780d86327ca72aa3f795eb016aa3577dad2c3bad3b7f659dc2510a625"
+          }
+        },
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "formo_core_source_hash": "3f45855bcff866b0",
+        "failed_startups": [],
+        "pairs": [
+          {
+            "pair": 1,
+            "order": [
+              "base",
+              "prototype"
+            ],
+            "wire_session_response_bytes": 66855155,
+            "base": {
+              "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-web-shared-timestamps\\01-base\\result.json",
+              "sha256": "4c7210fb7678a3b32c79b6f51c4be0a023a42161829be21f134ede390a7faf2c",
+              "adapter": {
+                "vendor": "nvidia",
+                "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "architecture": "blackwell",
+                "device": "0x2bb1"
+              },
+              "hover": {
+                "input_to_paint_callback_ms": {
+                  "samples": 120,
+                  "p50": 2,
+                  "p95": 2.4000000059604645
+                },
+                "eframe_cpu_ms": {
+                  "samples": 120,
+                  "p50": 2.099999925121665,
+                  "p95": 2.6000000070780516
+                },
+                "frame_interval_ms": {
+                  "samples": 120,
+                  "p50": 16.899999991059303,
+                  "p95": 17.299999997019768
+                },
+                "face_query_ms": {
+                  "samples": 190,
+                  "p50": 0.09999999403953552,
+                  "p95": 0.19999998807907104
+                }
+              },
+              "first_ready_to_callback_ms": 124.59999999403954,
+              "first_app_to_callback_ms": 4073.0999999940395,
+              "first_navigation_to_callback_ms": 4501.699999988079,
+              "frame_count_pointer": 120,
+              "face_hits": 50,
+              "first_geometry_write_bytes": 53611336,
+              "warm_geometry_write_bytes": 0,
+              "loaded_idle_process_working_set_mib": 872.35546875,
+              "loaded_idle_sample_count": 3,
+              "scope_gpu": "cdp_gpu_process",
+              "gpu_luid_nonempty_rows": 0,
+              "gpu_local_memory_nonempty_rows": 0,
+              "resources_csv_rows": 20,
+              "hover_egui_gpu_ms": {
+                "samples": 137,
+                "p50": 0.208512,
+                "p95": 0.209856
+              }
+            },
+            "prototype": {
+              "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-web-shared-timestamps\\01-prototype\\result.json",
+              "sha256": "f6c036e028b5503c9c304a8275349e805dd983d74ca23299ccb1f3e7a9c87bbb",
+              "adapter": {
+                "vendor": "nvidia",
+                "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "architecture": "blackwell",
+                "device": "0x2bb1"
+              },
+              "hover": {
+                "input_to_paint_callback_ms": {
+                  "samples": 120,
+                  "p50": 2,
+                  "p95": 2.9000000059604645
+                },
+                "eframe_cpu_ms": {
+                  "samples": 120,
+                  "p50": 2.099999925121665,
+                  "p95": 3.1999999191612005
+                },
+                "frame_interval_ms": {
+                  "samples": 120,
+                  "p50": 16.799999997019768,
+                  "p95": 17.400000005960464
+                },
+                "face_query_ms": {
+                  "samples": 190,
+                  "p50": 0,
+                  "p95": 0.09999999403953552
+                }
+              },
+              "first_ready_to_callback_ms": 102.5,
+              "first_app_to_callback_ms": 4169.5,
+              "first_navigation_to_callback_ms": 4631.5,
+              "frame_count_pointer": 120,
+              "face_hits": 50,
+              "first_geometry_write_bytes": 27211648,
+              "warm_geometry_write_bytes": 0,
+              "loaded_idle_process_working_set_mib": 815.40234375,
+              "loaded_idle_sample_count": 4,
+              "scope_gpu": "cdp_gpu_process",
+              "gpu_luid_nonempty_rows": 0,
+              "gpu_local_memory_nonempty_rows": 0,
+              "resources_csv_rows": 20,
+              "hover_egui_gpu_ms": {
+                "samples": 137,
+                "p50": 0.26688,
+                "p95": 0.267872
+              }
+            }
+          },
+          {
+            "pair": 2,
+            "order": [
+              "prototype",
+              "base"
+            ],
+            "wire_session_response_bytes": 66855155,
+            "base": {
+              "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-web-shared-timestamps\\02-base\\result.json",
+              "sha256": "5e261900beff81d134e34dcbd6c570204cfc057776689fecf081170af7c4df45",
+              "adapter": {
+                "vendor": "nvidia",
+                "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "architecture": "blackwell",
+                "device": "0x2bb1"
+              },
+              "hover": {
+                "input_to_paint_callback_ms": {
+                  "samples": 120,
+                  "p50": 1.9000000059604645,
+                  "p95": 2.7999999970197678
+                },
+                "eframe_cpu_ms": {
+                  "samples": 120,
+                  "p50": 1.999999862164259,
+                  "p95": 3.000000026077032
+                },
+                "frame_interval_ms": {
+                  "samples": 120,
+                  "p50": 16.799999997019768,
+                  "p95": 17.200000002980232
+                },
+                "face_query_ms": {
+                  "samples": 190,
+                  "p50": 0.09999999403953552,
+                  "p95": 0.10000000894069672
+                }
+              },
+              "first_ready_to_callback_ms": 122.29999999701977,
+              "first_app_to_callback_ms": 4041.7999999970198,
+              "first_navigation_to_callback_ms": 4614.29999999702,
+              "frame_count_pointer": 120,
+              "face_hits": 50,
+              "first_geometry_write_bytes": 53611336,
+              "warm_geometry_write_bytes": 0,
+              "loaded_idle_process_working_set_mib": 873.04296875,
+              "loaded_idle_sample_count": 4,
+              "scope_gpu": "cdp_gpu_process",
+              "gpu_luid_nonempty_rows": 0,
+              "gpu_local_memory_nonempty_rows": 0,
+              "resources_csv_rows": 20,
+              "hover_egui_gpu_ms": {
+                "samples": 137,
+                "p50": 0.208448,
+                "p95": 0.2096
+              }
+            },
+            "prototype": {
+              "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-final-acceptance-dec05\\rtx-web-shared-timestamps\\02-prototype\\result.json",
+              "sha256": "0994b71aa6044f8c02fa5da8392bb9687392d4ae9b3a99fad84cd409ce12ecb4",
+              "adapter": {
+                "vendor": "nvidia",
+                "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "architecture": "blackwell",
+                "device": "0x2bb1"
+              },
+              "hover": {
+                "input_to_paint_callback_ms": {
+                  "samples": 120,
+                  "p50": 1.9000000059604645,
+                  "p95": 2.5
+                },
+                "eframe_cpu_ms": {
+                  "samples": 120,
+                  "p50": 2.099999925121665,
+                  "p95": 2.699999837204814
+                },
+                "frame_interval_ms": {
+                  "samples": 120,
+                  "p50": 16.899999991059303,
+                  "p95": 17.200000002980232
+                },
+                "face_query_ms": {
+                  "samples": 190,
+                  "p50": 0,
+                  "p95": 0.09999999403953552
+                }
+              },
+              "first_ready_to_callback_ms": 106.29999999701977,
+              "first_app_to_callback_ms": 4036.7000000029802,
+              "first_navigation_to_callback_ms": 4518.79999999702,
+              "frame_count_pointer": 120,
+              "face_hits": 50,
+              "first_geometry_write_bytes": 27211648,
+              "warm_geometry_write_bytes": 0,
+              "loaded_idle_process_working_set_mib": 811.48046875,
+              "loaded_idle_sample_count": 4,
+              "scope_gpu": "cdp_gpu_process",
+              "gpu_luid_nonempty_rows": 0,
+              "gpu_local_memory_nonempty_rows": 0,
+              "resources_csv_rows": 20,
+              "hover_egui_gpu_ms": {
+                "samples": 137,
+                "p50": 0.267456,
+                "p95": 0.268608
+              }
+            }
+          }
+        ],
+        "hover_egui_gpu_pooled_ms": {
+          "base": {
+            "samples": 274,
+            "p50": 0.20848,
+            "p95": 0.209696
+          },
+          "prototype": {
+            "samples": 274,
+            "p50": 0.267136,
+            "p95": 0.268448
+          }
+        },
+        "hover_input_callback_observed_grid_ms": 0.1,
+        "hover_egui_gpu_observed_grid_ms": 3.2e-05,
+        "hover_egui_gpu_pooled_delta_ms": {
+          "p50": 0.058655999999999986,
+          "p95": 0.058752000000000026
+        },
+        "hover_egui_gpu_pooled_delta_pct": {
+          "p50": 28.13507290867229,
+          "p95": 28.01770181596217
+        }
+      }
+    },
+    "statistics": "CPU p50 and all p95 = nearest rank; GPU p50 = median. The GPU pooled view is descriptive and the process pair is the unit of replication."
+  },
+  "rtx_desktop_same_binary_gpu_shared_face_isolation": {
+    "manifest": {
+      "fixture": {
+        "case": "shared",
+        "scale": 10000,
+        "root_objects": 10000,
+        "logical_objects": 10000,
+        "nested_placements": 0,
+        "prototypes": 1,
+        "levels": 1,
+        "expected_triangles": 20000,
+        "expected_edges": 40000,
+        "sha256": "987c21b95da8d11d9a543bf93c2d869f43f352f8aa95a5e2a7a73a0e06f885f1",
+        "bytes": 1486013
+      },
+      "fixture_sha256": "987c21b95da8d11d9a543bf93c2d869f43f352f8aa95a5e2a7a73a0e06f885f1",
+      "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+      "formo_core_source_hash": "3f45855bcff866b0",
+      "native_sha256": "5fc297d4e86c8114c07b51a65b8dafcc35951ea7b635d8d807010312337f7039",
+      "adapter": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+      "kind": "desktop",
+      "gpu_shared_faces": {
+        "base": "off",
+        "prototype": "default"
+      },
+      "pairs": [
+        {
+          "pair": 1,
+          "order": [
+            "base",
+            "prototype"
+          ],
+          "wire_session_response_bytes": 6666838
+        },
+        {
+          "pair": 2,
+          "order": [
+            "prototype",
+            "base"
+          ],
+          "wire_session_response_bytes": 6666838
+        },
+        {
+          "pair": 3,
+          "order": [
+            "base",
+            "prototype"
+          ],
+          "wire_session_response_bytes": 6666838
+        },
+        {
+          "pair": 4,
+          "order": [
+            "prototype",
+            "base"
+          ],
+          "wire_session_response_bytes": 6666838
+        }
+      ],
+      "attempts": [
+        {
+          "path": "01-base",
+          "status": "ok",
+          "selected": true,
+          "edition": "base",
+          "pair": 1,
+          "adapter": {
+            "backend": "Dx12",
+            "device": 11185,
+            "device_type": "DiscreteGpu",
+            "driver": "32.0.15.9186",
+            "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+            "vendor": 4318
+          }
+        },
+        {
+          "path": "01-prototype",
+          "status": "ok",
+          "selected": true,
+          "edition": "prototype",
+          "pair": 1,
+          "adapter": {
+            "backend": "Dx12",
+            "device": 11185,
+            "device_type": "DiscreteGpu",
+            "driver": "32.0.15.9186",
+            "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+            "vendor": 4318
+          }
+        },
+        {
+          "path": "02-prototype",
+          "status": "ok",
+          "selected": true,
+          "edition": "prototype",
+          "pair": 2,
+          "adapter": {
+            "backend": "Dx12",
+            "device": 11185,
+            "device_type": "DiscreteGpu",
+            "driver": "32.0.15.9186",
+            "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+            "vendor": 4318
+          }
+        },
+        {
+          "path": "02-base",
+          "status": "not-completed"
+        },
+        {
+          "path": "02-base-retry-1",
+          "status": "ok",
+          "selected": true,
+          "edition": "base",
+          "pair": 2,
+          "adapter": {
+            "backend": "Dx12",
+            "device": 11185,
+            "device_type": "DiscreteGpu",
+            "driver": "32.0.15.9186",
+            "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+            "vendor": 4318
+          }
+        },
+        {
+          "path": "03-base",
+          "status": "ok",
+          "selected": true,
+          "edition": "base",
+          "pair": 3,
+          "adapter": {
+            "backend": "Dx12",
+            "device": 11185,
+            "device_type": "DiscreteGpu",
+            "driver": "32.0.15.9186",
+            "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+            "vendor": 4318
+          }
+        },
+        {
+          "path": "03-prototype",
+          "status": "not-completed"
+        },
+        {
+          "path": "03-prototype-retry-1",
+          "status": "ok",
+          "selected": true,
+          "edition": "prototype",
+          "pair": 3,
+          "adapter": {
+            "backend": "Dx12",
+            "device": 11185,
+            "device_type": "DiscreteGpu",
+            "driver": "32.0.15.9186",
+            "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+            "vendor": 4318
+          }
+        },
+        {
+          "path": "04-prototype",
+          "status": "ok",
+          "selected": true,
+          "edition": "prototype",
+          "pair": 4,
+          "adapter": {
+            "backend": "Dx12",
+            "device": 11185,
+            "device_type": "DiscreteGpu",
+            "driver": "32.0.15.9186",
+            "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+            "vendor": 4318
+          }
+        },
+        {
+          "path": "04-base",
+          "status": "ok",
+          "selected": true,
+          "edition": "base",
+          "pair": 4,
+          "adapter": {
+            "backend": "Dx12",
+            "device": 11185,
+            "device_type": "DiscreteGpu",
+            "driver": "32.0.15.9186",
+            "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+            "vendor": 4318
+          }
+        }
+      ]
+    },
+    "pairs": [
+      {
+        "pair": 1,
+        "order": [
+          "base",
+          "prototype"
+        ],
+        "arms": {
+          "base": {
+            "raw": "rtx-desktop-shared-isolation/01-base/result.json",
+            "metrics": {
+              "construct_to_callback_ms": 724.8087,
+              "ready_to_callback_ms": 201.75310000000002,
+              "warm_input_to_callback_p95_ms": 15.248599999999897,
+              "warm_frame_interval_p95_ms": 17.6867000000002,
+              "warm_cpu_frame_p95_ms": 3.982899710536003,
+              "cold_geometry_write_bytes": 5371336
+            },
+            "warm_shared_face_prepares": 0,
+            "warm_geometry_write_bytes": 0
+          },
+          "prototype": {
+            "raw": "rtx-desktop-shared-isolation/01-prototype/result.json",
+            "metrics": {
+              "construct_to_callback_ms": 735.5962,
+              "ready_to_callback_ms": 209.1676,
+              "warm_input_to_callback_p95_ms": 15.568200000000616,
+              "warm_frame_interval_p95_ms": 17.567199999999957,
+              "warm_cpu_frame_p95_ms": 3.550899215042591,
+              "cold_geometry_write_bytes": 2731648
+            },
+            "warm_shared_face_prepares": 120,
+            "warm_geometry_write_bytes": 0
+          }
+        },
+        "deltas": {
+          "construct_to_callback_ms": 10.787499999999909,
+          "ready_to_callback_ms": 7.414499999999975,
+          "warm_input_to_callback_p95_ms": 0.31960000000071886,
+          "warm_frame_interval_p95_ms": -0.11950000000024374,
+          "warm_cpu_frame_p95_ms": -0.432000495493412,
+          "cold_geometry_write_bytes": -2639688
+        }
+      },
+      {
+        "pair": 2,
+        "order": [
+          "prototype",
+          "base"
+        ],
+        "arms": {
+          "prototype": {
+            "raw": "rtx-desktop-shared-isolation/02-prototype/result.json",
+            "metrics": {
+              "construct_to_callback_ms": 730.9084,
+              "ready_to_callback_ms": 212.51149999999996,
+              "warm_input_to_callback_p95_ms": 15.64929999999913,
+              "warm_frame_interval_p95_ms": 17.659300000000258,
+              "warm_cpu_frame_p95_ms": 3.3366000279784203,
+              "cold_geometry_write_bytes": 2731648
+            },
+            "warm_shared_face_prepares": 120,
+            "warm_geometry_write_bytes": 0
+          },
+          "base": {
+            "raw": "rtx-desktop-shared-isolation/02-base-retry-1/result.json",
+            "metrics": {
+              "construct_to_callback_ms": 690.6736,
+              "ready_to_callback_ms": 179.86919999999992,
+              "warm_input_to_callback_p95_ms": 15.615299999999479,
+              "warm_frame_interval_p95_ms": 17.67760000000044,
+              "warm_cpu_frame_p95_ms": 3.483300097286701,
+              "cold_geometry_write_bytes": 5371336
+            },
+            "warm_shared_face_prepares": 0,
+            "warm_geometry_write_bytes": 0
+          }
+        },
+        "deltas": {
+          "construct_to_callback_ms": 40.234800000000064,
+          "ready_to_callback_ms": 32.642300000000034,
+          "warm_input_to_callback_p95_ms": 0.033999999999650754,
+          "warm_frame_interval_p95_ms": -0.01830000000018117,
+          "warm_cpu_frame_p95_ms": -0.14670006930828094,
+          "cold_geometry_write_bytes": -2639688
+        }
+      },
+      {
+        "pair": 3,
+        "order": [
+          "base",
+          "prototype"
+        ],
+        "arms": {
+          "base": {
+            "raw": "rtx-desktop-shared-isolation/03-base/result.json",
+            "metrics": {
+              "construct_to_callback_ms": 706.9351000000001,
+              "ready_to_callback_ms": 182.0621000000001,
+              "warm_input_to_callback_p95_ms": 15.633600000000115,
+              "warm_frame_interval_p95_ms": 17.747199999999793,
+              "warm_cpu_frame_p95_ms": 3.4736990928649902,
+              "cold_geometry_write_bytes": 5371336
+            },
+            "warm_shared_face_prepares": 0,
+            "warm_geometry_write_bytes": 0
+          },
+          "prototype": {
+            "raw": "rtx-desktop-shared-isolation/03-prototype-retry-1/result.json",
+            "metrics": {
+              "construct_to_callback_ms": 738.5059,
+              "ready_to_callback_ms": 210.17049999999995,
+              "warm_input_to_callback_p95_ms": 15.49080000000049,
+              "warm_frame_interval_p95_ms": 17.70370000000048,
+              "warm_cpu_frame_p95_ms": 3.589799627661705,
+              "cold_geometry_write_bytes": 2731648
+            },
+            "warm_shared_face_prepares": 120,
+            "warm_geometry_write_bytes": 0
+          }
+        },
+        "deltas": {
+          "construct_to_callback_ms": 31.57079999999985,
+          "ready_to_callback_ms": 28.108399999999847,
+          "warm_input_to_callback_p95_ms": -0.14279999999962456,
+          "warm_frame_interval_p95_ms": -0.04349999999931242,
+          "warm_cpu_frame_p95_ms": 0.11610053479671478,
+          "cold_geometry_write_bytes": -2639688
+        }
+      },
+      {
+        "pair": 4,
+        "order": [
+          "prototype",
+          "base"
+        ],
+        "arms": {
+          "prototype": {
+            "raw": "rtx-desktop-shared-isolation/04-prototype/result.json",
+            "metrics": {
+              "construct_to_callback_ms": 723.4535000000001,
+              "ready_to_callback_ms": 209.24520000000007,
+              "warm_input_to_callback_p95_ms": 15.47440000000006,
+              "warm_frame_interval_p95_ms": 17.582300000000487,
+              "warm_cpu_frame_p95_ms": 3.423199988901615,
+              "cold_geometry_write_bytes": 2731648
+            },
+            "warm_shared_face_prepares": 120,
+            "warm_geometry_write_bytes": 0
+          },
+          "base": {
+            "raw": "rtx-desktop-shared-isolation/04-base/result.json",
+            "metrics": {
+              "construct_to_callback_ms": 700.6758000000001,
+              "ready_to_callback_ms": 180.65570000000002,
+              "warm_input_to_callback_p95_ms": 15.432199999999739,
+              "warm_frame_interval_p95_ms": 17.61319999999887,
+              "warm_cpu_frame_p95_ms": 3.5962993279099464,
+              "cold_geometry_write_bytes": 5371336
+            },
+            "warm_shared_face_prepares": 0,
+            "warm_geometry_write_bytes": 0
+          }
+        },
+        "deltas": {
+          "construct_to_callback_ms": 22.77769999999998,
+          "ready_to_callback_ms": 28.589500000000044,
+          "warm_input_to_callback_p95_ms": 0.04220000000032087,
+          "warm_frame_interval_p95_ms": -0.030899999998382555,
+          "warm_cpu_frame_p95_ms": -0.1730993390083313,
+          "cold_geometry_write_bytes": -2639688
+        }
+      }
+    ],
+    "median_delta": {
+      "construct_to_callback_ms": 27.174249999999915,
+      "ready_to_callback_ms": 28.348949999999945,
+      "warm_input_to_callback_p95_ms": 0.03809999999998581,
+      "warm_frame_interval_p95_ms": -0.03719999999884749,
+      "warm_cpu_frame_p95_ms": -0.15989970415830612,
+      "cold_geometry_write_bytes": -2639688.0
+    }
+  },
+  "warp_prior_evidence": {
+    "summary_file": "workbench-warp-tail-replication.json",
+    "raw_evidence_bundle": "workbench-warp-tail-replication-evidence.zip",
+    "summary_sha256": "2515840394751537d441bfbcf43524ad716be40213327b3dc37ec9f8b8b59308",
+    "raw_evidence_bundle_sha256": "9412ce390c1267efc340bdbec4362e4a2f4b2305331097b8947123b49bd3df0c"
+  },
+  "regression_suites": {
+    "rust": {
+      "default_pass": 52,
+      "default_ignored": 15,
+      "selected_offscreen_gpu_pass": 4
+    },
+    "python": {
+      "passed": 103,
+      "skipped": 1,
+      "subtests_passed": 8,
+      "openskp_source_commit": "c0bbeaa62191d776ea25e979555c5d6c464d54fa"
+    }
+  },
+  "limitations": [
+    "physical scanout not measured",
+    "fresh WDDM LUID, dedicated VRAM absent",
+    "live project switching is desktop-only; Web replaces the session document",
+    "real-client capture fixture has no photo overlay or video flow"
+  ]
+}

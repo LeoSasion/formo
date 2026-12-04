@@ -260,6 +260,9 @@ impl Workbench {
                             )
                         }),
                     );
+                    if !self.delivery.modal() && !self.delivery.busy {
+                        self.viewport.clear_capture_scene();
+                    }
                 }
             }
         }
@@ -425,7 +428,11 @@ impl Workbench {
         }
     }
 
-    pub(super) fn presentation_ui(&mut self, ctx: &Context) -> bool {
+    pub(super) fn presentation_ui(
+        &mut self,
+        ctx: &Context,
+        render: Option<&eframe::egui_wgpu::RenderState>,
+    ) -> bool {
         let Some(screen) = &self.presentation.screen else {
             return false;
         };
@@ -440,6 +447,7 @@ impl Workbench {
         let active = screen.view.clone();
         let mut source = screen.source.clone();
         source.update_display(self.viewport.display);
+        self.sync_single_gpu_pane(render, source.shows_model());
         let views = self
             .views
             .iter()

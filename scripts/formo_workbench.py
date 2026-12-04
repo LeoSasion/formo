@@ -12,6 +12,7 @@ import sys
 import tempfile
 from copy import copy, deepcopy
 from dataclasses import asdict
+from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from json.encoder import encode_basestring_ascii
@@ -36,7 +37,7 @@ from core.edits import _cycle_touches_loop, _cycle_within_loop, build_add_edge, 
 from core import bevel_profiles
 from core.camera import LENS_DEFAULTS, MAX_SHIFT, SENSOR_RANGE_MM
 from core.fillet import CORNERS, MEASURES, apply_fillet, plan_fillet
-from core.group import (Group, frame_axes, group_frame, iter_painted_placements,
+from core.group import (Group, _local_points, frame_axes, group_frame, iter_painted_placements,
                         placement_points, visible_placements)
 from core.guide import Guide
 from core.history import (
@@ -649,8 +650,27 @@ class Document(GroupEditMixin):
         self._translation_shape = key, signature
         return signature
 
+    def _prototype_candidates(self):
+        """Map eligible placements to finite, translation-only matrices."""
+        axes = (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0)
+        members = {}
+        poses = {}
+        for group in self.scene.groups:
+            if (not group.is_component() or group.children or group.material
+                    or group.images or group.billboard or workbench_terrain._entry(group) is not None
+                    or not self.scene.entity_visible(group)
+                    or not self.scene.entity_selectable(group)):
+                continue
+            pose = group.xform.data()
+            if (tuple(pose[:12]) != axes or pose[15] != 1
+                    or not all(map(math.isfinite, pose[12:15]))):
+                continue
+            poses[group] = pose
+            members[group.mesh] = members.get(group.mesh, 0) + 1
+        return {group: pose for group, pose in poses.items() if members[group.mesh] > 1}
+
     def snapshot(self, session: str, *, metadata_only=False, changed_groups=None,
-                 placement_only=False) -> dict:
+                 placement_only=False, prototypes=False) -> dict:
         scene = self.scene
         appearance = workbench_appearance.render(scene)
         if metadata_only:
@@ -676,6 +696,15 @@ class Document(GroupEditMixin):
                                for state in self.pane_styles.values()))
         face_normals, windings = {}, {}
         paints_by_color = {}
+        prototype_candidates = (self._prototype_candidates()
+                                if prototypes and full and not placement_only
+                                and scene.edit_group is None
+                                and not edge_effects and not workbench_annotations.cut_planes(scene)
+                                else {})
+        prototype_rows = []
+        prototype_placements = []
+        prototype_indices = {}
+        prototype_bounds = {}
 
         def paint_for(attrs):
             rgb = attrs.get("color") or DEFAULT_FACE_COLOR
@@ -734,7 +763,8 @@ class Document(GroupEditMixin):
                 if all(math.isfinite(v) for pair in uv for v in pair):
                     wire["texture"], wire["uv"] = texture_id, uv
 
-        def add_face(face, ident, paint, matrix=None, *, outside=False, layer=None, tris=None):
+        def add_face(face, ident, paint, matrix=None, *, outside=False, layer=None, tris=None,
+                     rows=triangles):
             attrs = effective_attrs(face.attrs, paint) or {}
             front_paint = paint_for(attrs)
             mapping = face_texture(attrs.get("texture") if not outside else None, face)
@@ -768,10 +798,10 @@ class Document(GroupEditMixin):
                     face_layer = layers.layer_of(face)
                     wire["_section_layer"] = ((layer or face_layer)
                                               if face_layer == layers.DEFAULT_LAYER else face_layer)
-                triangles.append(wire)
+                rows.append(wire)
 
         def add_edge(edge, ident, matrix=None, *, normal_at=local_normal, outside=False,
-                     copy_faces=()):
+                     copy_faces=(), rows=edges, edge_identity=True):
             if edge.hidden or (edge.soft and not edge_effects):
                 return
             points = [p.toTuple() if matrix is None else matrix.map(p).toTuple()
@@ -791,11 +821,12 @@ class Document(GroupEditMixin):
                     wire["soft"] = True
             if outside:
                 wire["outside"] = True
-            if not outside and matrix is None and (edge_id := self.edge_ids.get(edge)) is not None:
+            if (edge_identity and not outside and matrix is None
+                    and (edge_id := self.edge_ids.get(edge)) is not None):
                 wire["id"] = edge_id
                 if edge.curve is not None:
                     wire["curve"] = str(edge.curve)
-            edges.append(wire)
+            rows.append(wire)
 
         editing = scene.edit_group
         active_paint = next((level["group"].material for level in reversed(scene._edit_stack)
@@ -837,27 +868,67 @@ class Document(GroupEditMixin):
         shared_triangles = {}
         calibrate = not placement_only and self._calibrate_placements(changed_groups)
 
+        def add_mesh(mesh, ident, paint, matrix, *, outside=False, layer=None, shared=False,
+                     face_writer=add_face, edge_writer=add_edge):
+            normal_at = placed_normals(matrix)
+            faces = shared_triangles.get(mesh)
+            if faces is None:
+                if full:
+                    _prepare_placement_mesh(mesh)
+                faces = placement_triangles((face for face in mesh.faces
+                                             if not face.interior and scene.entity_visible(face)),
+                                            calibrate=calibrate)
+                if shared:
+                    shared_triangles[mesh] = faces
+            for face, tris in faces.items():
+                face_writer(face, ident, paint, matrix, outside=outside, layer=layer, tris=tris)
+            for edge in mesh.edges:
+                if scene.entity_visible(edge):
+                    edge_writer(edge, ident, matrix, normal_at=normal_at, outside=outside)
+
         def add_placement(group, ident, *, outside=False, skip=()):
             paints = {part: paint for part, _, paint in
                       iter_painted_placements(group, paint=None if outside else active_paint)}
             for part, matrix, layer in visible_placements(scene, group, with_layer=True):
-                if part in skip:
-                    continue
-                normal_at = placed_normals(matrix)
-                faces = shared_triangles.get(part.mesh)
-                if faces is None:
-                    if full:
-                        _prepare_placement_mesh(part.mesh)
-                    faces = placement_triangles((face for face in part.mesh.faces
-                                                 if not face.interior and scene.entity_visible(face)),
-                                                calibrate=calibrate)
-                    if part.xform is not None:
-                        shared_triangles[part.mesh] = faces
-                for face, tris in faces.items():
-                    add_face(face, ident, paints[part], matrix, outside=outside, layer=layer, tris=tris)
-                for edge in part.mesh.edges:
-                    if scene.entity_visible(edge):
-                        add_edge(edge, ident, matrix, normal_at=normal_at, outside=outside)
+                if part not in skip:
+                    add_mesh(part.mesh, ident, paints[part], matrix, outside=outside, layer=layer,
+                             shared=part.xform is not None)
+
+        def bounds_at(mesh, pose):
+            # The first old placement asks while DeferredMesh is still lazy. A later
+            # placement observes its materialized vertices, so recompute at most once.
+            cached = prototype_bounds.get(mesh)
+            if cached is None or cached[0] is not type(mesh):
+                points = _local_points(mesh)
+                local_bounds = bounds(points) if points is not None else None
+                cached = type(mesh), local_bounds
+                prototype_bounds[mesh] = cached
+            return [[value + pose[12 + axis] for axis, value in enumerate(corner)]
+                    for corner in cached[1]] if cached[1] is not None else None
+
+        def add_prototype(mesh, ident):
+            item = prototype_indices.get(mesh)
+            if item is None:
+                local_triangles, local_edges = [], []
+                add_mesh(mesh, None, None, None, shared=True,
+                         face_writer=partial(add_face, rows=local_triangles),
+                         edge_writer=partial(add_edge, rows=local_edges, edge_identity=False))
+                counts = len(local_triangles), len(local_edges)
+                index = None
+                if any(counts):
+                    index = len(prototype_rows)
+                    for row in local_triangles:
+                        del row["object"]
+                    for row in local_edges:
+                        del row["object"]
+                    prototype_rows.append({"triangles": local_triangles, "edges": local_edges})
+                item = index, counts
+                prototype_indices[mesh] = item
+            index, counts = item
+            if index is not None:
+                prototype_placements.append({"object": ident, "prototype": index,
+                                             "triangles_at": len(triangles), "edges_at": len(edges)})
+            return counts
 
         spans = []
         if full:
@@ -875,9 +946,12 @@ class Document(GroupEditMixin):
                     continue
             begin_tri, begin_edge = len(triangles), len(edges)
             state = object_state(group)
+            prototype_pose = prototype_candidates.get(group)
+            group_bounds = (bounds_at(group.mesh, prototype_pose) if prototype_pose is not None
+                            else bounds(placement_points(group)))
             objects.append({"id": ident, "name": group.name, "kind": "group",
                             "material": (group.material or {}).get("mat"),
-                            "bounds": bounds(placement_points(group)),
+                            "bounds": group_bounds,
                             "axes": [v.toTuple() for v in frame_axes(group_frame(group))[1:]],
                             **state})
             if scene.entity_visible(group):
@@ -885,15 +959,18 @@ class Document(GroupEditMixin):
                     groups.append(ident)
                     if group.xform is not None:
                         instance_groups.append(ident)
-                if not placement_only:
+                if not placement_only and prototype_pose is None:
                     add_placement(group, ident if state["editable"] else None)
-            if (placement := self._instance_placement(group)) is not None:
+            if (placement := prototype_pose if prototype_pose is not None
+                             else self._instance_placement(group)) is not None:
                 self.instance_placements[ident] = placement
             else:
                 self.instance_placements.pop(ident, None)
             if placement_only:
                 continue  # The confirmed primitive ranges and texture set are unchanged.
-            tri_count, edge_count = len(triangles) - begin_tri, len(edges) - begin_edge
+            # Group splices index the client-expanded arrays, even after a compact full reply.
+            tri_count, edge_count = (add_prototype(group.mesh, ident) if prototype_pose is not None
+                                     else (len(triangles) - begin_tri, len(edges) - begin_edge))
             sizes[ident] = (tri_count, edge_count)
             if not full:
                 spans.append({"triangles": [tri_start, old_tri_count, tri_count],
@@ -949,6 +1026,9 @@ class Document(GroupEditMixin):
             **meta,
             "objects": objects, "mesh": {"triangles": triangles, "edges": edges, "groups": groups,
                                          **({"instance_groups": instance_groups} if instance_groups else {}),
+                                         **({"geometry_prototypes": prototype_rows,
+                                             "prototype_placements": prototype_placements}
+                                            if prototype_placements else {}),
                                          "appearance": appearance,
                                          "textures": textures,
                                          **(workbench_appearance.render_watermarks(scene.display_style)
@@ -1874,6 +1954,13 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
     def _sync_version(self, options):
         return self.headers.get("X-Formo-Sync") or options.get("sync", [""])[0]
 
+    def _document_snapshot(self, doc, session, **options):
+        if self.headers.get("X-Formo-Geometry") == "prototypes-v1":
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            if self._sync_version(query) == "3":
+                options["prototypes"] = True
+        return doc.snapshot(session, **options)
+
     def _versioned(self, doc, state):
         options = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
         version = self._sync_version(options)
@@ -1942,7 +2029,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             try:
                 doc = Document(path, name, embedded_only=True)
                 doc.clipboard = clipboard
-                return doc, doc.snapshot(session)
+                return doc, self._document_snapshot(doc, session)
             except (ValueError, OSError, KeyError, TypeError, AttributeError, BadZipFile) as exc:
                 raise ValueError(f"Could not open the IGZ document: {exc}") from exc
 
@@ -1983,7 +2070,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 if kind not in ("new", "demo"):
                     raise ValueError("Choose a new document or the sample.")
                 doc = Document(DEMO, DEMO.name) if kind == "demo" else Document()
-                snapshot = doc.snapshot(session)
+                snapshot = self._document_snapshot(doc, session)
             sessions[session] = doc
             if self.headers.get("X-Formo-Client") == "web":
                 self.server.touch_web_session(session)
@@ -2014,7 +2101,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self.server.close_session(session)
             self._json({})
         elif self.command == "GET" and action == "":
-            self._json(self._versioned(doc, doc.snapshot(session)))
+            self._json(self._versioned(doc, self._document_snapshot(doc, session)))
         elif self.command == "POST" and action == "import-prepare":
             doc.close_import()
             options = parse_qs(query)
@@ -2055,7 +2142,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             finally:
                 doc.close_import()
             doc.api_generation += 1
-            self._json({"document": self._versioned(doc, doc.snapshot(session)), "imported": stats})
+            self._json({"document": self._versioned(doc, self._document_snapshot(doc, session)), "imported": stats})
         elif self.command == "GET" and action == "materials":
             self._json({"library": doc.material_assets.catalog()})
         elif self.command in ("GET", "POST") and action == "appearance":
@@ -2072,7 +2159,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             data = self._body("application/octet-stream", workbench_appearance.MAX_WATERMARK_UPLOAD)
             workbench_appearance.import_watermark(doc, name, data, slot)
             doc.api_generation += 1
-            self._json(self._versioned(doc, doc.snapshot(session)))
+            self._json(self._versioned(doc, self._document_snapshot(doc, session)))
         elif self.command == "GET" and action == "watermark-image":
             options = parse_qs(query)
             ident = options.get("id", [""])[0]
@@ -2109,7 +2196,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 options.get("coordinates", ["local"])[0],
                 int(options.get("zone", ["0"])[0]), options.get("northern", [""])[0]))
             doc.api_generation += 1
-            self._json(self._versioned(doc, doc.snapshot(session)))
+            self._json(self._versioned(doc, self._document_snapshot(doc, session)))
         elif self.command == "GET" and action == "terrain-profile":
             self._json(workbench_terrain.profile(doc, parse_qs(query).get("id", [None])[0]))
         elif self.command == "GET" and action == "terrain-profile-csv":
@@ -2196,7 +2283,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             base = options.get("base")
             if base is not None and base != [doc.revision]:
                 self._json({"error": "The document changed. The command was not applied.",
-                            "current": self._versioned(doc, doc.snapshot(session))}, HTTPStatus.CONFLICT)
+                            "current": self._versioned(doc, self._document_snapshot(doc, session))}, HTTPStatus.CONFLICT)
                 return
             op = args.get("op")
             history_command = None
@@ -2228,7 +2315,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                         doc.api_generation += 1
                         if base is not None:
                             self._json({"error": "The command failed. The document was refreshed.",
-                                        "current": self._versioned(doc, doc.snapshot(session))},
+                                        "current": self._versioned(doc, self._document_snapshot(doc, session))},
                                        HTTPStatus.CONFLICT)
                             return
                     raise
@@ -2251,9 +2338,10 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 return
             placements = (doc.transformed_groups(history_command, placements_only=True)
                           if doc.instance_placements and version in ("2", "3") else None)
-            snapshot = doc.snapshot(session, metadata_only=metadata_only,
-                                    changed_groups=placements or doc.transformed_groups(history_command),
-                                    placement_only=bool(placements))
+            snapshot = self._document_snapshot(
+                doc, session, metadata_only=metadata_only,
+                changed_groups=placements or doc.transformed_groups(history_command),
+                placement_only=bool(placements))
             if hidden_objects_changed:
                 snapshot["hidden_objects_changed"] = True
             if "mesh" in snapshot and "group_splices" not in snapshot and not placements:

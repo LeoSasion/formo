@@ -1,0 +1,4944 @@
+{
+  "web-shared-100000": {
+    "fixture": {
+      "case": "shared",
+      "scale": 100000,
+      "root_objects": 100000,
+      "logical_objects": 100000,
+      "nested_placements": 0,
+      "prototypes": 1,
+      "levels": 1,
+      "expected_triangles": 200000,
+      "expected_edges": 400000,
+      "sha256": "2218536c1a2d186f77494d8195f74eaa86e60735f80ad6e48e6049c1d8e267e2",
+      "bytes": 15040063
+    },
+    "kind": "web",
+    "summary": {
+      "base": {
+        "app_to_first_geometry_ms": {
+          "n": 2,
+          "p50": 3854.25,
+          "p95": 3891.0999999940395,
+          "sum": 7708.5
+        },
+        "first_geometry_clock_ms": {
+          "n": 2,
+          "p50": 4316.10000000149,
+          "p95": 4332.5,
+          "sum": 8632.20000000298
+        },
+        "session_ready_ms_from_app": {
+          "n": 2,
+          "p50": 3732.0999999940395,
+          "p95": 3768.8999999910593,
+          "sum": 7464.199999988079
+        },
+        "wire_bytes": {
+          "n": 2,
+          "p50": 66855155.0,
+          "p95": 66855155,
+          "sum": 133710310
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 2,
+          "p50": 53611336.0,
+          "p95": 53611336,
+          "sum": 107222672
+        },
+        "navigation_to_body_end_ms": {
+          "n": 2,
+          "p50": 3640.0,
+          "p95": 3657,
+          "sum": 7280
+        },
+        "startup_working_set_bytes": {
+          "n": 2,
+          "p50": 730497024.0,
+          "p95": 733884416,
+          "sum": 1460994048
+        },
+        "startup_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 142839808.0,
+          "p95": 142839808,
+          "sum": 285679616
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 2,
+          "p50": 919435264.0,
+          "p95": 922025984,
+          "sum": 1838870528
+        },
+        "loaded_idle_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 156147712.0,
+          "p95": 156147712,
+          "sum": 312295424
+        },
+        "hover_working_set_bytes": {
+          "n": 2,
+          "p50": 930822144.0,
+          "p95": 933285888,
+          "sum": 1861644288
+        },
+        "hover_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 156147712.0,
+          "p95": 156147712,
+          "sum": 312295424
+        },
+        "finished_working_set_bytes": {
+          "n": 2,
+          "p50": 931319808.0,
+          "p95": 933711872,
+          "sum": 1862639616
+        },
+        "finished_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 156147712.0,
+          "p95": 156147712,
+          "sum": 312295424
+        }
+      },
+      "prototype": {
+        "app_to_first_geometry_ms": {
+          "n": 2,
+          "p50": 3884.64999999851,
+          "p95": 3961.4000000059605,
+          "sum": 7769.29999999702
+        },
+        "first_geometry_clock_ms": {
+          "n": 2,
+          "p50": 4339.29999999702,
+          "p95": 4391.5,
+          "sum": 8678.59999999404
+        },
+        "session_ready_ms_from_app": {
+          "n": 2,
+          "p50": 3790.9500000029802,
+          "p95": 3861.7000000029802,
+          "sum": 7581.9000000059605
+        },
+        "wire_bytes": {
+          "n": 2,
+          "p50": 66855155.0,
+          "p95": 66855155,
+          "sum": 133710310
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 2,
+          "p50": 27211648.0,
+          "p95": 27211648,
+          "sum": 54423296
+        },
+        "navigation_to_body_end_ms": {
+          "n": 2,
+          "p50": 3686.9499999955297,
+          "p95": 3729.5999999940395,
+          "sum": 7373.899999991059
+        },
+        "startup_working_set_bytes": {
+          "n": 2,
+          "p50": 709658624.0,
+          "p95": 727207936,
+          "sum": 1419317248
+        },
+        "startup_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 141856768.0,
+          "p95": 142249984,
+          "sum": 283713536
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 2,
+          "p50": 854665216.0,
+          "p95": 855572480,
+          "sum": 1709330432
+        },
+        "loaded_idle_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 128753664.0,
+          "p95": 129146880,
+          "sum": 257507328
+        },
+        "hover_working_set_bytes": {
+          "n": 2,
+          "p50": 869419008.0,
+          "p95": 873844736,
+          "sum": 1738838016
+        },
+        "hover_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 128753664.0,
+          "p95": 129146880,
+          "sum": 257507328
+        },
+        "finished_working_set_bytes": {
+          "n": 2,
+          "p50": 866889728.0,
+          "p95": 868458496,
+          "sum": 1733779456
+        },
+        "finished_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 128753664.0,
+          "p95": 129146880,
+          "sum": 257507328
+        }
+      }
+    },
+    "samples": {
+      "base": [
+        {
+          "app_to_first_geometry_ms": 3817.4000000059605,
+          "first_geometry_clock_ms": 4299.70000000298,
+          "session_ready_ms_from_app": 3695.2999999970198,
+          "wire_bytes": 66855155,
+          "initial_drawbuffer_bytes": 53611336,
+          "navigation_to_body_end_ms": 3623,
+          "startup_working_set_bytes": 727109632,
+          "startup_dedicated_vram_bytes": 142839808,
+          "loaded_idle_working_set_bytes": 916844544,
+          "loaded_idle_dedicated_vram_bytes": 156147712,
+          "hover_working_set_bytes": 928358400,
+          "hover_dedicated_vram_bytes": 156147712,
+          "finished_working_set_bytes": 928927744,
+          "finished_dedicated_vram_bytes": 156147712
+        },
+        {
+          "app_to_first_geometry_ms": 3891.0999999940395,
+          "first_geometry_clock_ms": 4332.5,
+          "session_ready_ms_from_app": 3768.8999999910593,
+          "wire_bytes": 66855155,
+          "initial_drawbuffer_bytes": 53611336,
+          "navigation_to_body_end_ms": 3657,
+          "startup_working_set_bytes": 733884416,
+          "startup_dedicated_vram_bytes": 142839808,
+          "loaded_idle_working_set_bytes": 922025984,
+          "loaded_idle_dedicated_vram_bytes": 156147712,
+          "hover_working_set_bytes": 933285888,
+          "hover_dedicated_vram_bytes": 156147712,
+          "finished_working_set_bytes": 933711872,
+          "finished_dedicated_vram_bytes": 156147712
+        }
+      ],
+      "prototype": [
+        {
+          "app_to_first_geometry_ms": 3807.8999999910593,
+          "first_geometry_clock_ms": 4287.0999999940395,
+          "session_ready_ms_from_app": 3720.2000000029802,
+          "wire_bytes": 66855155,
+          "initial_drawbuffer_bytes": 27211648,
+          "navigation_to_body_end_ms": 3644.2999999970198,
+          "startup_working_set_bytes": 727207936,
+          "startup_dedicated_vram_bytes": 141463552,
+          "loaded_idle_working_set_bytes": 853757952,
+          "loaded_idle_dedicated_vram_bytes": 128360448,
+          "hover_working_set_bytes": 864993280,
+          "hover_dedicated_vram_bytes": 128360448,
+          "finished_working_set_bytes": 865320960,
+          "finished_dedicated_vram_bytes": 128360448
+        },
+        {
+          "app_to_first_geometry_ms": 3961.4000000059605,
+          "first_geometry_clock_ms": 4391.5,
+          "session_ready_ms_from_app": 3861.7000000029802,
+          "wire_bytes": 66855155,
+          "initial_drawbuffer_bytes": 27211648,
+          "navigation_to_body_end_ms": 3729.5999999940395,
+          "startup_working_set_bytes": 692109312,
+          "startup_dedicated_vram_bytes": 142249984,
+          "loaded_idle_working_set_bytes": 855572480,
+          "loaded_idle_dedicated_vram_bytes": 129146880,
+          "hover_working_set_bytes": 873844736,
+          "hover_dedicated_vram_bytes": 129146880,
+          "finished_working_set_bytes": 868458496,
+          "finished_dedicated_vram_bytes": 129146880
+        }
+      ]
+    },
+    "fingerprints": {
+      "base": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "1e6fc497a8bedb90681c5d8cfe0ab7d0025455346d7f190ea3f7e8e548924cbd"
+      },
+      "prototype": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "d4f0ca078a2266a09ad762256359b5a2fde91e277d0deb06d485ea53860098de"
+      }
+    },
+    "adapter_unavailable_attempts": [],
+    "pooled_cpu_samples": {
+      "base": {
+        "face_query_ms": {
+          "n": 380,
+          "p50": 0.09999999403953552,
+          "p95": 0.10000000894069672
+        },
+        "constructor_ms": {
+          "n": 240,
+          "p50": 0.29999999701976776,
+          "p95": 0.7999999970197678
+        },
+        "eframe_cpu_ms": {
+          "n": 240,
+          "p50": 1.8999999156221747,
+          "p95": 2.3999998811632395
+        },
+        "paint_callback_cpu_ms": {
+          "n": 240,
+          "p50": 0.0,
+          "p95": 0.09999999403953552
+        },
+        "input_to_paint_callback_ms": {
+          "n": 240,
+          "p50": 1.7999999970197678,
+          "p95": 2.2999999970197678
+        }
+      },
+      "prototype": {
+        "face_query_ms": {
+          "n": 380,
+          "p50": 0.0,
+          "p95": 0
+        },
+        "constructor_ms": {
+          "n": 240,
+          "p50": 0.20000000298023224,
+          "p95": 0.6000000089406967
+        },
+        "eframe_cpu_ms": {
+          "n": 240,
+          "p50": 1.5999999595806003,
+          "p95": 2.099999925121665
+        },
+        "paint_callback_cpu_ms": {
+          "n": 240,
+          "p50": 0.0,
+          "p95": 0.10000000894069672
+        },
+        "input_to_paint_callback_ms": {
+          "n": 240,
+          "p50": 1.5,
+          "p95": 2
+        }
+      }
+    },
+    "observed": {
+      "base": [
+        {
+          "run": "01-base",
+          "cache_hits": 120,
+          "cache_checks": 120,
+          "hover_gpu_buffer_write_bytes": 0,
+          "adapter": {
+            "backend": "BrowserWebGpu",
+            "device": 0,
+            "device_type": "Other",
+            "driver": "",
+            "name": "",
+            "vendor": 0
+          },
+          "gpu_metrics": null,
+          "geometry": [
+            100000,
+            100000,
+            200000,
+            400000
+          ]
+        },
+        {
+          "run": "02-base",
+          "cache_hits": 120,
+          "cache_checks": 120,
+          "hover_gpu_buffer_write_bytes": 0,
+          "adapter": {
+            "backend": "BrowserWebGpu",
+            "device": 0,
+            "device_type": "Other",
+            "driver": "",
+            "name": "",
+            "vendor": 0
+          },
+          "gpu_metrics": null,
+          "geometry": [
+            100000,
+            100000,
+            200000,
+            400000
+          ]
+        }
+      ],
+      "prototype": [
+        {
+          "run": "01-prototype",
+          "cache_hits": 120,
+          "cache_checks": 120,
+          "hover_gpu_buffer_write_bytes": 0,
+          "adapter": {
+            "backend": "BrowserWebGpu",
+            "device": 0,
+            "device_type": "Other",
+            "driver": "",
+            "name": "",
+            "vendor": 0
+          },
+          "gpu_metrics": null,
+          "geometry": [
+            100000,
+            100000,
+            200000,
+            400000
+          ]
+        },
+        {
+          "run": "02-prototype",
+          "cache_hits": 120,
+          "cache_checks": 120,
+          "hover_gpu_buffer_write_bytes": 0,
+          "adapter": {
+            "backend": "BrowserWebGpu",
+            "device": 0,
+            "device_type": "Other",
+            "driver": "",
+            "name": "",
+            "vendor": 0
+          },
+          "gpu_metrics": null,
+          "geometry": [
+            100000,
+            100000,
+            200000,
+            400000
+          ]
+        }
+      ]
+    }
+  },
+  "web-small-10000": {
+    "fixture": {
+      "case": "small",
+      "scale": 10000,
+      "root_objects": 10000,
+      "logical_objects": 10000,
+      "nested_placements": 0,
+      "prototypes": 0,
+      "levels": 1,
+      "expected_triangles": 20000,
+      "expected_edges": 40000,
+      "sha256": "4f27fd7f506fa8ecfe9cb62bbc872ebf0f942aa925ebf3732c5f8dd094ee3f55",
+      "bytes": 4119405
+    },
+    "kind": "web",
+    "summary": {
+      "base": {
+        "app_to_first_geometry_ms": {
+          "n": 2,
+          "p50": 2097.1000000089407,
+          "p95": 2119.1000000089407,
+          "sum": 4194.200000017881
+        },
+        "first_geometry_clock_ms": {
+          "n": 2,
+          "p50": 2537.6000000089407,
+          "p95": 2576.6000000089407,
+          "sum": 5075.200000017881
+        },
+        "session_ready_ms_from_app": {
+          "n": 2,
+          "p50": 2080.2000000029802,
+          "p95": 2102,
+          "sum": 4160.4000000059605
+        },
+        "wire_bytes": {
+          "n": 2,
+          "p50": 13941148.0,
+          "p95": 13941148,
+          "sum": 27882296
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 2,
+          "p50": 5371336.0,
+          "p95": 5371336,
+          "sum": 10742672
+        },
+        "navigation_to_body_end_ms": {
+          "n": 2,
+          "p50": 2425.1000000089407,
+          "p95": 2463.6000000089407,
+          "sum": 4850.200000017881
+        },
+        "startup_working_set_bytes": {
+          "n": 2,
+          "p50": 622346240.0,
+          "p95": 635191296,
+          "sum": 1244692480
+        },
+        "startup_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 137109504.0,
+          "p95": 142839808,
+          "sum": 274219008
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 2,
+          "p50": 609462272.0,
+          "p95": 610111488,
+          "sum": 1218924544
+        },
+        "loaded_idle_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 105132032.0,
+          "p95": 110862336,
+          "sum": 210264064
+        },
+        "hover_working_set_bytes": {
+          "n": 2,
+          "p50": 619352064.0,
+          "p95": 619839488,
+          "sum": 1238704128
+        },
+        "hover_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 105132032.0,
+          "p95": 110862336,
+          "sum": 210264064
+        },
+        "finished_working_set_bytes": {
+          "n": 2,
+          "p50": 623138816.0,
+          "p95": 623566848,
+          "sum": 1246277632
+        },
+        "finished_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 105132032.0,
+          "p95": 110862336,
+          "sum": 210264064
+        }
+      },
+      "prototype": {
+        "app_to_first_geometry_ms": {
+          "n": 2,
+          "p50": 2092.9000000059605,
+          "p95": 2117.6000000089407,
+          "sum": 4185.800000011921
+        },
+        "first_geometry_clock_ms": {
+          "n": 2,
+          "p50": 2557.5500000044703,
+          "p95": 2571.4000000059605,
+          "sum": 5115.100000008941
+        },
+        "session_ready_ms_from_app": {
+          "n": 2,
+          "p50": 2075.700000010431,
+          "p95": 2100.300000011921,
+          "sum": 4151.400000020862
+        },
+        "wire_bytes": {
+          "n": 2,
+          "p50": 13941148.0,
+          "p95": 13941148,
+          "sum": 27882296
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 2,
+          "p50": 5371336.0,
+          "p95": 5371336,
+          "sum": 10742672
+        },
+        "navigation_to_body_end_ms": {
+          "n": 2,
+          "p50": 2444.39999999851,
+          "p95": 2454,
+          "sum": 4888.79999999702
+        },
+        "startup_working_set_bytes": {
+          "n": 2,
+          "p50": 633827328.0,
+          "p95": 646086656,
+          "sum": 1267654656
+        },
+        "startup_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 141467648.0,
+          "p95": 141471744,
+          "sum": 282935296
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 2,
+          "p50": 607053824.0,
+          "p95": 607879168,
+          "sum": 1214107648
+        },
+        "loaded_idle_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 109490176.0,
+          "p95": 109494272,
+          "sum": 218980352
+        },
+        "hover_working_set_bytes": {
+          "n": 2,
+          "p50": 616810496.0,
+          "p95": 617287680,
+          "sum": 1233620992
+        },
+        "hover_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 109490176.0,
+          "p95": 109494272,
+          "sum": 218980352
+        },
+        "finished_working_set_bytes": {
+          "n": 2,
+          "p50": 620951552.0,
+          "p95": 622927872,
+          "sum": 1241903104
+        },
+        "finished_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 109490176.0,
+          "p95": 109494272,
+          "sum": 218980352
+        }
+      }
+    },
+    "samples": {
+      "base": [
+        {
+          "app_to_first_geometry_ms": 2119.1000000089407,
+          "first_geometry_clock_ms": 2576.6000000089407,
+          "session_ready_ms_from_app": 2102,
+          "wire_bytes": 13941148,
+          "initial_drawbuffer_bytes": 5371336,
+          "navigation_to_body_end_ms": 2463.6000000089407,
+          "startup_working_set_bytes": 609501184,
+          "startup_dedicated_vram_bytes": 142839808,
+          "loaded_idle_working_set_bytes": 610111488,
+          "loaded_idle_dedicated_vram_bytes": 110862336,
+          "hover_working_set_bytes": 618864640,
+          "hover_dedicated_vram_bytes": 110862336,
+          "finished_working_set_bytes": 622710784,
+          "finished_dedicated_vram_bytes": 110862336
+        },
+        {
+          "app_to_first_geometry_ms": 2075.1000000089407,
+          "first_geometry_clock_ms": 2498.6000000089407,
+          "session_ready_ms_from_app": 2058.4000000059605,
+          "wire_bytes": 13941148,
+          "initial_drawbuffer_bytes": 5371336,
+          "navigation_to_body_end_ms": 2386.6000000089407,
+          "startup_working_set_bytes": 635191296,
+          "startup_dedicated_vram_bytes": 131379200,
+          "loaded_idle_working_set_bytes": 608813056,
+          "loaded_idle_dedicated_vram_bytes": 99401728,
+          "hover_working_set_bytes": 619839488,
+          "hover_dedicated_vram_bytes": 99401728,
+          "finished_working_set_bytes": 623566848,
+          "finished_dedicated_vram_bytes": 99401728
+        }
+      ],
+      "prototype": [
+        {
+          "app_to_first_geometry_ms": 2117.6000000089407,
+          "first_geometry_clock_ms": 2571.4000000059605,
+          "session_ready_ms_from_app": 2100.300000011921,
+          "wire_bytes": 13941148,
+          "initial_drawbuffer_bytes": 5371336,
+          "navigation_to_body_end_ms": 2454,
+          "startup_working_set_bytes": 646086656,
+          "startup_dedicated_vram_bytes": 141463552,
+          "loaded_idle_working_set_bytes": 607879168,
+          "loaded_idle_dedicated_vram_bytes": 109486080,
+          "hover_working_set_bytes": 617287680,
+          "hover_dedicated_vram_bytes": 109486080,
+          "finished_working_set_bytes": 622927872,
+          "finished_dedicated_vram_bytes": 109486080
+        },
+        {
+          "app_to_first_geometry_ms": 2068.2000000029802,
+          "first_geometry_clock_ms": 2543.7000000029802,
+          "session_ready_ms_from_app": 2051.1000000089407,
+          "wire_bytes": 13941148,
+          "initial_drawbuffer_bytes": 5371336,
+          "navigation_to_body_end_ms": 2434.7999999970198,
+          "startup_working_set_bytes": 621568000,
+          "startup_dedicated_vram_bytes": 141471744,
+          "loaded_idle_working_set_bytes": 606228480,
+          "loaded_idle_dedicated_vram_bytes": 109494272,
+          "hover_working_set_bytes": 616333312,
+          "hover_dedicated_vram_bytes": 109494272,
+          "finished_working_set_bytes": 618975232,
+          "finished_dedicated_vram_bytes": 109494272
+        }
+      ]
+    },
+    "fingerprints": {
+      "base": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "1e6fc497a8bedb90681c5d8cfe0ab7d0025455346d7f190ea3f7e8e548924cbd"
+      },
+      "prototype": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "d4f0ca078a2266a09ad762256359b5a2fde91e277d0deb06d485ea53860098de"
+      }
+    },
+    "adapter_unavailable_attempts": [],
+    "pooled_cpu_samples": {
+      "base": {
+        "face_query_ms": {
+          "n": 380,
+          "p50": 0.0,
+          "p95": 0.09999999403953552
+        },
+        "constructor_ms": {
+          "n": 240,
+          "p50": 0.09999999403953552,
+          "p95": 0.20000000298023224
+        },
+        "eframe_cpu_ms": {
+          "n": 240,
+          "p50": 1.5999999595806003,
+          "p95": 1.8999999156221747
+        },
+        "paint_callback_cpu_ms": {
+          "n": 240,
+          "p50": 0.0,
+          "p95": 0.09999999403953552
+        },
+        "input_to_paint_callback_ms": {
+          "n": 240,
+          "p50": 1.5,
+          "p95": 1.7999999970197678
+        }
+      },
+      "prototype": {
+        "face_query_ms": {
+          "n": 380,
+          "p50": 0.0,
+          "p95": 0
+        },
+        "constructor_ms": {
+          "n": 240,
+          "p50": 0.09999999403953552,
+          "p95": 0.20000000298023224
+        },
+        "eframe_cpu_ms": {
+          "n": 240,
+          "p50": 1.5999999595806003,
+          "p95": 1.8999999156221747
+        },
+        "paint_callback_cpu_ms": {
+          "n": 240,
+          "p50": 0.0,
+          "p95": 0.09999999403953552
+        },
+        "input_to_paint_callback_ms": {
+          "n": 240,
+          "p50": 1.5,
+          "p95": 1.800000011920929
+        }
+      }
+    },
+    "observed": {
+      "base": [
+        {
+          "run": "01-base",
+          "cache_hits": 120,
+          "cache_checks": 120,
+          "hover_gpu_buffer_write_bytes": 0,
+          "adapter": {
+            "backend": "BrowserWebGpu",
+            "device": 0,
+            "device_type": "Other",
+            "driver": "",
+            "name": "",
+            "vendor": 0
+          },
+          "gpu_metrics": null,
+          "geometry": [
+            10000,
+            0,
+            20000,
+            40000
+          ]
+        },
+        {
+          "run": "02-base",
+          "cache_hits": 120,
+          "cache_checks": 120,
+          "hover_gpu_buffer_write_bytes": 0,
+          "adapter": {
+            "backend": "BrowserWebGpu",
+            "device": 0,
+            "device_type": "Other",
+            "driver": "",
+            "name": "",
+            "vendor": 0
+          },
+          "gpu_metrics": null,
+          "geometry": [
+            10000,
+            0,
+            20000,
+            40000
+          ]
+        }
+      ],
+      "prototype": [
+        {
+          "run": "01-prototype",
+          "cache_hits": 120,
+          "cache_checks": 120,
+          "hover_gpu_buffer_write_bytes": 0,
+          "adapter": {
+            "backend": "BrowserWebGpu",
+            "device": 0,
+            "device_type": "Other",
+            "driver": "",
+            "name": "",
+            "vendor": 0
+          },
+          "gpu_metrics": null,
+          "geometry": [
+            10000,
+            0,
+            20000,
+            40000
+          ]
+        },
+        {
+          "run": "02-prototype",
+          "cache_hits": 120,
+          "cache_checks": 120,
+          "hover_gpu_buffer_write_bytes": 0,
+          "adapter": {
+            "backend": "BrowserWebGpu",
+            "device": 0,
+            "device_type": "Other",
+            "driver": "",
+            "name": "",
+            "vendor": 0
+          },
+          "gpu_metrics": null,
+          "geometry": [
+            10000,
+            0,
+            20000,
+            40000
+          ]
+        }
+      ]
+    }
+  },
+  "desktop-small-10000": {
+    "fixture": {
+      "case": "small",
+      "scale": 10000,
+      "root_objects": 10000,
+      "logical_objects": 10000,
+      "nested_placements": 0,
+      "prototypes": 0,
+      "levels": 1,
+      "expected_triangles": 20000,
+      "expected_edges": 40000,
+      "sha256": "4f27fd7f506fa8ecfe9cb62bbc872ebf0f942aa925ebf3732c5f8dd094ee3f55",
+      "bytes": 4119405
+    },
+    "kind": "desktop",
+    "summary": {
+      "base": {
+        "app_to_first_geometry_ms": {
+          "n": 2,
+          "p50": 3954.42385,
+          "p95": 3979.0353,
+          "sum": 7908.8477
+        },
+        "first_geometry_clock_ms": {
+          "n": 2,
+          "p50": 3954.42385,
+          "p95": 3979.0353,
+          "sum": 7908.8477
+        },
+        "session_ready_ms_from_app": {
+          "n": 2,
+          "p50": 3703.37005,
+          "p95": 3718.6787,
+          "sum": 7406.7401
+        },
+        "wire_bytes": {
+          "n": 2,
+          "p50": 13941148.0,
+          "p95": 13941148,
+          "sum": 27882296
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 2,
+          "p50": 5371336.0,
+          "p95": 5371336,
+          "sum": 10742672
+        },
+        "startup_working_set_bytes": {
+          "n": 2,
+          "p50": 199901184.0,
+          "p95": 204378112,
+          "sum": 399802368
+        },
+        "startup_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 23199744.0,
+          "p95": 23199744,
+          "sum": 46399488
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 2,
+          "p50": 240617472.0,
+          "p95": 245276672,
+          "sum": 481234944
+        },
+        "loaded_idle_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 23199744.0,
+          "p95": 23199744,
+          "sum": 46399488
+        },
+        "hover_working_set_bytes": {
+          "n": 2,
+          "p50": 244856832.0,
+          "p95": 247607296,
+          "sum": 489713664
+        },
+        "hover_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 23199744.0,
+          "p95": 23199744,
+          "sum": 46399488
+        },
+        "finished_working_set_bytes": {
+          "n": 2,
+          "p50": 242860032.0,
+          "p95": 243724288,
+          "sum": 485720064
+        },
+        "finished_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 23199744.0,
+          "p95": 23199744,
+          "sum": 46399488
+        }
+      },
+      "prototype": {
+        "app_to_first_geometry_ms": {
+          "n": 2,
+          "p50": 3813.1749,
+          "p95": 3834.0651,
+          "sum": 7626.3498
+        },
+        "first_geometry_clock_ms": {
+          "n": 2,
+          "p50": 3813.1749499999996,
+          "p95": 3834.0652,
+          "sum": 7626.349899999999
+        },
+        "session_ready_ms_from_app": {
+          "n": 2,
+          "p50": 3582.41695,
+          "p95": 3612.5987999999998,
+          "sum": 7164.8339
+        },
+        "wire_bytes": {
+          "n": 2,
+          "p50": 13941148.0,
+          "p95": 13941148,
+          "sum": 27882296
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 2,
+          "p50": 5371336.0,
+          "p95": 5371336,
+          "sum": 10742672
+        },
+        "startup_working_set_bytes": {
+          "n": 2,
+          "p50": 194347008.0,
+          "p95": 198873088,
+          "sum": 388694016
+        },
+        "startup_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 23199744.0,
+          "p95": 23199744,
+          "sum": 46399488
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 2,
+          "p50": 239998976.0,
+          "p95": 245534720,
+          "sum": 479997952
+        },
+        "loaded_idle_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 23199744.0,
+          "p95": 23199744,
+          "sum": 46399488
+        },
+        "hover_working_set_bytes": {
+          "n": 2,
+          "p50": 243265536.0,
+          "p95": 248840192,
+          "sum": 486531072
+        },
+        "hover_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 23199744.0,
+          "p95": 23199744,
+          "sum": 46399488
+        },
+        "finished_working_set_bytes": {
+          "n": 2,
+          "p50": 216842240.0,
+          "p95": 237830144,
+          "sum": 433684480
+        },
+        "finished_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 11599872.0,
+          "p95": 23199744,
+          "sum": 23199744
+        }
+      }
+    },
+    "samples": {
+      "base": [
+        {
+          "app_to_first_geometry_ms": 3929.8124,
+          "first_geometry_clock_ms": 3929.8124,
+          "session_ready_ms_from_app": 3688.0614,
+          "wire_bytes": 13941148,
+          "initial_drawbuffer_bytes": 5371336,
+          "startup_working_set_bytes": 204378112,
+          "startup_dedicated_vram_bytes": 23199744,
+          "loaded_idle_working_set_bytes": 245276672,
+          "loaded_idle_dedicated_vram_bytes": 23199744,
+          "hover_working_set_bytes": 247607296,
+          "hover_dedicated_vram_bytes": 23199744,
+          "finished_working_set_bytes": 243724288,
+          "finished_dedicated_vram_bytes": 23199744
+        },
+        {
+          "app_to_first_geometry_ms": 3979.0353,
+          "first_geometry_clock_ms": 3979.0353,
+          "session_ready_ms_from_app": 3718.6787,
+          "wire_bytes": 13941148,
+          "initial_drawbuffer_bytes": 5371336,
+          "startup_working_set_bytes": 195424256,
+          "startup_dedicated_vram_bytes": 23199744,
+          "loaded_idle_working_set_bytes": 235958272,
+          "loaded_idle_dedicated_vram_bytes": 23199744,
+          "hover_working_set_bytes": 242106368,
+          "hover_dedicated_vram_bytes": 23199744,
+          "finished_working_set_bytes": 241995776,
+          "finished_dedicated_vram_bytes": 23199744
+        }
+      ],
+      "prototype": [
+        {
+          "app_to_first_geometry_ms": 3792.2846999999997,
+          "first_geometry_clock_ms": 3792.2846999999997,
+          "session_ready_ms_from_app": 3552.2351,
+          "wire_bytes": 13941148,
+          "initial_drawbuffer_bytes": 5371336,
+          "startup_working_set_bytes": 198873088,
+          "startup_dedicated_vram_bytes": 23199744,
+          "loaded_idle_working_set_bytes": 245534720,
+          "loaded_idle_dedicated_vram_bytes": 23199744,
+          "hover_working_set_bytes": 248840192,
+          "hover_dedicated_vram_bytes": 23199744,
+          "finished_working_set_bytes": 195854336,
+          "finished_dedicated_vram_bytes": 0
+        },
+        {
+          "app_to_first_geometry_ms": 3834.0651,
+          "first_geometry_clock_ms": 3834.0652,
+          "session_ready_ms_from_app": 3612.5987999999998,
+          "wire_bytes": 13941148,
+          "initial_drawbuffer_bytes": 5371336,
+          "startup_working_set_bytes": 189820928,
+          "startup_dedicated_vram_bytes": 23199744,
+          "loaded_idle_working_set_bytes": 234463232,
+          "loaded_idle_dedicated_vram_bytes": 23199744,
+          "hover_working_set_bytes": 237690880,
+          "hover_dedicated_vram_bytes": 23199744,
+          "finished_working_set_bytes": 237830144,
+          "finished_dedicated_vram_bytes": 23199744
+        }
+      ]
+    },
+    "fingerprints": {
+      "base": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "e47f231c01ab7c83713464cfd8f23e1baa8b141bb83a8b9a42f544b0de4457b3"
+      },
+      "prototype": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "73597fed2e2d5fbc03698c0e4fde71a97017e5d34956b129240b0daa102449de"
+      }
+    },
+    "adapter_unavailable_attempts": [],
+    "pooled_cpu_samples": {
+      "base": {
+        "face_query_ms": {
+          "n": 380,
+          "p50": 0.09699999999975262,
+          "p95": 0.1319999999996071
+        },
+        "constructor_ms": {
+          "n": 240,
+          "p50": 0.6669000000001688,
+          "p95": 1.4772999999950116
+        },
+        "eframe_cpu_ms": {
+          "n": 240,
+          "p50": 3.8852915167808533,
+          "p95": 5.366899073123932
+        },
+        "paint_callback_cpu_ms": {
+          "n": 240,
+          "p50": 0.02644999999938591,
+          "p95": 0.0338000000010652
+        },
+        "input_to_paint_callback_ms": {
+          "n": 240,
+          "p50": 141.04779999999937,
+          "p95": 158.23809999999867
+        }
+      },
+      "prototype": {
+        "face_query_ms": {
+          "n": 380,
+          "p50": 0.011100000002443267,
+          "p95": 0.026799999996001134
+        },
+        "constructor_ms": {
+          "n": 240,
+          "p50": 0.5042999999977837,
+          "p95": 1.2468000000008033
+        },
+        "eframe_cpu_ms": {
+          "n": 240,
+          "p50": 3.7408918142318726,
+          "p95": 4.897564649581909
+        },
+        "paint_callback_cpu_ms": {
+          "n": 240,
+          "p50": 0.027600000003076275,
+          "p95": 0.032499999999345164
+        },
+        "input_to_paint_callback_ms": {
+          "n": 240,
+          "p50": 139.64174999999796,
+          "p95": 158.11260000000038
+        }
+      }
+    },
+    "observed": {
+      "base": [
+        {
+          "run": "01-base",
+          "cache_hits": 120,
+          "cache_checks": 120,
+          "hover_gpu_buffer_write_bytes": 0,
+          "adapter": {
+            "backend": "Dx12",
+            "device": 140,
+            "device_type": "Cpu",
+            "driver": "10.0.19041.5794",
+            "name": "Microsoft Basic Render Driver",
+            "vendor": 5140
+          },
+          "gpu_metrics": null,
+          "geometry": [
+            10000,
+            0,
+            20000,
+            40000
+          ]
+        },
+        {
+          "run": "02-base",
+          "cache_hits": 120,
+          "cache_checks": 120,
+          "hover_gpu_buffer_write_bytes": 0,
+          "adapter": {
+            "backend": "Dx12",
+            "device": 140,
+            "device_type": "Cpu",
+            "driver": "10.0.19041.5794",
+            "name": "Microsoft Basic Render Driver",
+            "vendor": 5140
+          },
+          "gpu_metrics": null,
+          "geometry": [
+            10000,
+            0,
+            20000,
+            40000
+          ]
+        }
+      ],
+      "prototype": [
+        {
+          "run": "01-prototype",
+          "cache_hits": 120,
+          "cache_checks": 120,
+          "hover_gpu_buffer_write_bytes": 0,
+          "adapter": {
+            "backend": "Dx12",
+            "device": 140,
+            "device_type": "Cpu",
+            "driver": "10.0.19041.5794",
+            "name": "Microsoft Basic Render Driver",
+            "vendor": 5140
+          },
+          "gpu_metrics": null,
+          "geometry": [
+            10000,
+            0,
+            20000,
+            40000
+          ]
+        },
+        {
+          "run": "02-prototype",
+          "cache_hits": 120,
+          "cache_checks": 120,
+          "hover_gpu_buffer_write_bytes": 0,
+          "adapter": {
+            "backend": "Dx12",
+            "device": 140,
+            "device_type": "Cpu",
+            "driver": "10.0.19041.5794",
+            "name": "Microsoft Basic Render Driver",
+            "vendor": 5140
+          },
+          "gpu_metrics": null,
+          "geometry": [
+            10000,
+            0,
+            20000,
+            40000
+          ]
+        }
+      ]
+    }
+  },
+  "desktop-shared-10000": {
+    "fixture": {
+      "case": "shared",
+      "scale": 10000,
+      "root_objects": 10000,
+      "logical_objects": 10000,
+      "nested_placements": 0,
+      "prototypes": 1,
+      "levels": 1,
+      "expected_triangles": 20000,
+      "expected_edges": 40000,
+      "sha256": "987c21b95da8d11d9a543bf93c2d869f43f352f8aa95a5e2a7a73a0e06f885f1",
+      "bytes": 1486013
+    },
+    "kind": "desktop",
+    "summary": {
+      "base": {
+        "app_to_first_geometry_ms": {
+          "n": 1,
+          "p50": 852.5334,
+          "p95": 852.5334,
+          "sum": 852.5334
+        },
+        "first_geometry_clock_ms": {
+          "n": 1,
+          "p50": 852.5335,
+          "p95": 852.5335,
+          "sum": 852.5335
+        },
+        "session_ready_ms_from_app": {
+          "n": 1,
+          "p50": 612.7316000000001,
+          "p95": 612.7316000000001,
+          "sum": 612.7316000000001
+        },
+        "wire_bytes": {
+          "n": 1,
+          "p50": 6666838,
+          "p95": 6666838,
+          "sum": 6666838
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 1,
+          "p50": 5371336,
+          "p95": 5371336,
+          "sum": 5371336
+        },
+        "startup_working_set_bytes": {
+          "n": 1,
+          "p50": 188661760,
+          "p95": 188661760,
+          "sum": 188661760
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 1,
+          "p50": 238563328,
+          "p95": 238563328,
+          "sum": 238563328
+        },
+        "hover_working_set_bytes": {
+          "n": 1,
+          "p50": 242495488,
+          "p95": 242495488,
+          "sum": 242495488
+        },
+        "finished_working_set_bytes": {
+          "n": 1,
+          "p50": 242708480,
+          "p95": 242708480,
+          "sum": 242708480
+        }
+      },
+      "prototype": {
+        "app_to_first_geometry_ms": {
+          "n": 1,
+          "p50": 867.8826,
+          "p95": 867.8826,
+          "sum": 867.8826
+        },
+        "first_geometry_clock_ms": {
+          "n": 1,
+          "p50": 867.8827,
+          "p95": 867.8827,
+          "sum": 867.8827
+        },
+        "session_ready_ms_from_app": {
+          "n": 1,
+          "p50": 626.8410000000001,
+          "p95": 626.8410000000001,
+          "sum": 626.8410000000001
+        },
+        "wire_bytes": {
+          "n": 1,
+          "p50": 6666838,
+          "p95": 6666838,
+          "sum": 6666838
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 1,
+          "p50": 2731648,
+          "p95": 2731648,
+          "sum": 2731648
+        },
+        "startup_working_set_bytes": {
+          "n": 1,
+          "p50": 191643648,
+          "p95": 191643648,
+          "sum": 191643648
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 1,
+          "p50": 230559744,
+          "p95": 230559744,
+          "sum": 230559744
+        },
+        "hover_working_set_bytes": {
+          "n": 1,
+          "p50": 235110400,
+          "p95": 235110400,
+          "sum": 235110400
+        },
+        "finished_working_set_bytes": {
+          "n": 1,
+          "p50": 235429888,
+          "p95": 235429888,
+          "sum": 235429888
+        }
+      }
+    },
+    "samples": {
+      "base": [
+        {
+          "app_to_first_geometry_ms": 852.5334,
+          "first_geometry_clock_ms": 852.5335,
+          "session_ready_ms_from_app": 612.7316000000001,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 5371336,
+          "startup_working_set_bytes": 188661760,
+          "loaded_idle_working_set_bytes": 238563328,
+          "hover_working_set_bytes": 242495488,
+          "finished_working_set_bytes": 242708480
+        }
+      ],
+      "prototype": [
+        {
+          "app_to_first_geometry_ms": 867.8826,
+          "first_geometry_clock_ms": 867.8827,
+          "session_ready_ms_from_app": 626.8410000000001,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 2731648,
+          "startup_working_set_bytes": 191643648,
+          "loaded_idle_working_set_bytes": 230559744,
+          "hover_working_set_bytes": 235110400,
+          "finished_working_set_bytes": 235429888
+        }
+      ]
+    },
+    "fingerprints": {
+      "base": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "e47f231c01ab7c83713464cfd8f23e1baa8b141bb83a8b9a42f544b0de4457b3"
+      },
+      "prototype": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "73597fed2e2d5fbc03698c0e4fde71a97017e5d34956b129240b0daa102449de"
+      }
+    },
+    "adapter_unavailable_attempts": [],
+    "pooled_cpu_samples": {
+      "base": {
+        "face_query_ms": {
+          "n": 190,
+          "p50": 0.09884999999940192,
+          "p95": 0.12129999999888241
+        },
+        "constructor_ms": {
+          "n": 120,
+          "p50": 0.6657000000013795,
+          "p95": 1.4190999999991618
+        },
+        "eframe_cpu_ms": {
+          "n": 120,
+          "p50": 3.949001431465149,
+          "p95": 5.615487694740295
+        },
+        "paint_callback_cpu_ms": {
+          "n": 120,
+          "p50": 0.028149999999641295,
+          "p95": 0.038500000000567525
+        },
+        "input_to_paint_callback_ms": {
+          "n": 120,
+          "p50": 142.04845000000023,
+          "p95": 158.76820000000225
+        }
+      },
+      "prototype": {
+        "face_query_ms": {
+          "n": 190,
+          "p50": 0.011400000000321597,
+          "p95": 0.03149999999914144
+        },
+        "constructor_ms": {
+          "n": 120,
+          "p50": 0.5460000000002765,
+          "p95": 1.3414999999986321
+        },
+        "eframe_cpu_ms": {
+          "n": 120,
+          "p50": 3.860287368297577,
+          "p95": 6.198078393936157
+        },
+        "paint_callback_cpu_ms": {
+          "n": 120,
+          "p50": 0.028999999999541615,
+          "p95": 0.037699999999858846
+        },
+        "input_to_paint_callback_ms": {
+          "n": 120,
+          "p50": 142.27154999999948,
+          "p95": 171.58040000000074
+        }
+      }
+    },
+    "observed": {
+      "base": [
+        {
+          "run": "01-base",
+          "cache_hits": 120,
+          "cache_checks": 120,
+          "hover_gpu_buffer_write_bytes": 0,
+          "adapter": {
+            "backend": "Dx12",
+            "device": 140,
+            "device_type": "Cpu",
+            "driver": "10.0.19041.5794",
+            "name": "Microsoft Basic Render Driver",
+            "vendor": 5140
+          },
+          "gpu_metrics": null,
+          "geometry": [
+            10000,
+            10000,
+            20000,
+            40000
+          ]
+        }
+      ],
+      "prototype": [
+        {
+          "run": "01-prototype",
+          "cache_hits": 120,
+          "cache_checks": 120,
+          "hover_gpu_buffer_write_bytes": 0,
+          "adapter": {
+            "backend": "Dx12",
+            "device": 140,
+            "device_type": "Cpu",
+            "driver": "10.0.19041.5794",
+            "name": "Microsoft Basic Render Driver",
+            "vendor": 5140
+          },
+          "gpu_metrics": null,
+          "geometry": [
+            10000,
+            10000,
+            20000,
+            40000
+          ]
+        }
+      ]
+    }
+  },
+  "web-gpu-100000": {
+    "fixture": {
+      "case": "shared",
+      "scale": 100000,
+      "root_objects": 100000,
+      "logical_objects": 100000,
+      "nested_placements": 0,
+      "prototypes": 1,
+      "levels": 1,
+      "expected_triangles": 200000,
+      "expected_edges": 400000,
+      "sha256": "2218536c1a2d186f77494d8195f74eaa86e60735f80ad6e48e6049c1d8e267e2",
+      "bytes": 15040063
+    },
+    "kind": "web",
+    "summary": {
+      "base": {
+        "app_to_first_geometry_ms": {
+          "n": 2,
+          "p50": 3869.1500000059605,
+          "p95": 3911.7000000029802,
+          "sum": 7738.300000011921
+        },
+        "first_geometry_clock_ms": {
+          "n": 2,
+          "p50": 4323.35000000149,
+          "p95": 4379.5,
+          "sum": 8646.70000000298
+        },
+        "session_ready_ms_from_app": {
+          "n": 2,
+          "p50": 3742.9000000059605,
+          "p95": 3781.300000011921,
+          "sum": 7485.800000011921
+        },
+        "wire_bytes": {
+          "n": 2,
+          "p50": 66855155.0,
+          "p95": 66855155,
+          "sum": 133710310
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 2,
+          "p50": 53611336.0,
+          "p95": 53611336,
+          "sum": 107222672
+        },
+        "navigation_to_body_end_ms": {
+          "n": 2,
+          "p50": 3637.4500000029802,
+          "p95": 3696.4000000059605,
+          "sum": 7274.9000000059605
+        },
+        "startup_working_set_bytes": {
+          "n": 2,
+          "p50": 729487360.0,
+          "p95": 749772800,
+          "sum": 1458974720
+        },
+        "startup_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 141467648.0,
+          "p95": 141471744,
+          "sum": 282935296
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 2,
+          "p50": 916582400.0,
+          "p95": 917946368,
+          "sum": 1833164800
+        },
+        "loaded_idle_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 154783744.0,
+          "p95": 154787840,
+          "sum": 309567488
+        },
+        "hover_working_set_bytes": {
+          "n": 2,
+          "p50": 929603584.0,
+          "p95": 930156544,
+          "sum": 1859207168
+        },
+        "hover_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 154787840.0,
+          "p95": 154791936,
+          "sum": 309575680
+        },
+        "finished_working_set_bytes": {
+          "n": 2,
+          "p50": 930482176.0,
+          "p95": 930840576,
+          "sum": 1860964352
+        },
+        "finished_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 154787840.0,
+          "p95": 154791936,
+          "sum": 309575680
+        }
+      },
+      "prototype": {
+        "app_to_first_geometry_ms": {
+          "n": 2,
+          "p50": 3896.0,
+          "p95": 3910.7999999970198,
+          "sum": 7792.0
+        },
+        "first_geometry_clock_ms": {
+          "n": 2,
+          "p50": 4326.54999999702,
+          "p95": 4337.29999999702,
+          "sum": 8653.09999999404
+        },
+        "session_ready_ms_from_app": {
+          "n": 2,
+          "p50": 3798.8000000044703,
+          "p95": 3810.2000000029802,
+          "sum": 7597.600000008941
+        },
+        "wire_bytes": {
+          "n": 2,
+          "p50": 66855155.0,
+          "p95": 66855155,
+          "sum": 133710310
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 2,
+          "p50": 27211648.0,
+          "p95": 27211648,
+          "sum": 54423296
+        },
+        "navigation_to_body_end_ms": {
+          "n": 2,
+          "p50": 3641.5000000074506,
+          "p95": 3678.4000000059605,
+          "sum": 7283.000000014901
+        },
+        "startup_working_set_bytes": {
+          "n": 2,
+          "p50": 722876416.0,
+          "p95": 737411072,
+          "sum": 1445752832
+        },
+        "startup_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 142544896.0,
+          "p95": 142839808,
+          "sum": 285089792
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 2,
+          "p50": 861581312.0,
+          "p95": 867917824,
+          "sum": 1723162624
+        },
+        "loaded_idle_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 129449984.0,
+          "p95": 129744896,
+          "sum": 258899968
+        },
+        "hover_working_set_bytes": {
+          "n": 2,
+          "p50": 874586112.0,
+          "p95": 880082944,
+          "sum": 1749172224
+        },
+        "hover_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 129454080.0,
+          "p95": 129748992,
+          "sum": 258908160
+        },
+        "finished_working_set_bytes": {
+          "n": 2,
+          "p50": 875014144.0,
+          "p95": 880484352,
+          "sum": 1750028288
+        },
+        "finished_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 129454080.0,
+          "p95": 129748992,
+          "sum": 258908160
+        }
+      }
+    },
+    "samples": {
+      "base": [
+        {
+          "app_to_first_geometry_ms": 3911.7000000029802,
+          "first_geometry_clock_ms": 4379.5,
+          "session_ready_ms_from_app": 3781.300000011921,
+          "wire_bytes": 66855155,
+          "initial_drawbuffer_bytes": 53611336,
+          "navigation_to_body_end_ms": 3696.4000000059605,
+          "startup_working_set_bytes": 709201920,
+          "startup_dedicated_vram_bytes": 141463552,
+          "loaded_idle_working_set_bytes": 917946368,
+          "loaded_idle_dedicated_vram_bytes": 154779648,
+          "hover_working_set_bytes": 930156544,
+          "hover_dedicated_vram_bytes": 154783744,
+          "finished_working_set_bytes": 930840576,
+          "finished_dedicated_vram_bytes": 154783744
+        },
+        {
+          "app_to_first_geometry_ms": 3826.6000000089407,
+          "first_geometry_clock_ms": 4267.20000000298,
+          "session_ready_ms_from_app": 3704.5,
+          "wire_bytes": 66855155,
+          "initial_drawbuffer_bytes": 53611336,
+          "navigation_to_body_end_ms": 3578.5,
+          "startup_working_set_bytes": 749772800,
+          "startup_dedicated_vram_bytes": 141471744,
+          "loaded_idle_working_set_bytes": 915218432,
+          "loaded_idle_dedicated_vram_bytes": 154787840,
+          "hover_working_set_bytes": 929050624,
+          "hover_dedicated_vram_bytes": 154791936,
+          "finished_working_set_bytes": 930123776,
+          "finished_dedicated_vram_bytes": 154791936
+        }
+      ],
+      "prototype": [
+        {
+          "app_to_first_geometry_ms": 3881.2000000029802,
+          "first_geometry_clock_ms": 4337.29999999702,
+          "session_ready_ms_from_app": 3787.4000000059605,
+          "wire_bytes": 66855155,
+          "initial_drawbuffer_bytes": 27211648,
+          "navigation_to_body_end_ms": 3678.4000000059605,
+          "startup_working_set_bytes": 708341760,
+          "startup_dedicated_vram_bytes": 142839808,
+          "loaded_idle_working_set_bytes": 855244800,
+          "loaded_idle_dedicated_vram_bytes": 129744896,
+          "hover_working_set_bytes": 869089280,
+          "hover_dedicated_vram_bytes": 129748992,
+          "finished_working_set_bytes": 869543936,
+          "finished_dedicated_vram_bytes": 129748992
+        },
+        {
+          "app_to_first_geometry_ms": 3910.7999999970198,
+          "first_geometry_clock_ms": 4315.79999999702,
+          "session_ready_ms_from_app": 3810.2000000029802,
+          "wire_bytes": 66855155,
+          "initial_drawbuffer_bytes": 27211648,
+          "navigation_to_body_end_ms": 3604.6000000089407,
+          "startup_working_set_bytes": 737411072,
+          "startup_dedicated_vram_bytes": 142249984,
+          "loaded_idle_working_set_bytes": 867917824,
+          "loaded_idle_dedicated_vram_bytes": 129155072,
+          "hover_working_set_bytes": 880082944,
+          "hover_dedicated_vram_bytes": 129159168,
+          "finished_working_set_bytes": 880484352,
+          "finished_dedicated_vram_bytes": 129159168
+        }
+      ]
+    },
+    "fingerprints": {
+      "base": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "1e6fc497a8bedb90681c5d8cfe0ab7d0025455346d7f190ea3f7e8e548924cbd"
+      },
+      "prototype": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "d4f0ca078a2266a09ad762256359b5a2fde91e277d0deb06d485ea53860098de"
+      }
+    },
+    "adapter_unavailable_attempts": [],
+    "pooled_cpu_samples": {
+      "base": {
+        "face_query_ms": {
+          "n": 380,
+          "p50": 0.09999999403953552,
+          "p95": 0.10000000894069672
+        },
+        "constructor_ms": {
+          "n": 240,
+          "p50": 0.29999999701976776,
+          "p95": 0.7999999970197678
+        },
+        "eframe_cpu_ms": {
+          "n": 240,
+          "p50": 1.8999999156221747,
+          "p95": 2.4999999441206455
+        },
+        "paint_callback_cpu_ms": {
+          "n": 240,
+          "p50": 0.0,
+          "p95": 0.09999999403953552
+        },
+        "input_to_paint_callback_ms": {
+          "n": 240,
+          "p50": 1.7999999970197678,
+          "p95": 2.3999999910593033
+        }
+      },
+      "prototype": {
+        "face_query_ms": {
+          "n": 380,
+          "p50": 0.0,
+          "p95": 0
+        },
+        "constructor_ms": {
+          "n": 240,
+          "p50": 0.20000000298023224,
+          "p95": 0.6000000089406967
+        },
+        "eframe_cpu_ms": {
+          "n": 240,
+          "p50": 1.7999999690800905,
+          "p95": 2.3999998811632395
+        },
+        "paint_callback_cpu_ms": {
+          "n": 240,
+          "p50": 0.0,
+          "p95": 0.10000000894069672
+        },
+        "input_to_paint_callback_ms": {
+          "n": 240,
+          "p50": 1.7000000029802322,
+          "p95": 2.2000000029802322
+        }
+      }
+    },
+    "observed": {
+      "base": [
+        {
+          "run": "01-base",
+          "cache_hits": 120,
+          "cache_checks": 120,
+          "hover_gpu_buffer_write_bytes": 0,
+          "adapter": {
+            "backend": "BrowserWebGpu",
+            "device": 0,
+            "device_type": "Other",
+            "driver": "",
+            "name": "",
+            "vendor": 0
+          },
+          "gpu_metrics": {
+            "supported": true,
+            "samples": [
+              {
+                "phase": "loaded_idle",
+                "pass": "egui_render",
+                "ms": 0.205984
+              },
+              {
+                "phase": "loaded_idle",
+                "pass": "egui_render",
+                "ms": 0.205344
+              },
+              {
+                "phase": "loaded_idle",
+                "pass": "egui_render",
+                "ms": 0.207712
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.205568
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206528
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207744
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207136
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206976
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207136
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20624
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206112
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207232
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206656
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206976
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207328
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207264
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206944
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.205824
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.205952
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206176
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206976
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.208096
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207616
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207936
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206112
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206912
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206688
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20656
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206272
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20736
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206944
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.2064
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207264
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206656
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206752
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206784
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206624
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207776
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.205632
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206752
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207584
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.205664
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206432
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206464
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207136
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207488
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20672
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206272
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20704
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20672
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20736
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206944
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207424
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20656
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207424
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.205664
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20624
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206304
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.205504
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207488
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20752
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20624
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.208
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206112
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.208
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207648
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20752
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207584
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206912
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206624
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206688
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207264
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.205888
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207104
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207136
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207456
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.205952
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206272
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.2056
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.205984
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207008
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.205216
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206752
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207232
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.205984
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20608
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20784
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206016
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206976
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206784
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.208032
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206272
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20576
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207328
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.208128
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206304
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206528
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206944
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20688
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20656
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206496
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207072
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206176
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20736
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.2072
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207776
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206912
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20688
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20736
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207296
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207136
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206528
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207168
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207744
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20704
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207072
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206944
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20544
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207904
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207616
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207232
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207328
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20672
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207296
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.2072
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20608
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206208
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20704
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20736
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206944
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207264
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206112
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206848
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207328
+              },
+              {
+                "phase": "finished",
+                "pass": "egui_render",
+                "ms": 0.2064
+              },
+              {
+                "phase": "finished",
+                "pass": "egui_render",
+                "ms": 0.206112
+              }
+            ]
+          },
+          "geometry": [
+            100000,
+            100000,
+            200000,
+            400000
+          ]
+        },
+        {
+          "run": "02-base",
+          "cache_hits": 120,
+          "cache_checks": 120,
+          "hover_gpu_buffer_write_bytes": 0,
+          "adapter": {
+            "backend": "BrowserWebGpu",
+            "device": 0,
+            "device_type": "Other",
+            "driver": "",
+            "name": "",
+            "vendor": 0
+          },
+          "gpu_metrics": {
+            "supported": true,
+            "samples": [
+              {
+                "phase": "loaded_idle",
+                "pass": "egui_render",
+                "ms": 0.206656
+              },
+              {
+                "phase": "loaded_idle",
+                "pass": "egui_render",
+                "ms": 0.20608
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206496
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206848
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206144
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206528
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207136
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206944
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207584
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207648
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207072
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206048
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.2072
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207744
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206144
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.2072
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206944
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206848
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.205696
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206912
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206144
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207488
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206944
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20608
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.2072
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206656
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.2056
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207936
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207872
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207424
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207136
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207232
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206208
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206368
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206784
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207104
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20624
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207136
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207552
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207904
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207424
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206304
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207072
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.205888
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.2072
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.208064
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207392
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207072
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206368
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207776
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206048
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207456
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207232
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207488
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206464
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206496
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.205472
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.2072
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207456
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207072
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.205728
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.208064
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207072
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206624
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206336
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206688
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206656
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.2072
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207072
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206528
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206272
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20736
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206656
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206784
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207168
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20688
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20672
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207456
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.208064
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206304
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206784
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207584
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20736
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207936
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207488
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20544
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206688
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.2056
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206624
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207456
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206176
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207232
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207232
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206784
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20704
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206496
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207168
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207232
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207104
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20608
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207968
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.205536
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207392
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207136
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207104
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20784
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20688
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206944
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.205152
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207616
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207648
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20752
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.205856
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207104
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207008
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20768
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206368
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.2064
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206784
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207968
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206528
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207488
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20704
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.20624
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207136
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207136
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207136
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.205984
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206656
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.207872
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206336
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.206464
+              },
+              {
+                "phase": "finished",
+                "pass": "egui_render",
+                "ms": 0.207328
+              },
+              {
+                "phase": "finished",
+                "pass": "egui_render",
+                "ms": 0.207072
+              }
+            ]
+          },
+          "geometry": [
+            100000,
+            100000,
+            200000,
+            400000
+          ]
+        }
+      ],
+      "prototype": [
+        {
+          "run": "01-prototype",
+          "cache_hits": 120,
+          "cache_checks": 120,
+          "hover_gpu_buffer_write_bytes": 0,
+          "adapter": {
+            "backend": "BrowserWebGpu",
+            "device": 0,
+            "device_type": "Other",
+            "driver": "",
+            "name": "",
+            "vendor": 0
+          },
+          "gpu_metrics": {
+            "supported": true,
+            "samples": [
+              {
+                "phase": "loaded_idle",
+                "pass": "egui_render",
+                "ms": 0.26448
+              },
+              {
+                "phase": "loaded_idle",
+                "pass": "egui_render",
+                "ms": 0.264544
+              },
+              {
+                "phase": "loaded_idle",
+                "pass": "egui_render",
+                "ms": 0.264608
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26608
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266368
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265504
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266464
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266688
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265472
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266272
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265312
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26576
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266432
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266944
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26656
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26624
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266912
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266176
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266368
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266208
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266496
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265376
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.267008
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.267264
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266336
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26656
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266048
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266816
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266272
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265344
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.2664
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265216
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265056
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265568
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266752
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266624
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.267168
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26656
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26656
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266048
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265536
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266624
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265632
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.267328
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265824
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266432
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265664
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.267296
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26496
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265248
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266208
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265888
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265952
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265824
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266144
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266464
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266528
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26672
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265408
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265248
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266816
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265472
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266016
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266144
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265824
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266624
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266464
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265376
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266176
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265952
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266496
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265312
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266272
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266944
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266112
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.267424
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266432
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265184
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265536
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266528
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26512
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265728
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265184
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265024
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265376
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265984
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266016
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265216
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266304
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266464
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265472
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265664
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266368
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26688
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265952
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265472
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265888
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26576
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26528
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266432
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266848
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266688
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266624
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266112
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266112
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265792
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266112
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26656
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265472
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265536
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.2656
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266752
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265504
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266336
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265248
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266688
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266208
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26544
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26704
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265024
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265728
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266944
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265568
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265792
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265856
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265312
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266176
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26544
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265952
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26608
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266432
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.2656
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265184
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265024
+              },
+              {
+                "phase": "finished",
+                "pass": "egui_render",
+                "ms": 0.267328
+              },
+              {
+                "phase": "finished",
+                "pass": "egui_render",
+                "ms": 0.266464
+              }
+            ]
+          },
+          "geometry": [
+            100000,
+            100000,
+            200000,
+            400000
+          ]
+        },
+        {
+          "run": "02-prototype",
+          "cache_hits": 120,
+          "cache_checks": 120,
+          "hover_gpu_buffer_write_bytes": 0,
+          "adapter": {
+            "backend": "BrowserWebGpu",
+            "device": 0,
+            "device_type": "Other",
+            "driver": "",
+            "name": "",
+            "vendor": 0
+          },
+          "gpu_metrics": {
+            "supported": true,
+            "samples": [
+              {
+                "phase": "loaded_idle",
+                "pass": "egui_render",
+                "ms": 0.2648
+              },
+              {
+                "phase": "loaded_idle",
+                "pass": "egui_render",
+                "ms": 0.26592
+              },
+              {
+                "phase": "loaded_idle",
+                "pass": "egui_render",
+                "ms": 0.265248
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266752
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265984
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266048
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265152
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265312
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265184
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265024
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265952
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265216
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265216
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266944
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266272
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266368
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266944
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265824
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266912
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.267296
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266112
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266912
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26512
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266336
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.267136
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.267232
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26688
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266944
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266624
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265248
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266464
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26576
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26624
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26672
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26688
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265728
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.267328
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265856
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265792
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265952
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265088
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.267168
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266816
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265408
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266848
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266464
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.267104
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266272
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26704
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265664
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.267072
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266752
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26608
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265664
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.2664
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26528
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26736
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26688
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266144
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266816
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265984
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266848
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266208
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266176
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265376
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266464
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266432
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265824
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.264832
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265536
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266336
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266176
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266528
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26688
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266912
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265312
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.267072
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.267168
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265536
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266496
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265824
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265472
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26656
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265792
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.267296
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265184
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266336
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26608
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266944
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.2656
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266176
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266272
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26528
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266624
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265696
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265888
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266016
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266848
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26688
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266176
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26624
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265856
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266112
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266976
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.264832
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266944
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265824
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26704
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266848
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266208
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.267008
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265344
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26672
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265216
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266848
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265536
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265984
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26544
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26688
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.267136
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266496
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.2656
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26592
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266464
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265376
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266016
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266176
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266528
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26624
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266688
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.264992
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266048
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265408
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265856
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265888
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.26624
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.265184
+              },
+              {
+                "phase": "hover",
+                "pass": "egui_render",
+                "ms": 0.266304
+              },
+              {
+                "phase": "finished",
+                "pass": "egui_render",
+                "ms": 0.267328
+              },
+              {
+                "phase": "finished",
+                "pass": "egui_render",
+                "ms": 0.26672
+              }
+            ]
+          },
+          "geometry": [
+            100000,
+            100000,
+            200000,
+            400000
+          ]
+        }
+      ]
+    }
+  },
+  "pavilion": {
+    "manifest": {
+      "pre-scene-picking": {
+        "server": "C:\\Users\\Administrator\\Documents\\ChatGPT\\rust重构sketchup\\scripts\\formo_workbench.py",
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "native_sha256": null,
+        "wasm_sha256": "2e11cb3c927a0d9c4858d7fdc51f337033b43dac87fe61469820c647c2060196",
+        "js_sha256": "f0ec47c9f7eba81f90f494d9938044fc87ebffe3eda153a804e095e50bbaca8a",
+        "index_sha256": "bfc510802b93712496b9ee6abca8d6186a91d3d7ba713798053fd969ff9267ca",
+        "fixture_sha256": "5f82273059307b6cbb415dcc52b1a754886ae4a6b95ff19948182d7fec7189e4"
+      },
+      "scene-infrastructure": {
+        "server": "C:\\Users\\Administrator\\Documents\\ChatGPT\\rust重构sketchup\\scripts\\formo_workbench.py",
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "native_sha256": null,
+        "wasm_sha256": "6137ae4fe329100e96e811a315965717e278eb14ca06872f79c4294ee517ae6d",
+        "js_sha256": "e344d8f1e26a920af0a7904fe57f3f92c42798a713df004024e326f468514a59",
+        "index_sha256": "bfc510802b93712496b9ee6abca8d6186a91d3d7ba713798053fd969ff9267ca",
+        "fixture_sha256": "5f82273059307b6cbb415dcc52b1a754886ae4a6b95ff19948182d7fec7189e4"
+      }
+    },
+    "series_by_launch": {
+      "pre-scene-picking": {
+        "1": {
+          "release_to_confirm": [
+            35.5,
+            35.80000001192093,
+            35.20000000298023,
+            34.70000000298023,
+            35.599999994039536,
+            34.80000001192093,
+            34.70000000298023,
+            35.70000000298023
+          ],
+          "release_to_confirm_per_launch": 282.0000000298023
+        },
+        "2": {
+          "release_to_confirm": [
+            35.70000000298023,
+            36.29999999701977,
+            35.400000005960464,
+            34.5,
+            34.5,
+            34.3999999910593,
+            35.5,
+            52
+          ],
+          "release_to_confirm_per_launch": 298.29999999701977
+        }
+      },
+      "scene-infrastructure": {
+        "1": {
+          "release_to_confirm": [
+            34.69999998807907,
+            35.20000000298023,
+            52,
+            34.5,
+            34.5,
+            34.400000005960464,
+            34.5,
+            33.599999994039536
+          ],
+          "release_to_confirm_per_launch": 293.3999999910593
+        },
+        "2": {
+          "release_to_confirm": [
+            35.5,
+            35.70000000298023,
+            34.79999999701977,
+            34.599999994039536,
+            52.5,
+            34.70000000298023,
+            35.6000000089407,
+            52.30000001192093
+          ],
+          "release_to_confirm_per_launch": 315.7000000178814
+        }
+      }
+    },
+    "pairs": {
+      "pre-scene-picking/scene-infrastructure": {
+        "release_to_confirm": {
+          "before": {
+            "n": 16,
+            "p50": 35.45000000298023,
+            "p95": 52,
+            "sum": 580.3000000268221,
+            "min": 34.3999999910593,
+            "max": 52
+          },
+          "after": {
+            "n": 16,
+            "p50": 34.75,
+            "p95": 52.5,
+            "sum": 609.1000000089407,
+            "min": 33.599999994039536,
+            "max": 52.5
+          }
+        },
+        "release_to_confirm_per_launch": {
+          "before": {
+            "n": 2,
+            "p50": 290.15000001341105,
+            "p95": 298.29999999701977,
+            "sum": 580.3000000268221,
+            "min": 282.0000000298023,
+            "max": 298.29999999701977
+          },
+          "after": {
+            "n": 2,
+            "p50": 304.55000000447035,
+            "p95": 315.7000000178814,
+            "sum": 609.1000000089407,
+            "min": 293.3999999910593,
+            "max": 315.7000000178814
+          },
+          "paired_delta_ms": {
+            "n": 2,
+            "p50": 14.399999991059303,
+            "p95": 17.400000020861626,
+            "sum": 28.799999982118607,
+            "min": 11.399999961256981,
+            "max": 17.400000020861626
+          },
+          "improved_pairs": 0,
+          "total_saved_pct": -4.96295019486257,
+          "boot_total_saved_pct_95": [
+            -5.833053979562686,
+            -4.042553177323471
+          ]
+        }
+      }
+    }
+  },
+  "normal_build_smoke": {
+    "shared-1k": {
+      "requests": [
+        {
+          "method": "POST",
+          "route": "/api/session",
+          "status": 201,
+          "request_bytes": 2,
+          "response_bytes": 668660,
+          "sync": "3",
+          "translation": null
+        }
+      ],
+      "screenshot_sha256": "9f5a98ec4d88129f7cfdc7fa86d50fd63894671e469ba4f9d0923a7118369c20"
+    },
+    "pavilion-68": {
+      "requests": [
+        {
+          "method": "POST",
+          "route": "/api/session",
+          "status": 201,
+          "request_bytes": 2,
+          "response_bytes": 4575890,
+          "sync": "3",
+          "translation": null
+        }
+      ],
+      "screenshot_sha256": "24b999efcb9ad1f4ac61ff5e30245a79ad73dcce5d967e4333d040b2e62c7d9b"
+    },
+    "formo_workbench.js": "8112833c9a7c2097bfe4e669079c3b7a890490dc824cb173f34a280f3d9cc524",
+    "formo_workbench_bg.wasm": "47890ce8c5941d0ff73dc0f978a72fd42952326d6965507e85654c0ab3394cbc"
+  }
+}

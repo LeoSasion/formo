@@ -32,6 +32,10 @@ pub(crate) struct CaptureSource {
 }
 
 impl CaptureSource {
+    pub(crate) fn shows_model(&self) -> bool {
+        self.photo.as_ref().is_none_or(|photo| photo.show_model)
+    }
+
     #[cfg(windows)]
     pub(crate) fn with_photo(mut self, photo: PhotoBackdrop) -> Self {
         self.photo = Some(photo);
@@ -105,6 +109,14 @@ impl CaptureSource {
 }
 
 impl Viewport {
+    pub(crate) fn clear_capture_scene(&mut self) {
+        if let Some(capture) = &mut self.capture {
+            capture.gpu = None;
+            capture.overlay = None;
+            capture.underlay = None;
+        }
+    }
+
     pub(crate) fn capture_source(&self) -> CaptureSource {
         CaptureSource {
             geometry: Arc::clone(&self.geometry),
@@ -160,6 +172,10 @@ pub(crate) struct CaptureTarget {
     gpu: Option<Gpu>,
     #[cfg(test)]
     pub(super) preview: Option<TransformPreview>,
+    #[cfg(test)]
+    pub(super) selected_owner: f32,
+    #[cfg(test)]
+    pub(super) shared_faces: Option<shared_faces::DeviceFaces>,
     overlay: Option<AnnotationOverlay>,
     underlay: Option<AnnotationOverlay>,
 }
@@ -172,9 +188,18 @@ impl CaptureTarget {
             gpu: None,
             #[cfg(test)]
             preview: None,
+            #[cfg(test)]
+            selected_owner: 0.0,
+            #[cfg(test)]
+            shared_faces: None,
             overlay: None,
             underlay: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn shared_faces_used(&self) -> bool {
+        self.gpu.as_ref().is_some_and(|gpu| gpu.surfaces.has_shared_faces())
     }
 
     pub fn render(
@@ -197,12 +222,16 @@ impl CaptureTarget {
             Rect::from_min_size(Pos2::ZERO, Vec2::new(framing[0] as f32, framing[1] as f32));
         let photo = source.photo.as_ref();
         let rect = photo.map_or(canvas, |photo| photo.rect(canvas));
-        let show_model = photo.is_none_or(|photo| photo.show_model);
+        let show_model = source.shows_model();
         let mut camera = Camera::default();
         camera.apply_home(&source.pose);
         let frame = camera.frame(rect, source.geometry.bounds);
         let display = capture_display(source.display, photo.is_some());
-        let uniform = Uniform::view(frame, display, 0.0, transparent || photo.is_some())
+        #[cfg(not(test))]
+        let selected_owner = 0.0;
+        #[cfg(test)]
+        let selected_owner = self.selected_owner;
+        let uniform = Uniform::view(frame, display, selected_owner, transparent || photo.is_some())
             .with_edge_view(
                 rect.width() * width as f32 / canvas.width(),
                 rect.height() * height as f32 / canvas.height(),
@@ -211,16 +240,14 @@ impl CaptureTarget {
         let gpu = self
             .gpu
             .get_or_insert_with(|| Gpu::new(&self.device, wgpu::TextureFormat::Rgba8Unorm));
+        #[cfg(not(test))]
         gpu.prepare(
-            &self.device,
-            &self.queue,
-            &source.geometry,
-            &uniform,
-            display,
-            #[cfg(not(test))]
-            None,
-            #[cfg(test)]
-            self.preview.as_ref(),
+            &self.device, &self.queue, &source.geometry, &uniform, display, None,
+        );
+        #[cfg(test)]
+        gpu.prepare_model(
+            &self.device, &self.queue, &source.geometry, &uniform, display,
+            self.preview.as_ref(), self.shared_faces.as_mut(),
         );
         let watermarks = gpu.watermarks.prepare(
             &self.device,

@@ -326,6 +326,37 @@ mod tests {
         check_confirmed_component_matrices(&adapter);
     }
 
+    #[test]
+    #[ignore = "requires an exclusive WGPU adapter"]
+    fn replacing_geometry_releases_capture_while_readback_finishes() {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let mut viewport = Viewport::empty(1);
+        viewport.capture = Some(CaptureTarget::new(device, queue));
+        viewport.set_scene(model());
+        let old_geometry = Arc::downgrade(&viewport.geometry);
+        let source = viewport.capture_source();
+        let (send, receive) = std::sync::mpsc::channel();
+        let size = [128, 96];
+        viewport
+            .capture_target()
+            .render(&source, size, size, true, move |frame| {
+                send.send(frame).unwrap();
+            });
+        drop(source);
+        assert!(old_geometry.upgrade().is_some());
+        viewport.set_scene(RenderScene::default());
+        assert!(old_geometry.upgrade().is_none());
+        let frame = receive
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap()
+            .unwrap();
+        assert_eq!(frame.size, size);
+        assert_eq!(frame.rgba.len(), (size[0] * size[1] * 4) as usize);
+    }
+
     fn check_confirmed_component_matrices(adapter: &wgpu::Adapter) {
         let (device, queue) =
             pollster::block_on(adapter.request_device(&Default::default())).unwrap();

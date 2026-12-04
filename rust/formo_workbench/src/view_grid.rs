@@ -5,6 +5,7 @@ use std::collections::HashMap;
 mod benchmark;
 
 use eframe::egui::{self, Align, Layout, Pos2, Rect, RichText, Sense, Stroke, Ui, UiBuilder, Vec2};
+use eframe::egui_wgpu::RenderState;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -233,6 +234,7 @@ pub(super) struct ViewGrid {
     hidden: [Option<Viewport>; 4],
     scenes: [Option<String>; 4],
     initialized: [bool; 4],
+    gpu_panes: Option<[bool; 4]>,
     preserve_original: bool,
     document_appearance: AppearanceSnapshot,
     appearances: HashMap<usize, PaneAppearance>,
@@ -251,6 +253,7 @@ impl Default for ViewGrid {
             hidden: std::array::from_fn(|_| None),
             scenes: std::array::from_fn(|_| None),
             initialized: [false, true, false, false],
+            gpu_panes: None,
             preserve_original: false,
             document_appearance: AppearanceSnapshot::default(),
             appearances: HashMap::new(),
@@ -440,10 +443,27 @@ impl Workbench {
         }
     }
 
-    pub(super) fn reset_view_grid(&mut self) {
+    pub(super) fn reset_view_grid(&mut self, render: Option<&RenderState>) {
         self.activate_pane(MAIN);
         self.view_grid = ViewGrid::default();
         self.viewport.locked = false;
+        self.viewport.clear_capture_scene();
+        self.sync_gpu_panes(render, [false; 4]);
+    }
+
+    pub(super) fn sync_gpu_panes(&mut self, render: Option<&RenderState>, visible: [bool; 4]) {
+        if self.view_grid.gpu_panes != Some(visible)
+            && let Some(render) = render
+        {
+            Viewport::retain_gpu_panes(render, visible);
+            self.view_grid.gpu_panes = Some(visible);
+        }
+    }
+
+    pub(super) fn sync_single_gpu_pane(&mut self, render: Option<&RenderState>, shows_model: bool) {
+        let mut visible = [false; 4];
+        visible[self.viewport.slot()] = shows_model;
+        self.sync_gpu_panes(render, visible);
     }
 
     fn make_pane(&mut self, slot: usize, layout: ViewLayout) {
@@ -747,6 +767,7 @@ impl Workbench {
         &mut self,
         ui: &mut Ui,
         playback: Option<&CaptureSource>,
+        render: Option<&RenderState>,
     ) -> Option<ViewportCursor> {
         let rect = ui.available_rect_before_wrap();
         let (panes, bars) = arrange(
@@ -812,6 +833,15 @@ impl Workbench {
             self.view_grid.pointer = Some((slot, button));
         }
         let active = self.viewport.slot();
+        let visible = std::array::from_fn(|slot| {
+            panes[slot].is_some()
+                && if slot == active && let Some(source) = playback {
+                    source.shows_model()
+                } else {
+                    self.lookup_pane(slot).is_some_and(Viewport::shows_model)
+                }
+        });
+        self.sync_gpu_panes(render, visible);
         let owner = self.view_grid.pointer.map(|(slot, _)| slot);
         let pointing = owner.or_else(|| hover.and_then(on_pane));
         let lock = self.viewport.axis_lock;

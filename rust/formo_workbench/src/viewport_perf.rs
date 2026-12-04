@@ -1,4 +1,7 @@
 //! Opt-in offscreen measurement of the real egui viewport and WGPU render pass.
+#[path = "viewport_scale_perf.rs"]
+mod scale;
+
 use super::*;
 use serde_json::json;
 use std::{
@@ -168,6 +171,7 @@ fn measure_interaction_resources() {
         renderer.callback_resources.insert(ViewportGpus {
             format: fmt,
             panes: std::array::from_fn(|_| None),
+            shared_faces: shared_faces::DeviceFaces::default(),
         });
         let screen = egui_wgpu::ScreenDescriptor {
             size_in_pixels: size,
@@ -383,7 +387,7 @@ fn measure_dense_transform_snap() {
 #[test]
 fn picking_blocks_match_full_scan_in_perspective_and_elevation() {
     let make = || {
-        let mut raw = scene(144, 0);
+        let mut raw = scene(1_100, 0);
         // Overlapping projections force visibility checks against an intervening face.
         for (idx, tri) in raw.triangles.iter_mut().enumerate() {
             for p in &mut tri.points {
@@ -400,7 +404,7 @@ fn picking_blocks_match_full_scan_in_perspective_and_elevation() {
     let accelerated = make();
     let full = make();
     assert!(full.edge_pick_blocks.set(vec![]).is_ok());
-    assert!(full.face_pick_blocks.set(vec![]).is_ok());
+    assert!(full.face_pick_index.set(face_pick::FacePickIndex::Blocks(vec![])).is_ok());
     let rect = Rect::from_min_size(Pos2::new(20., 31.), Vec2::new(480., 320.));
     for side in [None, Some(CubeFace::Top), Some(CubeFace::Front)] {
         let mut camera = Camera::default();

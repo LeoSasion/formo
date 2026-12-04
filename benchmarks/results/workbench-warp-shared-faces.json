@@ -1,0 +1,2561 @@
+{
+  "primary_metric": "input_to_paint_callback_ms",
+  "boundary": "CPU paint callback, excluding display presentation.",
+  "scoring": "Within-process nearest-rank p95, candidate minus control per independent launch pair.",
+  "pooled": "Descriptive distribution. The independent unit is a fresh paired process launch.",
+  "production_repair_tested": false,
+  "isolation": {
+    "manifest": {
+      "fixture": {
+        "case": "shared",
+        "scale": 10000,
+        "root_objects": 10000,
+        "logical_objects": 10000,
+        "nested_placements": 0,
+        "prototypes": 1,
+        "levels": 1,
+        "expected_triangles": 20000,
+        "expected_edges": 40000,
+        "sha256": "987c21b95da8d11d9a543bf93c2d869f43f352f8aa95a5e2a7a73a0e06f885f1",
+        "bytes": 1486013
+      },
+      "kind": "desktop",
+      "adapter": "Microsoft Basic Render Driver",
+      "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+      "formo_core_source_hash": "3f45855bcff866b0",
+      "web_gpu_timestamps_requested": false,
+      "fingerprints": {
+        "base": {
+          "native": "874887e45bc8b2d147de41526227e2ee17bd3278036cd84632f0d8ec18e57bd3"
+        },
+        "prototype": {
+          "native": "874887e45bc8b2d147de41526227e2ee17bd3278036cd84632f0d8ec18e57bd3"
+        }
+      },
+      "pairs": [
+        {
+          "pair": 1,
+          "order": [
+            "base",
+            "prototype"
+          ],
+          "wire_session_response_bytes": 6666838
+        },
+        {
+          "pair": 2,
+          "order": [
+            "prototype",
+            "base"
+          ],
+          "wire_session_response_bytes": 6666838
+        },
+        {
+          "pair": 3,
+          "order": [
+            "base",
+            "prototype"
+          ],
+          "wire_session_response_bytes": 6666838
+        },
+        {
+          "pair": 4,
+          "order": [
+            "prototype",
+            "base"
+          ],
+          "wire_session_response_bytes": 6666838
+        },
+        {
+          "pair": 5,
+          "order": [
+            "base",
+            "prototype"
+          ],
+          "wire_session_response_bytes": 6666838
+        },
+        {
+          "pair": 6,
+          "order": [
+            "prototype",
+            "base"
+          ],
+          "wire_session_response_bytes": 6666838
+        }
+      ],
+      "gpu_shared_faces_probe": {
+        "base": "off",
+        "prototype": "default"
+      }
+    },
+    "run_info": {
+      "head": "dc8a40c717038ab6763b747c3a389f3d68cb1c99",
+      "condition": "same staged executable in both modes; only shared-face cache acquisition is bypassed in base trials",
+      "stage_file_sha256": {
+        "src/viewport.rs": "512727b24e71742e4d0a70e9706a05d0f7562ead4302d8f1e7b184aefb97909b",
+        "src/viewport_shared_faces.rs": "277b08bb9597d4307cfe2eecd65cb08417adf0bbb4bb1c10eaf17e0ef26303f3",
+        "src/viewport_face_pick.rs": "a098f362ff06b03d9e299c1645fc37a0fc4631a0d9cf59de55615bdd2a91b003",
+        "src/view_grid.rs": "596ab2ce48f6442872e7b83e5230f7ccef5078213213dbe82af63da541440dda",
+        "src/app.rs": "f4bec073c9b0f0e01c4b20ab7ea408a8230b1963905994a909727a6ecddca3b1",
+        "src/trace.rs": "1bf809db27430240df0b75c32db70a7713732d1e1d8a08ac4c13cf01ece33d08",
+        "Cargo.toml": "703a50e451b7e05696822359b71113be5944631f49dc02c9932e507468e7891b"
+      },
+      "launch_count_planned": 12,
+      "warm_inputs_per_launch": 120,
+      "probe_control": "FORMO_PROBE_DISABLE_GPU_SHARED_FACES set by paired runner only in base"
+    },
+    "trials": [
+      {
+        "pair": 1,
+        "order": [
+          "base",
+          "prototype"
+        ],
+        "wire_session_response_bytes": 6666838,
+        "trials": {
+          "base": {
+            "raw": "01-base/result.json",
+            "adapter": {
+              "backend": "Dx12",
+              "device": 140,
+              "device_type": "Cpu",
+              "driver": "10.0.19041.5794",
+              "name": "Microsoft Basic Render Driver",
+              "vendor": 5140
+            },
+            "pointer_inputs": 120,
+            "face_hits": 42,
+            "shared_face_prepares": 0,
+            "first_buffer_bytes": 5371336,
+            "hover_buffer_bytes": 0,
+            "app_to_first_geometry_callback_ms": 1043.9356,
+            "idle_working_set_bytes": 248934400,
+            "metrics": {
+              "input_to_paint_callback_ms": {
+                "n": 120,
+                "p50": 148.53379999999925,
+                "p95": 165.6923999999981
+              },
+              "frame_interval_ms": {
+                "n": 120,
+                "p50": 150.21340000000419,
+                "p95": 168.375399999999
+              },
+              "eframe_cpu_ms": {
+                "n": 120,
+                "p50": 3.5295039415359497,
+                "p95": 4.796087741851807
+              },
+              "paint_callback_cpu_ms": {
+                "n": 120,
+                "p50": 0.027399999999033753,
+                "p95": 0.04310000000259606
+              },
+              "prepare_cpu_ms": {
+                "n": 120,
+                "p50": 0.008900000000721775,
+                "p95": 0.01359999999840511
+              },
+              "constructor_ms": {
+                "n": 120,
+                "p50": 0.5230000000010477,
+                "p95": 1.2520000000040454
+              },
+              "face_query_ms": {
+                "n": 190,
+                "p50": 0.01209999999991851,
+                "p95": 0.030700000001161243
+              }
+            }
+          },
+          "prototype": {
+            "raw": "01-prototype/result.json",
+            "adapter": {
+              "backend": "Dx12",
+              "device": 140,
+              "device_type": "Cpu",
+              "driver": "10.0.19041.5794",
+              "name": "Microsoft Basic Render Driver",
+              "vendor": 5140
+            },
+            "pointer_inputs": 120,
+            "face_hits": 42,
+            "shared_face_prepares": 120,
+            "first_buffer_bytes": 2731648,
+            "hover_buffer_bytes": 0,
+            "app_to_first_geometry_callback_ms": 870.2092,
+            "idle_working_set_bytes": 229449728,
+            "metrics": {
+              "input_to_paint_callback_ms": {
+                "n": 120,
+                "p50": 148.10959999999977,
+                "p95": 164.48149999999805
+              },
+              "frame_interval_ms": {
+                "n": 120,
+                "p50": 149.9453999999987,
+                "p95": 167.03050000000076
+              },
+              "eframe_cpu_ms": {
+                "n": 120,
+                "p50": 3.7410110235214233,
+                "p95": 5.0965845584869385
+              },
+              "paint_callback_cpu_ms": {
+                "n": 120,
+                "p50": 0.028299999999944703,
+                "p95": 0.056299999998373096
+              },
+              "prepare_cpu_ms": {
+                "n": 120,
+                "p50": 0.008900000000721775,
+                "p95": 0.013499999997293344
+              },
+              "constructor_ms": {
+                "n": 120,
+                "p50": 0.4786999999996624,
+                "p95": 1.2767000000003463
+              },
+              "face_query_ms": {
+                "n": 190,
+                "p50": 0.011200000000826549,
+                "p95": 0.026799999999639113
+              }
+            }
+          }
+        },
+        "candidate_minus_control_p95_ms": {
+          "input_to_paint_callback_ms": -1.2109000000000378,
+          "frame_interval_ms": -1.3448999999982334,
+          "eframe_cpu_ms": 0.30049681663513184,
+          "paint_callback_cpu_ms": 0.013199999995777034,
+          "prepare_cpu_ms": -0.00010000000111176632,
+          "constructor_ms": 0.024699999996300903,
+          "face_query_ms": -0.0039000000015221303
+        }
+      },
+      {
+        "pair": 2,
+        "order": [
+          "prototype",
+          "base"
+        ],
+        "wire_session_response_bytes": 6666838,
+        "trials": {
+          "prototype": {
+            "raw": "02-prototype/result.json",
+            "adapter": {
+              "backend": "Dx12",
+              "device": 140,
+              "device_type": "Cpu",
+              "driver": "10.0.19041.5794",
+              "name": "Microsoft Basic Render Driver",
+              "vendor": 5140
+            },
+            "pointer_inputs": 120,
+            "face_hits": 42,
+            "shared_face_prepares": 120,
+            "first_buffer_bytes": 2731648,
+            "hover_buffer_bytes": 0,
+            "app_to_first_geometry_callback_ms": 883.3675000000001,
+            "idle_working_set_bytes": 230273024,
+            "metrics": {
+              "input_to_paint_callback_ms": {
+                "n": 120,
+                "p50": 148.23639999999796,
+                "p95": 149.4900000000016
+              },
+              "frame_interval_ms": {
+                "n": 120,
+                "p50": 150.0168999999987,
+                "p95": 166.8748999999989
+              },
+              "eframe_cpu_ms": {
+                "n": 120,
+                "p50": 3.4723132848739624,
+                "p95": 5.2703022956848145
+              },
+              "paint_callback_cpu_ms": {
+                "n": 120,
+                "p50": 0.02680000000327709,
+                "p95": 0.04090000000087457
+              },
+              "prepare_cpu_ms": {
+                "n": 120,
+                "p50": 0.008299999999508145,
+                "p95": 0.01389999999810243
+              },
+              "constructor_ms": {
+                "n": 120,
+                "p50": 0.513200000001234,
+                "p95": 1.2788999999993393
+              },
+              "face_query_ms": {
+                "n": 190,
+                "p50": 0.011900000001332955,
+                "p95": 0.030900000001565786
+              }
+            }
+          },
+          "base": {
+            "raw": "02-base/result.json",
+            "adapter": {
+              "backend": "Dx12",
+              "device": 140,
+              "device_type": "Cpu",
+              "driver": "10.0.19041.5794",
+              "name": "Microsoft Basic Render Driver",
+              "vendor": 5140
+            },
+            "pointer_inputs": 120,
+            "face_hits": 42,
+            "shared_face_prepares": 0,
+            "first_buffer_bytes": 5371336,
+            "hover_buffer_bytes": 0,
+            "app_to_first_geometry_callback_ms": 923.0703,
+            "idle_working_set_bytes": 238063616,
+            "metrics": {
+              "input_to_paint_callback_ms": {
+                "n": 120,
+                "p50": 148.22109999999884,
+                "p95": 149.09530000000086
+              },
+              "frame_interval_ms": {
+                "n": 120,
+                "p50": 150.0486000000019,
+                "p95": 151.1300000000001
+              },
+              "eframe_cpu_ms": {
+                "n": 120,
+                "p50": 3.53279709815979,
+                "p95": 5.014985799789429
+              },
+              "paint_callback_cpu_ms": {
+                "n": 120,
+                "p50": 0.026299999998627754,
+                "p95": 0.047599999998055864
+              },
+              "prepare_cpu_ms": {
+                "n": 120,
+                "p50": 0.008299999999508145,
+                "p95": 0.013100000000122236
+              },
+              "constructor_ms": {
+                "n": 120,
+                "p50": 0.5236999999979162,
+                "p95": 1.2955999999994674
+              },
+              "face_query_ms": {
+                "n": 190,
+                "p50": 0.01269999999931315,
+                "p95": 0.03009999999903812
+              }
+            }
+          }
+        },
+        "candidate_minus_control_p95_ms": {
+          "input_to_paint_callback_ms": 0.39470000000073924,
+          "frame_interval_ms": 15.744899999998779,
+          "eframe_cpu_ms": 0.25531649589538574,
+          "paint_callback_cpu_ms": -0.006699999997181294,
+          "prepare_cpu_ms": 0.0007999999979801942,
+          "constructor_ms": -0.016700000000128057,
+          "face_query_ms": 0.0008000000025276677
+        }
+      },
+      {
+        "pair": 3,
+        "order": [
+          "base",
+          "prototype"
+        ],
+        "wire_session_response_bytes": 6666838,
+        "trials": {
+          "base": {
+            "raw": "03-base/result.json",
+            "adapter": {
+              "backend": "Dx12",
+              "device": 140,
+              "device_type": "Cpu",
+              "driver": "10.0.19041.5794",
+              "name": "Microsoft Basic Render Driver",
+              "vendor": 5140
+            },
+            "pointer_inputs": 120,
+            "face_hits": 42,
+            "shared_face_prepares": 0,
+            "first_buffer_bytes": 5371336,
+            "hover_buffer_bytes": 0,
+            "app_to_first_geometry_callback_ms": 941.8259,
+            "idle_working_set_bytes": 237424640,
+            "metrics": {
+              "input_to_paint_callback_ms": {
+                "n": 120,
+                "p50": 148.22530000000006,
+                "p95": 148.7684999999983
+              },
+              "frame_interval_ms": {
+                "n": 120,
+                "p50": 150.09809999999925,
+                "p95": 151.20219999999972
+              },
+              "eframe_cpu_ms": {
+                "n": 120,
+                "p50": 3.5930871963500977,
+                "p95": 4.902496933937073
+              },
+              "paint_callback_cpu_ms": {
+                "n": 120,
+                "p50": 0.027299999997921987,
+                "p95": 0.04399999999805004
+              },
+              "prepare_cpu_ms": {
+                "n": 120,
+                "p50": 0.008400000000619912,
+                "p95": 0.012300000000323053
+              },
+              "constructor_ms": {
+                "n": 120,
+                "p50": 0.511900000001333,
+                "p95": 1.2708000000002357
+              },
+              "face_query_ms": {
+                "n": 190,
+                "p50": 0.011699999999109423,
+                "p95": 0.032499999999345164
+              }
+            }
+          },
+          "prototype": {
+            "raw": "03-prototype/result.json",
+            "adapter": {
+              "backend": "Dx12",
+              "device": 140,
+              "device_type": "Cpu",
+              "driver": "10.0.19041.5794",
+              "name": "Microsoft Basic Render Driver",
+              "vendor": 5140
+            },
+            "pointer_inputs": 120,
+            "face_hits": 42,
+            "shared_face_prepares": 120,
+            "first_buffer_bytes": 2731648,
+            "hover_buffer_bytes": 0,
+            "app_to_first_geometry_callback_ms": 931.8678,
+            "idle_working_set_bytes": 230809600,
+            "metrics": {
+              "input_to_paint_callback_ms": {
+                "n": 120,
+                "p50": 148.07719999999972,
+                "p95": 165.72340000000077
+              },
+              "frame_interval_ms": {
+                "n": 120,
+                "p50": 149.94860000000335,
+                "p95": 168.64300000000003
+              },
+              "eframe_cpu_ms": {
+                "n": 120,
+                "p50": 3.6871880292892456,
+                "p95": 4.892483353614807
+              },
+              "paint_callback_cpu_ms": {
+                "n": 120,
+                "p50": 0.026699999998527346,
+                "p95": 0.03900000000066939
+              },
+              "prepare_cpu_ms": {
+                "n": 120,
+                "p50": 0.008699999999407737,
+                "p95": 0.014100000000325963
+              },
+              "constructor_ms": {
+                "n": 120,
+                "p50": 0.5234000000000378,
+                "p95": 1.27639999999883
+              },
+              "face_query_ms": {
+                "n": 190,
+                "p50": 0.012799999996786937,
+                "p95": 0.03020000000105938
+              }
+            }
+          }
+        },
+        "candidate_minus_control_p95_ms": {
+          "input_to_paint_callback_ms": 16.954900000002453,
+          "frame_interval_ms": 17.44080000000031,
+          "eframe_cpu_ms": -0.010013580322265625,
+          "paint_callback_cpu_ms": -0.004999999997380655,
+          "prepare_cpu_ms": 0.0018000000000029104,
+          "constructor_ms": 0.005599999998594285,
+          "face_query_ms": -0.0022999999982857844
+        }
+      },
+      {
+        "pair": 4,
+        "order": [
+          "prototype",
+          "base"
+        ],
+        "wire_session_response_bytes": 6666838,
+        "trials": {
+          "prototype": {
+            "raw": "04-prototype/result.json",
+            "adapter": {
+              "backend": "Dx12",
+              "device": 140,
+              "device_type": "Cpu",
+              "driver": "10.0.19041.5794",
+              "name": "Microsoft Basic Render Driver",
+              "vendor": 5140
+            },
+            "pointer_inputs": 120,
+            "face_hits": 42,
+            "shared_face_prepares": 120,
+            "first_buffer_bytes": 2731648,
+            "hover_buffer_bytes": 0,
+            "app_to_first_geometry_callback_ms": 1068.2872,
+            "idle_working_set_bytes": 230330368,
+            "metrics": {
+              "input_to_paint_callback_ms": {
+                "n": 120,
+                "p50": 147.8302999999978,
+                "p95": 165.47959999999875
+              },
+              "frame_interval_ms": {
+                "n": 120,
+                "p50": 149.94640000000072,
+                "p95": 168.08069999999861
+              },
+              "eframe_cpu_ms": {
+                "n": 120,
+                "p50": 4.125818610191345,
+                "p95": 7.296711206436157
+              },
+              "paint_callback_cpu_ms": {
+                "n": 120,
+                "p50": 0.029699999999138527,
+                "p95": 0.05230000000119617
+              },
+              "prepare_cpu_ms": {
+                "n": 120,
+                "p50": 0.010600000001431908,
+                "p95": 0.015800000001036096
+              },
+              "constructor_ms": {
+                "n": 120,
+                "p50": 0.5060000000012224,
+                "p95": 1.4333999999998923
+              },
+              "face_query_ms": {
+                "n": 190,
+                "p50": 0.013199999997596024,
+                "p95": 0.03160000000207219
+              }
+            }
+          },
+          "base": {
+            "raw": "04-base/result.json",
+            "adapter": {
+              "backend": "Dx12",
+              "device": 140,
+              "device_type": "Cpu",
+              "driver": "10.0.19041.5794",
+              "name": "Microsoft Basic Render Driver",
+              "vendor": 5140
+            },
+            "pointer_inputs": 120,
+            "face_hits": 42,
+            "shared_face_prepares": 0,
+            "first_buffer_bytes": 5371336,
+            "hover_buffer_bytes": 0,
+            "app_to_first_geometry_callback_ms": 814.8246,
+            "idle_working_set_bytes": 240377856,
+            "metrics": {
+              "input_to_paint_callback_ms": {
+                "n": 120,
+                "p50": 131.34989999999925,
+                "p95": 148.75320000000102
+              },
+              "frame_interval_ms": {
+                "n": 120,
+                "p50": 133.1908999999996,
+                "p95": 150.9310999999998
+              },
+              "eframe_cpu_ms": {
+                "n": 120,
+                "p50": 3.7950128316879272,
+                "p95": 5.384892225265503
+              },
+              "paint_callback_cpu_ms": {
+                "n": 120,
+                "p50": 0.026399999998830026,
+                "p95": 0.0437999999976455
+              },
+              "prepare_cpu_ms": {
+                "n": 120,
+                "p50": 0.008700000002136221,
+                "p95": 0.014100000002144952
+              },
+              "constructor_ms": {
+                "n": 120,
+                "p50": 0.5096000000003187,
+                "p95": 1.3056999999989785
+              },
+              "face_query_ms": {
+                "n": 190,
+                "p50": 0.011900000001332955,
+                "p95": 0.030899999997927807
+              }
+            }
+          }
+        },
+        "candidate_minus_control_p95_ms": {
+          "input_to_paint_callback_ms": 16.72639999999774,
+          "frame_interval_ms": 17.149599999998827,
+          "eframe_cpu_ms": 1.9118189811706543,
+          "paint_callback_cpu_ms": 0.008500000003550667,
+          "prepare_cpu_ms": 0.001699999998891144,
+          "constructor_ms": 0.12770000000091386,
+          "face_query_ms": 0.0007000000041443855
+        }
+      },
+      {
+        "pair": 5,
+        "order": [
+          "base",
+          "prototype"
+        ],
+        "wire_session_response_bytes": 6666838,
+        "trials": {
+          "base": {
+            "raw": "05-base/result.json",
+            "adapter": {
+              "backend": "Dx12",
+              "device": 140,
+              "device_type": "Cpu",
+              "driver": "10.0.19041.5794",
+              "name": "Microsoft Basic Render Driver",
+              "vendor": 5140
+            },
+            "pointer_inputs": 120,
+            "face_hits": 42,
+            "shared_face_prepares": 0,
+            "first_buffer_bytes": 5371336,
+            "hover_buffer_bytes": 0,
+            "app_to_first_geometry_callback_ms": 858.2295,
+            "idle_working_set_bytes": 238194688,
+            "metrics": {
+              "input_to_paint_callback_ms": {
+                "n": 120,
+                "p50": 148.02999999999884,
+                "p95": 148.8129000000008
+              },
+              "frame_interval_ms": {
+                "n": 120,
+                "p50": 149.97029999999995,
+                "p95": 151.37319999999818
+              },
+              "eframe_cpu_ms": {
+                "n": 120,
+                "p50": 3.478914499282837,
+                "p95": 4.819601774215698
+              },
+              "paint_callback_cpu_ms": {
+                "n": 120,
+                "p50": 0.026600000004691537,
+                "p95": 0.0338000000010652
+              },
+              "prepare_cpu_ms": {
+                "n": 120,
+                "p50": 0.009199999998600106,
+                "p95": 0.014100000000325963
+              },
+              "constructor_ms": {
+                "n": 120,
+                "p50": 0.505300000000716,
+                "p95": 1.3033999999988737
+              },
+              "face_query_ms": {
+                "n": 190,
+                "p50": 0.011800000000221189,
+                "p95": 0.034299999999348074
+              }
+            }
+          },
+          "prototype": {
+            "raw": "05-prototype/result.json",
+            "adapter": {
+              "backend": "Dx12",
+              "device": 140,
+              "device_type": "Cpu",
+              "driver": "10.0.19041.5794",
+              "name": "Microsoft Basic Render Driver",
+              "vendor": 5140
+            },
+            "pointer_inputs": 120,
+            "face_hits": 42,
+            "shared_face_prepares": 120,
+            "first_buffer_bytes": 2731648,
+            "hover_buffer_bytes": 0,
+            "app_to_first_geometry_callback_ms": 882.4406,
+            "idle_working_set_bytes": 229928960,
+            "metrics": {
+              "input_to_paint_callback_ms": {
+                "n": 120,
+                "p50": 131.79409999999916,
+                "p95": 148.77629999999954
+              },
+              "frame_interval_ms": {
+                "n": 120,
+                "p50": 133.47839999999997,
+                "p95": 151.01440000000002
+              },
+              "eframe_cpu_ms": {
+                "n": 120,
+                "p50": 3.4780949354171753,
+                "p95": 4.565104842185974
+              },
+              "paint_callback_cpu_ms": {
+                "n": 120,
+                "p50": 0.024900000000343425,
+                "p95": 0.03440000000045984
+              },
+              "prepare_cpu_ms": {
+                "n": 120,
+                "p50": 0.008400000000619912,
+                "p95": 0.01239999999961583
+              },
+              "constructor_ms": {
+                "n": 120,
+                "p50": 0.5230999999985215,
+                "p95": 1.208200000000943
+              },
+              "face_query_ms": {
+                "n": 190,
+                "p50": 0.01239999999961583,
+                "p95": 0.030299999998533167
+              }
+            }
+          }
+        },
+        "candidate_minus_control_p95_ms": {
+          "input_to_paint_callback_ms": -0.03660000000127184,
+          "frame_interval_ms": -0.3587999999981548,
+          "eframe_cpu_ms": -0.2544969320297241,
+          "paint_callback_cpu_ms": 0.0005999999993946403,
+          "prepare_cpu_ms": -0.0017000000007101335,
+          "constructor_ms": -0.09519999999793072,
+          "face_query_ms": -0.004000000000814907
+        }
+      },
+      {
+        "pair": 6,
+        "order": [
+          "prototype",
+          "base"
+        ],
+        "wire_session_response_bytes": 6666838,
+        "trials": {
+          "prototype": {
+            "raw": "06-prototype/result.json",
+            "adapter": {
+              "backend": "Dx12",
+              "device": 140,
+              "device_type": "Cpu",
+              "driver": "10.0.19041.5794",
+              "name": "Microsoft Basic Render Driver",
+              "vendor": 5140
+            },
+            "pointer_inputs": 120,
+            "face_hits": 42,
+            "shared_face_prepares": 120,
+            "first_buffer_bytes": 2731648,
+            "hover_buffer_bytes": 0,
+            "app_to_first_geometry_callback_ms": 860.9561,
+            "idle_working_set_bytes": 229765120,
+            "metrics": {
+              "input_to_paint_callback_ms": {
+                "n": 120,
+                "p50": 148.1880000000001,
+                "p95": 148.7455000000009
+              },
+              "frame_interval_ms": {
+                "n": 120,
+                "p50": 150.01850000000013,
+                "p95": 151.28539999999884
+              },
+              "eframe_cpu_ms": {
+                "n": 120,
+                "p50": 3.5793930292129517,
+                "p95": 5.513891577720642
+              },
+              "paint_callback_cpu_ms": {
+                "n": 120,
+                "p50": 0.02570000000014261,
+                "p95": 0.04019999999945867
+              },
+              "prepare_cpu_ms": {
+                "n": 120,
+                "p50": 0.008799999999610009,
+                "p95": 0.012600000000020373
+              },
+              "constructor_ms": {
+                "n": 120,
+                "p50": 0.5046999999976833,
+                "p95": 1.2940999999991618
+              },
+              "face_query_ms": {
+                "n": 190,
+                "p50": 0.011000000000422006,
+                "p95": 0.02629999999771826
+              }
+            }
+          },
+          "base": {
+            "raw": "06-base/result.json",
+            "adapter": {
+              "backend": "Dx12",
+              "device": 140,
+              "device_type": "Cpu",
+              "driver": "10.0.19041.5794",
+              "name": "Microsoft Basic Render Driver",
+              "vendor": 5140
+            },
+            "pointer_inputs": 120,
+            "face_hits": 42,
+            "shared_face_prepares": 0,
+            "first_buffer_bytes": 5371336,
+            "hover_buffer_bytes": 0,
+            "app_to_first_geometry_callback_ms": 869.8835,
+            "idle_working_set_bytes": 238911488,
+            "metrics": {
+              "input_to_paint_callback_ms": {
+                "n": 120,
+                "p50": 148.4919,
+                "p95": 165.7585999999974
+              },
+              "frame_interval_ms": {
+                "n": 120,
+                "p50": 150.0035000000007,
+                "p95": 168.20790000000125
+              },
+              "eframe_cpu_ms": {
+                "n": 120,
+                "p50": 3.5258978605270386,
+                "p95": 4.796802997589111
+              },
+              "paint_callback_cpu_ms": {
+                "n": 120,
+                "p50": 0.025799999999435386,
+                "p95": 0.034399999999550346
+              },
+              "prepare_cpu_ms": {
+                "n": 120,
+                "p50": 0.008299999999508145,
+                "p95": 0.013299999999617285
+              },
+              "constructor_ms": {
+                "n": 120,
+                "p50": 0.4760000000005675,
+                "p95": 1.2516999999970722
+              },
+              "face_query_ms": {
+                "n": 190,
+                "p50": 0.0110000000013315,
+                "p95": 0.027299999999740976
+              }
+            }
+          }
+        },
+        "candidate_minus_control_p95_ms": {
+          "input_to_paint_callback_ms": -17.013099999996484,
+          "frame_interval_ms": -16.9225000000024,
+          "eframe_cpu_ms": 0.7170885801315308,
+          "paint_callback_cpu_ms": 0.005799999999908323,
+          "prepare_cpu_ms": -0.000699999999596912,
+          "constructor_ms": 0.042400000002089655,
+          "face_query_ms": -0.0010000000020227162
+        }
+      }
+    ],
+    "metrics": {
+      "input_to_paint_callback_ms": {
+        "paired_p50_delta_median_ms": -0.22600000000011278,
+        "paired_p50_delta_range_ms": [
+          -16.235899999999674,
+          16.480399999998554
+        ],
+        "paired_p95_delta_median_ms": 0.1790499999997337,
+        "paired_p95_delta_range_ms": [
+          -17.013099999996484,
+          16.954900000002453
+        ],
+        "paired_p95_delta_median_pct_of_control": 0.12006768312967075,
+        "pair_directions": {
+          "slower": 3,
+          "faster": 3,
+          "tied": 0
+        },
+        "paired_p95_delta_by_order_ms": {
+          "AB": [
+            -1.2109000000000378,
+            16.954900000002453,
+            -0.03660000000127184
+          ],
+          "BA": [
+            0.39470000000073924,
+            16.72639999999774,
+            -17.013099999996484
+          ]
+        },
+        "pooled_descriptive": {
+          "base": {
+            "n": 720,
+            "p50": 148.15419999999904,
+            "p95": 165.6369999999988
+          },
+          "prototype": {
+            "n": 720,
+            "p50": 148.07110000000011,
+            "p95": 164.68990000000122
+          }
+        }
+      },
+      "frame_interval_ms": {
+        "paired_p50_delta_median_ms": -0.09059999999954016,
+        "paired_p50_delta_range_ms": [
+          -16.491899999999987,
+          16.75550000000112
+        ],
+        "paired_p95_delta_median_ms": 7.693050000000312,
+        "paired_p95_delta_range_ms": [
+          -16.9225000000024,
+          17.44080000000031
+        ],
+        "paired_p95_delta_median_pct_of_control": 5.090543392155019,
+        "pair_directions": {
+          "slower": 3,
+          "faster": 3,
+          "tied": 0
+        },
+        "paired_p95_delta_by_order_ms": {
+          "AB": [
+            -1.3448999999982334,
+            17.44080000000031,
+            -0.3587999999981548
+          ],
+          "BA": [
+            15.744899999998779,
+            17.149599999998827,
+            -16.9225000000024
+          ]
+        },
+        "pooled_descriptive": {
+          "base": {
+            "n": 720,
+            "p50": 149.89129999999932,
+            "p95": 167.89630000000216
+          },
+          "prototype": {
+            "n": 720,
+            "p50": 149.9297999999999,
+            "p95": 167.5093999999999
+          }
+        }
+      },
+      "eframe_cpu_ms": {
+        "paired_p50_delta_median_ms": 0.07379800081253052,
+        "paired_p50_delta_range_ms": [
+          -0.06048381328582764,
+          0.33080577850341797
+        ],
+        "paired_p95_delta_median_ms": 0.2779066562652588,
+        "paired_p95_delta_range_ms": [
+          -0.2544969320297241,
+          1.9118189811706543
+        ],
+        "paired_p95_delta_median_pct_of_control": 5.678264097140836,
+        "pair_directions": {
+          "slower": 4,
+          "faster": 2,
+          "tied": 0
+        },
+        "paired_p95_delta_by_order_ms": {
+          "AB": [
+            0.30049681663513184,
+            -0.010013580322265625,
+            -0.2544969320297241
+          ],
+          "BA": [
+            0.25531649589538574,
+            1.9118189811706543,
+            0.7170885801315308
+          ]
+        },
+        "pooled_descriptive": {
+          "base": {
+            "n": 720,
+            "p50": 3.551691770553589,
+            "p95": 4.94009256362915
+          },
+          "prototype": {
+            "n": 720,
+            "p50": 3.6609917879104614,
+            "p95": 5.5160969495773315
+          }
+        }
+      },
+      "paint_callback_cpu_ms": {
+        "paired_p50_delta_median_ms": 0.00020000000267828,
+        "paired_p50_delta_range_ms": [
+          -0.0017000000043481123,
+          0.0033000000003085006
+        ],
+        "paired_p95_delta_median_ms": 0.0031999999996514816,
+        "paired_p95_delta_range_ms": [
+          -0.006699999997181294,
+          0.013199999995777034
+        ],
+        "paired_p95_delta_median_pct_of_control": 9.317806521690045,
+        "pair_directions": {
+          "slower": 4,
+          "faster": 2,
+          "tied": 0
+        },
+        "paired_p95_delta_by_order_ms": {
+          "AB": [
+            0.013199999995777034,
+            -0.004999999997380655,
+            0.0005999999993946403
+          ],
+          "BA": [
+            -0.006699999997181294,
+            0.008500000003550667,
+            0.005799999999908323
+          ]
+        },
+        "pooled_descriptive": {
+          "base": {
+            "n": 720,
+            "p50": 0.026699999998527346,
+            "p95": 0.04160000000047148
+          },
+          "prototype": {
+            "n": 720,
+            "p50": 0.027000000005500624,
+            "p95": 0.04520000000411528
+          }
+        }
+      },
+      "prepare_cpu_ms": {
+        "paired_p50_delta_median_ms": 0.00014999999939391273,
+        "paired_p50_delta_range_ms": [
+          -0.0007999999979801942,
+          0.0018999999992956873
+        ],
+        "paired_p95_delta_median_ms": 0.0003499999984342139,
+        "paired_p95_delta_range_ms": [
+          -0.0017000000007101335,
+          0.0018000000000029104
+        ],
+        "paired_p95_delta_median_pct_of_control": 2.6857880438121224,
+        "pair_directions": {
+          "slower": 3,
+          "faster": 3,
+          "tied": 0
+        },
+        "paired_p95_delta_by_order_ms": {
+          "AB": [
+            -0.00010000000111176632,
+            0.0018000000000029104,
+            -0.0017000000007101335
+          ],
+          "BA": [
+            0.0007999999979801942,
+            0.001699999998891144,
+            -0.000699999999596912
+          ]
+        },
+        "pooled_descriptive": {
+          "base": {
+            "n": 720,
+            "p50": 0.008599999999205465,
+            "p95": 0.013500000000931323
+          },
+          "prototype": {
+            "n": 720,
+            "p50": 0.008900000000721775,
+            "p95": 0.01420000000143773
+          }
+        }
+      },
+      "constructor_ms": {
+        "paired_p50_delta_median_ms": 0.003949999999804277,
+        "paired_p50_delta_range_ms": [
+          -0.04430000000138534,
+          0.02869999999711581
+        ],
+        "paired_p95_delta_median_ms": 0.015149999997447594,
+        "paired_p95_delta_range_ms": [
+          -0.09519999999793072,
+          0.12770000000091386
+        ],
+        "paired_p95_delta_median_pct_of_control": 1.2067553731290404,
+        "pair_directions": {
+          "slower": 4,
+          "faster": 2,
+          "tied": 0
+        },
+        "paired_p95_delta_by_order_ms": {
+          "AB": [
+            0.024699999996300903,
+            0.005599999998594285,
+            -0.09519999999793072
+          ],
+          "BA": [
+            -0.016700000000128057,
+            0.12770000000091386,
+            0.042400000002089655
+          ]
+        },
+        "pooled_descriptive": {
+          "base": {
+            "n": 720,
+            "p50": 0.5115000000005239,
+            "p95": 1.2919999999976426
+          },
+          "prototype": {
+            "n": 720,
+            "p50": 0.5156000000006316,
+            "p95": 1.3034000000043306
+          }
+        }
+      },
+      "face_query_ms": {
+        "paired_p50_delta_median_ms": 0.0002999999992425728,
+        "paired_p50_delta_range_ms": [
+          -0.0008999999990919605,
+          0.0012999999962630682
+        ],
+        "paired_p95_delta_median_ms": -0.0016500000001542503,
+        "paired_p95_delta_range_ms": [
+          -0.004000000000814907,
+          0.0008000000025276677
+        ],
+        "paired_p95_delta_median_pct_of_control": -5.369963371119397,
+        "pair_directions": {
+          "slower": 2,
+          "faster": 4,
+          "tied": 0
+        },
+        "paired_p95_delta_by_order_ms": {
+          "AB": [
+            -0.0039000000015221303,
+            -0.0022999999982857844,
+            -0.004000000000814907
+          ],
+          "BA": [
+            0.0008000000025276677,
+            0.0007000000041443855,
+            -0.0010000000020227162
+          ]
+        },
+        "pooled_descriptive": {
+          "base": {
+            "n": 1140,
+            "p50": 0.011800000001130684,
+            "p95": 0.030399999999644933
+          },
+          "prototype": {
+            "n": 1140,
+            "p50": 0.01239999999597785,
+            "p95": 0.029099999999743886
+          }
+        }
+      }
+    }
+  },
+  "surface_diagnosis": {
+    "manifest": {
+      "fixture": {
+        "case": "shared",
+        "scale": 10000,
+        "root_objects": 10000,
+        "logical_objects": 10000,
+        "nested_placements": 0,
+        "prototypes": 1,
+        "levels": 1,
+        "expected_triangles": 20000,
+        "expected_edges": 40000,
+        "sha256": "987c21b95da8d11d9a543bf93c2d869f43f352f8aa95a5e2a7a73a0e06f885f1",
+        "bytes": 1486013
+      },
+      "kind": "desktop",
+      "adapter": "Microsoft Basic Render Driver",
+      "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+      "formo_core_source_hash": "3f45855bcff866b0",
+      "web_gpu_timestamps_requested": false,
+      "fingerprints": {
+        "base": {
+          "native": "ea2734871a353cd4e7b993b5da80f9ce3f2d9d1f76e12b5fe4ca866659863f51"
+        },
+        "prototype": {
+          "native": "ea2734871a353cd4e7b993b5da80f9ce3f2d9d1f76e12b5fe4ca866659863f51"
+        }
+      },
+      "pairs": [
+        {
+          "pair": 1,
+          "order": [
+            "base",
+            "prototype"
+          ],
+          "wire_session_response_bytes": 6666838
+        },
+        {
+          "pair": 2,
+          "order": [
+            "prototype",
+            "base"
+          ],
+          "wire_session_response_bytes": 6666838
+        },
+        {
+          "pair": 3,
+          "order": [
+            "base",
+            "prototype"
+          ],
+          "wire_session_response_bytes": 6666838
+        },
+        {
+          "pair": 4,
+          "order": [
+            "prototype",
+            "base"
+          ],
+          "wire_session_response_bytes": 6666838
+        }
+      ],
+      "surface_frame_latency_probe": {
+        "base": 2,
+        "prototype": 1
+      }
+    },
+    "run_info": {
+      "condition": "Explicit max frame latency 2 vs 1; DX12 waitable object Wait for both arms",
+      "dependency": "egui-wgpu 0.33.3, wgpu 27; patched copy in temporary stage only",
+      "time_boundaries": {
+        "surface_acquire_ms": "same frame; Surface::get_current_texture",
+        "previous_queue_submit_ms": "preceding frame; Queue::submit",
+        "previous_present_ms": "preceding frame; SurfaceTexture::present"
+      },
+      "instrumented_file_sha256": {
+        "probe-deps/egui-wgpu/src/winit.rs": "cfac931f8782203c9fddabc93d051d9b5975cb829e1be12b3af0037526e0f536",
+        "rust/formo_workbench/src/trace.rs": "6dfcfe3e9dcf3049837c1312c69d6f884e7d02cc3ce4c3b91331effd96f63339",
+        "rust/formo_workbench/src/main.rs": "88afe23acf5de2187afeb8bf1c364bd19191a694334fd6f0add46f1267d126a4",
+        "rust/formo_workbench/Cargo.toml": "d6db8db6bb3ee952fbf92191746c9b88a98e23f066ffb2ea7b2e65be5ed6585c",
+        "rust/formo_workbench/Cargo.lock": "3e5b3b4073085b93ffbb08f72b0789e0fb50136e22f37221d1534a6d37a79590"
+      },
+      "executable_sha256": "ea2734871a353cd4e7b993b5da80f9ce3f2d9d1f76e12b5fe4ca866659863f51"
+    },
+    "trials": [
+      {
+        "pair": 1,
+        "order": [
+          "base",
+          "prototype"
+        ],
+        "wire_session_response_bytes": 6666838,
+        "trials": {
+          "base": {
+            "raw": "01-base/result.json",
+            "adapter": {
+              "backend": "Dx12",
+              "device": 140,
+              "device_type": "Cpu",
+              "driver": "10.0.19041.5794",
+              "name": "Microsoft Basic Render Driver",
+              "vendor": 5140
+            },
+            "pointer_inputs": 120,
+            "face_hits": 42,
+            "shared_face_prepares": 120,
+            "first_buffer_bytes": 2731648,
+            "hover_buffer_bytes": 0,
+            "app_to_first_geometry_callback_ms": 819.4119,
+            "idle_working_set_bytes": 255877120,
+            "metrics": {
+              "input_to_paint_callback_ms": {
+                "n": 120,
+                "p50": 131.55229999999938,
+                "p95": 148.70230000000083
+              },
+              "frame_interval_ms": {
+                "n": 120,
+                "p50": 133.1918000000005,
+                "p95": 151.02469999999994
+              },
+              "eframe_cpu_ms": {
+                "n": 120,
+                "p50": 3.3513903617858887,
+                "p95": 4.436686635017395
+              },
+              "paint_callback_cpu_ms": {
+                "n": 120,
+                "p50": 0.024299999999129795,
+                "p95": 0.03659999999945285
+              },
+              "prepare_cpu_ms": {
+                "n": 120,
+                "p50": 0.008399999998800922,
+                "p95": 0.010900000001129229
+              },
+              "constructor_ms": {
+                "n": 120,
+                "p50": 0.49759999999878346,
+                "p95": 1.2197000000014668
+              },
+              "face_query_ms": {
+                "n": 190,
+                "p50": 0.012000000000625732,
+                "p95": 0.029500000000552973
+              },
+              "surface_acquire_ms": {
+                "n": 120,
+                "p50": 128.98510694503784,
+                "p95": 146.30720019340515
+              },
+              "previous_queue_submit_ms": {
+                "n": 120,
+                "p50": 0.8048000163398683,
+                "p95": 1.1319000041112304
+              },
+              "previous_present_ms": {
+                "n": 120,
+                "p50": 0.07760000153211877,
+                "p95": 0.11369999992894009
+              },
+              "callback_without_surface_acquire_ms": {
+                "n": 120,
+                "p50": 2.7206047874442447,
+                "p95": 3.6664916500085383
+              }
+            }
+          },
+          "prototype": {
+            "raw": "01-prototype/result.json",
+            "adapter": {
+              "backend": "Dx12",
+              "device": 140,
+              "device_type": "Cpu",
+              "driver": "10.0.19041.5794",
+              "name": "Microsoft Basic Render Driver",
+              "vendor": 5140
+            },
+            "pointer_inputs": 120,
+            "face_hits": 42,
+            "shared_face_prepares": 120,
+            "first_buffer_bytes": 2731648,
+            "hover_buffer_bytes": 0,
+            "app_to_first_geometry_callback_ms": 832.8465,
+            "idle_working_set_bytes": 221782016,
+            "metrics": {
+              "input_to_paint_callback_ms": {
+                "n": 120,
+                "p50": 148.52249999999913,
+                "p95": 148.8083999999999
+              },
+              "frame_interval_ms": {
+                "n": 120,
+                "p50": 149.9979999999996,
+                "p95": 150.65070000000196
+              },
+              "eframe_cpu_ms": {
+                "n": 120,
+                "p50": 2.9129981994628906,
+                "p95": 3.675594925880432
+              },
+              "paint_callback_cpu_ms": {
+                "n": 120,
+                "p50": 0.02220000000033906,
+                "p95": 0.028899999997520354
+              },
+              "prepare_cpu_ms": {
+                "n": 120,
+                "p50": 0.006400000002031447,
+                "p95": 0.008300000001327135
+              },
+              "constructor_ms": {
+                "n": 120,
+                "p50": 0.47960000000057335,
+                "p95": 1.1974000000009255
+              },
+              "face_query_ms": {
+                "n": 190,
+                "p50": 0.009600000001228182,
+                "p95": 0.022800000002462184
+              },
+              "surface_acquire_ms": {
+                "n": 120,
+                "p50": 146.11560106277466,
+                "p95": 146.97879552841187
+              },
+              "previous_queue_submit_ms": {
+                "n": 120,
+                "p50": 0.6848999764770269,
+                "p95": 0.8597000269219279
+              },
+              "previous_present_ms": {
+                "n": 120,
+                "p50": 0.05450000026030466,
+                "p95": 0.09819999831961468
+              },
+              "callback_without_surface_acquire_ms": {
+                "n": 120,
+                "p50": 2.3286967655185435,
+                "p95": 3.0045938554758322
+              }
+            }
+          }
+        },
+        "candidate_minus_control_p95_ms": {
+          "input_to_paint_callback_ms": 0.10609999999905995,
+          "frame_interval_ms": -0.3739999999979773,
+          "eframe_cpu_ms": -0.7610917091369629,
+          "paint_callback_cpu_ms": -0.007700000001932494,
+          "prepare_cpu_ms": -0.002599999999802094,
+          "constructor_ms": -0.02230000000054133,
+          "face_query_ms": -0.006699999998090789,
+          "surface_acquire_ms": 0.6715953350067139,
+          "previous_queue_submit_ms": -0.27219997718930244,
+          "previous_present_ms": -0.015500001609325409,
+          "callback_without_surface_acquire_ms": -0.661897794532706
+        }
+      },
+      {
+        "pair": 2,
+        "order": [
+          "prototype",
+          "base"
+        ],
+        "wire_session_response_bytes": 6666838,
+        "trials": {
+          "prototype": {
+            "raw": "02-prototype/result.json",
+            "adapter": {
+              "backend": "Dx12",
+              "device": 140,
+              "device_type": "Cpu",
+              "driver": "10.0.19041.5794",
+              "name": "Microsoft Basic Render Driver",
+              "vendor": 5140
+            },
+            "pointer_inputs": 120,
+            "face_hits": 42,
+            "shared_face_prepares": 120,
+            "first_buffer_bytes": 2731648,
+            "hover_buffer_bytes": 0,
+            "app_to_first_geometry_callback_ms": 855.4709,
+            "idle_working_set_bytes": 222466048,
+            "metrics": {
+              "input_to_paint_callback_ms": {
+                "n": 120,
+                "p50": 165.40620000000126,
+                "p95": 165.7515999999996
+              },
+              "frame_interval_ms": {
+                "n": 120,
+                "p50": 166.72899999999936,
+                "p95": 167.34820000000036
+              },
+              "eframe_cpu_ms": {
+                "n": 120,
+                "p50": 2.810373902320862,
+                "p95": 3.7445127964019775
+              },
+              "paint_callback_cpu_ms": {
+                "n": 120,
+                "p50": 0.022799999998824205,
+                "p95": 0.025700000001961598
+              },
+              "prepare_cpu_ms": {
+                "n": 120,
+                "p50": 0.006400000000212458,
+                "p95": 0.007999999999810825
+              },
+              "constructor_ms": {
+                "n": 120,
+                "p50": 0.4918000000034226,
+                "p95": 1.2018000000007305
+              },
+              "face_query_ms": {
+                "n": 190,
+                "p50": 0.00949999999920692,
+                "p95": 0.023300000000745058
+              },
+              "surface_acquire_ms": {
+                "n": 120,
+                "p50": 162.96330094337463,
+                "p95": 163.9414131641388
+              },
+              "previous_queue_submit_ms": {
+                "n": 120,
+                "p50": 0.6744000129401684,
+                "p95": 0.8002999820746481
+              },
+              "previous_present_ms": {
+                "n": 120,
+                "p50": 0.054299998737405986,
+                "p95": 0.08969999908003956
+              },
+              "callback_without_surface_acquire_ms": {
+                "n": 120,
+                "p50": 2.2778963987348106,
+                "p95": 3.2299020769114577
+              }
+            }
+          },
+          "base": {
+            "raw": "02-base/result.json",
+            "adapter": {
+              "backend": "Dx12",
+              "device": 140,
+              "device_type": "Cpu",
+              "driver": "10.0.19041.5794",
+              "name": "Microsoft Basic Render Driver",
+              "vendor": 5140
+            },
+            "pointer_inputs": 120,
+            "face_hits": 42,
+            "shared_face_prepares": 120,
+            "first_buffer_bytes": 2731648,
+            "hover_buffer_bytes": 0,
+            "app_to_first_geometry_callback_ms": 879.9558000000001,
+            "idle_working_set_bytes": 178360320,
+            "metrics": {
+              "input_to_paint_callback_ms": {
+                "n": 120,
+                "p50": 148.32770000000164,
+                "p95": 148.8019000000004
+              },
+              "frame_interval_ms": {
+                "n": 120,
+                "p50": 150.01510000000235,
+                "p95": 150.79099999999926
+              },
+              "eframe_cpu_ms": {
+                "n": 120,
+                "p50": 3.37788462638855,
+                "p95": 4.788696765899658
+              },
+              "paint_callback_cpu_ms": {
+                "n": 120,
+                "p50": 0.02540000000044529,
+                "p95": 0.034599999999045394
+              },
+              "prepare_cpu_ms": {
+                "n": 120,
+                "p50": 0.007900000000518048,
+                "p95": 0.011099999999714782
+              },
+              "constructor_ms": {
+                "n": 120,
+                "p50": 0.5069999999977881,
+                "p95": 1.2144000000007509
+              },
+              "face_query_ms": {
+                "n": 190,
+                "p50": 0.011600000001635635,
+                "p95": 0.024400000000241562
+              },
+              "surface_acquire_ms": {
+                "n": 120,
+                "p50": 145.4857885837555,
+                "p95": 146.95480465888977
+              },
+              "previous_queue_submit_ms": {
+                "n": 120,
+                "p50": 0.763599993661046,
+                "p95": 1.1650000233203173
+              },
+              "previous_present_ms": {
+                "n": 120,
+                "p50": 0.06830000347690657,
+                "p95": 0.11220000305911526
+              },
+              "callback_without_surface_acquire_ms": {
+                "n": 120,
+                "p50": 2.7006075691224396,
+                "p95": 3.9026054370915517
+              }
+            }
+          }
+        },
+        "candidate_minus_control_p95_ms": {
+          "input_to_paint_callback_ms": 16.94969999999921,
+          "frame_interval_ms": 16.557200000001103,
+          "eframe_cpu_ms": -1.0441839694976807,
+          "paint_callback_cpu_ms": -0.008899999997083796,
+          "prepare_cpu_ms": -0.0030999999999039574,
+          "constructor_ms": -0.012600000000020373,
+          "face_query_ms": -0.0010999999994965037,
+          "surface_acquire_ms": 16.986608505249023,
+          "previous_queue_submit_ms": -0.3647000412456691,
+          "previous_present_ms": -0.0225000039790757,
+          "callback_without_surface_acquire_ms": -0.672703360180094
+        }
+      },
+      {
+        "pair": 3,
+        "order": [
+          "base",
+          "prototype"
+        ],
+        "wire_session_response_bytes": 6666838,
+        "trials": {
+          "base": {
+            "raw": "03-base/result.json",
+            "adapter": {
+              "backend": "Dx12",
+              "device": 140,
+              "device_type": "Cpu",
+              "driver": "10.0.19041.5794",
+              "name": "Microsoft Basic Render Driver",
+              "vendor": 5140
+            },
+            "pointer_inputs": 120,
+            "face_hits": 42,
+            "shared_face_prepares": 120,
+            "first_buffer_bytes": 2731648,
+            "hover_buffer_bytes": 0,
+            "app_to_first_geometry_callback_ms": 829.1377,
+            "idle_working_set_bytes": 204718080,
+            "metrics": {
+              "input_to_paint_callback_ms": {
+                "n": 120,
+                "p50": 148.2706999999973,
+                "p95": 148.79560000000492
+              },
+              "frame_interval_ms": {
+                "n": 120,
+                "p50": 149.96659999999974,
+                "p95": 151.32190000000082
+              },
+              "eframe_cpu_ms": {
+                "n": 120,
+                "p50": 3.3393055200576782,
+                "p95": 4.435688257217407
+              },
+              "paint_callback_cpu_ms": {
+                "n": 120,
+                "p50": 0.025199999998221756,
+                "p95": 0.0478000000002794
+              },
+              "prepare_cpu_ms": {
+                "n": 120,
+                "p50": 0.007999999999810825,
+                "p95": 0.012299999998504063
+              },
+              "constructor_ms": {
+                "n": 120,
+                "p50": 0.48950000000149885,
+                "p95": 1.2366000000038184
+              },
+              "face_query_ms": {
+                "n": 190,
+                "p50": 0.011800000000221189,
+                "p95": 0.025499999999738066
+              },
+              "surface_acquire_ms": {
+                "n": 120,
+                "p50": 145.42439579963684,
+                "p95": 146.94300293922424
+              },
+              "previous_queue_submit_ms": {
+                "n": 120,
+                "p50": 0.7833000272512436,
+                "p95": 1.2525999918580055
+              },
+              "previous_present_ms": {
+                "n": 120,
+                "p50": 0.06779999966965988,
+                "p95": 0.14879999798722565
+              },
+              "callback_without_surface_acquire_ms": {
+                "n": 120,
+                "p50": 2.645399343873578,
+                "p95": 3.741101139069542
+              }
+            }
+          },
+          "prototype": {
+            "raw": "03-prototype/result.json",
+            "adapter": {
+              "backend": "Dx12",
+              "device": 140,
+              "device_type": "Cpu",
+              "driver": "10.0.19041.5794",
+              "name": "Microsoft Basic Render Driver",
+              "vendor": 5140
+            },
+            "pointer_inputs": 120,
+            "face_hits": 42,
+            "shared_face_prepares": 120,
+            "first_buffer_bytes": 2731648,
+            "hover_buffer_bytes": 0,
+            "app_to_first_geometry_callback_ms": 889.9614,
+            "idle_working_set_bytes": 208965632,
+            "metrics": {
+              "input_to_paint_callback_ms": {
+                "n": 120,
+                "p50": 148.51750000000175,
+                "p95": 148.763799999997
+              },
+              "frame_interval_ms": {
+                "n": 120,
+                "p50": 149.97320000000036,
+                "p95": 150.57959999999912
+              },
+              "eframe_cpu_ms": {
+                "n": 120,
+                "p50": 2.889290452003479,
+                "p95": 3.9027035236358643
+              },
+              "paint_callback_cpu_ms": {
+                "n": 120,
+                "p50": 0.02419999999983702,
+                "p95": 0.03049999999893771
+              },
+              "prepare_cpu_ms": {
+                "n": 120,
+                "p50": 0.0068000000010215444,
+                "p95": 0.009199999998600106
+              },
+              "constructor_ms": {
+                "n": 120,
+                "p50": 0.46900000000005093,
+                "p95": 1.2579999999998108
+              },
+              "face_query_ms": {
+                "n": 190,
+                "p50": 0.010800000000017462,
+                "p95": 0.03580000000056316
+              },
+              "surface_acquire_ms": {
+                "n": 120,
+                "p50": 146.1174041032791,
+                "p95": 146.91030979156494
+              },
+              "previous_queue_submit_ms": {
+                "n": 120,
+                "p50": 0.6809000042267144,
+                "p95": 0.9401999996043742
+              },
+              "previous_present_ms": {
+                "n": 120,
+                "p50": 0.05759999839938246,
+                "p95": 0.0940000027185306
+              },
+              "callback_without_surface_acquire_ms": {
+                "n": 120,
+                "p50": 2.3629941770559526,
+                "p95": 3.273805449487554
+              }
+            }
+          }
+        },
+        "candidate_minus_control_p95_ms": {
+          "input_to_paint_callback_ms": -0.031800000007933704,
+          "frame_interval_ms": -0.7423000000017055,
+          "eframe_cpu_ms": -0.532984733581543,
+          "paint_callback_cpu_ms": -0.017300000001341687,
+          "prepare_cpu_ms": -0.0030999999999039574,
+          "constructor_ms": 0.021399999995992403,
+          "face_query_ms": 0.010300000000825094,
+          "surface_acquire_ms": -0.03269314765930176,
+          "previous_queue_submit_ms": -0.31239999225363135,
+          "previous_present_ms": -0.054799995268695056,
+          "callback_without_surface_acquire_ms": -0.46729568958198797
+        }
+      },
+      {
+        "pair": 4,
+        "order": [
+          "prototype",
+          "base"
+        ],
+        "wire_session_response_bytes": 6666838,
+        "trials": {
+          "prototype": {
+            "raw": "04-prototype/result.json",
+            "adapter": {
+              "backend": "Dx12",
+              "device": 140,
+              "device_type": "Cpu",
+              "driver": "10.0.19041.5794",
+              "name": "Microsoft Basic Render Driver",
+              "vendor": 5140
+            },
+            "pointer_inputs": 120,
+            "face_hits": 42,
+            "shared_face_prepares": 120,
+            "first_buffer_bytes": 2731648,
+            "hover_buffer_bytes": 0,
+            "app_to_first_geometry_callback_ms": 912.6599,
+            "idle_working_set_bytes": 220155904,
+            "metrics": {
+              "input_to_paint_callback_ms": {
+                "n": 120,
+                "p50": 148.56719999999768,
+                "p95": 148.80539999999928
+              },
+              "frame_interval_ms": {
+                "n": 120,
+                "p50": 149.9978000000001,
+                "p95": 150.4452000000001
+              },
+              "eframe_cpu_ms": {
+                "n": 120,
+                "p50": 2.747476100921631,
+                "p95": 3.6789923906326294
+              },
+              "paint_callback_cpu_ms": {
+                "n": 120,
+                "p50": 0.022799999998824205,
+                "p95": 0.02629999999953725
+              },
+              "prepare_cpu_ms": {
+                "n": 120,
+                "p50": 0.006299999999100692,
+                "p95": 0.008099999997284613
+              },
+              "constructor_ms": {
+                "n": 120,
+                "p50": 0.4798000000000684,
+                "p95": 1.231499999999869
+              },
+              "face_query_ms": {
+                "n": 190,
+                "p50": 0.011399999999412103,
+                "p95": 0.026799999999639113
+              },
+              "surface_acquire_ms": {
+                "n": 120,
+                "p50": 146.29049599170685,
+                "p95": 147.03071117401123
+              },
+              "previous_queue_submit_ms": {
+                "n": 120,
+                "p50": 0.658300006762147,
+                "p95": 0.8007999858818948
+              },
+              "previous_present_ms": {
+                "n": 120,
+                "p50": 0.05360000068321824,
+                "p95": 0.09159999899566174
+              },
+              "callback_without_surface_acquire_ms": {
+                "n": 120,
+                "p50": 2.231510833167704,
+                "p95": 3.0867873666766172
+              }
+            }
+          },
+          "base": {
+            "raw": "04-base/result.json",
+            "adapter": {
+              "backend": "Dx12",
+              "device": 140,
+              "device_type": "Cpu",
+              "driver": "10.0.19041.5794",
+              "name": "Microsoft Basic Render Driver",
+              "vendor": 5140
+            },
+            "pointer_inputs": 120,
+            "face_hits": 42,
+            "shared_face_prepares": 120,
+            "first_buffer_bytes": 2731648,
+            "hover_buffer_bytes": 0,
+            "app_to_first_geometry_callback_ms": 807.6545,
+            "idle_working_set_bytes": 228446208,
+            "metrics": {
+              "input_to_paint_callback_ms": {
+                "n": 120,
+                "p50": 131.52700000000004,
+                "p95": 148.737000000001
+              },
+              "frame_interval_ms": {
+                "n": 120,
+                "p50": 133.34790000000066,
+                "p95": 151.0
+              },
+              "eframe_cpu_ms": {
+                "n": 120,
+                "p50": 3.510311245918274,
+                "p95": 4.6305060386657715
+              },
+              "paint_callback_cpu_ms": {
+                "n": 120,
+                "p50": 0.025700000001961598,
+                "p95": 0.041199999999662396
+              },
+              "prepare_cpu_ms": {
+                "n": 120,
+                "p50": 0.007900000000518048,
+                "p95": 0.012500000000727596
+              },
+              "constructor_ms": {
+                "n": 120,
+                "p50": 0.5095000000037544,
+                "p95": 1.1821000000018103
+              },
+              "face_query_ms": {
+                "n": 190,
+                "p50": 0.011800000000221189,
+                "p95": 0.028800000000046566
+              },
+              "surface_acquire_ms": {
+                "n": 120,
+                "p50": 128.71520221233368,
+                "p95": 146.67800068855286
+              },
+              "previous_queue_submit_ms": {
+                "n": 120,
+                "p50": 0.8581000147387385,
+                "p95": 1.220499980263412
+              },
+              "previous_present_ms": {
+                "n": 120,
+                "p50": 0.07380000170087442,
+                "p95": 0.12040000001434237
+              },
+              "callback_without_surface_acquire_ms": {
+                "n": 120,
+                "p50": 2.8309910905845754,
+                "p95": 3.8456949520113994
+              }
+            }
+          }
+        },
+        "candidate_minus_control_p95_ms": {
+          "input_to_paint_callback_ms": 0.0683999999982916,
+          "frame_interval_ms": -0.5547999999998865,
+          "eframe_cpu_ms": -0.9515136480331421,
+          "paint_callback_cpu_ms": -0.014900000000125146,
+          "prepare_cpu_ms": -0.004400000003442983,
+          "constructor_ms": 0.049399999998058775,
+          "face_query_ms": -0.0020000000004074536,
+          "surface_acquire_ms": 0.352710485458374,
+          "previous_queue_submit_ms": -0.41969999438151717,
+          "previous_present_ms": -0.028800001018680632,
+          "callback_without_surface_acquire_ms": -0.7589075853347822
+        }
+      }
+    ],
+    "metrics": {
+      "input_to_paint_callback_ms": {
+        "paired_p50_delta_median_ms": 17.005199999998695,
+        "paired_p50_delta_range_ms": [
+          0.24680000000444124,
+          17.07849999999962
+        ],
+        "paired_p95_delta_median_ms": 0.08724999999867578,
+        "paired_p95_delta_range_ms": [
+          -0.031800000007933704,
+          16.94969999999921
+        ],
+        "paired_p95_delta_median_pct_of_control": 0.0586689117904273,
+        "pair_directions": {
+          "slower": 3,
+          "faster": 1,
+          "tied": 0
+        },
+        "paired_p95_delta_by_order_ms": {
+          "AB": [
+            0.10609999999905995,
+            -0.031800000007933704
+          ],
+          "BA": [
+            16.94969999999921,
+            0.0683999999982916
+          ]
+        },
+        "pooled_descriptive": {
+          "base": {
+            "n": 480,
+            "p50": 132.49489999999787,
+            "p95": 148.78159999999934
+          },
+          "prototype": {
+            "n": 480,
+            "p50": 148.6252999999997,
+            "p95": 165.6395999999986
+          }
+        }
+      },
+      "frame_interval_ms": {
+        "paired_p50_delta_median_ms": 16.681899999998222,
+        "paired_p50_delta_range_ms": [
+          0.006600000000617001,
+          16.80619999999908
+        ],
+        "paired_p95_delta_median_ms": -0.4643999999989319,
+        "paired_p95_delta_range_ms": [
+          -0.7423000000017055,
+          16.557200000001103
+        ],
+        "paired_p95_delta_median_pct_of_control": -0.30752941474170914,
+        "pair_directions": {
+          "slower": 1,
+          "faster": 3,
+          "tied": 0
+        },
+        "paired_p95_delta_by_order_ms": {
+          "AB": [
+            -0.3739999999979773,
+            -0.7423000000017055
+          ],
+          "BA": [
+            16.557200000001103,
+            -0.5547999999998865
+          ]
+        },
+        "pooled_descriptive": {
+          "base": {
+            "n": 480,
+            "p50": 134.21540000000095,
+            "p95": 151.02679999999964
+          },
+          "prototype": {
+            "n": 480,
+            "p50": 150.10740000000078,
+            "p95": 167.15590000000157
+          }
+        }
+      },
+      "eframe_cpu_ms": {
+        "paired_p50_delta_median_ms": -0.5087628960609436,
+        "paired_p50_delta_range_ms": [
+          -0.7628351449966431,
+          -0.43839216232299805
+        ],
+        "paired_p95_delta_median_ms": -0.8563026785850525,
+        "paired_p95_delta_range_ms": [
+          -1.0441839694976807,
+          -0.532984733581543
+        ],
+        "paired_p95_delta_median_pct_of_control": -18.851655794322674,
+        "pair_directions": {
+          "slower": 0,
+          "faster": 4,
+          "tied": 0
+        },
+        "paired_p95_delta_by_order_ms": {
+          "AB": [
+            -0.7610917091369629,
+            -0.532984733581543
+          ],
+          "BA": [
+            -1.0441839694976807,
+            -0.9515136480331421
+          ]
+        },
+        "pooled_descriptive": {
+          "base": {
+            "n": 480,
+            "p50": 3.390297293663025,
+            "p95": 4.6305060386657715
+          },
+          "prototype": {
+            "n": 480,
+            "p50": 2.8520971536636353,
+            "p95": 3.810599446296692
+          }
+        }
+      },
+      "paint_callback_cpu_ms": {
+        "paired_p50_delta_median_ms": -0.0023500000002059096,
+        "paired_p50_delta_range_ms": [
+          -0.002900000003137393,
+          -0.0009999999983847374
+        ],
+        "paired_p95_delta_median_ms": -0.011899999998604471,
+        "paired_p95_delta_range_ms": [
+          -0.017300000001341687,
+          -0.007700000001932494
+        ],
+        "paired_p95_delta_median_pct_of_control": -30.943795944585958,
+        "pair_directions": {
+          "slower": 0,
+          "faster": 4,
+          "tied": 0
+        },
+        "paired_p95_delta_by_order_ms": {
+          "AB": [
+            -0.007700000001932494,
+            -0.017300000001341687
+          ],
+          "BA": [
+            -0.008899999997083796,
+            -0.014900000000125146
+          ]
+        },
+        "pooled_descriptive": {
+          "base": {
+            "n": 480,
+            "p50": 0.025200000001859735,
+            "p95": 0.039999999999054126
+          },
+          "prototype": {
+            "n": 480,
+            "p50": 0.023000000001047738,
+            "p95": 0.02899999999863212
+          }
+        }
+      },
+      "prepare_cpu_ms": {
+        "paired_p50_delta_median_ms": -0.0015500000008614734,
+        "paired_p50_delta_range_ms": [
+          -0.001999999996769475,
+          -0.0011999999987892807
+        ],
+        "paired_p95_delta_median_ms": -0.0030999999999039574,
+        "paired_p95_delta_range_ms": [
+          -0.004400000003442983,
+          -0.002599999999802094
+        ],
+        "paired_p95_delta_median_pct_of_control": -26.565589981292515,
+        "pair_directions": {
+          "slower": 0,
+          "faster": 4,
+          "tied": 0
+        },
+        "paired_p95_delta_by_order_ms": {
+          "AB": [
+            -0.002599999999802094,
+            -0.0030999999999039574
+          ],
+          "BA": [
+            -0.0030999999999039574,
+            -0.004400000003442983
+          ]
+        },
+        "pooled_descriptive": {
+          "base": {
+            "n": 480,
+            "p50": 0.008099999999103602,
+            "p95": 0.011899999999513966
+          },
+          "prototype": {
+            "n": 480,
+            "p50": 0.006400000002031447,
+            "p95": 0.008399999998800922
+          }
+        }
+      },
+      "constructor_ms": {
+        "paired_p50_delta_median_ms": -0.019249999999829015,
+        "paired_p50_delta_range_ms": [
+          -0.029700000003686,
+          -0.015199999994365498
+        ],
+        "paired_p95_delta_median_ms": 0.004399999997986015,
+        "paired_p95_delta_range_ms": [
+          -0.02230000000054133,
+          0.049399999998058775
+        ],
+        "paired_p95_delta_median_pct_of_control": 0.3465010523829074,
+        "pair_directions": {
+          "slower": 2,
+          "faster": 2,
+          "tied": 0
+        },
+        "paired_p95_delta_by_order_ms": {
+          "AB": [
+            -0.02230000000054133,
+            0.021399999995992403
+          ],
+          "BA": [
+            -0.012600000000020373,
+            0.049399999998058775
+          ]
+        },
+        "pooled_descriptive": {
+          "base": {
+            "n": 480,
+            "p50": 0.5002999999996973,
+            "p95": 1.227600000000166
+          },
+          "prototype": {
+            "n": 480,
+            "p50": 0.48440000000027794,
+            "p95": 1.231499999999869
+          }
+        }
+      },
+      "face_query_ms": {
+        "paired_p50_delta_median_ms": -0.0015500000013162207,
+        "paired_p50_delta_range_ms": [
+          -0.0023999999993975507,
+          -0.0004000000008090865
+        ],
+        "paired_p95_delta_median_ms": -0.0015499999999519787,
+        "paired_p95_delta_range_ms": [
+          -0.006699999998090789,
+          0.010300000000825094
+        ],
+        "paired_p95_delta_median_pct_of_control": -5.726320582525661,
+        "pair_directions": {
+          "slower": 1,
+          "faster": 3,
+          "tied": 0
+        },
+        "paired_p95_delta_by_order_ms": {
+          "AB": [
+            -0.006699999998090789,
+            0.010300000000825094
+          ],
+          "BA": [
+            -0.0010999999994965037,
+            -0.0020000000004074536
+          ]
+        },
+        "pooled_descriptive": {
+          "base": {
+            "n": 760,
+            "p50": 0.011800000000221189,
+            "p95": 0.026700000002165325
+          },
+          "prototype": {
+            "n": 760,
+            "p50": 0.010599999999612919,
+            "p95": 0.026200000000244472
+          }
+        }
+      },
+      "surface_acquire_ms": {
+        "paired_p50_delta_median_ms": 17.30400323867798,
+        "paired_p50_delta_range_ms": [
+          0.693008303642273,
+          17.57529377937317
+        ],
+        "paired_p95_delta_median_ms": 0.512152910232544,
+        "paired_p95_delta_range_ms": [
+          -0.03269314765930176,
+          16.986608505249023
+        ],
+        "paired_p95_delta_median_pct_of_control": 0.3497483960424891,
+        "pair_directions": {
+          "slower": 3,
+          "faster": 1,
+          "tied": 0
+        },
+        "paired_p95_delta_by_order_ms": {
+          "AB": [
+            0.6715953350067139,
+            -0.03269314765930176
+          ],
+          "BA": [
+            16.986608505249023,
+            0.352710485458374
+          ]
+        },
+        "pooled_descriptive": {
+          "base": {
+            "n": 480,
+            "p50": 130.1078051328659,
+            "p95": 146.83139324188232
+          },
+          "prototype": {
+            "n": 480,
+            "p50": 146.42760157585144,
+            "p95": 163.47329318523407
+          }
+        }
+      },
+      "previous_queue_submit_ms": {
+        "paired_p50_delta_median_ms": -0.1111500314436853,
+        "paired_p50_delta_range_ms": [
+          -0.1998000079765916,
+          -0.08919998072087765
+        ],
+        "paired_p95_delta_median_ms": -0.33855001674965024,
+        "paired_p95_delta_range_ms": [
+          -0.41969999438151717,
+          -0.27219997718930244
+        ],
+        "paired_p95_delta_median_pct_of_control": -28.122424014223803,
+        "pair_directions": {
+          "slower": 0,
+          "faster": 4,
+          "tied": 0
+        },
+        "paired_p95_delta_by_order_ms": {
+          "AB": [
+            -0.27219997718930244,
+            -0.31239999225363135
+          ],
+          "BA": [
+            -0.3647000412456691,
+            -0.41969999438151717
+          ]
+        },
+        "pooled_descriptive": {
+          "base": {
+            "n": 480,
+            "p50": 0.8001999813131988,
+            "p95": 1.185599947348237
+          },
+          "prototype": {
+            "n": 480,
+            "p50": 0.6752000190317631,
+            "p95": 0.8406999986618757
+          }
+        }
+      },
+      "previous_present_ms": {
+        "paired_p50_delta_median_ms": -0.01710000287857838,
+        "paired_p50_delta_range_ms": [
+          -0.023100001271814108,
+          -0.010200001270277426
+        ],
+        "paired_p95_delta_median_ms": -0.025650002498878166,
+        "paired_p95_delta_range_ms": [
+          -0.054799995268695056,
+          -0.015500001609325409
+        ],
+        "paired_p95_delta_median_pct_of_control": -21.986872779724468,
+        "pair_directions": {
+          "slower": 0,
+          "faster": 4,
+          "tied": 0
+        },
+        "paired_p95_delta_by_order_ms": {
+          "AB": [
+            -0.015500001609325409,
+            -0.054799995268695056
+          ],
+          "BA": [
+            -0.0225000039790757,
+            -0.028800001018680632
+          ]
+        },
+        "pooled_descriptive": {
+          "base": {
+            "n": 480,
+            "p50": 0.07249999907799065,
+            "p95": 0.1230000052601099
+          },
+          "prototype": {
+            "n": 480,
+            "p50": 0.05500000042957254,
+            "p95": 0.0940000027185306
+          }
+        }
+      },
+      "callback_without_surface_acquire_ms": {
+        "paired_p50_delta_median_ms": -0.40730959615666507,
+        "paired_p50_delta_range_ms": [
+          -0.5994802574168716,
+          -0.2824051668176253
+        ],
+        "paired_p95_delta_median_ms": -0.6673005773564,
+        "paired_p95_delta_range_ms": [
+          -0.7589075853347822,
+          -0.46729568958198797
+        ],
+        "paired_p95_delta_median_pct_of_control": -17.64495413377945,
+        "pair_directions": {
+          "slower": 0,
+          "faster": 4,
+          "tied": 0
+        },
+        "paired_p95_delta_by_order_ms": {
+          "AB": [
+            -0.661897794532706,
+            -0.46729568958198797
+          ],
+          "BA": [
+            -0.672703360180094,
+            -0.7589075853347822
+          ]
+        },
+        "pooled_descriptive": {
+          "base": {
+            "n": 480,
+            "p50": 2.7599064090718457,
+            "p95": 3.8224054914480803
+          },
+          "prototype": {
+            "n": 480,
+            "p50": 2.302705347061419,
+            "p95": 3.2299020769114577
+          }
+        }
+      }
+    }
+  },
+  "rejected_surface_diagnosis": {
+    "manifest": {
+      "fixture": {
+        "case": "shared",
+        "scale": 10000,
+        "root_objects": 10000,
+        "logical_objects": 10000,
+        "nested_placements": 0,
+        "prototypes": 1,
+        "levels": 1,
+        "expected_triangles": 20000,
+        "expected_edges": 40000,
+        "sha256": "987c21b95da8d11d9a543bf93c2d869f43f352f8aa95a5e2a7a73a0e06f885f1",
+        "bytes": 1486013
+      },
+      "kind": "desktop",
+      "adapter": "Microsoft Basic Render Driver",
+      "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+      "formo_core_source_hash": "3f45855bcff866b0",
+      "web_gpu_timestamps_requested": false,
+      "fingerprints": {
+        "base": {
+          "native": "98e975cc669f5d2683190b56b98544aa7fa90c0ff2704c56904899602baa2cd4"
+        },
+        "prototype": {
+          "native": "98e975cc669f5d2683190b56b98544aa7fa90c0ff2704c56904899602baa2cd4"
+        }
+      },
+      "pairs": [],
+      "surface_waitable_probe": {
+        "base": "wait",
+        "prototype": "dontwait"
+      }
+    },
+    "attempts_unscored": [
+      {
+        "trial": "01-base",
+        "status": "ok",
+        "error": null,
+        "timings_from_client_log_unscored": {
+          "input_to_paint_callback_ms": {
+            "n": 120,
+            "p50": 164.29139999999825,
+            "p95": 165.72169999999824
+          },
+          "frame_interval_ms": {
+            "n": 120,
+            "p50": 166.04519999999866,
+            "p95": 168.24159999999756
+          },
+          "eframe_cpu_ms": {
+            "n": 120,
+            "p50": 3.510192036628723,
+            "p95": 4.735782742500305
+          },
+          "paint_callback_cpu_ms": {
+            "n": 120,
+            "p50": 0.02599999999983993,
+            "p95": 0.035499999999956344
+          },
+          "prepare_cpu_ms": {
+            "n": 120,
+            "p50": 0.009100000002945308,
+            "p95": 0.01300000000082946
+          },
+          "constructor_ms": {
+            "n": 120,
+            "p50": 0.49879999999757274,
+            "p95": 1.3181000000040513
+          },
+          "face_query_ms": {
+            "n": 190,
+            "p50": 0.012599999998201383,
+            "p95": 0.02570000000014261
+          },
+          "surface_acquire_ms": {
+            "n": 120,
+            "p50": 160.72000563144684,
+            "p95": 163.58470916748047
+          },
+          "previous_queue_submit_ms": {
+            "n": 120,
+            "p50": 0.8181000011973083,
+            "p95": 1.4384000096470118
+          },
+          "previous_present_ms": {
+            "n": 120,
+            "p50": 0.07719999848632142,
+            "p95": 0.12929999502375722
+          },
+          "callback_without_surface_acquire_ms": {
+            "n": 120,
+            "p50": 2.7518906967161456,
+            "p95": 4.111907344435167
+          }
+        }
+      },
+      {
+        "trial": "01-prototype",
+        "status": "not-completed",
+        "error": "desktop exited with code 3221225477. See client.log.",
+        "timings_from_client_log_unscored": {
+          "input_to_paint_callback_ms": {
+            "n": 120,
+            "p50": 2.4376000000002023,
+            "p95": 3.4809000000000196
+          },
+          "frame_interval_ms": {
+            "n": 120,
+            "p50": 4.491399999999885,
+            "p95": 7.037800000000061
+          },
+          "eframe_cpu_ms": {
+            "n": 120,
+            "p50": 2.9672998934984207,
+            "p95": 4.088500048965216
+          },
+          "paint_callback_cpu_ms": {
+            "n": 120,
+            "p50": 0.006400000000212458,
+            "p95": 0.010700000000269938
+          },
+          "prepare_cpu_ms": {
+            "n": 120,
+            "p50": 0.005000000000109139,
+            "p95": 0.008399999999710417
+          },
+          "constructor_ms": {
+            "n": 120,
+            "p50": 0.47710000000006403,
+            "p95": 1.185699999999997
+          },
+          "face_query_ms": {
+            "n": 190,
+            "p50": 0.010299999999915599,
+            "p95": 0.024699999999938882
+          },
+          "surface_acquire_ms": {
+            "n": 120,
+            "p50": 0.024599999960628338,
+            "p95": 0.04039999839733355
+          },
+          "previous_queue_submit_ms": {
+            "n": 120,
+            "p50": 1.3067000545561314,
+            "p95": 1.6874000430107117
+          },
+          "previous_present_ms": {
+            "n": 120,
+            "p50": 0.05660000169882551,
+            "p95": 0.1064000025507994
+          },
+          "callback_without_surface_acquire_ms": {
+            "n": 120,
+            "p50": 2.4174000008015355,
+            "p95": 3.4231000000777385
+          }
+        }
+      }
+    ]
+  }
+}

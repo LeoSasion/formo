@@ -1,6 +1,6 @@
 use super::{
-    Bounds, FaceOutline, Geometry, RenderScene, Viewport, ground_grid, matte_color, triangle_matte,
-    world_axes,
+    Arc, Bounds, FaceOutline, Geometry, RenderScene, Viewport, ground_grid, matte_color,
+    triangle_matte, world_axes,
 };
 use crate::api::{GroupSplice, GroupTranslation, Object};
 use glam::Vec3;
@@ -48,6 +48,47 @@ fn splice<T: Clone>(
     }
     merged.extend_from_slice(&cached[old..]);
     Ok(merged)
+}
+
+fn old_rows<T>(rows: &[T], [start, removed, _]: [usize; 3]) -> &[T] {
+    // Invalid ranges are rejected by splice before the patch is applied.
+    rows.get(start..start.saturating_add(removed))
+        .unwrap_or_default()
+}
+
+fn retain_prototypes(
+    geometry: &Geometry,
+    mesh: &RenderScene,
+    spans: &[GroupSplice],
+) -> Arc<super::placement::PrototypesByObject> {
+    let current = &geometry.shared_prototypes;
+    if current.is_empty() {
+        return Arc::clone(current);
+    }
+    let changed_triangles = spans
+        .iter()
+        .flat_map(|span| old_rows(&geometry.triangles, span.triangles))
+        .chain(&mesh.triangles)
+        .filter_map(|row| row.object.as_deref());
+    let changed_edges = spans
+        .iter()
+        .flat_map(|span| old_rows(&geometry.line_segments, span.edges))
+        .chain(&mesh.edges)
+        .filter_map(|row| row.object.as_deref());
+    let removed: HashSet<_> = changed_triangles
+        .chain(changed_edges)
+        .filter(|id| current.contains_key(*id))
+        .collect();
+    if removed.is_empty() {
+        return Arc::clone(current);
+    }
+    Arc::new(
+        current
+            .iter()
+            .filter(|(id, _)| !removed.contains(id.as_str()))
+            .map(|(id, shape)| (id.clone(), Arc::clone(shape)))
+            .collect(),
+    )
 }
 
 impl Viewport {
@@ -162,6 +203,10 @@ impl Viewport {
         spans: &[GroupSplice],
     ) -> Result<(), String> {
         let cached = &self.geometry;
+        if !mesh.placement_sources.prototypes.is_empty() {
+            return Err("Shared geometry requires a full document snapshot.".into());
+        }
+        mesh.placement_sources.prototypes = retain_prototypes(cached, mesh, spans);
         mesh.triangles = splice(
             &cached.triangles,
             std::mem::take(&mut mesh.triangles),

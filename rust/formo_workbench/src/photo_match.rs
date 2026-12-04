@@ -797,11 +797,19 @@ impl Workbench {
             });
     }
 
-    pub(super) fn photo_match_canvas(&mut self, ui: &mut Ui) -> bool {
+    pub(super) fn photo_match_canvas(
+        &mut self,
+        ui: &mut Ui,
+        render: Option<&eframe::egui_wgpu::RenderState>,
+    ) -> bool {
         if self.photo_match.draft.is_none() {
             return false;
         }
         self.solve_photo_draft(ui.ctx());
+        let shows_model = self.photo_match.draft.as_ref().is_some_and(|draft| {
+            draft.state.show_model && draft.pixels.is_some() && draft.camera.is_some()
+        });
+        self.sync_single_gpu_pane(render, shows_model);
         let draft = self.photo_match.draft.as_mut().unwrap();
         let (canvas, response) = ui.allocate_exact_size(
             ui.available_size().max(Vec2::splat(1.0)),

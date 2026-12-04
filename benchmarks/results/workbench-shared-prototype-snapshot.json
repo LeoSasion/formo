@@ -1,0 +1,758 @@
+{
+  "cohorts": {
+    "ab-10k-shared": {
+      "fixture": {
+        "case": "shared",
+        "scale": 10000,
+        "root_objects": 10000,
+        "logical_objects": 10000,
+        "nested_placements": 0,
+        "prototypes": 1,
+        "levels": 1,
+        "expected_triangles": 20000,
+        "expected_edges": 40000,
+        "sha256": "987c21b95da8d11d9a543bf93c2d869f43f352f8aa95a5e2a7a73a0e06f885f1",
+        "bytes": 1486013
+      },
+      "kind": "web",
+      "summary": {
+        "base": {
+          "app_to_first_geometry_ms": {
+            "n": 6,
+            "p50": 935.2999999970198,
+            "p95": 937.5,
+            "sum": 5604.799999982119
+          },
+          "first_geometry_clock_ms": {
+            "n": 6,
+            "p50": 1377.2999999970198,
+            "p95": 1504.6000000089407,
+            "sum": 8371.799999982119
+          },
+          "session_ready_ms_from_app": {
+            "n": 6,
+            "p50": 917.25,
+            "p95": 919.8000000119209,
+            "sum": 5497.0999999940395
+          },
+          "wire_bytes": {
+            "n": 6,
+            "p50": 15643967.0,
+            "p95": 15643967,
+            "sum": 93863802
+          },
+          "initial_drawbuffer_bytes": {
+            "n": 6,
+            "p50": 5371336.0,
+            "p95": 5371336,
+            "sum": 32228016
+          },
+          "navigation_to_body_end_ms": {
+            "n": 6,
+            "p50": 1255.8500000014901,
+            "p95": 1382.7999999970198,
+            "sum": 7638.79999999702
+          }
+        },
+        "prototype": {
+          "app_to_first_geometry_ms": {
+            "n": 6,
+            "p50": 363.1000000014901,
+            "p95": 381.70000000298023,
+            "sum": 2177.6000000089407
+          },
+          "first_geometry_clock_ms": {
+            "n": 6,
+            "p50": 807.7999999970198,
+            "p95": 825.1999999880791,
+            "sum": 4816.199999988079
+          },
+          "session_ready_ms_from_app": {
+            "n": 6,
+            "p50": 343.7500000074506,
+            "p95": 361.79999999701977,
+            "sum": 2061.600000023842
+          },
+          "wire_bytes": {
+            "n": 6,
+            "p50": 6666838.0,
+            "p95": 6666838,
+            "sum": 40001028
+          },
+          "initial_drawbuffer_bytes": {
+            "n": 6,
+            "p50": 5371336.0,
+            "p95": 5371336,
+            "sum": 32228016
+          },
+          "navigation_to_body_end_ms": {
+            "n": 6,
+            "p50": 724.0499999970198,
+            "p95": 740.8999999910593,
+            "sum": 4306.599999979138
+          }
+        }
+      },
+      "samples": {
+        "base": [
+          {
+            "app_to_first_geometry_ms": 934,
+            "first_geometry_clock_ms": 1379.699999988079,
+            "session_ready_ms_from_app": 915.7000000029802,
+            "wire_bytes": 15643967,
+            "initial_drawbuffer_bytes": 5371336,
+            "navigation_to_body_end_ms": 1253.7999999970198
+          },
+          {
+            "app_to_first_geometry_ms": 936.0999999940395,
+            "first_geometry_clock_ms": 1374.9000000059605,
+            "session_ready_ms_from_app": 918.7999999970198,
+            "wire_bytes": 15643967,
+            "initial_drawbuffer_bytes": 5371336,
+            "navigation_to_body_end_ms": 1257.9000000059605
+          },
+          {
+            "app_to_first_geometry_ms": 934.5,
+            "first_geometry_clock_ms": 1504.6000000089407,
+            "session_ready_ms_from_app": 915.3999999910593,
+            "wire_bytes": 15643967,
+            "initial_drawbuffer_bytes": 5371336,
+            "navigation_to_body_end_ms": 1382.7999999970198
+          },
+          {
+            "app_to_first_geometry_ms": 937.5,
+            "first_geometry_clock_ms": 1339.8999999910593,
+            "session_ready_ms_from_app": 919.8000000119209,
+            "wire_bytes": 15643967,
+            "initial_drawbuffer_bytes": 5371336,
+            "navigation_to_body_end_ms": 1216.3999999910593
+          },
+          {
+            "app_to_first_geometry_ms": 925.8999999910593,
+            "first_geometry_clock_ms": 1423.7999999970198,
+            "session_ready_ms_from_app": 908.2999999970198,
+            "wire_bytes": 15643967,
+            "initial_drawbuffer_bytes": 5371336,
+            "navigation_to_body_end_ms": 1301.4000000059605
+          },
+          {
+            "app_to_first_geometry_ms": 936.7999999970198,
+            "first_geometry_clock_ms": 1348.8999999910593,
+            "session_ready_ms_from_app": 919.0999999940395,
+            "wire_bytes": 15643967,
+            "initial_drawbuffer_bytes": 5371336,
+            "navigation_to_body_end_ms": 1226.5
+          }
+        ],
+        "prototype": [
+          {
+            "app_to_first_geometry_ms": 367.09999999403954,
+            "first_geometry_clock_ms": 799.5999999940395,
+            "session_ready_ms_from_app": 348,
+            "wire_bytes": 6666838,
+            "initial_drawbuffer_bytes": 5371336,
+            "navigation_to_body_end_ms": 717.7999999970198
+          },
+          {
+            "app_to_first_geometry_ms": 364,
+            "first_geometry_clock_ms": 798.2999999970198,
+            "session_ready_ms_from_app": 344.70000000298023,
+            "wire_bytes": 6666838,
+            "initial_drawbuffer_bytes": 5371336,
+            "navigation_to_body_end_ms": 708.3999999910593
+          },
+          {
+            "app_to_first_geometry_ms": 354.5,
+            "first_geometry_clock_ms": 825.1999999880791,
+            "session_ready_ms_from_app": 335.5,
+            "wire_bytes": 6666838,
+            "initial_drawbuffer_bytes": 5371336,
+            "navigation_to_body_end_ms": 740.8999999910593
+          },
+          {
+            "app_to_first_geometry_ms": 362.20000000298023,
+            "first_geometry_clock_ms": 816.5,
+            "session_ready_ms_from_app": 342.80000001192093,
+            "wire_bytes": 6666838,
+            "initial_drawbuffer_bytes": 5371336,
+            "navigation_to_body_end_ms": 731.2000000029802
+          },
+          {
+            "app_to_first_geometry_ms": 348.1000000089407,
+            "first_geometry_clock_ms": 760.6000000089407,
+            "session_ready_ms_from_app": 328.80000001192093,
+            "wire_bytes": 6666838,
+            "initial_drawbuffer_bytes": 5371336,
+            "navigation_to_body_end_ms": 678
+          },
+          {
+            "app_to_first_geometry_ms": 381.70000000298023,
+            "first_geometry_clock_ms": 816,
+            "session_ready_ms_from_app": 361.79999999701977,
+            "wire_bytes": 6666838,
+            "initial_drawbuffer_bytes": 5371336,
+            "navigation_to_body_end_ms": 730.2999999970198
+          }
+        ]
+      },
+      "fingerprints": {
+        "base": {
+          "server_sha256": "b30c3979159bc709262c0029434b2a93cd630dbe51c3f14af16ba46cb58a53f4",
+          "client_sha256": "42916225752b2630ec32fd460e558fd68400537709fe5d5203668e68b4e7e4ab"
+        },
+        "prototype": {
+          "server_sha256": "0c3ca07e06f1150102007908050094e61bf9f015e99f8cc30f910604c9a412fa",
+          "client_sha256": "d8a5d9ee10354dfc544ad330c5edec72ec48641758890736309a88fd5a7e227b"
+        }
+      }
+    },
+    "ab-100k-shared": {
+      "fixture": {
+        "case": "shared",
+        "scale": 100000,
+        "root_objects": 100000,
+        "logical_objects": 100000,
+        "nested_placements": 0,
+        "prototypes": 1,
+        "levels": 1,
+        "expected_triangles": 200000,
+        "expected_edges": 400000,
+        "sha256": "2218536c1a2d186f77494d8195f74eaa86e60735f80ad6e48e6049c1d8e267e2",
+        "bytes": 15040063
+      },
+      "kind": "web",
+      "summary": {
+        "base": {
+          "app_to_first_geometry_ms": {
+            "n": 2,
+            "p50": 10081.25000000745,
+            "p95": 10394.70000000298,
+            "sum": 20162.5000000149
+          },
+          "first_geometry_clock_ms": {
+            "n": 2,
+            "p50": 10579.800000011921,
+            "p95": 10961.800000011921,
+            "sum": 21159.600000023842
+          },
+          "session_ready_ms_from_app": {
+            "n": 2,
+            "p50": 9963.04999999702,
+            "p95": 10263.89999999106,
+            "sum": 19926.09999999404
+          },
+          "wire_bytes": {
+            "n": 2,
+            "p50": 157213435.0,
+            "p95": 157213435,
+            "sum": 314426870
+          },
+          "initial_drawbuffer_bytes": {
+            "n": 2,
+            "p50": 53611336.0,
+            "p95": 53611336,
+            "sum": 107222672
+          },
+          "navigation_to_body_end_ms": {
+            "n": 2,
+            "p50": 9695.50000000745,
+            "p95": 9992.60000000894,
+            "sum": 19391.0000000149
+          }
+        },
+        "prototype": {
+          "app_to_first_geometry_ms": {
+            "n": 2,
+            "p50": 3881.4499999955297,
+            "p95": 3923.0999999940395,
+            "sum": 7762.899999991059
+          },
+          "first_geometry_clock_ms": {
+            "n": 2,
+            "p50": 4344.499999992549,
+            "p95": 4368.0999999940395,
+            "sum": 8688.999999985099
+          },
+          "session_ready_ms_from_app": {
+            "n": 2,
+            "p50": 3759.14999999851,
+            "p95": 3796.2999999970198,
+            "sum": 7518.29999999702
+          },
+          "wire_bytes": {
+            "n": 2,
+            "p50": 66855155.0,
+            "p95": 66855155,
+            "sum": 133710310
+          },
+          "initial_drawbuffer_bytes": {
+            "n": 2,
+            "p50": 53611336.0,
+            "p95": 53611336,
+            "sum": 107222672
+          },
+          "navigation_to_body_end_ms": {
+            "n": 2,
+            "p50": 3674.4499999955297,
+            "p95": 3694.3999999910593,
+            "sum": 7348.899999991059
+          }
+        }
+      },
+      "samples": {
+        "base": [
+          {
+            "app_to_first_geometry_ms": 10394.70000000298,
+            "first_geometry_clock_ms": 10961.800000011921,
+            "session_ready_ms_from_app": 10263.89999999106,
+            "wire_bytes": 157213435,
+            "initial_drawbuffer_bytes": 53611336,
+            "navigation_to_body_end_ms": 9992.60000000894
+          },
+          {
+            "app_to_first_geometry_ms": 9767.800000011921,
+            "first_geometry_clock_ms": 10197.800000011921,
+            "session_ready_ms_from_app": 9662.20000000298,
+            "wire_bytes": 157213435,
+            "initial_drawbuffer_bytes": 53611336,
+            "navigation_to_body_end_ms": 9398.40000000596
+          }
+        ],
+        "prototype": [
+          {
+            "app_to_first_geometry_ms": 3923.0999999940395,
+            "first_geometry_clock_ms": 4368.0999999940395,
+            "session_ready_ms_from_app": 3796.2999999970198,
+            "wire_bytes": 66855155,
+            "initial_drawbuffer_bytes": 53611336,
+            "navigation_to_body_end_ms": 3694.3999999910593
+          },
+          {
+            "app_to_first_geometry_ms": 3839.7999999970198,
+            "first_geometry_clock_ms": 4320.899999991059,
+            "session_ready_ms_from_app": 3722,
+            "wire_bytes": 66855155,
+            "initial_drawbuffer_bytes": 53611336,
+            "navigation_to_body_end_ms": 3654.5
+          }
+        ]
+      },
+      "fingerprints": {
+        "base": {
+          "server_sha256": "b30c3979159bc709262c0029434b2a93cd630dbe51c3f14af16ba46cb58a53f4",
+          "client_sha256": "42916225752b2630ec32fd460e558fd68400537709fe5d5203668e68b4e7e4ab"
+        },
+        "prototype": {
+          "server_sha256": "0c3ca07e06f1150102007908050094e61bf9f015e99f8cc30f910604c9a412fa",
+          "client_sha256": "d8a5d9ee10354dfc544ad330c5edec72ec48641758890736309a88fd5a7e227b"
+        }
+      }
+    },
+    "ab-10k-distinct": {
+      "fixture": {
+        "case": "small",
+        "scale": 10000,
+        "root_objects": 10000,
+        "logical_objects": 10000,
+        "nested_placements": 0,
+        "prototypes": 0,
+        "levels": 1,
+        "expected_triangles": 20000,
+        "expected_edges": 40000,
+        "sha256": "4f27fd7f506fa8ecfe9cb62bbc872ebf0f942aa925ebf3732c5f8dd094ee3f55",
+        "bytes": 4119405
+      },
+      "kind": "web",
+      "summary": {
+        "base": {
+          "app_to_first_geometry_ms": {
+            "n": 3,
+            "p50": 2095.6000000089407,
+            "p95": 2174.0999999940395,
+            "sum": 6339.100000008941
+          },
+          "first_geometry_clock_ms": {
+            "n": 3,
+            "p50": 2592.9000000059605,
+            "p95": 2620.800000011921,
+            "sum": 7728.700000017881
+          },
+          "session_ready_ms_from_app": {
+            "n": 3,
+            "p50": 2079.1000000089407,
+            "p95": 2157.3999999910593,
+            "sum": 6289.0999999940395
+          },
+          "wire_bytes": {
+            "n": 3,
+            "p50": 13941148,
+            "p95": 13941148,
+            "sum": 41823444
+          },
+          "initial_drawbuffer_bytes": {
+            "n": 3,
+            "p50": 5371336,
+            "p95": 5371336,
+            "sum": 16114008
+          },
+          "navigation_to_body_end_ms": {
+            "n": 3,
+            "p50": 2482.300000011921,
+            "p95": 2508.300000011921,
+            "sum": 7393.800000011921
+          }
+        },
+        "prototype": {
+          "app_to_first_geometry_ms": {
+            "n": 3,
+            "p50": 2132.7000000029802,
+            "p95": 2207.7999999970198,
+            "sum": 6472.5
+          },
+          "first_geometry_clock_ms": {
+            "n": 3,
+            "p50": 2590.4000000059605,
+            "p95": 2756.7999999970198,
+            "sum": 7909.600000008941
+          },
+          "session_ready_ms_from_app": {
+            "n": 3,
+            "p50": 2115.2999999970198,
+            "p95": 2190.7999999970198,
+            "sum": 6421.0999999940395
+          },
+          "wire_bytes": {
+            "n": 3,
+            "p50": 13941148,
+            "p95": 13941148,
+            "sum": 41823444
+          },
+          "initial_drawbuffer_bytes": {
+            "n": 3,
+            "p50": 5371336,
+            "p95": 5371336,
+            "sum": 16114008
+          },
+          "navigation_to_body_end_ms": {
+            "n": 3,
+            "p50": 2479.2999999970198,
+            "p95": 2645.5999999940395,
+            "sum": 7570.5999999940395
+          }
+        }
+      },
+      "samples": {
+        "base": [
+          {
+            "app_to_first_geometry_ms": 2069.4000000059605,
+            "first_geometry_clock_ms": 2515,
+            "session_ready_ms_from_app": 2052.5999999940395,
+            "wire_bytes": 13941148,
+            "initial_drawbuffer_bytes": 5371336,
+            "navigation_to_body_end_ms": 2403.199999988079
+          },
+          {
+            "app_to_first_geometry_ms": 2174.0999999940395,
+            "first_geometry_clock_ms": 2592.9000000059605,
+            "session_ready_ms_from_app": 2157.3999999910593,
+            "wire_bytes": 13941148,
+            "initial_drawbuffer_bytes": 5371336,
+            "navigation_to_body_end_ms": 2482.300000011921
+          },
+          {
+            "app_to_first_geometry_ms": 2095.6000000089407,
+            "first_geometry_clock_ms": 2620.800000011921,
+            "session_ready_ms_from_app": 2079.1000000089407,
+            "wire_bytes": 13941148,
+            "initial_drawbuffer_bytes": 5371336,
+            "navigation_to_body_end_ms": 2508.300000011921
+          }
+        ],
+        "prototype": [
+          {
+            "app_to_first_geometry_ms": 2132.7000000029802,
+            "first_geometry_clock_ms": 2590.4000000059605,
+            "session_ready_ms_from_app": 2115.2999999970198,
+            "wire_bytes": 13941148,
+            "initial_drawbuffer_bytes": 5371336,
+            "navigation_to_body_end_ms": 2479.2999999970198
+          },
+          {
+            "app_to_first_geometry_ms": 2207.7999999970198,
+            "first_geometry_clock_ms": 2756.7999999970198,
+            "session_ready_ms_from_app": 2190.7999999970198,
+            "wire_bytes": 13941148,
+            "initial_drawbuffer_bytes": 5371336,
+            "navigation_to_body_end_ms": 2645.5999999940395
+          },
+          {
+            "app_to_first_geometry_ms": 2132,
+            "first_geometry_clock_ms": 2562.4000000059605,
+            "session_ready_ms_from_app": 2115,
+            "wire_bytes": 13941148,
+            "initial_drawbuffer_bytes": 5371336,
+            "navigation_to_body_end_ms": 2445.7000000029802
+          }
+        ]
+      },
+      "fingerprints": {
+        "base": {
+          "server_sha256": "b30c3979159bc709262c0029434b2a93cd630dbe51c3f14af16ba46cb58a53f4",
+          "client_sha256": "42916225752b2630ec32fd460e558fd68400537709fe5d5203668e68b4e7e4ab"
+        },
+        "prototype": {
+          "server_sha256": "0c3ca07e06f1150102007908050094e61bf9f015e99f8cc30f910604c9a412fa",
+          "client_sha256": "d8a5d9ee10354dfc544ad330c5edec72ec48641758890736309a88fd5a7e227b"
+        }
+      }
+    }
+  },
+  "source_sha256": {
+    "scripts/formo_workbench.py": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+    "rust/formo_workbench/src/api.rs": "65d98f849c1bab27dcc8ce1638a562ba8cdef921634c040599b9e8d4c409c883",
+    "rust/formo_workbench/src/viewport.rs": "242a7379962a0df35ed63a8397c0e108ab8ba93f6691facfe7562e6e43801093",
+    "rust/formo_workbench/src/viewport_shared_geometry.rs": "ae0db16cd54542c49ac65d681446d70a66328509aaf5ef814060373cdb786d76"
+  },
+  "baseline": {
+    "commit": "dc8a40c717038ab6763b747c3a389f3d68cb1c99",
+    "source": {
+      "rust/formo_workbench/Cargo.toml": "4ac1ccc841cf05839699a7d309348a097d320fdad63360591f59ec1515b9c193",
+      "rust/formo_workbench/Cargo.lock": "b273d27bfda44cca7d9e0dd1c551071a8f5c978a3a828f4831efc2794605bd2f",
+      "scripts/build_formo_workbench.ps1": "858bf6df26eea658f6eae9e7f5258e627f0c150c4d4156c0ab0f9117251df898",
+      "scripts/formo_workbench.py": "b30c3979159bc709262c0029434b2a93cd630dbe51c3f14af16ba46cb58a53f4",
+      "rust/formo_core/Cargo.lock": "4015a887a9b8778b89d9f097875a671ccf2284587fa69dbb7c3cab9324d46447",
+      "core/mesh.py": "572ed9b69f55c20f19aa4de8ecc4edf60b0599091ce93b2e673292782850b192",
+      "core/group.py": "ea83a0816c0a0183926cb82a4b73b51199a9413ce8ba37ff4a55688b2fd4cb23",
+      "core/history.py": "80ebb004e13f37c95ed70d399b5e3946dcb6bd6e573227ab1c66ce01b0ae82ef",
+      "core/_native.py": "a5bf1446b570f18ea0a896efbd146abf5fc22e22267e023fb529a236e395fbcd",
+      "resources/components/banco.igz": "e2cef4a883d8a93230cf6860b0095db53508ca68acdd9087692fa636b38c877f"
+    },
+    "formo_core_source_hash": "3f45855bcff866b0",
+    "formo_core_installed_pyd_sha256": "391e776a5a1e77474182bee65aeea36867be88a73cf97d960fff1472a12ce076",
+    "formo_core_wheel": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-current-core-wheel\\formo_core-0.1.0-cp310-abi3-win_amd64.whl",
+    "formo_core_wheel_sha256": "1286a1115d63292bd69975bc1f8caa54a53c897801b08b9c86efe62928377d8d",
+    "formo_core_wheel_native_sha256": "845edb8ffbd17ccb43dfc6ca50f85fe0bb5e1dbf929042396a365f0e1369687b",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-pc-windows-gnu\nrelease: 1.100.1\nLLVM version: 23.1.5",
+    "wasm_bindgen": "wasm-bindgen 0.2.130",
+    "utc": "2026-12-04T13:18:56.024604+00:00"
+  },
+  "product_smoke": {
+    "shared-1k": {
+      "requests": [
+        {
+          "method": "POST",
+          "route": "/api/session",
+          "status": 201,
+          "request_bytes": 2,
+          "response_bytes": 668660,
+          "sync": "3",
+          "translation": null
+        }
+      ],
+      "screenshot_sha256": "9f5a98ec4d88129f7cfdc7fa86d50fd63894671e469ba4f9d0923a7118369c20"
+    },
+    "pavilion-68": {
+      "requests": [
+        {
+          "method": "POST",
+          "route": "/api/session",
+          "status": 201,
+          "request_bytes": 2,
+          "response_bytes": 4575890,
+          "sync": "3",
+          "translation": null
+        }
+      ],
+      "screenshot_sha256": "24b999efcb9ad1f4ac61ff5e30245a79ad73dcce5d967e4333d040b2e62c7d9b"
+    },
+    "formo_workbench.js": "8112833c9a7c2097bfe4e669079c3b7a890490dc824cb173f34a280f3d9cc524",
+    "formo_workbench_bg.wasm": "ec9eb63982915021f16283a275d50238da390b405bcc0d40b42da48cf51af114"
+  },
+  "group_guard": {
+    "manifest": {
+      "base-groups": {
+        "server": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\formo-scene-infrastructure-scale\\prototype-pilot\\base-server.py",
+        "server_sha256": "074ead944a5d57cf3cd3d8101f78b8aa08a284766cffa45e8e663b65679918e6",
+        "native_sha256": null,
+        "wasm_sha256": "6161038190678e47d6b926e78dcdc317a51fc37303ed06bcbab172d703353610",
+        "js_sha256": "45caf1ebfb8d340679da65f65addf82fc6330eaf4c52b5231aa31bd7897e4823",
+        "index_sha256": "bfc510802b93712496b9ee6abca8d6186a91d3d7ba713798053fd969ff9267ca",
+        "fixture_sha256": "5f82273059307b6cbb415dcc52b1a754886ae4a6b95ff19948182d7fec7189e4"
+      },
+      "r1-groups": {
+        "server": "C:\\Users\\Administrator\\Documents\\ChatGPT\\rust重构sketchup\\scripts\\formo_workbench.py",
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "native_sha256": null,
+        "wasm_sha256": "2e11cb3c927a0d9c4858d7fdc51f337033b43dac87fe61469820c647c2060196",
+        "js_sha256": "f0ec47c9f7eba81f90f494d9938044fc87ebffe3eda153a804e095e50bbaca8a",
+        "index_sha256": "bfc510802b93712496b9ee6abca8d6186a91d3d7ba713798053fd969ff9267ca",
+        "fixture_sha256": "5f82273059307b6cbb415dcc52b1a754886ae4a6b95ff19948182d7fec7189e4"
+      }
+    },
+    "series_by_launch": {
+      "base-groups": {
+        "1": {
+          "release_to_confirm": [
+            35.599999994039536,
+            35.8999999910593,
+            35.400000005960464,
+            35.69999998807907,
+            35.400000005960464,
+            35.3999999910593,
+            34.70000000298023,
+            53.5
+          ],
+          "release_to_confirm_per_launch": 301.5999999791384
+        },
+        "2": {
+          "release_to_confirm": [
+            34.900000005960464,
+            35.599999994039536,
+            34.80000001192093,
+            34.70000000298023,
+            52.1000000089407,
+            35.400000005960464,
+            35.20000000298023,
+            37
+          ],
+          "release_to_confirm_per_launch": 299.70000003278255
+        },
+        "3": {
+          "release_to_confirm": [
+            34.3999999910593,
+            34.599999994039536,
+            36.70000000298023,
+            34.099999994039536,
+            34.5,
+            34.29999999701977,
+            34.5,
+            52.5
+          ],
+          "release_to_confirm_per_launch": 295.5999999791384
+        },
+        "4": {
+          "release_to_confirm": [
+            34.79999999701977,
+            35.29999999701977,
+            34.29999999701977,
+            34.5,
+            35.70000000298023,
+            34.6000000089407,
+            34.400000005960464,
+            52.29999999701977
+          ],
+          "release_to_confirm_per_launch": 295.90000000596046
+        }
+      },
+      "r1-groups": {
+        "1": {
+          "release_to_confirm": [
+            35.599999994039536,
+            52.70000000298023,
+            35.599999994039536,
+            33.79999999701977,
+            34.5,
+            36,
+            35.29999999701977,
+            35.5
+          ],
+          "release_to_confirm_per_launch": 298.99999998509884
+        },
+        "2": {
+          "release_to_confirm": [
+            34.69999998807907,
+            36.69999998807907,
+            51.599999994039536,
+            34.3999999910593,
+            35.400000005960464,
+            34.599999994039536,
+            34.70000000298023,
+            34.79999999701977
+          ],
+          "release_to_confirm_per_launch": 296.899999961257
+        },
+        "3": {
+          "release_to_confirm": [
+            50.79999999701977,
+            35.5,
+            51.70000000298023,
+            34.5,
+            34.5,
+            34.29999999701977,
+            35.70000000298023,
+            35
+          ],
+          "release_to_confirm_per_launch": 312.0
+        },
+        "4": {
+          "release_to_confirm": [
+            35.599999994039536,
+            35.20000000298023,
+            35.19999998807907,
+            34.79999999701977,
+            52.6000000089407,
+            34.5,
+            34.5,
+            34.8999999910593
+          ],
+          "release_to_confirm_per_launch": 297.2999999821186
+        }
+      }
+    },
+    "pairs": {
+      "base-groups/r1-groups": {
+        "release_to_confirm": {
+          "before": {
+            "n": 32,
+            "p50": 35.25,
+            "p95": 52.5,
+            "sum": 1192.7999999970198,
+            "min": 34.099999994039536,
+            "max": 53.5
+          },
+          "after": {
+            "n": 32,
+            "p50": 35.19999999552965,
+            "p95": 52.6000000089407,
+            "sum": 1205.1999999284744,
+            "min": 33.79999999701977,
+            "max": 52.70000000298023
+          }
+        },
+        "release_to_confirm_per_launch": {
+          "before": {
+            "n": 4,
+            "p50": 297.8000000193715,
+            "p95": 301.5999999791384,
+            "sum": 1192.7999999970198,
+            "min": 295.5999999791384,
+            "max": 301.5999999791384
+          },
+          "after": {
+            "n": 4,
+            "p50": 298.1499999836087,
+            "p95": 312.0,
+            "sum": 1205.1999999284744,
+            "min": 296.899999961257,
+            "max": 312.0
+          },
+          "paired_delta_ms": {
+            "n": 4,
+            "p50": -0.6000000089406967,
+            "p95": 16.400000020861626,
+            "sum": 12.399999931454659,
+            "min": -2.8000000715255737,
+            "max": 16.400000020861626
+          },
+          "improved_pairs": 2,
+          "total_saved_pct": -1.0395707521366315,
+          "boot_total_saved_pct_95": [
+            -3.921238646231706,
+            0.89805422675171
+          ]
+        }
+      }
+    }
+  },
+  "instances": "native max bounds error (m) 5.960464477539063e-08\nweb max bounds error (m) 5.960464477539063e-08\n"
+}

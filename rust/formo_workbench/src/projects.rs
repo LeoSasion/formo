@@ -337,9 +337,12 @@ impl Workbench {
             self.layers.clear();
             self.selected.clear();
             self.edit_path.clear();
+            self.reset_view_grid(None);
+            self.viewport.set_scene(Default::default());
             self.current_view = None;
             self.set_tool(super::Tool::Select);
             self.reset_animation_media();
+            ctx.request_repaint();
         }
     }
 

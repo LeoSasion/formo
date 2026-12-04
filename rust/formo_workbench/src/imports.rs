@@ -496,6 +496,7 @@ impl Workbench {
                                 select_result: false,
                                 line: false,
                             },
+                            None,
                         );
                         let notice = self.import_report(&imported);
                         self.imports.notice = Some((notice, ctx.input(|i| i.time) + 12.));

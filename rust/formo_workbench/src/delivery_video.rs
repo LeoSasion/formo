@@ -218,6 +218,7 @@ mod desktop {
         fn render_video_step(&mut self, ctx: &Context, video: &mut VideoExport) {
             let send = self.delivery.video_send(ctx, video.id);
             let Some(frame) = video.frames.get(video.next) else {
+                self.viewport.clear_capture_scene();
                 video.finishing = true;
                 api::fetch(
                     api::json_request(video.url("video-finish"), json!({})),
@@ -258,6 +259,7 @@ mod desktop {
 
         fn cancel_video(&mut self, video: VideoExport) {
             self.delivery.busy = false;
+            self.viewport.clear_capture_scene();
             if video.started {
                 api::fetch(
                     api::json_request(video.url("video-cancel"), json!({})),

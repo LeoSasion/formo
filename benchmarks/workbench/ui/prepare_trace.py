@@ -48,7 +48,10 @@ def instrument_protocol(app, api, group_cases=False, group_release=False):
     if not receive:
         raise RuntimeError("Expected UI handler for Snapshot")
     replace(app, receive.group(), receive.group() + '\n                    let _receive = trace::Scope::start("ui_receive_apply");')
-    apply = 'fn apply_snapshot(&mut self, snapshot: Snapshot, update: Update) {'
+    apply = re.search(r"fn apply_snapshot\([^)]*\)\s*\{", app.read_text(encoding="utf-8"))
+    if apply is None:
+        raise RuntimeError("Expected Workbench snapshot application")
+    apply = apply.group()
     replace(app, apply, apply + '\n        let _apply = trace::Scope::start("ui_apply_snapshot");')
     translation = re.search(r'fn apply_translation\([^)]*\)\s*->[^\n{]+\{', app.read_text(encoding="utf8"))
     if translation:
@@ -72,7 +75,7 @@ def instrument_adapter(main):
 ''' + run)
 
 
-def instrument_first_paint(app, viewport):
+def instrument_first_paint(app, viewport, received):
     # Enable absolute timestamps only in the separate attribution build: the
     # scored group-release and single-release probes keep their original cost.
     trace = app.with_name("trace.rs")
@@ -82,8 +85,7 @@ def instrument_first_paint(app, viewport):
     let _delivery = if matches!(&event, Event::Snapshot(..)) {
         Some(crate::app::trace::Scope::start("deliver"))
     } else { None };''')
-    replace(app, "        self.received(ctx);", '''        let _frame_work = trace::Scope::start("app_update");
-        self.received(ctx);''')
+    replace(app, received, '        let _frame_work = trace::Scope::start("app_update");\n' + received)
     prepare = '        let views: &mut ViewportGpus = resources.get_mut().expect("FORMO viewport resources");'
     replace(viewport, prepare, '''        let _prepare = crate::app::trace::Scope::start(if self.geometry.groups.len() == 68 {
             "loaded_prepare"
@@ -145,7 +147,11 @@ def main():
     legacy_initializer = "\n        let mut app = Self {"
     initializer = legacy_initializer if legacy_initializer in source else "\n        Ok(Self {"
     replace(app, initializer, initializer + "\n            trace: trace::Trace::new(cc),")
-    replace(app, "        self.received(ctx);", "        self.received(ctx);\n        self.trace_tick(ctx, _frame.info().cpu_usage);")
+    received = re.search(r"^        self\.received\(ctx[^\n]*\);$", source, re.MULTILINE)
+    if received is None:
+        raise RuntimeError("Expected Workbench::update to receive modeling replies")
+    received = received.group()
+    replace(app, received, received + "\n        self.trace_tick(ctx, _frame.info().cpu_usage);")
     signature = "fn command(&mut self, ctx: &Context, mut command: Value, update: Update) {"
     replace(app, signature, signature + '\n        if self.trace.active { self.trace.cmds.push(command["op"].as_str().unwrap_or_default().into()); }')
     if options.instances:
@@ -172,7 +178,7 @@ def main():
     if options.first_paint:
         if not protocol:
             parser.error("--first-paint requires a protocol trace")
-        instrument_first_paint(app, clone / "src/viewport.rs")
+        instrument_first_paint(app, clone / "src/viewport.rs", received)
     if options.first_upload:
         if not options.first_paint:
             parser.error("--first-upload requires --first-paint")
@@ -199,7 +205,7 @@ def instrument_viewport(app, viewport):
     }
     pub fn fit(&mut self) {""")
     code = viewport.read_text(encoding="utf-8")
-    prepare = re.search(r"        gpu\.prepare\(\s*device,\s*queue,\s*&self\.geometry,\s*&uniform,[^;]+?\);", code)
+    prepare = re.search(r"        gpu\.prepare(?:_model)?\(\s*device,\s*queue,\s*&self\.geometry,\s*&uniform,[^;]+?\);", code)
     if prepare is None:
         raise RuntimeError("Expected viewport Paint::prepare to call gpu.prepare")
     replace(viewport, prepare.group(), """        let changed = gpu.uploaded.as_ref().is_none_or(|old| !Arc::ptr_eq(old, &self.geometry));

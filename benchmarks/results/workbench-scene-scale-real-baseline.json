@@ -1,0 +1,2232 @@
+{
+  "web": [
+    {
+      "status": "ok",
+      "result_file": "runtime-web/large-1000-01-web/result.json",
+      "result_sha256": "3a7921bf8fa207c4ce63ac2bd7ce34fb42e9b0223407522dd2ff841663810e8a",
+      "fixture": {
+        "case": "large",
+        "scale": 1000,
+        "root_objects": 8,
+        "logical_objects": 8,
+        "nested_placements": 0,
+        "prototypes": 0,
+        "levels": 1,
+        "expected_triangles": 2000,
+        "expected_edges": 4000,
+        "sha256": "a61cc38c33b6af1db19f059af0dac7e2aacdd7980cbcef050b33cb183e8b490e",
+        "bytes": 355839
+      },
+      "core": {
+        "formo_core_source_hash": "3f45855bcff866b0"
+      },
+      "adapter": {
+        "vendor": "nvidia",
+        "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "architecture": "blackwell",
+        "device": "0x2bb1"
+      },
+      "geometry_counts": {
+        "roots": 8,
+        "instance_roots": 0,
+        "triangles": 2000,
+        "edges": 4000
+      },
+      "snapshot_bytes": 988826,
+      "app_to_first_geometry_ms": 161.10000000149012,
+      "cold_drawbuffer_bytes": 547336,
+      "warm_drawbuffer_bytes": 0,
+      "warm_prepare_cache_hits": 120,
+      "warm_prepare_checks": 120,
+      "timings": {
+        "eframe_cpu_ms": {
+          "max": 3.599999938160181,
+          "n": 120,
+          "p50": 1.999999862164259,
+          "p95": 2.79999990016222
+        },
+        "frame_interval_ms": {
+          "max": 31.599999994039536,
+          "n": 120,
+          "p50": 30.100000001490116,
+          "p95": 31.30000000447035
+        },
+        "constructor_ms": {
+          "max": 0.10000000149011612,
+          "n": 120,
+          "p50": 0,
+          "p95": 0.10000000149011612
+        },
+        "face_query_ms": {
+          "max": 0.10000000149011612,
+          "n": 120,
+          "p50": 0,
+          "p95": 0
+        },
+        "input_to_paint_callback_ms": {
+          "max": 3.399999998509884,
+          "n": 120,
+          "p50": 1.8000000044703484,
+          "p95": 2.7999999970197678
+        }
+      },
+      "process_peaks": {
+        "startup": {
+          "samples": 1,
+          "working_set_bytes": 562786304,
+          "dedicated_vram_bytes": 92409856,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "loaded_idle": {
+          "samples": 3,
+          "working_set_bytes": 581636096,
+          "dedicated_vram_bytes": 141807616,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "hover": {
+          "samples": 7,
+          "working_set_bytes": 594780160,
+          "dedicated_vram_bytes": 136294400,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        }
+      }
+    },
+    {
+      "status": "ok",
+      "result_file": "runtime-web/multilevel-1000-01-web/result.json",
+      "result_sha256": "e3db4e9427a46accb15bde04d6fe67a08350b1b7e4ccf2654e7db9d0dd5eb2f1",
+      "fixture": {
+        "case": "multilevel",
+        "scale": 1000,
+        "root_objects": 10,
+        "logical_objects": 1010,
+        "nested_placements": 1000,
+        "prototypes": 1,
+        "levels": 10,
+        "expected_triangles": 2000,
+        "expected_edges": 4000,
+        "sha256": "de63435bf610e8ace31bb08555997ac295e792d7fa424eea92dd0901ad7c5952",
+        "bytes": 158389
+      },
+      "core": {
+        "formo_core_source_hash": "3f45855bcff866b0"
+      },
+      "adapter": {
+        "vendor": "nvidia",
+        "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "architecture": "blackwell",
+        "device": "0x2bb1"
+      },
+      "geometry_counts": {
+        "roots": 10,
+        "instance_roots": 10,
+        "triangles": 2000,
+        "edges": 4000
+      },
+      "snapshot_bytes": 1156158,
+      "app_to_first_geometry_ms": 164.39999999850988,
+      "cold_drawbuffer_bytes": 547336,
+      "warm_drawbuffer_bytes": 0,
+      "warm_prepare_cache_hits": 120,
+      "warm_prepare_checks": 120,
+      "timings": {
+        "eframe_cpu_ms": {
+          "max": 3.499999875202775,
+          "n": 120,
+          "p50": 1.999999862164259,
+          "p95": 2.699999837204814
+        },
+        "frame_interval_ms": {
+          "max": 31.399999998509884,
+          "n": 120,
+          "p50": 16.5,
+          "p95": 31.299999997019768
+        },
+        "constructor_ms": {
+          "max": 0.20000000298023224,
+          "n": 120,
+          "p50": 0,
+          "p95": 0.10000000149011612
+        },
+        "face_query_ms": {
+          "max": 0.10000000149011612,
+          "n": 142,
+          "p50": 0,
+          "p95": 0
+        },
+        "input_to_paint_callback_ms": {
+          "max": 3.399999998509884,
+          "n": 120,
+          "p50": 1.9000000059604645,
+          "p95": 2.5
+        }
+      },
+      "process_peaks": {
+        "startup": {
+          "samples": 1,
+          "working_set_bytes": 570580992,
+          "dedicated_vram_bytes": 93212672,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "loaded_idle": {
+          "samples": 3,
+          "working_set_bytes": 579973120,
+          "dedicated_vram_bytes": 142544896,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "hover": {
+          "samples": 7,
+          "working_set_bytes": 552005632,
+          "dedicated_vram_bytes": 116826112,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        }
+      }
+    },
+    {
+      "status": "ok",
+      "result_file": "runtime-web/shared-1000-01-web/result.json",
+      "result_sha256": "77aa7529eeda58b39455299155161d96158699f339ff35d4bd78a8ec470a74da",
+      "fixture": {
+        "case": "shared",
+        "scale": 1000,
+        "root_objects": 1000,
+        "logical_objects": 1000,
+        "nested_placements": 0,
+        "prototypes": 1,
+        "levels": 1,
+        "expected_triangles": 2000,
+        "expected_edges": 4000,
+        "sha256": "943d87eb1168dc31aaff9e4e89e9c6f5f26d40516ab7fb49106b003aebb0a38f",
+        "bytes": 147449
+      },
+      "core": {
+        "formo_core_source_hash": "3f45855bcff866b0"
+      },
+      "adapter": {
+        "vendor": "nvidia",
+        "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "architecture": "blackwell",
+        "device": "0x2bb1"
+      },
+      "geometry_counts": {
+        "roots": 1000,
+        "instance_roots": 1000,
+        "triangles": 2000,
+        "edges": 4000
+      },
+      "snapshot_bytes": 1565894,
+      "app_to_first_geometry_ms": 168.40000000596046,
+      "cold_drawbuffer_bytes": 547336,
+      "warm_drawbuffer_bytes": 0,
+      "warm_prepare_cache_hits": 120,
+      "warm_prepare_checks": 120,
+      "timings": {
+        "eframe_cpu_ms": {
+          "max": 5.099999718368053,
+          "n": 120,
+          "p50": 2.099999925121665,
+          "p95": 2.899999963119626
+        },
+        "frame_interval_ms": {
+          "max": 34.399999998509884,
+          "n": 120,
+          "p50": 30.100000001490116,
+          "p95": 31.299999997019768
+        },
+        "constructor_ms": {
+          "max": 0.19999999552965164,
+          "n": 120,
+          "p50": 0,
+          "p95": 0.10000000149011612
+        },
+        "face_query_ms": {
+          "max": 0.10000000149011612,
+          "n": 189,
+          "p50": 0,
+          "p95": 0
+        },
+        "input_to_paint_callback_ms": {
+          "max": 4.899999998509884,
+          "n": 120,
+          "p50": 1.8999999985098839,
+          "p95": 2.6999999955296516
+        }
+      },
+      "process_peaks": {
+        "startup": {
+          "samples": 1,
+          "working_set_bytes": 553832448,
+          "dedicated_vram_bytes": 93802496,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "loaded_idle": {
+          "samples": 3,
+          "working_set_bytes": 582385664,
+          "dedicated_vram_bytes": 143134720,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "hover": {
+          "samples": 7,
+          "working_set_bytes": 553074688,
+          "dedicated_vram_bytes": 138129408,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "finished": {
+          "samples": 2,
+          "working_set_bytes": 554590208,
+          "dedicated_vram_bytes": 101621760,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        }
+      }
+    },
+    {
+      "status": "ok",
+      "result_file": "runtime-web/small-1000-01-web/result.json",
+      "result_sha256": "7a82ef7c5bae484482fe2bc3528fb1f3230a1702114a4ef096feeda1a0fc71e7",
+      "fixture": {
+        "case": "small",
+        "scale": 1000,
+        "root_objects": 1000,
+        "logical_objects": 1000,
+        "nested_placements": 0,
+        "prototypes": 0,
+        "levels": 1,
+        "expected_triangles": 2000,
+        "expected_edges": 4000,
+        "sha256": "842a5a88d3bac6e1fd1e69be67033cb9e44928de78a156b55eac2cb6d671f7d3",
+        "bytes": 373784
+      },
+      "core": {
+        "formo_core_source_hash": "3f45855bcff866b0"
+      },
+      "adapter": {
+        "vendor": "nvidia",
+        "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "architecture": "blackwell",
+        "device": "0x2bb1"
+      },
+      "geometry_counts": {
+        "roots": 1000,
+        "instance_roots": 0,
+        "triangles": 2000,
+        "edges": 4000
+      },
+      "snapshot_bytes": 1397622,
+      "app_to_first_geometry_ms": 208.39999999850988,
+      "cold_drawbuffer_bytes": 547336,
+      "warm_drawbuffer_bytes": 0,
+      "warm_prepare_cache_hits": 120,
+      "warm_prepare_checks": 120,
+      "timings": {
+        "eframe_cpu_ms": {
+          "max": 3.399999812245369,
+          "n": 120,
+          "p50": 1.999999862164259,
+          "p95": 2.699999837204814
+        },
+        "frame_interval_ms": {
+          "max": 31.799999997019768,
+          "n": 120,
+          "p50": 16.399999998509884,
+          "p95": 31.200000002980232
+        },
+        "constructor_ms": {
+          "max": 0.20000000298023224,
+          "n": 120,
+          "p50": 0,
+          "p95": 0.10000000149011612
+        },
+        "face_query_ms": {
+          "max": 0.10000000149011612,
+          "n": 189,
+          "p50": 0,
+          "p95": 0
+        },
+        "input_to_paint_callback_ms": {
+          "max": 3.3000000044703484,
+          "n": 120,
+          "p50": 1.8999999985098839,
+          "p95": 2.5
+        }
+      },
+      "process_peaks": {
+        "startup": {
+          "samples": 1,
+          "working_set_bytes": 557416448,
+          "dedicated_vram_bytes": 94851072,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "loaded_idle": {
+          "samples": 3,
+          "working_set_bytes": 578973696,
+          "dedicated_vram_bytes": 144158720,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "hover": {
+          "samples": 7,
+          "working_set_bytes": 550854656,
+          "dedicated_vram_bytes": 130461696,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        }
+      }
+    },
+    {
+      "status": "ok",
+      "result_file": "runtime-web/large-10000-01-web/result.json",
+      "result_sha256": "92dc0d15f83f37833ec2e067ed6ed431da0319213ce7eeef0015dee9872dc0cc",
+      "fixture": {
+        "case": "large",
+        "scale": 10000,
+        "root_objects": 8,
+        "logical_objects": 8,
+        "nested_placements": 0,
+        "prototypes": 0,
+        "levels": 1,
+        "expected_triangles": 20000,
+        "expected_edges": 40000,
+        "sha256": "ef7cfb04391afd33a7d98496ef04a570c2e6e745cc11b8fcd7754670c5d910e7",
+        "bytes": 3365529
+      },
+      "core": {
+        "formo_core_source_hash": "3f45855bcff866b0"
+      },
+      "adapter": {
+        "vendor": "nvidia",
+        "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "architecture": "blackwell",
+        "device": "0x2bb1"
+      },
+      "geometry_counts": {
+        "roots": 8,
+        "instance_roots": 0,
+        "triangles": 20000,
+        "edges": 40000
+      },
+      "snapshot_bytes": 9950404,
+      "app_to_first_geometry_ms": 482,
+      "cold_drawbuffer_bytes": 5371336,
+      "warm_drawbuffer_bytes": 0,
+      "warm_prepare_cache_hits": 120,
+      "warm_prepare_checks": 120,
+      "timings": {
+        "eframe_cpu_ms": {
+          "max": 3.499999875202775,
+          "n": 120,
+          "p50": 1.8999999156221747,
+          "p95": 2.6000000070780516
+        },
+        "frame_interval_ms": {
+          "max": 31.5,
+          "n": 120,
+          "p50": 17,
+          "p95": 31.299999997019768
+        },
+        "constructor_ms": {
+          "max": 0.10000000149011612,
+          "n": 120,
+          "p50": 0,
+          "p95": 0.10000000149011612
+        },
+        "face_query_ms": {
+          "max": 0.10000000149011612,
+          "n": 120,
+          "p50": 0,
+          "p95": 0.09999999403953552
+        },
+        "input_to_paint_callback_ms": {
+          "max": 3.4000000059604645,
+          "n": 120,
+          "p50": 1.8000000044703484,
+          "p95": 2.5
+        }
+      },
+      "process_peaks": {
+        "startup": {
+          "samples": 1,
+          "working_set_bytes": 544788480,
+          "dedicated_vram_bytes": 87085056,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "loaded_idle": {
+          "samples": 4,
+          "working_set_bytes": 572391424,
+          "dedicated_vram_bytes": 150126592,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "hover": {
+          "samples": 7,
+          "working_set_bytes": 583946240,
+          "dedicated_vram_bytes": 113623040,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "finished": {
+          "samples": 1,
+          "working_set_bytes": 584396800,
+          "dedicated_vram_bytes": 109428736,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        }
+      }
+    },
+    {
+      "status": "ok",
+      "result_file": "runtime-web/multilevel-10000-01-web/result.json",
+      "result_sha256": "db5d620acf79e1be96af537a3ffd683bfd132b777f10ac13ff21efa2c820d8e6",
+      "fixture": {
+        "case": "multilevel",
+        "scale": 10000,
+        "root_objects": 10,
+        "logical_objects": 10010,
+        "nested_placements": 10000,
+        "prototypes": 1,
+        "levels": 10,
+        "expected_triangles": 20000,
+        "expected_edges": 40000,
+        "sha256": "bb91de375528095cab798f01d09d4c459e6b6edba959bbe2d58c981a1d1307f8",
+        "bytes": 1571170
+      },
+      "core": {
+        "formo_core_source_hash": "3f45855bcff866b0"
+      },
+      "adapter": {
+        "vendor": "nvidia",
+        "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "architecture": "blackwell",
+        "device": "0x2bb1"
+      },
+      "geometry_counts": {
+        "roots": 10,
+        "instance_roots": 10,
+        "triangles": 20000,
+        "edges": 40000
+      },
+      "snapshot_bytes": 11539339,
+      "app_to_first_geometry_ms": 440,
+      "cold_drawbuffer_bytes": 5371336,
+      "warm_drawbuffer_bytes": 0,
+      "warm_prepare_cache_hits": 120,
+      "warm_prepare_checks": 120,
+      "timings": {
+        "eframe_cpu_ms": {
+          "max": 3.999999724328518,
+          "n": 120,
+          "p50": 2.199999988079071,
+          "p95": 3.000000026077032
+        },
+        "frame_interval_ms": {
+          "max": 66.39999999850988,
+          "n": 120,
+          "p50": 16.099999994039536,
+          "p95": 31.100000001490116
+        },
+        "constructor_ms": {
+          "max": 0.3999999985098839,
+          "n": 120,
+          "p50": 0.09999999403953552,
+          "p95": 0.20000000298023224
+        },
+        "face_query_ms": {
+          "max": 0.10000000149011612,
+          "n": 314,
+          "p50": 0,
+          "p95": 0.10000000149011612
+        },
+        "input_to_paint_callback_ms": {
+          "max": 3.7999999970197678,
+          "n": 120,
+          "p50": 2.100000001490116,
+          "p95": 2.7999999970197678
+        }
+      },
+      "process_peaks": {
+        "startup": {
+          "samples": 1,
+          "working_set_bytes": 546983936,
+          "dedicated_vram_bytes": 93835264,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "loaded_idle": {
+          "samples": 4,
+          "working_set_bytes": 575623168,
+          "dedicated_vram_bytes": 151502848,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "hover": {
+          "samples": 6,
+          "working_set_bytes": 579395584,
+          "dedicated_vram_bytes": 110804992,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "finished": {
+          "samples": 1,
+          "working_set_bytes": 227328000,
+          "dedicated_vram_bytes": null,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        }
+      }
+    },
+    {
+      "status": "ok",
+      "result_file": "runtime-web/shared-10000-01-web/result.json",
+      "result_sha256": "598f73cd5af46e48f1d54fc249c22e6f06a672168f2ac66acc91b48e2fd9b5b1",
+      "fixture": {
+        "case": "shared",
+        "scale": 10000,
+        "root_objects": 10000,
+        "logical_objects": 10000,
+        "nested_placements": 0,
+        "prototypes": 1,
+        "levels": 1,
+        "expected_triangles": 20000,
+        "expected_edges": 40000,
+        "sha256": "987c21b95da8d11d9a543bf93c2d869f43f352f8aa95a5e2a7a73a0e06f885f1",
+        "bytes": 1486013
+      },
+      "core": {
+        "formo_core_source_hash": "3f45855bcff866b0"
+      },
+      "adapter": {
+        "vendor": "nvidia",
+        "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "architecture": "blackwell",
+        "device": "0x2bb1"
+      },
+      "geometry_counts": {
+        "roots": 10000,
+        "instance_roots": 10000,
+        "triangles": 20000,
+        "edges": 40000
+      },
+      "snapshot_bytes": 15643972,
+      "app_to_first_geometry_ms": 965.6000000014901,
+      "cold_drawbuffer_bytes": 5371336,
+      "warm_drawbuffer_bytes": 0,
+      "warm_prepare_cache_hits": 120,
+      "warm_prepare_checks": 120,
+      "timings": {
+        "eframe_cpu_ms": {
+          "max": 3.499999875202775,
+          "n": 120,
+          "p50": 1.999999862164259,
+          "p95": 2.699999837204814
+        },
+        "frame_interval_ms": {
+          "max": 31.5,
+          "n": 120,
+          "p50": 30.30000000447035,
+          "p95": 31.200000002980232
+        },
+        "constructor_ms": {
+          "max": 0.30000000447034836,
+          "n": 120,
+          "p50": 0.09999999403953552,
+          "p95": 0.20000000298023224
+        },
+        "face_query_ms": {
+          "max": 0.10000000149011612,
+          "n": 190,
+          "p50": 0,
+          "p95": 0.10000000149011612
+        },
+        "input_to_paint_callback_ms": {
+          "max": 3.2999999970197678,
+          "n": 120,
+          "p50": 1.8999999985098839,
+          "p95": 2.5
+        }
+      },
+      "process_peaks": {
+        "startup": {
+          "samples": 2,
+          "working_set_bytes": 567111680,
+          "dedicated_vram_bytes": 142249984,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "loaded_idle": {
+          "samples": 4,
+          "working_set_bytes": 610033664,
+          "dedicated_vram_bytes": 150904832,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "hover": {
+          "samples": 7,
+          "working_set_bytes": 618999808,
+          "dedicated_vram_bytes": 110206976,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "finished": {
+          "samples": 2,
+          "working_set_bytes": 619925504,
+          "dedicated_vram_bytes": 110206976,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        }
+      }
+    },
+    {
+      "status": "ok",
+      "result_file": "runtime-web/small-10000-01-web/result.json",
+      "result_sha256": "80025ec50fd2e84716d470c316bfe6c441bdbce302ba3c4fb6a3a32a9add44c9",
+      "fixture": {
+        "case": "small",
+        "scale": 10000,
+        "root_objects": 10000,
+        "logical_objects": 10000,
+        "nested_placements": 0,
+        "prototypes": 0,
+        "levels": 1,
+        "expected_triangles": 20000,
+        "expected_edges": 40000,
+        "sha256": "4f27fd7f506fa8ecfe9cb62bbc872ebf0f942aa925ebf3732c5f8dd094ee3f55",
+        "bytes": 4119405
+      },
+      "core": {
+        "formo_core_source_hash": "3f45855bcff866b0"
+      },
+      "adapter": {
+        "vendor": "nvidia",
+        "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "architecture": "blackwell",
+        "device": "0x2bb1"
+      },
+      "geometry_counts": {
+        "roots": 10000,
+        "instance_roots": 0,
+        "triangles": 20000,
+        "edges": 40000
+      },
+      "snapshot_bytes": 13941152,
+      "app_to_first_geometry_ms": 2313.10000000149,
+      "cold_drawbuffer_bytes": 5371336,
+      "warm_drawbuffer_bytes": 0,
+      "warm_prepare_cache_hits": 120,
+      "warm_prepare_checks": 120,
+      "timings": {
+        "eframe_cpu_ms": {
+          "max": 4.100000020116568,
+          "n": 120,
+          "p50": 1.6999999061226845,
+          "p95": 2.3999998811632395
+        },
+        "frame_interval_ms": {
+          "max": 31.69999999552965,
+          "n": 120,
+          "p50": 30.200000002980232,
+          "p95": 31.299999997019768
+        },
+        "constructor_ms": {
+          "max": 0.30000000447034836,
+          "n": 120,
+          "p50": 0.09999999403953552,
+          "p95": 0.20000000298023224
+        },
+        "face_query_ms": {
+          "max": 0.10000000149011612,
+          "n": 190,
+          "p50": 0,
+          "p95": 0.10000000149011612
+        },
+        "input_to_paint_callback_ms": {
+          "max": 3.7999999970197678,
+          "n": 120,
+          "p50": 1.6000000014901161,
+          "p95": 2.2000000029802322
+        }
+      },
+      "process_peaks": {
+        "startup": {
+          "samples": 5,
+          "working_set_bytes": 575717376,
+          "dedicated_vram_bytes": 130584576,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "loaded_idle": {
+          "samples": 4,
+          "working_set_bytes": 606490624,
+          "dedicated_vram_bytes": 98607104,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "hover": {
+          "samples": 7,
+          "working_set_bytes": 619077632,
+          "dedicated_vram_bytes": 98607104,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        }
+      }
+    },
+    {
+      "status": "ok",
+      "result_file": "runtime-web-100k-rest/large-100000-01-web/result.json",
+      "result_sha256": "7f4a1aa86aad7662026dbb99d7b1edceaebcb99a64228804e47a77e0d085f0c9",
+      "fixture": {
+        "case": "large",
+        "scale": 100000,
+        "root_objects": 8,
+        "logical_objects": 8,
+        "nested_placements": 0,
+        "prototypes": 0,
+        "levels": 1,
+        "expected_triangles": 200000,
+        "expected_edges": 400000,
+        "sha256": "373c1d2acd02bf17854467cfd5a7c32f5d3a7369702847451db746b3d4bc41d4",
+        "bytes": 34538391
+      },
+      "core": {
+        "formo_core_source_hash": "3f45855bcff866b0"
+      },
+      "adapter": {
+        "vendor": "nvidia",
+        "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "architecture": "blackwell",
+        "device": "0x2bb1"
+      },
+      "geometry_counts": {
+        "roots": 8,
+        "instance_roots": 0,
+        "triangles": 200000,
+        "edges": 400000
+      },
+      "snapshot_bytes": 98985608,
+      "app_to_first_geometry_ms": 4700.5,
+      "cold_drawbuffer_bytes": 53611336,
+      "warm_drawbuffer_bytes": 0,
+      "warm_prepare_cache_hits": 120,
+      "warm_prepare_checks": 120,
+      "timings": {
+        "eframe_cpu_ms": {
+          "max": 2.899999963119626,
+          "n": 120,
+          "p50": 1.6999999061226845,
+          "p95": 2.300000051036477
+        },
+        "frame_interval_ms": {
+          "max": 31.599999994039536,
+          "n": 120,
+          "p50": 30.099999994039536,
+          "p95": 31.100000008940697
+        },
+        "constructor_ms": {
+          "max": 0.3999999910593033,
+          "n": 120,
+          "p50": 0.10000000894069672,
+          "p95": 0.20000000298023224
+        },
+        "face_query_ms": {
+          "max": 0.29999999701976776,
+          "n": 120,
+          "p50": 0.09999999403953552,
+          "p95": 0.20000000298023224
+        },
+        "input_to_paint_callback_ms": {
+          "max": 2.699999988079071,
+          "n": 120,
+          "p50": 1.5999999940395355,
+          "p95": 2.199999988079071
+        }
+      },
+      "process_peaks": {
+        "startup": {
+          "samples": 10,
+          "working_set_bytes": 855412736,
+          "dedicated_vram_bytes": 142249984,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "loaded_idle": {
+          "samples": 4,
+          "working_set_bytes": 1008615424,
+          "dedicated_vram_bytes": 155557888,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "hover": {
+          "samples": 6,
+          "working_set_bytes": 1019142144,
+          "dedicated_vram_bytes": 155557888,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "finished": {
+          "samples": 2,
+          "working_set_bytes": 992886784,
+          "dedicated_vram_bytes": 155557888,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        }
+      }
+    },
+    {
+      "status": "ok",
+      "result_file": "runtime-web-100k-rest/multilevel-100000-01-web/result.json",
+      "result_sha256": "6108284ffb741fdd7d99a5e442b01aaf31eba3d4470d45851357716b5d08a568",
+      "fixture": {
+        "case": "multilevel",
+        "scale": 100000,
+        "root_objects": 10,
+        "logical_objects": 100010,
+        "nested_placements": 100000,
+        "prototypes": 1,
+        "levels": 10,
+        "expected_triangles": 200000,
+        "expected_edges": 400000,
+        "sha256": "415592ecb1557adb4bf7b4f2000b512497db23a74c7d50cff22c52bdc7b94742",
+        "bytes": 15838811
+      },
+      "core": {
+        "formo_core_source_hash": "3f45855bcff866b0"
+      },
+      "adapter": {
+        "vendor": "nvidia",
+        "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "architecture": "blackwell",
+        "device": "0x2bb1"
+      },
+      "geometry_counts": {
+        "roots": 10,
+        "instance_roots": 10,
+        "triangles": 200000,
+        "edges": 400000
+      },
+      "snapshot_bytes": 115306380,
+      "app_to_first_geometry_ms": 4043.800000011921,
+      "cold_drawbuffer_bytes": 53611336,
+      "warm_drawbuffer_bytes": 0,
+      "warm_prepare_cache_hits": 120,
+      "warm_prepare_checks": 120,
+      "timings": {
+        "eframe_cpu_ms": {
+          "max": 5.099999718368053,
+          "n": 120,
+          "p50": 2.099999925121665,
+          "p95": 4.19999985024333
+        },
+        "frame_interval_ms": {
+          "max": 32,
+          "n": 120,
+          "p50": 16.200000002980232,
+          "p95": 31.200000002980232
+        },
+        "constructor_ms": {
+          "max": 3.5,
+          "n": 120,
+          "p50": 0.5999999940395355,
+          "p95": 2.5
+        },
+        "face_query_ms": {
+          "max": 0.20000000298023224,
+          "n": 684,
+          "p50": 0.09999999403953552,
+          "p95": 0.20000000298023224
+        },
+        "input_to_paint_callback_ms": {
+          "max": 4.9000000059604645,
+          "n": 120,
+          "p50": 2,
+          "p95": 4
+        }
+      },
+      "process_peaks": {
+        "startup": {
+          "samples": 9,
+          "working_set_bytes": 958652416,
+          "dedicated_vram_bytes": 130584576,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "loaded_idle": {
+          "samples": 3,
+          "working_set_bytes": 921202688,
+          "dedicated_vram_bytes": 143892480,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "hover": {
+          "samples": 6,
+          "working_set_bytes": 932077568,
+          "dedicated_vram_bytes": 143892480,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "finished": {
+          "samples": 1,
+          "working_set_bytes": 933269504,
+          "dedicated_vram_bytes": 143892480,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        }
+      }
+    },
+    {
+      "status": "ok",
+      "result_file": "runtime-web-100k-shared/shared-100000-01-web/result.json",
+      "result_sha256": "148fb7d6413607d0ec751659104e93271aec3da0f7e5298f9bf2d90715bc0799",
+      "fixture": {
+        "case": "shared",
+        "scale": 100000,
+        "root_objects": 100000,
+        "logical_objects": 100000,
+        "nested_placements": 0,
+        "prototypes": 1,
+        "levels": 1,
+        "expected_triangles": 200000,
+        "expected_edges": 400000,
+        "sha256": "2218536c1a2d186f77494d8195f74eaa86e60735f80ad6e48e6049c1d8e267e2",
+        "bytes": 15040063
+      },
+      "core": {
+        "formo_core_source_hash": "3f45855bcff866b0"
+      },
+      "adapter": {
+        "vendor": "nvidia",
+        "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "architecture": "blackwell",
+        "device": "0x2bb1"
+      },
+      "geometry_counts": {
+        "roots": 100000,
+        "instance_roots": 100000,
+        "triangles": 200000,
+        "edges": 400000
+      },
+      "snapshot_bytes": 157213441,
+      "app_to_first_geometry_ms": 10287.10000000149,
+      "cold_drawbuffer_bytes": 53611336,
+      "warm_drawbuffer_bytes": 0,
+      "warm_prepare_cache_hits": 120,
+      "warm_prepare_checks": 120,
+      "timings": {
+        "eframe_cpu_ms": {
+          "max": 4.4999998062849045,
+          "n": 120,
+          "p50": 1.7999999690800905,
+          "p95": 2.79999990016222
+        },
+        "frame_interval_ms": {
+          "max": 31.69999999552965,
+          "n": 120,
+          "p50": 16.299999997019768,
+          "p95": 31.30000000447035
+        },
+        "constructor_ms": {
+          "max": 1,
+          "n": 120,
+          "p50": 0.30000000447034836,
+          "p95": 0.8000000044703484
+        },
+        "face_query_ms": {
+          "max": 0.29999999701976776,
+          "n": 190,
+          "p50": 0.10000000149011612,
+          "p95": 0.19999999552965164
+        },
+        "input_to_paint_callback_ms": {
+          "max": 4.199999995529652,
+          "n": 120,
+          "p50": 1.7000000029802322,
+          "p95": 2.600000001490116
+        }
+      },
+      "process_peaks": {
+        "startup": {
+          "samples": 21,
+          "working_set_bytes": 892985344,
+          "dedicated_vram_bytes": 141463552,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "loaded_idle": {
+          "samples": 4,
+          "working_set_bytes": 959459328,
+          "dedicated_vram_bytes": 154771456,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "hover": {
+          "samples": 7,
+          "working_set_bytes": 970289152,
+          "dedicated_vram_bytes": 154771456,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "finished": {
+          "samples": 1,
+          "working_set_bytes": 970661888,
+          "dedicated_vram_bytes": 154771456,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        }
+      }
+    },
+    {
+      "status": "ok",
+      "result_file": "runtime-web-100k-rest/small-100000-01-web/result.json",
+      "result_sha256": "c0215112ad9a22994693f28c936629245943e06a6e8969328b414710fdfb8560",
+      "fixture": {
+        "case": "small",
+        "scale": 100000,
+        "root_objects": 100000,
+        "logical_objects": 100000,
+        "nested_placements": 0,
+        "prototypes": 0,
+        "levels": 1,
+        "expected_triangles": 200000,
+        "expected_edges": 400000,
+        "sha256": "ca8c8edaafec06141c9fa90d43999b9686c3840f04ff050701c80e1ab13afff6",
+        "bytes": 39069736
+      },
+      "core": {
+        "formo_core_source_hash": "3f45855bcff866b0"
+      },
+      "adapter": {
+        "vendor": "nvidia",
+        "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "architecture": "blackwell",
+        "device": "0x2bb1"
+      },
+      "geometry_counts": {
+        "roots": 100000,
+        "instance_roots": 0,
+        "triangles": 200000,
+        "edges": 400000
+      },
+      "snapshot_bytes": 140273026,
+      "app_to_first_geometry_ms": 21824.40000000596,
+      "cold_drawbuffer_bytes": 53611336,
+      "warm_drawbuffer_bytes": 0,
+      "warm_prepare_cache_hits": 120,
+      "warm_prepare_checks": 120,
+      "timings": {
+        "eframe_cpu_ms": {
+          "max": 3.0999998562037945,
+          "n": 120,
+          "p50": 1.5999999595806003,
+          "p95": 2.199999988079071
+        },
+        "frame_interval_ms": {
+          "max": 32,
+          "n": 120,
+          "p50": 30.099999994039536,
+          "p95": 31.400000005960464
+        },
+        "constructor_ms": {
+          "max": 1.3999999910593033,
+          "n": 120,
+          "p50": 0.29999999701976776,
+          "p95": 0.7999999970197678
+        },
+        "face_query_ms": {
+          "max": 0.20000000298023224,
+          "n": 190,
+          "p50": 0.09999999403953552,
+          "p95": 0.19999998807907104
+        },
+        "input_to_paint_callback_ms": {
+          "max": 3.1000000089406967,
+          "n": 120,
+          "p50": 1.5,
+          "p95": 2.1000000089406967
+        }
+      },
+      "process_peaks": {
+        "startup": {
+          "samples": 45,
+          "working_set_bytes": 934723584,
+          "dedicated_vram_bytes": 141463552,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "loaded_idle": {
+          "samples": 4,
+          "working_set_bytes": 944816128,
+          "dedicated_vram_bytes": 154771456,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "hover": {
+          "samples": 6,
+          "working_set_bytes": 953417728,
+          "dedicated_vram_bytes": 154771456,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "finished": {
+          "samples": 2,
+          "working_set_bytes": 954626048,
+          "dedicated_vram_bytes": 154771456,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        }
+      }
+    }
+  ],
+  "desktop": [
+    {
+      "status": "ok",
+      "result_file": "runtime-smoke/small-1000-01-desktop/result.json",
+      "result_sha256": "6b7e253ce70043be2d0a0f3c8a5ca03146ee097cd42ae48ff3de44d4321d0038",
+      "fixture": {
+        "case": "small",
+        "scale": 1000,
+        "root_objects": 1000,
+        "logical_objects": 1000,
+        "nested_placements": 0,
+        "prototypes": 0,
+        "levels": 1,
+        "expected_triangles": 2000,
+        "expected_edges": 4000,
+        "sha256": "842a5a88d3bac6e1fd1e69be67033cb9e44928de78a156b55eac2cb6d671f7d3",
+        "bytes": 373784
+      },
+      "core": {
+        "formo_core_source_hash": "3f45855bcff866b0"
+      },
+      "adapter": {
+        "backend": "Dx12",
+        "device": 140,
+        "device_type": "Cpu",
+        "driver": "10.0.19041.5794",
+        "name": "Microsoft Basic Render Driver",
+        "vendor": 5140
+      },
+      "geometry_counts": {
+        "roots": 1000,
+        "instance_roots": 0,
+        "triangles": 2000,
+        "edges": 4000
+      },
+      "snapshot_bytes": 1397622,
+      "app_to_first_geometry_ms": 560.3198,
+      "cold_drawbuffer_bytes": 547336,
+      "warm_drawbuffer_bytes": 0,
+      "warm_prepare_cache_hits": 120,
+      "warm_prepare_checks": 120,
+      "timings": {
+        "eframe_cpu_ms": {
+          "max": 29.67838943004608,
+          "n": 120,
+          "p50": 3.286801278591156,
+          "p95": 4.148297011852264
+        },
+        "frame_interval_ms": {
+          "max": 158.3775999999998,
+          "n": 120,
+          "p50": 126.01550000000134,
+          "p95": 142.23400000000038
+        },
+        "constructor_ms": {
+          "max": 0.520700000000943,
+          "n": 120,
+          "p50": 0.13669999999910942,
+          "p95": 0.23320000000057917
+        },
+        "face_query_ms": {
+          "max": 0.059799999999995634,
+          "n": 189,
+          "p50": 0.015799999999217107,
+          "p95": 0.027299999997921987
+        },
+        "input_to_paint_callback_ms": {
+          "max": 141.21259999999893,
+          "n": 120,
+          "p50": 124.07470000000012,
+          "p95": 139.8594000000012
+        }
+      },
+      "process_peaks": {
+        "startup": {
+          "samples": 2,
+          "working_set_bytes": 182939648,
+          "dedicated_vram_bytes": null,
+          "gpu_luid": "",
+          "gpu_scope": "native_renderer_pid"
+        },
+        "loaded_idle": {
+          "samples": 3,
+          "working_set_bytes": 202059776,
+          "dedicated_vram_bytes": null,
+          "gpu_luid": "",
+          "gpu_scope": "native_renderer_pid"
+        },
+        "hover": {
+          "samples": 34,
+          "working_set_bytes": 206487552,
+          "dedicated_vram_bytes": null,
+          "gpu_luid": "",
+          "gpu_scope": "native_renderer_pid"
+        },
+        "finished": {
+          "samples": 1,
+          "working_set_bytes": 206516224,
+          "dedicated_vram_bytes": null,
+          "gpu_luid": "",
+          "gpu_scope": "native_renderer_pid"
+        }
+      }
+    },
+    {
+      "status": "ok",
+      "result_file": "runtime-desktop-10k/small-10000-01-desktop/result.json",
+      "result_sha256": "9f1a6984f5e2cfc49a87a35b08e2f11fd548907293055f6c7b159312c8d9238c",
+      "fixture": {
+        "case": "small",
+        "scale": 10000,
+        "root_objects": 10000,
+        "logical_objects": 10000,
+        "nested_placements": 0,
+        "prototypes": 0,
+        "levels": 1,
+        "expected_triangles": 20000,
+        "expected_edges": 40000,
+        "sha256": "4f27fd7f506fa8ecfe9cb62bbc872ebf0f942aa925ebf3732c5f8dd094ee3f55",
+        "bytes": 4119405
+      },
+      "core": {
+        "formo_core_source_hash": "3f45855bcff866b0"
+      },
+      "adapter": {
+        "backend": "Dx12",
+        "device": 140,
+        "device_type": "Cpu",
+        "driver": "10.0.19041.5794",
+        "name": "Microsoft Basic Render Driver",
+        "vendor": 5140
+      },
+      "geometry_counts": {
+        "roots": 10000,
+        "instance_roots": 0,
+        "triangles": 20000,
+        "edges": 40000
+      },
+      "snapshot_bytes": 13941152,
+      "app_to_first_geometry_ms": 4150.5512,
+      "cold_drawbuffer_bytes": 5371336,
+      "warm_drawbuffer_bytes": 0,
+      "warm_prepare_cache_hits": 120,
+      "warm_prepare_checks": 120,
+      "timings": {
+        "eframe_cpu_ms": {
+          "max": 28.96740287542343,
+          "n": 120,
+          "p50": 3.5742074251174927,
+          "p95": 4.820883274078369
+        },
+        "frame_interval_ms": {
+          "max": 160.05649999999878,
+          "n": 120,
+          "p50": 141.61479999999938,
+          "p95": 151.9310000000005
+        },
+        "constructor_ms": {
+          "max": 10.281100000000151,
+          "n": 120,
+          "p50": 0.6666999999997643,
+          "p95": 1.445899999998801
+        },
+        "face_query_ms": {
+          "max": 0.5388999999995576,
+          "n": 190,
+          "p50": 0.09439999999813153,
+          "p95": 0.1124999999992724
+        },
+        "input_to_paint_callback_ms": {
+          "max": 157.56139999999868,
+          "n": 120,
+          "p50": 139.6190999999999,
+          "p95": 142.64429999999993
+        }
+      },
+      "process_peaks": {
+        "startup": {
+          "samples": 8,
+          "working_set_bytes": 176787456,
+          "dedicated_vram_bytes": null,
+          "gpu_luid": "",
+          "gpu_scope": "native_renderer_pid"
+        },
+        "loaded_idle": {
+          "samples": 4,
+          "working_set_bytes": 234954752,
+          "dedicated_vram_bytes": null,
+          "gpu_luid": "",
+          "gpu_scope": "native_renderer_pid"
+        },
+        "hover": {
+          "samples": 38,
+          "working_set_bytes": 240029696,
+          "dedicated_vram_bytes": null,
+          "gpu_luid": "",
+          "gpu_scope": "native_renderer_pid"
+        },
+        "finished": {
+          "samples": 1,
+          "working_set_bytes": 240041984,
+          "dedicated_vram_bytes": null,
+          "gpu_luid": "",
+          "gpu_scope": "native_renderer_pid"
+        }
+      }
+    }
+  ],
+  "web_gpu_timestamps": [
+    {
+      "status": "ok",
+      "result_file": "runtime-web-timestamps/shared-1000-01-web/result.json",
+      "result_sha256": "a0fdcd0f5d914bfb2632dc7ec7a648515dd80c400e2248c62fe17b7303c632a0",
+      "fixture": {
+        "case": "shared",
+        "scale": 1000,
+        "root_objects": 1000,
+        "logical_objects": 1000,
+        "nested_placements": 0,
+        "prototypes": 1,
+        "levels": 1,
+        "expected_triangles": 2000,
+        "expected_edges": 4000,
+        "sha256": "943d87eb1168dc31aaff9e4e89e9c6f5f26d40516ab7fb49106b003aebb0a38f",
+        "bytes": 147449
+      },
+      "core": {
+        "formo_core_source_hash": "3f45855bcff866b0"
+      },
+      "adapter": {
+        "vendor": "nvidia",
+        "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "architecture": "blackwell",
+        "device": "0x2bb1"
+      },
+      "geometry_counts": {
+        "roots": 1000,
+        "instance_roots": 1000,
+        "triangles": 2000,
+        "edges": 4000
+      },
+      "snapshot_bytes": 1565894,
+      "app_to_first_geometry_ms": 173.40000000596046,
+      "cold_drawbuffer_bytes": 547336,
+      "warm_drawbuffer_bytes": 0,
+      "warm_prepare_cache_hits": 120,
+      "warm_prepare_checks": 120,
+      "timings": {
+        "eframe_cpu_ms": {
+          "max": 3.399999812245369,
+          "n": 120,
+          "p50": 2.099999925121665,
+          "p95": 2.699999837204814
+        },
+        "frame_interval_ms": {
+          "max": 31.700000002980232,
+          "n": 120,
+          "p50": 30,
+          "p95": 31.299999997019768
+        },
+        "constructor_ms": {
+          "max": 0.20000000298023224,
+          "n": 120,
+          "p50": 0,
+          "p95": 0.10000000894069672
+        },
+        "face_query_ms": {
+          "max": 0.10000000894069672,
+          "n": 189,
+          "p50": 0,
+          "p95": 0
+        },
+        "input_to_paint_callback_ms": {
+          "max": 3,
+          "n": 120,
+          "p50": 2,
+          "p95": 2.5
+        }
+      },
+      "process_peaks": {
+        "startup": {
+          "samples": 1,
+          "working_set_bytes": 555032576,
+          "dedicated_vram_bytes": 93212672,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "loaded_idle": {
+          "samples": 3,
+          "working_set_bytes": 576421888,
+          "dedicated_vram_bytes": 142528512,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "hover": {
+          "samples": 7,
+          "working_set_bytes": 551067648,
+          "dedicated_vram_bytes": 128831488,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "finished": {
+          "samples": 1,
+          "working_set_bytes": 549691392,
+          "dedicated_vram_bytes": 102875136,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        }
+      },
+      "gpu_timestamp_supported": true,
+      "gpu_hover_passes_ms": {
+        "egui_render": {
+          "n": 137,
+          "p50": 0.015008,
+          "p95": 0.015424
+        }
+      }
+    },
+    {
+      "status": "ok",
+      "result_file": "runtime-web-timestamps/small-1000-01-web/result.json",
+      "result_sha256": "064c2f7b4b47ed246f618fc410a02af631f82a64a99a554b8bd663d323c89676",
+      "fixture": {
+        "case": "small",
+        "scale": 1000,
+        "root_objects": 1000,
+        "logical_objects": 1000,
+        "nested_placements": 0,
+        "prototypes": 0,
+        "levels": 1,
+        "expected_triangles": 2000,
+        "expected_edges": 4000,
+        "sha256": "842a5a88d3bac6e1fd1e69be67033cb9e44928de78a156b55eac2cb6d671f7d3",
+        "bytes": 373784
+      },
+      "core": {
+        "formo_core_source_hash": "3f45855bcff866b0"
+      },
+      "adapter": {
+        "vendor": "nvidia",
+        "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "architecture": "blackwell",
+        "device": "0x2bb1"
+      },
+      "geometry_counts": {
+        "roots": 1000,
+        "instance_roots": 0,
+        "triangles": 2000,
+        "edges": 4000
+      },
+      "snapshot_bytes": 1397622,
+      "app_to_first_geometry_ms": 207.90000000596046,
+      "cold_drawbuffer_bytes": 547336,
+      "warm_drawbuffer_bytes": 0,
+      "warm_prepare_cache_hits": 120,
+      "warm_prepare_checks": 120,
+      "timings": {
+        "eframe_cpu_ms": {
+          "max": 3.0999998562037945,
+          "n": 120,
+          "p50": 1.999999862164259,
+          "p95": 2.699999837204814
+        },
+        "frame_interval_ms": {
+          "max": 31.600000008940697,
+          "n": 120,
+          "p50": 30,
+          "p95": 31.299999997019768
+        },
+        "constructor_ms": {
+          "max": 0.20000000298023224,
+          "n": 120,
+          "p50": 0,
+          "p95": 0.10000000894069672
+        },
+        "face_query_ms": {
+          "max": 0.09999999403953552,
+          "n": 189,
+          "p50": 0,
+          "p95": 0
+        },
+        "input_to_paint_callback_ms": {
+          "max": 2.9000000059604645,
+          "n": 120,
+          "p50": 1.8999999910593033,
+          "p95": 2.6000000089406967
+        }
+      },
+      "process_peaks": {
+        "startup": {
+          "samples": 1,
+          "working_set_bytes": 548020224,
+          "dedicated_vram_bytes": 92459008,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "loaded_idle": {
+          "samples": 3,
+          "working_set_bytes": 578682880,
+          "dedicated_vram_bytes": 130871296,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "hover": {
+          "samples": 7,
+          "working_set_bytes": 549679104,
+          "dedicated_vram_bytes": 125825024,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "finished": {
+          "samples": 1,
+          "working_set_bytes": 550191104,
+          "dedicated_vram_bytes": 91217920,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        }
+      },
+      "gpu_timestamp_supported": true,
+      "gpu_hover_passes_ms": {
+        "egui_render": {
+          "n": 137,
+          "p50": 0.014912,
+          "p95": 0.015424
+        }
+      }
+    },
+    {
+      "status": "ok",
+      "result_file": "runtime-web-timestamps/shared-10000-01-web/result.json",
+      "result_sha256": "66f1da9238f62df6d1c62f7ccde1b94652e657aae56610544cce22df132c6187",
+      "fixture": {
+        "case": "shared",
+        "scale": 10000,
+        "root_objects": 10000,
+        "logical_objects": 10000,
+        "nested_placements": 0,
+        "prototypes": 1,
+        "levels": 1,
+        "expected_triangles": 20000,
+        "expected_edges": 40000,
+        "sha256": "987c21b95da8d11d9a543bf93c2d869f43f352f8aa95a5e2a7a73a0e06f885f1",
+        "bytes": 1486013
+      },
+      "core": {
+        "formo_core_source_hash": "3f45855bcff866b0"
+      },
+      "adapter": {
+        "vendor": "nvidia",
+        "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "architecture": "blackwell",
+        "device": "0x2bb1"
+      },
+      "geometry_counts": {
+        "roots": 10000,
+        "instance_roots": 10000,
+        "triangles": 20000,
+        "edges": 40000
+      },
+      "snapshot_bytes": 15643972,
+      "app_to_first_geometry_ms": 924.3999999910593,
+      "cold_drawbuffer_bytes": 5371336,
+      "warm_drawbuffer_bytes": 0,
+      "warm_prepare_cache_hits": 120,
+      "warm_prepare_checks": 120,
+      "timings": {
+        "eframe_cpu_ms": {
+          "max": 4.600000102072954,
+          "n": 120,
+          "p50": 1.999999862164259,
+          "p95": 2.6000000070780516
+        },
+        "frame_interval_ms": {
+          "max": 31.5,
+          "n": 120,
+          "p50": 16.700000002980232,
+          "p95": 31.099999994039536
+        },
+        "constructor_ms": {
+          "max": 0.4000000059604645,
+          "n": 120,
+          "p50": 0.09999999403953552,
+          "p95": 0.20000000298023224
+        },
+        "face_query_ms": {
+          "max": 0.20000000298023224,
+          "n": 190,
+          "p50": 0,
+          "p95": 0.09999999403953552
+        },
+        "input_to_paint_callback_ms": {
+          "max": 4.399999991059303,
+          "n": 120,
+          "p50": 1.800000011920929,
+          "p95": 2.3999999910593033
+        }
+      },
+      "process_peaks": {
+        "startup": {
+          "samples": 2,
+          "working_set_bytes": 567398400,
+          "dedicated_vram_bytes": 142848000,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "loaded_idle": {
+          "samples": 4,
+          "working_set_bytes": 609980416,
+          "dedicated_vram_bytes": 151511040,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "hover": {
+          "samples": 6,
+          "working_set_bytes": 621604864,
+          "dedicated_vram_bytes": 110882816,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "finished": {
+          "samples": 2,
+          "working_set_bytes": 623181824,
+          "dedicated_vram_bytes": 110882816,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        }
+      },
+      "gpu_timestamp_supported": true,
+      "gpu_hover_passes_ms": {
+        "egui_render": {
+          "n": 137,
+          "p50": 0.025568,
+          "p95": 0.026304
+        }
+      }
+    },
+    {
+      "status": "ok",
+      "result_file": "runtime-web-timestamps/small-10000-01-web/result.json",
+      "result_sha256": "684b64cd18cc3b54110837fcc7a94dcc277896f2b3f1cfa9e9d9edefbdbd4a55",
+      "fixture": {
+        "case": "small",
+        "scale": 10000,
+        "root_objects": 10000,
+        "logical_objects": 10000,
+        "nested_placements": 0,
+        "prototypes": 0,
+        "levels": 1,
+        "expected_triangles": 20000,
+        "expected_edges": 40000,
+        "sha256": "4f27fd7f506fa8ecfe9cb62bbc872ebf0f942aa925ebf3732c5f8dd094ee3f55",
+        "bytes": 4119405
+      },
+      "core": {
+        "formo_core_source_hash": "3f45855bcff866b0"
+      },
+      "adapter": {
+        "vendor": "nvidia",
+        "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "architecture": "blackwell",
+        "device": "0x2bb1"
+      },
+      "geometry_counts": {
+        "roots": 10000,
+        "instance_roots": 0,
+        "triangles": 20000,
+        "edges": 40000
+      },
+      "snapshot_bytes": 13941152,
+      "app_to_first_geometry_ms": 2074.4000000059605,
+      "cold_drawbuffer_bytes": 5371336,
+      "warm_drawbuffer_bytes": 0,
+      "warm_prepare_cache_hits": 120,
+      "warm_prepare_checks": 120,
+      "timings": {
+        "eframe_cpu_ms": {
+          "max": 2.699999837204814,
+          "n": 120,
+          "p50": 1.7999999690800905,
+          "p95": 2.199999988079071
+        },
+        "frame_interval_ms": {
+          "max": 32,
+          "n": 120,
+          "p50": 30.299999997019768,
+          "p95": 31.400000005960464
+        },
+        "constructor_ms": {
+          "max": 0.29999999701976776,
+          "n": 120,
+          "p50": 0.09999999403953552,
+          "p95": 0.20000000298023224
+        },
+        "face_query_ms": {
+          "max": 0.10000000894069672,
+          "n": 190,
+          "p50": 0,
+          "p95": 0.09999999403953552
+        },
+        "input_to_paint_callback_ms": {
+          "max": 2.5,
+          "n": 120,
+          "p50": 1.6000000089406967,
+          "p95": 2.0999999940395355
+        }
+      },
+      "process_peaks": {
+        "startup": {
+          "samples": 5,
+          "working_set_bytes": 619921408,
+          "dedicated_vram_bytes": 142848000,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "loaded_idle": {
+          "samples": 3,
+          "working_set_bytes": 607174656,
+          "dedicated_vram_bytes": 110878720,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "hover": {
+          "samples": 7,
+          "working_set_bytes": 618541056,
+          "dedicated_vram_bytes": 110882816,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "finished": {
+          "samples": 2,
+          "working_set_bytes": 621498368,
+          "dedicated_vram_bytes": 110882816,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        }
+      },
+      "gpu_timestamp_supported": true,
+      "gpu_hover_passes_ms": {
+        "egui_render": {
+          "n": 137,
+          "p50": 0.025472,
+          "p95": 0.026176
+        }
+      }
+    },
+    {
+      "status": "ok",
+      "result_file": "runtime-web-timestamps/shared-100000-01-web/result.json",
+      "result_sha256": "cb409507f1b22f448c00593e2be7ffc3818b26f6c9a86dd353b0f2b814d07bb5",
+      "fixture": {
+        "case": "shared",
+        "scale": 100000,
+        "root_objects": 100000,
+        "logical_objects": 100000,
+        "nested_placements": 0,
+        "prototypes": 1,
+        "levels": 1,
+        "expected_triangles": 200000,
+        "expected_edges": 400000,
+        "sha256": "2218536c1a2d186f77494d8195f74eaa86e60735f80ad6e48e6049c1d8e267e2",
+        "bytes": 15040063
+      },
+      "core": {
+        "formo_core_source_hash": "3f45855bcff866b0"
+      },
+      "adapter": {
+        "vendor": "nvidia",
+        "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "architecture": "blackwell",
+        "device": "0x2bb1"
+      },
+      "geometry_counts": {
+        "roots": 100000,
+        "instance_roots": 100000,
+        "triangles": 200000,
+        "edges": 400000
+      },
+      "snapshot_bytes": 157213441,
+      "app_to_first_geometry_ms": 9889.70000000298,
+      "cold_drawbuffer_bytes": 53611336,
+      "warm_drawbuffer_bytes": 0,
+      "warm_prepare_cache_hits": 120,
+      "warm_prepare_checks": 120,
+      "timings": {
+        "eframe_cpu_ms": {
+          "max": 3.1999999191612005,
+          "n": 120,
+          "p50": 1.7999999690800905,
+          "p95": 2.4999999441206455
+        },
+        "frame_interval_ms": {
+          "max": 31.5,
+          "n": 120,
+          "p50": 16.299999997019768,
+          "p95": 31.200000002980232
+        },
+        "constructor_ms": {
+          "max": 1.2000000029802322,
+          "n": 120,
+          "p50": 0.30000001192092896,
+          "p95": 0.9000000059604645
+        },
+        "face_query_ms": {
+          "max": 0.20000000298023224,
+          "n": 190,
+          "p50": 0.09999999403953552,
+          "p95": 0.19999998807907104
+        },
+        "input_to_paint_callback_ms": {
+          "max": 3,
+          "n": 120,
+          "p50": 1.7000000029802322,
+          "p95": 2.4000000059604645
+        }
+      },
+      "process_peaks": {
+        "startup": {
+          "samples": 20,
+          "working_set_bytes": 965181440,
+          "dedicated_vram_bytes": 142249984,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "loaded_idle": {
+          "samples": 4,
+          "working_set_bytes": 966066176,
+          "dedicated_vram_bytes": 155566080,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "hover": {
+          "samples": 6,
+          "working_set_bytes": 977625088,
+          "dedicated_vram_bytes": 155570176,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "finished": {
+          "samples": 3,
+          "working_set_bytes": 978804736,
+          "dedicated_vram_bytes": 155570176,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        }
+      },
+      "gpu_timestamp_supported": true,
+      "gpu_hover_passes_ms": {
+        "egui_render": {
+          "n": 137,
+          "p50": 0.20768,
+          "p95": 0.208544
+        }
+      }
+    },
+    {
+      "status": "ok",
+      "result_file": "runtime-web-timestamps/small-100000-01-web/result.json",
+      "result_sha256": "a5d5fb8cbdf7118bf0c61a50d1126314a04307e8a0d9267cc3204b1d3928f43a",
+      "fixture": {
+        "case": "small",
+        "scale": 100000,
+        "root_objects": 100000,
+        "logical_objects": 100000,
+        "nested_placements": 0,
+        "prototypes": 0,
+        "levels": 1,
+        "expected_triangles": 200000,
+        "expected_edges": 400000,
+        "sha256": "ca8c8edaafec06141c9fa90d43999b9686c3840f04ff050701c80e1ab13afff6",
+        "bytes": 39069736
+      },
+      "core": {
+        "formo_core_source_hash": "3f45855bcff866b0"
+      },
+      "adapter": {
+        "vendor": "nvidia",
+        "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "architecture": "blackwell",
+        "device": "0x2bb1"
+      },
+      "geometry_counts": {
+        "roots": 100000,
+        "instance_roots": 0,
+        "triangles": 200000,
+        "edges": 400000
+      },
+      "snapshot_bytes": 140273026,
+      "app_to_first_geometry_ms": 21385.29999999702,
+      "cold_drawbuffer_bytes": 53611336,
+      "warm_drawbuffer_bytes": 0,
+      "warm_prepare_cache_hits": 120,
+      "warm_prepare_checks": 120,
+      "timings": {
+        "eframe_cpu_ms": {
+          "max": 2.699999837204814,
+          "n": 120,
+          "p50": 1.6999999061226845,
+          "p95": 2.199999988079071
+        },
+        "frame_interval_ms": {
+          "max": 31.5,
+          "n": 120,
+          "p50": 30.200000002980232,
+          "p95": 31.200000002980232
+        },
+        "constructor_ms": {
+          "max": 1,
+          "n": 120,
+          "p50": 0.29999999701976776,
+          "p95": 0.7999999970197678
+        },
+        "face_query_ms": {
+          "max": 0.20000000298023224,
+          "n": 190,
+          "p50": 0.09999999403953552,
+          "p95": 0.19999998807907104
+        },
+        "input_to_paint_callback_ms": {
+          "max": 2.5,
+          "n": 120,
+          "p50": 1.5,
+          "p95": 2
+        }
+      },
+      "process_peaks": {
+        "startup": {
+          "samples": 44,
+          "working_set_bytes": 938758144,
+          "dedicated_vram_bytes": 142249984,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "loaded_idle": {
+          "samples": 4,
+          "working_set_bytes": 946565120,
+          "dedicated_vram_bytes": 155566080,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "hover": {
+          "samples": 7,
+          "working_set_bytes": 956604416,
+          "dedicated_vram_bytes": 155570176,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        },
+        "finished": {
+          "samples": 2,
+          "working_set_bytes": 956968960,
+          "dedicated_vram_bytes": 155570176,
+          "gpu_luid": "00000000_0000B0CE",
+          "gpu_scope": "cdp_gpu_process"
+        }
+      },
+      "gpu_timestamp_supported": true,
+      "gpu_hover_passes_ms": {
+        "egui_render": {
+          "n": 137,
+          "p50": 0.207808,
+          "p95": 0.580256
+        }
+      }
+    }
+  ],
+  "scope": "One cold process per platform/case/size, p50/p95 inside each 120-event timed sequence. Web GPU pass runs are independent.",
+  "build": {
+    "baseline_commit": "dc8a40c717038ab6763b747c3a389f3d68cb1c99",
+    "formo_core_source_hash": "3f45855bcff866b0",
+    "server_sha256": "b30c3979159bc709262c0029434b2a93cd630dbe51c3f14af16ba46cb58a53f4",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-pc-windows-gnu\nrelease: 1.100.1\nLLVM version: 23.1.5",
+    "wasm_bindgen": "wasm-bindgen 0.2.130",
+    "native_target": "x86_64-pc-windows-gnu",
+    "build_profile": "dev, CARGO_PROFILE_DEV_DEBUG=0; workbench Web crate opt-level=2",
+    "stage_version": "0.1.0+trace.c2aed26fe985daff",
+    "edge_version": "158.0.4370.45",
+    "web_adapter": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition (0x2bb1)",
+    "web_wddm_luid": "00000000_0000B0CE",
+    "desktop_adapter": "Microsoft Basic Render Driver (DX12 WARP, device 140)",
+    "artifact_hashes": {
+      "server_sha256": "b30c3979159bc709262c0029434b2a93cd630dbe51c3f14af16ba46cb58a53f4",
+      "native_sha256": "f3296f7824d8e298f9d4b0cc30f6460b7eb799182b5eba9d18ff750be577632d",
+      "index.html_sha256": "bfc510802b93712496b9ee6abca8d6186a91d3d7ba713798053fd969ff9267ca",
+      "formo_workbench.js_sha256": "625675d171a2597b12bff54f2585f8eac3a7775599f1d6d09842abbf61be5db6",
+      "formo_workbench_bg.wasm_sha256": "42916225752b2630ec32fd460e558fd68400537709fe5d5203668e68b4e7e4ab"
+    }
+  },
+  "fixture_manifest": {
+    "large-1000": {
+      "case": "large",
+      "scale": 1000,
+      "root_objects": 8,
+      "logical_objects": 8,
+      "nested_placements": 0,
+      "prototypes": 0,
+      "levels": 1,
+      "expected_triangles": 2000,
+      "expected_edges": 4000,
+      "sha256": "a61cc38c33b6af1db19f059af0dac7e2aacdd7980cbcef050b33cb183e8b490e",
+      "bytes": 355839
+    },
+    "multilevel-1000": {
+      "case": "multilevel",
+      "scale": 1000,
+      "root_objects": 10,
+      "logical_objects": 1010,
+      "nested_placements": 1000,
+      "prototypes": 1,
+      "levels": 10,
+      "expected_triangles": 2000,
+      "expected_edges": 4000,
+      "sha256": "de63435bf610e8ace31bb08555997ac295e792d7fa424eea92dd0901ad7c5952",
+      "bytes": 158389
+    },
+    "shared-1000": {
+      "case": "shared",
+      "scale": 1000,
+      "root_objects": 1000,
+      "logical_objects": 1000,
+      "nested_placements": 0,
+      "prototypes": 1,
+      "levels": 1,
+      "expected_triangles": 2000,
+      "expected_edges": 4000,
+      "sha256": "943d87eb1168dc31aaff9e4e89e9c6f5f26d40516ab7fb49106b003aebb0a38f",
+      "bytes": 147449
+    },
+    "small-1000": {
+      "case": "small",
+      "scale": 1000,
+      "root_objects": 1000,
+      "logical_objects": 1000,
+      "nested_placements": 0,
+      "prototypes": 0,
+      "levels": 1,
+      "expected_triangles": 2000,
+      "expected_edges": 4000,
+      "sha256": "842a5a88d3bac6e1fd1e69be67033cb9e44928de78a156b55eac2cb6d671f7d3",
+      "bytes": 373784
+    },
+    "large-10000": {
+      "case": "large",
+      "scale": 10000,
+      "root_objects": 8,
+      "logical_objects": 8,
+      "nested_placements": 0,
+      "prototypes": 0,
+      "levels": 1,
+      "expected_triangles": 20000,
+      "expected_edges": 40000,
+      "sha256": "ef7cfb04391afd33a7d98496ef04a570c2e6e745cc11b8fcd7754670c5d910e7",
+      "bytes": 3365529
+    },
+    "multilevel-10000": {
+      "case": "multilevel",
+      "scale": 10000,
+      "root_objects": 10,
+      "logical_objects": 10010,
+      "nested_placements": 10000,
+      "prototypes": 1,
+      "levels": 10,
+      "expected_triangles": 20000,
+      "expected_edges": 40000,
+      "sha256": "bb91de375528095cab798f01d09d4c459e6b6edba959bbe2d58c981a1d1307f8",
+      "bytes": 1571170
+    },
+    "shared-10000": {
+      "case": "shared",
+      "scale": 10000,
+      "root_objects": 10000,
+      "logical_objects": 10000,
+      "nested_placements": 0,
+      "prototypes": 1,
+      "levels": 1,
+      "expected_triangles": 20000,
+      "expected_edges": 40000,
+      "sha256": "987c21b95da8d11d9a543bf93c2d869f43f352f8aa95a5e2a7a73a0e06f885f1",
+      "bytes": 1486013
+    },
+    "small-10000": {
+      "case": "small",
+      "scale": 10000,
+      "root_objects": 10000,
+      "logical_objects": 10000,
+      "nested_placements": 0,
+      "prototypes": 0,
+      "levels": 1,
+      "expected_triangles": 20000,
+      "expected_edges": 40000,
+      "sha256": "4f27fd7f506fa8ecfe9cb62bbc872ebf0f942aa925ebf3732c5f8dd094ee3f55",
+      "bytes": 4119405
+    },
+    "large-100000": {
+      "case": "large",
+      "scale": 100000,
+      "root_objects": 8,
+      "logical_objects": 8,
+      "nested_placements": 0,
+      "prototypes": 0,
+      "levels": 1,
+      "expected_triangles": 200000,
+      "expected_edges": 400000,
+      "sha256": "373c1d2acd02bf17854467cfd5a7c32f5d3a7369702847451db746b3d4bc41d4",
+      "bytes": 34538391
+    },
+    "multilevel-100000": {
+      "case": "multilevel",
+      "scale": 100000,
+      "root_objects": 10,
+      "logical_objects": 100010,
+      "nested_placements": 100000,
+      "prototypes": 1,
+      "levels": 10,
+      "expected_triangles": 200000,
+      "expected_edges": 400000,
+      "sha256": "415592ecb1557adb4bf7b4f2000b512497db23a74c7d50cff22c52bdc7b94742",
+      "bytes": 15838811
+    },
+    "shared-100000": {
+      "case": "shared",
+      "scale": 100000,
+      "root_objects": 100000,
+      "logical_objects": 100000,
+      "nested_placements": 0,
+      "prototypes": 1,
+      "levels": 1,
+      "expected_triangles": 200000,
+      "expected_edges": 400000,
+      "sha256": "2218536c1a2d186f77494d8195f74eaa86e60735f80ad6e48e6049c1d8e267e2",
+      "bytes": 15040063
+    },
+    "small-100000": {
+      "case": "small",
+      "scale": 100000,
+      "root_objects": 100000,
+      "logical_objects": 100000,
+      "nested_placements": 0,
+      "prototypes": 0,
+      "levels": 1,
+      "expected_triangles": 200000,
+      "expected_edges": 400000,
+      "sha256": "ca8c8edaafec06141c9fa90d43999b9686c3840f04ff050701c80e1ab13afff6",
+      "bytes": 39069736
+    }
+  }
+}

@@ -6,6 +6,7 @@ use std::{
 use eframe::egui::{
     self, Align, Align2, Context, FontId, Key, Layout, Rect, RichText, Stroke, Ui, UiBuilder, Vec2,
 };
+use eframe::egui_wgpu::RenderState;
 use serde_json::{Value, json};
 
 use crate::{
@@ -556,7 +557,7 @@ impl Workbench {
         Ok(())
     }
 
-    fn received(&mut self, ctx: &Context) {
+    fn received(&mut self, ctx: &Context, render: Option<&RenderState>) {
         while let Ok(event) = self.client.1.try_recv() {
             match event {
                 Event::Snapshot(sequence, result, update) => {
@@ -580,7 +581,7 @@ impl Workbench {
                             }
                             #[cfg(not(target_arch = "wasm32"))]
                             self.before_project_snapshot(&snapshot);
-                            self.apply_snapshot(snapshot, update);
+                            self.apply_snapshot(snapshot, update, render);
                             #[cfg(not(target_arch = "wasm32"))]
                             self.after_project_snapshot(ctx);
                             if matches!(update, Update::Replaced | Update::Opened) {
@@ -675,7 +676,7 @@ impl Workbench {
         }
     }
 
-    fn apply_snapshot(&mut self, snapshot: Snapshot, update: Update) {
+    fn apply_snapshot(&mut self, snapshot: Snapshot, update: Update, render: Option<&RenderState>) {
         let accept_selection = !self.selected_while_busy;
         self.transform_preview = None;
         let new_document = self
@@ -690,14 +691,15 @@ impl Workbench {
         {
             let _ = canvas.set_attribute("data-session", &snapshot.session);
         }
-        self.session = Some(snapshot.session);
         let replaced = matches!(update, Update::Replaced | Update::Opened)
             || (new_document && matches!(update, Update::Resynced));
         if replaced {
-            self.reset_view_grid();
+            // Keep the prewarmed renderer when the first document arrives.
+            self.reset_view_grid(render.filter(|_| self.session.is_some()));
             self.document_name = snapshot.name;
             self.document_path = self.pending_open_path.take();
         }
+        self.session = Some(snapshot.session);
         self.can_undo = snapshot.can_undo;
         self.can_redo = snapshot.can_redo;
         self.can_group = snapshot.can_group;
@@ -1855,11 +1857,26 @@ impl eframe::App for Workbench {
     }
 
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        let render = _frame.wgpu_render_state();
         #[cfg(target_arch = "wasm32")]
         if let Some(initial_session) = self.initial_session.take() {
             initial_session.attach(self.client.0.clone(), ctx.clone());
         }
-        self.received(ctx);
+        self.received(ctx, render);
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.session.is_none() {
+            // Let the loading UI draw before creating the desktop pipelines.
+            if self.busy
+                && !self.projects.started()
+                && ctx.cumulative_frame_nr() > 0
+                && let Some(render) = render
+            {
+                self.sync_single_gpu_pane(Some(render), true);
+                self.viewport.sync_connecting_gpu(render, true);
+            } else {
+                self.sync_gpu_panes(render, [false; 4]);
+            }
+        }
         #[cfg(debug_assertions)]
         self.tick_view_benchmark(ctx, _frame.info().cpu_usage);
         self.poll_components(ctx);
@@ -1903,7 +1920,7 @@ impl eframe::App for Workbench {
         }
         self.delivery_received(ctx);
         self.poll_presentation(ctx);
-        if self.presentation_ui(ctx) {
+        if self.presentation_ui(ctx, render) {
             return;
         }
         self.keyboard(ctx);
@@ -1921,14 +1938,14 @@ impl eframe::App for Workbench {
                 .frame(egui::Frame::new().fill(CANVAS))
                 .show(ctx, |ui| {
                     self.view_strip(ui);
-                    #[cfg(windows)]
-                    if self.photo_match_canvas(ui) {
-                        return;
-                    }
                     if self.session.is_none() {
                         #[cfg(target_arch = "wasm32")]
-                        if let Some(render) = _frame.wgpu_render_state() {
+                        if let Some(render) = render {
                             self.viewport.sync_connecting_gpu(render, self.busy);
+                        }
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if !self.busy || self.projects.started() {
+                            self.sync_gpu_panes(render, [false; 4]);
                         }
                         ui.centered_and_justified(|ui| {
                             if self.busy {
@@ -1958,14 +1975,19 @@ impl eframe::App for Workbench {
                         });
                         return;
                     }
+                    #[cfg(windows)]
+                    if self.photo_match_canvas(ui, render) {
+                        return;
+                    }
                     let playback = self.scene_playback_source();
                     if let Some(source) = &playback
                         && !(self.has_multiple_views() && self.scene_transition_active())
                     {
+                        self.sync_single_gpu_pane(render, source.shows_model());
                         self.viewport.show_capture_source(ui, source);
                         return;
                     }
-                    let pane_cursor = self.model_panes(ui, playback.as_ref());
+                    let pane_cursor = self.model_panes(ui, playback.as_ref(), render);
                     #[cfg(not(target_arch = "wasm32"))]
                     if matches!(pane_cursor, Some(ViewportCursor::Tool))
                         && self.confirm.is_none()
@@ -1986,6 +2008,8 @@ impl eframe::App for Workbench {
                         });
                     }
                 });
+        } else {
+            self.sync_gpu_panes(render, [false; 4]);
         }
         #[cfg(target_arch = "wasm32")]
         web_cursor::set(cursor.filter(|_| self.confirm.is_none() && !self.tools_open));

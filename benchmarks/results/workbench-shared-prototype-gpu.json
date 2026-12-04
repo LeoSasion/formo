@@ -1,0 +1,1929 @@
+{
+  "initial_shared_1k": {
+    "fixture": {
+      "case": "shared",
+      "scale": 1000,
+      "root_objects": 1000,
+      "logical_objects": 1000,
+      "nested_placements": 0,
+      "prototypes": 1,
+      "levels": 1,
+      "expected_triangles": 2000,
+      "expected_edges": 4000,
+      "sha256": "943d87eb1168dc31aaff9e4e89e9c6f5f26d40516ab7fb49106b003aebb0a38f",
+      "bytes": 147449
+    },
+    "kind": "web",
+    "summary": {
+      "base": {
+        "app_to_first_geometry_ms": {
+          "n": 1,
+          "p50": 142,
+          "p95": 142,
+          "sum": 142
+        },
+        "first_geometry_clock_ms": {
+          "n": 1,
+          "p50": 623.7999999970198,
+          "p95": 623.7999999970198,
+          "sum": 623.7999999970198
+        },
+        "session_ready_ms_from_app": {
+          "n": 1,
+          "p50": 99,
+          "p95": 99,
+          "sum": 99
+        },
+        "wire_bytes": {
+          "n": 1,
+          "p50": 668662,
+          "p95": 668662,
+          "sum": 668662
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 1,
+          "p50": 547336,
+          "p95": 547336,
+          "sum": 547336
+        },
+        "navigation_to_body_end_ms": {
+          "n": 1,
+          "p50": 469.59999999403954,
+          "p95": 469.59999999403954,
+          "sum": 469.59999999403954
+        },
+        "startup_working_set_bytes": {
+          "n": 1,
+          "p50": 547794944,
+          "p95": 547794944,
+          "sum": 547794944
+        },
+        "startup_dedicated_vram_bytes": {
+          "n": 1,
+          "p50": 89640960,
+          "p95": 89640960,
+          "sum": 89640960
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 1,
+          "p50": 577060864,
+          "p95": 577060864,
+          "sum": 577060864
+        },
+        "loaded_idle_dedicated_vram_bytes": {
+          "n": 1,
+          "p50": 132354048,
+          "p95": 132354048,
+          "sum": 132354048
+        },
+        "hover_working_set_bytes": {
+          "n": 1,
+          "p50": 555290624,
+          "p95": 555290624,
+          "sum": 555290624
+        },
+        "hover_dedicated_vram_bytes": {
+          "n": 1,
+          "p50": 126865408,
+          "p95": 126865408,
+          "sum": 126865408
+        },
+        "finished_working_set_bytes": {
+          "n": 1,
+          "p50": 549953536,
+          "p95": 549953536,
+          "sum": 549953536
+        },
+        "finished_dedicated_vram_bytes": {
+          "n": 1,
+          "p50": 91537408,
+          "p95": 91537408,
+          "sum": 91537408
+        },
+        "ready_to_first_geometry_ms": {
+          "n": 1,
+          "p50": 43,
+          "p95": 43,
+          "sum": 43
+        }
+      },
+      "prototype": {
+        "app_to_first_geometry_ms": {
+          "n": 1,
+          "p50": 145.40000000596046,
+          "p95": 145.40000000596046,
+          "sum": 145.40000000596046
+        },
+        "first_geometry_clock_ms": {
+          "n": 1,
+          "p50": 570.2999999970198,
+          "p95": 570.2999999970198,
+          "sum": 570.2999999970198
+        },
+        "session_ready_ms_from_app": {
+          "n": 1,
+          "p50": 101.20000000298023,
+          "p95": 101.20000000298023,
+          "sum": 101.20000000298023
+        },
+        "wire_bytes": {
+          "n": 1,
+          "p50": 668662,
+          "p95": 668662,
+          "sum": 668662
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 1,
+          "p50": 283648,
+          "p95": 283648,
+          "sum": 283648
+        },
+        "navigation_to_body_end_ms": {
+          "n": 1,
+          "p50": 414.3999999910593,
+          "p95": 414.3999999910593,
+          "sum": 414.3999999910593
+        },
+        "startup_working_set_bytes": {
+          "n": 1,
+          "p50": 560812032,
+          "p95": 560812032,
+          "sum": 560812032
+        },
+        "startup_dedicated_vram_bytes": {
+          "n": 1,
+          "p50": 93802496,
+          "p95": 93802496,
+          "sum": 93802496
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 1,
+          "p50": 586719232,
+          "p95": 586719232,
+          "sum": 586719232
+        },
+        "loaded_idle_dedicated_vram_bytes": {
+          "n": 1,
+          "p50": 132321280,
+          "p95": 132321280,
+          "sum": 132321280
+        },
+        "hover_working_set_bytes": {
+          "n": 1,
+          "p50": 559796224,
+          "p95": 559796224,
+          "sum": 559796224
+        },
+        "hover_dedicated_vram_bytes": {
+          "n": 1,
+          "p50": 105619456,
+          "p95": 105619456,
+          "sum": 105619456
+        },
+        "finished_working_set_bytes": {
+          "n": 1,
+          "p50": 529580032,
+          "p95": 529580032,
+          "sum": 529580032
+        },
+        "finished_dedicated_vram_bytes": {
+          "n": 1,
+          "p50": 91529216,
+          "p95": 91529216,
+          "sum": 91529216
+        },
+        "ready_to_first_geometry_ms": {
+          "n": 1,
+          "p50": 44.20000000298023,
+          "p95": 44.20000000298023,
+          "sum": 44.20000000298023
+        }
+      }
+    },
+    "samples": {
+      "base": [
+        {
+          "app_to_first_geometry_ms": 142,
+          "first_geometry_clock_ms": 623.7999999970198,
+          "session_ready_ms_from_app": 99,
+          "wire_bytes": 668662,
+          "initial_drawbuffer_bytes": 547336,
+          "navigation_to_body_end_ms": 469.59999999403954,
+          "startup_working_set_bytes": 547794944,
+          "startup_dedicated_vram_bytes": 89640960,
+          "loaded_idle_working_set_bytes": 577060864,
+          "loaded_idle_dedicated_vram_bytes": 132354048,
+          "hover_working_set_bytes": 555290624,
+          "hover_dedicated_vram_bytes": 126865408,
+          "finished_working_set_bytes": 549953536,
+          "finished_dedicated_vram_bytes": 91537408
+        }
+      ],
+      "prototype": [
+        {
+          "app_to_first_geometry_ms": 145.40000000596046,
+          "first_geometry_clock_ms": 570.2999999970198,
+          "session_ready_ms_from_app": 101.20000000298023,
+          "wire_bytes": 668662,
+          "initial_drawbuffer_bytes": 283648,
+          "navigation_to_body_end_ms": 414.3999999910593,
+          "startup_working_set_bytes": 560812032,
+          "startup_dedicated_vram_bytes": 93802496,
+          "loaded_idle_working_set_bytes": 586719232,
+          "loaded_idle_dedicated_vram_bytes": 132321280,
+          "hover_working_set_bytes": 559796224,
+          "hover_dedicated_vram_bytes": 105619456,
+          "finished_working_set_bytes": 529580032,
+          "finished_dedicated_vram_bytes": 91529216
+        }
+      ]
+    },
+    "fingerprints": {
+      "base": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "1e6fc497a8bedb90681c5d8cfe0ab7d0025455346d7f190ea3f7e8e548924cbd"
+      },
+      "prototype": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "4b8af8be4841d82a519974b1099a0dce614eeb6b97a5634ef29069e77780d457"
+      }
+    }
+  },
+  "initial_shared_10k": {
+    "fixture": {
+      "case": "shared",
+      "scale": 10000,
+      "root_objects": 10000,
+      "logical_objects": 10000,
+      "nested_placements": 0,
+      "prototypes": 1,
+      "levels": 1,
+      "expected_triangles": 20000,
+      "expected_edges": 40000,
+      "sha256": "987c21b95da8d11d9a543bf93c2d869f43f352f8aa95a5e2a7a73a0e06f885f1",
+      "bytes": 1486013
+    },
+    "kind": "web",
+    "summary": {
+      "base": {
+        "app_to_first_geometry_ms": {
+          "n": 5,
+          "p50": 361,
+          "p95": 379.8999999910593,
+          "sum": 1820.3999999761581
+        },
+        "first_geometry_clock_ms": {
+          "n": 5,
+          "p50": 781.5,
+          "p95": 839.2999999970198,
+          "sum": 3957.7000000029802
+        },
+        "session_ready_ms_from_app": {
+          "n": 5,
+          "p50": 341.8999999910593,
+          "p95": 360.09999999403954,
+          "sum": 1723.3999999761581
+        },
+        "wire_bytes": {
+          "n": 5,
+          "p50": 6666838,
+          "p95": 6666838,
+          "sum": 33334190
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 5,
+          "p50": 5371336,
+          "p95": 5371336,
+          "sum": 26856680
+        },
+        "navigation_to_body_end_ms": {
+          "n": 5,
+          "p50": 693.7000000029802,
+          "p95": 755.7999999970198,
+          "sum": 3526.7000000029802
+        },
+        "startup_working_set_bytes": {
+          "n": 5,
+          "p50": 554532864,
+          "p95": 565108736,
+          "sum": 2762436608
+        },
+        "startup_dedicated_vram_bytes": {
+          "n": 5,
+          "p50": 93212672,
+          "p95": 93212672,
+          "sum": 455741440
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 5,
+          "p50": 576471040,
+          "p95": 584073216,
+          "sum": 2888609792
+        },
+        "loaded_idle_dedicated_vram_bytes": {
+          "n": 5,
+          "p50": 150904832,
+          "p95": 150904832,
+          "sum": 742871040
+        },
+        "hover_working_set_bytes": {
+          "n": 5,
+          "p50": 587612160,
+          "p95": 602583040,
+          "sum": 2960928768
+        },
+        "hover_dedicated_vram_bytes": {
+          "n": 5,
+          "p50": 110206976,
+          "p95": 111255552,
+          "sum": 542588928
+        },
+        "finished_working_set_bytes": {
+          "n": 5,
+          "p50": 586620928,
+          "p95": 598773760,
+          "sum": 2864521216
+        },
+        "finished_dedicated_vram_bytes": {
+          "n": 5,
+          "p50": 110206976,
+          "p95": 111255552,
+          "sum": 515383296
+        },
+        "ready_to_first_geometry_ms": {
+          "n": 5,
+          "p50": 19.200000002980232,
+          "p95": 20.0,
+          "sum": 97.0
+        }
+      },
+      "prototype": {
+        "app_to_first_geometry_ms": {
+          "n": 5,
+          "p50": 358.40000000596046,
+          "p95": 366.1000000089407,
+          "sum": 1751.2000000178814
+        },
+        "first_geometry_clock_ms": {
+          "n": 5,
+          "p50": 816.2999999970198,
+          "p95": 866.3999999910593,
+          "sum": 4091.999999985099
+        },
+        "session_ready_ms_from_app": {
+          "n": 5,
+          "p50": 340.20000000298023,
+          "p95": 348.20000000298023,
+          "sum": 1658.9000000208616
+        },
+        "wire_bytes": {
+          "n": 5,
+          "p50": 6666838,
+          "p95": 6666838,
+          "sum": 33334190
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 5,
+          "p50": 2731648,
+          "p95": 2731648,
+          "sum": 13658240
+        },
+        "navigation_to_body_end_ms": {
+          "n": 5,
+          "p50": 729.2999999970198,
+          "p95": 776.7999999970198,
+          "sum": 3665.3999999910593
+        },
+        "startup_working_set_bytes": {
+          "n": 5,
+          "p50": 549015552,
+          "p95": 557867008,
+          "sum": 2711560192
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 5,
+          "p50": 574029824,
+          "p95": 574476288,
+          "sum": 2867101696
+        },
+        "loaded_idle_dedicated_vram_bytes": {
+          "n": 5,
+          "p50": 145932288,
+          "p95": 147300352,
+          "sum": 700416000
+        },
+        "hover_working_set_bytes": {
+          "n": 5,
+          "p50": 583438336,
+          "p95": 590000128,
+          "sum": 2924736512
+        },
+        "hover_dedicated_vram_bytes": {
+          "n": 5,
+          "p50": 106283008,
+          "p95": 107651072,
+          "sum": 529428480
+        },
+        "finished_working_set_bytes": {
+          "n": 5,
+          "p50": 585666560,
+          "p95": 589250560,
+          "sum": 2901868544
+        },
+        "finished_dedicated_vram_bytes": {
+          "n": 5,
+          "p50": 106283008,
+          "p95": 107651072,
+          "sum": 529428480
+        },
+        "ready_to_first_geometry_ms": {
+          "n": 5,
+          "p50": 18.599999994039536,
+          "p95": 18.899999991059303,
+          "sum": 92.29999999701977
+        }
+      }
+    },
+    "samples": {
+      "base": [
+        {
+          "app_to_first_geometry_ms": 349.59999999403954,
+          "first_geometry_clock_ms": 839.2999999970198,
+          "session_ready_ms_from_app": 330.70000000298023,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 5371336,
+          "navigation_to_body_end_ms": 755.7999999970198,
+          "startup_working_set_bytes": 532107264,
+          "startup_dedicated_vram_bytes": 82890752,
+          "loaded_idle_working_set_bytes": 573988864,
+          "loaded_idle_dedicated_vram_bytes": 150130688,
+          "hover_working_set_bytes": 585699328,
+          "hover_dedicated_vram_bytes": 110542848,
+          "finished_working_set_bytes": 586260480,
+          "finished_dedicated_vram_bytes": 110542848
+        },
+        {
+          "app_to_first_geometry_ms": 370.29999999701977,
+          "first_geometry_clock_ms": 780.5,
+          "session_ready_ms_from_app": 350.29999999701977,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 5371336,
+          "navigation_to_body_end_ms": 693.7000000029802,
+          "startup_working_set_bytes": 563073024,
+          "startup_dedicated_vram_bytes": 93212672,
+          "loaded_idle_working_set_bytes": 584073216,
+          "loaded_idle_dedicated_vram_bytes": 150904832,
+          "hover_working_set_bytes": 602583040,
+          "hover_dedicated_vram_bytes": 110206976,
+          "finished_working_set_bytes": 598773760,
+          "finished_dedicated_vram_bytes": 110206976
+        },
+        {
+          "app_to_first_geometry_ms": 359.59999999403954,
+          "first_geometry_clock_ms": 781.5,
+          "session_ready_ms_from_app": 340.3999999910593,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 5371336,
+          "navigation_to_body_end_ms": 693.7000000029802,
+          "startup_working_set_bytes": 547614720,
+          "startup_dedicated_vram_bytes": 93212672,
+          "loaded_idle_working_set_bytes": 573972480,
+          "loaded_idle_dedicated_vram_bytes": 150904832,
+          "hover_working_set_bytes": 585728000,
+          "hover_dedicated_vram_bytes": 111255552,
+          "finished_working_set_bytes": 586620928,
+          "finished_dedicated_vram_bytes": 111255552
+        },
+        {
+          "app_to_first_geometry_ms": 379.8999999910593,
+          "first_geometry_clock_ms": 795.5,
+          "session_ready_ms_from_app": 360.09999999403954,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 5371336,
+          "navigation_to_body_end_ms": 703.4000000059605,
+          "startup_working_set_bytes": 554532864,
+          "startup_dedicated_vram_bytes": 93212672,
+          "loaded_idle_working_set_bytes": 576471040,
+          "loaded_idle_dedicated_vram_bytes": 150904832,
+          "hover_working_set_bytes": 587612160,
+          "hover_dedicated_vram_bytes": 110206976,
+          "finished_working_set_bytes": 497446912,
+          "finished_dedicated_vram_bytes": 83001344
+        },
+        {
+          "app_to_first_geometry_ms": 361,
+          "first_geometry_clock_ms": 760.9000000059605,
+          "session_ready_ms_from_app": 341.8999999910593,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 5371336,
+          "navigation_to_body_end_ms": 680.0999999940395,
+          "startup_working_set_bytes": 565108736,
+          "startup_dedicated_vram_bytes": 93212672,
+          "loaded_idle_working_set_bytes": 580104192,
+          "loaded_idle_dedicated_vram_bytes": 140025856,
+          "hover_working_set_bytes": 599306240,
+          "hover_dedicated_vram_bytes": 100376576,
+          "finished_working_set_bytes": 595419136,
+          "finished_dedicated_vram_bytes": 100376576
+        }
+      ],
+      "prototype": [
+        {
+          "app_to_first_geometry_ms": 352.5,
+          "first_geometry_clock_ms": 793.7000000029802,
+          "session_ready_ms_from_app": 333.79999999701977,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 2731648,
+          "navigation_to_body_end_ms": 709.5,
+          "startup_working_set_bytes": 549015552,
+          "startup_dedicated_vram_bytes": 93802496,
+          "loaded_idle_working_set_bytes": 572698624,
+          "loaded_idle_dedicated_vram_bytes": 147300352,
+          "hover_working_set_bytes": 583438336,
+          "hover_dedicated_vram_bytes": 107651072,
+          "finished_working_set_bytes": 585666560,
+          "finished_dedicated_vram_bytes": 107651072
+        },
+        {
+          "app_to_first_geometry_ms": 358.40000000596046,
+          "first_geometry_clock_ms": 816.2999999970198,
+          "session_ready_ms_from_app": 340.20000000298023,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 2731648,
+          "navigation_to_body_end_ms": 729.2999999970198,
+          "startup_working_set_bytes": 543367168,
+          "startup_dedicated_vram_bytes": 87085056,
+          "loaded_idle_working_set_bytes": 574410752,
+          "loaded_idle_dedicated_vram_bytes": 145932288,
+          "hover_working_set_bytes": 582750208,
+          "hover_dedicated_vram_bytes": 106283008,
+          "finished_working_set_bytes": 584089600,
+          "finished_dedicated_vram_bytes": 106283008
+        },
+        {
+          "app_to_first_geometry_ms": 362.90000000596046,
+          "first_geometry_clock_ms": 781.5999999940395,
+          "session_ready_ms_from_app": 344.30000001192093,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 2731648,
+          "navigation_to_body_end_ms": 698.7999999970198,
+          "startup_working_set_bytes": 557867008,
+          "startup_dedicated_vram_bytes": 93212672,
+          "loaded_idle_working_set_bytes": 574476288,
+          "loaded_idle_dedicated_vram_bytes": 146710528,
+          "hover_working_set_bytes": 590000128,
+          "hover_dedicated_vram_bytes": 106012672,
+          "finished_working_set_bytes": 589250560,
+          "finished_dedicated_vram_bytes": 106012672
+        },
+        {
+          "app_to_first_geometry_ms": 311.29999999701977,
+          "first_geometry_clock_ms": 866.3999999910593,
+          "session_ready_ms_from_app": 292.40000000596046,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 2731648,
+          "navigation_to_body_end_ms": 776.7999999970198,
+          "startup_working_set_bytes": 510980096,
+          "loaded_idle_working_set_bytes": 571486208,
+          "loaded_idle_dedicated_vram_bytes": 114540544,
+          "hover_working_set_bytes": 585564160,
+          "hover_dedicated_vram_bytes": 103198720,
+          "finished_working_set_bytes": 587284480,
+          "finished_dedicated_vram_bytes": 103198720
+        },
+        {
+          "app_to_first_geometry_ms": 366.1000000089407,
+          "first_geometry_clock_ms": 834,
+          "session_ready_ms_from_app": 348.20000000298023,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 2731648,
+          "navigation_to_body_end_ms": 751,
+          "startup_working_set_bytes": 550330368,
+          "startup_dedicated_vram_bytes": 92426240,
+          "loaded_idle_working_set_bytes": 574029824,
+          "loaded_idle_dedicated_vram_bytes": 145932288,
+          "hover_working_set_bytes": 582983680,
+          "hover_dedicated_vram_bytes": 106283008,
+          "finished_working_set_bytes": 555577344,
+          "finished_dedicated_vram_bytes": 106283008
+        }
+      ]
+    },
+    "fingerprints": {
+      "base": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "1e6fc497a8bedb90681c5d8cfe0ab7d0025455346d7f190ea3f7e8e548924cbd"
+      },
+      "prototype": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "4b8af8be4841d82a519974b1099a0dce614eeb6b97a5634ef29069e77780d457"
+      }
+    }
+  },
+  "initial_shared_100k": {
+    "fixture": {
+      "case": "shared",
+      "scale": 100000,
+      "root_objects": 100000,
+      "logical_objects": 100000,
+      "nested_placements": 0,
+      "prototypes": 1,
+      "levels": 1,
+      "expected_triangles": 200000,
+      "expected_edges": 400000,
+      "sha256": "2218536c1a2d186f77494d8195f74eaa86e60735f80ad6e48e6049c1d8e267e2",
+      "bytes": 15040063
+    },
+    "kind": "web",
+    "summary": {
+      "base": {
+        "app_to_first_geometry_ms": {
+          "n": 2,
+          "p50": 3868.25,
+          "p95": 3886.5,
+          "sum": 7736.5
+        },
+        "first_geometry_clock_ms": {
+          "n": 2,
+          "p50": 4293.75,
+          "p95": 4331.79999999702,
+          "sum": 8587.5
+        },
+        "session_ready_ms_from_app": {
+          "n": 2,
+          "p50": 3745.75,
+          "p95": 3763.800000011921,
+          "sum": 7491.5
+        },
+        "wire_bytes": {
+          "n": 2,
+          "p50": 66855155.0,
+          "p95": 66855155,
+          "sum": 133710310
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 2,
+          "p50": 53611336.0,
+          "p95": 53611336,
+          "sum": 107222672
+        },
+        "navigation_to_body_end_ms": {
+          "n": 2,
+          "p50": 3597.8000000044703,
+          "p95": 3616.4000000059605,
+          "sum": 7195.600000008941
+        },
+        "startup_working_set_bytes": {
+          "n": 2,
+          "p50": 735639552.0,
+          "p95": 736047104,
+          "sum": 1471279104
+        },
+        "startup_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 143663104.0,
+          "p95": 144478208,
+          "sum": 287326208
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 2,
+          "p50": 916211712.0,
+          "p95": 917061632,
+          "sum": 1832423424
+        },
+        "loaded_idle_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 156971008.0,
+          "p95": 157786112,
+          "sum": 313942016
+        },
+        "hover_working_set_bytes": {
+          "n": 2,
+          "p50": 927293440.0,
+          "p95": 927457280,
+          "sum": 1854586880
+        },
+        "hover_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 155791360.0,
+          "p95": 156155904,
+          "sum": 311582720
+        },
+        "finished_working_set_bytes": {
+          "n": 2,
+          "p50": 927719424.0,
+          "p95": 927916032,
+          "sum": 1855438848
+        },
+        "finished_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 155791360.0,
+          "p95": 156155904,
+          "sum": 311582720
+        },
+        "ready_to_first_geometry_ms": {
+          "n": 2,
+          "p50": 122.5,
+          "p95": 122.69999998807907,
+          "sum": 245.0
+        }
+      },
+      "prototype": {
+        "app_to_first_geometry_ms": {
+          "n": 2,
+          "p50": 3939.2999999970198,
+          "p95": 3988.3999999910593,
+          "sum": 7878.5999999940395
+        },
+        "first_geometry_clock_ms": {
+          "n": 2,
+          "p50": 4369.20000000298,
+          "p95": 4411.5,
+          "sum": 8738.40000000596
+        },
+        "session_ready_ms_from_app": {
+          "n": 2,
+          "p50": 3796.39999999851,
+          "p95": 3834.5999999940395,
+          "sum": 7592.79999999702
+        },
+        "wire_bytes": {
+          "n": 2,
+          "p50": 66855155.0,
+          "p95": 66855155,
+          "sum": 133710310
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 2,
+          "p50": 27211648.0,
+          "p95": 27211648,
+          "sum": 54423296
+        },
+        "navigation_to_body_end_ms": {
+          "n": 2,
+          "p50": 3677.5,
+          "p95": 3696.4000000059605,
+          "sum": 7355.0
+        },
+        "startup_working_set_bytes": {
+          "n": 2,
+          "p50": 710625280.0,
+          "p95": 714919936,
+          "sum": 1421250560
+        },
+        "startup_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 142544896.0,
+          "p95": 142839808,
+          "sum": 285089792
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 2,
+          "p50": 857790464.0,
+          "p95": 859389952,
+          "sum": 1715580928
+        },
+        "loaded_idle_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 129441792.0,
+          "p95": 129736704,
+          "sum": 258883584
+        },
+        "hover_working_set_bytes": {
+          "n": 2,
+          "p50": 867880960.0,
+          "p95": 868868096,
+          "sum": 1735761920
+        },
+        "hover_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 129441792.0,
+          "p95": 129736704,
+          "sum": 258883584
+        },
+        "finished_working_set_bytes": {
+          "n": 2,
+          "p50": 869062656.0,
+          "p95": 870445056,
+          "sum": 1738125312
+        },
+        "finished_dedicated_vram_bytes": {
+          "n": 2,
+          "p50": 129441792.0,
+          "p95": 129736704,
+          "sum": 258883584
+        },
+        "ready_to_first_geometry_ms": {
+          "n": 2,
+          "p50": 142.89999999850988,
+          "p95": 153.79999999701977,
+          "sum": 285.79999999701977
+        }
+      }
+    },
+    "samples": {
+      "base": [
+        {
+          "app_to_first_geometry_ms": 3850,
+          "first_geometry_clock_ms": 4255.70000000298,
+          "session_ready_ms_from_app": 3727.699999988079,
+          "wire_bytes": 66855155,
+          "initial_drawbuffer_bytes": 53611336,
+          "navigation_to_body_end_ms": 3579.2000000029802,
+          "startup_working_set_bytes": 735232000,
+          "startup_dedicated_vram_bytes": 144478208,
+          "loaded_idle_working_set_bytes": 917061632,
+          "loaded_idle_dedicated_vram_bytes": 157786112,
+          "hover_working_set_bytes": 927129600,
+          "hover_dedicated_vram_bytes": 155426816,
+          "finished_working_set_bytes": 927522816,
+          "finished_dedicated_vram_bytes": 155426816
+        },
+        {
+          "app_to_first_geometry_ms": 3886.5,
+          "first_geometry_clock_ms": 4331.79999999702,
+          "session_ready_ms_from_app": 3763.800000011921,
+          "wire_bytes": 66855155,
+          "initial_drawbuffer_bytes": 53611336,
+          "navigation_to_body_end_ms": 3616.4000000059605,
+          "startup_working_set_bytes": 736047104,
+          "startup_dedicated_vram_bytes": 142848000,
+          "loaded_idle_working_set_bytes": 915361792,
+          "loaded_idle_dedicated_vram_bytes": 156155904,
+          "hover_working_set_bytes": 927457280,
+          "hover_dedicated_vram_bytes": 156155904,
+          "finished_working_set_bytes": 927916032,
+          "finished_dedicated_vram_bytes": 156155904
+        }
+      ],
+      "prototype": [
+        {
+          "app_to_first_geometry_ms": 3890.2000000029802,
+          "first_geometry_clock_ms": 4326.9000000059605,
+          "session_ready_ms_from_app": 3758.2000000029802,
+          "wire_bytes": 66855155,
+          "initial_drawbuffer_bytes": 27211648,
+          "navigation_to_body_end_ms": 3658.5999999940395,
+          "startup_working_set_bytes": 714919936,
+          "startup_dedicated_vram_bytes": 142839808,
+          "loaded_idle_working_set_bytes": 859389952,
+          "loaded_idle_dedicated_vram_bytes": 129736704,
+          "hover_working_set_bytes": 868868096,
+          "hover_dedicated_vram_bytes": 129736704,
+          "finished_working_set_bytes": 870445056,
+          "finished_dedicated_vram_bytes": 129736704
+        },
+        {
+          "app_to_first_geometry_ms": 3988.3999999910593,
+          "first_geometry_clock_ms": 4411.5,
+          "session_ready_ms_from_app": 3834.5999999940395,
+          "wire_bytes": 66855155,
+          "initial_drawbuffer_bytes": 27211648,
+          "navigation_to_body_end_ms": 3696.4000000059605,
+          "startup_working_set_bytes": 706330624,
+          "startup_dedicated_vram_bytes": 142249984,
+          "loaded_idle_working_set_bytes": 856190976,
+          "loaded_idle_dedicated_vram_bytes": 129146880,
+          "hover_working_set_bytes": 866893824,
+          "hover_dedicated_vram_bytes": 129146880,
+          "finished_working_set_bytes": 867680256,
+          "finished_dedicated_vram_bytes": 129146880
+        }
+      ]
+    },
+    "fingerprints": {
+      "base": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "1e6fc497a8bedb90681c5d8cfe0ab7d0025455346d7f190ea3f7e8e548924cbd"
+      },
+      "prototype": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "4b8af8be4841d82a519974b1099a0dce614eeb6b97a5634ef29069e77780d457"
+      }
+    }
+  },
+  "initial_distinct_10k": {
+    "fixture": {
+      "case": "small",
+      "scale": 10000,
+      "root_objects": 10000,
+      "logical_objects": 10000,
+      "nested_placements": 0,
+      "prototypes": 0,
+      "levels": 1,
+      "expected_triangles": 20000,
+      "expected_edges": 40000,
+      "sha256": "4f27fd7f506fa8ecfe9cb62bbc872ebf0f942aa925ebf3732c5f8dd094ee3f55",
+      "bytes": 4119405
+    },
+    "kind": "web",
+    "summary": {
+      "base": {
+        "app_to_first_geometry_ms": {
+          "n": 3,
+          "p50": 2084,
+          "p95": 2119.6000000089407,
+          "sum": 6207.800000011921
+        },
+        "first_geometry_clock_ms": {
+          "n": 3,
+          "p50": 2532.3999999910593,
+          "p95": 2594.6000000089407,
+          "sum": 7575.0999999940395
+        },
+        "session_ready_ms_from_app": {
+          "n": 3,
+          "p50": 2066.1000000089407,
+          "p95": 2101.6000000089407,
+          "sum": 6153.900000020862
+        },
+        "wire_bytes": {
+          "n": 3,
+          "p50": 13941148,
+          "p95": 13941148,
+          "sum": 41823444
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 3,
+          "p50": 5371336,
+          "p95": 5371336,
+          "sum": 16114008
+        },
+        "navigation_to_body_end_ms": {
+          "n": 3,
+          "p50": 2417.3999999910593,
+          "p95": 2477.7000000029802,
+          "sum": 7217.899999991059
+        },
+        "startup_working_set_bytes": {
+          "n": 3,
+          "p50": 593256448,
+          "p95": 643579904,
+          "sum": 1807851520
+        },
+        "startup_dedicated_vram_bytes": {
+          "n": 3,
+          "p50": 130584576,
+          "p95": 142839808,
+          "sum": 404008960
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 3,
+          "p50": 606646272,
+          "p95": 612323328,
+          "sum": 1821696000
+        },
+        "loaded_idle_dedicated_vram_bytes": {
+          "n": 3,
+          "p50": 98607104,
+          "p95": 110862336,
+          "sum": 308076544
+        },
+        "hover_working_set_bytes": {
+          "n": 3,
+          "p50": 615075840,
+          "p95": 619909120,
+          "sum": 1847431168
+        },
+        "hover_dedicated_vram_bytes": {
+          "n": 3,
+          "p50": 98607104,
+          "p95": 110862336,
+          "sum": 308076544
+        },
+        "finished_working_set_bytes": {
+          "n": 3,
+          "p50": 620695552,
+          "p95": 622714880,
+          "sum": 1858224128
+        },
+        "finished_dedicated_vram_bytes": {
+          "n": 3,
+          "p50": 98607104,
+          "p95": 110862336,
+          "sum": 308076544
+        },
+        "ready_to_first_geometry_ms": {
+          "n": 3,
+          "p50": 18.0,
+          "p95": 18.0,
+          "sum": 53.8999999910593
+        }
+      },
+      "prototype": {
+        "app_to_first_geometry_ms": {
+          "n": 3,
+          "p50": 2007,
+          "p95": 2120.2000000029802,
+          "sum": 6122.0
+        },
+        "first_geometry_clock_ms": {
+          "n": 3,
+          "p50": 2536.9000000059605,
+          "p95": 2560.9000000059605,
+          "sum": 7547.700000017881
+        },
+        "session_ready_ms_from_app": {
+          "n": 3,
+          "p50": 1993.0999999940395,
+          "p95": 2103,
+          "sum": 6072.0999999940395
+        },
+        "wire_bytes": {
+          "n": 3,
+          "p50": 13941148,
+          "p95": 13941148,
+          "sum": 41823444
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 3,
+          "p50": 5371336,
+          "p95": 5371336,
+          "sum": 16114008
+        },
+        "navigation_to_body_end_ms": {
+          "n": 3,
+          "p50": 2422.1000000089407,
+          "p95": 2451.7000000029802,
+          "sum": 7212.600000008941
+        },
+        "startup_working_set_bytes": {
+          "n": 3,
+          "p50": 634478592,
+          "p95": 641937408,
+          "sum": 1900048384
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 3,
+          "p50": 610873344,
+          "p95": 612421632,
+          "sum": 1830998016
+        },
+        "loaded_idle_dedicated_vram_bytes": {
+          "n": 3,
+          "p50": 110862336,
+          "p95": 110870528,
+          "sum": 329330688
+        },
+        "hover_working_set_bytes": {
+          "n": 3,
+          "p50": 619139072,
+          "p95": 619290624,
+          "sum": 1856135168
+        },
+        "hover_dedicated_vram_bytes": {
+          "n": 3,
+          "p50": 110862336,
+          "p95": 110870528,
+          "sum": 329330688
+        },
+        "finished_working_set_bytes": {
+          "n": 3,
+          "p50": 621883392,
+          "p95": 622653440,
+          "sum": 1866313728
+        },
+        "finished_dedicated_vram_bytes": {
+          "n": 3,
+          "p50": 110862336,
+          "p95": 110870528,
+          "sum": 329330688
+        },
+        "ready_to_first_geometry_ms": {
+          "n": 3,
+          "p50": 17.200000002980232,
+          "p95": 18.799999997019768,
+          "sum": 49.900000005960464
+        }
+      }
+    },
+    "samples": {
+      "base": [
+        {
+          "app_to_first_geometry_ms": 2119.6000000089407,
+          "first_geometry_clock_ms": 2594.6000000089407,
+          "session_ready_ms_from_app": 2101.6000000089407,
+          "wire_bytes": 13941148,
+          "initial_drawbuffer_bytes": 5371336,
+          "navigation_to_body_end_ms": 2477.7000000029802,
+          "startup_working_set_bytes": 593256448,
+          "startup_dedicated_vram_bytes": 130584576,
+          "loaded_idle_working_set_bytes": 606646272,
+          "loaded_idle_dedicated_vram_bytes": 98607104,
+          "hover_working_set_bytes": 615075840,
+          "hover_dedicated_vram_bytes": 98607104,
+          "finished_working_set_bytes": 620695552,
+          "finished_dedicated_vram_bytes": 98607104
+        },
+        {
+          "app_to_first_geometry_ms": 2004.2000000029802,
+          "first_geometry_clock_ms": 2448.0999999940395,
+          "session_ready_ms_from_app": 1986.2000000029802,
+          "wire_bytes": 13941148,
+          "initial_drawbuffer_bytes": 5371336,
+          "navigation_to_body_end_ms": 2322.7999999970198,
+          "startup_working_set_bytes": 571015168,
+          "startup_dedicated_vram_bytes": 142839808,
+          "loaded_idle_working_set_bytes": 602726400,
+          "loaded_idle_dedicated_vram_bytes": 110862336,
+          "hover_working_set_bytes": 612446208,
+          "hover_dedicated_vram_bytes": 110862336,
+          "finished_working_set_bytes": 614813696,
+          "finished_dedicated_vram_bytes": 110862336
+        },
+        {
+          "app_to_first_geometry_ms": 2084,
+          "first_geometry_clock_ms": 2532.3999999910593,
+          "session_ready_ms_from_app": 2066.1000000089407,
+          "wire_bytes": 13941148,
+          "initial_drawbuffer_bytes": 5371336,
+          "navigation_to_body_end_ms": 2417.3999999910593,
+          "startup_working_set_bytes": 643579904,
+          "startup_dedicated_vram_bytes": 130584576,
+          "loaded_idle_working_set_bytes": 612323328,
+          "loaded_idle_dedicated_vram_bytes": 98607104,
+          "hover_working_set_bytes": 619909120,
+          "hover_dedicated_vram_bytes": 98607104,
+          "finished_working_set_bytes": 622714880,
+          "finished_dedicated_vram_bytes": 98607104
+        }
+      ],
+      "prototype": [
+        {
+          "app_to_first_geometry_ms": 1994.7999999970198,
+          "first_geometry_clock_ms": 2536.9000000059605,
+          "session_ready_ms_from_app": 1976,
+          "wire_bytes": 13941148,
+          "initial_drawbuffer_bytes": 5371336,
+          "navigation_to_body_end_ms": 2422.1000000089407,
+          "startup_working_set_bytes": 623632384,
+          "loaded_idle_working_set_bytes": 610873344,
+          "loaded_idle_dedicated_vram_bytes": 107597824,
+          "hover_working_set_bytes": 619290624,
+          "hover_dedicated_vram_bytes": 107597824,
+          "finished_working_set_bytes": 622653440,
+          "finished_dedicated_vram_bytes": 107597824
+        },
+        {
+          "app_to_first_geometry_ms": 2007,
+          "first_geometry_clock_ms": 2449.9000000059605,
+          "session_ready_ms_from_app": 1993.0999999940395,
+          "wire_bytes": 13941148,
+          "initial_drawbuffer_bytes": 5371336,
+          "navigation_to_body_end_ms": 2338.7999999970198,
+          "startup_working_set_bytes": 641937408,
+          "startup_dedicated_vram_bytes": 142848000,
+          "loaded_idle_working_set_bytes": 607703040,
+          "loaded_idle_dedicated_vram_bytes": 110870528,
+          "hover_working_set_bytes": 617705472,
+          "hover_dedicated_vram_bytes": 110870528,
+          "finished_working_set_bytes": 621776896,
+          "finished_dedicated_vram_bytes": 110870528
+        },
+        {
+          "app_to_first_geometry_ms": 2120.2000000029802,
+          "first_geometry_clock_ms": 2560.9000000059605,
+          "session_ready_ms_from_app": 2103,
+          "wire_bytes": 13941148,
+          "initial_drawbuffer_bytes": 5371336,
+          "navigation_to_body_end_ms": 2451.7000000029802,
+          "startup_working_set_bytes": 634478592,
+          "startup_dedicated_vram_bytes": 142839808,
+          "loaded_idle_working_set_bytes": 612421632,
+          "loaded_idle_dedicated_vram_bytes": 110862336,
+          "hover_working_set_bytes": 619139072,
+          "hover_dedicated_vram_bytes": 110862336,
+          "finished_working_set_bytes": 621883392,
+          "finished_dedicated_vram_bytes": 110862336
+        }
+      ]
+    },
+    "fingerprints": {
+      "base": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "1e6fc497a8bedb90681c5d8cfe0ab7d0025455346d7f190ea3f7e8e548924cbd"
+      },
+      "prototype": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "4b8af8be4841d82a519974b1099a0dce614eeb6b97a5634ef29069e77780d457"
+      }
+    }
+  },
+  "refined_shared_100k": {
+    "fixture": {
+      "case": "shared",
+      "scale": 100000,
+      "root_objects": 100000,
+      "logical_objects": 100000,
+      "nested_placements": 0,
+      "prototypes": 1,
+      "levels": 1,
+      "expected_triangles": 200000,
+      "expected_edges": 400000,
+      "sha256": "2218536c1a2d186f77494d8195f74eaa86e60735f80ad6e48e6049c1d8e267e2",
+      "bytes": 15040063
+    },
+    "kind": "web",
+    "summary": {
+      "base": {
+        "app_to_first_geometry_ms": {
+          "n": 4,
+          "p50": 3883.85000000149,
+          "p95": 4023.7999999970198,
+          "sum": 15587.60000000894
+        },
+        "first_geometry_clock_ms": {
+          "n": 4,
+          "p50": 4332.29999999702,
+          "p95": 4474.79999999702,
+          "sum": 17366.89999999106
+        },
+        "session_ready_ms_from_app": {
+          "n": 4,
+          "p50": 3759.7500000074506,
+          "p95": 3907.5,
+          "sum": 15097.100000023842
+        },
+        "wire_bytes": {
+          "n": 4,
+          "p50": 66855155.0,
+          "p95": 66855155,
+          "sum": 267420620
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 4,
+          "p50": 53611336.0,
+          "p95": 53611336,
+          "sum": 214445344
+        },
+        "navigation_to_body_end_ms": {
+          "n": 4,
+          "p50": 3624.9500000029802,
+          "p95": 3807.5,
+          "sum": 14600.09999999404
+        },
+        "startup_working_set_bytes": {
+          "n": 4,
+          "p50": 785975296.0,
+          "p95": 841404416,
+          "sum": 3116888064
+        },
+        "startup_dedicated_vram_bytes": {
+          "n": 4,
+          "p50": 142249984.0,
+          "p95": 142848000,
+          "sum": 568819712
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 4,
+          "p50": 918085632.0,
+          "p95": 925278208,
+          "sum": 3675643904
+        },
+        "loaded_idle_dedicated_vram_bytes": {
+          "n": 4,
+          "p50": 155557888.0,
+          "p95": 156155904,
+          "sum": 622051328
+        },
+        "hover_working_set_bytes": {
+          "n": 4,
+          "p50": 929239040.0,
+          "p95": 937684992,
+          "sum": 3723833344
+        },
+        "hover_dedicated_vram_bytes": {
+          "n": 4,
+          "p50": 155557888.0,
+          "p95": 156155904,
+          "sum": 622051328
+        },
+        "finished_working_set_bytes": {
+          "n": 4,
+          "p50": 930516992.0,
+          "p95": 939618304,
+          "sum": 3726372864
+        },
+        "finished_dedicated_vram_bytes": {
+          "n": 4,
+          "p50": 155557888.0,
+          "p95": 156155904,
+          "sum": 622051328
+        },
+        "ready_to_first_geometry_ms": {
+          "n": 4,
+          "p50": 124.09999999403954,
+          "p95": 126.0,
+          "sum": 490.49999998509884
+        }
+      },
+      "prototype": {
+        "app_to_first_geometry_ms": {
+          "n": 4,
+          "p50": 3829.2000000029802,
+          "p95": 3896.5,
+          "sum": 15318.09999999404
+        },
+        "first_geometry_clock_ms": {
+          "n": 4,
+          "p50": 4290.749999992549,
+          "p95": 4400.9000000059605,
+          "sum": 17192.4999999851
+        },
+        "session_ready_ms_from_app": {
+          "n": 4,
+          "p50": 3738.5,
+          "p95": 3803.2999999970198,
+          "sum": 14955.699999988079
+        },
+        "wire_bytes": {
+          "n": 4,
+          "p50": 66855155.0,
+          "p95": 66855155,
+          "sum": 267420620
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 4,
+          "p50": 27211648.0,
+          "p95": 27211648,
+          "sum": 108846592
+        },
+        "navigation_to_body_end_ms": {
+          "n": 4,
+          "p50": 3629.6499999910593,
+          "p95": 3750.2999999970198,
+          "sum": 14605.299999982119
+        },
+        "startup_working_set_bytes": {
+          "n": 4,
+          "p50": 733462528.0,
+          "p95": 830906368,
+          "sum": 3005030400
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 4,
+          "p50": 855250944.0,
+          "p95": 861724672,
+          "sum": 3421814784
+        },
+        "loaded_idle_dedicated_vram_bytes": {
+          "n": 4,
+          "p50": 129441792.0,
+          "p95": 129744896,
+          "sum": 515100672
+        },
+        "hover_working_set_bytes": {
+          "n": 4,
+          "p50": 866191360.0,
+          "p95": 871628800,
+          "sum": 3465068544
+        },
+        "hover_dedicated_vram_bytes": {
+          "n": 4,
+          "p50": 129441792.0,
+          "p95": 129744896,
+          "sum": 515100672
+        },
+        "finished_working_set_bytes": {
+          "n": 4,
+          "p50": 866686976.0,
+          "p95": 872448000,
+          "sum": 3468955648
+        },
+        "finished_dedicated_vram_bytes": {
+          "n": 4,
+          "p50": 129441792.0,
+          "p95": 129744896,
+          "sum": 515100672
+        },
+        "ready_to_first_geometry_ms": {
+          "n": 4,
+          "p50": 90.5,
+          "p95": 96.5,
+          "sum": 362.40000000596046
+        }
+      }
+    },
+    "samples": {
+      "base": [
+        {
+          "app_to_first_geometry_ms": 4023.7999999970198,
+          "first_geometry_clock_ms": 4474.79999999702,
+          "session_ready_ms_from_app": 3907.5,
+          "wire_bytes": 66855155,
+          "initial_drawbuffer_bytes": 53611336,
+          "navigation_to_body_end_ms": 3807.5,
+          "startup_working_set_bytes": 841404416,
+          "startup_dedicated_vram_bytes": 142249984,
+          "loaded_idle_working_set_bytes": 917770240,
+          "loaded_idle_dedicated_vram_bytes": 155557888,
+          "hover_working_set_bytes": 928022528,
+          "hover_dedicated_vram_bytes": 155557888,
+          "finished_working_set_bytes": 930004992,
+          "finished_dedicated_vram_bytes": 155557888
+        },
+        {
+          "app_to_first_geometry_ms": 3796.1000000089407,
+          "first_geometry_clock_ms": 4227.5,
+          "session_ready_ms_from_app": 3670.1000000089407,
+          "wire_bytes": 66855155,
+          "initial_drawbuffer_bytes": 53611336,
+          "navigation_to_body_end_ms": 3543.7000000029802,
+          "startup_working_set_bytes": 792117248,
+          "startup_dedicated_vram_bytes": 142249984,
+          "loaded_idle_working_set_bytes": 925278208,
+          "loaded_idle_dedicated_vram_bytes": 155557888,
+          "hover_working_set_bytes": 937684992,
+          "hover_dedicated_vram_bytes": 155557888,
+          "finished_working_set_bytes": 939618304,
+          "finished_dedicated_vram_bytes": 155557888
+        },
+        {
+          "app_to_first_geometry_ms": 3957.2000000029802,
+          "first_geometry_clock_ms": 4413.20000000298,
+          "session_ready_ms_from_app": 3833.9000000059605,
+          "wire_bytes": 66855155,
+          "initial_drawbuffer_bytes": 53611336,
+          "navigation_to_body_end_ms": 3706.2000000029802,
+          "startup_working_set_bytes": 703533056,
+          "startup_dedicated_vram_bytes": 141471744,
+          "loaded_idle_working_set_bytes": 914194432,
+          "loaded_idle_dedicated_vram_bytes": 154779648,
+          "hover_working_set_bytes": 927670272,
+          "hover_dedicated_vram_bytes": 154779648,
+          "finished_working_set_bytes": 925720576,
+          "finished_dedicated_vram_bytes": 154779648
+        },
+        {
+          "app_to_first_geometry_ms": 3810.5,
+          "first_geometry_clock_ms": 4251.399999991059,
+          "session_ready_ms_from_app": 3685.6000000089407,
+          "wire_bytes": 66855155,
+          "initial_drawbuffer_bytes": 53611336,
+          "navigation_to_body_end_ms": 3542.699999988079,
+          "startup_working_set_bytes": 779833344,
+          "startup_dedicated_vram_bytes": 142848000,
+          "loaded_idle_working_set_bytes": 918401024,
+          "loaded_idle_dedicated_vram_bytes": 156155904,
+          "hover_working_set_bytes": 930455552,
+          "hover_dedicated_vram_bytes": 156155904,
+          "finished_working_set_bytes": 931028992,
+          "finished_dedicated_vram_bytes": 156155904
+        }
+      ],
+      "prototype": [
+        {
+          "app_to_first_geometry_ms": 3828.1000000089407,
+          "first_geometry_clock_ms": 4400.9000000059605,
+          "session_ready_ms_from_app": 3743.2000000029802,
+          "wire_bytes": 66855155,
+          "initial_drawbuffer_bytes": 27211648,
+          "navigation_to_body_end_ms": 3750.2999999970198,
+          "startup_working_set_bytes": 830906368,
+          "loaded_idle_working_set_bytes": 861724672,
+          "loaded_idle_dedicated_vram_bytes": 126472192,
+          "hover_working_set_bytes": 871628800,
+          "hover_dedicated_vram_bytes": 126472192,
+          "finished_working_set_bytes": 872448000,
+          "finished_dedicated_vram_bytes": 126472192
+        },
+        {
+          "app_to_first_geometry_ms": 3763.199999988079,
+          "first_geometry_clock_ms": 4210.0999999940395,
+          "session_ready_ms_from_app": 3675.3999999910593,
+          "wire_bytes": 66855155,
+          "initial_drawbuffer_bytes": 27211648,
+          "navigation_to_body_end_ms": 3595.7000000029802,
+          "startup_working_set_bytes": 732467200,
+          "startup_dedicated_vram_bytes": 142839808,
+          "loaded_idle_working_set_bytes": 849588224,
+          "loaded_idle_dedicated_vram_bytes": 129736704,
+          "hover_working_set_bytes": 861057024,
+          "hover_dedicated_vram_bytes": 129736704,
+          "finished_working_set_bytes": 863133696,
+          "finished_dedicated_vram_bytes": 129736704
+        },
+        {
+          "app_to_first_geometry_ms": 3830.2999999970198,
+          "first_geometry_clock_ms": 4270.399999991059,
+          "session_ready_ms_from_app": 3733.7999999970198,
+          "wire_bytes": 66855155,
+          "initial_drawbuffer_bytes": 27211648,
+          "navigation_to_body_end_ms": 3603.0999999940395,
+          "startup_working_set_bytes": 734457856,
+          "startup_dedicated_vram_bytes": 142848000,
+          "loaded_idle_working_set_bytes": 852291584,
+          "loaded_idle_dedicated_vram_bytes": 129744896,
+          "hover_working_set_bytes": 864460800,
+          "hover_dedicated_vram_bytes": 129744896,
+          "finished_working_set_bytes": 864952320,
+          "finished_dedicated_vram_bytes": 129744896
+        },
+        {
+          "app_to_first_geometry_ms": 3896.5,
+          "first_geometry_clock_ms": 4311.0999999940395,
+          "session_ready_ms_from_app": 3803.2999999970198,
+          "wire_bytes": 66855155,
+          "initial_drawbuffer_bytes": 27211648,
+          "navigation_to_body_end_ms": 3656.199999988079,
+          "startup_working_set_bytes": 707198976,
+          "startup_dedicated_vram_bytes": 142249984,
+          "loaded_idle_working_set_bytes": 858210304,
+          "loaded_idle_dedicated_vram_bytes": 129146880,
+          "hover_working_set_bytes": 867921920,
+          "hover_dedicated_vram_bytes": 129146880,
+          "finished_working_set_bytes": 868421632,
+          "finished_dedicated_vram_bytes": 129146880
+        }
+      ]
+    },
+    "fingerprints": {
+      "base": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "1e6fc497a8bedb90681c5d8cfe0ab7d0025455346d7f190ea3f7e8e548924cbd"
+      },
+      "prototype": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "25410491feff44d92881295bbd3ba828873f32162819395bcfe447fc5b4e71a1"
+      }
+    }
+  },
+  "refined_shared_10k": {
+    "fixture": {
+      "case": "shared",
+      "scale": 10000,
+      "root_objects": 10000,
+      "logical_objects": 10000,
+      "nested_placements": 0,
+      "prototypes": 1,
+      "levels": 1,
+      "expected_triangles": 20000,
+      "expected_edges": 40000,
+      "sha256": "987c21b95da8d11d9a543bf93c2d869f43f352f8aa95a5e2a7a73a0e06f885f1",
+      "bytes": 1486013
+    },
+    "kind": "web",
+    "summary": {
+      "base": {
+        "app_to_first_geometry_ms": {
+          "n": 5,
+          "p50": 359.1000000089407,
+          "p95": 363.5,
+          "sum": 1756.4000000208616
+        },
+        "first_geometry_clock_ms": {
+          "n": 5,
+          "p50": 846.8000000119209,
+          "p95": 879,
+          "sum": 4127.800000011921
+        },
+        "session_ready_ms_from_app": {
+          "n": 5,
+          "p50": 340.79999999701977,
+          "p95": 344,
+          "sum": 1659.8999999910593
+        },
+        "wire_bytes": {
+          "n": 5,
+          "p50": 6666838,
+          "p95": 6666838,
+          "sum": 33334190
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 5,
+          "p50": 5371336,
+          "p95": 5371336,
+          "sum": 26856680
+        },
+        "navigation_to_body_end_ms": {
+          "n": 5,
+          "p50": 760.3000000119209,
+          "p95": 794.7999999970198,
+          "sum": 3701.2999999970198
+        },
+        "startup_working_set_bytes": {
+          "n": 5,
+          "p50": 540975104,
+          "p95": 557748224,
+          "sum": 2709577728
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 5,
+          "p50": 580423680,
+          "p95": 583680000,
+          "sum": 2890702848
+        },
+        "loaded_idle_dedicated_vram_bytes": {
+          "n": 5,
+          "p50": 140025856,
+          "p95": 150904832,
+          "sum": 698056704
+        },
+        "hover_working_set_bytes": {
+          "n": 5,
+          "p50": 592007168,
+          "p95": 596692992,
+          "sum": 2952368128
+        },
+        "hover_dedicated_vram_bytes": {
+          "n": 5,
+          "p50": 106614784,
+          "p95": 110469120,
+          "sum": 527331328
+        },
+        "finished_working_set_bytes": {
+          "n": 5,
+          "p50": 586391552,
+          "p95": 597327872,
+          "sum": 2923888640
+        },
+        "finished_dedicated_vram_bytes": {
+          "n": 5,
+          "p50": 106614784,
+          "p95": 110469120,
+          "sum": 527331328
+        },
+        "ready_to_first_geometry_ms": {
+          "n": 5,
+          "p50": 19.100000008940697,
+          "p95": 20.600000008940697,
+          "sum": 96.50000002980232
+        }
+      },
+      "prototype": {
+        "app_to_first_geometry_ms": {
+          "n": 5,
+          "p50": 365.5,
+          "p95": 375.19999998807907,
+          "sum": 1833.5999999791384
+        },
+        "first_geometry_clock_ms": {
+          "n": 5,
+          "p50": 803.0999999940395,
+          "p95": 823.7000000029802,
+          "sum": 4005.7999999821186
+        },
+        "session_ready_ms_from_app": {
+          "n": 5,
+          "p50": 349.40000000596046,
+          "p95": 358.59999999403954,
+          "sum": 1753.2000000029802
+        },
+        "wire_bytes": {
+          "n": 5,
+          "p50": 6666838,
+          "p95": 6666838,
+          "sum": 33334190
+        },
+        "initial_drawbuffer_bytes": {
+          "n": 5,
+          "p50": 2731648,
+          "p95": 2731648,
+          "sum": 13658240
+        },
+        "navigation_to_body_end_ms": {
+          "n": 5,
+          "p50": 721.3999999910593,
+          "p95": 739.9000000059605,
+          "sum": 3591.2999999821186
+        },
+        "startup_working_set_bytes": {
+          "n": 5,
+          "p50": 553844736,
+          "p95": 555479040,
+          "sum": 2749173760
+        },
+        "startup_dedicated_vram_bytes": {
+          "n": 5,
+          "p50": 93212672,
+          "p95": 93212672,
+          "sum": 455708672
+        },
+        "loaded_idle_working_set_bytes": {
+          "n": 5,
+          "p50": 572178432,
+          "p95": 572342272,
+          "sum": 2858659840
+        },
+        "loaded_idle_dedicated_vram_bytes": {
+          "n": 5,
+          "p50": 146710528,
+          "p95": 146710528,
+          "sum": 732766208
+        },
+        "hover_working_set_bytes": {
+          "n": 5,
+          "p50": 581275648,
+          "p95": 583454720,
+          "sum": 2907099136
+        },
+        "hover_dedicated_vram_bytes": {
+          "n": 5,
+          "p50": 106012672,
+          "p95": 107126784,
+          "sum": 531505152
+        },
+        "finished_working_set_bytes": {
+          "n": 5,
+          "p50": 553811968,
+          "p95": 582983680,
+          "sum": 2672881664
+        },
+        "finished_dedicated_vram_bytes": {
+          "n": 5,
+          "p50": 106012672,
+          "p95": 107126784,
+          "sum": 499945472
+        },
+        "ready_to_first_geometry_ms": {
+          "n": 5,
+          "p50": 16.0,
+          "p95": 16.599999994039536,
+          "sum": 80.39999997615814
+        }
+      }
+    },
+    "samples": {
+      "base": [
+        {
+          "app_to_first_geometry_ms": 359.1000000089407,
+          "first_geometry_clock_ms": 757.6000000089407,
+          "session_ready_ms_from_app": 340.79999999701977,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 5371336,
+          "navigation_to_body_end_ms": 678.2999999970198,
+          "startup_working_set_bytes": 557748224,
+          "startup_dedicated_vram_bytes": 93212672,
+          "loaded_idle_working_set_bytes": 580423680,
+          "loaded_idle_dedicated_vram_bytes": 150904832,
+          "hover_working_set_bytes": 595513344,
+          "hover_dedicated_vram_bytes": 110206976,
+          "finished_working_set_bytes": 560992256,
+          "finished_dedicated_vram_bytes": 110206976
+        },
+        {
+          "app_to_first_geometry_ms": 363.5,
+          "first_geometry_clock_ms": 852.0999999940395,
+          "session_ready_ms_from_app": 344,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 5371336,
+          "navigation_to_body_end_ms": 764.3999999910593,
+          "startup_working_set_bytes": 540975104,
+          "startup_dedicated_vram_bytes": 87052288,
+          "loaded_idle_working_set_bytes": 572444672,
+          "loaded_idle_dedicated_vram_bytes": 150118400,
+          "hover_working_set_bytes": 582959104,
+          "hover_dedicated_vram_bytes": 110469120,
+          "finished_working_set_bytes": 584908800,
+          "finished_dedicated_vram_bytes": 110469120
+        },
+        {
+          "app_to_first_geometry_ms": 316.59999999403954,
+          "first_geometry_clock_ms": 879,
+          "session_ready_ms_from_app": 297.59999999403954,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 5371336,
+          "navigation_to_body_end_ms": 794.7999999970198,
+          "startup_working_set_bytes": 519962624,
+          "loaded_idle_working_set_bytes": 583680000,
+          "loaded_idle_dedicated_vram_bytes": 117760000,
+          "hover_working_set_bytes": 596692992,
+          "hover_dedicated_vram_bytes": 106614784,
+          "finished_working_set_bytes": 597327872,
+          "finished_dedicated_vram_bytes": 106614784
+        },
+        {
+          "app_to_first_geometry_ms": 360.30000001192093,
+          "first_geometry_clock_ms": 846.8000000119209,
+          "session_ready_ms_from_app": 341.20000000298023,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 5371336,
+          "navigation_to_body_end_ms": 760.3000000119209,
+          "startup_working_set_bytes": 539865088,
+          "startup_dedicated_vram_bytes": 92459008,
+          "loaded_idle_working_set_bytes": 573698048,
+          "loaded_idle_dedicated_vram_bytes": 139247616,
+          "hover_working_set_bytes": 585195520,
+          "hover_dedicated_vram_bytes": 99663872,
+          "finished_working_set_bytes": 586391552,
+          "finished_dedicated_vram_bytes": 99663872
+        },
+        {
+          "app_to_first_geometry_ms": 356.90000000596046,
+          "first_geometry_clock_ms": 792.2999999970198,
+          "session_ready_ms_from_app": 336.29999999701977,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 5371336,
+          "navigation_to_body_end_ms": 703.5,
+          "startup_working_set_bytes": 551026688,
+          "startup_dedicated_vram_bytes": 93212672,
+          "loaded_idle_working_set_bytes": 580456448,
+          "loaded_idle_dedicated_vram_bytes": 140025856,
+          "hover_working_set_bytes": 592007168,
+          "hover_dedicated_vram_bytes": 100376576,
+          "finished_working_set_bytes": 594268160,
+          "finished_dedicated_vram_bytes": 100376576
+        }
+      ],
+      "prototype": [
+        {
+          "app_to_first_geometry_ms": 355.59999999403954,
+          "first_geometry_clock_ms": 823.7000000029802,
+          "session_ready_ms_from_app": 339.59999999403954,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 2731648,
+          "navigation_to_body_end_ms": 739.9000000059605,
+          "startup_working_set_bytes": 535257088,
+          "startup_dedicated_vram_bytes": 82857984,
+          "loaded_idle_working_set_bytes": 570155008,
+          "loaded_idle_dedicated_vram_bytes": 145924096,
+          "hover_working_set_bytes": 578744320,
+          "hover_dedicated_vram_bytes": 106340352,
+          "finished_working_set_bytes": 580308992,
+          "finished_dedicated_vram_bytes": 106340352
+        },
+        {
+          "app_to_first_geometry_ms": 373.20000000298023,
+          "first_geometry_clock_ms": 806,
+          "session_ready_ms_from_app": 357.30000001192093,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 2731648,
+          "navigation_to_body_end_ms": 721.5,
+          "startup_working_set_bytes": 553852928,
+          "startup_dedicated_vram_bytes": 93212672,
+          "loaded_idle_working_set_bytes": 572342272,
+          "loaded_idle_dedicated_vram_bytes": 146710528,
+          "hover_working_set_bytes": 582733824,
+          "hover_dedicated_vram_bytes": 106012672,
+          "finished_working_set_bytes": 552591360,
+          "finished_dedicated_vram_bytes": 106012672
+        },
+        {
+          "app_to_first_geometry_ms": 365.5,
+          "first_geometry_clock_ms": 803.0999999940395,
+          "session_ready_ms_from_app": 349.40000000596046,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 2731648,
+          "navigation_to_body_end_ms": 721.3999999910593,
+          "startup_working_set_bytes": 555479040,
+          "startup_dedicated_vram_bytes": 93212672,
+          "loaded_idle_working_set_bytes": 572215296,
+          "loaded_idle_dedicated_vram_bytes": 146710528,
+          "hover_working_set_bytes": 581275648,
+          "hover_dedicated_vram_bytes": 106012672,
+          "finished_working_set_bytes": 403185664,
+          "finished_dedicated_vram_bytes": 74452992
+        },
+        {
+          "app_to_first_geometry_ms": 375.19999998807907,
+          "first_geometry_clock_ms": 785.3999999910593,
+          "session_ready_ms_from_app": 358.59999999403954,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 2731648,
+          "navigation_to_body_end_ms": 703.3999999910593,
+          "startup_working_set_bytes": 550739968,
+          "startup_dedicated_vram_bytes": 93212672,
+          "loaded_idle_working_set_bytes": 571768832,
+          "loaded_idle_dedicated_vram_bytes": 146710528,
+          "hover_working_set_bytes": 580890624,
+          "hover_dedicated_vram_bytes": 106012672,
+          "finished_working_set_bytes": 582983680,
+          "finished_dedicated_vram_bytes": 106012672
+        },
+        {
+          "app_to_first_geometry_ms": 364.09999999403954,
+          "first_geometry_clock_ms": 787.5999999940395,
+          "session_ready_ms_from_app": 348.29999999701977,
+          "wire_bytes": 6666838,
+          "initial_drawbuffer_bytes": 2731648,
+          "navigation_to_body_end_ms": 705.0999999940395,
+          "startup_working_set_bytes": 553844736,
+          "startup_dedicated_vram_bytes": 93212672,
+          "loaded_idle_working_set_bytes": 572178432,
+          "loaded_idle_dedicated_vram_bytes": 146710528,
+          "hover_working_set_bytes": 583454720,
+          "hover_dedicated_vram_bytes": 107126784,
+          "finished_working_set_bytes": 553811968,
+          "finished_dedicated_vram_bytes": 107126784
+        }
+      ]
+    },
+    "fingerprints": {
+      "base": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "1e6fc497a8bedb90681c5d8cfe0ab7d0025455346d7f190ea3f7e8e548924cbd"
+      },
+      "prototype": {
+        "server_sha256": "cd39ea7054a93d8bc81b85e2f5ea315ab65322de59d666248c93c0ec4f88dd7e",
+        "client_sha256": "25410491feff44d92881295bbd3ba828873f32162819395bcfe447fc5b4e71a1"
+      }
+    },
+    "adapter_unavailable_attempts": [
+      "04-base",
+      "04-base-retry-1",
+      "04-base-retry-2",
+      "04-base-retry-3",
+      "05-base"
+    ]
+  }
+}

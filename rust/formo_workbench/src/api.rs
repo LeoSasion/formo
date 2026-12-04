@@ -126,6 +126,7 @@ pub(crate) struct Snapshot {
     pub objects: Option<Vec<Object>>,
     #[serde(default)]
     pub hidden_objects_changed: bool,
+    #[serde(default, deserialize_with = "crate::viewport::shared_geometry::deserialize")]
     pub mesh: Option<RenderScene>,
     pub can_undo: bool,
     pub can_redo: bool,
@@ -807,6 +808,7 @@ fn fetch_response(
         ehttp::Request::get(request.url)
     };
     request.headers.insert("X-Formo-Sync", "3");
+    request.headers.insert("X-Formo-Geometry", crate::viewport::shared_geometry::FORMAT);
     request.headers.insert("X-Formo-Client", "web");
     let done = move |result: ehttp::Result<ehttp::Response>| {
         callback(result.map(|res| {
@@ -860,6 +862,7 @@ fn fetch_response(
                     .post(&request.url)
                     .set("X-Formo-Client", "desktop")
                     .set("X-Formo-Sync", "3")
+                    .set("X-Formo-Geometry", crate::viewport::shared_geometry::FORMAT)
                     .set("Content-Type", mime)
                     .send_bytes(&body)
             } else {
@@ -867,6 +870,7 @@ fn fetch_response(
                     .get(&request.url)
                     .set("X-Formo-Client", "desktop")
                     .set("X-Formo-Sync", "3")
+                    .set("X-Formo-Geometry", crate::viewport::shared_geometry::FORMAT)
                     .call()
             };
             let response = match reply {

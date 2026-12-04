@@ -1,26 +1,71 @@
 use super::*;
 use crate::api::GroupSplice;
 
+pub(super) type PrototypesByObject = HashMap<String, Arc<shared_geometry::Prototype>>;
+
 #[derive(Default)]
 pub(super) struct PlacementSources {
     pub(super) bases: HashMap<String, Arc<PlacementBasis>>,
+    pub(super) prototypes: Arc<PrototypesByObject>,
     pub(super) draw_epoch: Option<Arc<()>>,
     pub(super) spans: Vec<GroupSplice>,
 }
 
 pub(super) struct PlacementBasis {
     absolute: Mat4,
-    triangles: Vec<Triangle>,
-    edges: Vec<Edge>,
+    rows: BasisRows,
 }
 
-struct Change {
-    basis: Arc<PlacementBasis>,
+enum BasisRows {
+    World {
+        triangles: Vec<Triangle>,
+        edges: Vec<Edge>,
+    },
+    Prototype {
+        shape: Arc<shared_geometry::Prototype>,
+        offset: [f32; 3],
+    },
+}
+
+impl BasisRows {
+    fn source(&self) -> (&[Triangle], &[Edge], Option<[f32; 3]>) {
+        match self {
+            Self::World { triangles, edges } => (triangles, edges, None),
+            Self::Prototype { shape, offset } => (&shape.triangles, &shape.edges, Some(*offset)),
+        }
+    }
+}
+
+struct Change<'basis> {
+    triangles: &'basis [Triangle],
+    edges: &'basis [Edge],
+    offset: Option<[f32; 3]>,
     delta: Option<Mat4>,
     normal: Mat3,
     mirrored: bool,
     triangle: usize,
     edge: usize,
+}
+
+// The full compact snapshot already validated the original translation for
+// every source row. Skip zero components to keep signed-zero behavior.
+#[inline(always)]
+fn restore_anchor<const N: usize>(points: &mut [[f32; 3]; N], [dx, dy, dz]: [f32; 3]) {
+    if dx != 0.0 {
+        for [x, _, _] in points.iter_mut() {
+            *x += dx;
+        }
+    }
+    if dy != 0.0 {
+        for [_, y, _] in points.iter_mut() {
+            *y += dy;
+        }
+    }
+    if dz != 0.0 {
+        for [_, _, z] in points.iter_mut() {
+            *z += dz;
+        }
+    }
 }
 
 fn valid(matrix: Mat4) -> bool {
@@ -53,11 +98,20 @@ impl Viewport {
     pub(super) fn retain_instance_state(&self, mesh: &mut RenderScene) {
         // A regular splice contains fresh authoritative rows for the named
         // components. All other components retain their last canonical basis.
+        let prototypes_replaced = !Arc::ptr_eq(
+            &self.geometry.shared_prototypes,
+            &mesh.placement_sources.prototypes,
+        );
         mesh.placement_sources.bases = self
             .geometry
             .placement_bases
             .iter()
-            .filter(|(id, _)| !mesh.instance_placements.contains_key(*id))
+            .filter(|(id, _)| {
+                !mesh.instance_placements.contains_key(*id)
+                    && (!prototypes_replaced
+                        || !self.geometry.shared_prototypes.contains_key(*id)
+                        || mesh.placement_sources.prototypes.contains_key(*id))
+            })
             .map(|(id, base)| (id.clone(), Arc::clone(base)))
             .collect();
         for (id, absolute) in &self.geometry.instance_placements {
@@ -79,6 +133,7 @@ impl Viewport {
             || affected.len() != objects.len()
             || !mesh.triangles.is_empty()
             || !mesh.edges.is_empty()
+            || !mesh.placement_sources.prototypes.is_empty()
             || !objects.iter().all(|obj| {
                 obj.editable && !obj.hidden && obj.kind == "group" && affected.contains_key(&obj.id)
             })
@@ -101,32 +156,55 @@ impl Viewport {
                 return Err(bad());
             }
             if !bases.contains_key(id) {
-                fresh.insert(
-                    id.clone(),
-                    PlacementBasis {
-                        absolute: old,
-                        triangles: Vec::new(),
-                        edges: Vec::new(),
-                    },
-                );
+                if let (Some(shape), Some(offset)) = (
+                    cached.shared_prototypes.get(id),
+                    shared_geometry::translation(&old.to_cols_array()),
+                ) {
+                    bases.insert(
+                        id.clone(),
+                        Arc::new(PlacementBasis {
+                            absolute: old,
+                            rows: BasisRows::Prototype {
+                                shape: Arc::clone(shape),
+                                offset,
+                            },
+                        }),
+                    );
+                } else {
+                    fresh.insert(
+                        id.clone(),
+                        PlacementBasis {
+                            absolute: old,
+                            rows: BasisRows::World {
+                                triangles: Vec::new(),
+                                edges: Vec::new(),
+                            },
+                        },
+                    );
+                }
             }
         }
         if !fresh.is_empty() {
             for row in &cached.triangles {
-                if let Some(base) = row.object.as_ref().and_then(|id| fresh.get_mut(id)) {
-                    base.triangles.push(row.clone());
+                if let Some(base) = row.object.as_ref().and_then(|id| fresh.get_mut(id))
+                    && let BasisRows::World { triangles, .. } = &mut base.rows
+                {
+                    triangles.push(row.clone());
                 }
             }
             for row in &cached.line_segments {
-                if let Some(base) = row.object.as_ref().and_then(|id| fresh.get_mut(id)) {
-                    base.edges.push(row.clone());
+                if let Some(base) = row.object.as_ref().and_then(|id| fresh.get_mut(id))
+                    && let BasisRows::World { edges, .. } = &mut base.rows
+                {
+                    edges.push(row.clone());
                 }
             }
             bases.extend(fresh.into_iter().map(|(id, base)| (id, Arc::new(base))));
         }
         let mut changes = HashMap::new();
         for (id, new) in affected {
-            let basis = Arc::clone(&bases[id]);
+            let basis = &bases[id];
+            let (triangles, edges, offset) = basis.rows.source();
             let absolute = Mat4::from_cols_array(new);
             let delta = (absolute != basis.absolute).then(|| absolute * basis.absolute.inverse());
             let transform = delta.unwrap_or(Mat4::IDENTITY);
@@ -137,7 +215,9 @@ impl Viewport {
             changes.insert(
                 id.as_str(),
                 Change {
-                    basis,
+                    triangles,
+                    edges,
+                    offset,
                     delta,
                     normal,
                     mirrored: transform.determinant() < 0.0,
@@ -173,13 +253,15 @@ impl Viewport {
             let Some(change) = row.object.as_deref().and_then(|id| changes.get_mut(id)) else {
                 continue;
             };
-            row.clone_from(
-                change
-                    .basis
-                    .triangles
-                    .get(change.triangle)
-                    .ok_or_else(bad)?,
-            );
+            let source = change.triangles.get(change.triangle).ok_or_else(bad)?;
+            if let Some(offset) = change.offset {
+                let owner = row.object.take();
+                row.clone_from(source);
+                row.object = owner;
+                restore_anchor(&mut row.points, offset);
+            } else {
+                row.clone_from(source);
+            }
             change.triangle += 1;
             if let Some(matrix) = change.delta {
                 row.points = row
@@ -202,7 +284,15 @@ impl Viewport {
             let Some(change) = row.object.as_deref().and_then(|id| changes.get_mut(id)) else {
                 continue;
             };
-            row.clone_from(change.basis.edges.get(change.edge).ok_or_else(bad)?);
+            let source = change.edges.get(change.edge).ok_or_else(bad)?;
+            if let Some(offset) = change.offset {
+                let owner = row.object.take();
+                row.clone_from(source);
+                row.object = owner;
+                restore_anchor(&mut row.points, offset);
+            } else {
+                row.clone_from(source);
+            }
             change.edge += 1;
             if let Some(matrix) = change.delta {
                 row.points = row
@@ -222,14 +312,14 @@ impl Viewport {
                 }
             }
         }
-        if changes
-            .values()
-            .any(|d| d.triangle != d.basis.triangles.len() || d.edge != d.basis.edges.len())
-        {
+        if changes.values().any(|change| {
+            change.triangle != change.triangles.len() || change.edge != change.edges.len()
+        }) {
             return Err(bad());
         }
         self.retain_group_metadata(mesh);
         mesh.placement_sources.bases = bases;
+        mesh.placement_sources.prototypes = Arc::clone(&cached.shared_prototypes);
         mesh.placement_sources.draw_epoch = Some(Arc::clone(&cached.draw_epoch));
         for (id, absolute) in &cached.instance_placements {
             mesh.instance_placements

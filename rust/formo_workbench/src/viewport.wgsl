@@ -143,12 +143,32 @@ fn preview_clip(matrix: mat4x4<f32>, vertex: PreviewVertex) -> vec4<f32> {
     return select(matrix * vec4<f32>(vertex.world, 1.0), vec4<f32>(2.0, 2.0, 2.0, 1.0), vertex.hidden);
 }
 
-@vertex fn vs_face(vertex: Vertex, @builtin(instance_index) instance: u32) -> Fragment {
+fn face_vertex(vertex: Vertex, instance: u32) -> Fragment {
     let preview = preview_vertex(vertex, instance);
     let surface = vec4<f32>(vertex.color_and_shade.w, vertex.opacity,
                             select(0.0, 1.0, selected(vertex.object_id)), 1.0 + vertex.texture);
     return Fragment(preview_clip(camera.transform, preview), vertex.color_and_shade.rgb,
                     preview.world, vertex.side, vertex.uv, surface, preview.shading);
+}
+
+@vertex fn vs_face(vertex: Vertex, @builtin(instance_index) instance: u32) -> Fragment {
+    return face_vertex(vertex, instance);
+}
+
+struct FaceInstance {
+    @location(7) translation: vec3<f32>,
+    @location(8) object_id: f32,
+    @location(9) copy_step: u32,
+    @location(10) matte: f32,
+};
+
+@vertex fn vs_face_shared(vertex: Vertex, instance: FaceInstance) -> Fragment {
+    var owned = vertex;
+    owned.point = select(owned.point, owned.point + instance.translation,
+                         instance.translation != vec3<f32>(0.0));
+    owned.object_id = instance.object_id;
+    owned.color_and_shade.w = select(owned.color_and_shade.w, instance.matte, instance.matte != 0.0);
+    return face_vertex(owned, instance.copy_step);
 }
 
 @vertex fn vs_line(vertex: Vertex, @builtin(instance_index) instance: u32) -> Fragment {
@@ -298,4 +318,18 @@ fn linear_color(color: vec4<f32>) -> vec4<f32> {
 
 @fragment fn fs_linear(fragment: Fragment, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
     return linear_color(display_color(fragment, front_facing));
+}
+
+@vertex fn vs_backdrop_solid(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    let triangle = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0),
+        vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+    return vec4<f32>(triangle[index], 0.999999, 1.0);
+}
+
+@fragment fn fs_backdrop_solid_gamma() -> @location(0) vec4<f32> {
+    return vec4<f32>(camera.background.rgb, 1.0);
+}
+
+@fragment fn fs_backdrop_solid_linear() -> @location(0) vec4<f32> {
+    return linear_color(vec4<f32>(camera.background.rgb, 1.0));
 }

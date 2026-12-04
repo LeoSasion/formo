@@ -1,0 +1,1709 @@
+{
+  "fixture": {
+    "triangles_per_prototype": 8,
+    "edges_per_prototype": 8,
+    "warm_ack_applied_once_before_timer": true,
+    "paired_fresh_processes": true
+  },
+  "timing": {
+    "scope": "native_cpu_confirmed_placement_after_ack_decode_through_geometry",
+    "cold_decode_and_geometry_build_recorded_separately": true,
+    "physical_gpu_upload_checked_separately": true
+  },
+  "cases": {
+    "r2-first": {
+      "datasets": [
+        {
+          "count": 1000,
+          "case": "one",
+          "pairs": 12,
+          "prototype_primitives_each": 8,
+          "initial_wire_bytes": 145040,
+          "initial_wire_sha256": "a40d242cd1eed140da93bc329ea341a1137bc98c1f8cd6c081a32a33df3d14b6",
+          "ack_sha256": "31a5bc83ae859dc7bd7e2f7d0c8cdc04bb655c7ca1a301350ba8734f6c7d954f",
+          "warm_ack_sha256": null,
+          "before_signature": "fb0c4cc0fc4bf8d5",
+          "after_signature": "27f43cd61012d3b9",
+          "static_epoch_retained": true,
+          "metrics": {
+            "commit_cpu_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 8.716149999999999,
+                "p95": 9.0032,
+                "sum": 104.8115
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 7.4,
+                "p95": 7.6323,
+                "sum": 89.1591
+              },
+              "saved_pct": 14.933857448848649
+            },
+            "cold_decode_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 6.13635,
+                "p95": 6.7393,
+                "sum": 74.0244
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 6.27685,
+                "p95": 6.9864999999999995,
+                "sum": 75.6404
+              },
+              "saved_pct": -2.1830639626933817
+            },
+            "cold_geometry_build_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 7.5608,
+                "p95": 7.7893,
+                "sum": 90.83030000000001
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 7.49355,
+                "p95": 7.849,
+                "sum": 90.1905
+              },
+              "saved_pct": 0.7043904952422353
+            },
+            "cold_total_cpu_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 13.68475,
+                "p95": 14.528599999999999,
+                "sum": 164.8547
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 13.78035,
+                "p95": 14.8355,
+                "sum": 165.8309
+              },
+              "saved_pct": -0.5921578214027297
+            }
+          },
+          "cold_plus_ack_cpu_ms": {
+            "r1": {
+              "n": 12,
+              "p50": 22.501199999999997,
+              "p95": 23.284,
+              "sum": 269.6662
+            },
+            "candidate": {
+              "n": 12,
+              "p50": 21.156750000000002,
+              "p95": 22.4454,
+              "sum": 254.99
+            },
+            "saved_pct": 5.442357996664022
+          },
+          "capacity_and_upload": {
+            "r1": {
+              "before": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 0,
+                "prototype_objects": 0,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "after": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 1,
+                "prototype_objects": 0,
+                "world_basis_bytes": 3200,
+                "world_basis_rows": 1
+              },
+              "gpu": null
+            },
+            "candidate": {
+              "before": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 65234,
+                "pose_bases": 0,
+                "prototype_objects": 1000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "after": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 65234,
+                "pose_bases": 1,
+                "prototype_objects": 1000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "gpu": null
+            }
+          }
+        },
+        {
+          "count": 1000,
+          "case": "all",
+          "pairs": 12,
+          "prototype_primitives_each": 8,
+          "initial_wire_bytes": 145040,
+          "initial_wire_sha256": "a40d242cd1eed140da93bc329ea341a1137bc98c1f8cd6c081a32a33df3d14b6",
+          "ack_sha256": "45a86250467b07e41470d7e0afb2f739cda56500298eec243438f051c4ffbb71",
+          "warm_ack_sha256": null,
+          "before_signature": "fb0c4cc0fc4bf8d5",
+          "after_signature": "aa8e7064a94d05d6",
+          "static_epoch_retained": true,
+          "metrics": {
+            "commit_cpu_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 23.1875,
+                "p95": 24.0837,
+                "sum": 278.5604
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 21.48445,
+                "p95": 21.791999999999998,
+                "sum": 257.3963
+              },
+              "saved_pct": 7.5976700205772305
+            },
+            "cold_decode_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 6.12645,
+                "p95": 6.404,
+                "sum": 73.619
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 6.295249999999999,
+                "p95": 6.5018,
+                "sum": 75.3408
+              },
+              "saved_pct": -2.338798408019671
+            },
+            "cold_geometry_build_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 7.56715,
+                "p95": 7.655600000000001,
+                "sum": 90.4918
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 7.5892,
+                "p95": 7.7691,
+                "sum": 90.9438
+              },
+              "saved_pct": -0.49949277172075063
+            },
+            "cold_total_cpu_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 13.6871,
+                "p95": 14.0596,
+                "sum": 164.11079999999998
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 13.89825,
+                "p95": 14.069099999999999,
+                "sum": 166.2846
+              },
+              "saved_pct": -1.3245928969939995
+            }
+          },
+          "cold_plus_ack_cpu_ms": {
+            "r1": {
+              "n": 12,
+              "p50": 36.8822,
+              "p95": 37.5416,
+              "sum": 442.6712
+            },
+            "candidate": {
+              "n": 12,
+              "p50": 35.30255,
+              "p95": 35.8294,
+              "sum": 423.6809
+            },
+            "saved_pct": 4.289933476584876
+          },
+          "capacity_and_upload": {
+            "r1": {
+              "before": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 0,
+                "prototype_objects": 0,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "after": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 1000,
+                "prototype_objects": 0,
+                "world_basis_bytes": 3200000,
+                "world_basis_rows": 1000
+              },
+              "gpu": null
+            },
+            "candidate": {
+              "before": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 65234,
+                "pose_bases": 0,
+                "prototype_objects": 1000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "after": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 65234,
+                "pose_bases": 1000,
+                "prototype_objects": 1000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "gpu": null
+            }
+          }
+        },
+        {
+          "count": 10000,
+          "case": "one",
+          "pairs": 12,
+          "prototype_primitives_each": 8,
+          "initial_wire_bytes": 1486358,
+          "initial_wire_sha256": "46afc7073737a5170499f5f3a1ba1ea185c684b7d587fa727cd66ca1dfda5117",
+          "ack_sha256": "86b85b0aa7377bf2e10c6f2c18fb729ec2cad635aa14dc8657e83496d2cf84bc",
+          "warm_ack_sha256": null,
+          "before_signature": "f11c3d8d0ddc0eaa",
+          "after_signature": "d2356d07eccb77ce",
+          "static_epoch_retained": true,
+          "metrics": {
+            "commit_cpu_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 92.56645,
+                "p95": 106.909,
+                "sum": 1125.3459
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 81.2988,
+                "p95": 92.71340000000001,
+                "sum": 985.9766
+              },
+              "saved_pct": 12.38457437842001
+            },
+            "cold_decode_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 58.4909,
+                "p95": 59.2069,
+                "sum": 700.6604
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 59.73045,
+                "p95": 62.7105,
+                "sum": 720.2696
+              },
+              "saved_pct": -2.798673936760232
+            },
+            "cold_geometry_build_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 74.7786,
+                "p95": 77.16760000000001,
+                "sum": 901.9964
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 75.665,
+                "p95": 79.06349999999999,
+                "sum": 909.3301
+              },
+              "saved_pct": -0.8130520254848048
+            },
+            "cold_total_cpu_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 133.26185,
+                "p95": 136.0963,
+                "sum": 1602.6568
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 135.62475,
+                "p95": 139.3231,
+                "sum": 1629.5997
+              },
+              "saved_pct": -1.6811397174990934
+            }
+          },
+          "cold_plus_ack_cpu_ms": {
+            "r1": {
+              "n": 12,
+              "p50": 225.77855,
+              "p95": 239.63390000000004,
+              "sum": 2728.0027
+            },
+            "candidate": {
+              "n": 12,
+              "p50": 218.44565,
+              "p95": 227.34640000000002,
+              "sum": 2615.5763
+            },
+            "saved_pct": 4.121198267142471
+          },
+          "capacity_and_upload": {
+            "r1": {
+              "before": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 0,
+                "prototype_objects": 0,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "after": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 1,
+                "prototype_objects": 0,
+                "world_basis_bytes": 3200,
+                "world_basis_rows": 1
+              },
+              "gpu": null
+            },
+            "candidate": {
+              "before": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 547642,
+                "pose_bases": 0,
+                "prototype_objects": 10000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "after": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 547642,
+                "pose_bases": 1,
+                "prototype_objects": 10000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "gpu": null
+            }
+          }
+        },
+        {
+          "count": 10000,
+          "case": "all",
+          "pairs": 12,
+          "prototype_primitives_each": 8,
+          "initial_wire_bytes": 1486358,
+          "initial_wire_sha256": "46afc7073737a5170499f5f3a1ba1ea185c684b7d587fa727cd66ca1dfda5117",
+          "ack_sha256": "5aa120e21c08d23a41406891b169d8d541315d299ca7daaa2419f582af884f44",
+          "warm_ack_sha256": null,
+          "before_signature": "f11c3d8d0ddc0eaa",
+          "after_signature": "a5ef8fae05235a2a",
+          "static_epoch_retained": true,
+          "metrics": {
+            "commit_cpu_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 255.18605000000002,
+                "p95": 267.43919999999997,
+                "sum": 3053.5389
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 226.99595,
+                "p95": 240.7259,
+                "sum": 2743.7265
+              },
+              "saved_pct": 10.146011239614461
+            },
+            "cold_decode_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 58.0035,
+                "p95": 59.3759,
+                "sum": 696.3195
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 60.2525,
+                "p95": 60.8585,
+                "sum": 720.8061
+              },
+              "saved_pct": -3.516575365187973
+            },
+            "cold_geometry_build_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 74.96105,
+                "p95": 76.4127,
+                "sum": 898.4584
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 75.56844999999998,
+                "p95": 77.4309,
+                "sum": 906.7033
+              },
+              "saved_pct": -0.917671869949686
+            },
+            "cold_total_cpu_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 133.18185,
+                "p95": 134.1792,
+                "sum": 1594.7779
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 135.32805,
+                "p95": 137.9273,
+                "sum": 1627.5094
+              },
+              "saved_pct": -2.052417455747278
+            }
+          },
+          "cold_plus_ack_cpu_ms": {
+            "r1": {
+              "n": 12,
+              "p50": 387.778,
+              "p95": 398.88779999999997,
+              "sum": 4648.3168
+            },
+            "candidate": {
+              "n": 12,
+              "p50": 362.4664,
+              "p95": 375.34360000000004,
+              "sum": 4371.2359
+            },
+            "saved_pct": 5.960886745068666
+          },
+          "capacity_and_upload": {
+            "r1": {
+              "before": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 0,
+                "prototype_objects": 0,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "after": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 10000,
+                "prototype_objects": 0,
+                "world_basis_bytes": 32000000,
+                "world_basis_rows": 10000
+              },
+              "gpu": null
+            },
+            "candidate": {
+              "before": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 547642,
+                "pose_bases": 0,
+                "prototype_objects": 10000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "after": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 547642,
+                "pose_bases": 10000,
+                "prototype_objects": 10000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "gpu": null
+            }
+          }
+        }
+      ],
+      "executable_sha256": {
+        "r1": "4e73f8a2453ad7661d46686d1ed50434fc398b8f0826e9c0139804282ef39733",
+        "candidate": "8574e116c3f94205bceaffe519524794bef14d9cd69a6e360769cad97d7292c1"
+      }
+    },
+    "r2-warm": {
+      "datasets": [
+        {
+          "count": 10000,
+          "case": "one",
+          "pairs": 12,
+          "prototype_primitives_each": 8,
+          "initial_wire_bytes": 1486358,
+          "initial_wire_sha256": "46afc7073737a5170499f5f3a1ba1ea185c684b7d587fa727cd66ca1dfda5117",
+          "ack_sha256": "86b85b0aa7377bf2e10c6f2c18fb729ec2cad635aa14dc8657e83496d2cf84bc",
+          "warm_ack_sha256": "267d27b97014fc2df87505e8752308ee0716c129bedd58af4f1cf1daa6604053",
+          "before_signature": "06f4b4dff9270a5a",
+          "after_signature": "d2356d07eccb77ce",
+          "static_epoch_retained": true,
+          "metrics": {
+            "commit_cpu_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 79.87535,
+                "p95": 87.0274,
+                "sum": 967.7424
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 80.44035,
+                "p95": 83.2877,
+                "sum": 966.4556
+              },
+              "saved_pct": 0.132969269508081
+            },
+            "cold_decode_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 58.66525,
+                "p95": 60.5028,
+                "sum": 701.569
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 60.5222,
+                "p95": 62.330000000000005,
+                "sum": 727.612
+              },
+              "saved_pct": -3.7121081461695153
+            },
+            "cold_geometry_build_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 75.07634999999999,
+                "p95": 77.14550000000001,
+                "sum": 904.6268
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 75.60905,
+                "p95": 83.9111,
+                "sum": 917.0386
+              },
+              "saved_pct": -1.3720354073082923
+            },
+            "cold_total_cpu_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 133.6754,
+                "p95": 136.2019,
+                "sum": 1606.1958
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 136.37304999999998,
+                "p95": 144.81359999999998,
+                "sum": 1644.6506
+              },
+              "saved_pct": -2.3941539381437793
+            }
+          },
+          "cold_plus_ack_cpu_ms": {
+            "r1": {
+              "n": 12,
+              "p50": 214.25385,
+              "p95": 223.0419,
+              "sum": 2573.9382
+            },
+            "candidate": {
+              "n": 12,
+              "p50": 217.50369999999998,
+              "p95": 225.26029999999997,
+              "sum": 2611.1061999999997
+            },
+            "saved_pct": -1.444012913752151
+          },
+          "capacity_and_upload": {
+            "r1": {
+              "before": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 1,
+                "prototype_objects": 0,
+                "world_basis_bytes": 3200,
+                "world_basis_rows": 1
+              },
+              "after": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 1,
+                "prototype_objects": 0,
+                "world_basis_bytes": 3200,
+                "world_basis_rows": 1
+              },
+              "gpu": null
+            },
+            "candidate": {
+              "before": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 547642,
+                "pose_bases": 1,
+                "prototype_objects": 10000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "after": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 547642,
+                "pose_bases": 1,
+                "prototype_objects": 10000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "gpu": null
+            }
+          }
+        },
+        {
+          "count": 10000,
+          "case": "all",
+          "pairs": 12,
+          "prototype_primitives_each": 8,
+          "initial_wire_bytes": 1486358,
+          "initial_wire_sha256": "46afc7073737a5170499f5f3a1ba1ea185c684b7d587fa727cd66ca1dfda5117",
+          "ack_sha256": "5aa120e21c08d23a41406891b169d8d541315d299ca7daaa2419f582af884f44",
+          "warm_ack_sha256": "f7d4ead37d0c5ea061120868b7119229a023ee3acd5ab8253bdcf4a1960b3551",
+          "before_signature": "0ff0eaecb8b5b383",
+          "after_signature": "a5ef8fae05235a2a",
+          "static_epoch_retained": true,
+          "metrics": {
+            "commit_cpu_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 214.99444999999997,
+                "p95": 221.545,
+                "sum": 2588.8029
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 227.8161,
+                "p95": 231.8506,
+                "sum": 2727.1214
+              },
+              "saved_pct": -5.342952142088524
+            },
+            "cold_decode_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 58.1541,
+                "p95": 58.7203,
+                "sum": 696.1682000000001
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 60.0672,
+                "p95": 62.4018,
+                "sum": 723.876
+              },
+              "saved_pct": -3.980043903183154
+            },
+            "cold_geometry_build_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 75.83465000000001,
+                "p95": 79.2367,
+                "sum": 911.807
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 76.02890000000001,
+                "p95": 84.6205,
+                "sum": 922.3527
+              },
+              "saved_pct": -1.156571511295703
+            },
+            "cold_total_cpu_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 133.9237,
+                "p95": 136.64860000000002,
+                "sum": 1607.9752
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 136.6918,
+                "p95": 144.7847,
+                "sum": 1646.2287
+              },
+              "saved_pct": -2.378985695799276
+            }
+          },
+          "cold_plus_ack_cpu_ms": {
+            "r1": {
+              "n": 12,
+              "p50": 350.05485,
+              "p95": 357.7877,
+              "sum": 4196.7780999999995
+            },
+            "candidate": {
+              "n": 12,
+              "p50": 363.53565,
+              "p95": 371.7942,
+              "sum": 4373.3501
+            },
+            "saved_pct": -4.207322755520482
+          },
+          "capacity_and_upload": {
+            "r1": {
+              "before": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 10000,
+                "prototype_objects": 0,
+                "world_basis_bytes": 32000000,
+                "world_basis_rows": 10000
+              },
+              "after": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 10000,
+                "prototype_objects": 0,
+                "world_basis_bytes": 32000000,
+                "world_basis_rows": 10000
+              },
+              "gpu": null
+            },
+            "candidate": {
+              "before": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 547642,
+                "pose_bases": 10000,
+                "prototype_objects": 10000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "after": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 547642,
+                "pose_bases": 10000,
+                "prototype_objects": 10000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "gpu": null
+            }
+          }
+        }
+      ],
+      "executable_sha256": {
+        "r1": "d4cf8468a299a928daa3114697c68833c7b9db9a9f903cebecd58b2655d88dbf",
+        "candidate": "f3f5ebd21a44e2be1c3f4cf094d4e47ff2c3ce5cefed7307879623185247840b"
+      }
+    },
+    "r2-gpu": {
+      "datasets": [
+        {
+          "count": 1000,
+          "case": "one",
+          "pairs": 1,
+          "prototype_primitives_each": 8,
+          "initial_wire_bytes": 145040,
+          "initial_wire_sha256": "a40d242cd1eed140da93bc329ea341a1137bc98c1f8cd6c081a32a33df3d14b6",
+          "ack_sha256": "31a5bc83ae859dc7bd7e2f7d0c8cdc04bb655c7ca1a301350ba8734f6c7d954f",
+          "warm_ack_sha256": null,
+          "before_signature": "fb0c4cc0fc4bf8d5",
+          "after_signature": "27f43cd61012d3b9",
+          "static_epoch_retained": true,
+          "metrics": {
+            "commit_cpu_ms": {
+              "r1": {
+                "n": 1,
+                "p50": 8.8207,
+                "p95": 8.8207,
+                "sum": 8.8207
+              },
+              "candidate": {
+                "n": 1,
+                "p50": 7.6042000000000005,
+                "p95": 7.6042000000000005,
+                "sum": 7.6042000000000005
+              },
+              "saved_pct": 13.791422449465461
+            },
+            "cold_decode_ms": {
+              "r1": {
+                "n": 1,
+                "p50": 6.4356,
+                "p95": 6.4356,
+                "sum": 6.4356
+              },
+              "candidate": {
+                "n": 1,
+                "p50": 6.22,
+                "p95": 6.22,
+                "sum": 6.22
+              },
+              "saved_pct": 3.350114985393751
+            },
+            "cold_geometry_build_ms": {
+              "r1": {
+                "n": 1,
+                "p50": 8.16,
+                "p95": 8.16,
+                "sum": 8.16
+              },
+              "candidate": {
+                "n": 1,
+                "p50": 7.454,
+                "p95": 7.454,
+                "sum": 7.454
+              },
+              "saved_pct": 8.65196078431373
+            },
+            "cold_total_cpu_ms": {
+              "r1": {
+                "n": 1,
+                "p50": 14.595600000000001,
+                "p95": 14.595600000000001,
+                "sum": 14.595600000000001
+              },
+              "candidate": {
+                "n": 1,
+                "p50": 13.674000000000001,
+                "p95": 13.674000000000001,
+                "sum": 13.674000000000001
+              },
+              "saved_pct": 6.314231686261611
+            }
+          },
+          "cold_plus_ack_cpu_ms": {
+            "r1": {
+              "n": 1,
+              "p50": 23.4163,
+              "p95": 23.4163,
+              "sum": 23.4163
+            },
+            "candidate": {
+              "n": 1,
+              "p50": 21.278200000000002,
+              "p95": 21.278200000000002,
+              "sum": 21.278200000000002
+            },
+            "saved_pct": 9.130819130263951
+          },
+          "capacity_and_upload": {
+            "r1": {
+              "before": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 0,
+                "prototype_objects": 0,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "after": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 1,
+                "prototype_objects": 0,
+                "world_basis_bytes": 3200,
+                "world_basis_rows": 1
+              },
+              "gpu": {
+                "adapter": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "backend": "Dx12",
+                "device_id": 11185,
+                "pose_upload_bytes": 144,
+                "static_geometry_upload_bytes": 0
+              }
+            },
+            "candidate": {
+              "before": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 65234,
+                "pose_bases": 0,
+                "prototype_objects": 1000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "after": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 65234,
+                "pose_bases": 1,
+                "prototype_objects": 1000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "gpu": {
+                "adapter": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "backend": "Dx12",
+                "device_id": 11185,
+                "pose_upload_bytes": 144,
+                "static_geometry_upload_bytes": 0
+              }
+            }
+          }
+        }
+      ],
+      "executable_sha256": {
+        "r1": "4e73f8a2453ad7661d46686d1ed50434fc398b8f0826e9c0139804282ef39733",
+        "candidate": "8574e116c3f94205bceaffe519524794bef14d9cd69a6e360769cad97d7292c1"
+      }
+    },
+    "r3a-first": {
+      "datasets": [
+        {
+          "count": 10000,
+          "case": "one",
+          "pairs": 12,
+          "prototype_primitives_each": 8,
+          "initial_wire_bytes": 1486358,
+          "initial_wire_sha256": "46afc7073737a5170499f5f3a1ba1ea185c684b7d587fa727cd66ca1dfda5117",
+          "ack_sha256": "86b85b0aa7377bf2e10c6f2c18fb729ec2cad635aa14dc8657e83496d2cf84bc",
+          "warm_ack_sha256": null,
+          "before_signature": "f11c3d8d0ddc0eaa",
+          "after_signature": "d2356d07eccb77ce",
+          "static_epoch_retained": true,
+          "metrics": {
+            "commit_cpu_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 91.7602,
+                "p95": 95.1152,
+                "sum": 1106.2801
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 77.57675,
+                "p95": 83.4615,
+                "sum": 940.1586
+              },
+              "saved_pct": 15.016224191323698
+            },
+            "cold_decode_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 58.3121,
+                "p95": 60.784699999999994,
+                "sum": 700.7496
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 59.66175,
+                "p95": 61.6319,
+                "sum": 719.3711
+              },
+              "saved_pct": -2.657368623542556
+            },
+            "cold_geometry_build_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 75.18345,
+                "p95": 77.6398,
+                "sum": 903.4385
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 74.73175,
+                "p95": 77.0282,
+                "sum": 899.8651
+              },
+              "saved_pct": 0.39553328754530526
+            },
+            "cold_total_cpu_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 133.82295,
+                "p95": 135.9193,
+                "sum": 1604.1880999999998
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 135.00125,
+                "p95": 137.772,
+                "sum": 1619.2362
+              },
+              "saved_pct": -0.9380508432895248
+            }
+          },
+          "cold_plus_ack_cpu_ms": {
+            "r1": {
+              "n": 12,
+              "p50": 225.85139999999998,
+              "p95": 228.84069999999997,
+              "sum": 2710.4682
+            },
+            "candidate": {
+              "n": 12,
+              "p50": 212.97654999999997,
+              "p95": 221.2335,
+              "sum": 2559.3948
+            },
+            "saved_pct": 5.57370125205674
+          },
+          "capacity_and_upload": {
+            "r1": {
+              "before": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 0,
+                "prototype_objects": 0,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "after": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 1,
+                "prototype_objects": 0,
+                "world_basis_bytes": 3200,
+                "world_basis_rows": 1
+              },
+              "gpu": null
+            },
+            "candidate": {
+              "before": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 547642,
+                "pose_bases": 0,
+                "prototype_objects": 10000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "after": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 547642,
+                "pose_bases": 1,
+                "prototype_objects": 10000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "gpu": null
+            }
+          }
+        },
+        {
+          "count": 10000,
+          "case": "all",
+          "pairs": 12,
+          "prototype_primitives_each": 8,
+          "initial_wire_bytes": 1486358,
+          "initial_wire_sha256": "46afc7073737a5170499f5f3a1ba1ea185c684b7d587fa727cd66ca1dfda5117",
+          "ack_sha256": "5aa120e21c08d23a41406891b169d8d541315d299ca7daaa2419f582af884f44",
+          "warm_ack_sha256": null,
+          "before_signature": "f11c3d8d0ddc0eaa",
+          "after_signature": "a5ef8fae05235a2a",
+          "static_epoch_retained": true,
+          "metrics": {
+            "commit_cpu_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 249.57004999999998,
+                "p95": 264.6327,
+                "sum": 3007.2147
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 209.5177,
+                "p95": 219.94310000000002,
+                "sum": 2520.0868
+              },
+              "saved_pct": 16.198640555993556
+            },
+            "cold_decode_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 57.932,
+                "p95": 59.3856,
+                "sum": 697.0715
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 60.185649999999995,
+                "p95": 61.099599999999995,
+                "sum": 721.3607
+              },
+              "saved_pct": -3.484463215036038
+            },
+            "cold_geometry_build_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 74.9884,
+                "p95": 77.383,
+                "sum": 901.9672
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 75.4844,
+                "p95": 76.6405,
+                "sum": 903.367
+              },
+              "saved_pct": -0.15519411348881795
+            },
+            "cold_total_cpu_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 132.9044,
+                "p95": 136.0805,
+                "sum": 1599.0387
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 135.53730000000002,
+                "p95": 137.1997,
+                "sum": 1624.7277000000001
+              },
+              "saved_pct": -1.6065277219369412
+            }
+          },
+          "cold_plus_ack_cpu_ms": {
+            "r1": {
+              "n": 12,
+              "p50": 382.9319,
+              "p95": 400.36789999999996,
+              "sum": 4606.2534
+            },
+            "candidate": {
+              "n": 12,
+              "p50": 344.68405,
+              "p95": 356.18320000000006,
+              "sum": 4144.8145
+            },
+            "saved_pct": 10.017662076515357
+          },
+          "capacity_and_upload": {
+            "r1": {
+              "before": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 0,
+                "prototype_objects": 0,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "after": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 10000,
+                "prototype_objects": 0,
+                "world_basis_bytes": 32000000,
+                "world_basis_rows": 10000
+              },
+              "gpu": null
+            },
+            "candidate": {
+              "before": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 547642,
+                "pose_bases": 0,
+                "prototype_objects": 10000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "after": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 547642,
+                "pose_bases": 10000,
+                "prototype_objects": 10000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "gpu": null
+            }
+          }
+        }
+      ],
+      "executable_sha256": {
+        "r1": "d4cf8468a299a928daa3114697c68833c7b9db9a9f903cebecd58b2655d88dbf",
+        "candidate": "0c89893f8c7072b925f49eb568969ee75b8946c967c9a4d3cf621a710afd618e"
+      }
+    },
+    "r3a-warm": {
+      "datasets": [
+        {
+          "count": 10000,
+          "case": "one",
+          "pairs": 12,
+          "prototype_primitives_each": 8,
+          "initial_wire_bytes": 1486358,
+          "initial_wire_sha256": "46afc7073737a5170499f5f3a1ba1ea185c684b7d587fa727cd66ca1dfda5117",
+          "ack_sha256": "86b85b0aa7377bf2e10c6f2c18fb729ec2cad635aa14dc8657e83496d2cf84bc",
+          "warm_ack_sha256": "267d27b97014fc2df87505e8752308ee0716c129bedd58af4f1cf1daa6604053",
+          "before_signature": "06f4b4dff9270a5a",
+          "after_signature": "d2356d07eccb77ce",
+          "static_epoch_retained": true,
+          "metrics": {
+            "commit_cpu_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 78.91385,
+                "p95": 83.4323,
+                "sum": 950.8474
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 77.79505,
+                "p95": 82.7371,
+                "sum": 949.452
+              },
+              "saved_pct": 0.14675330657684874
+            },
+            "cold_decode_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 58.09475,
+                "p95": 59.48500000000001,
+                "sum": 697.9399
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 60.36415,
+                "p95": 61.2782,
+                "sum": 724.6128
+              },
+              "saved_pct": -3.8216614353184317
+            },
+            "cold_geometry_build_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 74.75205,
+                "p95": 75.7791,
+                "sum": 899.5658000000001
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 75.51275,
+                "p95": 78.41629999999999,
+                "sum": 909.5878
+              },
+              "saved_pct": -1.1140930435550056
+            },
+            "cold_total_cpu_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 133.13569999999999,
+                "p95": 134.3608,
+                "sum": 1597.5057
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 136.1202,
+                "p95": 139.5282,
+                "sum": 1634.2006000000001
+              },
+              "saved_pct": -2.297012148376071
+            }
+          },
+          "cold_plus_ack_cpu_ms": {
+            "r1": {
+              "n": 12,
+              "p50": 213.13965,
+              "p95": 215.5663,
+              "sum": 2548.3531
+            },
+            "candidate": {
+              "n": 12,
+              "p50": 213.74039999999997,
+              "p95": 221.4744,
+              "sum": 2583.6526
+            },
+            "saved_pct": -1.3851887322836103
+          },
+          "capacity_and_upload": {
+            "r1": {
+              "before": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 1,
+                "prototype_objects": 0,
+                "world_basis_bytes": 3200,
+                "world_basis_rows": 1
+              },
+              "after": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 1,
+                "prototype_objects": 0,
+                "world_basis_bytes": 3200,
+                "world_basis_rows": 1
+              },
+              "gpu": null
+            },
+            "candidate": {
+              "before": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 547642,
+                "pose_bases": 1,
+                "prototype_objects": 10000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "after": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 547642,
+                "pose_bases": 1,
+                "prototype_objects": 10000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "gpu": null
+            }
+          }
+        },
+        {
+          "count": 10000,
+          "case": "all",
+          "pairs": 12,
+          "prototype_primitives_each": 8,
+          "initial_wire_bytes": 1486358,
+          "initial_wire_sha256": "46afc7073737a5170499f5f3a1ba1ea185c684b7d587fa727cd66ca1dfda5117",
+          "ack_sha256": "5aa120e21c08d23a41406891b169d8d541315d299ca7daaa2419f582af884f44",
+          "warm_ack_sha256": "f7d4ead37d0c5ea061120868b7119229a023ee3acd5ab8253bdcf4a1960b3551",
+          "before_signature": "0ff0eaecb8b5b383",
+          "after_signature": "a5ef8fae05235a2a",
+          "static_epoch_retained": true,
+          "metrics": {
+            "commit_cpu_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 212.18355,
+                "p95": 225.2857,
+                "sum": 2563.7149
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 207.28674999999998,
+                "p95": 214.0142,
+                "sum": 2494.2415
+              },
+              "saved_pct": 2.709872302883595
+            },
+            "cold_decode_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 58.627750000000006,
+                "p95": 59.7433,
+                "sum": 702.2048
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 59.98575,
+                "p95": 62.973600000000005,
+                "sum": 725.7249
+              },
+              "saved_pct": -3.349464429750419
+            },
+            "cold_geometry_build_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 75.20595,
+                "p95": 76.8913,
+                "sum": 902.226
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 75.14320000000001,
+                "p95": 76.27449999999999,
+                "sum": 901.9816
+              },
+              "saved_pct": 0.027088556525753135
+            },
+            "cold_total_cpu_ms": {
+              "r1": {
+                "n": 12,
+                "p50": 133.99855,
+                "p95": 135.5438,
+                "sum": 1604.4308
+              },
+              "candidate": {
+                "n": 12,
+                "p50": 135.18705,
+                "p95": 139.24810000000002,
+                "sum": 1627.7065
+              },
+              "saved_pct": -1.4507138606414134
+            }
+          },
+          "cold_plus_ack_cpu_ms": {
+            "r1": {
+              "n": 12,
+              "p50": 346.97485,
+              "p95": 358.76919999999996,
+              "sum": 4168.1457
+            },
+            "candidate": {
+              "n": 12,
+              "p50": 343.05145,
+              "p95": 351.4336,
+              "sum": 4121.948
+            },
+            "saved_pct": 1.1083513707306276
+          },
+          "capacity_and_upload": {
+            "r1": {
+              "before": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 10000,
+                "prototype_objects": 0,
+                "world_basis_bytes": 32000000,
+                "world_basis_rows": 10000
+              },
+              "after": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 10000,
+                "prototype_objects": 0,
+                "world_basis_bytes": 32000000,
+                "world_basis_rows": 10000
+              },
+              "gpu": null
+            },
+            "candidate": {
+              "before": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 547642,
+                "pose_bases": 10000,
+                "prototype_objects": 10000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "after": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 547642,
+                "pose_bases": 10000,
+                "prototype_objects": 10000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "gpu": null
+            }
+          }
+        }
+      ],
+      "executable_sha256": {
+        "r1": "d4cf8468a299a928daa3114697c68833c7b9db9a9f903cebecd58b2655d88dbf",
+        "candidate": "0c89893f8c7072b925f49eb568969ee75b8946c967c9a4d3cf621a710afd618e"
+      }
+    },
+    "r3a-gpu": {
+      "datasets": [
+        {
+          "count": 1000,
+          "case": "one",
+          "pairs": 1,
+          "prototype_primitives_each": 8,
+          "initial_wire_bytes": 145040,
+          "initial_wire_sha256": "a40d242cd1eed140da93bc329ea341a1137bc98c1f8cd6c081a32a33df3d14b6",
+          "ack_sha256": "31a5bc83ae859dc7bd7e2f7d0c8cdc04bb655c7ca1a301350ba8734f6c7d954f",
+          "warm_ack_sha256": null,
+          "before_signature": "fb0c4cc0fc4bf8d5",
+          "after_signature": "27f43cd61012d3b9",
+          "static_epoch_retained": true,
+          "metrics": {
+            "commit_cpu_ms": {
+              "r1": {
+                "n": 1,
+                "p50": 8.771799999999999,
+                "p95": 8.771799999999999,
+                "sum": 8.771799999999999
+              },
+              "candidate": {
+                "n": 1,
+                "p50": 7.6236999999999995,
+                "p95": 7.6236999999999995,
+                "sum": 7.6236999999999995
+              },
+              "saved_pct": 13.088533710298908
+            },
+            "cold_decode_ms": {
+              "r1": {
+                "n": 1,
+                "p50": 6.3652,
+                "p95": 6.3652,
+                "sum": 6.3652
+              },
+              "candidate": {
+                "n": 1,
+                "p50": 6.3921,
+                "p95": 6.3921,
+                "sum": 6.3921
+              },
+              "saved_pct": -0.4226104442908372
+            },
+            "cold_geometry_build_ms": {
+              "r1": {
+                "n": 1,
+                "p50": 7.5052,
+                "p95": 7.5052,
+                "sum": 7.5052
+              },
+              "candidate": {
+                "n": 1,
+                "p50": 7.547899999999999,
+                "p95": 7.547899999999999,
+                "sum": 7.547899999999999
+              },
+              "saved_pct": -0.5689388690507791
+            },
+            "cold_total_cpu_ms": {
+              "r1": {
+                "n": 1,
+                "p50": 13.8704,
+                "p95": 13.8704,
+                "sum": 13.8704
+              },
+              "candidate": {
+                "n": 1,
+                "p50": 13.94,
+                "p95": 13.94,
+                "sum": 13.94
+              },
+              "saved_pct": -0.5017879801591839
+            }
+          },
+          "cold_plus_ack_cpu_ms": {
+            "r1": {
+              "n": 1,
+              "p50": 22.6422,
+              "p95": 22.6422,
+              "sum": 22.6422
+            },
+            "candidate": {
+              "n": 1,
+              "p50": 21.563699999999997,
+              "p95": 21.563699999999997,
+              "sum": 21.563699999999997
+            },
+            "saved_pct": 4.763229721493502
+          },
+          "capacity_and_upload": {
+            "r1": {
+              "before": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 0,
+                "prototype_objects": 0,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "after": {
+                "canonical_payload_bytes": 0,
+                "canonical_shapes": 0,
+                "known_prototype_map_bytes": 0,
+                "pose_bases": 1,
+                "prototype_objects": 0,
+                "world_basis_bytes": 3200,
+                "world_basis_rows": 1
+              },
+              "gpu": {
+                "adapter": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "backend": "Dx12",
+                "device_id": 11185,
+                "pose_upload_bytes": 144,
+                "static_geometry_upload_bytes": 0
+              }
+            },
+            "candidate": {
+              "before": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 65234,
+                "pose_bases": 0,
+                "prototype_objects": 1000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "after": {
+                "canonical_payload_bytes": 3200,
+                "canonical_shapes": 1,
+                "known_prototype_map_bytes": 65234,
+                "pose_bases": 1,
+                "prototype_objects": 1000,
+                "world_basis_bytes": 0,
+                "world_basis_rows": 0
+              },
+              "gpu": {
+                "adapter": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                "backend": "Dx12",
+                "device_id": 11185,
+                "pose_upload_bytes": 144,
+                "static_geometry_upload_bytes": 0
+              }
+            }
+          }
+        }
+      ],
+      "executable_sha256": {
+        "r1": "d4cf8468a299a928daa3114697c68833c7b9db9a9f903cebecd58b2655d88dbf",
+        "candidate": "0c89893f8c7072b925f49eb568969ee75b8946c967c9a4d3cf621a710afd618e"
+      }
+    }
+  },
+  "key_capacity": {
+    "r1_world_basis_after_10000_bulk_bytes": 32000000,
+    "r3a_world_basis_after_10000_bulk_bytes": 0,
+    "r3a_canonical_payload_bytes": 3200,
+    "r3a_prototype_lookup_estimate_bytes": 547642,
+    "expanded_world_rows_retained": true
+  },
+  "candidate_revision": "r3a",
+  "verification": {
+    "exact_fixture_and_ack_sha256": true,
+    "exact_ordered_geometry_signatures": true,
+    "regular_rust_passed": 47,
+    "regular_rust_ignored": 13
+  }
+}

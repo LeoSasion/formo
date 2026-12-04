@@ -343,6 +343,7 @@ impl Workbench {
         });
         dialog.first_frame = false;
         if cancel || response.should_close() {
+            self.viewport.clear_capture_scene();
             return;
         }
         if dialog.saved_id != before_id {
@@ -391,6 +392,7 @@ impl Workbench {
         }
         if apply && dialog.source().is_some() {
             self.export_delivery(ctx, dialog);
+            self.viewport.clear_capture_scene();
             return;
         }
         if dialog.previous != Some(dialog.options)
