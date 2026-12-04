@@ -23,12 +23,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 2cac6cfc25235271e644254e8444f38067d69a2d
+          ref: dc8a40c717038ab6763b747c3a389f3d68cb1c99
 
       - name: Verify source commit
         run: |
           git rev-parse HEAD
-          test "$(git rev-parse HEAD)" = 2cac6cfc25235271e644254e8444f38067d69a2d
+          test "$(git rev-parse HEAD)" = dc8a40c717038ab6763b747c3a389f3d68cb1c99
 
       - uses: actions/setup-python@v5
         with:
