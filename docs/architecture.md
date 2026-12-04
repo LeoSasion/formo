@@ -23,9 +23,11 @@ formo/
 
 ## Rendering pipeline
 
-The 3D viewport uses **QOpenGLWidget** (PySide6) as the Qt-managed surface
-with direct OpenGL 3.3 Core calls (`QOpenGLShaderProgram`, `QOpenGLBuffer`,
-VAOs). Shaders live in `resources/shaders/`.
+The 3D viewport uses **QOpenGLWidget** (PySide6) as the Qt-managed surface.
+It uses the highest desktop OpenGL version Qt can negotiate, with a minimum
+of 3.0. Below 3.3 it uses GLSL 1.30, ordinary edge lines, and non-instanced
+component drawing. The screen-space ambient occlusion pass requires 3.3.
+Shaders live in `resources/shaders/`.
 
 ## Viewport package
 

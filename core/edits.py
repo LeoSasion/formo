@@ -730,6 +730,17 @@ def build_add_edges(
     return SnapshotCompound(commands, heal=not preserve_faces)
 
 
+def build_rectangle(scene, corners: Sequence[QVector3D]) -> tuple[Command, AddFaceCommand]:
+    """Build one undoable rectangle from four already oriented corners."""
+    face = AddFaceCommand(corners)
+    segments = [(corners[i], corners[(i + 1) % 4]) for i in range(4)]
+    # Own the face explicitly even when edges split at crossings. Rebuild
+    # coverage when the rectangle lands on an already populated plane (#538).
+    command = build_add_edges(scene, segments, detect_faces=False,
+                              extra=[face], plane_rebuild=True)
+    return command, face
+
+
 def divide_edges(mesh, edges, n: int) -> int:
     """Divide (issue #63, @pacaeiro): split each selected edge —
     or, for an edge of a curve, the whole curve — into ``n`` pieces of

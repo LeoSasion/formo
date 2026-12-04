@@ -72,6 +72,8 @@ def box_on_floor():
         vp = win.viewport
         if getattr(vp, "_gl", None) is None or not vp.isValid():
             pytest.skip("no OpenGL context on this platform")
+        if vp._gl_compat:
+            pytest.skip("ambient occlusion requires OpenGL 3.3")
         V = QVector3D
         scene = vp.scene
         scene.mesh.add_face([V(-10, -10, 0), V(10, -10, 0), V(10, 10, 0),
@@ -106,6 +108,8 @@ def step_block():
         vp = win.viewport
         if getattr(vp, "_gl", None) is None or not vp.isValid():
             pytest.skip("no OpenGL context on this platform")
+        if vp._gl_compat:
+            pytest.skip("ambient occlusion requires OpenGL 3.3")
         V = QVector3D
         scene = vp.scene
 

@@ -37,7 +37,8 @@ class InstancingMixin:
     # draw excludes them. INGETRAZO_NO_INSTANCING=1 reverts to the old path.
 
     def _instanced_eligible(self, g) -> bool:
-        if (_NO_INSTANCING or getattr(g, "xform", None) is None
+        if (_NO_INSTANCING or getattr(self, "_gl_compat", False)
+                or getattr(g, "xform", None) is None
                 or getattr(g, "billboard", False)):
             return False
         # Not the mesh open for editing, which takes the consolidated path

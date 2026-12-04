@@ -122,6 +122,61 @@ class Command(ABC):
         """Reverse the operation."""
 
 
+class SetBimTagsCommand(Command):
+    """Classify selected faces and groups, retaining IFC identity on redo."""
+
+    def __init__(self, faces, groups, ifc_class=None, name="") -> None:
+        self.faces, self.groups = list(faces), list(groups)
+        self.ifc_class, self.name = ifc_class, name
+        self.before = self.after = None
+
+    def _state(self):
+        return ([copy.deepcopy(f.attrs.get("ifc")) for f in self.faces],
+                [copy.deepcopy(g.ifc) for g in self.groups])
+
+    def _restore(self, state):
+        from core.bim import untag_faces
+        face_tags, group_tags = state
+        if self.faces:
+            untag_faces(self.faces)  # also clears the quantity cache's tag epoch
+        for face, tag in zip(self.faces, face_tags):
+            if tag is not None:
+                face.attrs["ifc"] = copy.deepcopy(tag)
+        for group, tag in zip(self.groups, group_tags):
+            group.ifc = copy.deepcopy(tag)
+
+    def do(self, scene) -> None:
+        from core.bim import next_object_id, tag_faces, tag_group, untag_faces, untag_group
+        if self.after is not None:
+            self._restore(self.after)
+        else:
+            self.before = self._state()
+            if self.ifc_class is None:
+                if self.faces:
+                    untag_faces(self.faces)
+                for group in self.groups:
+                    untag_group(group)
+            else:
+                for group in self.groups:
+                    tag_group(group, self.ifc_class, self.name or group.name)
+                if self.faces:
+                    ids = {f.attrs.get("ifc", {}).get("id") for f in self.faces}
+                    existing = next(iter(ids)) if len(ids) == 1 else None
+                    selected = set(self.faces)
+                    # A complete retag keeps identity. A partial selection splits off.
+                    complete = existing is not None and all(
+                        f in selected for f in scene.mesh.faces
+                        if f.attrs.get("ifc", {}).get("id") == existing)
+                    ident = existing if complete else next_object_id(scene)
+                    tag_faces(self.faces, self.ifc_class, self.name, ident)
+            self.after = self._state()
+        scene.version += 1
+
+    def undo(self, scene) -> None:
+        self._restore(self.before)
+        scene.version += 1
+
+
 class SetPluginDataCommand(Command):
     """Replace one extension's document data (``scene.plugin_data[key]``),
     undoably. ``value`` None removes the key. Values are copied through JSON
@@ -264,7 +319,7 @@ class History:
         from core import openings
         openings_before = openings.records(self.scene)
         try:
-            if type(cmd) in (MoveVerticesCommand, EraseSelectionCommand):
+            if type(cmd) in (MoveVerticesCommand, EraseSelectionCommand, SnapshotImport):
                 cmd.do(self.scene, _rollback_snapshot=snapshot)
             else:
                 cmd.do(self.scene)
@@ -1722,9 +1777,10 @@ class RestampMaterialCommand(Command):
     and container now says the new name. Only the model changes — a
     library colour renamed here stays in the library as it was."""
 
-    def __init__(self, name, new_material) -> None:
+    def __init__(self, name, new_material, *, preserve_texture=False) -> None:
         self._name = name
         self._new = new_material
+        self._preserve_texture = preserve_texture
         self._old_material = None
         self._old_faces: Optional[list] = None   # (face, {key: old value})
         self._old_groups: Optional[list] = None  # (container, old material)
@@ -1809,12 +1865,18 @@ class RestampMaterialCommand(Command):
         scene.materials[self._new.name] = self._new
         for f, _old in self._old_faces:
             for k in self._KEYS:
+                if k == "texture" and self._preserve_texture:
+                    continue
                 if k in stamp:
                     f.attrs[k] = stamp[k]
                 else:
                     f.attrs.pop(k, None)
-        for g, _old in self._old_groups or []:
+        for g, old in self._old_groups or []:
             g.material = dict(stamp)
+            if self._preserve_texture:
+                g.material.pop("texture", None)
+                if old and old.get("texture"):
+                    g.material["texture"] = old["texture"]
         self._count_meshes(scene)
         _dirty_group_chunks(scene)
         scene.version += 1
@@ -2777,12 +2839,13 @@ class UpdateSceneCommand(Command):
     """Update a scene from the live view, keeping its name; undo gives it
     back what it remembered before (#1158)."""
 
-    def __init__(self, view, camera, style=None) -> None:
+    def __init__(self, view, camera, style=None, shadows=None) -> None:
         self.view = view
         self.camera = camera
         #: The style of the view it is taken from, when that view has its
         #: own (one of several views, #1306); else the scene's.
         self.style = style
+        self.shadows = shadows
         self._before: dict = {}
         self._after: Optional[dict] = None
 
@@ -2790,6 +2853,8 @@ class UpdateSceneCommand(Command):
         self._before = dict(self.view.__dict__)
         if self._after is None:          # redo puts back the same capture
             self.view.recapture(scene, self.camera, self.style)
+            if self.shadows is not None:
+                self.view.shadows = self.shadows.to_dict()
             self._after = dict(self.view.__dict__)
         else:
             self.view.__dict__.update(self._after)
@@ -4423,12 +4488,12 @@ class SnapshotImport(Command):
                 or any(getattr(self, added) or getattr(self, removed)
                        for _, added, removed in self._TRACKED))
 
-    def do(self, scene) -> None:
+    def do(self, scene, *, _rollback_snapshot=None) -> None:
         m = scene.mesh
         if self.after is None:
             lists_before = {name: list(getattr(scene, name))
                             for name, _, _ in self._TRACKED}
-            self.before = m.capture_state()
+            self.before = m.capture_state() if _rollback_snapshot is None else _rollback_snapshot
             try:
                 self.mutate(scene)
             except BaseException:

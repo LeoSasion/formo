@@ -1,0 +1,596 @@
+use super::*;
+
+pub(crate) struct CaptureFrame {
+    pub size: [u32; 2],
+    pub rgba: Vec<u8>,
+}
+
+impl CaptureFrame {
+    pub fn png(&self) -> Result<Vec<u8>, String> {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, self.size[0], self.size[1]);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+        encoder.set_compression(png::Compression::Fast);
+        let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
+        writer
+            .write_image_data(&self.rgba)
+            .map_err(|error| error.to_string())?;
+        writer.finish().map_err(|error| error.to_string())?;
+        Ok(bytes)
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct CaptureSource {
+    geometry: Arc<Geometry>,
+    watermarks: Arc<WatermarkSet>,
+    photo: Option<PhotoBackdrop>,
+    pub pose: HomeCamera,
+    pub display: DisplayOptions,
+}
+
+impl CaptureSource {
+    #[cfg(windows)]
+    pub(crate) fn with_photo(mut self, photo: PhotoBackdrop) -> Self {
+        self.photo = Some(photo);
+        self
+    }
+
+    pub fn saved(scene: RenderScene, pose: HomeCamera, display: DisplayOptions) -> Self {
+        let display = if scene.appearance.is_some() {
+            display.with_appearance(scene.appearance)
+        } else {
+            display
+        };
+        let geometry = Arc::new(Geometry::new(scene));
+        Self {
+            watermarks: Arc::clone(&geometry.watermarks),
+            geometry,
+            photo: None,
+            pose,
+            display,
+        }
+    }
+
+    pub fn frame_selection(&self, ids: &[String]) -> Option<Self> {
+        let ids: HashSet<_> = ids.iter().map(String::as_str).collect();
+        let chosen = |id: Option<&str>| id.is_some_and(|id| ids.contains(id));
+        let scene = RenderScene {
+            textures: self.geometry.textures.clone(),
+            appearance: self.geometry.appearance,
+            triangles: self
+                .geometry
+                .triangles
+                .iter()
+                .filter(|triangle| chosen(triangle.object.as_deref()))
+                .cloned()
+                .collect(),
+            edges: self
+                .geometry
+                .line_segments
+                .iter()
+                .filter(|edge| chosen(edge.object.as_deref()) || chosen(edge.id.as_deref()))
+                .cloned()
+                .collect(),
+            ..Default::default()
+        };
+        if scene.triangles.is_empty() {
+            return None;
+        }
+        let geometry = Arc::new(Geometry::new(scene));
+        let mut camera = Camera::default();
+        camera.apply_home(&self.pose);
+        camera.home_distance = None;
+        let mut pose = self.pose;
+        pose.target = geometry.bounds.center().to_array();
+        pose.distance = camera.distance(16.0 / 9.0, geometry.bounds);
+        Some(Self {
+            geometry,
+            watermarks: Arc::clone(&self.watermarks),
+            photo: None,
+            pose,
+            display: self.display,
+        })
+    }
+
+    pub fn update_display(&mut self, display: DisplayOptions) {
+        self.display = if self.geometry.appearance.is_some() {
+            display.with_appearance(self.geometry.appearance)
+        } else {
+            display
+        };
+    }
+}
+
+impl Viewport {
+    pub(crate) fn capture_source(&self) -> CaptureSource {
+        CaptureSource {
+            geometry: Arc::clone(&self.geometry),
+            watermarks: Arc::clone(self.watermarks()),
+            photo: self.photo.clone(),
+            pose: self.camera_pose(),
+            display: self.display,
+        }
+    }
+
+    pub(crate) fn capture_target(&mut self) -> &mut CaptureTarget {
+        self.capture
+            .as_mut()
+            .expect("Capture needs the workbench renderer")
+    }
+
+    pub(crate) fn show_capture_source(&self, ui: &mut egui::Ui, source: &CaptureSource) {
+        let (canvas, _) = ui.allocate_exact_size(
+            ui.available_size().max(Vec2::splat(1.0)),
+            egui::Sense::hover(),
+        );
+        let photo = source.photo.as_ref();
+        let rect = photo.map_or(canvas, |photo| photo.rect(canvas));
+        let mut camera = Camera::default();
+        camera.apply_home(&source.pose);
+        let frame = camera.frame(rect, source.geometry.bounds);
+        let painter = ui.painter().with_clip_rect(rect);
+        ui.painter().rect_filled(canvas, 0, CANVAS);
+        let display = capture_display(source.display, photo.is_some());
+        paint_scene(
+            self.slot,
+            #[cfg(debug_assertions)]
+            None,
+            ui.painter(),
+            canvas,
+            rect,
+            &source.geometry,
+            &source.watermarks,
+            Uniform::view(frame, display, 0.0, photo.is_some()),
+            display,
+            photo,
+            None,
+        );
+        if photo.is_none_or(|photo| photo.show_model) {
+            source.geometry.draw_annotations(&painter, frame, rect);
+        }
+    }
+}
+
+pub(crate) struct CaptureTarget {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    gpu: Option<Gpu>,
+    #[cfg(test)]
+    pub(super) preview: Option<TransformPreview>,
+    overlay: Option<AnnotationOverlay>,
+    underlay: Option<AnnotationOverlay>,
+}
+
+impl CaptureTarget {
+    pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
+        Self {
+            device,
+            queue,
+            gpu: None,
+            #[cfg(test)]
+            preview: None,
+            overlay: None,
+            underlay: None,
+        }
+    }
+
+    pub fn render(
+        &mut self,
+        source: &CaptureSource,
+        size: [u32; 2],
+        framing: [u32; 2],
+        transparent: bool,
+        receive: impl FnOnce(Result<CaptureFrame, String>) + Send + 'static,
+    ) {
+        let [width, height] = size;
+        let limit = self.device.limits().max_texture_dimension_2d.min(4096);
+        if !(1..=limit).contains(&width) || !(1..=limit).contains(&height) {
+            receive(Err(format!(
+                "Image dimensions must be between 1 and {limit} pixels."
+            )));
+            return;
+        }
+        let canvas =
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(framing[0] as f32, framing[1] as f32));
+        let photo = source.photo.as_ref();
+        let rect = photo.map_or(canvas, |photo| photo.rect(canvas));
+        let show_model = photo.is_none_or(|photo| photo.show_model);
+        let mut camera = Camera::default();
+        camera.apply_home(&source.pose);
+        let frame = camera.frame(rect, source.geometry.bounds);
+        let display = capture_display(source.display, photo.is_some());
+        let uniform = Uniform::view(frame, display, 0.0, transparent || photo.is_some())
+            .with_edge_view(
+                rect.width() * width as f32 / canvas.width(),
+                rect.height() * height as f32 / canvas.height(),
+                1.0,
+            );
+        let gpu = self
+            .gpu
+            .get_or_insert_with(|| Gpu::new(&self.device, wgpu::TextureFormat::Rgba8Unorm));
+        gpu.prepare(
+            &self.device,
+            &self.queue,
+            &source.geometry,
+            &uniform,
+            display,
+            #[cfg(not(test))]
+            None,
+            #[cfg(test)]
+            self.preview.as_ref(),
+        );
+        let watermarks = gpu.watermarks.prepare(
+            &self.device,
+            &self.queue,
+            &source.watermarks,
+            size.map(|side| side as f32),
+        );
+        let has_foreground = watermarks
+            .as_ref()
+            .is_some_and(|watermarks| watermarks.has(WatermarkLayer::Foreground));
+        let extent = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let texture = |format, usage| {
+            self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("FORMO export"),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let color = texture(
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        );
+        let depth = texture(
+            wgpu::TextureFormat::Depth24Plus,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        );
+        let color_view = color.create_view(&Default::default());
+        let depth_view = depth.create_view(&Default::default());
+        let row = width * 4;
+        let alignment = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let stride = row.div_ceil(alignment) * alignment;
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("FORMO export readback"),
+            size: u64::from(stride) * u64::from(height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let clear = if transparent {
+            wgpu::Color::TRANSPARENT
+        } else {
+            let [r, g, b, a] = CANVAS.to_normalized_gamma_f32().map(f64::from);
+            wgpu::Color { r, g, b, a }
+        };
+        let behind = photo.filter(|photo| !photo.front || !photo.show_model);
+        let mut underlay_free = if let Some(photo) = behind {
+            self.underlay
+                .get_or_insert_with(|| AnnotationOverlay::new(&self.device))
+                .draw(
+                    &self.device,
+                    &self.queue,
+                    &mut encoder,
+                    &color_view,
+                    &source.geometry,
+                    frame,
+                    rect,
+                    canvas,
+                    size,
+                    Some(photo),
+                    false,
+                    Some(clear),
+                )
+        } else {
+            Vec::new()
+        };
+        let front = photo.filter(|photo| photo.front && show_model);
+        if show_model || watermarks.is_some() {
+            let load = if behind.is_some() {
+                wgpu::LoadOp::Load
+            } else {
+                wgpu::LoadOp::Clear(clear)
+            };
+            let mut pass = capture_scene_pass(&mut encoder, &color_view, &depth_view, load);
+            gpu.paint_backdrop(&mut pass);
+            gpu.watermarks
+                .draw(&mut pass, watermarks.as_deref(), WatermarkLayer::Background);
+            if show_model {
+                if photo.is_some() {
+                    let sx = width as f32 / canvas.width();
+                    let sy = height as f32 / canvas.height();
+                    pass.set_viewport(
+                        rect.left() * sx,
+                        rect.top() * sy,
+                        rect.width() * sx,
+                        rect.height() * sy,
+                        0.0,
+                        1.0,
+                    );
+                }
+                gpu.paint_model(&mut pass, display);
+            }
+            if has_foreground && front.is_none() {
+                pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
+                gpu.watermarks
+                    .draw(&mut pass, watermarks.as_deref(), WatermarkLayer::Foreground);
+            }
+        }
+        // A foreground photograph covers the model and sits below style
+        // watermarks. Annotations stay legible above both.
+        let front = if has_foreground && let Some(photo) = front {
+            underlay_free.extend(
+                self.underlay
+                    .get_or_insert_with(|| AnnotationOverlay::new(&self.device))
+                    .draw(
+                        &self.device,
+                        &self.queue,
+                        &mut encoder,
+                        &color_view,
+                        &source.geometry,
+                        frame,
+                        rect,
+                        canvas,
+                        size,
+                        Some(photo),
+                        false,
+                        None,
+                    ),
+            );
+            let mut pass =
+                capture_scene_pass(&mut encoder, &color_view, &depth_view, wgpu::LoadOp::Load);
+            gpu.watermarks
+                .draw(&mut pass, watermarks.as_deref(), WatermarkLayer::Foreground);
+            None
+        } else {
+            front
+        };
+        let annotations = show_model && source.geometry.has_annotations();
+        let free = if annotations || front.is_some() {
+            self.overlay
+                .get_or_insert_with(|| AnnotationOverlay::new(&self.device))
+                .draw(
+                    &self.device,
+                    &self.queue,
+                    &mut encoder,
+                    &color_view,
+                    &source.geometry,
+                    frame,
+                    rect,
+                    canvas,
+                    size,
+                    front,
+                    annotations,
+                    None,
+                )
+        } else {
+            Vec::new()
+        };
+        encoder.copy_texture_to_buffer(
+            color.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(stride),
+                    rows_per_image: Some(height),
+                },
+            },
+            extent,
+        );
+        let submission = self.queue.submit([encoder.finish()]);
+        if let Some(underlay) = &mut self.underlay {
+            for id in underlay_free {
+                underlay.renderer.free_texture(&id);
+            }
+        }
+        if let Some(overlay) = &mut self.overlay {
+            for id in free {
+                overlay.renderer.free_texture(&id);
+            }
+        }
+        let mapped = buffer.clone();
+        buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                receive(result.map_err(|error| error.to_string()).map(|()| {
+                    let bytes = mapped.slice(..).get_mapped_range();
+                    let mut rgba = Vec::with_capacity((row * height) as usize);
+                    for padded in bytes.chunks_exact(stride as usize) {
+                        rgba.extend_from_slice(&padded[..row as usize]);
+                    }
+                    if transparent {
+                        for pixel in rgba.chunks_exact_mut(4) {
+                            let alpha = u16::from(pixel[3]);
+                            if alpha != 0 && alpha != 255 {
+                                for channel in &mut pixel[..3] {
+                                    *channel = ((u16::from(*channel) * 255 + alpha / 2) / alpha)
+                                        .min(255)
+                                        as u8;
+                                }
+                            }
+                        }
+                    }
+                    drop(bytes);
+                    mapped.unmap();
+                    CaptureFrame { size, rgba }
+                }));
+            });
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let device = self.device.clone();
+            std::thread::spawn(move || {
+                let _ = device.poll(wgpu::PollType::Wait {
+                    submission_index: Some(submission),
+                    timeout: None,
+                });
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = submission;
+    }
+}
+
+fn capture_scene_pass<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    depth: &wgpu::TextureView,
+    load: wgpu::LoadOp<wgpu::Color>,
+) -> wgpu::RenderPass<'a> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("FORMO export scene"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load,
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: depth,
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(1.0),
+                store: wgpu::StoreOp::Discard,
+            }),
+            stencil_ops: None,
+        }),
+        ..Default::default()
+    })
+}
+
+struct AnnotationOverlay {
+    context: egui::Context,
+    renderer: egui_wgpu::Renderer,
+    photo: Option<(Arc<egui::ColorImage>, egui::TextureHandle)>,
+}
+
+impl AnnotationOverlay {
+    fn new(device: &wgpu::Device) -> Self {
+        let context = egui::Context::default();
+        crate::chrome::setup(&context);
+        Self {
+            context,
+            renderer: egui_wgpu::Renderer::new(
+                device,
+                wgpu::TextureFormat::Rgba8Unorm,
+                egui_wgpu::RendererOptions::PREDICTABLE,
+            ),
+            photo: None,
+        }
+    }
+
+    fn draw(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        geometry: &Geometry,
+        frame: Frame,
+        rect: Rect,
+        canvas: Rect,
+        size: [u32; 2],
+        photo: Option<&PhotoBackdrop>,
+        annotations: bool,
+        clear: Option<wgpu::Color>,
+    ) -> Vec<egui::TextureId> {
+        let photo_id = photo.map(|photo| {
+            if self
+                .photo
+                .as_ref()
+                .is_none_or(|(image, _)| !Arc::ptr_eq(image, &photo.image))
+            {
+                let handle = self.context.load_texture(
+                    "Matched photograph",
+                    (*photo.image).clone(),
+                    egui::TextureOptions::LINEAR,
+                );
+                self.photo = Some((Arc::clone(&photo.image), handle));
+            }
+            self.photo.as_ref().unwrap().1.id()
+        });
+        let pixels_per_point = size[0] as f32 / canvas.width();
+        let mut input = egui::RawInput {
+            screen_rect: Some(canvas),
+            ..Default::default()
+        };
+        if let Some(viewport) = input.viewports.get_mut(&egui::ViewportId::ROOT) {
+            viewport.native_pixels_per_point = Some(pixels_per_point);
+        }
+        let output = self.context.run(input, |ctx| {
+            let painter = ctx
+                .layer_painter(egui::LayerId::background())
+                .with_clip_rect(rect);
+            if let Some((photo, id)) = photo.zip(photo_id) {
+                photo.paint_image(&painter, rect, id);
+            }
+            if annotations {
+                geometry.draw_annotations(&painter, frame, rect);
+            }
+        });
+        let shapes = self
+            .context
+            .tessellate(output.shapes, output.pixels_per_point);
+        for (id, texture) in output.textures_delta.set {
+            self.renderer.update_texture(device, queue, id, &texture);
+        }
+        let screen = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: size,
+            pixels_per_point: output.pixels_per_point,
+        };
+        let commands = self
+            .renderer
+            .update_buffers(device, queue, encoder, &shapes, &screen);
+        debug_assert!(commands.is_empty(), "annotation draw uses only egui shapes");
+        let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("FORMO annotation overlay"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        self.renderer
+            .render(&mut pass.forget_lifetime(), &shapes, &screen);
+        output.textures_delta.free
+    }
+}
+
+fn capture_display(display: DisplayOptions, photo: bool) -> DisplayOptions {
+    if photo {
+        DisplayOptions {
+            grid: false,
+            axes: false,
+            ..display
+        }
+    } else {
+        display
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+impl CaptureSource {
+    pub(super) fn test_geometry(&mut self) -> &mut Geometry {
+        Arc::get_mut(&mut self.geometry).unwrap()
+    }
+}

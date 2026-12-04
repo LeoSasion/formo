@@ -1,0 +1,2094 @@
+{
+  "fixture": "qa/foldline/Courtyard Pavilion.igz",
+  "fixture_sha256": "a1aaa76e19d31fc4949dc7f4e65947f61f9de38c67c98d019e1e1e080be22779",
+  "operation": "16 serialized Move edits of Canopy, alternating +0.125 and -0.125 metres along world X",
+  "build": "unoptimized Rust dev builds with dev debuginfo disabled",
+  "timing": "Monotonic elapsed milliseconds. Rust Instant on native and window.performance.now() on Web.",
+  "percentiles": "Nearest rank on samples 1 through 16. Sample 0 is session initialization.",
+  "stages": {
+    "request_encode": "serde_json Value::to_string plus conversion into the HTTP request bytes",
+    "snapshot_decode": "serde_json::from_slice of the actual response bytes into Snapshot",
+    "ui_apply_snapshot": "Time inside Workbench::apply_snapshot, including any early return",
+    "ui_receive_apply": "Enclosing Snapshot event branch, including cache patching, apply_snapshot, and post-apply hooks"
+  },
+  "interpretation": [
+    "ui_apply_snapshot is contained within ui_receive_apply. Do not add the two intervals.",
+    "bytes is the raw JSON body length at the encoder or decoder, excluding HTTP headers.",
+    "ui_thread compares each call's actual Rust thread ID to the one that created the workbench.",
+    "In this browser run, sub-0.1 ms intervals may read as zero."
+  ],
+  "runs": {
+    "before": {
+      "desktop": {
+        "adapter": {
+          "backend": "Dx12",
+          "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition"
+        },
+        "summary": {
+          "request_encode": {
+            "n": 16,
+            "p50_ms": 0.014800000000036562,
+            "p95_ms": 0.01920000000006894,
+            "ui_thread": true,
+            "min_bytes": 77,
+            "max_bytes": 78
+          },
+          "snapshot_decode": {
+            "n": 16,
+            "p50_ms": 2.414000000000101,
+            "p95_ms": 2.981400000000008,
+            "ui_thread": false,
+            "min_bytes": 173197,
+            "max_bytes": 173197
+          },
+          "ui_apply_snapshot": {
+            "n": 16,
+            "p50_ms": 0.4754999999998972,
+            "p95_ms": 0.5522999999999456,
+            "ui_thread": true
+          },
+          "ui_receive_apply": {
+            "n": 16,
+            "p50_ms": 0.49260000000003856,
+            "p95_ms": 0.572400000000016,
+            "ui_thread": true
+          }
+        },
+        "raw": [
+          {
+            "bytes": 2,
+            "ms": 0.0063999999999999994,
+            "sample": 0,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173166,
+            "ms": 2.4720000000000013,
+            "sample": 0,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.4855000000000018,
+            "sample": 0,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.6057999999999879,
+            "sample": 0,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.017700000000019145,
+            "sample": 1,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.981400000000008,
+            "sample": 1,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.5156000000000063,
+            "sample": 1,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.535000000000025,
+            "sample": 1,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0.015000000000043201,
+            "sample": 2,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.3888999999999214,
+            "sample": 2,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.44990000000001373,
+            "sample": 2,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.47100000000000364,
+            "sample": 2,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.014800000000036562,
+            "sample": 3,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.4021999999999935,
+            "sample": 3,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.4375999999999749,
+            "sample": 3,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.45520000000004757,
+            "sample": 3,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0.014299999999934698,
+            "sample": 4,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.3355999999999995,
+            "sample": 4,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.4754999999998972,
+            "sample": 4,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.4923000000000002,
+            "sample": 4,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.01490000000001146,
+            "sample": 5,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.379899999999907,
+            "sample": 5,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.47289999999998145,
+            "sample": 5,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.49070000000006075,
+            "sample": 5,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0.013599999999883039,
+            "sample": 6,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.4605999999998858,
+            "sample": 6,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.45079999999995835,
+            "sample": 6,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.4695000000000391,
+            "sample": 6,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.014800000000036562,
+            "sample": 7,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.4663000000000466,
+            "sample": 7,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.4923000000000002,
+            "sample": 7,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.5126000000001341,
+            "sample": 7,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0.014700000000061664,
+            "sample": 8,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.405300000000125,
+            "sample": 8,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.5015000000000782,
+            "sample": 8,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.5212999999999965,
+            "sample": 8,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.01520000000004984,
+            "sample": 9,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.414000000000101,
+            "sample": 9,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.4736000000000331,
+            "sample": 9,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.49260000000003856,
+            "sample": 9,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0.01599999999996271,
+            "sample": 10,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.4968000000000075,
+            "sample": 10,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.45410000000003947,
+            "sample": 10,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.47050000000001546,
+            "sample": 10,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.014299999999934698,
+            "sample": 11,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.426100000000133,
+            "sample": 11,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.42410000000006676,
+            "sample": 11,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.4438999999999851,
+            "sample": 11,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0.0141999999999598,
+            "sample": 12,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.5379999999998972,
+            "sample": 12,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.5237999999999374,
+            "sample": 12,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.5418000000000802,
+            "sample": 12,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.014499999999998181,
+            "sample": 13,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.48720000000003,
+            "sample": 13,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.4763999999998987,
+            "sample": 13,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.49690000000009604,
+            "sample": 13,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0.0181999999999789,
+            "sample": 14,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.411299999999983,
+            "sample": 14,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.496599999999944,
+            "sample": 14,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.5191999999999553,
+            "sample": 14,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.01920000000006894,
+            "sample": 15,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.598600000000033,
+            "sample": 15,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.5522999999999456,
+            "sample": 15,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.572400000000016,
+            "sample": 15,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0.016000000000076398,
+            "sample": 16,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.3964999999999463,
+            "sample": 16,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.4954000000000178,
+            "sample": 16,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.5188000000000557,
+            "sample": 16,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          }
+        ]
+      },
+      "web": {
+        "adapter": {
+          "backend": "BrowserWebGpu",
+          "name": "",
+          "browser_adapter_info": {
+            "vendor": "nvidia",
+            "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+            "architecture": "blackwell",
+            "device": "0x2bb1"
+          }
+        },
+        "summary": {
+          "request_encode": {
+            "n": 16,
+            "p50_ms": 0,
+            "p95_ms": 0.6000000238418579,
+            "ui_thread": true,
+            "min_bytes": 77,
+            "max_bytes": 78
+          },
+          "snapshot_decode": {
+            "n": 16,
+            "p50_ms": 2.100000023841858,
+            "p95_ms": 3.100000023841858,
+            "ui_thread": true,
+            "min_bytes": 173197,
+            "max_bytes": 173197
+          },
+          "ui_apply_snapshot": {
+            "n": 16,
+            "p50_ms": 0.7000000476837158,
+            "p95_ms": 1.2000000476837158,
+            "ui_thread": true
+          },
+          "ui_receive_apply": {
+            "n": 16,
+            "p50_ms": 0.7000000476837158,
+            "p95_ms": 1.2000000476837158,
+            "ui_thread": true
+          }
+        },
+        "raw": [
+          {
+            "bytes": 2,
+            "ms": 0.19999992847442627,
+            "sample": 0,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173166,
+            "ms": 12.399999976158142,
+            "sample": 0,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 4.199999928474426,
+            "sample": 0,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 4.299999952316284,
+            "sample": 0,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.6000000238418579,
+            "sample": 1,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 3,
+            "sample": 1,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 1.2000000476837158,
+            "sample": 1,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 1.2000000476837158,
+            "sample": 1,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0,
+            "sample": 2,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.399999976158142,
+            "sample": 2,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 1.100000023841858,
+            "sample": 2,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 1.100000023841858,
+            "sample": 2,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0,
+            "sample": 3,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 3.100000023841858,
+            "sample": 3,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.6999999284744263,
+            "sample": 3,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.6999999284744263,
+            "sample": 3,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0.10000002384185791,
+            "sample": 4,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.399999976158142,
+            "sample": 4,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.7000000476837158,
+            "sample": 4,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.7000000476837158,
+            "sample": 4,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0,
+            "sample": 5,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.399999976158142,
+            "sample": 5,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.7999999523162842,
+            "sample": 5,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.8999999761581421,
+            "sample": 5,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0,
+            "sample": 6,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.100000023841858,
+            "sample": 6,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.8000000715255737,
+            "sample": 6,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.8000000715255737,
+            "sample": 6,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.09999990463256836,
+            "sample": 7,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.100000023841858,
+            "sample": 7,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.7000000476837158,
+            "sample": 7,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.7000000476837158,
+            "sample": 7,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0,
+            "sample": 8,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.200000047683716,
+            "sample": 8,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.6999999284744263,
+            "sample": 8,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.6999999284744263,
+            "sample": 8,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0,
+            "sample": 9,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.0999999046325684,
+            "sample": 9,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 1,
+            "sample": 9,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 1,
+            "sample": 9,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0,
+            "sample": 10,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2,
+            "sample": 10,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.6999999284744263,
+            "sample": 10,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.6999999284744263,
+            "sample": 10,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0,
+            "sample": 11,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.100000023841858,
+            "sample": 11,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.6000000238418579,
+            "sample": 11,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.6000000238418579,
+            "sample": 11,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0,
+            "sample": 12,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.299999952316284,
+            "sample": 12,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.5,
+            "sample": 12,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.5,
+            "sample": 12,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.10000002384185791,
+            "sample": 13,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.200000047683716,
+            "sample": 13,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.6000000238418579,
+            "sample": 13,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.7000000476837158,
+            "sample": 13,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0.09999990463256836,
+            "sample": 14,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 2.100000023841858,
+            "sample": 14,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.9000000953674316,
+            "sample": 14,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.9000000953674316,
+            "sample": 14,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0,
+            "sample": 15,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 1.9000000953674316,
+            "sample": 15,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.7999999523162842,
+            "sample": 15,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.7999999523162842,
+            "sample": 15,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0,
+            "sample": 16,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173197,
+            "ms": 1.899999976158142,
+            "sample": 16,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.5,
+            "sample": 16,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.5,
+            "sample": 16,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          }
+        ]
+      }
+    },
+    "after": {
+      "desktop": {
+        "adapter": {
+          "backend": "Dx12",
+          "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition"
+        },
+        "summary": {
+          "request_encode": {
+            "n": 16,
+            "p50_ms": 0.015300000000252112,
+            "p95_ms": 0.03960000000006403,
+            "ui_thread": true,
+            "min_bytes": 77,
+            "max_bytes": 78
+          },
+          "snapshot_decode": {
+            "n": 16,
+            "p50_ms": 0.3322000000000571,
+            "p95_ms": 0.47680000000013933,
+            "ui_thread": false,
+            "min_bytes": 9627,
+            "max_bytes": 9628
+          },
+          "ui_apply_snapshot": {
+            "n": 16,
+            "p50_ms": 0.24879999999984648,
+            "p95_ms": 0.33760000000006585,
+            "ui_thread": true
+          },
+          "ui_receive_apply": {
+            "n": 16,
+            "p50_ms": 0.3802000000001726,
+            "p95_ms": 0.4601000000000113,
+            "ui_thread": true
+          }
+        },
+        "raw": [
+          {
+            "bytes": 2,
+            "ms": 0.18999999999999997,
+            "sample": 0,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173263,
+            "ms": 3.4948999999999977,
+            "sample": 0,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.5391000000000759,
+            "sample": 0,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.6871999999999616,
+            "sample": 0,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.03960000000006403,
+            "sample": 1,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9627,
+            "ms": 0.33149999999989177,
+            "sample": 1,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.23949999999990723,
+            "sample": 1,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.37170000000003256,
+            "sample": 1,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0.01389999999992142,
+            "sample": 2,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9627,
+            "ms": 0.324799999999982,
+            "sample": 2,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.2499000000000251,
+            "sample": 2,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.3794000000000324,
+            "sample": 2,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.014000000000010004,
+            "sample": 3,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9627,
+            "ms": 0.3170999999999822,
+            "sample": 3,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.2438999999999396,
+            "sample": 3,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.3694999999999027,
+            "sample": 3,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0.017200000000002547,
+            "sample": 4,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9627,
+            "ms": 0.36770000000001346,
+            "sample": 4,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.24879999999984648,
+            "sample": 4,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.3931000000001177,
+            "sample": 4,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.014099999999984902,
+            "sample": 5,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9627,
+            "ms": 0.3322000000000571,
+            "sample": 5,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.24129999999979646,
+            "sample": 5,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.3802000000001726,
+            "sample": 5,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0.015100000000074942,
+            "sample": 6,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9627,
+            "ms": 0.3655999999996311,
+            "sample": 6,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.23039999999991778,
+            "sample": 6,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.36669999999980973,
+            "sample": 6,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.014500000000225555,
+            "sample": 7,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9627,
+            "ms": 0.2946999999999207,
+            "sample": 7,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.27490000000011605,
+            "sample": 7,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.44849999999996726,
+            "sample": 7,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0.017899999999826832,
+            "sample": 8,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9627,
+            "ms": 0.47680000000013933,
+            "sample": 8,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.2617999999999938,
+            "sample": 8,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.3928000000000793,
+            "sample": 8,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.01840000000015607,
+            "sample": 9,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9627,
+            "ms": 0.43020000000001346,
+            "sample": 9,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.24530000000004293,
+            "sample": 9,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.3920999999998003,
+            "sample": 9,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0.017600000000129512,
+            "sample": 10,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9628,
+            "ms": 0.32770000000004984,
+            "sample": 10,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.23339999999984684,
+            "sample": 10,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.3631000000000313,
+            "sample": 10,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.01520000000004984,
+            "sample": 11,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9628,
+            "ms": 0.4170000000001437,
+            "sample": 11,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.33760000000006585,
+            "sample": 11,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.4601000000000113,
+            "sample": 11,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0.02250000000003638,
+            "sample": 12,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9628,
+            "ms": 0.40589999999997417,
+            "sample": 12,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.25090000000000146,
+            "sample": 12,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.37580000000002656,
+            "sample": 12,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.0159000000001015,
+            "sample": 13,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9628,
+            "ms": 0.3130999999998494,
+            "sample": 13,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.23999999999978172,
+            "sample": 13,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.3909000000001015,
+            "sample": 13,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0.015300000000252112,
+            "sample": 14,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9628,
+            "ms": 0.3206999999997606,
+            "sample": 14,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.2976000000001022,
+            "sample": 14,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.44430000000011205,
+            "sample": 14,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.019199999999955253,
+            "sample": 15,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9628,
+            "ms": 0.40600000000017644,
+            "sample": 15,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.26799999999980173,
+            "sample": 15,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.421500000000151,
+            "sample": 15,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0.014199999999846113,
+            "sample": 16,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9628,
+            "ms": 0.3526000000001659,
+            "sample": 16,
+            "stage": "snapshot_decode",
+            "ui_thread": false
+          },
+          {
+            "bytes": null,
+            "ms": 0.24949999999989814,
+            "sample": 16,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.3773999999998523,
+            "sample": 16,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          }
+        ]
+      },
+      "web": {
+        "adapter": {
+          "backend": "BrowserWebGpu",
+          "name": "",
+          "browser_adapter_info": {
+            "vendor": "nvidia",
+            "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+            "architecture": "blackwell",
+            "device": "0x2bb1"
+          }
+        },
+        "summary": {
+          "request_encode": {
+            "n": 16,
+            "p50_ms": 0,
+            "p95_ms": 1.5,
+            "ui_thread": true,
+            "min_bytes": 77,
+            "max_bytes": 78
+          },
+          "snapshot_decode": {
+            "n": 16,
+            "p50_ms": 0.5,
+            "p95_ms": 2.600000023841858,
+            "ui_thread": true,
+            "min_bytes": 9627,
+            "max_bytes": 9628
+          },
+          "ui_apply_snapshot": {
+            "n": 16,
+            "p50_ms": 0.5,
+            "p95_ms": 1.2000000476837158,
+            "ui_thread": true
+          },
+          "ui_receive_apply": {
+            "n": 16,
+            "p50_ms": 0.6000000238418579,
+            "p95_ms": 2.299999952316284,
+            "ui_thread": true
+          }
+        },
+        "raw": [
+          {
+            "bytes": 2,
+            "ms": 0.19999992847442627,
+            "sample": 0,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 173263,
+            "ms": 21.5,
+            "sample": 0,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 10.399999976158142,
+            "sample": 0,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 10.700000047683716,
+            "sample": 0,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 1.5,
+            "sample": 1,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9627,
+            "ms": 2.600000023841858,
+            "sample": 1,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 1.0999999046325684,
+            "sample": 1,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 2.299999952316284,
+            "sample": 1,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0,
+            "sample": 2,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9627,
+            "ms": 0.3999999761581421,
+            "sample": 2,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.5,
+            "sample": 2,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.6000000238418579,
+            "sample": 2,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0,
+            "sample": 3,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9627,
+            "ms": 0.7000000476837158,
+            "sample": 3,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 1.2000000476837158,
+            "sample": 3,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 1.3000000715255737,
+            "sample": 3,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0,
+            "sample": 4,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9627,
+            "ms": 0.5,
+            "sample": 4,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.3999999761581421,
+            "sample": 4,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.5,
+            "sample": 4,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.10000002384185791,
+            "sample": 5,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9627,
+            "ms": 0.5,
+            "sample": 5,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.6000000238418579,
+            "sample": 5,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.7000000476837158,
+            "sample": 5,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0,
+            "sample": 6,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9627,
+            "ms": 0.7999999523162842,
+            "sample": 6,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.5,
+            "sample": 6,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.6000000238418579,
+            "sample": 6,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0,
+            "sample": 7,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9627,
+            "ms": 0.5,
+            "sample": 7,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.3999999761581421,
+            "sample": 7,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.7000000476837158,
+            "sample": 7,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0,
+            "sample": 8,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9627,
+            "ms": 0.3999999761581421,
+            "sample": 8,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.40000009536743164,
+            "sample": 8,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.5999999046325684,
+            "sample": 8,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0,
+            "sample": 9,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9627,
+            "ms": 0.6000000238418579,
+            "sample": 9,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.5,
+            "sample": 9,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.7000000476837158,
+            "sample": 9,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0,
+            "sample": 10,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9628,
+            "ms": 0.3999999761581421,
+            "sample": 10,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.40000009536743164,
+            "sample": 10,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.5999999046325684,
+            "sample": 10,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0,
+            "sample": 11,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9628,
+            "ms": 0.5,
+            "sample": 11,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.5,
+            "sample": 11,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.6999999284744263,
+            "sample": 11,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0,
+            "sample": 12,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9628,
+            "ms": 0.40000009536743164,
+            "sample": 12,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.3999999761581421,
+            "sample": 12,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.5999999046325684,
+            "sample": 12,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.10000002384185791,
+            "sample": 13,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9628,
+            "ms": 0.3999999761581421,
+            "sample": 13,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.5,
+            "sample": 13,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.6000000238418579,
+            "sample": 13,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0,
+            "sample": 14,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9628,
+            "ms": 0.5,
+            "sample": 14,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.5,
+            "sample": 14,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.6999999284744263,
+            "sample": 14,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 77,
+            "ms": 0.10000002384185791,
+            "sample": 15,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9628,
+            "ms": 0.5999999046325684,
+            "sample": 15,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.6000000238418579,
+            "sample": 15,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.6000000238418579,
+            "sample": 15,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          },
+          {
+            "bytes": 78,
+            "ms": 0,
+            "sample": 16,
+            "stage": "request_encode",
+            "ui_thread": true
+          },
+          {
+            "bytes": 9628,
+            "ms": 0.3999999761581421,
+            "sample": 16,
+            "stage": "snapshot_decode",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.7000000476837158,
+            "sample": 16,
+            "stage": "ui_apply_snapshot",
+            "ui_thread": true
+          },
+          {
+            "bytes": null,
+            "ms": 0.8999999761581421,
+            "sample": 16,
+            "stage": "ui_receive_apply",
+            "ui_thread": true
+          }
+        ]
+      }
+    }
+  }
+}

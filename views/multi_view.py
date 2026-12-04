@@ -450,22 +450,28 @@ class _LayoutButton(QToolButton):
     def paintEvent(self, _ev) -> None:  # noqa: N802 — Qt override
         from PySide6.QtCore import QRectF
         from PySide6.QtGui import QColor, QPainter, QPen
-        from views.theme import accent_color
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         pal = self.palette()
         ink = QColor(pal.color(pal.ColorRole.WindowText))
-        accent = accent_color()
+        selection = self.parentWidget().selection
+        checked = self.isChecked()
         hot = self.underMouse() or self.hasFocus()
-        if self.isChecked() or hot:
-            back = QColor(accent)
-            back.setAlpha(60 if self.isChecked() else 30)
+        glyph_ink = ink
+        if checked and selection is not None:
+            selection.paint(p, self.rect().adjusted(1, 1, -1, -1), self.layoutDirection())
+        elif checked or hot:
+            from views.theme import accent_color
+            back = accent_color()
+            if checked:
+                glyph_ink = QColor(back)
+            back.setAlpha(60 if checked else 30)
             p.setPen(Qt.NoPen)
             p.setBrush(back)
             p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 6, 6)
         box = QRectF(self.rect()).adjusted(8, 8, -8, -8)
         from views.glyphs import draw
-        draw(p, "layout_" + self.key, box, accent if self.isChecked() else ink)
+        draw(p, "layout_" + self.key, box, glyph_ink)
         p.end()
 
 
@@ -474,6 +480,7 @@ class LayoutPicker(QFrame):
     panes; a click picks one for the active document."""
 
     chosen = Signal(str)
+    selection = None
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent, Qt.Popup)

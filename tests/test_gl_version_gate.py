@@ -1,10 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A context below OpenGL 3.3 gets no shaders and no GL objects (issue #751).
-
-Qt's software fallback on Windows (``opengl32sw.dll``) hands out a 3.0
-context; the ``#version 330 core`` shaders cannot compile there, and the
-GL objects made and freed on it were the likely source of the crashes. CI
-has no GPU, so the viewport runs here against a fake GL."""
+"""Check which contexts compile shaders and which leave the viewport empty."""
 from __future__ import annotations
 
 import pytest
@@ -106,11 +101,11 @@ def _initialize(viewport, monkeypatch, version):
     return fake
 
 
-def test_gl_3_0_compiles_nothing_and_only_clears(viewport, monkeypatch):
-    fake = _initialize(viewport, monkeypatch, "3.0 Mesa 11.2.2")
+def test_gl_2_1_compiles_nothing_and_only_clears(viewport, monkeypatch):
+    fake = _initialize(viewport, monkeypatch, "2.1 Mesa 11.2.2")
     assert viewport._program is None
     assert viewport.glReady.sent[0]["supported"] is False
-    assert viewport.glReady.sent[0]["version"] == "3.0 Mesa 11.2.2"
+    assert viewport.glReady.sent[0]["version"] == "2.1 Mesa 11.2.2"
     # Nothing to free at teardown, so nothing runs on the dying context.
     assert viewport.gl_context.aboutToBeDestroyed.sent == []
     # paintGL still clears every pixel opaque, so the view is opaque too.
@@ -122,11 +117,30 @@ def test_gl_3_0_compiles_nothing_and_only_clears(viewport, monkeypatch):
     assert fake.calls == [("glClear", (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT,))]
 
 
-def test_gl_4_6_goes_on_to_compile_the_shaders(viewport, monkeypatch):
+@pytest.mark.parametrize("version,compatible", [
+    ("3.0 Mesa 11.2.2", True),
+    ("4.6.0 NVIDIA 552.44", False),
+])
+def test_supported_context_compiles_shaders(viewport, monkeypatch, version, compatible):
     with pytest.raises(_Compiled):
-        _initialize(viewport, monkeypatch, "4.6.0 NVIDIA 552.44")
+        _initialize(viewport, monkeypatch, version)
+    assert viewport.glReady.sent[0]["supported"] is True
+    assert viewport._gl_compat is compatible
     # Opaque before the shaders: the window never paints under the view.
     assert viewport.attributes.get(Qt.WA_OpaquePaintEvent) is True
+
+
+def test_gl_3_0_skips_ambient_occlusion_even_when_requested(viewport, monkeypatch):
+    from views.viewport import GL_STENCIL_TEST
+
+    monkeypatch.setenv("INGETRAZO_AO", "1")
+    viewport._gl_compat = True
+    viewport._gl = _FakeGL("3.0 Mesa 11.2.2")
+
+    Viewport._apply_ambient_occlusion(viewport, 800, 600, "shaded")
+
+    assert viewport._gl.calls == [
+        ("glDisable", (GL_STENCIL_TEST,)), ("glStencilMask", (0xFF,))]
 
 
 def test_the_error_names_renderer_and_version_once(monkeypatch):
@@ -139,10 +153,24 @@ def test_the_error_names_renderer_and_version_once(monkeypatch):
         pass
 
     window = _Window()
-    info = {"version": "3.0 Mesa 11.2.2",
+    info = {"version": "2.1 Mesa 11.2.2",
             "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)"}
     main_window.MainWindow._warn_gl_unsupported(window, info)
     main_window.MainWindow._warn_gl_unsupported(window, info)
     assert len(shown) == 1
-    assert "OpenGL 3.0 Mesa 11.2.2" in shown[0]
+    assert "OpenGL 2.1 Mesa 11.2.2" in shown[0]
     assert "llvmpipe" in shown[0]
+
+
+def test_the_error_reports_when_no_context_was_created(monkeypatch):
+    from views import main_window
+    shown = []
+    monkeypatch.setattr(main_window.QMessageBox, "critical",
+                        lambda parent, title, text: shown.append(text))
+
+    class _Window:
+        pass
+
+    main_window.MainWindow._warn_gl_unsupported(_Window(), {})
+    assert len(shown) == 1
+    assert "could not create a desktop OpenGL 3.0 context" in shown[0]

@@ -193,6 +193,10 @@ COOL_LIGHT_COLOURS = {
 }
 FORMO_CANVAS = (244 / 255, 244 / 255, 242 / 255)
 FORMO_SELECTION_MARKER_PX = 3
+FORMO_SELECTION_BORDER = (
+    f"border-left:{FORMO_SELECTION_MARKER_PX}px solid transparent;"
+    f"border-right:{FORMO_SELECTION_MARKER_PX}px solid transparent;"
+)
 SHEET_THEMES = {FORMO: FORMO_LIGHT_COLOURS, FORMO_CHARCOAL: FORMO_LIGHT_COLOURS,
                 LIGHT: COOL_LIGHT_COLOURS}
 
@@ -516,8 +520,20 @@ class SelectionAccent(NamedTuple):
     line: str
     fill: str
     marker: str
-    text: str
-    icon: str
+
+    def style(self, leading: str) -> str:
+        """Fill and leading marker for a control with reserved side borders."""
+        return (f"background:{self.fill}; color:palette(text); border-radius:0;"
+                f"border-{leading}-color:{self.marker};")
+
+    def paint(self, painter, rect, direction) -> None:
+        """Draw the same selection behind a custom-painted control."""
+        painter.fillRect(rect, QColor(self.fill))
+        marker = QRect(rect)
+        marker.setWidth(min(rect.width(), FORMO_SELECTION_MARKER_PX))
+        if direction == Qt.RightToLeft:
+            marker.moveRight(rect.right())
+        painter.fillRect(marker, QColor(self.marker))
 
 
 _ORANGE_ACCENT = QColor(*ACCENTS[0][2]).name()
@@ -537,7 +553,7 @@ def modeling_accent() -> tuple[float, float, float] | None:
 @lru_cache(maxsize=16)
 def _selection_colours(base: str) -> SelectionAccent:
     if base == _ORANGE_ACCENT:
-        return SelectionAccent("#ee5d19", "#fce1cf", "#b72e07", "#bf3b06", "#cc4108")
+        return SelectionAccent("#ee5d19", "#fce1cf", "#b72e07")
     accent = QColor(base)
     # Composite over a shared paper colour so the rail and tree tint match.
     paper = QColor("#faf9f7").getRgb()[:3]
@@ -552,7 +568,7 @@ def _selection_colours(base: str) -> SelectionAccent:
 
     line = ink_on(accent, QColor("#edeef0"), 3).name()
     marker = ink_on(accent, fill, 4.5).name()
-    return SelectionAccent(line, fill.name(), marker, marker, marker)
+    return SelectionAccent(line, fill.name(), marker)
 
 
 def text_on(background: QColor) -> QColor:

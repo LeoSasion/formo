@@ -40,6 +40,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
+name = "formo_core"
+version = "0.1.0"
+dependencies = [
+ "i_overlay",
+ "numpy",
+ "pyo3",
+ "rayon",
+]
+
+[[package]]
 name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -86,16 +96,6 @@ name = "i_tree"
 version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "048af31de955890c62a8506fec511335a5089e91e1c516537add16f96c507d84"
-
-[[package]]
-name = "formo_core"
-version = "0.1.0"
-dependencies = [
- "i_overlay",
- "numpy",
- "pyo3",
- "rayon",
-]
 
 [[package]]
 name = "libc"

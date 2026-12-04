@@ -41,6 +41,7 @@ mod snap;
 mod stl;
 mod visible;
 mod weld;
+mod workbench_geometry_json;
 
 #[pymodule]
 fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -91,6 +92,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(stl::binary_facets, m)?)?;
     m.add_class::<obj::ObjMesh>()?;
     m.add_function(wrap_pyfunction!(json_mesh_blocks, m)?)?;
+    m.add_function(wrap_pyfunction!(workbench_geometry_json::workbench_geometry_json, m)?)?;
     m.add_function(wrap_pyfunction!(boxes_near_px, m)?)?;
     m.add_function(wrap_pyfunction!(points_near_px, m)?)?;
     m.add_function(wrap_pyfunction!(segment_distances, m)?)?;

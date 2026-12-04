@@ -9,13 +9,13 @@ from array import array
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import (QImage, QMatrix4x4, QPainter, QVector2D, QVector3D,
                            QVector4D)
-from PySide6.QtOpenGL import (QOpenGLFramebufferObject, QOpenGLShader,
-                              QOpenGLShaderProgram, QOpenGLTexture)
+from PySide6.QtOpenGL import QOpenGLFramebufferObject, QOpenGLTexture
 from core.group import Group
 from core.mesh import Edge, Face
 from core.style import (DEFAULT_BACK_COLOR, MONOCHROME_GLASS_RGB,
                         effective_back_color, base_face_mode, xray_enabled)
 from core.materials import material_sig as _material_sig
+from views.gl_shaders import compile_program
 from views.viewport._support import (_PERF, _NO_BACK_TINT, _plog, GL_LINES,
                                      GL_CLIP_DISTANCE0,
                                      _shifted_mvp, GL_TRIANGLES,
@@ -118,13 +118,13 @@ class RenderMixin:
         self._depth_clean = None          # see the read-back at the end
         self._sync_axes()
         # Camera from Photo: a stand-in viewport (tests, a context below
-        # GL 3.3) may not have it.
+        # GL 3.0) may not have it.
         check_photo = getattr(self, "_check_photo", None)
         if check_photo is not None:
             check_photo()
         self._sync_projection()
         if self._program is None:
-            if self._gl is not None:          # a context below GL 3.3
+            if self._gl is not None:          # a context below GL 3.0
                 self._gl.glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
             return
         self._sync_depth_reach()
@@ -996,7 +996,9 @@ class RenderMixin:
 
         self._set_section_clip(True)
         from core.edge_style import needs_edge_renderer
-        styled_edges = needs_edge_renderer(style, self.scene)
+        # Geometry shaders and per-instance attributes are optional below GL 3.3.
+        styled_edges = (not getattr(self, "_gl_compat", False)
+                        and needs_edge_renderer(style, self.scene))
         show_edges = (style.edges or mode == "wireframe") and not styled_edges
         ec = style.edge_color
         # Line weight for sheet renders: a GL line is one pixel whatever
@@ -1434,6 +1436,9 @@ class RenderMixin:
         # The foliage marking ends with the opaque faces, AO or not.
         self._gl.glDisable(GL_STENCIL_TEST)
         self._gl.glStencilMask(0xFF)
+        # The OpenGL 3.0 software driver can darken open surfaces.
+        if getattr(self, "_gl_compat", False):
+            return
         from views import ambient_occlusion as _ao
         settings = _ao.settings_for(style)
         if settings is None or mode in ("wireframe", "xray") or xray_enabled(style):
@@ -1696,13 +1701,8 @@ class RenderMixin:
             return
         program = self._style_ground_program
         if program is None:
-            program = QOpenGLShaderProgram(self)
-            vertex = program.addShaderFromSourceFile(
-                QOpenGLShader.Vertex, str(SHADER_DIR / "style_ground.vert"))
-            fragment = program.addShaderFromSourceFile(
-                QOpenGLShader.Fragment, str(SHADER_DIR / "style_ground.frag"))
-            if not (vertex and fragment and program.link()):
-                raise RuntimeError("ground shader compile/link failed:\n" + program.log())
+            program = compile_program(self, SHADER_DIR, "style_ground.vert",
+                                      "style_ground.frag")
             self._style_ground_program = program
         program.bind()
         program.setUniformValue("u_mvp", mvp)

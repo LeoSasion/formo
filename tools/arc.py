@@ -30,7 +30,7 @@ from collections import namedtuple
 from PySide6.QtCore import Qt
 
 from core.edits import build_add_edges
-from core.history import (DeleteEdgesCommand, RebuildPlanarFacesCommand,
+from core.history import (Command, DeleteEdgesCommand, RebuildPlanarFacesCommand,
                           TagCurveCommand)
 from core.axes import plane_axes  # drawing axes (#44)
 from tools.base import AxisMagnet, PlaneLock, Tool, ToolContext
@@ -138,8 +138,36 @@ def _arc_3pts_2d(s, m, e, segments):
 
 
 
-def commit_arc(viewport, pts: list[QVector3D], close_to=None, trim=None):
-    """Commit an arc polyline with the shared curve pipeline: planar
+def three_point_arc_points(
+        start: QVector3D, through: QVector3D, end: QVector3D,
+        segments: int = _SEGMENTS, *,
+        axes: tuple[QVector3D, QVector3D] | None = None) -> list[QVector3D]:
+    """Sample the signed arc through three points on their plane or given axes."""
+    middle_delta = through - start
+    end_delta = end - start
+    if axes is None:
+        normal = QVector3D.crossProduct(middle_delta, end_delta)
+        area = normal.length()
+        if area < 5e-13:
+            if min(middle_delta.length(), end_delta.length()) < 1e-9:
+                return []
+            return [start, end]
+        axes = plane_axes(normal / area)
+    u, v = axes
+
+    def to2(delta):
+        return (QVector3D.dotProduct(delta, u), QVector3D.dotProduct(delta, v))
+
+    m2, e2 = to2(middle_delta), to2(end_delta)
+    if math.hypot(*e2) < 1e-9 or math.hypot(*m2) < 1e-9:
+        return []
+    pts2 = _arc_3pts_2d((0.0, 0.0), m2, e2, segments)
+    return [start + u * x + v * y for x, y in pts2]
+
+
+def build_arc_edit(scene, pts: list[QVector3D], close_to=None,
+                   trim=None) -> Command:
+    """Build an arc edit with the shared curve pipeline: planar
     arrangement on flat drawings, scoped per-plane arrangement when the
     drawing plane already carries content in a 3D scene, naive otherwise.
     Used by every arc variant. With ``close_to`` (a centre point) the two
@@ -147,7 +175,7 @@ def commit_arc(viewport, pts: list[QVector3D], close_to=None, trim=None):
     ``(a, b)`` position pairs: edges to erase once the arc is in — the two
     corner stubs a fillet leaves behind, which the classic tool «cleans out»
     after the face has been split, so the rounded face survives and the corner
-    sliver goes with its edges. Returns the executed command."""
+    sliver goes with its edges."""
     segments = [(pts[i], pts[i + 1]) for i in range(len(pts) - 1)]
     if close_to is not None:
         segments = ([(close_to, pts[0])] + segments
@@ -157,21 +185,25 @@ def commit_arc(viewport, pts: list[QVector3D], close_to=None, trim=None):
         after.append(DeleteEdgesCommand([_Seg(QVector3D(a), QVector3D(b))
                                          for a, b in trim]))
     from tools.circle import busy_plane, flat_drawing
-    if flat_drawing(viewport.scene, pts):
-        cmd = build_add_edges(
-            viewport.scene, segments, detect_faces=False,
+    if flat_drawing(scene, pts):
+        return build_add_edges(
+            scene, segments, detect_faces=False,
             extra=[TagCurveCommand(list(pts), closed=False),
                    RebuildPlanarFacesCommand()] + after)
-    elif (plane := busy_plane(viewport.scene, pts)) is not None:
+    if (plane := busy_plane(scene, pts)) is not None:
         from core.history import RebuildPlaneFacesCommand
-        cmd = build_add_edges(
-            viewport.scene, segments, detect_faces=True,
+        return build_add_edges(
+            scene, segments, detect_faces=True,
             extra=[TagCurveCommand(list(pts), closed=False),
                    RebuildPlaneFacesCommand(*plane)] + after)
-    else:
-        cmd = build_add_edges(viewport.scene, segments, detect_faces=True,
-                              extra=[TagCurveCommand(list(pts), closed=False)]
-                              + after)
+    return build_add_edges(scene, segments, detect_faces=True,
+                           extra=[TagCurveCommand(list(pts), closed=False)]
+                           + after)
+
+
+def commit_arc(viewport, pts: list[QVector3D], close_to=None, trim=None):
+    """Execute the shared arc edit and return the command for Qt hot retype."""
+    cmd = build_arc_edit(viewport.scene, pts, close_to, trim)
     viewport.history.execute(cmd)
     return cmd
 
@@ -1019,17 +1051,8 @@ class ThreePointArcTool(SegmentCount, AxisMagnet, PlaneLock, Tool):
         return [self.start_point, self.mid_point, self.hover_point]
 
     def _points(self, end: QVector3D) -> list[QVector3D]:
-        u, v = self._axes()
-
-        def to2(p):
-            d = p - self.start_point
-            return (QVector3D.dotProduct(d, u), QVector3D.dotProduct(d, v))
-
-        s2, m2, e2 = (0.0, 0.0), to2(self.mid_point), to2(end)
-        if math.hypot(*e2) < 1e-9 or math.hypot(*m2) < 1e-9:
-            return []
-        pts2 = _arc_3pts_2d(s2, m2, e2, self.segments)
-        return [self.start_point + u * x + v * y for x, y in pts2]
+        return three_point_arc_points(self.start_point, self.mid_point, end,
+                                      self.segments, axes=self._axes())
 
     def _commit(self, viewport, pts: list[QVector3D]) -> None:
         commit_arc(viewport, pts)

@@ -16,7 +16,7 @@ import math
 
 import numpy as np
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 
 #: Icon side, in pixels.
 SIZE = 40
@@ -138,6 +138,10 @@ def draw_thumbnail(definition, sig, size: int = SIZE) -> QPixmap:
 
 
 def _draw(definition, size: int) -> QPixmap:
+    return QPixmap.fromImage(thumbnail_image(definition, size))
+
+
+def thumbnail_image(definition, size: int = SIZE) -> QImage:
     """The picture, painted far to near.
 
     The per-face arithmetic runs in numpy over every face at once, in the
@@ -172,7 +176,7 @@ def _draw(definition, size: int) -> QPixmap:
             if rgb is None:
                 rgb = rgb_of[id(attrs)] = _rgb(attrs, paint)
             rgbs.append(rgb)
-    pm = QPixmap(size, size)
+    pm = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
     pm.fill(Qt.transparent)
     if not lens:
         return pm

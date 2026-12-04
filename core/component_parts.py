@@ -30,11 +30,12 @@ class EditShare(tuple):
 
 
 def _flags(g) -> tuple:
+    # Keep object identity through recovery's copy of the edit context.
     mat = getattr(g, "material", None)
     return (g.name, g.layer, bool(g.hidden), bool(getattr(g, "locked", False)),
             tuple(sorted((k, repr(v)) for k, v in mat.items())) if mat else None,
-            id(g.mesh), bool(getattr(g, "component", True)),
-            tuple(id(c) for c in getattr(g, "children", None) or ()))
+            g.mesh, bool(getattr(g, "component", True)),
+            tuple(getattr(g, "children", None) or ()))
 
 
 class PartsAtEntry:
@@ -63,7 +64,7 @@ class PartsAtEntry:
         """Whether the parts are no longer the ones the copy was opened with:
         one added, removed or reordered, moved, renamed, hidden, painted…"""
         kids = list(self.group.children or ())
-        if [id(k) for k in kids] != [id(k) for k in self.kids]:
+        if kids != self.kids:
             return True
         for k, world, flags in zip(kids, self.world, self.flags):
             if k.xform != world or _flags(k) != flags:

@@ -1659,12 +1659,16 @@ def _unpack_photo_mesh(payload: dict, archive):
     return unpack_mesh(meta, read_blob)
 
 
-def load_into(scene, path: Path, progress=None) -> None:
+def load_into(scene, path: Path, progress=None, *, embedded_only=False) -> None:
     """Replace ``scene`` contents with what's stored at ``path``.
 
     ``progress(fraction, text)``, when given, is called at the loader's
     milestones so the window can show a bar: a big document took seconds
-    with nothing on screen and read as frozen (issue #59, @pacaeiro)."""
+    with nothing on screen and read as frozen (issue #59, @pacaeiro).
+
+    Set ``embedded_only`` for standalone uploads. A document with external
+    texture, picture or sidecar paths needs to be saved as a self-contained
+    IGZ in FORMO before uploading."""
     import gc
 
     # Mass object construction ahead — see formats.skp.apply_payload: the
@@ -1672,7 +1676,7 @@ def load_into(scene, path: Path, progress=None) -> None:
     _gc_was_enabled = gc.isenabled()
     gc.disable()
     try:
-        _load_into_inner(scene, path, progress)
+        _load_into_inner(scene, path, progress, embedded_only=embedded_only)
     finally:
         if _gc_was_enabled:
             gc.enable()
@@ -1775,7 +1779,32 @@ def _normalize_text_curve_ids(payload: dict, geom: dict) -> None:
         raw["curve"] = ids[name]
 
 
-def _load_into_inner(scene, path: Path, progress=None) -> None:
+def _require_embedded_assets(data, archive) -> None:
+    """Reject machine-local asset paths before unpacking embedded ones."""
+    payload = data.get("scene", {})
+    if archive is None and data.get("assets"):
+        raise ValueError("Save a self-contained IGZ before uploading.")
+    for tex in _texture_entries(payload):
+        if tex.get("path") or tex.get("base"):
+            raise ValueError("Save the referenced textures inside the IGZ before uploading.")
+    for images, i in _sheet_image_slots(payload):
+        if images[i].get("path"):
+            raise ValueError("Save the referenced pictures inside the IGZ before uploading.")
+
+    def check_image_planes(owner, key):
+        for image in owner.get(key, ()):
+            if not isinstance(image.get("texture"), dict) and image.get("path"):
+                raise ValueError("Save the referenced pictures inside the IGZ before uploading.")
+
+    check_image_planes(payload, "image_planes")
+    pending = [*payload.get("groups", ()), *payload.get("kept_components", ())]
+    while pending:
+        group = pending.pop()
+        check_image_planes(group, "images")
+        pending.extend(group.get("children", ()))
+
+
+def _load_into_inner(scene, path: Path, progress=None, *, embedded_only=False) -> None:
     def tick(frac, text):
         if progress is not None:
             progress(frac, text)
@@ -1790,6 +1819,8 @@ def _load_into_inner(scene, path: Path, progress=None) -> None:
     survey = None
     geom: dict = {}
     try:
+        if embedded_only:
+            _require_embedded_assets(data, archive)
         if archive is not None:
             # Format 3's binary geometry blocks, read while the archive is
             # open (it closes below).

@@ -119,8 +119,8 @@ def _face_shape(face, outer=None) -> tuple:
                   for h in face.hole_loops))
 
 
-def _triangulate_batch(shapes, *, probes=True):
-    """Triangulate changed faces from geometry already read for the memo."""
+def triangulate_face_indices(shapes, *, probes=False, calibrate=True):
+    """Return corner coordinates, ordered triangle indices, counts and optional probes."""
     import numpy as np
     from core._native import native, qt_hypot
 
@@ -132,15 +132,24 @@ def _triangulate_batch(shapes, *, probes=True):
         face_starts.append(len(ring_starts) - 1)
     coords = np.fromiter(chain.from_iterable(points), dtype=np.float32,
                          count=3 * len(points)).reshape(-1, 3)
-    hypot = qt_hypot()
+    hypot = qt_hypot() if calibrate else qt_hypot(calibrate=False)
     projection = None
     if hypot is None:
         # Qt can supply the exact plane projection on builds with different
         # QVector3D arithmetic. The same Rust triangulation consumes it.
         from core.triangulate import plane_axes
         projected = []
+        frames = {}
         for face in shapes:
-            u, v = plane_axes(face.normal())
+            if len(face.loop) == 3 and not face.hole_loops:
+                # The native routine returns the three original indices for triangles.
+                projected.extend(((0., 0.),) * 3)
+                continue
+            normal = face.normal()
+            key = normal.toTuple()
+            if key not in frames:
+                frames[key] = plane_axes(normal)
+            u, v = frames[key]
             origin = face.loop[0].position if face.loop else QVector3D()
             for ring in (face.loop, *face.hole_loops):
                 for vertex in ring:
@@ -151,6 +160,12 @@ def _triangulate_batch(shapes, *, probes=True):
     indices, counts, probes = native.triangulate_faces(
         coords, ring_starts, face_starts, sys.version_info >= (3, 12), hypot, projection,
         probes=probes)
+    return coords, indices, counts, probes
+
+
+def _triangulate_batch(shapes, *, probes=True):
+    """Triangulate changed faces from geometry already read for the memo."""
+    coords, indices, counts, probes = triangulate_face_indices(shapes, probes=probes)
     xyz = coords[indices]
     start = 0
     for count, probe in zip(counts.tolist(), probes, strict=True):

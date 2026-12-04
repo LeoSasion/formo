@@ -51,6 +51,37 @@ class WorkspaceProfiles:
         intro.setObjectName("workspace_getting_started")
         intro.triggered.connect(lambda: show_intro(window))
 
+    def saved_state(self, settings):
+        state = (settings.value(f"workspace_profiles/{self.current}/state")
+                 if self.enabled else None)
+        return settings.value("ui/window_state") if state is None else state
+
+    def front_panels(self) -> list[str]:
+        """The visible tab in each FORMO panel group, by stable dock name."""
+        if self.current != "foldline":
+            return []
+        win = self.window
+        panels = []
+        for bar in win._dock_tab_bars():
+            if bar.isVisible():
+                dock = win._dock_of_tab(bar, bar.currentIndex())
+                if dock is not None:
+                    panels.append(dock.objectName())
+        return panels
+
+    def restore_front_panels(self, names=None) -> None:
+        if self.current != "foldline":
+            return
+        win = self.window
+        if names is None:
+            names = QSettings().value("workspace_profiles/foldline/front_panels",
+                                      [win.project_browser.objectName()])
+        if isinstance(names, str):
+            names = [names]
+        for dock in win._sidebar_docks():
+            if not dock.isHidden() and dock.objectName() in (names or ()):
+                dock.raise_()
+
     def save(self) -> None:
         if not self.enabled:
             return
@@ -59,6 +90,8 @@ class WorkspaceProfiles:
         st.setValue(prefix + "/state", self.window.saveState())
         hidden = [d.objectName() for d in self.window._sidebar_docks() if d.isHidden()]
         st.setValue(prefix + "/hidden", hidden)
+        if self.current == "foldline":
+            st.setValue(prefix + "/front_panels", self.front_panels())
         st.setValue("ui/hidden_trays", hidden)
         for side, action, remembered in (
                 ("right", self.window._act_sidebar, "_sidebar_was"),
@@ -115,6 +148,7 @@ class WorkspaceProfiles:
                 area = Qt.LeftDockWidgetArea if side == "left" else Qt.RightDockWidgetArea
                 for dock in win._side_docks(area):
                     dock.hide()
+        self.restore_front_panels()
         win._place_sidebar_handle()
 
     def apply(self, key: str) -> None:

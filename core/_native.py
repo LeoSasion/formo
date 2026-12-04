@@ -62,12 +62,14 @@ _HYPOTS = ("libstdc++", "msvc", "libc++")
 _hypot = _UNSET
 
 
-def qt_hypot():
+def qt_hypot(*, calibrate=True):
     """The formula that reproduces this Qt's ``QVector3D::length()`` bit for
     bit — tried on a fixed sample against Qt itself, once — or ``None``:
     the kernels that go through QVector3D arithmetic then stay in Python."""
     global _hypot
     if _hypot is _UNSET:
+        if not calibrate:
+            return None
         _hypot = None
         mod = available()
         if mod is not None and hasattr(mod, "qt_vector_probe"):
@@ -88,9 +90,12 @@ def _probe_hypot(mod):
                                                 size=(3000, 1)),
         np.round(rng.normal(size=(1000, 3)) * 4) / 2,
     ]).astype(np.float32)
-    qt_len = [QVector3D(*r).length() for r in rows.tolist()]
-    qt_nrm = [list(QVector3D(*r).normalized().toTuple())
-              for r in rows.tolist()]
+    qt_len = []
+    qt_nrm = []
+    for row in rows.tolist():
+        vector = QVector3D(*row)
+        qt_len.append(vector.length())
+        qt_nrm.append(list(vector.normalized().toTuple()))
     for name in _HYPOTS:
         ln, nz, _u, _v = mod.qt_vector_probe(rows, name)
         if ln.tolist() == qt_len and nz.tolist() == qt_nrm:

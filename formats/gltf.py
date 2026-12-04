@@ -73,7 +73,7 @@ def _mesh_name(key, tree) -> str:
 _FILE_FACING = (0.0, -1.0, 0.0)
 
 
-def _file_hierarchy(scene, only=None):
+def _file_hierarchy(scene, only=None, include_materials=True):
     """The model as a tree for a file: ``(materials, meshes, roots)``.
 
     ``meshes`` maps a key to the triangles of ONE mesh in its own
@@ -86,8 +86,9 @@ def _file_hierarchy(scene, only=None):
     as the Render with Blender export writes it."""
     import math
     from PySide6.QtGui import QVector3D
-    from core.group import transformed_mesh
+    from core.group import transformed_mesh, visible_placements
     from core.i18n import tr
+    from core.layers import DEFAULT_LAYER, layer_of
     from core.materials import material_sig
     from .meshexport import (SmoothNormals, _add_face, _facing_quad, _feet,
                              _resolve_finishes, _shown,
@@ -102,24 +103,31 @@ def _file_hierarchy(scene, only=None):
     def toward(_anchor):
         return facing
 
-    loose = [f for f in scene.loose_mesh.faces
-             if scene.entity_visible(f) and (only is None or f in only)]
+    def add_face(face, prims, paint=None):
+        attrs = _shown(face, paint) if include_materials else {}
+        _add_face(face, materials, prims, attrs, smoother)
+
+    editing = scene.edit_group if only is not None else None
+    base_mesh = scene.loose_mesh if editing is None else scene.mesh
+    open_paint = None if editing is None else scene.open_group_paint()
+    loose = [f for f in base_mesh.faces if not f.interior
+             and scene.entity_visible(f) and (only is None or f in only)]
     if loose:
         prims: dict = {}
         for f in loose:
-            _add_face(f, materials, prims, smoother=smoother)
+            add_face(f, prims, open_paint)
         meshes["loose"] = prims
         roots.append({"name": tr("Loose geometry"), "matrix": None,
                       "mesh": "loose", "children": []})
 
-    def part(g, base, above):
-        m = getattr(g, "xform", None)
-        world = m if base is None else (base if m is None else base * m)
+    def part(g, above, placements):
+        m = g.xform
         # What the piece's unpainted faces show: its own paint, else the
         # nearest painted container's above it — as the viewport draws it.
         paint = getattr(g, "material", None) or above
         kind = getattr(g, "billboard", False)
         if kind:
+            world = placements[g]
             mesh = g.mesh if world is None else transformed_mesh(g.mesh, world)
             feet = _feet(mesh)
             if feet is None:
@@ -128,7 +136,7 @@ def _file_hierarchy(scene, only=None):
                       else _facing_quad(mesh, toward))
             prims = {}
             for f in turned.faces:
-                _add_face(f, materials, prims, _shown(f, paint), smoother)
+                add_face(f, prims, paint)
             if prims:
                 key = ("figure", len(figures))
                 meshes[key] = prims
@@ -141,27 +149,35 @@ def _file_hierarchy(scene, only=None):
             return None
         # Copies of a component share ONE mesh in the file — unless they
         # wear different paint, which makes them different meshes.
-        key = (id(g.mesh), material_sig(paint))
+        key = (id(g.mesh), material_sig(paint) if include_materials else None)
         if key not in meshes:
             prims = {}
             for f in g.mesh.faces:
-                _add_face(f, materials, prims, _shown(f, paint), smoother)
+                if f.interior or scene.entity_hidden(f):
+                    continue
+                # Untagged faces follow their already-visible placement.
+                if layer_of(f) == DEFAULT_LAYER or scene.entity_visible(f):
+                    add_face(f, prims, paint)
             meshes[key] = prims
         node = {"name": getattr(g, "name", "") or tr("Group"),
                 "matrix": m, "mesh": key if meshes[key] else None,
                 "children": []}
-        for child in getattr(g, "children", None) or ():
-            sub = part(child, world, paint)
-            if sub is not None:
-                node["children"].append(sub)
+        for child in g.children:
+            if child in placements:
+                sub = part(child, paint, placements)
+                if sub is not None:
+                    node["children"].append(sub)
         return node
 
-    for g in getattr(scene, "groups", []):
+    groups = scene.groups if editing is None else editing.children
+    for g in groups:
         if not scene.entity_visible(g):
             continue
         if only is not None and g not in only:
             continue
-        node = part(g, None, None)
+        placements = {sub: matrix for sub, matrix in visible_placements(scene, g)
+                      if not scene.similar_hidden(sub)}
+        node = part(g, open_paint, placements)
         if node is not None:
             roots.append(node)
     roots.extend(figures)
@@ -169,7 +185,8 @@ def _file_hierarchy(scene, only=None):
     return materials, meshes, roots
 
 
-def save_glb(scene, path, face_me=None, only=None) -> None:
+def save_glb(scene, path, face_me=None, only=None, *, include_materials=True,
+             include_textures=True) -> None:
     """Write the scene as a binary glTF (``.glb``) to ``path``.
 
     ``face_me`` turns the face-me figures toward a camera and brings them
@@ -183,7 +200,9 @@ def save_glb(scene, path, face_me=None, only=None) -> None:
     figure stands facing the Front view as a node with its feet and
     heading in extras (#353: they were left out, or came out mirrored
     from inside a group). ``only`` (a set of selected entities) writes
-    just those: loose faces and top-level groups."""
+    only faces and groups from the active editing context. The material
+    and texture options control whether paint and embedded pictures are
+    included in the file."""
     # With a camera the face-me figures travel as nodes of their own, each
     # with its feet and heading in extras: a renderer that moves the camera
     # (Render ▸ sync with the view) turns them instead of re-exporting.
@@ -193,7 +212,9 @@ def save_glb(scene, path, face_me=None, only=None) -> None:
         from formats.meshexport import collect_geometry_split
         materials_in, prims, figures = collect_geometry_split(scene, face_me)
     else:
-        materials_in, mesh_prims, tree = _file_hierarchy(scene, only)
+        materials_in, mesh_prims, tree = _file_hierarchy(scene, only, include_materials)
+        if only is not None and not any(mesh_prims.values()):
+            raise ValueError("Select at least one visible surface to export.")
         prims = {}
 
     buf = bytearray()
@@ -244,12 +265,18 @@ def save_glb(scene, path, face_me=None, only=None) -> None:
             names[key] = names[base]
     used_ext: set = set()
     for key in keys:
+        if not include_materials:
+            mat_index[key] = 0
+            if not gltf_materials:
+                gltf_materials.append({"doubleSided": True, "pbrMetallicRoughness": {
+                    "metallicFactor": 0.0, "roughnessFactor": 1.0}})
+            continue
         info = materials_in[key]
         mat: dict = {"name": names[key],
                      "doubleSided": not info.get("single_sided", False),
                      "pbrMetallicRoughness": {"metallicFactor": 0.0,
                                               "roughnessFactor": 1.0}}
-        if info.get("map"):
+        if include_textures and info.get("map"):
             src = info["src"]
             tex_idx = tex_for_image.get(str(src))
             if tex_idx is None:
@@ -323,7 +350,7 @@ def save_glb(scene, path, face_me=None, only=None) -> None:
             if key not in source:
                 continue
             tris = source[key]
-            textured = key[0] == "tex"
+            textured = include_materials and include_textures and key[0] == "tex"
             positions: list[tuple] = []
             normals: list[tuple] = []
             uvs: list[tuple] = []
@@ -420,7 +447,7 @@ def save_glb(scene, path, face_me=None, only=None) -> None:
             gltf["meshes"] = meshes
         if nodes:
             gltf["nodes"] = nodes
-        gltf["scenes"] = [{"nodes": roots}]
+        gltf["scenes"] = [{"nodes": roots} if roots else {}]
         gltf["scene"] = 0
     if tree is None and primitives:
         meshes.append({"name": "FORMO · 方墨", "primitives": primitives})
@@ -435,7 +462,7 @@ def save_glb(scene, path, face_me=None, only=None) -> None:
         if meshes:
             gltf["meshes"] = meshes
             gltf["nodes"] = nodes
-        gltf["scenes"] = [{"nodes": list(range(len(nodes)))}]
+        gltf["scenes"] = [{"nodes": list(range(len(nodes)))} if nodes else {}]
         gltf["scene"] = 0
     if accessors:
         gltf["accessors"] = accessors

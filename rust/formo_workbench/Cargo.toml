@@ -1,0 +1,46 @@
+[package]
+name = "formo_workbench"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+bytemuck = { version = "1", features = ["derive"] }
+eframe = { version = "0.33.3", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
+glam = "0.30"
+png = "0.18"
+resvg = { version = "0.45", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+urlencoding = "2"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = "0.4"
+rfd = "0.15.4"
+tempfile = "3"
+ureq = { version = "2", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.33.3", default-features = false, features = ["accesskit"] }
+wgpu = { version = "27", default-features = false, features = ["dx12"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { version = "27", default-features = false, features = ["metal"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wgpu = { version = "27", default-features = false, features = ["vulkan"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+ehttp = "0.6"
+futures-channel = "0.3"
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Blob", "CssStyleDeclaration", "Document", "Element", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlElement", "Location", "Storage", "Url", "Window"] }
+wgpu = { version = "27", default-features = false, features = ["webgpu"] }
+
+[profile.release]
+opt-level = 2

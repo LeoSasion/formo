@@ -52,8 +52,9 @@ def is_software_renderer(renderer: str, vendor: str = "") -> bool:
     return any(marker in text for marker in SOFTWARE_MARKERS)
 
 
-#: The shaders open with ``#version 330 core``.
-REQUIRED_GL = (3, 3)
+#: Minimum desktop GL and the version needed for all rendering effects.
+REQUIRED_GL = (3, 0)
+FULL_RENDER_GL = (3, 3)
 
 _GL_VERSION_RE = re.compile(r"^\s*(?:OpenGL ES(?:-\w+)?\s+)?(\d+)\.(\d+)")
 
@@ -70,8 +71,7 @@ def parse_gl_version(version: str) -> tuple[int, int] | None:
 
 def meets_gl_requirement(version: str) -> bool:
     """Whether a context reporting ``version`` can compile the viewport's
-    shaders: desktop OpenGL :data:`REQUIRED_GL` or newer. A 3.3+
-    compatibility profile qualifies too, it is a superset of core.
+    shaders: desktop OpenGL :data:`REQUIRED_GL` or newer.
 
     Qt hands back a lower context without complaint when the driver cannot
     give 3.3 — Windows then lands on ``opengl32sw.dll`` at 3.0 (issue

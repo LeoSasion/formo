@@ -1,0 +1,759 @@
+{
+  "baseline": {
+    "navigation_to_wasm_ready": {
+      "n": 10,
+      "p50": 112.60000000149012,
+      "p95": 156.39999999850988,
+      "total": 1209.1999999955297,
+      "min": 107.39999999850988,
+      "max": 156.39999999850988
+    },
+    "wasm_transfer": {
+      "n": 10,
+      "p50": 54.850000001490116,
+      "p95": 82.89999999850988,
+      "total": 579.1999999955297,
+      "min": 43.099999994039536,
+      "max": 82.89999999850988
+    },
+    "wasm_ready_to_first_adapter_call": {
+      "n": 10,
+      "p50": 8.5,
+      "p95": 8.899999998509884,
+      "total": 84.00000000745058,
+      "min": 7.799999997019768,
+      "max": 8.899999998509884
+    },
+    "adapter_call_elapsed": {
+      "n": 10,
+      "p50": 249.45000000298023,
+      "p95": 331.4999999925494,
+      "total": 2585.199999973178,
+      "min": 209.19999999552965,
+      "max": 331.4999999925494
+    },
+    "device_call_elapsed": {
+      "n": 10,
+      "p50": 44.75,
+      "p95": 288.29999999701977,
+      "total": 771.3999999985099,
+      "min": 40.600000001490116,
+      "max": 288.29999999701977
+    },
+    "adapter_start_to_device_ready": {
+      "n": 10,
+      "p50": 297.6499999985099,
+      "p95": 542.5,
+      "total": 3377.2999999970198,
+      "min": 254.5,
+      "max": 542.5
+    },
+    "device_ready_to_rust_connect": {
+      "n": 10,
+      "p50": 76.75,
+      "p95": 85.39999999850988,
+      "total": 777.8999999910593,
+      "min": 72.5,
+      "max": 85.39999999850988
+    },
+    "rust_connect_to_fetch": {
+      "n": 10,
+      "p50": 3.449999999254942,
+      "p95": 3.6999999955296516,
+      "total": 34.50000000745058,
+      "min": 3.3000000044703484,
+      "max": 3.6999999955296516
+    },
+    "same_origin_fetch_to_request_start": {
+      "n": 10,
+      "p50": 1.1000000014901161,
+      "p95": 1.3000000044703484,
+      "total": 11.300000004470348,
+      "min": 1.0,
+      "max": 1.3000000044703484
+    },
+    "navigation_to_fetch": {
+      "n": 10,
+      "p50": 499.8999999985099,
+      "p95": 788.2999999970198,
+      "total": 5482.89999999851,
+      "min": 477.70000000298023,
+      "max": 788.2999999970198
+    },
+    "navigation_to_request_start": {
+      "n": 10,
+      "p50": 500.94999999552965,
+      "p95": 789.6000000014901,
+      "total": 5494.20000000298,
+      "min": 478.70000000298023,
+      "max": 789.6000000014901
+    },
+    "wasm_ready_to_fetch": {
+      "n": 10,
+      "p50": 387.6500000022352,
+      "p95": 631.8999999985099,
+      "total": 4273.70000000298,
+      "min": 346.59999999403954,
+      "max": 631.8999999985099
+    },
+    "fetch_from_device_ready": {
+      "n": 10,
+      "p50": 80.30000000074506,
+      "p95": 88.79999999701977,
+      "total": 812.3999999985099,
+      "min": 75.80000000447035,
+      "max": 88.79999999701977
+    },
+    "fetch_to_first_byte": {
+      "n": 10,
+      "p50": 157.40000000223517,
+      "p95": 171.20000000298023,
+      "total": 1521.1000000163913,
+      "min": 128.5,
+      "max": 171.20000000298023
+    },
+    "first_byte_to_body_end": {
+      "n": 10,
+      "p50": 6.949999999254942,
+      "p95": 9.699999995529652,
+      "total": 73.09999997913837,
+      "min": 5.399999998509884,
+      "max": 9.699999995529652
+    },
+    "body_end_to_paint": {
+      "n": 10,
+      "p50": 64.25000000372529,
+      "p95": 70.10000000149012,
+      "total": 649.1000000089407,
+      "min": 61.70000000298023,
+      "max": 70.10000000149012
+    },
+    "navigation_to_model_paint": {
+      "n": 10,
+      "p50": 730.6499999985099,
+      "p95": 1030.8999999985099,
+      "total": 7726.20000000298,
+      "min": 678.7000000029802,
+      "max": 1030.8999999985099
+    },
+    "navigation_to_real_preview": {
+      "n": 10,
+      "p50": 783.6500000022352,
+      "p95": 1083,
+      "total": 8276.50000000745,
+      "min": 756.3999999985099,
+      "max": 1083
+    }
+  },
+  "final": {
+    "navigation_to_fetch": {
+      "before": {
+        "n": 20,
+        "p50": 514.1000000014901,
+        "p95": 626.2999999970198,
+        "sum": 10566.900000013411,
+        "min": 478.6000000014901,
+        "max": 671
+      },
+      "after": {
+        "n": 20,
+        "p50": 370.70000000298023,
+        "p95": 404.5,
+        "sum": 7474.30000000447,
+        "min": 339.70000000298023,
+        "max": 406.3999999985099
+      },
+      "paired_delta_ms": {
+        "n": 20,
+        "p50": -143.79999999701977,
+        "p95": -95.69999999552965,
+        "sum": -3092.6000000089407,
+        "min": -299.29999999701977,
+        "max": -92.40000000596046
+      },
+      "improved_pairs": 20,
+      "total_saved_pct": 29.26686161509067,
+      "boot_total_saved_pct_95": [
+        25.96369669151539,
+        32.65195551770979
+      ]
+    },
+    "request_to_headers": {
+      "before": {
+        "n": 20,
+        "p50": 162.19999999925494,
+        "p95": 170.0,
+        "sum": 3154.8000000044703,
+        "min": 134.5,
+        "max": 172.79999999701977
+      },
+      "after": {
+        "n": 20,
+        "p50": 155.55000000074506,
+        "p95": 183.10000000149012,
+        "sum": 3073.300000011921,
+        "min": 125.60000000149012,
+        "max": 183.5
+      },
+      "paired_delta_ms": {
+        "n": 20,
+        "p50": -3.7500000037252903,
+        "p95": 27.299999997019768,
+        "sum": -81.49999999254942,
+        "min": -39.399999998509884,
+        "max": 34.00000000745058
+      },
+      "improved_pairs": 11,
+      "total_saved_pct": 2.5833650308239475,
+      "boot_total_saved_pct_95": [
+        -4.293159608517216,
+        9.360493525308112
+      ]
+    },
+    "headers_to_body": {
+      "before": {
+        "n": 20,
+        "p50": 7.350000001490116,
+        "p95": 10.799999997019768,
+        "sum": 156.50000000745058,
+        "min": 5.199999995529652,
+        "max": 15.5
+      },
+      "after": {
+        "n": 20,
+        "p50": 48.00000000372529,
+        "p95": 81.70000000298023,
+        "sum": 1041.9999999925494,
+        "min": 24.0,
+        "max": 84.5
+      },
+      "paired_delta_ms": {
+        "n": 20,
+        "p50": 41.05000000074506,
+        "p95": 75.20000000298023,
+        "sum": 885.4999999850988,
+        "min": 14.300000004470348,
+        "max": 78.89999999850988
+      },
+      "improved_pairs": 0,
+      "total_saved_pct": -565.8146964491644,
+      "boot_total_saved_pct_95": [
+        -738.6522567771491,
+        -414.4557823003762
+      ]
+    },
+    "navigation_to_body": {
+      "before": {
+        "n": 20,
+        "p50": 674.8000000007451,
+        "p95": 802.1000000014901,
+        "sum": 13878.200000025332,
+        "min": 645.9000000059605,
+        "max": 841.1000000014901
+      },
+      "after": {
+        "n": 20,
+        "p50": 585.4499999992549,
+        "p95": 603.7000000029802,
+        "sum": 11589.60000000894,
+        "min": 548.3999999985099,
+        "max": 606.2000000029802
+      },
+      "paired_delta_ms": {
+        "n": 20,
+        "p50": -108.25,
+        "p95": -57.600000001490116,
+        "sum": -2288.6000000163913,
+        "min": -256.1000000014901,
+        "max": -39.70000000298023
+      },
+      "improved_pairs": 20,
+      "total_saved_pct": 16.4906111744478,
+      "boot_total_saved_pct_95": [
+        13.738994180246266,
+        19.32268119417344
+      ]
+    },
+    "body_to_first_paint": {
+      "before": {
+        "n": 20,
+        "p50": 64.10000000149012,
+        "p95": 69.10000000149012,
+        "sum": 1299.9999999850988,
+        "min": 61.19999999552965,
+        "max": 69.89999999850988
+      },
+      "after": {
+        "n": 20,
+        "p50": 73.84999999776483,
+        "p95": 91.60000000149012,
+        "sum": 1501.2000000029802,
+        "min": 62.400000005960464,
+        "max": 92.0
+      },
+      "paired_delta_ms": {
+        "n": 20,
+        "p50": 8.100000001490116,
+        "p95": 24.69999999552965,
+        "sum": 201.2000000178814,
+        "min": -3.100000001490116,
+        "max": 27.299999997019768
+      },
+      "improved_pairs": 2,
+      "total_saved_pct": -15.476923078475968,
+      "boot_total_saved_pct_95": [
+        -21.681177286745367,
+        -9.680600866332757
+      ]
+    },
+    "navigation_to_first_paint": {
+      "before": {
+        "n": 20,
+        "p50": 738.3000000007451,
+        "p95": 867.2000000029802,
+        "sum": 15178.20000001043,
+        "min": 715.8000000044703,
+        "max": 908.1000000014901
+      },
+      "after": {
+        "n": 20,
+        "p50": 657.0500000007451,
+        "p95": 684.1000000014901,
+        "sum": 13090.800000011921,
+        "min": 610.8000000044703,
+        "max": 689.2000000029802
+      },
+      "paired_delta_ms": {
+        "n": 20,
+        "p50": -100.69999999925494,
+        "p95": -33.899999998509884,
+        "sum": -2087.39999999851,
+        "min": -247.89999999850988,
+        "max": -31.700000002980232
+      },
+      "improved_pairs": 20,
+      "total_saved_pct": 13.752618887595869,
+      "boot_total_saved_pct_95": [
+        11.015506807666696,
+        16.636151475714513
+      ]
+    },
+    "first_paint_to_real_drag": {
+      "before": {
+        "n": 20,
+        "p50": 48.650000002235174,
+        "p95": 85.60000000149012,
+        "sum": 1053.1999999806285,
+        "min": 38.79999999701977,
+        "max": 92.79999999701977
+      },
+      "after": {
+        "n": 20,
+        "p50": 49.30000000074506,
+        "p95": 75.60000000149012,
+        "sum": 1049.3999999985099,
+        "min": 40.69999999552965,
+        "max": 82.59999999403954
+      },
+      "paired_delta_ms": {
+        "n": 20,
+        "p50": -1.75,
+        "p95": 35.29999999701977,
+        "sum": -3.7999999821186066,
+        "min": -51.399999998509884,
+        "max": 35.600000001490116
+      },
+      "improved_pairs": 12,
+      "total_saved_pct": 0.36080516351960634,
+      "boot_total_saved_pct_95": [
+        -18.409633331120446,
+        16.27556893507627
+      ]
+    },
+    "navigation_to_first_real_drag": {
+      "before": {
+        "n": 20,
+        "p50": 798.3499999977648,
+        "p95": 909,
+        "sum": 16231.39999999106,
+        "min": 762.1000000014901,
+        "max": 949.1999999955297
+      },
+      "after": {
+        "n": 20,
+        "p50": 711.1999999992549,
+        "p95": 739.2999999970198,
+        "sum": 14140.20000001043,
+        "min": 656.1000000014901,
+        "max": 744.7000000029802
+      },
+      "paired_delta_ms": {
+        "n": 20,
+        "p50": -100.19999999925494,
+        "p95": -41.80000000447035,
+        "sum": -2091.1999999806285,
+        "min": -234.79999999701977,
+        "max": -29.69999999552965
+      },
+      "improved_pairs": 20,
+      "total_saved_pct": 12.883669923615837,
+      "boot_total_saved_pct_95": [
+        10.436199800974633,
+        15.45898057505044
+      ]
+    },
+    "first_drag_release_to_confirm": {
+      "before": {
+        "n": 20,
+        "p50": 18.950000002980232,
+        "p95": 33.600000001490116,
+        "sum": 409.0000000074506,
+        "min": 18.600000001490116,
+        "max": 34
+      },
+      "after": {
+        "n": 20,
+        "p50": 18.950000002980232,
+        "p95": 19.600000001490116,
+        "sum": 394.4000000208616,
+        "min": 18.5,
+        "max": 34.100000001490116
+      },
+      "paired_delta_ms": {
+        "n": 20,
+        "p50": -0.09999999776482582,
+        "p95": 0.9000000059604645,
+        "sum": -14.599999986588955,
+        "min": -15.00000000745058,
+        "max": 14.899999998509884
+      },
+      "improved_pairs": 11,
+      "total_saved_pct": 3.5696821482452346,
+      "boot_total_saved_pct_95": [
+        -8.063241110721941,
+        14.357224115021449
+      ]
+    }
+  },
+  "windows": [
+    {
+      "label": "起始两轮，从原交付到适配器选定后请求",
+      "saved_pct": 9.092774198599706,
+      "before_sum_ms": 9748.39999999851,
+      "after_sum_ms": 8862.000000022352,
+      "stop": false
+    },
+    {
+      "label": "最后两轮：回调内直接发请求、推迟快照解码",
+      "before": "r3",
+      "midpoint": "r4",
+      "after": "r5",
+      "metric": "navigation_to_first_real_drag",
+      "saved_pct": 2.4443086495154254,
+      "stop": true,
+      "before_sum_ms": 9000.500000014901,
+      "after_sum_ms": 8780.500000014901
+    }
+  ],
+  "attempts": {
+    "首次独立前置实验": {
+      "accepted": {
+        "completed": 20,
+        "adapter_failures": 0,
+        "balanced_failed_sessions": 0
+      },
+      "r1": {
+        "completed": 20,
+        "adapter_failures": 6,
+        "balanced_failed_sessions": 6
+      }
+    },
+    "多候选交错": {
+      "accepted": {
+        "completed": 12,
+        "adapter_failures": 0,
+        "balanced_failed_sessions": 0
+      },
+      "r1": {
+        "completed": 12,
+        "adapter_failures": 0,
+        "balanced_failed_sessions": 0
+      },
+      "r2": {
+        "completed": 12,
+        "adapter_failures": 0,
+        "balanced_failed_sessions": 0
+      },
+      "r3": {
+        "completed": 12,
+        "adapter_failures": 0,
+        "balanced_failed_sessions": 0
+      }
+    },
+    "最后两轮": {
+      "r3": {
+        "completed": 12,
+        "adapter_failures": 1,
+        "balanced_failed_sessions": 0
+      },
+      "r4": {
+        "completed": 12,
+        "adapter_failures": 1,
+        "balanced_failed_sessions": 0
+      },
+      "r5": {
+        "completed": 12,
+        "adapter_failures": 1,
+        "balanced_failed_sessions": 0
+      }
+    },
+    "独立验收": {
+      "accepted": {
+        "completed": 20,
+        "adapter_failures": 0,
+        "balanced_failed_sessions": 0
+      },
+      "final": {
+        "completed": 20,
+        "adapter_failures": 1,
+        "balanced_failed_sessions": 0
+      }
+    }
+  },
+  "installed": {
+    "edition": "adapter-gated-parallel-deferred-decode",
+    "changed": {
+      "rust/formo_workbench/Cargo.lock": "dae5c5b376ba0c827cafd8a4b62dbaf440a7dba58308d51cf0e3bab3ca567e57",
+      "rust/formo_workbench/Cargo.toml": "511897de36e1366ac99623e64593b1dd632de7417fd10280fc05f9d00d43ea5d",
+      "rust/formo_workbench/src/api.rs": "5018b52d67f4d14236f555a6e02276c9f85afb6190858ba97b8419afc26470db",
+      "rust/formo_workbench/src/app.rs": "9c609c2b7f9f1163fbad8c1959db888d9c40f81728eb893026c99b01cf955f61",
+      "rust/formo_workbench/src/lib.rs": "5af26c63ec03dde85fa197734c51f8352ecef0e8154497c5743f23d59dd19249",
+      "rust/formo_workbench/dist/formo_workbench.js": "703f77e166e8b15dd8a957c4011853ecfcf1af1fca8c1bf95cc8893990160216",
+      "rust/formo_workbench/dist/formo_workbench_bg.wasm": "ac55899b0a99e4650a8705f662dc43a6a3265aa11c8543e4c721158fb4b7808a"
+    },
+    "source_manifest": {
+      "resources/components/thumbs/banco.png": "dd0d5753567cfe3853a85b309aeb6cc54a6e49fea49fb937421aee89b92de638",
+      "resources/fonts/Inter-Bold.ttf": "288316099b1e0a47a4716d159098005eef7c0066921f34e3200393dbdb01947f",
+      "resources/fonts/Inter-OFL.txt": "b3195af0fb14368d1b3b10fb9d3fe503b7163ea083859d2ee553bc74da07c320",
+      "resources/fonts/Inter-Regular.ttf": "40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82",
+      "resources/fonts/Source-Han-Sans-OFL.txt": "1953855bf1927e7214385bbdd8adb04cc5e8a0ecd0e6eaedeb1bdc281b009481",
+      "resources/fonts/Source-Han-Serif-OFL.txt": "c606a29cd5c76629d6b02a0ad8fa636beeb4320a1f0ceba616c476ee83775aa3",
+      "resources/fonts/SourceHanSansCN-Regular.otf": "e2bc8a2e7f37474b774fff8db758681ece40bb6947a90d571bce9dd60671a8e4",
+      "resources/icons/formo.ico": "143a586bf3eb6266e69a12f180ade3ff1977288627d114b2f9ed46a7bdb71c0c",
+      "resources/icons/glyphs.json": "1963bb78698b49e4c2b3a1edec474d415121a4268a4f7a6a3b4570f689720160",
+      "rust/formo_workbench/assets/brand.otf": "63df1250f70eb94cc5359d7eee187688fd983716b80865561ab49ef0081e7e75",
+      "rust/formo_workbench/Cargo.lock": "dae5c5b376ba0c827cafd8a4b62dbaf440a7dba58308d51cf0e3bab3ca567e57",
+      "rust/formo_workbench/Cargo.toml": "511897de36e1366ac99623e64593b1dd632de7417fd10280fc05f9d00d43ea5d",
+      "rust/formo_workbench/index.html": "e5936c24e088c5cdc3ac9c0dd37036f71cf2362bec4426dbeeb3d09fa401650c",
+      "rust/formo_workbench/src/actions.rs": "6de79d4b639c18614f95d05f487f1ed174b680a9464d064ff5b5a7580724e1ec",
+      "rust/formo_workbench/src/annotations.rs": "b7995e7193fa773738eebcf5b3442d792b4ac4611a9184e10ef45bec2f851d6e",
+      "rust/formo_workbench/src/api.rs": "5018b52d67f4d14236f555a6e02276c9f85afb6190858ba97b8419afc26470db",
+      "rust/formo_workbench/src/app.rs": "9c609c2b7f9f1163fbad8c1959db888d9c40f81728eb893026c99b01cf955f61",
+      "rust/formo_workbench/src/appearance/editor.rs": "0d47bcbd2fe1ddd1c1b720788dc4d218a47979e3a51fdd56820e2100ff95fb3a",
+      "rust/formo_workbench/src/appearance/library.rs": "acdb9374684fbbb2f20763685469ad7bec3d77859f13a0cced9d8130c0b0aa18",
+      "rust/formo_workbench/src/appearance/mix.rs": "3b08fbe9ceaad4893584cd62b99e842503e61503249dd60d44d4bc9081680f79",
+      "rust/formo_workbench/src/appearance/watermarks.rs": "8ab7697226095c2b07e00dcaa695a04ade053c075608f77b345288320c1097ed",
+      "rust/formo_workbench/src/appearance.rs": "6777b8525488d213edca3dab3c06371ffd98d2a17cf0cd46fb0c8279bbd9a8a6",
+      "rust/formo_workbench/src/bevel.rs": "d1e27e05a09bcba618fcbfa4d0c252578288a86fa93faa9eade83a203a891e3a",
+      "rust/formo_workbench/src/bim.rs": "de5a6442870130e7387802855d9bca927dae786bc1ac49ad81ca0df5971aa5bf",
+      "rust/formo_workbench/src/camera_settings.rs": "61d2a1aade724a0efcc55d33eb5c52279ee71c3bf06ea5b5c8be13f4118957ba",
+      "rust/formo_workbench/src/chrome.rs": "de2de45df76c4cc2fa1ab28749f062f8e1f7ea6ccc6d8b1e0e0254dc70ad7e9f",
+      "rust/formo_workbench/src/components.rs": "d7366a81d8c34d398ec5156655b30ef560de32eee06b5a3fefe5eb1980a90dc7",
+      "rust/formo_workbench/src/delivery.rs": "506350e413fbd4dfb8705e1d03e0c8d6618afe3e7baa239cf8bbc0efefa4889f",
+      "rust/formo_workbench/src/delivery_video.rs": "5340d8519216ec781728c4b630f17002706cc7c9e5ea2df1908804955b5fb671",
+      "rust/formo_workbench/src/extensions.rs": "12e7e2c7ec99695fb7a6f6a1bb3721c75e720ad45f2445f244237e0770cc92b8",
+      "rust/formo_workbench/src/imports.rs": "d10c77565926f3a909d20f7281be85e774efacac2f431f22dc108869acf702f5",
+      "rust/formo_workbench/src/inspector.rs": "37eedfe88673c9f782e0bb46708105a450c70df8901eed6b331f3f82b0a1150f",
+      "rust/formo_workbench/src/lib.rs": "5af26c63ec03dde85fa197734c51f8352ecef0e8154497c5743f23d59dd19249",
+      "rust/formo_workbench/src/main.rs": "518b19db04d2f407d174c72d82d8e374a92a82e4f1ff0d1160f0985a8a363bb6",
+      "rust/formo_workbench/src/materials.rs": "81425aa5788baf47f904119ecfba10ff9c63f92e41446def2bb35b7e132d06e9",
+      "rust/formo_workbench/src/modeling_tools.rs": "524ec519eed378d04f2aa73e306420a4c014d7d087cffba02494adc6e7cf5326",
+      "rust/formo_workbench/src/photo_match.rs": "ee5839b2e5ee5caca974bff7a7e6f7bae69de3c67b0c5484dc93798ef246d378",
+      "rust/formo_workbench/src/presentation.rs": "61cf85a00a21fa14ad35a48ed4af2dda18e844a7c75dceeb768b0c5b9a8d037b",
+      "rust/formo_workbench/src/project_store.rs": "c2c19fa7b5e6df528aa83612562900f25ae1acf4b2933ab5025f24790e15bb8c",
+      "rust/formo_workbench/src/projects.rs": "293db5ef27fb08fbbc5b6c6ca3d1aa39ea56e8614f9a07175273f1392031daf2",
+      "rust/formo_workbench/src/sheets.rs": "1c88b375e842608b332936332d84dbf5b928ab27feaf21610c11a05b5884ed1f",
+      "rust/formo_workbench/src/shortcuts.rs": "714a1a14bc89ba69a3b224240095b2af0cd1e79aab1c65f335f14b6a3d3e9274",
+      "rust/formo_workbench/src/terrain.rs": "a1cafedb1f900d402aad8cbb7db5398c83454e5931c236c6eed9e216713f9bca",
+      "rust/formo_workbench/src/tool_values.rs": "f40fd84c38855b464a9eb44ec8c4729fea9550d9ea66ca3677378aff3eae0fb6",
+      "rust/formo_workbench/src/units.rs": "5caf9fd4d7dfec83bef781aa88216001619f63774e7317a9665f40959f4f7403",
+      "rust/formo_workbench/src/view_benchmark.rs": "41098d2d4dc6acd6c8d1d98b4a2d46d00e8f9e303501082fd3a3fef0c30830f4",
+      "rust/formo_workbench/src/view_grid.rs": "bb014655868b29a16f083f5d597ea7b450c659bb497879dbb550ff1df72a260b",
+      "rust/formo_workbench/src/viewport.rs": "28606c3845dbf1083116febcc4ea7e10edd746bd0158867f8e4181b3c5b77a17",
+      "rust/formo_workbench/src/viewport.wgsl": "58a5e8a250ab3252afaa30ab7a6f953b775a4bf52041644966e8ae4bde4bf1af",
+      "rust/formo_workbench/src/viewport_axis.rs": "e0cd970822d40b9d72a528adfcdf09a73e33003d2fc54760e3e8e7c8a8d3ddbf",
+      "rust/formo_workbench/src/viewport_capture.rs": "b0a394214a95dde26fc4b8d572090459c3bcd8c229884fd489136105151c126d",
+      "rust/formo_workbench/src/viewport_edges.rs": "71cd85302ae92b9cb83566a7c3b754f272040af8ecfa7e685e36eeffeb75f2b7",
+      "rust/formo_workbench/src/viewport_edges.wgsl": "1f13c2536f87c814574825696f9d703c4665c1c9af01c0a5f5bc670c1e5d971a",
+      "rust/formo_workbench/src/viewport_edit.rs": "f7ba60c53a7cba027fc530d2dfe8f7a6c1b54d15adb08bab7a3b0cdd77532246",
+      "rust/formo_workbench/src/viewport_material.rs": "e0cdcd1744813ffefa952e55aa413146b4cf9d246a9bcfbb067226780d0a479a",
+      "rust/formo_workbench/src/viewport_patch.rs": "46462547e9d004b98fad6e9e624c9863038e40864d0a69197e98b84dedbc2571",
+      "rust/formo_workbench/src/viewport_perf.rs": "5002b291e858a07390fe66ba2543ded02e7e8d460af3bc63c2746f467db2e291",
+      "rust/formo_workbench/src/viewport_pick.rs": "9aa95c7d31266b52245e869eb8b59497271412a280668ac602054b90265c2cbe",
+      "rust/formo_workbench/src/viewport_placement.rs": "b893806faed4e8c1e4e8d5d0f23d26d4160de0bd65918aa1fb45d0a96a76555a",
+      "rust/formo_workbench/src/viewport_placement_gpu.rs": "139ce3d7fed49bc00d0805034d6bb5934bbb08816a15fa3509e81cce19928a95",
+      "rust/formo_workbench/src/viewport_preview.rs": "577bb23aa70f876792bb103ea8d7885f6691d51e9c033444aeffe4792569cad4",
+      "rust/formo_workbench/src/viewport_shadow.rs": "ac45698e8157c42e02f4e6bc9d132a94b180c9c280c836fdd8a57de9d06698b5",
+      "rust/formo_workbench/src/viewport_watermark.rs": "c0d26dbc67e32472047cd452334332c500ab0fd7dcfe10d01ab509e12b3b9f76",
+      "rust/formo_workbench/src/viewport_watermark.wgsl": "68c115d09878f1c6f0908d8adcab84658058d2f7918228417142d5c202701fd0",
+      "rust/formo_workbench/src/web_cursor.rs": "9b78707c5e3128e1bcfa48dabb649d36fead02c214f17a92b5092e2595a8b2e5",
+      "rust/formo_workbench/src/windows_frame.rs": "bb1a896c35e5ede2f2d95d7ecad53dffc80f2fbb3d38519968b4509c9d856bd5",
+      "scripts/build_formo_workbench.ps1": "21b8e988659d679db76b55cc84ea4a153b85d5f48f87589c305b166d74a05431"
+    },
+    "outputs": {
+      "rust/formo_workbench/target/debug/formo_workbench.exe": "50f9aa8e8fe21beea5dc5e2e3d660af96709fd02d56846e50ca0ee74b6aa8542",
+      "rust/formo_workbench/dist/formo.ico": "143a586bf3eb6266e69a12f180ade3ff1977288627d114b2f9ed46a7bdb71c0c",
+      "rust/formo_workbench/dist/formo_workbench.d.ts": "edf31e1856e9718cc3a2fb880dbe174dccce8330e7b10f1a4e291aee84d62fc5",
+      "rust/formo_workbench/dist/formo_workbench.js": "703f77e166e8b15dd8a957c4011853ecfcf1af1fca8c1bf95cc8893990160216",
+      "rust/formo_workbench/dist/formo_workbench_bg.wasm": "ac55899b0a99e4650a8705f662dc43a6a3265aa11c8543e4c721158fb4b7808a",
+      "rust/formo_workbench/dist/formo_workbench_bg.wasm.d.ts": "c8f2b8be6b695e5b7b0a47f6c963f032fa5178a8a4eecd1369d46d72755f9cb1",
+      "rust/formo_workbench/dist/index.html": "e5936c24e088c5cdc3ac9c0dd37036f71cf2362bec4426dbeeb3d09fa401650c",
+      "rust/formo_workbench/dist/Inter-OFL.txt": "b3195af0fb14368d1b3b10fb9d3fe503b7163ea083859d2ee553bc74da07c320",
+      "rust/formo_workbench/dist/Source-Han-Sans-OFL.txt": "1953855bf1927e7214385bbdd8adb04cc5e8a0ecd0e6eaedeb1bdc281b009481",
+      "rust/formo_workbench/dist/Source-Han-Serif-OFL.txt": "c606a29cd5c76629d6b02a0ad8fa636beeb4320a1f0ceba616c476ee83775aa3",
+      "rust/formo_workbench/dist/snippets/formo_workbench-b7c81d7a376c29dd/inline0.js": "6aedbb6147aeec265b57992d40d30ec122249b626034acebf26fb97171702750"
+    },
+    "backend": {
+      "files": {
+        "rust/formo_core/src/lib.rs": "d74348b5e0ca663f018d1c447c1e3adb880bb499834400b5f922a89bf565413a",
+        "rust/formo_core/src/workbench_geometry_json.rs": "c4c37f5baf182e292d5e89c8420657677da2a0468b3ae8600f139ce15cc206c0",
+        "scripts/formo_workbench.py": "1e839aea37f5ef8a22abab63549310df9d4ff1f8ffd70060d210f0f325b07023",
+        "build/acceptance/workbench-server-snapshot/formo_core-0.1.0-cp310-abi3-win_amd64.whl": "d265f31b476a9d5de93a9b0b3ba8a6407f1aa5702eb0fbf146fb4eb936e55975",
+        "core/_native.py": "a5bf1446b570f18ea0a896efbd146abf5fc22e22267e023fb529a236e395fbcd",
+        ".venv/Lib/site-packages/formo_core/formo_core.pyd": "391e776a5a1e77474182bee65aeea36867be88a73cf97d960fff1472a12ce076",
+        ".venv/Lib/site-packages/formo_core-0.1.0.dist-info/sboms/formo_core.cyclonedx.json": "3b720a65c17fea5f9f0833408ed732bd9b12594f89ffe3b7733310c8859fb618",
+        ".venv/Lib/site-packages/formo_core-0.1.0.dist-info/direct_url.json": "8f35b4cc9c92420b5e2f6708a1e70024dfff9e4afa9c83890904df89a17c021a",
+        ".venv/Lib/site-packages/formo_core-0.1.0.dist-info/RECORD": "f044a894006892d49fd32fd3926ba83fc272b1ad681cca9b6b806c0858c64068"
+      },
+      "rust_core_fingerprint": "3f45855bcff866b0",
+      "previous_rust_core_fingerprint": "81649cc0a2ef8803",
+      "wheel": "build/acceptance/workbench-server-snapshot/formo_core-0.1.0-cp310-abi3-win_amd64.whl",
+      "pyd": ".venv/Lib/site-packages/formo_core/formo_core.pyd",
+      "scoring_server_after": "5010a61d8e18d20ac07767bc59df5e2f7b81a1e26664ffa7f3080765f6f65717",
+      "server_after": "1e839aea37f5ef8a22abab63549310df9d4ff1f8ffd70060d210f0f325b07023",
+      "server_before": "84b01af58a2c683b4720a2aa42e3f52a5e7d778090691078020c6d746c7a2a7f"
+    }
+  },
+  "readiness": {
+    "candidate-web": {
+      "device_ready_after_request": {
+        "n": 8,
+        "p50": 43.69999999925494,
+        "p95": 87.39999999850988
+      },
+      "request_gpu_overlap": {
+        "n": 8,
+        "p50": 43.69999999925494,
+        "p95": 87.39999999850988
+      },
+      "paint_after_device_and_body": {
+        "n": 8,
+        "p50": 80.35000000149012,
+        "p95": 90.0
+      }
+    },
+    "fast-server": {
+      "device_ready_after_request": {
+        "n": 8,
+        "p50": -79.69999999925494,
+        "p95": -76.5
+      },
+      "request_gpu_overlap": {
+        "n": 8,
+        "p50": 0.0,
+        "p95": 0
+      },
+      "paint_after_device_and_body": {
+        "n": 8,
+        "p50": 63.899999994784594,
+        "p95": 66.29999999701977
+      }
+    }
+  },
+  "server": {
+    "document_init": {
+      "n": 10,
+      "p50": 12.666250000000002,
+      "p95": 15.6198,
+      "total": 128.8371
+    },
+    "document_snapshot": {
+      "n": 10,
+      "p50": 105.8215,
+      "p95": 117.3358,
+      "total": 1064.2598
+    },
+    "json_encode": {
+      "n": 10,
+      "p50": 21.282600000000002,
+      "p95": 22.3864,
+      "total": 212.7131
+    },
+    "response_write": {
+      "n": 10,
+      "p50": 2.03325,
+      "p95": 2.8462,
+      "total": 19.2883
+    },
+    "other_handler": {
+      "n": 10,
+      "p50": 2.8315,
+      "p95": 3.0536,
+      "total": 28.0965
+    },
+    "igz_load_nested": {
+      "n": 10,
+      "p50": 10.435649999999999,
+      "p95": 13.4052,
+      "total": 107.029
+    },
+    "total": {
+      "n": 10,
+      "p50": 144.29065,
+      "p95": 155.106,
+      "total": 1453.1948
+    },
+    "snapshot_and_json": {
+      "n": 10,
+      "p50": 127.2961,
+      "p95": 137.7067,
+      "total": 1276.9729
+    },
+    "client_ttfb": {
+      "n": 10,
+      "p50": 152.21065,
+      "p95": 160.6929,
+      "total": 1513.8748
+    },
+    "client_roundtrip": {
+      "n": 10,
+      "p50": 159.41685,
+      "p95": 168.8902,
+      "total": 1590.8231
+    },
+    "bytes": {
+      "n": 10,
+      "p50": 4575893.0,
+      "p95": 4575893,
+      "total": 45758930
+    }
+  },
+  "group_move": {
+    "before": {
+      "n": 64,
+      "p50": 33.650000002235174,
+      "p95": 62.80000000447035,
+      "sum": 2598.2999999672174,
+      "min": 31,
+      "max": 66
+    },
+    "after": {
+      "n": 64,
+      "p50": 33.900000002235174,
+      "p95": 62.399999998509884,
+      "sum": 2645.2999999821186,
+      "min": 31.299999997019768,
+      "max": 78.79999999701977
+    }
+  }
+}

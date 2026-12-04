@@ -21,6 +21,7 @@ from core.history import (
     AddFaceCommand,
     DeleteFaceCommand,
     SnapshotCompound,
+    TagCurveCommand,
 )
 from core.i18n import tr
 from core.mesh import Edge, Face
@@ -28,6 +29,10 @@ from core.offset import offset_chain, offset_regions
 from core.topology import max_offset_distance, offset_loop
 from core.units import fmt_len
 from tools.base import Tool, ToolContext
+
+
+class OffsetCrossesHole(ValueError):
+    """The new outline touches or crosses one of the face's own holes."""
 
 
 def _point_segment_distance(p: QVector3D, a: QVector3D, b: QVector3D) -> float:
@@ -415,62 +420,19 @@ class OffsetTool(Tool):
         if self._chain:
             self._commit_chain(viewport)
             return
-        regions = offset_regions(self._loop, self._normal, self.distance)
-        if not regions:
-            # Safety net: the exact slide-and-intersect path still runs when
-            # the arrangement finds nothing, so a bug here can only lose the
-            # new cases, never the ones that already worked.
-            fallback = offset_loop(self._loop, self._normal, self.distance)
-            if fallback is not None:
-                regions = [(fallback, [])]
-        if not regions:
+        try:
+            cmd = build_face_offset(viewport.scene, self.base_face, self._loop,
+                                    self._normal, self.distance)
+        except OffsetCrossesHole:
+            viewport.flash_status(tr(
+                "{d} runs into a hole of this face — try a smaller "
+                "offset", d=fmt_len(abs(self.distance))), 5000)
+            self._reset()
+            viewport.update()
+            return
+        if cmd is None:
             self._refuse(viewport)
             return
-        # Inward: the original boundary is the outer ring and each surviving
-        # region is a hole in it — plural, because a shape pinched at the
-        # waist really does come apart (a dumbbell with a 60 cm neck splits
-        # in two at 40 cm). Outward: the biggest region is the ring and the
-        # original is its single hole.
-        attrs = dict(getattr(self.base_face, "attrs", None) or {})
-        # The face's own holes go back with it (#537): a ring on top of
-        # four walls came back as a full square over the room otherwise.
-        own_holes = [list(h) for h in
-                     (getattr(self.base_face, "holes", None) or [])]
-        if self.distance > 0:
-            outer = self._loop
-            inners = [loop for loop, _holes in regions]
-            placed = _place_holes(own_holes, inners, self._normal)
-            if placed is None:
-                viewport.flash_status(tr(
-                    "{d} runs into a hole of this face — try a smaller "
-                    "offset", d=fmt_len(abs(self.distance))), 5000)
-                self._reset()
-                viewport.update()
-                return
-            inner_holes, strip_holes = placed
-        else:
-            outer = max((loop for loop, _holes in regions),
-                        key=lambda lp: _loop_extent(lp))
-            inners = [self._loop]
-            inner_holes, strip_holes = [own_holes], []
-        commands = [DeleteFaceCommand(self.base_face),
-                    AddFaceCommand(list(outer), auto=False,
-                                   holes=[list(lp) for lp in inners]
-                                   + strip_holes,
-                                   attrs=dict(attrs))]
-        for loop, holes in zip(inners, inner_holes):
-            commands.append(AddFaceCommand(list(loop), auto=False,
-                                           holes=holes or None,
-                                           attrs=dict(attrs)))
-        # Curve ids only when the offset kept the source's shape one-to-one:
-        # with the boundary re-arranged there is no run to mirror.
-        if len(regions) == 1 and len(regions[0][0]) == len(self._loop):
-            commands.extend(self._curve_tags(viewport.scene.mesh,
-                                             list(regions[0][0])))
-        # Snapshot undo: Delete/Add compose fine forward, but the hole edges
-        # the ring creates don't reverse cleanly command-by-command (they
-        # leaked on undo). One snapshot reverses exactly.
-        cmd = SnapshotCompound(commands)
         viewport.history.execute(cmd)
         sign = -1.0 if self.distance < 0 else 1.0
         self._last = {
@@ -539,31 +501,6 @@ class OffsetTool(Tool):
         self._reset()
         viewport.update()
 
-    def _curve_tags(self, mesh, off: list[QVector3D]) -> list:
-        from core.history import TagCurveCommand
-
-        loop = self._loop
-        n = len(loop)
-        ids: list = []
-        for i in range(n):
-            va = mesh.vertex_at(loop[i])
-            vb = mesh.vertex_at(loop[(i + 1) % n])
-            e = mesh.find_edge(va, vb) if va is not None and vb is not None \
-                else None
-            ids.append(e.curve if e is not None else None)
-        if ids[0] is not None and all(c == ids[0] for c in ids):
-            return [TagCurveCommand(list(off), closed=True)]  # full circle
-        tags = []
-        for k in range(n):
-            if ids[k] is None or ids[(k - 1) % n] == ids[k]:
-                continue                                       # not a run start
-            pts, j = [off[k]], k
-            while ids[j] == ids[k]:
-                pts.append(off[(j + 1) % n])
-                j = (j + 1) % n
-            tags.append(TagCurveCommand(pts, closed=False))
-        return tags
-
     def _reset(self) -> None:
         self.hovered_face = None
         self.hovered_edge = None
@@ -578,6 +515,68 @@ class OffsetTool(Tool):
         self._closed = True
         self._armed = False
         self._offset_reference = None
+
+
+def build_face_offset(scene, face, boundary, normal, distance):
+    """Plan the offset of a face, with signed distance positive inward."""
+    regions = offset_regions(boundary, normal, distance)
+    if not regions:
+        # The exact slide-and-intersect path preserves offsets the face
+        # arrangement cannot resolve.
+        fallback = offset_loop(boundary, normal, distance)
+        if fallback is not None:
+            regions = [(fallback, [])]
+    if not regions:
+        return None
+
+    attrs = dict(getattr(face, "attrs", None) or {})
+    own_holes = [list(h) for h in (getattr(face, "holes", None) or [])]
+    if distance > 0:
+        # Inward can split the interior into several surviving regions.
+        outer = boundary
+        inners = [loop for loop, _holes in regions]
+        placed = _place_holes(own_holes, inners, normal)
+        if placed is None:
+            raise OffsetCrossesHole("The offset runs into a hole of this face.")
+        inner_holes, strip_holes = placed
+    else:
+        outer = max((loop for loop, _holes in regions), key=_loop_extent)
+        inners = [boundary]
+        inner_holes, strip_holes = [own_holes], []
+    commands = [DeleteFaceCommand(face),
+                AddFaceCommand(list(outer), auto=False,
+                               holes=[list(lp) for lp in inners] + strip_holes,
+                               attrs=dict(attrs))]
+    for loop, holes in zip(inners, inner_holes):
+        commands.append(AddFaceCommand(list(loop), auto=False,
+                                       holes=holes or None, attrs=dict(attrs)))
+    # Carry the curve tags only when segments still correspond one-to-one.
+    if len(regions) == 1 and len(regions[0][0]) == len(boundary):
+        commands.extend(_curve_tags(scene.mesh, boundary, list(regions[0][0])))
+    # Restore the whole topology on undo, including the ring's hole edges.
+    return SnapshotCompound(commands)
+
+
+def _curve_tags(mesh, loop, off: list[QVector3D]) -> list:
+    n = len(loop)
+    ids: list = []
+    for i in range(n):
+        va = mesh.vertex_at(loop[i])
+        vb = mesh.vertex_at(loop[(i + 1) % n])
+        e = mesh.find_edge(va, vb) if va is not None and vb is not None else None
+        ids.append(e.curve if e is not None else None)
+    if ids[0] is not None and all(c == ids[0] for c in ids):
+        return [TagCurveCommand(list(off), closed=True)]
+    tags = []
+    for k in range(n):
+        if ids[k] is None or ids[(k - 1) % n] == ids[k]:
+            continue
+        pts, j = [off[k]], k
+        while ids[j] == ids[k]:
+            pts.append(off[(j + 1) % n])
+            j = (j + 1) % n
+        tags.append(TagCurveCommand(pts, closed=False))
+    return tags
 
 
 def _segments(points: list, closed: bool) -> list:

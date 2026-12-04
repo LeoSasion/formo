@@ -1,0 +1,1419 @@
+[
+  {
+    "variant": "pre",
+    "input_sha256": {
+      "handler": "6a85b20655fac72f7e4604e76d6b60ace3c6893f1a2dd4899a49e67bc975fa30",
+      "wasm": "12d7e24d02cf411ffc05f608ea46d97a6b5316e19dabf4e61684898b85eb07e6",
+      "glue": "915815120c0d1292484bfab893950c2649a6429ae6d569c85bd1233f982090b8"
+    },
+    "roles": {
+      "renderer": {
+        "blank_idle": {
+          "pid": 11376,
+          "requested_guid": "0x1",
+          "exported_guid": "0x0",
+          "elapsed_trace_ms": 0.0,
+          "elapsed_page_ms": 0.0,
+          "page_uptime_ms": 2408.5,
+          "private_bytes": 193667072,
+          "working_set": 218431488,
+          "wasm_linear_bytes": 15728640,
+          "js_used_bytes": 4391572,
+          "local_wddm_bytes": 146649088,
+          "nodes": {
+            "blink_gc": {
+              "effective_size": 1059420,
+              "size": 1966080
+            },
+            "blink_gc/main/heap/CustomSpace0/pages/page_0/types/blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::GPUCommandBuffer, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>> (0x389)": {
+              "allocated_objects_size": 96
+            },
+            "blink_gc/main/heap/NormalPageSpace0/pages/page_0/types/blink::(anonymous namespace)::WasmDataLoaderClient (0x5c)": {
+              "allocated_objects_size": 24
+            },
+            "blink_gc/main/heap/NormalPageSpace0/pages/page_0/types/blink::GPUCommandBufferDescriptor (0x68)": {
+              "allocated_objects_size": 144
+            },
+            "blink_gc/main/heap/NormalPageSpace2/pages/page_0/types/blink::(anonymous namespace)::FetchDataLoaderForWasmStreaming (0x204)": {
+              "allocated_objects_size": 80
+            },
+            "blink_gc/main/heap/NormalPageSpace2/pages/page_1/types/GPUCommandBuffer (0x234)": {
+              "allocated_objects_size": 432
+            },
+            "blink_objects": {
+              "effective_size": 906656,
+              "size": 906656
+            },
+            "blink_objects/blink_gc/main/GPUCommandBuffer (0x234)": {
+              "allocated_objects_size": 432,
+              "effective_size": 432,
+              "size": 432
+            },
+            "blink_objects/blink_gc/main/blink::(anonymous namespace)::FetchDataLoaderForWasmStreaming (0x204)": {
+              "allocated_objects_size": 80,
+              "effective_size": 80,
+              "size": 80
+            },
+            "blink_objects/blink_gc/main/blink::(anonymous namespace)::WasmDataLoaderClient (0x5c)": {
+              "allocated_objects_size": 24,
+              "effective_size": 24,
+              "size": 24
+            },
+            "blink_objects/blink_gc/main/blink::GPUCommandBufferDescriptor (0x68)": {
+              "allocated_objects_size": 144,
+              "effective_size": 144,
+              "size": 144
+            },
+            "blink_objects/blink_gc/main/blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::GPUCommandBuffer, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>> (0x389)": {
+              "allocated_objects_size": 96,
+              "effective_size": 96,
+              "size": 96
+            },
+            "cc": {
+              "effective_size": 49152,
+              "size": 49152
+            },
+            "discardable": {},
+            "gpu": {
+              "effective_size": 4587328,
+              "size": 4587328
+            },
+            "gpu/command_buffer_memory": {
+              "effective_size": 196608,
+              "size": 196608
+            },
+            "gpu/command_buffer_memory/buffer_0x5": {
+              "effective_size": 65536,
+              "free_size": 65536,
+              "size": 65536
+            },
+            "gpu/command_buffer_memory/buffer_0x7": {
+              "effective_size": 65536,
+              "free_size": 65536,
+              "size": 65536
+            },
+            "gpu/command_buffer_memory/buffer_0xb": {
+              "effective_size": 65536,
+              "free_size": 65536,
+              "size": 65536
+            },
+            "malloc": {
+              "allocated_objects_size": 137303501,
+              "effective_size": 147596608,
+              "size": 148823972,
+              "virtual_size": 170921984
+            },
+            "malloc/allocated_objects": {
+              "effective_size": 137303501,
+              "size": 138530865
+            },
+            "malloc/partitions/allocator": {
+              "aligned_alloc_wasted_size": 53816,
+              "allocated_objects_size": 136677174,
+              "allocated_size": 136782912,
+              "brp_quarantined_size": 3776,
+              "decommittable_size": 5902336,
+              "discardable_size": 212992,
+              "effective_size": 10120714,
+              "intended_leak_size": 0,
+              "max_allocated_size": 143390432,
+              "max_committed_size": 143749120,
+              "size": 146797888,
+              "virtual_committed_size": 143130624,
+              "virtual_size": 167772160,
+              "wasted": 6453450
+            },
+            "malloc/partitions/allocator/buckets": {
+              "effective_size": 6453450,
+              "size": 143130624
+            },
+            "mojo": {},
+            "parkable_images": {
+              "on_disk_size": 0,
+              "total_size": 0,
+              "unparked_size": 0
+            },
+            "parkable_strings": {
+              "compressed_size": 0,
+              "metadata_size": 0,
+              "on_disk_footprint": 0,
+              "on_disk_free_chunks": 0,
+              "on_disk_size": 0,
+              "original_size": 0,
+              "overhead_size": 0,
+              "savings_size": 0,
+              "uncompressed_size": 0
+            },
+            "partition_alloc": {
+              "effective_size": 3346432,
+              "size": 3346432
+            },
+            "shared_memory": {
+              "effective_size": 826595,
+              "size": 6233920
+            },
+            "site_storage": {},
+            "skia": {
+              "effective_size": 1600,
+              "size": 1600
+            },
+            "v8": {
+              "effective_size": 9892900,
+              "size": 9892900
+            }
+          }
+        },
+        "loaded_idle": {
+          "pid": 11376,
+          "requested_guid": "0x2",
+          "exported_guid": "0x1",
+          "elapsed_trace_ms": 4521.78,
+          "elapsed_page_ms": 4540.399999999907,
+          "page_uptime_ms": 6948.899999999907,
+          "private_bytes": 113524736,
+          "working_set": 160534528,
+          "wasm_linear_bytes": 15728640,
+          "js_used_bytes": 3741092,
+          "local_wddm_bytes": 121282560,
+          "nodes": {
+            "blink_gc": {
+              "effective_size": 1488735,
+              "size": 1966080
+            },
+            "blink_gc/main/heap/CustomSpace0/pages/page_0/types/blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::GPUCommandBuffer, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>> (0x2b6)": {
+              "allocated_objects_size": 16
+            },
+            "blink_gc/main/heap/NormalPageSpace0/pages/page_0/types/blink::GPUCommandBufferDescriptor (0x4c)": {
+              "allocated_objects_size": 24
+            },
+            "blink_gc/main/heap/NormalPageSpace2/pages/page_0/types/GPUCommandBuffer (0x112)": {
+              "allocated_objects_size": 72
+            },
+            "blink_objects": {
+              "effective_size": 477336,
+              "size": 477336
+            },
+            "blink_objects/blink_gc/main/GPUCommandBuffer (0x112)": {
+              "allocated_objects_size": 72,
+              "effective_size": 72,
+              "size": 72
+            },
+            "blink_objects/blink_gc/main/blink::GPUCommandBufferDescriptor (0x4c)": {
+              "allocated_objects_size": 24,
+              "effective_size": 24,
+              "size": 24
+            },
+            "blink_objects/blink_gc/main/blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::GPUCommandBuffer, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>> (0x2b6)": {
+              "allocated_objects_size": 16,
+              "effective_size": 16,
+              "size": 16
+            },
+            "cc": {},
+            "discardable": {},
+            "gpu": {
+              "effective_size": 2359168,
+              "size": 2359168
+            },
+            "gpu/command_buffer_memory": {
+              "effective_size": 131072,
+              "size": 131072
+            },
+            "gpu/command_buffer_memory/buffer_0x5": {
+              "effective_size": 65536,
+              "free_size": 65536,
+              "size": 65536
+            },
+            "gpu/command_buffer_memory/buffer_0xb": {
+              "effective_size": 65536,
+              "free_size": 65536,
+              "size": 65536
+            },
+            "malloc": {
+              "allocated_objects_size": 57925883,
+              "effective_size": 67073856,
+              "size": 68260220,
+              "virtual_size": 93327360
+            },
+            "malloc/allocated_objects": {
+              "effective_size": 57925883,
+              "size": 59112247
+            },
+            "malloc/partitions/allocator": {
+              "aligned_alloc_wasted_size": 57080,
+              "allocated_objects_size": 57299252,
+              "allocated_size": 57319328,
+              "brp_quarantined_size": 2240,
+              "decommittable_size": 4071424,
+              "discardable_size": 151552,
+              "effective_size": 8975884,
+              "intended_leak_size": 0,
+              "max_allocated_size": 145143776,
+              "max_committed_size": 154624000,
+              "size": 66275136,
+              "virtual_committed_size": 62058496,
+              "virtual_size": 90177536,
+              "wasted": 4759244
+            },
+            "malloc/partitions/allocator/buckets": {
+              "effective_size": 4759244,
+              "size": 62058496
+            },
+            "mojo": {},
+            "parkable_images": {
+              "on_disk_size": 0,
+              "total_size": 0,
+              "unparked_size": 0
+            },
+            "parkable_strings": {
+              "compressed_size": 0,
+              "metadata_size": 0,
+              "on_disk_footprint": 0,
+              "on_disk_free_chunks": 0,
+              "on_disk_size": 0,
+              "original_size": 0,
+              "overhead_size": 0,
+              "savings_size": 0,
+              "uncompressed_size": 0
+            },
+            "partition_alloc": {
+              "effective_size": 1388544,
+              "size": 1388544
+            },
+            "shared_memory": {
+              "effective_size": 830691,
+              "size": 4013952
+            },
+            "site_storage": {},
+            "skia": {
+              "effective_size": 1600,
+              "size": 1600
+            },
+            "v8": {
+              "effective_size": 7492604,
+              "size": 7492604
+            }
+          }
+        },
+        "post_commit_settled": {
+          "pid": 11376,
+          "requested_guid": "0x3",
+          "exported_guid": "0x2",
+          "elapsed_trace_ms": 24121.861,
+          "elapsed_page_ms": 24135.69999999972,
+          "page_uptime_ms": 26544.19999999972,
+          "private_bytes": 120897536,
+          "working_set": 169361408,
+          "wasm_linear_bytes": 15728640,
+          "js_used_bytes": 4039408,
+          "local_wddm_bytes": 102014976,
+          "nodes": {
+            "blink_gc": {
+              "effective_size": 1205249,
+              "size": 2228224
+            },
+            "blink_gc/main/heap/CustomSpace0/pages/page_0/types/blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::GPUCommandBuffer, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>> (0x2e3)": {
+              "allocated_objects_size": 720
+            },
+            "blink_gc/main/heap/NormalPageSpace0/pages/page_0/types/blink::GPUCommandBufferDescriptor (0x53)": {
+              "allocated_objects_size": 1080
+            },
+            "blink_gc/main/heap/NormalPageSpace2/pages/page_0/types/GPUCommandBuffer (0x147)": {
+              "allocated_objects_size": 2736
+            },
+            "blink_gc/main/heap/NormalPageSpace2/pages/page_1/types/GPUCommandBuffer (0x147)": {
+              "allocated_objects_size": 504
+            },
+            "blink_objects": {
+              "effective_size": 1022960,
+              "size": 1022960
+            },
+            "blink_objects/blink_gc/main/GPUCommandBuffer (0x147)": {
+              "allocated_objects_size": 3240,
+              "effective_size": 3240,
+              "size": 3240
+            },
+            "blink_objects/blink_gc/main/blink::GPUCommandBufferDescriptor (0x53)": {
+              "allocated_objects_size": 1080,
+              "effective_size": 1080,
+              "size": 1080
+            },
+            "blink_objects/blink_gc/main/blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::GPUCommandBuffer, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>> (0x2e3)": {
+              "allocated_objects_size": 720,
+              "effective_size": 720,
+              "size": 720
+            },
+            "cc": {},
+            "discardable": {},
+            "gpu": {
+              "effective_size": 2359168,
+              "size": 2359168
+            },
+            "gpu/command_buffer_memory": {
+              "effective_size": 131072,
+              "size": 131072
+            },
+            "gpu/command_buffer_memory/buffer_0x5": {
+              "effective_size": 65536,
+              "free_size": 65536,
+              "size": 65536
+            },
+            "gpu/command_buffer_memory/buffer_0xb": {
+              "effective_size": 65536,
+              "free_size": 65536,
+              "size": 65536
+            },
+            "malloc": {
+              "allocated_objects_size": 60795139,
+              "effective_size": 70167264,
+              "size": 71396620,
+              "virtual_size": 97521664
+            },
+            "malloc/allocated_objects": {
+              "effective_size": 60795139,
+              "size": 62024495
+            },
+            "malloc/partitions/allocator": {
+              "aligned_alloc_wasted_size": 57080,
+              "allocated_objects_size": 60168508,
+              "allocated_size": 60192144,
+              "brp_quarantined_size": 2240,
+              "decommittable_size": 3817472,
+              "discardable_size": 217088,
+              "effective_size": 9200036,
+              "intended_leak_size": 0,
+              "max_allocated_size": 145143776,
+              "max_committed_size": 154624000,
+              "size": 69368544,
+              "virtual_committed_size": 64659456,
+              "virtual_size": 94371840,
+              "wasted": 4490948
+            },
+            "malloc/partitions/allocator/buckets": {
+              "effective_size": 4490948,
+              "size": 64659456
+            },
+            "mojo": {},
+            "parkable_images": {
+              "on_disk_size": 0,
+              "total_size": 0,
+              "unparked_size": 0
+            },
+            "parkable_strings": {
+              "compressed_size": 0,
+              "metadata_size": 0,
+              "on_disk_footprint": 0,
+              "on_disk_free_chunks": 0,
+              "on_disk_size": 0,
+              "original_size": 0,
+              "overhead_size": 0,
+              "savings_size": 0,
+              "uncompressed_size": 0
+            },
+            "partition_alloc": {
+              "effective_size": 6397764,
+              "size": 6406144
+            },
+            "shared_memory": {
+              "effective_size": 834901,
+              "size": 4022144
+            },
+            "site_storage": {},
+            "skia": {
+              "effective_size": 1600,
+              "size": 1600
+            },
+            "v8": {
+              "effective_size": 6224876,
+              "size": 6224876
+            },
+            "web_cache": {
+              "effective_size": 9419,
+              "size": 9419
+            }
+          }
+        }
+      },
+      "GPU": {
+        "blank_idle": {
+          "pid": 15276,
+          "requested_guid": "0x1",
+          "exported_guid": "0x0",
+          "elapsed_trace_ms": 0.0,
+          "elapsed_page_ms": 0.0,
+          "page_uptime_ms": 2408.5,
+          "private_bytes": 132890624,
+          "working_set": 114835456,
+          "wasm_linear_bytes": 15728640,
+          "js_used_bytes": 4391572,
+          "local_wddm_bytes": 146649088,
+          "nodes": {
+            "cc": {
+              "effective_size": 5281848,
+              "size": 8370232
+            },
+            "discardable": {},
+            "gpu": {
+              "effective_size": 30684747,
+              "size": 50042243
+            },
+            "gpu/dawn": {
+              "effective_size": 7669476,
+              "size": 7669476
+            },
+            "gpu/shader_cache": {
+              "effective_size": 186951,
+              "size": 186951
+            },
+            "gpu/shared_images": {
+              "effective_size": 21264416,
+              "size": 34189400
+            },
+            "gpu/transfer_memory": {
+              "effective_size": 1562880,
+              "size": 7995392
+            },
+            "malloc": {
+              "allocated_objects_size": 39016906,
+              "effective_size": 44991760,
+              "size": 45012200,
+              "virtual_size": 78647552
+            },
+            "malloc/allocated_objects": {
+              "effective_size": 39016906,
+              "size": 39037346
+            },
+            "malloc/partitions/allocator": {
+              "aligned_alloc_wasted_size": 0,
+              "allocated_objects_size": 14250648,
+              "allocated_size": 14291184,
+              "brp_quarantined_size": 256,
+              "decommittable_size": 1605632,
+              "discardable_size": 135168,
+              "effective_size": 2654584,
+              "intended_leak_size": 0,
+              "max_allocated_size": 20617920,
+              "max_committed_size": 21254144,
+              "size": 16905232,
+              "virtual_committed_size": 16224256,
+              "virtual_size": 27262976,
+              "wasted": 1973608
+            },
+            "malloc/partitions/allocator/buckets": {
+              "effective_size": 1973608,
+              "size": 16224256
+            },
+            "mojo": {},
+            "partition_alloc": {},
+            "shared_memory": {
+              "effective_size": 84878,
+              "size": 8155136
+            },
+            "skia": {
+              "effective_size": 28036,
+              "size": 28036
+            },
+            "skia/gpu_resources": {
+              "effective_size": 7596,
+              "size": 7596
+            },
+            "sqlite": {
+              "effective_size": 314344,
+              "size": 314344
+            }
+          }
+        },
+        "loaded_idle": {
+          "pid": 15276,
+          "requested_guid": "0x2",
+          "exported_guid": "0x1",
+          "elapsed_trace_ms": 4521.78,
+          "elapsed_page_ms": 4540.399999999907,
+          "page_uptime_ms": 6948.899999999907,
+          "private_bytes": 130646016,
+          "working_set": 114778112,
+          "wasm_linear_bytes": 15728640,
+          "js_used_bytes": 3741092,
+          "local_wddm_bytes": 121282560,
+          "nodes": {
+            "cc": {
+              "effective_size": 5281848,
+              "size": 8370232
+            },
+            "discardable": {},
+            "gpu": {
+              "effective_size": 28801995,
+              "size": 41376579
+            },
+            "gpu/dawn": {
+              "effective_size": 5786788,
+              "size": 5786788
+            },
+            "gpu/shader_cache": {
+              "effective_size": 186951,
+              "size": 186951
+            },
+            "gpu/shared_images": {
+              "effective_size": 21264416,
+              "size": 29634648
+            },
+            "gpu/transfer_memory": {
+              "effective_size": 1562816,
+              "size": 5767168
+            },
+            "malloc": {
+              "allocated_objects_size": 35729848,
+              "effective_size": 41954240,
+              "size": 41974680,
+              "virtual_size": 80744704
+            },
+            "malloc/allocated_objects": {
+              "effective_size": 35729848,
+              "size": 35750288
+            },
+            "malloc/partitions/allocator": {
+              "aligned_alloc_wasted_size": 0,
+              "allocated_objects_size": 11019072,
+              "allocated_size": 11019072,
+              "brp_quarantined_size": 256,
+              "decommittable_size": 1421312,
+              "discardable_size": 188416,
+              "effective_size": 2836352,
+              "intended_leak_size": 0,
+              "max_allocated_size": 20617920,
+              "max_committed_size": 21254144,
+              "size": 13855424,
+              "virtual_committed_size": 13168640,
+              "virtual_size": 29360128,
+              "wasted": 2149568
+            },
+            "malloc/partitions/allocator/buckets": {
+              "effective_size": 2149568,
+              "size": 13168640
+            },
+            "mojo": {},
+            "partition_alloc": {},
+            "shared_memory": {
+              "effective_size": 84878,
+              "size": 5926912
+            },
+            "skia": {
+              "effective_size": 2700100,
+              "size": 2700100
+            },
+            "skia/gpu_resources": {
+              "effective_size": 2679660,
+              "size": 2679660
+            },
+            "sqlite": {
+              "effective_size": 314344,
+              "size": 314344
+            }
+          }
+        },
+        "post_commit_settled": {
+          "pid": 15276,
+          "requested_guid": "0x3",
+          "exported_guid": "0x2",
+          "elapsed_trace_ms": 24121.861,
+          "elapsed_page_ms": 24135.69999999972,
+          "page_uptime_ms": 26544.19999999972,
+          "private_bytes": 131002368,
+          "working_set": 115236864,
+          "wasm_linear_bytes": 15728640,
+          "js_used_bytes": 4039408,
+          "local_wddm_bytes": 102014976,
+          "nodes": {
+            "cc": {
+              "effective_size": 5281848,
+              "size": 8370232
+            },
+            "discardable": {},
+            "gpu": {
+              "effective_size": 28718027,
+              "size": 41292611
+            },
+            "gpu/dawn": {
+              "effective_size": 5702820,
+              "size": 5702820
+            },
+            "gpu/shader_cache": {
+              "effective_size": 186951,
+              "size": 186951
+            },
+            "gpu/shared_images": {
+              "effective_size": 21264416,
+              "size": 29634648
+            },
+            "gpu/transfer_memory": {
+              "effective_size": 1562816,
+              "size": 5767168
+            },
+            "malloc": {
+              "allocated_objects_size": 36287928,
+              "effective_size": 42383536,
+              "size": 42403976,
+              "virtual_size": 80744704
+            },
+            "malloc/allocated_objects": {
+              "effective_size": 36287928,
+              "size": 36308368
+            },
+            "malloc/partitions/allocator": {
+              "aligned_alloc_wasted_size": 0,
+              "allocated_objects_size": 11104304,
+              "allocated_size": 11104304,
+              "brp_quarantined_size": 256,
+              "decommittable_size": 1400832,
+              "discardable_size": 204800,
+              "effective_size": 2721664,
+              "intended_leak_size": 0,
+              "max_allocated_size": 20617920,
+              "max_committed_size": 21254144,
+              "size": 13825968,
+              "virtual_committed_size": 13123584,
+              "virtual_size": 29360128,
+              "wasted": 2019280
+            },
+            "malloc/partitions/allocator/buckets": {
+              "effective_size": 2019280,
+              "size": 13123584
+            },
+            "mojo": {},
+            "partition_alloc": {},
+            "shared_memory": {
+              "effective_size": 84992,
+              "size": 5926912
+            },
+            "skia": {
+              "effective_size": 2616132,
+              "size": 2616132
+            },
+            "skia/gpu_resources": {
+              "effective_size": 2595692,
+              "size": 2595692
+            },
+            "sqlite": {
+              "effective_size": 314344,
+              "size": 314344
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "variant": "v2",
+    "input_sha256": {
+      "handler": "3a62fdf1b376230454cf4a004b9d0d5018471f720b043ef61753afc07df0d000",
+      "wasm": "4eea5b2f4531415dc995bf1ef943d74bfbf180d9937597326b4ad6453dfdbd1c",
+      "glue": "0fd88c7fa065ce071ecca2bc85004a79d295ba0245461b8214dc838179f85f74"
+    },
+    "roles": {
+      "renderer": {
+        "blank_idle": {
+          "pid": 11908,
+          "requested_guid": "0x1",
+          "exported_guid": "0x0",
+          "elapsed_trace_ms": 0.0,
+          "elapsed_page_ms": 0.0,
+          "page_uptime_ms": 2334.1999999997206,
+          "private_bytes": 206524416,
+          "working_set": 224354304,
+          "wasm_linear_bytes": 15794176,
+          "js_used_bytes": 4360528,
+          "local_wddm_bytes": 138260480,
+          "nodes": {
+            "blink_gc": {
+              "effective_size": 1081785,
+              "size": 1966080
+            },
+            "blink_gc/main/heap/CustomSpace0/pages/page_0/types/blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::GPUCommandBuffer, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>> (0x388)": {
+              "allocated_objects_size": 64
+            },
+            "blink_gc/main/heap/NormalPageSpace0/pages/page_0/types/blink::(anonymous namespace)::WasmDataLoaderClient (0x5b)": {
+              "allocated_objects_size": 24
+            },
+            "blink_gc/main/heap/NormalPageSpace0/pages/page_0/types/blink::GPUCommandBufferDescriptor (0x68)": {
+              "allocated_objects_size": 96
+            },
+            "blink_gc/main/heap/NormalPageSpace2/pages/page_0/types/blink::(anonymous namespace)::FetchDataLoaderForWasmStreaming (0x207)": {
+              "allocated_objects_size": 80
+            },
+            "blink_gc/main/heap/NormalPageSpace2/pages/page_1/types/GPUCommandBuffer (0x234)": {
+              "allocated_objects_size": 288
+            },
+            "blink_objects": {
+              "effective_size": 884288,
+              "size": 884288
+            },
+            "blink_objects/blink_gc/main/GPUCommandBuffer (0x234)": {
+              "allocated_objects_size": 288,
+              "effective_size": 288,
+              "size": 288
+            },
+            "blink_objects/blink_gc/main/blink::(anonymous namespace)::FetchDataLoaderForWasmStreaming (0x207)": {
+              "allocated_objects_size": 80,
+              "effective_size": 80,
+              "size": 80
+            },
+            "blink_objects/blink_gc/main/blink::(anonymous namespace)::WasmDataLoaderClient (0x5b)": {
+              "allocated_objects_size": 24,
+              "effective_size": 24,
+              "size": 24
+            },
+            "blink_objects/blink_gc/main/blink::GPUCommandBufferDescriptor (0x68)": {
+              "allocated_objects_size": 96,
+              "effective_size": 96,
+              "size": 96
+            },
+            "blink_objects/blink_gc/main/blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::GPUCommandBuffer, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>> (0x388)": {
+              "allocated_objects_size": 64,
+              "effective_size": 64,
+              "size": 64
+            },
+            "cc": {
+              "effective_size": 49152,
+              "size": 49152
+            },
+            "discardable": {},
+            "gpu": {
+              "effective_size": 4587328,
+              "size": 4587328
+            },
+            "gpu/command_buffer_memory": {
+              "effective_size": 196608,
+              "size": 196608
+            },
+            "gpu/command_buffer_memory/buffer_0x5": {
+              "effective_size": 65536,
+              "free_size": 65536,
+              "size": 65536
+            },
+            "gpu/command_buffer_memory/buffer_0x7": {
+              "effective_size": 65536,
+              "free_size": 65536,
+              "size": 65536
+            },
+            "gpu/command_buffer_memory/buffer_0xb": {
+              "effective_size": 65536,
+              "free_size": 65536,
+              "size": 65536
+            },
+            "malloc": {
+              "allocated_objects_size": 144337467,
+              "effective_size": 154676816,
+              "size": 155904180,
+              "virtual_size": 183504896
+            },
+            "malloc/allocated_objects": {
+              "effective_size": 144337467,
+              "size": 145564831
+            },
+            "malloc/partitions/allocator": {
+              "aligned_alloc_wasted_size": 53816,
+              "allocated_objects_size": 143711592,
+              "allocated_size": 143826720,
+              "brp_quarantined_size": 3776,
+              "decommittable_size": 5857280,
+              "discardable_size": 147456,
+              "effective_size": 10154216,
+              "intended_leak_size": 0,
+              "max_allocated_size": 150057632,
+              "max_committed_size": 150421504,
+              "size": 153865808,
+              "virtual_committed_size": 149950464,
+              "virtual_size": 180355072,
+              "wasted": 6238872
+            },
+            "malloc/partitions/allocator/buckets": {
+              "effective_size": 6238872,
+              "size": 149950464
+            },
+            "mojo": {},
+            "parkable_images": {
+              "on_disk_size": 0,
+              "total_size": 0,
+              "unparked_size": 0
+            },
+            "parkable_strings": {
+              "compressed_size": 0,
+              "metadata_size": 0,
+              "on_disk_footprint": 0,
+              "on_disk_free_chunks": 0,
+              "on_disk_size": 0,
+              "original_size": 0,
+              "overhead_size": 0,
+              "savings_size": 0,
+              "uncompressed_size": 0
+            },
+            "partition_alloc": {
+              "effective_size": 3309568,
+              "size": 3309568
+            },
+            "shared_memory": {
+              "effective_size": 789731,
+              "size": 6156096
+            },
+            "site_storage": {},
+            "skia": {
+              "effective_size": 1600,
+              "size": 1600
+            },
+            "v8": {
+              "effective_size": 9905188,
+              "size": 9905188
+            }
+          }
+        },
+        "loaded_idle": {
+          "pid": 11908,
+          "requested_guid": "0x2",
+          "exported_guid": "0x1",
+          "elapsed_trace_ms": 4529.534,
+          "elapsed_page_ms": 4545.399999999907,
+          "page_uptime_ms": 6879.5999999996275,
+          "private_bytes": 212160512,
+          "working_set": 233181184,
+          "wasm_linear_bytes": 15794176,
+          "js_used_bytes": 4399896,
+          "local_wddm_bytes": 120823808,
+          "nodes": {
+            "blink_gc": {
+              "effective_size": 903240,
+              "size": 1966080
+            },
+            "blink_gc/main/heap/CustomSpace0/pages/page_0/types/blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::GPUCommandBuffer, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>> (0x389)": {
+              "allocated_objects_size": 112
+            },
+            "blink_gc/main/heap/NormalPageSpace0/pages/page_0/types/blink::(anonymous namespace)::WasmDataLoaderClient (0x5b)": {
+              "allocated_objects_size": 24
+            },
+            "blink_gc/main/heap/NormalPageSpace0/pages/page_0/types/blink::GPUCommandBufferDescriptor (0x68)": {
+              "allocated_objects_size": 168
+            },
+            "blink_gc/main/heap/NormalPageSpace2/pages/page_0/types/blink::(anonymous namespace)::FetchDataLoaderForWasmStreaming (0x207)": {
+              "allocated_objects_size": 80
+            },
+            "blink_gc/main/heap/NormalPageSpace2/pages/page_1/types/GPUCommandBuffer (0x234)": {
+              "allocated_objects_size": 504
+            },
+            "blink_objects": {
+              "effective_size": 1062840,
+              "size": 1062840
+            },
+            "blink_objects/blink_gc/main/GPUCommandBuffer (0x234)": {
+              "allocated_objects_size": 504,
+              "effective_size": 504,
+              "size": 504
+            },
+            "blink_objects/blink_gc/main/blink::(anonymous namespace)::FetchDataLoaderForWasmStreaming (0x207)": {
+              "allocated_objects_size": 80,
+              "effective_size": 80,
+              "size": 80
+            },
+            "blink_objects/blink_gc/main/blink::(anonymous namespace)::WasmDataLoaderClient (0x5b)": {
+              "allocated_objects_size": 24,
+              "effective_size": 24,
+              "size": 24
+            },
+            "blink_objects/blink_gc/main/blink::GPUCommandBufferDescriptor (0x68)": {
+              "allocated_objects_size": 168,
+              "effective_size": 168,
+              "size": 168
+            },
+            "blink_objects/blink_gc/main/blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::GPUCommandBuffer, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>> (0x389)": {
+              "allocated_objects_size": 112,
+              "effective_size": 112,
+              "size": 112
+            },
+            "cc": {},
+            "discardable": {},
+            "gpu": {
+              "effective_size": 2359168,
+              "size": 2359168
+            },
+            "gpu/command_buffer_memory": {
+              "effective_size": 131072,
+              "size": 131072
+            },
+            "gpu/command_buffer_memory/buffer_0x5": {
+              "effective_size": 65536,
+              "free_size": 65536,
+              "size": 65536
+            },
+            "gpu/command_buffer_memory/buffer_0xb": {
+              "effective_size": 65536,
+              "free_size": 65536,
+              "size": 65536
+            },
+            "malloc": {
+              "allocated_objects_size": 144782983,
+              "effective_size": 155490464,
+              "size": 156755708,
+              "virtual_size": 189796352
+            },
+            "malloc/allocated_objects": {
+              "effective_size": 144782983,
+              "size": 146048227
+            },
+            "malloc/partitions/allocator": {
+              "aligned_alloc_wasted_size": 57080,
+              "allocated_objects_size": 144156804,
+              "allocated_size": 144251248,
+              "brp_quarantined_size": 3776,
+              "decommittable_size": 5922816,
+              "discardable_size": 172032,
+              "effective_size": 10522652,
+              "intended_leak_size": 0,
+              "max_allocated_size": 152222080,
+              "max_committed_size": 161439744,
+              "size": 154679456,
+              "virtual_committed_size": 150577152,
+              "virtual_size": 186646528,
+              "wasted": 6420348
+            },
+            "malloc/partitions/allocator/buckets": {
+              "effective_size": 6420348,
+              "size": 150577152
+            },
+            "mojo": {},
+            "parkable_images": {
+              "on_disk_size": 0,
+              "total_size": 0,
+              "unparked_size": 0
+            },
+            "parkable_strings": {
+              "compressed_size": 0,
+              "metadata_size": 0,
+              "on_disk_footprint": 0,
+              "on_disk_free_chunks": 0,
+              "on_disk_size": 0,
+              "original_size": 0,
+              "overhead_size": 0,
+              "savings_size": 0,
+              "uncompressed_size": 0
+            },
+            "partition_alloc": {
+              "effective_size": 3952640,
+              "size": 3952640
+            },
+            "shared_memory": {
+              "effective_size": 785635,
+              "size": 3923840
+            },
+            "site_storage": {},
+            "skia": {
+              "effective_size": 1600,
+              "size": 1600
+            },
+            "v8": {
+              "effective_size": 10205212,
+              "size": 10205212
+            }
+          }
+        },
+        "post_commit_settled": {
+          "pid": 11908,
+          "requested_guid": "0x3",
+          "exported_guid": "0x2",
+          "elapsed_trace_ms": 24080.467,
+          "elapsed_page_ms": 24098.399999999907,
+          "page_uptime_ms": 26432.599999999627,
+          "private_bytes": 129261568,
+          "working_set": 173580288,
+          "wasm_linear_bytes": 15794176,
+          "js_used_bytes": 3991476,
+          "local_wddm_bytes": 91267072,
+          "nodes": {
+            "blink_gc": {
+              "effective_size": 1671500,
+              "size": 2621440
+            },
+            "blink_gc/main/heap/CustomSpace0/pages/page_0/types/blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::GPUCommandBuffer, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>> (0x2fa)": {
+              "allocated_objects_size": 272
+            },
+            "blink_gc/main/heap/NormalPageSpace0/pages/page_0/types/blink::GPUCommandBufferDescriptor (0x53)": {
+              "allocated_objects_size": 408
+            },
+            "blink_gc/main/heap/NormalPageSpace2/pages/page_0/types/GPUCommandBuffer (0x137)": {
+              "allocated_objects_size": 1224
+            },
+            "blink_objects": {
+              "effective_size": 949936,
+              "size": 949936
+            },
+            "blink_objects/blink_gc/main/GPUCommandBuffer (0x137)": {
+              "allocated_objects_size": 1224,
+              "effective_size": 1224,
+              "size": 1224
+            },
+            "blink_objects/blink_gc/main/blink::GPUCommandBufferDescriptor (0x53)": {
+              "allocated_objects_size": 408,
+              "effective_size": 408,
+              "size": 408
+            },
+            "blink_objects/blink_gc/main/blink::HeapVectorBacking<cppgc::internal::BasicMember<blink::GPUCommandBuffer, cppgc::internal::StrongMemberTag, cppgc::internal::DijkstraWriteBarrierPolicy>> (0x2fa)": {
+              "allocated_objects_size": 272,
+              "effective_size": 272,
+              "size": 272
+            },
+            "cc": {},
+            "discardable": {},
+            "gpu": {
+              "effective_size": 2359168,
+              "size": 2359168
+            },
+            "gpu/command_buffer_memory": {
+              "effective_size": 131072,
+              "size": 131072
+            },
+            "gpu/command_buffer_memory/buffer_0x5": {
+              "effective_size": 65536,
+              "free_size": 65536,
+              "size": 65536
+            },
+            "gpu/command_buffer_memory/buffer_0xb": {
+              "effective_size": 65536,
+              "free_size": 65536,
+              "size": 65536
+            },
+            "malloc": {
+              "allocated_objects_size": 60892863,
+              "effective_size": 71497552,
+              "size": 71640444,
+              "virtual_size": 101715968
+            },
+            "malloc/allocated_objects": {
+              "effective_size": 60892863,
+              "size": 61035755
+            },
+            "malloc/partitions/allocator": {
+              "aligned_alloc_wasted_size": 57080,
+              "allocated_objects_size": 60266684,
+              "allocated_size": 60290320,
+              "brp_quarantined_size": 2240,
+              "decommittable_size": 5206016,
+              "discardable_size": 184320,
+              "effective_size": 10419860,
+              "intended_leak_size": 0,
+              "max_allocated_size": 152222080,
+              "max_committed_size": 161439744,
+              "size": 70686544,
+              "virtual_committed_size": 66043904,
+              "virtual_size": 98566144,
+              "wasted": 5777220
+            },
+            "malloc/partitions/allocator/buckets": {
+              "effective_size": 5777220,
+              "size": 66043904
+            },
+            "mojo": {},
+            "parkable_images": {
+              "on_disk_size": 0,
+              "total_size": 0,
+              "unparked_size": 0
+            },
+            "parkable_strings": {
+              "compressed_size": 0,
+              "metadata_size": 0,
+              "on_disk_footprint": 0,
+              "on_disk_free_chunks": 0,
+              "on_disk_size": 0,
+              "original_size": 0,
+              "overhead_size": 0,
+              "savings_size": 0,
+              "uncompressed_size": 0
+            },
+            "partition_alloc": {
+              "effective_size": 2940735,
+              "size": 2949120
+            },
+            "shared_memory": {
+              "effective_size": 789845,
+              "size": 3932032
+            },
+            "site_storage": {},
+            "skia": {
+              "effective_size": 1600,
+              "size": 1600
+            },
+            "v8": {
+              "effective_size": 6199276,
+              "size": 6199276
+            },
+            "web_cache": {
+              "effective_size": 9419,
+              "size": 9419
+            }
+          }
+        }
+      },
+      "GPU": {
+        "blank_idle": {
+          "pid": 15064,
+          "requested_guid": "0x1",
+          "exported_guid": "0x0",
+          "elapsed_trace_ms": 0.0,
+          "elapsed_page_ms": 0.0,
+          "page_uptime_ms": 2334.1999999997206,
+          "private_bytes": 134377472,
+          "working_set": 116195328,
+          "wasm_linear_bytes": 15794176,
+          "js_used_bytes": 4360528,
+          "local_wddm_bytes": 138260480,
+          "nodes": {
+            "cc": {
+              "effective_size": 5281848,
+              "size": 8370232
+            },
+            "discardable": {},
+            "gpu": {
+              "effective_size": 25456706,
+              "size": 44769146
+            },
+            "gpu/dawn": {
+              "effective_size": 7671524,
+              "size": 7671524
+            },
+            "gpu/shader_cache": {
+              "effective_size": 189758,
+              "size": 189758
+            },
+            "gpu/shared_images": {
+              "effective_size": 15984416,
+              "size": 28909400
+            },
+            "gpu/transfer_memory": {
+              "effective_size": 1607936,
+              "size": 7995392
+            },
+            "malloc": {
+              "allocated_objects_size": 39268439,
+              "effective_size": 45480368,
+              "size": 45501016,
+              "virtual_size": 83890432
+            },
+            "malloc/allocated_objects": {
+              "effective_size": 39268439,
+              "size": 39289087
+            },
+            "malloc/partitions/allocator": {
+              "aligned_alloc_wasted_size": 0,
+              "allocated_objects_size": 14436504,
+              "allocated_size": 14472496,
+              "brp_quarantined_size": 256,
+              "decommittable_size": 1429504,
+              "discardable_size": 176128,
+              "effective_size": 2600984,
+              "intended_leak_size": 0,
+              "max_allocated_size": 23850176,
+              "max_committed_size": 24436736,
+              "size": 17037488,
+              "virtual_committed_size": 16343040,
+              "virtual_size": 31457280,
+              "wasted": 1906536
+            },
+            "malloc/partitions/allocator/buckets": {
+              "effective_size": 1906536,
+              "size": 16343040
+            },
+            "mojo": {},
+            "partition_alloc": {},
+            "shared_memory": {
+              "effective_size": 84878,
+              "size": 8155136
+            },
+            "skia": {
+              "effective_size": 30292,
+              "size": 30292
+            },
+            "skia/gpu_resources": {
+              "effective_size": 9644,
+              "size": 9644
+            },
+            "sqlite": {
+              "effective_size": 331752,
+              "size": 331752
+            }
+          }
+        },
+        "loaded_idle": {
+          "pid": 15064,
+          "requested_guid": "0x2",
+          "exported_guid": "0x1",
+          "elapsed_trace_ms": 4529.534,
+          "elapsed_page_ms": 4545.399999999907,
+          "page_uptime_ms": 6879.5999999996275,
+          "private_bytes": 134352896,
+          "working_set": 118386688,
+          "wasm_linear_bytes": 15794176,
+          "js_used_bytes": 4399896,
+          "local_wddm_bytes": 120823808,
+          "nodes": {
+            "cc": {
+              "effective_size": 5281848,
+              "size": 8370232
+            },
+            "discardable": {},
+            "gpu": {
+              "effective_size": 23573954,
+              "size": 36103482
+            },
+            "gpu/dawn": {
+              "effective_size": 5788836,
+              "size": 5788836
+            },
+            "gpu/shader_cache": {
+              "effective_size": 189758,
+              "size": 189758
+            },
+            "gpu/shared_images": {
+              "effective_size": 15984416,
+              "size": 24354648
+            },
+            "gpu/transfer_memory": {
+              "effective_size": 1607872,
+              "size": 5767168
+            },
+            "malloc": {
+              "allocated_objects_size": 39386961,
+              "effective_size": 45666176,
+              "size": 45686824,
+              "virtual_size": 83890432
+            },
+            "malloc/allocated_objects": {
+              "effective_size": 39386961,
+              "size": 39407609
+            },
+            "malloc/partitions/allocator": {
+              "aligned_alloc_wasted_size": 0,
+              "allocated_objects_size": 14582024,
+              "allocated_size": 14601632,
+              "brp_quarantined_size": 256,
+              "decommittable_size": 1273856,
+              "discardable_size": 176128,
+              "effective_size": 2612600,
+              "intended_leak_size": 0,
+              "max_allocated_size": 23850176,
+              "max_committed_size": 24436736,
+              "size": 17194624,
+              "virtual_committed_size": 16494592,
+              "virtual_size": 31457280,
+              "wasted": 1912568
+            },
+            "malloc/partitions/allocator/buckets": {
+              "effective_size": 1912568,
+              "size": 16494592
+            },
+            "mojo": {},
+            "partition_alloc": {},
+            "shared_memory": {
+              "effective_size": 84878,
+              "size": 5926912
+            },
+            "skia": {
+              "effective_size": 2702356,
+              "size": 2702356
+            },
+            "skia/gpu_resources": {
+              "effective_size": 2681708,
+              "size": 2681708
+            },
+            "sqlite": {
+              "effective_size": 331752,
+              "size": 331752
+            }
+          }
+        },
+        "post_commit_settled": {
+          "pid": 15064,
+          "requested_guid": "0x3",
+          "exported_guid": "0x2",
+          "elapsed_trace_ms": 24080.467,
+          "elapsed_page_ms": 24098.399999999907,
+          "page_uptime_ms": 26432.599999999627,
+          "private_bytes": 131641344,
+          "working_set": 116293632,
+          "wasm_linear_bytes": 15794176,
+          "js_used_bytes": 3991476,
+          "local_wddm_bytes": 91267072,
+          "nodes": {
+            "cc": {
+              "effective_size": 5281848,
+              "size": 8370232
+            },
+            "discardable": {},
+            "gpu": {
+              "effective_size": 23489986,
+              "size": 36019514
+            },
+            "gpu/dawn": {
+              "effective_size": 5704868,
+              "size": 5704868
+            },
+            "gpu/shader_cache": {
+              "effective_size": 189758,
+              "size": 189758
+            },
+            "gpu/shared_images": {
+              "effective_size": 15984416,
+              "size": 24354648
+            },
+            "gpu/transfer_memory": {
+              "effective_size": 1607872,
+              "size": 5767168
+            },
+            "malloc": {
+              "allocated_objects_size": 36353621,
+              "effective_size": 42909024,
+              "size": 42929672,
+              "virtual_size": 85987584
+            },
+            "malloc/allocated_objects": {
+              "effective_size": 36353621,
+              "size": 36374269
+            },
+            "malloc/partitions/allocator": {
+              "aligned_alloc_wasted_size": 0,
+              "allocated_objects_size": 11180000,
+              "allocated_size": 11180000,
+              "brp_quarantined_size": 256,
+              "decommittable_size": 1601536,
+              "discardable_size": 196608,
+              "effective_size": 3089536,
+              "intended_leak_size": 0,
+              "max_allocated_size": 23850176,
+              "max_committed_size": 24436736,
+              "size": 14269536,
+              "virtual_committed_size": 13561856,
+              "virtual_size": 33554432,
+              "wasted": 2381856
+            },
+            "malloc/partitions/allocator/buckets": {
+              "effective_size": 2381856,
+              "size": 13561856
+            },
+            "mojo": {},
+            "partition_alloc": {},
+            "shared_memory": {
+              "effective_size": 84992,
+              "size": 5926912
+            },
+            "skia": {
+              "effective_size": 2618388,
+              "size": 2618388
+            },
+            "skia/gpu_resources": {
+              "effective_size": 2597740,
+              "size": 2597740
+            },
+            "sqlite": {
+              "effective_size": 331752,
+              "size": 331752
+            }
+          }
+        }
+      }
+    }
+  }
+]

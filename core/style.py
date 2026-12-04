@@ -372,14 +372,14 @@ def effective_back_color(style, scene=None) -> tuple:
 
 # The usual style collections, adapted: Default (working look),
 # Architectural (clean white presentation), and the classic face styles.
-def style_by_name(name: str) -> Style | None:
+def style_by_name(name: str, settings=None) -> Style | None:
     """A COPY of the style called ``name`` — a built-in preset first, then
     the user's saved library (composer frames keep a ``"style:<name>"``
     reference, so both must resolve here). ``None`` if unknown."""
     for preset in BUILTIN_STYLES:
         if preset.name == name:
             return preset.copy()
-    for saved in user_styles():
+    for saved in user_styles(settings):
         if saved.name == name:
             return saved
     return None
@@ -423,11 +423,12 @@ def _settings():
     return QSettings()
 
 
-def user_styles() -> list[Style]:
+def user_styles(settings=None) -> list[Style]:
     """The saved user styles, in saved order. A broken entry is dropped, not
     fatal — a hand-edited config must never take the panel down."""
     import json
-    raw = _settings().value("styles/user", "", type=str)
+    store = _settings() if settings is None else settings
+    raw = store.value("styles/user", "", type=str)
     if not raw:
         return []
     try:
@@ -442,31 +443,31 @@ def user_styles() -> list[Style]:
     return out
 
 
-def _store_user_styles(styles: list[Style]) -> None:
+def _store_user_styles(styles: list[Style], settings=None) -> None:
     import json
-    s = _settings()
+    s = _settings() if settings is None else settings
     s.setValue("styles/user", json.dumps([st.to_dict() for st in styles]))
     # Flush NOW: a saved style must survive even a crash right after saving
     # (QSettings otherwise buffers until a clean exit).
     s.sync()
 
 
-def save_user_style(style: Style) -> None:
+def save_user_style(style: Style, settings=None) -> None:
     """Add ``style`` to the library, replacing a same-named entry. A built-in
     preset's name is refused: the presets are the stable vocabulary that
     ``"style:<name>"`` frame references resolve first, so a user style under
     that name could never be reached."""
     if style.name in builtin_names():
         raise ValueError(f"'{style.name}' is a built-in style")
-    kept = [s for s in user_styles() if s.name != style.name]
-    _store_user_styles(kept + [style.copy()])
+    kept = [s for s in user_styles(settings) if s.name != style.name]
+    _store_user_styles(kept + [style.copy()], settings)
 
 
-def delete_user_style(name: str) -> bool:
+def delete_user_style(name: str, settings=None) -> bool:
     """Remove the user style called ``name``. True if something was removed."""
-    styles = user_styles()
+    styles = user_styles(settings)
     kept = [s for s in styles if s.name != name]
     if len(kept) == len(styles):
         return False
-    _store_user_styles(kept)
+    _store_user_styles(kept, settings)
     return True

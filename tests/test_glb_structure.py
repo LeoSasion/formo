@@ -72,6 +72,26 @@ def test_groups_and_components_are_nodes_and_copies_share_one_mesh(tmp_path):
     assert xs == [3.0, 4.0, 6.0, 7.0, 20.0, 21.0]      # each copy in place
 
 
+@pytest.mark.parametrize("selection_only", [False, True])
+def test_visible_group_exports_untagged_faces_when_layer_zero_is_hidden(tmp_path, selection_only):
+    from core.layers import DEFAULT_LAYER, Layer, assign_layer, set_visible
+
+    scene = Scene()
+    scene.layers.extend([Layer("Furniture"), Layer("Other", visible=False)])
+    bench = Group(_square(), "Bench")
+    bench.layer = "Furniture"
+    masked = bench.mesh.add_face([V(3, 0, 0), V(4, 0, 0), V(4, 1, 0)])
+    masked.attrs["hidden"] = True
+    tagged = bench.mesh.add_face([V(6, 0, 0), V(7, 0, 0), V(7, 1, 0)])
+    assign_layer(tagged, "Other")
+    scene.groups.append(bench)
+    set_visible(scene, [DEFAULT_LAYER], False)
+
+    out = tmp_path / "bench.glb"
+    save_glb(scene, out, only={bench} if selection_only else None)
+    assert set(_world_tris(out)[:, :, 0].ravel()) == {0.0, 1.0}
+
+
 def test_a_nested_component_keeps_its_parent(tmp_path):
     s = Scene()
     leg = Group(_square(), "pata")

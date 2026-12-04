@@ -1,0 +1,1121 @@
+use std::collections::HashMap;
+
+#[cfg(debug_assertions)]
+#[path = "view_benchmark.rs"]
+mod benchmark;
+
+use eframe::egui::{self, Align, Layout, Pos2, Rect, RichText, Sense, Stroke, Ui, UiBuilder, Vec2};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::{
+    Action, Tool, Workbench,
+    appearance::{AppearanceSnapshot, FaceMode, PaneAppearance},
+};
+use crate::{
+    chrome::{self, LINE, MARKER, MUTED, PANEL},
+    viewport::{
+        CaptureSource, CubeFace, HomeCamera, View, Viewport, ViewportCursor, ViewportResponse,
+        ViewportTool,
+    },
+};
+
+const MAIN: usize = 1;
+const GUTTER: f32 = 5.0;
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ViewLayout {
+    #[default]
+    Single,
+    Two,
+    TwoStacked,
+    TwoWide,
+    Four,
+    Three,
+    ThreeMirror,
+}
+
+impl ViewLayout {
+    const ALL: [Self; 7] = [
+        Self::Single,
+        Self::Two,
+        Self::TwoStacked,
+        Self::TwoWide,
+        Self::Four,
+        Self::Three,
+        Self::ThreeMirror,
+    ];
+
+    fn columns(self) -> &'static [&'static [usize]] {
+        match self {
+            Self::Single => &[&[MAIN]],
+            Self::Two | Self::TwoWide => &[&[MAIN], &[0]],
+            Self::TwoStacked => &[&[MAIN, 3]],
+            Self::Four => &[&[0, 2], &[MAIN, 3]],
+            Self::Three => &[&[MAIN], &[0, 2]],
+            Self::ThreeMirror => &[&[0, 2], &[MAIN]],
+        }
+    }
+
+    fn supported(self) -> bool {
+        !cfg!(target_arch = "wasm32") || matches!(self, Self::Single | Self::Two | Self::TwoStacked)
+    }
+
+    fn label(self, app: &Workbench) -> &str {
+        match self {
+            Self::Single => app.t("Single", "单视图"),
+            Self::Two => app.t("Side by side", "左右双视"),
+            Self::TwoStacked => app.t("Stacked", "上下双视"),
+            Self::TwoWide => app.t("Wide left", "左宽双视"),
+            Self::Four => app.t("Four views", "四视图"),
+            Self::Three => app.t("Three left", "左大三视"),
+            Self::ThreeMirror => app.t("Three right", "右大三视"),
+        }
+    }
+
+    fn defaults(self) -> Lines {
+        Lines {
+            columns: if self == Self::TwoWide {
+                2.0 / 3.0
+            } else {
+                0.5
+            },
+            rows: [0.5; 2],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+struct Lines {
+    columns: f32,
+    rows: [f32; 2],
+}
+
+impl Lines {
+    fn valid(self) -> bool {
+        [self.columns, self.rows[0], self.rows[1]]
+            .into_iter()
+            .all(|ratio| ratio > 0. && ratio < 1.)
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+struct PaneHome {
+    camera: HomeCamera,
+    #[serde(default)]
+    locked: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ViewHome {
+    layout: ViewLayout,
+    #[serde(flatten)]
+    lines: Lines,
+    #[serde(default)]
+    panes: [Option<PaneHome>; 4],
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) struct ProjectViews {
+    home: ViewHome,
+    active: usize,
+    expanded: bool,
+    preserve_original: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Axis {
+    Columns,
+    Rows(usize),
+    Cross,
+}
+
+struct Divider {
+    axis: Axis,
+    rect: Rect,
+}
+
+#[derive(Clone, Copy)]
+struct SplitDrag {
+    axis: Axis,
+    start: Pos2,
+    original: Lines,
+}
+
+type PaneRects = [Option<Rect>; 4];
+
+fn pixel_split(rect: Rect, horizontal: bool, share: f32) -> (Rect, Rect, Rect) {
+    let (min, max) = if horizontal {
+        (rect.left(), rect.right())
+    } else {
+        (rect.top(), rect.bottom())
+    };
+    let available = (max - min - GUTTER).max(1.0);
+    let clamp = (66.0 / available).min(0.5);
+    let edge = (min + available * share.clamp(clamp, 1.0 - clamp)).round();
+    let mut first = rect;
+    let mut second = rect;
+    if horizontal {
+        first.max.x = edge;
+        second.min.x = edge + GUTTER;
+    } else {
+        first.max.y = edge;
+        second.min.y = edge + GUTTER;
+    }
+    let gap = Rect::from_min_max(
+        if horizontal {
+            first.right_top()
+        } else {
+            first.left_bottom()
+        },
+        if horizontal {
+            second.left_bottom()
+        } else {
+            second.right_top()
+        },
+    );
+    (first, second, gap)
+}
+
+fn arrange(
+    layout: ViewLayout,
+    lines: Lines,
+    expanded: Option<usize>,
+    rect: Rect,
+) -> (PaneRects, Vec<Divider>) {
+    let mut panes = [None; 4];
+    let mut bars = Vec::with_capacity(4);
+    if let Some(slot) = expanded {
+        panes[slot] = Some(rect);
+        return (panes, bars);
+    }
+    let columns = layout.columns();
+    let areas = if columns.len() == 2 {
+        let (left, right, gap) = pixel_split(rect, true, lines.columns);
+        bars.push(Divider {
+            axis: Axis::Columns,
+            rect: gap,
+        });
+        [left, right]
+    } else {
+        [rect, Rect::NOTHING]
+    };
+    for (column, slots) in columns.iter().enumerate() {
+        if slots.len() == 2 {
+            let (top, bottom, gap) = pixel_split(areas[column], false, lines.rows[column]);
+            panes[slots[0]] = Some(top);
+            panes[slots[1]] = Some(bottom);
+            bars.push(Divider {
+                axis: Axis::Rows(column),
+                rect: gap,
+            });
+        } else {
+            panes[slots[0]] = Some(areas[column]);
+        }
+    }
+    if layout == ViewLayout::Four && (lines.rows[0] - lines.rows[1]).abs() < 0.004 {
+        let center = Pos2::new(bars[0].rect.center().x, bars[1].rect.center().y);
+        bars.push(Divider {
+            axis: Axis::Cross,
+            rect: Rect::from_center_size(center, Vec2::splat(13.0)),
+        });
+    }
+    (panes, bars)
+}
+
+pub(super) struct ViewGrid {
+    layout: ViewLayout,
+    lines: Lines,
+    expanded: Option<usize>,
+    dragging: Option<SplitDrag>,
+    pointer: Option<(usize, egui::PointerButton)>,
+    hidden: [Option<Viewport>; 4],
+    scenes: [Option<String>; 4],
+    initialized: [bool; 4],
+    preserve_original: bool,
+    document_appearance: AppearanceSnapshot,
+    appearances: HashMap<usize, PaneAppearance>,
+    #[cfg(debug_assertions)]
+    benchmark: Option<benchmark::Benchmark>,
+}
+
+impl Default for ViewGrid {
+    fn default() -> Self {
+        Self {
+            layout: ViewLayout::Single,
+            lines: ViewLayout::Single.defaults(),
+            expanded: None,
+            dragging: None,
+            pointer: None,
+            hidden: std::array::from_fn(|_| None),
+            scenes: std::array::from_fn(|_| None),
+            initialized: [false, true, false, false],
+            preserve_original: false,
+            document_appearance: AppearanceSnapshot::default(),
+            appearances: HashMap::new(),
+            #[cfg(debug_assertions)]
+            benchmark: None,
+        }
+    }
+}
+
+impl Workbench {
+    fn lookup_pane(&self, slot: usize) -> Option<&Viewport> {
+        if slot == self.viewport.slot() {
+            Some(&self.viewport)
+        } else {
+            self.view_grid.hidden[slot].as_ref()
+        }
+    }
+
+    pub(super) fn extra_pane(&self) -> Option<usize> {
+        let slot = self.viewport.slot();
+        (slot != MAIN).then_some(slot)
+    }
+
+    fn view_home(&self) -> ViewHome {
+        ViewHome {
+            layout: self.view_grid.layout,
+            lines: self
+                .view_grid
+                .dragging
+                .map_or(self.view_grid.lines, |drag| drag.original),
+            panes: std::array::from_fn(|slot| {
+                self.lookup_pane(slot).map(|pane| PaneHome {
+                    camera: pane.camera_pose(),
+                    locked: pane.locked,
+                })
+            }),
+        }
+    }
+
+    pub(super) fn view_save_parameters(&self) -> String {
+        let home = self.view_home();
+        let camera =
+            serde_json::to_string(&home.panes[MAIN].unwrap().camera).expect("finite camera");
+        let mut parameters = format!("camera={}", urlencoding::encode(&camera));
+        if !self.view_grid.preserve_original {
+            let serialized =
+                if home.layout == ViewLayout::Single && !home.panes[MAIN].unwrap().locked {
+                    "null".to_owned()
+                } else {
+                    serde_json::to_string(&home).expect("finite view layout and cameras")
+                };
+            parameters.push_str("&views=");
+            parameters.push_str(&urlencoding::encode(&serialized));
+        }
+        parameters
+    }
+
+    pub(super) fn read_view_home(&mut self, raw: Value) {
+        let Some(layout) = raw.get("layout").cloned() else {
+            return;
+        };
+        if let Ok(layout) = serde_json::from_value::<ViewLayout>(layout) {
+            if !layout.supported() {
+                self.view_grid.preserve_original = true;
+                return;
+            }
+            let mut home = ViewHome {
+                layout,
+                lines: layout.defaults(),
+                panes: [None; 4],
+            };
+            if let Ok(lines) = serde_json::from_value::<Lines>(raw.clone())
+                && lines.valid()
+            {
+                home.lines = lines;
+            }
+            if let Some(panes) = raw.get("panes").and_then(Value::as_array) {
+                for (slot, pane) in panes.iter().take(4).enumerate() {
+                    home.panes[slot] = serde_json::from_value(pane.clone()).ok();
+                }
+            }
+            if let Some(main) = &mut home.panes[MAIN] {
+                main.camera = self.viewport.camera_pose();
+            }
+            self.install_view_home(home);
+        } else {
+            self.view_grid.preserve_original = true;
+        }
+    }
+
+    fn install_view_home(&mut self, mut home: ViewHome) {
+        self.set_view_layout(home.layout, false);
+        self.view_grid.lines = home.lines;
+        for (slot, pane) in home.panes.iter_mut().enumerate() {
+            if let Some(state) = pane.take() {
+                self.make_pane(slot, home.layout);
+                let view = if slot == self.viewport.slot() {
+                    &mut self.viewport
+                } else {
+                    self.view_grid.hidden[slot].as_mut().unwrap()
+                };
+                view.apply_pose(&state.camera);
+                view.locked = state.locked;
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn project_views(&self) -> ProjectViews {
+        ProjectViews {
+            home: self.view_home(),
+            active: self.viewport.slot(),
+            expanded: self.view_expanded(),
+            preserve_original: self.view_grid.preserve_original,
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn restore_project_views(&mut self, views: ProjectViews) {
+        self.install_view_home(views.home);
+        self.activate_pane(views.active);
+        self.view_grid.expanded = views.expanded.then_some(views.active);
+        self.view_grid.preserve_original = views.preserve_original;
+    }
+
+    pub(super) fn load_view_scenes(
+        &mut self,
+        main: Option<String>,
+        mut views: HashMap<usize, String>,
+    ) {
+        self.view_grid.scenes = std::array::from_fn(|slot| views.remove(&slot));
+        self.view_grid.scenes[MAIN] = main;
+        self.current_view = self.view_grid.scenes[self.viewport.slot()].take();
+    }
+
+    pub(super) fn load_view_appearance(
+        &mut self,
+        document: AppearanceSnapshot,
+        panes: HashMap<usize, PaneAppearance>,
+        replaced: bool,
+    ) {
+        self.view_grid.document_appearance = document;
+        self.view_grid.appearances = panes;
+        self.viewport
+            .set_pane_appearance(self.view_grid.appearances.get(&self.viewport.slot()));
+        for pane in self.view_grid.hidden.iter_mut().flatten() {
+            pane.set_pane_appearance(self.view_grid.appearances.get(&pane.slot()));
+        }
+        self.load_appearance(
+            self.view_grid
+                .appearances
+                .get(&self.viewport.slot())
+                .map_or(&self.view_grid.document_appearance, |state| &state.document)
+                .clone(),
+            replaced,
+        );
+    }
+
+    fn swap_pane(&mut self, slot: usize) {
+        let original = self.viewport.slot();
+        if original == slot {
+            return;
+        }
+        let next = self.view_grid.hidden[slot].take().expect("existing pane");
+        self.view_grid.hidden[original] = Some(std::mem::replace(&mut self.viewport, next));
+    }
+
+    fn activate_pane(&mut self, slot: usize) {
+        let original = self.viewport.slot();
+        if original != slot {
+            self.stop_scene_transition();
+            self.view_grid.scenes[original] = self.current_view.take();
+            let lock = self.viewport.axis_lock;
+            self.swap_pane(slot);
+            self.viewport
+                .exchange_capture(self.view_grid.hidden[original].as_mut().unwrap());
+            self.viewport.axis_lock = lock;
+            self.current_view = self.view_grid.scenes[slot].take();
+            self.follow_pane_appearance(
+                self.view_grid
+                    .appearances
+                    .get(&slot)
+                    .map_or(&self.view_grid.document_appearance, |state| &state.document)
+                    .clone(),
+            );
+            self.group_click = None;
+        }
+    }
+
+    pub(super) fn reset_view_grid(&mut self) {
+        self.activate_pane(MAIN);
+        self.view_grid = ViewGrid::default();
+        self.viewport.locked = false;
+    }
+
+    fn make_pane(&mut self, slot: usize, layout: ViewLayout) {
+        if self.view_grid.initialized[slot] {
+            return;
+        }
+        let mut pane = Viewport::empty(slot);
+        pane.sync_geometry(&self.viewport);
+        pane.set_pane_appearance(self.view_grid.appearances.get(&slot));
+        pane.fit();
+        let side = match slot {
+            0 => CubeFace::Top,
+            2 => CubeFace::Front,
+            _ if layout == ViewLayout::TwoStacked => CubeFace::Top,
+            _ => CubeFace::Right,
+        };
+        pane.set_view(View::Standard(side));
+        pane.fit();
+        self.view_grid.hidden[slot] = Some(pane);
+        self.view_grid.initialized[slot] = true;
+    }
+
+    fn set_view_layout(&mut self, layout: ViewLayout, refit: bool) {
+        if !layout.supported() || self.view_grid.layout == layout {
+            return;
+        }
+        self.stop_scene_transition();
+        if refit && self.view_grid.hidden.iter().all(Option::is_none) && !self.viewport.locked {
+            self.viewport.fit();
+        }
+        let new_panes = layout
+            .columns()
+            .iter()
+            .flat_map(|column| column.iter().copied());
+        for index in new_panes.clone() {
+            self.make_pane(index, layout);
+        }
+        let previous = self.view_grid.layout;
+        if (previous == ViewLayout::TwoStacked) != (layout == ViewLayout::TwoStacked) {
+            let (before, after) = if layout == ViewLayout::TwoStacked {
+                (CubeFace::Right, CubeFace::Top)
+            } else {
+                (CubeFace::Top, CubeFace::Right)
+            };
+            let pane = if self.viewport.slot() == 3 {
+                Some(&mut self.viewport)
+            } else {
+                self.view_grid.hidden[3].as_mut()
+            };
+            if let Some(pane) = pane
+                && !pane.locked
+                && pane.standard_view() == Some(before)
+            {
+                pane.set_view(View::Standard(after));
+            }
+        }
+        if !new_panes.clone().any(|slot| slot == self.viewport.slot()) {
+            self.activate_pane(MAIN);
+        }
+        self.viewport.cancel_navigation();
+        self.view_grid.pointer = None;
+        self.view_grid.dragging = None;
+        self.view_grid.expanded = None;
+        self.view_grid.layout = layout;
+        self.view_grid.lines = layout.defaults();
+    }
+
+    pub(super) fn sync_view_geometry(&mut self) {
+        for pane in self.view_grid.hidden.iter_mut().flatten() {
+            pane.sync_geometry(&self.viewport);
+        }
+    }
+
+    pub(super) fn has_multiple_views(&self) -> bool {
+        self.view_grid.layout != ViewLayout::Single
+    }
+
+    pub(super) fn cancel_divider_drag(&mut self) -> bool {
+        if let Some(drag) = self.view_grid.dragging.take() {
+            self.view_grid.lines = drag.original;
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn expand_active_view(&mut self) {
+        self.cancel_divider_drag();
+        self.viewport.cancel_navigation();
+        self.view_grid.pointer = None;
+        self.view_grid.expanded = if self.view_grid.expanded.is_some() {
+            None
+        } else {
+            Some(self.viewport.slot())
+        };
+    }
+
+    pub(super) fn view_expanded(&self) -> bool {
+        self.view_grid.expanded.is_some()
+    }
+
+    pub(super) fn view_layout_button(&mut self, ui: &mut Ui) {
+        let label = self.t("Views", "视口");
+        let layout = self.view_grid.layout;
+        let response = ui
+            .add_enabled_ui(self.session.is_some() && !self.busy, |ui| {
+                ui.spacing_mut().button_padding = Vec2::new(11.0, 6.0);
+                let (icon, response) =
+                    ui.allocate_exact_size(Vec2::new(31.0, 34.0), Sense::click());
+                layout_icon(ui, icon.center(), layout);
+                response.union(
+                    ui.add(
+                        egui::Button::new(RichText::new(format!("{label}  ⌄")).size(16.0))
+                            .frame_when_inactive(false),
+                    ),
+                )
+            })
+            .inner;
+        egui::Popup::menu(&response).show(|ui| {
+            ui.label(
+                RichText::new(self.t("View layout", "视口布局"))
+                    .size(17.0)
+                    .strong(),
+            );
+            ui.add_space(7.0);
+            egui::Grid::new("view_layouts")
+                .spacing(Vec2::new(8.0, 4.0))
+                .show(ui, |ui| {
+                    for row in 0..4 {
+                        for index in [row, row + 4] {
+                            let Some(choice) = ViewLayout::ALL
+                                .get(index)
+                                .copied()
+                                .filter(|choice| choice.supported())
+                            else {
+                                continue;
+                            };
+                            let (rect, response) =
+                                ui.allocate_exact_size(Vec2::new(131.0, 38.0), Sense::click());
+                            let title = choice.label(self);
+                            response.widget_info(|| {
+                                egui::WidgetInfo::selected(
+                                    egui::WidgetType::SelectableLabel,
+                                    true,
+                                    layout == choice,
+                                    title,
+                                )
+                            });
+                            if layout == choice {
+                                chrome::accent(ui.painter(), rect);
+                            } else if response.hovered() {
+                                ui.painter().rect_filled(rect, 0.0, LINE);
+                            }
+                            layout_icon(ui, Pos2::new(rect.left() + 22.0, rect.center().y), choice);
+                            ui.painter().text(
+                                Pos2::new(rect.left() + 46.0, rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                title,
+                                egui::FontId::proportional(14.0),
+                                chrome::INK,
+                            );
+                            if response.clicked() {
+                                if layout != choice {
+                                    self.set_view_layout(choice, true);
+                                    self.view_grid.preserve_original = false;
+                                    self.set_dirty(true);
+                                }
+                                ui.close();
+                            }
+                        }
+                        ui.end_row();
+                    }
+                });
+            ui.separator();
+            if ui
+                .add_enabled(
+                    self.enabled(Action::ExpandView, ui.ctx()),
+                    egui::Button::new(Action::ExpandView.label(self)),
+                )
+                .on_hover_text(self.shortcuts.label(Action::ExpandView, ui.ctx()))
+                .clicked()
+            {
+                self.run(ui.ctx(), Action::ExpandView);
+                ui.close();
+            }
+        });
+    }
+
+    fn show_dividers(&mut self, ui: &mut Ui, bounds: Rect, bars: Vec<Divider>) {
+        let (press, position, released, focused) = ui.input(|input| {
+            let event_position = |pressed| {
+                input.events.iter().rev().find_map(|event| match event {
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: down,
+                        ..
+                    } if *down == pressed => Some(*pos),
+                    _ => None,
+                })
+            };
+            (
+                event_position(true),
+                event_position(false).or(input.pointer.latest_pos()),
+                !input.pointer.primary_down(),
+                input.focused,
+            )
+        });
+        let can_start = self.view_grid.pointer.is_none()
+            && !self.busy
+            && !self.document_modal()
+            && !self.delivery.modal()
+            && self.confirm.is_none()
+            && !self.tools_open
+            && self.dialog.is_none()
+            && !egui::Popup::is_any_open(ui.ctx());
+        let mut start = None;
+        for Divider { axis, rect } in bars.into_iter().rev() {
+            let response = ui.interact(
+                rect,
+                ui.id().with(("view_divider", axis_id(axis))),
+                Sense::drag(),
+            );
+            let cursor = match axis {
+                Axis::Columns => egui::CursorIcon::ResizeHorizontal,
+                Axis::Rows(_) => egui::CursorIcon::ResizeVertical,
+                Axis::Cross => egui::CursorIcon::Move,
+            };
+            if self.view_grid.pointer.is_none() && (response.hovered() || response.dragged()) {
+                ui.ctx().set_cursor_icon(cursor);
+            }
+            let moving = self
+                .view_grid
+                .dragging
+                .is_some_and(|drag| drag.axis == axis);
+            if !matches!(axis, Axis::Cross) || response.hovered() || moving {
+                ui.painter().rect_filled(
+                    rect,
+                    0.,
+                    if moving || response.hovered() {
+                        MUTED
+                    } else {
+                        LINE
+                    },
+                );
+            }
+            if can_start
+                && start.is_none()
+                && let Some(origin) = press.filter(|origin| rect.contains(*origin))
+                && ui.ctx().layer_id_at(origin) == Some(ui.layer_id())
+            {
+                start = Some(SplitDrag {
+                    axis,
+                    start: origin,
+                    original: self.view_grid.lines,
+                });
+            }
+        }
+        if self.view_grid.dragging.is_none() {
+            self.view_grid.dragging = start;
+        }
+        if let Some(drag) = self.view_grid.dragging {
+            if !focused || position.is_none() {
+                self.cancel_divider_drag();
+                return;
+            }
+            let delta = position.unwrap() - drag.start;
+            let mut lines = drag.original;
+            let moved = |original: f32, delta: f32, total: f32| {
+                let length = (total - GUTTER).max(1.0);
+                let min = (66.0 / length).min(0.5);
+                (original + delta / length).clamp(min, 1.0 - min)
+            };
+            if matches!(drag.axis, Axis::Columns | Axis::Cross) {
+                lines.columns = moved(lines.columns, delta.x, bounds.width());
+            }
+            match drag.axis {
+                Axis::Rows(index) => {
+                    lines.rows[index] = moved(lines.rows[index], delta.y, bounds.height())
+                }
+                Axis::Cross => {
+                    lines.rows = lines
+                        .rows
+                        .map(|ratio| moved(ratio, delta.y, bounds.height()))
+                }
+                _ => {}
+            }
+            if self.view_grid.lines != lines {
+                self.view_grid.lines = lines;
+                ui.ctx().request_repaint();
+            }
+            if released {
+                self.view_grid.dragging = None;
+                if lines != drag.original {
+                    self.set_dirty(true);
+                }
+            }
+        }
+    }
+
+    pub(super) fn model_panes(
+        &mut self,
+        ui: &mut Ui,
+        playback: Option<&CaptureSource>,
+    ) -> Option<ViewportCursor> {
+        let rect = ui.available_rect_before_wrap();
+        let (panes, bars) = arrange(
+            self.view_grid.layout,
+            self.view_grid.lines,
+            self.view_grid.expanded,
+            rect,
+        );
+        let (start, down, focused, hover) = ui.input(|input| {
+            let start = input.events.iter().find_map(|event| match event {
+                egui::Event::PointerButton {
+                    pos,
+                    button,
+                    pressed: true,
+                    ..
+                } if matches!(
+                    button,
+                    egui::PointerButton::Primary
+                        | egui::PointerButton::Secondary
+                        | egui::PointerButton::Middle
+                ) =>
+                {
+                    Some((*pos, *button))
+                }
+                _ => None,
+            });
+            (
+                start,
+                self.view_grid
+                    .pointer
+                    .is_some_and(|(_, button)| input.pointer.button_down(button)),
+                input.focused,
+                input.pointer.hover_pos(),
+            )
+        });
+        if !focused || (self.view_grid.pointer.is_some() && hover.is_none()) {
+            self.view_grid.pointer = None;
+            if !self.busy {
+                self.cancel_transform();
+            }
+        }
+        let blocked = self.document_modal()
+            || self.delivery.modal()
+            || self.confirm.is_some()
+            || self.tools_open
+            || self.dialog.is_some()
+            || self.scene_transition_active();
+        let on_pane = |position: Pos2| {
+            panes
+                .iter()
+                .position(|pane| pane.is_some_and(|pane| pane.contains(position)))
+        };
+        if self.view_grid.pointer.is_none()
+            && !blocked
+            && self.view_grid.dragging.is_none()
+            && !egui::Popup::is_any_open(ui.ctx())
+            && let Some((point, button)) = start
+            && !bars.iter().any(|bar| bar.rect.contains(point))
+            && ui.ctx().layer_id_at(point) == Some(ui.layer_id())
+            && let Some(slot) = on_pane(point)
+        {
+            self.activate_pane(slot);
+            self.view_grid.pointer = Some((slot, button));
+        }
+        let active = self.viewport.slot();
+        let owner = self.view_grid.pointer.map(|(slot, _)| slot);
+        let pointing = owner.or_else(|| hover.and_then(on_pane));
+        let lock = self.viewport.axis_lock;
+        let mut input: Option<(usize, ViewportResponse)> = None;
+        let mut cursor = None;
+        // Resolve the pointer's transform once. Every pane paints that matrix in the same frame.
+        let slots = pointing
+            .into_iter()
+            .chain((0..panes.len()).filter(|slot| Some(*slot) != pointing));
+        for slot in slots {
+            let Some(pane) = panes[slot] else {
+                continue;
+            };
+            self.swap_pane(slot);
+            self.viewport.axis_lock = lock;
+            let mut view_ui = ui.new_child(
+                UiBuilder::new()
+                    .id_salt(("model_pane", slot))
+                    .max_rect(pane)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            view_ui.set_clip_rect(pane.intersect(ui.clip_rect()));
+            if slot == active
+                && let Some(source) = playback
+            {
+                self.viewport.show_capture_source(&mut view_ui, source);
+                continue;
+            }
+            let interactive =
+                !blocked && self.view_grid.dragging.is_none() && pointing == Some(slot);
+            let response = self.render_model_pane(&mut view_ui, interactive, owner == Some(slot));
+            if response.cursor.is_some() {
+                cursor = response.cursor;
+            }
+            if interactive {
+                input = Some((slot, response));
+            }
+        }
+        self.swap_pane(active);
+        self.show_dividers(ui, rect, bars);
+        let release = self
+            .view_grid
+            .pointer
+            .is_some_and(|(_, button)| ui.input(|i| i.pointer.button_released(button)));
+        if release || (start.is_none() && !down) {
+            self.view_grid.pointer = None;
+        }
+        if self.has_multiple_views() {
+            for (slot, pane) in panes.into_iter().enumerate() {
+                if let Some(rect) = pane {
+                    self.view_chip(ui, slot, rect);
+                }
+            }
+        }
+        if let Some((slot, mut response)) = input {
+            if slot == self.viewport.slot() {
+                if let Some(context) = response.context.take() {
+                    self.viewport_menu(&context, response.context_target.take());
+                }
+                self.accept_viewport(ui.ctx(), response);
+            } else {
+                // A hover updates the typed value and preview without changing the camera target of commands.
+                response.clicked = false;
+                response.box_hits = None;
+                response.erase_ids.clear();
+                self.accept_viewport(ui.ctx(), response);
+            }
+        } else if self.tool == Tool::Bevel {
+            self.bevel.clear_hover();
+        }
+        cursor
+    }
+
+    fn render_model_pane(
+        &mut self,
+        ui: &mut Ui,
+        interactive: bool,
+        owns_pointer: bool,
+    ) -> ViewportResponse {
+        let tool = if !interactive {
+            ViewportTool::Select
+        } else if self.busy {
+            match self.tool {
+                Tool::Orbit => ViewportTool::Orbit,
+                Tool::Pan => ViewportTool::Pan,
+                Tool::Zoom => ViewportTool::Zoom,
+                Tool::ZoomWindow => ViewportTool::ZoomWindow,
+                _ => ViewportTool::Select,
+            }
+        } else if self.tool == Tool::Bevel {
+            self.bevel.viewport_tool()
+        } else if let Some(tool) = self.annotation_viewport_tool() {
+            tool
+        } else if self.paste_pending || self.component_placement_active() {
+            ViewportTool::GuidePoint
+        } else {
+            Self::view_tool(
+                self.tool,
+                &self.gesture,
+                self.radial_sides(),
+                self.alternate_mode,
+                self.scale_uniform,
+            )
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let tool = if interactive {
+            self.terrain_viewport_tool().unwrap_or(tool)
+        } else {
+            tool
+        };
+        let selection = match (&self.gesture, self.busy) {
+            (super::Gesture::Move { ids, .. } | super::Gesture::Rotate { ids, .. }, false) => {
+                ids.as_slice()
+            }
+            _ => &self.selected,
+        };
+        let copy = self.alternate_mode || ui.input(|i| i.modifiers.ctrl);
+        let response = self.viewport.show_pane(
+            ui,
+            selection,
+            tool,
+            interactive,
+            owns_pointer,
+            &mut self.transform_preview,
+            copy,
+        );
+        if interactive {
+            self.paint_component_preview(ui, &response);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.draw_terrain_route(ui, &response);
+        response
+    }
+
+    fn view_chip(&mut self, ui: &mut Ui, slot: usize, rect: Rect) {
+        let active = slot == self.viewport.slot();
+        let pane = if active {
+            &self.viewport
+        } else {
+            self.view_grid.hidden[slot].as_ref().unwrap()
+        };
+        let camera = pane.standard_view();
+        let action = camera.map_or(
+            if pane.perspective() {
+                Action::Perspective
+            } else {
+                Action::Parallel
+            },
+            Action::Standard,
+        );
+        let label = camera.map_or_else(
+            || {
+                self.t(
+                    if pane.perspective() {
+                        "Perspective"
+                    } else {
+                        "Parallel"
+                    },
+                    if pane.perspective() {
+                        "透视"
+                    } else {
+                        "平行"
+                    },
+                )
+            },
+            |side| {
+                let (_, en, zh, _) = side.properties();
+                self.t(en, zh)
+            },
+        );
+        let label = if pane.locked {
+            format!("{label} · {}", self.t("Locked", "已锁定"))
+        } else {
+            label.to_owned()
+        };
+        let mut chip = ui.new_child(UiBuilder::new().id_salt(("view_chip", slot)).max_rect(
+            Rect::from_min_size(
+                rect.min + Vec2::new(12.0, 12.0),
+                Vec2::new((rect.width() - 24.0).max(1.0), 34.0),
+            ),
+        ));
+        chip.set_clip_rect(rect.intersect(ui.clip_rect()));
+        let response = chip.add_enabled(
+            !self.busy,
+            egui::Button::new(RichText::new(format!("{label}  ⌄")).size(16.0))
+                .min_size(Vec2::new(68.0, 34.0))
+                .wrap_mode(egui::TextWrapMode::Extend)
+                .fill(if active { chrome::ACTIVE } else { PANEL }),
+        );
+        if active {
+            chip.painter().vline(
+                response.rect.left(),
+                response.rect.y_range(),
+                Stroke::new(2.0_f32, MARKER),
+            );
+        }
+        if response.clicked() {
+            self.activate_pane(slot);
+        }
+        egui::Popup::menu(&response).show(|menu| {
+            for option in [Action::Perspective, Action::Parallel]
+                .into_iter()
+                .chain(CubeFace::ALL.into_iter().map(Action::Standard))
+            {
+                if menu
+                    .add_enabled(
+                        self.enabled(option, menu.ctx()),
+                        egui::Button::new(option.label(self)).selected(option == action),
+                    )
+                    .clicked()
+                {
+                    self.run(menu.ctx(), option);
+                    menu.close();
+                }
+            }
+            menu.separator();
+            menu.menu_button(self.t("Face style", "面样式"), |menu| {
+                for (style, en, zh) in [
+                    (FaceMode::Textures, "Shaded with textures", "纹理着色"),
+                    (FaceMode::Shaded, "Shaded", "着色"),
+                    (FaceMode::HiddenLine, "Hidden line", "隐藏线"),
+                    (FaceMode::Monochrome, "Monochrome", "单色"),
+                    (FaceMode::Wireframe, "Wireframe", "线框"),
+                ] {
+                    if menu
+                        .selectable_label(self.viewport.face_mode() == style, self.t(en, zh))
+                        .clicked()
+                    {
+                        self.edit(
+                            menu.ctx(),
+                            json!({"op":"appearance_set", "style":{"face_mode":style}}),
+                        );
+                        menu.close();
+                    }
+                }
+            });
+            for option in [Action::LockView, Action::ExpandView] {
+                let button = egui::Button::new(option.label(self))
+                    .selected(option == Action::LockView && self.viewport.locked);
+                if menu
+                    .add_enabled(self.enabled(option, menu.ctx()), button)
+                    .on_hover_text(self.shortcuts.label(option, menu.ctx()))
+                    .clicked()
+                {
+                    self.run(menu.ctx(), option);
+                    menu.close();
+                }
+            }
+        });
+    }
+}
+
+fn axis_id(axis: Axis) -> usize {
+    match axis {
+        Axis::Columns => 0,
+        Axis::Rows(index) => index + 1,
+        Axis::Cross => 3,
+    }
+}
+
+fn layout_icon(ui: &Ui, center: Pos2, layout: ViewLayout) {
+    let rect = Rect::from_center_size(center, Vec2::new(23.0, 16.0));
+    let stroke = Stroke::new(1.1_f32, chrome::INK);
+    ui.painter()
+        .rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
+    let columns = layout.columns();
+    let x = rect.left() + rect.width() * layout.defaults().columns;
+    if columns.len() == 2 {
+        ui.painter().vline(x, rect.y_range(), stroke);
+    }
+    for (column, cells) in columns.iter().enumerate() {
+        if cells.len() == 2 {
+            let edges = if columns.len() == 1 {
+                rect.x_range()
+            } else if column == 0 {
+                egui::Rangef::new(rect.left(), x)
+            } else {
+                egui::Rangef::new(x, rect.right())
+            };
+            ui.painter().hline(edges, rect.center().y, stroke);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_preserves_slot_geometry_and_restores_hidden_panes() {
+        let canvas = Rect::from_min_size(Pos2::new(140., 173.), Vec2::new(1000., 660.));
+        let lines = Lines {
+            columns: 0.61,
+            rows: [0.40, 0.58],
+        };
+        let (split, _) = arrange(ViewLayout::Two, lines, None, canvas);
+        assert_eq!(split[MAIN].unwrap().min, canvas.min);
+        assert!(split[0].unwrap().left() > split[MAIN].unwrap().right());
+        let (four, dividers) = arrange(ViewLayout::Four, lines, None, canvas);
+        assert_eq!(dividers.len(), 3);
+        assert!(four[0].unwrap().height() < four[MAIN].unwrap().height());
+        let (expanded, handles) = arrange(ViewLayout::Four, lines, Some(2), canvas);
+        assert_eq!(expanded, [None, None, Some(canvas), None]);
+        assert!(handles.is_empty());
+        assert_eq!(arrange(ViewLayout::Four, lines, None, canvas).0, four);
+    }
+}

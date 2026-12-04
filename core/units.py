@@ -346,7 +346,7 @@ def unit_setting(key: str, settings: dict | None = None):
 NEW_DOCUMENT_KEY = "units/new_document"
 
 
-def new_document_units() -> dict:
+def new_document_units(store=None) -> dict:
     """The units a new, empty document starts with: the ones the user last
     chose «for new documents» in Preferences, or metres. Opening a file never
     reads this — a document keeps its own units (an old .igz without them is
@@ -355,17 +355,17 @@ def new_document_units() -> dict:
 
     from PySide6.QtCore import QSettings
     try:
-        raw = QSettings().value(NEW_DOCUMENT_KEY)
+        raw = (QSettings() if store is None else store).value(NEW_DOCUMENT_KEY)
         return model_units_of({"units": json.loads(raw)} if raw else {})
     except (TypeError, ValueError):
         return dict(DEFAULT_MODEL_UNITS)
 
 
-def remember_new_document_units(units: dict) -> None:
+def remember_new_document_units(units: dict, store=None) -> None:
     import json
 
     from PySide6.QtCore import QSettings
-    st = QSettings()
+    st = QSettings() if store is None else store
     st.setValue(NEW_DOCUMENT_KEY, json.dumps(model_units_of({"units": units})))
     st.sync()
 
@@ -1065,3 +1065,17 @@ def display_step(unit: str | None = None, decimals: int | None = None) -> float:
     if u in ("in-frac", "ft-in-frac"):
         return IN_M / _FRAC_DENOMS.get(max(0, min(4, n)), 16)
     return 10.0 ** -max(0, n) * _bare_factor("length", u)
+
+
+def length_format(settings: dict) -> dict:
+    """Wire metadata for the workbench's live viewport measurements."""
+    code = settings["length"]
+    precision = settings["precision"]
+    inches = code in ("in-frac", "ft-in", "ft-in-frac")
+    factor = IN_M if inches else UNITS[code].factor
+    return {
+        "code": code, "precision": precision, "factor": factor,
+        "symbol": '"' if inches else UNITS[code].symbol,
+        "decimal": unit_setting("decimal", settings),
+        "denominator": _FRAC_DENOMS[min(4, precision)] if code.endswith("-frac") else None,
+    }

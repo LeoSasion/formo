@@ -62,9 +62,12 @@ def test_a_mirrored_placement_draws_instanced_with_its_front_colour():
             _app.processEvents()
         img = vp.grabFramebuffer()
         lotes = getattr(vp, "_frame_instanced", {}) or {}
-        assert any(k[2] for k in lotes), "the mirrored placement is instanced"
-        assert not any(id(g) in getattr(vp, "_inst_chunks", {}) for g in sc.groups), \
-            "and no placement was baked to world coordinates"
+        if vp._gl_compat:
+            assert not lotes, "GL 3.0 draws the placements without instancing"
+        else:
+            assert any(k[2] for k in lotes), "the mirrored placement is instanced"
+            assert not any(id(g) in getattr(vp, "_inst_chunks", {}) for g in sc.groups), \
+                "and no placement was baked to world coordinates"
         dpr = img.width() / max(vp.width(), 1)
         for x in (-2.0, 2.0):
             px = vp._world_to_pixel(V(x, 0.5, 0))     # off the red axis

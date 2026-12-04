@@ -208,15 +208,24 @@ class SavedView:
                     obj.visible = bool(self.georef[key])
         if self.shadows is not None and getattr(scene, "shadows", None) is not None:
             apply_shadow_state(scene, self.shadows)
-        if self.hidden_objects is not None:
-            hidden = set(self.hidden_objects)
-            for uid, g in scene.groups_by_uid().items():
-                g.hidden = uid in hidden
+        self.apply_hidden_objects(scene)
         if self.hidden_shown is not None:
             scene.show_hidden_objects = bool(self.hidden_shown.get("objects"))
             scene.show_hidden_geometry = bool(self.hidden_shown.get("geometry"))
         from core.modeling_style import apply_modeling_visibility
         apply_modeling_visibility(scene)
+
+    def apply_hidden_objects(self, scene) -> bool:
+        if self.hidden_objects is None:
+            return False
+        hidden = set(self.hidden_objects)
+        changed = False
+        for uid, group in scene.groups_by_uid().items():
+            should_hide = uid in hidden
+            if group.hidden != should_hide:
+                group.hidden = should_hide
+                changed = True
+        return changed
 
     # ---- Serialisation (.igz) ------------------------------------------------
     def to_dict(self) -> dict:

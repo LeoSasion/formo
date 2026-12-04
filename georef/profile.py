@@ -162,6 +162,7 @@ VERTICAL_NOTES = {
     "odm": ("photogrammetric survey (ODM); WGS84 ellipsoidal heights unless "
             "the processing used ground control points"),
     "dem": "global DEM (SRTM-derived, orthometric)",
+    "survey": "survey elevations in the vertical reference of the source CSV",
     "local": "local reference: heights are relative, not absolute",
 }
 

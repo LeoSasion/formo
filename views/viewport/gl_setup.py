@@ -8,9 +8,12 @@ from typing import Optional
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QOpenGLFunctions, QPainter, QVector3D
 from PySide6.QtOpenGL import (QOpenGLBuffer, QOpenGLFramebufferObject,
-                              QOpenGLFramebufferObjectFormat, QOpenGLShader,
+                              QOpenGLFramebufferObjectFormat,
                               QOpenGLShaderProgram, QOpenGLTexture,
                               QOpenGLVertexArrayObject)
+from core.glinfo import (FULL_RENDER_GL, meets_gl_requirement, parse_gl_version,
+                        read_gl_info)
+from views.gl_shaders import compile_program
 from views.viewport._support import (GL_FLOAT, GL_DEPTH_TEST, _MAX_CUT_PLANES,
                                      GL_BLEND, GL_LEQUAL, SHADER_DIR,
                                      _SHARED_BAKES, _decoded_texture,
@@ -34,9 +37,16 @@ class GLSetupMixin:
         # for Help ▸ About, written to the log folder, and announced to the
         # main window so a CPU-drawn viewport says so before anyone wonders
         # why orbiting crawls (a Windows box without a working driver).
-        from core.glinfo import meets_gl_requirement, read_gl_info, write_gl_report
+        from core.glinfo import write_gl_report
         self.gl_info = read_gl_info(self._gl)
-        self.gl_info["supported"] = meets_gl_requirement(self.gl_info["version"])
+        version = self.gl_info["version"]
+        actual = parse_gl_version(version)
+        compatible = actual is not None and actual < FULL_RENDER_GL
+        if compatible != getattr(self, "_gl_compat", compatible):
+            self.reset_document_caches()
+            self._static_groups_memo = None
+        self._gl_compat = compatible
+        self.gl_info["supported"] = meets_gl_requirement(version)
         from PySide6.QtCore import QCoreApplication
         from PySide6.QtGui import QGuiApplication
         self.gl_info["platform"] = QGuiApplication.platformName()
@@ -46,14 +56,14 @@ class GLSetupMixin:
         write_gl_report(self.gl_info)
         self.glReady.emit(self.gl_info)
         # Every pixel of the view is drawn (paintGL clears with an opaque
-        # background, even below GL 3.3), so nothing under it needs painting.
+        # background, even below GL 3.0), so nothing under it needs painting.
         # Without this, any status text redrawn in the same frame as the view
         # merged into one dirty rectangle with it and the window painted its
         # whole background under the view again — ~765 px tall instead of
         # the bar's 34, in one frame of six of a Line in the Plaza (19-11).
         self.setAttribute(Qt.WA_OpaquePaintEvent, True)
         if not self.gl_info["supported"]:
-            # Below GL 3.3 the shaders cannot compile (issue #751). Make no
+            # Below GL 3.0 the shaders cannot compile. Make no
             # GL object on this context, so none is freed on it at exit
             # either; paintGL only clears, and the main window explains.
             self._program = None              # a previous context's, if any
@@ -428,29 +438,10 @@ class GLSetupMixin:
 
     # ---- Setup helpers ------------------------------------------------------
     def _compile_program(self) -> QOpenGLShaderProgram:
-        prog = QOpenGLShaderProgram(self)
-        ok_v = prog.addShaderFromSourceFile(
-            QOpenGLShader.Vertex, str(SHADER_DIR / "basic.vert")
-        )
-        ok_f = prog.addShaderFromSourceFile(
-            QOpenGLShader.Fragment, str(SHADER_DIR / "basic.frag")
-        )
-        if not (ok_v and ok_f and prog.link()):
-            raise RuntimeError("shader compile/link failed:\n" + prog.log())
-        return prog
+        return compile_program(self, SHADER_DIR, "basic.vert", "basic.frag")
 
     def _compile_depth_program(self) -> QOpenGLShaderProgram:
-        prog = QOpenGLShaderProgram(self)
-        ok_v = prog.addShaderFromSourceFile(
-            QOpenGLShader.Vertex, str(SHADER_DIR / "depth.vert")
-        )
-        ok_f = prog.addShaderFromSourceFile(
-            QOpenGLShader.Fragment, str(SHADER_DIR / "depth.frag")
-        )
-        if not (ok_v and ok_f and prog.link()):
-            raise RuntimeError(
-                "depth shader compile/link failed:\n" + prog.log())
-        return prog
+        return compile_program(self, SHADER_DIR, "depth.vert", "depth.frag")
 
     def _upload_static(self, data: array):
         vao = QOpenGLVertexArrayObject(self)

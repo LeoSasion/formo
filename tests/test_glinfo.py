@@ -66,13 +66,11 @@ def test_the_version_number_is_read_from_the_vendor_text():
     assert parse_gl_version("unknown") is None
 
 
-def test_only_desktop_gl_3_3_or_newer_can_compile_the_shaders():
-    # Issue #751: Qt fell back to opengl32sw.dll, whose llvmpipe gave a
-    # 3.0 context, and every #version 330 core shader failed.
-    assert not meets_gl_requirement("3.0 Mesa 11.2.2")
+def test_only_desktop_gl_3_0_or_newer_can_compile_the_shaders():
+    assert meets_gl_requirement("3.0 Mesa 11.2.2")
     assert not meets_gl_requirement("2.1 Mesa 23.2.1")
     assert not meets_gl_requirement("1.1.0")             # GDI Generic
-    assert not meets_gl_requirement("3.2.0 NVIDIA 340.108")
+    assert meets_gl_requirement("3.2.0 NVIDIA 340.108")
     assert meets_gl_requirement("3.3.0 NVIDIA 552.44")
     assert meets_gl_requirement("4.6.0 NVIDIA 552.44")
     assert meets_gl_requirement("4.1 INTEL-20.5.17")

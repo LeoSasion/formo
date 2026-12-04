@@ -263,11 +263,12 @@ def normalize_extension_source(kind: str, location: str,
     raise ExtensionManagerError("Unknown extension source type.")
 
 
-def load_extension_sources() -> list[dict[str, str]]:
+def load_extension_sources(settings=None) -> list[dict[str, str]]:
     """Read custom sources from the user's application settings."""
     from PySide6.QtCore import QSettings
 
-    raw = QSettings().value(_EXTENSION_SOURCES_KEY, "[]", type=str)
+    settings = settings if settings is not None else QSettings()
+    raw = settings.value(_EXTENSION_SOURCES_KEY, "[]", type=str)
     try:
         entries = json.loads(raw)
     except (TypeError, ValueError):
@@ -291,7 +292,7 @@ def load_extension_sources() -> list[dict[str, str]]:
     return sources
 
 
-def save_extension_sources(sources: Iterable[dict[str, str]]) -> None:
+def save_extension_sources(sources: Iterable[dict[str, str]], settings=None) -> None:
     """Persist user-added sources without accepting arbitrary settings data."""
     from PySide6.QtCore import QSettings
 
@@ -305,8 +306,8 @@ def save_extension_sources(sources: Iterable[dict[str, str]]) -> None:
             continue
         if source not in normalized:
             normalized.append(source)
-    QSettings().setValue(_EXTENSION_SOURCES_KEY,
-                         json.dumps(normalized, ensure_ascii=False))
+    settings = settings if settings is not None else QSettings()
+    settings.setValue(_EXTENSION_SOURCES_KEY, json.dumps(normalized, ensure_ascii=False))
 
 
 def _local_extension(path: Path, source_name: str) -> Extension:

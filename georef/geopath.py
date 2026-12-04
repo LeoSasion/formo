@@ -24,7 +24,8 @@ class GeoPath:
     """An ordered polyline of local-metre nodes (a road, boundary, alignment)."""
 
     def __init__(self, points, closed: bool = False, name: str = "",
-                 surface: str | None = None) -> None:
+                 surface: str | None = None, *, uid: str | None = None,
+                 terrain_uid: str | None = None) -> None:
         self.points: list[QVector3D] = [QVector3D(p) for p in points]
         self.closed = bool(closed)
         self.name = name
@@ -33,6 +34,8 @@ class GeoPath:
         # closed polygon. ``_surface_tris`` caches the built 3D triangles (not
         # serialised) — recomputed from the DEM when nodes move.
         self.surface = surface
+        self.uid = uid if isinstance(uid, str) else None
+        self.terrain_uid = terrain_uid if isinstance(terrain_uid, str) else None
         self._surface_tris = None
 
     # ---- Geometry -----------------------------------------------------------
@@ -89,6 +92,10 @@ class GeoPath:
             entry["name"] = self.name
         if self.surface:
             entry["surface"] = self.surface
+        if self.uid:
+            entry["uid"] = self.uid
+        if self.terrain_uid:
+            entry["terrain_uid"] = self.terrain_uid
         return entry
 
     @classmethod
@@ -96,4 +103,5 @@ class GeoPath:
         return cls([QVector3D(*p) for p in data.get("points", [])],
                    closed=data.get("closed", False),
                    name=data.get("name", ""),
-                   surface=data.get("surface"))
+                   surface=data.get("surface"),
+                   uid=data.get("uid"), terrain_uid=data.get("terrain_uid"))

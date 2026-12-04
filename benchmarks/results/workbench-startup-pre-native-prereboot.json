@@ -1,0 +1,440 @@
+{
+  "variant": "pre",
+  "client": "native",
+  "gpu_luid": "00000000_B1556BD1",
+  "gpu_name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+  "phases": {
+    "blank_idle": {
+      "processes": [
+        {
+          "pid": 4772,
+          "working_set": 123019264,
+          "private_bytes": 244912128,
+          "committed_va": {
+            "other": 0,
+            "private": 211304448,
+            "mapped": 27631616,
+            "image": 315863040
+          },
+          "reserved_va": {
+            "other": 0,
+            "private": 5510750208,
+            "mapped": 32972800,
+            "image": 0
+          },
+          "resident_bytes": {
+            "all": {
+              "other": 0,
+              "private": 61595648,
+              "mapped": 3092480,
+              "image": 58298368
+            },
+            "shareable": {
+              "other": 0,
+              "private": 8192,
+              "mapped": 3092480,
+              "image": 54673408
+            },
+            "shared_now": {
+              "other": 0,
+              "private": 8192,
+              "mapped": 1368064,
+              "image": 29491200
+            },
+            "unshareable": {
+              "other": 0,
+              "private": 61587456,
+              "mapped": 0,
+              "image": 3624960
+            }
+          },
+          "unmatched_pages": 0,
+          "top_named_image_mapped_resident": {
+            "formo_workbench.exe": 21602304,
+            "nvwgf2umx.dll": 10866688,
+            "nvgpucomp64.dll": 3706880,
+            "D3DCompiler_47.dll": 2457600,
+            "c1f8a91d801336b7.nvph": 1650688,
+            "ntdll.dll": 1462272,
+            "combase.dll": 1331200,
+            "D3D12Core.dll": 1220608,
+            "d3d10warp.dll": 1134592,
+            "KernelBase.dll": 860160,
+            "dxilconv.dll": 847872,
+            "locale.nls": 700416
+          },
+          "probe_ms": 15.51,
+          "exe": "formo_workbench.exe",
+          "role": "native"
+        },
+        {
+          "pid": 14836,
+          "working_set": 13369344,
+          "private_bytes": 7168000,
+          "committed_va": {
+            "other": 0,
+            "private": 5980160,
+            "mapped": 99291136,
+            "image": 33525760
+          },
+          "reserved_va": {
+            "other": 0,
+            "private": 4340948992,
+            "mapped": 2198991814656,
+            "image": 0
+          },
+          "resident_bytes": {
+            "all": {
+              "other": 0,
+              "private": 5816320,
+              "mapped": 991232,
+              "image": 6524928
+            },
+            "shareable": {
+              "other": 0,
+              "private": 8192,
+              "mapped": 978944,
+              "image": 5877760
+            },
+            "shared_now": {
+              "other": 0,
+              "private": 8192,
+              "mapped": 892928,
+              "image": 5869568
+            },
+            "unshareable": {
+              "other": 0,
+              "private": 5808128,
+              "mapped": 12288,
+              "image": 647168
+            }
+          },
+          "unmatched_pages": 0,
+          "top_named_image_mapped_resident": {
+            "ntdll.dll": 1462272,
+            "KernelBase.dll": 708608,
+            "gdi32full.dll": 360448,
+            "conhost.exe": 335872,
+            "user32.dll": 315392,
+            "combase.dll": 311296,
+            "shell32.dll": 303104,
+            "ucrtbase.dll": 290816,
+            "uxtheme.dll": 262144,
+            "kernel32.dll": 245760,
+            "msvcrt.dll": 237568,
+            "comctl32.dll": 200704
+          },
+          "probe_ms": 3.04,
+          "exe": "conhost.exe",
+          "role": "conhost.exe"
+        }
+      ],
+      "root_pid": 4772,
+      "gpu_pids": [
+        4772
+      ],
+      "server_pid": 13840,
+      "server": {
+        "pid": 13840,
+        "working_set": 3457024,
+        "private_bytes": 929792,
+        "committed_va": {
+          "other": 0,
+          "private": 516096,
+          "mapped": 1290240,
+          "image": 8220672
+        },
+        "reserved_va": {
+          "other": 0,
+          "private": 4336295936,
+          "mapped": 1028096,
+          "image": 0
+        },
+        "resident_bytes": {
+          "all": {
+            "other": 0,
+            "private": 458752,
+            "mapped": 262144,
+            "image": 2703360
+          },
+          "shareable": {
+            "other": 0,
+            "private": 4096,
+            "mapped": 262144,
+            "image": 2506752
+          },
+          "shared_now": {
+            "other": 0,
+            "private": 4096,
+            "mapped": 262144,
+            "image": 2506752
+          },
+          "unshareable": {
+            "other": 0,
+            "private": 454656,
+            "mapped": 0,
+            "image": 196608
+          }
+        },
+        "unmatched_pages": 0,
+        "top_named_image_mapped_resident": {
+          "ntdll.dll": 1462272,
+          "KernelBase.dll": 622592,
+          "kernel32.dll": 258048,
+          "python.exe": 114688,
+          "sechost.dll": 110592,
+          "rpcrt4.dll": 81920,
+          "locale.nls": 73728,
+          "bcrypt.dll": 53248
+        },
+        "probe_ms": 1.23
+      },
+      "wddm": [
+        {
+          "pid": 4772,
+          "local": {
+            "status": 0,
+            "bytes": 350724096
+          },
+          "nonlocal": {
+            "status": 0,
+            "bytes": 112377856
+          }
+        }
+      ]
+    },
+    "loaded_idle": {
+      "processes": [
+        {
+          "pid": 4772,
+          "working_set": 123101184,
+          "private_bytes": 245960704,
+          "committed_va": {
+            "other": 0,
+            "private": 212353024,
+            "mapped": 27631616,
+            "image": 315863040
+          },
+          "reserved_va": {
+            "other": 0,
+            "private": 5510750208,
+            "mapped": 32972800,
+            "image": 0
+          },
+          "resident_bytes": {
+            "all": {
+              "other": 0,
+              "private": 61603840,
+              "mapped": 3092480,
+              "image": 58372096
+            },
+            "shareable": {
+              "other": 0,
+              "private": 8192,
+              "mapped": 3092480,
+              "image": 54747136
+            },
+            "shared_now": {
+              "other": 0,
+              "private": 8192,
+              "mapped": 1368064,
+              "image": 29503488
+            },
+            "unshareable": {
+              "other": 0,
+              "private": 61595648,
+              "mapped": 0,
+              "image": 3624960
+            }
+          },
+          "unmatched_pages": 0,
+          "top_named_image_mapped_resident": {
+            "formo_workbench.exe": 21663744,
+            "nvwgf2umx.dll": 10866688,
+            "nvgpucomp64.dll": 3706880,
+            "D3DCompiler_47.dll": 2457600,
+            "c1f8a91d801336b7.nvph": 1650688,
+            "ntdll.dll": 1462272,
+            "combase.dll": 1331200,
+            "D3D12Core.dll": 1220608,
+            "d3d10warp.dll": 1134592,
+            "KernelBase.dll": 860160,
+            "dxilconv.dll": 847872,
+            "locale.nls": 700416
+          },
+          "probe_ms": 11.18,
+          "exe": "formo_workbench.exe",
+          "role": "native"
+        },
+        {
+          "pid": 14836,
+          "working_set": 13369344,
+          "private_bytes": 7168000,
+          "committed_va": {
+            "other": 0,
+            "private": 5980160,
+            "mapped": 99291136,
+            "image": 33525760
+          },
+          "reserved_va": {
+            "other": 0,
+            "private": 4340948992,
+            "mapped": 2198991814656,
+            "image": 0
+          },
+          "resident_bytes": {
+            "all": {
+              "other": 0,
+              "private": 5816320,
+              "mapped": 991232,
+              "image": 6524928
+            },
+            "shareable": {
+              "other": 0,
+              "private": 8192,
+              "mapped": 978944,
+              "image": 5877760
+            },
+            "shared_now": {
+              "other": 0,
+              "private": 8192,
+              "mapped": 892928,
+              "image": 5869568
+            },
+            "unshareable": {
+              "other": 0,
+              "private": 5808128,
+              "mapped": 12288,
+              "image": 647168
+            }
+          },
+          "unmatched_pages": 0,
+          "top_named_image_mapped_resident": {
+            "ntdll.dll": 1462272,
+            "KernelBase.dll": 708608,
+            "gdi32full.dll": 360448,
+            "conhost.exe": 335872,
+            "user32.dll": 315392,
+            "combase.dll": 311296,
+            "shell32.dll": 303104,
+            "ucrtbase.dll": 290816,
+            "uxtheme.dll": 262144,
+            "kernel32.dll": 245760,
+            "msvcrt.dll": 237568,
+            "comctl32.dll": 200704
+          },
+          "probe_ms": 2.99,
+          "exe": "conhost.exe",
+          "role": "conhost.exe"
+        }
+      ],
+      "root_pid": 4772,
+      "gpu_pids": [
+        4772
+      ],
+      "server_pid": 13840,
+      "server": {
+        "pid": 13840,
+        "working_set": 3457024,
+        "private_bytes": 929792,
+        "committed_va": {
+          "other": 0,
+          "private": 516096,
+          "mapped": 1290240,
+          "image": 8220672
+        },
+        "reserved_va": {
+          "other": 0,
+          "private": 4336295936,
+          "mapped": 1028096,
+          "image": 0
+        },
+        "resident_bytes": {
+          "all": {
+            "other": 0,
+            "private": 458752,
+            "mapped": 262144,
+            "image": 2703360
+          },
+          "shareable": {
+            "other": 0,
+            "private": 4096,
+            "mapped": 262144,
+            "image": 2506752
+          },
+          "shared_now": {
+            "other": 0,
+            "private": 4096,
+            "mapped": 262144,
+            "image": 2506752
+          },
+          "unshareable": {
+            "other": 0,
+            "private": 454656,
+            "mapped": 0,
+            "image": 196608
+          }
+        },
+        "unmatched_pages": 0,
+        "top_named_image_mapped_resident": {
+          "ntdll.dll": 1462272,
+          "KernelBase.dll": 622592,
+          "kernel32.dll": 258048,
+          "python.exe": 114688,
+          "sechost.dll": 110592,
+          "rpcrt4.dll": 81920,
+          "locale.nls": 73728,
+          "bcrypt.dll": 53248
+        },
+        "probe_ms": 0.85
+      },
+      "wddm": [
+        {
+          "pid": 4772,
+          "local": {
+            "status": 0,
+            "bytes": 350724096
+          },
+          "nonlocal": {
+            "status": 0,
+            "bytes": 113426432
+          }
+        }
+      ]
+    }
+  },
+  "native_gpu_candidates": [
+    {
+      "backend": "Dx12",
+      "device": 11185,
+      "device_type": "DiscreteGpu",
+      "driver_info": "",
+      "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+      "presentable": true
+    },
+    {
+      "backend": "Dx12",
+      "device": 11185,
+      "device_type": "DiscreteGpu",
+      "driver_info": "",
+      "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+      "presentable": true
+    },
+    {
+      "backend": "Dx12",
+      "device": 11185,
+      "device_type": "DiscreteGpu",
+      "driver_info": "",
+      "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+      "presentable": true
+    },
+    {
+      "backend": "Dx12",
+      "device": 140,
+      "device_type": "Cpu",
+      "driver_info": "",
+      "name": "Microsoft Basic Render Driver",
+      "presentable": true
+    }
+  ]
+}
