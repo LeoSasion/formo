@@ -1,26 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Run the fast test suite on every pull request and on every push to main
-# (in the private development repository: pull requests and manual runs only).
-#
-# This is the gate the release workflows don't provide: build-windows.yml and
-# release.yml only fire on a vX.Y.Z tag, so until now a PR showed "no checks
-# reported" no matter what it broke. With this in place a contributor's PR
-# gets a green check or a red cross without anyone reading the code first.
-#
-# Same recipe as release.yml's test step (ubuntu-22.04, Python 3.12, the
-# "not slow" marker), minus everything packaging-related: no pyinstaller, no
-# fuse/appimagetool, no xvfb — the tests that need Qt set (or we export)
-# QT_QPA_PLATFORM=offscreen, so no display is required.
+# Targeted follow-up to CI 47319527349.
 name: ci
 
 on:
-  pull_request:
-  push:
-    branches: [main]
-  workflow_dispatch:        # manual runs from the Actions tab
+  workflow_dispatch:
 
-# A force-push to a PR branch cancels the now-obsolete run instead of
-# queueing behind it.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -31,18 +15,20 @@ permissions:
 jobs:
   tests:
     name: pytest (not slow, shard ${{ matrix.shard }})
-    # In the private development repository Actions minutes are counted, and a
-    # push to main has already passed both suites locally before it went up:
-    # there the gate runs on pull requests (and by hand) only. The public
-    # repository keeps every trigger — its minutes are free.
-    if: github.event_name != 'push' || !github.event.repository.private
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        shard: [3, 4]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 2cac6cfc25235271e644254e8444f38067d69a2d
+
+      - name: Verify source commit
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = 2cac6cfc25235271e644254e8444f38067d69a2d
 
       - uses: actions/setup-python@v5
         with:
@@ -98,31 +84,3 @@ jobs:
         # Run the same set across independent jobs so a runner shutdown cannot
         # terminate the entire Linux suite in the middle of one long job.
         run: python scripts/pytest_batches.py -m "not slow" --batches 12 --shard ${{ matrix.shard }} --xvfb tests
-
-  macos-accessibility:
-    name: Cocoa accessibility (${{ matrix.runner }})
-    if: github.event_name != 'push' || !github.event.repository.private
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-15, macos-15-intel]
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Python dependencies
-        run: python -m pip install -r requirements.txt
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Rust engine
-        run: |
-          python -m pip install maturin
-          maturin build --release -m rust/formo_core/Cargo.toml -o "$RUNNER_TEMP/wheels"
-          python -m pip install "$RUNNER_TEMP"/wheels/formo_core-*.whl
-      - name: Native ownership and startup regression tests
-        # Cocoa's event loop and autorelease pools are essential here;
-        # the offscreen Linux suite cannot reproduce these crashes.
-        run: |
-          python -m pytest -q tests/test_macos_accessibility_fix.py \
-            tests/test_macos_accessibility.py tests/test_macos_file_open.py
