@@ -224,7 +224,8 @@ class PasteTool(Tool):
         # The scratch preview ends BEFORE the stamp: the pasted groups enter
         # the consolidated VBOs on the version bump like any other insert.
         self._end_preview(viewport)
-        viewport.history.execute(CompoundCommand(commands))
+        if not viewport.history.execute(CompoundCommand(commands)):
+            return False
         picked = list(pasted_groups)
         live = set(map(id, viewport.scene.mesh.faces))
         picked += [c.face for c in commands

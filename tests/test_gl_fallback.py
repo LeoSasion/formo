@@ -37,14 +37,16 @@ def _clean_env(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM",
                        os.environ.get("QT_QPA_PLATFORM", "offscreen"))
     original = QSurfaceFormat.defaultFormat()
+    QSurfaceFormat.setDefaultFormat(_format(version=gl_fallback.GL_VERSIONS[0]))
     yield
     QSurfaceFormat.setDefaultFormat(original)
 
 
-def _format(stencil=8, samples=0):
+def _format(stencil=8, samples=0, version=(3, 3)):
     fmt = QSurfaceFormat()
-    fmt.setVersion(3, 3)
-    fmt.setProfile(QSurfaceFormat.CoreProfile)
+    fmt.setVersion(*version)
+    if version >= (3, 2):
+        fmt.setProfile(QSurfaceFormat.CoreProfile)
     fmt.setDepthBufferSize(24)
     fmt.setStencilBufferSize(stencil)
     if samples:
@@ -69,9 +71,15 @@ def test_leaner_says_so_when_there_is_nothing_left_to_drop():
 # ---- the decision table ---------------------------------------------------
 
 def test_a_working_driver_costs_one_probe_and_nothing_else(monkeypatch):
-    monkeypatch.setattr(gl_fallback, "_can_create", lambda fmt: True)
+    attempts = []
+    def can_create(fmt):
+        attempts.append(fmt.version())
+        return True
+    monkeypatch.setattr(gl_fallback, "_can_create", can_create)
     monkeypatch.setattr(os, "execv", _never)
     assert gl_fallback.ensure_gl_context(_App()) == "ok"
+    assert attempts == [(4, 6)]
+    assert QSurfaceFormat.defaultFormat().version() == (4, 6)
 
 
 @pytest.mark.parametrize("version,gles,usable", [
@@ -101,14 +109,44 @@ def test_probe_checks_the_actual_context_when_create_succeeds(monkeypatch, versi
 
 
 def test_the_lean_format_is_tried_before_giving_up_on_wayland(monkeypatch):
-    QSurfaceFormat.setDefaultFormat(_format(stencil=8, samples=4))
+    QSurfaceFormat.setDefaultFormat(_format(stencil=8, samples=4, version=(4, 6)))
     monkeypatch.setattr(gl_fallback, "_can_create",
-                        lambda fmt: fmt.stencilBufferSize() == 0)
+                        lambda fmt: fmt.version() < (4, 6)
+                        or fmt.stencilBufferSize() == 0)
     monkeypatch.setattr(os, "execv", _never)
 
     assert gl_fallback.ensure_gl_context(_App()) == "reduced"
     # And it becomes the format every later window is built with.
     assert QSurfaceFormat.defaultFormat().stencilBufferSize() == 0
+    assert QSurfaceFormat.defaultFormat().version() == (4, 6)
+
+
+def test_gl_3_0_format_is_tried_after_higher_versions(monkeypatch):
+    attempts = []
+
+    def can_create(fmt):
+        attempts.append((fmt.version(), fmt.stencilBufferSize()))
+        return fmt.version() == (3, 0)
+
+    monkeypatch.setattr(gl_fallback, "_can_create", can_create)
+    monkeypatch.setattr(os, "execv", _never)
+
+    assert gl_fallback.ensure_gl_context(_App()) == "compatibility"
+    fmt = QSurfaceFormat.defaultFormat()
+    assert fmt.profile() == QSurfaceFormat.NoProfile
+    assert fmt.depthBufferSize() == 24
+    assert tuple(dict.fromkeys(version for version, _ in attempts)) == gl_fallback.GL_VERSIONS
+    assert attempts[-1] == ((3, 0), 8)
+
+
+def test_older_driver_gets_its_highest_version_with_supported_profile(monkeypatch):
+    monkeypatch.setattr(gl_fallback, "_can_create", lambda fmt:
+                        fmt.version() == (4, 5)
+                        and fmt.profile() == QSurfaceFormat.CompatibilityProfile)
+    assert gl_fallback.ensure_gl_context(_App()) == "ok"
+    fmt = QSurfaceFormat.defaultFormat()
+    assert fmt.version() == (4, 5)
+    assert fmt.profile() == QSurfaceFormat.CompatibilityProfile
 
 
 def test_no_context_at_all_restarts_under_xcb(monkeypatch):
@@ -168,7 +206,8 @@ def _never(*_args, **_kwargs):
     raise AssertionError("the process restarted when it should not have")
 
 
-def test_the_viewport_does_not_ask_the_dropped_stencil_back(monkeypatch):
+@pytest.mark.parametrize("version", [(3, 0), (4, 6)])
+def test_the_viewport_keeps_the_negotiated_format(version):
     """The recovery is only real if the widget honours it.
 
     `Viewport.__init__` forces its own format — it has to, because many
@@ -179,7 +218,8 @@ def test_the_viewport_does_not_ask_the_dropped_stencil_back(monkeypatch):
     """
     from PySide6.QtWidgets import QApplication
 
-    QSurfaceFormat.setDefaultFormat(_format(stencil=0))
+    selected = _format(stencil=0, version=version)
+    QSurfaceFormat.setDefaultFormat(selected)
     app = QApplication.instance() or QApplication([])
     assert app is not None
 
@@ -189,7 +229,8 @@ def test_the_viewport_does_not_ask_the_dropped_stencil_back(monkeypatch):
     assert fmt.stencilBufferSize() == 0, "asked the dropped stencil back"
     assert fmt.depthBufferSize() == 24, "hidden-line removal needs depth"
     assert fmt.samples() == 0, "MSAA belongs to the scene FBO, not the widget"
-    assert (fmt.majorVersion(), fmt.minorVersion()) == (3, 3)
+    assert fmt.version() == version
+    assert fmt.profile() == selected.profile()
 
 
 def test_the_probe_drops_warnings_but_lets_a_fatal_through(capsys):

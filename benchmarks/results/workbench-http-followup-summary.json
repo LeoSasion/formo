@@ -1,0 +1,3018 @@
+{
+  "versions": [
+    "original",
+    "previous",
+    "paint-only",
+    "batched-triangulation"
+  ],
+  "source_hashes": {
+    "original": "6a85b20655fac72f7e4604e76d6b60ace3c6893f1a2dd4899a49e67bc975fa30",
+    "previous": "3a62fdf1b376230454cf4a004b9d0d5018471f720b043ef61753afc07df0d000",
+    "final": "4992038427e34ff5ed02c02fb8a7606f6cd431707621bf743e14b191801e8345",
+    "final_orient": "f4236aae2a6a2885030ee3879e88769a43e0dca3db1c20b07a89b4de8a4ed400",
+    "batched_r2": "8b2dea2d9aecb5f89a491f3dc5d3c5427b117685e9b71eb68b51a682c0d4c06f",
+    "batched_r2_orient": "d68c72afb4ad6d356bdc20bbec2fa8028a4738ce3da05450180473c0fbd63ac7",
+    "final_native": "d0a2f24624748da92a08a028b9a5b287ffba2eabd9a22b7cb18cf86896e53a2e"
+  },
+  "three_round_68_group_bulk_move_ms": {
+    "http": [
+      238.88,
+      257.0,
+      236.53,
+      164.07
+    ],
+    "server": [
+      220.77,
+      236.12,
+      210.27,
+      143.72
+    ],
+    "snapshot": [
+      145.58,
+      159.47,
+      136.96,
+      70.15
+    ],
+    "client_encode_through_decode": [
+      286.43,
+      313.05,
+      289.02,
+      212.67
+    ]
+  },
+  "profiled_full_snapshot": {
+    "verified_primitive_hash_all_four_versions": "c45b63d9bbfcecf0938382fb188f9628c204dc0f8708e9d7ba12e249adac2da2",
+    "profile_ms": [
+      334.6204,
+      352.9458,
+      320.2526,
+      187.9423
+    ],
+    "calls": [
+      984342,
+      983665,
+      888213,
+      638489
+    ]
+  },
+  "small_three_of_four_groups": {
+    "versions": [
+      "original",
+      "previous",
+      "batched-triangulation"
+    ],
+    "method": "Four serial paired rounds, median of each round's three measurements. Milliseconds. Gap precedes request timing.",
+    "default": {
+      "tcp_connect": [
+        5.64,
+        13.82,
+        13.95
+      ],
+      "http": [
+        14.17,
+        21.73,
+        19.88
+      ],
+      "client_encode_through_decode": [
+        16.03,
+        23.61,
+        21.63
+      ]
+    },
+    "no_system_proxy": {
+      "tcp_connect": [
+        6.21,
+        13.74,
+        13.81
+      ],
+      "http": [
+        14.4,
+        21.85,
+        19.36
+      ],
+      "client_encode_through_decode": [
+        16.13,
+        23.43,
+        21.16
+      ]
+    },
+    "no_benchmark_headers": {
+      "tcp_connect": [
+        5.43,
+        13.82,
+        13.83
+      ],
+      "http": [
+        14.63,
+        21.84,
+        19.51
+      ],
+      "client_encode_through_decode": [
+        16.19,
+        23.63,
+        20.96
+      ]
+    },
+    "fixed_20ms_gap": {
+      "tcp_connect": [
+        16.48,
+        14.96,
+        15.29
+      ],
+      "http": [
+        25.07,
+        23.83,
+        21.06
+      ],
+      "client_encode_through_decode": [
+        27.4,
+        25.51,
+        22.68
+      ]
+    }
+  },
+  "six_round_gates": {
+    "stages": [
+      "original",
+      "previous",
+      "final"
+    ],
+    "method": "Six rotated/reversed serial rounds. Fresh process for each stage, separate document for each scenario. Each operation is its within-run median followed by median across the six runs. Units ms and body bytes, client total includes body JSON decoding.",
+    "sample_rows": 1908,
+    "per_scenario": {
+      "ordinary": {
+        "model_open": {
+          "original": {
+            "client_encode": 0.0005,
+            "tcp_connect": 4.62215,
+            "wait_for_headers": 32.4629,
+            "http": 43.8998,
+            "server": 32.15295,
+            "snapshot": 17.13605,
+            "server_encode": 1.9389,
+            "client_decode": 1.63315,
+            "total": 45.5948,
+            "response_bytes": 173153.0
+          },
+          "previous": {
+            "client_encode": 0.00055,
+            "tcp_connect": 4.52535,
+            "wait_for_headers": 33.207,
+            "http": 44.3384,
+            "server": 32.9118,
+            "snapshot": 17.2878,
+            "server_encode": 1.9119,
+            "client_decode": 1.5068,
+            "total": 45.8385,
+            "response_bytes": 173275.0
+          },
+          "final": {
+            "client_encode": 0.00055,
+            "tcp_connect": 4.4589,
+            "wait_for_headers": 26.5103,
+            "http": 37.7863,
+            "server": 26.1429,
+            "snapshot": 11.02895,
+            "server_encode": 1.91335,
+            "client_decode": 1.5366,
+            "total": 39.32005,
+            "response_bytes": 173275.0
+          }
+        },
+        "scene_add": {
+          "original": {
+            "client_encode": 0.0153,
+            "tcp_connect": 13.1552,
+            "wait_for_headers": 8.94045,
+            "http": 22.2102,
+            "server": 8.62775,
+            "snapshot": 4.36645,
+            "command": 2.26975,
+            "server_encode": 1.8588,
+            "client_decode": 1.54855,
+            "total": 23.7288,
+            "response_bytes": 173331.0
+          },
+          "previous": {
+            "client_encode": 0.0143,
+            "tcp_connect": 11.7031,
+            "wait_for_headers": 2.8388,
+            "http": 14.89055,
+            "server": 2.5664,
+            "snapshot": 0.1678,
+            "command": 2.2693,
+            "server_encode": 0.0369,
+            "client_decode": 0.04345,
+            "total": 14.94505,
+            "response_bytes": 2864.0
+          },
+          "final": {
+            "client_encode": 0.0148,
+            "tcp_connect": 3.33045,
+            "wait_for_headers": 2.62645,
+            "http": 6.15385,
+            "server": 2.37365,
+            "snapshot": 0.16325,
+            "command": 2.1029,
+            "server_encode": 0.03605,
+            "client_decode": 0.0439,
+            "total": 6.2095,
+            "response_bytes": 2864.0
+          }
+        },
+        "scene_rename": {
+          "original": {
+            "client_encode": 0.0107,
+            "tcp_connect": 6.33885,
+            "wait_for_headers": 6.6293,
+            "http": 13.63735,
+            "server": 6.37935,
+            "snapshot": 4.36895,
+            "command": 0.0715,
+            "server_encode": 1.8935,
+            "client_decode": 1.4642,
+            "total": 15.1134,
+            "response_bytes": 173331.0
+          },
+          "previous": {
+            "client_encode": 0.0106,
+            "tcp_connect": 6.6789,
+            "wait_for_headers": 0.51905,
+            "http": 7.468,
+            "server": 0.2893,
+            "snapshot": 0.12865,
+            "command": 0.07035,
+            "server_encode": 0.0384,
+            "client_decode": 0.0401,
+            "total": 7.5203,
+            "response_bytes": 2934.0
+          },
+          "final": {
+            "client_encode": 0.0102,
+            "tcp_connect": 7.84505,
+            "wait_for_headers": 0.54515,
+            "http": 8.62355,
+            "server": 0.30145,
+            "snapshot": 0.1342,
+            "command": 0.0696,
+            "server_encode": 0.0388,
+            "client_decode": 0.04195,
+            "total": 8.6764,
+            "response_bytes": 2934.0
+          }
+        },
+        "copy": {
+          "original": {
+            "client_encode": 0.0107,
+            "tcp_connect": 6.93995,
+            "wait_for_headers": 7.14015,
+            "http": 14.34245,
+            "server": 6.8553,
+            "snapshot": 4.5521,
+            "command": 0.2897,
+            "server_encode": 1.9004,
+            "client_decode": 1.43955,
+            "total": 15.73995,
+            "response_bytes": 173362.0
+          },
+          "previous": {
+            "client_encode": 0.00885,
+            "tcp_connect": 14.84235,
+            "wait_for_headers": 0.81475,
+            "http": 15.8622,
+            "server": 0.56535,
+            "snapshot": 0.13655,
+            "command": 0.3201,
+            "server_encode": 0.03985,
+            "client_decode": 0.043,
+            "total": 15.9164,
+            "response_bytes": 2896.0
+          },
+          "final": {
+            "client_encode": 0.00955,
+            "tcp_connect": 14.80155,
+            "wait_for_headers": 0.8202,
+            "http": 15.8806,
+            "server": 0.56855,
+            "snapshot": 0.1451,
+            "command": 0.3241,
+            "server_encode": 0.0396,
+            "client_decode": 0.0429,
+            "total": 15.9315,
+            "response_bytes": 2896.0
+          }
+        },
+        "move": {
+          "original": {
+            "client_encode": 0.01185,
+            "tcp_connect": 6.692,
+            "wait_for_headers": 7.00825,
+            "http": 13.8144,
+            "server": 6.73405,
+            "snapshot": 4.60565,
+            "command": 0.13635,
+            "server_encode": 1.89195,
+            "client_decode": 1.48905,
+            "total": 15.31905,
+            "response_bytes": 173362.0
+          },
+          "previous": {
+            "client_encode": 0.0109,
+            "tcp_connect": 14.45975,
+            "wait_for_headers": 1.01885,
+            "http": 15.7006,
+            "server": 0.7563,
+            "snapshot": 0.39235,
+            "command": 0.1513,
+            "server_encode": 0.11675,
+            "client_decode": 0.10895,
+            "total": 15.8251,
+            "response_bytes": 9818.0
+          },
+          "final": {
+            "client_encode": 0.0114,
+            "tcp_connect": 14.49365,
+            "wait_for_headers": 1.1362,
+            "http": 15.8,
+            "server": 0.8813,
+            "snapshot": 0.5286,
+            "command": 0.1482,
+            "server_encode": 0.1137,
+            "client_decode": 0.11075,
+            "total": 15.9324,
+            "response_bytes": 9818.0
+          }
+        },
+        "undo": {
+          "original": {
+            "client_encode": 0.0103,
+            "tcp_connect": 6.7786,
+            "wait_for_headers": 6.8171,
+            "http": 13.93225,
+            "server": 6.56685,
+            "snapshot": 4.51165,
+            "command": 0.0842,
+            "server_encode": 1.9134,
+            "client_decode": 1.4319,
+            "total": 15.3975,
+            "response_bytes": 173361.0
+          },
+          "previous": {
+            "client_encode": 0.0091,
+            "tcp_connect": 14.21485,
+            "wait_for_headers": 0.93765,
+            "http": 15.41865,
+            "server": 0.68995,
+            "snapshot": 0.40555,
+            "command": 0.08865,
+            "server_encode": 0.1159,
+            "client_decode": 0.1097,
+            "total": 15.53525,
+            "response_bytes": 9817.0
+          },
+          "final": {
+            "client_encode": 0.00885,
+            "tcp_connect": 14.06235,
+            "wait_for_headers": 1.11165,
+            "http": 15.4476,
+            "server": 0.82155,
+            "snapshot": 0.5293,
+            "command": 0.09235,
+            "server_encode": 0.1135,
+            "client_decode": 0.11085,
+            "total": 15.5657,
+            "response_bytes": 9817.0
+          }
+        },
+        "redo": {
+          "original": {
+            "client_encode": 0.0103,
+            "tcp_connect": 6.93445,
+            "wait_for_headers": 6.9058,
+            "http": 14.0383,
+            "server": 6.56775,
+            "snapshot": 4.503,
+            "command": 0.09715,
+            "server_encode": 1.90765,
+            "client_decode": 1.4442,
+            "total": 15.54175,
+            "response_bytes": 173362.0
+          },
+          "previous": {
+            "client_encode": 0.0089,
+            "tcp_connect": 14.2897,
+            "wait_for_headers": 0.94665,
+            "http": 15.47345,
+            "server": 0.69795,
+            "snapshot": 0.40455,
+            "command": 0.09985,
+            "server_encode": 0.11385,
+            "client_decode": 0.1101,
+            "total": 15.58845,
+            "response_bytes": 9818.0
+          },
+          "final": {
+            "client_encode": 0.0095,
+            "tcp_connect": 14.13095,
+            "wait_for_headers": 1.0813,
+            "http": 15.40905,
+            "server": 0.8297,
+            "snapshot": 0.527,
+            "command": 0.099,
+            "server_encode": 0.112,
+            "client_decode": 0.1071,
+            "total": 15.5233,
+            "response_bytes": 9818.0
+          }
+        },
+        "multi_move": {
+          "original": {
+            "client_encode": 0.0132,
+            "tcp_connect": 6.7921,
+            "wait_for_headers": 7.22555,
+            "http": 14.349,
+            "server": 6.9496,
+            "snapshot": 4.4725,
+            "command": 0.5084,
+            "server_encode": 1.89205,
+            "client_decode": 1.44285,
+            "total": 15.84835,
+            "response_bytes": 173308.0
+          },
+          "previous": {
+            "client_encode": 0.0111,
+            "tcp_connect": 14.28315,
+            "wait_for_headers": 7.13855,
+            "http": 21.63615,
+            "server": 6.81545,
+            "snapshot": 4.30555,
+            "command": 0.53515,
+            "server_encode": 1.8492,
+            "client_decode": 1.40225,
+            "total": 23.02095,
+            "response_bytes": 167791.0
+          },
+          "final": {
+            "client_encode": 0.01175,
+            "tcp_connect": 14.0959,
+            "wait_for_headers": 5.98215,
+            "http": 20.3499,
+            "server": 5.66485,
+            "snapshot": 3.1841,
+            "command": 0.5229,
+            "server_encode": 1.8303,
+            "client_decode": 1.4322,
+            "total": 21.86755,
+            "response_bytes": 167791.0
+          }
+        },
+        "bulk_move": {
+          "original": {
+            "client_encode": 0.01275,
+            "tcp_connect": 6.5344,
+            "wait_for_headers": 7.3261,
+            "http": 14.2373,
+            "server": 7.04715,
+            "snapshot": 4.4606,
+            "command": 0.56035,
+            "server_encode": 1.97075,
+            "client_decode": 1.5485,
+            "total": 15.7807,
+            "response_bytes": 183378.0
+          },
+          "previous": {
+            "client_encode": 0.01245,
+            "tcp_connect": 6.51405,
+            "wait_for_headers": 7.5006,
+            "http": 14.2511,
+            "server": 7.22135,
+            "snapshot": 4.566,
+            "command": 0.58585,
+            "server_encode": 1.98555,
+            "client_decode": 1.5134,
+            "total": 15.8542,
+            "response_bytes": 183501.0
+          },
+          "final": {
+            "client_encode": 0.01305,
+            "tcp_connect": 7.5567,
+            "wait_for_headers": 6.26135,
+            "http": 14.2083,
+            "server": 5.9642,
+            "snapshot": 3.3245,
+            "command": 0.5758,
+            "server_encode": 1.959,
+            "client_decode": 1.53015,
+            "total": 15.74795,
+            "response_bytes": 183501.0
+          }
+        },
+        "topology_erase": {
+          "original": {
+            "client_encode": 0.0121,
+            "tcp_connect": 6.22565,
+            "wait_for_headers": 1.2609,
+            "http": 7.73835,
+            "server": 1.0197,
+            "snapshot": 0.6623,
+            "command": 0.106,
+            "server_encode": 0.2242,
+            "client_decode": 0.1965,
+            "total": 7.9465,
+            "response_bytes": 19710.0
+          },
+          "previous": {
+            "client_encode": 0.01095,
+            "tcp_connect": 6.12305,
+            "wait_for_headers": 1.254,
+            "http": 7.53665,
+            "server": 1.02395,
+            "snapshot": 0.6424,
+            "command": 0.10125,
+            "server_encode": 0.2267,
+            "client_decode": 0.1803,
+            "total": 7.7326,
+            "response_bytes": 19833.0
+          },
+          "final": {
+            "client_encode": 0.0106,
+            "tcp_connect": 7.3183,
+            "wait_for_headers": 1.40245,
+            "http": 8.924,
+            "server": 1.119,
+            "snapshot": 0.72185,
+            "command": 0.1141,
+            "server_encode": 0.2218,
+            "client_decode": 0.19605,
+            "total": 9.136,
+            "response_bytes": 19833.0
+          }
+        }
+      },
+      "bulk": {
+        "model_open": {
+          "original": {
+            "client_encode": 0.00145,
+            "tcp_connect": 6.2081,
+            "wait_for_headers": 293.3141,
+            "http": 317.95835,
+            "server": 293.7776,
+            "snapshot": 221.60025,
+            "server_encode": 54.7955,
+            "client_decode": 45.4405,
+            "total": 362.87865,
+            "response_bytes": 4575768.0
+          },
+          "previous": {
+            "client_encode": 0.0014,
+            "tcp_connect": 8.90005,
+            "wait_for_headers": 294.25845,
+            "http": 318.55935,
+            "server": 294.57555,
+            "snapshot": 220.5241,
+            "server_encode": 54.90065,
+            "client_decode": 44.49105,
+            "total": 360.60025,
+            "response_bytes": 4575890.0
+          },
+          "final": {
+            "client_encode": 0.0016,
+            "tcp_connect": 6.7709,
+            "wait_for_headers": 238.67625,
+            "http": 255.53555,
+            "server": 239.0875,
+            "snapshot": 168.354,
+            "server_encode": 54.47805,
+            "client_decode": 43.96285,
+            "total": 299.27325,
+            "response_bytes": 4575890.0
+          }
+        },
+        "scene_add": {
+          "original": {
+            "client_encode": 0.0319,
+            "tcp_connect": 6.69795,
+            "wait_for_headers": 189.19775,
+            "http": 200.51805,
+            "server": 188.81585,
+            "snapshot": 132.66195,
+            "command": 0.22525,
+            "server_encode": 54.6619,
+            "client_decode": 40.4783,
+            "total": 240.3276,
+            "response_bytes": 4575946.0
+          },
+          "previous": {
+            "client_encode": 0.02015,
+            "tcp_connect": 5.79835,
+            "wait_for_headers": 0.7413,
+            "http": 6.87305,
+            "server": 0.4756,
+            "snapshot": 0.16375,
+            "command": 0.2022,
+            "server_encode": 0.04185,
+            "client_decode": 0.03975,
+            "total": 6.9305,
+            "response_bytes": 2864.0
+          },
+          "final": {
+            "client_encode": 0.02105,
+            "tcp_connect": 8.58155,
+            "wait_for_headers": 0.77125,
+            "http": 9.71915,
+            "server": 0.49395,
+            "snapshot": 0.1671,
+            "command": 0.20955,
+            "server_encode": 0.0419,
+            "client_decode": 0.0399,
+            "total": 9.7833,
+            "response_bytes": 2864.0
+          }
+        },
+        "bulk_move": {
+          "original": {
+            "client_encode": 0.03645,
+            "tcp_connect": 13.78445,
+            "wait_for_headers": 188.24155,
+            "http": 206.7222,
+            "server": 187.8156,
+            "snapshot": 119.0717,
+            "command": 10.6733,
+            "server_encode": 57.1747,
+            "client_decode": 46.29375,
+            "total": 248.99765,
+            "response_bytes": 4963292.0
+          },
+          "previous": {
+            "client_encode": 0.01775,
+            "tcp_connect": 14.61505,
+            "wait_for_headers": 202.04045,
+            "http": 222.8385,
+            "server": 201.67255,
+            "snapshot": 134.3602,
+            "command": 10.32755,
+            "server_encode": 56.72275,
+            "client_decode": 44.4449,
+            "total": 267.04525,
+            "response_bytes": 4963414.0
+          },
+          "final": {
+            "client_encode": 0.0195,
+            "tcp_connect": 14.5291,
+            "wait_for_headers": 124.75445,
+            "http": 146.34815,
+            "server": 124.30985,
+            "snapshot": 55.9208,
+            "command": 11.00815,
+            "server_encode": 56.7054,
+            "client_decode": 43.56535,
+            "total": 191.15855,
+            "response_bytes": 4963414.0
+          }
+        },
+        "topology_erase": {
+          "original": {
+            "client_encode": 0.0403,
+            "tcp_connect": 9.4244,
+            "wait_for_headers": 1.58875,
+            "http": 11.9624,
+            "server": 1.26355,
+            "snapshot": 0.7156,
+            "command": 0.25495,
+            "server_encode": 0.266,
+            "client_decode": 0.1953,
+            "total": 12.24365,
+            "response_bytes": 19681.0
+          },
+          "previous": {
+            "client_encode": 0.02685,
+            "tcp_connect": 8.9906,
+            "wait_for_headers": 1.57685,
+            "http": 10.93675,
+            "server": 1.2849,
+            "snapshot": 0.74035,
+            "command": 0.2421,
+            "server_encode": 0.23485,
+            "client_decode": 0.18585,
+            "total": 11.15615,
+            "response_bytes": 19803.0
+          },
+          "final": {
+            "client_encode": 0.02665,
+            "tcp_connect": 6.6072,
+            "wait_for_headers": 1.4043,
+            "http": 8.29615,
+            "server": 1.1473,
+            "snapshot": 0.6062,
+            "command": 0.23215,
+            "server_encode": 0.22365,
+            "client_decode": 0.19025,
+            "total": 8.4924,
+            "response_bytes": 19803.0
+          }
+        }
+      },
+      "single": {
+        "model_open": {
+          "original": {
+            "client_encode": 0.0015,
+            "tcp_connect": 9.6033,
+            "wait_for_headers": 294.4312,
+            "http": 319.47475,
+            "server": 294.686,
+            "snapshot": 224.86995,
+            "server_encode": 55.5447,
+            "client_decode": 47.0737,
+            "total": 362.2041,
+            "response_bytes": 4575768.0
+          },
+          "previous": {
+            "client_encode": 0.00135,
+            "tcp_connect": 9.05645,
+            "wait_for_headers": 285.03785,
+            "http": 306.3072,
+            "server": 285.45785,
+            "snapshot": 214.73525,
+            "server_encode": 55.3493,
+            "client_decode": 44.5581,
+            "total": 352.37425,
+            "response_bytes": 4575890.0
+          },
+          "final": {
+            "client_encode": 0.00155,
+            "tcp_connect": 10.9703,
+            "wait_for_headers": 221.4137,
+            "http": 244.2488,
+            "server": 221.6732,
+            "snapshot": 152.07995,
+            "server_encode": 54.30915,
+            "client_decode": 44.30865,
+            "total": 289.6573,
+            "response_bytes": 4575890.0
+          }
+        },
+        "scene_add": {
+          "original": {
+            "client_encode": 0.0298,
+            "tcp_connect": 2.80395,
+            "wait_for_headers": 192.17715,
+            "http": 200.22845,
+            "server": 191.78225,
+            "snapshot": 133.14375,
+            "command": 0.19155,
+            "server_encode": 56.52195,
+            "client_decode": 45.9829,
+            "total": 254.2234,
+            "response_bytes": 4575946.0
+          },
+          "previous": {
+            "client_encode": 0.02075,
+            "tcp_connect": 8.29345,
+            "wait_for_headers": 0.74595,
+            "http": 9.483,
+            "server": 0.48135,
+            "snapshot": 0.16885,
+            "command": 0.19435,
+            "server_encode": 0.04225,
+            "client_decode": 0.03735,
+            "total": 9.5586,
+            "response_bytes": 2864.0
+          },
+          "final": {
+            "client_encode": 0.022,
+            "tcp_connect": 9.6074,
+            "wait_for_headers": 0.7411,
+            "http": 10.68825,
+            "server": 0.48675,
+            "snapshot": 0.1681,
+            "command": 0.197,
+            "server_encode": 0.04165,
+            "client_decode": 0.04035,
+            "total": 10.75015,
+            "response_bytes": 2864.0
+          }
+        },
+        "scene_rename": {
+          "original": {
+            "client_encode": 0.02,
+            "tcp_connect": 9.0624,
+            "wait_for_headers": 188.37305,
+            "http": 202.0756,
+            "server": 187.97255,
+            "snapshot": 130.38855,
+            "command": 0.08635,
+            "server_encode": 55.8464,
+            "client_decode": 39.85815,
+            "total": 242.0582,
+            "response_bytes": 4575946.0
+          },
+          "previous": {
+            "client_encode": 0.01055,
+            "tcp_connect": 6.6144,
+            "wait_for_headers": 0.56455,
+            "http": 7.4095,
+            "server": 0.32885,
+            "snapshot": 0.1502,
+            "command": 0.07345,
+            "server_encode": 0.04055,
+            "client_decode": 0.03805,
+            "total": 7.45495,
+            "response_bytes": 2934.0
+          },
+          "final": {
+            "client_encode": 0.00975,
+            "tcp_connect": 8.86185,
+            "wait_for_headers": 0.5843,
+            "http": 9.68955,
+            "server": 0.3334,
+            "snapshot": 0.1595,
+            "command": 0.07485,
+            "server_encode": 0.03965,
+            "client_decode": 0.03875,
+            "total": 9.7415,
+            "response_bytes": 2934.0
+          }
+        },
+        "copy": {
+          "original": {
+            "client_encode": 0.0204,
+            "tcp_connect": 8.48255,
+            "wait_for_headers": 181.8396,
+            "http": 198.05035,
+            "server": 181.47305,
+            "snapshot": 125.80115,
+            "command": 0.3613,
+            "server_encode": 55.29435,
+            "client_decode": 40.3675,
+            "total": 236.0537,
+            "response_bytes": 4575977.0
+          },
+          "previous": {
+            "client_encode": 0.00915,
+            "tcp_connect": 14.74365,
+            "wait_for_headers": 0.9016,
+            "http": 15.89785,
+            "server": 0.6055,
+            "snapshot": 0.1612,
+            "command": 0.33665,
+            "server_encode": 0.0408,
+            "client_decode": 0.04125,
+            "total": 15.9514,
+            "response_bytes": 2896.0
+          },
+          "final": {
+            "client_encode": 0.009,
+            "tcp_connect": 14.7707,
+            "wait_for_headers": 0.83715,
+            "http": 15.8193,
+            "server": 0.5889,
+            "snapshot": 0.15695,
+            "command": 0.32355,
+            "server_encode": 0.0414,
+            "client_decode": 0.0407,
+            "total": 15.86905,
+            "response_bytes": 2896.0
+          }
+        },
+        "move": {
+          "original": {
+            "client_encode": 0.0229,
+            "tcp_connect": 6.95095,
+            "wait_for_headers": 189.5274,
+            "http": 200.63845,
+            "server": 189.1498,
+            "snapshot": 132.8617,
+            "command": 0.18025,
+            "server_encode": 55.2031,
+            "client_decode": 40.7784,
+            "total": 244.44815,
+            "response_bytes": 4575977.0
+          },
+          "previous": {
+            "client_encode": 0.01075,
+            "tcp_connect": 14.40035,
+            "wait_for_headers": 1.11195,
+            "http": 15.76785,
+            "server": 0.8417,
+            "snapshot": 0.4296,
+            "command": 0.168,
+            "server_encode": 0.11805,
+            "client_decode": 0.10385,
+            "total": 15.88245,
+            "response_bytes": 9818.0
+          },
+          "final": {
+            "client_encode": 0.01085,
+            "tcp_connect": 14.4837,
+            "wait_for_headers": 1.09975,
+            "http": 15.8031,
+            "server": 0.8459,
+            "snapshot": 0.4727,
+            "command": 0.1589,
+            "server_encode": 0.1146,
+            "client_decode": 0.10375,
+            "total": 15.91945,
+            "response_bytes": 9818.0
+          }
+        },
+        "undo": {
+          "original": {
+            "client_encode": 0.0206,
+            "tcp_connect": 9.93535,
+            "wait_for_headers": 178.6606,
+            "http": 194.70295,
+            "server": 178.27205,
+            "snapshot": 120.1591,
+            "command": 0.1048,
+            "server_encode": 55.70645,
+            "client_decode": 40.47815,
+            "total": 235.6082,
+            "response_bytes": 4575976.0
+          },
+          "previous": {
+            "client_encode": 0.00945,
+            "tcp_connect": 14.10405,
+            "wait_for_headers": 1.04715,
+            "http": 15.45355,
+            "server": 0.77985,
+            "snapshot": 0.4481,
+            "command": 0.0934,
+            "server_encode": 0.117,
+            "client_decode": 0.10435,
+            "total": 15.56855,
+            "response_bytes": 9817.0
+          },
+          "final": {
+            "client_encode": 0.00925,
+            "tcp_connect": 14.1248,
+            "wait_for_headers": 0.98535,
+            "http": 15.3847,
+            "server": 0.7506,
+            "snapshot": 0.4597,
+            "command": 0.0883,
+            "server_encode": 0.1136,
+            "client_decode": 0.10435,
+            "total": 15.50255,
+            "response_bytes": 9817.0
+          }
+        },
+        "redo": {
+          "original": {
+            "client_encode": 0.02,
+            "tcp_connect": 7.7832,
+            "wait_for_headers": 192.1444,
+            "http": 203.7536,
+            "server": 191.74245,
+            "snapshot": 134.8374,
+            "command": 0.1219,
+            "server_encode": 55.6143,
+            "client_decode": 40.55015,
+            "total": 247.7646,
+            "response_bytes": 4575977.0
+          },
+          "previous": {
+            "client_encode": 0.00915,
+            "tcp_connect": 14.14615,
+            "wait_for_headers": 1.02515,
+            "http": 15.4326,
+            "server": 0.76535,
+            "snapshot": 0.43395,
+            "command": 0.10595,
+            "server_encode": 0.1155,
+            "client_decode": 0.10405,
+            "total": 15.54995,
+            "response_bytes": 9818.0
+          },
+          "final": {
+            "client_encode": 0.00915,
+            "tcp_connect": 14.2394,
+            "wait_for_headers": 1.00915,
+            "http": 15.4518,
+            "server": 0.73835,
+            "snapshot": 0.43675,
+            "command": 0.09395,
+            "server_encode": 0.1135,
+            "client_decode": 0.1021,
+            "total": 15.56215,
+            "response_bytes": 9818.0
+          }
+        },
+        "multi_move": {
+          "original": {
+            "client_encode": 0.0241,
+            "tcp_connect": 9.58515,
+            "wait_for_headers": 180.44465,
+            "http": 201.181,
+            "server": 180.04705,
+            "snapshot": 122.52735,
+            "command": 0.6485,
+            "server_encode": 55.24895,
+            "client_decode": 40.01135,
+            "total": 240.2654,
+            "response_bytes": 4575923.0
+          },
+          "previous": {
+            "client_encode": 0.01155,
+            "tcp_connect": 14.195,
+            "wait_for_headers": 7.3951,
+            "http": 21.90985,
+            "server": 7.0929,
+            "snapshot": 4.43075,
+            "command": 0.62845,
+            "server_encode": 1.9167,
+            "client_decode": 1.3505,
+            "total": 23.5869,
+            "response_bytes": 167791.0
+          },
+          "final": {
+            "client_encode": 0.01115,
+            "tcp_connect": 14.2409,
+            "wait_for_headers": 4.93465,
+            "http": 19.44295,
+            "server": 4.64225,
+            "snapshot": 2.0717,
+            "command": 0.5909,
+            "server_encode": 1.84935,
+            "client_decode": 1.3447,
+            "total": 20.95005,
+            "response_bytes": 167791.0
+          }
+        },
+        "bulk_move": {
+          "original": {
+            "client_encode": 0.0362,
+            "tcp_connect": 12.75,
+            "wait_for_headers": 194.51565,
+            "http": 211.77605,
+            "server": 194.1393,
+            "snapshot": 120.82665,
+            "command": 11.4563,
+            "server_encode": 59.67985,
+            "client_decode": 43.77985,
+            "total": 255.755,
+            "response_bytes": 4962631.0
+          },
+          "previous": {
+            "client_encode": 0.02145,
+            "tcp_connect": 6.50385,
+            "wait_for_headers": 191.0388,
+            "http": 209.23005,
+            "server": 190.69065,
+            "snapshot": 120.06975,
+            "command": 11.12225,
+            "server_encode": 57.8939,
+            "client_decode": 42.8031,
+            "total": 250.707,
+            "response_bytes": 4962754.0
+          },
+          "final": {
+            "client_encode": 0.0198,
+            "tcp_connect": 8.8971,
+            "wait_for_headers": 133.38785,
+            "http": 150.8846,
+            "server": 133.0252,
+            "snapshot": 61.9953,
+            "command": 10.7718,
+            "server_encode": 58.7112,
+            "client_decode": 42.48575,
+            "total": 201.6482,
+            "response_bytes": 4962756.0
+          }
+        },
+        "topology_erase": {
+          "original": {
+            "client_encode": 0.0291,
+            "tcp_connect": 6.9596,
+            "wait_for_headers": 1.51495,
+            "http": 8.8088,
+            "server": 1.2478,
+            "snapshot": 0.7155,
+            "command": 0.236,
+            "server_encode": 0.2351,
+            "client_decode": 0.20015,
+            "total": 9.03795,
+            "response_bytes": 19710.0
+          },
+          "previous": {
+            "client_encode": 0.02565,
+            "tcp_connect": 9.6466,
+            "wait_for_headers": 1.5306,
+            "http": 11.5195,
+            "server": 1.2855,
+            "snapshot": 0.71185,
+            "command": 0.2324,
+            "server_encode": 0.2394,
+            "client_decode": 0.19435,
+            "total": 11.7466,
+            "response_bytes": 19833.0
+          },
+          "final": {
+            "client_encode": 0.0262,
+            "tcp_connect": 7.31385,
+            "wait_for_headers": 1.42975,
+            "http": 9.1313,
+            "server": 1.16065,
+            "snapshot": 0.6279,
+            "command": 0.2361,
+            "server_encode": 0.2309,
+            "client_decode": 0.20245,
+            "total": 9.36445,
+            "response_bytes": 19833.0
+          }
+        }
+      },
+      "bench": {
+        "new": {
+          "original": {
+            "client_encode": 0.01195,
+            "tcp_connect": 8.63375,
+            "wait_for_headers": 0.7712,
+            "http": 16.58795,
+            "server": 0.4711,
+            "snapshot": 0.11385,
+            "server_encode": 0.03585,
+            "client_decode": 0.03385,
+            "total": 16.6332,
+            "response_bytes": 2140.0
+          },
+          "previous": {
+            "client_encode": 0.01375,
+            "tcp_connect": 1.53475,
+            "wait_for_headers": 0.71645,
+            "http": 9.06485,
+            "server": 0.48155,
+            "snapshot": 0.12275,
+            "server_encode": 0.03605,
+            "client_decode": 0.03665,
+            "total": 9.12055,
+            "response_bytes": 2262.0
+          },
+          "final": {
+            "client_encode": 0.01205,
+            "tcp_connect": 1.4964,
+            "wait_for_headers": 0.82695,
+            "http": 9.39025,
+            "server": 0.5093,
+            "snapshot": 0.1272,
+            "server_encode": 0.0352,
+            "client_decode": 0.03405,
+            "total": 9.43705,
+            "response_bytes": 2262.0
+          }
+        },
+        "place_near": {
+          "original": {
+            "client_encode": 0.0106,
+            "tcp_connect": 14.5605,
+            "wait_for_headers": 96.83835,
+            "http": 113.36165,
+            "server": 96.0007,
+            "snapshot": 40.0012,
+            "command": 39.09145,
+            "server_encode": 16.7145,
+            "client_decode": 12.4169,
+            "total": 125.9907,
+            "response_bytes": 1411888.0
+          },
+          "previous": {
+            "client_encode": 0.01105,
+            "tcp_connect": 14.695,
+            "wait_for_headers": 107.5386,
+            "http": 123.1198,
+            "server": 107.1658,
+            "snapshot": 51.46305,
+            "command": 38.1346,
+            "server_encode": 16.7121,
+            "client_decode": 11.27035,
+            "total": 134.3278,
+            "response_bytes": 1412164.0
+          },
+          "final": {
+            "client_encode": 0.01055,
+            "tcp_connect": 14.51055,
+            "wait_for_headers": 71.84965,
+            "http": 87.2874,
+            "server": 71.4658,
+            "snapshot": 15.65715,
+            "command": 39.2246,
+            "server_encode": 16.13425,
+            "client_decode": 11.058,
+            "total": 98.9933,
+            "response_bytes": 1412164.0
+          }
+        },
+        "place_far": {
+          "original": {
+            "client_encode": 0.0179,
+            "tcp_connect": 9.62765,
+            "wait_for_headers": 120.011,
+            "http": 137.2203,
+            "server": 119.64265,
+            "snapshot": 84.64835,
+            "command": 1.9154,
+            "server_encode": 32.3342,
+            "client_decode": 24.74025,
+            "total": 161.9776,
+            "response_bytes": 2800983.0
+          },
+          "previous": {
+            "client_encode": 0.01435,
+            "tcp_connect": 6.30705,
+            "wait_for_headers": 107.63865,
+            "http": 122.34995,
+            "server": 107.2878,
+            "snapshot": 71.925,
+            "command": 1.7378,
+            "server_encode": 32.35675,
+            "client_decode": 22.1278,
+            "total": 146.6436,
+            "response_bytes": 2801393.0
+          },
+          "final": {
+            "client_encode": 0.01395,
+            "tcp_connect": 9.09415,
+            "wait_for_headers": 61.6732,
+            "http": 78.41845,
+            "server": 61.3034,
+            "snapshot": 27.08205,
+            "command": 1.63415,
+            "server_encode": 31.7845,
+            "client_decode": 23.3199,
+            "total": 102.70255,
+            "response_bytes": 2801393.0
+          }
+        },
+        "move_near": {
+          "original": {
+            "client_encode": 0.0219,
+            "tcp_connect": 6.52155,
+            "wait_for_headers": 108.44065,
+            "http": 130.715,
+            "server": 108.03,
+            "snapshot": 74.75025,
+            "command": 0.1257,
+            "server_encode": 32.1671,
+            "client_decode": 22.72535,
+            "total": 152.7066,
+            "response_bytes": 2800485.0
+          },
+          "previous": {
+            "client_encode": 0.01105,
+            "tcp_connect": 13.26225,
+            "wait_for_headers": 2.0851,
+            "http": 15.5132,
+            "server": 1.83065,
+            "snapshot": 1.5684,
+            "command": 0.1154,
+            "server_encode": 0.0428,
+            "client_decode": 0.0414,
+            "total": 15.56755,
+            "response_bytes": 3017.0
+          },
+          "final": {
+            "client_encode": 0.0118,
+            "tcp_connect": 13.1379,
+            "wait_for_headers": 2.1325,
+            "http": 15.57,
+            "server": 1.86835,
+            "snapshot": 1.60715,
+            "command": 0.11925,
+            "server_encode": 0.0455,
+            "client_decode": 0.0417,
+            "total": 15.6248,
+            "response_bytes": 3017.0
+          }
+        },
+        "move_far": {
+          "original": {
+            "client_encode": 0.0217,
+            "tcp_connect": 4.9211,
+            "wait_for_headers": 108.7437,
+            "http": 127.7158,
+            "server": 108.1278,
+            "snapshot": 74.9595,
+            "command": 0.1257,
+            "server_encode": 32.0269,
+            "client_decode": 22.69345,
+            "total": 154.7643,
+            "response_bytes": 2799664.0
+          },
+          "previous": {
+            "client_encode": 0.01075,
+            "tcp_connect": 13.21345,
+            "wait_for_headers": 2.03805,
+            "http": 15.5744,
+            "server": 1.79755,
+            "snapshot": 1.5189,
+            "command": 0.11395,
+            "server_encode": 0.04,
+            "client_decode": 0.03885,
+            "total": 15.6271,
+            "response_bytes": 2806.0
+          },
+          "final": {
+            "client_encode": 0.01185,
+            "tcp_connect": 13.10755,
+            "wait_for_headers": 2.1224,
+            "http": 15.5539,
+            "server": 1.84835,
+            "snapshot": 1.5763,
+            "command": 0.1179,
+            "server_encode": 0.04195,
+            "client_decode": 0.0402,
+            "total": 15.605,
+            "response_bytes": 2806.0
+          }
+        },
+        "rotate_near": {
+          "original": {
+            "client_encode": 0.0207,
+            "tcp_connect": 5.75215,
+            "wait_for_headers": 109.6675,
+            "http": 132.5942,
+            "server": 109.2788,
+            "snapshot": 75.7237,
+            "command": 0.13125,
+            "server_encode": 32.302,
+            "client_decode": 23.0218,
+            "total": 155.10225,
+            "response_bytes": 2800479.0
+          },
+          "previous": {
+            "client_encode": 0.0108,
+            "tcp_connect": 13.2513,
+            "wait_for_headers": 2.036,
+            "http": 15.54825,
+            "server": 1.78355,
+            "snapshot": 1.51765,
+            "command": 0.1214,
+            "server_encode": 0.0451,
+            "client_decode": 0.0416,
+            "total": 15.59975,
+            "response_bytes": 3032.0
+          },
+          "final": {
+            "client_encode": 0.0109,
+            "tcp_connect": 13.16275,
+            "wait_for_headers": 2.23265,
+            "http": 15.68085,
+            "server": 1.95,
+            "snapshot": 1.66985,
+            "command": 0.1325,
+            "server_encode": 0.0453,
+            "client_decode": 0.0433,
+            "total": 15.73265,
+            "response_bytes": 3032.0
+          }
+        },
+        "mirror_far": {
+          "original": {
+            "client_encode": 0.02035,
+            "tcp_connect": 5.06865,
+            "wait_for_headers": 112.84755,
+            "http": 127.67025,
+            "server": 112.46665,
+            "snapshot": 77.3333,
+            "command": 0.1319,
+            "server_encode": 32.58905,
+            "client_decode": 23.20965,
+            "total": 150.4622,
+            "response_bytes": 2800485.0
+          },
+          "previous": {
+            "client_encode": 0.0105,
+            "tcp_connect": 13.23845,
+            "wait_for_headers": 2.1659,
+            "http": 15.5729,
+            "server": 1.89675,
+            "snapshot": 1.59045,
+            "command": 0.1229,
+            "server_encode": 0.0415,
+            "client_decode": 0.0394,
+            "total": 15.6229,
+            "response_bytes": 2809.0
+          },
+          "final": {
+            "client_encode": 0.0107,
+            "tcp_connect": 13.01385,
+            "wait_for_headers": 2.2502,
+            "http": 15.50975,
+            "server": 1.96425,
+            "snapshot": 1.709,
+            "command": 0.1177,
+            "server_encode": 0.0416,
+            "client_decode": 0.04185,
+            "total": 15.56085,
+            "response_bytes": 2809.0
+          }
+        },
+        "undo_mirror": {
+          "original": {
+            "client_encode": 0.01895,
+            "tcp_connect": 6.2757,
+            "wait_for_headers": 108.8907,
+            "http": 123.59025,
+            "server": 108.2733,
+            "snapshot": 74.27055,
+            "command": 0.06745,
+            "server_encode": 32.69085,
+            "client_decode": 23.3412,
+            "total": 150.80935,
+            "response_bytes": 2800478.0
+          },
+          "previous": {
+            "client_encode": 0.00925,
+            "tcp_connect": 13.15315,
+            "wait_for_headers": 2.0907,
+            "http": 15.52835,
+            "server": 1.82135,
+            "snapshot": 1.59245,
+            "command": 0.0585,
+            "server_encode": 0.03995,
+            "client_decode": 0.04025,
+            "total": 15.58,
+            "response_bytes": 2805.0
+          },
+          "final": {
+            "client_encode": 0.0091,
+            "tcp_connect": 13.05245,
+            "wait_for_headers": 2.12385,
+            "http": 15.5408,
+            "server": 1.86455,
+            "snapshot": 1.63675,
+            "command": 0.0533,
+            "server_encode": 0.0409,
+            "client_decode": 0.0417,
+            "total": 15.5917,
+            "response_bytes": 2805.0
+          }
+        },
+        "redo_mirror": {
+          "original": {
+            "client_encode": 0.01845,
+            "tcp_connect": 5.82465,
+            "wait_for_headers": 111.9251,
+            "http": 126.74255,
+            "server": 111.3778,
+            "snapshot": 77.8002,
+            "command": 0.0827,
+            "server_encode": 32.4928,
+            "client_decode": 23.31625,
+            "total": 153.00375,
+            "response_bytes": 2800485.0
+          },
+          "previous": {
+            "client_encode": 0.0095,
+            "tcp_connect": 13.2088,
+            "wait_for_headers": 2.05285,
+            "http": 15.54415,
+            "server": 1.80275,
+            "snapshot": 1.58515,
+            "command": 0.06985,
+            "server_encode": 0.04195,
+            "client_decode": 0.0395,
+            "total": 15.59395,
+            "response_bytes": 2809.0
+          },
+          "final": {
+            "client_encode": 0.0092,
+            "tcp_connect": 13.17725,
+            "wait_for_headers": 2.08165,
+            "http": 15.5034,
+            "server": 1.8199,
+            "snapshot": 1.57095,
+            "command": 0.0722,
+            "server_encode": 0.0421,
+            "client_decode": 0.04165,
+            "total": 15.55075,
+            "response_bytes": 2809.0
+          }
+        },
+        "verify_full": {
+          "original": {
+            "client_encode": 0.00135,
+            "tcp_connect": 9.83165,
+            "wait_for_headers": 109.1998,
+            "http": 128.6318,
+            "server": 108.66685,
+            "snapshot": 74.63825,
+            "server_encode": 32.4482,
+            "client_decode": 23.1108,
+            "total": 151.567,
+            "response_bytes": 2801782.0
+          },
+          "previous": {
+            "client_encode": 0.0004,
+            "tcp_connect": 13.1581,
+            "wait_for_headers": 118.72525,
+            "http": 134.31015,
+            "server": 118.31405,
+            "snapshot": 85.49485,
+            "server_encode": 31.7922,
+            "client_decode": 24.50125,
+            "total": 157.722,
+            "response_bytes": 2802256.0
+          },
+          "final": {
+            "client_encode": 0.0004,
+            "tcp_connect": 13.1734,
+            "wait_for_headers": 61.4241,
+            "http": 77.93075,
+            "server": 60.98775,
+            "snapshot": 28.2737,
+            "server_encode": 31.44535,
+            "client_decode": 25.18395,
+            "total": 103.31095,
+            "response_bytes": 2802256.0
+          }
+        }
+      }
+    }
+  },
+  "correctness": {
+    "ordered_primitive_sha256_all_four_versions": "c45b63d9bbfcecf0938382fb188f9628c204dc0f8708e9d7ba12e249adac2da2",
+    "logs": {
+      "geometry_history_and_orient": "284 passed in 4.59s",
+      "workbench": "80 passed in 60.63s (0:01:00)"
+    }
+  },
+  "raw_archive": "workbench-http-followup-raw.zip",
+  "six_round_gates_r2": {
+    "stages": [
+      "original",
+      "previous",
+      "final"
+    ],
+    "method": "Six rotated/reversed serial rounds. Fresh process for each stage, separate document for each scenario. Each operation is its within-run median followed by median across the six runs. Units ms and body bytes, client total includes body JSON decoding.",
+    "sample_rows": 1908,
+    "per_scenario": {
+      "ordinary": {
+        "model_open": {
+          "original": {
+            "client_encode": 0.00075,
+            "tcp_connect": 4.28745,
+            "wait_for_headers": 33.253,
+            "http": 45.4958,
+            "server": 32.9482,
+            "snapshot": 17.56985,
+            "server_encode": 1.9199,
+            "client_decode": 1.59435,
+            "total": 46.98505,
+            "response_bytes": 173153.0
+          },
+          "previous": {
+            "client_encode": 0.0005,
+            "tcp_connect": 5.2151,
+            "wait_for_headers": 32.4092,
+            "http": 44.31705,
+            "server": 32.1076,
+            "snapshot": 16.0081,
+            "server_encode": 2.03495,
+            "client_decode": 1.53855,
+            "total": 45.80855,
+            "response_bytes": 173275.0
+          },
+          "final": {
+            "client_encode": 0.00045,
+            "tcp_connect": 4.88055,
+            "wait_for_headers": 50.38215,
+            "http": 62.0696,
+            "server": 50.07505,
+            "snapshot": 33.1524,
+            "server_encode": 1.92835,
+            "client_decode": 1.5101,
+            "total": 63.64365,
+            "response_bytes": 173275.0
+          }
+        },
+        "scene_add": {
+          "original": {
+            "client_encode": 0.01515,
+            "tcp_connect": 11.4907,
+            "wait_for_headers": 9.492,
+            "http": 21.85305,
+            "server": 9.10935,
+            "snapshot": 4.5536,
+            "command": 2.5037,
+            "server_encode": 1.8695,
+            "client_decode": 1.5513,
+            "total": 23.36285,
+            "response_bytes": 173331.0
+          },
+          "previous": {
+            "client_encode": 0.01385,
+            "tcp_connect": 14.22645,
+            "wait_for_headers": 2.9344,
+            "http": 17.2489,
+            "server": 2.66125,
+            "snapshot": 0.1835,
+            "command": 2.37575,
+            "server_encode": 0.0381,
+            "client_decode": 0.0414,
+            "total": 17.3041,
+            "response_bytes": 2864.0
+          },
+          "final": {
+            "client_encode": 0.0133,
+            "tcp_connect": 10.0366,
+            "wait_for_headers": 4.04015,
+            "http": 14.46795,
+            "server": 3.73015,
+            "snapshot": 0.176,
+            "command": 3.42485,
+            "server_encode": 0.038,
+            "client_decode": 0.0422,
+            "total": 14.52185,
+            "response_bytes": 2864.0
+          }
+        },
+        "scene_rename": {
+          "original": {
+            "client_encode": 0.01105,
+            "tcp_connect": 6.0177,
+            "wait_for_headers": 7.156,
+            "http": 13.6804,
+            "server": 6.69435,
+            "snapshot": 4.6068,
+            "command": 0.079,
+            "server_encode": 1.9232,
+            "client_decode": 1.5004,
+            "total": 15.23835,
+            "response_bytes": 173331.0
+          },
+          "previous": {
+            "client_encode": 0.0103,
+            "tcp_connect": 6.9012,
+            "wait_for_headers": 0.56915,
+            "http": 7.5687,
+            "server": 0.3207,
+            "snapshot": 0.13755,
+            "command": 0.07805,
+            "server_encode": 0.04285,
+            "client_decode": 0.0411,
+            "total": 7.6182,
+            "response_bytes": 2934.0
+          },
+          "final": {
+            "client_encode": 0.01005,
+            "tcp_connect": 10.03755,
+            "wait_for_headers": 0.60735,
+            "http": 11.0822,
+            "server": 0.34225,
+            "snapshot": 0.1485,
+            "command": 0.08555,
+            "server_encode": 0.04195,
+            "client_decode": 0.04355,
+            "total": 11.1351,
+            "response_bytes": 2934.0
+          }
+        },
+        "copy": {
+          "original": {
+            "client_encode": 0.0127,
+            "tcp_connect": 6.56995,
+            "wait_for_headers": 7.16535,
+            "http": 14.09575,
+            "server": 6.85205,
+            "snapshot": 4.54815,
+            "command": 0.3334,
+            "server_encode": 1.90285,
+            "client_decode": 1.5284,
+            "total": 15.5758,
+            "response_bytes": 173362.0
+          },
+          "previous": {
+            "client_encode": 0.00945,
+            "tcp_connect": 14.85005,
+            "wait_for_headers": 0.87425,
+            "http": 15.89765,
+            "server": 0.5907,
+            "snapshot": 0.14835,
+            "command": 0.3288,
+            "server_encode": 0.0417,
+            "client_decode": 0.04515,
+            "total": 15.95625,
+            "response_bytes": 2896.0
+          },
+          "final": {
+            "client_encode": 0.0098,
+            "tcp_connect": 14.77355,
+            "wait_for_headers": 0.86855,
+            "http": 15.9026,
+            "server": 0.58375,
+            "snapshot": 0.1461,
+            "command": 0.3287,
+            "server_encode": 0.04275,
+            "client_decode": 0.0437,
+            "total": 15.9526,
+            "response_bytes": 2896.0
+          }
+        },
+        "move": {
+          "original": {
+            "client_encode": 0.01295,
+            "tcp_connect": 6.4819,
+            "wait_for_headers": 7.12755,
+            "http": 13.93845,
+            "server": 6.7607,
+            "snapshot": 4.5751,
+            "command": 0.15695,
+            "server_encode": 1.90885,
+            "client_decode": 1.45045,
+            "total": 15.3866,
+            "response_bytes": 173362.0
+          },
+          "previous": {
+            "client_encode": 0.0115,
+            "tcp_connect": 14.39445,
+            "wait_for_headers": 1.04645,
+            "http": 15.66565,
+            "server": 0.7805,
+            "snapshot": 0.4067,
+            "command": 0.15705,
+            "server_encode": 0.11435,
+            "client_decode": 0.1095,
+            "total": 15.7945,
+            "response_bytes": 9818.0
+          },
+          "final": {
+            "client_encode": 0.011,
+            "tcp_connect": 14.633,
+            "wait_for_headers": 1.10475,
+            "http": 15.9644,
+            "server": 0.85825,
+            "snapshot": 0.48675,
+            "command": 0.1552,
+            "server_encode": 0.1148,
+            "client_decode": 0.10915,
+            "total": 16.0834,
+            "response_bytes": 9818.0
+          }
+        },
+        "undo": {
+          "original": {
+            "client_encode": 0.0103,
+            "tcp_connect": 6.5234,
+            "wait_for_headers": 7.0091,
+            "http": 13.85915,
+            "server": 6.6975,
+            "snapshot": 4.59575,
+            "command": 0.09345,
+            "server_encode": 1.92905,
+            "client_decode": 1.56375,
+            "total": 15.29785,
+            "response_bytes": 173361.0
+          },
+          "previous": {
+            "client_encode": 0.0091,
+            "tcp_connect": 14.1863,
+            "wait_for_headers": 1.0334,
+            "http": 15.3957,
+            "server": 0.74775,
+            "snapshot": 0.42445,
+            "command": 0.09605,
+            "server_encode": 0.11615,
+            "client_decode": 0.11315,
+            "total": 15.5196,
+            "response_bytes": 9817.0
+          },
+          "final": {
+            "client_encode": 0.00905,
+            "tcp_connect": 14.3545,
+            "wait_for_headers": 1.052,
+            "http": 15.49035,
+            "server": 0.7822,
+            "snapshot": 0.4862,
+            "command": 0.09195,
+            "server_encode": 0.11515,
+            "client_decode": 0.10895,
+            "total": 15.6147,
+            "response_bytes": 9817.0
+          }
+        },
+        "redo": {
+          "original": {
+            "client_encode": 0.01025,
+            "tcp_connect": 6.63395,
+            "wait_for_headers": 6.9803,
+            "http": 14.1152,
+            "server": 6.6438,
+            "snapshot": 4.5711,
+            "command": 0.1067,
+            "server_encode": 1.9083,
+            "client_decode": 1.5055,
+            "total": 15.69125,
+            "response_bytes": 173362.0
+          },
+          "previous": {
+            "client_encode": 0.0089,
+            "tcp_connect": 14.37425,
+            "wait_for_headers": 1.0353,
+            "http": 15.56015,
+            "server": 0.7463,
+            "snapshot": 0.4247,
+            "command": 0.11145,
+            "server_encode": 0.1214,
+            "client_decode": 0.10835,
+            "total": 15.6738,
+            "response_bytes": 9818.0
+          },
+          "final": {
+            "client_encode": 0.00905,
+            "tcp_connect": 14.35245,
+            "wait_for_headers": 1.07025,
+            "http": 15.6272,
+            "server": 0.76405,
+            "snapshot": 0.4533,
+            "command": 0.106,
+            "server_encode": 0.115,
+            "client_decode": 0.11055,
+            "total": 15.7395,
+            "response_bytes": 9818.0
+          }
+        },
+        "multi_move": {
+          "original": {
+            "client_encode": 0.0129,
+            "tcp_connect": 6.4561,
+            "wait_for_headers": 7.4026,
+            "http": 14.31065,
+            "server": 7.00345,
+            "snapshot": 4.50495,
+            "command": 0.5347,
+            "server_encode": 1.91185,
+            "client_decode": 1.5106,
+            "total": 15.9407,
+            "response_bytes": 173308.0
+          },
+          "previous": {
+            "client_encode": 0.0114,
+            "tcp_connect": 14.166,
+            "wait_for_headers": 7.1684,
+            "http": 21.7628,
+            "server": 6.90885,
+            "snapshot": 4.35135,
+            "command": 0.56055,
+            "server_encode": 1.8475,
+            "client_decode": 1.4107,
+            "total": 23.1681,
+            "response_bytes": 167791.0
+          },
+          "final": {
+            "client_encode": 0.0115,
+            "tcp_connect": 14.7538,
+            "wait_for_headers": 4.95885,
+            "http": 19.98675,
+            "server": 4.66795,
+            "snapshot": 2.1053,
+            "command": 0.54,
+            "server_encode": 1.8487,
+            "client_decode": 1.44165,
+            "total": 21.5001,
+            "response_bytes": 167791.0
+          }
+        },
+        "bulk_move": {
+          "original": {
+            "client_encode": 0.01065,
+            "tcp_connect": 6.8906,
+            "wait_for_headers": 7.1711,
+            "http": 14.3695,
+            "server": 6.91315,
+            "snapshot": 4.34515,
+            "command": 0.5381,
+            "server_encode": 1.98165,
+            "client_decode": 1.52,
+            "total": 15.97245,
+            "response_bytes": 183378.0
+          },
+          "previous": {
+            "client_encode": 0.0121,
+            "tcp_connect": 6.4925,
+            "wait_for_headers": 7.5009,
+            "http": 14.26785,
+            "server": 7.1746,
+            "snapshot": 4.495,
+            "command": 0.58575,
+            "server_encode": 1.9846,
+            "client_decode": 1.48735,
+            "total": 15.79245,
+            "response_bytes": 183501.0
+          },
+          "final": {
+            "client_encode": 0.01205,
+            "tcp_connect": 9.146,
+            "wait_for_headers": 5.10715,
+            "http": 14.3097,
+            "server": 4.8228,
+            "snapshot": 2.1133,
+            "command": 0.55865,
+            "server_encode": 1.9916,
+            "client_decode": 1.46885,
+            "total": 15.85915,
+            "response_bytes": 183501.0
+          }
+        },
+        "topology_erase": {
+          "original": {
+            "client_encode": 0.0105,
+            "tcp_connect": 6.4467,
+            "wait_for_headers": 1.1733,
+            "http": 7.81815,
+            "server": 0.9703,
+            "snapshot": 0.6348,
+            "command": 0.0916,
+            "server_encode": 0.2154,
+            "client_decode": 0.18085,
+            "total": 8.00485,
+            "response_bytes": 19710.0
+          },
+          "previous": {
+            "client_encode": 0.0111,
+            "tcp_connect": 6.29845,
+            "wait_for_headers": 1.3208,
+            "http": 7.9292,
+            "server": 1.09045,
+            "snapshot": 0.67985,
+            "command": 0.10515,
+            "server_encode": 0.2282,
+            "client_decode": 0.1851,
+            "total": 8.12715,
+            "response_bytes": 19833.0
+          },
+          "final": {
+            "client_encode": 0.0099,
+            "tcp_connect": 9.098,
+            "wait_for_headers": 1.22055,
+            "http": 10.21345,
+            "server": 0.9523,
+            "snapshot": 0.5603,
+            "command": 0.1102,
+            "server_encode": 0.2186,
+            "client_decode": 0.19325,
+            "total": 10.39055,
+            "response_bytes": 19833.0
+          }
+        }
+      },
+      "bulk": {
+        "model_open": {
+          "original": {
+            "client_encode": 0.0013,
+            "tcp_connect": 13.4284,
+            "wait_for_headers": 298.57895,
+            "http": 330.16455,
+            "server": 299.093,
+            "snapshot": 219.40325,
+            "server_encode": 55.04285,
+            "client_decode": 46.56585,
+            "total": 376.73175,
+            "response_bytes": 4575768.0
+          },
+          "previous": {
+            "client_encode": 0.0019,
+            "tcp_connect": 6.7847,
+            "wait_for_headers": 289.0303,
+            "http": 306.9687,
+            "server": 289.4386,
+            "snapshot": 220.0466,
+            "server_encode": 53.8827,
+            "client_decode": 43.7278,
+            "total": 350.295,
+            "response_bytes": 4575890.0
+          },
+          "final": {
+            "client_encode": 0.0015,
+            "tcp_connect": 9.49495,
+            "wait_for_headers": 221.72165,
+            "http": 243.7945,
+            "server": 222.02875,
+            "snapshot": 152.1449,
+            "server_encode": 54.24655,
+            "client_decode": 44.5107,
+            "total": 289.984,
+            "response_bytes": 4575890.0
+          }
+        },
+        "scene_add": {
+          "original": {
+            "client_encode": 0.02365,
+            "tcp_connect": 4.76355,
+            "wait_for_headers": 182.53435,
+            "http": 195.0378,
+            "server": 182.14575,
+            "snapshot": 127.4825,
+            "command": 0.2126,
+            "server_encode": 53.5657,
+            "client_decode": 41.30305,
+            "total": 238.06805,
+            "response_bytes": 4575946.0
+          },
+          "previous": {
+            "client_encode": 0.02235,
+            "tcp_connect": 6.89965,
+            "wait_for_headers": 0.77385,
+            "http": 7.98475,
+            "server": 0.4937,
+            "snapshot": 0.1676,
+            "command": 0.21115,
+            "server_encode": 0.04205,
+            "client_decode": 0.0378,
+            "total": 8.04205,
+            "response_bytes": 2864.0
+          },
+          "final": {
+            "client_encode": 0.02085,
+            "tcp_connect": 6.88675,
+            "wait_for_headers": 0.73575,
+            "http": 7.92325,
+            "server": 0.4792,
+            "snapshot": 0.16335,
+            "command": 0.2038,
+            "server_encode": 0.04205,
+            "client_decode": 0.03955,
+            "total": 7.98425,
+            "response_bytes": 2864.0
+          }
+        },
+        "bulk_move": {
+          "original": {
+            "client_encode": 0.0332,
+            "tcp_connect": 8.6571,
+            "wait_for_headers": 195.2266,
+            "http": 213.7546,
+            "server": 194.8521,
+            "snapshot": 118.95765,
+            "command": 11.128,
+            "server_encode": 59.34915,
+            "client_decode": 42.8109,
+            "total": 261.6235,
+            "response_bytes": 4963292.0
+          },
+          "previous": {
+            "client_encode": 0.01955,
+            "tcp_connect": 14.53065,
+            "wait_for_headers": 202.24205,
+            "http": 224.6984,
+            "server": 201.8416,
+            "snapshot": 134.04035,
+            "command": 11.34195,
+            "server_encode": 56.41995,
+            "client_decode": 43.35225,
+            "total": 270.9664,
+            "response_bytes": 4963414.0
+          },
+          "final": {
+            "client_encode": 0.0188,
+            "tcp_connect": 14.6142,
+            "wait_for_headers": 127.4166,
+            "http": 151.9546,
+            "server": 127.0392,
+            "snapshot": 58.95815,
+            "command": 11.1677,
+            "server_encode": 55.8777,
+            "client_decode": 43.6603,
+            "total": 198.3674,
+            "response_bytes": 4963414.0
+          }
+        },
+        "topology_erase": {
+          "original": {
+            "client_encode": 0.0314,
+            "tcp_connect": 11.113,
+            "wait_for_headers": 1.46685,
+            "http": 12.90685,
+            "server": 1.2085,
+            "snapshot": 0.692,
+            "command": 0.23395,
+            "server_encode": 0.2293,
+            "client_decode": 0.1868,
+            "total": 13.11705,
+            "response_bytes": 19681.0
+          },
+          "previous": {
+            "client_encode": 0.0258,
+            "tcp_connect": 5.83535,
+            "wait_for_headers": 1.53005,
+            "http": 7.9402,
+            "server": 1.2463,
+            "snapshot": 0.71375,
+            "command": 0.23695,
+            "server_encode": 0.2267,
+            "client_decode": 0.18885,
+            "total": 8.17735,
+            "response_bytes": 19803.0
+          },
+          "final": {
+            "client_encode": 0.027,
+            "tcp_connect": 10.19755,
+            "wait_for_headers": 1.4372,
+            "http": 12.34695,
+            "server": 1.1832,
+            "snapshot": 0.5973,
+            "command": 0.26585,
+            "server_encode": 0.2275,
+            "client_decode": 0.19655,
+            "total": 12.589,
+            "response_bytes": 19803.0
+          }
+        }
+      },
+      "single": {
+        "model_open": {
+          "original": {
+            "client_encode": 0.0014,
+            "tcp_connect": 6.90925,
+            "wait_for_headers": 296.68375,
+            "http": 320.47235,
+            "server": 296.9249,
+            "snapshot": 226.45135,
+            "server_encode": 54.26775,
+            "client_decode": 44.1301,
+            "total": 365.4147,
+            "response_bytes": 4575768.0
+          },
+          "previous": {
+            "client_encode": 0.00155,
+            "tcp_connect": 7.12135,
+            "wait_for_headers": 291.41615,
+            "http": 314.422,
+            "server": 291.65075,
+            "snapshot": 221.4341,
+            "server_encode": 54.41365,
+            "client_decode": 39.51515,
+            "total": 354.7117,
+            "response_bytes": 4575890.0
+          },
+          "final": {
+            "client_encode": 0.00155,
+            "tcp_connect": 9.7944,
+            "wait_for_headers": 231.9127,
+            "http": 253.5395,
+            "server": 232.1734,
+            "snapshot": 152.7737,
+            "server_encode": 57.03835,
+            "client_decode": 42.7128,
+            "total": 296.61805,
+            "response_bytes": 4575890.0
+          }
+        },
+        "scene_add": {
+          "original": {
+            "client_encode": 0.02455,
+            "tcp_connect": 10.2522,
+            "wait_for_headers": 187.80595,
+            "http": 202.88025,
+            "server": 187.43015,
+            "snapshot": 131.0442,
+            "command": 0.20065,
+            "server_encode": 54.76275,
+            "client_decode": 42.7283,
+            "total": 248.5086,
+            "response_bytes": 4575946.0
+          },
+          "previous": {
+            "client_encode": 0.0202,
+            "tcp_connect": 13.2528,
+            "wait_for_headers": 0.7699,
+            "http": 14.39415,
+            "server": 0.48945,
+            "snapshot": 0.17075,
+            "command": 0.2015,
+            "server_encode": 0.04315,
+            "client_decode": 0.04425,
+            "total": 14.4555,
+            "response_bytes": 2864.0
+          },
+          "final": {
+            "client_encode": 0.0216,
+            "tcp_connect": 10.5165,
+            "wait_for_headers": 0.78235,
+            "http": 11.674,
+            "server": 0.49885,
+            "snapshot": 0.17255,
+            "command": 0.20035,
+            "server_encode": 0.04305,
+            "client_decode": 0.0408,
+            "total": 11.74075,
+            "response_bytes": 2864.0
+          }
+        },
+        "scene_rename": {
+          "original": {
+            "client_encode": 0.02045,
+            "tcp_connect": 9.87095,
+            "wait_for_headers": 182.1192,
+            "http": 201.7704,
+            "server": 181.7294,
+            "snapshot": 125.79915,
+            "command": 0.09075,
+            "server_encode": 55.3641,
+            "client_decode": 40.79405,
+            "total": 239.79455,
+            "response_bytes": 4575946.0
+          },
+          "previous": {
+            "client_encode": 0.0104,
+            "tcp_connect": 6.6215,
+            "wait_for_headers": 0.6241,
+            "http": 7.4717,
+            "server": 0.3586,
+            "snapshot": 0.1667,
+            "command": 0.0796,
+            "server_encode": 0.0422,
+            "client_decode": 0.0398,
+            "total": 7.52005,
+            "response_bytes": 2934.0
+          },
+          "final": {
+            "client_encode": 0.01025,
+            "tcp_connect": 8.88805,
+            "wait_for_headers": 0.65195,
+            "http": 9.70075,
+            "server": 0.3524,
+            "snapshot": 0.16985,
+            "command": 0.0758,
+            "server_encode": 0.0412,
+            "client_decode": 0.04195,
+            "total": 9.74485,
+            "response_bytes": 2934.0
+          }
+        },
+        "copy": {
+          "original": {
+            "client_encode": 0.0215,
+            "tcp_connect": 8.7041,
+            "wait_for_headers": 185.8129,
+            "http": 198.53335,
+            "server": 185.43635,
+            "snapshot": 126.32485,
+            "command": 0.35055,
+            "server_encode": 55.09485,
+            "client_decode": 40.4648,
+            "total": 239.02095,
+            "response_bytes": 4575977.0
+          },
+          "previous": {
+            "client_encode": 0.0096,
+            "tcp_connect": 14.77425,
+            "wait_for_headers": 0.89895,
+            "http": 15.8824,
+            "server": 0.61515,
+            "snapshot": 0.166,
+            "command": 0.3404,
+            "server_encode": 0.04155,
+            "client_decode": 0.04205,
+            "total": 15.94715,
+            "response_bytes": 2896.0
+          },
+          "final": {
+            "client_encode": 0.0097,
+            "tcp_connect": 14.79695,
+            "wait_for_headers": 0.8939,
+            "http": 15.90715,
+            "server": 0.61565,
+            "snapshot": 0.16135,
+            "command": 0.3294,
+            "server_encode": 0.04225,
+            "client_decode": 0.043,
+            "total": 15.96115,
+            "response_bytes": 2896.0
+          }
+        },
+        "move": {
+          "original": {
+            "client_encode": 0.02405,
+            "tcp_connect": 7.86725,
+            "wait_for_headers": 190.2119,
+            "http": 201.79785,
+            "server": 189.86255,
+            "snapshot": 133.88055,
+            "command": 0.17475,
+            "server_encode": 55.87855,
+            "client_decode": 41.0634,
+            "total": 246.55985,
+            "response_bytes": 4575977.0
+          },
+          "previous": {
+            "client_encode": 0.01135,
+            "tcp_connect": 14.42905,
+            "wait_for_headers": 1.0973,
+            "http": 15.7712,
+            "server": 0.81665,
+            "snapshot": 0.4185,
+            "command": 0.16765,
+            "server_encode": 0.11755,
+            "client_decode": 0.10355,
+            "total": 15.88375,
+            "response_bytes": 9818.0
+          },
+          "final": {
+            "client_encode": 0.01135,
+            "tcp_connect": 14.4516,
+            "wait_for_headers": 1.10305,
+            "http": 15.8043,
+            "server": 0.85265,
+            "snapshot": 0.45955,
+            "command": 0.15645,
+            "server_encode": 0.12125,
+            "client_decode": 0.1067,
+            "total": 15.9211,
+            "response_bytes": 9818.0
+          }
+        },
+        "undo": {
+          "original": {
+            "client_encode": 0.02005,
+            "tcp_connect": 11.70005,
+            "wait_for_headers": 179.8762,
+            "http": 196.37155,
+            "server": 179.0616,
+            "snapshot": 121.1292,
+            "command": 0.10665,
+            "server_encode": 55.6258,
+            "client_decode": 40.86335,
+            "total": 238.7801,
+            "response_bytes": 4575976.0
+          },
+          "previous": {
+            "client_encode": 0.00915,
+            "tcp_connect": 14.1205,
+            "wait_for_headers": 1.06185,
+            "http": 15.40765,
+            "server": 0.7829,
+            "snapshot": 0.4393,
+            "command": 0.09175,
+            "server_encode": 0.1186,
+            "client_decode": 0.1083,
+            "total": 15.5363,
+            "response_bytes": 9817.0
+          },
+          "final": {
+            "client_encode": 0.00875,
+            "tcp_connect": 14.20995,
+            "wait_for_headers": 1.07175,
+            "http": 15.50575,
+            "server": 0.7908,
+            "snapshot": 0.47795,
+            "command": 0.0865,
+            "server_encode": 0.1201,
+            "client_decode": 0.1047,
+            "total": 15.62225,
+            "response_bytes": 9817.0
+          }
+        },
+        "redo": {
+          "original": {
+            "client_encode": 0.0197,
+            "tcp_connect": 7.5372,
+            "wait_for_headers": 192.52755,
+            "http": 209.3529,
+            "server": 192.14425,
+            "snapshot": 133.91565,
+            "command": 0.1232,
+            "server_encode": 56.08045,
+            "client_decode": 41.1237,
+            "total": 252.06145,
+            "response_bytes": 4575977.0
+          },
+          "previous": {
+            "client_encode": 0.0093,
+            "tcp_connect": 14.19475,
+            "wait_for_headers": 1.09775,
+            "http": 15.45385,
+            "server": 0.81845,
+            "snapshot": 0.45975,
+            "command": 0.1143,
+            "server_encode": 0.1184,
+            "client_decode": 0.1032,
+            "total": 15.564,
+            "response_bytes": 9818.0
+          },
+          "final": {
+            "client_encode": 0.00885,
+            "tcp_connect": 14.20225,
+            "wait_for_headers": 1.03765,
+            "http": 15.5005,
+            "server": 0.7873,
+            "snapshot": 0.45685,
+            "command": 0.09875,
+            "server_encode": 0.1179,
+            "client_decode": 0.1039,
+            "total": 15.6115,
+            "response_bytes": 9818.0
+          }
+        },
+        "multi_move": {
+          "original": {
+            "client_encode": 0.0251,
+            "tcp_connect": 5.7513,
+            "wait_for_headers": 180.465,
+            "http": 198.7136,
+            "server": 180.0898,
+            "snapshot": 121.0862,
+            "command": 0.65195,
+            "server_encode": 56.00265,
+            "client_decode": 40.934,
+            "total": 241.78475,
+            "response_bytes": 4575923.0
+          },
+          "previous": {
+            "client_encode": 0.0116,
+            "tcp_connect": 14.1734,
+            "wait_for_headers": 7.4011,
+            "http": 21.79365,
+            "server": 7.06255,
+            "snapshot": 4.34775,
+            "command": 0.63655,
+            "server_encode": 1.89475,
+            "client_decode": 1.3416,
+            "total": 23.21865,
+            "response_bytes": 167791.0
+          },
+          "final": {
+            "client_encode": 0.0113,
+            "tcp_connect": 14.29185,
+            "wait_for_headers": 5.03295,
+            "http": 19.5919,
+            "server": 4.7558,
+            "snapshot": 2.0832,
+            "command": 0.60505,
+            "server_encode": 1.8831,
+            "client_decode": 1.34395,
+            "total": 21.0167,
+            "response_bytes": 167791.0
+          }
+        },
+        "bulk_move": {
+          "original": {
+            "client_encode": 0.0366,
+            "tcp_connect": 8.90515,
+            "wait_for_headers": 197.58775,
+            "http": 211.10035,
+            "server": 197.11885,
+            "snapshot": 124.875,
+            "command": 11.76425,
+            "server_encode": 59.1264,
+            "client_decode": 41.89105,
+            "total": 254.05805,
+            "response_bytes": 4962631.0
+          },
+          "previous": {
+            "client_encode": 0.0208,
+            "tcp_connect": 6.60475,
+            "wait_for_headers": 190.4185,
+            "http": 221.97985,
+            "server": 190.03885,
+            "snapshot": 118.68085,
+            "command": 11.4493,
+            "server_encode": 57.85775,
+            "client_decode": 43.355,
+            "total": 269.4405,
+            "response_bytes": 4962754.0
+          },
+          "final": {
+            "client_encode": 0.0196,
+            "tcp_connect": 8.94305,
+            "wait_for_headers": 122.17805,
+            "http": 154.2499,
+            "server": 121.72025,
+            "snapshot": 52.184,
+            "command": 11.5503,
+            "server_encode": 56.8865,
+            "client_decode": 43.0344,
+            "total": 201.43105,
+            "response_bytes": 4962756.0
+          }
+        },
+        "topology_erase": {
+          "original": {
+            "client_encode": 0.03085,
+            "tcp_connect": 10.0331,
+            "wait_for_headers": 1.5236,
+            "http": 11.9144,
+            "server": 1.21285,
+            "snapshot": 0.70145,
+            "command": 0.22785,
+            "server_encode": 0.23835,
+            "client_decode": 0.1928,
+            "total": 12.13635,
+            "response_bytes": 19710.0
+          },
+          "previous": {
+            "client_encode": 0.02665,
+            "tcp_connect": 5.58495,
+            "wait_for_headers": 1.56205,
+            "http": 7.7662,
+            "server": 1.27135,
+            "snapshot": 0.73495,
+            "command": 0.2373,
+            "server_encode": 0.23085,
+            "client_decode": 0.1953,
+            "total": 7.98685,
+            "response_bytes": 19833.0
+          },
+          "final": {
+            "client_encode": 0.0272,
+            "tcp_connect": 13.18675,
+            "wait_for_headers": 1.4122,
+            "http": 14.96755,
+            "server": 1.12745,
+            "snapshot": 0.6001,
+            "command": 0.23,
+            "server_encode": 0.2253,
+            "client_decode": 0.1978,
+            "total": 15.1961,
+            "response_bytes": 19833.0
+          }
+        }
+      },
+      "bench": {
+        "new": {
+          "original": {
+            "client_encode": 0.01205,
+            "tcp_connect": 14.61085,
+            "wait_for_headers": 0.91795,
+            "http": 24.1257,
+            "server": 0.5346,
+            "snapshot": 0.1272,
+            "server_encode": 0.03615,
+            "client_decode": 0.04005,
+            "total": 24.1883,
+            "response_bytes": 2140.0
+          },
+          "previous": {
+            "client_encode": 0.0108,
+            "tcp_connect": 1.6633,
+            "wait_for_headers": 0.7331,
+            "http": 9.08725,
+            "server": 0.48715,
+            "snapshot": 0.1255,
+            "server_encode": 0.0348,
+            "client_decode": 0.03425,
+            "total": 9.1315,
+            "response_bytes": 2262.0
+          },
+          "final": {
+            "client_encode": 0.01145,
+            "tcp_connect": 1.6637,
+            "wait_for_headers": 0.73365,
+            "http": 9.30665,
+            "server": 0.4896,
+            "snapshot": 0.1215,
+            "server_encode": 0.03615,
+            "client_decode": 0.0323,
+            "total": 9.3528,
+            "response_bytes": 2262.0
+          }
+        },
+        "place_near": {
+          "original": {
+            "client_encode": 0.0111,
+            "tcp_connect": 14.2853,
+            "wait_for_headers": 99.53365,
+            "http": 120.2985,
+            "server": 99.0305,
+            "snapshot": 40.1849,
+            "command": 41.53485,
+            "server_encode": 16.5571,
+            "client_decode": 11.81825,
+            "total": 132.3394,
+            "response_bytes": 1411888.0
+          },
+          "previous": {
+            "client_encode": 0.01075,
+            "tcp_connect": 14.6603,
+            "wait_for_headers": 95.8281,
+            "http": 111.48575,
+            "server": 95.1588,
+            "snapshot": 40.7571,
+            "command": 38.3968,
+            "server_encode": 16.14965,
+            "client_decode": 11.4857,
+            "total": 123.06955,
+            "response_bytes": 1412164.0
+          },
+          "final": {
+            "client_encode": 0.01,
+            "tcp_connect": 14.7113,
+            "wait_for_headers": 84.82435,
+            "http": 100.3319,
+            "server": 84.4617,
+            "snapshot": 27.94705,
+            "command": 39.533,
+            "server_encode": 16.14895,
+            "client_decode": 12.2234,
+            "total": 112.397,
+            "response_bytes": 1412164.0
+          }
+        },
+        "place_far": {
+          "original": {
+            "client_encode": 0.0155,
+            "tcp_connect": 6.65895,
+            "wait_for_headers": 119.7104,
+            "http": 139.36875,
+            "server": 119.28535,
+            "snapshot": 84.46735,
+            "command": 1.90105,
+            "server_encode": 32.8921,
+            "client_decode": 23.4208,
+            "total": 162.02315,
+            "response_bytes": 2800983.0
+          },
+          "previous": {
+            "client_encode": 0.015,
+            "tcp_connect": 7.5099,
+            "wait_for_headers": 121.06555,
+            "http": 141.84925,
+            "server": 120.69105,
+            "snapshot": 86.0799,
+            "command": 1.7933,
+            "server_encode": 31.71045,
+            "client_decode": 22.6892,
+            "total": 165.1997,
+            "response_bytes": 2801393.0
+          },
+          "final": {
+            "client_encode": 0.015,
+            "tcp_connect": 2.96,
+            "wait_for_headers": 62.96445,
+            "http": 81.45825,
+            "server": 62.59245,
+            "snapshot": 28.30045,
+            "command": 1.8263,
+            "server_encode": 31.52855,
+            "client_decode": 25.24895,
+            "total": 105.85435,
+            "response_bytes": 2801393.0
+          }
+        },
+        "move_near": {
+          "original": {
+            "client_encode": 0.0233,
+            "tcp_connect": 6.61985,
+            "wait_for_headers": 111.25125,
+            "http": 127.3542,
+            "server": 110.8247,
+            "snapshot": 77.326,
+            "command": 0.1294,
+            "server_encode": 32.775,
+            "client_decode": 23.0243,
+            "total": 150.09275,
+            "response_bytes": 2800485.0
+          },
+          "previous": {
+            "client_encode": 0.01185,
+            "tcp_connect": 12.97,
+            "wait_for_headers": 2.28415,
+            "http": 15.58445,
+            "server": 1.9643,
+            "snapshot": 1.68875,
+            "command": 0.1241,
+            "server_encode": 0.04565,
+            "client_decode": 0.04305,
+            "total": 15.6392,
+            "response_bytes": 3017.0
+          },
+          "final": {
+            "client_encode": 0.01115,
+            "tcp_connect": 13.2564,
+            "wait_for_headers": 2.13085,
+            "http": 15.5442,
+            "server": 1.86075,
+            "snapshot": 1.607,
+            "command": 0.1109,
+            "server_encode": 0.0439,
+            "client_decode": 0.0427,
+            "total": 15.59255,
+            "response_bytes": 3017.0
+          }
+        },
+        "move_far": {
+          "original": {
+            "client_encode": 0.02345,
+            "tcp_connect": 4.75715,
+            "wait_for_headers": 111.15315,
+            "http": 126.478,
+            "server": 110.6326,
+            "snapshot": 77.2303,
+            "command": 0.12755,
+            "server_encode": 32.30255,
+            "client_decode": 23.12125,
+            "total": 151.6908,
+            "response_bytes": 2799664.0
+          },
+          "previous": {
+            "client_encode": 0.0117,
+            "tcp_connect": 13.1835,
+            "wait_for_headers": 2.3132,
+            "http": 15.7539,
+            "server": 2.0084,
+            "snapshot": 1.7094,
+            "command": 0.12525,
+            "server_encode": 0.04195,
+            "client_decode": 0.0422,
+            "total": 15.8073,
+            "response_bytes": 2806.0
+          },
+          "final": {
+            "client_encode": 0.01095,
+            "tcp_connect": 13.2724,
+            "wait_for_headers": 2.2314,
+            "http": 15.66895,
+            "server": 1.94685,
+            "snapshot": 1.6605,
+            "command": 0.10755,
+            "server_encode": 0.04115,
+            "client_decode": 0.04155,
+            "total": 15.7243,
+            "response_bytes": 2806.0
+          }
+        },
+        "rotate_near": {
+          "original": {
+            "client_encode": 0.0223,
+            "tcp_connect": 7.76115,
+            "wait_for_headers": 109.7438,
+            "http": 132.4626,
+            "server": 109.35265,
+            "snapshot": 76.00605,
+            "command": 0.1362,
+            "server_encode": 32.56645,
+            "client_decode": 23.1563,
+            "total": 156.5981,
+            "response_bytes": 2800479.0
+          },
+          "previous": {
+            "client_encode": 0.011,
+            "tcp_connect": 13.1304,
+            "wait_for_headers": 2.28175,
+            "http": 15.56965,
+            "server": 1.96755,
+            "snapshot": 1.66045,
+            "command": 0.1397,
+            "server_encode": 0.04665,
+            "client_decode": 0.0447,
+            "total": 15.6238,
+            "response_bytes": 3032.0
+          },
+          "final": {
+            "client_encode": 0.01095,
+            "tcp_connect": 13.14745,
+            "wait_for_headers": 2.1858,
+            "http": 15.5012,
+            "server": 1.9383,
+            "snapshot": 1.6259,
+            "command": 0.121,
+            "server_encode": 0.0477,
+            "client_decode": 0.04245,
+            "total": 15.5545,
+            "response_bytes": 3032.0
+          }
+        },
+        "mirror_far": {
+          "original": {
+            "client_encode": 0.0216,
+            "tcp_connect": 5.13195,
+            "wait_for_headers": 111.1283,
+            "http": 133.4206,
+            "server": 110.73115,
+            "snapshot": 77.0737,
+            "command": 0.1384,
+            "server_encode": 32.5996,
+            "client_decode": 22.92745,
+            "total": 155.46615,
+            "response_bytes": 2800485.0
+          },
+          "previous": {
+            "client_encode": 0.01075,
+            "tcp_connect": 13.28695,
+            "wait_for_headers": 2.2544,
+            "http": 15.63055,
+            "server": 1.9312,
+            "snapshot": 1.65525,
+            "command": 0.1319,
+            "server_encode": 0.0428,
+            "client_decode": 0.042,
+            "total": 15.68345,
+            "response_bytes": 2809.0
+          },
+          "final": {
+            "client_encode": 0.0104,
+            "tcp_connect": 13.2075,
+            "wait_for_headers": 2.16035,
+            "http": 15.59135,
+            "server": 1.8678,
+            "snapshot": 1.58845,
+            "command": 0.125,
+            "server_encode": 0.0407,
+            "client_decode": 0.0406,
+            "total": 15.6488,
+            "response_bytes": 2809.0
+          }
+        },
+        "undo_mirror": {
+          "original": {
+            "client_encode": 0.0193,
+            "tcp_connect": 5.0146,
+            "wait_for_headers": 113.5313,
+            "http": 131.97855,
+            "server": 113.10865,
+            "snapshot": 78.8646,
+            "command": 0.06805,
+            "server_encode": 32.4857,
+            "client_decode": 22.88095,
+            "total": 155.4341,
+            "response_bytes": 2800478.0
+          },
+          "previous": {
+            "client_encode": 0.00955,
+            "tcp_connect": 12.96205,
+            "wait_for_headers": 2.2072,
+            "http": 15.4198,
+            "server": 1.92065,
+            "snapshot": 1.68275,
+            "command": 0.06145,
+            "server_encode": 0.0425,
+            "client_decode": 0.04075,
+            "total": 15.47535,
+            "response_bytes": 2805.0
+          },
+          "final": {
+            "client_encode": 0.0093,
+            "tcp_connect": 13.2185,
+            "wait_for_headers": 2.1259,
+            "http": 15.4812,
+            "server": 1.84385,
+            "snapshot": 1.6482,
+            "command": 0.0576,
+            "server_encode": 0.0404,
+            "client_decode": 0.04065,
+            "total": 15.53075,
+            "response_bytes": 2805.0
+          }
+        },
+        "redo_mirror": {
+          "original": {
+            "client_encode": 0.01945,
+            "tcp_connect": 4.817,
+            "wait_for_headers": 115.71045,
+            "http": 131.5186,
+            "server": 115.34805,
+            "snapshot": 81.7055,
+            "command": 0.0843,
+            "server_encode": 32.7624,
+            "client_decode": 23.05275,
+            "total": 155.38075,
+            "response_bytes": 2800485.0
+          },
+          "previous": {
+            "client_encode": 0.00965,
+            "tcp_connect": 13.20575,
+            "wait_for_headers": 2.25905,
+            "http": 15.8056,
+            "server": 1.949,
+            "snapshot": 1.70295,
+            "command": 0.0814,
+            "server_encode": 0.0439,
+            "client_decode": 0.04115,
+            "total": 15.88345,
+            "response_bytes": 2809.0
+          },
+          "final": {
+            "client_encode": 0.0089,
+            "tcp_connect": 13.36285,
+            "wait_for_headers": 2.13045,
+            "http": 15.515,
+            "server": 1.822,
+            "snapshot": 1.5892,
+            "command": 0.0767,
+            "server_encode": 0.04095,
+            "client_decode": 0.0401,
+            "total": 15.5692,
+            "response_bytes": 2809.0
+          }
+        },
+        "verify_full": {
+          "original": {
+            "client_encode": 0.00115,
+            "tcp_connect": 5.63315,
+            "wait_for_headers": 109.7552,
+            "http": 132.96755,
+            "server": 109.35805,
+            "snapshot": 74.57355,
+            "server_encode": 32.683,
+            "client_decode": 23.14105,
+            "total": 155.98485,
+            "response_bytes": 2801782.0
+          },
+          "previous": {
+            "client_encode": 0.00035,
+            "tcp_connect": 13.28775,
+            "wait_for_headers": 121.7127,
+            "http": 137.52025,
+            "server": 121.29725,
+            "snapshot": 88.52395,
+            "server_encode": 31.5378,
+            "client_decode": 32.8448,
+            "total": 174.09365,
+            "response_bytes": 2802256.0
+          },
+          "final": {
+            "client_encode": 0.0003,
+            "tcp_connect": 13.5531,
+            "wait_for_headers": 60.1573,
+            "http": 76.9923,
+            "server": 59.8141,
+            "snapshot": 27.72865,
+            "server_encode": 31.50865,
+            "client_decode": 27.1029,
+            "total": 110.01685,
+            "response_bytes": 2802256.0
+          }
+        }
+      }
+    }
+  },
+  "versions_by_result": {
+    "three_round_68_group_bulk_move_ms": "original, previous, R1 paint, R2 batch",
+    "small_three_of_four_groups": "original, previous, R2 batch",
+    "profiled_full_snapshot": "original, previous, R1 paint, R2 batch",
+    "six_round_gates_r2": "original, previous, R2 batch",
+    "six_round_gates": "original, previous, R3 size-aware projection. The first two use the archived previous-core pair.",
+    "cold_open": "previous, R2, R3. Fresh Python per model/variant/round, working checkout arithmetic helpers with production defaults."
+  },
+  "cold_open": {
+    "4": {
+      "groups": 4,
+      "faces": 210,
+      "three_group_faces": 204,
+      "geometry_sha256": "34f23f7cddc907b580af528577d21064930c1dcd123ae444120799a8ddfb93c8",
+      "stages": {
+        "previous": {
+          "cold_document": 15.8445,
+          "cold_snapshot": 9.7413,
+          "hot_document": 2.3803,
+          "hot_snapshot": 7.5359,
+          "bulk_snapshot": 4.2883,
+          "multi_snapshot": 4.1175,
+          "calibration_ms": 0
+        },
+        "r2": {
+          "cold_document": 15.5684,
+          "cold_snapshot": 25.2261,
+          "hot_document": 2.2675,
+          "hot_snapshot": 5.2111,
+          "bulk_snapshot": 2.2285,
+          "multi_snapshot": 1.9025,
+          "calibration_ms": 18.1456
+        },
+        "final": {
+          "cold_document": 15.6123,
+          "cold_snapshot": 8.05,
+          "hot_document": 2.4239,
+          "hot_snapshot": 6.3998,
+          "bulk_snapshot": 3.2005,
+          "multi_snapshot": 2.7546,
+          "calibration_ms": 0
+        }
+      }
+    },
+    "68": {
+      "groups": 68,
+      "faces": 5970,
+      "three_group_faces": 204,
+      "geometry_sha256": "9626c1734aeff4bfcb39ea80e55125b18f5cd824594aad51c10913a173f74a51",
+      "stages": {
+        "previous": {
+          "cold_document": 16.7719,
+          "cold_snapshot": 231.9669,
+          "hot_document": 7.7779,
+          "hot_snapshot": 245.259,
+          "bulk_snapshot": 118.5825,
+          "multi_snapshot": 4.1125,
+          "calibration_ms": 0
+        },
+        "r2": {
+          "cold_document": 17.008,
+          "cold_snapshot": 174.1981,
+          "hot_document": 7.5178,
+          "hot_snapshot": 153.464,
+          "bulk_snapshot": 51.1696,
+          "multi_snapshot": 1.753,
+          "calibration_ms": 18.288
+        },
+        "final": {
+          "cold_document": 15.8211,
+          "cold_snapshot": 175.5897,
+          "hot_document": 7.2254,
+          "hot_snapshot": 159.2723,
+          "bulk_snapshot": 53.1199,
+          "multi_snapshot": 1.8556,
+          "calibration_ms": 17.8433
+        }
+      }
+    }
+  }
+}

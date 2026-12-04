@@ -18,8 +18,13 @@ from core.edits import build_add_edges
 from core.history import (
     AddFaceCommand,
     RebuildPlanarFacesCommand,
+    RebuildPlaneFacesCommand,
     TagCurveCommand,
 )
+from core.i18n import tr
+from core.axes import plane_axes  # drawing axes (#44)
+from tools.base import (AxisMagnet, PlaneLock, Tool, ToolContext,
+                        retype_open)
 
 
 def flat_drawing(scene, new_points) -> bool:
@@ -49,10 +54,37 @@ def busy_plane(scene, new_points):
                 and abs(QVector3D.dotProduct(e.b - origin, normal)) < tol):
             return origin, normal
     return None
-from core.i18n import tr
-from core.axes import plane_axes  # drawing axes (#44)
-from tools.base import (AxisMagnet, PlaneLock, Tool, ToolContext,
-                        retype_open)
+
+
+def radial_points(center: QVector3D, rim: QVector3D, axes, sides: int) -> list[QVector3D]:
+    """Sample the rim on the working plane, starting toward the cursor."""
+    u, v = axes
+    d = rim - center
+    du, dv = QVector3D.dotProduct(d, u), QVector3D.dotProduct(d, v)
+    radius = math.hypot(du, dv)
+    if radius < 1e-6:
+        return []
+    a0 = math.atan2(dv, du)
+    out = []
+    for k in range(sides):
+        a = a0 + 2.0 * math.pi * k / sides
+        out.append(center + (u * math.cos(a) + v * math.sin(a)) * radius)
+    return out
+
+
+def build_radial_surface(scene, points: list[QVector3D]):
+    """Join and tag a radial contour, rebuilding its plane where needed."""
+    segments = list(zip(points, points[1:] + points[:1]))
+    curve = TagCurveCommand(list(points), closed=True)
+    # A populated plane needs a single arrangement for the new contour and
+    # existing geometry. Retain the curve identity through the rebuild.
+    if flat_drawing(scene, points):
+        extra = [curve, RebuildPlanarFacesCommand()]
+    else:
+        extra = [AddFaceCommand(list(points)), curve]
+        if (plane := busy_plane(scene, points)) is not None:
+            extra.append(RebuildPlaneFacesCommand(*plane))
+    return build_add_edges(scene, segments, detect_faces=False, extra=extra)
 
 
 class _RadialTool(AxisMagnet, PlaneLock, Tool):
@@ -283,51 +315,15 @@ class _RadialTool(AxisMagnet, PlaneLock, Tool):
         return [self.start_point, self.hover_point]
 
     def _points(self, center: QVector3D, rim: QVector3D) -> list[QVector3D]:
-        u, v = self._axes()
-        d = rim - center
-        du, dv = QVector3D.dotProduct(d, u), QVector3D.dotProduct(d, v)
-        r = math.hypot(du, dv)
-        if r < 1e-6:
-            return []
-        a0 = math.atan2(dv, du)  # one vertex toward the cursor
-        out = []
-        for k in range(self.sides):
-            a = a0 + 2.0 * math.pi * k / self.sides
-            out.append(center + (u * math.cos(a) + v * math.sin(a)) * r)
-        return out
+        return radial_points(center, rim, self._axes(), self.sides)
 
     def _commit(self, viewport, pts: list[QVector3D], axes=None,
                 center=None) -> None:
-        n = len(pts)
         if axes is None:
             axes = self._axes()
         if center is None:
-            center = sum(pts, QVector3D()) / n
-        segments = [(pts[i], pts[(i + 1) % n]) for i in range(n)]
-        # The outline is drawn (a 24-segment circle reads round). What hides is
-        # only a *swept* curve's vertical facets — done by Push/Pull, not here.
-        if flat_drawing(viewport.scene, pts):
-            # Flat drawing: rebuild the plane's faces from the edge graph — the
-            # deterministic planar arrangement. A circle crossing a square
-            # splits both and every region (the quarter inside, the rest of the
-            # disc) becomes its own face; an isolated circle still yields the
-            # disc. TagCurve first so the rebuild carries the curve id over.
-            extra = [TagCurveCommand(list(pts), closed=True),
-                     RebuildPlanarFacesCommand()]
-        elif (plane := busy_plane(viewport.scene, pts)) is not None:
-            # 3D scene, but the drawing plane already carries content: run the
-            # SCOPED arrangement on just that plane. The disc face goes in
-            # first so the new regions count as covered; the rebuild then
-            # splits every intersection (circle over circle next to a solid).
-            from core.history import RebuildPlaneFacesCommand
-            extra = [AddFaceCommand(list(pts)),
-                     TagCurveCommand(list(pts), closed=True),
-                     RebuildPlaneFacesCommand(*plane)]
-        else:
-            extra = [AddFaceCommand(list(pts)),
-                     TagCurveCommand(list(pts), closed=True)]
-        cmd = build_add_edges(
-            viewport.scene, segments, detect_faces=False, extra=extra)
+            center = sum(pts, QVector3D()) / len(pts)
+        cmd = build_radial_surface(viewport.scene, pts)
         viewport.history.execute(cmd)
         # What «Ns» or a new radius typed next needs to rebuild this shape
         # in place.

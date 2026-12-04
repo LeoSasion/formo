@@ -1,0 +1,668 @@
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+use eframe::egui::{self, Align2, Context, FontId, Key, Rect, RichText, Ui, Vec2};
+use serde_json::json;
+
+use super::{
+    DocumentAction, Workbench,
+    project_store::{ProjectStore, Recovery},
+};
+use crate::{
+    api::{self, PickedFile, Request, Snapshot, Update, same_file},
+    chrome::{self, INK, LINE, MUTED},
+};
+
+struct Project {
+    session: String,
+    name: String,
+    path: Option<PathBuf>,
+    recovery_key: Option<String>,
+    backup_epoch: u64,
+    dirty: bool,
+    views: super::view_grid::ProjectViews,
+    selection: Vec<String>,
+}
+
+#[derive(Default)]
+enum Change {
+    #[default]
+    None,
+    Open,
+    Recover(Recovery),
+    Switch {
+        session: String,
+        closing: bool,
+        exit: bool,
+    },
+}
+
+struct Backup {
+    request: BackupRequest,
+    data: Result<Vec<u8>, String>,
+}
+
+struct BackupRequest {
+    epoch: u64,
+    key: String,
+    name: String,
+    path: Option<PathBuf>,
+    url: String,
+}
+
+pub(super) struct Projects {
+    store: Result<ProjectStore, std::io::Error>,
+    inactive: Vec<Project>,
+    change: Change,
+    recovery_key: Option<String>,
+    backup_epoch: u64,
+    recovery_dialog: Option<Vec<Recovery>>,
+    backup_at: Option<Instant>,
+    backups: HashSet<String>,
+    waiting: HashMap<String, BackupRequest>,
+    backup: (
+        mpsc::Sender<(String, Backup)>,
+        mpsc::Receiver<(String, Backup)>,
+    ),
+    started: bool,
+}
+
+impl Default for Projects {
+    fn default() -> Self {
+        Self {
+            store: ProjectStore::open(),
+            inactive: Vec::new(),
+            change: Change::None,
+            recovery_key: None,
+            backup_epoch: 0,
+            recovery_dialog: None,
+            backup_at: None,
+            backups: HashSet::new(),
+            waiting: HashMap::new(),
+            backup: mpsc::channel(),
+            started: false,
+        }
+    }
+}
+
+impl Projects {
+    pub(super) fn started(&self) -> bool {
+        self.started
+    }
+
+    pub(super) fn schedule_backup(&mut self) {
+        self.backup_at = Some(Instant::now() + Duration::from_secs(1));
+    }
+
+    pub(super) fn failed(&mut self) {
+        self.change = Change::None;
+    }
+
+    pub(super) fn inactive_paths(&self) -> Vec<PathBuf> {
+        self.inactive
+            .iter()
+            .filter_map(|project| project.path.clone())
+            .collect()
+    }
+
+    fn send_backup(&mut self, ctx: &Context, session: String, request: BackupRequest) {
+        if !self.backups.insert(session.clone()) {
+            self.waiting.insert(session, request);
+            return;
+        }
+        let tx = self.backup.0.clone();
+        let ctx = ctx.clone();
+        api::fetch(Request::get(request.url.clone()), move |data| {
+            let _ = tx.send((session, Backup { request, data }));
+            ctx.request_repaint();
+        });
+    }
+}
+
+impl Workbench {
+    pub(super) fn create_project(&mut self, ctx: &Context, action: DocumentAction) {
+        self.start_project_backup(ctx);
+        self.begin();
+        let kind = if matches!(action, DocumentAction::Demo) {
+            "demo"
+        } else {
+            "new"
+        };
+        self.modeling.snapshot(
+            api::json_request(
+                format!("{}/api/session", self.endpoint),
+                json!({"kind":kind}),
+            ),
+            Update::Replaced,
+            self.client.0.clone(),
+            ctx.clone(),
+        );
+    }
+
+    pub(super) fn open_picked_project(&mut self, ctx: &Context, file: PickedFile) {
+        if !matches!(self.projects.change, Change::Recover(_)) {
+            if let Some(path) = &file.path {
+                if self
+                    .document_path
+                    .as_ref()
+                    .is_some_and(|current| same_file(path, current))
+                {
+                    self.busy = false;
+                    return;
+                }
+                if let Some(project) = self.projects.inactive.iter().find(|project| {
+                    project
+                        .path
+                        .as_ref()
+                        .is_some_and(|existing| same_file(path, existing))
+                }) {
+                    let session = project.session.clone();
+                    self.switch_project(ctx, session, false, false);
+                    return;
+                }
+            }
+            self.projects.change = Change::Open;
+        }
+        self.start_project_backup(ctx);
+        let (name, path) = match &self.projects.change {
+            Change::Recover(recovery) => (recovery.name.as_str(), None),
+            _ => (file.name.as_str(), file.path),
+        };
+        self.pending_open_path = path;
+        let url = format!(
+            "{}/api/session/open?name={}",
+            self.endpoint,
+            urlencoding::encode(name)
+        );
+        self.modeling.snapshot(
+            Request::upload(url, file.bytes),
+            Update::Opened,
+            self.client.0.clone(),
+            ctx.clone(),
+        );
+    }
+
+    fn pick_project_path(&mut self, ctx: &Context, path: PathBuf) {
+        self.begin();
+        api::pick_project(path, self.client.0.clone(), ctx.clone());
+    }
+
+    fn switch_project(&mut self, ctx: &Context, session: String, closing: bool, exit: bool) {
+        if !closing {
+            self.start_project_backup(ctx);
+        }
+        self.begin();
+        self.projects.change = Change::Switch {
+            session: session.clone(),
+            closing,
+            exit,
+        };
+        self.modeling.snapshot(
+            Request::get(format!("{}/api/session/{session}", self.endpoint)),
+            Update::Replaced,
+            self.client.0.clone(),
+            ctx.clone(),
+        );
+    }
+
+    fn delete_project(&self, session: &str) {
+        api::fetch(
+            Request::delete(format!("{}/api/session/{session}", self.endpoint)),
+            |_| {},
+        );
+    }
+
+    pub(super) fn before_project_snapshot(&mut self, snapshot: &Snapshot) {
+        let Some(session) = self
+            .session
+            .clone()
+            .filter(|session| *session != snapshot.session)
+        else {
+            return;
+        };
+        if matches!(self.projects.change, Change::Switch { closing: true, .. }) {
+            self.discard_active_project();
+            self.delete_project(&session);
+        } else {
+            self.projects.inactive.push(Project {
+                session,
+                name: self.document_name.clone(),
+                path: self.document_path.take(),
+                recovery_key: self.projects.recovery_key.take(),
+                backup_epoch: self.projects.backup_epoch,
+                dirty: self.dirty,
+                views: self.project_views(),
+                selection: std::mem::take(&mut self.selected),
+            });
+        }
+        self.projects.backup_at = None;
+        self.projects.backup_epoch = 0;
+    }
+
+    pub(super) fn after_project_snapshot(&mut self, ctx: &Context) {
+        self.projects.started = true;
+        match std::mem::take(&mut self.projects.change) {
+            Change::None => {}
+            Change::Open => self.remember_project(),
+            Change::Recover(recovery) => {
+                self.projects.recovery_key = Some(recovery.key);
+                self.set_dirty(true);
+            }
+            Change::Switch { session, exit, .. } => {
+                if let Some(index) = self
+                    .projects
+                    .inactive
+                    .iter()
+                    .position(|project| project.session == session)
+                {
+                    let project = self.projects.inactive.remove(index);
+                    self.document_name = project.name;
+                    self.document_path = project.path;
+                    self.projects.recovery_key = project.recovery_key;
+                    self.projects.backup_epoch = project.backup_epoch;
+                    self.restore_project_views(project.views);
+                    self.selected = project
+                        .selection
+                        .into_iter()
+                        .filter(|id| {
+                            self.objects
+                                .iter()
+                                .any(|object| &object.id == id && object.editable)
+                                || self.editable_edges.contains(id)
+                        })
+                        .collect();
+                    self.set_dirty(project.dirty);
+                    if exit {
+                        self.request_document_action(ctx, DocumentAction::Close);
+                    }
+                }
+            }
+        }
+    }
+
+    fn remember_project(&mut self) {
+        if let (Ok(store), Some(path)) = (&mut self.projects.store, &self.document_path)
+            && let Err(error) = store.remember(path)
+        {
+            self.error = Some(error.to_string());
+        }
+    }
+
+    fn retire_recovery(&mut self) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        self.projects.waiting.remove(session);
+        self.projects.backup_epoch += 1;
+        let key = self
+            .projects
+            .recovery_key
+            .take()
+            .unwrap_or_else(|| session.clone());
+        if let Ok(store) = &self.projects.store
+            && let Err(error) = store.retire(&key)
+        {
+            self.error = Some(error.to_string());
+        }
+        self.projects.backup_at = None;
+    }
+
+    pub(super) fn project_saved(&mut self) {
+        self.retire_recovery();
+        self.remember_project();
+    }
+
+    pub(super) fn discard_active_project(&mut self) {
+        self.retire_recovery();
+        self.set_dirty(false);
+    }
+
+    pub(super) fn close_project(&mut self, ctx: &Context) {
+        if let Some(project) = self.projects.inactive.last() {
+            self.switch_project(ctx, project.session.clone(), true, false);
+        } else if let Some(session) = self.session.clone() {
+            self.discard_active_project();
+            self.delete_project(&session);
+            self.session = None;
+            self.modeling.applied(None, None);
+            self.document_path = None;
+            self.document_name.clear();
+            self.views.clear();
+            self.objects.clear();
+            self.materials.clear();
+            self.layers.clear();
+            self.selected.clear();
+            self.edit_path.clear();
+            self.current_view = None;
+            self.set_tool(super::Tool::Select);
+            self.reset_animation_media();
+        }
+    }
+
+    pub(super) fn close_window(&mut self, ctx: &Context) {
+        if let Some(project) = self
+            .projects
+            .inactive
+            .iter()
+            .rev()
+            .find(|project| project.dirty)
+        {
+            self.switch_project(ctx, project.session.clone(), false, true);
+        } else {
+            for project in &self.projects.inactive {
+                self.delete_project(&project.session);
+            }
+            if let Some(session) = &self.session {
+                self.delete_project(session);
+            }
+            self.finish_close(ctx);
+        }
+    }
+
+    fn start_project_backup(&mut self, ctx: &Context) {
+        let Some(session) = self.session.clone().filter(|_| self.dirty) else {
+            return;
+        };
+        self.projects.backup_at = None;
+        if self.projects.store.is_err() {
+            return;
+        }
+        let name = self.document_name.clone();
+        let path = self.document_path.clone();
+        let key = self
+            .projects
+            .recovery_key
+            .clone()
+            .unwrap_or_else(|| session.clone());
+        let parameters = self.view_save_parameters();
+        let url = format!(
+            "{}/api/session/{session}/recovery?{parameters}",
+            self.endpoint
+        );
+        self.projects.send_backup(
+            ctx,
+            session,
+            BackupRequest {
+                epoch: self.projects.backup_epoch,
+                key,
+                name,
+                path,
+                url,
+            },
+        );
+    }
+
+    pub(super) fn poll_project_recovery(&mut self, ctx: &Context) {
+        while let Ok((session, backup)) = self.projects.backup.1.try_recv() {
+            self.projects.backups.remove(&session);
+            let epoch = backup.request.epoch;
+            let active = self.session.as_ref() == Some(&session)
+                && self.dirty
+                && self.projects.backup_epoch == epoch;
+            let inactive = self.projects.inactive.iter().any(|project| {
+                project.session == session && project.dirty && project.backup_epoch == epoch
+            });
+            let pending = self.projects.waiting.remove(&session);
+            if (active || inactive)
+                && let Ok(store) = &self.projects.store
+            {
+                if let Err(error) = backup.data.and_then(|data| {
+                    store
+                        .backup(
+                            &backup.request.key,
+                            &backup.request.name,
+                            backup.request.path.as_deref(),
+                            &data,
+                        )
+                        .map_err(|error| error.to_string())
+                }) {
+                    self.error = Some(format!(
+                        "{} {error}",
+                        self.t("Recovery save failed.", "恢复副本保存失败。")
+                    ));
+                }
+            }
+            if let Some(request) = pending {
+                self.projects.send_backup(ctx, session, request);
+            }
+        }
+        if !self.busy
+            && let Some(at) = self.projects.backup_at
+        {
+            let wait = at.saturating_duration_since(Instant::now());
+            if wait.is_zero() {
+                self.projects.backup_at = None;
+                self.start_project_backup(ctx);
+            } else {
+                ctx.request_repaint_after(wait);
+            }
+        }
+    }
+
+    pub(super) fn project_menu(&mut self, ui: &mut Ui) {
+        ui.set_width(360.0);
+        ui.spacing_mut().item_spacing.y = 3.0;
+        let rows = 1
+            + self.projects.inactive.len()
+            + self
+                .projects
+                .store
+                .as_ref()
+                .map_or(0, |store| store.recent().len());
+        let list_height = (ui.ctx().content_rect().height() - 205.0).max(120.0);
+        if 35.0 * rows as f32 + 70.0 > list_height {
+            egui::ScrollArea::vertical()
+                .max_height(list_height)
+                .show(ui, |ui| self.project_menu_list(ui));
+        } else {
+            self.project_menu_list(ui);
+        }
+        ui.separator();
+        for action in [
+            super::Action::Open,
+            super::Action::RecoverProjects,
+            super::Action::CloseProject,
+        ] {
+            self.menu_item(ui, action);
+        }
+        ui.add_space(4.0);
+    }
+
+    fn project_menu_list(&mut self, ui: &mut Ui) {
+        let active_label = self.t("Open Projects", "打开的项目");
+        let dirty_label = self.t("Unsaved", "未保存");
+        ui.add_space(5.0);
+        ui.label(RichText::new(active_label).strong());
+        let active = self.session.is_some();
+        if active {
+            if project_row(
+                ui,
+                &self.document_name,
+                "✓",
+                true,
+                !self.busy,
+                &self.document_name,
+            ) {
+                ui.close();
+            }
+        }
+        let mut switch = None;
+        for project in self.projects.inactive.iter().rev() {
+            if project_row(
+                ui,
+                &project.name,
+                if project.dirty { dirty_label } else { "" },
+                false,
+                !self.busy,
+                &project.name,
+            ) {
+                switch = Some(project.session.clone());
+            }
+        }
+        if let Some(session) = switch {
+            self.switch_project(ui.ctx(), session, false, false);
+            ui.close();
+        }
+        let recent = self
+            .projects
+            .store
+            .as_ref()
+            .map(ProjectStore::recent)
+            .unwrap_or_default();
+        if !recent.is_empty() {
+            ui.separator();
+            ui.label(RichText::new(self.t("Recent Files", "最近文件")).strong());
+        }
+        let mut open = None;
+        for path in recent {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            if project_row(
+                ui,
+                &name,
+                "",
+                false,
+                !self.busy,
+                &path.display().to_string(),
+            ) {
+                open = Some(path.clone());
+            }
+        }
+        if let Some(path) = open {
+            self.pick_project_path(ui.ctx(), path);
+            ui.close();
+        }
+    }
+
+    pub(super) fn open_recoveries(&mut self) {
+        match self
+            .projects
+            .store
+            .as_ref()
+            .map_err(ToString::to_string)
+            .and_then(|store| store.recoveries().map_err(|error| error.to_string()))
+        {
+            Ok(mut list) => {
+                list.retain(|recovery| {
+                    self.session.as_ref() != Some(&recovery.key)
+                        && self.projects.recovery_key.as_ref() != Some(&recovery.key)
+                        && !self.projects.inactive.iter().any(|project| {
+                            project.session == recovery.key
+                                || project.recovery_key.as_ref() == Some(&recovery.key)
+                        })
+                });
+                self.projects.recovery_dialog = Some(list);
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    pub(super) fn recovery_modal(&self) -> bool {
+        self.projects.recovery_dialog.is_some()
+    }
+
+    pub(super) fn recovery_dialog(&mut self, ctx: &Context) {
+        let Some(list) = &self.projects.recovery_dialog else {
+            return;
+        };
+        let mut close = ctx.input(|input| input.key_pressed(Key::Escape));
+        let mut recover = None;
+        chrome::modal(ctx, "recover-projects", |ui| {
+            ui.set_width(chrome::dialog_width(ctx, 420.0));
+            chrome::dialog_title(ui, self.t("Recover Unsaved Projects", "恢复未保存的项目"));
+            if list.is_empty() {
+                ui.label(self.t("No recovery copies available.", "没有可恢复的副本。"));
+            } else {
+                egui::ScrollArea::vertical()
+                    .max_height((ctx.content_rect().height() - 212.0).clamp(90.0, 280.0))
+                    .show(ui, |ui| {
+                        for (index, recovery) in list.iter().enumerate() {
+                            let title = recovery.source_path.as_ref().map_or_else(
+                                || recovery.name.clone(),
+                                |path| path.display().to_string(),
+                            );
+                            if project_row(
+                                ui,
+                                &recovery.name,
+                                self.t("Open", "打开"),
+                                false,
+                                !self.busy,
+                                &title,
+                            ) {
+                                recover = Some(index);
+                            }
+                        }
+                    });
+            }
+            chrome::dialog_footer(ui, |ui| {
+                close |= ui
+                    .add(chrome::dialog_secondary(self.t("Close", "关闭")))
+                    .clicked();
+            });
+        });
+        if let Some(index) = recover {
+            let recovery = self
+                .projects
+                .recovery_dialog
+                .take()
+                .unwrap()
+                .swap_remove(index);
+            let path = recovery.path.clone();
+            self.projects.change = Change::Recover(recovery);
+            self.pick_project_path(ctx, path);
+        } else if close {
+            self.projects.recovery_dialog = None;
+        }
+    }
+}
+
+fn project_row(
+    ui: &mut Ui,
+    label: &str,
+    suffix: &str,
+    current: bool,
+    enabled: bool,
+    tooltip: &str,
+) -> bool {
+    let response = ui.add_enabled(
+        enabled,
+        egui::Button::new("")
+            .frame(false)
+            .min_size(Vec2::new(ui.available_width(), 32.0)),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, enabled, current, label)
+    });
+    if current {
+        chrome::accent(ui.painter(), response.rect);
+    } else if response.hovered() || response.has_focus() {
+        ui.painter().rect_filled(response.rect, 0, LINE);
+    }
+    let rect = response.rect.shrink2(Vec2::new(12.0, 0.0));
+    let suffix_width = if suffix.is_empty() {
+        0.0
+    } else {
+        ui.painter()
+            .text(
+                rect.right_center(),
+                Align2::RIGHT_CENTER,
+                suffix,
+                FontId::proportional(15.0),
+                if current { INK } else { MUTED },
+            )
+            .width()
+            + 10.0
+    };
+    let title = Rect::from_min_max(rect.min, rect.max - Vec2::new(suffix_width, 0.0));
+    ui.painter().with_clip_rect(title).text(
+        title.left_center(),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(17.0),
+        if enabled { INK } else { MUTED },
+    );
+    response.on_hover_text(tooltip).clicked()
+}

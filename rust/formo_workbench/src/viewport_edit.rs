@@ -1,0 +1,245 @@
+use super::{Bounds, CursorProjection, Frame, Geometry, Mat3, Ray, ScaleGrip, Vec3, clip_segment};
+use crate::chrome::{INK, MARKER, PANEL};
+use eframe::egui::{self, Color32, Rect, Stroke, StrokeKind, Vec2};
+use std::collections::{BTreeMap, HashSet};
+
+pub(super) fn bounds_of(points: impl Iterator<Item = Vec3>) -> Option<Bounds> {
+    let (min, max) = points.fold(
+        (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+        |(min, max), p| (min.min(p), max.max(p)),
+    );
+    (min.is_finite() && max.is_finite()).then_some(Bounds { min, max })
+}
+
+pub(super) fn screen_bounds(frame: Frame, viewport: Rect, bounds: Bounds) -> Option<Rect> {
+    let mut projected = bounds
+        .corners()
+        .into_iter()
+        .filter_map(|p| frame.screen(viewport, p));
+    let first = projected.next()?;
+    Some(projected.fold(Rect::from_min_max(first, first), |area, p| {
+        area.union(Rect::from_min_max(p, p))
+    }))
+}
+
+pub(super) fn draw_box(painter: &egui::Painter, area: Rect, crossing: bool) {
+    painter.rect_filled(area, 0, Color32::from_rgba_unmultiplied(213, 95, 40, 22));
+    let stroke = Stroke::new(1.0_f32, MARKER);
+    if crossing {
+        painter.extend(egui::Shape::dashed_line(
+            &[
+                area.left_top(),
+                area.right_top(),
+                area.right_bottom(),
+                area.left_bottom(),
+                area.left_top(),
+            ],
+            stroke,
+            4.0,
+            3.0,
+        ));
+    } else {
+        painter.rect_stroke(area, 0, stroke, StrokeKind::Inside);
+    }
+}
+
+impl Geometry {
+    pub(super) fn box_select(
+        &self,
+        frame: Frame,
+        viewport: Rect,
+        area: Rect,
+        crossing: bool,
+    ) -> Vec<String> {
+        let mut hits = BTreeMap::<&str, (bool, bool)>::new();
+        let mut visit = |id, points: &[[f32; 3]], segment: bool| {
+            let status = hits.entry(id).or_insert((true, false));
+            let mut projected = points
+                .iter()
+                .map(|p| frame.screen(viewport, Vec3::from_array(*p)));
+            if segment {
+                let endpoints = [projected.next().flatten(), projected.next().flatten()];
+                status.0 &= endpoints
+                    .iter()
+                    .all(|p| p.is_some_and(|p| area.contains(p)));
+                status.1 |=
+                    matches!(endpoints, [Some(a), Some(b)] if clip_segment(area,a,b).is_some());
+            } else {
+                for point in projected {
+                    let inside = point.is_some_and(|p| area.contains(p));
+                    status.0 &= inside;
+                    status.1 |= inside;
+                }
+            }
+        };
+        for triangle in &self.triangles {
+            if let Some(id) = triangle.object.as_deref() {
+                visit(id, &triangle.points, false);
+            }
+        }
+        for edge in self.line_segments.iter().filter(|edge| !edge.soft) {
+            if let Some(id) = edge.id.as_deref() {
+                visit(id, &edge.points, true);
+            }
+            if let Some(id) = edge.object.as_deref() {
+                visit(id, &edge.points, true);
+            }
+        }
+        for (id, loops) in &self.face_outlines {
+            if let Some(outline) = loops.first() {
+                for (a, b) in outline.iter().zip(outline.iter().cycle().skip(1)) {
+                    visit(id.as_str(), &[a.to_array(), b.to_array()], true);
+                }
+            }
+        }
+        hits.into_iter()
+            .filter(|(_, (inside, touches))| if crossing { *touches } else { *inside })
+            .map(|(id, _)| id.to_owned())
+            .collect()
+    }
+
+    pub(super) fn scale_bounds(&self, selection: &[String]) -> Option<(Bounds, Mat3)> {
+        if selection.is_empty() {
+            return None;
+        }
+        let axes = if selection.len() == 1 {
+            self.frames.get(&selection[0]).copied()
+        } else {
+            None
+        }
+        .or_else(|| self.drawing_frame.map(|[_, x, y, z]| [x, y, z]))
+        .map_or(Mat3::IDENTITY, |axes| {
+            let [x, y, z] = axes.map(Vec3::from_array);
+            Mat3::from_cols(x, y, z)
+        });
+        let inverse = axes.transpose();
+        let selected: HashSet<&str> = selection.iter().map(String::as_str).collect();
+        let wanted = |id: Option<&str>| id.is_some_and(|id| selected.contains(id));
+        let points = self
+            .triangles
+            .iter()
+            .filter(|t| wanted(t.object.as_deref()))
+            .flat_map(|t| t.points)
+            .chain(
+                self.line_segments
+                    .iter()
+                    .filter(|e| !e.soft && (wanted(e.id.as_deref()) || wanted(e.object.as_deref())))
+                    .flat_map(|e| e.points),
+            );
+        bounds_of(points.map(|p| inverse * Vec3::from_array(p))).map(|bounds| (bounds, axes))
+    }
+}
+
+pub(super) fn grips(bounds: Bounds, axes: Mat3) -> Vec<ScaleGrip> {
+    let extent = bounds.max - bounds.min;
+    let active = extent.to_array().map(|size| size > 1e-5);
+    let mid = bounds.center();
+    let mut handles = Vec::with_capacity(26);
+    for x in [-1, 0, 1] {
+        for y in [-1, 0, 1] {
+            for z in [-1, 0, 1] {
+                let params = [x, y, z];
+                let mask = params.map(|v| v != 0);
+                if !mask.contains(&true) || (0..3).any(|i| mask[i] && !active[i]) {
+                    continue;
+                }
+                let offset = Vec3::from_array(params.map(|v| v as f32)) * extent * 0.5;
+                handles.push(ScaleGrip {
+                    fixed: (axes * (mid - offset)).to_array(),
+                    handle: (axes * (mid + offset)).to_array(),
+                    center: (axes * mid).to_array(),
+                    axes: [
+                        axes.x_axis.to_array(),
+                        axes.y_axis.to_array(),
+                        axes.z_axis.to_array(),
+                    ],
+                    mask,
+                    corner: active == mask && active.iter().filter(|&&v| v).count() > 1,
+                });
+            }
+        }
+    }
+    handles
+}
+
+pub(super) fn nearest_handle(cursor: CursorProjection, handles: &[ScaleGrip]) -> Option<ScaleGrip> {
+    handles
+        .iter()
+        .filter_map(|grip| {
+            let point = Vec3::from_array(grip.handle);
+            let distance = cursor
+                .frame
+                .screen(cursor.rect, point)?
+                .distance(cursor.pointer);
+            (distance <= 9.0).then_some((distance, point.dot(cursor.frame.eye), *grip))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(b.1.total_cmp(&a.1)))
+        .map(|(_, _, grip)| grip)
+}
+
+pub(super) fn scale_factors(
+    grip: ScaleGrip,
+    ray: Ray,
+    about_center: bool,
+    uniform: bool,
+) -> Option<[f32; 3]> {
+    let anchor = Vec3::from_array(grip.anchor(about_center));
+    let diagonal = Vec3::from_array(grip.handle) - anchor;
+    let axes = grip.axes.map(Vec3::from_array);
+    if uniform || grip.corner || grip.mask.iter().filter(|&&v| v).count() == 1 {
+        let distance = ray.axis_distance(anchor, diagonal.try_normalize()?)?;
+        let uniform = uniform || grip.corner;
+        return Some(grip.factors(distance / diagonal.length(), uniform));
+    }
+    let inactive = grip.mask.iter().position(|&active| !active)?;
+    let target = ray.plane(anchor, axes[inactive])? - anchor;
+    Some(std::array::from_fn(|i| {
+        if grip.mask[i] {
+            target.dot(axes[i]) / diagonal.dot(axes[i])
+        } else {
+            1.0
+        }
+    }))
+}
+
+pub(super) fn scale_cage(
+    painter: &egui::Painter,
+    frame: Frame,
+    rect: Rect,
+    bounds: Bounds,
+    axes: Mat3,
+    handles: &[ScaleGrip],
+    hovered: Option<ScaleGrip>,
+    preview: Option<([f32; 3], [f32; 3])>,
+) {
+    let transform = |p: Vec3| {
+        if let Some((origin, factors)) = preview {
+            let origin = Vec3::from_array(origin);
+            origin + axes * (axes.transpose() * (p - origin) * Vec3::from_array(factors))
+        } else {
+            p
+        }
+    };
+    let vertices = bounds.corners().map(|p| transform(axes * p));
+    for i in 0..8 {
+        for bit in [1, 2, 4] {
+            let j = i ^ bit;
+            if j > i
+                && let (Some(a), Some(b)) = (
+                    frame.screen(rect, vertices[i]),
+                    frame.screen(rect, vertices[j]),
+                )
+            {
+                painter.line_segment([a, b], Stroke::new(1.0_f32, MARKER));
+            }
+        }
+    }
+    for handle in handles {
+        if let Some(pos) = frame.screen(rect, transform(Vec3::from_array(handle.handle))) {
+            let grip = Rect::from_center_size(pos, Vec2::splat(9.0));
+            let active = hovered.is_some_and(|hover| hover.handle == handle.handle);
+            painter.rect_filled(grip, 0, if active { MARKER } else { PANEL });
+            painter.rect_stroke(grip, 0, Stroke::new(1.0_f32, INK), StrokeKind::Inside);
+        }
+    }
+}

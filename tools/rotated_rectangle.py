@@ -30,9 +30,8 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QVector3D
 
-from core.edits import build_add_edges
+from core.edits import build_rectangle
 from core.i18n import tr
-from core.history import AddFaceCommand
 from core.axes import plane_axes  # drawing axes (#44)
 from tools.base import AxisMagnet, face_the_plane, PlaneLock, Tool, ToolContext
 from core.units import fmt_len, fmt_pair
@@ -410,11 +409,7 @@ class RotatedRectangleTool(AxisMagnet, PlaneLock, Tool):
             leer = getattr(viewport, "_work_plane_normal", None)
             plano = leer() if callable(leer) else None
         corners = face_the_plane(corners, plano)
-        segments = [(corners[i], corners[(i + 1) % 4]) for i in range(4)]
-        cmd = build_add_edges(
-            viewport.scene, segments, detect_faces=False,
-            extra=[AddFaceCommand(list(corners))],
-            plane_rebuild=True)     # on a populated plane (#538)
+        cmd, _face = build_rectangle(viewport.scene, corners)
         viewport.history.execute(cmd)
         self._reset()
         viewport.update()

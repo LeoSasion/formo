@@ -21,7 +21,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (QHBoxLayout, QSizePolicy, QTabBar, QToolButton,
                                QWidget)
 
@@ -191,6 +192,81 @@ def panel_tab_height(bar) -> int:
     return h
 
 
+class _TabSelectionFill(QWidget):
+    """The selected tab's colour in the gap above its own widget."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.selection_rect = QRect()
+
+    def paintEvent(self, ev) -> None:  # noqa: N802 — Qt override
+        from views.theme import selection_accent
+        painter = QPainter(self)
+        selection_accent().paint(painter, self.selection_rect, self.layoutDirection())
+        painter.end()
+
+
+class TabSelectionExtension:
+    """Extend a FORMO tab to the command divider without moving its row."""
+
+    def __init__(self):
+        self.command_bar = None
+        self._fill = None
+
+    def set_command_bar(self, tabs, command_bar) -> None:
+        self.command_bar = command_bar
+        if command_bar is None:
+            self.hide()
+        tabs.update()
+
+    def hide(self) -> None:
+        if self._fill is not None:
+            self._fill.hide()
+
+    def sync(self, tabs) -> None:
+        commands = self.command_bar
+        window = tabs.window()
+        index = tabs.currentIndex()
+        if commands is None or not commands.isVisible() or commands.window() is not window or index < 0:
+            self.hide()
+            return
+
+        top = commands.mapTo(window, QPoint(0, commands.height())).y()
+        row_top = tabs.parentWidget().mapTo(window, QPoint()).y()
+        # Qt reserves three pixels for the dock separator. If a different
+        # row intervenes, keep the selection within its own row.
+        if not 0 <= row_top - top <= 3:
+            self.hide()
+            return
+        tab = tabs.tabRect(index)
+        visible = tabs.rect()
+        for button in tabs.findChildren(QToolButton, options=Qt.FindDirectChildrenOnly):
+            if button.objectName() not in ("ScrollLeftButton", "ScrollRightButton") or not button.isVisible():
+                continue
+            if tabs.isRightToLeft():
+                visible.setLeft(max(visible.left(), button.geometry().right() + 1))
+            else:
+                visible.setRight(min(visible.right(), button.geometry().left() - 1))
+        shown = tab.intersected(visible)
+        origin = tabs.mapTo(window, shown.topLeft())
+        height = origin.y() - top
+        if shown.isEmpty() or height <= 0:
+            self.hide()
+            return
+
+        if self._fill is None:
+            self._fill = _TabSelectionFill(window)
+        fill = self._fill
+        fill.setLayoutDirection(tabs.layoutDirection())
+        fill.selection_rect = QRect(tab.left() - shown.left(), 0, tab.width(), height)
+        fill.setGeometry(origin.x(), top, shown.width(), height)
+        if fill.isHidden():
+            fill.show()
+            fill.raise_()
+        fill.update()
+
+
 class _ProjectTabs(QTabBar):
     """The project tabs, drawn as the side panels' tabs are (the same
     QTabBar and style, the same height), with a line in the accent colour
@@ -206,6 +282,17 @@ class _ProjectTabs(QTabBar):
     CLOSE_EDGE = 4
     #: Room around a name: left, between name and cross, and right (px).
     PAD_LEFT, PAD_GAP, PAD_RIGHT = 10, 4, 4
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._selection_extension = TabSelectionExtension()
+
+    def set_formo_selection(self, command_bar) -> None:
+        self._selection_extension.set_command_bar(self, command_bar)
+
+    def hideEvent(self, ev) -> None:  # noqa: N802 — Qt override
+        self._selection_extension.hide()
+        super().hideEvent(ev)
 
     def tabSizeHint(self, index: int):  # noqa: N802 — Qt override
         hint = super().tabSizeHint(index)
@@ -325,7 +412,7 @@ class _ProjectTabs(QTabBar):
         from PySide6.QtCore import QRect
         from PySide6.QtWidgets import QStyle, QStyleOptionTab
         i = self.currentIndex()
-        if i < 0 or not self.tabText(i):
+        if self._selection_extension.command_bar is not None or i < 0 or not self.tabText(i):
             return None
         opt = QStyleOptionTab()
         self.initStyleOption(opt, i)
@@ -343,10 +430,12 @@ class _ProjectTabs(QTabBar):
         # drawing, they go back against the edge.
         self._seat_close_buttons()
         super().paintEvent(ev)
+        if self._selection_extension.command_bar is not None:
+            self._selection_extension.sync(self)
+            return
         rect = self.underline_rect()
         if rect is None:
             return
-        from PySide6.QtGui import QPainter
         from views.theme import accent_color
         p = QPainter(self)
         p.fillRect(rect, accent_color())

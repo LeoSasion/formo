@@ -211,6 +211,8 @@ class _IconTabStyle(QProxyStyle):
     drawn nor given room: it is the tab's tooltip and heads the panel
     (_DockHeader)."""
 
+    selection = None
+
     def _without_end_room(self, option, widget):
         """A tab of a tray bar is drawn in its own size, without the room
         the last one takes (sizeFromContents)."""
@@ -229,12 +231,11 @@ class _IconTabStyle(QProxyStyle):
                 and isinstance(option, QStyleOptionTab)):
             option = self._without_end_room(option, widget)
             if element == QStyle.CE_TabBarTabShape and self.is_flat(widget):
-                if option.state & QStyle.State_MouseOver:
+                if option.state & QStyle.State_Selected and self.selection is not None:
+                    self.selection.paint(painter, option.rect.adjusted(2, 3, -2, -4),
+                                         option.direction)
+                elif option.state & QStyle.State_MouseOver:
                     painter.fillRect(option.rect.adjusted(4, 3, -4, -4), option.palette.midlight())
-                if option.state & QStyle.State_Selected:
-                    line = option.rect.bottom()
-                    painter.fillRect(option.rect.left() + 8, line - 1,
-                                     option.rect.width() - 16, 2, option.palette.midlight())
                 return
         if (element == QStyle.CE_TabBarTabLabel
                 and isinstance(option, QStyleOptionTab)):
@@ -799,11 +800,7 @@ class MainWindow(QMainWindow):
         # blob when one is shipped. Restored AFTER every toolbar and dock
         # exists — saveState matches them by objectName.
         st = QSettings()
-        profiles = self.workspace_profiles
-        state = (st.value(f"workspace_profiles/{profiles.current}/state")
-                 if profiles.enabled else None)
-        if state is None:
-            state = st.value("ui/window_state")
+        state = self.workspace_profiles.saved_state(st)
         # A first run: the side tray takes the factory width once the
         # window is up (see showEvent), not the one the blob was saved at.
         self._tray_width_pending = state is None
@@ -3465,6 +3462,10 @@ class MainWindow(QMainWindow):
             self._tab_icons_due = True
             QTimer.singleShot(0, self, self._settle_tab_icons)
         formo = getattr(self, "foldline", None)
+        style = self.icon_tab_style()
+        selection = formo.accent if formo and formo.active else None
+        recolour = style.selection != selection
+        style.selection = selection
         for tb in self._dock_tab_bars():
             if not isValid(tb):
                 continue
@@ -3475,7 +3476,7 @@ class MainWindow(QMainWindow):
                 tb.setAcceptDrops(True)
                 tb.installEventFilter(self)
                 tb.setIconSize(QSize(DOCK_TAB_ICON_PX, DOCK_TAB_ICON_PX))
-                tb.setStyle(self.icon_tab_style())
+                tb.setStyle(style)
                 self._add_options_button(tb)
                 tb.tabMoved.connect(lambda *_a, bar=tb: QTimer.singleShot(
                     0, bar, lambda: self._measure_tabs_again(bar)))
@@ -3488,6 +3489,8 @@ class MainWindow(QMainWindow):
                 btn.setIcon(formo_icon("panel_options") if flat else tool_icon("panel_options"))
                 px = 24 if flat else 18
                 btn.setIconSize(QSize(px, px))
+            if flat and recolour:
+                tb.update()
         # A tray alone on its side has no tab bar from Qt — only its title
         # bar, an empty strip: it gets a tab of its own there, so it can
         # still be dragged across, right-clicked and dropped on.
@@ -4385,6 +4388,7 @@ class MainWindow(QMainWindow):
         ext_menu = self._ext_menu
         anchor = self._ext_anchor
         bars_before = set(self.findChildren(QToolBar))
+        fronts = self.workspace_profiles.front_panels() if hasattr(self, "foldline") else []
         plugins, errors = discover_plugins()
         from core.extension_manager import extension_startup_state
         self._extension_startup_state = extension_startup_state()
@@ -4480,6 +4484,7 @@ class MainWindow(QMainWindow):
             if not self.restore_late_toolbars():
                 self._wrap_toolbar_rows()
         if hasattr(self, "foldline"):
+            self.workspace_profiles.restore_front_panels(fronts)
             self.foldline.refresh_shortcuts()
         from PySide6.QtCore import QTimer
         QTimer.singleShot(0, self, self._fit_docks_to_screen)
@@ -4512,18 +4517,20 @@ class MainWindow(QMainWindow):
 
     def restore_late_toolbars(self) -> bool:
         """Put toolbars that arrived after the window was laid out where the
-        saved layout had them: the saved state again, the trays that start
+        active workspace saved them: its state again, the trays that start
         shown, new bars placed, then every bar re-seated to its own length
         (a raw restoreState brings back the stored lengths and the gaps
         they leave). False, and nothing touched, without a saved layout.
         The extensions' setup takes this path, and so does an extension
         whose worker adds its bars later (ExtensionApp.restore_toolbar_layout)."""
         st = QSettings()
-        state = st.value("ui/window_state")
+        state = self.workspace_profiles.saved_state(st)
         if not state:
             return False
+        fronts = self.workspace_profiles.front_panels()
         restored = bool(self.restoreState(state))
         self._show_default_trays(st)
+        self.workspace_profiles.restore_front_panels(fronts)
         self._place_new_toolbars(st)
         self._pack_toolbars()
         return restored
@@ -4728,14 +4735,19 @@ class MainWindow(QMainWindow):
                 "applies the next time you open the program."), 20000)
 
     def _warn_gl_unsupported(self, info: dict) -> None:
-        """The context is below OpenGL 3.3, so the viewport draws nothing
+        """The context is below OpenGL 3.0, so the viewport draws nothing
         (issue #751): name what Qt got and what fixes it. Once: a
         viewport moved into MultiView gets a new context and asks again."""
         if getattr(self, "_gl_unsupported_shown", False):
             return
         self._gl_unsupported_shown = True
-        QMessageBox.critical(self, tr("OpenGL 3.3 not available"), tr(
-            "FORMO · 方墨 needs OpenGL 3.3, but this computer only offers "
+        if not info.get("version"):
+            QMessageBox.critical(self, tr("OpenGL 3.0 not available"), tr(
+                "This computer could not create a desktop OpenGL 3.0 context. "
+                "Update the graphics driver and restart FORMO · 方墨."))
+            return
+        QMessageBox.critical(self, tr("OpenGL 3.0 not available"), tr(
+            "FORMO · 方墨 needs OpenGL 3.0, but this computer only offers "
             "OpenGL {version} ({renderer}). The viewport stays empty.\n\n"
             "Update the graphics driver from the NVIDIA, AMD or Intel "
             "website. On a laptop with two graphics chips, assign FORMO · 方墨 "
@@ -5089,10 +5101,6 @@ class MainWindow(QMainWindow):
         "border:1px solid {edge};"
         "border-radius:3px; padding:2px 8px; margin:4px 0;"
     )
-    _VCB_FORMO_ACTIVE_STYLE = (
-        "color:palette(text); background:{fill}; border:1px solid {marker};"
-        "border-radius:3px; padding:2px 8px; margin:4px 0;"
-    )
 
     def _on_value_buffer(self, text: str) -> None:
         self._vcb_buffer = text
@@ -5215,9 +5223,11 @@ class MainWindow(QMainWindow):
         modern = formo and formo.active
         if self._vcb_buffer:
             text = self._vcb_buffer
-            style = (self._VCB_FORMO_ACTIVE_STYLE.format(fill=formo.accent.fill,
-                                                        marker=formo.accent.marker)
-                     if modern else self._VCB_ACTIVE_STYLE)
+            style = self._VCB_ACTIVE_STYLE
+            if modern:
+                leading = "right" if self.isRightToLeft() else "left"
+                style = ("border:1px solid transparent; padding:2px 6px; margin:4px 0;"
+                         + theme.FORMO_SELECTION_BORDER + formo.accent.style(leading))
         else:
             text = live
             style = (self._VCB_FORMO_IDLE_STYLE.format(edge=theme.formo_colours()["edge"])
@@ -9349,7 +9359,10 @@ class MainWindow(QMainWindow):
         grid = doc.view_grid
         if grid is None or doc.view_layout == "single":
             return None
-        return {"layout": doc.view_layout, **grid.lines_state()}
+        old = getattr(doc.viewport.scene, "views_home", None)
+        metadata = ({key: old[key] for key in ("panes", "pane_styles") if key in old}
+                    if isinstance(old, dict) and old.get("layout") == doc.view_layout else {})
+        return {**metadata, "layout": doc.view_layout, **grid.lines_state()}
 
     def _apply_views_home(self) -> None:
         """Open in the views the file was saved in; a file without them

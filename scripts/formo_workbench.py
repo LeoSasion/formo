@@ -1,0 +1,2325 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Local document API for the Rust workbench. Run with FORMO's Python environment."""
+from __future__ import annotations
+
+import argparse
+import json
+import hashlib
+import math
+import mimetypes
+import shutil
+import sys
+import tempfile
+from copy import copy, deepcopy
+from dataclasses import asdict
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from json.encoder import encode_basestring_ascii
+from pathlib import Path
+from time import monotonic
+from types import SimpleNamespace
+from urllib.parse import parse_qs, quote, unquote, urlsplit
+from uuid import uuid4
+from zipfile import BadZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from PySide6.QtCore import QSettings
+from PySide6.QtGui import QVector3D
+
+from core import _native, units
+from core.arrangement import coplanar_plane
+from core.branding import APP_NAME, APP_ORGANIZATION
+from core.edits import _cycle_touches_loop, _cycle_within_loop, build_add_edge, build_rectangle
+from core import bevel_profiles
+from core.camera import LENS_DEFAULTS, MAX_SHIFT, SENSOR_RANGE_MM
+from core.fillet import CORNERS, MEASURES, apply_fillet, plan_fillet
+from core.group import (Group, frame_axes, group_frame, iter_painted_placements,
+                        placement_points, visible_placements)
+from core.guide import Guide
+from core.history import (
+    AddGuideCommand, AddSceneCommand, AssignLayerCommand, Command, CommandRejected,
+    CompoundCommand, DeleteGroupCommand, DeleteGuidesCommand, DeleteScenesCommand,
+    EraseSelectionCommand, ExplodeGroupCommand, GroupInContextCommand,
+    HardenEdgesAlongCommand, HideCommand, History, LockCommand, MakeGroupCommand,
+    MakeNestedGroupCommand, MoveGroupCommand, MoveVerticesCommand, RenameGroupCommand, RotateGroupCommand,
+    RotateVerticesCommand, ScaleGroupCommand, ScaleVerticesCommand,
+    SetLayersVisibleCommand, SnapshotImport, SnapshotMutation,
+    UpdateSceneCommand,
+)
+from core import layers
+from core.make_faces_extrude import MIN_HEIGHT, extrude_faces_to_groups
+from core.mesh import DeferredMesh, Edge, Face, face_count
+from core.materials import back_is_default, effective_attrs
+from core.outliner import editing_inside_component
+from core.profile_edges import edge_normal_sign
+from core.saved_views import MoveSceneCommand, RenameSceneCommand, SavedView
+from core.scene import Scene
+from core.scene_animation import (VIDEO_FPS, Pose, SceneAnimation, glide,
+                                  video_at, video_frame_count, video_seconds)
+from core.style import DEFAULT_FACE_COLOR
+from core.texture import face_uv_axes
+from core.topology import _point_in_face_solid
+from core.vertex_bevel import plan_vertex_bevel
+from core.triangulate import plane_axes
+from formats import gltf, igz
+from formats.meshexport import export_triangles
+from formats.meshexport import _MIN_TRI_AREA
+from core.orient import _face_shape, triangulate_face_indices
+from scripts import workbench_annotations, workbench_components, workbench_materials
+from scripts import workbench_appearance, workbench_imports
+from scripts import workbench_bim
+from scripts import workbench_sheets
+from scripts import workbench_photo
+from scripts import workbench_terrain
+from scripts.workbench_render_assets import texture_asset
+from scripts.workbench_extensions import WorkbenchExtensions
+from scripts.workbench_video import (MAX_VIDEO_FRAME, MAX_VIDEO_FRAMES, VideoError,
+                                     VideoExports, video_available)
+from tools.circle import CircleTool, PolygonTool, build_radial_surface, radial_points
+from tools.paste import PasteTool
+from views.viewport.clipboard import ClipboardMixin
+from views.viewport.group_edit import GroupEditMixin
+
+DEMO = ROOT / "qa" / "foldline" / "Courtyard Pavilion.igz"
+MAX_UPLOAD = 64 * 1024 * 1024
+MAX_COMMAND = 4 * 1024 * 1024
+MAX_RADIAL_SIDES = 1024
+WEB_SESSION_TTL = 24 * 60 * 60
+
+
+def coordinates(value, count: int, label: str, *, units="metre coordinates") -> list[float]:
+    if (not isinstance(value, list) or len(value) != count
+            or any(type(v) not in (int, float) or not -1e7 <= v <= 1e7 for v in value)):
+        raise ValueError(f"{label} must contain {count} finite {units}.")
+    return [float(v) for v in value]
+
+
+def point(value, label: str) -> QVector3D:
+    if isinstance(value, list) and len(value) == 2:
+        value = [*value, 0]
+    return QVector3D(*coordinates(value, 3, label))
+
+
+def direction(value, label: str) -> QVector3D:
+    vector = QVector3D(*coordinates(value, 3, label, units="components"))
+    if vector.length() < 1e-6:
+        raise ValueError(f"{label} must be non-zero.")
+    return vector.normalized()
+
+
+def editable_edge(scene, edge) -> bool:
+    return (not edge.soft and not edge.hidden
+            and scene.entity_visible(edge) and scene.entity_selectable(edge))
+
+
+def face_paint(attrs) -> dict:
+    rgb = attrs.get("color") or DEFAULT_FACE_COLOR
+    values = [max(0, min(1, v)) for v in (*rgb[:3], attrs.get("opacity", 1.0))]
+    color = [round(255 * v) for v in values]
+    # Keep the byte colour for existing clients. The matte bake uses the
+    # original material so byte rounding cannot tip it into another shade bin.
+    if any(v != byte / 255 for v, byte in zip(values, color)):
+        return {"color": color, "material_rgba": values}
+    return {"color": color}
+
+
+def bounds(points):
+    if not len(points):
+        return None
+    axes = list(zip(*points))
+    return [[min(axis) for axis in axes], [max(axis) for axis in axes]]
+
+
+def _placement_indices(shapes, *, calibrate):
+    """Ordered export triangles after applying the mesh exporter's area threshold."""
+    import numpy as np
+    coords, indices, counts, _ = triangulate_face_indices(shapes, calibrate=calibrate)
+    xyz = coords[indices].astype(np.float64)
+    cross = np.cross(xyz[:, 1] - xyz[:, 0], xyz[:, 2] - xyz[:, 0])
+    x, y, z = cross.T
+    kept = 0.5 * np.sqrt(x*x + y*y + z*z) >= _MIN_TRI_AREA
+    offsets = np.concatenate(([0], np.cumsum(counts, dtype=np.intp)))
+    ends = np.concatenate(([0], np.cumsum(kept, dtype=np.intp)))[offsets]
+    return indices[kept], ends
+
+
+def placement_triangles(faces, *, calibrate=True):
+    """Keep Qt's vertex positions for placement and texture projection."""
+    shapes = {face: _face_shape(face) for face in faces}
+    if not shapes:
+        return {}
+    indices, ends = _placement_indices(shapes, calibrate=calibrate)
+    corners = [vertex.position for face in shapes for ring in (face.loop, *face.hole_loops)
+               for vertex in ring]
+    triangles = [(corners[i], corners[j], corners[k]) for i, j, k in indices.tolist()]
+    return {face: triangles[start:end] for face, start, end in zip(shapes, ends[:-1], ends[1:])}
+
+
+def _prepare_placement_mesh(mesh):
+    if type(mesh) is not DeferredMesh:
+        return
+    data = mesh.__dict__
+    source = data.get("_deferred_source")
+    # Keep the original loader for legacy edge paints and noncanonical loops.
+    if (not source or not source.get("sequential") or source["meta"].get("edge_materials")
+            or (source["counts"] > 2).any() or (source["sizes"] <= 0).any()):
+        return
+    from core.lazy_mesh import drawing_source
+    if drawing_source(mesh) is None:
+        return
+
+    def build(mesh, plan):
+        igz._build_planned_geometry(mesh, source["meta"], plan, source["face_attr"])
+        mesh._chunk_dirty = True
+        mesh._mut_serial += 1
+
+    data["_deferred_build_from_plan"] = build
+
+
+def camera_home(raw):
+    """The shared part of an IGZ pose, or use the client's fit-to-model."""
+    if not isinstance(raw, dict):
+        return None
+    target = raw.get("target")
+    keys = ("distance", "yaw", "pitch", "fov_deg")
+    values = [raw.get(key) for key in keys]
+    if not isinstance(target, list) or len(target) != 3:
+        return None
+    if any(type(v) not in (int, float) or not -3e38 < v < 3e38 for v in (*target, *values)):
+        return None
+    perspective = raw.get("perspective")
+    if type(perspective) is not bool or values[0] <= 0 or not 0 < values[3] < 180:
+        return None
+    result = dict(zip(keys, values), target=target, perspective=perspective)
+    if raw.get("two_point") is True:
+        result["two_point"] = True
+    nested = raw.get("lens")
+    lens = {**(nested if isinstance(nested, dict) else {}), **raw}
+    for key, low, high in (("roll_deg", -360, 360), ("frame_aspect", 0.001, 1000),
+                           ("shift_x", -MAX_SHIFT, MAX_SHIFT), ("shift_y", -MAX_SHIFT, MAX_SHIFT),
+                           ("pan_shift_x", -MAX_SHIFT, MAX_SHIFT), ("pan_shift_y", -MAX_SHIFT, MAX_SHIFT),
+                           ("clip_near", 0.001, 1000000), ("clip_far", 0.01, 1000000)):
+        value = lens.get(key)
+        if type(value) in (int, float) and low <= value <= high and value != 0:
+            result[key] = value
+    sensor = lens.get("sensor")
+    low, high = SENSOR_RANGE_MM
+    if (isinstance(sensor, (list, tuple)) and len(sensor) == 2
+            and all(type(v) in (int, float) and low <= v <= high for v in sensor)):
+        result["sensor"] = list(sensor)
+    return result
+
+
+def camera_document(pose):
+    """Store the lens under the same IGZ key as the Qt camera."""
+    result = {key: value for key, value in pose.items() if key not in LENS_DEFAULTS}
+    lens = {key: pose[key] for key in LENS_DEFAULTS if key in pose}
+    if lens:
+        result["lens"] = lens
+    return result
+
+
+KEEP_VIEWS = object()
+VIEW_LAYOUTS = {"single", "two", "two_stacked", "two_wide", "three", "three_mirror", "four"}
+
+
+def checked_views_home(home):
+    if home is None:
+        return None
+    if (not isinstance(home, dict) or not isinstance(home.get("layout"), str)
+            or home["layout"] not in VIEW_LAYOUTS):
+        raise ValueError("Choose a valid view layout.")
+    rows, columns = home.get("rows"), home.get("columns")
+    if not isinstance(rows, list) or len(rows) != 2 or not all(
+            type(value) in (int, float) and 0 < value < 1 for value in (*rows, columns)):
+        raise ValueError("Choose valid view divider positions.")
+    result = {"layout": home["layout"], "columns": columns, "rows": rows}
+    if (panes := home.get("panes")) is not None:
+        if not isinstance(panes, list) or len(panes) != 4:
+            raise ValueError("Expected four camera slots.")
+        result["panes"] = []
+        for pane in panes:
+            if pane is None:
+                result["panes"].append(None)
+            else:
+                pose = camera_home(pane.get("camera")) if isinstance(pane, dict) else None
+                if pose is None:
+                    raise ValueError("Choose a valid pane camera.")
+                result["panes"].append({"camera": camera_document(pose), "locked": pane.get("locked") is True})
+    return result
+
+
+def views_wire(home):
+    if not isinstance(home, dict) or not isinstance(home.get("panes"), list):
+        return home
+    return {**home, "panes": [({**pane, "camera": camera_home(pane.get("camera"))}
+                               if isinstance(pane, dict) else None) for pane in home["panes"]]}
+
+
+def document_name(value):
+    if not isinstance(value, str) or not (name := value.strip()) or len(name) > 240:
+        raise ValueError("Enter a name between 1 and 240 characters.")
+    return name
+
+
+def saved_view_pose(view):
+    if view.photo is not None:
+        try:
+            return camera_home(workbench_photo.camera_state(view.photo)[1])
+        except workbench_photo.photo_match.CalibrationError:
+            pass
+    return camera_home({**vars(view), **(view.lens or {}), "target": list(view.target)})
+
+
+class SetAnimationCommand(Command):
+    """Replace the animation settings of this document as one edit."""
+
+    keeps_paint = True
+    keeps_groups = True
+
+    def __init__(self, settings):
+        self.settings = settings
+
+    def do(self, scene):
+        self.before = scene.animation
+        scene.animation = self.settings
+        scene.version += 1
+
+    def undo(self, scene):
+        scene.animation = self.before
+        scene.version += 1
+
+
+def workbench_preferences():
+    return QSettings(APP_ORGANIZATION, APP_NAME)
+
+
+def checked_units(raw):
+    if not isinstance(raw, dict) or raw.get("length") not in units.UNIT_CHOICES:
+        raise ValueError("Choose a supported length unit.")
+    for key in ("precision", "area_precision", "volume_precision", "angle_precision"):
+        value = raw.get(key)
+        if value is not None and (type(value) is not int or not 0 <= value <= 6):
+            raise ValueError("Precision must be between zero and six places.")
+    for key, choices in (("area", ("auto", *units.AREA_CHOICES)),
+                         ("volume", ("auto", *units.VOLUME_CHOICES)),
+                         ("angle", units.ANGLE_CHOICES), ("decimal", (".", ","))):
+        if key in raw and raw[key] not in choices:
+            raise ValueError(f"Choose a supported {key} setting.")
+    return units.model_units_of({"units": raw})
+
+
+def unit_catalog():
+    return {"length": units.UNIT_CHOICES, "area": units.AREA_CHOICES,
+            "volume": units.VOLUME_CHOICES, "angle": units.ANGLE_CHOICES,
+            "fractions": units.FRACTION_LABELS,
+            "symbols": {code: unit.symbol for code, unit in units.UNITS.items()}}
+
+
+def unit_preview(args):
+    if not isinstance(args, dict):
+        raise ValueError("Expected unit settings and measured values.")
+    settings = checked_units(args.get("settings"))
+    formatted = []
+    for key, formatter in (("length", units.fmt_len_with), ("area", units.fmt_area_with)):
+        value = args.get(key)
+        if value is not None:
+            if type(value) not in (int, float) or not 0 <= value <= 1e18:
+                raise ValueError("Expected a finite preview measurement.")
+            formatted.append(formatter(value, settings))
+    return {"text": "  ·  ".join(formatted)}
+
+
+class SetUnitsCommand(Command):
+    keeps_paint = True
+    keeps_groups = True
+
+    def __init__(self, settings):
+        self.settings = settings
+
+    def do(self, scene):
+        self.before = scene.units.copy()
+        self.dimension_style = scene.dimension_style.copy()
+        units.apply_units(scene, self.settings)
+        scene.version += 1
+
+    def undo(self, scene):
+        scene.units = self.before
+        scene.dimension_style = self.dimension_style
+        scene.version += 1
+
+
+def same_pose(a, b):
+    return (a is not None and b is not None and a["perspective"] == b["perspective"]
+            and all(math.isclose(a[key], b[key], abs_tol=1e-4, rel_tol=1e-5)
+                    for key in ("distance", "yaw", "pitch", "fov_deg"))
+            and all(math.isclose(a.get(key, 0), b.get(key, 0), abs_tol=1e-4, rel_tol=1e-5)
+                    for key in ("roll_deg", "frame_aspect"))
+            and all(math.isclose(x, y, abs_tol=1e-4, rel_tol=1e-5)
+                    for x, y in zip(a["target"], b["target"])))
+
+
+class EditLayerCommand(Command):
+    """Keep layer names and assignments consistent with the edit history."""
+
+    keeps_paint = True
+
+    def __init__(self, op, name, new_name=None, locked=None):
+        self.op, self.name, self.new_name, self.locked = op, name, new_name, locked
+        self.created = layers.Layer(name) if op == "layer_add" else None
+
+    def do(self, scene):
+        self.before = layers.layer_state(scene)
+        if self.op == "layer_add":
+            scene.layers.append(self.created)
+        elif self.op == "layer_rename":
+            if not layers.rename_layer(scene, self.name, self.new_name):
+                raise CommandRejected("That layer name is unavailable.")
+        elif self.op == "layer_lock":
+            layers.set_locked(scene, [self.name], self.locked)
+        else:
+            layers.set_active(scene, self.name)
+        scene.version += 1
+
+    def undo(self, scene):
+        if self.op == "layer_add":
+            scene.layers.remove(self.created)
+        elif self.op == "layer_rename":
+            layers.rename_layer(scene, self.new_name, self.name)
+        else:
+            layers.apply_layer_state(scene, self.before)
+        scene.version += 1
+
+
+class Document(GroupEditMixin):
+    """A FORMO scene and its existing edit history, independent of Qt widgets."""
+
+    def __init__(self, path: Path | None = None, name: str = "Untitled.igz", *,
+                 embedded_only=False):
+        self.scene = Scene()
+        self.history = History(self.scene)
+        self.name = name
+        self.api_generation = 0
+        self._translation_shape = None
+        self._saved_view_pending = False
+        self.group_sizes = {}
+        self.instance_placements = {}
+        self.loose_sizes = (0, 0)
+        self.render_textures = set()
+        self.has_texture_references = False
+        self.face_ids = {}
+        self.edge_ids = {}
+        self.guide_ids = {}
+        self.annotation_ids = {}
+        self.view_ids = {}
+        self.current_view = None
+        self.pane_views = {}
+        self.clipboard = None
+        self.material_assets = workbench_materials.MaterialAssets()
+        self.photos = workbench_photo.Photos()
+        self.bim_memo = {}
+        self.sheets = workbench_sheets.Sheets()
+        self.terrain_cache = None, {}
+        self.pending_import = None
+        if path is None:
+            units.apply_units(self.scene, units.new_document_units(workbench_preferences()))
+        else:
+            igz.load_into(self.scene, path, embedded_only=embedded_only)
+            pose = camera_home(self.scene.camera_home)
+            hidden = {layer.name for layer in self.scene.layers if not layer.visible}
+            hidden_objects = (
+                {uid for uid, group in self.scene.groups_by_uid().items() if group.hidden}
+                if any(view.hidden_objects is not None for view in self.scene.saved_views) else set()
+            )
+            self.current_view = next((view for view in self.scene.saved_views
+                                      if set(view.hidden_layers) == hidden
+                                      and (view.hidden_objects is None
+                                           or set(view.hidden_objects) == hidden_objects)
+                                      and workbench_annotations.matches_section(self.scene, view.section)
+                                      and same_pose(pose, saved_view_pose(view))
+                                      and workbench_appearance.matches_saved_appearance(self.scene, view)), None)
+        self.pane_styles = workbench_appearance.stored_panes(self.scene.views_home)
+
+    def close_import(self):
+        if self.pending_import is not None:
+            self.pending_import.close()
+            self.pending_import = None
+
+    @staticmethod
+    def pane(args):
+        slot = args.get("pane")
+        return slot if type(slot) is int and slot in (0, 2, 3) else None
+
+    # The same context transitions as Qt, without viewport notifications.
+    def flash_status(self, *_args):
+        pass
+
+    def update(self):
+        pass
+
+    def notify_scene_changed(self):
+        pass
+
+    @property
+    def context_groups(self):
+        group = self.scene.edit_group
+        return self.scene.groups if group is None else group.children
+
+    def parse_values(self, args):
+        if not isinstance(args, dict):
+            raise ValueError("Expected measurement values.")
+        kind = args.get("kind")
+        fields = args.get("values")
+        if (kind not in ("length", "angle") or not isinstance(fields, list)
+                or not 1 <= len(fields) <= 3
+                or any(not isinstance(text, str) or len(text) > 150 for text in fields)):
+            raise ValueError("Expected one to three length or angle values.")
+        choice = units.model_units_of(self.scene)
+        unit = choice["length"] if kind == "length" else units.unit_setting("angle", choice)
+        result = [units.parse(text, kind, unit=unit) for text in fields]
+        return {"values": [field.value if field.ok else None for field in result]}
+
+    @property
+    def revision(self):
+        return f"{self.scene.document_id}-{self.api_generation}"
+
+    def _metadata(self, session, appearance, *, include_panes):
+        scene = self.scene
+        unit_settings = units.model_units_of(scene)
+        annotations = workbench_annotations.snapshot(self, unit_settings)
+        selected = [obj.uid if isinstance(obj, Group) else self.face_ids.get(obj)
+                    or self.edge_ids.get(obj) for obj in scene.selection]
+        selected = [ident for ident in selected if ident is not None]
+        views = []
+        for view in scene.saved_views:
+            if view not in self.view_ids:
+                self.view_ids[view] = uuid4().hex
+            views.append({"id": self.view_ids[view], "name": view.name,
+                          "camera": saved_view_pose(view),
+                          **({"photo": workbench_photo.info(view.photo)} if view.photo is not None else {})})
+        return {
+            "session": session, "name": self.name, "selected": next(iter(selected), None),
+            "selection": selected, "can_paste": self.clipboard is not None,
+            "can_group": not editing_inside_component(scene),
+            "layers": [{"name": ly.name, "visible": ly.visible, "locked": ly.locked}
+                       for ly in scene.layers],
+            "active_layer": layers.active_layer(scene), "views": views,
+            "annotations": annotations,
+            "animation": asdict(scene.animation),
+            "appearance": workbench_appearance.snapshot(scene, appearance),
+            "sheets": self.sheets.summary(scene, self.view_ids),
+            "terrain": workbench_terrain.snapshot(self),
+            "units": {"settings": unit_settings, "length": units.length_format(unit_settings),
+                      "angle_hint": units.fmt_angle_with(math.pi / 4, unit_settings)},
+            "current_view": (self.view_ids.get(self.current_view)
+                             if self.current_view in scene.saved_views else None),
+            "views_home": views_wire(scene.views_home),
+            **({"pane_appearance": workbench_appearance.pane_snapshot(scene, self.pane_styles)}
+               if include_panes else {}),
+            "pane_views": {slot: self.view_ids[view] for slot, view in self.pane_views.items()
+                           if view in self.view_ids and view in scene.saved_views},
+            "edit_path": [level["group"].name for level in scene._edit_stack],
+            "materials": [self.material_assets.row(mat)
+                          for mat in scene.materials.values()],
+            "can_undo": bool(self.history.undo_stack), "can_redo": bool(self.history.redo_stack),
+        }
+
+    def _instance_placement(self, group):
+        if (self.scene.edit_group is not None or group.xform is None
+                or not self.scene.entity_visible(group) or not self.scene.entity_selectable(group)):
+            return None
+        # A singular child does not switch winding with a mirrored parent.
+        # Keep such trees on the authoritative primitive path.
+        for _, matrix in visible_placements(self.scene, group):
+            if (not matrix.isAffine() or not matrix.inverted()[1]
+                    or not all(map(math.isfinite, matrix.data()))):
+                return None
+        return group.xform.data()  # column-major, like glam::Mat4::from_cols_array
+
+    def _calibrate_placements(self, changed_groups):
+        if _native.qt_hypot(calibrate=False) is not None:
+            return True
+        # On a cold process the full Qt calibration costs about as much as
+        # projecting 4,000 ordinary faces directly. Count unique mesh faces
+        # in the requested placements without opening deferred geometry.
+        seen = set()
+        total = 0
+        for group in self.context_groups:
+            if ((changed_groups is None or group.uid in changed_groups)
+                    and self.scene.entity_visible(group)):
+                for part, _ in visible_placements(self.scene, group):
+                    if part.mesh not in seen:
+                        seen.add(part.mesh)
+                        total += face_count(part.mesh)
+                        if total >= 4096:
+                            return True
+        return False
+
+    def transformed_groups(self, command, *, placements_only=False):
+        # Opening cutters can also edit their host mesh. Section caps and terrain
+        # contours depend on the surrounding model and cannot be spliced by group.
+        if (command is None or getattr(command, "_followers", None)
+                or self.scene.edit_group is not None
+                or getattr(command, "_history_mesh", None) is not self.scene.mesh
+                or workbench_annotations.cut_planes(self.scene)):
+            return None
+        steps = command.commands if isinstance(command, CompoundCommand) else [command]
+        if not steps or not all(isinstance(step, (MoveGroupCommand, RotateGroupCommand,
+                                                  ScaleGroupCommand)) for step in steps):
+            return None
+        ids = {step.group.uid for step in steps}
+        if not ids.issubset(self.group_sizes) or workbench_terrain._terrain_groups(self.scene):
+            return None
+        if placements_only:
+            # Both the previously emitted placement and its replacement must
+            # be usable. Moving even the sole instance keeps its prototype.
+            return ids if ids.issubset(self.instance_placements) and all(
+                self._instance_placement(step.group) is not None for step in steps) else None
+        # With no surviving primitives or image assets, a splice costs more
+        # than the ordinary complete mesh at both ends of the connection.
+        if (self.loose_sizes == (0, 0) and not self.render_textures
+                and not self.scene.display_style.watermarks
+                and not any(state[0].watermarks for state in self.pane_styles.values())
+                and all(ident in ids or sizes == (0, 0) for ident, sizes in self.group_sizes.items())):
+            return None
+        return ids
+
+    def translation_groups(self, args):
+        """Flat independent groups whose world vertices MoveGroupCommand translates directly."""
+        ids = args.get("ids")
+        scene = self.scene
+        groups = scene.groups
+        if (self._saved_view_pending or args.get("copy", False)
+                or not isinstance(ids, list) or len(ids) != len(groups)
+                or len(groups) < 2 or not all(isinstance(key, str) for key in ids)
+                or set(ids) != self.group_sizes.keys() or scene.edit_group is not None
+                or scene.mesh.vertices or scene.guides or scene.dimensions or scene.text_labels
+                or scene.section_planes or scene.section_boxes or self.has_texture_references
+                or scene.display_style.watermarks
+                or any(style.watermarks for style, _, _ in self.pane_styles.values())
+                or workbench_terrain._terrain_groups(scene)):
+            return None
+        if (len({group.mesh for group in groups}) != len(groups)
+                or any(group.xform is not None or group.children or group.images
+                       or (group.axes is not None and not group.axes.isAffine())
+                       or not scene.entity_selectable(group) or not scene.entity_visible(group)
+                       for group in groups)):
+            return None
+        return groups
+
+    def translation_shape(self, groups):
+        # f32 addition can collapse a sliver or change a polygon's diagonal.
+        # Compare the exporter's retained corner indices and edge normals. The
+        # preceding confirmed result is already the next move's starting shape.
+        import numpy as np
+        styles = (self.scene.display_style, *(v[0] for v in self.pane_styles.values()))
+        edge_effects = any(map(workbench_appearance.edge_effects_enabled, styles))
+        key = (self.api_generation, self.scene.version, edge_effects)
+        if self._translation_shape is not None and self._translation_shape[0] == key:
+            return self._translation_shape[1]
+        faces = [face for group in groups for face in group.mesh.faces]
+        # At the root a Face can be hidden by its tag or by Hide on the face.
+        # Section boxes and edit context are excluded by translation_groups.
+        layers_visible = all(layer.visible for layer in self.scene.layers)
+        from itertools import chain
+        visible = [face for face in faces
+                   if not face.interior and (not self.scene._face_hidden(face) if layers_visible
+                                             else self.scene.entity_visible(face))]
+        # Incident polygon loops reuse the same Qt vertices. Read only vertices
+        # of exported surfaces. The shape helper still handles hole loops.
+        corners = dict.fromkeys(chain.from_iterable(face.loop for face in visible))
+        for vertex in corners:
+            corners[vertex] = vertex.position.toTuple()
+        coordinates = corners.__getitem__
+        shapes = {face: _face_shape(face, tuple(map(coordinates, face.loop))) for face in visible}
+        digest = hashlib.sha256()
+        if shapes:
+            kept, offsets = _placement_indices(shapes, calibrate=self._calibrate_placements(None))
+            digest.update(offsets)
+            digest.update(kept)
+        if edge_effects:
+            # edge_normal_sign also uses each hole's winding relative to the outer loop.
+            normals = [f.normal().toTuple() for f in faces]
+            normals.extend(Face(h).normal().toTuple() for f in faces for h in f.hole_loops)
+            digest.update(np.asarray(normals, dtype=np.float32))
+        signature = digest.digest()
+        self._translation_shape = key, signature
+        return signature
+
+    def snapshot(self, session: str, *, metadata_only=False, changed_groups=None,
+                 placement_only=False) -> dict:
+        scene = self.scene
+        appearance = workbench_appearance.render(scene)
+        if metadata_only:
+            return self._metadata(session, appearance, include_panes=False)
+        full = changed_groups is None
+        if full:
+            self.instance_placements = {}
+            self.face_ids = {face: (self.face_ids.get(face) or f"face-{uuid4().hex}")
+                             for face in scene.mesh.faces}
+            self.edge_ids = {edge: (self.edge_ids.get(edge) or f"edge-{uuid4().hex}")
+                             for edge in scene.mesh.edges if editable_edge(scene, edge)}
+            self.guide_ids = {guide: (self.guide_ids.get(guide) or f"guide-{uuid4().hex}")
+                              for guide in scene.guides if scene.entity_selectable(guide)}
+        objects, triangles, edges = [], [], []
+        textures = {}
+        surface_assets = {}
+        groups = []
+        instance_groups = []
+        face_outlines = []
+        unoutlined_faces = set()
+        edge_effects = (workbench_appearance.edge_effects_enabled(scene.display_style)
+                        or any(workbench_appearance.edge_effects_enabled(state[0])
+                               for state in self.pane_styles.values()))
+        face_normals, windings = {}, {}
+        paints_by_color = {}
+
+        def paint_for(attrs):
+            rgb = attrs.get("color") or DEFAULT_FACE_COLOR
+            key = (*rgb[:3], attrs.get("opacity", 1.0))
+            if key not in paints_by_color:
+                paints_by_color[key] = face_paint(attrs)
+            return paints_by_color[key]
+
+        def local_normal(face):
+            if face not in face_normals:
+                face_normals[face] = face.normal()
+            return face_normals[face]
+
+        def placed_normals(matrix):
+            if not edge_effects or matrix is None:
+                return local_normal
+            normal_matrix = matrix.inverted()[0].transposed()
+            normals = {}
+
+            def placement_normal(face):
+                if face not in normals:
+                    normals[face] = normal_matrix.mapVector(local_normal(face))
+                return normals[face]
+
+            return placement_normal
+
+        def object_state(entity):
+            visible = scene.entity_visible(entity)
+            return {"layer": layers.layer_of(entity), "hidden": scene.entity_hidden(entity),
+                    "locked": bool(getattr(entity, "locked", False)),
+                    "editable": visible and scene.entity_selectable(entity)}
+
+        layer_fills = workbench_annotations.uses_layer_fills(scene)
+
+        def face_texture(surface, face):
+            texture_id, axes = None, None
+            if surface and (path := surface.get("path")):
+                if path not in surface_assets:
+                    surface_assets[path] = texture_asset(path)
+                if (asset := surface_assets[path]) is not None:
+                    try:
+                        axes = face_uv_axes(surface, local_normal(face) if edge_effects else face.normal())
+                    except (IndexError, TypeError, ValueError, ZeroDivisionError):
+                        axes = None
+                    if axes:
+                        texture_id, data = asset
+                        textures[texture_id] = data
+            return texture_id, axes
+
+        def apply_texture(wire, tri, mapping):
+            texture_id, axes = mapping
+            if axes is not None:
+                gu, cu, gv, cv = axes
+                uv = [(QVector3D.dotProduct(gu, p) + cu,
+                       1.0 - (QVector3D.dotProduct(gv, p) + cv)) for p in tri]
+                if all(math.isfinite(v) for pair in uv for v in pair):
+                    wire["texture"], wire["uv"] = texture_id, uv
+
+        def add_face(face, ident, paint, matrix=None, *, outside=False, layer=None, tris=None):
+            attrs = effective_attrs(face.attrs, paint) or {}
+            front_paint = paint_for(attrs)
+            mapping = face_texture(attrs.get("texture") if not outside else None, face)
+            back = attrs.get("back")
+            separate_back = isinstance(back, dict) and bool(back) and not outside
+            if separate_back:
+                back_mapping = face_texture(back.get("texture"), face)
+                back_paint = paint_for(back)
+            shared_back = outside or not back_is_default(attrs)
+            mirrored = matrix is not None and matrix.determinant() < 0
+            if outside:
+                front_paint = {"color": [round(v * 0.25 + 235 * 0.75)
+                                         for v in front_paint["color"][:3]] + [255]}
+            if tris is None:
+                tris = export_triangles(face, local_normal(face) if edge_effects else None)
+            for tri in tris:
+                if mirrored:
+                    tri = (tri[0], tri[2], tri[1])
+                points = [p.toTuple() if matrix is None else matrix.map(p).toTuple() for p in tri]
+                wire = {"points": points, **front_paint, "object": ident,
+                        **({"outside": True} if outside else {})}
+                if mapping[1] is not None:
+                    apply_texture(wire, tri, mapping)
+                if separate_back:
+                    wire["back"] = dict(back_paint)
+                    if back_mapping[1] is not None:
+                        apply_texture(wire["back"], tri, back_mapping)
+                elif shared_back:
+                    wire["back"] = True
+                if layer_fills:
+                    face_layer = layers.layer_of(face)
+                    wire["_section_layer"] = ((layer or face_layer)
+                                              if face_layer == layers.DEFAULT_LAYER else face_layer)
+                triangles.append(wire)
+
+        def add_edge(edge, ident, matrix=None, *, normal_at=local_normal, outside=False,
+                     copy_faces=()):
+            if edge.hidden or (edge.soft and not edge_effects):
+                return
+            points = [p.toTuple() if matrix is None else matrix.map(p).toTuple()
+                      for p in (edge.a, edge.b)]
+            wire = {"points": points, "object": ident}
+            if copy_faces:
+                wire["copy_faces"] = copy_faces
+            if edge_effects:
+                faces = edge.faces
+                if len(faces) != 2:
+                    wire["boundary"] = True
+                if faces:
+                    first = normal_at(faces[0])
+                    second = normal_at(faces[1]) if len(faces) > 1 else first
+                    wire["normals"] = (first.toTuple(), (second * edge_normal_sign(edge, windings)).toTuple())
+                if edge.soft:
+                    wire["soft"] = True
+            if outside:
+                wire["outside"] = True
+            if not outside and matrix is None and (edge_id := self.edge_ids.get(edge)) is not None:
+                wire["id"] = edge_id
+                if edge.curve is not None:
+                    wire["curve"] = str(edge.curve)
+            edges.append(wire)
+
+        editing = scene.edit_group
+        active_paint = next((level["group"].material for level in reversed(scene._edit_stack)
+                             if level["group"].material), None)
+        for i, face in enumerate(scene.mesh.faces if full else (), 1):
+            if face.interior:
+                continue
+            ident = self.face_ids[face]
+            state = object_state(face)
+            objects.append({"id": ident, "name": f"Face {i}", "kind": "face",
+                            "material": face.attrs.get("mat"),
+                            "bounds": bounds([p.toTuple() for p in face.vertices]), **state})
+            if not scene.entity_visible(face):
+                continue
+            add_face(face, ident if state["editable"] else None, active_paint)
+            if state["editable"]:
+                loops = [face.vertices, *face.holes]
+                if coplanar_plane(point for loop in loops for point in loop) is not None:
+                    face_outlines.append({"object": ident,
+                                          "loops": [[p.toTuple() for p in loop] for loop in loops]})
+                else:
+                    unoutlined_faces.add(ident)
+        clipped_loose = full and bool(scene.mesh.edges) and bool(workbench_annotations.cut_planes(scene))
+        for edge in scene.mesh.edges if full else ():
+            if scene.entity_visible(edge):
+                ident = next((self.face_ids[f] for f in edge.faces
+                              if not f.interior and scene.entity_visible(f)
+                              and scene.entity_selectable(f)), None)
+                # A second selectable owner normally supplies its own outline.
+                # After section clipping, its original loop no longer matches the visible edge.
+                others = ()
+                if len(edge.faces) > 1 and (unoutlined_faces or clipped_loose):
+                    others = [other for f in edge.faces
+                              if (other := self.face_ids.get(f)) != ident and
+                              (other in unoutlined_faces or (clipped_loose and not f.interior
+                               and scene.entity_visible(f) and scene.entity_selectable(f)))]
+                add_edge(edge, ident, copy_faces=others)
+
+        shared_triangles = {}
+        calibrate = not placement_only and self._calibrate_placements(changed_groups)
+
+        def add_placement(group, ident, *, outside=False, skip=()):
+            paints = {part: paint for part, _, paint in
+                      iter_painted_placements(group, paint=None if outside else active_paint)}
+            for part, matrix, layer in visible_placements(scene, group, with_layer=True):
+                if part in skip:
+                    continue
+                normal_at = placed_normals(matrix)
+                faces = shared_triangles.get(part.mesh)
+                if faces is None:
+                    if full:
+                        _prepare_placement_mesh(part.mesh)
+                    faces = placement_triangles((face for face in part.mesh.faces
+                                                 if not face.interior and scene.entity_visible(face)),
+                                                calibrate=calibrate)
+                    if part.xform is not None:
+                        shared_triangles[part.mesh] = faces
+                for face, tris in faces.items():
+                    add_face(face, ident, paints[part], matrix, outside=outside, layer=layer, tris=tris)
+                for edge in part.mesh.edges:
+                    if scene.entity_visible(edge):
+                        add_edge(edge, ident, matrix, normal_at=normal_at, outside=outside)
+
+        spans = []
+        if full:
+            self.loose_sizes = len(triangles), len(edges)
+        old_tri, old_edge = self.loose_sizes
+        sizes = {} if full else self.group_sizes.copy()
+        for group in self.context_groups:
+            ident = group.uid
+            if not full:
+                old_tri_count, old_edge_count = self.group_sizes[ident]
+                tri_start, edge_start = old_tri, old_edge
+                old_tri += old_tri_count
+                old_edge += old_edge_count
+                if ident not in changed_groups:
+                    continue
+            begin_tri, begin_edge = len(triangles), len(edges)
+            state = object_state(group)
+            objects.append({"id": ident, "name": group.name, "kind": "group",
+                            "material": (group.material or {}).get("mat"),
+                            "bounds": bounds(placement_points(group)),
+                            "axes": [v.toTuple() for v in frame_axes(group_frame(group))[1:]],
+                            **state})
+            if scene.entity_visible(group):
+                if scene.entity_selectable(group):
+                    groups.append(ident)
+                    if group.xform is not None:
+                        instance_groups.append(ident)
+                if not placement_only:
+                    add_placement(group, ident if state["editable"] else None)
+            if (placement := self._instance_placement(group)) is not None:
+                self.instance_placements[ident] = placement
+            else:
+                self.instance_placements.pop(ident, None)
+            if placement_only:
+                continue  # The confirmed primitive ranges and texture set are unchanged.
+            tri_count, edge_count = len(triangles) - begin_tri, len(edges) - begin_edge
+            sizes[ident] = (tri_count, edge_count)
+            if not full:
+                spans.append({"triangles": [tri_start, old_tri_count, tri_count],
+                              "edges": [edge_start, old_edge_count, edge_count]})
+        self.group_sizes = sizes
+        if editing is not None:
+            for face in scene.loose_mesh.faces:
+                if not face.interior and scene.entity_visible(face):
+                    add_face(face, None, None, outside=True)
+            for edge in scene.loose_mesh.edges:
+                if scene.entity_visible(edge):
+                    add_edge(edge, None, outside=True)
+            inside = {part for part, _, _ in iter_painted_placements(editing)}
+            for group in scene.groups:
+                if scene.entity_visible(group):
+                    add_placement(group, None, outside=True, skip=inside)
+        guides = []
+        for guide in scene.guides if editing is None else ():
+            if not scene.entity_visible(guide) or not guide.is_finite():
+                continue
+            circle = getattr(guide, "is_circle", False)
+            wire = {"kind": "circle" if circle else ("line" if guide.is_line else "point"),
+                    "position": guide.point.toTuple()}
+            if (guide_id := self.guide_ids.get(guide)) is not None:
+                wire["id"] = guide_id
+            if guide.direction is not None:
+                wire["direction"] = guide.direction.toTuple()
+            if guide.origin is not None:
+                wire["origin"] = guide.origin.toTuple()
+            if circle:
+                wire["radius"] = guide.radius
+            guides.append(wire)
+        meta = self._metadata(session, appearance, include_panes=full)
+        annotations = meta["annotations"]
+        # A missing image can appear between moves and change the emitted UVs.
+        # Keep references even when image decoding or mapping did not succeed.
+        if full or surface_assets:
+            self.has_texture_references = bool(surface_assets)
+        if full:
+            edges.extend(workbench_terrain.contours(self))
+            triangles, edges = workbench_annotations.clip(scene, triangles, edges)
+            meta["editable_edges"] = list(self.edge_ids.values())
+            self.render_textures = set(textures)
+        elif placement_only:
+            meta["placement_only"] = True
+        else:
+            meta["group_splices"] = spans
+            # Stable content hashes identify assets already held by this revision's client.
+            needed = {key: asset for key, asset in textures.items() if key not in self.render_textures}
+            self.render_textures = self.render_textures.union(textures)
+            textures = needed
+        return {
+            **meta,
+            "objects": objects, "mesh": {"triangles": triangles, "edges": edges, "groups": groups,
+                                         **({"instance_groups": instance_groups} if instance_groups else {}),
+                                         "appearance": appearance,
+                                         "textures": textures,
+                                         **(workbench_appearance.render_watermarks(scene.display_style)
+                                            if full else {}),
+                                         "guides": guides, "face_outlines": face_outlines,
+                                         "dimensions": [{key: dim[key] for key in ("anchors", "line", "label")}
+                                                        for dim in annotations["dimensions"] if dim["visible"]],
+                                         "text_labels": [{key: label[key] for key in ("anchor", "position", "text")}
+                                                         for label in annotations["labels"] if label["visible"]],
+                                         "section_frames": [plane for plane in annotations["sections"] if plane["frame"]],
+                                         "dimension_ends": annotations["style"]["ends"],
+                                         "frames": {obj["id"]: obj["axes"] for obj in objects
+                                                    if "axes" in obj},
+                                         "drawing_frame": ([v.toTuple() for v in frame_axes(scene.drawing_frame)]
+                                                           if editing is not None else None),
+                                         "camera_home": camera_home(scene.camera_home)},
+        }
+
+    def _execute(self, command):
+        if not self.history.execute(command):
+            raise ValueError(self.history.last_rejected or self.history.last_error
+                             or "The modeling command could not be applied.")
+
+    def _bevel_plan(self, args):
+        mesh = self.scene.mesh
+        key = mesh, mesh._mut_serial, args
+        if (cached := getattr(self, "_bevel_cache", None)) is not None and cached[0] == key:
+            return cached[1]
+        targets = args.get("targets")
+        affect, measure, corners = (args.get(key) for key in ("affect", "measure", "corners"))
+        segments, profile, shape = (args.get(key) for key in ("segments", "profile", "shape"))
+        if (affect not in ("edges", "vertices") or measure not in MEASURES
+                or corners not in CORNERS or type(segments) is not int or not 1 <= segments <= 64
+                or type(profile) not in (int, float) or not 0 < profile < 1
+                or not isinstance(targets, list) or len(targets) > 4096):
+            raise ValueError("Choose valid bevel settings and targets.")
+        if isinstance(shape, list):
+            if len(shape) > 64 or not bevel_profiles.valid(shape):
+                raise ValueError("Draw a profile between the two face endpoints.")
+            shape = tuple(tuple(control) for control in shape)
+        elif shape is not None and shape not in bevel_profiles.PRESETS:
+            raise ValueError("Choose a bevel profile.")
+        if shape is None:
+            exponent = math.log(profile) / math.log(0.5)
+            outline = [[math.cos(t) ** exponent, math.sin(t) ** exponent]
+                       for t in (math.pi * i / 96 for i in range(49))]
+        else:
+            outline = bevel_profiles.sample(shape, max(segments, 32))
+        size = self.parse_values({"kind": "length", "values": [args.get("amount")]})["values"][0]
+        if size is None or not 0 < size < math.inf:
+            return None, outline, "Enter a positive bevel size."
+        if not targets:
+            return None, outline, None
+        if any(not isinstance(target, dict) or not isinstance(target.get("id"), str)
+               or (target.get("end") is not None
+                   and (type(target["end"]) is not int or target["end"] not in (0, 1)))
+               for target in targets):
+            raise ValueError("Choose an editable edge or corner.")
+        entities, groups = self._targets({"ids": [target["id"] for target in targets]})
+        by_id = dict(zip(dict.fromkeys(target["id"] for target in targets), entities))
+        if groups:
+            raise ValueError("Open the group for editing before bevelling it.")
+        if affect == "vertices":
+            vertices = []
+            for target in targets:
+                entity, end = by_id[target["id"]], target.get("end")
+                if isinstance(entity, Edge):
+                    endpoints = (entity.v0, entity.v1)
+                    vertices.extend(endpoints if end is None else endpoints[end:end + 1])
+                else:
+                    vertices.extend(entity.loop)
+            plan = plan_vertex_bevel(mesh, list(dict.fromkeys(vertices)), size, segments, profile)
+        else:
+            if any(not isinstance(entity, Edge) for entity in entities):
+                raise ValueError("Choose one or more editable edges.")
+            plan = plan_fillet(mesh, entities, size, segments, profile, measure, corners, shape)
+        result = (None, outline, plan) if isinstance(plan, str) else (plan, outline, None)
+        self._bevel_cache = key, result
+        return result
+
+    def bevel_preview(self, args):
+        if not isinstance(args, dict):
+            raise ValueError("Expected bevel settings.")
+        plan, outline, error = self._bevel_plan(args)
+        def wire(loops):
+            return [[point.toTuple() for point in loop] for loop in loops]
+        return {"section": outline, "error": error,
+                "loops": wire(plan.new_faces) if plan is not None else [],
+                "curves": wire(plan.curves) if plan is not None else []}
+
+    def _entity(self, ident):
+        entity = next((g for g in self.context_groups if g.uid == ident), None)
+        if entity is None:
+            entity = next((f for f, key in self.face_ids.items() if key == ident), None)
+        if entity is None or not self.scene.entity_visible(entity) or not self.scene.entity_selectable(entity):
+            raise ValueError("Choose an editable object.")
+        return entity
+
+    def _targets(self, args, *, allow_hidden=False, allow_locked=False):
+        ids = args.get("ids", [args.get("id")])
+        if not isinstance(ids, list) or not ids or any(not isinstance(key, str) for key in ids):
+            raise ValueError("Choose one or more editable objects.")
+        available = {group.uid: group for group in self.context_groups}
+        available.update((key, face) for face, key in self.face_ids.items())
+        available.update((key, edge) for edge, key in self.edge_ids.items()
+                         if editable_edge(self.scene, edge))
+        targets = [available.get(key) for key in dict.fromkeys(ids)]
+        scene = self.scene
+        def allowed(obj):
+            if obj is None:
+                return False
+            if scene.entity_visible(obj) and scene.entity_selectable(obj):
+                return True
+            layer = scene.layer(layers.layer_of(obj))
+            return ((allow_hidden and scene.entity_hidden(obj))
+                    or (allow_locked and isinstance(obj, Group) and obj.locked)
+                    or ((allow_hidden or allow_locked) and layer is not None
+                        and (not layer.visible or layer.locked)))
+        if not all(map(allowed, targets)):
+            raise ValueError("Choose an editable object.")
+        return targets, [obj for obj in targets if isinstance(obj, Group)]
+
+    @staticmethod
+    def _vertices(targets):
+        return [point for obj in targets if not isinstance(obj, Group)
+                for point in ((obj.a, obj.b) if isinstance(obj, Edge)
+                              else (*obj.vertices, *(p for h in obj.holes for p in h)))]
+
+    def _contour_face(self, before, contour, center, normal):
+        """Find the new region under the center after a plane rebuild."""
+        tol = 1e-4
+        candidates = []
+        for face in self.scene.mesh.faces:
+            if (face in before or face.interior or not self.scene.entity_visible(face)
+                    or not self.scene.entity_selectable(face)):
+                continue
+            vertices = face.vertices
+            if (abs(QVector3D.dotProduct(normal, face.normal())) < 0.9999
+                    or abs(QVector3D.dotProduct(center - vertices[0], normal)) > tol):
+                continue
+            # A rebuild can replace neighboring faces too. The region must
+            # contain the drawn center and share its outline without extending
+            # beyond it, including for a contour on an inclined plane.
+            if (_point_in_face_solid(face, center)
+                    and _cycle_within_loop(face, contour, vertices)
+                    and _cycle_touches_loop(face, contour, vertices)):
+                candidates.append(face)
+        return min(candidates, key=lambda face: face.net_area(), default=None)
+
+    def _rectangle(self, args):
+        start = point(args.get("start"), "Start point")
+        end = point(args.get("end"), "End point")
+        normal = direction(args.get("normal", [0, 0, 1]), "Plane normal")
+        u, v = plane_axes(normal)
+        delta = end - start
+        x0, x1 = sorted((0, QVector3D.dotProduct(delta, u)))
+        y0, y1 = sorted((0, QVector3D.dotProduct(delta, v)))
+        if min(x1 - x0, y1 - y0) < MIN_HEIGHT:
+            raise ValueError("Both rectangle dimensions must be at least 0.1 mm.")
+        corners = [start + u * x + v * y for x, y in
+                   ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+        command, face = build_rectangle(self.scene, corners)
+        before = set(self.scene.mesh.faces)
+        self._execute(command)
+        selected = face.face
+        if selected not in self.scene.mesh.faces:
+            center = (corners[0] + corners[2]) * 0.5
+            selected = self._contour_face(before, corners, center, normal)
+        self.scene.select([] if selected is None else [selected])
+
+    def _line(self, args):
+        start = point(args.get("start"), "Start point")
+        end = point(args.get("end"), "End point")
+        if (end - start).length() < 1e-9:
+            raise ValueError("Choose two different points for the line.")
+        eye = (point(args["eye"], "Camera position")
+               if args.get("eye") is not None else None)
+        mesh = self.scene.mesh
+        before = set(mesh.faces)
+        command = build_add_edge(self.scene, start, end, eye=eye)
+        if any(edge.soft for edge in mesh.edges):
+            command = CompoundCommand([command, HardenEdgesAlongCommand(start, end)])
+        self._execute(command)
+        face = (next((face for face in mesh.faces if face not in before and not face.interior
+                      and self.scene.entity_selectable(face)), None)
+                if len(mesh.faces) > len(before) else None)
+        self.scene.select([] if face is None else [face])
+
+    def _radial(self, args, default_sides):
+        center = point(args.get("center"), "Center point")
+        rim = point(args.get("rim"), "Rim point")
+        normal = direction(args.get("normal", [0, 0, 1]), "Plane normal")
+        sides = args.get("sides", default_sides)
+        if type(sides) is not int or not 3 <= sides <= MAX_RADIAL_SIDES:
+            raise ValueError(f"The number of sides must be an integer from 3 to {MAX_RADIAL_SIDES}.")
+        points = radial_points(center, rim, plane_axes(normal), sides)
+        if not points:
+            raise ValueError("The radius must be positive.")
+        before = set(self.scene.mesh.faces)
+        self._execute(build_radial_surface(self.scene, points))
+        selected = self._contour_face(before, points, center, normal)
+        self.scene.select([] if selected is None else [selected])
+
+    def _arc(self, args):
+        from tools.arc import build_arc_edit, three_point_arc_points
+        start = point(args.get("start"), "Start point")
+        through = point(args.get("through"), "Point on the arc")
+        end = point(args.get("end"), "End point")
+        segments = args.get("segments", 16)
+        if type(segments) is not int or not 2 <= segments <= MAX_RADIAL_SIDES:
+            raise ValueError(f"The number of segments must be an integer from 2 to {MAX_RADIAL_SIDES}.")
+        points = three_point_arc_points(start, through, end, segments)
+        if len(points) < 2:
+            raise ValueError("Choose three different points for the arc.")
+        self._execute(build_arc_edit(self.scene, points))
+
+    def _offset(self, args):
+        from tools.offset import build_face_offset
+        face = self._entity(args.get("id"))
+        if isinstance(face, Group):
+            raise ValueError("Choose a loose face to offset.")
+        distance, = coordinates([args.get("distance")], 1, "Offset")
+        if abs(distance) < 1e-6:
+            raise ValueError("The offset distance must be non-zero.")
+        if coplanar_plane(point for loop in [face.vertices, *face.holes] for point in loop) is None:
+            raise ValueError("Choose a planar face to offset.")
+        command = build_face_offset(self.scene, face, list(face.vertices), face.normal(), distance)
+        if command is None:
+            raise ValueError("The offset closes this face. Choose a smaller distance.")
+        self._execute(command)
+
+    def _erase(self, args):
+        ids = args.get("ids")
+        if not isinstance(ids, list) or not ids or any(not isinstance(key, str) for key in ids):
+            raise ValueError("The eraser needs one or more edge, group or guide IDs.")
+        scene = self.scene
+        valid_edges = {key: edge for edge, key in self.edge_ids.items()
+                       if editable_edge(scene, edge)}
+        valid_groups = {group.uid: group for group in self.context_groups
+                        if scene.entity_visible(group) and scene.entity_selectable(group)}
+        valid_guides = {key: guide for guide, key in self.guide_ids.items()
+                        if scene.entity_visible(guide) and scene.entity_selectable(guide)}
+        edges, groups, guides = {}, [], []
+        for key in dict.fromkeys(ids):
+            if key in valid_edges:
+                edges.update(dict.fromkeys(scene.mesh.curve_edges(valid_edges[key])))
+            elif key in valid_groups:
+                groups.append(valid_groups[key])
+            elif key in valid_guides:
+                guides.append(valid_guides[key])
+            else:
+                raise ValueError("Choose visible, editable loose edges, groups or guides to erase.")
+        commands = [EraseSelectionCommand(edges)] if edges else []
+        commands.extend(DeleteGroupCommand(group) for group in groups)
+        if guides:
+            commands.append(DeleteGuidesCommand(guides))
+        self._execute(commands[0] if len(commands) == 1 else CompoundCommand(commands))
+
+    def _guide_point(self, args):
+        location = point(args.get("point"), "Guide point")
+        origin = (point(args["origin"], "Guide origin")
+                  if args.get("origin") is not None else None)
+        if origin is not None and (location - origin).length() < 1e-9:
+            origin = None
+        self._execute(AddGuideCommand(Guide(location, origin=origin)))
+
+    def _guide_line(self, args):
+        start = point(args.get("start"), "Reference start")
+        end = point(args.get("end"), "Reference end")
+        location = point(args.get("point"), "Guide position")
+        axis = end - start
+        if axis.length() < 1e-9:
+            raise ValueError("Choose two different points on the reference line.")
+        axis.normalize()
+        delta = location - start
+        perpendicular = delta - axis * QVector3D.dotProduct(delta, axis)
+        self._execute(AddGuideCommand(Guide(start + perpendicular, axis)))
+
+    def _extrude(self, args):
+        face = self._entity(args.get("id"))
+        if isinstance(face, Group):
+            raise ValueError("Select a loose face to extrude.")
+        height, = coordinates([args.get("height")], 1, "Height")
+        if abs(height) < MIN_HEIGHT:
+            raise ValueError("Extrusion height must be at least 0.1 mm.")
+
+        def apply(scene):
+            groups = extrude_faces_to_groups(scene.mesh, [face], height)
+            scene.groups.extend(groups)
+            scene.select(groups)
+
+        self._execute(SnapshotImport(apply))
+
+    def _push_pull(self, args):
+        from tools.pushpull import PushPullTool, _MIN_EXTRUDE
+        face = self._entity(args.get("id"))
+        if isinstance(face, Group):
+            raise ValueError("Choose a loose face to push or pull.")
+        distance, = coordinates([args.get("height")], 1, "Distance")
+        keep_base = args.get("keep_base", False)
+        if type(keep_base) is not bool:
+            raise ValueError("The preserve-base option must be true or false.")
+
+        # Prepare the Qt tool's geometric state without a widget or live preview.
+        tool = PushPullTool()
+        tool.base_face = face
+        tool.extrusion = distance
+        tool._keep_base = keep_base
+        tool._anchor = face.centroid()
+        tool._normal = tool._outward_normal(face, self.scene.mesh)
+        tool._attached, tool._prism_cap = tool._classify_base(self.scene)
+        tool._cap_positions = tool._cap_loop_positions(face)
+        tool._compute_inward_limit(self.scene)
+        tool._clamp_extrusion()
+        if abs(tool.extrusion) < _MIN_EXTRUDE:
+            raise ValueError("The face needs a push or pull distance of at least 0.2 mm.")
+
+        def apply(scene):
+            tool._mutate_or_top_out(scene)
+            if tool._refused:
+                raise CommandRejected("The push or pull would break the solid.")
+
+        self._execute(SnapshotMutation(apply))
+
+    def _apply_transform(self, targets, commands):
+        self._execute(commands[0] if len(commands) == 1 else CompoundCommand(commands))
+        self.scene.select(obj for obj in targets if isinstance(obj, Group)
+                          or obj in self.scene.mesh.faces or obj in self.scene.mesh.edges)
+
+    def _move(self, args):
+        targets, groups = self._targets(args)
+        delta = QVector3D(*coordinates(args.get("delta"), 3, "Translation"))
+        if delta.length() <= 1e-9:
+            raise ValueError("The translation must be non-zero.")
+        copy = args.get("copy", False)
+        if type(copy) is not bool:
+            raise ValueError("The copy option must be true or false.")
+        if copy:
+            from tools.move import MoveTool
+            tool = MoveTool()
+            tool._groups = groups
+            tool._sel_faces = [obj for obj in targets if not isinstance(obj, (Group, Edge))]
+            picked = set(targets)
+            tool._sel_edges = [edge for edge in self.scene.mesh.edges
+                               if edge in picked or any(face in picked for face in edge.faces)]
+            self._execute(tool._make_copy_builder(self.scene)([delta]))
+            return
+        commands = [MoveGroupCommand(group, delta) for group in groups]
+        if vertices := self._vertices(targets):
+            commands.append(MoveVerticesCommand(vertices, delta, carry_textures=True))
+        self._apply_transform(targets, commands)
+
+    def _rotate(self, args):
+        targets, groups = self._targets(args)
+        center = QVector3D(*coordinates(args.get("center"), 3, "Rotation center"))
+        axis = direction(args.get("axis"), "Rotation axis")
+        angle, = coordinates([args.get("angle_deg")], 1, "Rotation angle", units="values in degrees")
+        if abs(angle) <= 1e-9:
+            raise ValueError("The rotation angle must be non-zero.")
+        commands = [RotateGroupCommand(group, center, axis, angle) for group in groups]
+        if vertices := self._vertices(targets):
+            commands.append(RotateVerticesCommand(vertices, center, axis, angle, carry_textures=True))
+        self._apply_transform(targets, commands)
+
+    def _scale(self, args):
+        targets, groups = self._targets(args)
+        center = QVector3D(*coordinates(args.get("center"), 3, "Scale anchor"))
+        raw = args.get("factor")
+        if isinstance(raw, list):
+            factors = tuple(coordinates(raw, 3, "Scale factors", units="numbers"))
+            factor = factors[0] if factors[0] == factors[1] == factors[2] else factors
+        else:
+            factor, = coordinates([raw], 1, "Scale factor", units="numbers")
+            factors = (factor,)
+        if any(abs(value) < 1e-4 for value in factors):
+            raise ValueError("Each scale factor must be at least 0.0001 in magnitude.")
+        if all(abs(value - 1) <= 1e-9 for value in factors):
+            raise ValueError("The scale factor must change the selection's size.")
+        axes = None
+        if (frame := args.get("axes")) is not None:
+            if not isinstance(frame, list) or len(frame) != 3:
+                raise ValueError("The scale axes need three perpendicular directions.")
+            axes = tuple(direction(vector, "Scale axis") for vector in frame)
+            if any(abs(QVector3D.dotProduct(axes[i], axes[j])) > 1e-4
+                   for i, j in ((0, 1), (0, 2), (1, 2))):
+                raise ValueError("The scale axes need three perpendicular directions.")
+        commands = [ScaleGroupCommand(group, center, factor, axes) for group in groups]
+        if vertices := self._vertices(targets):
+            commands.append(ScaleVerticesCommand(vertices, center, factor, axes))
+        self._apply_transform(targets, commands)
+
+    def _group(self, op, args):
+        scene = self.scene
+        if editing_inside_component(scene):
+            raise ValueError("Group structure cannot be edited inside a component.")
+        targets, groups = self._targets(args)
+        context = scene.edit_group
+
+        def in_context(cmd):
+            return GroupInContextCommand(cmd, context) if context is not None else cmd
+
+        if op == "explode":
+            if len(groups) != len(targets):
+                raise ValueError("Select groups to explode.")
+            commands = [in_context(ExplodeGroupCommand(group)) for group in groups]
+            self._execute(commands[0] if len(commands) == 1 else CompoundCommand(commands))
+            return
+        edges = [obj for obj in targets if isinstance(obj, Edge)]
+        faces = [obj for obj in targets if not isinstance(obj, (Edge, Group))]
+        if len(groups) == 1 and len(targets) == 1:
+            raise ValueError("Select another object to create a parent group.")
+        inner = (MakeNestedGroupCommand(faces, edges, groups) if groups
+                 else MakeGroupCommand(faces, edges))
+        cmd = in_context(inner)
+        self._execute(cmd)
+        scene.select([getattr(inner, "container", None) or inner.group])
+
+    def _object_attributes(self, op, args):
+        if op == "object_show":
+            targets, _ = self._targets(args, allow_hidden=True)
+            self._execute(HideCommand(targets, False))
+        elif op == "object_hide":
+            targets, _ = self._targets(args)
+            self._execute(HideCommand(targets))
+        elif op in {"object_lock", "object_unlock"}:
+            targets, groups = self._targets(args, allow_locked=op == "object_unlock")
+            if len(groups) != len(targets):
+                raise ValueError("Choose groups to lock or unlock.")
+            self._execute(LockCommand(groups, op == "object_lock"))
+        elif op == "object_rename":
+            group = self._entity(args.get("id"))
+            if not isinstance(group, Group):
+                raise ValueError("Choose a group to rename.")
+            self._execute(RenameGroupCommand(group, document_name(args.get("name"))))
+        else:
+            targets, _ = self._targets(args)
+            layer = self.scene.layer(args.get("layer"))
+            if layer is None:
+                raise ValueError("Choose a layer to assign.")
+            self._execute(AssignLayerCommand(targets, layer.name))
+
+    def _edit_layers(self, op, args):
+        name = args.get("layer")
+        if op == "layer_add":
+            name = document_name(args.get("name"))
+            if self.scene.layer(name) is not None:
+                raise ValueError("That layer name already exists.")
+        elif not isinstance(name, str) or self.scene.layer(name) is None:
+            raise ValueError("Choose a layer.")
+        if op == "layer_visible":
+            self._execute(SetLayersVisibleCommand([name], args["visible"] is True))
+        else:
+            new_name = document_name(args.get("name")) if op == "layer_rename" else None
+            self._execute(EditLayerCommand(op, name, new_name, args.get("locked") is True))
+
+    def _view(self, ident):
+        view = next((view for view in self.scene.saved_views
+                     if isinstance(ident, str) and self.view_ids.get(view) == ident), None)
+        if view is None:
+            raise ValueError("Choose a saved scene.")
+        return view
+
+    def render_scene(self, session, ident):
+        view = self._view(ident)
+        camera = saved_view_pose(view)
+        if camera is None:
+            raise ValueError("This scene does not have a usable camera.")
+        # Use the current model, including edits to an open group, without
+        # recalling the scene into the document or closing any edit context.
+        rendered = copy(self)
+        rendered.view_ids = self.view_ids.copy()
+        rendered.annotation_ids = self.annotation_ids.copy()
+        rendered.terrain_cache = None, {}
+        rendered.scene = copy(self.scene)
+        rendered.scene.mesh = self.scene.loose_mesh
+        rendered.scene._edit_stack = []
+        rendered.scene.edit_group = None
+        rendered.scene.layers = [copy(ly) for ly in self.scene.layers]
+        if view.hidden_objects is not None:
+            rendered.scene.groups = [workbench_components.copy_placements(group)
+                                     for group in self.scene.groups]
+            view.apply_hidden_objects(rendered.scene)
+        hidden = set(view.hidden_layers)
+        for layer in rendered.scene.layers:
+            layer.visible = layer.name not in hidden
+        workbench_annotations.apply_section_state(rendered.scene, view.section, detached=True)
+        workbench_appearance.recall(rendered.scene, view)
+        return {"mesh": rendered.snapshot(session)["mesh"], "camera": camera}
+
+    def component_preview(self, session, source, ident):
+        rendered = copy(self)
+        rendered.scene = Scene()
+        rendered.scene.groups = [workbench_components.preview(self.scene, source, ident)]
+        return rendered.snapshot(session)["mesh"]
+
+    def animation_plan(self, args):
+        if not isinstance(args, dict):
+            raise ValueError("Expected animation options.")
+        fps = args.get("fps", 30)
+        if type(fps) is not int or fps not in VIDEO_FPS:
+            raise ValueError("Choose a supported frame rate (24, 25, 30 or 60 fps).")
+        animation = self.scene.animation
+        transition = animation.glide_seconds()
+        if "view" in args:
+            view = self._view(args["view"])
+            start = camera_home(args.get("camera"))
+            destination = saved_view_pose(view)
+            if start is None or destination is None:
+                raise ValueError("Both scenes need a usable camera.")
+            first = Pose(**{key: value for key, value in start.items()
+                            if key not in LENS_DEFAULTS})
+            last = Pose.of_view(view)
+            count = video_frame_count(2, transition, 0.0, fps)
+            frames = [{"camera": {**(start if t == 0.0 else destination),
+                                  **asdict(glide(first, last, transition, t))},
+                       "view": args["view"]}
+                      for t in (i / fps if i < count - 1 else transition
+                                for i in range(count))]
+            return {"fps": fps, "frames": frames}
+
+        views = [view for view in self.scene.saved_views
+                 if saved_view_pose(view) is not None]
+        if not views:
+            raise ValueError("Save a scene before playing or exporting animation.")
+        if "start_view" in args:
+            selected = self._view(args["start_view"])
+            if selected not in views:
+                raise ValueError("This scene does not have a usable camera.")
+            index = views.index(selected)
+            views = views[index:] + views[:index]
+        repeat = args.get("loop") is True and len(views) > 1
+        if repeat:
+            views.append(views[0])
+        poses = [Pose.of_view(view) for view in views]
+        cameras = [saved_view_pose(view) for view in views]
+        pause = animation.pause
+        duration = video_seconds(len(views), transition, pause)
+        if repeat:
+            duration -= pause
+        count = max(1, int(round(duration * fps)) + 1)
+        if count > MAX_VIDEO_FRAMES:
+            raise ValueError(f"Choose a shorter animation (up to {MAX_VIDEO_FRAMES} frames).")
+        frames = []
+        for i in range(count):
+            if i == count - 1:
+                index = len(poses) - 1 if count > 1 else 0
+                pose = poses[index]
+            else:
+                pose, index = video_at(poses, transition, pause, i / fps)
+            frames.append({"camera": {**cameras[index], **asdict(pose)},
+                           "view": self.view_ids[views[index]]})
+        return {"fps": fps, "frames": frames}
+
+    def _edit_views(self, op, args) -> bool:
+        scene = self.scene
+        slot = self.pane(args)
+        state = self.pane_styles.get(slot)
+
+        def current(view):
+            if slot is None:
+                self.current_view = view
+            else:
+                self.pane_views[slot] = view
+
+        if op == "scene_add":
+            base = document_name(args.get("name"))
+            if any(view.name == base for view in scene.saved_views):
+                raise ValueError("That scene name already exists.")
+        else:
+            view = self._view(args.get("id"))
+        if op in {"scene_add", "scene_update"}:
+            pose = camera_home(args.get("camera"))
+            if pose is None:
+                raise ValueError("There is no camera view to capture.")
+            pose["target"] = QVector3D(*pose["target"])
+            lens = {key: pose[key] for key in LENS_DEFAULTS if key in pose}
+            camera = SimpleNamespace(**pose, lens_dict=lambda: lens)
+            if op == "scene_add":
+                view = SavedView.capture(base, workbench_appearance.scene_for_pane(scene, state), camera)
+                self._execute(AddSceneCommand(view))
+            else:
+                self._execute(UpdateSceneCommand(view, camera, state[0] if state else None,
+                                                 state[1] if state else None))
+            current(view)
+        elif op == "scene_show":
+            hidden = set(view.hidden_layers)
+            layers_changed = any(ly.visible != (ly.name not in hidden) for ly in scene.layers)
+            if slot is None:
+                workbench_appearance.recall(scene, view)
+            elif view.style is not None or view.shadows is not None:
+                pane = copy(scene) if state is None else workbench_appearance.scene_for_pane(scene, state)
+                workbench_appearance.recall(pane, view)
+                self.pane_styles[slot] = pane.display_style, pane.shadows, pane.show_axes
+            layers.set_visible(scene, [ly.name for ly in scene.layers if ly.name in hidden], False)
+            layers.set_visible(scene, [ly.name for ly in scene.layers if ly.name not in hidden], True)
+            workbench_annotations.apply_section_state(scene, view.section)
+            hidden_objects_changed = view.apply_hidden_objects(scene)
+            if layers_changed or hidden_objects_changed:
+                scene.version += 1
+            current(view)
+            return hidden_objects_changed
+        elif op == "scene_rename":
+            self._execute(RenameSceneCommand(view, document_name(args.get("name"))))
+        elif op == "scene_move":
+            index = args.get("index")
+            if type(index) is not int or not 0 <= index < len(scene.saved_views):
+                raise ValueError("Choose a valid scene position.")
+            self._execute(MoveSceneCommand(view, index))
+        elif op == "scene_delete":
+            self._execute(DeleteScenesCommand([view]))
+        return False
+
+    def command(self, args: dict) -> bool:
+        op = args.get("op")
+        if op != "bevel":
+            self._bevel_cache = None
+        if op == "enter_group":
+            group = self._entity(args.get("id"))
+            if not isinstance(group, Group):
+                raise ValueError("Choose a group to edit.")
+            self.begin_group_edit(group)
+        elif op == "leave_group":
+            self.end_one_group_edit()
+        elif op == "leave_all_groups":
+            self.end_group_edit()
+        elif op == "rectangle":
+            self._rectangle(args)
+        elif op == "line":
+            self._line(args)
+        elif op == "circle":
+            self._radial(args, CircleTool.sides)
+        elif op == "polygon":
+            self._radial(args, PolygonTool.sides)
+        elif op == "arc3":
+            self._arc(args)
+        elif op == "offset":
+            self._offset(args)
+        elif op == "bevel":
+            plan, _, error = self._bevel_plan({key: value for key, value in args.items() if key != "op"})
+            if plan is None:
+                raise ValueError(error or "Choose an edge or corner to bevel.")
+            self._execute(SnapshotMutation(lambda scene: apply_fillet(scene.mesh, plan),
+                                           mesh=self.scene.mesh))
+            self.scene.clear_selection()
+            self._bevel_cache = None
+        elif op == "erase":
+            self._erase(args)
+        elif op == "guide_point":
+            self._guide_point(args)
+        elif op == "guide_line":
+            self._guide_line(args)
+        elif op == "extrude":
+            self._extrude(args)
+        elif op == "push_pull":
+            self._push_pull(args)
+        elif op == "rotate":
+            self._rotate(args)
+        elif op == "scale":
+            self._scale(args)
+        elif op == "move":
+            self._move(args)
+        elif op == "delete":
+            targets, groups = self._targets(args)
+            edges = [obj for obj in targets if isinstance(obj, Edge)]
+            faces = [obj for obj in targets if not isinstance(obj, (Group, Edge))]
+            commands = [DeleteGroupCommand(group) for group in groups]
+            if edges or faces:
+                commands.append(EraseSelectionCommand(edges, faces))
+            self._execute(commands[0] if len(commands) == 1 else CompoundCommand(commands))
+            self.scene.selection.difference_update(targets)
+        elif op == "apply_material":
+            workbench_materials.apply_material(self, args)
+        elif op == "material_edit":
+            workbench_materials.edit_material(self, args)
+        elif op in {"bim_tag", "bim_untag", "bim_select"}:
+            workbench_bim.command(self, args)
+        elif op in workbench_appearance.COMMANDS:
+            workbench_appearance.command(self, args, workbench_preferences())
+        elif op == "component_place":
+            target = point(args.get("point"), "Component location")
+            self._execute(workbench_components.place(
+                self.scene, args.get("source"), args.get("id"), target))
+        elif op in workbench_terrain.COMMANDS:
+            self._execute(workbench_terrain.command(self, args, point))
+        elif op in workbench_annotations.COMMANDS:
+            self._execute(workbench_annotations.command(self, args, point, direction, document_name))
+        elif op in {"make_group", "explode"}:
+            self._group(op, args)
+        elif op in {"object_hide", "object_show", "object_lock", "object_unlock",
+                    "object_rename", "object_layer"}:
+            self._object_attributes(op, args)
+        elif op in {"layer_add", "layer_rename", "layer_visible", "layer_lock", "layer_active"}:
+            self._edit_layers(op, args)
+        elif op in {"scene_add", "scene_update", "scene_show", "scene_rename",
+                    "scene_move", "scene_delete"}:
+            return self._edit_views(op, args)
+        elif op == "animation_settings":
+            if type(args.get("enabled")) is not bool:
+                raise ValueError("Enable or disable scene transitions.")
+            if any(type(args.get(key)) not in (int, float)
+                   or not -math.inf < args[key] < math.inf
+                   for key in ("transition", "pause")):
+                raise ValueError("Enter finite transition and hold times.")
+            settings = SceneAnimation.from_dict(args)
+            if settings != self.scene.animation:
+                self._execute(SetAnimationCommand(settings))
+        elif op == "units_set":
+            settings = checked_units(args.get("settings"))
+            if settings != units.model_units_of(self.scene):
+                self._execute(SetUnitsCommand(settings))
+        elif op == "photo_save":
+            self.photos.save(self, args)
+        elif op == "copy":
+            targets, _ = self._targets(args)
+            self.scene.select(targets)
+            if not ClipboardMixin.copy_selection(self):
+                raise ValueError("There is no geometry to copy.")
+        elif op == "paste":
+            target = point(args.get("point"), "Paste location")
+            if not self.clipboard:
+                raise ValueError("Copy geometry before pasting.")
+            tool = PasteTool()
+            tool.on_activate(self)
+            if not tool.stamp(self, target - self.clipboard["ref"]):
+                raise ValueError(self.history.last_error or self.history.last_rejected
+                                 or "The copied geometry could not be pasted.")
+        elif op == "undo":
+            self.history.undo()
+        elif op == "redo":
+            self.history.redo()
+        elif isinstance(op, str) and op.startswith("sheet_"):
+            self.sheets.command(self, op, args)
+        else:
+            raise ValueError("Unknown modeling command.")
+        return False
+
+    def _put_views(self, scene, home):
+        if home is KEEP_VIEWS:
+            return
+        scene.views_home = None if home is None else {**home, "pane_styles": workbench_appearance.store_panes(self.pane_styles)}
+
+    def download(self, pose=None, home=KEEP_VIEWS) -> bytes:
+        if self.scene.edit_group is not None:
+            self.end_group_edit()
+            self.api_generation += 1
+        if pose is not None or home is not KEEP_VIEWS:
+            # Saving can update the camera without a modeling revision. The
+            # next geometry reply must carry those fields before compact ACKs resume.
+            self._saved_view_pending = True
+        if pose is not None:
+            self.scene.camera_home = camera_document(pose)
+        self._put_views(self.scene, home)
+        return self._igz_bytes(self.scene)
+
+    def recovery_download(self, pose=None, home=KEEP_VIEWS) -> bytes:
+        original = self.scene
+        snapshot = copy(original)
+        if original.edit_group is not None or original.dimensions:
+            self._settle_recovery_edit(snapshot)
+        if pose is not None:
+            snapshot.camera_home = camera_document(pose)
+        self._put_views(snapshot, home)
+        return self._igz_bytes(snapshot)
+
+    def _settle_recovery_edit(self, snapshot):
+        original = self.scene
+        # Only share-back writes a mesh. Other mesh topology can stay shared
+        # with the live document, including the old state used for comparison.
+        memo = {id(original): snapshot, id(original.mesh): original.mesh}
+        groups = [*original.groups, *original.kept_components]
+        prototypes = set()
+        for level in original._edit_stack:
+            groups.append(level["group"])
+            mesh = level["mesh"]
+            memo[id(mesh)] = mesh
+            if (share := level["share"]) is not None:
+                _, proto, _, entry_state = share
+                prototypes.add(proto)
+                memo[id(entry_state)] = entry_state
+                if (parts := share.parts) is not None:
+                    groups.extend(parts.kids)
+                    for _, _, _, _, _, mesh, _, children in parts.flags:
+                        memo[id(mesh)] = mesh
+                        groups.extend(children)
+        for dimension in original.dimensions:
+            for anchors in dimension._holds.values():
+                for anchor in anchors:
+                    memo[id(anchor.mesh)] = anchor.mesh
+                    memo[id(anchor.vertex)] = anchor.vertex
+                    groups.extend(anchor.chain)
+        visited = set()
+        while groups:
+            group = groups.pop()
+            if group not in visited:
+                visited.add(group)
+                memo[id(group.mesh)] = group.mesh
+                groups.extend(group.children or ())
+        for proto in prototypes:
+            mesh = copy(proto)
+            mesh.vertices = list(proto.vertices)
+            mesh.edges = list(proto.edges)
+            mesh.faces = list(proto.faces)
+            mesh._registry = proto._registry.copy()
+            mesh._displaced = proto._displaced.copy()
+            memo[id(proto)] = mesh
+        for name in ("mesh", "groups", "kept_components", "dimensions", "edit_group",
+                     "_loose_mesh", "_edit_stack", "_edit_share"):
+            setattr(snapshot, name, deepcopy(getattr(original, name), memo))
+        snapshot.selection = set()
+        snapshot.__dict__.pop("_anchor_placements", None)
+        snapshot.end_group_edit()
+
+    @staticmethod
+    def _igz_bytes(scene) -> bytes:
+        with tempfile.TemporaryDirectory(prefix="formo-workbench-") as folder:
+            path = Path(folder) / "model.igz"
+            igz.save_scene(scene, path)
+            return path.read_bytes()
+
+    def export_glb(self, args) -> bytes:
+        if not isinstance(args, dict):
+            raise ValueError("Expected GLB export options.")
+        materials = args.get("materials", True)
+        textures = args.get("textures", True)
+        if not isinstance(materials, bool) or not isinstance(textures, bool):
+            raise ValueError("Materials and textures must be true or false.")
+        ids = args.get("ids")
+        only = None if ids is None else set(self._targets({"ids": ids})[0])
+        with tempfile.TemporaryDirectory(prefix="formo-workbench-") as folder:
+            path = Path(folder) / "model.glb"
+            gltf.save_glb(self.scene, path, only=only, include_materials=materials,
+                          include_textures=textures)
+            return path.read_bytes()
+
+
+class WorkbenchServer(HTTPServer):
+    """Serialize edits and IGZ work on one thread, as in the existing app."""
+
+    def __init__(self, port: int, web_dir: Path | None):
+        self.video_exports = VideoExports()
+        self.extensions = WorkbenchExtensions()
+        self.sessions: dict[str, Document] = {}
+        self.web_session_deadlines: dict[str, float] = {}
+        super().__init__(("127.0.0.1", port), WorkbenchHandler)
+        self.origin = f"http://127.0.0.1:{self.server_port}"
+        self.web_dir = web_dir
+
+    def service_actions(self):
+        self.video_exports.reap()
+        now = monotonic()
+        for session, deadline in list(self.web_session_deadlines.items()):
+            if deadline <= now:
+                self.close_session(session)
+        for document in self.sessions.values():
+            if document.pending_import is not None and document.pending_import.expired():
+                document.close_import()
+
+    def touch_web_session(self, session):
+        self.web_session_deadlines[session] = monotonic() + WEB_SESSION_TTL
+
+    def close_session(self, session):
+        self.web_session_deadlines.pop(session, None)
+        document = self.sessions.pop(session)
+        self.video_exports.cancel(session)
+        document.close_import()
+
+    def server_close(self):
+        super().server_close()
+        try:
+            self.video_exports.close()
+        finally:
+            for document in self.sessions.values():
+                document.close_import()
+            self.sessions.clear()
+            self.web_session_deadlines.clear()
+
+    def get_request(self):
+        connection, peer = super().get_request()
+        connection.settimeout(10)
+        return connection, peer
+
+
+def _compact_json(value):
+    return json.dumps(value, separators=(",", ":"), allow_nan=False)
+
+
+def _open_snapshot_json(snapshot):
+    mesh = snapshot["mesh"]
+    triangles, edges = _native.require().workbench_geometry_json(
+        mesh["triangles"], mesh["edges"], encode_basestring_ascii, _compact_json)
+
+    def encode_object(fields, raw):
+        return b"{" + b",".join(
+            _compact_json(key).encode() + b":" +
+            (raw[key] if key in raw else _compact_json(value).encode())
+            for key, value in fields.items()) + b"}"
+
+    geometry = encode_object(mesh, {"triangles": triangles, "edges": edges})
+    return encode_object(snapshot, {"mesh": geometry})
+
+
+class WorkbenchHandler(BaseHTTPRequestHandler):
+    server: WorkbenchServer
+
+    def _headers(self, code, mime, length, **headers):
+        self.send_response(code)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(length))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        for name, value in headers.items():
+            self.send_header(name.replace("_", "-"), value)
+        self.end_headers()
+
+    def _bytes(self, code, mime, payload, **headers):
+        self._headers(code, mime, len(payload), **headers)
+        self.wfile.write(payload)
+
+    def _json(self, data, status=HTTPStatus.OK, *, opening=False, **headers):
+        payload = _open_snapshot_json(data) if opening else _compact_json(data).encode()
+        self._bytes(status, "application/json", payload, **headers)
+
+    def _sync_version(self, options):
+        return self.headers.get("X-Formo-Sync") or options.get("sync", [""])[0]
+
+    def _versioned(self, doc, state):
+        options = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        version = self._sync_version(options)
+        if version in ("1", "2", "3") or "base" in options:
+            state["revision"] = doc.revision
+            state["document_id"] = doc.scene.document_id
+        if version in ("2", "3") and (mesh := state.get("mesh")) is not None:
+            mesh["instance_placements"] = {uid: doc.instance_placements[uid]
+                                           for uid in mesh.get("instance_groups", ())
+                                           if uid in doc.instance_placements}
+        return state
+
+    def _body(self, media_type, limit):
+        if self.headers.get_content_type() != media_type:
+            raise ValueError(f"Expected {media_type}.")
+        length = int(self.headers.get("Content-Length", "0"))
+        if not 0 < length <= limit:
+            raise ValueError("Invalid request size.")
+        payload = self.rfile.read(length)
+        if len(payload) != length:
+            raise ValueError("The request body ended early.")
+        return payload
+
+    def _video_request(self, session, action):
+        exports = self.server.video_exports
+        if self.command == "GET" and action == "video-capability":
+            self._json({"available": video_available()})
+            return
+        if self.command != "POST":
+            raise KeyError("Endpoint not found.")
+        try:
+            if action == "video-start":
+                exports.start(session, json.loads(self._body("application/json", MAX_COMMAND)))
+            elif action == "video-frame":
+                exports.get(session).write(self._body("image/png", MAX_VIDEO_FRAME))
+            elif action == "video-cancel":
+                self._body("application/json", MAX_COMMAND)
+                exports.cancel(session)
+            elif action == "video-finish":
+                self._body("application/json", MAX_COMMAND)
+                path = exports.get(session).finish()
+                try:
+                    with path.open("rb") as video:
+                        self._headers(HTTPStatus.OK, "application/octet-stream", path.stat().st_size,
+                                      Content_Disposition='attachment; filename="scenes.mkv"')
+                        shutil.copyfileobj(video, self.wfile, 1024 * 1024)
+                finally:
+                    exports.cancel(session)
+                return
+            else:
+                raise KeyError("Endpoint not found.")
+        except VideoError as exc:
+            exports.cancel(session)
+            raise ValueError(str(exc)) from exc
+        self._json({})
+
+    def _open_upload(self, query, session, *, clipboard=None):
+        payload = self._body("application/octet-stream", MAX_UPLOAD)
+        name = parse_qs(query).get("name", ["Model.igz"])[0]
+        name = name.replace("\\", "/").rsplit("/", 1)[-1]
+        if not name.lower().endswith(".igz"):
+            raise ValueError("Choose an .igz document.")
+        with tempfile.TemporaryDirectory(prefix="formo-workbench-") as folder:
+            path = Path(folder) / "model.igz"
+            path.write_bytes(payload)
+            try:
+                doc = Document(path, name, embedded_only=True)
+                doc.clipboard = clipboard
+                return doc, doc.snapshot(session)
+            except (ValueError, OSError, KeyError, TypeError, AttributeError, BadZipFile) as exc:
+                raise ValueError(f"Could not open the IGZ document: {exc}") from exc
+
+    def _api(self, parts, query):
+        if parts == ["api", "import-preferences"]:
+            store = workbench_preferences()
+            if self.command == "GET":
+                self._json(workbench_imports.preferences(store))
+            elif self.command == "POST":
+                values = json.loads(self._body("application/json", MAX_COMMAND))
+                self._json(workbench_imports.save_preferences(store, values))
+            else:
+                raise KeyError("Endpoint not found.")
+            return
+        if parts == ["api", "extensions"]:
+            if (self.headers.get("X-Formo-Client") != "desktop"
+                    or self.headers.get("Origin") is not None
+                    or self.headers.get("Sec-Fetch-Mode") is not None):
+                raise KeyError("Endpoint not found.")
+            language = parse_qs(query).get("language", ["en"])[0]
+            if self.command == "GET":
+                self._json(self.server.extensions.view(language))
+            elif self.command == "POST":
+                args = json.loads(self._body("application/json", MAX_COMMAND))
+                self._json(self.server.extensions.change(args, language))
+            else:
+                raise KeyError("Endpoint not found.")
+            return
+        sessions = self.server.sessions
+        if (self.command == "POST" and parts in
+                (["api", "session"], ["api", "session", "open"])):
+            session = uuid4().hex
+            if parts[-1] == "open":
+                doc, snapshot = self._open_upload(query, session)
+            else:
+                options = json.loads(self._body("application/json", MAX_COMMAND))
+                kind = options.get("kind", "demo") if isinstance(options, dict) else None
+                if kind not in ("new", "demo"):
+                    raise ValueError("Choose a new document or the sample.")
+                doc = Document(DEMO, DEMO.name) if kind == "demo" else Document()
+                snapshot = doc.snapshot(session)
+            sessions[session] = doc
+            if self.headers.get("X-Formo-Client") == "web":
+                self.server.touch_web_session(session)
+            self._json(self._versioned(doc, snapshot), HTTPStatus.CREATED, opening=True)
+            return
+        if len(parts) not in (3, 4) or parts[:2] != ["api", "session"]:
+            raise KeyError("Endpoint not found.")
+        session = parts[2]
+        action = parts[3] if len(parts) == 4 else ""
+        web_session = session in self.server.web_session_deadlines
+        if self.command == "POST" and action == "retire":
+            if web_session:
+                self.server.close_session(session)
+            elif session in sessions:
+                raise KeyError("Endpoint not found.")
+            self._json({})
+            return
+        if session not in sessions:
+            raise KeyError("Document session not found.")
+        doc = sessions[session]
+        if web_session:
+            self.server.touch_web_session(session)
+        if action.startswith("video-"):
+            self._video_request(session, action)
+        elif self.command == "POST" and action == "heartbeat" and web_session:
+            self._json({})
+        elif self.command == "DELETE" and action == "":
+            self.server.close_session(session)
+            self._json({})
+        elif self.command == "GET" and action == "":
+            self._json(self._versioned(doc, doc.snapshot(session)))
+        elif self.command == "POST" and action == "import-prepare":
+            doc.close_import()
+            options = parse_qs(query)
+            kind = options.get("kind", [""])[0]
+            payload = self._body("application/octet-stream", workbench_imports.MAX_BUNDLE)
+            doc.pending_import = workbench_imports.PendingImport(kind, payload, workbench_preferences())
+            try:
+                info = doc.pending_import.info(options.get("discover") == ["1"])
+            except Exception:
+                doc.close_import()
+                raise
+            self._json(info)
+        elif self.command == "POST" and action == "import-companions":
+            pending = doc.pending_import
+            if (pending is None or pending.kind != "obj"
+                    or parse_qs(query).get("id") != [pending.id]):
+                raise ValueError("Choose the import files again.")
+            try:
+                pending.add_companions(self._body("application/octet-stream", workbench_imports.MAX_BUNDLE))
+                info = pending.info(True)
+            except Exception:
+                doc.close_import()
+                raise
+            self._json(info)
+        elif self.command == "POST" and action == "import-cancel":
+            args = json.loads(self._body("application/json", MAX_COMMAND))
+            if (isinstance(args, dict) and doc.pending_import is not None
+                    and args.get("id") == doc.pending_import.id):
+                doc.close_import()
+            self._json({})
+        elif self.command == "POST" and action == "import-model":
+            args = json.loads(self._body("application/json", MAX_COMMAND))
+            if (not isinstance(args, dict) or doc.pending_import is None
+                    or args.get("id") != doc.pending_import.id):
+                raise ValueError("Choose the import files again.")
+            try:
+                stats = doc.pending_import.apply(doc, args, workbench_preferences())
+            finally:
+                doc.close_import()
+            doc.api_generation += 1
+            self._json({"document": self._versioned(doc, doc.snapshot(session)), "imported": stats})
+        elif self.command == "GET" and action == "materials":
+            self._json({"library": doc.material_assets.catalog()})
+        elif self.command in ("GET", "POST") and action == "appearance":
+            settings = workbench_preferences()
+            if self.command == "POST":
+                args = json.loads(self._body("application/json", MAX_COMMAND))
+                shown = workbench_appearance.scene_for_pane(doc.scene, doc.pane_styles.get(doc.pane(args)))
+                workbench_appearance.update_library(shown, args, settings)
+            self._json({"styles": workbench_appearance.catalog(settings)})
+        elif self.command == "POST" and action == "watermark-import":
+            options = parse_qs(query)
+            name = options.get("name", ["Watermark.png"])[0]
+            slot = doc.pane({"pane": int(options.get("pane", ["1"])[0])})
+            data = self._body("application/octet-stream", workbench_appearance.MAX_WATERMARK_UPLOAD)
+            workbench_appearance.import_watermark(doc, name, data, slot)
+            doc.api_generation += 1
+            self._json(self._versioned(doc, doc.snapshot(session)))
+        elif self.command == "GET" and action == "watermark-image":
+            options = parse_qs(query)
+            ident = options.get("id", [""])[0]
+            preset = options.get("style", [None])[0]
+            slot = doc.pane({"pane": int(options.get("pane", ["1"])[0])})
+            shown = workbench_appearance.scene_for_pane(doc.scene, doc.pane_styles.get(slot))
+            data = workbench_appearance.watermark_thumbnail(
+                shown, ident, preset, workbench_preferences() if preset is not None else None)
+            self._bytes(HTTPStatus.OK, "image/png", data)
+        elif self.command == "GET" and action == "bim":
+            self._json(workbench_bim.snapshot(doc))
+        elif self.command == "GET" and action == "bim-export":
+            options = parse_qs(query)
+            fmt = options.get("format", [""])[0]
+            schema = options.get("schema", ["IFC4"])[0]
+            mime, payload = workbench_bim.export(doc, fmt, schema)
+            name = Path(doc.name).with_suffix("." + fmt).name
+            self._bytes(HTTPStatus.OK, mime, payload,
+                        Content_Disposition=f"attachment; filename*=UTF-8''{quote(name, safe='')}")
+        elif self.command == "GET" and action == "material-texture":
+            ident = parse_qs(query).get("id", [""])[0]
+            self._bytes(HTTPStatus.OK, "image/png", doc.material_assets.thumbnail(ident))
+        elif self.command == "POST" and action == "material-texture":
+            name = parse_qs(query).get("name", ["Texture.png"])[0]
+            data = self._body("application/octet-stream", workbench_materials.MAX_TEXTURE_UPLOAD)
+            self._json(doc.material_assets.upload(data, name))
+        elif self.command == "GET" and action == "render-scene":
+            self._json(doc.render_scene(session, parse_qs(query).get("view", [None])[0]))
+        elif self.command == "POST" and action == "terrain-import":
+            options = parse_qs(query)
+            data = self._body("application/octet-stream", workbench_terrain.MAX_CSV)
+            doc._execute(workbench_terrain.import_survey(
+                doc.scene, data, options.get("name", [""])[0],
+                options.get("coordinates", ["local"])[0],
+                int(options.get("zone", ["0"])[0]), options.get("northern", [""])[0]))
+            doc.api_generation += 1
+            self._json(self._versioned(doc, doc.snapshot(session)))
+        elif self.command == "GET" and action == "terrain-profile":
+            self._json(workbench_terrain.profile(doc, parse_qs(query).get("id", [None])[0]))
+        elif self.command == "GET" and action == "terrain-profile-csv":
+            name, data = workbench_terrain.csv(doc, parse_qs(query).get("id", [None])[0])
+            self._bytes(HTTPStatus.OK, "text/csv; charset=utf-8", data,
+                        Content_Disposition=f"attachment; filename*=UTF-8''{quote(name, safe='')}")
+        elif self.command == "GET" and action == "components":
+            self._json(workbench_components.catalog(doc.scene))
+        elif self.command == "GET" and action in ("component-thumbnail", "component-preview"):
+            options = parse_qs(query)
+            source = options.get("source", [None])[0]
+            ident = options.get("id", [None])[0]
+            if action == "component-thumbnail":
+                self._bytes(HTTPStatus.OK, "image/png",
+                            workbench_components.thumbnail(doc.scene, source, ident))
+            else:
+                self._json(doc.component_preview(session, source, ident))
+        elif self.command == "POST" and action == "animation-plan":
+            self._json(doc.animation_plan(json.loads(self._body("application/json", MAX_COMMAND))))
+        elif self.command == "POST" and action == "unit-values":
+            self._json(doc.parse_values(json.loads(self._body("application/json", MAX_COMMAND))))
+        elif self.command == "POST" and action == "bevel-preview":
+            self._json(doc.bevel_preview(json.loads(self._body("application/json", MAX_COMMAND))))
+        elif self.command == "POST" and action == "unit-preview":
+            self._json(unit_preview(json.loads(self._body("application/json", MAX_COMMAND))))
+        elif self.command == "GET" and action == "unit-defaults":
+            self._json({"settings": units.new_document_units(workbench_preferences()),
+                        "catalog": unit_catalog()})
+        elif self.command == "POST" and action == "unit-defaults":
+            settings = checked_units(json.loads(self._body("application/json", MAX_COMMAND)))
+            store = workbench_preferences()
+            units.remember_new_document_units(settings, store)
+            if store.status() != QSettings.Status.NoError:
+                raise ValueError("Could not save the default units.")
+            self._json({"saved": True})
+        elif self.command == "GET" and action in ("download", "recovery"):
+            params = parse_qs(query)
+            raw_pose = params.get("camera", [None])[0]
+            pose = camera_home(json.loads(raw_pose)) if raw_pose is not None else None
+            raw_home = params.get("views", [None])[0]
+            home = checked_views_home(json.loads(raw_home)) if raw_home is not None else KEEP_VIEWS
+            payload = doc.recovery_download(pose, home) if action == "recovery" else doc.download(pose, home)
+            self._bytes(HTTPStatus.OK, "application/octet-stream", payload,
+                        Content_Disposition=f"attachment; filename*=UTF-8''{quote(doc.name, safe='')}")
+        elif self.command == "POST" and action == "export-glb":
+            args = json.loads(self._body("application/json", MAX_COMMAND))
+            name = Path(doc.name).with_suffix(".glb").name
+            self._bytes(HTTPStatus.OK, "application/octet-stream", doc.export_glb(args),
+                        Content_Disposition=f"attachment; filename*=UTF-8''{quote(name, safe='')}")
+        elif self.command == "GET" and action in ("sheet-preview", "sheet-export"):
+            options = {key: values[0] for key, values in parse_qs(query).items()}
+            extension = "png" if action == "sheet-preview" else options.get("format")
+            name, data = doc.sheets.export(doc, options, extension)
+            self._bytes(HTTPStatus.OK, workbench_sheets.MIME[extension], data,
+                        Content_Disposition=f"attachment; filename*=UTF-8''{quote(name + '.' + extension, safe='')}")
+        elif self.command == "GET" and action == "sheet-capabilities":
+            self._json({"raster": workbench_sheets.raster_available()})
+        elif self.command == "POST" and action == "photo-import":
+            name = parse_qs(query).get("name", ["Photo.jpg"])[0]
+            data = self._body("application/octet-stream", workbench_photo.MAX_UPLOAD)
+            self._json(doc.photos.select(name, data, doc.scene))
+        elif self.command in ("GET", "POST") and action == "photo-match":
+            if self.command == "POST":
+                self._json(doc.photos.solve(doc, json.loads(self._body("application/json", MAX_COMMAND))))
+            else:
+                params = parse_qs(query)
+                self._json(doc.photos.load(doc, params.get("asset", [None])[0],
+                                           params.get("view", [None])[0]))
+        elif self.command == "GET" and action == "photo-image":
+            params = parse_qs(query)
+            self._bytes(HTTPStatus.OK, "image/png",
+                        doc.photos.image(doc, params.get("asset", [None])[0],
+                                         params.get("view", [None])[0]))
+        elif self.command == "POST" and action == "open":
+            doc, snapshot = self._open_upload(query, session, clipboard=doc.clipboard)
+            sessions[session].close_import()
+            sessions[session] = doc
+            self._json(self._versioned(doc, snapshot), opening=True)
+        elif self.command == "POST" and action == "command":
+            args = json.loads(self._body("application/json", MAX_COMMAND))
+            if not isinstance(args, dict):
+                raise ValueError("Expected an object containing a modeling command.")
+            options = parse_qs(query, keep_blank_values=True)
+            base = options.get("base")
+            if base is not None and base != [doc.revision]:
+                self._json({"error": "The document changed. The command was not applied.",
+                            "current": self._versioned(doc, doc.snapshot(session))}, HTTPStatus.CONFLICT)
+                return
+            op = args.get("op")
+            history_command = None
+            hidden_objects_changed = False
+            version = self._sync_version(options)
+            groups = (doc.translation_groups(args)
+                      if base is not None and version == "3" and op == "move" else None)
+            shape_before = doc.translation_shape(groups) if groups else None
+            if base is not None and op in ("undo", "redo"):
+                stack = doc.history.undo_stack if op == "undo" else doc.history.redo_stack
+                history_command = stack[-1] if stack else None
+            if op == "new":
+                clipboard = doc.clipboard
+                doc.close_import()
+                doc = Document()
+                doc.clipboard = clipboard
+            elif op == "demo":
+                clipboard = doc.clipboard
+                doc.close_import()
+                doc = Document(DEMO, DEMO.name)
+                doc.clipboard = clipboard
+            else:
+                before = doc.scene.version
+                try:
+                    hidden_objects_changed = doc.command(args)
+                except Exception:
+                    if doc.scene.version != before:
+                        # A rolled-back command can replace entity identities.
+                        doc.api_generation += 1
+                        if base is not None:
+                            self._json({"error": "The command failed. The document was refreshed.",
+                                        "current": self._versioned(doc, doc.snapshot(session))},
+                                       HTTPStatus.CONFLICT)
+                            return
+                    raise
+            doc.api_generation += 1
+            metadata_only = base is not None and op in (
+                "copy", "layer_active", "layer_add", "scene_add", "scene_update",
+                "scene_move", "scene_delete", "scene_rename", "animation_settings")
+            if base is not None and op in ("move", "rotate", "scale") and doc.history.undo_stack:
+                history_command = doc.history.undo_stack[-1]
+            if (groups and isinstance(history_command, CompoundCommand)
+                    and not getattr(history_command, "_followers", None)
+                    and all(isinstance(step, MoveGroupCommand) for step in history_command.commands)
+                    and shape_before == doc.translation_shape(groups)):
+                steps = history_command.commands
+                ack = {"session": session, "base_revision": base[0],
+                       "can_undo": bool(doc.history.undo_stack), "can_redo": bool(doc.history.redo_stack),
+                       "translation": {"ids": [step.group.uid for step in steps],
+                                       "delta": steps[0].delta.toTuple()}}
+                self._json(self._versioned(doc, ack), X_Formo_Translation="1")
+                return
+            placements = (doc.transformed_groups(history_command, placements_only=True)
+                          if doc.instance_placements and version in ("2", "3") else None)
+            snapshot = doc.snapshot(session, metadata_only=metadata_only,
+                                    changed_groups=placements or doc.transformed_groups(history_command),
+                                    placement_only=bool(placements))
+            if hidden_objects_changed:
+                snapshot["hidden_objects_changed"] = True
+            if "mesh" in snapshot and "group_splices" not in snapshot and not placements:
+                doc._saved_view_pending = False
+            sessions[session] = doc
+            self._json(self._versioned(doc, snapshot))
+        else:
+            raise KeyError("Endpoint not found.")
+
+    def _dispatch(self):
+        try:
+            origin = self.headers.get("Origin")
+            host = urlsplit(self.server.origin).netloc
+            if self.headers.get("Host") != host or origin not in (None, self.server.origin):
+                self._json({"error": "This workbench accepts only same-origin local requests."},
+                           HTTPStatus.FORBIDDEN)
+                return
+            url = urlsplit(self.path)
+            path = unquote(url.path)
+            parts = path.strip("/").split("/")
+            if parts[0] == "api":
+                self._api(parts, url.query)
+            elif self.command == "GET" and self.server.web_dir:
+                target = (self.server.web_dir / (path.lstrip("/") or "index.html")).resolve()
+                if not target.is_relative_to(self.server.web_dir) or not target.is_file():
+                    raise KeyError("File not found.")
+                mime = "application/wasm" if target.suffix == ".wasm" else (
+                    mimetypes.guess_type(target.name)[0] or "application/octet-stream")
+                self._bytes(HTTPStatus.OK, mime, target.read_bytes())
+            else:
+                raise KeyError("Endpoint not found.")
+        except KeyError as exc:
+            self._json({"error": exc.args[0]}, HTTPStatus.NOT_FOUND)
+        except ValueError as exc:
+            self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            return
+        except Exception as exc:
+            self.log_error("%s: %s", type(exc).__name__, exc)
+            self._json({"error": "The workbench could not complete the request."},
+                       HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    do_GET = do_POST = do_DELETE = _dispatch
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--web-dir", type=Path, help="Directory containing the built browser app")
+    parser.add_argument("--ready-file", type=Path, help="Write the bound URL to this file")
+    args = parser.parse_args()
+    _native.require()
+    web_dir = args.web_dir.resolve() if args.web_dir else None
+    if web_dir is not None and not (web_dir / "index.html").is_file():
+        parser.error("--web-dir must contain the built index.html")
+    with WorkbenchServer(args.port, web_dir) as server:
+        if args.ready_file:
+            pending = args.ready_file.with_name(args.ready_file.name + ".tmp")
+            pending.write_text(server.origin + "\n", encoding="ascii")
+            pending.replace(args.ready_file)
+        print(server.origin, flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()

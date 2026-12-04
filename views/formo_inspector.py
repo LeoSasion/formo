@@ -5,7 +5,7 @@ from itertools import islice
 
 from views.icons import tool_icon
 from PySide6.QtCore import QRect, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen
+from PySide6.QtGui import QIcon, QPainter, QPen
 from PySide6.QtWidgets import (QFormLayout, QHBoxLayout, QLabel, QLineEdit,
                                QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
@@ -22,22 +22,34 @@ from views.tray import _Section
 from views.ui_fonts import set_measurement_font
 
 
-def _material_swatch(paint, size, outline):
+def _material_swatch(paint, size, ink):
     swatch = _paint_icon(paint, size - 6)
-    icon = QIcon()
-    for state in (QIcon.Off, QIcon.On):
-        pixmap = mark_pixmap(size)
-        painter = QPainter(pixmap)
-        swatch.paint(painter, QRect(3, 3, size - 6, size - 6))
-        painter.setPen(QPen(theme.icon_ink(), 0.65))
-        painter.setBrush(Qt.NoBrush)
-        painter.drawRect(QRect(3, 3, size - 7, size - 7))
-        if state == QIcon.On:
-            painter.setPen(QPen(QColor(outline), 1))
-            painter.drawRoundedRect(0, 0, size - 1, size - 1, 3, 3)
-        painter.end()
-        icon.addPixmap(pixmap, QIcon.Normal, state)
-    return icon
+    pixmap = mark_pixmap(size)
+    painter = QPainter(pixmap)
+    swatch.paint(painter, QRect(3, 3, size - 6, size - 6))
+    painter.setPen(QPen(ink, 0.65))
+    painter.setBrush(Qt.NoBrush)
+    painter.drawRect(QRect(3, 3, size - 7, size - 7))
+    painter.end()
+    return QIcon(pixmap)
+
+
+class _SwatchButton(QToolButton):
+    """Paint the selection behind the caption of the native tool button."""
+
+    selection = None
+
+    def paintEvent(self, event):  # noqa: N802
+        if self.isChecked() and self.selection is not None:
+            metrics = self.fontMetrics()
+            width = min(self.width(), metrics.horizontalAdvance(self.text()) + 12)
+            caption = QRect(0, 0, width, metrics.height() + 2)
+            caption.moveCenter(self.rect().center())
+            caption.moveBottom(self.rect().bottom() - 2)
+            painter = QPainter(self)
+            self.selection.paint(painter, caption, self.layoutDirection())
+            painter.end()
+        super().paintEvent(event)
 
 
 class SelectionInspector(QWidget):
@@ -90,7 +102,7 @@ class SelectionInspector(QWidget):
         self.row.setSpacing(6)
         self.choices = []
         for index in range(4):
-            b = QToolButton()
+            b = _SwatchButton()
             b.setObjectName("formo_swatch")
             b.setAutoRaise(True)
             b.setCheckable(True)
@@ -119,9 +131,12 @@ class SelectionInspector(QWidget):
 
     def refresh_colours(self):
         self.accent = theme.selection_accent()
-        chevron = disclosure_icon(self.isRightToLeft())
+        rtl = self.isRightToLeft()
+        chevron = disclosure_icon(rtl)
         self._entity_section.set_disclosure_icon(chevron)
         self._material_section.set_disclosure_icon(chevron)
+        for button in self.choices:
+            button.selection = self.accent
         self.setStyleSheet(
             "QLabel, QLineEdit, QToolButton {font-size:18px;}"
             "QLineEdit {min-height:24px;}"
@@ -132,8 +147,8 @@ class SelectionInspector(QWidget):
             f"border-bottom-color:{theme.formo_colours()['edge']};}}"
             "QLineEdit:focus, QToolButton#foldline_material:focus "
             f"{{border-color:{self.accent.marker};}}"
-            "QToolButton#formo_swatch {padding:1px; border:1px solid transparent;"
-            " background:transparent;}")
+            "QToolButton#formo_swatch {padding:1px 0; border:1px solid transparent;"
+            f"background:transparent; {theme.FORMO_SELECTION_BORDER}}}")
         self.queue_refresh()
 
     def queue_refresh(self):
@@ -182,7 +197,8 @@ class SelectionInspector(QWidget):
                 self._paint = dict(paint)
                 self.material.setIcon(_paint_icon(paint))
         materials = list(islice(scene.materials.values(), len(self.choices)))
-        swatch_key = (self.accent.line, [(m.name, m.face_attrs()) for m in materials])
+        ink = theme.icon_ink()
+        swatch_key = (ink, [(m.name, m.face_attrs()) for m in materials])
         if self._swatch_key != swatch_key:
             self._swatch_key = swatch_key
             for i, b in enumerate(self.choices):
@@ -192,7 +208,7 @@ class SelectionInspector(QWidget):
                     b.setText(b.fontMetrics().elidedText(
                         m.name, Qt.ElideRight, b.iconSize().width() + 14))
                     b.setToolTip(m.name)
-                    b.setIcon(_material_swatch(m.face_attrs(), b.iconSize().width(), self.accent.line))
+                    b.setIcon(_material_swatch(m.face_attrs(), b.iconSize().width(), ink))
         current = (group.material or {}).get("mat") if group else None
         for b, mat in zip(self.choices, materials):
             b.setChecked(current == mat.name)

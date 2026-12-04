@@ -47,7 +47,7 @@ EXPORT_SUFFIXES = (".ifc", ".glb", ".dae", ".stl", ".obj", ".dxf")
 
 NO_GL = ("no OpenGL context: this FORMO · 方墨 has nothing to render with "
          "(a server started on the offscreen platform, or a machine without "
-         "OpenGL 3.3). Start the server under a display — Xvfb, or a real "
+         "OpenGL 3.0). Start the server under a display — Xvfb, or a real "
          "one with the window minimised — to take screenshots and render "
          "sheets; everything else works without it.")
 

@@ -1,0 +1,400 @@
+{
+  "platform": {
+    "os": "Windows",
+    "python": "3.14.3",
+    "rust_core_source_hash": "81649cc0a2ef8803"
+  },
+  "full_repository": {
+    "source": "working checkout including preview/geometry HTTP v1, before the additional instance-only v2 extension",
+    "command": "python -u scripts/pytest_batches.py --batches 12 tests",
+    "environment": {
+      "QT_QPA_PLATFORM": "offscreen",
+      "PYTEST_ADDOPTS": "-vv",
+      "PYTHONIOENCODING": "utf-8",
+      "PYTHONUTF8": "1"
+    },
+    "notes": "One subprocess per batch. Included slow tests. This initial environment lacked openskp and ifcopenshell.",
+    "summary": "102 failed, 13454 passed, 435 skipped, 1 xfailed, 146 warnings in 3713s (24 batches)",
+    "batches": [
+      "batch 1/24: ============================== 3 passed in 0.44s",
+      "batch 2/24: ============================== 2 passed in 5.40s",
+      "batch 3/24: ============================== 2 passed in 0.35s",
+      "batch 4/24: ======================== 8 passed in 66.80s (0:01:06)",
+      "batch 5/24: ======================= 20 passed, 1 skipped in 28.35s",
+      "batch 6/24: ======================= 137 passed in 152.02s (0:02:32)",
+      "batch 7/24: ============================= 10 passed in 2.29s",
+      "batch 8/24: ============================= 11 passed in 0.73s",
+      "batch 9/24: ============================== 2 passed in 4.19s",
+      "batch 10/24: ============================= 17 passed in 0.69s",
+      "batch 11/24: ============================= 42 passed in 1.08s",
+      "batch 12/24: ============================= 24 passed in 6.54s",
+      "batch 13/24: ===== 11 failed, 912 passed, 20 skipped, 33 warnings in 304.67s (0:05:04)",
+      "batch 14/24: ===== 5 failed, 1226 passed, 70 skipped, 24 warnings in 344.49s (0:05:44)",
+      "batch 15/24: ========== 1137 passed, 24 skipped, 6 warnings in 353.87s (0:05:53)",
+      "batch 16/24: ========== 1174 passed, 103 skipped, 3 warnings in 247.50s (0:04:07)",
+      "batch 17/24: ====== 9 failed, 972 passed, 46 skipped, 1 xfailed in 194.55s (0:03:14)",
+      "batch 18/24: ========== 1277 passed, 16 skipped, 16 warnings in 168.26s (0:02:48)",
+      "batch 19/24: ====== 30 failed, 688 passed, 8 skipped, 2 warnings in 287.97s (0:04:47)",
+      "batch 20/24: ===== 1 failed, 1149 passed, 52 skipped, 2 warnings in 420.65s (0:07:00)",
+      "batch 21/24: ====== 7 failed, 779 passed, 12 skipped, 2 warnings in 250.01s (0:04:10)",
+      "batch 22/24: ====== 3 failed, 859 passed, 20 skipped, 4 warnings in 243.58s (0:04:03)",
+      "batch 23/24: ==== 16 failed, 2033 passed, 55 skipped, 50 warnings in 367.97s (0:06:07)",
+      "batch 24/24: ====== 20 failed, 970 passed, 8 skipped, 4 warnings in 219.79s (0:03:39)"
+    ],
+    "initial_failed_nodes": [
+      "tests/test_a_shape_on_the_face_under_the_cursor.py::test_a_circles_rim_follows_the_cursor_across_the_face",
+      "tests/test_rotate_verts_preview.py::test_a_turn_lands_where_a_typed_turn_does[30.0-loose]",
+      "tests/test_rotate_verts_preview.py::test_a_turn_lands_where_a_typed_turn_does[30.0-group]",
+      "tests/test_rotate_verts_preview.py::test_a_turn_lands_where_a_typed_turn_does[-112.5-loose]",
+      "tests/test_rotate_verts_preview.py::test_a_turn_lands_where_a_typed_turn_does[-112.5-group]",
+      "tests/test_rotate_verts_preview.py::test_a_turn_lands_where_a_typed_turn_does[90.0-loose]",
+      "tests/test_rotate_verts_preview.py::test_a_turn_lands_where_a_typed_turn_does[90.0-group]",
+      "tests/test_rotate_verts_preview.py::test_a_cancel_leaves_the_model[loose]",
+      "tests/test_rotate_verts_preview.py::test_a_cancel_leaves_the_model[group]",
+      "tests/test_rotate_verts_preview.py::test_the_bent_faces_and_edges_are_drawn_turned",
+      "tests/test_rotate_verts_preview.py::test_copy_mode_draws_the_bent_faces_at_rest",
+      "tests/test_move_epoch_verts_preview.py::test_a_vertex_drag_keeps_the_epoch_a_walk_makes",
+      "tests/test_move_verts_preview.py::test_the_two_parts_hold_the_mesh_once",
+      "tests/test_move_verts_preview.py::test_a_drag_commits_where_the_live_drag_did",
+      "tests/test_move_verts_preview.py::test_a_cancel_leaves_the_mesh_as_it_was",
+      "tests/test_move_verts_preview.py::test_the_stretched_faces_are_drawn_moved",
+      "tests/test_igz_formats_unchanged.py::test_example_resave_is_unchanged[capas-prueba.igz]",
+      "tests/test_igz_formats_unchanged.py::test_example_resave_is_unchanged[pestanas-prueba.igz]",
+      "tests/test_openskp_compat.py::test_the_patch_is_installed_and_reads_instance_paths",
+      "tests/test_openskp_compat.py::test_an_empty_path_is_the_old_fixed_layout",
+      "tests/test_openskp_compat.py::test_a_2019_layer_record_reads_its_two_extra_bytes",
+      "tests/test_openskp_compat.py::test_older_layer_records_keep_their_length",
+      "tests/test_openskp_compat.py::test_vff_scans_read_the_axis_and_the_texts",
+      "tests/test_openskp_compat.py::test_resolve_moves_owned_annotations_onto_the_definition",
+      "tests/test_preview_bake_native.py::test_edge_cases",
+      "tests/test_skp_export.py::test_skp_export_creates_file",
+      "tests/test_skp_export.py::test_skp_export_face_count",
+      "tests/test_skp_export.py::test_skp_export_vertex_units",
+      "tests/test_skp_export.py::test_skp_export_with_color",
+      "tests/test_skp_export.py::test_skp_export_includes_groups",
+      "tests/test_skp_export.py::test_skp_export_instances_share_one_definition",
+      "tests/test_skp_export.py::test_skp_export_roundtrip_instances",
+      "tests/test_skp_export.py::test_skp_export_face_hole_survives",
+      "tests/test_skp_export.py::test_skp_export_unpainted_face_has_no_material",
+      "tests/test_skp_export.py::test_skp_export_mixed_painted_and_unpainted",
+      "tests/test_skp_export.py::test_skp_export_material_name",
+      "tests/test_skp_export.py::test_skp_export_same_color_different_names_stay_separate",
+      "tests/test_skp_export.py::test_skp_export_with_texture",
+      "tests/test_skp_export.py::test_skp_export_with_layer",
+      "tests/test_skp_export.py::test_skp_export_triangulates_non_coplanar_face",
+      "tests/test_skp_export.py::test_skp_export_annotations_roundtrip",
+      "tests/test_skp_export.py::test_a_texture_at_a_very_long_path_exports_a_file_that_still_opens",
+      "tests/test_skp_export.py::test_a_texture_that_cannot_be_embedded_becomes_a_colour_before_the_writer_runs",
+      "tests/test_skp_export.py::test_a_bmp_texture_from_an_imported_model_is_re_encoded_not_dropped",
+      "tests/test_skp_export.py::test_textures_read_back_where_the_viewport_drew_them[pinned]",
+      "tests/test_skp_export.py::test_textures_read_back_where_the_viewport_drew_them[planar]",
+      "tests/test_skp_export.py::test_the_writer_probe_names_only_known_quirks",
+      "tests/test_skp_export.py::test_a_face_painted_on_the_front_stays_front_only_in_the_skp",
+      "tests/test_skp_export.py::test_a_two_sided_face_keeps_its_own_back_paint",
+      "tests/test_skp_export.py::test_face_me_figures_become_face_me_components",
+      "tests/test_skp_export.py::test_translated_copies_inside_one_mesh_share_a_definition",
+      "tests/test_skp_export.py::test_a_copy_painted_differently_is_not_shared",
+      "tests/test_skp_export.py::test_a_copy_turned_about_the_vertical_shares_too",
+      "tests/test_skp_export.py::test_the_pid_counter_covers_every_entity_written",
+      "tests/test_skp_export.py::test_only_layers_in_use_are_written",
+      "tests/test_skp_export_loose_edges.py::test_face_less_edges_are_exported",
+      "tests/test_move_loose_verts_preview.py::test_a_loose_drag_commits_and_undoes_as_the_live_drag[delta0]",
+      "tests/test_move_loose_verts_preview.py::test_a_loose_drag_commits_and_undoes_as_the_live_drag[delta1]",
+      "tests/test_move_loose_verts_preview.py::test_a_loose_drag_commits_and_undoes_as_the_live_drag[delta2]",
+      "tests/test_move_loose_verts_preview.py::test_the_loose_buffers_leave_out_what_moves",
+      "tests/test_move_loose_verts_preview.py::test_a_cancel_leaves_the_loose_model",
+      "tests/test_move_loose_verts_preview.py::test_an_open_group_still_draws_its_static_part",
+      "tests/test_scale_groups_preview.py::test_groups_with_loose_geometry_preview_with_the_engine",
+      "tests/test_move_preview_native.py::test_a_drag_frame_bakes_as_python[None]",
+      "tests/test_move_preview_native.py::test_a_drag_frame_bakes_as_python[x]",
+      "tests/test_move_preview_native.py::test_a_drag_frame_bakes_as_python[z]",
+      "tests/test_scale_verts_preview.py::test_a_scale_lands_where_a_typed_scale_does[factors0-loose]",
+      "tests/test_scale_verts_preview.py::test_a_scale_lands_where_a_typed_scale_does[factors0-group]",
+      "tests/test_scale_verts_preview.py::test_a_scale_lands_where_a_typed_scale_does[factors1-loose]",
+      "tests/test_scale_verts_preview.py::test_a_scale_lands_where_a_typed_scale_does[factors1-group]",
+      "tests/test_scale_verts_preview.py::test_a_scale_lands_where_a_typed_scale_does[factors2-loose]",
+      "tests/test_scale_verts_preview.py::test_a_scale_lands_where_a_typed_scale_does[factors2-group]",
+      "tests/test_scale_verts_preview.py::test_a_scale_lands_where_a_typed_scale_does[factors3-loose]",
+      "tests/test_scale_verts_preview.py::test_a_scale_lands_where_a_typed_scale_does[factors3-group]",
+      "tests/test_scale_verts_preview.py::test_a_scale_lands_where_a_typed_scale_does[factors4-loose]",
+      "tests/test_scale_verts_preview.py::test_a_scale_lands_where_a_typed_scale_does[factors4-group]",
+      "tests/test_scale_verts_preview.py::test_a_scale_lands_where_a_typed_scale_does[factors5-loose]",
+      "tests/test_scale_verts_preview.py::test_a_scale_lands_where_a_typed_scale_does[factors5-group]",
+      "tests/test_scale_verts_preview.py::test_a_cancel_leaves_the_model[loose]",
+      "tests/test_scale_verts_preview.py::test_a_cancel_leaves_the_model[group]",
+      "tests/test_scale_verts_preview.py::test_the_bent_faces_are_drawn_scaled",
+      "tests/test_skp_adapter_consumption.py::test_parse_transfers_only_its_private_model_and_keeps_progress",
+      "tests/test_mixed_drag_preview.py::test_a_mixed_drag_lands_where_a_typed_one_does[engine-move-loose]",
+      "tests/test_mixed_drag_preview.py::test_a_mixed_drag_lands_where_a_typed_one_does[engine-rotate-loose]",
+      "tests/test_mixed_drag_preview.py::test_a_mixed_drag_lands_where_a_typed_one_does[engine-scale-loose]",
+      "tests/test_mixed_drag_preview.py::test_a_mixed_drag_lands_where_a_typed_one_does[python-move-loose]",
+      "tests/test_mixed_drag_preview.py::test_a_mixed_drag_lands_where_a_typed_one_does[python-rotate-loose]",
+      "tests/test_mixed_drag_preview.py::test_a_mixed_drag_lands_where_a_typed_one_does[python-scale-loose]",
+      "tests/test_mixed_drag_preview.py::test_a_cancel_leaves_everything_as_it_was[move-loose]",
+      "tests/test_mixed_drag_preview.py::test_a_cancel_leaves_everything_as_it_was[rotate-loose]",
+      "tests/test_mixed_drag_preview.py::test_a_cancel_leaves_everything_as_it_was[scale-loose]",
+      "tests/test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves[move]",
+      "tests/test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves[rotate]",
+      "tests/test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves[scale]",
+      "tests/test_mixed_drag_preview.py::test_objects_alone_or_vertices_alone_keep_their_previews",
+      "tests/test_mixed_drag_preview.py::test_a_mixed_copy_leaves_what_the_live_copy_leaves",
+      "tests/test_mixed_drag_preview.py::test_what_rides_keeps_the_selection_look",
+      "tests/test_mixed_drag_preview.py::test_a_mixed_move_frame_looks_as_the_live_one",
+      "tests/test_mixed_drag_preview.py::test_a_few_loose_faces_with_objects_preview_too[move]",
+      "tests/test_mixed_drag_preview.py::test_a_few_loose_faces_with_objects_preview_too[rotate]",
+      "tests/test_mixed_drag_preview.py::test_a_few_loose_faces_with_objects_preview_too[scale]",
+      "tests/test_nested_instances.py::test_skp_export_writes_the_prototype_once_and_places_it"
+    ]
+  },
+  "matched_failure_reruns": {
+    "frozen_source": "Pre-optimization workbench with the same existing Qt working-tree changes, matching tests and Rust core wheel.",
+    "first_comparison": "All 102 original failure nodes reproduced on the frozen checkout with the initial environment. Corrected trials used Windows native Qt with the pinned openskp commit and ifcopenshell.",
+    "frozen_offscreen": {
+      "tests/test_a_shape_on_the_face_under_the_cursor.py": {
+        "nodes": 1,
+        "result": "1 failed, 2 warnings in 4.45s"
+      },
+      "tests/test_rotate_verts_preview.py": {
+        "nodes": 10,
+        "result": "10 failed in 9.42s"
+      },
+      "tests/test_move_epoch_verts_preview.py": {
+        "nodes": 1,
+        "result": "1 failed in 1.78s"
+      },
+      "tests/test_move_verts_preview.py": {
+        "nodes": 4,
+        "result": "4 failed in 4.99s"
+      },
+      "tests/test_igz_formats_unchanged.py": {
+        "nodes": 2,
+        "result": "2 failed in 0.90s"
+      },
+      "tests/test_openskp_compat.py": {
+        "nodes": 6,
+        "result": "6 failed in 0.77s"
+      },
+      "tests/test_preview_bake_native.py": {
+        "nodes": 1,
+        "result": "1 failed in 1.69s"
+      },
+      "tests/test_skp_export.py": {
+        "nodes": 30,
+        "result": "30 failed in 2.83s"
+      },
+      "tests/test_skp_export_loose_edges.py": {
+        "nodes": 1,
+        "result": "1 failed in 0.71s"
+      },
+      "tests/test_move_loose_verts_preview.py": {
+        "nodes": 6,
+        "result": "6 failed in 6.06s"
+      },
+      "tests/test_scale_groups_preview.py": {
+        "nodes": 1,
+        "result": "1 failed in 2.11s"
+      },
+      "tests/test_move_preview_native.py": {
+        "nodes": 3,
+        "result": "3 failed in 3.91s"
+      },
+      "tests/test_scale_verts_preview.py": {
+        "nodes": 15,
+        "result": "15 failed in 13.63s"
+      },
+      "tests/test_skp_adapter_consumption.py": {
+        "nodes": 1,
+        "result": "1 failed in 0.56s"
+      },
+      "tests/test_mixed_drag_preview.py": {
+        "nodes": 19,
+        "result": "19 failed in 15.43s"
+      },
+      "tests/test_nested_instances.py": {
+        "nodes": 1,
+        "result": "1 failed in 0.54s"
+      }
+    },
+    "working_native_with_dependencies": {
+      "tests/test_a_shape_on_the_face_under_the_cursor.py": {
+        "nodes": 1,
+        "result": "1 passed, 3 warnings in 2.91s"
+      },
+      "tests/test_rotate_verts_preview.py": {
+        "nodes": 10,
+        "result": "10 passed, 22 warnings in 44.16s"
+      },
+      "tests/test_move_epoch_verts_preview.py": {
+        "nodes": 1,
+        "result": "1 passed, 1 warning in 2.95s"
+      },
+      "tests/test_move_verts_preview.py": {
+        "nodes": 4,
+        "result": "4 passed, 4 warnings in 6.43s"
+      },
+      "tests/test_igz_formats_unchanged.py": {
+        "nodes": 2,
+        "result": "2 failed in 0.65s"
+      },
+      "tests/test_openskp_compat.py": {
+        "nodes": 6,
+        "result": "6 passed in 0.78s"
+      },
+      "tests/test_preview_bake_native.py": {
+        "nodes": 1,
+        "result": "1 failed in 1.80s"
+      },
+      "tests/test_skp_export.py": {
+        "nodes": 30,
+        "result": "30 passed in 2.27s"
+      },
+      "tests/test_skp_export_loose_edges.py": {
+        "nodes": 1,
+        "result": "1 passed in 0.65s"
+      },
+      "tests/test_move_loose_verts_preview.py": {
+        "nodes": 6,
+        "result": "6 passed, 12 warnings in 17.90s"
+      },
+      "tests/test_scale_groups_preview.py": {
+        "nodes": 1,
+        "result": "1 passed, 1 warning in 2.47s"
+      },
+      "tests/test_move_preview_native.py": {
+        "nodes": 3,
+        "result": "3 passed, 3 warnings in 5.07s"
+      },
+      "tests/test_scale_verts_preview.py": {
+        "nodes": 15,
+        "result": "15 passed, 39 warnings in 92.43s (0:01:32)"
+      },
+      "tests/test_skp_adapter_consumption.py": {
+        "nodes": 1,
+        "result": "1 passed in 0.55s"
+      },
+      "tests/test_mixed_drag_preview.py": {
+        "nodes": 19,
+        "result": "3 failed, 16 passed, 39 warnings in 804.84s (0:13:24)"
+      },
+      "tests/test_nested_instances.py": {
+        "nodes": 1,
+        "result": "1 passed in 0.55s"
+      }
+    },
+    "native_fixed_by_environment": 96,
+    "remaining_nodes": [
+      "tests/test_igz_formats_unchanged.py::test_example_resave_is_unchanged[capas-prueba.igz]",
+      "tests/test_igz_formats_unchanged.py::test_example_resave_is_unchanged[pestanas-prueba.igz]",
+      "tests/test_preview_bake_native.py::test_edge_cases",
+      "tests/test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves[move]",
+      "tests/test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves[rotate]",
+      "tests/test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves[scale]"
+    ],
+    "residuals_isolated_native": {
+      "before": {
+        "tests/test_igz_formats_unchanged.py": {
+          "nodes": 2,
+          "result": "2 failed in 0.64s"
+        },
+        "tests/test_preview_bake_native.py": {
+          "nodes": 1,
+          "result": "1 failed in 1.53s"
+        },
+        "tests/test_mixed_drag_preview.py": {
+          "nodes": 3,
+          "result": "1 failed, 2 passed, 3 warnings in 5.90s"
+        }
+      },
+      "after": {
+        "tests/test_igz_formats_unchanged.py": {
+          "nodes": 2,
+          "result": "2 failed in 0.72s"
+        },
+        "tests/test_preview_bake_native.py": {
+          "nodes": 1,
+          "result": "1 failed in 1.75s"
+        },
+        "tests/test_mixed_drag_preview.py": {
+          "nodes": 3,
+          "result": "3 failed, 3 warnings in 5.33s"
+        }
+      }
+    },
+    "residual_signatures": {
+      "test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves": "Legacy Qt Viewport._faces_count still equals faces0 after repaint. Expected faces0 - 6 * len(hide) with 25 hidden moving faces. Per-node outcomes vary across native re-runs.",
+      "test_igz_formats_unchanged.py::test_example_resave_is_unchanged[capas-prueba.igz]": {
+        "expected": "cacef2c793be80fc1603264f940bf9b01af27a792e9322723af52176db7f54b7",
+        "actual": "da8346dd2c0f94237df5ce3ff7e34b29ea77983a1d1ade8559c75101e27a801a"
+      },
+      "test_igz_formats_unchanged.py::test_example_resave_is_unchanged[pestanas-prueba.igz]": {
+        "expected": "83fbdd6a4b475c0b964c694937989f699f286cd9f0051fbb3e5a3f087bf8a0d2",
+        "actual": "36d1a03270709f5f63b885c8e49a0dc65382d77fe44da8dae44acbe4aaf0271b"
+      },
+      "test_preview_bake_native.py::test_edge_cases": "views/viewport/render.py::_shade raises ValueError: cannot convert float NaN to integer for an extreme vertex coordinate."
+    },
+    "mixed_buffer_trials": [
+      {
+        "before": {
+          "result": "3 failed, 3 warnings in 4.82s",
+          "failed_nodes": [
+            "tests/test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves[move]",
+            "tests/test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves[rotate]",
+            "tests/test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves[scale]"
+          ]
+        },
+        "after": {
+          "result": "3 failed, 3 warnings in 45.80s",
+          "failed_nodes": [
+            "tests/test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves[move]",
+            "tests/test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves[rotate]",
+            "tests/test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves[scale]"
+          ]
+        }
+      },
+      {
+        "before": {
+          "result": "2 failed, 1 passed, 3 warnings in 5.08s",
+          "failed_nodes": [
+            "tests/test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves[rotate]",
+            "tests/test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves[scale]"
+          ]
+        },
+        "after": {
+          "result": "2 failed, 1 passed, 3 warnings in 4.89s",
+          "failed_nodes": [
+            "tests/test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves[rotate]",
+            "tests/test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves[scale]"
+          ]
+        }
+      },
+      {
+        "before": {
+          "result": "2 failed, 1 passed, 3 warnings in 4.75s",
+          "failed_nodes": [
+            "tests/test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves[rotate]",
+            "tests/test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves[scale]"
+          ]
+        },
+        "after": {
+          "result": "2 failed, 1 passed, 3 warnings in 4.75s",
+          "failed_nodes": [
+            "tests/test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves[rotate]",
+            "tests/test_mixed_drag_preview.py::test_the_buffers_leave_out_what_moves[scale]"
+          ]
+        }
+      }
+    ]
+  },
+  "dependency_and_workbench_suites": {
+    "deps": {
+      "openskp": "1.4.0 (c0bbeaa62191d776ea25e979555c5d6c464d54fa)",
+      "ifcopenshell": "0.8.5"
+    },
+    "dependency_file_selection": "All tests/test_*.py with openskp or ifcopenshell references, files matching test_*skp*.py and test_*ifc*.py, plus test_nested_instances.py (43 files, deduplicated).",
+    "dependency_result": "541 passed, 1 skipped in 82.87s (0:01:22)",
+    "dependency_skip": "tests/test_ifc_bridge.py:78 requires the separate IngePresupuestos checkout.",
+    "final_workbench_selection": "All tests/test_formo_workbench*.py and tests/test_workbench*.py (15 files).",
+    "final_workbench_result": "77 passed in 66.85s (0:01:06)",
+    "targeted_v2_result": "2 passed, 3 deselected in 3.79s"
+  }
+}

@@ -206,8 +206,6 @@ class Viewport(InteractionMixin, ValueInputMixin, SnappingMixin, PickingMixin,
         # would ask for it right back and undo the recovery. Depth and
         # samples we still state outright — those two are ours to decide.
         fmt = QSurfaceFormat(QSurfaceFormat.defaultFormat())
-        fmt.setVersion(3, 3)
-        fmt.setProfile(QSurfaceFormat.CoreProfile)
         fmt.setDepthBufferSize(24)
         fmt.setSamples(0)
         # NO samples on the widget surface: the scene renders into our own

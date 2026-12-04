@@ -1,0 +1,1295 @@
+{
+  "native": {
+    "trace": {
+      "acks": [
+        {
+          "placement_only": false,
+          "returned_primitives": [
+            420,
+            416
+          ],
+          "splices": false,
+          "targets": [
+            "ee885788b96c4e45",
+            "facf3fd88d894605",
+            "3d12f7ee1af14e1d",
+            "eb97460bb5fd4beb"
+          ]
+        },
+        {
+          "placement_only": false,
+          "returned_primitives": [
+            4974,
+            556
+          ],
+          "splices": false,
+          "targets": [
+            "ee885788b96c4e45",
+            "facf3fd88d894605",
+            "3d12f7ee1af14e1d",
+            "eb97460bb5fd4beb",
+            "9e89933495ea481d"
+          ]
+        },
+        {
+          "placement_only": false,
+          "returned_primitives": [
+            9528,
+            696
+          ],
+          "splices": false,
+          "targets": [
+            "ee885788b96c4e45",
+            "facf3fd88d894605",
+            "3d12f7ee1af14e1d",
+            "eb97460bb5fd4beb",
+            "9e89933495ea481d",
+            "9717d54abe1c44c0"
+          ]
+        },
+        {
+          "placement_only": true,
+          "returned_primitives": [
+            0,
+            0
+          ],
+          "splices": false,
+          "targets": [
+            "9e89933495ea481d"
+          ]
+        },
+        {
+          "placement_only": true,
+          "returned_primitives": [
+            0,
+            0
+          ],
+          "splices": false,
+          "targets": [
+            "9e89933495ea481d"
+          ]
+        },
+        {
+          "placement_only": true,
+          "returned_primitives": [
+            0,
+            0
+          ],
+          "splices": false,
+          "targets": [
+            "9e89933495ea481d"
+          ]
+        },
+        {
+          "placement_only": true,
+          "returned_primitives": [
+            0,
+            0
+          ],
+          "splices": false,
+          "targets": [
+            "9e89933495ea481d"
+          ]
+        },
+        {
+          "placement_only": true,
+          "returned_primitives": [
+            0,
+            0
+          ],
+          "splices": false,
+          "targets": [
+            "9e89933495ea481d"
+          ]
+        }
+      ],
+      "adapter": {
+        "backend": "Dx12",
+        "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition"
+      },
+      "commands": [
+        "component_place",
+        "component_place",
+        "move",
+        "rotate",
+        "scale",
+        "undo",
+        "redo"
+      ],
+      "error": null,
+      "near": "9e89933495ea481d",
+      "states": [
+        {
+          "benches": [],
+          "can_redo": false,
+          "can_undo": false,
+          "error": null,
+          "step": 0
+        },
+        {
+          "benches": [
+            {
+              "bounds": [
+                [
+                  1.2885000705718994,
+                  -4.300000190734863,
+                  0.0
+                ],
+                [
+                  2.7115001678466797,
+                  -3.6999998092651367,
+                  0.7290000319480896
+                ]
+              ],
+              "id": "9e89933495ea481d"
+            }
+          ],
+          "can_redo": false,
+          "can_undo": true,
+          "error": null,
+          "step": 1
+        },
+        {
+          "benches": [
+            {
+              "bounds": [
+                [
+                  1.2885000705718994,
+                  -4.300000190734863,
+                  0.0
+                ],
+                [
+                  2.7115001678466797,
+                  -3.6999998092651367,
+                  0.7290000319480896
+                ]
+              ],
+              "id": "9e89933495ea481d"
+            },
+            {
+              "bounds": [
+                [
+                  4.28849983215332,
+                  -4.300000190734863,
+                  1.0
+                ],
+                [
+                  5.71150016784668,
+                  -3.6999998092651367,
+                  1.7290000915527344
+                ]
+              ],
+              "id": "9717d54abe1c44c0"
+            }
+          ],
+          "can_redo": false,
+          "can_undo": true,
+          "error": null,
+          "step": 2
+        },
+        {
+          "benches": [
+            {
+              "bounds": [
+                [
+                  2.2885000705718994,
+                  -2.3000001907348633,
+                  0.5
+                ],
+                [
+                  3.7115001678466797,
+                  -1.6999998092651367,
+                  1.2290000915527344
+                ]
+              ],
+              "id": "9e89933495ea481d"
+            },
+            {
+              "bounds": [
+                [
+                  4.28849983215332,
+                  -4.300000190734863,
+                  1.0
+                ],
+                [
+                  5.71150016784668,
+                  -3.6999998092651367,
+                  1.7290000915527344
+                ]
+              ],
+              "id": "9717d54abe1c44c0"
+            }
+          ],
+          "can_redo": false,
+          "can_undo": true,
+          "error": null,
+          "step": 3
+        },
+        {
+          "benches": [
+            {
+              "bounds": [
+                [
+                  1.6999998092651367,
+                  2.2885000705718994,
+                  0.5
+                ],
+                [
+                  2.3000001907348633,
+                  3.7115001678466797,
+                  1.2290000915527344
+                ]
+              ],
+              "id": "9e89933495ea481d"
+            },
+            {
+              "bounds": [
+                [
+                  4.28849983215332,
+                  -4.300000190734863,
+                  1.0
+                ],
+                [
+                  5.71150016784668,
+                  -3.6999998092651367,
+                  1.7290000915527344
+                ]
+              ],
+              "id": "9717d54abe1c44c0"
+            }
+          ],
+          "can_redo": false,
+          "can_undo": true,
+          "error": null,
+          "step": 4
+        },
+        {
+          "benches": [
+            {
+              "bounds": [
+                [
+                  -2.3000001907348633,
+                  2.2885000705718994,
+                  0.5
+                ],
+                [
+                  -1.6999998092651367,
+                  3.7115001678466797,
+                  1.2290000915527344
+                ]
+              ],
+              "id": "9e89933495ea481d"
+            },
+            {
+              "bounds": [
+                [
+                  4.28849983215332,
+                  -4.300000190734863,
+                  1.0
+                ],
+                [
+                  5.71150016784668,
+                  -3.6999998092651367,
+                  1.7290000915527344
+                ]
+              ],
+              "id": "9717d54abe1c44c0"
+            }
+          ],
+          "can_redo": false,
+          "can_undo": true,
+          "error": null,
+          "step": 5
+        },
+        {
+          "benches": [
+            {
+              "bounds": [
+                [
+                  1.6999998092651367,
+                  2.2885000705718994,
+                  0.5
+                ],
+                [
+                  2.3000001907348633,
+                  3.7115001678466797,
+                  1.2290000915527344
+                ]
+              ],
+              "id": "9e89933495ea481d"
+            },
+            {
+              "bounds": [
+                [
+                  4.28849983215332,
+                  -4.300000190734863,
+                  1.0
+                ],
+                [
+                  5.71150016784668,
+                  -3.6999998092651367,
+                  1.7290000915527344
+                ]
+              ],
+              "id": "9717d54abe1c44c0"
+            }
+          ],
+          "can_redo": true,
+          "can_undo": true,
+          "error": null,
+          "step": 6
+        },
+        {
+          "benches": [
+            {
+              "bounds": [
+                [
+                  -2.3000001907348633,
+                  2.2885000705718994,
+                  0.5
+                ],
+                [
+                  -1.6999998092651367,
+                  3.7115001678466797,
+                  1.2290000915527344
+                ]
+              ],
+              "id": "9e89933495ea481d"
+            },
+            {
+              "bounds": [
+                [
+                  4.28849983215332,
+                  -4.300000190734863,
+                  1.0
+                ],
+                [
+                  5.71150016784668,
+                  -3.6999998092651367,
+                  1.7290000915527344
+                ]
+              ],
+              "id": "9717d54abe1c44c0"
+            }
+          ],
+          "can_redo": false,
+          "can_undo": true,
+          "error": null,
+          "step": 7
+        }
+      ]
+    },
+    "http": [
+      {
+        "method": "POST",
+        "path": "/api/session",
+        "negotiated": "2",
+        "status": 201,
+        "response_bytes": 173288
+      },
+      {
+        "method": "GET",
+        "path": "/api/session/262dc7c978124b4c971587c7c5622b0a/video-capability",
+        "negotiated": "2",
+        "status": 200,
+        "response_bytes": 18
+      },
+      {
+        "method": "POST",
+        "path": "/api/session/262dc7c978124b4c971587c7c5622b0a/command",
+        "negotiated": "2",
+        "status": 200,
+        "response_bytes": 1583195,
+        "placement_only": false,
+        "primitives": [
+          4974,
+          556
+        ],
+        "instance_placements": {
+          "9e89933495ea481d": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            -1.7523832321166992,
+            0.9923601150512695,
+            0.0,
+            1.0
+          ]
+        },
+        "selected": "9e89933495ea481d"
+      },
+      {
+        "method": "POST",
+        "path": "/api/session/262dc7c978124b4c971587c7c5622b0a/command",
+        "negotiated": "2",
+        "status": 200,
+        "response_bytes": 2972424,
+        "placement_only": false,
+        "primitives": [
+          9528,
+          696
+        ],
+        "instance_placements": {
+          "9e89933495ea481d": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            -1.7523832321166992,
+            0.9923601150512695,
+            0.0,
+            1.0
+          ],
+          "9717d54abe1c44c0": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            1.2476167678833008,
+            0.9923601150512695,
+            1.0,
+            1.0
+          ]
+        },
+        "selected": "9717d54abe1c44c0"
+      },
+      {
+        "method": "POST",
+        "path": "/api/session/262dc7c978124b4c971587c7c5622b0a/command",
+        "negotiated": "2",
+        "status": 200,
+        "response_bytes": 4394,
+        "placement_only": true,
+        "primitives": [
+          0,
+          0
+        ],
+        "instance_placements": {
+          "9e89933495ea481d": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            -0.7523832321166992,
+            2.9923601150512695,
+            0.5,
+            1.0
+          ]
+        },
+        "selected": "9e89933495ea481d"
+      },
+      {
+        "method": "POST",
+        "path": "/api/session/262dc7c978124b4c971587c7c5622b0a/command",
+        "negotiated": "2",
+        "status": 200,
+        "response_bytes": 4398,
+        "placement_only": true,
+        "primitives": [
+          0,
+          0
+        ],
+        "instance_placements": {
+          "9e89933495ea481d": [
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            -1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            -2.9923601150512695,
+            -0.7523832321166992,
+            0.5,
+            1.0
+          ]
+        },
+        "selected": "9e89933495ea481d"
+      },
+      {
+        "method": "POST",
+        "path": "/api/session/262dc7c978124b4c971587c7c5622b0a/command",
+        "negotiated": "2",
+        "status": 200,
+        "response_bytes": 4398,
+        "placement_only": true,
+        "primitives": [
+          0,
+          0
+        ],
+        "instance_placements": {
+          "9e89933495ea481d": [
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            2.9923601150512695,
+            -0.7523832321166992,
+            0.5,
+            1.0
+          ]
+        },
+        "selected": "9e89933495ea481d"
+      },
+      {
+        "method": "POST",
+        "path": "/api/session/262dc7c978124b4c971587c7c5622b0a/command",
+        "negotiated": "2",
+        "status": 200,
+        "response_bytes": 4397,
+        "placement_only": true,
+        "primitives": [
+          0,
+          0
+        ],
+        "instance_placements": {
+          "9e89933495ea481d": [
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            -1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            -2.9923601150512695,
+            -0.7523832321166992,
+            0.5,
+            1.0
+          ]
+        },
+        "selected": "9e89933495ea481d"
+      },
+      {
+        "method": "POST",
+        "path": "/api/session/262dc7c978124b4c971587c7c5622b0a/command",
+        "negotiated": "2",
+        "status": 200,
+        "response_bytes": 4398,
+        "placement_only": true,
+        "primitives": [
+          0,
+          0
+        ],
+        "instance_placements": {
+          "9e89933495ea481d": [
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            2.9923601150512695,
+            -0.7523832321166992,
+            0.5,
+            1.0
+          ]
+        },
+        "selected": "9e89933495ea481d"
+      }
+    ],
+    "max_bounds_difference_m": 5.960464477539063e-08
+  },
+  "web": {
+    "trace": {
+      "acks": [
+        {
+          "placement_only": false,
+          "returned_primitives": [
+            420,
+            416
+          ],
+          "splices": false,
+          "targets": [
+            "ee885788b96c4e45",
+            "facf3fd88d894605",
+            "3d12f7ee1af14e1d",
+            "eb97460bb5fd4beb"
+          ]
+        },
+        {
+          "placement_only": false,
+          "returned_primitives": [
+            4974,
+            556
+          ],
+          "splices": false,
+          "targets": [
+            "ee885788b96c4e45",
+            "facf3fd88d894605",
+            "3d12f7ee1af14e1d",
+            "eb97460bb5fd4beb",
+            "9e89933495ea481d"
+          ]
+        },
+        {
+          "placement_only": false,
+          "returned_primitives": [
+            9528,
+            696
+          ],
+          "splices": false,
+          "targets": [
+            "ee885788b96c4e45",
+            "facf3fd88d894605",
+            "3d12f7ee1af14e1d",
+            "eb97460bb5fd4beb",
+            "9e89933495ea481d",
+            "6513496fbec1436a"
+          ]
+        },
+        {
+          "placement_only": true,
+          "returned_primitives": [
+            0,
+            0
+          ],
+          "splices": false,
+          "targets": [
+            "9e89933495ea481d"
+          ]
+        },
+        {
+          "placement_only": true,
+          "returned_primitives": [
+            0,
+            0
+          ],
+          "splices": false,
+          "targets": [
+            "9e89933495ea481d"
+          ]
+        },
+        {
+          "placement_only": true,
+          "returned_primitives": [
+            0,
+            0
+          ],
+          "splices": false,
+          "targets": [
+            "9e89933495ea481d"
+          ]
+        },
+        {
+          "placement_only": true,
+          "returned_primitives": [
+            0,
+            0
+          ],
+          "splices": false,
+          "targets": [
+            "9e89933495ea481d"
+          ]
+        },
+        {
+          "placement_only": true,
+          "returned_primitives": [
+            0,
+            0
+          ],
+          "splices": false,
+          "targets": [
+            "9e89933495ea481d"
+          ]
+        }
+      ],
+      "adapter": {
+        "backend": "BrowserWebGpu",
+        "name": ""
+      },
+      "commands": [
+        "component_place",
+        "component_place",
+        "move",
+        "rotate",
+        "scale",
+        "undo",
+        "redo"
+      ],
+      "error": null,
+      "near": "9e89933495ea481d",
+      "states": [
+        {
+          "benches": [],
+          "can_redo": false,
+          "can_undo": false,
+          "error": null,
+          "step": 0
+        },
+        {
+          "benches": [
+            {
+              "bounds": [
+                [
+                  1.2885000705718994,
+                  -4.300000190734863,
+                  0
+                ],
+                [
+                  2.7115001678466797,
+                  -3.6999998092651367,
+                  0.7290000319480896
+                ]
+              ],
+              "id": "9e89933495ea481d"
+            }
+          ],
+          "can_redo": false,
+          "can_undo": true,
+          "error": null,
+          "step": 1
+        },
+        {
+          "benches": [
+            {
+              "bounds": [
+                [
+                  1.2885000705718994,
+                  -4.300000190734863,
+                  0
+                ],
+                [
+                  2.7115001678466797,
+                  -3.6999998092651367,
+                  0.7290000319480896
+                ]
+              ],
+              "id": "9e89933495ea481d"
+            },
+            {
+              "bounds": [
+                [
+                  4.28849983215332,
+                  -4.300000190734863,
+                  1
+                ],
+                [
+                  5.71150016784668,
+                  -3.6999998092651367,
+                  1.7290000915527344
+                ]
+              ],
+              "id": "6513496fbec1436a"
+            }
+          ],
+          "can_redo": false,
+          "can_undo": true,
+          "error": null,
+          "step": 2
+        },
+        {
+          "benches": [
+            {
+              "bounds": [
+                [
+                  2.2885000705718994,
+                  -2.3000001907348633,
+                  0.5
+                ],
+                [
+                  3.7115001678466797,
+                  -1.6999998092651367,
+                  1.2290000915527344
+                ]
+              ],
+              "id": "9e89933495ea481d"
+            },
+            {
+              "bounds": [
+                [
+                  4.28849983215332,
+                  -4.300000190734863,
+                  1
+                ],
+                [
+                  5.71150016784668,
+                  -3.6999998092651367,
+                  1.7290000915527344
+                ]
+              ],
+              "id": "6513496fbec1436a"
+            }
+          ],
+          "can_redo": false,
+          "can_undo": true,
+          "error": null,
+          "step": 3
+        },
+        {
+          "benches": [
+            {
+              "bounds": [
+                [
+                  1.6999998092651367,
+                  2.2885000705718994,
+                  0.5
+                ],
+                [
+                  2.3000001907348633,
+                  3.7115001678466797,
+                  1.2290000915527344
+                ]
+              ],
+              "id": "9e89933495ea481d"
+            },
+            {
+              "bounds": [
+                [
+                  4.28849983215332,
+                  -4.300000190734863,
+                  1
+                ],
+                [
+                  5.71150016784668,
+                  -3.6999998092651367,
+                  1.7290000915527344
+                ]
+              ],
+              "id": "6513496fbec1436a"
+            }
+          ],
+          "can_redo": false,
+          "can_undo": true,
+          "error": null,
+          "step": 4
+        },
+        {
+          "benches": [
+            {
+              "bounds": [
+                [
+                  -2.3000001907348633,
+                  2.2885000705718994,
+                  0.5
+                ],
+                [
+                  -1.6999998092651367,
+                  3.7115001678466797,
+                  1.2290000915527344
+                ]
+              ],
+              "id": "9e89933495ea481d"
+            },
+            {
+              "bounds": [
+                [
+                  4.28849983215332,
+                  -4.300000190734863,
+                  1
+                ],
+                [
+                  5.71150016784668,
+                  -3.6999998092651367,
+                  1.7290000915527344
+                ]
+              ],
+              "id": "6513496fbec1436a"
+            }
+          ],
+          "can_redo": false,
+          "can_undo": true,
+          "error": null,
+          "step": 5
+        },
+        {
+          "benches": [
+            {
+              "bounds": [
+                [
+                  1.6999998092651367,
+                  2.2885000705718994,
+                  0.5
+                ],
+                [
+                  2.3000001907348633,
+                  3.7115001678466797,
+                  1.2290000915527344
+                ]
+              ],
+              "id": "9e89933495ea481d"
+            },
+            {
+              "bounds": [
+                [
+                  4.28849983215332,
+                  -4.300000190734863,
+                  1
+                ],
+                [
+                  5.71150016784668,
+                  -3.6999998092651367,
+                  1.7290000915527344
+                ]
+              ],
+              "id": "6513496fbec1436a"
+            }
+          ],
+          "can_redo": true,
+          "can_undo": true,
+          "error": null,
+          "step": 6
+        },
+        {
+          "benches": [
+            {
+              "bounds": [
+                [
+                  -2.3000001907348633,
+                  2.2885000705718994,
+                  0.5
+                ],
+                [
+                  -1.6999998092651367,
+                  3.7115001678466797,
+                  1.2290000915527344
+                ]
+              ],
+              "id": "9e89933495ea481d"
+            },
+            {
+              "bounds": [
+                [
+                  4.28849983215332,
+                  -4.300000190734863,
+                  1
+                ],
+                [
+                  5.71150016784668,
+                  -3.6999998092651367,
+                  1.7290000915527344
+                ]
+              ],
+              "id": "6513496fbec1436a"
+            }
+          ],
+          "can_redo": false,
+          "can_undo": true,
+          "error": null,
+          "step": 7
+        }
+      ]
+    },
+    "http": [
+      {
+        "method": "POST",
+        "path": "/api/session",
+        "negotiated": "2",
+        "status": 201,
+        "response_bytes": 173288
+      },
+      {
+        "method": "POST",
+        "path": "/api/session/76a3bc1558b4423495e7c3dd6bc20d95/command",
+        "negotiated": "2",
+        "status": 200,
+        "response_bytes": 1583195,
+        "placement_only": false,
+        "primitives": [
+          4974,
+          556
+        ],
+        "instance_placements": {
+          "9e89933495ea481d": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            -1.7523832321166992,
+            0.9923601150512695,
+            0.0,
+            1.0
+          ]
+        },
+        "selected": "9e89933495ea481d"
+      },
+      {
+        "method": "POST",
+        "path": "/api/session/76a3bc1558b4423495e7c3dd6bc20d95/command",
+        "negotiated": "2",
+        "status": 200,
+        "response_bytes": 2972424,
+        "placement_only": false,
+        "primitives": [
+          9528,
+          696
+        ],
+        "instance_placements": {
+          "9e89933495ea481d": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            -1.7523832321166992,
+            0.9923601150512695,
+            0.0,
+            1.0
+          ],
+          "6513496fbec1436a": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            1.2476167678833008,
+            0.9923601150512695,
+            1.0,
+            1.0
+          ]
+        },
+        "selected": "6513496fbec1436a"
+      },
+      {
+        "method": "POST",
+        "path": "/api/session/76a3bc1558b4423495e7c3dd6bc20d95/command",
+        "negotiated": "2",
+        "status": 200,
+        "response_bytes": 4394,
+        "placement_only": true,
+        "primitives": [
+          0,
+          0
+        ],
+        "instance_placements": {
+          "9e89933495ea481d": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            -0.7523832321166992,
+            2.9923601150512695,
+            0.5,
+            1.0
+          ]
+        },
+        "selected": "9e89933495ea481d"
+      },
+      {
+        "method": "POST",
+        "path": "/api/session/76a3bc1558b4423495e7c3dd6bc20d95/command",
+        "negotiated": "2",
+        "status": 200,
+        "response_bytes": 4398,
+        "placement_only": true,
+        "primitives": [
+          0,
+          0
+        ],
+        "instance_placements": {
+          "9e89933495ea481d": [
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            -1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            -2.9923601150512695,
+            -0.7523832321166992,
+            0.5,
+            1.0
+          ]
+        },
+        "selected": "9e89933495ea481d"
+      },
+      {
+        "method": "POST",
+        "path": "/api/session/76a3bc1558b4423495e7c3dd6bc20d95/command",
+        "negotiated": "2",
+        "status": 200,
+        "response_bytes": 4398,
+        "placement_only": true,
+        "primitives": [
+          0,
+          0
+        ],
+        "instance_placements": {
+          "9e89933495ea481d": [
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            2.9923601150512695,
+            -0.7523832321166992,
+            0.5,
+            1.0
+          ]
+        },
+        "selected": "9e89933495ea481d"
+      },
+      {
+        "method": "POST",
+        "path": "/api/session/76a3bc1558b4423495e7c3dd6bc20d95/command",
+        "negotiated": "2",
+        "status": 200,
+        "response_bytes": 4397,
+        "placement_only": true,
+        "primitives": [
+          0,
+          0
+        ],
+        "instance_placements": {
+          "9e89933495ea481d": [
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            -1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            -2.9923601150512695,
+            -0.7523832321166992,
+            0.5,
+            1.0
+          ]
+        },
+        "selected": "9e89933495ea481d"
+      },
+      {
+        "method": "POST",
+        "path": "/api/session/76a3bc1558b4423495e7c3dd6bc20d95/command",
+        "negotiated": "2",
+        "status": 200,
+        "response_bytes": 4398,
+        "placement_only": true,
+        "primitives": [
+          0,
+          0
+        ],
+        "instance_placements": {
+          "9e89933495ea481d": [
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            2.9923601150512695,
+            -0.7523832321166992,
+            0.5,
+            1.0
+          ]
+        },
+        "selected": "9e89933495ea481d"
+      }
+    ],
+    "max_bounds_difference_m": 5.960464477539063e-08,
+    "navigator_gpu": {
+      "vendor": "nvidia",
+      "description": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+      "architecture": "blackwell",
+      "device": "0x2bb1"
+    }
+  }
+}

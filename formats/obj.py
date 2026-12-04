@@ -170,8 +170,8 @@ def _is_number(tok: str) -> bool:
     return True
 
 
-def _resolve_map(mtl: Path, line: str):
-    """The image file a ``map_Kd`` line points at, or ``None``.
+def _map_reference(line: str):
+    """The filename from a ``map_Kd`` line, including spaces.
 
     Third-party OBJs point wherever the model was made. Taking the line's
     last token broke on the spaces every Windows path has — a bed from this
@@ -181,10 +181,7 @@ def _resolve_map(mtl: Path, line: str):
     down with it. One dead reference must cost its own texture, nothing more.
 
     So: the value is everything after the tag, minus the ``-s``/``-o`` option
-    groups the format allows; it is looked for beside the ``.mtl`` as written
-    and then by bare filename, which is what rescues a foreign absolute path
-    whose image did travel with the model; and anything still missing returns
-    ``None``, leaving the material to fall back to its ``Kd`` colour.
+    groups the format allows.
     """
     rest = line.split(None, 1)
     if len(rest) < 2:
@@ -197,9 +194,14 @@ def _resolve_map(mtl: Path, line: str):
     value = " ".join(toks).strip().strip('"')
     if not value:
         return None
-    here = mtl.parent
+    return value
+
+
+def _local_asset(owner: Path, value: str, _kind: str):
+    """Resolve beside the source, or match a relocated asset by name."""
+    here = owner.parent
     ref = PurePosixPath(value.replace("\\", "/"))
-    for cand in (here / value, here / ref.name):
+    for cand in (here / ref, here / ref.name):
         try:
             if cand.is_file():
                 return cand
@@ -208,10 +210,10 @@ def _resolve_map(mtl: Path, line: str):
     return None
 
 
-def _parse_mtl(path: Path) -> dict:
+def _parse_mtl(path: Path, resolve_asset) -> dict:
     """Map material name → ``{"color": (r,g,b), "map": Path|None}`` from a
-    ``.mtl`` file's ``Kd`` / ``map_Kd`` lines. The image is resolved here,
-    once — see :func:`_resolve_map` for what a dead reference costs."""
+    ``.mtl`` file's ``Kd`` / ``map_Kd`` lines. An unavailable image leaves
+    the material's colour available."""
     mats: dict[str, dict] = {}
     if not path.exists():
         return mats
@@ -231,8 +233,34 @@ def _parse_mtl(path: Path) -> dict:
             mats[current]["color"] = (float(parts[1]), float(parts[2]),
                                       float(parts[3]))
         elif parts[0] == "map_Kd" and len(parts) >= 2:
-            mats[current]["map"] = _resolve_map(path, line)
+            value = _map_reference(line)
+            mats[current]["map"] = resolve_asset(path, value, "texture") if value else None
     return mats
+
+
+def _mtl_paths(path, line, resolve_asset):
+    value = line.split(None, 1)[1].strip().strip('"')
+    if resolved := resolve_asset(path, value, "mtl"):
+        yield resolved
+    elif len(value.split()) > 1:
+        for name in value.split():
+            if resolved := resolve_asset(path, name.strip('"'), "mtl"):
+                yield resolved
+
+
+def sidecar_lines(path, tag):
+    return tuple(line for raw in read_obj_text(path).splitlines()
+                 if (line := raw.lstrip()).startswith(tag) and len(line) > len(tag)
+                 and line[len(tag)].isspace() and line[len(tag):].strip())
+
+
+def visit_sidecars(path, resolve_asset, references=sidecar_lines):
+    """Visit the MTL and diffuse image references through the import resolver."""
+    for library in references(path, "mtllib"):
+        for mtl in _mtl_paths(path, library, resolve_asset):
+            for line in references(mtl, "map_Kd"):
+                if name := _map_reference(line):
+                    resolve_asset(mtl, name, "texture")
 
 
 #: What a unit is worth in metres. OBJ carries no unit of its own — the
@@ -298,7 +326,7 @@ def _has_area(loop) -> bool:
 
 
 def load_obj(scene, path, progress=None, scale: float = 1.0,
-             matrix=None, require_geometry: bool = False):
+             matrix=None, require_geometry: bool = False, *, resolve_asset=None):
     """See :func:`_load_obj_inner`. Wrapped to run with the generational GC off —
     mass vertex/edge/face construction ahead (see formats.skp.apply_payload);
     collection is merely deferred to the re-enable."""
@@ -308,14 +336,15 @@ def load_obj(scene, path, progress=None, scale: float = 1.0,
     try:
         return _load_obj_inner(scene, path, progress=progress, scale=scale,
                                matrix=matrix,
-                               require_geometry=require_geometry)
+                               require_geometry=require_geometry,
+                               resolve_asset=resolve_asset or _local_asset)
     finally:
         if _gc_was_enabled:
             gc.enable()
 
 
 def _load_obj_inner(scene, path, progress=None, scale: float = 1.0,
-                    matrix=None, require_geometry: bool = False):
+                    matrix=None, require_geometry: bool = False, *, resolve_asset):
     """Add the faces of a Wavefront OBJ at ``path`` to ``scene``'s mesh, then
     weld + merge coplanar so a triangulated file (e.g. our own export, or another
     modeller's OBJ) comes back as clean editable polygons. Material ``Kd`` colours
@@ -399,8 +428,9 @@ def _load_obj_inner(scene, path, progress=None, scale: float = 1.0,
                             float(parts[2]) if len(parts) > 2 else 0.0))
             except (IndexError, ValueError):
                 uvs.append((0.0, 0.0))
-        elif tag == "mtllib":
-            materials = _parse_mtl(path.with_name(parts[1]))
+        elif tag == "mtllib" and len(parts) > 1:
+            for library in _mtl_paths(path, line, resolve_asset):
+                materials.update(_parse_mtl(library, resolve_asset))
         elif tag == "usemtl":
             current_mat = materials.get(parts[1])
         elif tag == "o":

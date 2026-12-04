@@ -8,9 +8,8 @@ NVIDIA Quadro P600): every context creation failed with
     QEGLPlatformContext: Failed to create context: 3009
 
 3009 is hex — ``EGL_BAD_MATCH``: that driver's EGL has no desktop-OpenGL
-config to match the 3.3 Core context :func:`main._configure_surface_format`
-asks for. The same driver serves the very same request through GLX under
-X11 without a murmur, so the machine runs FORMO · 方墨 perfectly; it just
+config to match the requested Core context. The same driver serves it
+through GLX under X11, so the machine runs FORMO · 方墨 perfectly; it just
 never got the chance, because nothing fell back. And because the request
 is the *default* format, it poisons Qt's own backing store too
 (``Failed to create QRhi for QBackingStoreRhiSupport``), so what the user
@@ -21,19 +20,11 @@ Qt walks that list while *loading the platform plugin*, and the Wayland
 plugin loads fine; the failure comes one step later, at the first context.
 By then the list is spent and there is no retry.
 
-Two moves, cheapest first:
-
-1. **Ask for less.** The stencil buffer and multisampling are the parts of
-   the format most likely to have no matching config, and the viewport
-   needs neither on the widget surface — it renders into its own
-   ``CombinedDepthStencil`` FBO and blits (see CLAUDE.md). Depth stays:
-   without it, hidden-line removal degrades silently.
-2. **Re-exec under XCB.** One process restart on a machine that would
-   otherwise show nothing at all.
-
-Both are last resorts that cost nothing when the driver behaves: on a
-working setup the first probe succeeds and this module is one context
-creation, discarded.
+Try supported desktop OpenGL versions from newest to oldest. For each
+version, try the normal surface format, then one without stencil and
+multisampling. The viewport has its own depth/stencil framebuffer and
+can use GLSL 1.30 down to OpenGL 3.0. If no format works under Wayland,
+try starting again under X11.
 """
 from __future__ import annotations
 
@@ -45,6 +36,9 @@ import sys
 #: with a diagnosis instead of restarting itself forever.
 GUARD_ENV = "INGETRAZO_GL_FALLBACK"
 
+# Desktop versions published by Khronos, in negotiation order.
+GL_VERSIONS = ((4, 6), (4, 5), (4, 4), (4, 3), (4, 2), (4, 1), (4, 0),
+               (3, 3), (3, 2), (3, 1), (3, 0))
 
 def _probe_message_handler(kind, _context, message) -> None:
     """Qt message handler while probing: warnings are dropped, a fatal is
@@ -90,8 +84,9 @@ def _can_create(fmt) -> bool:
                 return False
         # A successful create may fall back to an older context on Windows.
         actual = context.format()
+        minimum = max(REQUIRED_GL, (fmt.majorVersion(), fmt.minorVersion()))
         return (not context.isOpenGLES()
-                and (actual.majorVersion(), actual.minorVersion()) >= REQUIRED_GL)
+                and (actual.majorVersion(), actual.minorVersion()) >= minimum)
     except Exception:        # a platform plugin with no GL at all
         return False
 
@@ -140,37 +135,60 @@ def _restart_under_xcb(platform_name: str) -> str:
     return "restarting"                  # unreachable: execv does not return
 
 
+def negotiate_gl_format() -> str:
+    """Set the highest usable default format before creating any windows."""
+    from PySide6.QtGui import QSurfaceFormat
+    from core.glinfo import FULL_RENDER_GL, REQUIRED_GL
+
+    wanted = QSurfaceFormat.defaultFormat()
+    ceiling = wanted.version()
+    formats = (wanted, leaner(wanted))
+    for version in GL_VERSIONS:
+        if version > ceiling:
+            continue
+        profiles = (QSurfaceFormat.NoProfile,) if version < (3, 2) else (
+            QSurfaceFormat.CoreProfile, QSurfaceFormat.CompatibilityProfile)
+        for profile in profiles:
+            for base in formats:
+                if base is None:
+                    continue
+                fmt = QSurfaceFormat(base)
+                fmt.setVersion(*version)
+                fmt.setProfile(profile)
+                if _can_create(fmt):
+                    QSurfaceFormat.setDefaultFormat(fmt)
+                    if version < FULL_RENDER_GL:
+                        return "compatibility"
+                    return "ok" if base is wanted else "reduced"
+    # A minimal request lets Qt show its shell and report an older driver.
+    wanted.setVersion(*REQUIRED_GL)
+    wanted.setProfile(QSurfaceFormat.NoProfile)
+    QSurfaceFormat.setDefaultFormat(wanted)
+    return "failed"
+
+
 def ensure_gl_context(app) -> str:
-    """Make sure something on this machine can create a GL context.
+    """Negotiate the desktop context, retrying under X11 when needed.
 
     Call it once, after the QApplication exists (a context needs a platform
     integration) and before the first window. Returns a word for the log
     and the About box:
 
-    ``ok``          the format we asked for works — the normal path;
+    ``ok``          a full rendering version works with the normal buffers;
     ``reduced``     it works without stencil/multisampling, now the default;
+    ``compatibility`` a version below 3.3 works with compatibility shaders;
     ``restarting``  never returned, the process is already the XCB one;
     ``xcb``         we are the restarted process and here GL works;
     ``no-x11``      Wayland cannot, and there is no X11 to escape to;
     ``failed``      no context anywhere; the caller reports it to the user.
     """
-    from PySide6.QtGui import QSurfaceFormat
-
-    wanted = QSurfaceFormat.defaultFormat()
-    if _can_create(wanted):
-        return "xcb" if os.environ.get(GUARD_ENV) else "ok"
-
-    lean = leaner(wanted)
-    if lean is not None and _can_create(lean):
-        QSurfaceFormat.setDefaultFormat(lean)
-        print("FORMO · 方墨: this driver refused the full OpenGL format; "
-              "continuing without stencil buffer and multisampling.",
-              file=sys.stderr)
-        return "reduced"
+    selected = negotiate_gl_format()
+    if selected != "failed":
+        return "xcb" if selected == "ok" and os.environ.get(GUARD_ENV) else selected
 
     outcome = _restart_under_xcb(app.platformName())
     if outcome == "no-x11":
-        print("FORMO · 方墨: this driver cannot create an OpenGL 3.3 context "
+        print("FORMO · 方墨: this driver cannot create an OpenGL 3.0 context "
               "under Wayland, and no X11 display is available to fall back "
               "on. Under Flatpak, grant it X11:\n"
               "  flatpak override --user --socket=x11 com.formo.FORMO",

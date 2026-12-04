@@ -67,6 +67,46 @@ def test_start_restores_selected_workspace_over_generic_layout(workspace):
     assert reopened.foldline.commands.isVisible()
 
 
+def test_formo_restores_the_front_panel_across_startup_and_late_toolbars(workspace):
+    win = workspace()
+    win.set_tray_shown(win.tray, True)
+    win.set_tray_shown(win.bim_tray, True)
+    win.set_tray_shown(win.project_browser, True)
+    win.close()
+
+    reopened = workspace()
+    assert not reopened.project_browser.visibleRegion().isEmpty()
+    reopened.set_tray_shown(reopened.bim_tray, True)
+    assert reopened.restore_late_toolbars()
+    QApplication.processEvents()
+    assert not reopened.bim_tray.visibleRegion().isEmpty()
+
+
+def test_late_extension_toolbar_keeps_the_selected_workspace(workspace):
+    from views.extension_api import ExtensionApp
+
+    win = workspace()
+    bar = QToolBar("Extension", win, objectName="test_late_extension")
+    win.addToolBar(Qt.BottomToolBarArea, bar)
+    win.workspace_profiles.save()
+
+    win.foldline.rail.hide()
+    win.foldline.commands.hide()
+    win.addToolBar(Qt.RightToolBarArea, bar)
+    QSettings().setValue("ui/window_state", win.saveState())
+
+    reopened = workspace()
+    late = QToolBar("Extension", reopened, objectName=bar.objectName())
+    reopened.addToolBar(Qt.TopToolBarArea, late)
+    assert reopened.foldline.rail.isVisible()
+    assert reopened.foldline.commands.isVisible()
+
+    assert ExtensionApp(reopened, "test").restore_toolbar_layout()
+    assert reopened.foldline.rail.isVisible()
+    assert reopened.foldline.commands.isVisible()
+    assert reopened.toolBarArea(late) == Qt.BottomToolBarArea
+
+
 @pytest.mark.skipif(QApplication.platformName() != "windows", reason="Windows caption geometry")
 def test_windows_caption_stays_with_the_window_across_layouts(workspace):
     win = workspace()
@@ -111,6 +151,34 @@ def test_inspector_edits_model_and_undo(workspace):
     scene.selection.clear()
     view.refresh()
     assert view.fields.isHidden()
+
+
+def test_selected_material_highlights_only_its_name(workspace):
+    from PySide6.QtGui import QColor
+    from views import theme
+
+    win = workspace()
+    assert open_quietly(win, SAMPLE)
+    scene = win.viewport.scene
+    canopy = next(group for group in scene.groups if group.name == "Canopy")
+    scene.selection.add(canopy)
+    inspector = win.foldline.inspector
+    inspector.refresh()
+    ash = inspector.choices[1]
+    assert ash.text() == "Ash" and ash.isChecked()
+
+    checked = ash.grab().toImage()
+    ash.setChecked(False)
+    unchecked = ash.grab().toImage()
+    scale = checked.devicePixelRatio()
+    tile_height = round(ash.iconSize().height() * scale)
+    assert checked.copy(0, 0, checked.width(), tile_height) == unchecked.copy(
+        0, 0, unchecked.width(), tile_height)
+
+    accent = theme.selection_accent()
+    caption_colours = {checked.pixel(x, y) for x in range(checked.width())
+                       for y in range(tile_height, checked.height())}
+    assert {QColor(accent.fill).rgba(), QColor(accent.marker).rgba()} <= caption_colours
 
 
 def test_rail_meets_header_and_commands_span_to_inspector(workspace):
@@ -238,6 +306,81 @@ def test_foldline_tool_icons_follow_actions_and_respect_size_preference(workspac
         theme.apply_theme(app, previous)
 
 
+def test_modeling_rail_keeps_aligned_selection_when_the_window_narrows(workspace):
+    from PySide6.QtGui import QColor
+    from views import theme
+
+    win = workspace()
+    assert open_quietly(win, SAMPLE)
+    rail = win.foldline.rail
+    tools = [rail.widgetForAction(action) for action in rail.actions()
+             if action.isCheckable()]
+    assert len(tools) == 8
+
+    win.resize(1672, 941)
+    QApplication.processEvents()
+    rail_width = rail.width()
+    left, width = tools[0].x(), tools[0].width()
+
+    for window_size in ((1672, 941), (1300, 941), (1300, 780)):
+        win.resize(*window_size)
+        QApplication.processEvents()
+        assert rail.width() == rail_width
+        assert all(tool.isVisible() and (tool.x(), tool.width()) == (left, width)
+                   for tool in tools)
+
+        for tool in tools:
+            tool.click()
+            assert tool.isChecked()
+            image = tool.grab().toImage()
+            scale = image.devicePixelRatio()
+            accent = theme.selection_accent()
+            inset = round((theme.FORMO_SELECTION_MARKER_PX + 2) * scale)
+            y = image.height() // 2
+            assert image.pixelColor(round(scale), y) == QColor(accent.marker)
+            assert image.pixelColor(inset, y) == QColor(accent.fill)
+            assert image.pixelColor(image.width() - 1 - inset, y) == QColor(accent.fill)
+
+
+def test_modeling_rail_has_no_outline_while_pressing_another_tool(workspace):
+    from views import theme
+
+    def edge_colour(button, inset=0):
+        image = button.grab().toImage()
+        return image.pixelColor(round(inset * image.devicePixelRatio()), image.height() // 2)
+
+    app = QApplication.instance()
+    previous = theme.saved_appearance()
+    try:
+        theme.apply_theme(app, theme.FORMO)
+        win = workspace()
+        assert open_quietly(win, SAMPLE)
+        rail = win.foldline.rail
+        select = rail.widgetForAction(win._tool_actions["select"])
+        line = rail.widgetForAction(win._tool_actions["line"])
+        assert select.isChecked() and not line.isChecked()
+        pos = line.rect().center()
+        QTest.mouseMove(line, pos)
+        idle_edge = edge_colour(line)
+        inset = theme.FORMO_SELECTION_MARKER_PX + 2
+        selected_fill = edge_colour(select, inset)
+
+        QTest.mousePress(line, Qt.LeftButton, pos=pos)
+        assert line.isDown() and not line.isChecked()
+        assert edge_colour(line) == idle_edge
+        assert select.isChecked() and edge_colour(select, inset) == selected_fill
+
+        QTest.mouseRelease(line, Qt.LeftButton, pos=pos)
+        assert line.isChecked() and not select.isChecked()
+        assert edge_colour(line, inset) == selected_fill
+
+        QTest.mousePress(line, Qt.LeftButton, pos=pos)
+        assert line.isDown() and edge_colour(line, inset) == selected_fill
+        QTest.mouseRelease(line, Qt.LeftButton, pos=pos)
+    finally:
+        theme.apply_theme(app, previous)
+
+
 @pytest.mark.parametrize("visible", [False, True])
 def test_old_command_toolbar_visibility_is_migrated(workspace, visible):
     win = workspace()
@@ -342,7 +485,7 @@ def test_theme_switch_uses_one_workspace_layout(workspace):
             QTest.qWait(350)
             assert bounds == [(widget.mapTo(win, QPoint()), widget.size()) for widget in widgets], mode
             assert model.toolButtonStyle() == Qt.ToolButtonTextBesideIcon and not model.icon().isNull()
-            assert tabs.underline_rect().height() == 4
+            assert tabs.underline_rect() is None
             assert outliner._search_icon.isVisible() and extrude.isChecked()
     finally:
         theme.apply_theme(app, previous)
@@ -396,10 +539,11 @@ def test_preferences_accent_repaints_selection(workspace):
 
         assert theme.saved_accent() == "red" and extrude.isChecked()
         accent = theme.selection_accent()
-        assert extrude.icon().cacheKey() != original_icon
+        assert extrude.icon().cacheKey() == original_icon
         assert accent.fill in ui.rail.styleSheet() and accent.fill in tree.styleSheet()
         assert tree.selection_marker == QColor(accent.marker)
-        assert win._scene_tabs.tabs.underline_color == QColor(accent.line)
+        assert accent.fill in win._scene_tabs.tabs.styleSheet()
+        assert accent.marker in win._scene_tabs.tabs.styleSheet()
         assert win.viewport._modeling_color("selected") == theme.modeling_accent()
         assert style.modeling_colors == document_colour
         style.modeling_colors["selected"] = (.2, .3, .4)

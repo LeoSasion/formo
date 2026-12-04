@@ -1,0 +1,799 @@
+use std::{
+    path::PathBuf,
+    sync::mpsc::{self, Receiver, Sender},
+};
+
+use eframe::egui::{
+    self, Align2, Color32, Context, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, Vec2,
+};
+use serde::Deserialize;
+use serde_json::json;
+
+use super::{Gesture, Workbench, actions::Panel};
+use crate::{
+    api::{self, PickedFile, Request, Update},
+    chrome::{self, INK, LINE, MUTED, PAPER},
+    viewport::{ViewportResponse, ViewportTool},
+};
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct TerrainSnapshot {
+    surfaces: Vec<Surface>,
+    profiles: Vec<ProfileEntry>,
+    datum: Option<Datum>,
+}
+
+#[derive(Clone, Deserialize)]
+struct Surface {
+    id: String,
+    name: String,
+    source: String,
+    points: usize,
+    show_contours: bool,
+    spacing: f64,
+    visible: bool,
+}
+
+#[derive(Clone, Deserialize)]
+struct ProfileEntry {
+    id: String,
+    name: String,
+    terrain_id: String,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+struct Datum {
+    zone: u8,
+    northern: bool,
+}
+
+#[derive(Deserialize)]
+struct Profile {
+    id: String,
+    name: String,
+    length: f64,
+    complete: bool,
+    #[serde(default)]
+    survey: bool,
+    samples: Vec<Sample>,
+}
+
+#[derive(Deserialize)]
+struct Sample {
+    station: f64,
+    elevation: Option<f64>,
+    point: Option<[f32; 3]>,
+}
+
+#[derive(Clone, Copy)]
+struct Import {
+    utm: bool,
+    zone: u8,
+    northern: bool,
+}
+
+impl Default for Import {
+    fn default() -> Self {
+        Self {
+            utm: false,
+            zone: 18,
+            northern: false,
+        }
+    }
+}
+
+enum Event {
+    Picked(String, Import, Result<Option<PickedFile>, String>),
+    Profile(u64, Result<Profile, String>),
+    Csv(String, String, Result<Vec<u8>, String>),
+    Saved(String, Result<Option<PathBuf>, String>),
+}
+
+pub(super) struct Terrain {
+    snapshot: TerrainSnapshot,
+    selected: Option<String>,
+    selected_profile: Option<String>,
+    profile: Option<Profile>,
+    pending_profile: bool,
+    revision: u64,
+    import: Option<Import>,
+    picking: bool,
+    saving: bool,
+    fit_import: bool,
+    placing: bool,
+    start: Option<[f32; 3]>,
+    graph_hover: Option<usize>,
+    message: Option<String>,
+    sender: Sender<Event>,
+    receiver: Receiver<Event>,
+}
+
+impl Default for Terrain {
+    fn default() -> Self {
+        let (sender, receiver) = mpsc::channel();
+        Self {
+            snapshot: TerrainSnapshot::default(),
+            selected: None,
+            selected_profile: None,
+            profile: None,
+            pending_profile: false,
+            revision: 0,
+            import: None,
+            picking: false,
+            saving: false,
+            fit_import: false,
+            placing: false,
+            start: None,
+            graph_hover: None,
+            message: None,
+            sender,
+            receiver,
+        }
+    }
+}
+
+impl Terrain {
+    pub(super) fn apply(&mut self, snapshot: TerrainSnapshot, replaced: bool) {
+        if replaced {
+            self.selected = None;
+            self.selected_profile = None;
+            self.import = None;
+            self.placing = false;
+            self.start = None;
+            self.picking = false;
+            self.saving = false;
+            self.fit_import = false;
+            self.message = None;
+        }
+        let new_route = snapshot.profiles.iter().rev().find(|candidate| {
+            !self
+                .snapshot
+                .profiles
+                .iter()
+                .any(|previous| candidate.id == previous.id)
+        });
+        let new_surface = snapshot.surfaces.iter().rev().find(|candidate| {
+            !self
+                .snapshot
+                .surfaces
+                .iter()
+                .any(|previous| candidate.id == previous.id)
+        });
+        if let Some(route) = new_route.filter(|_| !replaced) {
+            self.selected = Some(route.terrain_id.clone());
+            self.selected_profile = Some(route.id.clone());
+        } else if let Some(added) = new_surface.filter(|_| !replaced) {
+            self.selected = Some(added.id.clone());
+            self.fit_import = !added.source.is_empty();
+        } else if !snapshot
+            .surfaces
+            .iter()
+            .any(|item| Some(&item.id) == self.selected.as_ref())
+        {
+            self.selected = snapshot.surfaces.last().map(|surface| surface.id.clone());
+        }
+        self.snapshot = snapshot;
+        self.validate_profile();
+        self.invalidate_profile();
+    }
+
+    fn validate_profile(&mut self) {
+        if !self.snapshot.profiles.iter().any(|item| {
+            Some(&item.id) == self.selected_profile.as_ref()
+                && Some(&item.terrain_id) == self.selected.as_ref()
+        }) {
+            self.selected_profile = self
+                .snapshot
+                .profiles
+                .iter()
+                .rev()
+                .find(|item| Some(&item.terrain_id) == self.selected.as_ref())
+                .map(|item| item.id.clone());
+        }
+    }
+
+    fn invalidate_profile(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        self.profile = None;
+        self.pending_profile = false;
+        self.graph_hover = None;
+    }
+
+    fn surface(&self) -> Option<&Surface> {
+        self.snapshot
+            .surfaces
+            .iter()
+            .find(|item| Some(&item.id) == self.selected.as_ref())
+    }
+}
+
+fn deliver(tx: &Sender<Event>, ctx: &Context, event: Event) {
+    if tx.send(event).is_ok() {
+        ctx.request_repaint();
+    }
+}
+
+impl Workbench {
+    pub(super) fn start_terrain_profile(&mut self, _ctx: &Context) {
+        self.panel = Panel::Terrain;
+        if self.busy
+            || self
+                .terrain
+                .surface()
+                .is_none_or(|surface| !surface.visible)
+        {
+            return;
+        }
+        self.cancel_annotation();
+        self.cancel_component_placement();
+        self.paste_pending = false;
+        self.gesture = Gesture::Idle;
+        self.terrain.start = None;
+        self.terrain.placing = true;
+    }
+
+    pub(super) fn cancel_terrain_placement(&mut self) -> bool {
+        self.terrain.start = None;
+        std::mem::take(&mut self.terrain.placing)
+    }
+
+    pub(super) fn terrain_viewport_tool(&self) -> Option<ViewportTool<'static>> {
+        (self.terrain.placing && self.panel == Panel::Terrain).then_some(ViewportTool::GuidePoint)
+    }
+
+    pub(super) fn terrain_hint(&self) -> Option<&'static str> {
+        (self.terrain.placing && self.panel == Panel::Terrain).then(|| {
+            if self.terrain.start.is_some() {
+                self.t(
+                    "Click the end of the terrain profile.",
+                    "单击地形剖面的终点。",
+                )
+            } else {
+                self.t(
+                    "Click the start of the terrain profile.",
+                    "单击地形剖面的起点。",
+                )
+            }
+        })
+    }
+
+    pub(super) fn accept_terrain_placement(
+        &mut self,
+        ctx: &Context,
+        response: &ViewportResponse,
+    ) -> bool {
+        if !self.terrain.placing || self.panel != Panel::Terrain {
+            return false;
+        }
+        if let Some(point) = response.point.filter(|_| response.clicked) {
+            if let Some(start) = self.terrain.start {
+                if (start[0] - point.position[0]).hypot(start[1] - point.position[1]) > 1e-4
+                    && let Some(id) = self.terrain.selected.clone()
+                {
+                    self.cancel_terrain_placement();
+                    self.edit(ctx, json!({"op":"terrain_profile_add", "terrain_id":id, "points":[start, point.position]}));
+                }
+            } else {
+                self.terrain.start = Some(point.position);
+            }
+        }
+        true
+    }
+
+    pub(super) fn draw_terrain_route(&self, ui: &Ui, response: &ViewportResponse) {
+        if self.panel != Panel::Terrain {
+            return;
+        }
+        if self.terrain.placing {
+            if let Some(start) = self.terrain.start {
+                let end = response.point.map(|point| point.position);
+                self.viewport
+                    .draw_terrain_overlay(ui.painter(), &[Some(start), end], None, None);
+            }
+            return;
+        }
+        if let Some(profile) = &self.terrain.profile {
+            let points = profile
+                .samples
+                .iter()
+                .map(|sample| sample.point)
+                .collect::<Vec<_>>();
+            let marker = self.terrain.graph_hover.and_then(|index| points[index]);
+            self.viewport.draw_terrain_overlay(
+                ui.painter(),
+                &points,
+                marker,
+                profile.name.split_once('–'),
+            );
+        }
+    }
+
+    pub(super) fn poll_terrain(&mut self, ctx: &Context) {
+        self.terrain_import_dialog(ctx);
+        if self.panel != Panel::Terrain {
+            self.cancel_terrain_placement();
+        }
+        if std::mem::take(&mut self.terrain.fit_import) {
+            self.viewport.fit();
+            self.current_view = None;
+        }
+        while let Ok(event) = self.terrain.receiver.try_recv() {
+            match event {
+                Event::Picked(session, options, result)
+                    if Some(&session) == self.session.as_ref() =>
+                {
+                    self.terrain.picking = false;
+                    match result {
+                        Ok(Some(file)) => self.upload_terrain(ctx, options, file),
+                        Ok(None) => {}
+                        Err(error) => self.error = Some(error),
+                    }
+                }
+                Event::Profile(revision, result) if revision == self.terrain.revision => {
+                    match result {
+                        Ok(profile)
+                            if Some(&profile.id) == self.terrain.selected_profile.as_ref() =>
+                        {
+                            self.terrain.profile = Some(profile)
+                        }
+                        Ok(_) => {}
+                        Err(error) => self.terrain.message = Some(error),
+                    }
+                }
+                Event::Csv(session, name, result) if Some(&session) == self.session.as_ref() => {
+                    match result {
+                        Ok(bytes) => {
+                            let tx = self.terrain.sender.clone();
+                            let ctx = ctx.clone();
+                            api::save_artifact(
+                                name,
+                                None,
+                                "Terrain profile CSV",
+                                "csv",
+                                bytes,
+                                move |result| deliver(&tx, &ctx, Event::Saved(session, result)),
+                            );
+                        }
+                        Err(error) => {
+                            self.terrain.saving = false;
+                            self.error = Some(error);
+                        }
+                    }
+                }
+                Event::Saved(session, result) if Some(&session) == self.session.as_ref() => {
+                    self.terrain.saving = false;
+                    match result {
+                        Ok(Some(path)) => self.terrain.message = Some(path.display().to_string()),
+                        Ok(None) => {}
+                        Err(error) => self.error = Some(error),
+                    }
+                }
+                _ => {}
+            }
+        }
+        if self.panel != Panel::Terrain || self.busy || self.terrain.pending_profile {
+            return;
+        }
+        let Some(id) = &self.terrain.selected_profile else {
+            return;
+        };
+        let Some(url) =
+            self.session_url(&format!("terrain-profile?id={}", urlencoding::encode(id)))
+        else {
+            return;
+        };
+        let revision = self.terrain.revision;
+        self.terrain.pending_profile = true;
+        let tx = self.terrain.sender.clone();
+        let ctx = ctx.clone();
+        api::fetch(Request::get(url), move |result| {
+            let result = result.and_then(|payload| {
+                serde_json::from_slice(&payload).map_err(|error| error.to_string())
+            });
+            deliver(&tx, &ctx, Event::Profile(revision, result));
+        });
+    }
+
+    fn terrain_import_dialog(&mut self, ctx: &Context) {
+        let Some(mut options) = self.terrain.import.take() else {
+            return;
+        };
+        let mut choose = false;
+        let mut cancel = false;
+        let result = chrome::modal(ctx, "import-survey-csv", |ui| {
+            ui.set_width(chrome::dialog_width(ctx, 450.0));
+            chrome::dialog_title(ui, self.t("Import Survey Points", "导入测量点"));
+            ui.label(self.t(
+                "CSV columns are point, northing, easting, elevation and optional description.",
+                "CSV 列依次为点号、北坐标、东坐标、高程及可选描述。",
+            ));
+            ui.radio_value(
+                &mut options.utm,
+                false,
+                self.t("Local metres", "本地米制坐标"),
+            );
+            ui.radio_value(&mut options.utm, true, self.t("UTM survey", "UTM 测量坐标"));
+            if options.utm {
+                if let Some(datum) = self.terrain.snapshot.datum {
+                    options.zone = datum.zone;
+                    options.northern = datum.northern;
+                    ui.label(format!(
+                        "UTM {}{}",
+                        datum.zone,
+                        if datum.northern { "N" } else { "S" }
+                    ));
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(self.t("UTM zone", "UTM 分区"));
+                        ui.add(egui::DragValue::new(&mut options.zone).range(1..=60));
+                        ui.radio_value(&mut options.northern, true, self.t("North", "北半球"));
+                        ui.radio_value(&mut options.northern, false, self.t("South", "南半球"));
+                    });
+                }
+            }
+            chrome::dialog_footer(ui, |ui| {
+                choose = ui
+                    .add(chrome::dialog_primary(self.t("Choose CSV…", "选择 CSV…")))
+                    .clicked();
+                cancel = ui
+                    .add(chrome::dialog_secondary(self.t("Cancel", "取消")))
+                    .clicked();
+            });
+        });
+        if choose && let Some(session) = self.session.clone() {
+            self.terrain.picking = true;
+            let tx = self.terrain.sender.clone();
+            let ctx = ctx.clone();
+            api::pick_bytes("Survey points", &["csv", "txt"], move |result| {
+                deliver(&tx, &ctx, Event::Picked(session, options, result))
+            });
+        } else if !cancel && !result.should_close() {
+            self.terrain.import = Some(options);
+        }
+    }
+
+    fn upload_terrain(&mut self, ctx: &Context, options: Import, file: PickedFile) {
+        let reference = if options.utm { "utm" } else { "local" };
+        let operation = format!(
+            "terrain-import?name={}&coordinates={reference}&zone={}&northern={}",
+            urlencoding::encode(&file.name),
+            options.zone,
+            options.northern
+        );
+        if let Some(url) = self.session_url(&operation).filter(|_| !self.busy) {
+            self.begin();
+            self.modeling.snapshot(
+                Request::upload(url, file.bytes),
+                Update::Edited {
+                    select_result: true,
+                    line: false,
+                },
+                self.client.0.clone(),
+                ctx.clone(),
+            );
+        }
+    }
+
+    pub(super) fn terrain_panel(&mut self, ui: &mut Ui) {
+        ui.add_space(12.0);
+        ui.label(RichText::new(self.t("Terrain", "地形")).strong().size(17.0));
+        ui.add_space(10.0);
+        ui.add_enabled_ui(self.session.is_some() && !self.busy && !self.terrain.picking, |ui| {
+            let surface = self.terrain.surface().cloned();
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 9.0;
+                ui.label(self.t("Source", "来源"));
+                if let Some(surface) = &surface {
+                    ui.label(if surface.source.is_empty() { surface.name.as_str() } else { surface.source.as_str() });
+                }
+                if ui.link(self.t("Import survey points…", "导入测量点…")).clicked() {
+                    self.terrain.import = Some(Import::default());
+                    ui.ctx().request_repaint();
+                }
+            });
+            if let Some(id) = self.selected.first().filter(|id| self.selected.len() == 1 && self.objects.iter().any(|object| &object.id == *id && object.kind == "group"))
+                && self.terrain.snapshot.surfaces.iter().all(|surface| surface.id != *id)
+                && ui.button(self.t("Use selected surface", "使用选中曲面")).clicked()
+            { self.edit(ui.ctx(), json!({"op":"terrain_use_selection", "id":id})); }
+            let Some(surface) = surface else { return; };
+            if self.terrain.snapshot.surfaces.len() > 1 {
+                let mut selected = self.terrain.selected.clone();
+                chrome::combo_box("terrain-surfaces").selected_text(&surface.name).show_ui(ui, |ui| {
+                    for option in &self.terrain.snapshot.surfaces {
+                        chrome::combo_option(ui, &mut selected, Some(option.id.clone()), &option.name);
+                    }
+                });
+                if selected != self.terrain.selected {
+                    self.terrain.selected = selected;
+                    self.terrain.validate_profile();
+                    self.terrain.invalidate_profile();
+                    self.cancel_terrain_placement();
+                }
+            }
+            if surface.points > 0 { ui.small(format!("{} {}", surface.points, self.t("survey points", "个测量点"))); }
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(8.0);
+            ui.label(RichText::new(self.t("Contour Lines", "等高线")).strong());
+            let mut shown = surface.show_contours;
+            if ui.checkbox(&mut shown, self.t("Show", "显示")).changed() {
+                self.edit(ui.ctx(), json!({"op":"terrain_settings", "terrain_id":surface.id, "show_contours":shown}));
+            }
+            let mut spacing = surface.spacing;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 9.0;
+                ui.label(self.t("Contour interval", "等高距"));
+                let response = ui.add(egui::DragValue::new(&mut spacing).speed(0.05).range(0.001..=1e6).suffix(" m"));
+                if response.changed() {
+                    self.edit(ui.ctx(), json!({"op":"terrain_settings", "terrain_id":surface.id, "spacing":spacing}));
+                }
+            });
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(8.0);
+            self.terrain_profile_controls(ui, &surface);
+        });
+        if let Some(text) = &self.terrain.message {
+            ui.small(text);
+        }
+    }
+
+    fn terrain_profile_controls(&mut self, ui: &mut Ui, surface: &Surface) {
+        let mut selected = self.terrain.selected_profile.clone();
+        let label = self
+            .terrain
+            .snapshot
+            .profiles
+            .iter()
+            .find(|item| Some(&item.id) == selected.as_ref())
+            .map_or(self.t("No profile", "无剖面"), |item| item.name.as_str());
+        let options = self
+            .terrain
+            .snapshot
+            .profiles
+            .iter()
+            .filter(|item| item.terrain_id == surface.id);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 9.0;
+            ui.label(self.t("Profile", "剖面"));
+            chrome::combo_box("terrain-routes")
+                .selected_text(label)
+                .show_ui(ui, |ui| {
+                    for option in options {
+                        chrome::combo_option(
+                            ui,
+                            &mut selected,
+                            Some(option.id.clone()),
+                            &option.name,
+                        );
+                    }
+                });
+        });
+        if self.terrain.selected_profile != selected {
+            self.terrain.selected_profile = selected.clone();
+            self.terrain.invalidate_profile();
+        }
+        if ui
+            .add_enabled(
+                surface.visible,
+                egui::Button::new(self.t("Draw profile", "绘制剖面")),
+            )
+            .clicked()
+        {
+            self.start_terrain_profile(ui.ctx());
+        }
+        if let Some(id) = selected {
+            if ui
+                .add_enabled(
+                    !self.terrain.saving
+                        && self.terrain.profile.as_ref().is_some_and(|profile| {
+                            profile
+                                .samples
+                                .iter()
+                                .any(|sample| sample.elevation.is_some())
+                        }),
+                    egui::Button::new(self.t("Export Profile CSV", "导出剖面 CSV")),
+                )
+                .clicked()
+            {
+                self.export_terrain_csv(ui.ctx(), &id);
+            }
+            if ui
+                .small_button(self.t("Delete profile", "删除剖面"))
+                .clicked()
+            {
+                self.edit(ui.ctx(), json!({"op":"terrain_profile_remove", "id":id}));
+            }
+        }
+    }
+
+    fn export_terrain_csv(&mut self, ctx: &Context, id: &str) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let Some(url) = self.session_url(&format!(
+            "terrain-profile-csv?id={}",
+            urlencoding::encode(id)
+        )) else {
+            return;
+        };
+        let name = self
+            .terrain
+            .profile
+            .as_ref()
+            .map_or("Profile", |profile| profile.name.as_str());
+        let name = format!("{name}.csv");
+        self.terrain.saving = true;
+        let tx = self.terrain.sender.clone();
+        let ctx = ctx.clone();
+        api::fetch(Request::get(url), move |result| {
+            deliver(&tx, &ctx, Event::Csv(session, name, result))
+        });
+    }
+
+    pub(super) fn terrain_dock(&mut self, ctx: &Context) {
+        if self.panel != Panel::Terrain || self.terrain.selected_profile.is_none() {
+            return;
+        }
+        let heading = self.t("Terrain Profile", "地形剖面");
+        let empty = self.t(
+            "No elevations in the visible survey surface.",
+            "可见测量曲面没有剖面高程。 ",
+        );
+        let missing = self.t(
+            "Gaps lie outside the surveyed surface.",
+            "断点位于测量曲面以外。 ",
+        );
+        let loading = self.t("Calculating profile…", "正在生成剖面…");
+        let survey = self.t("Survey elevation", "测量高程");
+        let local = self.t("Local elevation", "本地高程");
+        egui::TopBottomPanel::bottom("terrain-profile-graph")
+            .exact_height((ctx.content_rect().height() * 0.25).clamp(140.0, 215.0))
+            .frame(egui::Frame::new().fill(PAPER).inner_margin(12.0))
+            .show(ctx, |ui| {
+                let Some(profile) = self.terrain.profile.as_ref() else {
+                    ui.label(self.terrain.message.as_deref().unwrap_or(loading));
+                    return;
+                };
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(heading).strong().size(15.0));
+                    ui.label(&profile.name);
+                    ui.label(format!(
+                        "{} {:.1} m",
+                        if self.chinese { "长度" } else { "Length" },
+                        profile.length
+                    ));
+                    if !profile.complete {
+                        ui.label(RichText::new(missing).color(MUTED));
+                    }
+                    ui.label(
+                        RichText::new(if profile.survey { survey } else { local }).color(MUTED),
+                    );
+                });
+                self.terrain.graph_hover = profile_plot(ui, profile, empty);
+            });
+    }
+}
+
+fn profile_plot(ui: &mut Ui, profile: &Profile, empty: &str) -> Option<usize> {
+    let (low, high) = profile
+        .samples
+        .iter()
+        .filter_map(|sample| sample.elevation)
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), value| {
+            (low.min(value), high.max(value))
+        });
+    if !low.is_finite() || !high.is_finite() || profile.length <= 0.0 {
+        ui.label(empty);
+        return None;
+    }
+    let (low, high, step) = elevation_axis(low, high);
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(
+            ui.available_width(),
+            ui.available_height().clamp(90.0, 164.0),
+        ),
+        Sense::hover(),
+    );
+    let chart = Rect::from_min_max(
+        rect.min + Vec2::new(65.0, 12.0),
+        rect.max - Vec2::new(48.0, 30.0),
+    );
+    let pos = |station: f64, z: f64| {
+        Pos2::new(
+            chart.left() + (station / profile.length) as f32 * chart.width(),
+            chart.bottom() - ((z - low) / (high - low)) as f32 * chart.height(),
+        )
+    };
+    let painter = ui.painter();
+    let grid = Stroke::new(1.0_f32, LINE);
+    for i in 0..=((high - low) / step).round().min(12.0) as u8 {
+        let z = low + f64::from(i) * step;
+        let a = pos(0.0, z);
+        painter.line_segment([a, pos(profile.length, z)], grid);
+        painter.text(
+            a - Vec2::new(8.0, 0.0),
+            Align2::RIGHT_CENTER,
+            format!("{z:.2} m"),
+            FontId::proportional(12.0),
+            INK,
+        );
+    }
+    for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
+        let station = profile.length * fraction;
+        let a = pos(station, low);
+        painter.line_segment([a, a + Vec2::new(0.0, 5.0)], Stroke::new(1.0_f32, INK));
+        painter.text(
+            a + Vec2::new(0.0, 7.0),
+            Align2::CENTER_TOP,
+            format!("{station:.1} m"),
+            FontId::proportional(12.0),
+            INK,
+        );
+    }
+    for run in profile
+        .samples
+        .split(|sample| sample.elevation.is_none())
+        .filter(|run| run.len() > 1)
+    {
+        let positions = run
+            .iter()
+            .filter_map(|sample| sample.elevation.map(|z| pos(sample.station, z)))
+            .collect::<Vec<_>>();
+        for pair in positions.windows(2) {
+            painter.add(Shape::convex_polygon(
+                vec![
+                    pair[0],
+                    pair[1],
+                    Pos2::new(pair[1].x, chart.bottom()),
+                    Pos2::new(pair[0].x, chart.bottom()),
+                ],
+                Color32::from_rgb(236, 228, 217),
+                Stroke::NONE,
+            ));
+        }
+        painter.add(Shape::line(positions, Stroke::new(1.45_f32, INK)));
+    }
+    painter.line_segment(
+        [chart.left_top(), chart.left_bottom()],
+        Stroke::new(1.0_f32, INK),
+    );
+    painter.line_segment(
+        [chart.left_bottom(), chart.right_bottom()],
+        Stroke::new(1.0_f32, INK),
+    );
+    let cursor = response
+        .hover_pos()
+        .filter(|pointer| chart.contains(*pointer))?;
+    let station = ((cursor.x - chart.left()) / chart.width()) as f64 * profile.length;
+    let index = profile
+        .samples
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| {
+            (a.station - station)
+                .abs()
+                .total_cmp(&(b.station - station).abs())
+        })?
+        .0;
+    let sample = &profile.samples[index];
+    let z = sample.elevation?;
+    let marker = pos(sample.station, z);
+    painter.circle_filled(marker, 3.5, Color32::from_rgb(179, 63, 24));
+    response.on_hover_text(format!("{:.2} m / {z:.2} m", sample.station));
+    Some(index)
+}
+
+fn elevation_axis(low: f64, high: f64) -> (f64, f64, f64) {
+    let target = ((high - low) * 0.25).max(0.01);
+    let power = 10.0_f64.powf(target.log10().floor());
+    let step = power
+        * [1.0, 2.0, 5.0, 10.0]
+            .into_iter()
+            .find(|factor| factor * power >= target)
+            .unwrap_or(10.0);
+    let bottom = (low / step).floor() * step;
+    let top = ((high / step).ceil() * step).max(bottom + step);
+    (bottom, top, step)
+}

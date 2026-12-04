@@ -7509,33 +7509,17 @@ class BimPanel(QWidget):
 
     # ---- Actions -------------------------------------------------------------
     def _on_tag(self) -> None:
-        from core.bim import next_object_id, tag_faces, tag_group
+        from core.history import SetBimTagsCommand
         scene = self._scene()
         faces = [s for s in scene.selection if isinstance(s, Face)]
         groups = [s for s in scene.selection if isinstance(s, Group)]
         cls = self.class_box.currentData()
         name = self.name_edit.text().strip()
-        tagged = 0
-        for g in groups:
-            tag_group(g, cls, name or g.name)
-            tagged += 1
-        if faces:
-            selected = set(faces)
-            ids = {f.attrs.get("ifc", {}).get("id") for f in faces}
-            # Editing the complete object's metadata keeps its identity.
-            # A partial selection is a new object split from the old one.
-            existing = next(iter(ids)) if len(ids) == 1 else None
-            complete = existing is not None and all(
-                f in selected for f in scene.mesh.faces
-                if f.attrs.get("ifc", {}).get("id") == existing)
-            obj_id = existing if complete else next_object_id(scene)
-            tag_faces(faces, cls, name, obj_id)
-            tagged += 1
-        if not tagged:
+        if not (faces or groups):
             self._window.statusBar().showMessage(
                 tr("Select faces (or a group) to tag first"), 2500)
             return
-        scene.version += 1
+        self._window.viewport.history.execute(SetBimTagsCommand(faces, groups, cls, name))
         self._window.viewport.update()
         self.refresh()
 
@@ -7560,13 +7544,13 @@ class BimPanel(QWidget):
             self._on_active_toggle(True)
 
     def _on_untag(self) -> None:
-        from core.bim import untag_faces, untag_group
+        from core.history import SetBimTagsCommand
         scene = self._scene()
-        untag_faces(s for s in scene.selection if isinstance(s, Face))
-        for g in scene.selection:
-            if isinstance(g, Group):
-                untag_group(g)
-        scene.version += 1
+        faces = [s for s in scene.selection if isinstance(s, Face) and s.attrs.get("ifc")]
+        groups = [s for s in scene.selection if isinstance(s, Group) and s.ifc]
+        if not (faces or groups):
+            return
+        self._window.viewport.history.execute(SetBimTagsCommand(faces, groups))
         self._window.viewport.update()
         self.refresh()
 

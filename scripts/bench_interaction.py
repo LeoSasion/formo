@@ -107,9 +107,9 @@ def summarise(events):
 # ---- the driver -------------------------------------------------------------
 
 def _surface_format(vsync: bool) -> None:
-    """The context ``main._configure_surface_format`` asks for (GL 3.3 core,
-    24-bit depth, 8-bit stencil) — measured on anything else, the numbers
-    describe some other app. Plus the swap interval: with vsync every frame
+    """Keep the benchmark on GL 3.3 Core for comparison with earlier runs.
+
+    With vsync every frame
     waits for the monitor's refresh (13.3 ms at 75 Hz), a floor that hides
     the real cost of the frame under it, so it is off unless asked for."""
     from PySide6.QtGui import QSurfaceFormat

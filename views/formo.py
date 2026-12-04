@@ -249,7 +249,7 @@ class FormoWorkspace:
 
     def _refresh_button(self, btn):
         action, key, caption = self._tool_buttons[btn]
-        btn.setIcon(formo_icon(key, selected_ink=self.accent.icon))
+        btn.setIcon(formo_icon(key))
         if caption:
             btn.setText(caption)
 
@@ -299,14 +299,13 @@ class FormoWorkspace:
         compact = self.active and win.width() < 1450
         # At the reference window size eight tools share the left edge.
         # Short windows condense the same strip before Qt needs its overflow.
-        width = max(54, min(98, round(win.width() * .077) - 31)) if self.active else 64
         height = max(38, min(86, (win.height() - 192) // 8 - 8)) if self.active else 50
         lead = max(0, min(12, (win.height() - 740) // 12)) if self.active else 0
         pad = max(2, min(10, (win.height() - 680) // 25)) if self.active else 2
         default_rail_px = max(27, min(48, (win.height() - 330) // 12)) if self.active else 25
         charcoal = theme.charcoal_header()
         accent = self.accent
-        metrics = (self.active, charcoal, accent, compact, width, height, lead, pad, default_rail_px)
+        metrics = (self.active, charcoal, accent, compact, height, lead, pad, default_rail_px)
         if metrics == self._metrics:
             return
         previous = self._metrics
@@ -314,18 +313,18 @@ class FormoWorkspace:
         self.rail_lead.setFixedHeight(lead)
         self.rail_lead_action.setVisible(lead > 0)
         leading = "right" if self.rail.isRightToLeft() else "left"
-        marker = (
-            f"border-{leading}:{theme.FORMO_SELECTION_MARKER_PX}px solid {accent.marker};"
-            f"padding-{leading}:0; border-top-{leading}-radius:0; border-bottom-{leading}-radius:0;")
+        selected = accent.style(leading)
+        selection_border = theme.FORMO_SELECTION_BORDER
+        tool_selection = f"QToolButton:checked {{{selected}}}"
         self.rail.setStyleSheet(self._base_rail + (
             "QToolBar {padding:25px 12px 6px; spacing:1px;}"
-            f"QToolButton {{min-width:{width}px; min-height:{height - pad - 8}px;"
-            f"padding:{pad // 2}px 2px 1px;"
-            "font-size:20px; font-weight:500;}"
+            f"QToolButton {{min-width:98px; min-height:{height - pad - 8}px;"
+            f"padding:{pad // 2}px 0 1px; font-size:20px; font-weight:500;"
+            f"border:1px solid transparent; {selection_border}}}"
             f'QToolButton[drawingTool="true"] {{min-height:{height - pad - 4}px;'
-            f"padding:{pad}px 2px {pad * 3 // 5}px;}}"
-            f"QToolButton:checked {{background:{accent.fill}; color:{accent.text};"
-            f"border:1px solid transparent; border-radius:6px; {marker}}}"
+            f"padding:{pad}px 0 {pad * 3 // 5}px;}}"
+            "QToolButton:pressed:!checked {background:transparent; border-color:transparent;}"
+            + tool_selection
             if self.active else ""))
         # Use a larger drawing at the default icon setting; explicit user
         # sizes are shared with the rest of the application.
@@ -335,6 +334,11 @@ class FormoWorkspace:
             rail_px, command_px = default_rail_px, 36 if self.active else 22
         self.rail.setIconSize(QSize(rail_px, rail_px))
         self.command_tools.setIconSize(QSize(command_px, command_px))
+        # Use one width for the rail's tools, allowing room for translated captions.
+        rail_buttons = [btn for btn in self._tool_buttons if btn.parentWidget() is self.rail]
+        rail_button_width = max(btn.sizeHint().width() for btn in rail_buttons)
+        for btn in rail_buttons:
+            btn.setFixedWidth(rail_button_width)
         if previous is not None and previous[:4] == metrics[:4]:
             return
         self.project.setMaximumWidth(285 if self.active else 235)
@@ -386,15 +390,24 @@ class FormoWorkspace:
         if self.active:
             spacing, padding = (7, 7) if compact else (12, 13)
             command_style += (f"QToolBar {{padding:7px; spacing:{spacing}px;}}"
-                              f"QToolButton {{padding:5px {padding}px;}}")
+                              f"QToolButton {{padding:5px {padding - 2}px;"
+                              f"{selection_border}}}" + tool_selection)
         self.command_tools.setStyleSheet(command_style)
         win._scene_tabs.bottom_border = self.active
         win._scene_tabs.update()
         tabs = win._scene_tabs.tabs
         tabs.setMinimumHeight(44 if self.active else 0)
-        tabs.underline_color = QColor(accent.line) if self.active else None
-        tabs.underline_px = 4 if self.active else tabs.LINE_PX
-        tabs.update()
+        tabs.set_formo_selection(self.command_tools if self.active else None)
+        tab_selection = (
+            f"QTabBar::tab {{ {selection_border} }}"
+            f"QTabBar::tab:selected {{ {selected} }}"
+            if self.active else "")
+        project_tabs = win._project_tabs.tabs
+        project_tabs.set_formo_selection(self.command_tools if self.active else None)
+        project_tabs.setStyleSheet(tab_selection)
+        win._project_tabs.views_button.setStyleSheet(
+            f"QToolButton {{ {selection_border} }}{tool_selection}" if self.active else "")
+        win._layout_picker.selection = accent if self.active else None
         status = win.statusBar()
         status.setMinimumHeight(48 if self.active else 0)
         sheet_tabs = (
@@ -408,8 +421,9 @@ class FormoWorkspace:
         tab_font = 20 if self.active else 14
         tabs.setStyleSheet(
             f"QTabBar {{font-size:{tab_font}px;}}"
-            f"QTabBar::tab {{border:0; background:transparent; padding:3px {22 if self.active else 16}px;}}"
-            "QTabBar::tab:selected {font-weight:bold;}" if self.active else "")
+            "QTabBar::tab {border:0; background:transparent; padding:3px 19px;}"
+            "QTabBar::tab:selected {font-weight:bold;}" + tab_selection
+            if self.active else "")
         outliner = win.project_browser.outliner
         edge = "right" if outliner.tree.isRightToLeft() else "left"
         outliner.tree.selection_marker = QColor(accent.marker) if self.active else None

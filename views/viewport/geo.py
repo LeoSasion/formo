@@ -209,7 +209,7 @@ class GeoMixin:
         """Build the terrain VBO (pos+uv) and its mosaic texture from a
         :class:`~georef.terrain.TerrainObject`."""
         if (terrain is None or not terrain.vertices or not terrain.triangles
-                or self._program is None):        # no GL 3.3 to draw it
+                or self._program is None):        # no usable OpenGL context
             self._terrain_count = 0
             return
         self.makeCurrent()

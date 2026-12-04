@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>FORMO · 方墨</title>
+    <link rel="icon" href="./formo.ico">
+    <style>
+      html, body { width: 100%; height: 100%; margin: 0; background: #f4f4f2; color: #201e1b; }
+      canvas { display: block; width: 100%; height: 100%; }
+      #startup { position: fixed; inset: 0; display: grid; place-items: center; font: 15px system-ui; padding: 24px; }
+      #startup[hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <canvas id="formo" aria-label="FORMO modeling workspace"></canvas>
+    <p id="startup" role="status">Opening FORMO…</p>
+    <script type="module">
+      const status = document.getElementById("startup");
+      const canvas = document.getElementById("formo");
+      window.addEventListener("beforeunload", event => {
+        if (canvas.dataset.dirty === "true") {
+          event.preventDefault();
+          event.returnValue = "";
+        }
+      });
+      function notifySession(action, keepalive = false) {
+        const session = canvas.dataset.session;
+        if (session) {
+          fetch(`/api/session/${encodeURIComponent(session)}/${action}`, {
+            method: "POST",
+            keepalive,
+          }).catch(() => {});
+        }
+      }
+      setInterval(() => notifySession("heartbeat"), 60_000);
+      window.addEventListener("pageshow", event => {
+        if (event.persisted) notifySession("heartbeat");
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) notifySession("heartbeat");
+      });
+      window.addEventListener("pagehide", event => {
+        if (!event.persisted) notifySession("retire", true);
+      });
+      try {
+        const {default: init, start_workbench} = await import("./formo_workbench.js");
+        await init();
+        await start_workbench(canvas);
+        status.hidden = true;
+      } catch (error) {
+        status.textContent = "FORMO could not start. Use a browser with WebGPU enabled. " + error;
+      }
+    </script>
+  </body>
+</html>

@@ -1,0 +1,2665 @@
+{
+  "fixture": "16 or 4096 tiled objects, two triangles and four edges per tile, 800x500 px, one pane; default appearance, axes and grid",
+  "runtime": "Rust test/dev unoptimized, CARGO_PROFILE_DEV_DEBUG=0, x86_64-pc-windows-gnu, WGPU DX12, no other FORMO client",
+  "definitions": {
+    "geometry_ms": "Construction of CPU RenderScene buffers after fixture generation, excludes I/O and JSON",
+    "prepare_ms": "CPU wall time inside Gpu::prepare, includes upload recording",
+    "gpu_pass_ms": "WGPU pass timestamp delta, includes egui primitives and 3D callback",
+    "input_to_gpu_completion_ms": "Synthetic egui input frame start through offscreen render and completed readback of GPU timestamps. Excludes physical display, vsync and OS input delivery",
+    "geometry_bytes": "CPU-recorded face, edge, technical line, grid and axes buffer creation/writes. Camera uniforms separate. Fixtures have no textures or endpoint markers.",
+    "cases": "load/edit_one/edit_all each use a single freshly materialized scene. scale_100 reports p50/p95 over 100 real egui input and WGPU draw cycles. Baseline and round1 draw the scale cage. Round2 additionally transforms shaded geometry."
+  },
+  "runs": {
+    "baseline": {
+      "adapter": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+      "backend": "Dx12",
+      "results": [
+        {
+          "completed_ms": 1.7995999999999999,
+          "cpu_submit_ms": 1.7175,
+          "geometry_bytes": 19912,
+          "geometry_ms": 0.1578,
+          "gpu_pass_ms": 0.008992,
+          "objects": 16,
+          "operation": "load",
+          "prepare_ms": 0.218,
+          "uniform_bytes": 480
+        },
+        {
+          "completed_ms": 1.0181,
+          "cpu_submit_ms": 0.9426,
+          "geometry_bytes": 19912,
+          "geometry_ms": 0.085,
+          "gpu_pass_ms": 0.007871999999999999,
+          "objects": 16,
+          "operation": "edit_one",
+          "prepare_ms": 0.15159999999999998,
+          "uniform_bytes": 480
+        },
+        {
+          "completed_ms": 1.0035,
+          "cpu_submit_ms": 0.9195,
+          "geometry_bytes": 19912,
+          "geometry_ms": 0.0743,
+          "gpu_pass_ms": 0.007744,
+          "objects": 16,
+          "operation": "edit_all",
+          "prepare_ms": 0.128,
+          "uniform_bytes": 480
+        },
+        {
+          "cpu_submit_ms_p50_p95": [
+            0.9228,
+            1.1395000000000002
+          ],
+          "frames_without_geometry_upload": 100,
+          "geometry_bytes": 0,
+          "gpu_pass_ms_p50_p95": [
+            0.007744,
+            0.007936
+          ],
+          "input_to_gpu_completion_ms_p50_p95": [
+            1.0223,
+            1.2577
+          ],
+          "objects": 16,
+          "operation": "scale_100",
+          "prepare_ms_p50_p95": [
+            0.0143,
+            0.039799999999999995
+          ],
+          "uniform_bytes": 48000
+        },
+        {
+          "completed_ms": 8.5768,
+          "cpu_submit_ms": 8.3999,
+          "geometry_bytes": 2206792,
+          "geometry_ms": 11.0855,
+          "gpu_pass_ms": 0.014783999999999999,
+          "objects": 4096,
+          "operation": "load",
+          "prepare_ms": 6.7006,
+          "uniform_bytes": 480
+        },
+        {
+          "completed_ms": 6.4405,
+          "cpu_submit_ms": 6.2543,
+          "geometry_bytes": 2206792,
+          "geometry_ms": 11.5938,
+          "gpu_pass_ms": 0.014783999999999999,
+          "objects": 4096,
+          "operation": "edit_one",
+          "prepare_ms": 4.7229,
+          "uniform_bytes": 480
+        },
+        {
+          "completed_ms": 7.2515,
+          "cpu_submit_ms": 7.1106,
+          "geometry_bytes": 2206792,
+          "geometry_ms": 12.942,
+          "gpu_pass_ms": 0.013312,
+          "objects": 4096,
+          "operation": "edit_all",
+          "prepare_ms": 5.283799999999999,
+          "uniform_bytes": 480
+        },
+        {
+          "cpu_submit_ms_p50_p95": [
+            3.0886,
+            3.846
+          ],
+          "frames_without_geometry_upload": 100,
+          "geometry_bytes": 0,
+          "gpu_pass_ms_p50_p95": [
+            0.013536,
+            0.014015999999999999
+          ],
+          "input_to_gpu_completion_ms_p50_p95": [
+            3.1957999999999998,
+            3.9625
+          ],
+          "objects": 4096,
+          "operation": "scale_100",
+          "prepare_ms_p50_p95": [
+            0.0155,
+            0.0336
+          ],
+          "uniform_bytes": 48000
+        }
+      ]
+    },
+    "round1": {
+      "adapter": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+      "backend": "Dx12",
+      "results": [
+        {
+          "completed_ms": 1.9493,
+          "cpu_submit_ms": 1.8475,
+          "geometry_bytes": 19912,
+          "geometry_ms": 0.2838,
+          "gpu_pass_ms": 0.009311999999999999,
+          "objects": 16,
+          "operation": "load",
+          "prepare_ms": 0.38079999999999997,
+          "uniform_bytes": 480
+        },
+        {
+          "completed_ms": 1.1348,
+          "cpu_submit_ms": 1.052,
+          "geometry_bytes": 796,
+          "geometry_ms": 0.0741,
+          "gpu_pass_ms": 0.008224,
+          "objects": 16,
+          "operation": "edit_one",
+          "prepare_ms": 0.284,
+          "uniform_bytes": 480
+        },
+        {
+          "completed_ms": 1.003,
+          "cpu_submit_ms": 0.8116,
+          "geometry_bytes": 8836,
+          "geometry_ms": 0.0646,
+          "gpu_pass_ms": 0.007904,
+          "objects": 16,
+          "operation": "edit_all",
+          "prepare_ms": 0.0569,
+          "uniform_bytes": 480
+        },
+        {
+          "cpu_submit_ms_p50_p95": [
+            0.7745,
+            1.0126
+          ],
+          "frames_without_geometry_upload": 100,
+          "geometry_bytes": 0,
+          "gpu_pass_ms_p50_p95": [
+            0.007776,
+            0.008032
+          ],
+          "input_to_gpu_completion_ms_p50_p95": [
+            0.8622000000000001,
+            1.0956
+          ],
+          "objects": 16,
+          "operation": "scale_100",
+          "prepare_ms_p50_p95": [
+            0.0026,
+            0.0036
+          ],
+          "uniform_bytes": 0
+        },
+        {
+          "completed_ms": 5.413,
+          "cpu_submit_ms": 5.2886,
+          "geometry_bytes": 2206792,
+          "geometry_ms": 10.5247,
+          "gpu_pass_ms": 0.014848,
+          "objects": 4096,
+          "operation": "load",
+          "prepare_ms": 3.7754999999999996,
+          "uniform_bytes": 480
+        },
+        {
+          "completed_ms": 2.5528,
+          "cpu_submit_ms": 2.4696000000000002,
+          "geometry_bytes": 796,
+          "geometry_ms": 14.021799999999999,
+          "gpu_pass_ms": 0.013727999999999999,
+          "objects": 4096,
+          "operation": "edit_one",
+          "prepare_ms": 1.4462,
+          "uniform_bytes": 480
+        },
+        {
+          "completed_ms": 2.4551,
+          "cpu_submit_ms": 2.3392999999999997,
+          "geometry_bytes": 2195716,
+          "geometry_ms": 11.5353,
+          "gpu_pass_ms": 0.013408,
+          "objects": 4096,
+          "operation": "edit_all",
+          "prepare_ms": 1.3988,
+          "uniform_bytes": 480
+        },
+        {
+          "cpu_submit_ms_p50_p95": [
+            2.859,
+            3.1322
+          ],
+          "frames_without_geometry_upload": 100,
+          "geometry_bytes": 0,
+          "gpu_pass_ms_p50_p95": [
+            0.013536,
+            0.013888
+          ],
+          "input_to_gpu_completion_ms_p50_p95": [
+            2.9367,
+            3.2594999999999996
+          ],
+          "objects": 4096,
+          "operation": "scale_100",
+          "prepare_ms_p50_p95": [
+            0.0029,
+            0.0036999999999999997
+          ],
+          "uniform_bytes": 0
+        }
+      ]
+    },
+    "round2": {
+      "adapter": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+      "backend": "Dx12",
+      "results": [
+        {
+          "completed_ms": 1.2312,
+          "cpu_submit_ms": 1.1647999999999998,
+          "geometry_bytes": 19912,
+          "geometry_ms": 0.0963,
+          "gpu_pass_ms": 0.009311999999999999,
+          "objects": 16,
+          "operation": "load",
+          "prepare_ms": 0.1364,
+          "uniform_bytes": 640
+        },
+        {
+          "completed_ms": 0.7963,
+          "cpu_submit_ms": 0.7241,
+          "geometry_bytes": 796,
+          "geometry_ms": 0.07619999999999999,
+          "gpu_pass_ms": 0.008288,
+          "objects": 16,
+          "operation": "edit_one",
+          "prepare_ms": 0.06709999999999999,
+          "uniform_bytes": 640
+        },
+        {
+          "completed_ms": 0.884,
+          "cpu_submit_ms": 0.8068,
+          "geometry_bytes": 8836,
+          "geometry_ms": 0.0669,
+          "gpu_pass_ms": 0.007904,
+          "objects": 16,
+          "operation": "edit_all",
+          "prepare_ms": 0.054,
+          "uniform_bytes": 640
+        },
+        {
+          "cpu_submit_ms_p50_p95": [
+            0.6518,
+            0.8383
+          ],
+          "frames_without_geometry_upload": 100,
+          "geometry_bytes": 0,
+          "gpu_pass_ms_p50_p95": [
+            0.008192,
+            0.008416
+          ],
+          "input_to_gpu_completion_ms_p50_p95": [
+            0.7245,
+            0.9666
+          ],
+          "objects": 16,
+          "operation": "scale_100",
+          "prepare_ms_p50_p95": [
+            0.013699999999999999,
+            0.018099999999999998
+          ],
+          "uniform_bytes": 64000
+        },
+        {
+          "completed_ms": 5.4116,
+          "cpu_submit_ms": 5.2832,
+          "geometry_bytes": 2206792,
+          "geometry_ms": 10.3433,
+          "gpu_pass_ms": 0.015136,
+          "objects": 4096,
+          "operation": "load",
+          "prepare_ms": 3.7373,
+          "uniform_bytes": 640
+        },
+        {
+          "completed_ms": 4.1093,
+          "cpu_submit_ms": 3.7534,
+          "geometry_bytes": 796,
+          "geometry_ms": 10.230599999999999,
+          "gpu_pass_ms": 0.014431999999999999,
+          "objects": 4096,
+          "operation": "edit_one",
+          "prepare_ms": 1.2822,
+          "uniform_bytes": 640
+        },
+        {
+          "completed_ms": 2.1633999999999998,
+          "cpu_submit_ms": 1.9414,
+          "geometry_bytes": 2195716,
+          "geometry_ms": 10.109399999999999,
+          "gpu_pass_ms": 0.014303999999999999,
+          "objects": 4096,
+          "operation": "edit_all",
+          "prepare_ms": 1.0873,
+          "uniform_bytes": 640
+        },
+        {
+          "cpu_submit_ms_p50_p95": [
+            0.7006,
+            0.8630000000000001
+          ],
+          "frames_without_geometry_upload": 100,
+          "geometry_bytes": 0,
+          "gpu_pass_ms_p50_p95": [
+            0.01376,
+            0.014079999999999999
+          ],
+          "input_to_gpu_completion_ms_p50_p95": [
+            0.7919999999999999,
+            1.0267
+          ],
+          "objects": 4096,
+          "operation": "scale_100",
+          "prepare_ms_p50_p95": [
+            0.0136,
+            0.017499999999999998
+          ],
+          "uniform_bytes": 64000
+        }
+      ]
+    }
+  },
+  "group_patch_cpu": {
+    "cached_build_ms_p50_p95": [
+      4.5568,
+      6.6625
+    ],
+    "full_build_ms_p50_p95": [
+      10.3263,
+      11.0747
+    ],
+    "merge_wire_slices_ms_p50_p95": [
+      2.0749,
+      4.5367999999999995
+    ],
+    "objects": 4096,
+    "samples": 16
+  },
+  "dense_snap_cpu": {
+    "fixture": "4096 tiled groups. Same 100 cursor projections passed to Geometry::construction for each tool in a perspective camera. Includes first-use bounds construction; excludes egui layout, rendering and HTTP. All three runs used the same Rust test/dev flags as the render measurement.",
+    "stages": {
+      "full_scan": [
+        {
+          "ms_p50_p95": [
+            9.823500000000001,
+            10.205300000000001
+          ],
+          "samples": 100,
+          "snap_signature": "93253efb97d70f7e",
+          "tool": "move",
+          "total_ms": 986.0372000000002
+        },
+        {
+          "ms_p50_p95": [
+            9.8048,
+            10.0573
+          ],
+          "samples": 100,
+          "snap_signature": "93253efb97d70f7e",
+          "tool": "rotate",
+          "total_ms": 980.5622000000003
+        }
+      ],
+      "edge_bounds": [
+        {
+          "ms_p50_p95": [
+            1.2825,
+            1.3586
+          ],
+          "samples": 100,
+          "snap_signature": "93253efb97d70f7e",
+          "tool": "move",
+          "total_ms": 129.39029999999997
+        },
+        {
+          "ms_p50_p95": [
+            1.2862,
+            1.3592000000000002
+          ],
+          "samples": 100,
+          "snap_signature": "93253efb97d70f7e",
+          "tool": "rotate",
+          "total_ms": 128.2587
+        }
+      ],
+      "edge_and_triangle_bounds": [
+        {
+          "ms_p50_p95": [
+            0.5402,
+            0.5860000000000001
+          ],
+          "samples": 100,
+          "snap_signature": "93253efb97d70f7e",
+          "tool": "move",
+          "total_ms": 56.943400000000004
+        },
+        {
+          "ms_p50_p95": [
+            0.5304,
+            0.5994
+          ],
+          "samples": 100,
+          "snap_signature": "93253efb97d70f7e",
+          "tool": "rotate",
+          "total_ms": 53.507299999999994
+        }
+      ]
+    }
+  },
+  "final_viewport_verification": {
+    "recorded_utc": "2026-12-03T16:59:49+00:00",
+    "change": "Final recheck after topology-correct loose copies and confirmed component placement matrices",
+    "method": "Same Rust profile, fixture, serial adapter access and existing benchmark entry points as round2",
+    "interaction_resources": {
+      "adapter": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+      "backend": "Dx12",
+      "results": [
+        {
+          "completed_ms": 2.4038000000000004,
+          "cpu_submit_ms": 2.3152,
+          "geometry_bytes": 19912,
+          "geometry_ms": 0.2628,
+          "gpu_pass_ms": 0.010015999999999999,
+          "objects": 16,
+          "operation": "load",
+          "prepare_ms": 0.1923,
+          "uniform_bytes": 656
+        },
+        {
+          "completed_ms": 1.0247,
+          "cpu_submit_ms": 0.9523,
+          "geometry_bytes": 796,
+          "geometry_ms": 0.0925,
+          "gpu_pass_ms": 0.008288,
+          "objects": 16,
+          "operation": "edit_one",
+          "prepare_ms": 0.0916,
+          "uniform_bytes": 656
+        },
+        {
+          "completed_ms": 0.9761000000000001,
+          "cpu_submit_ms": 0.8855,
+          "geometry_bytes": 8836,
+          "geometry_ms": 0.07289999999999999,
+          "gpu_pass_ms": 0.008256,
+          "objects": 16,
+          "operation": "edit_all",
+          "prepare_ms": 0.0643,
+          "uniform_bytes": 656
+        },
+        {
+          "cpu_submit_ms_p50_p95": [
+            0.7223,
+            0.8878
+          ],
+          "frames_without_geometry_upload": 100,
+          "geometry_bytes": 0,
+          "gpu_pass_ms_p50_p95": [
+            0.008288,
+            0.00864
+          ],
+          "input_to_gpu_completion_ms_p50_p95": [
+            0.8022,
+            1.0206
+          ],
+          "objects": 16,
+          "operation": "scale_100",
+          "prepare_ms_p50_p95": [
+            0.0147,
+            0.0168
+          ],
+          "uniform_bytes": 65600
+        },
+        {
+          "completed_ms": 6.3797999999999995,
+          "cpu_submit_ms": 6.266500000000001,
+          "geometry_bytes": 2206792,
+          "geometry_ms": 12.5661,
+          "gpu_pass_ms": 0.015552,
+          "objects": 4096,
+          "operation": "load",
+          "prepare_ms": 3.8388,
+          "uniform_bytes": 656
+        },
+        {
+          "completed_ms": 3.0589,
+          "cpu_submit_ms": 2.9090000000000003,
+          "geometry_bytes": 796,
+          "geometry_ms": 10.6571,
+          "gpu_pass_ms": 0.013536,
+          "objects": 4096,
+          "operation": "edit_one",
+          "prepare_ms": 1.4591999999999998,
+          "uniform_bytes": 656
+        },
+        {
+          "completed_ms": 2.9811,
+          "cpu_submit_ms": 2.8809,
+          "geometry_bytes": 2195716,
+          "geometry_ms": 11.0378,
+          "gpu_pass_ms": 0.014591999999999999,
+          "objects": 4096,
+          "operation": "edit_all",
+          "prepare_ms": 1.4012,
+          "uniform_bytes": 656
+        },
+        {
+          "cpu_submit_ms_p50_p95": [
+            0.7636999999999999,
+            0.9882999999999998
+          ],
+          "frames_without_geometry_upload": 100,
+          "geometry_bytes": 0,
+          "gpu_pass_ms_p50_p95": [
+            0.013791999999999999,
+            0.0144
+          ],
+          "input_to_gpu_completion_ms_p50_p95": [
+            0.843,
+            1.0949
+          ],
+          "objects": 4096,
+          "operation": "scale_100",
+          "prepare_ms_p50_p95": [
+            0.0146,
+            0.0189
+          ],
+          "uniform_bytes": 65600
+        }
+      ]
+    },
+    "group_patch_cpu": {
+      "cached_build_ms_p50_p95": [
+        4.6613,
+        7.1572
+      ],
+      "full_build_ms_p50_p95": [
+        10.7929,
+        11.5207
+      ],
+      "merge_wire_slices_ms_p50_p95": [
+        2.2312,
+        4.037
+      ],
+      "objects": 4096,
+      "samples": 16
+    },
+    "dense_snap_cpu": [
+      {
+        "ms_p50_p95": [
+          0.5351,
+          0.5994
+        ],
+        "samples": 100,
+        "snap_signature": "93253efb97d70f7e",
+        "tool": "move",
+        "total_ms": 56.25049999999997
+      },
+      {
+        "ms_p50_p95": [
+          0.5395000000000001,
+          0.8279
+        ],
+        "samples": 100,
+        "snap_signature": "93253efb97d70f7e",
+        "tool": "rotate",
+        "total_ms": 57.2183
+      }
+    ]
+  },
+  "native_idle_main_pass_verification": {
+    "definition": "Elapsed GPU time of the presented native egui_render pass (UI and 3D callbacks), from start/end WGPU timestamp writes. Excludes queue, acquire, present/vsync and separate prepasses. Queries allocated and resolved in separate instrumentation builds; no readback wait on rendering thread.",
+    "method": "Same pinned DX12 RTX device, same native window and scripted interaction as the matched desktop A/B. Four 4.5s idle windows. Each marker is bound to the pass before encoding, each submitted frame is individually validated against its async readback.",
+    "unit": "milliseconds per actually submitted main pass",
+    "runs": {
+      "before": {
+        "adapter": {
+          "backend": "Dx12",
+          "device": 11185,
+          "device_type": "DiscreteGpu",
+          "driver": "32.0.15.9186",
+          "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+          "vendor": 4318
+        },
+        "phases": {
+          "blank_idle": {
+            "n": 9,
+            "p50_ms": 0.013728,
+            "p95_ms": 0.014368,
+            "max_ms": 0.014368,
+            "samples": [
+              {
+                "frame": 0,
+                "start_tick": 1796315634454205216,
+                "end_tick": 1796315634454219584,
+                "period_ns": 1.0,
+                "ms": 0.014368
+              },
+              {
+                "frame": 1,
+                "start_tick": 1796315634476734528,
+                "end_tick": 1796315634476748864,
+                "period_ns": 1.0,
+                "ms": 0.014336
+              },
+              {
+                "frame": 2,
+                "start_tick": 1796315634483927680,
+                "end_tick": 1796315634483940704,
+                "period_ns": 1.0,
+                "ms": 0.013024
+              },
+              {
+                "frame": 3,
+                "start_tick": 1796315634514599360,
+                "end_tick": 1796315634514612448,
+                "period_ns": 1.0,
+                "ms": 0.013088
+              },
+              {
+                "frame": 4,
+                "start_tick": 1796315634545501120,
+                "end_tick": 1796315634545514848,
+                "period_ns": 1.0,
+                "ms": 0.013728
+              },
+              {
+                "frame": 5,
+                "start_tick": 1796315634577460160,
+                "end_tick": 1796315634577473504,
+                "period_ns": 1.0,
+                "ms": 0.013344
+              },
+              {
+                "frame": 6,
+                "start_tick": 1796315638928608192,
+                "end_tick": 1796315638928622432,
+                "period_ns": 1.0,
+                "ms": 0.01424
+              },
+              {
+                "frame": 7,
+                "start_tick": 1796315638934375360,
+                "end_tick": 1796315638934389088,
+                "period_ns": 1.0,
+                "ms": 0.013728
+              },
+              {
+                "frame": 8,
+                "start_tick": 1796315638952218592,
+                "end_tick": 1796315638952232512,
+                "period_ns": 1.0,
+                "ms": 0.01392
+              }
+            ]
+          },
+          "loaded_idle": {
+            "n": 7,
+            "p50_ms": 0.021792,
+            "p95_ms": 0.022592,
+            "max_ms": 0.022592,
+            "samples": [
+              {
+                "frame": 9,
+                "start_tick": 1796315639014204352,
+                "end_tick": 1796315639014225824,
+                "period_ns": 1.0,
+                "ms": 0.021472
+              },
+              {
+                "frame": 10,
+                "start_tick": 1796315639045859264,
+                "end_tick": 1796315639045880480,
+                "period_ns": 1.0,
+                "ms": 0.021216
+              },
+              {
+                "frame": 11,
+                "start_tick": 1796315639079097248,
+                "end_tick": 1796315639079118752,
+                "period_ns": 1.0,
+                "ms": 0.021504
+              },
+              {
+                "frame": 12,
+                "start_tick": 1796315643473936320,
+                "end_tick": 1796315643473958912,
+                "period_ns": 1.0,
+                "ms": 0.022592
+              },
+              {
+                "frame": 13,
+                "start_tick": 1796315643479122912,
+                "end_tick": 1796315643479144800,
+                "period_ns": 1.0,
+                "ms": 0.021888
+              },
+              {
+                "frame": 14,
+                "start_tick": 1796315643483846592,
+                "end_tick": 1796315643483868512,
+                "period_ns": 1.0,
+                "ms": 0.02192
+              },
+              {
+                "frame": 15,
+                "start_tick": 1796315643514883008,
+                "end_tick": 1796315643514904800,
+                "period_ns": 1.0,
+                "ms": 0.021792
+              }
+            ]
+          },
+          "panel_idle": {
+            "n": 7,
+            "p50_ms": 0.021216,
+            "p95_ms": 0.02144,
+            "max_ms": 0.02144,
+            "samples": [
+              {
+                "frame": 16,
+                "start_tick": 1796315643576871200,
+                "end_tick": 1796315643576892352,
+                "period_ns": 1.0,
+                "ms": 0.021152
+              },
+              {
+                "frame": 17,
+                "start_tick": 1796315643609011104,
+                "end_tick": 1796315643609032128,
+                "period_ns": 1.0,
+                "ms": 0.021024
+              },
+              {
+                "frame": 18,
+                "start_tick": 1796315643640010240,
+                "end_tick": 1796315643640031552,
+                "period_ns": 1.0,
+                "ms": 0.021312
+              },
+              {
+                "frame": 19,
+                "start_tick": 1796315643671254432,
+                "end_tick": 1796315643671275648,
+                "period_ns": 1.0,
+                "ms": 0.021216
+              },
+              {
+                "frame": 20,
+                "start_tick": 1796315648036000768,
+                "end_tick": 1796315648036022208,
+                "period_ns": 1.0,
+                "ms": 0.02144
+              },
+              {
+                "frame": 21,
+                "start_tick": 1796315648040900576,
+                "end_tick": 1796315648040921024,
+                "period_ns": 1.0,
+                "ms": 0.020448
+              },
+              {
+                "frame": 22,
+                "start_tick": 1796315648045768576,
+                "end_tick": 1796315648045789792,
+                "period_ns": 1.0,
+                "ms": 0.021216
+              }
+            ]
+          },
+          "post_commit_idle": {
+            "n": 11,
+            "p50_ms": 0.020864,
+            "p95_ms": 0.023232,
+            "max_ms": 0.023232,
+            "samples": [
+              {
+                "frame": 23,
+                "start_tick": 1796315651484171296,
+                "end_tick": 1796315651484191840,
+                "period_ns": 1.0,
+                "ms": 0.020544
+              },
+              {
+                "frame": 24,
+                "start_tick": 1796315651515463808,
+                "end_tick": 1796315651515484928,
+                "period_ns": 1.0,
+                "ms": 0.02112
+              },
+              {
+                "frame": 25,
+                "start_tick": 1796315652442056480,
+                "end_tick": 1796315652442077344,
+                "period_ns": 1.0,
+                "ms": 0.020864
+              },
+              {
+                "frame": 26,
+                "start_tick": 1796315652447397696,
+                "end_tick": 1796315652447418304,
+                "period_ns": 1.0,
+                "ms": 0.020608
+              },
+              {
+                "frame": 27,
+                "start_tick": 1796315652452862080,
+                "end_tick": 1796315652452882912,
+                "period_ns": 1.0,
+                "ms": 0.020832
+              },
+              {
+                "frame": 28,
+                "start_tick": 1796315652484305984,
+                "end_tick": 1796315652484326720,
+                "period_ns": 1.0,
+                "ms": 0.020736
+              },
+              {
+                "frame": 29,
+                "start_tick": 1796315652515511776,
+                "end_tick": 1796315652515533056,
+                "period_ns": 1.0,
+                "ms": 0.02128
+              },
+              {
+                "frame": 30,
+                "start_tick": 1796315652546520448,
+                "end_tick": 1796315652546541216,
+                "period_ns": 1.0,
+                "ms": 0.020768
+              },
+              {
+                "frame": 31,
+                "start_tick": 1796315655943426016,
+                "end_tick": 1796315655943449248,
+                "period_ns": 1.0,
+                "ms": 0.023232
+              },
+              {
+                "frame": 32,
+                "start_tick": 1796315655948905696,
+                "end_tick": 1796315655948926784,
+                "period_ns": 1.0,
+                "ms": 0.021088
+              },
+              {
+                "frame": 33,
+                "start_tick": 1796315655953988704,
+                "end_tick": 1796315655954009888,
+                "period_ns": 1.0,
+                "ms": 0.021184
+              }
+            ]
+          }
+        },
+        "exe_sha256": "43e918bacf5f6368ff7e180fc6f7670213d3bf18fb1f10b3c8aa551180cafd2f"
+      },
+      "after": {
+        "adapter": {
+          "backend": "Dx12",
+          "device": 11185,
+          "device_type": "DiscreteGpu",
+          "driver": "32.0.15.9186",
+          "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+          "vendor": 4318
+        },
+        "phases": {
+          "blank_idle": {
+            "n": 9,
+            "p50_ms": 0.014752,
+            "p95_ms": 0.017216,
+            "max_ms": 0.017216,
+            "samples": [
+              {
+                "frame": 0,
+                "start_tick": 1796316993725442976,
+                "end_tick": 1796316993725458368,
+                "period_ns": 1.0,
+                "ms": 0.015392
+              },
+              {
+                "frame": 1,
+                "start_tick": 1796316993748657408,
+                "end_tick": 1796316993748672192,
+                "period_ns": 1.0,
+                "ms": 0.014784
+              },
+              {
+                "frame": 2,
+                "start_tick": 1796316993768927168,
+                "end_tick": 1796316993768941312,
+                "period_ns": 1.0,
+                "ms": 0.014144
+              },
+              {
+                "frame": 3,
+                "start_tick": 1796316993799134336,
+                "end_tick": 1796316993799148160,
+                "period_ns": 1.0,
+                "ms": 0.013824
+              },
+              {
+                "frame": 4,
+                "start_tick": 1796316993830373536,
+                "end_tick": 1796316993830388224,
+                "period_ns": 1.0,
+                "ms": 0.014688
+              },
+              {
+                "frame": 5,
+                "start_tick": 1796316993861376064,
+                "end_tick": 1796316993861391360,
+                "period_ns": 1.0,
+                "ms": 0.015296
+              },
+              {
+                "frame": 6,
+                "start_tick": 1796316998206191424,
+                "end_tick": 1796316998206208640,
+                "period_ns": 1.0,
+                "ms": 0.017216
+              },
+              {
+                "frame": 7,
+                "start_tick": 1796316998214401984,
+                "end_tick": 1796316998214415808,
+                "period_ns": 1.0,
+                "ms": 0.013824
+              },
+              {
+                "frame": 8,
+                "start_tick": 1796316998237480896,
+                "end_tick": 1796316998237495648,
+                "period_ns": 1.0,
+                "ms": 0.014752
+              }
+            ]
+          },
+          "loaded_idle": {
+            "n": 2,
+            "p50_ms": 0.02416,
+            "p95_ms": 0.026368,
+            "max_ms": 0.026368,
+            "samples": [
+              {
+                "frame": 9,
+                "start_tick": 1796316998298778400,
+                "end_tick": 1796316998298804768,
+                "period_ns": 1.0,
+                "ms": 0.026368
+              },
+              {
+                "frame": 10,
+                "start_tick": 1796316998330319808,
+                "end_tick": 1796316998330343968,
+                "period_ns": 1.0,
+                "ms": 0.02416
+              }
+            ]
+          },
+          "panel_idle": {
+            "n": 10,
+            "p50_ms": 0.022336,
+            "p95_ms": 0.024576,
+            "max_ms": 0.024576,
+            "samples": [
+              {
+                "frame": 11,
+                "start_tick": 1796317002953561344,
+                "end_tick": 1796317002953583488,
+                "period_ns": 1.0,
+                "ms": 0.022144
+              },
+              {
+                "frame": 12,
+                "start_tick": 1796317002959941568,
+                "end_tick": 1796317002959964352,
+                "period_ns": 1.0,
+                "ms": 0.022784
+              },
+              {
+                "frame": 13,
+                "start_tick": 1796317002986703136,
+                "end_tick": 1796317002986726048,
+                "period_ns": 1.0,
+                "ms": 0.022912
+              },
+              {
+                "frame": 14,
+                "start_tick": 1796317003018104352,
+                "end_tick": 1796317003018127424,
+                "period_ns": 1.0,
+                "ms": 0.023072
+              },
+              {
+                "frame": 15,
+                "start_tick": 1796317003049716000,
+                "end_tick": 1796317003049738080,
+                "period_ns": 1.0,
+                "ms": 0.02208
+              },
+              {
+                "frame": 16,
+                "start_tick": 1796317003080827872,
+                "end_tick": 1796317003080850912,
+                "period_ns": 1.0,
+                "ms": 0.02304
+              },
+              {
+                "frame": 17,
+                "start_tick": 1796317003111691168,
+                "end_tick": 1796317003111713152,
+                "period_ns": 1.0,
+                "ms": 0.021984
+              },
+              {
+                "frame": 18,
+                "start_tick": 1796317007438509216,
+                "end_tick": 1796317007438533792,
+                "period_ns": 1.0,
+                "ms": 0.024576
+              },
+              {
+                "frame": 19,
+                "start_tick": 1796317007443519296,
+                "end_tick": 1796317007443540448,
+                "period_ns": 1.0,
+                "ms": 0.021152
+              },
+              {
+                "frame": 20,
+                "start_tick": 1796317007455422240,
+                "end_tick": 1796317007455444576,
+                "period_ns": 1.0,
+                "ms": 0.022336
+              }
+            ]
+          },
+          "post_commit_idle": {
+            "n": 11,
+            "p50_ms": 0.022144,
+            "p95_ms": 0.024672,
+            "max_ms": 0.024672,
+            "samples": [
+              {
+                "frame": 21,
+                "start_tick": 1796317012080841504,
+                "end_tick": 1796317012080865216,
+                "period_ns": 1.0,
+                "ms": 0.023712
+              },
+              {
+                "frame": 22,
+                "start_tick": 1796317012112529536,
+                "end_tick": 1796317012112551392,
+                "period_ns": 1.0,
+                "ms": 0.021856
+              },
+              {
+                "frame": 23,
+                "start_tick": 1796317013041512512,
+                "end_tick": 1796317013041536480,
+                "period_ns": 1.0,
+                "ms": 0.023968
+              },
+              {
+                "frame": 24,
+                "start_tick": 1796317013047012608,
+                "end_tick": 1796317013047034720,
+                "period_ns": 1.0,
+                "ms": 0.022112
+              },
+              {
+                "frame": 25,
+                "start_tick": 1796317013052635552,
+                "end_tick": 1796317013052657184,
+                "period_ns": 1.0,
+                "ms": 0.021632
+              },
+              {
+                "frame": 26,
+                "start_tick": 1796317013082105568,
+                "end_tick": 1796317013082127072,
+                "period_ns": 1.0,
+                "ms": 0.021504
+              },
+              {
+                "frame": 27,
+                "start_tick": 1796317013113003872,
+                "end_tick": 1796317013113026464,
+                "period_ns": 1.0,
+                "ms": 0.022592
+              },
+              {
+                "frame": 28,
+                "start_tick": 1796317013144184416,
+                "end_tick": 1796317013144206848,
+                "period_ns": 1.0,
+                "ms": 0.022432
+              },
+              {
+                "frame": 29,
+                "start_tick": 1796317016542784512,
+                "end_tick": 1796317016542809184,
+                "period_ns": 1.0,
+                "ms": 0.024672
+              },
+              {
+                "frame": 30,
+                "start_tick": 1796317016548265440,
+                "end_tick": 1796317016548286688,
+                "period_ns": 1.0,
+                "ms": 0.021248
+              },
+              {
+                "frame": 31,
+                "start_tick": 1796317016554387520,
+                "end_tick": 1796317016554409664,
+                "period_ns": 1.0,
+                "ms": 0.022144
+              }
+            ]
+          }
+        },
+        "exe_sha256": "6a03d343740ef5141c881b62682d031997fd9bd3cd3466509cd1cdd9b8ade8b8"
+      }
+    }
+  },
+  "confirmed_static_instances": {
+    "definition": "Frozen authoritative Python Document fixture. Two top-level instances share one mesh definition of 256 quads each; a static bounds anchor keeps the world grid/axes unchanged. 8 repetitions of load, alternated Move on A/B/A, Undo A, Undo B, Redo B; no display or document history simulation in GPU timings. Before uses world-space splices; final reconstructs each placement ACK through the production Viewport method. Per-ack geometry_bytes records geometry writes, placement_bytes records storage matrix writes (including reallocation copies), prepare_ms is CPU time in Gpu::prepare. The fixture is included in the reproduction bundle.",
+    "runs": {
+      "baseline": {
+        "adapter": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "backend": "Dx12",
+        "results": [
+          {
+            "geometry_bytes": 285824,
+            "op": "baseline",
+            "prepare_ms": 1.4726,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_A",
+            "prepare_ms": 0.6385,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_B",
+            "prepare_ms": 0.1766,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_A_again",
+            "prepare_ms": 0.3061,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "undo_A",
+            "prepare_ms": 0.3521,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "undo_B",
+            "prepare_ms": 0.1954,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "redo_B",
+            "prepare_ms": 0.1783,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 285824,
+            "op": "baseline",
+            "prepare_ms": 0.6337,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_A",
+            "prepare_ms": 0.3135,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_B",
+            "prepare_ms": 0.2032,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_A_again",
+            "prepare_ms": 0.174,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "undo_A",
+            "prepare_ms": 0.2033,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "undo_B",
+            "prepare_ms": 0.2156,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "redo_B",
+            "prepare_ms": 0.2333,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 285824,
+            "op": "baseline",
+            "prepare_ms": 0.4954,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_A",
+            "prepare_ms": 0.2717,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_B",
+            "prepare_ms": 0.1865,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_A_again",
+            "prepare_ms": 0.174,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "undo_A",
+            "prepare_ms": 0.1675,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "undo_B",
+            "prepare_ms": 0.1629,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "redo_B",
+            "prepare_ms": 0.1524,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 285824,
+            "op": "baseline",
+            "prepare_ms": 0.6535,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_A",
+            "prepare_ms": 0.2073,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_B",
+            "prepare_ms": 0.2291,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_A_again",
+            "prepare_ms": 0.2014,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "undo_A",
+            "prepare_ms": 0.1544,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "undo_B",
+            "prepare_ms": 0.1592,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "redo_B",
+            "prepare_ms": 0.2335,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 285824,
+            "op": "baseline",
+            "prepare_ms": 0.4331,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_A",
+            "prepare_ms": 0.2065,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_B",
+            "prepare_ms": 0.2172,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_A_again",
+            "prepare_ms": 0.1708,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "undo_A",
+            "prepare_ms": 0.1934,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "undo_B",
+            "prepare_ms": 0.179,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "redo_B",
+            "prepare_ms": 0.2048,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 285824,
+            "op": "baseline",
+            "prepare_ms": 0.4662,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_A",
+            "prepare_ms": 0.2332,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_B",
+            "prepare_ms": 0.2077,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_A_again",
+            "prepare_ms": 0.2046,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "undo_A",
+            "prepare_ms": 0.187,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "undo_B",
+            "prepare_ms": 0.1801,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "redo_B",
+            "prepare_ms": 0.1663,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 285824,
+            "op": "baseline",
+            "prepare_ms": 0.6059,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_A",
+            "prepare_ms": 0.1994,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_B",
+            "prepare_ms": 0.1754,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_A_again",
+            "prepare_ms": 0.2293,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "undo_A",
+            "prepare_ms": 0.2186,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "undo_B",
+            "prepare_ms": 0.1724,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "redo_B",
+            "prepare_ms": 0.2277,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 285824,
+            "op": "baseline",
+            "prepare_ms": 0.5063,
+            "round": 7
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_A",
+            "prepare_ms": 0.2303,
+            "round": 7
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_B",
+            "prepare_ms": 0.2086,
+            "round": 7
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "move_A_again",
+            "prepare_ms": 0.211,
+            "round": 7
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "undo_A",
+            "prepare_ms": 0.1779,
+            "round": 7
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "undo_B",
+            "prepare_ms": 0.1972,
+            "round": 7
+          },
+          {
+            "geometry_bytes": 137216,
+            "op": "redo_B",
+            "prepare_ms": 0.2139,
+            "round": 7
+          }
+        ]
+      },
+      "final": {
+        "adapter": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "backend": "Dx12",
+        "results": [
+          {
+            "geometry_bytes": 285824,
+            "op": "baseline",
+            "placement_bytes": 0,
+            "prepare_ms": 1.1923,
+            "prepare_through_fence_ms": 2.9137,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_A",
+            "placement_bytes": 144,
+            "prepare_ms": 0.2866,
+            "prepare_through_fence_ms": 0.8516,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_B",
+            "placement_bytes": 288,
+            "prepare_ms": 0.3997,
+            "prepare_through_fence_ms": 0.9091,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_A_again",
+            "placement_bytes": 144,
+            "prepare_ms": 0.1651,
+            "prepare_through_fence_ms": 1.7995999999999999,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "undo_A",
+            "placement_bytes": 144,
+            "prepare_ms": 0.2134,
+            "prepare_through_fence_ms": 0.5902000000000001,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "undo_B",
+            "placement_bytes": 0,
+            "prepare_ms": 0.2559,
+            "prepare_through_fence_ms": 0.7019,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "redo_B",
+            "placement_bytes": 144,
+            "prepare_ms": 0.2013,
+            "prepare_through_fence_ms": 0.5238,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 285824,
+            "op": "baseline",
+            "placement_bytes": 0,
+            "prepare_ms": 0.7847,
+            "prepare_through_fence_ms": 1.2826,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_A",
+            "placement_bytes": 144,
+            "prepare_ms": 0.2124,
+            "prepare_through_fence_ms": 0.8057,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_B",
+            "placement_bytes": 288,
+            "prepare_ms": 0.4367,
+            "prepare_through_fence_ms": 0.9681,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_A_again",
+            "placement_bytes": 144,
+            "prepare_ms": 0.2228,
+            "prepare_through_fence_ms": 0.5951,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "undo_A",
+            "placement_bytes": 144,
+            "prepare_ms": 0.1971,
+            "prepare_through_fence_ms": 0.587,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "undo_B",
+            "placement_bytes": 0,
+            "prepare_ms": 0.148,
+            "prepare_through_fence_ms": 0.4451,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "redo_B",
+            "placement_bytes": 144,
+            "prepare_ms": 0.1646,
+            "prepare_through_fence_ms": 0.5117999999999999,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 285824,
+            "op": "baseline",
+            "placement_bytes": 0,
+            "prepare_ms": 0.6712,
+            "prepare_through_fence_ms": 1.0823,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_A",
+            "placement_bytes": 144,
+            "prepare_ms": 0.1576,
+            "prepare_through_fence_ms": 0.4815,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_B",
+            "placement_bytes": 288,
+            "prepare_ms": 0.254,
+            "prepare_through_fence_ms": 0.565,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_A_again",
+            "placement_bytes": 144,
+            "prepare_ms": 0.1694,
+            "prepare_through_fence_ms": 1.1134000000000002,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "undo_A",
+            "placement_bytes": 144,
+            "prepare_ms": 0.2219,
+            "prepare_through_fence_ms": 0.7437,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "undo_B",
+            "placement_bytes": 0,
+            "prepare_ms": 0.2445,
+            "prepare_through_fence_ms": 0.8361,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "redo_B",
+            "placement_bytes": 144,
+            "prepare_ms": 0.2294,
+            "prepare_through_fence_ms": 0.5618,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 285824,
+            "op": "baseline",
+            "placement_bytes": 0,
+            "prepare_ms": 0.4036,
+            "prepare_through_fence_ms": 0.985,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_A",
+            "placement_bytes": 144,
+            "prepare_ms": 0.2306,
+            "prepare_through_fence_ms": 0.7445,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_B",
+            "placement_bytes": 288,
+            "prepare_ms": 0.4483,
+            "prepare_through_fence_ms": 1.0681,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_A_again",
+            "placement_bytes": 144,
+            "prepare_ms": 0.1798,
+            "prepare_through_fence_ms": 0.6752,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "undo_A",
+            "placement_bytes": 144,
+            "prepare_ms": 0.2267,
+            "prepare_through_fence_ms": 0.7274,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "undo_B",
+            "placement_bytes": 0,
+            "prepare_ms": 0.124,
+            "prepare_through_fence_ms": 0.49319999999999997,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "redo_B",
+            "placement_bytes": 144,
+            "prepare_ms": 0.2166,
+            "prepare_through_fence_ms": 0.6462,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 285824,
+            "op": "baseline",
+            "placement_bytes": 0,
+            "prepare_ms": 0.5419,
+            "prepare_through_fence_ms": 1.0425,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_A",
+            "placement_bytes": 144,
+            "prepare_ms": 0.2237,
+            "prepare_through_fence_ms": 0.7773,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_B",
+            "placement_bytes": 288,
+            "prepare_ms": 0.3938,
+            "prepare_through_fence_ms": 0.9025,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_A_again",
+            "placement_bytes": 144,
+            "prepare_ms": 0.2218,
+            "prepare_through_fence_ms": 0.766,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "undo_A",
+            "placement_bytes": 144,
+            "prepare_ms": 0.2661,
+            "prepare_through_fence_ms": 0.7928,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "undo_B",
+            "placement_bytes": 0,
+            "prepare_ms": 0.259,
+            "prepare_through_fence_ms": 0.9464,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "redo_B",
+            "placement_bytes": 144,
+            "prepare_ms": 0.273,
+            "prepare_through_fence_ms": 0.7461,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 285824,
+            "op": "baseline",
+            "placement_bytes": 0,
+            "prepare_ms": 0.4614,
+            "prepare_through_fence_ms": 0.9967000000000001,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_A",
+            "placement_bytes": 144,
+            "prepare_ms": 0.2544,
+            "prepare_through_fence_ms": 0.8543999999999999,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_B",
+            "placement_bytes": 288,
+            "prepare_ms": 0.4126,
+            "prepare_through_fence_ms": 0.9064,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_A_again",
+            "placement_bytes": 144,
+            "prepare_ms": 0.2583,
+            "prepare_through_fence_ms": 0.8362,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "undo_A",
+            "placement_bytes": 144,
+            "prepare_ms": 0.2136,
+            "prepare_through_fence_ms": 0.6879,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "undo_B",
+            "placement_bytes": 0,
+            "prepare_ms": 0.17,
+            "prepare_through_fence_ms": 0.5513,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "redo_B",
+            "placement_bytes": 144,
+            "prepare_ms": 0.2088,
+            "prepare_through_fence_ms": 1.5166,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 285824,
+            "op": "baseline",
+            "placement_bytes": 0,
+            "prepare_ms": 0.5068,
+            "prepare_through_fence_ms": 1.0988,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_A",
+            "placement_bytes": 144,
+            "prepare_ms": 0.108,
+            "prepare_through_fence_ms": 0.4274,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_B",
+            "placement_bytes": 288,
+            "prepare_ms": 0.2558,
+            "prepare_through_fence_ms": 0.592,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_A_again",
+            "placement_bytes": 144,
+            "prepare_ms": 0.1369,
+            "prepare_through_fence_ms": 0.3975,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "undo_A",
+            "placement_bytes": 144,
+            "prepare_ms": 0.2148,
+            "prepare_through_fence_ms": 0.5633,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "undo_B",
+            "placement_bytes": 0,
+            "prepare_ms": 0.2206,
+            "prepare_through_fence_ms": 1.2913,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "redo_B",
+            "placement_bytes": 144,
+            "prepare_ms": 0.2684,
+            "prepare_through_fence_ms": 0.8022,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 285824,
+            "op": "baseline",
+            "placement_bytes": 0,
+            "prepare_ms": 0.4196,
+            "prepare_through_fence_ms": 0.8191,
+            "round": 7
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_A",
+            "placement_bytes": 144,
+            "prepare_ms": 0.1672,
+            "prepare_through_fence_ms": 0.5509,
+            "round": 7
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_B",
+            "placement_bytes": 288,
+            "prepare_ms": 0.4502,
+            "prepare_through_fence_ms": 0.8513000000000001,
+            "round": 7
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "move_A_again",
+            "placement_bytes": 144,
+            "prepare_ms": 0.2383,
+            "prepare_through_fence_ms": 0.6824,
+            "round": 7
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "undo_A",
+            "placement_bytes": 144,
+            "prepare_ms": 0.6847,
+            "prepare_through_fence_ms": 1.5724999999999998,
+            "round": 7
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "undo_B",
+            "placement_bytes": 0,
+            "prepare_ms": 0.1623,
+            "prepare_through_fence_ms": 0.48410000000000003,
+            "round": 7
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "redo_B",
+            "placement_bytes": 144,
+            "prepare_ms": 0.1691,
+            "prepare_through_fence_ms": 0.5093,
+            "round": 7
+          }
+        ]
+      }
+    }
+  },
+  "upload_through_queue_fence": {
+    "definition": "12 repetitions with 4096 objects and the same three world geometries. Before each sample, submit an empty command list and drain the queue. Record monotonic wall clock from Gpu::prepare entry until an empty queue.submit flushes writes and blocking device.poll confirms completion. Includes CPU submission/driver and queue synchronization overhead, excludes fixture construction, rendering passes, presentation and readback. idle measures this floor on unchanged geometry. reset restores original for the next round; edit_all follows edit_one in both builds.",
+    "runs": {
+      "before": {
+        "adapter": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "backend": "Dx12",
+        "results": [
+          {
+            "geometry_bytes": 2206792,
+            "op": "reset",
+            "prepare_ms": 6.5648,
+            "prepare_through_fence_ms": 7.276999999999999,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.076,
+            "prepare_through_fence_ms": 0.3372,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_one",
+            "prepare_ms": 3.3896,
+            "prepare_through_fence_ms": 3.8311,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_all",
+            "prepare_ms": 2.5688999999999997,
+            "prepare_through_fence_ms": 3.185,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "reset",
+            "prepare_ms": 2.5726,
+            "prepare_through_fence_ms": 2.9104,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.0925,
+            "prepare_through_fence_ms": 0.4708,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_one",
+            "prepare_ms": 2.9177999999999997,
+            "prepare_through_fence_ms": 3.7896,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_all",
+            "prepare_ms": 3.1277000000000004,
+            "prepare_through_fence_ms": 3.5069,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "reset",
+            "prepare_ms": 2.8395,
+            "prepare_through_fence_ms": 3.1219,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.060399999999999995,
+            "prepare_through_fence_ms": 0.2876,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_one",
+            "prepare_ms": 2.8259000000000003,
+            "prepare_through_fence_ms": 3.0712,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_all",
+            "prepare_ms": 2.7337,
+            "prepare_through_fence_ms": 2.9787,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "reset",
+            "prepare_ms": 2.7348,
+            "prepare_through_fence_ms": 3.0869,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.054,
+            "prepare_through_fence_ms": 0.2714,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_one",
+            "prepare_ms": 2.7115,
+            "prepare_through_fence_ms": 2.9646999999999997,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_all",
+            "prepare_ms": 2.6835999999999998,
+            "prepare_through_fence_ms": 3.2799,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "reset",
+            "prepare_ms": 3.0461,
+            "prepare_through_fence_ms": 3.4527,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.0589,
+            "prepare_through_fence_ms": 0.3076,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_one",
+            "prepare_ms": 2.9810000000000003,
+            "prepare_through_fence_ms": 3.4187000000000003,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_all",
+            "prepare_ms": 2.9705,
+            "prepare_through_fence_ms": 3.3273,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "reset",
+            "prepare_ms": 2.9169,
+            "prepare_through_fence_ms": 3.2056,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.0547,
+            "prepare_through_fence_ms": 0.423,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_one",
+            "prepare_ms": 2.9404000000000003,
+            "prepare_through_fence_ms": 3.2001999999999997,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_all",
+            "prepare_ms": 2.7848,
+            "prepare_through_fence_ms": 3.0353,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "reset",
+            "prepare_ms": 2.731,
+            "prepare_through_fence_ms": 3.2272999999999996,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.08,
+            "prepare_through_fence_ms": 0.298,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_one",
+            "prepare_ms": 2.6176,
+            "prepare_through_fence_ms": 2.8712,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_all",
+            "prepare_ms": 2.5556,
+            "prepare_through_fence_ms": 2.8152,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "reset",
+            "prepare_ms": 2.5352,
+            "prepare_through_fence_ms": 2.7695,
+            "round": 7
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.058499999999999996,
+            "prepare_through_fence_ms": 0.43770000000000003,
+            "round": 7
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_one",
+            "prepare_ms": 2.6326,
+            "prepare_through_fence_ms": 3.021,
+            "round": 7
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_all",
+            "prepare_ms": 2.6359999999999997,
+            "prepare_through_fence_ms": 2.9326,
+            "round": 7
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "reset",
+            "prepare_ms": 2.8803,
+            "prepare_through_fence_ms": 3.3156000000000003,
+            "round": 8
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.0583,
+            "prepare_through_fence_ms": 0.2897,
+            "round": 8
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_one",
+            "prepare_ms": 2.8211999999999997,
+            "prepare_through_fence_ms": 3.0847,
+            "round": 8
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_all",
+            "prepare_ms": 2.7073,
+            "prepare_through_fence_ms": 2.9598,
+            "round": 8
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "reset",
+            "prepare_ms": 2.6893,
+            "prepare_through_fence_ms": 3.1936,
+            "round": 9
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.0557,
+            "prepare_through_fence_ms": 0.251,
+            "round": 9
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_one",
+            "prepare_ms": 2.6475,
+            "prepare_through_fence_ms": 2.9088,
+            "round": 9
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_all",
+            "prepare_ms": 2.5693,
+            "prepare_through_fence_ms": 2.8154,
+            "round": 9
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "reset",
+            "prepare_ms": 2.5363,
+            "prepare_through_fence_ms": 2.7823,
+            "round": 10
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.045599999999999995,
+            "prepare_through_fence_ms": 0.2491,
+            "round": 10
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_one",
+            "prepare_ms": 2.5875,
+            "prepare_through_fence_ms": 2.8327,
+            "round": 10
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_all",
+            "prepare_ms": 2.5862,
+            "prepare_through_fence_ms": 3.2636000000000003,
+            "round": 10
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "reset",
+            "prepare_ms": 2.7459,
+            "prepare_through_fence_ms": 3.1231,
+            "round": 11
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.0518,
+            "prepare_through_fence_ms": 0.3091,
+            "round": 11
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_one",
+            "prepare_ms": 2.7504,
+            "prepare_through_fence_ms": 3.0139,
+            "round": 11
+          },
+          {
+            "geometry_bytes": 2206792,
+            "op": "edit_all",
+            "prepare_ms": 2.7753,
+            "prepare_through_fence_ms": 3.1322,
+            "round": 11
+          }
+        ]
+      },
+      "final": {
+        "adapter": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        "backend": "Dx12",
+        "results": [
+          {
+            "geometry_bytes": 2206792,
+            "op": "reset",
+            "prepare_ms": 4.414300000000001,
+            "prepare_through_fence_ms": 5.0714999999999995,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.010499999999999999,
+            "prepare_through_fence_ms": 0.09000000000000001,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 796,
+            "op": "edit_one",
+            "prepare_ms": 0.4621,
+            "prepare_through_fence_ms": 0.7353000000000001,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 2195716,
+            "op": "edit_all",
+            "prepare_ms": 0.3043,
+            "prepare_through_fence_ms": 0.5347999999999999,
+            "round": 0
+          },
+          {
+            "geometry_bytes": 2195456,
+            "op": "reset",
+            "prepare_ms": 0.23240000000000002,
+            "prepare_through_fence_ms": 0.4646,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.0033,
+            "prepare_through_fence_ms": 0.0446,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 796,
+            "op": "edit_one",
+            "prepare_ms": 0.2811,
+            "prepare_through_fence_ms": 0.4919,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 2195716,
+            "op": "edit_all",
+            "prepare_ms": 0.21660000000000001,
+            "prepare_through_fence_ms": 0.4445,
+            "round": 1
+          },
+          {
+            "geometry_bytes": 2195456,
+            "op": "reset",
+            "prepare_ms": 0.13899999999999998,
+            "prepare_through_fence_ms": 0.35710000000000003,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.0031999999999999997,
+            "prepare_through_fence_ms": 0.0451,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 796,
+            "op": "edit_one",
+            "prepare_ms": 0.29119999999999996,
+            "prepare_through_fence_ms": 0.5701,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 2195716,
+            "op": "edit_all",
+            "prepare_ms": 0.2767,
+            "prepare_through_fence_ms": 0.522,
+            "round": 2
+          },
+          {
+            "geometry_bytes": 2195456,
+            "op": "reset",
+            "prepare_ms": 0.248,
+            "prepare_through_fence_ms": 0.4994,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.0045000000000000005,
+            "prepare_through_fence_ms": 0.0968,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 796,
+            "op": "edit_one",
+            "prepare_ms": 0.3341,
+            "prepare_through_fence_ms": 0.6133,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 2195716,
+            "op": "edit_all",
+            "prepare_ms": 0.2947,
+            "prepare_through_fence_ms": 0.539,
+            "round": 3
+          },
+          {
+            "geometry_bytes": 2195456,
+            "op": "reset",
+            "prepare_ms": 0.216,
+            "prepare_through_fence_ms": 0.4593,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.0044,
+            "prepare_through_fence_ms": 0.0769,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 796,
+            "op": "edit_one",
+            "prepare_ms": 0.29100000000000004,
+            "prepare_through_fence_ms": 0.5467,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 2195716,
+            "op": "edit_all",
+            "prepare_ms": 0.279,
+            "prepare_through_fence_ms": 0.5771,
+            "round": 4
+          },
+          {
+            "geometry_bytes": 2195456,
+            "op": "reset",
+            "prepare_ms": 0.2128,
+            "prepare_through_fence_ms": 0.4936,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.0039,
+            "prepare_through_fence_ms": 0.043300000000000005,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 796,
+            "op": "edit_one",
+            "prepare_ms": 0.277,
+            "prepare_through_fence_ms": 0.5596000000000001,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 2195716,
+            "op": "edit_all",
+            "prepare_ms": 0.2209,
+            "prepare_through_fence_ms": 0.48000000000000004,
+            "round": 5
+          },
+          {
+            "geometry_bytes": 2195456,
+            "op": "reset",
+            "prepare_ms": 0.1638,
+            "prepare_through_fence_ms": 0.434,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.0038,
+            "prepare_through_fence_ms": 0.058499999999999996,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 796,
+            "op": "edit_one",
+            "prepare_ms": 0.2852,
+            "prepare_through_fence_ms": 0.5342,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 2195716,
+            "op": "edit_all",
+            "prepare_ms": 0.22949999999999998,
+            "prepare_through_fence_ms": 0.4769,
+            "round": 6
+          },
+          {
+            "geometry_bytes": 2195456,
+            "op": "reset",
+            "prepare_ms": 0.1573,
+            "prepare_through_fence_ms": 0.4305,
+            "round": 7
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.0038,
+            "prepare_through_fence_ms": 0.0428,
+            "round": 7
+          },
+          {
+            "geometry_bytes": 796,
+            "op": "edit_one",
+            "prepare_ms": 0.2233,
+            "prepare_through_fence_ms": 0.4765,
+            "round": 7
+          },
+          {
+            "geometry_bytes": 2195716,
+            "op": "edit_all",
+            "prepare_ms": 0.193,
+            "prepare_through_fence_ms": 0.44539999999999996,
+            "round": 7
+          },
+          {
+            "geometry_bytes": 2195456,
+            "op": "reset",
+            "prepare_ms": 0.1623,
+            "prepare_through_fence_ms": 0.4824,
+            "round": 8
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.0038,
+            "prepare_through_fence_ms": 0.0579,
+            "round": 8
+          },
+          {
+            "geometry_bytes": 796,
+            "op": "edit_one",
+            "prepare_ms": 0.3062,
+            "prepare_through_fence_ms": 0.5934,
+            "round": 8
+          },
+          {
+            "geometry_bytes": 2195716,
+            "op": "edit_all",
+            "prepare_ms": 0.2549,
+            "prepare_through_fence_ms": 0.48950000000000005,
+            "round": 8
+          },
+          {
+            "geometry_bytes": 2195456,
+            "op": "reset",
+            "prepare_ms": 0.2041,
+            "prepare_through_fence_ms": 0.457,
+            "round": 9
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.0037,
+            "prepare_through_fence_ms": 0.0416,
+            "round": 9
+          },
+          {
+            "geometry_bytes": 796,
+            "op": "edit_one",
+            "prepare_ms": 0.3382,
+            "prepare_through_fence_ms": 0.6057,
+            "round": 9
+          },
+          {
+            "geometry_bytes": 2195716,
+            "op": "edit_all",
+            "prepare_ms": 0.2216,
+            "prepare_through_fence_ms": 0.4657,
+            "round": 9
+          },
+          {
+            "geometry_bytes": 2195456,
+            "op": "reset",
+            "prepare_ms": 0.17200000000000001,
+            "prepare_through_fence_ms": 0.4551,
+            "round": 10
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.0043,
+            "prepare_through_fence_ms": 0.0666,
+            "round": 10
+          },
+          {
+            "geometry_bytes": 796,
+            "op": "edit_one",
+            "prepare_ms": 0.2676,
+            "prepare_through_fence_ms": 0.5783,
+            "round": 10
+          },
+          {
+            "geometry_bytes": 2195716,
+            "op": "edit_all",
+            "prepare_ms": 0.3151,
+            "prepare_through_fence_ms": 0.5593,
+            "round": 10
+          },
+          {
+            "geometry_bytes": 2195456,
+            "op": "reset",
+            "prepare_ms": 0.2196,
+            "prepare_through_fence_ms": 0.45130000000000003,
+            "round": 11
+          },
+          {
+            "geometry_bytes": 0,
+            "op": "idle",
+            "prepare_ms": 0.0037,
+            "prepare_through_fence_ms": 0.09079999999999999,
+            "round": 11
+          },
+          {
+            "geometry_bytes": 796,
+            "op": "edit_one",
+            "prepare_ms": 0.2969,
+            "prepare_through_fence_ms": 0.6064,
+            "round": 11
+          },
+          {
+            "geometry_bytes": 2195716,
+            "op": "edit_all",
+            "prepare_ms": 0.2336,
+            "prepare_through_fence_ms": 0.504,
+            "round": 11
+          }
+        ]
+      }
+    }
+  }
+}

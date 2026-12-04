@@ -9,9 +9,9 @@ PANEL_ICONS = frozenset(("panel_browser", "panel_ai", "panel_render", "panel_sol
                          "styles", "fog", "shadows", "dimension_style"))
 
 
-def formo_icon(key, light_ink=False, *, brand_ink="#e95419", selected_ink=None):
+def formo_icon(key, light_ink=False, *, brand_ink="#e95419"):
     normal = brand_ink if key == "foldline" else "#faf7f2" if light_ink else "#191817"
-    return glyphs.icon(key, normal, selected_ink or ("#923706" if light_ink else "#cc4108"))
+    return glyphs.icon(key, normal)
 
 
 @lru_cache(maxsize=2)

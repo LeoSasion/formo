@@ -18,9 +18,8 @@ import math
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QVector3D
 
-from core.edits import build_add_edges
+from core.edits import build_rectangle
 from core.i18n import tr
-from core.history import AddFaceCommand
 from tools.base import (PLANE_LOCK_KEYS, PLANE_LOCK_NAMES, face_the_plane,
                         PlaneLock, Tool, ToolContext, retype_open)
 from core.units import fmt_pair
@@ -447,17 +446,7 @@ class RectangleTool(PlaneLock, Tool):
         else:
             u, v = self._axes()
         corners = face_the_plane(corners, QVector3D.crossProduct(u, v))
-        segments = [(corners[i], corners[(i + 1) % 4]) for i in range(4)]
-        # The rectangle owns its face explicitly (the loop spans corner to
-        # corner regardless of how its edges get subdivided by crossings), so
-        # let the edge builder handle splitting/welding but not auto-facing.
-        cmd = build_add_edges(
-            viewport.scene,
-            segments,
-            detect_faces=False,
-            extra=[AddFaceCommand(list(corners))],
-            plane_rebuild=True,     # on a populated plane (#538)
-        )
+        cmd, _face = build_rectangle(viewport.scene, corners)
         viewport.history.execute(cmd)
         if last is not None and viewport.history.undo_stack \
                 and viewport.history.undo_stack[-1] is cmd:

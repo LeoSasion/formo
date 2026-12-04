@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QStyle,
                                QStyleOptionTab, QTabBar, QToolButton, QWidget)
 
 from core.i18n import tr
+from views.documents import TabSelectionExtension
 
 #: A project shows its scenes as tabs unless its tab's menu turned them off.
 SCENE_TABS_DEFAULT = True
@@ -62,8 +63,7 @@ class SceneTabBar(QTabBar):
         self.setUsesScrollButtons(True)
         self.setElideMode(Qt.ElideRight)
         self.views: list = []
-        self.underline_color = None
-        self.underline_px = self.LINE_PX
+        self._selection_extension = TabSelectionExtension()
         #: The button of the press that ``tabBarClicked`` follows: Qt sends
         #: that signal for any button, and a right-click showed the scene.
         self.pressed_button = Qt.LeftButton
@@ -109,6 +109,7 @@ class SceneTabBar(QTabBar):
 
     def hideEvent(self, ev) -> None:  # noqa: N802 — Qt override
         self._held = self._moved = None
+        self._selection_extension.hide()
         super().hideEvent(ev)
         if self._waiting is not None:
             waiting, self._waiting = self._waiting, None
@@ -189,7 +190,7 @@ class SceneTabBar(QTabBar):
     def underline_rect(self):
         """Where the accent line goes (None with no scene marked)."""
         i = self.currentIndex()
-        if i < 0 or not self.tabText(i):
+        if self._selection_extension.command_bar is not None or i < 0 or not self.tabText(i):
             return None
         opt = QStyleOptionTab()
         self.initStyleOption(opt, i)
@@ -199,17 +200,23 @@ class SceneTabBar(QTabBar):
         width = min(self.fontMetrics().horizontalAdvance(opt.text),
                     text.width())
         tab = self.tabRect(i)
-        y = tab.bottom() - self.LINE_GAP - self.underline_px + 1
-        return QRect(text.center().x() - width // 2, y, width, self.underline_px)
+        y = tab.bottom() - self.LINE_GAP - self.LINE_PX + 1
+        return QRect(text.center().x() - width // 2, y, width, self.LINE_PX)
+
+    def set_formo_selection(self, command_bar) -> None:
+        self._selection_extension.set_command_bar(self, command_bar)
 
     def paintEvent(self, ev) -> None:  # noqa: N802 — Qt override
         super().paintEvent(ev)
+        if self._selection_extension.command_bar is not None:
+            self._selection_extension.sync(self)
+            return
         rect = self.underline_rect()
         if rect is None:
             return
         from views.theme import accent_color
         p = QPainter(self)
-        p.fillRect(rect, self.underline_color or accent_color())
+        p.fillRect(rect, accent_color())
         p.end()
 
 
