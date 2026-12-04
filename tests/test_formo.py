@@ -452,8 +452,13 @@ def test_optional_charcoal_theme_round_trip(workspace):
         theme.apply_theme(app, previous)
 
 
-def test_theme_switch_uses_one_workspace_layout(workspace):
-    from views import theme
+def test_theme_switch_uses_one_workspace_layout(workspace, monkeypatch):
+    from views import formo, theme
+
+    # Exercise a caption wider than the rail's minimum with any default font.
+    translate = formo.tr
+    monkeypatch.setattr(formo, "tr", lambda text: (
+        "Rectangular surface" if text == "Rectangle" else translate(text)))
 
     app = QApplication.instance()
     previous = theme.saved_theme()

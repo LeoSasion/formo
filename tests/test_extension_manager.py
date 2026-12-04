@@ -58,9 +58,9 @@ def _stub_catalog(monkeypatch, module, extensions, reviewed=None):
     monkeypatch.setattr(module, "load_cached_catalog", lambda: snapshot)
     monkeypatch.setattr(module, "refresh_catalog", lambda: snapshot)
     monkeypatch.setattr(module, "load_extension_sources", lambda: [])
-    # Run the in-memory catalog on the next Qt event turn. The UI still
-    # receives the queued completion without depending on the global pool.
-    queue = SimpleNamespace(start=lambda task: QTimer.singleShot(0, task.run))
+    # Run the in-memory work immediately. The dialog still gets its queued
+    # completion, independently of Qt scheduling a timer for the fake pool.
+    queue = SimpleNamespace(start=lambda task: task.run())
     monkeypatch.setattr(module, "QThreadPool",
                         SimpleNamespace(globalInstance=lambda: queue))
     if hasattr(module, "bundled_extensions"):

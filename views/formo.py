@@ -183,7 +183,7 @@ class FormoWorkspace:
         self.rail.setIconSize(QSize(25, 25))
         self.rail.setStyleSheet(
             "QToolBar {padding:5px 3px; spacing:3px; border-right:1px solid palette(midlight);}"
-            "QToolButton {min-width:64px; min-height:50px; padding:2px; font-size:13px;}")
+            "QToolButton {min-height:50px; padding:2px; font-size:13px;}")
         self.rail_lead = QWidget()
         self.rail_lead_action = self.rail.addWidget(self.rail_lead)
         for key, name in (("select","Select"), ("line","Line"), ("rectangle","Rectangle"),
@@ -318,7 +318,7 @@ class FormoWorkspace:
         tool_selection = f"QToolButton:checked {{{selected}}}"
         self.rail.setStyleSheet(self._base_rail + (
             "QToolBar {padding:25px 12px 6px; spacing:1px;}"
-            f"QToolButton {{min-width:98px; min-height:{height - pad - 8}px;"
+            f"QToolButton {{min-height:{height - pad - 8}px;"
             f"padding:{pad // 2}px 0 1px; font-size:20px; font-weight:500;"
             f"border:1px solid transparent; {selection_border}}}"
             f'QToolButton[drawingTool="true"] {{min-height:{height - pad - 4}px;'
@@ -334,9 +334,11 @@ class FormoWorkspace:
             rail_px, command_px = default_rail_px, 36 if self.active else 22
         self.rail.setIconSize(QSize(rail_px, rail_px))
         self.command_tools.setIconSize(QSize(command_px, command_px))
-        # Use one width for the rail's tools, allowing room for translated captions.
+        # Qt reapplies stylesheet widths when changing the palette. Let the
+        # widgets own their shared width so longer captions still fit afterwards.
         rail_buttons = [btn for btn in self._tool_buttons if btn.parentWidget() is self.rail]
-        rail_button_width = max(btn.sizeHint().width() for btn in rail_buttons)
+        rail_minimum = 107 if self.active else 70
+        rail_button_width = max(rail_minimum, *(btn.sizeHint().width() for btn in rail_buttons))
         for btn in rail_buttons:
             btn.setFixedWidth(rail_button_width)
         if previous is not None and previous[:4] == metrics[:4]:
