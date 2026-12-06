@@ -1,4 +1,4 @@
-use super::{Bounds, DrawBuffer, Geometry, Mat4, TransformPreview, Uniform, Vec3, Vertex, wgpu};
+use super::{Bounds, FaceBuffers, Geometry, Mat4, TransformPreview, Uniform, Vec3, Vertex, wgpu};
 use std::sync::Arc;
 
 const SIZE: u32 = 1024;
@@ -17,7 +17,7 @@ pub(super) struct Shadows {
         [[f32; 4]; 4],
         [f32; 4],
     )>,
-    caster_buffer: Option<DrawBuffer>,
+    caster_buffer: FaceBuffers,
     caster_vertices: Vec<Vertex>,
 }
 
@@ -92,7 +92,7 @@ impl Shadows {
             camera_layout: camera.clone(),
             shader: shader.clone(),
             prepared: None,
-            caster_buffer: None,
+            caster_buffer: FaceBuffers::default(),
             caster_vertices: Vec::new(),
         }
     }
@@ -137,7 +137,7 @@ impl Shadows {
 
     pub fn clear_geometry(&mut self) {
         self.prepared = None;
-        self.caster_buffer = None;
+        self.caster_buffer = FaceBuffers::default();
         self.caster_vertices = Vec::new();
     }
 
@@ -164,7 +164,7 @@ impl Shadows {
         {
             camera.light_transform = *matrix;
             camera.shadow_ground = *ground;
-            return self.caster_buffer.as_ref().map(|_| ());
+            return (!self.caster_buffer.is_empty()).then_some(());
         }
         let sun = Vec3::from_array(direction)
             .try_normalize()
@@ -192,8 +192,7 @@ impl Shadows {
                 .flatten()
                 .copied()
                 .collect();
-            DrawBuffer::update(
-                &mut self.caster_buffer,
+            self.caster_buffer.set(
                 device,
                 queue,
                 &self.caster_vertices,
@@ -208,7 +207,7 @@ impl Shadows {
             camera.light_transform,
             camera.shadow_ground,
         ));
-        let casters = self.caster_buffer.as_ref()?;
+        let casters = (!self.caster_buffer.is_empty()).then_some(&self.caster_buffer)?;
         let pipeline = self
             .pipeline
             .get_or_insert_with(|| Self::caster_pipeline(device, &self.camera_layout, &self.shader));
@@ -234,11 +233,12 @@ impl Shadows {
             casters.draw_range(
                 &mut pass,
                 0..casters.len,
-                if preview.is_some_and(|p| p.copy) {
+                0..if preview.is_some_and(|p| p.copy) {
                     2
                 } else {
                     1
                 },
+                &mut None,
             );
         }
         queue.submit([encoder.finish()]);

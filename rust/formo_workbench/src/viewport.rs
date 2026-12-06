@@ -4484,6 +4484,107 @@ impl DrawBuffer {
     }
 }
 
+#[derive(Default)]
+struct FaceBuffers {
+    pages: Vec<Option<DrawBuffer>>,
+    page_vertices: usize,
+    len: u32,
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_FACE_PAGE_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
+    static TEST_USED_FACE_PAGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static TEST_FACE_DRAW_COUNTS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+impl FaceBuffers {
+    fn set(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        previous: &[Vertex],
+        current: &[Vertex],
+    ) {
+        let limit = device.limits().max_buffer_size;
+        #[cfg(test)]
+        let limit = TEST_FACE_PAGE_BYTES.with(|max| limit.min(max.get()));
+        let per_triangle = 3 * std::mem::size_of::<Vertex>();
+        let per_page = (limit / per_triangle as u64).min(u32::MAX as u64 / 3) as usize * 3;
+        assert!(per_page >= 3 && current.len() % 3 == 0);
+        let previous = if self.page_vertices == per_page {
+            previous
+        } else {
+            self.pages.clear();
+            &[]
+        };
+        self.page_vertices = per_page;
+        self.len = u32::try_from(current.len()).expect("flat face vertex count");
+        self.pages.resize_with(current.len().div_ceil(per_page), || None);
+        #[cfg(test)]
+        TEST_USED_FACE_PAGES.with(|observed| observed.set(observed.get().max(self.pages.len())));
+        for (i, (target, values)) in self.pages.iter_mut().zip(current.chunks(per_page)).enumerate() {
+            let begin = (i * per_page).min(previous.len());
+            let end = (begin + per_page).min(previous.len());
+            DrawBuffer::update(target, device, queue, &previous[begin..end], values);
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    // The caller tracks slot 0 only across consecutive draws of this buffer in this pass.
+    fn draw_range(
+        &self,
+        render: &mut wgpu::RenderPass<'_>,
+        range: std::ops::Range<u32>,
+        instances: std::ops::Range<u32>,
+        bound_page: &mut Option<u32>,
+    ) {
+        if range.is_empty() {
+            return;
+        }
+        #[cfg(test)]
+        TEST_FACE_DRAW_COUNTS.with(|counts| {
+            let (ranges, bindings) = counts.get();
+            counts.set((ranges + 1, bindings));
+        });
+        debug_assert!(range.end <= self.len && range.start % 3 == 0 && range.end % 3 == 0);
+        let per_page = self.page_vertices as u32;
+        let first = range.start / per_page;
+        let last = (range.end - 1) / per_page;
+        let mut draw_page = |index, instances| {
+            let page = self.pages[index as usize].as_ref().unwrap();
+            let base = index * per_page;
+            if *bound_page != Some(index) {
+                render.set_vertex_buffer(0, page.buffer.slice(..));
+                *bound_page = Some(index);
+                #[cfg(test)]
+                TEST_FACE_DRAW_COUNTS.with(|counts| {
+                    let (ranges, bindings) = counts.get();
+                    counts.set((ranges, bindings + 1));
+                });
+            }
+            render.draw(
+                range.start.saturating_sub(base)..(range.end - base).min(page.len),
+                instances,
+            );
+        };
+        if first == last {
+            draw_page(first, instances);
+            return;
+        }
+        // Match the single-buffer primitive order: one complete instance before
+        // the next, including when a batch crosses page boundaries.
+        for instance in instances {
+            for index in first..=last {
+                draw_page(index, instance..instance + 1);
+            }
+        }
+    }
+}
+
 struct ModelPipelines {
     shader: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,

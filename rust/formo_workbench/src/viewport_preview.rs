@@ -199,6 +199,103 @@ pub(super) fn bind_camera(
 mod tests {
     use super::*;
 
+    #[test]
+    #[ignore = "requires an exclusive WGPU adapter"]
+    fn face_pages_preserve_capture_bytes() {
+        use crate::viewport::{
+            TEST_FACE_DRAW_COUNTS, TEST_FACE_PAGE_BYTES, TEST_USED_FACE_PAGES, Vertex,
+        };
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        println!("FORMO_FACE_PAGE_ADAPTER {:?}", adapter.get_info());
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let pose = HomeCamera {
+            target: [0.; 3],
+            distance: 6.,
+            yaw: -std::f32::consts::FRAC_PI_2,
+            pitch: 0.5,
+            fov_deg: 37.,
+            perspective: false,
+            roll_deg: 0.,
+            frame_aspect: None,
+            lens: Default::default(),
+        };
+        let style: AppearanceRender = serde_json::from_str(
+            r#"{
+            "face_mode":"textures","edges":true,"profiles":false,"edge_color":[0,0,0],
+            "front_color":[1,1,1],"back_color":[1,1,1],"background":[1,1,1],
+            "ground_grid":false,"axes":false,"sky":false,"sky_color":[1,1,1],
+            "ground":false,"ground_color":[1,1,1],"xray":false,"xray_opacity":60,
+            "material_transparency":true,"fog_enabled":false,"fog_start":0,"fog_end":1,
+            "fog_color":[1,1,1],"shadow_vector":[0.6,0.5,0.7],"shadow_darkness":0.35
+            }"#,
+        )
+        .unwrap();
+        let mut saved = Vec::new();
+        for (case, xray, shadow, copy) in [
+            ("opaque_and_translucent", false, false, false),
+            ("xray", true, false, false),
+            ("shadow", false, true, false),
+            ("copy_preview_and_shadow", false, true, true),
+            ("xray_copy_preview", true, false, true),
+        ] {
+            let mut scene = model();
+            scene.appearance = Some(AppearanceRender {
+                xray,
+                shadow_vector: style.shadow_vector.filter(|_| shadow),
+                ..style
+            });
+            let source = CaptureSource::saved(scene, pose, Default::default());
+            let frame = |limit| {
+                TEST_FACE_PAGE_BYTES.set(limit);
+                TEST_USED_FACE_PAGES.set(0);
+                TEST_FACE_DRAW_COUNTS.set((0, 0));
+                let mut target = CaptureTarget::new(device.clone(), queue.clone());
+                if copy {
+                    target.preview = Some(TransformPreview {
+                        ids: vec!["panel".to_owned(), "glass".to_owned()].into(),
+                        matrix: Mat4::from_translation(Vec3::new(-0.6, 0.2, 0.20)),
+                        copy: true,
+                    });
+                }
+                let (tx, rx) = std::sync::mpsc::channel();
+                let size = [256, 192];
+                target.render(&source, size, size, true, move |f| tx.send(f).unwrap());
+                let image = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap().unwrap();
+                (
+                    image.rgba,
+                    TEST_USED_FACE_PAGES.get(),
+                    TEST_FACE_DRAW_COUNTS.get(),
+                )
+            };
+            let (reference, normal_pages, (normal_ranges, normal_bindings)) = frame(u64::MAX);
+            let (paged, forced_pages, (forced_ranges, forced_bindings)) =
+                frame((3 * std::mem::size_of::<Vertex>()) as u64);
+            TEST_FACE_PAGE_BYTES.set(u64::MAX);
+            assert_eq!(normal_pages, 1);
+            assert!(forced_pages >= 2, "{case}: paging was not used");
+            assert!(reference.chunks_exact(4).filter(|p| p[3] != 0).count() > 100);
+            let difference = reference.chunks_exact(4).zip(paged.chunks_exact(4))
+                .filter(|(normal, paged)| normal != paged).count();
+            println!("FORMO_FACE_PAGE_PIXELS case={case} paged={forced_pages} changed={difference}");
+            assert_eq!(difference, 0, "{case}");
+            if xray && copy {
+                assert!(normal_ranges > 1, "the copy must draw multiple sorted ranges");
+                assert_eq!(normal_bindings, 1, "same-page ranges must reuse the binding");
+                assert_eq!(forced_ranges, normal_ranges);
+                assert!(forced_bindings > 1, "the paged copy must switch pages");
+                println!(
+                    "FORMO_FACE_PAGE_BINDINGS ranges={normal_ranges} single={normal_bindings} paged={forced_bindings}"
+                );
+            }
+            saved.push(reference);
+        }
+        assert_ne!(saved[0], saved[1], "X-ray must change the capture");
+        assert_ne!(saved[0], saved[2], "shadows must change the capture");
+        assert_ne!(saved[2], saved[3], "copy preview must change the capture");
+    }
+
     fn model() -> RenderScene {
         let mut scene = RenderScene::default();
         for (id, x, color) in [
