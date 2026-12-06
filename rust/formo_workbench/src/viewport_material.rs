@@ -8,7 +8,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use png::{ColorType, Decoder, Transformations};
 
 use std::sync::Arc;
-use super::{BackMaterial, DrawBuffer, Geometry, Mat4, SurfaceAlpha, Vec3, Vertex, shared_faces::SharedFaceDraw, wgpu};
+use super::{BackMaterial, FaceBuffers, Geometry, Mat4, SurfaceAlpha, Vec3, Vertex, shared_faces::SharedFaceDraw, wgpu};
 
 #[derive(Clone, serde::Deserialize)]
 pub(super) struct SurfaceAsset {
@@ -59,7 +59,7 @@ pub(super) fn decode_display_png(
 
 #[derive(Default)]
 struct Batches {
-    buffer: Option<DrawBuffer>,
+    buffer: FaceBuffers,
     ranges: Vec<(Option<String>, Range<u32>)>,
     vertices: Vec<Vertex>,
 }
@@ -85,12 +85,12 @@ impl Batches {
                 self.ranges.push((texture.map(str::to_owned), start..end));
             }
         }
-        DrawBuffer::update(&mut self.buffer, device, queue, &self.vertices, &all);
+        self.buffer.set(device, queue, &self.vertices, &all);
         self.vertices = all;
     }
 
     fn draw(&self, render: &mut wgpu::RenderPass<'_>, materials: &SurfaceDraws, copies: u32) {
-        if let Some(buffer) = &self.buffer {
+        if !self.buffer.is_empty() {
             for (texture, range) in &self.ranges {
                 let bind = texture
                     .as_ref()
@@ -98,7 +98,7 @@ impl Batches {
                     .or(materials.white.as_ref())
                     .expect("default texture uploaded");
                 render.set_bind_group(1, bind, &[]);
-                buffer.draw_range(render, range.clone(), copies);
+                self.buffer.draw_range(render, range.clone(), 0..copies);
             }
         }
     }
@@ -256,14 +256,14 @@ impl SurfaceDraws {
         self.shared_opaque = shared;
         if geometry.simple_opaque && alpha != SurfaceAlpha::Xray {
             if self.shared_opaque.is_some() {
-                self.opaque.buffer = None;
+                self.opaque.buffer = FaceBuffers::default();
             } else {
                 // These vertices are already in draw order; the confirmed Geometry
                 // owns the comparison data and no extra CPU batch is needed.
                 let old = previous
                     .filter(|_| self.direct_opaque)
                     .map_or(&[][..], |g| g.faces.as_slice());
-                DrawBuffer::update(&mut self.opaque.buffer, device, queue, old, &geometry.faces);
+                self.opaque.buffer.set(device, queue, old, &geometry.faces);
             }
             if !self.direct_opaque {
                 self.translucent = Batches::default();
@@ -488,7 +488,7 @@ impl SurfaceDraws {
     }
 
     pub fn has_opaque_batches(&self) -> bool {
-        self.has_shared_faces() || (self.opaque.buffer.is_some() && !self.opaque.ranges.is_empty())
+        self.has_shared_faces() || (!self.opaque.buffer.is_empty() && !self.opaque.ranges.is_empty())
     }
 
     #[cfg(test)]
@@ -506,15 +506,14 @@ impl SurfaceDraws {
     }
 
     pub fn has_translucent_batches(&self) -> bool {
-        self.translucent.buffer.is_some()
+        !self.translucent.buffer.is_empty()
             && (!self.translucent.ranges.is_empty() || !self.preview_ranges.is_empty())
     }
 
     pub fn draw_translucent(&self, render: &mut wgpu::RenderPass<'_>, copies: u32) {
         if self.preview_ranges.is_empty() {
             self.translucent.draw(render, self, copies);
-        } else if let Some(buffer) = &self.translucent.buffer {
-            render.set_vertex_buffer(0, buffer.buffer.slice(..));
+        } else if !self.translucent.buffer.is_empty() {
             for (texture, range, instance) in &self.preview_ranges {
                 let bind = texture
                     .as_ref()
@@ -522,7 +521,7 @@ impl SurfaceDraws {
                     .or(self.white.as_ref())
                     .unwrap();
                 render.set_bind_group(1, bind, &[]);
-                render.draw(range.clone(), *instance..*instance + 1);
+                self.translucent.buffer.draw_range(render, range.clone(), *instance..*instance + 1);
             }
         }
     }
