@@ -238,6 +238,7 @@ impl Shadows {
                 } else {
                     1
                 },
+                &mut None,
             );
         }
         queue.submit([encoder.finish()]);

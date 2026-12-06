@@ -202,11 +202,10 @@ mod tests {
     #[test]
     #[ignore = "requires an exclusive WGPU adapter"]
     fn face_pages_preserve_capture_bytes() {
-        use crate::viewport::{TEST_FACE_PAGE_BYTES, TEST_USED_FACE_PAGES, Vertex};
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN,
-            ..Default::default()
-        });
+        use crate::viewport::{
+            TEST_FACE_DRAW_COUNTS, TEST_FACE_PAGE_BYTES, TEST_USED_FACE_PAGES, Vertex,
+        };
+        let instance = wgpu::Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
         println!("FORMO_FACE_PAGE_ADAPTER {:?}", adapter.get_info());
         let (device, queue) =
@@ -251,6 +250,7 @@ mod tests {
             let frame = |limit| {
                 TEST_FACE_PAGE_BYTES.set(limit);
                 TEST_USED_FACE_PAGES.set(0);
+                TEST_FACE_DRAW_COUNTS.set((0, 0));
                 let mut target = CaptureTarget::new(device.clone(), queue.clone());
                 if copy {
                     target.preview = Some(TransformPreview {
@@ -263,10 +263,15 @@ mod tests {
                 let size = [256, 192];
                 target.render(&source, size, size, true, move |f| tx.send(f).unwrap());
                 let image = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap().unwrap();
-                (image.rgba, TEST_USED_FACE_PAGES.get())
+                (
+                    image.rgba,
+                    TEST_USED_FACE_PAGES.get(),
+                    TEST_FACE_DRAW_COUNTS.get(),
+                )
             };
-            let (reference, normal_pages) = frame(u64::MAX);
-            let (paged, forced_pages) = frame((3 * std::mem::size_of::<Vertex>()) as u64);
+            let (reference, normal_pages, (normal_ranges, normal_bindings)) = frame(u64::MAX);
+            let (paged, forced_pages, (forced_ranges, forced_bindings)) =
+                frame((3 * std::mem::size_of::<Vertex>()) as u64);
             TEST_FACE_PAGE_BYTES.set(u64::MAX);
             assert_eq!(normal_pages, 1);
             assert!(forced_pages >= 2, "{case}: paging was not used");
@@ -275,6 +280,15 @@ mod tests {
                 .filter(|(normal, paged)| normal != paged).count();
             println!("FORMO_FACE_PAGE_PIXELS case={case} paged={forced_pages} changed={difference}");
             assert_eq!(difference, 0, "{case}");
+            if xray && copy {
+                assert!(normal_ranges > 1, "the copy must draw multiple sorted ranges");
+                assert_eq!(normal_bindings, 1, "same-page ranges must reuse the binding");
+                assert_eq!(forced_ranges, normal_ranges);
+                assert!(forced_bindings > 1, "the paged copy must switch pages");
+                println!(
+                    "FORMO_FACE_PAGE_BINDINGS ranges={normal_ranges} single={normal_bindings} paged={forced_bindings}"
+                );
+            }
             saved.push(reference);
         }
         assert_ne!(saved[0], saved[1], "X-ray must change the capture");

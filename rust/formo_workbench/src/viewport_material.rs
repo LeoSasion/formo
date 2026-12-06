@@ -91,6 +91,7 @@ impl Batches {
 
     fn draw(&self, render: &mut wgpu::RenderPass<'_>, materials: &SurfaceDraws, copies: u32) {
         if !self.buffer.is_empty() {
+            let mut bound_page = None;
             for (texture, range) in &self.ranges {
                 let bind = texture
                     .as_ref()
@@ -98,7 +99,8 @@ impl Batches {
                     .or(materials.white.as_ref())
                     .expect("default texture uploaded");
                 render.set_bind_group(1, bind, &[]);
-                self.buffer.draw_range(render, range.clone(), 0..copies);
+                self.buffer
+                    .draw_range(render, range.clone(), 0..copies, &mut bound_page);
             }
         }
     }
@@ -514,6 +516,7 @@ impl SurfaceDraws {
         if self.preview_ranges.is_empty() {
             self.translucent.draw(render, self, copies);
         } else if !self.translucent.buffer.is_empty() {
+            let mut bound_page = None;
             for (texture, range, instance) in &self.preview_ranges {
                 let bind = texture
                     .as_ref()
@@ -521,7 +524,12 @@ impl SurfaceDraws {
                     .or(self.white.as_ref())
                     .unwrap();
                 render.set_bind_group(1, bind, &[]);
-                self.translucent.buffer.draw_range(render, range.clone(), *instance..*instance + 1);
+                self.translucent.buffer.draw_range(
+                    render,
+                    range.clone(),
+                    *instance..*instance + 1,
+                    &mut bound_page,
+                );
             }
         }
     }
