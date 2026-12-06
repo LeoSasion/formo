@@ -4187,7 +4187,8 @@ def collapse_collinear(mesh) -> None:
 
 
 def run_stitch(mesh, seedkeys: set, new_faces: Optional[set] = None,
-               coplanar_merge: bool = True, dedupe: bool = True) -> None:
+               coplanar_merge: bool = True, dedupe: bool = True, *,
+               pushpull_sweep=None) -> None:
     """Three-phase watertight cleanup (no undo bookkeeping — the caller snapshots).
     See :class:`StitchSolidCommand` for the rationale of each phase.
 
@@ -4248,6 +4249,10 @@ def run_stitch(mesh, seedkeys: set, new_faces: Optional[set] = None,
     collapse_collinear(mesh)
     if not coplanar_merge:
         return
+    protected = ()
+    if pushpull_sweep is not None:
+        from core._native import native
+        protected = native.pushpull_protected_risers(mesh, new_faces, *pushpull_sweep)
     # Phase 3 — coplanar-merge, seeded to the operation. Fuses the whole coplanar
     # component (every shared edge, any number of faces) at once, but only when it
     # includes a face this operation created (so user diagonals survive).
@@ -4268,7 +4273,7 @@ def run_stitch(mesh, seedkeys: set, new_faces: Optional[set] = None,
         for f0 in list(mesh.faces):
             if f0 in done or f0 not in alive:
                 continue
-            comp = _coplanar_component(mesh, f0, seedkeys, ncache, scache)
+            comp = _coplanar_component(mesh, f0, seedkeys, ncache, scache, protected)
             done.add(f0)
             if len(comp) < 2:
                 continue
@@ -4278,6 +4283,9 @@ def run_stitch(mesh, seedkeys: set, new_faces: Optional[set] = None,
             key = frozenset(comp)
             if key in failed:
                 continue                 # found again from another face
+            if protected and native.pushpull_region_crosses_fold(mesh, comp, protected):
+                failed.add(key)
+                continue
             region = mesh.dissolve_coplanar_region(comp)
             if region is None:
                 failed.add(key)
@@ -4298,7 +4306,7 @@ def run_stitch(mesh, seedkeys: set, new_faces: Optional[set] = None,
 
 def _coplanar_component(mesh, f0, seedkeys: set,
                         ncache: Optional[dict] = None,
-                        scache: Optional[dict] = None) -> set:
+                        scache: Optional[dict] = None, protected=()) -> set:
     """Maximal set of coplanar, edge-connected faces that touch the operation's
     seed. Whether the component is actually merged is gated separately on it
     containing a face the operation created (see ``run_stitch``).
@@ -4345,7 +4353,7 @@ def _coplanar_component(mesh, f0, seedkeys: set,
         for loop in (f.loop, *f.hole_loops):
             for a, b in zip(loop, loop[1:] + loop[:1]):
                 e = mesh.find_edge(a, b)
-                if e is None:
+                if e is None or e in protected:
                     continue
                 if any(abs(QVector3D.dotProduct(n0, nrm(h))) < 0.999
                        for h in e.faces):

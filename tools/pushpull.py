@@ -3389,7 +3389,9 @@ class PushPullTool(Tool):
         # (shared wall) from "drop both" (emptied region).
         run_stitch(scene.mesh, seedkeys, new_faces,
                    coplanar_merge=not solid and not self._keep_base,
-                   dedupe=not solid)
+                   dedupe=not solid,
+                   pushpull_sweep=(face, commands, self._cap_cmd)
+                   if through is None and not attached_any else None)
         if solid:
             self._rebuild_planes_fixpoint(scene.mesh, set(new_faces), seedkeys,
                                           keep_mode=self._keep_base,
