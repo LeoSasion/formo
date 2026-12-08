@@ -53,8 +53,7 @@ fn strip_vertex(index: u32) -> u32 {
     return select(min(index, 3u), max(index, 6u) - 6u, index >= 5u);
 }
 
-@vertex fn vs_stroke(input_edge: ModelEdge, @builtin(vertex_index) i: u32,
-                     @builtin(instance_index) stroke: u32) -> StrokeFragment {
+fn project_stroke(input_edge: ModelEdge, i: u32, stroke: u32) -> StrokeFragment {
     let index = strip_vertex(i);
     var edge = input_edge;
     let slot = placement_slot(edge.object_id);
@@ -163,6 +162,26 @@ fn strip_vertex(index: u32) -> u32 {
         slopes, edge_ink(edge.object_id, edge.flags), select(wa, wb, at_end));
 }
 
+@vertex fn vs_stroke(input_edge: ModelEdge, @builtin(vertex_index) i: u32,
+                     @builtin(instance_index) stroke: u32) -> StrokeFragment {
+    return project_stroke(input_edge, i, stroke);
+}
+
+struct EqualStroke {
+    @builtin(position) position: vec4<f32>,
+    @location(0) @interpolate(linear) pixel: vec2<f32>,
+    @location(1) @interpolate(flat) length: f32,
+    @location(2) @interpolate(flat) slopes: vec4<f32>,
+    @location(3) @interpolate(flat) rgb: vec3<f32>,
+    @location(4) world: vec3<f32>,
+};
+
+@vertex fn vs_stroke_equal(input_edge: ModelEdge, @builtin(vertex_index) i: u32,
+                           @builtin(instance_index) stroke: u32) -> EqualStroke {
+    let s = project_stroke(input_edge, i, stroke);
+    return EqualStroke(s.position, s.pixel, s.widths_length_cap.z, s.slopes, s.rgb, s.world);
+}
+
 struct EdgeColor {
     @location(0) color: vec4<f32>,
     @builtin(frag_depth) depth: f32,
@@ -208,6 +227,39 @@ fn stroke_color(fragment: StrokeFragment) -> EdgeColor {
     let bias = min(max(0.0, -min(adjacent.x, adjacent.y)) + margin, 0.005) + 0.000003;
     let rgb = mix(fragment.rgb, camera.fog.rgb, fog_strength(fragment.world));
     return EdgeColor(vec4<f32>(rgb, coverage), max(0.0, fragment.position.z - bias));
+}
+
+fn equal_stroke_color(fragment: EqualStroke) -> EdgeColor {
+    let along = fragment.pixel.x;
+    let side = fragment.pixel.y;
+    let len = fragment.length;
+    let scale = camera.edge_view.z;
+    // Preserve the original floating-point blend at fractional pixels-per-point.
+    let radius = mix(scale, scale, clamp(along / len, 0.0, 1.0)) * 0.5;
+    let distance = min(radius - abs(side), min(along + 0.0, len - along));
+    let near_tail = max(0.0, 1.0 - abs(distance));
+    let far_tail = max(0.0, 1.0 - radius - abs(side));
+    let near_area = 0.5 * near_tail * near_tail;
+    let coverage = select(near_area, 1.0 - near_area, distance >= 0.0) - 0.5 * far_tail * far_tail;
+    if coverage <= 0.0 {
+        discard;
+    }
+    let adjacent = fragment.slopes.xy * side;
+    let margin = 0.75 * (max(abs(fragment.slopes.x), abs(fragment.slopes.y))
+        + max(abs(fragment.slopes.z), abs(fragment.slopes.w)));
+    let bias = min(max(0.0, -min(adjacent.x, adjacent.y)) + margin, 0.005) + 0.000003;
+    let rgb = mix(fragment.rgb, camera.fog.rgb, fog_strength(fragment.world));
+    return EdgeColor(vec4<f32>(rgb, coverage), max(0.0, fragment.position.z - bias));
+}
+
+@fragment fn fs_stroke_equal_gamma(fragment: EqualStroke) -> EdgeColor {
+    return equal_stroke_color(fragment);
+}
+
+@fragment fn fs_stroke_equal_linear(fragment: EqualStroke) -> EdgeColor {
+    var result = equal_stroke_color(fragment);
+    result.color = linear_color(result.color);
+    return result;
 }
 
 @fragment fn fs_stroke_gamma(fragment: StrokeFragment) -> EdgeColor {
