@@ -131,6 +131,7 @@ pub(super) struct ModelEdges {
     pipelines: StrokePipelines,
     strokes: wgpu::RenderPipeline,
     equal_strokes: Option<wgpu::RenderPipeline>,
+    allow_equal_strokes: bool,
     pub(super) equal_strokes_active: bool,
     #[cfg(test)]
     pub(super) equal_test: Option<bool>,
@@ -144,16 +145,17 @@ pub(super) struct ModelEdges {
     draw_markers: bool,
 }
 
-fn equal_strokes_requested() -> bool {
-    #[cfg(target_arch = "wasm32")]
-    { false }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        static VALUE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        // Native development default; 0 is a diagnostic rollback, not a UI option.
-        *VALUE.get_or_init(|| std::env::var_os("FORMO_EQUAL_STROKE")
-            .is_none_or(|value| value == "1"))
-    }
+fn equal_strokes_supported(adapter: &wgpu::AdapterInfo, linux: bool) -> bool {
+    linux
+        && adapter.backend == wgpu::Backend::Vulkan
+        && adapter.device_type == wgpu::DeviceType::Cpu
+        && adapter.name.starts_with("llvmpipe")
+}
+
+pub(super) fn equal_strokes_allowed(adapter: &wgpu::AdapterInfo) -> bool {
+    // The diagnostic flag can opt out on a supported adapter.
+    equal_strokes_supported(adapter, cfg!(target_os = "linux"))
+        && std::env::var_os("FORMO_EQUAL_STROKE").is_none_or(|value| value == "1")
 }
 
 impl ModelEdges {
@@ -162,6 +164,7 @@ impl ModelEdges {
         format: wgpu::TextureFormat,
         camera: &wgpu::BindGroupLayout,
         shader: &wgpu::ShaderModule,
+        allow_equal_strokes: bool,
     ) -> Self {
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("FORMO model strokes"),
@@ -180,6 +183,7 @@ impl ModelEdges {
             pipelines,
             strokes,
             equal_strokes: None,
+            allow_equal_strokes,
             equal_strokes_active: false,
             #[cfg(test)]
             equal_test: None,
@@ -259,7 +263,7 @@ impl ModelEdges {
             ProfileCap::RoundExtended => 3.0,
         });
         uniform.edge_depth = [near, range, f32::from(u8::from(regular)), cap];
-        let equal_requested = equal_strokes_requested();
+        let equal_requested = self.allow_equal_strokes;
         #[cfg(test)]
         let equal_requested = self.equal_test.unwrap_or(equal_requested);
         self.equal_strokes_active = equal_requested && uniform.fog[3] == 0.0
@@ -269,11 +273,16 @@ impl ModelEdges {
             && uniform.edge_style[2] == 0.0 && uniform.edge_style[3] == 0.0
             && cap == 0.0
             && style.is_none_or(|s| !(s.depth_cue || s.extensions || s.endpoints));
-        if self.equal_strokes_active && self.equal_strokes.is_none() {
-            self.equal_strokes = Some(self.pipelines.create(
-                device, "vs_stroke_equal", ["fs_stroke_equal_gamma", "fs_stroke_equal_linear"],
-                std::mem::size_of::<ModelEdge>() as u64, &ModelEdge::ATTRIBUTES,
-            ));
+        if self.equal_strokes_active {
+            self.equal_strokes.get_or_insert_with(|| {
+                self.pipelines.create(
+                    device,
+                    "vs_stroke_equal",
+                    ["fs_stroke_equal_gamma", "fs_stroke_equal_linear"],
+                    std::mem::size_of::<ModelEdge>() as u64,
+                    &ModelEdge::ATTRIBUTES,
+                )
+            });
         }
         if let Some(style) = marker {
             let shape = match style.endpoint_type {
@@ -342,7 +351,9 @@ impl ModelEdges {
         {
             let strokes = if self.equal_strokes_active {
                 self.equal_strokes.as_ref().expect("prepared equal stroke pipeline")
-            } else { &self.strokes };
+            } else {
+                &self.strokes
+            };
             render.set_pipeline(strokes);
             render.set_bind_group(0, camera, CAMERA_OFFSETS);
             render.set_vertex_buffer(0, buffer.buffer.slice(..));
@@ -449,11 +460,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn equal_strokes_require_linux_vulkan_llvmpipe() {
+        let software = wgpu::AdapterInfo {
+            name: "llvmpipe (LLVM 20.1.8, 256 bits)".to_owned(),
+            vendor: 0,
+            device: 0,
+            device_type: wgpu::DeviceType::Cpu,
+            driver: "llvmpipe".to_owned(),
+            driver_info: String::new(),
+            backend: wgpu::Backend::Vulkan,
+        };
+        assert!(equal_strokes_supported(&software, true));
+        assert!(!equal_strokes_supported(&software, false));
+        assert!(!equal_strokes_supported(
+            &wgpu::AdapterInfo { backend: wgpu::Backend::Dx12, ..software.clone() },
+            true,
+        ));
+        assert!(!equal_strokes_supported(
+            &wgpu::AdapterInfo { device_type: wgpu::DeviceType::DiscreteGpu, ..software.clone() },
+            true,
+        ));
+        assert!(!equal_strokes_supported(
+            &wgpu::AdapterInfo { name: "SwiftShader Device".to_owned(), ..software },
+            true,
+        ));
+    }
+
+    #[test]
     #[ignore = "requires an exclusive WGPU adapter"]
     fn equal_strokes_preserve_scale_profile_and_occlusion() {
         let adapter = pollster::block_on(wgpu::Instance::default().request_adapter(&Default::default())).unwrap();
         eprintln!("FORMO_EQUAL_ADAPTER {:?}", adapter.get_info());
         let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let unsupported = super::super::Gpu::new(&device, wgpu::TextureFormat::Rgba8Unorm, false);
+        assert!(!unsupported.edges.allow_equal_strokes);
+        assert!(unsupported.edges.equal_strokes.is_none());
         let size = [192,144];
         let canvas = Rect::from_min_size(Pos2::ZERO,Vec2::new(192.,144.));
         let pose = HomeCamera {
@@ -510,19 +551,44 @@ mod tests {
             vec![Edge{boundary:true,..eave}],vec![]);
         let diff = |a:&[u8], b:&[u8]| a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(a,b)| a!=b).count();
         for format in [wgpu::TextureFormat::Rgba8Unorm,wgpu::TextureFormat::Rgba8UnormSrgb] {
-            let mut capture = CaptureTarget::new(device.clone(),queue.clone());
+            let draw_at_scale =
+                |capture: &mut CaptureTarget, source: &CaptureSource, scale, requested, want_active| {
+                    capture.equal_test = Some((format, scale, requested));
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    capture.render(source, size, size, true, move |frame| tx.send(frame).unwrap());
+                    let image = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap().unwrap();
+                    assert_eq!(capture.test_model_edges().equal_strokes_active, want_active);
+                    image.rgba
+                };
+
+            let mut capture = CaptureTarget::new(device.clone(), queue.clone());
+            draw_at_scale(&mut capture, &thick, 1.0, None, false);
+            let edges = capture.test_model_edges();
+            assert!(edges.equal_strokes.is_none(), "ineligible first frame must skip the equal pipeline");
+            let standard = edges.strokes.clone();
+
+            let first = draw_at_scale(&mut capture, &showing, 1.0, None, true);
+            let equal = capture.test_model_edges().equal_strokes.clone().unwrap();
+
+            let mut legacy_first = CaptureTarget::new(device.clone(), queue.clone());
+            let legacy = draw_at_scale(&mut legacy_first, &showing, 1.0, Some(false), false);
+            assert!(legacy_first.test_model_edges().equal_strokes.is_none());
+            assert_eq!(first, legacy);
+
+            draw_at_scale(&mut capture, &thick, 1.0, None, false);
+            let restored = draw_at_scale(&mut capture, &showing, 1.0, None, true);
+            let edges = capture.test_model_edges();
+            assert_eq!(edges.strokes, standard);
+            assert_eq!(edges.equal_strokes.as_ref(), Some(&equal));
+            assert_eq!(first, restored);
+
             for scale in [1.0,1.25,1.5] {
                 let mut draw = |source: &CaptureSource, requested, want_active| {
-                    capture.equal_test = Some((format,scale,requested));
-                    let (tx,rx) = std::sync::mpsc::channel();
-                    capture.render(source,size,size,true,move |f| {tx.send(f).unwrap();});
-                    let out = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap().unwrap().rgba;
-                    assert_eq!(capture.equal_strokes_active(),want_active);
-                    out
+                    draw_at_scale(&mut capture, source, scale, requested, want_active)
                 };
                 let mut pair = |name, source, active| {
                     let reference = draw(source,Some(false),false);
-                    // No test override: this goes through the actual default selection.
+                    // The capture enables the experiment while retaining style eligibility checks.
                     let candidate = draw(source,None,active);
                     let differing = diff(&reference,&candidate);
                     assert_eq!(differing,0,"{format:?} {scale} {name}");

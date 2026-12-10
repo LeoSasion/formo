@@ -170,6 +170,7 @@ pub(crate) struct CaptureTarget {
     device: wgpu::Device,
     queue: wgpu::Queue,
     gpu: Option<Gpu>,
+    allow_equal_strokes: bool,
     #[cfg(test)]
     pub(super) preview: Option<TransformPreview>,
     #[cfg(test)]
@@ -188,6 +189,7 @@ impl CaptureTarget {
             device,
             queue,
             gpu: None,
+            allow_equal_strokes: false,
             #[cfg(test)]
             preview: None,
             #[cfg(test)]
@@ -201,14 +203,19 @@ impl CaptureTarget {
         }
     }
 
+    pub(super) fn with_equal_strokes(mut self, allow: bool) -> Self {
+        self.allow_equal_strokes = allow;
+        self
+    }
+
     #[cfg(test)]
     pub(super) fn shared_faces_used(&self) -> bool {
         self.gpu.as_ref().is_some_and(|gpu| gpu.surfaces.has_shared_faces())
     }
 
     #[cfg(test)]
-    pub(super) fn equal_strokes_active(&self) -> bool {
-        self.gpu.as_ref().is_some_and(|gpu| gpu.edges.equal_strokes_active)
+    pub(super) fn test_model_edges(&self) -> &edges::ModelEdges {
+        &self.gpu.as_ref().expect("rendered capture").edges
     }
 
     pub fn render(
@@ -249,9 +256,12 @@ impl CaptureTarget {
                 rect.height() * height as f32 / canvas.height(),
                 scale,
             );
+        let allow_equal_strokes = self.allow_equal_strokes;
+        #[cfg(test)]
+        let allow_equal_strokes = self.equal_test.is_some() || allow_equal_strokes;
         let gpu = self
             .gpu
-            .get_or_insert_with(|| Gpu::new(&self.device, format));
+            .get_or_insert_with(|| Gpu::new(&self.device, format, allow_equal_strokes));
         #[cfg(test)]
         { gpu.edges.equal_test = self.equal_test.and_then(|(_, _, active)| active); }
         #[cfg(not(test))]

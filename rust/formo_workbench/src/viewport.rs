@@ -637,20 +637,22 @@ impl Viewport {
             .wgpu_render_state
             .as_ref()
             .expect("FORMO requires the wgpu renderer");
+        let allow_equal_strokes = edges::equal_strokes_allowed(&render.adapter.get_info());
         render
             .renderer
             .write()
             .callback_resources
             .insert(ViewportGpus {
                 format: render.target_format,
+                allow_equal_strokes,
                 panes: std::array::from_fn(|_| None),
                 shared_faces: shared_faces::DeviceFaces::default(),
             });
         let mut viewport = Self::empty(1);
-        viewport.capture = Some(CaptureTarget::new(
-            render.device.clone(),
-            render.queue.clone(),
-        ));
+        viewport.capture = Some(
+            CaptureTarget::new(render.device.clone(), render.queue.clone())
+                .with_equal_strokes(allow_equal_strokes),
+        );
         #[cfg(target_arch = "wasm32")]
         {
             viewport.sync_connecting_gpu(render, true);
@@ -4695,7 +4697,7 @@ struct Gpu {
 }
 
 impl Gpu {
-    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat, allow_equal_strokes: bool) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("FORMO model"),
             source: wgpu::ShaderSource::Wgsl(
@@ -4770,7 +4772,7 @@ impl Gpu {
             bind_group_layouts: &[&bind_layout, &surfaces.layout, &shadows.layout],
             push_constant_ranges: &[],
         });
-        let edges = edges::ModelEdges::new(device, format, &bind_layout, &shader);
+        let edges = edges::ModelEdges::new(device, format, &bind_layout, &shader, allow_equal_strokes);
         let model_pipelines = ModelPipelines { shader, layout, format };
         // Web warms this pipeline while the first document request is in flight.
         let face_pipeline = cfg!(target_arch = "wasm32").then(|| {
@@ -5196,6 +5198,7 @@ struct Paint {
 
 struct ViewportGpus {
     format: wgpu::TextureFormat,
+    allow_equal_strokes: bool,
     panes: [Option<Gpu>; 4],
     shared_faces: shared_faces::DeviceFaces,
 }
@@ -5212,7 +5215,8 @@ impl ViewportGpus {
 
     fn pane(&mut self, slot: usize, device: &wgpu::Device) -> (&mut Gpu, &mut shared_faces::DeviceFaces) {
         let format = self.format;
-        let gpu = self.panes[slot].get_or_insert_with(|| Gpu::new(device, format));
+        let allow_equal_strokes = self.allow_equal_strokes;
+        let gpu = self.panes[slot].get_or_insert_with(|| Gpu::new(device, format, allow_equal_strokes));
         (gpu, &mut self.shared_faces)
     }
 }

@@ -392,6 +392,7 @@ mod tests {
 
         let mut views = ViewportGpus {
             format: wgpu::TextureFormat::Rgba8Unorm,
+            allow_equal_strokes: false,
             panes: std::array::from_fn(|_| None),
             shared_faces: DeviceFaces::default(),
         };
