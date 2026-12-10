@@ -1130,6 +1130,57 @@ def test_workbench_shares_qt_arc_push_pull_and_copy_geometry(request_workbench, 
     assert signed_volume(scene.mesh) == pytest.approx(12)
 
 
+def test_workbench_repeated_push_pull_keeps_curved_prism_editable():
+    from scripts.formo_workbench import Document
+
+    doc = Document()
+    sections = 512
+    session = "curved-prism"
+    doc.command({"op": "circle", "center": [0, 0, 0], "rim": [1, 0, 0], "sides": sections})
+    sheet = doc.snapshot(session)
+    area = doc.scene.mesh.faces[0].area()
+
+    def push(ident, height):
+        doc.command({"op": "push_pull", "id": ident, "height": height})
+
+    def check_prism(top):
+        mesh = doc.scene.mesh
+        assert len(mesh.faces) == sections + 2
+        assert all(len(edge.faces) == 2 for edge in mesh.edges)
+        assert signed_volume(mesh) == pytest.approx(area * top, rel=1e-5)
+        snapshot = doc.snapshot(session)
+        rims = {0: set(), top: set()}
+        risers = []
+        for edge in mesh.edges:
+            z0, z1 = edge.v0.position.z(), edge.v1.position.z()
+            if z0 == z1:
+                rims[z0].add(edge)
+            else:
+                assert {z0, z1} == {0, top}
+                risers.append(edge)
+        assert all(len(rim) == sections for rim in rims.values())
+        assert len(risers) == sections and all(edge.soft for edge in risers)
+        assert set(doc.edge_ids) == rims[0] | rims[top]
+        cap, = (obj for obj in snapshot["objects"]
+                if obj["bounds"][0][2] == obj["bounds"][1][2] == top)
+        return cap["id"]
+
+    push(sheet["selected"], 2)
+    push(check_prism(2), 1)
+    push(check_prism(3), -0.5)
+    check_prism(2.5)
+    for top in (3, 2):
+        doc.command({"op": "undo"})
+        check_prism(top)
+    doc.command({"op": "undo"})
+    assert len(doc.scene.mesh.faces) == 1
+    assert len(doc.scene.mesh.edges) == sections
+    assert all(len(edge.faces) == 1 for edge in doc.scene.mesh.edges)
+    for top in (2, 3, 2.5):
+        doc.command({"op": "redo"})
+        check_prism(top)
+
+
 def test_workbench_offset_preserves_native_face_holes(request_workbench, tmp_path):
     request = request_workbench
     route = "/api/session/" + request("/api/session", {})["session"]

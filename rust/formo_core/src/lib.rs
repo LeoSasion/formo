@@ -35,6 +35,7 @@ mod orientation;
 mod parity;
 mod pick;
 mod preview;
+mod pushpull_folds;
 mod rays;
 mod segment_faces;
 mod snap;
@@ -50,6 +51,9 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(arrangement::arrangement_graph_rows, m)?)?;
     m.add_function(wrap_pyfunction!(cap_rebuild::plane_crease_mask, m)?)?;
     m.add_function(wrap_pyfunction!(cap_rebuild::coplanar_face_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(pushpull_folds::pushpull_protected_risers, m)?)?;
+    m.add_function(wrap_pyfunction!(pushpull_folds::pushpull_region_crosses_fold, m)?)?;
+    m.add_function(wrap_pyfunction!(pushpull_folds::pushpull_isolated_prism_levels, m)?)?;
     m.add_class::<HlrOccluders>()?;
     m.add_function(wrap_pyfunction!(hlr_merge::merge_collinear, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_hidden::hidden_line_runs, m)?)?;

@@ -3199,9 +3199,12 @@ class PushPullTool(Tool):
         # segment, so it takes the extrude path below with the base kept.
         if (self._prism_cap and not self._keep_base
                 and not self._cap_passes_a_wall_vertex(scene, face, d)):
-            normal = self._normal if self._normal is not None else face.normal()
+            prism = None
+            if normal.x() == normal.y() == 0 and len(scene.mesh.faces) == len(face.loop) + 2:
+                from core._native import native
+                prism = native.pushpull_isolated_prism_levels(scene.mesh, face)
             translate_points(scene, {_key(p) for p in self._cap_positions},
-                             normal * d)
+                             shift)
             seed = list(self._cap_positions) + [p + normal * d
                                                 for p in self._cap_positions]
             seedkeys = {_key(p) for p in seed}
@@ -3214,11 +3217,23 @@ class PushPullTool(Tool):
             # on it: run the same fixpoint plane rebuild as the extrude path
             # over every face the translation touched.
             if not _mesh_is_flat(scene.mesh):
-                fresh = {f for f in scene.mesh.faces
-                         if any(_key(v) in seedkeys for v in f.vertices)}
-                self._rebuild_planes_fixpoint(scene.mesh, fresh, seedkeys,
-                                              removing=d < 0,
-                                              keep_edges=cap_rim)
+                isolated_stretch = False
+                if prism is not None:
+                    after = native.pushpull_isolated_prism_levels(scene.mesh, face)
+                    if after is not None:
+                        old_z, base_z = prism
+                        new_z, after_base_z = after
+                        isolated_stretch = (after_base_z == base_z
+                                            and (new_z - base_z) * (old_z - base_z) > 0)
+                # A verified isolated prism stretched without crossing its
+                # other cap needs no plane rebuild. That rebuild would treat
+                # shallow, genuine folds as seams on a common plane.
+                if not isolated_stretch:
+                    fresh = {f for f in scene.mesh.faces
+                             if any(_key(v) in seedkeys for v in f.vertices)}
+                    self._rebuild_planes_fixpoint(scene.mesh, fresh, seedkeys,
+                                                  removing=d < 0,
+                                                  keep_edges=cap_rim)
             else:
                 # A full collapse flattened the solid. The cap may have landed
                 # on a *subdivided* base (hole-bearing cycles never dedupe as
@@ -3389,7 +3404,9 @@ class PushPullTool(Tool):
         # (shared wall) from "drop both" (emptied region).
         run_stitch(scene.mesh, seedkeys, new_faces,
                    coplanar_merge=not solid and not self._keep_base,
-                   dedupe=not solid)
+                   dedupe=not solid,
+                   pushpull_sweep=(face, commands, self._cap_cmd)
+                   if through is None and not attached_any else None)
         if solid:
             self._rebuild_planes_fixpoint(scene.mesh, set(new_faces), seedkeys,
                                           keep_mode=self._keep_base,
