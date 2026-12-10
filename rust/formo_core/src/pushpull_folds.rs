@@ -215,6 +215,85 @@ fn point_ring(v: &Bound<'_, PyAny>) -> PyResult<Option<Wall>> {
     Ok(ring.try_into().ok())
 }
 
+fn rim_segments(points: &[Point]) -> BTreeSet<[Xy; 2]> {
+    let xy = |p: &Point| [p[0].to_bits(), p[1].to_bits()];
+    points.iter().zip(points.iter().cycle().skip(1)).map(|(a, b)| {
+        let mut segment = [xy(a), xy(b)];
+        segment.sort_unstable();
+        segment
+    }).collect()
+}
+
+/// Verify an entire edit mesh is one two-level prism, with the same outline
+/// on both caps and no extra topology to meet during a cap translation.
+#[pyfunction]
+pub(crate) fn pushpull_isolated_prism_levels(
+    mesh: &Bound<'_, PyAny>,
+    cap: &Bound<'_, PyAny>,
+) -> PyResult<Option<(f32, f32)>> {
+    let cap_vertices = cap.getattr("vertices")?;
+    let n = cap_vertices.len()?;
+    let faces = mesh.getattr("faces")?;
+    let edges = mesh.getattr("edges")?;
+    if n < 3 || faces.len()? != n + 2 || edges.len()? != 3 * n
+        || mesh.getattr("vertices")?.len()? != 2 * n
+    {
+        return Ok(None);
+    }
+    let points = |ring: &Bound<'_, PyAny>| -> PyResult<Vec<Point>> {
+        ring.try_iter()?.map(|p| qt_point(&p?)).collect()
+    };
+    let cap_points = points(&cap_vertices)?;
+    let level = cap_points[0][2];
+    if cap_points.iter().any(|p| p[2] != level) {
+        return Ok(None);
+    }
+    let outline = rim_segments(&cap_points);
+    let mut other_level = None;
+    let mut found_cap = false;
+    let mut walls = Vec::with_capacity(n);
+    let mut wall_segments = BTreeSet::new();
+    for face in faces.try_iter()? {
+        let face = face?;
+        if !face.getattr("hole_loops")?.is_empty()? {
+            return Ok(None);
+        }
+        if face.is(cap) {
+            found_cap = true;
+            continue;
+        }
+        let ring = points(&face.getattr("vertices")?)?;
+        if let Some(z) = ring.first().map(|p| p[2])
+            .filter(|z| *z != level && ring.iter().all(|p| p[2] == *z))
+        {
+            if other_level.replace(z).is_some() || ring.len() != n
+                || rim_segments(&ring) != outline
+            {
+                return Ok(None);
+            }
+            continue;
+        }
+        let Ok(wall) = Wall::try_from(ring) else { return Ok(None); };
+        let Some((mut segment, _)) = validate_quad(&wall) else { return Ok(None); };
+        segment.sort_unstable();
+        wall_segments.insert(segment);
+        walls.push(wall);
+    }
+    let Some(other_level) = other_level else { return Ok(None); };
+    if !found_cap || wall_segments != outline || walls.len() != n
+        || walls.iter().flatten().any(|p| p[2] != level && p[2] != other_level)
+        || !protected_risers(&walls, &walls).is_ok_and(|risers| !risers.is_empty())
+    {
+        return Ok(None);
+    }
+    for edge in edges.try_iter()? {
+        if edge?.getattr("faces")?.len()? != 2 {
+            return Ok(None);
+        }
+    }
+    Ok(Some((level, other_level)))
+}
+
 #[pyfunction]
 pub(crate) fn pushpull_protected_risers<'py>(
     mesh: &Bound<'py, PyAny>,
