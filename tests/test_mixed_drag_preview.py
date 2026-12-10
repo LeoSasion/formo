@@ -358,10 +358,13 @@ def test_the_buffers_leave_out_what_moves(win, tool_name):
     the loose model."""
     vp, objs = _scene(win, "loose")
     mesh = vp.scene.mesh
+    # Read buffer counts only after paintGL has rendered the requested frame.
+    assert not vp.grabFramebuffer().isNull()
     faces0 = vp._faces_count
     tool = _grab(win, vp, objs, tool_name)
     vpv = vp._verts_preview
-    vp.repaint()
+    assert vpv is not None and vpv["hide"]
+    assert not vp.grabFramebuffer().isNull()
     assert vp._faces_count == faces0 - 6 * len(vpv["hide"])
     # The scratch copy: what rides AND both objects' faces.
     ride = sum(1 for f in mesh.faces if id(f) in vpv["hide"]
@@ -374,7 +377,7 @@ def test_the_buffers_leave_out_what_moves(win, tool_name):
     vp._tris_of = lambda f: walked.append(f) or real(f)
     for k in range(1, 5):
         _hover(vp, tool, tool_name, k / 4.0, 20 + k)
-        vp.repaint()
+        assert not vp.grabFramebuffer().isNull()
     assert not walked
     assert tool.preview_faces()                  # the bent faces drawn
     del vp._tris_of
