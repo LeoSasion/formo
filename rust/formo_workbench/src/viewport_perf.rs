@@ -170,6 +170,7 @@ fn measure_interaction_resources() {
         );
         renderer.callback_resources.insert(ViewportGpus {
             format: fmt,
+            allow_equal_strokes: false,
             panes: std::array::from_fn(|_| None),
             shared_faces: shared_faces::DeviceFaces::default(),
         });
@@ -450,7 +451,7 @@ fn empty_storage_is_shared_until_first_payload() {
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
-    let mut gpu = Gpu::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut gpu = Gpu::new(&device, wgpu::TextureFormat::Rgba8Unorm, false);
     assert_eq!(gpu.member_buffer, gpu.placements.buffer);
     let mut initial = Geometry::new(scene(2, 0));
     initial
@@ -518,7 +519,7 @@ fn measure_component_commits() {
     let mut rows = Vec::new();
     for round in 0..8 {
         let mut v = Viewport::empty(1);
-        let mut gpu = Gpu::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut gpu = Gpu::new(&device, wgpu::TextureFormat::Rgba8Unorm, false);
         for ack in &fixture {
             let mut mesh: RenderScene = serde_json::from_value(ack["mesh"].clone()).unwrap();
             let full = ack["name"] == "baseline";
@@ -576,7 +577,7 @@ fn measure_gpu_upload_fence() {
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
-    let mut gpu = Gpu::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut gpu = Gpu::new(&device, wgpu::TextureFormat::Rgba8Unorm, false);
     let display = DisplayOptions::default();
     let mut uniform = Uniform::zeroed();
     uniform.transform = Mat4::IDENTITY.to_cols_array_2d();

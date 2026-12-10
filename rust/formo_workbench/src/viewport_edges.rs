@@ -130,6 +130,11 @@ impl StrokePipelines {
 pub(super) struct ModelEdges {
     pipelines: StrokePipelines,
     strokes: wgpu::RenderPipeline,
+    equal_strokes: Option<wgpu::RenderPipeline>,
+    allow_equal_strokes: bool,
+    pub(super) equal_strokes_active: bool,
+    #[cfg(test)]
+    pub(super) equal_test: Option<bool>,
     markers: Option<wgpu::RenderPipeline>,
     stroke_buffer: Option<DrawBuffer>,
     marker_buffer: Option<wgpu::Buffer>,
@@ -140,12 +145,26 @@ pub(super) struct ModelEdges {
     draw_markers: bool,
 }
 
+fn equal_strokes_supported(adapter: &wgpu::AdapterInfo, linux: bool) -> bool {
+    linux
+        && adapter.backend == wgpu::Backend::Vulkan
+        && adapter.device_type == wgpu::DeviceType::Cpu
+        && adapter.name.starts_with("llvmpipe")
+}
+
+pub(super) fn equal_strokes_allowed(adapter: &wgpu::AdapterInfo) -> bool {
+    // The diagnostic flag can opt out on a supported adapter.
+    equal_strokes_supported(adapter, cfg!(target_os = "linux"))
+        && std::env::var_os("FORMO_EQUAL_STROKE").is_none_or(|value| value == "1")
+}
+
 impl ModelEdges {
     pub(super) fn new(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         camera: &wgpu::BindGroupLayout,
         shader: &wgpu::ShaderModule,
+        allow_equal_strokes: bool,
     ) -> Self {
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("FORMO model strokes"),
@@ -163,6 +182,11 @@ impl ModelEdges {
         Self {
             pipelines,
             strokes,
+            equal_strokes: None,
+            allow_equal_strokes,
+            equal_strokes_active: false,
+            #[cfg(test)]
+            equal_test: None,
             markers: None,
             stroke_buffer: None,
             marker_buffer: None,
@@ -202,6 +226,7 @@ impl ModelEdges {
         let regular = regular_edges(display);
         let profiles = style.is_some_and(|s| s.profiles);
         let marker = style.filter(|s| s.endpoints && s.endpoint_type != EndpointType::Default);
+        self.equal_strokes_active = false;
         self.draw_strokes = self.stroke_count > 0 && (regular || profiles);
         self.draw_markers = self.draw_strokes && marker.is_some();
         if !self.draw_strokes {
@@ -238,6 +263,27 @@ impl ModelEdges {
             ProfileCap::RoundExtended => 3.0,
         });
         uniform.edge_depth = [near, range, f32::from(u8::from(regular)), cap];
+        let equal_requested = self.allow_equal_strokes;
+        #[cfg(test)]
+        let equal_requested = self.equal_test.unwrap_or(equal_requested);
+        self.equal_strokes_active = equal_requested && uniform.fog[3] == 0.0
+            && style.is_none_or(|s| !s.xray)
+            && uniform.edge_view[2].is_finite() && uniform.edge_view[2] > 0.0
+            && uniform.edge_style[0] <= 1.0 && uniform.edge_style[1] == 1.0
+            && uniform.edge_style[2] == 0.0 && uniform.edge_style[3] == 0.0
+            && cap == 0.0
+            && style.is_none_or(|s| !(s.depth_cue || s.extensions || s.endpoints));
+        if self.equal_strokes_active {
+            self.equal_strokes.get_or_insert_with(|| {
+                self.pipelines.create(
+                    device,
+                    "vs_stroke_equal",
+                    ["fs_stroke_equal_gamma", "fs_stroke_equal_linear"],
+                    std::mem::size_of::<ModelEdge>() as u64,
+                    &ModelEdge::ATTRIBUTES,
+                )
+            });
+        }
         if let Some(style) = marker {
             let shape = match style.endpoint_type {
                 EndpointType::Default => 0.0,
@@ -303,7 +349,12 @@ impl ModelEdges {
         if self.draw_strokes
             && let Some(buffer) = &self.stroke_buffer
         {
-            render.set_pipeline(&self.strokes);
+            let strokes = if self.equal_strokes_active {
+                self.equal_strokes.as_ref().expect("prepared equal stroke pipeline")
+            } else {
+                &self.strokes
+            };
+            render.set_pipeline(strokes);
             render.set_bind_group(0, camera, CAMERA_OFFSETS);
             render.set_vertex_buffer(0, buffer.buffer.slice(..));
             render.draw(0..if copies == 2 { 10 } else { 4 }, 0..self.stroke_count);
@@ -407,6 +458,161 @@ fn projects_to_stroke(mut a: Vec4, mut b: Vec4) -> bool {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn equal_strokes_require_linux_vulkan_llvmpipe() {
+        let software = wgpu::AdapterInfo {
+            name: "llvmpipe (LLVM 20.1.8, 256 bits)".to_owned(),
+            vendor: 0,
+            device: 0,
+            device_type: wgpu::DeviceType::Cpu,
+            driver: "llvmpipe".to_owned(),
+            driver_info: String::new(),
+            backend: wgpu::Backend::Vulkan,
+        };
+        assert!(equal_strokes_supported(&software, true));
+        assert!(!equal_strokes_supported(&software, false));
+        assert!(!equal_strokes_supported(
+            &wgpu::AdapterInfo { backend: wgpu::Backend::Dx12, ..software.clone() },
+            true,
+        ));
+        assert!(!equal_strokes_supported(
+            &wgpu::AdapterInfo { device_type: wgpu::DeviceType::DiscreteGpu, ..software.clone() },
+            true,
+        ));
+        assert!(!equal_strokes_supported(
+            &wgpu::AdapterInfo { name: "SwiftShader Device".to_owned(), ..software },
+            true,
+        ));
+    }
+
+    #[test]
+    #[ignore = "requires an exclusive WGPU adapter"]
+    fn equal_strokes_preserve_scale_profile_and_occlusion() {
+        let adapter = pollster::block_on(wgpu::Instance::default().request_adapter(&Default::default())).unwrap();
+        eprintln!("FORMO_EQUAL_ADAPTER {:?}", adapter.get_info());
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let unsupported = super::super::Gpu::new(&device, wgpu::TextureFormat::Rgba8Unorm, false);
+        assert!(!unsupported.edges.allow_equal_strokes);
+        assert!(unsupported.edges.equal_strokes.is_none());
+        let size = [192,144];
+        let canvas = Rect::from_min_size(Pos2::ZERO,Vec2::new(192.,144.));
+        let pose = HomeCamera {
+            target:[0.;3], distance:6., yaw:-std::f32::consts::FRAC_PI_2, pitch:0.,
+            fov_deg:37., perspective:false, roll_deg:0., frame_aspect:None, lens:Default::default()
+        };
+        let style: AppearanceRender = serde_json::from_str(
+            r#"{
+            "face_mode":"textures", "edges":true, "profiles":true, "edge_color":[0,0,0],
+            "front_color":[1,1,1], "back_color":[1,1,1], "background":[1,1,1],
+            "ground_grid":false, "axes":false, "sky":false, "sky_color":[1,1,1],
+            "ground":false, "ground_color":[1,1,1], "xray":false, "xray_opacity":60,
+            "material_transparency":true, "fog_enabled":false, "fog_start":0,
+            "fog_end":1, "fog_color":[1,1,1], "shadow_darkness":0
+        }"#,
+        )
+        .unwrap();
+
+        let style = AppearanceRender { profile_width: 1, profile_cap: ProfileCap::Butt, ..style };
+        let soft = Edge {
+            points: [[-0.93,0.4,-0.22],[1.17,0.33,0.53]],
+            normals: [[1.,-1.,0.],[1.,1.,0.]],
+            soft: true, ..Default::default()
+        };
+        let hard = Edge {points:[[-1.2,-0.02,-0.71],[0.91,0.27,-0.51]], ..Default::default()};
+        let face = |points| Triangle {points,color:[255;4],..Default::default()};
+        let [a,b,c,d] = [[-1.,0.,0.10],[1.,0.,0.18],[1.,-0.9,0.06],[-1.,-0.9,-0.02]];
+        let eave = Edge {points:[a,b],..Default::default()};
+        let near_edge = Edge {
+            points: [[0.05,-6.2,0.02],[0.55,0.35,-0.28]], boundary:true, ..Default::default()
+        };
+        let scene = |appearance, pose, edges, triangles| CaptureSource::saved(
+            RenderScene {appearance:Some(appearance),edges,triangles,..Default::default()},
+            pose,DisplayOptions::default());
+        let near_points = near_edge.points;
+        let near_pose = HomeCamera {perspective:true,..pose};
+        let mut near = scene(style,near_pose,vec![near_edge],vec![]);
+        let mut camera = Camera::default();
+        camera.apply_home(&near_pose);
+        let m = camera.frame(canvas,near.test_geometry().bounds).transform;
+        let z = near_points.map(|p| (m*Vec3::from_array(p).extend(1.)).z);
+        assert!(z[0]<0. && z[1]>0., "fixture must cross clip z=0: {z:?}");
+        let showing = scene(style,pose,vec![hard.clone(),soft.clone()],vec![]);
+        let hidden_pose = HomeCamera {yaw:0.,..pose};
+        let hiding = scene(style,hidden_pose,vec![hard.clone(),soft],vec![]);
+        let hard_show = scene(style,pose,vec![hard.clone()],vec![]);
+        let hard_hide = scene(style,hidden_pose,vec![hard],vec![]);
+        let grazing = scene(style,pose,vec![eave.clone()],vec![face([a,b,c]),face([a,c,d])]);
+        let roof = scene(style,pose,vec![],vec![face([a,b,c]),face([a,c,d])]);
+        let thick = scene(AppearanceRender{profile_width:5,..style},pose,
+            vec![Edge{boundary:true,..eave.clone()}],vec![]);
+        let thin = scene(style,pose,vec![Edge{boundary:true,..eave.clone()}],vec![]);
+        let fog = scene(AppearanceRender{fog_enabled:true,fog_start:0.,fog_end:1.,..style},pose,
+            vec![Edge{boundary:true,..eave}],vec![]);
+        let diff = |a:&[u8], b:&[u8]| a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(a,b)| a!=b).count();
+        for format in [wgpu::TextureFormat::Rgba8Unorm,wgpu::TextureFormat::Rgba8UnormSrgb] {
+            let draw_at_scale =
+                |capture: &mut CaptureTarget, source: &CaptureSource, scale, requested, want_active| {
+                    capture.equal_test = Some((format, scale, requested));
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    capture.render(source, size, size, true, move |frame| tx.send(frame).unwrap());
+                    let image = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap().unwrap();
+                    assert_eq!(capture.test_model_edges().equal_strokes_active, want_active);
+                    image.rgba
+                };
+
+            let mut capture = CaptureTarget::new(device.clone(), queue.clone());
+            draw_at_scale(&mut capture, &thick, 1.0, None, false);
+            let edges = capture.test_model_edges();
+            assert!(edges.equal_strokes.is_none(), "ineligible first frame must skip the equal pipeline");
+            let standard = edges.strokes.clone();
+
+            let first = draw_at_scale(&mut capture, &showing, 1.0, None, true);
+            let equal = capture.test_model_edges().equal_strokes.clone().unwrap();
+
+            let mut legacy_first = CaptureTarget::new(device.clone(), queue.clone());
+            let legacy = draw_at_scale(&mut legacy_first, &showing, 1.0, Some(false), false);
+            assert!(legacy_first.test_model_edges().equal_strokes.is_none());
+            assert_eq!(first, legacy);
+
+            draw_at_scale(&mut capture, &thick, 1.0, None, false);
+            let restored = draw_at_scale(&mut capture, &showing, 1.0, None, true);
+            let edges = capture.test_model_edges();
+            assert_eq!(edges.strokes, standard);
+            assert_eq!(edges.equal_strokes.as_ref(), Some(&equal));
+            assert_eq!(first, restored);
+
+            for scale in [1.0,1.25,1.5] {
+                let mut draw = |source: &CaptureSource, requested, want_active| {
+                    draw_at_scale(&mut capture, source, scale, requested, want_active)
+                };
+                let mut pair = |name, source, active| {
+                    let reference = draw(source,Some(false),false);
+                    // The capture enables the experiment while retaining style eligibility checks.
+                    let candidate = draw(source,None,active);
+                    let differing = diff(&reference,&candidate);
+                    assert_eq!(differing,0,"{format:?} {scale} {name}");
+                    reference
+                };
+                let show = pair("soft silhouette", &showing,true);
+                let hide = pair("hidden soft edge", &hiding,true);
+                let eave_image = pair("grazing eave", &grazing,true);
+                let near_image = pair("near plane", &near,true);
+                let fallback = pair("wide fallback",&thick,false);
+                let fog_image = pair("fog fallback",&fog,false);
+                let thin_image = pair("restored after fallback",&thin,true);
+                let show_diff = diff(&show,&draw(&hard_show,Some(false),false));
+                assert!(show_diff>25, "soft silhouette not visible: {show_diff}");
+                assert_eq!(diff(&hide,&draw(&hard_hide,Some(false),false)),0,"soft edge should be hidden");
+                let grazing_diff = diff(&eave_image,&draw(&roof,Some(false),false));
+                let near_visible = near_image.chunks_exact(4).filter(|p|p[3]>0).count();
+                let style_diff = diff(&fallback,&thin_image);
+                let fog_diff = diff(&fog_image,&thin_image);
+                assert!(grazing_diff>25 && near_visible>25 && style_diff>25 && fog_diff>25);
+                eprintln!("FORMO_EQUAL_DEFAULT_MATCH {format:?} scale={scale} pairs=7 active=5 soft={show_diff} hidden=0 grazing={grazing_diff} near={near_visible} wide={style_diff} fog={fog_diff} clip_z={z:?}");
+            }
+        }
+    }
 
     #[test]
     #[ignore = "requires a WGPU adapter"]

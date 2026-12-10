@@ -539,7 +539,7 @@ fn measure_scene_scale() {
         ..Default::default()
     };
     let mut viewport = Viewport::empty(1);
-    let mut gpu = Gpu::new(&device, FORMAT);
+    let mut gpu = Gpu::new(&device, FORMAT, false);
     surface.frame(
         &device,
         &queue,

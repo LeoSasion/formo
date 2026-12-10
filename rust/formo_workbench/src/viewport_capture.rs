@@ -170,10 +170,13 @@ pub(crate) struct CaptureTarget {
     device: wgpu::Device,
     queue: wgpu::Queue,
     gpu: Option<Gpu>,
+    allow_equal_strokes: bool,
     #[cfg(test)]
     pub(super) preview: Option<TransformPreview>,
     #[cfg(test)]
     pub(super) selected_owner: f32,
+    #[cfg(test)]
+    pub(super) equal_test: Option<(wgpu::TextureFormat, f32, Option<bool>)>,
     #[cfg(test)]
     pub(super) shared_faces: Option<shared_faces::DeviceFaces>,
     overlay: Option<AnnotationOverlay>,
@@ -186,10 +189,13 @@ impl CaptureTarget {
             device,
             queue,
             gpu: None,
+            allow_equal_strokes: false,
             #[cfg(test)]
             preview: None,
             #[cfg(test)]
             selected_owner: 0.0,
+            #[cfg(test)]
+            equal_test: None,
             #[cfg(test)]
             shared_faces: None,
             overlay: None,
@@ -197,9 +203,19 @@ impl CaptureTarget {
         }
     }
 
+    pub(super) fn with_equal_strokes(mut self, allow: bool) -> Self {
+        self.allow_equal_strokes = allow;
+        self
+    }
+
     #[cfg(test)]
     pub(super) fn shared_faces_used(&self) -> bool {
         self.gpu.as_ref().is_some_and(|gpu| gpu.surfaces.has_shared_faces())
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_model_edges(&self) -> &edges::ModelEdges {
+        &self.gpu.as_ref().expect("rendered capture").edges
     }
 
     pub fn render(
@@ -231,15 +247,23 @@ impl CaptureTarget {
         let selected_owner = 0.0;
         #[cfg(test)]
         let selected_owner = self.selected_owner;
+        let (format, scale) = (wgpu::TextureFormat::Rgba8Unorm, 1.0);
+        #[cfg(test)]
+        let (format, scale) = self.equal_test.map_or((format, scale), |(format, scale, _)| (format, scale));
         let uniform = Uniform::view(frame, display, selected_owner, transparent || photo.is_some())
             .with_edge_view(
                 rect.width() * width as f32 / canvas.width(),
                 rect.height() * height as f32 / canvas.height(),
-                1.0,
+                scale,
             );
+        let allow_equal_strokes = self.allow_equal_strokes;
+        #[cfg(test)]
+        let allow_equal_strokes = self.equal_test.is_some() || allow_equal_strokes;
         let gpu = self
             .gpu
-            .get_or_insert_with(|| Gpu::new(&self.device, wgpu::TextureFormat::Rgba8Unorm));
+            .get_or_insert_with(|| Gpu::new(&self.device, format, allow_equal_strokes));
+        #[cfg(test)]
+        { gpu.edges.equal_test = self.equal_test.and_then(|(_, _, active)| active); }
         #[cfg(not(test))]
         gpu.prepare(
             &self.device, &self.queue, &source.geometry, &uniform, display, None,
@@ -276,7 +300,7 @@ impl CaptureTarget {
             })
         };
         let color = texture(
-            wgpu::TextureFormat::Rgba8Unorm,
+            format,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         );
         let depth = texture(
