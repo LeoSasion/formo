@@ -47,6 +47,8 @@ goes.
 """
 from __future__ import annotations
 
+from formats import DOCUMENT_SUFFIXES
+
 import logging
 
 log = logging.getLogger("formo.plugins")
@@ -60,7 +62,7 @@ API_VERSION = 2
 #: ``file_openers`` first — it's the extension's own opener that would
 #: silently steal Open Recent / CLI / double-click from the core reader.
 CORE_FILE_SUFFIXES = frozenset({
-    ".igz", ".dae", ".skp", ".dxf", ".dwg", ".obj", ".stl", ".glb",
+    *DOCUMENT_SUFFIXES, ".dae", ".skp", ".dxf", ".dwg", ".obj", ".stl", ".glb",
 })
 
 
@@ -478,7 +480,7 @@ class ExtensionApp:
         ``fn(path)``, which returns True when it opened the document.
 
         Refused, with a warning logged, for one of the core's own suffixes
-        (:data:`CORE_FILE_SUFFIXES` — ``.igz``, ``.dae``, ``.skp``, ``.dxf``,
+        (:data:`CORE_FILE_SUFFIXES` — ``.fm``, ``.igz``, ``.dae``, ``.skp``, ``.dxf``,
         ``.dwg``, ``.obj``, ``.stl``, ``.glb``) or one an earlier extension
         already claimed: :meth:`views.main_window.MainWindow.open_path`
         consults ``file_openers`` before anything else, so a claim that

@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""Your own component library: folders of ``.igz`` files on your disk or
+"""Your own component library: folders of FORMO documents on your disk or
 your network, browsed as a tree in the Components tray (#1088, #354).
 
 The online library (:mod:`core.library`) is somebody else's catalogue;
 this one is yours. There is no database and no index: the FOLDERS are the
-categories. A subfolder is a branch, an ``.igz`` file is a component, and
+categories. A subfolder is a branch, a document file is a component, and
 the tree is read from the disk each time — so a library can be kept on a
 shared drive for a whole office, sorted in the file manager, copied to a
 USB stick or put under version control, and the tray shows what is there.
@@ -26,6 +26,8 @@ tray says so. Qt is only used for the settings and the Documents folder.
 """
 from __future__ import annotations
 
+from formats import DOCUMENT_SUFFIX, DOCUMENT_SUFFIXES
+
 import hashlib
 import os
 import re
@@ -34,7 +36,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 #: The files the library lists.
-SUFFIX = ".igz"
 #: Where the list of folders is kept (QSettings).
 SETTINGS_KEY = "user_library/folders"
 #: Where the last save went, so the next one starts there.
@@ -171,7 +172,7 @@ def fold(text: str) -> str:
 
 
 def scan(root) -> Node:
-    """The tree under ``root``: folders first, then the ``.igz`` files,
+    """The tree under ``root``: folders first, then the document files,
     each sorted by name. Hidden entries (a leading dot) are left out, and
     so are folders with no component anywhere below them only when they
     are not the root — an empty folder you just made still shows."""
@@ -202,7 +203,7 @@ def _fill(node: Node, depth: int, budget: list) -> None:
         try:
             if e.is_dir():
                 dirs.append(e)
-            elif e.is_file() and e.name.lower().endswith(SUFFIX):
+            elif e.is_file() and e.name.lower().endswith(DOCUMENT_SUFFIXES):
                 files.append(e)
             else:
                 continue
@@ -261,8 +262,8 @@ def safe_name(name: str) -> str:
     return out[:120]
 
 
-def unique_path(folder, stem: str, suffix: str = SUFFIX) -> Path:
-    """``folder/stem.igz``, or ``stem (2).igz``… when that is taken."""
+def unique_path(folder, stem: str, suffix: str = DOCUMENT_SUFFIX) -> Path:
+    """``folder/stem.fm``, or ``stem (2).fm``… when that is taken."""
     folder = Path(folder)
     stem = safe_name(stem)
     p = folder / f"{stem}{suffix}"
@@ -281,11 +282,11 @@ def new_folder(parent, name: str) -> Path:
 
 
 def rename(path, new_name: str) -> Path:
-    """Rename a component file (its ``.igz`` stays) or a folder. Raises
+    """Rename a component file (keeping its suffix) or a folder. Raises
     ``FileExistsError`` when the new name is taken, ``OSError`` otherwise."""
     path = Path(path)
     stem = safe_name(new_name)
-    target = path.with_name(stem + (SUFFIX if path.is_file() else ""))
+    target = path.with_name(stem + (path.suffix if path.is_file() else ""))
     if target == path:
         return path
     same_entry = (target.exists() and os.path.normcase(str(target))
@@ -305,7 +306,7 @@ def move_into(path, folder) -> Path:
         return path
     if path.is_dir() and is_inside(folder, [path]):
         raise ValueError(str(path))
-    suffix = SUFFIX if path.is_file() else ""
+    suffix = path.suffix if path.is_file() else ""
     stem = path.stem if path.is_file() else path.name
     target = unique_path(folder, stem, suffix=suffix)
     import shutil
@@ -375,8 +376,8 @@ def save_component(definition, src_scene, path) -> Path:
     own, creating the folder when needed. Returns the path written."""
     from formats import igz
     path = Path(path)
-    if path.suffix.lower() != SUFFIX:
-        path = path.with_name(path.name + SUFFIX)
+    if path.suffix.lower() not in DOCUMENT_SUFFIXES:
+        path = path.with_name(path.name + DOCUMENT_SUFFIX)
     path.parent.mkdir(parents=True, exist_ok=True)
     igz.save_scene(component_scene(definition, src_scene), path)
     return path

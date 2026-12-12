@@ -15,7 +15,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtGui import QVector3D
+from PySide6.QtGui import QMatrix4x4, QVector3D
 from PySide6.QtWidgets import QApplication
 
 _inst = QApplication.instance()
@@ -118,6 +118,40 @@ def test_materials_group_under_their_registry_name():
     assert "Concreto visto: 3" in text               # the takeoff line
     assert "rgb(158,153,148)" not in text            # name replaces rgb
     assert "rgb(204,26,26)" in text                  # anonymous keeps rgb
+
+
+def test_model_info_counts_inherited_material_and_scaled_placement_area():
+    scene = Scene()
+    parent = Group(name="Painted assembly")
+    parent.material = {"mat": "Blue joint", "color": [0.1, 0.2, 0.8]}
+    child = Group(name="Unpainted part")
+    _quad(child.mesh, size=1.0)
+    child.xform = QMatrix4x4()
+    child.xform.scale(2.0, 3.0, 4.0)
+    parent.adopt([child])
+    scene.groups.append(parent)
+    stat = _collect_stats(scene)["colors"][0]
+    assert stat["mat"] == "Blue joint"
+    assert stat["faces"] == 1
+    assert stat["area"] == pytest.approx(6.0)
+
+
+def test_workbench_model_info_uses_live_villa_and_qt_csv(tmp_path):
+    from scripts import workbench_model_info
+    from scripts.formo_workbench import DEMO, Document
+
+    source = tmp_path / "Courtyard Pavilion copy.igz"
+    source.write_bytes(DEMO.read_bytes())
+    doc = Document(source)
+    before = doc.history.state
+    report = workbench_model_info.snapshot(doc.scene)
+    assert report["geometry"]["total_faces"] == 210
+    assert report["geometry"]["bbox"]["width"] == pytest.approx(10.7, abs=1e-6)
+    assert {row["label"] for row in report["materials"]} == {"Stone", "Graphite", "Ash", "Glass"}
+    assert sum(row["faces"] for row in report["materials"]) == report["geometry"]["total_faces"]
+    assert report["materials_csv"] == materials_csv(_collect_stats(doc.scene))
+    assert [row["name"] for row in report["layers"]] == ["Layer 0"]
+    assert doc.history.state == before
 
 
 def test_bim_counts_objects_not_faces():

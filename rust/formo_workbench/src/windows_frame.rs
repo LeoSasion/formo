@@ -11,11 +11,12 @@ use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWi
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT,
     HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed, SM_CXFRAME, SM_CXPADDEDBORDER, SM_CYFRAME,
-    WM_NCDESTROY, WM_NCHITTEST,
+    WM_KEYDOWN, WM_KILLFOCUS, WM_NCDESTROY, WM_NCHITTEST, WM_SYSKEYDOWN,
 };
 
 pub(crate) struct Caption {
     regions: Rc<Cell<DragRegions>>,
+    hwnd: isize,
 }
 
 #[derive(Clone, Copy)]
@@ -48,7 +49,7 @@ impl Caption {
             drop(unsafe { Rc::from_raw(data) });
             return Err(io::Error::other("Could not install the Windows title bar"));
         }
-        Ok(Self { regions })
+        Ok(Self { regions, hwnd: window.hwnd.get() })
     }
 
     pub(crate) fn set_drag_regions(&self, rects: [Rect; 2], pixels_per_point: f32) {
@@ -56,6 +57,10 @@ impl Caption {
             rects,
             pixels_per_point,
         });
+    }
+
+    pub(crate) fn hwnd(&self) -> isize {
+        self.hwnd
     }
 }
 
@@ -67,6 +72,15 @@ unsafe extern "system" fn window_proc(
     subclass: usize,
     data: usize,
 ) -> LRESULT {
+    match message {
+        WM_KEYDOWN if wparam == 0x11 => { // VK_CONTROL, first press only
+            if lparam & (1 << 30) == 0 {
+                crate::note_control_press(true);
+            }
+        }
+        WM_KEYDOWN | WM_SYSKEYDOWN | WM_KILLFOCUS => crate::note_control_press(false),
+        _ => {}
+    }
     let regions = data as *const Cell<DragRegions>;
     if message == WM_NCDESTROY
         && unsafe { RemoveWindowSubclass(window, Some(window_proc), subclass) } != 0

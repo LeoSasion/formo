@@ -132,6 +132,7 @@ hiddenimports = [
     # Export ▸ Scenes as Video (.mkv): Qt Multimedia writes the file with
     # its own ffmpeg plugin; imported inside functions (views/video_export).
     'PySide6.QtMultimedia',
+    'PySide6.QtPrintSupport',
     # Lazily imported project modules (inside functions) — listed for safety.
     'core.text3d',
     'core.textlabel',
@@ -469,12 +470,12 @@ if sys.platform == 'darwin':
             # no window, no menu bar — a GUI app must say so explicitly.
             'LSBackgroundOnly': False,
             'NSHumanReadableCopyright': 'GPL-3.0-or-later',
-            # .igz / .skp double-click-to-open, same association the other
+            # .fm / .igz / .skp double-click-to-open, same association the other
             # platforms register (packaging/formo.desktop, the .iss).
             'CFBundleDocumentTypes': [
                 {
                     'CFBundleTypeName': 'FORMO · 方墨 document',
-                    'CFBundleTypeExtensions': ['igz'],
+                    'CFBundleTypeExtensions': ['fm', 'igz'],
                     'CFBundleTypeRole': 'Editor',
                     'LSHandlerRank': 'Owner',
                 },

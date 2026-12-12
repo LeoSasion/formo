@@ -100,33 +100,35 @@ def effective_axis_mapping(settings):
             else DEFAULT_MAPPING)
 
 
+def effective_axis_inversion(settings):
+    if settings.mapping_preset == "custom":
+        return settings.axis_inversion
+    if settings.mapping_preset == "freecad":
+        return FREECAD_INVERSION
+    return dict(zip(AXES, (
+        settings.invert_pan != settings.invert_pan_x,
+        settings.invert_pan != settings.invert_pan_y,
+        settings.invert_zoom,
+        settings.invert_rotate != settings.invert_tilt,
+        settings.invert_rotate != settings.invert_spin,
+        False,
+    )))
+
+
 def mapped_movements(sample, settings):
     """Six camera actions from six physical axes; sum duplicate assignments."""
     outputs = {action: 0.0 for action in ACTIONS if action != "disabled"}
     mapping = effective_axis_mapping(settings)
+    inversion = effective_axis_inversion(settings)
     for axis in AXES:
         action = mapping.get(axis, DEFAULT_MAPPING[axis])
         if action not in outputs:
             continue
         value = shape(getattr(sample, axis), settings.deadzone)
-        if settings.mapping_preset in ("custom", "freecad"):
-            inversion = (settings.axis_inversion if settings.mapping_preset == "custom"
-                         else FREECAD_INVERSION)
-            if inversion.get(axis, False):
-                value = -value
-            value *= (settings.axis_sensitivity.get(axis, 1.0)
-                      if settings.mapping_preset == "custom" else 1.0)
-        else:
-            legacy = {
-                "right": settings.invert_pan != settings.invert_pan_x,
-                "up": settings.invert_pan != settings.invert_pan_y,
-                "forward": settings.invert_zoom,
-                "tilt": settings.invert_rotate != settings.invert_tilt,
-                "spin": settings.invert_rotate != settings.invert_spin,
-                "roll": False,
-            }
-            if legacy.get(axis, False):
-                value = -value
+        if inversion.get(axis, False):
+            value = -value
+        if settings.mapping_preset == "custom":
+            value *= settings.axis_sensitivity.get(axis, 1.0)
         outputs[action] += value
     return {key: max(-1.0, min(1.0, value))
             for key, value in outputs.items()}

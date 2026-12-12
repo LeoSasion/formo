@@ -19,10 +19,12 @@ const OBJ_EXTENSIONS: &[&str] = &[
     "obj", "mtl", "png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "webp", "tga",
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Format {
     Obj,
     Dxf,
+    Stl,
+    Glb,
 }
 
 impl Format {
@@ -30,6 +32,8 @@ impl Format {
         match self {
             Self::Obj => "obj",
             Self::Dxf => "dxf",
+            Self::Stl => "stl",
+            Self::Glb => "glb",
         }
     }
 
@@ -37,13 +41,15 @@ impl Format {
         match self {
             Self::Obj => app.t("Import OBJ", "导入 OBJ"),
             Self::Dxf => app.t("Import DXF", "导入 DXF"),
+            Self::Stl => app.t("Import STL", "导入 STL"),
+            Self::Glb => app.t("Import GLB", "导入 GLB"),
         }
     }
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
-enum Unit {
+pub(super) enum Unit {
     Mm,
     Cm,
     M,
@@ -52,9 +58,9 @@ enum Unit {
 }
 
 impl Unit {
-    const ALL: [Self; 5] = [Self::Mm, Self::Cm, Self::M, Self::In, Self::Ft];
+    pub(super) const ALL: [Self; 5] = [Self::Mm, Self::Cm, Self::M, Self::In, Self::Ft];
 
-    fn label(self, app: &Workbench) -> &'static str {
+    pub(super) fn label(self, app: &Workbench) -> &'static str {
         match self {
             Self::Mm => app.t("Millimeters (mm)", "毫米（mm）"),
             Self::Cm => app.t("Centimeters (cm)", "厘米（cm）"),
@@ -70,7 +76,24 @@ struct Preferences {
     obj_unit: Unit,
     dxf_unit: Unit,
     dxf_make_faces: bool,
+    #[serde(default)]
+    navigation: crate::viewport::NavigationPreferences,
+    #[serde(default)]
+    save: super::document_preferences::SavePreferences,
+    #[serde(default)]
+    group_edit: super::document_preferences::GroupPreferences,
 }
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum PreferencePage {
+    #[default]
+    General,
+    GroupEdit,
+    Save,
+    Import,
+}
+
+const PREFERENCES_ENDPOINT: &str = "/api/import-preferences?general=1&document=1";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -80,6 +103,15 @@ enum Reason {
     Preference,
 }
 
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Simplification {
+    None,
+    #[default]
+    Principal,
+    All,
+}
+
 #[derive(Deserialize)]
 struct Prepared {
     id: String,
@@ -87,6 +119,8 @@ struct Prepared {
     unit: Unit,
     reason: Reason,
     make_faces: bool,
+    #[serde(default)]
+    simplify_mode: Simplification,
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(default)]
     companions: Vec<Companion>,
@@ -127,8 +161,10 @@ struct Report {
 
 enum Event {
     Picked(Format, Result<Vec<PickedFile>, String>),
+    Collected(Format, Result<Vec<PickedFile>, String>),
     Preferences(Result<Preferences, String>),
     PreferencesSaved(Result<Preferences, String>),
+    NavigationLoaded(Result<Preferences, String>),
     Prepared(Format, Result<Prepared, String>),
     #[cfg(not(target_arch = "wasm32"))]
     Companions(Format, Prepared, CompanionSearch, Vec<PickedFile>),
@@ -138,9 +174,15 @@ enum Event {
 pub(super) struct Imports {
     events: (Sender<Event>, Receiver<Event>),
     preferences: Option<Preferences>,
+    pub(super) navigation: crate::viewport::NavigationPreferences,
+    page: PreferencePage,
+    pub(super) save: super::document_preferences::SavePreferences,
+    group_edit: super::document_preferences::GroupPreferences,
     confirm: Option<(Format, Prepared)>,
     failure: Option<(String, String)>,
     notice: Option<(String, f64)>,
+    staged: Option<(Format, Vec<PickedFile>)>,
+    file_names: Vec<String>,
     #[cfg(not(target_arch = "wasm32"))]
     companion_search: Option<CompanionSearch>,
 }
@@ -150,9 +192,15 @@ impl Default for Imports {
         Self {
             events: mpsc::channel(),
             preferences: None,
+            navigation: Default::default(),
+            page: PreferencePage::default(),
+            save: Default::default(),
+            group_edit: Default::default(),
             confirm: None,
             failure: None,
             notice: None,
+            staged: None,
+            file_names: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             companion_search: None,
         }
@@ -162,6 +210,11 @@ impl Default for Imports {
 impl Imports {
     pub(super) fn clear_notice(&mut self) {
         self.notice = None;
+    }
+
+    #[cfg(windows)]
+    pub(super) fn show_import_category(&mut self) {
+        self.page = PreferencePage::Import;
     }
 }
 
@@ -335,7 +388,8 @@ fn file_below(root: &Path, relative: &Path) -> Option<std::path::PathBuf> {
 
 impl Workbench {
     pub(super) fn import_modal(&self) -> bool {
-        self.imports.preferences.is_some()
+        self.imports.staged.is_some()
+            || self.imports.preferences.is_some()
             || self.imports.confirm.is_some()
             || self.imports.failure.is_some()
     }
@@ -361,13 +415,68 @@ impl Workbench {
     }
 
     pub(super) fn open_import_preferences(&mut self, ctx: &Context) {
-        let url = format!("{}/api/import-preferences", self.endpoint);
+        let url = format!("{}{}", self.endpoint, PREFERENCES_ENDPOINT);
+        self.imports.page = PreferencePage::General;
         self.import_request(ctx, Request::get(url), |result| {
             Event::Preferences(receive(result))
         });
     }
 
+    pub(super) fn load_navigation_preferences(&self, ctx: &Context) {
+        let url = format!("{}{}", self.endpoint, PREFERENCES_ENDPOINT);
+        let (sender, context) = (self.imports.events.0.clone(), ctx.clone());
+        api::fetch(Request::get(url), move |result| {
+            let _ = sender.send(Event::NavigationLoaded(receive(result)));
+            context.request_repaint();
+        });
+    }
+
+    fn apply_navigation_preferences(
+        &mut self,
+        ctx: &Context,
+        navigation: crate::viewport::NavigationPreferences,
+    ) {
+        self.imports.navigation = navigation;
+        ctx.data_mut(|state| {
+            state.insert_temp(egui::Id::new("navigation-preferences"), navigation)
+        });
+        if navigation.chinese != self.chinese {
+            self.switch_language();
+        }
+    }
+
+    fn apply_workbench_preferences(&mut self, ctx: &Context, preferences: Preferences) {
+        self.apply_navigation_preferences(ctx, preferences.navigation);
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.imports.save.auto_recovery != preferences.save.auto_recovery
+            || self.imports.save.recovery_minutes != preferences.save.recovery_minutes
+        {
+            self.projects.rearm_backup(preferences.save, self.dirty);
+        }
+        self.imports.save = preferences.save;
+        let changed = self.imports.group_edit != preferences.group_edit;
+        self.imports.group_edit = preferences.group_edit;
+        if changed
+            && !self.edit_path.is_empty()
+            && !self.busy
+            && let Some(url) = self.session_url("")
+        {
+            self.begin();
+            self.modeling.snapshot(
+                Request::get(url),
+                Update::Edited {
+                    select_result: false,
+                    line: false,
+                },
+                self.client.0.clone(),
+                ctx.clone(),
+            );
+        }
+    }
+
     pub(super) fn choose_import(&mut self, ctx: &Context, format: Format) {
+        #[cfg(not(target_arch = "wasm32"))]
+        api::use_document_directory(self.document_path.as_deref());
         self.busy = true;
         self.error = None;
         self.imports.notice = None;
@@ -378,6 +487,8 @@ impl Workbench {
                 OBJ_EXTENSIONS,
             ),
             Format::Dxf => ("AutoCAD DXF", &["dxf"][..]),
+            Format::Stl => ("STL mesh", &["stl"][..]),
+            Format::Glb => ("Binary glTF", &["glb"][..]),
         };
         api::pick_assets(
             label,
@@ -395,16 +506,169 @@ impl Workbench {
         let title = match format {
             Some(Format::Obj) => self.t("OBJ import failed", "导入 OBJ 失败"),
             Some(Format::Dxf) => self.t("DXF import failed", "导入 DXF 失败"),
+            Some(Format::Stl) => self.t("STL import failed", "导入 STL 失败"),
+            Some(Format::Glb) => self.t("GLB import failed", "导入 GLB 失败"),
             None => self.t("Import preferences", "导入偏好设置"),
         };
         self.imports.failure = Some((title.to_owned(), error));
     }
 
+    pub(super) fn accept_file_drop(&mut self, ctx: &Context) {
+        let (hovered, files) = ctx.input(|input| {
+            (
+                input.raw.hovered_files.clone(),
+                input.raw.dropped_files.clone(),
+            )
+        });
+        if !hovered.is_empty() && !self.busy {
+            let names: Vec<_> = hovered
+                .iter()
+                .filter_map(|file| file.path.as_ref())
+                .filter_map(|path| path.file_name())
+                .map(|name| name.to_string_lossy())
+                .collect();
+            let invalid = !names.is_empty()
+                && names.iter().all(|name| {
+                    let ext = extension(name);
+                    !api::DOCUMENT_EXTENSIONS.contains(&ext.as_str())
+                        && !matches!(ext.as_str(), "obj" | "dxf")
+                        && (cfg!(target_arch = "wasm32") || !matches!(ext.as_str(), "stl" | "glb"))
+                });
+            let label = if invalid {
+                self.t("Unsupported file type", "格式不支持")
+            } else if self.session.is_none() {
+                self.t("Drop to open a model", "松开以打开模型")
+            } else {
+                self.t("Drop to open or import files", "松开以打开或导入文件")
+            };
+            let area = ctx.content_rect().shrink2(Vec2::new(30.0, 91.0));
+            if area.is_positive() {
+                let paint = ctx.layer_painter(egui::LayerId::new(
+                    egui::Order::Foreground,
+                    egui::Id::new("file-drop"),
+                ));
+                paint.rect_filled(
+                    area,
+                    2.0,
+                    egui::Color32::from_rgba_unmultiplied(246, 245, 242, 244),
+                );
+                paint.rect_stroke(
+                    area,
+                    2.0,
+                    egui::Stroke::new(1.0_f32, if invalid { chrome::MARKER } else { chrome::INK }),
+                    egui::StrokeKind::Inside,
+                );
+                paint.text(
+                    area.center() - Vec2::new(0.0, 14.0),
+                    egui::Align2::CENTER_CENTER,
+                    label,
+                    egui::FontId::new(22.0, chrome::heading_family()),
+                    chrome::INK,
+                );
+                if !names.is_empty() {
+                    paint.with_clip_rect(area.shrink(10.0)).text(
+                        area.center() + Vec2::new(0.0, 18.0),
+                        egui::Align2::CENTER_CENTER,
+                        names.join(", "),
+                        egui::FontId::proportional(16.0),
+                        chrome::MUTED,
+                    );
+                }
+            }
+        }
+        if files.is_empty() || self.busy || self.confirm.is_some() {
+            return;
+        }
+        let exts: Vec<_> = files
+            .iter()
+            .map(|file| {
+                extension(
+                    file.path
+                        .as_ref()
+                        .and_then(|path| path.file_name())
+                        .and_then(|name| name.to_str())
+                        .unwrap_or(&file.name),
+                )
+            })
+            .collect();
+        if exts.len() == 1
+            && api::DOCUMENT_EXTENSIONS.contains(&exts[0].as_str())
+            && self.imports.staged.is_none()
+        {
+            let (tx, ctx) = (self.client.0.clone(), ctx.clone());
+            self.begin();
+            api::read_dropped_assets(files, None, move |result| {
+                let _ = tx.send(api::Event::Picked(result.map(|mut files| files.pop())));
+                ctx.request_repaint();
+            });
+            return;
+        }
+        let format = if exts.len() == 1 && exts[0] == "dxf" {
+            Some(Format::Dxf)
+        } else if !cfg!(target_arch = "wasm32") && exts.len() == 1 && exts[0] == "stl" {
+            Some(Format::Stl)
+        } else if !cfg!(target_arch = "wasm32") && exts.len() == 1 && exts[0] == "glb" {
+            Some(Format::Glb)
+        } else if exts
+            .iter()
+            .all(|ext| OBJ_EXTENSIONS.contains(&ext.as_str()))
+            && (exts.iter().any(|ext| ext == "obj") || cfg!(target_arch = "wasm32"))
+        {
+            Some(Format::Obj)
+        } else {
+            None
+        };
+        if let Some(format) = format.filter(|_| self.session.is_some()) {
+            let (tx, ctx) = (self.imports.events.0.clone(), ctx.clone());
+            api::read_dropped_assets(files, Some(MAX_BUNDLE), move |result| {
+                let _ = tx.send(Event::Picked(format, result));
+                ctx.request_repaint();
+            });
+        } else {
+            self.import_error(
+                None,
+                self.t(
+                    "Drop one FORMO project, or open a project before importing a supported model.",
+                    "请拖入一个 FORMO 工程，或打开项目后再导入受支持的模型。",
+                )
+                .to_owned(),
+            );
+        }
+    }
+
     pub(super) fn poll_imports(&mut self, ctx: &Context) {
         while let Ok(event) = self.imports.events.1.try_recv() {
+            if let Event::NavigationLoaded(result) = event {
+                if let Ok(preferences) = result {
+                    self.apply_workbench_preferences(ctx, preferences);
+                }
+                continue;
+            }
             self.busy = false;
             match event {
-                Event::Picked(format, Ok(files)) if !files.is_empty() => {
+                Event::Picked(format, Ok(files))
+                    if cfg!(target_arch = "wasm32") && !files.is_empty() =>
+                {
+                    let (kind, staged) = self
+                        .imports
+                        .staged
+                        .get_or_insert_with(|| (format, Vec::new()));
+                    if *kind != format {
+                        self.imports.staged = Some((format, files));
+                    } else {
+                        for file in files {
+                            if let Some(old) = staged.iter_mut().find(|old| old.name == file.name) {
+                                *old = file;
+                            } else {
+                                staged.push(file);
+                            }
+                        }
+                    }
+                }
+                Event::Picked(format, Ok(files)) | Event::Collected(format, Ok(files))
+                    if !files.is_empty() =>
+                {
+                    self.imports.file_names = files.iter().map(|file| file.name.clone()).collect();
                     #[cfg(not(target_arch = "wasm32"))]
                     {
                         self.imports.companion_search = if matches!(format, Format::Obj) {
@@ -433,12 +697,21 @@ impl Workbench {
                         Err(error) => self.import_error(Some(format), error),
                     }
                 }
-                Event::Picked(_, Ok(_)) => {}
-                Event::Picked(format, Err(error)) | Event::Prepared(format, Err(error)) => {
+                Event::Picked(_, Ok(_)) | Event::Collected(_, Ok(_)) => {}
+                Event::Picked(format, Err(error))
+                | Event::Collected(format, Err(error))
+                | Event::Prepared(format, Err(error)) => {
                     self.import_error(Some(format), error);
                 }
-                Event::Preferences(Ok(preferences)) => self.imports.preferences = Some(preferences),
-                Event::PreferencesSaved(Ok(_)) => self.imports.preferences = None,
+                Event::NavigationLoaded(_) => unreachable!(),
+                Event::Preferences(Ok(mut preferences)) => {
+                    preferences.navigation.chinese = self.chinese;
+                    self.imports.preferences = Some(preferences);
+                }
+                Event::PreferencesSaved(Ok(preferences)) => {
+                    self.apply_workbench_preferences(ctx, preferences);
+                    self.imports.preferences = None;
+                }
                 Event::Preferences(Err(error)) | Event::PreferencesSaved(Err(error)) => {
                     self.import_error(None, error);
                 }
@@ -587,50 +860,113 @@ impl Workbench {
         let mut close = false;
         let mut save = false;
         let mut navigate = None;
-        let modal = chrome::modal(ctx, "import_preferences", |ui| {
-            ui.set_width(chrome::dialog_width(ctx, 698.));
-            close |= self.import_heading(ui, self.t("Preferences", "偏好设置"));
-            let wide = ui.available_width() >= 522.;
-            egui::ScrollArea::vertical()
-                .max_height((ctx.content_rect().height() - 182.).clamp(66., 258.))
-                .show(ui, |ui| {
-                    let layout = if wide {
-                        Layout::left_to_right(egui::Align::Min)
-                    } else {
-                        Layout::top_down(egui::Align::Min)
-                    };
-                    let size = Vec2::new(ui.available_width(), if wide { 245. } else { 0. });
-                    ui.allocate_ui_with_layout(size, layout, |ui| {
-                        let tabs = |ui: &mut Ui| {
-                            chrome::menu_row(ui, self.t("Import", "导入"), "", true, true);
-                            for (label, action) in [
-                                (self.t("Units", "单位"), Action::DocumentUnits),
-                                (self.t("Shortcuts", "快捷键"), Action::Shortcuts),
-                            ] {
-                                if chrome::menu_row(ui, label, "", false, self.enabled(action, ctx))
-                                    .clicked()
-                                {
-                                    navigate = Some(action);
-                                }
-                            }
-                        };
-                        if wide {
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(138., 245.),
-                                Layout::top_down(egui::Align::Min),
-                                tabs,
-                            );
-                            ui.separator();
-                        } else {
-                            ui.horizontal_wrapped(tabs);
+        let mut page = self.imports.page;
+        let modal = chrome::modal_inset(ctx, "import_preferences", 25, |ui| {
+            let width = (ctx.content_rect().width() - 112.0).clamp(1.0, 700.0);
+            let height = (ctx.content_rect().height() - 215.0).clamp(80.0, 299.0);
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.horizontal(|ui| {
+                ui.heading(
+                    RichText::new(self.t("Preferences", "偏好设置")).font(chrome::medium(24.0)),
+                );
+                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                    close = self
+                        .icon_button(ui, "window_close", self.t("Close", "关闭"), !self.busy)
+                        .clicked();
+                });
+            });
+            ui.add_space(24.0);
+
+            // Keep the category list independent of the page scroll position, including
+            // on short windows, with Save and Cancel always outside both scroll areas.
+            let (_, mut body) = ui.allocate_space(Vec2::new(width, height));
+            let columns = width >= 570.0;
+            let label = |page| match page {
+                PreferencePage::General => self.t("General", "常规"),
+                PreferencePage::GroupEdit => self.t("Group editing", "组编辑"),
+                PreferencePage::Save => self.t("Save and history", "保存与历史"),
+                PreferencePage::Import => self.t("Import", "导入"),
+            };
+            let category = label(page);
+            let tabs = |ui: &mut Ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.spacing_mut().interact_size.y = 41.0;
+                // No shortcut column here. Keep all of “Save and history” in 164 px.
+                ui.spacing_mut().icon_spacing = 0.0;
+                for tab in [
+                    PreferencePage::General,
+                    PreferencePage::GroupEdit,
+                    PreferencePage::Save,
+                    PreferencePage::Import,
+                ] {
+                    if chrome::menu_row(ui, label(tab), "", tab == page, true).clicked() {
+                        page = tab;
+                        if !columns {
+                            ui.close();
                         }
-                        ui.vertical(|ui| {
-                            ui.set_min_width(ui.available_width());
-                            ui.add_space(7.);
+                    }
+                }
+                for (label, action) in [
+                    (self.t("Units", "单位"), Action::DocumentUnits),
+                    (self.t("Shortcuts", "快捷键"), Action::Shortcuts),
+                    #[cfg(windows)]
+                    (self.t("3D mouse", "三维鼠标"), Action::SpaceMouse),
+                ] {
+                    if chrome::menu_row(ui, label, "", false, self.enabled(action, ctx)).clicked() {
+                        navigate = Some(action);
+                        if !columns {
+                            ui.close();
+                        }
+                    }
+                }
+            };
+            let mut categories = body;
+            if columns {
+                let (list, gap, padding) = if width >= 680.0 {
+                    (176.0, 17.0, 29.0)
+                } else {
+                    (164.0, 10.0, 23.0)
+                };
+                categories.set_width(list);
+                let rule = categories.right() + gap;
+                ui.painter()
+                    .vline(rule, body.y_range(), (1.0, chrome::LINE));
+                body.min.x = rule + padding;
+                let mut column = ui.new_child(egui::UiBuilder::new().max_rect(categories));
+                egui::ScrollArea::vertical()
+                    .id_salt("preference-categories")
+                    .auto_shrink([false, false])
+                    .show(&mut column, tabs);
+            } else {
+                categories.set_height(34.0);
+                body.min.y = categories.bottom() + 10.0;
+                let mut picker = ui.new_child(egui::UiBuilder::new().max_rect(categories));
+                chrome::combo_box("compact-preference-category")
+                    .width(width)
+                    .selected_text(category)
+                    .show_ui(&mut picker, tabs);
+            }
+            let mut panel = ui.new_child(egui::UiBuilder::new().max_rect(body));
+            panel.spacing_mut().item_spacing.y = 9.0;
+            egui::ScrollArea::vertical()
+                .id_salt(("preference-panel", page as u8))
+                .auto_shrink([false, false])
+                .min_scrolled_height(1.0)
+                .show(&mut panel, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    match page {
+                        PreferencePage::General => {
+                            self.general_preferences_panel(ui, &mut draft.navigation)
+                        }
+                        PreferencePage::Save => self.save_preferences_panel(ui, &mut draft.save),
+                        PreferencePage::GroupEdit => {
+                            self.group_preferences_panel(ui, &mut draft.group_edit)
+                        }
+                        PreferencePage::Import => {
                             ui.label(
                                 RichText::new(self.t("Import defaults", "导入默认值"))
-                                    .size(19.)
-                                    .strong(),
+                                    .font(chrome::medium(19.0)),
                             );
                             self.import_units(
                                 ui,
@@ -644,7 +980,8 @@ impl Workbench {
                                 self.t("Suggested DXF unit", "DXF 建议单位"),
                                 &mut draft.dxf_unit,
                             );
-                            ui.checkbox(
+                            super::document_preferences::preference_checkbox(
+                                ui,
                                 &mut draft.dxf_make_faces,
                                 self.t(
                                     "Create faces from closed planar DXF outlines",
@@ -658,23 +995,36 @@ impl Workbench {
                                 ))
                                 .color(chrome::MUTED),
                             );
-                        });
-                    });
+                        }
+                    }
                 });
-            chrome::dialog_footer(ui, |ui| {
+            ui.add_space(24.0);
+            ui.painter().hline(
+                ui.max_rect().x_range(),
+                ui.next_widget_position().y,
+                (1.0, chrome::LINE),
+            );
+            ui.add_space(6.0);
+            chrome::dialog_actions(ui, |ui| {
                 save = ui
-                    .add_enabled(!self.busy, chrome::dialog_primary(self.t("Save", "保存")))
+                    .add_enabled(
+                        !self.busy,
+                        chrome::dialog_primary(self.t("Save", "保存"))
+                            .min_size(Vec2::new(100.0, 40.0)),
+                    )
                     .clicked();
                 close |= ui
                     .add_enabled(
                         !self.busy,
-                        chrome::dialog_secondary(self.t("Cancel", "取消")),
+                        chrome::dialog_secondary(self.t("Cancel", "取消"))
+                            .min_size(Vec2::new(100.0, 40.0)),
                     )
                     .clicked();
             });
         });
+        self.imports.page = page;
         if save {
-            let url = format!("{}/api/import-preferences", self.endpoint);
+            let url = format!("{}{}", self.endpoint, PREFERENCES_ENDPOINT);
             self.import_request(ctx, api::json_request(url, json!(draft)), |result| {
                 Event::PreferencesSaved(receive(result))
             });
@@ -688,6 +1038,65 @@ impl Workbench {
 
     pub(super) fn import_dialogs(&mut self, ctx: &Context) {
         self.import_preferences_dialog(ctx);
+        if let Some((format, files)) = self.imports.staged.take() {
+            let mut close = false;
+            let mut next = false;
+            let mut add = false;
+            let ready = files
+                .iter()
+                .filter(|file| extension(&file.name) == format.ext())
+                .count()
+                == 1;
+            let modal = chrome::modal(ctx, "import_file_intake", |ui| {
+                ui.set_width(chrome::dialog_width(ctx, 440.));
+                close = self.import_heading(ui, self.t("Import model", "导入模型"));
+                ui.horizontal(|ui| {
+                    ui.label(self.t("Selected files", "已选文件"));
+                    ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                        add = ui
+                            .add_enabled(
+                                !self.busy,
+                                egui::Button::new(self.t("Add files…", "添加文件…")),
+                            )
+                            .clicked();
+                    });
+                });
+                self.import_file_list(ui, files.iter().map(|file| file.name.as_str()));
+                if !ready {
+                    ui.colored_label(
+                        chrome::MARKER,
+                        self.t(
+                            "Select one model file and its related assets.",
+                            "请选择一个模型文件及关联素材。",
+                        ),
+                    );
+                }
+                chrome::dialog_actions(ui, |ui| {
+                    next = ui
+                        .add_enabled(
+                            ready && !self.busy,
+                            chrome::dialog_primary(self.t("Review options", "确认导入选项")),
+                        )
+                        .clicked();
+                    close |= ui
+                        .add(chrome::dialog_secondary(self.t("Cancel", "取消")))
+                        .clicked();
+                });
+            });
+            if next {
+                let _ = self
+                    .imports
+                    .events
+                    .0
+                    .send(Event::Collected(format, Ok(files)));
+                ctx.request_repaint();
+            } else if !close && !modal.should_close() {
+                self.imports.staged = Some((format, files));
+                if add {
+                    self.choose_import(ctx, format);
+                }
+            }
+        }
         if let Some((format, mut draft)) = self.imports.confirm.take() {
             let mut confirm = false;
             let mut close = false;
@@ -699,12 +1108,27 @@ impl Workbench {
                     .show(ui, |ui| {
                         ui.add_space(6.);
                         ui.label(RichText::new(&draft.name).size(17.));
-                        let label = match format {
-                            Format::Obj => self.t("Model unit", "模型单位"),
-                            Format::Dxf => self.t("Drawing unit", "图纸单位"),
-                        };
-                        self.import_units(ui, "import_unit", label, &mut draft.unit);
-                        let hint = match draft.reason {
+                        if self.imports.file_names.len() > 1 {
+                            self.import_file_list(
+                                ui,
+                                self.imports.file_names.iter().map(String::as_str),
+                            );
+                        }
+                        if format != Format::Glb {
+                            let label = if format == Format::Dxf {
+                                self.t("Drawing unit", "图纸单位")
+                            } else {
+                                self.t("Model unit", "模型单位")
+                            };
+                            self.import_units(ui, "import_unit", label, &mut draft.unit);
+                        }
+                        let hint = if format == Format::Glb {
+                            self.t(
+                                "GLB imports embedded assets with automatic scale detection.",
+                                "GLB 导入嵌入资源，并自动判断模型比例。",
+                            )
+                        } else {
+                            match draft.reason {
                             Reason::Header => self.t(
                                 "The file declares a unit. You can choose a different one.",
                                 "图纸声明了单位，可按需更改。",
@@ -717,6 +1141,7 @@ impl Workbench {
                                 "The file has no clear unit. The import preference is selected.",
                                 "文件没有明确单位，已选中导入偏好中的单位。",
                             ),
+                        }
                         };
                         ui.label(RichText::new(hint).color(chrome::MUTED));
                         if matches!(format, Format::Dxf) {
@@ -727,6 +1152,45 @@ impl Workbench {
                                     "从闭合的平面轮廓生成面",
                                 ),
                             );
+                        }
+                        if format == Format::Stl {
+                            let modes = [
+                                (
+                                    Simplification::None,
+                                    self.t("Keep all triangles", "保留所有三角面"),
+                                ),
+                                (
+                                    Simplification::Principal,
+                                    self.t(
+                                        "Merge coplanar triangles on XY, XZ and YZ",
+                                        "合并 XY、XZ 和 YZ 平面的共面三角形",
+                                    ),
+                                ),
+                                (
+                                    Simplification::All,
+                                    self.t("Merge all coplanar surfaces", "合并所有共面表面"),
+                                ),
+                            ];
+                            ui.label(self.t("Mesh simplification", "网格简化"));
+                            chrome::combo_box("stl-simplification")
+                                .width(ui.available_width())
+                                .selected_text(
+                                    modes
+                                        .iter()
+                                        .find(|(mode, _)| *mode == draft.simplify_mode)
+                                        .unwrap()
+                                        .1,
+                                )
+                                .show_ui(ui, |ui| {
+                                    for (mode, label) in modes {
+                                        chrome::combo_option(
+                                            ui,
+                                            &mut draft.simplify_mode,
+                                            mode,
+                                            label,
+                                        );
+                                    }
+                                });
                         }
                     });
                 chrome::dialog_footer(ui, |ui| {
@@ -739,8 +1203,8 @@ impl Workbench {
                 });
             });
             if confirm {
-                let args =
-                    json!({"id": draft.id, "unit": draft.unit, "make_faces": draft.make_faces});
+                let args = json!({"id": draft.id, "unit": draft.unit, "make_faces": draft.make_faces,
+                           "simplify_mode": draft.simplify_mode});
                 if let Some(url) = self.session_url("import-model") {
                     self.import_request(ctx, api::json_request(url, args), move |result| {
                         Event::Applied(format, Box::new(receive(result)))
@@ -771,4 +1235,31 @@ impl Workbench {
             }
         }
     }
+
+    fn import_file_list<'a>(&self, ui: &mut Ui, names: impl IntoIterator<Item = &'a str>) {
+        egui::ScrollArea::vertical()
+            .id_salt("selected-import-files")
+            .max_height(130.0)
+            .show(ui, |ui| {
+                for name in names {
+                    let kind = match extension(name).as_str() {
+                        "obj" | "dxf" => self.t("Model", "模型"),
+                        "mtl" => self.t("Materials", "材质"),
+                        _ => self.t("Texture", "贴图"),
+                    };
+                    super::inspector::field_row(ui, kind, |ui| {
+                        ui.add(egui::Label::new(name).truncate())
+                            .on_hover_text(name);
+                    });
+                }
+            });
+    }
+}
+
+fn extension(name: &str) -> String {
+    Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
 }

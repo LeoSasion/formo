@@ -27,6 +27,9 @@ The rules every tool keeps:
 """
 from __future__ import annotations
 
+from core.composition import sheet_number as _sheet_number
+from formats import DOCUMENT_SUFFIXES
+
 import tempfile
 from pathlib import Path
 
@@ -40,7 +43,7 @@ PROJECTIONS = ("perspective", "parallel", "two_point")
 #: Units of the formats that record none (OBJ, STL, DXF): metres per unit.
 UNITS = {"m": 1.0, "cm": 0.01, "mm": 0.001, "in": 0.0254, "ft": 0.3048}
 #: What ``import_file`` reads, by suffix.
-IMPORT_SUFFIXES = (".igz", ".dae", ".glb", ".gltf", ".skp", ".obj", ".stl",
+IMPORT_SUFFIXES = (*DOCUMENT_SUFFIXES, ".dae", ".glb", ".gltf", ".skp", ".obj", ".stl",
                    ".dxf", ".dwg")
 #: What ``export_file`` writes, by suffix.
 EXPORT_SUFFIXES = (".ifc", ".glb", ".dae", ".stl", ".obj", ".dxf")
@@ -96,19 +99,6 @@ def _triple(value, name: str) -> tuple:
     except (TypeError, ValueError):
         raise ValueError(f"{name} must be [x, y, z] in metres") from None
     return x, y, z
-
-
-def _sheet_number(comp) -> str | None:
-    """The sheet's number as its title block shows it (``L-02``)."""
-    rows = getattr(getattr(comp, "cajetin", None), "campos", None) or []
-    # «N.º» first: in plaza-final3 «LÁMINA» holds the sheet's title and
-    # «N.º» its number; Renumber writes the number into «LÁMINA».
-    for labels in (("N.º", "Nº", "N°", "NO.", "NUMBER"),
-                   ("LÁMINA", "LAMINA", "SHEET")):
-        for row in rows:
-            if str(row[0]).strip().upper() in labels and str(row[1]).strip():
-                return str(row[1]).strip()
-    return None
 
 
 def _material_dict(mat) -> dict:
@@ -575,7 +565,7 @@ class BridgeTools:
         mark = self._mark()
         win.viewport.end_group_edit()
         with quiet(win):
-            if suffix == ".igz":
+            if suffix in DOCUMENT_SUFFIXES:
                 try:
                     ok = win.import_igz_path(src, at=(0.0, 0.0, 0.0)) \
                         is not None

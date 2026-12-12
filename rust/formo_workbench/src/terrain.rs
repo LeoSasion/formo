@@ -90,7 +90,12 @@ enum Event {
     Saved(String, Result<Option<PathBuf>, String>),
 }
 
+#[path = "terrain_sculpt.rs"]
+mod sculpt;
+use sculpt::Sculpt;
+
 pub(super) struct Terrain {
+    sculpt: Sculpt,
     snapshot: TerrainSnapshot,
     selected: Option<String>,
     selected_profile: Option<String>,
@@ -114,6 +119,7 @@ impl Default for Terrain {
         let (sender, receiver) = mpsc::channel();
         Self {
             snapshot: TerrainSnapshot::default(),
+            sculpt: Default::default(),
             selected: None,
             selected_profile: None,
             profile: None,
@@ -140,6 +146,7 @@ impl Terrain {
             self.selected_profile = None;
             self.import = None;
             self.placing = false;
+            self.sculpt = Default::default();
             self.start = None;
             self.picking = false;
             self.saving = false;
@@ -225,6 +232,7 @@ impl Workbench {
         {
             return;
         }
+        self.set_tool(super::Tool::Select);
         self.cancel_annotation();
         self.cancel_component_placement();
         self.paste_pending = false;
@@ -235,14 +243,19 @@ impl Workbench {
 
     pub(super) fn cancel_terrain_placement(&mut self) -> bool {
         self.terrain.start = None;
-        std::mem::take(&mut self.terrain.placing)
+        let active = self.terrain.sculpt.cancel();
+        std::mem::take(&mut self.terrain.placing) || active
     }
 
     pub(super) fn terrain_viewport_tool(&self) -> Option<ViewportTool<'static>> {
-        (self.terrain.placing && self.panel == Panel::Terrain).then_some(ViewportTool::GuidePoint)
+        if self.panel != Panel::Terrain {return None}
+        self.terrain.sculpt.tool().or_else(|| self.terrain.placing.then_some(ViewportTool::GuidePoint))
     }
 
     pub(super) fn terrain_hint(&self) -> Option<&'static str> {
+        if self.panel == Panel::Terrain && let Some(message) = self.terrain.sculpt.hint(self.chinese) {
+            return Some(message);
+        }
         (self.terrain.placing && self.panel == Panel::Terrain).then(|| {
             if self.terrain.start.is_some() {
                 self.t(
@@ -263,6 +276,10 @@ impl Workbench {
         ctx: &Context,
         response: &ViewportResponse,
     ) -> bool {
+        if self.panel == Panel::Terrain && self.terrain.sculpt.active() {
+            self.sculpt_click(ctx,response);
+            return true;
+        }
         if !self.terrain.placing || self.panel != Panel::Terrain {
             return false;
         }
@@ -283,6 +300,10 @@ impl Workbench {
 
     pub(super) fn draw_terrain_route(&self, ui: &Ui, response: &ViewportResponse) {
         if self.panel != Panel::Terrain {
+            return;
+        }
+        if self.terrain.sculpt.active() {
+            self.paint_sculpt(ui, response);
             return;
         }
         if self.terrain.placing {
@@ -477,9 +498,11 @@ impl Workbench {
 
     pub(super) fn terrain_panel(&mut self, ui: &mut Ui) {
         ui.add_space(12.0);
+        self.site_panel(ui);
         ui.label(RichText::new(self.t("Terrain", "地形")).strong().size(17.0));
         ui.add_space(10.0);
         ui.add_enabled_ui(self.session.is_some() && !self.busy && !self.terrain.picking, |ui| {
+            self.sculpt_palette(ui);
             let surface = self.terrain.surface().cloned();
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 9.0;

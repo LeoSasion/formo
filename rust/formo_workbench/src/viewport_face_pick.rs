@@ -35,24 +35,53 @@ impl FacePickIndex {
         triangles: &'a [Triangle],
         ray: Ray,
     ) -> Option<(f32, &'a Triangle)> {
+        self.first_hit_by(triangles, ray, |points| ray.triangle(points), |_| false)
+    }
+
+    pub(super) fn first_hit_by<'a>(
+        &self,
+        triangles: &'a [Triangle],
+        ray: Ray,
+        intersect: impl Fn([Vec3; 3]) -> Option<f32>,
+        editable: impl Fn(&str) -> bool,
+    ) -> Option<(f32, &'a Triangle)> {
         let inverse = ray.direction.recip();
+        let reaches = |bounds: &Bounds| bounds.intersects_ray(ray, inverse);
+        let mut best = None;
+        let mut consider = |triangle: &'a Triangle| {
+            let Some(distance) = intersect(triangle.points.map(Vec3::from_array)) else {
+                return;
+            };
+            if best.is_none_or(|(prior, other): (f32, &Triangle)| {
+                // Intersections with differently triangulated copies of a plane
+                // can differ by a few ulps. Break only coplanar ties, keeping
+                // the true ray distance for snapping and all nearer occluders.
+                if (distance - prior).abs() <= 1e-5
+                    && let (Some(a), Some(b)) = (triangle.object.as_deref(), other.object.as_deref())
+                    && a != b
+                {
+                    let prefer = editable(a);
+                    if prefer != editable(b) && coplanar(triangle, other) {
+                        return prefer;
+                    }
+                }
+                distance.total_cmp(&prior).is_lt()
+            }) {
+                best = Some((distance, triangle));
+            }
+        };
         match self {
             Self::Blocks(blocks) => triangles
                 .chunks(PICK_BLOCK)
                 .enumerate()
-                .filter(|(i, _)| {
-                    blocks
-                        .get(*i)
-                        .is_none_or(|bounds| bounds.intersects_ray(ray, inverse))
-                })
+                .filter(|(i, _)| blocks.get(*i).is_none_or(reaches))
                 .flat_map(|(_, chunk)| chunk)
-                .filter_map(|triangle| {
-                    ray.triangle(triangle.points.map(Vec3::from_array))
-                        .map(|distance| (distance, triangle))
-                })
-                .min_by(|a, b| a.0.total_cmp(&b.0)),
-            Self::Hierarchy(hierarchy) => hierarchy.first_hit(triangles, ray, inverse),
+                .for_each(consider),
+            Self::Hierarchy(hierarchy) => {
+                hierarchy.visit(hierarchy.levels.len() - 1, 0, triangles, &reaches, &mut consider);
+            }
         }
+        best
     }
 
     #[cfg(test)]
@@ -69,6 +98,12 @@ impl FacePickIndex {
             }
         }
     }
+}
+
+fn coplanar(a: &Triangle, b: &Triangle) -> bool {
+    let [p, q, r] = a.points.map(Vec3::from_array);
+    let normal = (q - p).cross(r - p).normalize_or_zero();
+    b.points.iter().all(|&v| normal.dot(Vec3::from_array(v) - p).abs() <= 1e-6)
 }
 
 pub(super) struct FaceHierarchy {
@@ -112,46 +147,28 @@ impl FaceHierarchy {
         wide * 4 >= count * 3
     }
 
-    fn first_hit<'a>(
-        &self,
-        triangles: &'a [Triangle],
-        ray: Ray,
-        inverse: Vec3,
-    ) -> Option<(f32, &'a Triangle)> {
-        let mut best = None;
-        self.visit(self.levels.len() - 1, 0, triangles, ray, inverse, &mut best);
-        best
-    }
-
     fn visit<'a>(
         &self,
         level: usize,
         node: usize,
         triangles: &'a [Triangle],
-        ray: Ray,
-        inverse: Vec3,
-        best: &mut Option<(f32, &'a Triangle)>,
+        reaches: &impl Fn(&Bounds) -> bool,
+        consider: &mut impl FnMut(&'a Triangle),
     ) {
-        if !self.levels[level][node].intersects_ray(ray, inverse) {
+        if !reaches(&self.levels[level][node]) {
             return;
         }
         if level == 0 {
             let start = node * PICK_BLOCK;
             let end = (start + PICK_BLOCK).min(triangles.len());
             for triangle in &triangles[start..end] {
-                if let Some(distance) = ray.triangle(triangle.points.map(Vec3::from_array))
-                    && best.is_none_or(|(prior, _)| distance.total_cmp(&prior).is_lt())
-                {
-                    // Children and triangles are visited in original wire
-                    // order. Keep the first primitive at an equal distance.
-                    *best = Some((distance, triangle));
-                }
+                consider(triangle);
             }
         } else {
             let first = node * FANOUT;
             let end = (first + FANOUT).min(self.levels[level - 1].len());
             for child in first..end {
-                self.visit(level - 1, child, triangles, ray, inverse, best);
+                self.visit(level - 1, child, triangles, reaches, consider);
             }
         }
     }

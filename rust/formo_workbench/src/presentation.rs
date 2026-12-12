@@ -737,18 +737,7 @@ impl Workbench {
                 row.rect.left_center() + Vec2::new(10.0, -32.0),
                 Vec2::new(114.0, 64.0),
             );
-            if let Some(Some(image)) = self.presentation.thumbnails.get(&view.id) {
-                ui.painter().image(
-                    image.id(),
-                    thumb,
-                    Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                    egui::Color32::WHITE,
-                );
-            } else if ui.is_rect_visible(row.rect)
-                && !self.presentation.thumbnails.contains_key(&view.id)
-            {
-                self.queue_thumbnail(ui.ctx(), &view.id);
-            }
+            self.scene_thumbnail(ui, thumb, &view.id);
             ui.painter().with_clip_rect(row.rect).text(
                 row.rect.left_center() + Vec2::new(136.0, 0.0),
                 Align2::LEFT_CENTER,
@@ -818,9 +807,24 @@ impl Workbench {
         );
     }
 
+    pub(super) fn scene_thumbnail(&mut self, ui: &Ui, area: Rect, id: &str) {
+        match self.presentation.thumbnails.get(id) {
+            Some(Some(image)) => {
+                ui.painter().image(
+                    image.id(),
+                    area,
+                    Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+            }
+            None if ui.is_rect_visible(area) => self.queue_thumbnail(ui.ctx(), id),
+            _ => (),
+        }
+    }
+
     fn queue_thumbnail(&mut self, ctx: &Context, id: &str) {
         let state = &mut self.presentation;
-        if state.rendering_thumbnail || self.delivery.busy {
+        if state.rendering_thumbnail || self.delivery.modal() || self.delivery.busy {
             return;
         }
         let mut source = match state.sources.get(id) {
@@ -866,11 +870,12 @@ fn scene_button(ui: &mut Ui, id: &str, name: &str, size: Vec2, active: bool) -> 
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, name)
     });
-    if active {
-        chrome::accent(ui.painter(), response.rect);
-    } else if response.hovered() || response.has_focus() {
-        ui.painter().rect_filled(response.rect, 0, LINE);
-    }
+    let background = if ui.layout().main_dir.is_horizontal() {
+        chrome::horizontal_control_background(&response, response.rect, active)
+    } else {
+        chrome::control_background(&response, response.rect, active)
+    };
+    ui.painter().add(background);
     response.on_hover_text(name)
 }
 

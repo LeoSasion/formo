@@ -985,3 +985,19 @@ def _order_chain(chain, seed):
         if len(ordered) == len(chain):
             break
     return ordered
+
+
+def soften_targets(mesh, entities) -> list:
+    """Selected edges and interior seams bounded only by selected faces."""
+    from core.mesh import Edge as MeshEdge, Face as MeshFace
+
+    edges = dict.fromkeys(obj for obj in entities if isinstance(obj, MeshEdge))
+    faces = dict.fromkeys(obj for obj in entities if isinstance(obj, MeshFace))
+    for face in faces:
+        for loop in (face.loop, *face.hole_loops):
+            for index, vertex in enumerate(loop):
+                edge = mesh.find_edge(vertex, loop[(index + 1) % len(loop)])
+                if (edge is not None and len(edge.faces) >= 2
+                        and all(other in faces for other in edge.faces)):
+                    edges[edge] = None
+    return list(edges)

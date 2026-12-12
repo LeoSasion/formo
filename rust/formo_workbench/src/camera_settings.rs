@@ -3,6 +3,7 @@ use eframe::egui::{self, RichText, Ui, Vec2};
 use super::{
     Tool, Workbench,
     inspector::{field_row, settings_section},
+    units::{LengthFormat, ValueTarget},
 };
 use crate::{
     chrome,
@@ -10,6 +11,22 @@ use crate::{
 };
 
 const LENSES: [f32; 9] = [14.0, 18.0, 24.0, 28.0, 35.0, 50.0, 85.0, 105.0, 135.0];
+
+#[derive(Clone, Copy, Hash)]
+pub(super) enum CameraLength {
+    Eye(usize),
+    Target(usize),
+    Near,
+    Far,
+}
+
+#[derive(Clone)]
+struct LengthDraft {
+    text: String,
+    invalid: bool,
+}
+
+type LengthRequest = Option<(CameraLength, egui::Id, String)>;
 const SENSORS: [([f32; 2], &str, &str); 4] = [
     ([36.0, 24.0], "Full Frame", "全画幅"),
     ([23.6, 15.6], "APS-C", "APS-C"),
@@ -60,6 +77,9 @@ impl Workbench {
         let mut pose = original;
         let mut close = false;
         let mut reset = false;
+        let mut request = None;
+        let slot = self.viewport.slot();
+        let format = &self.units.document.length;
         super::inspector::settings_header(
             ui,
             t("Camera Settings", "相机设置"),
@@ -111,19 +131,28 @@ impl Workbench {
                         frame_field(ui, &mut pose, chinese);
                         ui.add_space(5.0);
                         settings_section(ui, t("Position", "位置"), |ui| {
-                            let mut eye = pose.eye();
-                            let mut target = pose.target;
-                            let changed = coordinates(
-                                ui,
-                                t("Eye (X, Y, Z)", "相机坐标（X、Y、Z）"),
-                                &mut eye,
-                            ) | coordinates(
-                                ui,
-                                t("Looks at (X, Y, Z)", "目标坐标（X、Y、Z）"),
-                                &mut target,
-                            );
-                            if changed {
-                                pose.place(eye, target);
+                            for (target, label, values) in [
+                                (false, t("Eye", "视点"), pose.eye()),
+                                (true, t("Target", "目标"), pose.target),
+                            ] {
+                                ui.label(RichText::new(label).color(chrome::MUTED));
+                                for (axis, value) in values.into_iter().enumerate() {
+                                    let field = if target {
+                                        CameraLength::Target(axis)
+                                    } else {
+                                        CameraLength::Eye(axis)
+                                    };
+                                    length_field(
+                                        ui,
+                                        ["X", "Y", "Z"][axis],
+                                        field,
+                                        slot,
+                                        value,
+                                        format,
+                                        chinese,
+                                        &mut request,
+                                    );
+                                }
                             }
                         });
                         settings_section(
@@ -157,28 +186,37 @@ impl Workbench {
                         );
                         settings_section(ui, t("Clipping", "裁剪"), |ui| {
                             let (near, far) = self.viewport.clipping_distances();
-                            clip(
-                                ui,
-                                t("Near clipping", "近端裁剪"),
-                                &mut pose.lens.clip_near,
-                                near,
-                                0.001,
-                                pose.lens
-                                    .clip_far
-                                    .map_or(1000000.0, |far| (far - 0.001).max(0.001)),
-                                chinese,
-                            );
-                            clip(
-                                ui,
-                                t("Far clipping", "远端裁剪"),
-                                &mut pose.lens.clip_far,
-                                far,
-                                pose.lens
-                                    .clip_near
-                                    .map_or(0.01, |near| (near + 0.001).max(0.01)),
-                                1000000.0,
-                                chinese,
-                            );
+                            for (label, field, value, automatic) in [
+                                (
+                                    t("Manual near clipping", "手动近端裁剪"),
+                                    CameraLength::Near,
+                                    &mut pose.lens.clip_near,
+                                    near,
+                                ),
+                                (
+                                    t("Manual far clipping", "手动远端裁剪"),
+                                    CameraLength::Far,
+                                    &mut pose.lens.clip_far,
+                                    far,
+                                ),
+                            ] {
+                                let mut manual = value.is_some();
+                                if ui.checkbox(&mut manual, label).changed() {
+                                    *value = manual.then_some(automatic);
+                                }
+                                ui.add_enabled_ui(manual, |ui| {
+                                    length_field(
+                                        ui,
+                                        t("Distance", "距离"),
+                                        field,
+                                        slot,
+                                        value.unwrap_or(automatic),
+                                        format,
+                                        chinese,
+                                        &mut request,
+                                    );
+                                });
+                            }
                         });
                     });
             });
@@ -186,6 +224,8 @@ impl Workbench {
             pose.lens = CameraLens {
                 two_point: pose.lens.two_point,
                 sensor: pose.lens.sensor,
+                composition_guide: pose.lens.composition_guide,
+                composition_turn: pose.lens.composition_turn,
                 ..CameraLens::default()
             };
             pose.roll_deg = 0.0;
@@ -193,9 +233,87 @@ impl Workbench {
         }
         if pose != original && !self.viewport.locked {
             self.viewport.apply_pose(&pose);
-            self.set_dirty(true);
+            self.mark_document_changed();
         }
         self.camera_open = !close;
+        if !close
+            && !self.viewport.locked
+            && let Some((field, id, text)) = request
+        {
+            let value = text.clone();
+            self.parse_measurements(
+                ui.ctx(),
+                ValueTarget::Camera(field, slot, id),
+                "length",
+                text,
+                &[&value],
+            );
+        }
+    }
+
+    pub(super) fn finish_camera_length(
+        &mut self,
+        ctx: &egui::Context,
+        field: CameraLength,
+        slot: usize,
+        id: egui::Id,
+        text: String,
+        value: Option<f32>,
+    ) {
+        if !self.camera_open || self.viewport.slot() != slot || self.viewport.locked {
+            return;
+        }
+        let mut pose = self.viewport.camera_pose();
+        let applied = value
+            .filter(|value| value.is_finite() && value.abs() <= 1_000_000.0)
+            .is_some_and(|value| {
+                match field {
+                    CameraLength::Eye(axis) | CameraLength::Target(axis) => {
+                        let mut eye = pose.eye();
+                        let mut target = pose.target;
+                        if matches!(field, CameraLength::Eye(_)) {
+                            eye[axis] = value
+                        } else {
+                            target[axis] = value
+                        }
+                        if glam::Vec3::from_array(eye)
+                            .distance_squared(glam::Vec3::from_array(target))
+                            < 1.0e-8
+                        {
+                            return false;
+                        }
+                        pose.place(eye, target);
+                    }
+                    CameraLength::Near
+                        if value >= 0.001 && pose.lens.clip_far.is_none_or(|far| value < far) =>
+                    {
+                        pose.lens.clip_near = Some(value)
+                    }
+                    CameraLength::Far
+                        if value >= 0.01 && pose.lens.clip_near.is_none_or(|near| value > near) =>
+                    {
+                        pose.lens.clip_far = Some(value)
+                    }
+                    _ => return false,
+                }
+                true
+            });
+        if applied {
+            ctx.data_mut(|data| data.remove::<LengthDraft>(id));
+            self.viewport.apply_pose(&pose);
+            self.mark_document_changed();
+        } else {
+            ctx.data_mut(|data| {
+                data.insert_temp(
+                    id,
+                    LengthDraft {
+                        text,
+                        invalid: true,
+                    },
+                )
+            });
+            ctx.memory_mut(|memory| memory.request_focus(id));
+        }
     }
 }
 
@@ -375,48 +493,68 @@ fn number(
     changed
 }
 
-fn coordinates(ui: &mut Ui, label: &str, values: &mut [f32; 3]) -> bool {
-    ui.label(label);
-    ui.horizontal(|ui| {
-        let mut changed = false;
-        for (axis, value) in ["X", "Y", "Z"].into_iter().zip(values) {
-            changed |= ui
-                .add(
-                    egui::DragValue::new(value)
-                        .range(-1000000.0..=1000000.0)
-                        .speed(0.01)
-                        .fixed_decimals(3)
-                        .suffix(" m"),
-                )
-                .on_hover_text(axis)
-                .changed();
-        }
-        changed
-    })
-    .inner
-}
-
-fn clip(
+fn length_field(
     ui: &mut Ui,
     label: &str,
-    value: &mut Option<f32>,
-    automatic: f32,
-    min: f32,
-    max: f32,
+    field: CameraLength,
+    slot: usize,
+    metres: f32,
+    format: &LengthFormat,
     chinese: bool,
+    request: &mut LengthRequest,
 ) {
-    let mut manual = value.is_some();
-    let mut metres = value.unwrap_or(automatic).clamp(min, max);
+    let id = ui.id().with(("camera-length", slot, field));
+    let committed = format.format(f64::from(metres));
+    let mut draft = ui
+        .data(|data| data.get_temp::<LengthDraft>(id))
+        .unwrap_or_else(|| LengthDraft {
+            text: committed.clone(),
+            invalid: false,
+        });
     field_row(ui, label, |ui| {
-        ui.checkbox(&mut manual, if chinese { "手动" } else { "Manual" });
-        ui.add_enabled(
-            manual,
-            egui::DragValue::new(&mut metres)
-                .range(min..=max)
-                .speed(0.01)
-                .fixed_decimals(3)
-                .suffix(" m"),
-        );
+        let input = egui::TextEdit::singleline(&mut draft.text)
+            .id(id)
+            .return_key(None)
+            .horizontal_align(egui::Align::Max)
+            .desired_width(ui.available_width());
+        let response = ui.add(chrome::dialog_input(input));
+        if response.changed() {
+            draft.invalid = false;
+        }
+        if response.has_focus() {
+            if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                draft.text = committed.clone();
+                draft.invalid = false;
+                response.surrender_focus();
+                egui::TextEdit::store_state(ui.ctx(), id, Default::default());
+            } else if ui
+                .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+            {
+                *request = Some((field, id, draft.text.clone()));
+            }
+        }
+        if draft.invalid {
+            ui.painter().hline(
+                response.rect.x_range(),
+                response.rect.bottom(),
+                egui::Stroke::new(1.5_f32, chrome::MARKER),
+            );
+        }
     });
-    *value = manual.then_some(metres);
+    if draft.invalid {
+        let example = format.format(2.4);
+        ui.colored_label(
+            chrome::MARKER,
+            if chinese {
+                format!("请输入有效长度，例如 {example}。")
+            } else {
+                format!("Enter a valid length, for example {example}.")
+            },
+        );
+    }
+    if draft.invalid || ui.memory(|memory| memory.has_focus(id)) {
+        ui.data_mut(|data| data.insert_temp(id, draft));
+    } else {
+        ui.data_mut(|data| data.remove::<LengthDraft>(id));
+    }
 }

@@ -1657,40 +1657,53 @@ def winding_footprint(mesh):
     return out
 
 
-def _footprint_normal(footprint, face: Face):
-    """The normal of the pre-edit face that covered ``face``'s interior, or
-    ``None`` when it lies where no face was (a region drawn anew)."""
+def _footprint_matches(footprint, faces, normals):
+    """Find old owners for rebuilt faces, retaining footprint order on ties."""
+    import numpy as np
+    from core._native import native
+
+    if not footprint or not faces:
+        return {}
+    boxes = np.array([entry[4] for entry in footprint], dtype=np.float64)
+    lower = boxes[:, :3] - _PLANAR_TOLERANCE
+    upper = boxes[:, 3:] + _PLANAR_TOLERANCE
+    matches = {}
+    for start in range(0, len(faces), 512):
+        queries = []
+        for face in faces[start:start + 512]:
+            n = normals[face]
+            point = _interior_point(face.vertices, n)
+            if point is not None:
+                queries.append((face, n, point))
+        if not queries:
+            continue
+        points = np.array([p.toTuple() for _, _, p in queries], dtype=np.float64)
+        ii, jj = native.touching_boxes(points, points, lower, upper, False, 0.0)
+        for i, j in zip(ii, jj):
+            face, n, point = queries[i]
+            if face not in matches and _footprint_contains(footprint[j], n, point):
+                matches[face] = footprint[j][1]
+    return matches
+
+
+def _footprint_contains(entry, n, point):
     from core.triangulate import plane_axes
-    n = face.normal()
-    point = _interior_point(face.vertices, n)
-    if point is None:
-        return None
-    t = _PLANAR_TOLERANCE
-    px, py, pz = point.x(), point.y(), point.z()
-    for _old, old_n, outer, holes, box in footprint:
-        # After a curve the planar rebuild re-makes EVERY face, and each is
-        # looked up here: the box keeps that from costing a polygon test
-        # per pair.
-        if not (box[0] - t <= px <= box[3] + t and box[1] - t <= py <= box[4] + t
-                and box[2] - t <= pz <= box[5] + t):
-            continue
-        if abs(QVector3D.dotProduct(old_n, n)) < 0.999:
-            continue
-        u, w = plane_axes(old_n)
-        origin = outer[0]
-        if abs(QVector3D.dotProduct(point - origin, old_n)) > _PLANAR_TOLERANCE:
-            continue
 
-        def proj(p):
-            rel = p - origin
-            return (QVector3D.dotProduct(rel, u), QVector3D.dotProduct(rel, w))
+    _, old_n, outer, holes, _ = entry
+    if abs(QVector3D.dotProduct(old_n, n)) < 0.999:
+        return False
+    origin = outer[0]
+    if abs(QVector3D.dotProduct(point - origin, old_n)) > _PLANAR_TOLERANCE:
+        return False
+    u, w = plane_axes(old_n)
 
-        pt = proj(point)
-        if (_point_inside_2d(pt, [proj(v) for v in outer])
-                and not any(_point_inside_2d(pt, [proj(v) for v in h])
-                            for h in holes)):
-            return old_n
-    return None
+    def proj(p):
+        rel = p - origin
+        return (QVector3D.dotProduct(rel, u), QVector3D.dotProduct(rel, w))
+
+    pt = proj(point)
+    return (_point_inside_2d(pt, [proj(v) for v in outer])
+            and not any(_point_inside_2d(pt, [proj(v) for v in h]) for h in holes))
 
 
 def orient_coplanar_faces(mesh, footprint=None) -> list:
@@ -1713,28 +1726,35 @@ def orient_coplanar_faces(mesh, footprint=None) -> list:
     rectangle anywhere was enough.
     """
     groups: dict = {}
+    normals = {}
     for f in mesh.faces:
-        n = f.normal()
+        n = normals[f] = f.normal()
         axis = (round(abs(n.x()), 2), round(abs(n.y()), 2), round(abs(n.z()), 2))
         dist = round(abs(QVector3D.dotProduct(n, f.centroid())), 2)
         groups.setdefault((axis, dist), []).append(f)
 
     owned = {id(f) for f, *_ in footprint} if footprint is not None else set()
+    inherited = {}
+    if footprint:
+        rebuilt = [f for fs in groups.values() if len(fs) >= 2 for f in fs if id(f) not in owned]
+        inherited = _footprint_matches(footprint, rebuilt, normals)
     flipped: list = []
     for fs in groups.values():
         if len(fs) < 2:
             continue
-        dominant = QVector3D(0.0, 0.0, 0.0)
+        # The area vote is needed only where the old footprint had no owner.
+        dominant = None
         for f in fs:
-            dominant += f.normal() * f.area()
-        for f in fs:
-            target = dominant
-            if footprint is not None:
-                if id(f) in owned:
-                    continue                      # the user's, as it stands
-                old_n = _footprint_normal(footprint, f)
-                target = dominant if old_n is None else old_n
-            if QVector3D.dotProduct(f.normal(), target) < 0:
+            if id(f) in owned:
+                continue
+            target = inherited.get(f)
+            if target is None:
+                if dominant is None:
+                    dominant = QVector3D()
+                    for other in fs:
+                        dominant += normals[other] * other.area()
+                target = dominant
+            if QVector3D.dotProduct(normals[f], target) < 0:
                 outer = [QVector3D(v) for v in f.vertices][::-1]
                 holes = [[QVector3D(v) for v in h] for h in f.holes]
                 mesh.remove_face(f)
@@ -2313,6 +2333,32 @@ def _heal_partners(N, A, LO, HI) -> dict:
     return out
 
 
+def _partial_partners(normals, areas, lower, upper):
+    """Yield only faces that can overlap a larger face, in mesh order."""
+    import numpy as np
+    from core._native import native
+
+    # Equal-area tiles cannot punch one another. Query the padded
+    # boxes in bounded batches before triangulating any possible punches.
+    rows = np.flatnonzero(areas < np.fmax.reduce(areas, initial=-np.inf))
+    for start in range(0, len(rows), 512):
+        block = rows[start:start + 512]
+        ii, jj = native.touching_boxes(lower[block] - _BOX_PAD, upper[block] + _BOX_PAD,
+                                       lower, upper, False, 0.0)
+        keep = areas[jj] > areas[block[ii]]
+        ii, jj = ii[keep], jj[keep]
+        if not len(ii):
+            continue
+        cuts = np.flatnonzero(np.diff(ii)) + 1
+        for row, candidates in zip(ii[np.r_[0, cuts]], np.split(jj, cuts)):
+            i = block[row]
+            # Keep the original matrix-vector product at the strict cutoff.
+            parallel = np.abs(normals @ normals[i]) > 0.999
+            hits = candidates[parallel[candidates]]
+            if len(hits):
+                yield i, hits
+
+
 def _heal_geometry(faces):
     """Read outer loops once for overlap checks and subsequent winding."""
     from itertools import chain
@@ -2389,8 +2435,18 @@ def heal_overlapping_faces(mesh, coverage: float = 0.5, partial=None,
     #     meaningful on a flat drawing. In 3D one plane can legitimately carry
     #     opposite outwards (two solids back to back share it), so winding is
     #     the volumetric pass's job (``orient_outward`` below).
-    if flat:
-        orient_coplanar_faces(mesh, footprint)
+    geometry = None
+    if flat and mesh.faces:
+        # Equal normals before and after the edit leave neither an old
+        # owner nor an area vote that can reverse a face. Read the batch
+        # needed by the overlap pass once, after all T-junction splits.
+        geometry = _heal_geometry(mesh.faces)
+        normals = geometry[0]
+        first = tuple(normals[0])
+        if (not (normals == normals[0]).all()
+                or (footprint and any(entry[1].toTuple() != first for entry in footprint))):
+            if orient_coplanar_faces(mesh, footprint):
+                geometry = None
 
     # 1. Dedupe nested holes by rebuilding the face with the outermost holes.
     for face in list(mesh.faces):
@@ -2398,6 +2454,7 @@ def heal_overlapping_faces(mesh, coverage: float = 0.5, partial=None,
             continue
         keep = _maximal_holes(face.holes)
         if len(keep) != len(face.holes):
+            geometry = None
             outer = [QVector3D(v) for v in face.vertices]
             mesh.remove_face(face)
             mesh.add_face(
@@ -2412,9 +2469,8 @@ def heal_overlapping_faces(mesh, coverage: float = 0.5, partial=None,
     # the 82 s a Delete cost on the imported barbecue. Faces are only
     # REMOVED here, and a removed face stays alive in ``removed``, so no
     # cached id can be reused under us.
-    import numpy as np
     snap = list(mesh.faces)
-    N, A, LO, HI, outer = _heal_geometry(snap)
+    N, A, LO, HI, outer = geometry if geometry is not None else _heal_geometry(snap)
     gone: set = set()
     partners = _heal_partners(N, A, LO, HI)
     for i, face in enumerate(snap):
@@ -2455,7 +2511,8 @@ def heal_overlapping_faces(mesh, coverage: float = 0.5, partial=None,
         snap3 = [snap[i] for i in rows]
         N3, A3, LO3, HI3 = N[rows], A[rows], LO[rows], HI[rows]
         punch: dict = defaultdict(list)
-        for i3, face in enumerate(snap3):
+        for i3, candidates in _partial_partners(N3, A3, LO3, HI3):
+            face = snap3[i3]
             # Guaranteed-interior probes: triangle centroids. A concave face's
             # polygon centroid can fall OUTSIDE itself (an L around a circular
             # sector lands inside the sector) and used to punch a bogus hole in
@@ -2465,14 +2522,7 @@ def heal_overlapping_faces(mesh, coverage: float = 0.5, partial=None,
             if not tris:
                 continue
             probes = [(t0 + t1 + t2) / 3.0 for t0, t1, t2 in tris]
-            a_face = A3[i3]
-            # Probes are in this face's box and count only inside g's outer
-            # loop, so g's box must meet ours — 2.4 M probe tests, 135 s,
-            # on an exploded DWG plan without it (#491).
-            for j3 in np.flatnonzero((np.abs(N3 @ N3[i3]) > 0.999)
-                                     & (A3 > a_face)
-                                     & (LO3 <= HI3[i3] + _BOX_PAD).all(axis=1)
-                                     & (HI3 >= LO3[i3] - _BOX_PAD).all(axis=1)):
+            for j3 in candidates:
                 g = snap3[j3]
                 if g is face or id(g) in gone:
                     continue

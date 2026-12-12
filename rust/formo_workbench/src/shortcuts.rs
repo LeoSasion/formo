@@ -813,6 +813,69 @@ fn shortcut_row(ui: &mut Ui, labels: [&str; 3], action: Option<Action>, selected
 mod tests {
     use super::*;
     use crate::app::Tool;
+    use crate::viewport::CubeFace;
+
+    #[test]
+    fn qt_tool_and_view_keys_are_unambiguous() {
+        let bindings = factory_bindings();
+        let ctrl = Modifiers::COMMAND;
+        let shift = Modifiers::SHIFT;
+        let plain = Modifiers::NONE;
+        let check = |mods, key, expected| {
+            let shortcut = KeyboardShortcut::new(mods, key);
+            let actions: Vec<_> = bindings.iter()
+                .filter(|(_, keys)| keys.iter().any(|k| same(*k, shortcut, OperatingSystem::Windows)))
+                .map(|(action, _)| *action)
+                .collect();
+            assert_eq!(actions, [expected], "{}", portable(shortcut));
+        };
+        check(plain, Key::G, Action::MakeComponent);
+        check(ctrl, Key::G, Action::MakeGroup);
+        check(ctrl | shift, Key::G, Action::Explode);
+        check(plain, Key::P, Action::Tool(Tool::Extrude));
+        check(shift, Key::P, Action::ToggleProjection);
+        check(plain, Key::H, Action::Tool(Tool::Pan));
+        check(shift, Key::H, Action::Tool(Tool::Protractor));
+        check(ctrl | Modifiers::ALT, Key::Z, Action::FitSelection);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            check(ctrl, Key::T, Action::SelectNone);
+            check(ctrl, Key::H, Action::Hide);
+            check(ctrl, Key::Num1, Action::Standard(CubeFace::Top));
+            check(ctrl, Key::Num2, Action::Standard(CubeFace::Front));
+            check(ctrl, Key::Num3, Action::Standard(CubeFace::Right));
+            check(ctrl, Key::Num4, Action::Isometric);
+            check(ctrl, Key::Num5, Action::Standard(CubeFace::Back));
+            check(ctrl, Key::Num6, Action::Standard(CubeFace::Left));
+            check(ctrl, Key::Num7, Action::Standard(CubeFace::Bottom));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            assert!(defaults(Action::SelectNone).is_empty());
+            assert!(defaults(Action::Hide).is_empty());
+            assert!(defaults(Action::Isometric).is_empty());
+            for side in CubeFace::ALL {
+                assert!(defaults(Action::Standard(side)).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn saved_group_and_projection_bindings_override_new_defaults() {
+        let windows = OperatingSystem::Windows;
+        let mut custom = factory_bindings();
+        let g = KeyboardShortcut::new(Modifiers::NONE, Key::G);
+        assign(&mut custom, Action::MakeGroup, vec![g], windows);
+        let p = KeyboardShortcut::new(Modifiers::SHIFT, Key::P);
+        assign(&mut custom, Action::Parallel, vec![p], windows);
+        custom.retain(|(a, _)| !matches!(a, Action::Isometric | Action::ToggleProjection));
+        let bytes = export(&custom).unwrap();
+        let (restored, _) = import(&factory_bindings(), &bytes, windows).unwrap();
+        for (action, keys) in custom {
+            assert!(restored.contains(&(action, keys)));
+        }
+        assert!(restored.contains(&(Action::ToggleProjection, Vec::new())));
+    }
 
     #[test]
     fn reassignment_replaces_the_other_binding_and_survives_serialization() {

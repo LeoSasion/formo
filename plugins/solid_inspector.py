@@ -380,17 +380,29 @@ def _cap(mesh, loop):
     return cap
 
 
-def why_not_repairable(mesh, item) -> Optional[str]:
-    """Why ``item`` has no single right repair, or ``None`` when it has."""
+def repair_blocker(mesh, item) -> Optional[str]:
+    """Stable reason why a diagnostic has no single automatic repair."""
     kind = item["kind"]
     if kind == "open":
         loops = _border_loops(mesh, item["ents"])
         if len(loops) != 1 or len(loops[0]) != len(item["ents"]):
-            return tr("This hole branches: close it by drawing its faces")
+            return "branched"
         from core.topology import _PLANAR_TOLERANCE
         if not _flat([v.position for v in loops[0]], _PLANAR_TOLERANCE):
-            return tr("This hole is not flat: close it by drawing its faces")
+            return "non_planar"
     elif kind == "over":
+        return "overconnected"
+    return None
+
+
+def why_not_repairable(mesh, item) -> Optional[str]:
+    """Why ``item`` has no single right repair, or ``None`` when it has."""
+    reason = repair_blocker(mesh, item)
+    if reason == "branched":
+        return tr("This hole branches: close it by drawing its faces")
+    if reason == "non_planar":
+        return tr("This hole is not flat: close it by drawing its faces")
+    if reason == "overconnected":
         return tr("Edges shared by more than two faces: separate the "
                   "solids or erase a face by hand")
     return None

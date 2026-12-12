@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""Native FORMO · 方墨 document format (``.igz``).
+"""Native FORMO · 方墨 document format (``.fm`` and legacy ``.igz``).
 
 Plain JSON, schema-versioned. Trivial to inspect, edit by hand, and diff
 in source control. Will grow as new entity types (faces, groups,

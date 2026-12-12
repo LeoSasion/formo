@@ -36,6 +36,73 @@ from core.axes import AXES as _AXES  # noqa: E402
 _PLANE_RGBA = {"x": (216, 56, 68), "y": (40, 158, 90), "z": (52, 102, 198)}
 
 
+def flip_command(targets, axis: QVector3D, *, copy=False):
+    """Build one history step for the Qt and Rust workbenches."""
+    groups = [g for g in targets if isinstance(g, Group)]
+    faces = [f for f in targets if isinstance(f, Face)]
+    edges = [e for e in targets if isinstance(e, Edge)]
+    lo, hi = _selection_bounds(targets)
+    if lo is None:
+        return None
+    centre = (lo + hi) * 0.5
+    cmds = []
+    if copy:
+        m = mirror_matrix(centre, axis)
+        for group in groups:
+            duplicate = copy_group(group)
+            cmds.append(InsertGroupCommand(duplicate))
+            cmds.append(FlipGroupsCommand([duplicate], centre, axis))
+        id_map: dict[int, int] = {}
+        for f in faces:
+            # Mirrored loops are re-reversed so the copy faces out.
+            loop = [m.map(QVector3D(v)) for v in f.vertices][::-1]
+            holes = [[m.map(QVector3D(v)) for v in h][::-1] for h in f.holes] or None
+            cmds.append(AddFaceCommand(
+                loop, holes=holes, auto=False, attrs=transformed_attrs(f.attrs, m)))
+        for e in edges:
+            curve = getattr(e, "curve", None)
+            if curve is not None and curve not in id_map:
+                id_map[curve] = Mesh.next_curve_id()
+            cmds.append(AddEdgeCommand(
+                m.map(QVector3D(e.a)), m.map(QVector3D(e.b)),
+                soft=getattr(e, "soft", False) or None, curve=id_map.get(curve)))
+    else:
+        if groups:
+            cmds.append(FlipGroupsCommand(groups, centre, axis))
+        positions = {}
+        points = [p for face in faces for loop in (face.vertices, *face.holes) for p in loop]
+        points.extend(p for edge in edges for p in (edge.a, edge.b))
+        for point in points:
+            positions.setdefault(tuple(round(value, 6) for value in point.toTuple()), point)
+        if positions:
+            cmds.append(FlipVerticesCommand(positions.values(), centre, axis, faces=faces))
+    return cmds[0] if len(cmds) == 1 else CompoundCommand(cmds) if cmds else None
+
+
+def _selection_bounds(targets):
+    import numpy as np
+    from core.group import placement_points
+    arrays: list = []
+    pts: list = []
+    for ent in targets:
+        if isinstance(ent, Group):
+            # A group containing only nested placements has an empty own mesh.
+            arr = placement_points(ent)
+            if len(arr):
+                arrays.append(arr)
+        elif isinstance(ent, Face):
+            pts.extend(p.toTuple() for p in ent.vertices)
+        elif isinstance(ent, Edge):
+            pts.extend(p.toTuple() for p in (ent.a, ent.b))
+    if pts:
+        arrays.append(np.asarray(pts, dtype=np.float64))
+    if not arrays:
+        return None, None
+    allp = np.concatenate(arrays)
+    lo, hi = allp.min(axis=0), allp.max(axis=0)
+    return QVector3D(*lo.tolist()), QVector3D(*hi.tolist())
+
+
 class FlipTool(Tool):
     name = "Flip"
     option_copies = True
@@ -54,7 +121,7 @@ class FlipTool(Tool):
         self._hover_axis = None
         self._lock_axis = None
         self._copy = False
-        if not self._targets(viewport)[0]:
+        if not any(isinstance(ent, (Group, Face, Edge)) for ent in viewport.scene.selection):
             viewport.flash_status(
                 tr("Select the geometry to flip first"))
 
@@ -131,46 +198,11 @@ class FlipTool(Tool):
         click on a plane does, and what the right-click menu's Flip Along ▸
         Red / Green / Blue asks for (issue #178). ``copy`` leaves the
         original in place. False when nothing is selected."""
-        ok, groups, positions, faces, edges, centre = \
-            self._targets(viewport, full=True)
-        if not ok:
+        command = flip_command(viewport.scene.selection, _AXES[axis], copy=copy)
+        if command is None:
             viewport.flash_status(tr("Select the geometry to flip first"))
             return False
-        n = _AXES[axis]
-        cmds: list = []
-        if copy:
-            m = mirror_matrix(centre, n)
-            for g in groups:
-                copy = copy_group(g)
-                cmds.append(InsertGroupCommand(copy))
-                cmds.append(FlipGroupsCommand([copy], centre, n))
-            id_map: dict[int, int] = {}
-            for f in faces:
-                # Mirrored loops are re-reversed so the copy faces OUT.
-                loop = [m.map(QVector3D(v)) for v in f.vertices][::-1]
-                holes = [[m.map(QVector3D(v)) for v in h][::-1]
-                         for h in f.holes] or None
-                cmds.append(AddFaceCommand(
-                    loop, holes=holes, auto=False,
-                    attrs=transformed_attrs(f.attrs, m)))
-            for e in edges:
-                curve = getattr(e, "curve", None)
-                if curve is not None and curve not in id_map:
-                    id_map[curve] = Mesh.next_curve_id()
-                cmds.append(AddEdgeCommand(
-                    m.map(QVector3D(e.a)), m.map(QVector3D(e.b)),
-                    soft=getattr(e, "soft", False) or None,
-                    curve=id_map.get(curve)))
-        else:
-            if groups:
-                cmds.append(FlipGroupsCommand(groups, centre, n))
-            if positions:
-                cmds.append(FlipVerticesCommand(
-                    positions, centre, n, faces=faces))
-        if not cmds:
-            return False
-        viewport.history.execute(
-            cmds[0] if len(cmds) == 1 else CompoundCommand(cmds))
+        viewport.history.execute(command)
         viewport.update()
         return True
 
@@ -182,12 +214,10 @@ class FlipTool(Tool):
     def draw_overlay(self, viewport, painter) -> None:
         """The three semi-transparent axis planes over the selection; the
         hovered / arrow-locked one highlights."""
-        ok, _g, _p, _f, _e, centre = self._targets(viewport, full=True)
-        if not ok:
-            return
         lo, hi = self._bounds(viewport)
         if lo is None:
             return
+        centre = (lo + hi) * 0.5
         half = (hi - lo) * 0.5
         margin = 1.15
         for axis, n in _AXES.items():
@@ -205,58 +235,7 @@ class FlipTool(Tool):
 
     # ---- Internals ----------------------------------------------------------
     def _bounds(self, viewport):
-        import numpy as np
-        from core.group import placement_points
-        sel = viewport.scene.selection
-        arrays: list = []
-        pts: list = []
-        for ent in sel:
-            if isinstance(ent, Group):
-                # Its nested placements too: a group made of groups keeps
-                # its geometry there and its own mesh empty, and the box
-                # came out empty — no planes, nothing to click (#380).
-                # Kept as arrays: this runs on every hover.
-                arr = placement_points(ent)
-                if len(arr):
-                    arrays.append(arr)
-            elif isinstance(ent, Face):
-                pts.extend((v.x(), v.y(), v.z()) for v in ent.vertices)
-            elif isinstance(ent, Edge):
-                pts.extend((p.x(), p.y(), p.z()) for p in (ent.a, ent.b))
-        if pts:
-            arrays.append(np.asarray(pts, dtype=np.float64))
-        if not arrays:
-            return None, None
-        allp = np.concatenate(arrays)
-        lo, hi = allp.min(axis=0), allp.max(axis=0)
-        return QVector3D(*lo.tolist()), QVector3D(*hi.tolist())
-
-    def _targets(self, viewport, full: bool = False):
-        sel = viewport.scene.selection
-        groups = [g for g in sel if isinstance(g, Group)]
-        faces = [f for f in sel if isinstance(f, Face)]
-        edges = [e for e in sel if isinstance(e, Edge)]
-        ok = bool(groups or faces or edges)
-        if not full:
-            return ok, groups
-        positions: list[QVector3D] = []
-        seen = set()
-        for f in faces:
-            for v in f.vertices:
-                k = (round(v.x(), 6), round(v.y(), 6), round(v.z(), 6))
-                if k not in seen:
-                    seen.add(k)
-                    positions.append(QVector3D(v))
-        for e in edges:
-            for v in (e.a, e.b):
-                k = (round(v.x(), 6), round(v.y(), 6), round(v.z(), 6))
-                if k not in seen:
-                    seen.add(k)
-                    positions.append(QVector3D(v))
-        lo, hi = self._bounds(viewport)
-        centre = ((lo + hi) * 0.5 if lo is not None
-                  else QVector3D(0, 0, 0))
-        return ok, groups, positions, faces, edges, centre
+        return _selection_bounds(viewport.scene.selection)
 
     def _plane_quad(self, axis: str, centre: QVector3D, half: QVector3D,
                     margin: float):

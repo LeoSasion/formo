@@ -12,6 +12,7 @@ from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QSettings, QSize, Qt
 from PySide6.QtGui import QImageReader
 
 from core.history import Command
+from core.modeling_style import MODELING_COLORS, VISIBILITY, modeling_color, set_modeling_visibility
 from core.style import (BUILTIN_STYLES, EDGE_EXTENSION_RANGE, EDGE_LENGTH_RANGE,
                         EDGE_WIDTH_RANGE, ENDPOINT_TYPES, FACE_MODES, FOG_DISTANCE_RANGE,
                         FOG_THICKNESS_RANGE, PROFILE_CAPS, XRAY_OPACITY_RANGE, Style,
@@ -46,7 +47,7 @@ _VISIBLE_FIELDS = {"name", "face_mode", "xray_opacity", "modeling_visibility", *
                    *_STYLE_FLAGS, *_STYLE_COLORS,
                    "watermarks", "watermarks_visible", *_FOG_FIELDS.values()}
 COMMANDS = {"style_apply", "style_mix", "appearance_set", "watermark_update",
-            "watermark_delete", "watermark_move"}
+            "watermark_delete", "watermark_move", "modeling_aids"}
 MAX_WATERMARK_UPLOAD = 32 * 1024 * 1024
 _MAX_WATERMARK_PIXELS = 54_000_000
 _WATERMARK_RENDER_EDGE = 4096
@@ -361,6 +362,67 @@ def _color(value, key):
     return tuple(_number(channel, (0.0, 1.0), key) for channel in value)
 
 
+def modeling_aids(scene):
+    style = scene.display_style
+    return {**{key: modeling_color(style, key) for key in MODELING_COLORS},
+            "selected_explicit": "selected" in style.modeling_colors,
+            "section_cut_width": style.section_cut_width,
+            "show_guides": style.show_guides, "color_by_layer": style.color_by_layer,
+            **{key: bool(getattr(scene, key)) for key in VISIBILITY},
+            "show_axes": _display_state(scene)[1]}
+
+
+class SetModelingAids(Command):
+    keeps_paint = True
+    keeps_groups = True
+
+    def __init__(self, style, visibility):
+        self.after = style, visibility
+
+    @staticmethod
+    def _put(scene, state):
+        style, visibility = state
+        scene.display_style = style.copy()
+        for key, value in visibility.items():
+            set_modeling_visibility(scene, key, value, remember=False)
+        if not style.show_guides:
+            scene.selection.difference_update(scene.guides)
+        scene.version += 1
+
+    def do(self, scene):
+        self.before = scene.display_style.copy(), {key: getattr(scene, key) for key in VISIBILITY}
+        self._put(scene, self.after)
+
+    def undo(self, scene):
+        self._put(scene, self.before)
+
+
+def _set_modeling_aids(doc, args):
+    scene = doc.scene
+    previous, displayed_axes = _display_state(scene)
+    style = previous.copy()
+    visibility = {key: getattr(scene, key) for key in VISIBILITY}
+    visibility["show_axes"] = displayed_axes
+    old_visibility = visibility.copy()
+    values = _values(args, "aids")
+    if not values:
+        return
+    for key, value in values.items():
+        if key in MODELING_COLORS:
+            style.modeling_colors[key] = _color(value, key)
+        elif key in VISIBILITY:
+            visibility[key] = _flag(value, key)
+            style.modeling_visibility[key] = visibility[key]
+        elif key == "section_cut_width":
+            style.section_cut_width = _number(value, (1.0, 20.0), "Section cut width")
+        elif key in ("show_guides", "color_by_layer"):
+            setattr(style, key, _flag(value, key))
+        else:
+            raise ValueError("Choose a supported modeling aid.")
+    if style != previous or visibility != old_visibility:
+        doc._execute(SetModelingAids(style, visibility))
+
+
 def _style_options(style, values):
     if ("sky" in values and values["sky"] != style.sky
             and "ground" not in values and style.ground is None):
@@ -521,6 +583,9 @@ def _edit_watermarks(style, args):
 
 
 def command(doc, args, settings):
+    if args["op"] == "modeling_aids":
+        _set_modeling_aids(doc, args)
+        return
     ident = doc.pane(args)
     scene = scene_for_pane(doc.scene, doc.pane_styles.get(ident))
     previous_style, axes = _display_state(scene)

@@ -39,7 +39,7 @@ from PySide6.QtWidgets import (
 )
 
 from core import general_settings as _gs
-from core.branding import APP_NAME
+from core.branding import APP_NAME, DOCUMENTATION_URL
 from core.i18n import (LANGUAGE_NAMES, SYSTEM, available_languages,
                        current_language, resolve_language, set_language, tr)
 from views import theme
@@ -59,6 +59,7 @@ from core.history import (
     SnapshotMutation,
 )
 from core.mesh import Edge, Face
+from formats import DOCUMENT_SUFFIX, DOCUMENT_SUFFIXES
 from formats import igz as igz_format
 from formats import dae as dae_format
 from formats import obj as obj_format
@@ -105,7 +106,8 @@ from views.icons import tool_icon
 from views.viewport import Viewport
 
 
-IGZ_FILE_FILTER = "FORMO · 方墨 document (*.igz);;All files (*)"
+DOCUMENT_OPEN_FILTER = "FORMO · 方墨 document (*.fm *.igz);;All files (*)"
+DOCUMENT_SAVE_FILTER = "FORMO · 方墨 document (*.fm);;All files (*)"
 
 # What each command does, for the status bar, the button tooltips and F3
 # (Blender's descriptions): a sentence, in English — ``tr`` translates it
@@ -132,7 +134,7 @@ _STYLE_TIPS = {
     "Wireframe": "Only the edges: the faces are not drawn.",
     "X-ray": "See-through faces, so the edges behind them show.",
 }
-_SAVE_TIP = ("Save the document — the model and every sheet — to its .igz "
+_SAVE_TIP = ("Save the document — the model and every sheet — to its project "
              "file.")
 _OPEN_LOCATION_TIP = ("Open the folder that holds the project's file, with "
                       "the file picked out in it.")
@@ -4798,7 +4800,7 @@ class MainWindow(QMainWindow):
 
         open_action = self._act_open = QAction(tr("Open…"), self)
         open_action.setStatusTip(tr(
-            "Open an FORMO · 方墨 document (.igz) in a tab of its own."))
+            "Open a FORMO · 方墨 document in a tab of its own."))
         open_action.setShortcut(QKeySequence.Open)
         open_action.triggered.connect(self._on_open)
         actions.append(open_action)
@@ -4844,7 +4846,7 @@ class MainWindow(QMainWindow):
         # goes out — the flat list had import/export items scattered.
         import_menu = QMenu(tr("Import"), self)
         for label, tip, handler in (
-            (tr("FORMO · 方墨 document as component (.igz)…"),
+            (tr("FORMO · 方墨 document as component…"),
              tr("Bring another FORMO · 方墨 document in as one component, "
                 "placed with a click."),
              self._on_import_igz),
@@ -5719,7 +5721,7 @@ class MainWindow(QMainWindow):
                  if getattr(self, "_current_path", None) else "")
         path, _ = file_dialogs.getOpenFileName(
             self, tr("Components from File"), start,
-            tr("FORMO · 方墨 document (*.igz)"))
+            tr("FORMO · 方墨 document (*.fm *.igz)"))
         if not path:
             return
         try:
@@ -7166,34 +7168,8 @@ class MainWindow(QMainWindow):
             self._assign_layer(name)
 
     def _soften_targets(self, entities) -> list:
-        """The edges Soften / Harden act on (#831): the selected edges, and
-        the inner edges of the selected faces — an edge whose faces are all
-        selected — so a cylinder's side, selected whole, hardens into its
-        facets. A border edge of the selection is left alone."""
-        out: list = []
-        seen: set = set()
-        faces = {id(f) for f in entities if isinstance(f, Face)}
-        for e in entities:
-            if isinstance(e, Edge) and id(e) not in seen:
-                seen.add(id(e))
-                out.append(e)
-        if faces:
-            mesh = self.viewport.scene.mesh
-            for f in entities:
-                if not isinstance(f, Face):
-                    continue
-                for lp in (f.loop, *f.hole_loops):
-                    n = len(lp)
-                    for i in range(n):
-                        e = mesh.find_edge(lp[i], lp[(i + 1) % n])
-                        if e is None or id(e) in seen:
-                            continue
-                        efs = list(getattr(e, "faces", ()))
-                        if len(efs) >= 2 and all(id(g) in faces
-                                                 for g in efs):
-                            seen.add(id(e))
-                            out.append(e)
-        return out
+        from core.edits import soften_targets
+        return soften_targets(self.viewport.scene.mesh, entities)
 
     def _on_soften(self, soft: bool) -> None:
         """Right-click ▸ Soften / Harden (#831): the selection's edges turn
@@ -9209,7 +9185,7 @@ class MainWindow(QMainWindow):
     # ---- every project closed: the empty area (views/empty_area.py) --------
     #: What a file dropped on the empty area may be, besides an extension's
     #: own types (``open_path``).
-    OPENABLE = (".igz", ".dae", ".skp", ".dxf", ".dwg")
+    OPENABLE = (*DOCUMENT_SUFFIXES, ".dae", ".skp", ".dxf", ".dwg")
 
     def _openable_suffixes(self) -> tuple:
         extra = tuple(s for s in getattr(self, "file_openers", {})
@@ -10238,7 +10214,7 @@ class MainWindow(QMainWindow):
     def _remember_recent(self, path) -> None:
         """Put ``path`` at the top of File ▸ Open Recent (native documents
         only: an import is not a document you reopen)."""
-        if path is None or Path(path).suffix.lower() != ".igz":
+        if path is None or Path(path).suffix.lower() not in DOCUMENT_SUFFIXES:
             return
         key = str(Path(path).resolve())
         recent = [x for x in self._recent_paths() if x != key]
@@ -10282,7 +10258,7 @@ class MainWindow(QMainWindow):
             self,
             tr("Open FORMO · 方墨 document"),
             "",
-            tr(IGZ_FILE_FILTER),
+            tr(DOCUMENT_OPEN_FILTER),
         )
         if not path_str:
             return
@@ -10292,7 +10268,7 @@ class MainWindow(QMainWindow):
         """Open a document at ``path`` (File dialog, CLI argument, or the OS
         file association's double-click all land here).
 
-        ``.igz`` is our native format; ``.dae``/``.skp`` are the interchange
+        ``.fm`` and ``.igz`` use our native format; ``.dae``/``.skp`` are the interchange
         formats we also register in the desktop entry, so double-clicking one
         imports it rather than failing to parse it as an FORMO · 方墨 document.
         An extension may claim a suffix of its own
@@ -10551,19 +10527,20 @@ class MainWindow(QMainWindow):
             return
         self._end_group_edits()
         default_name = (
-            self._current_path.name if self._current_path is not None else "untitled.igz"
+            self._current_path.with_suffix(DOCUMENT_SUFFIX).name
+            if self._current_path is not None else f"untitled{DOCUMENT_SUFFIX}"
         )
         path_str, _ = file_dialogs.getSaveFileName(
             self,
             tr("Save FORMO · 方墨 document"),
             default_name,
-            tr(IGZ_FILE_FILTER),
+            tr(DOCUMENT_SAVE_FILTER),
         )
         if not path_str:
             return
         path = Path(path_str)
-        if path.suffix.lower() != ".igz":
-            path = path.with_suffix(".igz")
+        if path.suffix.lower() not in DOCUMENT_SUFFIXES:
+            path = path.with_suffix(DOCUMENT_SUFFIX)
         self._do_save(path)
 
     def _end_group_edits(self) -> None:
@@ -11101,7 +11078,7 @@ class MainWindow(QMainWindow):
             tr("Click to place the component (Esc cancels)"), 4000)
         self.viewport.update()
 
-    DOCUMENTATION_URL = "https://ingetrazo-docs.pages.dev/"
+    DOCUMENTATION_URL = DOCUMENTATION_URL
 
     def _on_documentation(self) -> None:
         from core.desktop_open import open_url
@@ -11433,7 +11410,7 @@ class MainWindow(QMainWindow):
 
     def _on_clear_texture_cache(self) -> None:
         """Empty the app's texture cache (images extracted from .skp imports
-        and unpacked from .igz containers). Saved .igz documents carry their
+        and unpacked from .igz containers). Saved FORMO documents carry their
         own copy and re-extract on open; .skp-imported faces lose their texture
         until the file is imported again — hence the confirmation."""
         from core.texture import (clear_texture_cache, texture_cache_root,
@@ -11448,7 +11425,7 @@ class MainWindow(QMainWindow):
         answer = QMessageBox.question(
             self, tr("Clear texture cache"),
             tr("Delete {count} image(s) ({mb:.1f} MB) from:\n{path}\n\n"
-               "Saved .igz documents carry their own copy and rebuild it when "
+               "Saved FORMO documents carry their own copy and rebuild it when "
                "opened. Faces textured by a .skp import that was never saved "
                "lose their texture until you import the .skp again.",
                count=count, mb=size / (1024 * 1024),
@@ -11503,7 +11480,7 @@ class MainWindow(QMainWindow):
         start = (str(self._current_path.parent)
                  if self._current_path is not None else "")
         path_str, _ = file_dialogs.getOpenFileName(
-            self, tr("Import FORMO · 方墨 document"), start, IGZ_FILE_FILTER)
+            self, tr("Import FORMO · 方墨 document"), start, DOCUMENT_OPEN_FILTER)
         if not path_str:
             return
         path = Path(path_str)
@@ -11608,7 +11585,7 @@ class MainWindow(QMainWindow):
             suggested = lib.unique_path(start, name)
             path_str, _ = file_dialogs.getSaveFileName(
                 self, tr("Save to My Library"), str(suggested),
-                IGZ_FILE_FILTER)
+                tr(DOCUMENT_SAVE_FILTER))
             if not path_str:
                 return None
             path = Path(path_str)

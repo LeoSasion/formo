@@ -5,7 +5,12 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
 
+[features]
+qa-benchmark = []
+
 [dependencies]
+ab_glyph = "0.2"
+ab_glyph_rasterizer = "0.1"
 base64 = "0.22"
 bytemuck = { version = "1", features = ["derive"] }
 eframe = { version = "0.33.3", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
@@ -25,7 +30,8 @@ ureq = { version = "2", default-features = false }
 [target.'cfg(windows)'.dependencies]
 eframe = { version = "0.33.3", default-features = false, features = ["accesskit"] }
 wgpu = { version = "27", default-features = false, features = ["dx12"] }
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.58", default-features = false, features = ["Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_UI_HiDpi", "Win32_UI_Input", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 wgpu = { version = "27", default-features = false, features = ["metal"] }
@@ -39,8 +45,8 @@ futures-channel = "0.3"
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Blob", "CssStyleDeclaration", "Document", "Element", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlElement", "Location", "Storage", "Url", "Window"] }
-wgpu = { version = "27", default-features = false, features = ["webgpu"] }
+web-sys = { version = "0.3", features = ["Blob", "CssStyleDeclaration", "Document", "Element", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlElement", "KeyboardEvent", "Location", "Storage", "Url", "Window"] }
+wgpu = { version = "27", default-features = false, features = ["webgpu", "webgl"] }
 
 [profile.release]
 opt-level = 2

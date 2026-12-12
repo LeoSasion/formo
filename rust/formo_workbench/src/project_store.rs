@@ -74,7 +74,7 @@ impl ProjectStore {
                     key,
                     name: metadata
                         .as_ref()
-                        .map_or_else(|| "Untitled.igz".into(), |metadata| metadata.name.clone()),
+                        .map_or_else(|| "Untitled.fm".into(), |metadata| metadata.name.clone()),
                     source_path: metadata.and_then(|metadata| metadata.source_path),
                     path,
                     modified,

@@ -34,9 +34,11 @@ _COMP = {5120: ("b", 1), 5121: ("B", 1), 5122: ("h", 2),
 _NCOMP = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
 
 
-def parse_container(path: Path):
+def parse_container(path: Path, *, allow_external=True):
     """(gltf json, list of buffer bytes). Handles .glb and .gltf."""
     data = Path(path).read_bytes()
+    if not allow_external and data[:4] != b"glTF":
+        raise ValueError("Choose a binary GLB file with embedded assets.")
     if data[:4] == b"glTF":
         _magic, _ver, _length = struct.unpack("<III", data[:12])
         off = 12
@@ -56,6 +58,11 @@ def parse_container(path: Path):
     else:
         js = json.loads(data)
         default = b""
+    if not allow_external:
+        for entry in [*js.get("buffers", []), *js.get("images", [])]:
+            if (uri := entry.get("uri")) is not None and (
+                    not isinstance(uri, str) or not uri.startswith("data:")):
+                raise ValueError("The GLB has external assets. Export it with embedded buffers and images.")
     buffers = []
     for buf in js.get("buffers", []):
         uri = buf.get("uri")
@@ -241,14 +248,14 @@ def _material_recipe(js, mat_idx, image_paths):
     return tex_path, uvt, rgba, uv_set, opacity
 
 
-def read_triangles(path: Path):
+def read_triangles(path: Path, *, allow_external=True):
     """Parse the file into world-space Z-up triangle soup:
     (positions (N,3,3) float64 metres, per-triangle recipe index,
     recipes: [(tex_path|None, rgba|None, opacity|None)], uvs (N,3,2) or
     None per recipe batch). Returned as a list of batches
     [(tris, uvs|None, recipe)] to keep memory reasonable."""
     import numpy as np
-    js, buffers = parse_container(path)
+    js, buffers = parse_container(path, allow_external=allow_external)
     for ext in js.get("extensionsRequired", []):
         if "draco" in ext.lower():
             raise ValueError(
@@ -423,7 +430,7 @@ def _hide_cutout_card_edges(mesh) -> None:
             e.hidden = True
 
 
-def load_glb(scene, path, progress=None):
+def load_glb(scene, path, progress=None, *, allow_external=True):
     """Add the glTF/GLB at ``path`` to ``scene`` as a reference Group named
     after the file (or the embedded Sketchfab title). GC off during the
     bulk build, like every mass import. Returns the survey offset the file
@@ -432,7 +439,7 @@ def load_glb(scene, path, progress=None):
     was = gc.isenabled()
     gc.disable()
     try:
-        return _load_glb_inner(scene, path, progress=progress)
+        return _load_glb_inner(scene, path, progress=progress, allow_external=allow_external)
     finally:
         if was:
             gc.enable()
@@ -458,7 +465,7 @@ def _guess_scale(batches) -> float:
     return 1.0
 
 
-def _load_glb_inner(scene, path, progress=None):
+def _load_glb_inner(scene, path, progress=None, *, allow_external=True):
     from core.group import Group
     from formats.recenter import Bounds
 
@@ -467,7 +474,7 @@ def _load_glb_inner(scene, path, progress=None):
             progress(frac, text)
 
     tick(0.05, "Reading file…")
-    batches, js = read_triangles(Path(path))
+    batches, js = read_triangles(Path(path), allow_external=allow_external)
     # Our own files are in metres, as glTF says: guessing would shrink a
     # model wider than 40 m to inches (a 18 m² layout read back as 0.012).
     ours = (js.get("asset", {}) or {}).get("generator") in (APP_NAME, LEGACY_APP_NAME)
@@ -485,6 +492,8 @@ def _load_glb_inner(scene, path, progress=None):
     if offset:
         batches = [(tris - offset, uvs, r) for tris, uvs, r in batches]
     mesh = build_mesh(batches, progress=progress)
+    if not allow_external and not mesh.faces:
+        raise ValueError("The GLB contains no importable faces.")
     title = (js.get("asset", {}).get("extras", {}) or {}).get("title")
     name = (title or Path(path).stem)[:60]
     group = Group(mesh, name=name)

@@ -219,6 +219,10 @@ def _classify(loops, coords) -> list:
     # area guard skips the face the hole coincides with (the inner square that
     # fills the opening) so the hole lands on the surrounding ring instead.
     faces.sort(key=lambda f: f[1])  # smallest first
+    if not holes:
+        # No inner cycles to place. Keep the same stable face order and
+        # a distinct hole list for every region, without building boxes.
+        return [(xy, []) for xy, _ in faces]
     face_holes: list = [[] for _ in faces]
     # Each hole used to be tried against every face in turn, with its own
     # area floor worked out again for each: thousands of separate outlines

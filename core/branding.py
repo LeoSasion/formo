@@ -5,6 +5,7 @@ APP_NAME = "FORMO · 方墨"
 APP_SLUG = "formo"
 APP_ORGANIZATION = "FORMO"
 UPSTREAM_REPOSITORY = "https://github.com/ingelibre/ingetrazo"
+DOCUMENTATION_URL = "https://ingetrazo-docs.pages.dev/"
 COPYRIGHT_NOTICE = "Copyright © 2026 Marco Sumari Tellez and IngeTrazo contributors."
 LEGACY_APP_NAME = "IngeTrazo"
 

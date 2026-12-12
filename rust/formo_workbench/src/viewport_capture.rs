@@ -88,7 +88,8 @@ impl CaptureSource {
         camera.apply_home(&self.pose);
         camera.home_distance = None;
         let mut pose = self.pose;
-        pose.target = geometry.bounds.center().to_array();
+        camera.target = geometry.bounds.center();
+        pose.target = camera.target.to_array();
         pose.distance = camera.distance(16.0 / 9.0, geometry.bounds);
         Some(Self {
             geometry,
@@ -148,7 +149,7 @@ impl Viewport {
         let display = capture_display(source.display, photo.is_some());
         paint_scene(
             self.slot,
-            #[cfg(debug_assertions)]
+            #[cfg(any(debug_assertions, feature = "qa-benchmark"))]
             None,
             ui.painter(),
             canvas,
@@ -159,6 +160,7 @@ impl Viewport {
             display,
             photo,
             None,
+            Vec::new(),
         );
         if photo.is_none_or(|photo| photo.show_model) {
             source.geometry.draw_annotations(&painter, frame, rect);
@@ -454,6 +456,8 @@ impl CaptureTarget {
             }
         }
         let mapped = buffer.clone();
+        #[cfg(target_arch = "wasm32")]
+        let (mapped_tx, mapped_rx) = futures_channel::oneshot::channel();
         buffer
             .slice(..)
             .map_async(wgpu::MapMode::Read, move |result| {
@@ -479,6 +483,8 @@ impl CaptureTarget {
                     mapped.unmap();
                     CaptureFrame { size, rgba }
                 }));
+                #[cfg(target_arch = "wasm32")]
+                let _ = mapped_tx.send(());
             });
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -491,8 +497,39 @@ impl CaptureTarget {
             });
         }
         #[cfg(target_arch = "wasm32")]
-        let _ = submission;
+        {
+            let _ = submission;
+            if self.device.limits().max_storage_buffers_per_shader_stage == 0 {
+                poll_webgl_readback(self.device.clone(), mapped_rx);
+            }
+        }
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn poll_webgl_readback(device: wgpu::Device, mut mapped: futures_channel::oneshot::Receiver<()>) {
+    let Some(window) = web_sys::window() else { return };
+    wasm_bindgen_futures::spawn_local(async move {
+        // Native browser WebGPU maps asynchronously. The WebGL backend needs a poll,
+        // including when the user has closed the preview and the workbench is idle.
+        while matches!(mapped.try_recv(), Ok(None)) {
+            if device.poll(wgpu::PollType::Poll).is_err() {
+                break;
+            }
+            if matches!(mapped.try_recv(), Ok(None)) {
+                let tick = js_sys::Promise::new(&mut |resolve, reject| {
+                    if let Err(error) = window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 16) {
+                        let _ = reject.call1(&wasm_bindgen::JsValue::UNDEFINED, &error);
+                    }
+                });
+                if wasm_bindgen_futures::JsFuture::from(tick).await.is_err() {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+    });
 }
 
 fn capture_scene_pass<'a>(

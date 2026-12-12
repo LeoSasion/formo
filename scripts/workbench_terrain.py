@@ -23,7 +23,9 @@ from georef.profile import profile_to_csv, sample_profile
 
 MAX_CSV = 2 * 1024 * 1024
 KEY = "formo.terrain"
-COMMANDS = {"terrain_settings", "terrain_use_selection", "terrain_profile_add", "terrain_profile_remove"}
+SCULPT = {"terrain_grid", "terrain_deform", "terrain_stamp", "terrain_drape",
+          "terrain_height", "terrain_contours", "terrain_points"}
+COMMANDS = {"terrain_settings", "terrain_use_selection", "terrain_profile_add", "terrain_profile_remove"} | SCULPT
 
 
 def _entry(group):
@@ -228,9 +230,85 @@ def _next_name(scene, group):
     return f"Profile {len(used) + 1}"
 
 
+def _sculpt(doc, args, point):
+    """Resolve IDs in the active editing context, then run the Qt tool commands."""
+    from types import SimpleNamespace
+    from core.group import Group
+    from core.mesh import Edge
+    from core import terrain_mesh as tm
+    from tools import terrain as tools
+
+    def number(key, minimum=-1e6):
+        n = args.get(key)
+        if type(n) not in (int, float) or not minimum <= n <= 1e6:
+            raise ValueError(f"Invalid terrain {key}.")
+        return float(n)
+
+    def build(data):
+        vertices, triangles = data
+        if not len(triangles):
+            raise ValueError("Choose a non-degenerate terrain area.")
+        group = terrain_group(vertices, triangles)
+        extent = np.ptp([p.z() for p in vertices])
+        group.ext = {KEY: {"source": "", "coordinates": "local", "points": len(vertices),
+                           "show_contours": False, "spacing": max(1., math.ceil(extent / 500))}}
+        return InsertGroupCommand(group)
+
+    scene, op = doc.scene, args["op"]
+    if op == "terrain_grid":
+        return build(tm.grid_terrain(point(args.get("start"), "Start"), point(args.get("end"), "End"),
+                                     number("cell", 0.001), number("relief", 0)))
+    if op in {"terrain_drape", "terrain_points", "terrain_contours"}:
+        ids = args.get("ids")
+        chosen = doc._targets({"ids": ids})[0] if ids else []
+        source = SimpleNamespace(selection=chosen, guides=scene.guides,
+                                 entity_selectable=scene.entity_selectable)
+        if op != "terrain_drape":
+            tool = (tools.TerrainFromPointsTool() if op == "terrain_points"
+                    else tools.TerrainFromContoursTool())
+            tool.value = number("size", 0)
+            items = tool.source(source)
+            if not items:
+                raise ValueError(tool.empty_hint())
+            return build(tool.make(items))
+
+    if op == "terrain_height":
+        height = number("height")
+        ident = args.get("id")
+        for guide, key in doc.guide_ids.items():
+            if (ident == key and tools._is_guide_point(guide) and scene.edit_group is None
+                    and scene.entity_visible(guide) and scene.entity_selectable(guide)):
+                return tm.SetGuideHeightCommand(guide, height)
+        targets, _ = doc._targets({"id": ident})
+        edge = targets[0]
+        if not isinstance(edge, Edge) or edge.faces:
+            raise ValueError("Choose a loose contour line or guide point.")
+        return tm.SetHeightCommand(scene.mesh, tools.line_chain(scene.mesh, edge), height)
+
+    target = doc._entity(args.get("target"))
+    group = isinstance(target, Group)
+    mesh, matrix = (target.mesh, target.xform) if group else (scene.mesh, None)
+    if not mesh.faces:
+        raise ValueError("Click the terrain itself, or enter its parent group first.")
+    if op == "terrain_deform":
+        return tm.DeformTerrainCommand(mesh, point(args.get("start"), "Brush center"),
+                                       number("radius", 0.001), number("height"), matrix)
+    if op == "terrain_stamp":
+        footprint = doc._entity(args.get("footprint"))
+        if not group or isinstance(footprint, Group):
+            raise ValueError("Choose a loose footprint and a separate terrain group.")
+        return tm.StampCommand(mesh, footprint.vertices, number("height"), number("slope", 0), matrix)
+    segments = tools.TerrainDrapeTool.selected_segments(source, mesh)
+    if not segments:
+        raise ValueError("Select the edges to drape first.")
+    return tm.DrapeCommand(mesh, segments, matrix)
+
+
 def command(doc, args, point):
     scene = doc.scene
     op = args["op"]
+    if op in SCULPT:
+        return _sculpt(doc, args, point)
     if op == "terrain_profile_remove":
         return DeleteGeoPathsCommand([_route_for(scene, args.get("id"))])
     if op == "terrain_use_selection":

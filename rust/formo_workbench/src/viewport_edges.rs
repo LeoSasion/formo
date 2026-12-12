@@ -44,7 +44,8 @@ impl ModelEdge {
                 | flag(edge.soft, SOFT)
                 | flag(edge.outside, OUTSIDE)
                 | flag(start, START)
-                | flag(end, END),
+                | flag(end, END)
+                | (u32::from(edge.outside_fade.unwrap_or(191)) << 8),
         }
     }
 }

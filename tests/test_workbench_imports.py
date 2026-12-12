@@ -77,6 +77,46 @@ def _obj():
                 "v 1 ", "v 1200 ").encode()
 
 
+def test_general_preferences_share_navigation_keys_and_preserve_document_units(imported):
+    api, route, opening, _, settings = imported
+    legacy_path = "/api/import-preferences"
+    combined_path = legacy_path + "?general=1"
+    navigation_path = "/api/navigation-preferences"
+    store = settings()
+    store.setValue("language", "zh_CN")
+    store.setValue("nav/middle_drag_pans", True)
+    store.sync()
+
+    draft = api(combined_path)
+    assert draft["navigation"] == {
+        "chinese": True, "invert_wheel": False, "invert_orbit_y": False, "middle_drag_pans": True,
+        "sidebar_labels": False, "selection_outline": None,
+    }
+    draft["obj_unit"] = "cm"
+    draft["navigation"].update(invert_wheel=True, chinese=False, sidebar_labels=True,
+                               selection_outline="visible_contours")
+    assert api(combined_path, draft) == draft
+    assert api(navigation_path) == draft["navigation"]
+    assert api(legacy_path) == {key: value for key, value in draft.items() if key != "navigation"}
+    assert settings().value("language") == "zh_CN"
+    assert settings().value("nav/invert_wheel") == "1"
+    assert settings().value("workbench/sidebar_labels") == "1"
+    assert settings().value("workbench/selection_outline") == "visible_contours"
+    legacy_draft = {**draft, "navigation": {key: value for key, value in draft["navigation"].items()
+                                           if key not in ("sidebar_labels", "selection_outline")}}
+    assert api(combined_path, legacy_draft) == draft
+
+    invalid = {**draft, "obj_unit": "mm", "navigation": {**draft["navigation"], "invert_wheel": 0}}
+    with pytest.raises(HTTPError, match="400"):
+        api(combined_path, invalid)
+    with pytest.raises(HTTPError, match="400"):
+        api(combined_path, {**draft, "navigation": {**draft["navigation"], "selection_outline": "invalid"}})
+    with pytest.raises(HTTPError, match="400"):
+        api(combined_path, {**draft, "navigation": {**draft["navigation"], "sidebar_labels": 1}})
+    assert api(combined_path) == draft
+    assert api(route)["units"] == opening["units"]
+
+
 def test_obj_selected_nested_assets_and_history_survive_igz(imported, tmp_path):
     api, route, opening, document, settings = imported
     prefs = api("/api/import-preferences")

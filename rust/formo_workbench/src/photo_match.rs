@@ -836,6 +836,11 @@ impl Workbench {
         if self.photo_match.committing || self.busy || self.confirm.is_some() {
             return true;
         }
+        if draft.drag.is_some() && response.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if response.hover_pos().and_then(|p| find_handle(rect, &draft.state, p)).is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
         if response.drag_started_by(egui::PointerButton::Primary)
             && let Some(position) = ui.input(|i| i.pointer.press_origin())
             && let Some(handle) = find_handle(rect, &draft.state, position)

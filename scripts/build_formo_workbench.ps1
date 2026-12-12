@@ -1,13 +1,15 @@
 param(
     [ValidateSet('Web', 'Desktop', 'Both')]
     [string] $Target = 'Both',
-    [switch] $Release
+    [switch] $Release,
+    [switch] $Benchmark
 )
 
 $ErrorActionPreference = 'Stop'
 $workbench = Join-Path $PSScriptRoot '../rust/formo_workbench'
 $profile = if ($Release) { 'release' } else { 'debug' }
 [string[]] $profileArgs = if ($Release) { '--release' } else { @() }
+if ($Benchmark) { $profileArgs += @('--features', 'qa-benchmark') }
 $originalPath = $env:Path
 
 Push-Location -LiteralPath $workbench
@@ -30,6 +32,15 @@ try {
         Write-Output (Resolve-Path -LiteralPath (Join-Path $nativeDirectory "$profile/formo_workbench.exe"))
     }
     if ($Target -in @('Web', 'Both')) {
+        # Prepare the embedded subset before cargo reads it and publish the
+        # remaining glyphs alongside the Web bundle. Desktop needs no fontTools.
+        $python = if ($env:FORMO_PYTHON) { $env:FORMO_PYTHON }
+            elseif (Test-Path -LiteralPath '../../.venv/Scripts/python.exe') { '../../.venv/Scripts/python.exe' }
+            elseif (Test-Path -LiteralPath '../../.venv/bin/python') { '../../.venv/bin/python' }
+            elseif ($IsWindows -or $env:OS -eq 'Windows_NT') { 'python' }
+            else { 'python3' }
+        & $python (Join-Path $PSScriptRoot 'workbench_web_fonts.py') | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'Web font generation failed.' }
         # Keep the dev profile's diagnostics and optimize the Web workbench code.
         $wasmCodegenArgs = if ($Release) { @() } else { @('--', '-C', 'opt-level=2') }
         & cargo rustc --locked --lib --crate-type cdylib --target wasm32-unknown-unknown @profileArgs @wasmCodegenArgs

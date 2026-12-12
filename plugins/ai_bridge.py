@@ -31,6 +31,8 @@ touch runs on the Qt MAIN thread through a queued-signal relay.
 """
 from __future__ import annotations
 
+from formats import DOCUMENT_SUFFIXES
+
 import base64
 import json
 import os
@@ -483,7 +485,7 @@ class _Bridge(BridgeTools, QObject):
         src = absolute(_expand(path), must_exist=True)
         win = self._window()
         suffix = src.suffix.lower()
-        known = (".igz", ".dae", ".skp", ".dxf", ".dwg",
+        known = (*DOCUMENT_SUFFIXES, ".dae", ".skp", ".dxf", ".dwg",
                  *getattr(win, "file_openers", {}))
         if suffix not in known:
             raise ValueError(f"FORMO · 方墨 does not open {suffix!r} files; "
@@ -509,7 +511,7 @@ class _Bridge(BridgeTools, QObject):
 
     def _tool_save_document(self, path: str | None = None,
                             format: str | None = None) -> dict:  # noqa: A002
-        """File ▸ Save — or, with ``path``, Save As (``.igz``) — in the
+        """File ▸ Save — or, with ``path``, Save As (``.fm`` or ``.igz``) — in the
         format asked, else the one FORMO · 方墨 was told to use. Only when the
         user allowed it."""
         if not self.saving_allowed():
@@ -527,11 +529,10 @@ class _Bridge(BridgeTools, QObject):
             target = getattr(w, "_current_path", None)
         if target is None:
             raise ValueError("the document has never been saved: give a "
-                             "path (an absolute .igz path)")
-        if target.suffix.lower() != ".igz":
-            raise ValueError(f"not an .igz path: {target} (a document is "
-                             "saved as .igz; export_file writes the other "
-                             "formats)")
+                             "path (an absolute .fm or .igz path)")
+        if target.suffix.lower() not in DOCUMENT_SUFFIXES:
+            raise ValueError(f"not a .fm or .igz path: {target} "
+                             "(export_file writes the other formats)")
         mark = self._mark()
         w._end_group_edits()
         reply = w.write_document(target, format or None)

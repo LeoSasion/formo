@@ -208,7 +208,7 @@ mod desktop {
                     self.render_video_step(ctx, &mut video);
                 }
                 VideoStep::Finished(bytes) => {
-                    self.save_delivery_result(ctx, ExportKind::Video, video.name, Ok(bytes));
+                    self.save_delivery_result(ctx, ExportKind::Video.file(), video.name, Ok(bytes));
                     return;
                 }
             }

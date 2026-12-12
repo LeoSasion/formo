@@ -9,7 +9,7 @@ use eframe::egui::{self, Align2, Context, FontId, Key, Rect, RichText, Ui, Vec2}
 use serde_json::json;
 
 use super::{
-    DocumentAction, Workbench,
+    DocumentAction, DocumentEdits, Workbench,
     project_store::{ProjectStore, Recovery},
 };
 use crate::{
@@ -24,6 +24,7 @@ struct Project {
     recovery_key: Option<String>,
     backup_epoch: u64,
     dirty: bool,
+    edits: DocumentEdits,
     views: super::view_grid::ProjectViews,
     selection: Vec<String>,
 }
@@ -94,8 +95,19 @@ impl Projects {
         self.started
     }
 
-    pub(super) fn schedule_backup(&mut self) {
-        self.backup_at = Some(Instant::now() + Duration::from_secs(1));
+    pub(super) fn schedule_backup(&mut self, preferences: super::document_preferences::SavePreferences) {
+        if preferences.auto_recovery {
+            self.backup_at.get_or_insert_with(|| {
+                Instant::now() + Duration::from_secs(u64::from(preferences.recovery_minutes) * 60)
+            });
+        }
+    }
+
+    pub(super) fn rearm_backup(&mut self, preferences: super::document_preferences::SavePreferences, dirty: bool) {
+        self.backup_at = None;
+        if dirty {
+            self.schedule_backup(preferences);
+        }
     }
 
     pub(super) fn failed(&mut self) {
@@ -123,8 +135,40 @@ impl Projects {
     }
 }
 
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use crate::app::document_preferences::SavePreferences;
+
+    #[test]
+    fn recovery_interval_runs_from_the_first_change_and_rearms_on_preference_change() {
+        let mut projects = Projects::default();
+        let mut preferences = SavePreferences { recovery_minutes: 2, ..SavePreferences::default() };
+        let before = Instant::now();
+        projects.schedule_backup(preferences);
+        let deadline = projects.backup_at.unwrap();
+        assert!(deadline >= before + Duration::from_secs(120));
+        projects.schedule_backup(preferences);
+        assert_eq!(projects.backup_at, Some(deadline));
+        preferences.recovery_minutes = 1;
+        projects.rearm_backup(preferences, true);
+        assert!(projects.backup_at.unwrap() < deadline);
+        preferences.auto_recovery = false;
+        projects.rearm_backup(preferences, true);
+        projects.schedule_backup(preferences);
+        assert!(projects.backup_at.is_none());
+    }
+}
+
 impl Workbench {
     pub(super) fn create_project(&mut self, ctx: &Context, action: DocumentAction) {
+        if matches!(action, DocumentAction::New) && self.offer_start_units(ctx) {
+            return;
+        }
+        self.create_project_with_units(ctx, action, None);
+    }
+
+    pub(super) fn create_project_with_units(&mut self, ctx: &Context, action: DocumentAction, startup: Option<(super::workspaces::UnitProfile, bool)>) {
         self.start_project_backup(ctx);
         self.begin();
         let kind = if matches!(action, DocumentAction::Demo) {
@@ -132,12 +176,17 @@ impl Workbench {
         } else {
             "new"
         };
+        let mut request = json!({"kind":kind});
+        if let Some((profile, ask)) = startup {
+            request["startup_units"] = json!(profile);
+            request["ask_units"] = json!(ask);
+        }
         self.modeling.snapshot(
             api::json_request(
                 format!("{}/api/session", self.endpoint),
-                json!({"kind":kind}),
+                request,
             ),
-            Update::Replaced,
+            if kind == "demo" { Update::Demo } else { Update::Replaced },
             self.client.0.clone(),
             ctx.clone(),
         );
@@ -235,6 +284,7 @@ impl Workbench {
                 recovery_key: self.projects.recovery_key.take(),
                 backup_epoch: self.projects.backup_epoch,
                 dirty: self.dirty,
+                edits: self.document_edits,
                 views: self.project_views(),
                 selection: std::mem::take(&mut self.selected),
             });
@@ -250,7 +300,7 @@ impl Workbench {
             Change::Open => self.remember_project(),
             Change::Recover(recovery) => {
                 self.projects.recovery_key = Some(recovery.key);
-                self.set_dirty(true);
+                self.mark_document_changed();
             }
             Change::Switch { session, exit, .. } => {
                 if let Some(index) = self
@@ -275,7 +325,11 @@ impl Workbench {
                                 || self.editable_edges.contains(id)
                         })
                         .collect();
-                    self.set_dirty(project.dirty);
+                    // Reload the model's authoritative history position while
+                    // restoring this project's independent savepoint.
+                    self.document_edits.saved = project.edits.saved;
+                    self.document_edits.current.local = project.edits.current.local;
+                    self.set_dirty(self.document_edits.dirty());
                     if exit {
                         self.request_document_action(ctx, DocumentAction::Close);
                     }
@@ -292,7 +346,7 @@ impl Workbench {
         }
     }
 
-    fn retire_recovery(&mut self) {
+    pub(super) fn retire_recovery(&mut self) {
         let Some(session) = &self.session else {
             return;
         };
@@ -312,7 +366,9 @@ impl Workbench {
     }
 
     pub(super) fn project_saved(&mut self) {
-        self.retire_recovery();
+        if !self.dirty {
+            self.retire_recovery();
+        }
         self.remember_project();
     }
 
@@ -367,6 +423,9 @@ impl Workbench {
     }
 
     fn start_project_backup(&mut self, ctx: &Context) {
+        if !self.imports.save.auto_recovery {
+            return;
+        }
         let Some(session) = self.session.clone().filter(|_| self.dirty) else {
             return;
         };
@@ -410,7 +469,7 @@ impl Workbench {
                 project.session == session && project.dirty && project.backup_epoch == epoch
             });
             let pending = self.projects.waiting.remove(&session);
-            if (active || inactive)
+            if self.imports.save.auto_recovery && (active || inactive)
                 && let Ok(store) = &self.projects.store
             {
                 if let Err(error) = backup.data.and_then(|data| {
@@ -429,7 +488,7 @@ impl Workbench {
                     ));
                 }
             }
-            if let Some(request) = pending {
+            if self.imports.save.auto_recovery && let Some(request) = pending {
                 self.projects.send_backup(ctx, session, request);
             }
         }
@@ -438,8 +497,12 @@ impl Workbench {
         {
             let wait = at.saturating_duration_since(Instant::now());
             if wait.is_zero() {
-                self.projects.backup_at = None;
-                self.start_project_backup(ctx);
+                if ctx.input(|input| input.pointer.any_down()) {
+                    ctx.request_repaint_after(Duration::from_millis(250));
+                } else {
+                    self.projects.backup_at = None;
+                    self.start_project_backup(ctx);
+                }
             } else {
                 ctx.request_repaint_after(wait);
             }

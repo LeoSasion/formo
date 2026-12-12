@@ -18,17 +18,21 @@ from core.history import (AddDimensionCommand, AddTextLabelCommand, Command,
                           MoveTextLabelsCommand, PlaceSectionPlaneCommand,
                           RenameSectionPlaneCommand, ReverseSectionPlaneCommand,
                           SetActiveSectionCommand, SetSectionFillCommand,
-                          SetSectionModeCommand)
+                          SetSectionModeCommand, section_box_added, section_box_changed,
+                          section_boxes_removed)
 from core.hlr import _section_equation, corner_lines, section_rings
+from core.modeling_style import modeling_color
 from core.layers import DEFAULT_LAYER
 from core.saved_views import section_state
-from core.section import (FILL_PATTERNS, SectionPlane, cut_planes, effective_fill,
+from core.section import (FILL_PATTERNS, SectionBox, SectionPlane, cut_planes, effective_fill,
                           fill_triangles, hatch_segments, layer_fills, next_symbol)
 from core.textlabel import TextLabel
+from scripts.workbench_drafting import number
 
 COMMANDS = {
     "section_place", "section_enable", "section_reverse", "section_rename",
     "section_delete", "section_move", "section_fill", "section_frame",
+    "section_box_add", "section_box_edit", "section_box_delete",
     "dimension_add", "dimension_edit", "dimension_delete", "dimension_move",
     "label_add", "label_edit", "label_delete", "label_move", "annotation_style",
 }
@@ -63,6 +67,13 @@ def uses_layer_fills(scene):
                for plane in cut_planes(scene))
 
 
+def baseline_spacing(style):
+    try:
+        return number(style.get("base_step_mm", 8.0), 1, 60, "Baseline spacing")
+    except ValueError:
+        return 8.0
+
+
 def snapshot(doc, unit_settings):
     scene = doc.scene
     style = scene.dimension_style
@@ -72,14 +83,22 @@ def snapshot(doc, unit_settings):
     ends = style.get("ends", "arrow")
     if ends not in ("tick", "arrow", "none"):
         ends = "arrow"
+    size = style.get("font_size", 9)
+    color = style.get("color", [45, 55, 75])
+    try:
+        size = int(number(size, 6, 28, "Dimension text size"))
+    except ValueError:
+        size = 9
+    if not _rgb_color(color):
+        color = [45, 55, 75]
     dimensions = []
     labels = []
     for dim in scene.dimensions:
         ident = _id(doc, dim, "dimension")
-        measured = units.format_length(dim.value(), unit, precision, show_unit)
+        measured = units.localized(units.format_length(dim.value(), unit, precision, show_unit), unit_settings)
         dimensions.append({"id": ident, "anchors": [dim.a.toTuple(), dim.b.toTuple()],
                            "line": [point.toTuple() for point in dim.line_points()],
-                           "label": dim.display_text(units.localized(measured, unit_settings)),
+                           "label": dim.display_text(measured), "measured": measured,
                            "text": dim.text or "", "visible": scene.entity_visible(dim),
                            "editable": scene.entity_selectable(dim)})
     for label in scene.text_labels:
@@ -95,9 +114,14 @@ def snapshot(doc, unit_settings):
                  "fill_pattern": effective_fill(plane, scene.display_style)[0],
                  "editable": scene.entity_selectable(plane)}
                 for plane in scene.section_planes]
-    return {"sections": sections, "dimensions": dimensions, "labels": labels,
+    boxes = [{**box.to_dict(), "active": scene.show_section_cuts and box.active,
+              "frame": scene.show_section_planes and not box.hidden,
+              "fill_pattern": effective_fill(box, scene.display_style)[0]}
+             for box in scene.section_boxes]
+    return {"sections": sections, "boxes": boxes, "dimensions": dimensions, "labels": labels,
             "style": {"ends": ends, "length": unit, "precision": precision,
-                      "show_unit": show_unit, "units": units.UNIT_CHOICES}}
+                      "show_unit": show_unit, "units": units.UNIT_CHOICES,
+                      "font_size": size, "color": color, "base_step_mm": baseline_spacing(style)}}
 
 
 def _id(doc, entity, kind):
@@ -167,6 +191,11 @@ def _text(value, blank=False):
     return value.strip()
 
 
+def _rgb_color(value):
+    return (isinstance(value, (list, tuple)) and len(value) == 3
+            and all(type(channel) is int and 0 <= channel <= 255 for channel in value))
+
+
 def _style(scene, args):
     settings = units.model_units_of(scene)
     style = {}
@@ -186,6 +215,16 @@ def _style(scene, args):
         style["ends"] = args["ends"]
     if "show_unit" in args:
         style["show_unit"] = _boolean(args["show_unit"])
+    if "font_size" in args:
+        if type(args["font_size"]) is not int:
+            raise ValueError("Choose a whole number for dimension text size.")
+        style["font_size"] = int(number(args["font_size"], 6, 28, "Dimension text size"))
+    if "color" in args:
+        if not _rgb_color(args["color"]):
+            raise ValueError("Choose a valid dimension color.")
+        style["color"] = args["color"]
+    if "base_step_mm" in args:
+        style["base_step_mm"] = number(args["base_step_mm"], 1, 60, "Baseline spacing")
     if not change_units and not style:
         raise ValueError("Choose a dimension style setting.")
     return AnnotationStyleCommand(settings if change_units else None, style)
@@ -194,6 +233,8 @@ def _style(scene, args):
 def command(doc, args, point, direction, name):
     scene = doc.scene
     op = args["op"]
+    if op.startswith("section_box_"):
+        return _box_command(doc, op, args, name)
     if op.startswith("section_"):
         return _section_command(scene, op, args, point, direction, name)
     if op == "annotation_style":
@@ -227,6 +268,67 @@ def command(doc, args, point, direction, name):
     if op == "label_move":
         return MoveTextLabelsCommand([label], point(args.get("delta"), "Text movement"))
     return DeleteTextLabelsCommand([label])
+
+
+def _box_command(doc, op, args, name):
+    scene = doc.scene
+    if op == "section_box_add":
+        if args.get("ids"):
+            targets, _ = doc._targets(args)
+            saved = scene.selection
+            try:
+                scene.selection = set(targets)
+                lo, hi = scene.selection_bounds()
+            finally:
+                scene.selection = saved
+        else:
+            lo, hi = scene.bounds()
+        if lo is None:
+            raise ValueError("Add model geometry before creating a section box.")
+        from tools.section_box import next_box_name
+        box = SectionBox.around(lo, hi)
+        box.name = next_box_name(scene.section_boxes)
+        changes = [section_box_added(scene, box)]
+        if not (scene.show_section_cuts and scene.show_section_planes):
+            changes.insert(0, ShowSectionCommand(show_cuts=True, show_frames=True))
+        return CompoundCommand(changes) if len(changes) > 1 else changes[0]
+    uid = args.get("id")
+    box = next((box for box in scene.section_boxes if box.uid == uid), None)
+    if type(uid) is not int or box is None:
+        raise ValueError("Choose an existing section box.")
+    if op == "section_box_delete":
+        return section_boxes_removed(scene, [box])
+    state = box.copy()
+    if "face" in args:
+        face = args["face"]
+        if type(face) is not int or not 0 <= face < 6:
+            raise ValueError("Choose a section box face.")
+        value = args.get("value")
+        if isinstance(value, str):
+            value = doc.parse_values({"kind": "length", "values": [value]})["values"][0]
+        value = number(value, -1e8, 1e8, "Section box face position")
+        state = state.with_face(face, value)
+    if "active" in args:
+        state.active = _boolean(args["active"])
+    if "frame" in args:
+        state.hidden = not _boolean(args["frame"])
+    if "name" in args:
+        state.name = name(args["name"])
+    if "pattern" in args:
+        pattern = args["pattern"]
+        if pattern not in FILL_PATTERNS:
+            raise ValueError("Choose a section fill pattern.")
+        state.fill = {**(state.fill or {}), "pattern": pattern}
+    changes = []
+    if not state.same_as(box):
+        changes.append(section_box_changed(scene, box, state))
+    show_cuts = args.get("active") is True and not scene.show_section_cuts
+    show_frames = args.get("frame") is True and not scene.show_section_planes
+    if show_cuts or show_frames:
+        changes.insert(0, ShowSectionCommand(show_cuts=show_cuts, show_frames=show_frames))
+    if not changes:
+        raise ValueError("The section box is unchanged.")
+    return CompoundCommand(changes) if len(changes) > 1 else changes[0]
 
 
 def _section_command(scene, op, args, point, direction, name):
@@ -301,6 +403,7 @@ def clip(scene, triangles, edges):
     original_ends = np.all(clipped_edges == original_edges[edge_indices], axis=2).tolist()
     visible_edges = [{**edges[i], "points": segment, **({"caps": ends} if not all(ends) else {})}
                      for segment, i, ends in zip(clipped_edges.tolist(), edge_indices, original_ends)]
+    cut_ink = [round(channel * 255) for channel in modeling_color(scene.display_style, "section_cut")]
     ring_chords = {}
     if len(planes) > 1:
         for plane, rings in section_rings(source_points, planes):
@@ -312,13 +415,13 @@ def clip(scene, triangles, edges):
                     ring_chords[id(plane)] = (np.concatenate([
                         np.stack([ring, np.roll(ring, -1, axis=0)], axis=1) for ring, _ in rings]),
                         [tag for ring, tag in rings for _ in ring])
-        visible_edges.extend(_line(segment, (70, 64, 57))
+        visible_edges.extend(_line(segment, cut_ink, section_cut=True)
                              for segment in corner_lines(source_points, planes).tolist())
     for i, (plane, (segments, chord_rows)) in enumerate(zip(planes, chords)):
         others = [eq for j, eq in enumerate(equations) if j != i]
         if others:
             segments, _ = native.clip_section_edge_planes(segments, others)
-        visible_edges.extend(_line(segment, (70, 64, 57)) for segment in segments.tolist())
+        visible_edges.extend(_line(segment, cut_ink, section_cut=True) for segment in segments.tolist())
         if len(planes) == 1:
             cap_segments, tags = segments, source_tags[chord_rows] if source_tags is not None else None
         else:
@@ -342,9 +445,9 @@ def _remap_uv(source, uv, clipped):
     return (attrs[0] + relative @ (attrs[1:] - attrs[0])).tolist()
 
 
-def _line(segment, ink, decorative=False):
+def _line(segment, ink, decorative=False, *, section_cut=False):
     return {"points": segment, "object": None, "ink": list(ink),
-            "decorative": decorative}
+            "decorative": decorative, **({"section_cut": True} if section_cut else {})}
 
 
 def _add_fill(scene, plane, segments, tags, triangles, edges):

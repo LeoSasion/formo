@@ -75,6 +75,7 @@ class MaterialAssets:
 
     def __init__(self):
         self._textures = {}
+        self._uploaded_aspects = {}
 
     def register(self, texture):
         if not texture or not (path := texture.get("path")):
@@ -97,6 +98,12 @@ class MaterialAssets:
         if not isinstance(ident, str) or ident not in self._textures:
             raise ValueError("Choose a texture in this project or material library.")
         return dict(self._textures[ident])
+
+    def reference_image(self, ident):
+        """Only accept decoded session uploads, never client paths or material UV scales."""
+        if not isinstance(ident, str) or ident not in self._uploaded_aspects:
+            raise ValueError("Choose a reference image uploaded to this session.")
+        return self._textures[ident]["path"], self._uploaded_aspects[ident]
 
     def thumbnail(self, ident):
         if ident not in self._textures:
@@ -124,7 +131,9 @@ class MaterialAssets:
         path = cache_image(blob, Path(name).with_suffix(".png").name, "workbench")
         width, height = image.width(), image.height()
         texture = {"path": str(path), "sw": 1.0, "sh": height / width}
-        return {"texture": self.register(texture), "width": width, "height": height}
+        ident = self.register(texture)
+        self._uploaded_aspects[ident] = height / width
+        return {"texture": ident, "width": width, "height": height}
 
 
 def _check_color(value):

@@ -7,6 +7,8 @@ the argv path and the single-instance socket already use."""
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from PySide6.QtGui import QFileOpenEvent
 
 from main import _App
@@ -25,8 +27,9 @@ def _file_open_event(path: str) -> QFileOpenEvent:
 
 
 class TestMacFileOpenEvent:
-    def test_opens_straight_into_an_existing_window(self, tmp_path):
-        doc = tmp_path / "model.igz"
+    @pytest.mark.parametrize("suffix", [".fm", ".igz"])
+    def test_opens_straight_into_an_existing_window(self, tmp_path, suffix):
+        doc = tmp_path / f"model{suffix}"
         doc.write_text("{}")
         window = _StubWindow()
         app_stub = SimpleNamespace(open_window=window, pending_open_path=None)

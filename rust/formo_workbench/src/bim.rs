@@ -6,13 +6,13 @@ use std::{
     sync::mpsc,
 };
 
-use eframe::egui::{self, Color32, Context, FontId, Rect, RichText, Ui, Vec2};
+use eframe::egui::{self, Color32, Context, FontId, RichText, Ui, Vec2};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
     api::{self, Request, Update},
-    chrome::{self, ACTIVE, INK, LINE, MARKER, MUTED},
+    chrome::{self, INK, LINE, MUTED},
 };
 
 use super::Workbench;
@@ -155,7 +155,7 @@ impl Workbench {
         self.command(
             ctx,
             json!({"op":"bim_select", "id":row.id}),
-            Update::BimSelection,
+            Update::Selection,
         );
     }
 
@@ -187,6 +187,14 @@ impl Workbench {
     pub(super) fn bim_panel(&mut self, ui: &mut Ui) {
         ui.label(RichText::new("BIM").font(FontId::new(19.0, chrome::heading_family())));
         ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(self.t("Project & Delivery…", "项目与交付…")).clicked() {
+                self.open_bim_delivery(ui.ctx(), false);
+            }
+            if ui.button(self.t("Türkiye Object Data…", "Türkiye 对象资料…")).clicked() {
+                self.open_bim_delivery(ui.ctx(), true);
+            }
+        });
         self.request_bim(ui.ctx());
         let fresh = self.bim.requested == Some(self.bim.revision) && self.bim.data.is_some();
         let ids: Vec<String> = self
@@ -333,35 +341,48 @@ impl Workbench {
             .map_or(&[][..], |data| data.objects.as_slice());
         let has_rows = !rows.is_empty();
         let mut clicked = None;
-        quantity_row(
-            ui,
-            [
-                self.t("Name", "名称"),
-                self.t("Area", "面积"),
-                self.t("Volume", "体积"),
-            ],
-            false,
-            false,
-        );
-        if has_rows {
-            for row in rows {
-                let active = row.targets.iter().any(|id| self.selected.contains(id));
-                let response = quantity_row(
-                    ui,
-                    [&row.name, &row.area_label, &row.volume_label],
-                    active,
-                    fresh && !self.busy,
-                );
-                if response
-                    .on_hover_text(class_title(&row.class_name, self.chinese))
-                    .clicked()
-                {
-                    clicked = Some(row.clone());
-                }
+        let headings = [
+            self.t("Name", "名称"),
+            self.t("Area", "面积"),
+            self.t("Volume", "体积"),
+        ];
+        let mut widths = [105.0_f32, 90.0, 90.0];
+        for values in std::iter::once(headings).chain(
+            rows.iter()
+                .map(|row| [row.name.as_str(), &row.area_label, &row.volume_label]),
+        ) {
+            for (width, value) in widths.iter_mut().zip(values) {
+                let text =
+                    ui.painter()
+                        .layout_no_wrap(value.to_owned(), FontId::proportional(16.0), INK);
+                *width = width.max(text.size().x + 16.0);
             }
-        } else if self.bim.loading {
+        }
+        widths[0] += (ui.available_width() - widths.iter().sum::<f32>()).max(0.0);
+        egui::ScrollArea::horizontal()
+            .id_salt("bim-quantities-width")
+            .show(ui, |ui| {
+                quantity_row(ui, headings, widths, false, false);
+                for row in rows {
+                    let active = row.targets.iter().any(|id| self.selected.contains(id));
+                    let response = quantity_row(
+                        ui,
+                        [&row.name, &row.area_label, &row.volume_label],
+                        widths,
+                        active,
+                        fresh && !self.busy,
+                    );
+                    if response
+                        .on_hover_text(class_title(&row.class_name, self.chinese))
+                        .clicked()
+                    {
+                        clicked = Some(row.clone());
+                    }
+                }
+            });
+        if !has_rows && self.bim.loading {
             ui.spinner();
-        } else if fresh {
+        } else if !has_rows && fresh {
             ui.label(
                 RichText::new(self.t("No classified geometry", "没有已分类的几何")).color(MUTED),
             );
@@ -403,45 +424,41 @@ impl Workbench {
     }
 }
 
-fn quantity_row(ui: &mut Ui, values: [&str; 3], active: bool, clickable: bool) -> egui::Response {
+fn quantity_row(
+    ui: &mut Ui,
+    values: [&str; 3],
+    widths: [f32; 3],
+    active: bool,
+    clickable: bool,
+) -> egui::Response {
     let sense = if clickable {
         egui::Sense::click()
     } else {
         egui::Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), sense);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(widths.iter().sum(), 34.0), sense);
+    chrome::paint_control(ui, &response, rect, active);
     let painter = ui.painter();
-    if active {
-        painter.rect_filled(rect, 0.0, ACTIVE);
-        painter.rect_filled(
-            Rect::from_min_size(rect.min, Vec2::new(2.0, rect.height())),
-            0.0,
-            MARKER,
-        );
-    }
     painter.hline(
         rect.x_range(),
         rect.bottom(),
         egui::Stroke::new(1.0_f32, LINE),
     );
-    for (i, value) in values.into_iter().enumerate() {
-        let split = [0.0, 0.30, 0.65, 1.0];
-        let left = rect.left() + rect.width() * split[i];
-        let right = rect.left() + rect.width() * split[i + 1];
-        let clip = Rect::from_min_max(
-            egui::pos2(left + 7.0, rect.top()),
-            egui::pos2(right - 3.0, rect.bottom()),
-        );
-        let mut galley = painter.layout_no_wrap(value.to_owned(), FontId::proportional(14.0), INK);
-        if i > 0 && galley.size().x > clip.width() {
-            let size = (14.0 * clip.width() / galley.size().x).clamp(10.0, 14.0);
-            galley = painter.layout_no_wrap(value.to_owned(), FontId::proportional(size), INK);
-        }
-        painter.with_clip_rect(clip).galley(
-            clip.left_center() - Vec2::new(0.0, galley.size().y * 0.5),
-            galley,
+    let mut left = rect.left();
+    for (index, (value, width)) in values.into_iter().zip(widths).enumerate() {
+        let (x, alignment) = if index == 0 {
+            (left + 8.0, egui::Align2::LEFT_CENTER)
+        } else {
+            (left + width - 8.0, egui::Align2::RIGHT_CENTER)
+        };
+        painter.text(
+            egui::pos2(x, rect.center().y),
+            alignment,
+            value,
+            FontId::proportional(16.0),
             INK,
         );
+        left += width;
     }
     if clickable {
         response.widget_info(|| {

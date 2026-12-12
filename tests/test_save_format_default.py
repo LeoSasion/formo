@@ -36,8 +36,7 @@ def _scene():
     return scene
 
 
-def test_the_default_save_format_is_the_igz_of_always(tmp_path,
-                                                      monkeypatch):
+def test_save_defaults_to_fm_with_the_existing_document_format(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
     QApplication.instance() or QApplication([])
     from views import main_window as mw
@@ -48,9 +47,16 @@ def test_the_default_save_format_is_the_igz_of_always(tmp_path,
     win = mw.MainWindow()
     try:
         assert win.save_format() == "auto"
-        out = tmp_path / "casa.igz"
-        stats = win.write_document(out)
-        assert stats["format"] == "auto"
+        out = tmp_path / "casa.fm"
+
+        def choose_path(parent, title, default, file_filter):
+            assert default == "untitled.fm"
+            assert "*.fm" in file_filter
+            return str(out.with_suffix("")), file_filter
+
+        monkeypatch.setattr(mw.file_dialogs, "getSaveFileName", choose_path)
+        win._on_save()
+        assert win._current_path == out
         raw = out.read_bytes()
         if raw[:4] == b"PK\x03\x04":
             # The new document's scale figure is textured: a container,

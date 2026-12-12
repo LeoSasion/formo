@@ -172,8 +172,8 @@ pub(super) fn bind_camera(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     uniform: &wgpu::Buffer,
-    members: &wgpu::Buffer,
-    placements: &wgpu::Buffer,
+    members: &gpu_records::Records,
+    placements: &gpu_records::Records,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("FORMO camera and preview membership"),
@@ -185,11 +185,11 @@ pub(super) fn bind_camera(
             },
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: members.as_entire_binding(),
+                resource: members.binding(),
             },
             wgpu::BindGroupEntry {
                 binding: 2,
-                resource: placements.as_entire_binding(),
+                resource: placements.binding(),
             },
         ],
     })
@@ -408,7 +408,8 @@ mod tests {
     fn confirmed_component_matrices_match_rebuilt_geometry_and_local_preview() {
         let instance = wgpu::Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-        check_confirmed_component_matrices(&adapter);
+        check_confirmed_component_matrices(&adapter, wgpu::Limits::default());
+        check_confirmed_component_matrices(&adapter, wgpu::Limits::downlevel_webgl2_defaults());
     }
 
     #[cfg(windows)]
@@ -420,7 +421,7 @@ mod tests {
             .into_iter()
             .find(|adapter| adapter.get_info().device_type == wgpu::DeviceType::Cpu)
             .expect("requires the Windows DX12 software adapter");
-        check_confirmed_component_matrices(&adapter);
+        check_confirmed_component_matrices(&adapter, wgpu::Limits::default());
     }
 
     #[test]
@@ -454,9 +455,12 @@ mod tests {
         assert_eq!(frame.rgba.len(), (size[0] * size[1] * 4) as usize);
     }
 
-    fn check_confirmed_component_matrices(adapter: &wgpu::Adapter) {
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    fn check_confirmed_component_matrices(adapter: &wgpu::Adapter, required_limits: wgpu::Limits) {
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_limits,
+            ..Default::default()
+        }))
+        .unwrap();
         let mut view = CaptureTarget::new(device.clone(), queue.clone());
         let mut reference = CaptureTarget::new(device, queue);
         let pose = HomeCamera {
@@ -606,8 +610,18 @@ mod tests {
     fn rendered_preview_matches_confirmed_faces_edges_copy_and_cancel() {
         let instance = wgpu::Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        for required_limits in [wgpu::Limits::default(), wgpu::Limits::downlevel_webgl2_defaults()] {
+            let (device, queue) =
+                pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                    required_limits,
+                    ..Default::default()
+                }))
+                .unwrap();
+            check_rendered_preview(device, queue);
+        }
+    }
+
+    fn check_rendered_preview(device: wgpu::Device, queue: wgpu::Queue) {
         let mut target = CaptureTarget::new(device, queue);
         let pose = HomeCamera {
             target: [0.; 3],

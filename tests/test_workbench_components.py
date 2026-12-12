@@ -18,6 +18,80 @@ from tests.test_formo_workbench import request_workbench  # noqa: F401
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
+def test_workbench_make_replace_and_make_unique_keep_geometry_and_history(tmp_path):
+    doc = Document()
+    first, second = Group(name="Frame"), Group(name="Door")
+    for group, width in [(first, 2), (second, 4)]:
+        group.mesh.add_face([QVector3D(x, y, 0) for x, y in [
+            (0, 0), (width, 0), (width, 1), (0, 1),
+        ]])
+    doc.scene.groups = [first, second]
+    doc.snapshot("test")
+    original_mesh = first.mesh
+    for group in (first, second):
+        doc.command({"op": "component_make", "ids": [group.uid], "name": group.name})
+        assert group.is_component()
+    assert first.mesh is original_mesh
+    matrix = QMatrix4x4()
+    matrix.translate(2, 3, 1)
+    first.xform = matrix
+    before = doc.history.state
+    doc.command({"op": "component_replace", "ids": [first.uid], "definition": second.uid, "keep": True})
+    assert first.mesh is second.mesh and first.xform == matrix and first.name == "Door"
+    assert [group.name for group in doc.scene.kept_components] == ["Frame"]
+    assert {first.uid, second.uid} == set(next(
+        entry["instances"] for entry in workbench_components.catalog(doc.scene)["document"]
+        if entry["name"] == "Door"
+    ))
+    doc.command({"op": "undo"})
+    assert first.mesh is original_mesh and first.name == "Frame"
+    assert not doc.scene.kept_components and doc.history.state == before
+    doc.command({"op": "redo"})
+    assert first.mesh is second.mesh and first.xform == matrix
+    saved = tmp_path / "Replaced.igz"
+    saved.write_bytes(doc.recovery_download())
+    reopened = Document(saved, embedded_only=True).scene
+    assert reopened.groups[0].mesh is reopened.groups[1].mesh
+    assert [group.name for group in reopened.kept_components] == ["Frame"]
+    doc.command({"op": "component_unique", "ids": [first.uid]})
+    assert first.mesh is not second.mesh and first.is_component() and first.name == "Door #2"
+    doc.command({"op": "undo"})
+    assert first.mesh is second.mesh and first.is_component() and first.xform == matrix
+
+
+def test_workbench_splits_parts_and_uses_shared_cut_list(tmp_path):
+    from tests.test_parts import _box
+
+    doc = Document()
+    group = Group(name="Twin beams")
+    for offset in (0, 3):
+        piece = _box(2.4, 0.06, 0.045, at=(offset, 0, 0))
+        for face in piece.faces:
+            group.mesh.add_face(face.vertices)
+    doc.scene.groups.append(group)
+    doc.snapshot("test")
+    doc.command({"op": "component_split", "ids": [group.uid]})
+    report = workbench_components.parts(doc.scene, group.uid)
+    assert len(report["rows"]) == 2
+    assert report["rows"][0]["size"] == pytest.approx([2.4, 0.06, 0.045])
+    assert report["cut"][0]["qty"] == 2
+    assert "\n2\t" in report["text_en"] and report["text_zh"].startswith("数量\t零件\t材质")
+    first, second = group.children
+    doc.command({"op": "outliner_pick_group", "id": first.uid})
+    assert doc.scene.edit_group is group and doc.scene.selection == {first}
+    doc.command({"op": "component_parts_visible", "id": group.uid, "visible": False})
+    assert first.hidden and second.hidden
+    doc.command({"op": "undo"})
+    assert not first.hidden and not second.hidden
+    doc.command({"op": "leave_group"})
+    saved = tmp_path / "Cut list.igz"
+    saved.write_bytes(doc.recovery_download())
+    scene = Document(saved, embedded_only=True).scene
+    assert workbench_components.parts(scene, group.uid)["cut"][0]["qty"] == 2
+    doc.command({"op": "undo"})
+    assert not group.children
+
+
 def test_pavilion_bench_placement_cancellation_history_and_reopen(request_workbench, tmp_path):
     request = request_workbench
     source = tmp_path / "Courtyard Pavilion copy.igz"

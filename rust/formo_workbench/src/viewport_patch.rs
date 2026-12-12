@@ -162,6 +162,7 @@ impl Viewport {
             watermarks: cached.watermarks.clone(),
             camera_home: cached.camera_home,
             dimension_ends: cached.dimension_ends,
+            dimension_ink: cached.dimension_ink,
             ..Default::default()
         };
         let light = Vec3::new(0.35, 0.25, 1.0).normalize();
@@ -228,6 +229,7 @@ impl Viewport {
         mesh.groups = cached.groups.iter().cloned().collect();
         mesh.instance_groups = cached.instance_groups.iter().cloned().collect();
         mesh.watermarks = cached.watermarks.marks.clone();
+        mesh.reference_images = cached.reference_images.clone();
         mesh.watermark_background = Some(cached.watermarks.background);
         mesh.face_outlines = cached
             .face_outlines

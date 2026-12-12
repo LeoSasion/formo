@@ -1,4 +1,4 @@
-use super::{Bounds, CursorProjection, Frame, Geometry, Mat3, Ray, ScaleGrip, Vec3, clip_segment};
+use super::{Bounds, CursorProjection, Frame, Geometry, Mat3, ModelAxis, Ray, ScaleGrip, Vec3, clip_segment};
 use crate::chrome::{INK, MARKER, PANEL};
 use eframe::egui::{self, Color32, Rect, Stroke, StrokeKind, Vec2};
 use std::collections::{BTreeMap, HashSet};
@@ -112,6 +112,10 @@ impl Geometry {
             let [x, y, z] = axes.map(Vec3::from_array);
             Mat3::from_cols(x, y, z)
         });
+        self.selection_bounds(selection, axes).map(|bounds| (bounds, axes))
+    }
+
+    pub(super) fn selection_bounds(&self, selection: &[String], axes: Mat3) -> Option<Bounds> {
         let inverse = axes.transpose();
         let selected: HashSet<&str> = selection.iter().map(String::as_str).collect();
         let wanted = |id: Option<&str>| id.is_some_and(|id| selected.contains(id));
@@ -126,8 +130,58 @@ impl Geometry {
                     .filter(|e| !e.soft && (wanted(e.id.as_deref()) || wanted(e.object.as_deref())))
                     .flat_map(|e| e.points),
             );
-        bounds_of(points.map(|p| inverse * Vec3::from_array(p))).map(|bounds| (bounds, axes))
+        bounds_of(points.map(|p| inverse * Vec3::from_array(p)))
     }
+}
+
+pub(super) fn flip_planes(
+    painter: &egui::Painter,
+    frame: Frame,
+    rect: Rect,
+    bounds: Bounds,
+    axes: [Vec3; 3],
+    cursor: Option<CursorProjection>,
+    locked: Option<ModelAxis>,
+) -> Option<ModelAxis> {
+    let center = bounds.center();
+    let half = (bounds.max - bounds.min) * 0.5;
+    let planes = [ModelAxis::X, ModelAxis::Y, ModelAxis::Z].map(|axis| {
+        let (normal, u, v) = match axis {
+            ModelAxis::X => (axes[0], axes[1], axes[2]),
+            ModelAxis::Y => (axes[1], axes[0], axes[2]),
+            ModelAxis::Z => (axes[2], axes[0], axes[1]),
+        };
+        let hu = (half.dot(u.abs())).max(0.3) * 1.15;
+        let hv = (half.dot(v.abs())).max(0.3) * 1.15;
+        (axis, normal, u, v, hu, hv)
+    });
+    let hovered = locked.or_else(|| {
+        let ray = cursor?.ray();
+        planes
+            .iter()
+            .filter_map(|(axis, n, u, v, hu, hv)| {
+                let hit = ray.plane(center, *n)? - center;
+                (hit.dot(*u).abs() <= *hu && hit.dot(*v).abs() <= *hv)
+                    .then_some((*axis, (center + hit).distance_squared(ray.origin)))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(axis, _)| axis)
+    });
+    for (axis, _, u, v, hu, hv) in planes.iter().filter(|p| Some(p.0) != hovered)
+        .chain(planes.iter().filter(|p| Some(p.0) == hovered))
+    {
+        let x = *u * *hu;
+        let y = *v * *hv;
+        let points: Option<Vec<_>> = [center - x - y, center + x - y, center + x + y, center - x + y]
+            .into_iter().map(|p| frame.screen(rect, p)).collect();
+        if let Some(points) = points {
+            let active = Some(*axis) == hovered;
+            let color = axis.color();
+            let fill = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), if active { 90 } else { 36 });
+            painter.add(egui::Shape::convex_polygon(points, fill, Stroke::new(if active { 2.0_f32 } else { 1.0_f32 }, color)));
+        }
+    }
+    hovered
 }
 
 pub(super) fn grips(bounds: Bounds, axes: Mat3) -> Vec<ScaleGrip> {

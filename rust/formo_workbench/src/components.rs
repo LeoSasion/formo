@@ -10,7 +10,7 @@ use eframe::egui::{
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{Action, Panel, Tool, Workbench};
+use super::{Action, Panel, Tool, Workbench, actions::NameTarget};
 use crate::{
     api,
     chrome::{self, INK, LINE, MUTED, PAPER},
@@ -49,6 +49,8 @@ struct Component {
     category_zh: Option<String>,
     #[serde(default)]
     thumbnail: bool,
+    #[serde(default)]
+    instances: Vec<String>,
 }
 
 impl Component {
@@ -106,10 +108,48 @@ struct Placement {
     preview: Option<RenderScene>,
 }
 
+#[derive(Deserialize)]
+struct PastePreview {
+    reference: [f32; 3],
+    mesh: RenderScene,
+}
+
 enum Response {
     Catalog(Result<Catalog, String>),
     Thumbnail(ComponentKey, Result<egui::ColorImage, String>),
     Preview(ComponentKey, Result<RenderScene, String>),
+    Paste(u64, Result<PastePreview, String>),
+    Parts(String, Result<PartsReport, String>),
+}
+
+#[derive(Deserialize)]
+struct Part {
+    id: String,
+    name: String,
+    material: String,
+    size: [f64; 3],
+    hidden: bool,
+}
+
+#[derive(Deserialize)]
+struct Cut {
+    qty: usize,
+    size: [f64; 3],
+    material: String,
+}
+
+#[derive(Deserialize)]
+struct PartsReport {
+    name: String,
+    rows: Vec<Part>,
+    cut: Vec<Cut>,
+    text_en: String,
+    text_zh: String,
+}
+
+struct Replacement {
+    ids: Vec<String>,
+    keep: bool,
 }
 
 pub(super) struct Components {
@@ -123,6 +163,12 @@ pub(super) struct Components {
     error: Option<String>,
     thumbnails: HashMap<ComponentKey, Thumbnail>,
     placement: Option<Placement>,
+    paste_request: u64,
+    paste: Option<PastePreview>,
+    replacement: Option<Replacement>,
+    parts_id: Option<String>,
+    parts_result: Option<Result<PartsReport, String>>,
+    parts_loading: bool,
     generation: u64,
     messages: (Sender<(u64, Response)>, Receiver<(u64, Response)>),
 }
@@ -140,6 +186,12 @@ impl Default for Components {
             error: None,
             thumbnails: HashMap::new(),
             placement: None,
+            paste_request: 0,
+            paste: None,
+            replacement: None,
+            parts_id: None,
+            parts_result: None,
+            parts_loading: false,
             generation: 0,
             messages: mpsc::channel(),
         }
@@ -165,12 +217,282 @@ impl Components {
 }
 
 impl Workbench {
+    pub(super) fn component_targets(&self) -> Vec<String> {
+        self.outliner_groups
+            .iter()
+            .filter(|group| {
+                group.component && !group.billboard && self.selected.contains(&group.id)
+            })
+            .map(|group| group.id.clone())
+            .collect()
+    }
+
+    pub(super) fn can_make_component(&self) -> bool {
+        self.can_group
+            && !self.selected.is_empty()
+            && !self.outliner_groups.iter().any(|group| {
+                self.selected.contains(&group.id)
+                    && (group.billboard || self.selected.len() == 1 && group.component)
+            })
+    }
+
+    pub(super) fn open_make_component(&mut self) {
+        let group = self
+            .outliner_groups
+            .iter()
+            .find(|group| self.selected.len() == 1 && self.selected[0] == group.id);
+        let name = group.map(|group| group.name.clone()).unwrap_or_else(|| {
+            let base = self.t("Component", "组件");
+            (1..)
+                .map(|number| format!("{base} #{number}"))
+                .find(|name| !self.outliner_groups.iter().any(|group| group.name == *name))
+                .unwrap()
+        });
+        self.name_dialog(NameTarget::Component(self.selected.clone()), name);
+    }
+
+    pub(super) fn open_component_replacement(&mut self, ctx: &Context) {
+        self.cancel_component_placement();
+        self.components.replacement = Some(Replacement {
+            ids: self.component_targets(),
+            keep: true,
+        });
+        self.components.source = Source::Document;
+        self.components.category.clear();
+        self.components.search.clear();
+        self.components.selected = None;
+        self.run(ctx, Action::ShowPanel(Panel::Components));
+    }
+
+    pub(super) fn cancel_component_replacement(&mut self) {
+        self.components.replacement = None;
+    }
+
+    pub(super) fn split_component_target(&self) -> Option<&str> {
+        if !self.edit_path.is_empty() {
+            return None;
+        }
+        let id = self.single_part_group()?;
+        self.objects
+            .iter()
+            .any(|obj| obj.id == id && obj.editable)
+            .then_some(id)
+    }
+
+    fn single_part_group(&self) -> Option<&str> {
+        let [id] = self.selected.as_slice() else {
+            return None;
+        };
+        self.outliner_groups
+            .iter()
+            .find(|group| group.id == *id && !group.billboard)
+            .map(|group| group.id.as_str())
+    }
+
+    fn parts_container(&self) -> Option<String> {
+        if let Some(id) = self.single_part_group() {
+            let group = self.outliner_groups.iter().find(|group| group.id == id)?;
+            let children = self
+                .outliner_groups
+                .iter()
+                .any(|node| node.parent.as_deref() == Some(id));
+            return if !children && !self.edit_path.is_empty() {
+                group.parent.clone().or_else(|| Some(id.to_owned()))
+            } else {
+                Some(id.to_owned())
+            };
+        }
+        self.components
+            .parts_id
+            .as_ref()
+            .filter(|id| {
+                !self.edit_path.is_empty()
+                    && self.outliner_groups.iter().any(|group| &group.id == *id)
+            })
+            .cloned()
+    }
+
+    pub(super) fn component_parts_panel(&mut self, ui: &mut Ui) {
+        use crate::api::Update;
+        self.panel_heading(ui, self.t("Parts", "零件"));
+        let Some(id) = self.parts_container() else {
+            ui.label(
+                RichText::new(self.t("Select a group or component.", "请选择组或组件。"))
+                    .color(MUTED),
+            );
+            return;
+        };
+        if self.components.parts_id.as_ref() != Some(&id) {
+            self.components.parts_id = Some(id.clone());
+            self.components.parts_result = None;
+            self.components.parts_loading = false;
+        }
+        if self.components.parts_result.is_none() {
+            if !self.components.parts_loading
+                && let Some(url) = self.session_url("component-parts")
+            {
+                self.components.parts_loading = true;
+                let url = format!("{url}?id={id}");
+                self.components.request(ui.ctx(), url, move |response| {
+                    Response::Parts(id, response.and_then(super::delivery::decode))
+                });
+            }
+            ui.spinner();
+            return;
+        }
+        let report = match self.components.parts_result.as_ref().unwrap() {
+            Ok(report) => report,
+            Err(error) => {
+                ui.colored_label(chrome::MARKER, error);
+                return;
+            }
+        };
+        let count = report.rows.len();
+        let subtitle = if self.chinese {
+            format!("{} · {} 个零件", report.name, count)
+        } else {
+            format!("{} · {} parts", report.name, count)
+        };
+        ui.label(RichText::new(subtitle).color(MUTED));
+        let mut pick = None;
+        let mut visibility = None;
+        if report.rows.is_empty() {
+            ui.label(self.t(
+                "Split the group to list its parts.",
+                "拆分组后即可查看零件。",
+            ));
+        }
+        for part in &report.rows {
+            ui.push_id(&part.id, |ui| {
+                let active = self.selected.contains(&part.id);
+                let (row, rect) =
+                    super::inspector::collection_row(ui, &part.name, active, 66.0, false);
+                super::inspector::row_text(ui, rect, &part.name, 10.0, INK);
+                let state_label = if part.hidden {
+                    self.t("Hidden", "隐藏")
+                } else {
+                    self.t("Visible", "显示")
+                };
+                let state_area =
+                    Rect::from_min_max(egui::pos2(rect.right() - 62.0, rect.top()), rect.max);
+                let state = ui.interact(state_area, ui.id().with("visible"), egui::Sense::click());
+                state.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::Checkbox,
+                        !self.busy,
+                        !part.hidden,
+                        state_label,
+                    )
+                });
+                chrome::paint_control(ui, &state, state_area, false);
+                ui.painter().text(
+                    state_area.center(),
+                    Align2::CENTER_CENTER,
+                    state_label,
+                    FontId::proportional(14.0),
+                    MUTED,
+                );
+                if !self.busy && state.clicked() {
+                    visibility = Some((Some(part.id.clone()), part.hidden));
+                }
+                if !self.busy && !part.hidden && row.clicked() {
+                    pick = Some(part.id.clone());
+                }
+                if active {
+                    super::inspector::field_row(
+                        ui,
+                        self.t("L × W × T", "长 × 宽 × 厚"),
+                        |ui| {
+                            ui.label(format!("{} mm", part_size(part.size)));
+                        },
+                    );
+                    super::inspector::field_row(ui, self.t("Material", "材质"), |ui| {
+                        let material = if part.material.is_empty() {
+                            self.t("Default", "默认")
+                        } else {
+                            &part.material
+                        };
+                        ui.add(egui::Label::new(material).truncate())
+                            .on_hover_text(material);
+                    });
+                }
+            });
+        }
+        if count > 0 {
+            ui.separator();
+            ui.label(RichText::new(self.t("Cut list", "下料清单")).size(17.0));
+            egui::Grid::new("parts-cut-list")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    ui.label(self.t("Size / mm", "尺寸 / mm"));
+                    ui.label(self.t("Quantity", "数量"));
+                    ui.end_row();
+                    for line in &report.cut {
+                        ui.label(part_size(line.size)).on_hover_text(&line.material);
+                        ui.label(line.qty.to_string());
+                        ui.end_row();
+                    }
+                });
+            let mut all_visible = report.rows.iter().all(|part| !part.hidden);
+            if ui
+                .add_enabled(
+                    !self.busy,
+                    egui::Checkbox::new(&mut all_visible, self.t("Show all parts", "显示所有零件")),
+                )
+                .changed()
+            {
+                visibility = Some((None, all_visible));
+            }
+        }
+        ui.separator();
+        let mut split = false;
+        ui.horizontal(|ui| {
+            split = ui
+                .add_enabled(
+                    !self.busy && self.split_component_target() == Some(id.as_str()),
+                    chrome::dialog_secondary(self.t("Split into Parts", "拆为零件")),
+                )
+                .clicked();
+            if ui
+                .add_enabled(
+                    count > 0,
+                    chrome::dialog_primary(self.t("Copy Cut List", "复制下料清单")),
+                )
+                .clicked()
+            {
+                ui.ctx().copy_text(if self.chinese {
+                    report.text_zh.clone()
+                } else {
+                    report.text_en.clone()
+                });
+            }
+        });
+        if let Some(part) = pick {
+            self.command(
+                ui.ctx(),
+                json!({"op":"outliner_pick_group", "id":part}),
+                Update::OutlinerPicked,
+            );
+        } else if let Some((part, visible)) = visibility {
+            self.edit(
+                ui.ctx(),
+                json!({"op":"component_parts_visible", "id":id, "part":part, "visible":visible}),
+            );
+        } else if split {
+            self.edit(ui.ctx(), json!({"op":"component_split", "ids":[id]}));
+        }
+    }
+
     pub(super) fn invalidate_components(&mut self, replaced: bool) {
         let state = &mut self.components;
         state.generation += 1;
         state.needs_refresh = true;
         state.loading = false;
+        state.paste = None;
+        self.paste_pending = false;
         state.error = None;
+        state.parts_result = None;
+        state.parts_loading = false;
         state.thumbnails.retain(|key, thumbnail| {
             key.source == Source::Builtin && matches!(thumbnail, Thumbnail::Image(_))
         });
@@ -178,6 +500,8 @@ impl Workbench {
             state.catalog = None;
             state.selected = None;
             state.placement = None;
+            state.replacement = None;
+            state.parts_id = None;
         }
     }
 
@@ -215,6 +539,23 @@ impl Workbench {
                         && let Ok(preview) = result
                     {
                         placement.preview = Some(preview);
+                    }
+                }
+                Response::Paste(request, result) => {
+                    if self.paste_pending && request == state.paste_request {
+                        match result {
+                            Ok(preview) => state.paste = Some(preview),
+                            Err(error) => {
+                                self.paste_pending = false;
+                                self.error = Some(error);
+                            }
+                        }
+                    }
+                }
+                Response::Parts(id, result) => {
+                    if state.parts_id.as_ref() == Some(&id) {
+                        state.parts_loading = false;
+                        state.parts_result = Some(result);
                     }
                 }
             }
@@ -258,6 +599,24 @@ impl Workbench {
                 Response::Thumbnail(key, response.and_then(png_thumbnail))
             });
         }
+    }
+
+    pub(super) fn start_paste(&mut self, ctx: &Context) {
+        let Some(url) = self.session_url("paste-preview") else {
+            return;
+        };
+        self.set_tool(Tool::Select);
+        self.paste_pending = true;
+        self.components.paste = None;
+        self.components.paste_request += 1;
+        let request = self.components.paste_request;
+        self.components.request(ctx, url, move |reply| {
+            Response::Paste(request, reply.and_then(super::delivery::decode))
+        });
+    }
+
+    pub(super) fn paste_reference(&self) -> Option<[f32; 3]> {
+        self.components.paste.as_ref().map(|p| p.reference)
     }
 
     fn start_component_placement(&mut self, ctx: &Context, component: ComponentKey) {
@@ -305,6 +664,12 @@ impl Workbench {
     }
 
     pub(super) fn paint_component_preview(&self, ui: &Ui, response: &ViewportResponse) {
+        if self.paste_pending {
+            if let (Some(preview), Some(point)) = (&self.components.paste, response.point) {
+                self.viewport.draw_component_preview(ui.painter(), &preview.mesh, point.position);
+            }
+            return;
+        }
         if let Some(point) = response.point
             && let Some(scene) = self
                 .components
@@ -326,10 +691,12 @@ impl Workbench {
                 self.cancel_component_placement();
                 self.run(ui.ctx(), Action::ShowPanel(Panel::Structure));
             }
-            ui.label(
-                RichText::new(self.t("Components", "组件"))
-                    .font(FontId::new(22.0, chrome::heading_family())),
-            );
+            let title = if self.components.replacement.is_some() {
+                self.t("Replace Component", "替换组件")
+            } else {
+                self.t("Components", "组件")
+            };
+            ui.label(RichText::new(title).font(FontId::new(22.0, chrome::heading_family())));
         });
         ui.add_space(7.0);
         let placeholder = self.t("Search components…", "搜索组件…");
@@ -354,18 +721,20 @@ impl Workbench {
         ui.add_space(12.0);
         let source_label = [self.t("In This File", "本文件"), self.t("Built-in", "内置")];
         let mut between = self.components.source;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let width = ui.available_width() / 2.0;
-            for (choice, label) in [Source::Document, Source::Builtin]
-                .into_iter()
-                .zip(source_label)
-            {
-                if component_tab(ui, label, between == choice, width).clicked() {
-                    between = choice;
+        if self.components.replacement.is_none() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let width = ui.available_width() / 2.0;
+                for (choice, label) in [Source::Document, Source::Builtin]
+                    .into_iter()
+                    .zip(source_label)
+                {
+                    if component_tab(ui, label, between == choice, width).clicked() {
+                        between = choice;
+                    }
                 }
-            }
-        });
+            });
+        }
         if self.components.source != between {
             self.components.source = between;
             self.components.category.clear();
@@ -424,6 +793,9 @@ impl Workbench {
             .filter(|entry| {
                 (self.components.category.is_empty() || entry.category == self.components.category)
                     && entry.matches(&query)
+                    && self.components.replacement.as_ref().is_none_or(|draft| {
+                        draft.ids.iter().any(|id| !entry.instances.contains(id))
+                    })
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -563,6 +935,28 @@ impl Workbench {
 
     fn component_footer(&mut self, ui: &mut Ui, source: Source, selected: Option<&Component>) {
         ui.add_space(12.0);
+        if self.components.replacement.is_some() {
+            let keep_label = self.t(
+                "Keep previous definitions in file",
+                "在文件中保留原组件定义",
+            );
+            let apply_label = self.t("Replace Selected", "替换所选组件");
+            let draft = self.components.replacement.as_mut().unwrap();
+            ui.checkbox(&mut draft.keep, keep_label);
+            if ui
+                .add_enabled(
+                    !self.busy && selected.is_some(),
+                    chrome::dialog_primary(apply_label),
+                )
+                .clicked()
+                && let Some(entry) = selected
+            {
+                let draft = self.components.replacement.take().unwrap();
+                self.edit(ui.ctx(), json!({"op":"component_replace", "ids":draft.ids, "definition":entry.id, "keep":draft.keep}));
+                self.run(ui.ctx(), Action::ShowPanel(Panel::Structure));
+            }
+            return;
+        }
         if let Some(entry) = selected {
             let placing = self.component_placement_active();
             let kind = if source == Source::Builtin {
@@ -607,6 +1001,15 @@ impl Workbench {
     }
 }
 
+fn part_size(size: [f64; 3]) -> String {
+    size.map(|value| {
+        let mm = value * 1000.0;
+        let text = format!("{mm:.1}");
+        text.strip_suffix(".0").unwrap_or(&text).to_owned()
+    })
+    .join(" × ")
+}
+
 const SEARCH_BACKGROUND: Color32 = Color32::from_rgb(250, 249, 247);
 
 fn component_tab(ui: &mut Ui, label: &str, selected: bool, width: f32) -> egui::Response {
@@ -625,11 +1028,7 @@ fn component_tab(ui: &mut Ui, label: &str, selected: bool, width: f32) -> egui::
         Stroke::new(1.0_f32, LINE),
         egui::StrokeKind::Inside,
     );
-    if selected {
-        chrome::accent(ui.painter(), tab.rect);
-    } else if tab.hovered() || tab.has_focus() {
-        ui.painter().rect_filled(tab.rect.shrink(1.0), 3, LINE);
-    }
+    ui.painter().add(chrome::horizontal_control_background(&tab, tab.rect, selected));
     ui.painter().text(
         tab.rect.center(),
         Align2::CENTER_CENTER,
@@ -640,7 +1039,7 @@ fn component_tab(ui: &mut Ui, label: &str, selected: bool, width: f32) -> egui::
     tab
 }
 
-fn png_thumbnail(bytes: Vec<u8>) -> Result<egui::ColorImage, String> {
+pub(super) fn png_thumbnail(bytes: Vec<u8>) -> Result<egui::ColorImage, String> {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(|error| error.to_string())?;
