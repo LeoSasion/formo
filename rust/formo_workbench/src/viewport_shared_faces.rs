@@ -1,6 +1,9 @@
 //! The direct-opaque face path can reuse one verified local vertex block.
 
-use std::sync::{Arc, Weak};
+use std::{
+    mem::size_of,
+    sync::{Arc, Weak},
+};
 
 use super::{DrawBuffer, Geometry, Pod, Vertex, Zeroable, shared_geometry, wgpu};
 
@@ -26,7 +29,7 @@ impl FaceInstance {
     }
 }
 
-// Vertex is 13 tightly packed floats. Compare the old upload's words without
+// Vertex is 13 tightly packed 32-bit words. Compare the old upload's words without
 // copying a complete temporary Vertex per expanded corner.
 #[inline]
 fn matches_vertex(
@@ -63,7 +66,7 @@ struct FacePlan {
 }
 
 impl FacePlan {
-    fn from_geometry(geometry: &Geometry) -> Option<Self> {
+    fn from_geometry(geometry: &Geometry, max_buffer_size: u64) -> Option<Self> {
         if !geometry.simple_opaque || geometry.shared_prototypes.is_empty() {
             return None;
         }
@@ -83,6 +86,13 @@ impl FacePlan {
         }
         let capacity = count.checked_mul(2)?;
         u32::try_from(capacity).ok()?;
+        // These streams each need one device buffer. An ineligible plan
+        // leaves the expanded faces to the existing triangle-page uploader.
+        if vertices_per_instance as u64 > max_buffer_size / size_of::<Vertex>() as u64
+            || capacity as u64 > max_buffer_size / size_of::<FaceInstance>() as u64
+        {
+            return None;
+        }
         let mut vertices = geometry.faces[..vertices_per_instance].to_vec();
         for (vertex, point) in vertices.iter_mut().zip(
             prototype
@@ -200,7 +210,8 @@ pub(super) struct DeviceFaces {
 
 impl DeviceFaces {
     pub(super) fn prune(&mut self) {
-        self.prototypes.retain(|resource| resource.strong_count() != 0);
+        self.prototypes
+            .retain(|resource| resource.strong_count() != 0);
         self.batches.retain(|(base, draw)| {
             base.strong_count() != 0 && draw.as_ref().is_none_or(|draw| draw.strong_count() != 0)
         });
@@ -222,7 +233,8 @@ impl DeviceFaces {
             }
         }
         self.batches.retain(|(base, _)| !base.ptr_eq(&target));
-        let current = FacePlan::from_geometry(geometry).and_then(|plan| self.upload(device, plan));
+        let current = FacePlan::from_geometry(geometry, device.limits().max_buffer_size)
+            .and_then(|plan| self.upload(device, plan));
         self.batches
             .push((target, current.as_ref().map(Arc::downgrade)));
         current
@@ -292,10 +304,35 @@ mod tests {
         )
     }
 
+    fn size_fixture(triangles: usize, count: usize) -> Geometry {
+        let mut wire = scene();
+        let triangle = wire["geometry_prototypes"][0]["triangles"][0].clone();
+        wire["geometry_prototypes"][0]["triangles"] = json!(vec![triangle; triangles]);
+        let mut groups = Vec::with_capacity(count);
+        let mut placements = Vec::with_capacity(count);
+        let mut poses = serde_json::Map::new();
+        for index in 0..count {
+            let name = format!("tile-{index}");
+            groups.push(name.clone());
+            placements.push(json!({
+                "object": name, "prototype": 0, "triangles_at": 0, "edges_at": 0
+            }));
+            poses.insert(
+                name,
+                json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
+            );
+        }
+        wire["groups"] = json!(groups);
+        wire["instance_groups"] = json!(groups);
+        wire["prototype_placements"] = json!(placements);
+        wire["instance_placements"] = Value::Object(poses);
+        geometry(wire)
+    }
+
     #[test]
     fn shared_plan_keeps_world_order_base_owner_and_logical_copy_step() {
         let geometry = geometry(scene());
-        let plan = FacePlan::from_geometry(&geometry).unwrap();
+        let plan = FacePlan::from_geometry(&geometry, u64::MAX).unwrap();
         assert_eq!(plan.vertices.len(), 3);
         assert_eq!(plan.base_count, 2);
         assert_eq!(plan.instances.len(), 4);
@@ -311,6 +348,65 @@ mod tests {
                 .collect::<Vec<_>>(),
             [0, 0, 1, 1]
         );
+    }
+
+    #[test]
+    fn shared_plan_checks_each_buffer_limit_including_copy_rows() {
+        let prototype_limited = size_fixture(1, 2);
+        let vertex_bytes = (3 * size_of::<Vertex>()) as u64;
+        assert!(FacePlan::from_geometry(&prototype_limited, vertex_bytes - 1).is_none());
+        assert!(FacePlan::from_geometry(&prototype_limited, vertex_bytes).is_some());
+
+        let instance_limited = size_fixture(1, 4);
+        let instance_bytes = (8 * size_of::<FaceInstance>()) as u64;
+        assert!(FacePlan::from_geometry(&instance_limited, instance_bytes - 1).is_none());
+        assert!(FacePlan::from_geometry(&instance_limited, instance_bytes).is_some());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires an exclusive WGPU adapter"]
+    fn oversized_shared_faces_use_the_device_triangle_pages() {
+        use super::super::{SurfaceAlpha, TEST_USED_FACE_PAGES, material::SurfaceDraws};
+
+        const LIMIT: u64 = 65_536;
+        let adapter =
+            pollster::block_on(wgpu::Instance::default().request_adapter(&Default::default()))
+                .unwrap();
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_limits: wgpu::Limits {
+                max_buffer_size: LIMIT,
+                ..Default::default()
+            },
+            ..Default::default()
+        }))
+        .unwrap();
+        assert_eq!(device.limits().max_buffer_size, LIMIT);
+
+        let triangle_limit = LIMIT as usize / (3 * size_of::<Vertex>());
+        let instance_limit = LIMIT as usize / (2 * size_of::<FaceInstance>());
+        for (triangles, count) in [(triangle_limit + 1, 2), (1, instance_limit + 1)] {
+            let geometry = Arc::new(size_fixture(triangles, count));
+            assert!(FacePlan::from_geometry(&geometry, u64::MAX).is_some());
+            device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let mut cache = DeviceFaces::default();
+            let shared = cache.acquire(&device, &geometry);
+            assert!(shared.is_none() && cache.prototypes.is_empty());
+
+            TEST_USED_FACE_PAGES.set(0);
+            let mut surfaces = SurfaceDraws::new(&device);
+            surfaces.upload(
+                &device,
+                &queue,
+                &geometry,
+                None,
+                SurfaceAlpha::Material,
+                shared,
+            );
+            assert!(!surfaces.has_shared_faces());
+            assert!(TEST_USED_FACE_PAGES.get() > 1);
+            assert!(pollster::block_on(device.pop_error_scope()).is_none());
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -444,22 +540,25 @@ mod tests {
         for word in 0..13 {
             let bytes: &mut [u32; 13] = bytemuck::cast_mut(&mut geometry.faces[corner]);
             bytes[word] ^= 1;
-            assert!(FacePlan::from_geometry(&geometry).is_none(), "word {word}");
+            assert!(
+                FacePlan::from_geometry(&geometry, u64::MAX).is_none(),
+                "word {word}"
+            );
             geometry.faces[corner] = original;
         }
-        assert!(FacePlan::from_geometry(&geometry).is_some());
+        assert!(FacePlan::from_geometry(&geometry, u64::MAX).is_some());
     }
 
     #[test]
     fn shared_plan_rejects_mixed_faces_and_non_translation_base_poses() {
         let mut mixed = scene();
         mixed["triangles"] = json!([{"points":[[0,0,0],[1,0,0],[0,1,0]],"color":[0,50,100,255]}]);
-        assert!(FacePlan::from_geometry(&geometry(mixed)).is_none());
+        assert!(FacePlan::from_geometry(&geometry(mixed), u64::MAX).is_none());
 
         let mut changed = geometry(scene());
         changed
             .instance_placements
             .insert("a".into(), super::super::Mat4::from_rotation_z(0.1));
-        assert!(FacePlan::from_geometry(&changed).is_none());
+        assert!(FacePlan::from_geometry(&changed, u64::MAX).is_none());
     }
 }

@@ -10,7 +10,7 @@ use serde_json::json;
 use super::{Gesture, Workbench};
 use crate::{
     api,
-    chrome::{self, INK, LINE, MUTED, PANEL},
+    chrome::{self, INK, MUTED, PANEL},
 };
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
@@ -203,6 +203,9 @@ struct Values {
 pub(super) enum ValueTarget {
     Tool,
     MoveFields,
+    Camera(super::camera_settings::CameraLength, usize, egui::Id),
+    #[cfg(not(target_arch = "wasm32"))]
+    WalkHeight(usize),
 }
 
 enum Reply {
@@ -412,6 +415,19 @@ impl Workbench {
                 }
                 Reply::Values(target, original, selected, tool, result) => {
                     self.busy = false;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if let ValueTarget::WalkHeight(slot) = target {
+                        let value = result.ok().and_then(|values| values.values.into_iter().next().flatten());
+                        self.finish_walk_height(ctx, slot, original, value);
+                        continue;
+                    }
+                    if let ValueTarget::Camera(field, slot, id) = target {
+                        let value = result
+                            .ok()
+                            .and_then(|values| values.values.into_iter().next().flatten());
+                        self.finish_camera_length(ctx, field, slot, id, original, value);
+                        continue;
+                    }
                     if self.selected != selected || self.tool != tool {
                         continue;
                     }
@@ -439,6 +455,8 @@ impl Workbench {
                     if !applied {
                         if matches!(target, ValueTarget::Tool) {
                             self.value_text = original;
+                            self.value_invalid = true;
+                            self.value_focus = true;
                         }
                         self.error = result.err().or_else(|| {
                             Some(
@@ -779,10 +797,10 @@ fn unit_tabs(ui: &mut Ui, labels: [&str; 2], defaults: &mut bool, width: f32) {
         response.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, name)
         });
-        if selected {
-            chrome::accent(ui.painter(), response.rect);
-        } else if response.hovered() {
-            ui.painter().rect_filled(response.rect, 0, LINE);
+        if ui.layout().main_dir.is_horizontal() {
+            ui.painter().add(chrome::horizontal_control_background(&response, response.rect, selected));
+        } else {
+            chrome::paint_control(ui, &response, response.rect, selected);
         }
         ui.painter().galley(
             response.rect.left_center() + Vec2::new(11.0, -text.size().y / 2.0),

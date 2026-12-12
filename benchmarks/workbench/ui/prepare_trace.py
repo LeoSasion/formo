@@ -127,11 +127,16 @@ def main():
     for source in (clone / "src").rglob("*.rs"):
         includes = re.findall(r'include_(?:str|bytes)!\(\s*"([^"]+)"', source.read_text(encoding="utf8"))
         for path in includes:
-            if path.startswith("../../../resources/"):
+            if path.startswith(("../../../resources/", "../../../core/")):
                 target = (source.parent / path).resolve()
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(repo / target.relative_to(output), target)
     shutil.copy2(repo / "resources/icons/formo.ico", output / "resources/icons")
+    web_fonts = repo / "scripts/workbench_web_fonts.py"
+    if web_fonts.is_file():
+        # Instrumented builds run the same offline font generator as releases.
+        (output / "resources/fonts").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(repo / "resources/fonts/SourceHanSansCN-Medium.otf", output / "resources/fonts")
     for license in (repo / "resources/fonts").glob("*-OFL.txt"):
         shutil.copy2(license, output / "resources/fonts")
     release = options.group_release or options.single_release
@@ -140,6 +145,8 @@ def main():
     shutil.copy2(Path(__file__).with_name(probe), clone / "src/trace.rs")
     (output / "scripts").mkdir(exist_ok=True)
     shutil.copy2(repo / "scripts/build_formo_workbench.ps1", output / "scripts")
+    if web_fonts.is_file():
+        shutil.copy2(web_fonts, output / "scripts")
     replace(clone / "Cargo.toml", '"Location", "Storage"', '"Location", "Performance", "Storage"')
     app = clone / "src/app.rs"
     replace(app, "pub struct Workbench {", '#[path="trace.rs"] pub(crate) mod trace;\npub struct Workbench {\n    trace: trace::Trace,')

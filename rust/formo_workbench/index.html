@@ -6,26 +6,65 @@
     <title>FORMO · 方墨</title>
     <link rel="icon" href="./formo.ico">
     <style>
-      html, body { width: 100%; height: 100%; margin: 0; background: #f4f4f2; color: #201e1b; }
+      html, body { width: 100%; height: 100%; margin: 0; background: #f4f4f2; color: #201e1b; overflow: clip; }
       canvas { display: block; width: 100%; height: 100%; }
-      #startup { position: fixed; inset: 0; display: grid; place-items: center; font: 15px system-ui; padding: 24px; }
+      #startup { position: fixed; inset: 0; display: grid; place-items: center; font: 15px system-ui; padding: 24px; background: #f4f4f2; overflow: auto; }
       #startup[hidden] { display: none; }
+      #startup-panel { max-width: 35rem; text-align: center; }
+      #startup-title { font-size: 20px; margin: 0 0 12px; }
+      #startup-message { color: #645f58; margin: 0 0 16px; }
+      #startup button { padding: 7px 16px; border: 1px solid #deddd8; background: #fbfaf8; color: inherit; font: inherit; border-radius: 2px; }
+      #startup button:focus-visible, #startup summary:focus-visible { outline: 1px solid #26231f; outline-offset: 2px; }
+      #startup details { text-align: left; margin: 16px 0; }
+      #startup pre { user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; }
     </style>
   </head>
   <body>
     <canvas id="formo" aria-label="FORMO modeling workspace"></canvas>
-    <p id="startup" role="status">Opening FORMO…</p>
+    <section id="startup" aria-labelledby="startup-title">
+      <div id="startup-panel">
+        <h1 id="startup-title">Opening FORMO…</h1>
+        <p id="startup-message" role="status"></p>
+        <button id="startup-retry" type="button" hidden>Try again</button>
+        <a id="startup-save" hidden>Download current model</a>
+        <details id="startup-details" hidden><summary>Details</summary><pre id="startup-error"></pre></details>
+      </div>
+    </section>
     <script type="module">
       const status = document.getElementById("startup");
-      const canvas = document.getElementById("formo");
+      let canvas = document.getElementById("formo");
+      const zh = navigator.language.toLowerCase().startsWith("zh");
+      const label = (english, chinese) => zh ? chinese : english;
+      if (zh) document.documentElement.lang = "zh-CN";
+      const title = document.getElementById("startup-title");
+      const message = document.getElementById("startup-message");
+      const retry = document.getElementById("startup-retry");
+      const save = document.getElementById("startup-save");
+      const details = document.getElementById("startup-details");
+      title.textContent = label("Opening FORMO…", "正在打开 FORMO…");
+      retry.textContent = label("Try again", "重试");
+      details.querySelector("summary").textContent = label("Details", "错误详情");
+      save.textContent = label("Download current model", "下载当前模型");
+      let generation = 0;
+      let starting = false;
+      let lossDuringStartup;
+      let recovery;
+      let resumed;
+      let recoveredAt = -Infinity;
+      let renderer;
+      let workbench;
+      retry.addEventListener("click", () => {
+        if (recovery) void openWorkbench(recovery, renderer === "webgpu");
+        else window.location.reload();
+      });
       window.addEventListener("beforeunload", event => {
-        if (canvas.dataset.dirty === "true") {
+        if (canvas.dataset.dirty === "true" || recovery?.dirty || (!canvas.dataset.session && resumed?.dirty)) {
           event.preventDefault();
           event.returnValue = "";
         }
       });
       function notifySession(action, keepalive = false) {
-        const session = canvas.dataset.session;
+        const session = canvas.dataset.session ?? recovery?.session ?? resumed?.session;
         if (session) {
           fetch(`/api/session/${encodeURIComponent(session)}/${action}`, {
             method: "POST",
@@ -43,14 +82,143 @@
       window.addEventListener("pagehide", event => {
         if (!event.persisted) notifySession("retire", true);
       });
-      try {
-        const {default: init, start_workbench} = await import("./formo_workbench.js");
-        await init();
-        await start_workbench(canvas);
-        status.hidden = true;
-      } catch (error) {
-        status.textContent = "FORMO could not start. Use a browser with WebGPU enabled. " + error;
+      function showError(heading, description, reason) {
+        title.textContent = heading;
+        message.textContent = description;
+        document.getElementById("startup-error").textContent = reason;
+        details.hidden = false;
+        retry.hidden = false;
+        save.hidden = !recovery?.session;
+        if (recovery?.session) {
+          save.href = `/api/session/${encodeURIComponent(recovery.session)}/download`;
+          save.download = "FORMO Model.fm";
+        }
       }
+
+      function replaceCanvas() {
+        const nextCanvas = document.createElement("canvas");
+        nextCanvas.id = "formo";
+        nextCanvas.setAttribute("aria-label", label("FORMO modeling workspace", "FORMO 建模工作台"));
+        canvas.replaceWith(nextCanvas);
+        canvas = nextCanvas;
+      }
+
+      function graphicsLost(run, reason) {
+        if (run !== generation) return;
+        if (starting) {
+          lossDuringStartup = reason || "Graphics device lost";
+          return;
+        }
+        recovery = canvas.dataset.session ? {session: canvas.dataset.session, savePoint: canvas.dataset.savePoint,
+          dirty: canvas.dataset.dirty === "true"} : resumed ?? {};
+        if (performance.now() - recoveredAt < 5000) {
+          generation += 1;
+          workbench.stop_workbench();
+          replaceCanvas();
+          showError(label("3D graphics stopped", "3D 图形已停止"),
+            label("Retry the graphics connection or download the current model.", "请重试图形连接，或下载当前模型。"), reason);
+          status.hidden = false;
+          return;
+        }
+        void openWorkbench(recovery, renderer === "webgpu");
+      }
+      window.formoGraphicsLost = graphicsLost;
+
+      async function openWorkbench(resume, preferWebgl = false) {
+        if (starting) return;
+        starting = true;
+        status.hidden = false;
+        retry.hidden = save.hidden = details.hidden = true;
+        title.textContent = resume ? label("Restoring 3D graphics…", "正在恢复 3D 图形…")
+          : label("Opening FORMO…", "正在打开 FORMO…");
+        message.textContent = "";
+        try {
+          if (!workbench) {
+            const module = await import("./formo_workbench.js");
+            await module.default();
+            workbench = module;
+          }
+          if (resume) {
+            // Destroy the old runner before starting one with another backend.
+            generation += 1;
+            workbench.stop_workbench();
+            replaceCanvas();
+            if (resume.session) {
+              const reply = await fetch(`/api/session/${encodeURIComponent(resume.session)}/heartbeat`, {method: "POST"});
+              if (!reply.ok) throw new Error(`FORMO session: HTTP ${reply.status}`);
+            }
+          }
+        } catch (error) {
+          starting = false;
+          showError(label("FORMO could not start", "无法打开 FORMO"),
+            label("Retry to open the workbench again.", "请重试打开工作台。"), String(error));
+          return;
+        }
+
+        const failures = [];
+        if (!window.isSecureContext) failures.push("WebGPU requires a secure context");
+        else if (!navigator.gpu) failures.push("WebGPU API unavailable");
+        const backends = !window.isSecureContext || !navigator.gpu ? ["webgl2"]
+          : preferWebgl ? ["webgl2", "webgpu"] : ["webgpu", "webgl2"];
+        let retryAdapter = !resume;
+        while (backends.length) {
+          const backend = backends.shift();
+          const run = ++generation;
+          lossDuringStartup = undefined;
+          if (backend === "webgl2") {
+            canvas.addEventListener("webglcontextlost", event => {
+              event.preventDefault();
+              graphicsLost(run, event.statusMessage || "WebGL 2 context lost");
+            });
+          }
+          try {
+            await workbench.start_workbench(canvas, backend === "webgl2", run, resume?.session, resume?.savePoint);
+            if (lossDuringStartup) throw new Error(lossDuringStartup);
+            renderer = backend;
+            canvas.addEventListener("keydown", event => {
+              // Ctrl+G and Ctrl+Shift+G group and explode in the model.
+              // Leave browser and text-field Find Next/Previous unchanged.
+              if (event.target === canvas && !event.isComposing && !event.altKey
+                  && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "g") {
+                event.preventDefault();
+              }
+              if (!event.repeat) workbench.note_control_press(
+                event.key === "Control" && !event.shiftKey && !event.altKey && !event.metaKey
+              );
+            }, true);
+            canvas.addEventListener("blur", () => workbench.note_control_press(false));
+            canvas.dataset.renderer = backend;
+            if (failures.length) canvas.dataset.rendererFallback = failures.join("\n");
+            else delete canvas.dataset.rendererFallback;
+            if (resume) {
+              resumed = resume;
+              recoveredAt = performance.now();
+              if (resume.session) canvas.dataset.restoredSession = resume.session;
+            }
+            recovery = undefined;
+            starting = false;
+            status.hidden = true;
+            return;
+          } catch (error) {
+            generation += 1;
+            workbench.stop_workbench();
+            replaceCanvas();
+            if (retryAdapter && backend === "webgpu" && error?.name === "WebGPUAdapterUnavailable") {
+              retryAdapter = false;
+              await new Promise(resolve => setTimeout(resolve, 250));
+              backends.unshift(backend);
+              continue;
+            }
+            failures.push(`${backend === "webgpu" ? "WebGPU" : "WebGL 2"}: ${String(error)}`);
+          }
+        }
+        starting = false;
+        showError(label("3D graphics are unavailable", "无法启动 3D 图形"),
+          label("FORMO needs WebGPU or WebGL 2. Enable graphics acceleration or open FORMO in another desktop browser.",
+                "FORMO 需要 WebGPU 或 WebGL 2。请启用图形加速，或换一个桌面浏览器打开 FORMO。"),
+          failures.join("\n"));
+      }
+      await openWorkbench();
     </script>
   </body>
 </html>

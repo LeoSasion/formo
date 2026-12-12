@@ -6,7 +6,7 @@ use std::{
 use eframe::egui::{self, Align, Color32, Context, Layout, RichText, TextureHandle, Ui, Vec2};
 use serde_json::json;
 
-use super::Workbench;
+use super::{Workbench, imports::Unit};
 use crate::{
     api::{self, Request, SavedRender},
     chrome::{self, LINE, PAPER},
@@ -36,10 +36,45 @@ impl ExportKind {
 enum DeliveryEvent {
     Scene(u64, Result<CaptureSource, String>),
     Preview(u64, Result<CaptureFrame, String>),
-    File(ExportKind, String, Result<Vec<u8>, String>),
+    File(
+        (&'static str, &'static str),
+        String,
+        Result<Vec<u8>, String>,
+    ),
+    #[cfg(not(target_arch = "wasm32"))]
+    StlUnit(Unit),
     Saved(Result<Option<PathBuf>, String>),
     #[cfg(not(target_arch = "wasm32"))]
     Video(video::VideoEvent),
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ModelFormat {
+    #[default]
+    Glb,
+    Obj,
+    Dae,
+    Stl,
+}
+
+impl ModelFormat {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Glb => "GLB",
+            Self::Obj => "OBJ",
+            Self::Dae => "DAE",
+            Self::Stl => "STL",
+        }
+    }
+
+    fn file(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Glb => ExportKind::Model.file(),
+            Self::Obj => ("OBJ model and sidecar files", "zip"),
+            Self::Dae => ("COLLADA model and textures", "zip"),
+            Self::Stl => ("STL mesh", "stl"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -65,6 +100,8 @@ struct ExportDialog {
     options: PreviewOptions,
     fps: u32,
     first_frame: bool,
+    model_format: ModelFormat,
+    stl_unit: Unit,
 }
 
 impl ExportDialog {
@@ -86,6 +123,7 @@ pub(super) struct Delivery {
     pub busy: bool,
     pub notice: Option<String>,
     pub video_available: bool,
+    stl_unit: Unit,
     #[cfg(not(target_arch = "wasm32"))]
     video_probe_sent: bool,
     #[cfg(not(target_arch = "wasm32"))]
@@ -101,6 +139,7 @@ impl Default for Delivery {
             busy: false,
             notice: None,
             video_available: false,
+            stl_unit: Unit::Mm,
             #[cfg(not(target_arch = "wasm32"))]
             video_probe_sent: false,
             #[cfg(not(target_arch = "wasm32"))]
@@ -131,7 +170,7 @@ impl Delivery {
 }
 
 impl Workbench {
-    pub(super) fn open_delivery(&mut self, kind: ExportKind) {
+    pub(super) fn open_delivery(&mut self, kind: ExportKind, _ctx: &Context) {
         let current = self.viewport.capture_source();
         let selected = (kind == ExportKind::Model && !self.selected.is_empty())
             .then(|| current.frame_selection(&self.selected))
@@ -143,7 +182,7 @@ impl Workbench {
             selected,
             name: format!(
                 "{}.{}",
-                self.document_name.trim_end_matches(".igz"),
+                crate::api::document_stem(&self.document_name),
                 kind.file().1
             ),
             saved_source: None,
@@ -165,7 +204,24 @@ impl Workbench {
             },
             fps: 30,
             first_frame: true,
+            model_format: ModelFormat::Glb,
+            stl_unit: self.delivery.stl_unit,
         });
+        #[cfg(not(target_arch = "wasm32"))]
+        if kind == ExportKind::Model
+            && let Some(url) = self.session_url("exchange-preferences")
+        {
+            #[derive(serde::Deserialize)]
+            struct Settings {
+                stl_unit: Unit,
+            }
+            let send = self.delivery.send(_ctx);
+            api::fetch(api::Request::get(url), move |result| {
+                if let Ok(settings) = result.and_then(decode::<Settings>) {
+                    send(DeliveryEvent::StlUnit(settings.stl_unit));
+                }
+            });
+        }
     }
 
     pub(super) fn delivery_received(&mut self, ctx: &Context) {
@@ -211,8 +267,19 @@ impl Workbench {
                         }
                     }
                 }
-                DeliveryEvent::File(kind, name, result) => {
-                    self.save_delivery_result(ctx, kind, name, result)
+                DeliveryEvent::File(format, name, result) => {
+                    self.save_delivery_result(ctx, format, name, result)
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                DeliveryEvent::StlUnit(unit) => {
+                    let previous = self.delivery.stl_unit;
+                    self.delivery.stl_unit = unit;
+                    if let Some(dialog) = self.delivery.dialog.as_mut()
+                        && dialog.kind == ExportKind::Model
+                        && dialog.stl_unit == previous
+                    {
+                        dialog.stl_unit = unit;
+                    }
                 }
                 DeliveryEvent::Saved(result) => {
                     self.delivery.busy = false;
@@ -233,13 +300,13 @@ impl Workbench {
     fn save_delivery_result(
         &mut self,
         ctx: &Context,
-        kind: ExportKind,
+        format: (&'static str, &'static str),
         name: String,
         result: Result<Vec<u8>, String>,
     ) {
         match result {
             Ok(bytes) => {
-                let (label, extension) = kind.file();
+                let (label, extension) = format;
                 let send = self.delivery.send(ctx);
                 api::save_artifact(name, None, label, extension, bytes, move |result| {
                     send(DeliveryEvent::Saved(result));
@@ -265,8 +332,12 @@ impl Workbench {
             ),
             ExportKind::Model => (
                 self.t("Export 3D Model", "导出 3D 模型"),
-                "GLB",
-                self.t("Export GLB", "导出 GLB"),
+                dialog.model_format.name(),
+                if dialog.model_format == ModelFormat::Glb {
+                    self.t("Export GLB", "导出 GLB")
+                } else {
+                    self.t("Export Model", "导出模型")
+                },
             ),
             ExportKind::Video => (
                 self.t("Export Scene Animation", "导出场景动画"),
@@ -470,7 +541,31 @@ impl Workbench {
             .spacing([12.0, 12.0])
             .show(ui, |ui| {
                 ui.label(self.t("Format", "格式"));
-                ui.label(format);
+                if dialog.kind == ExportKind::Model && !cfg!(target_arch = "wasm32") {
+                    let before = dialog.model_format;
+                    chrome::combo_box("model export format")
+                        .width(160.0)
+                        .selected_text(format)
+                        .show_ui(ui, |ui| {
+                            for (kind, label) in [
+                                (ModelFormat::Glb, "GLB"),
+                                (ModelFormat::Obj, "OBJ · ZIP"),
+                                (ModelFormat::Dae, "DAE · ZIP"),
+                                (ModelFormat::Stl, "STL"),
+                            ] {
+                                chrome::combo_option(ui, &mut dialog.model_format, kind, label);
+                            }
+                        });
+                    if dialog.model_format != before {
+                        dialog.name = std::path::Path::new(&dialog.name)
+                            .with_extension(dialog.model_format.file().1)
+                            .to_string_lossy()
+                            .into_owned();
+                        dialog.options.materials = dialog.model_format != ModelFormat::Stl;
+                    }
+                } else {
+                    ui.label(format);
+                }
                 ui.end_row();
                 if dialog.kind == ExportKind::Image {
                     ui.label(self.t("Source", "来源"));
@@ -557,10 +652,27 @@ impl Workbench {
                 self.t("Transparent Background", "透明背景"),
             );
         } else if dialog.kind == ExportKind::Model {
-            ui.checkbox(
-                &mut dialog.options.materials,
-                self.t("Include Materials and Textures", "包含材质和贴图"),
-            );
+            if dialog.model_format == ModelFormat::Glb {
+                ui.checkbox(
+                    &mut dialog.options.materials,
+                    self.t("Include Materials and Textures", "包含材质和贴图"),
+                );
+            } else if dialog.model_format == ModelFormat::Stl {
+                ui.label(self.t("STL file unit", "STL 文件单位"));
+                chrome::combo_box("stl output unit")
+                    .width(160.0)
+                    .selected_text(dialog.stl_unit.label(self))
+                    .show_ui(ui, |ui| {
+                        for unit in Unit::ALL {
+                            chrome::combo_option(ui, &mut dialog.stl_unit, unit, unit.label(self));
+                        }
+                    });
+            } else {
+                ui.label(self.t(
+                    "The ZIP contains the model and its companion files.",
+                    "ZIP 包含模型和随附文件。",
+                ));
+            }
             ui.horizontal(|ui| {
                 ui.add_sized(
                     [81.0, 28.0],
@@ -605,7 +717,12 @@ impl Workbench {
 
     fn export_delivery(&mut self, ctx: &Context, dialog: ExportDialog) {
         let kind = dialog.kind;
-        let extension = kind.file().1;
+        let format = if kind == ExportKind::Model {
+            dialog.model_format.file()
+        } else {
+            kind.file()
+        };
+        let extension = format.1;
         let stem = dialog
             .name
             .trim()
@@ -628,7 +745,7 @@ impl Workbench {
                     dialog.options.transparent,
                     move |result| {
                         send(DeliveryEvent::File(
-                            kind,
+                            format,
                             name,
                             result.and_then(|frame| frame.png()),
                         ));
@@ -636,19 +753,23 @@ impl Workbench {
                 );
             }
             ExportKind::Model => {
-                if let Some(url) = self.session_url("export-glb") {
+                let glb = dialog.model_format == ModelFormat::Glb;
+                if let Some(url) = self.session_url(if glb { "export-glb" } else { "export-model" })
+                {
                     let ids = dialog.options.selection.then_some(&self.selected);
                     let paint = dialog.options.materials;
+                    if dialog.model_format == ModelFormat::Stl {
+                        self.delivery.stl_unit = dialog.stl_unit;
+                    }
+                    let payload = if glb {
+                        json!({"ids":ids, "materials":paint, "textures":paint})
+                    } else {
+                        json!({"ids":ids, "unit":dialog.stl_unit, "format":dialog.model_format.name().to_ascii_lowercase()})
+                    };
                     let send = self.delivery.send(ctx);
-                    api::fetch(
-                        api::json_request(
-                            url,
-                            json!({"ids":ids, "materials":paint, "textures":paint}),
-                        ),
-                        move |result| {
-                            send(DeliveryEvent::File(kind, name, result));
-                        },
-                    );
+                    api::fetch(api::json_request(url, payload), move |result| {
+                        send(DeliveryEvent::File(format, name, result));
+                    });
                 }
             }
             ExportKind::Video => {

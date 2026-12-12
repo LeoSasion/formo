@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Prepare and apply the Qt OBJ and DXF imports for a workbench session."""
+"""Prepare and apply the Qt model imports for a workbench session."""
 from collections import defaultdict
 import json
 import ntpath
@@ -13,13 +13,16 @@ from PySide6.QtCore import QSettings
 
 from core.history import SnapshotImport
 from core.texture import cache_image, is_image_file
-from formats import dxf_in, obj
+from formats import dxf_in, glb, obj, stl
 
 
 MAX_BUNDLE = 128 * 1024 * 1024
 MAX_HEADER = 64 * 1024
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".tga"}
-FORMATS = {"obj": {".obj", ".mtl", *IMAGE_TYPES}, "dxf": {".dxf"}}
+FORMATS = {"obj": {".obj", ".mtl", *IMAGE_TYPES}, "dxf": {".dxf"},
+           "stl": {".stl"}, "glb": {".glb"}}
+DESKTOP_FORMATS = {"stl", "glb"}
+STL_MODES = ("none", "principal", "all")
 SCALE_UNITS = {scale: unit for unit, scale in obj.OBJ_UNITS.items()}
 DEFAULTS = {"obj_unit": "m", "dxf_unit": "mm", "dxf_make_faces": False}
 _reserved_name = getattr(ntpath, "isreserved", lambda name: PureWindowsPath(name).is_reserved())
@@ -93,7 +96,7 @@ def _bundle(data, kind, *, supplement=False):
 class PendingImport:
     def __init__(self, kind, data, store):
         if kind not in FORMATS:
-            raise ValueError("Choose OBJ or DXF.")
+            raise ValueError("Choose a supported model format.")
         self.kind = kind
         self.id = uuid4().hex
         self._deadline = monotonic() + 1800
@@ -111,7 +114,7 @@ class PendingImport:
                 guessed = obj.suggest_unit(self.path)
                 reason = "geometry" if guessed != "m" else "preference"
                 unit = guessed if reason == "geometry" else options["obj_unit"]
-            else:
+            elif kind == "dxf":
                 try:
                     self.drawing = dxf_in.open_document(self.path)
                     suggested, _ = dxf_in.suggest_unit_scale(self.drawing)
@@ -121,8 +124,17 @@ class PendingImport:
                 unit = SCALE_UNITS.get(suggested, options["dxf_unit"])
                 reason = ("preference" if suggested not in SCALE_UNITS else
                           "header" if suggested == declared else "geometry")
+            elif kind == "stl":
+                unit = store.value("import/stl_unit", "mm", type=str)
+                unit = unit if unit in stl.STL_UNITS else "mm"
+                reason = "preference"
+            else:
+                unit, reason = "m", "header"
             self._info = {"id": self.id, "name": self.path.name, "unit": unit, "reason": reason,
                           "make_faces": kind == "dxf" and options["dxf_make_faces"]}
+            if kind == "stl":
+                mode = store.value("import/stl_simplify_mode", "principal", type=str)
+                self._info["simplify_mode"] = mode if mode in STL_MODES else "principal"
         except BaseException:
             self.close()
             raise
@@ -205,10 +217,20 @@ class PendingImport:
         unit, make_faces = args.get("unit"), args.get("make_faces", False)
         if not isinstance(unit, str) or unit not in obj.OBJ_UNITS or type(make_faces) is not bool:
             raise ValueError("Choose a supported import unit.")
-        settings = {self.kind + "_unit": unit}
-        if self.kind == "dxf":
-            settings["dxf_make_faces"] = make_faces
-        save_preferences(store, settings)
+        simplify = args.get("simplify_mode", "principal")
+        if self.kind == "stl":
+            if not isinstance(simplify, str) or simplify not in STL_MODES:
+                raise ValueError("Choose a supported STL simplification mode.")
+            store.setValue("import/stl_unit", unit)
+            store.setValue("import/stl_simplify_mode", simplify)
+            store.sync()
+            if store.status() != QSettings.Status.NoError:
+                raise ValueError("Could not save STL import preferences.")
+        elif self.kind in {"obj", "dxf"}:
+            settings = {self.kind + "_unit": unit}
+            if self.kind == "dxf":
+                settings["dxf_make_faces"] = make_faces
+            save_preferences(store, settings)
         stats = {"name": self.path.name}
         failed = None
 
@@ -220,9 +242,14 @@ class PendingImport:
                     stats["offset"] = obj.load_obj(
                         scene, self.path, scale=scale, require_geometry=True,
                         resolve_asset=self.asset)
-                else:
+                elif self.kind == "dxf":
                     stats.update(dxf_in.load_dxf(scene, self.path, scale=scale,
                                                  doc=self.drawing, make_faces=make_faces))
+                elif self.kind == "stl":
+                    stats["offset"] = stl.load_stl(
+                        scene, self.path, scale=stl.STL_UNITS[unit], simplify_mode=simplify)
+                else:
+                    stats["offset"] = glb.load_glb(scene, self.path, allow_external=False)
             except dxf_in.NothingToImport as exc:
                 omitted = ", ".join(f"{kind} ×{count}" for kind, count in sorted(exc.skipped.items()))
                 failed = f"{self.path.name}: {exc}" + (f". Skipped: {omitted}" if omitted else "")

@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use super::Workbench;
 use crate::chrome;
+use crate::sketch::{InferenceOptions, SketchMode};
 use crate::viewport::{
     ConstructionPoint, OffsetReference, ScaleGrip, TransformPreview, ViewportResponse, ViewportTool,
 };
@@ -19,10 +20,18 @@ pub(super) enum Tool {
     Circle,
     Polygon,
     Arc,
+    RotatedRectangle,
+    TwoPointArc,
+    CenterArc,
+    Pie,
+    Protractor,
+    Freehand,
+    ChangeAxes,
     Extrude,
     Move,
     Rotate,
     Scale,
+    Flip,
     Offset,
     Bevel,
     Erase,
@@ -63,10 +72,18 @@ impl Tool {
             Self::Circle => ("Circle", "圆", "circle", Some((C, "C"))),
             Self::Polygon => ("Polygon", "多边形", "polygon", None),
             Self::Arc => ("3-Point Arc", "三点圆弧", "arc3", Some((J, "J"))),
+            Self::RotatedRectangle => ("Rotated Rectangle", "旋转矩形", "rectangle", None),
+            Self::TwoPointArc => ("2-Point Arc", "两点圆弧", "arc3", None),
+            Self::CenterArc => ("Center Arc", "圆心弧", "arc3", None),
+            Self::Pie => ("Pie", "扇形", "arc3", None),
+            Self::Protractor => ("Protractor", "量角器", "rotate", None),
+            Self::Freehand => ("Freehand", "自由线", "line", None),
+            Self::ChangeAxes => ("Change Axes", "调整绘图轴", "guide_point", None),
             Self::Extrude => ("Extrude", "拉伸", "pushpull", Some((P, "P"))),
             Self::Move => ("Move", "移动", "move", Some((M, "M"))),
             Self::Rotate => ("Rotate", "旋转", "rotate", Some((Q, "Q"))),
             Self::Scale => ("Scale", "缩放", "scale", Some((S, "S"))),
+            Self::Flip => ("Flip", "翻转", "flip", None),
             Self::Offset => ("Offset", "偏移", "offset", Some((F, "F"))),
             Self::Bevel => ("Bevel & Fillet", "倒角与圆角", "fillet", None),
             Self::Erase => ("Eraser", "橡皮擦", "eraser", Some((E, "E"))),
@@ -93,56 +110,22 @@ impl Tool {
         self.info().3.map(|(key, _)| key)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn cursor(self) -> egui::CursorIcon {
-        match self {
-            Self::Select => egui::CursorIcon::Default,
-            Self::Line
-            | Self::Rectangle
-            | Self::Circle
-            | Self::Polygon
-            | Self::Arc
-            | Self::Tape
-            | Self::Rotate
-            | Self::GuidePoint => egui::CursorIcon::Crosshair,
-            Self::Zoom | Self::ZoomWindow => egui::CursorIcon::ZoomIn,
-            Self::Move => egui::CursorIcon::Move,
-            Self::Scale => egui::CursorIcon::ResizeNwSe,
-            Self::Extrude => egui::CursorIcon::ResizeVertical,
-            Self::Orbit | Self::Pan => egui::CursorIcon::Grab,
-            Self::Paint | Self::Erase | Self::Offset | Self::Bevel => egui::CursorIcon::Crosshair,
-        }
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub(super) fn web_cursor(self, sampling: bool, tape_guides: bool) -> crate::web_cursor::Cursor {
-        use crate::web_cursor::Cursor;
-        match self {
-            Self::Select => Cursor::Select,
-            Self::Line => Cursor::Line,
-            Self::Rectangle => Cursor::Rectangle,
-            Self::Circle => Cursor::Circle,
-            Self::Polygon => Cursor::Polygon,
-            Self::Arc => Cursor::Arc,
-            Self::Extrude => Cursor::Extrude,
-            Self::Move => Cursor::Move,
-            Self::Rotate => Cursor::Rotate,
-            Self::Scale => Cursor::Scale,
-            Self::Offset => Cursor::Offset,
-            Self::Bevel => Cursor::Select,
-            Self::Erase => Cursor::Erase,
-            Self::Paint if sampling => Cursor::Eyedropper,
-            Self::Paint => Cursor::Paint,
-            Self::Tape if tape_guides => Cursor::TapeGuides,
-            Self::Tape => Cursor::Tape,
-            Self::GuidePoint => Cursor::GuidePoint,
-            Self::Orbit => Cursor::Orbit,
-            Self::Pan => Cursor::Pan,
-            Self::Zoom => Cursor::Zoom,
-            Self::ZoomWindow => Cursor::ZoomWindow,
-        }
+    pub(super) fn sketch_mode(self) -> Option<SketchMode> {
+        Some(match self {
+            Self::RotatedRectangle => SketchMode::RotatedRectangle,
+            Self::TwoPointArc => SketchMode::TwoPointArc,
+            Self::CenterArc => SketchMode::CenterArc,
+            Self::Pie => SketchMode::Pie,
+            Self::Protractor => SketchMode::Protractor,
+            Self::ChangeAxes => SketchMode::Axes,
+            _ => return None,
+        })
     }
 }
+
+#[path = "drawing_plane.rs"]
+mod drawing_plane;
+pub(super) use drawing_plane::DrawingPlane;
 
 #[derive(Default)]
 pub(super) enum Gesture {
@@ -152,6 +135,10 @@ pub(super) enum Gesture {
     Arc {
         start: ConstructionPoint,
         through: Option<[f32; 3]>,
+    },
+    Sketch {
+        start: ConstructionPoint,
+        second: Option<[f32; 3]>,
     },
     Line(Vec<ConstructionPoint>),
     Measure {
@@ -199,23 +186,54 @@ impl TapeMode {
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
     pub(super) fn guides(self) -> bool {
         self != Self::Distance
     }
 }
 
 impl Workbench {
-    pub(super) fn tools_menu(&mut self, ui: &mut egui::Ui, width: f32) {
-        let action = super::Action::Search;
-        let button = ui.add(
-            egui::Button::new(egui::RichText::new(self.t("Tools", "工具")).size(17.0))
-                .min_size(Vec2::new(width, chrome::COMMAND_HEIGHT - 8.0))
-                .frame_when_inactive(false),
-        );
-        if button.on_hover_text(action.label(self)).clicked() {
-            self.run(ui.ctx(), action);
+    pub(super) fn drawing_panel(&mut self, ui: &mut egui::Ui) {
+        use super::Action;
+        ui.add_space(14.0);
+        ui.label(egui::RichText::new(self.t("Drawing and Snapping", "绘制与捕捉")).size(22.0));
+        ui.label(self.tool.label(self.chinese));
+        ui.add_space(12.0);
+        ui.label(self.t("Arcs", "圆弧"));
+        egui::Grid::new("drawing arcs")
+            .spacing([8.0, 4.0])
+            .show(ui, |ui| {
+                for (index, tool) in [Tool::TwoPointArc, Tool::Arc, Tool::CenterArc, Tool::Pie].into_iter().enumerate() {
+                    let label = tool.label(self.chinese);
+                    let clicked = ui.allocate_ui(Vec2::new(116.0, 36.0), |ui| {
+                        ui.set_width(116.0);
+                        chrome::menu_row(ui, label, "", self.tool == tool, !self.busy).clicked()
+                    }).inner;
+                    if clicked {
+                        self.run(ui.ctx(), Action::Tool(tool));
+                    }
+                    if index % 2 == 1 {
+                        ui.end_row();
+                    }
+                }
+            });
+        ui.add_space(12.0);
+        ui.separator();
+        ui.add_space(12.0);
+        ui.label(self.t("Inference points", "捕捉点"));
+        let mut options = InferenceOptions::read(ui);
+        for (active, label) in [
+            (&mut options.endpoint, self.t("Endpoint", "端点")),
+            (&mut options.midpoint, self.t("Midpoint", "中点")),
+            (&mut options.intersection, self.t("Intersection", "交点")),
+            (&mut options.edge, self.t("On edge", "边上")),
+            (&mut options.face_center, self.t("Face center", "面中心")),
+            (&mut options.circle_center, self.t("Circle center", "圆心")),
+            (&mut options.origin, self.t("Origin", "原点")),
+        ] {
+            ui.add_space(7.0);
+            ui.checkbox(active, label);
         }
+        options.write(ui);
     }
 
     pub(super) fn view_tool(
@@ -265,6 +283,7 @@ impl Workbench {
                 end: None,
             },
             (Tool::GuidePoint, _) => ViewportTool::GuidePoint,
+            (Tool::Freehand, _) => ViewportTool::Freehand,
             (Tool::Arc, Gesture::Arc { start, through }) => ViewportTool::Arc {
                 start: Some(*start),
                 through: *through,
@@ -275,6 +294,19 @@ impl Workbench {
                 through: None,
                 segments: sides,
             },
+            (Tool::RotatedRectangle | Tool::TwoPointArc | Tool::CenterArc | Tool::Pie
+                | Tool::Protractor | Tool::ChangeAxes, gesture) => {
+                let (start, second) = match gesture {
+                    Gesture::Sketch { start, second } => (Some(*start), *second),
+                    _ => (None, None),
+                };
+                ViewportTool::Sketch {
+                    mode: tool.sketch_mode().expect("sketch tool"),
+                    start,
+                    second,
+                    segments: sides,
+                }
+            }
             (Tool::Move, Gesture::Move { anchor, .. }) => ViewportTool::Move(Some(*anchor)),
             (Tool::Move, _) => ViewportTool::Move(None),
             (Tool::Rotate, Gesture::Rotate { center, arm, .. }) => ViewportTool::Rotate {
@@ -293,6 +325,7 @@ impl Workbench {
                 about_center: scale_center,
                 uniform: scale_uniform,
             },
+            (Tool::Flip, _) => ViewportTool::Flip(None),
             (Tool::Offset, Gesture::Offset { reference, .. }) => ViewportTool::Offset {
                 reference: Some(*reference),
             },
@@ -301,7 +334,7 @@ impl Workbench {
                 face: Some((id, *anchor)),
             },
             (Tool::Extrude, _) => ViewportTool::Extrude { face: None },
-            (Tool::Erase, _) => ViewportTool::Erase,
+            (Tool::Erase, _) => ViewportTool::Erase(&[]),
             (Tool::Paint, _) => ViewportTool::Paint,
             (Tool::Orbit, _) => ViewportTool::Orbit,
             (Tool::Pan, _) => ViewportTool::Pan,
@@ -311,19 +344,56 @@ impl Workbench {
     }
 
     pub(super) fn accept_viewport(&mut self, ctx: &Context, response: ViewportResponse) {
+        if self.follow_me.is_some() {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.walkthrough.open() {
+            return;
+        }
+        if self.join_segments.open {
+            return;
+        }
         if self.confirm.is_some() || self.tools_open || self.dialog.is_some() {
             return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.tracing_path() { return; }
+        if self.reference_image.active() {
+            if !self.busy { self.accept_reference_image(ctx, &response); }
+            return;
+        }
+        if self.north.active {
+            if !self.busy { self.accept_north(ctx, &response); }
+            return;
+        }
+        if self.tool == Tool::Freehand {
+            if !response.freehand.is_empty() {
+                self.edit_gesture(ctx, json!({"op":"draw_curve", "points":response.freehand}), Gesture::Idle);
+            }
+            return;
+        }
         if self.busy {
-            if self.tool != Tool::Select {
+            if self.tool != Tool::Select || self.precise_scale.is_some() || self.solid_tools.is_open()
+                || self.texture_position.open()
+            {
                 return;
             }
             let modifiers = ctx.input(|i| i.modifiers);
             if let Some(hits) = response.box_hits {
                 self.select(hits, modifiers);
             } else if response.clicked {
-                self.select(response.object, modifiers);
+                self.select_picked_entity(response.object, modifiers);
             }
+            return;
+        }
+        if self.precise_scale_viewport(&response) {
+            return;
+        }
+        if self.accept_solid_viewport(ctx, &response) {
+            return;
+        }
+        if self.texture_position_viewport(ctx, &response) {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -332,6 +402,7 @@ impl Workbench {
         }
         if self.accept_annotation_placement(ctx, &response)
             || self.accept_component_placement(ctx, &response)
+            || self.accept_solid_text_placement(ctx, &response)
         {
             return;
         }
@@ -340,13 +411,24 @@ impl Workbench {
             return;
         }
         if self.paste_pending {
-            if response.clicked
+            if response.clicked && self.paste_reference().is_some()
                 && let Some(point) = response.point
             {
                 self.paste_pending = false;
                 self.edit(ctx, json!({"op":"paste", "point":point.position}));
             }
             return;
+        }
+        if self.tool.has_plane() && matches!(self.gesture, Gesture::Idle) {
+            if response.clicked && self.plane.locked()
+                && matches!(self.tool, Tool::Rotate | Tool::Protractor)
+                && let Some(center) = response.point
+                && self.plane.hint() != Some(center.normal)
+            {
+                // A dragged axis supersedes the previous arrow lock.
+                self.plane = Default::default();
+            }
+            self.plane.observe(response.plane_surface, response.edge, response.clicked);
         }
         if let Some(point) = response.point {
             self.value_point = Some(point);
@@ -359,7 +441,7 @@ impl Workbench {
             self.value_extrusion = height;
         }
         if self.tool == Tool::Erase && !response.erase_ids.is_empty() {
-            self.edit(ctx, json!({ "op": "erase", "ids": response.erase_ids }));
+            self.edit(ctx, json!({ "op": "erase", "ids": response.erase_ids, "mode": response.erase_mode }));
         }
         if let Some(hits) = response.box_hits {
             self.group_click = None;
@@ -375,6 +457,7 @@ impl Workbench {
         let point = response.point;
         let object = response.object;
         match self.tool {
+            Tool::Freehand => {}
             Tool::Select => {
                 let modifiers = ctx.input(|input| input.modifiers);
                 if self.double_click_group(
@@ -388,7 +471,7 @@ impl Workbench {
                 if response.outside_group && !modifiers.ctrl && !modifiers.shift {
                     self.edit_group(ctx, None);
                 } else {
-                    self.select(object, modifiers);
+                    self.select_picked_entity(object, modifiers);
                 }
             }
             Tool::Line => {
@@ -404,6 +487,12 @@ impl Workbench {
             Tool::Arc => {
                 if let Some(point) = point {
                     self.arc_click(ctx, point);
+                }
+            }
+            Tool::RotatedRectangle | Tool::TwoPointArc | Tool::CenterArc | Tool::Pie
+                | Tool::Protractor | Tool::ChangeAxes => {
+                if let Some(point) = point {
+                    self.sketch_click(ctx, point);
                 }
             }
             Tool::Tape => {
@@ -436,6 +525,12 @@ impl Workbench {
                     }
                 } else if !matches!(self.gesture, Gesture::Scale(_)) {
                     self.select(object, ctx.input(|input| input.modifiers));
+                }
+            }
+            Tool::Flip => {
+                if let Some(axis) = response.flip_axis {
+                    let copy = self.alternate_mode;
+                    self.flip_selection(ctx, axis, copy);
                 }
             }
             Tool::Offset => {
@@ -490,13 +585,15 @@ impl Workbench {
                 self.gesture,
                 Gesture::Move { .. } | Gesture::Rotate { .. } | Gesture::Scale(_)
             )
-            && !(matches!(self.tool, Tool::Move | Tool::Rotate | Tool::Scale)
+            && !(matches!(self.tool, Tool::Move | Tool::Rotate | Tool::Scale | Tool::Erase)
                 && self.viewport.has_model_press())
         {
             return false;
         }
+        self.clear_single_use_mode();
         self.transform_preview = None;
         self.gesture = Gesture::Idle;
+        self.plane = Default::default();
         self.viewport.cancel_model_press();
         self.viewport.axis_lock = None;
         self.value_point = None;
@@ -584,12 +681,13 @@ impl Workbench {
             return;
         }
         let command = if self.tool == Tool::Rectangle {
-            json!({ "op":"rectangle", "start":anchor.position, "end":point.position, "normal":anchor.normal })
+            let corner = anchor.rectangle_start(point.position, self.alternate_mode);
+            json!({ "op":"rectangle", "start":corner.position, "end":point.position, "normal":anchor.normal })
         } else {
-            let op = if self.tool == Tool::Circle {
-                "circle"
-            } else {
-                "polygon"
+            let op = match self.tool {
+                Tool::Circle if self.alternate_mode => "guide_circle",
+                Tool::Circle => "circle",
+                _ => "polygon",
             };
             json!({ "op":op, "center":anchor.position, "rim":point.position, "normal":anchor.normal,
                     "sides":self.radial_sides() })
@@ -625,12 +723,65 @@ impl Workbench {
         }
     }
 
+    pub(super) fn sketch_click(&mut self, ctx: &Context, point: ConstructionPoint) {
+        let Some(mode) = self.tool.sketch_mode() else { return };
+        let Gesture::Sketch { start, second } = &mut self.gesture else {
+            self.gesture = Gesture::Sketch { start: point, second: None };
+            self.error = None;
+            return;
+        };
+        let Some(base) = *second else {
+            if separation(start.position, point.position) >= 0.0001 {
+                *second = Some(point.position);
+                if mode == SketchMode::RotatedRectangle {
+                    self.plane.rectangle = Default::default();
+                    self.value_point = Some(point);
+                }
+            }
+            return;
+        };
+        let origin = Vec3::from_array(start.position);
+        let cursor = Vec3::from_array(point.position);
+        let command = if mode == SketchMode::Protractor {
+            if cursor.distance(origin) < 0.0001 {
+                return;
+            }
+            if self.alternate_mode {
+                let degrees = start.rotation_angle(base, point.position).to_degrees();
+                self.gesture = Gesture::Idle;
+                self.plane = Default::default();
+                self.plane.last_angle = Some(degrees);
+                self.value_point = None;
+                self.value_text.clear();
+                return;
+            }
+            json!({"op":"guide_line", "start":start.position, "end":point.position, "point":start.position})
+        } else {
+            let points = mode.contour(*start, Vec3::from_array(base), cursor, self.arc_segments);
+            if points.is_empty() {
+                self.error = Some(self.t("Choose a point off the reference line.", "请选择基准线以外的点。").to_owned());
+                return;
+            }
+            let points: Vec<_> = points.into_iter().map(|p| p.to_array()).collect();
+            match mode {
+                SketchMode::RotatedRectangle => json!({"op":"rotated_rectangle", "points":points}),
+                SketchMode::Axes => {
+                    let Some(id) = self.selected.first() else { return };
+                    json!({"op":"change_axes", "id":id, "origin":start.position, "red":base, "green":points[1]})
+                }
+                _ => json!({"op":"draw_curve", "points":points,
+                           "center":(mode == SketchMode::Pie).then_some(start.position)}),
+            }
+        };
+        self.edit_gesture(ctx, command, Gesture::Idle);
+    }
+
     fn transform_click(&mut self, ctx: &Context, object: Option<String>, point: ConstructionPoint) {
         match &mut self.gesture {
             Gesture::Move { ids, anchor } => {
                 let delta = Vec3::from_array(point.position) - Vec3::from_array(anchor.position);
                 if delta.length() >= 0.0001 {
-                    let copy = self.alternate_mode || ctx.input(|input| input.modifiers.ctrl);
+                    let copy = self.alternate_mode;
                     TransformPreview::set(
                         &mut self.transform_preview,
                         ids,
@@ -651,14 +802,15 @@ impl Workbench {
                 if let Some(arm) = arm {
                     let radians = center.rotation_angle(*arm, point.position);
                     if radians.abs() >= 0.00001 {
+                        let copy = self.alternate_mode;
                         TransformPreview::set(
                             &mut self.transform_preview,
                             ids,
                             TransformPreview::rotation(*center, radians),
-                            false,
+                            copy,
                         );
                         let command = json!({ "op":"rotate", "ids":ids, "center":center.position,
-                                             "axis":center.normal, "angle_deg":radians.to_degrees() });
+                                             "axis":center.normal, "angle_deg":radians.to_degrees(), "copy":copy });
                         self.edit_gesture(ctx, command, Gesture::Idle);
                     }
                 } else {
@@ -692,7 +844,7 @@ impl Workbench {
     pub(super) fn radial_sides(&self) -> usize {
         match self.tool {
             Tool::Polygon => self.polygon_sides,
-            Tool::Arc => self.arc_segments,
+            Tool::Arc | Tool::TwoPointArc | Tool::CenterArc | Tool::Pie => self.arc_segments,
             _ => self.circle_sides,
         }
     }
@@ -774,7 +926,36 @@ impl Workbench {
         }
     }
 
-    pub(super) fn tool_hint(&self) -> String {
+    pub(super) fn tool_hint(&self, narrow: bool) -> String {
+        if self.reference_image.active() {
+            return if self.reference_image.sizing() {
+                self.t("Set the width or enter a size. Shift releases the aspect ratio.", "指定宽度或输入尺寸。按住 Shift 解除比例锁定。")
+            } else {
+                self.t("Click the first corner of the reference image.", "单击放置参考图片的第一个角点。")
+            }.into();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.tracing_path() { return self.trace_hint().to_owned(); }
+        if let Some(hint) = self.follow_me_hint() {
+            return hint.to_owned();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(hint) = self.walkthrough_hint() {
+            return hint.to_owned();
+        }
+        if self.join_segments.open {
+            return self.t("Green points will be removed. Corners and branches are kept.",
+                          "绿色点将被移除，转角和分支保留。").to_owned();
+        }
+        if let Some(hint) = self.texture_position_hint() {
+            return hint.to_owned();
+        }
+        if let Some(hint) = self.solid_hint() {
+            return hint.to_owned();
+        }
+        if let Some(hint) = self.precise_scale_hint() {
+            return hint.to_owned();
+        }
         if self.camera_open {
             return self
                 .t(
@@ -798,6 +979,12 @@ impl Workbench {
                 )
                 .to_owned();
         }
+        if self.solid_text_placement() {
+            return self.t(
+                "Click a surface or the work plane to place the text. Esc cancels.",
+                "单击模型表面或工作平面放置文字。按 Esc 取消。",
+            ).to_owned();
+        }
         if self.paste_pending {
             return self
                 .t(
@@ -807,6 +994,10 @@ impl Workbench {
                 .to_owned();
         }
         let pair = match (&self.tool, &self.gesture) {
+            (Tool::Select, _) if narrow => (
+                "Click to select. Middle-drag to orbit, scroll to zoom.",
+                "单击选中，中键环绕，滚轮缩放。",
+            ),
             (Tool::Select, _) => (
                 "Click to select. Middle-drag to orbit, Shift+middle-drag to pan, scroll to zoom.",
                 "单击选中。中键拖动环绕，Shift+中键拖动平移，滚轮缩放。",
@@ -820,14 +1011,21 @@ impl Workbench {
                 "单击下一个点。Esc 结束连续绘制。",
             ),
             (Tool::Line, _) => ("Click the starting point.", "单击直线的起点。"),
-            (Tool::Rectangle, Gesture::Drawing(_)) => {
-                ("Click the opposite corner.", "单击矩形的对角。")
-            }
-            (Tool::Rectangle, _) => ("Click the first corner.", "单击矩形的第一个角。"),
-            (Tool::Circle, Gesture::Drawing(_)) => {
-                ("Click a point on the circumference.", "单击圆周上的一点。")
-            }
-            (Tool::Circle, _) => ("Click the center of the circle.", "单击圆心。"),
+            (Tool::Freehand, _) => ("Drag to sketch a curve. Return to the start to close it.", "拖动绘制自由线，回到起点闭合。"),
+            (Tool::Rectangle, Gesture::Drawing(_)) if self.plane.rectangle == crate::viewport::RectangleLock::Square =>
+                ("Click the opposite corner. ↓ unlocks.", "单击对角，按 ↓ 解锁。"),
+            (Tool::Rectangle, Gesture::Drawing(_)) =>
+                ("Click the opposite corner. Hold Shift for a square or press ↓ near one to lock.", "单击对角。按住 Shift 绘制正方形，接近正方形时按 ↓ 锁定。"),
+            (Tool::Rectangle, _) if self.alternate_mode => ("Click the center. Ctrl switches to corner.", "单击中心，Ctrl 切换为从角点绘制。"),
+            (Tool::Rectangle, _) => ("Click the first corner. Ctrl switches to center.", "单击第一个角，Ctrl 切换为从中心绘制。"),
+            (Tool::Circle, Gesture::Drawing(_)) if self.alternate_mode =>
+                ("Set the guide radius. Ctrl switches to a face.", "指定辅助圆半径。Ctrl 切换为圆面。"),
+            (Tool::Circle, Gesture::Drawing(_)) =>
+                ("Click the rim. Ctrl switches to a guide.", "单击圆周上的一点。Ctrl 切换为辅助圆。"),
+            (Tool::Circle, _) if self.alternate_mode =>
+                ("Click the guide center. Ctrl switches to a face.", "单击辅助圆圆心。Ctrl 切换为圆面。"),
+            (Tool::Circle, _) =>
+                ("Click the center. Ctrl switches to a guide.", "单击圆心。Ctrl 切换为辅助圆。"),
             (Tool::Polygon, Gesture::Drawing(_)) => {
                 ("Click a point to set the radius.", "单击确定多边形的半径。")
             }
@@ -843,6 +1041,31 @@ impl Workbench {
                 "单击圆弧经过的一点。",
             ),
             (Tool::Arc, _) => ("Click the start of the arc.", "单击圆弧的起点。"),
+            (Tool::ChangeAxes, Gesture::Sketch { second: Some(_), .. }) =>
+                ("Click to set the green axis direction.", "单击确定绿轴方向。"),
+            (Tool::ChangeAxes, Gesture::Sketch { .. }) =>
+                ("Click along the new red axis.", "单击新红轴方向上的点。"),
+            (Tool::ChangeAxes, _) => ("Click the new origin.", "单击新原点。"),
+            (Tool::RotatedRectangle, Gesture::Sketch { second: Some(_), .. }) =>
+                ("Set the width. Hold Shift to keep the angle.", "确定宽度，按住 Shift 固定夹角。"),
+            (Tool::RotatedRectangle, Gesture::Sketch { second: None, .. }) =>
+                ("Set the base length. Hold Shift to keep the direction.", "确定底边长度，按住 Shift 固定方向。"),
+            (Tool::TwoPointArc, Gesture::Sketch { second: None, .. }) =>
+                ("Click to set the second point.", "单击确定第二个点。"),
+            (Tool::TwoPointArc, Gesture::Sketch { second: Some(_), .. }) =>
+                ("Click to set the bulge.", "单击确定圆弧拱高。"),
+            (Tool::CenterArc | Tool::Pie | Tool::Protractor, Gesture::Sketch { second: None, .. }) =>
+                ("Click to set the reference direction.", "单击确定基准方向。"),
+            (Tool::Protractor, Gesture::Sketch { second: Some(_), .. }) if self.alternate_mode =>
+                ("Measure only. Ctrl enables guides.", "仅测角，Ctrl 切换为生成辅助线。"),
+            (Tool::Protractor, Gesture::Sketch { second: Some(_), .. }) =>
+                ("Click to place a guide. Ctrl measures only.", "单击放置辅助线，Ctrl 切换为仅测角。"),
+            (Tool::CenterArc | Tool::Pie, Gesture::Sketch { second: Some(_), .. }) =>
+                ("Click to set the angle, or enter it below.", "单击确定角度，或在下方输入数值。"),
+            (Tool::Protractor, _) => ("Click the vertex or drag to set the axis. Ctrl toggles guides.",
+                "单击顶点或拖动定轴，Ctrl 切换辅助线。"),
+            (Tool::RotatedRectangle | Tool::TwoPointArc | Tool::CenterArc | Tool::Pie, _) =>
+                ("Click the first point.", "单击第一个点。"),
             (Tool::GuidePoint, _) => ("Click to place a guide point.", "单击放置辅助点。"),
             (
                 Tool::Tape,
@@ -887,15 +1110,19 @@ impl Workbench {
                 "拖动对象，或依次单击基点和目标点。",
             ),
             (Tool::Rotate, Gesture::Rotate { arm: Some(_), .. }) => {
-                ("Click to set the rotation angle.", "单击确定旋转角度。")
+                if self.alternate_mode {
+                    ("Click to rotate a copy. Ctrl toggles copy.", "单击旋转副本，Ctrl 切换复制。")
+                } else {
+                    ("Click to rotate. Ctrl toggles copy.", "单击确定角度，Ctrl 切换复制。")
+                }
             }
             (Tool::Rotate, Gesture::Rotate { .. }) => (
                 "Drag from the reference direction to the final angle, or click the reference.",
                 "从参考方向拖动到目标角度，或先单击设定参考方向。",
             ),
             (Tool::Rotate, _) => (
-                "Click the center of rotation on a selected or picked object.",
-                "选中或拾取对象，单击设定旋转中心。",
+                "Click the center or drag an axis. Shift holds the plane. Arrows lock it.",
+                "单击旋转中心或拖动定轴，方向键锁面，Shift 保持当前方向。",
             ),
             (Tool::Scale, Gesture::Scale(_)) => {
                 ("Click to set the new size.", "单击确定缩放后的大小。")
@@ -903,6 +1130,14 @@ impl Workbench {
             (Tool::Scale, _) => (
                 "Select objects and drag a face, edge, or corner grip.",
                 "选中对象，拖动面、边或角点控制柄缩放。",
+            ),
+            (Tool::Flip, _) if self.alternate_mode => (
+                "Click a plane to flip a copy. Ctrl switches to the original.",
+                "单击平面翻转副本。按 Ctrl 切回原对象。",
+            ),
+            (Tool::Flip, _) => (
+                "Click a plane to flip. Arrow keys pick a plane; Ctrl switches to copy.",
+                "单击平面翻转。方向键选择平面，按 Ctrl 切换复制。",
             ),
             (Tool::Offset, Gesture::Offset { .. }) => (
                 "Move the pointer to set the offset, then click or enter a distance.",
@@ -922,8 +1157,8 @@ impl Workbench {
                 "单击要推拉的独立面。",
             ),
             (Tool::Erase, _) => (
-                "Click or drag across edges to erase them.",
-                "单击或拖过要擦除的边。",
+                "Click or drag to erase. Shift hides, Ctrl softens, Ctrl+Shift restores edges.",
+                "单击或拖动擦除。Shift 隐藏，Ctrl 柔化，Ctrl+Shift 恢复边线。",
             ),
             (Tool::Bevel, _) if self.bevel.vertex_mode() => (
                 "Bevel & Fillet · Select corners to preview. Press Enter to apply.",
@@ -956,6 +1191,12 @@ impl Workbench {
             (Tool::Pan, _) => ("Left-drag to pan.", "左键拖动平移。"),
         };
         let hint = self.t(pair.0, pair.1);
+        if let Some(degrees) = self.plane.last_angle {
+            return format!("{degrees:.1}° · {hint}");
+        }
+        if let Some(label) = self.plane.label(self.chinese) {
+            return format!("{label} · {hint}");
+        }
         if let Some(axis) = self.viewport.axis_lock {
             let name = axis.name();
             if self.chinese {

@@ -1,6 +1,6 @@
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ModelAxis {
     X,
     Y,
@@ -33,7 +33,7 @@ impl ModelAxis {
 
 // Parameter on the edge's infinite line where it meets the locked axis.
 // The perpendicular component rejects both parallel and skew lines.
-fn crossing(origin: Vec3, axis: Vec3, a: Vec3, b: Vec3) -> Option<f32> {
+pub(super) fn crossing(origin: Vec3, axis: Vec3, a: Vec3, b: Vec3) -> Option<f32> {
     let edge = b - a;
     let perp = edge - axis * edge.dot(axis);
     let t = (origin - a).dot(perp) / perp.length_squared();
@@ -42,12 +42,24 @@ fn crossing(origin: Vec3, axis: Vec3, a: Vec3, b: Vec3) -> Option<f32> {
 }
 
 impl Geometry {
+    #[cfg(test)]
     pub(super) fn locked_point(
         &self,
         cursor: CursorProjection,
         start: ConstructionPoint,
         close: Option<[f32; 3]>,
         axis: ModelAxis,
+    ) -> ConstructionHit<'_> {
+        self.locked_point_with(cursor, start, close, axis, InferenceOptions::default())
+    }
+
+    pub(super) fn locked_point_with(
+        &self,
+        cursor: CursorProjection,
+        start: ConstructionPoint,
+        close: Option<[f32; 3]>,
+        axis: ModelAxis,
+        options: InferenceOptions,
     ) -> ConstructionHit<'_> {
         let origin = Vec3::from_array(start.position);
         let dir = axis.direction();
@@ -87,17 +99,8 @@ impl Geometry {
                 }
             }
         };
-        reference(Vec3::ZERO, false);
-        for edge in self
-            .line_segments
-            .iter()
-            .filter(|e| !e.outside && !e.decorative && !e.soft)
-        {
-            let [a, b] = edge.points.map(Vec3::from_array);
-            for p in [a, b] {
-                reference(p, true);
-            }
-            reference(a.midpoint(b), false);
+        if options.origin {
+            reference(Vec3::ZERO, false);
         }
         for edge in self
             .line_segments
@@ -105,8 +108,31 @@ impl Geometry {
             .filter(|e| !e.outside && !e.decorative && !e.soft)
         {
             let [a, b] = edge.points.map(Vec3::from_array);
+            if options.endpoint {
+                for p in [a, b] {
+                    reference(p, true);
+                }
+            }
+            if options.midpoint {
+                reference(a.midpoint(b), false);
+            }
+        }
+        for edge in self
+            .line_segments
+            .iter()
+            .filter(|e| options.intersection && !e.outside && !e.decorative && !e.soft)
+        {
+            let [a, b] = edge.points.map(Vec3::from_array);
             if let Some(t) = crossing(origin, dir, a, b).filter(|t| (0.0..=1.0).contains(t)) {
                 let p = a.lerp(b, t);
+                let d = distance(p);
+                if d <= ENDPOINT_PICK_RADIUS {
+                    candidates.push((1, d, p, p, Inference::Intersection));
+                }
+            }
+        }
+        if options.intersection {
+            for p in self.circle_axis_intersections(origin, dir) {
                 let d = distance(p);
                 if d <= ENDPOINT_PICK_RADIUS {
                     candidates.push((1, d, p, p, Inference::Intersection));
@@ -123,9 +149,9 @@ impl Geometry {
                 return make(target, inference);
             }
         }
-        if let Some(hit) = self.edge_at(cursor, EdgePick::Snap(None)) {
+        if let Some(hit) = self.edge_at(cursor, EdgePick::Construction(None, options)) {
             let [a, b] = hit.edge.points.map(Vec3::from_array);
-            if let Some(t) = crossing(origin, dir, a, b) {
+            if options.intersection && let Some(t) = crossing(origin, dir, a, b) {
                 return make(a.lerp(b, t), Inference::Intersection);
             }
             return make(hit.point, Inference::FromPoint(hit.point));

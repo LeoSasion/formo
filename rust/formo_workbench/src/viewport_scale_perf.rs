@@ -439,6 +439,8 @@ fn commit(
             kind: "group".into(),
             material: None,
             bounds: None,
+            scale: None,
+            texture_sides: [false; 2],
             depth: 0,
             layer: String::new(),
             hidden: false,

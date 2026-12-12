@@ -1639,6 +1639,19 @@ class CotaRadialItem:
         return self.auto_label()
 
 
+def sheet_number(comp) -> str | None:
+    """The sheet's number as its title block shows it (``L-02``)."""
+    rows = getattr(getattr(comp, "cajetin", None), "campos", None) or []
+    # «N.º» first: in plaza-final3 «LÁMINA» holds the sheet's title and
+    # «N.º» its number; Renumber writes the number into «LÁMINA».
+    for labels in (("N.º", "Nº", "N°", "NO.", "NUMBER"),
+                   ("LÁMINA", "LAMINA", "SHEET")):
+        for row in rows:
+            if str(row[0]).strip().upper() in labels and str(row[1]).strip():
+                return str(row[1]).strip()
+    return None
+
+
 @dataclass(eq=False)
 class Composicion:
     """One sheet: a page plus its items.

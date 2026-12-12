@@ -89,12 +89,32 @@ def build_package(window, destination, *, pdf_exporter=None, pdf_validator=None)
     Test seams supply independent exporters/validators; production uses the
     existing vector sheet renderer and veraPDF. No review answers are filled here.
     """
+    scene = window.viewport.scene
+    window.viewport.end_group_edit()
+    composer = None
+    if pdf_exporter is None:
+        from views.composer import ComposerWindow
+        def pdf_exporter(comp, path):
+            nonlocal composer
+            if composer is None:
+                composer = ComposerWindow(window)
+            composer.comp = comp
+            composer.export_pdf(str(path), archival=True)
+    try:
+        return build_scene_package(scene, destination, pdf_exporter=pdf_exporter,
+                                   pdf_validator=pdf_validator or (
+                                       lambda path: validate_pdfa(path, scene.ifc_project.get("validator", ""))))
+    finally:
+        if composer is not None:
+            composer.close()
+
+
+def build_scene_package(scene, destination, *, pdf_exporter, pdf_validator):
+    """Stage a settled scene using its host's vector renderer and external verifier."""
     from core.bim import collect_objects
     from core.turkiye_delivery import object_issues, rules
     from core.delivery_workflow import project_issues
-    from formats import ifc, igz
-    scene = window.viewport.scene
-    window.viewport.end_group_edit()
+    from formats import DOCUMENT_SUFFIX, ifc, igz
     project = scene.ifc_project
     if project.get("delivery_version") != 2:
         raise ValueError("Complete the project/delivery workflow first")
@@ -109,71 +129,59 @@ def build_package(window, destination, *, pdf_exporter=None, pdf_validator=None)
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     fingerprint = model_fingerprint(scene)
-    composer = None
-    if pdf_exporter is None:
-        from views.composer import ComposerWindow
-        composer = ComposerWindow(window)
-        def pdf_exporter(comp, path):
-            composer.comp = comp
-            composer.export_pdf(str(path), archival=True)
-    pdf_validator = pdf_validator or (lambda path: validate_pdfa(path, project.get("validator", "")))
-    try:
-        with tempfile.TemporaryDirectory(prefix=".formo-delivery-", dir=destination.parent) as folder:
-            folder = Path(folder)
-            model = folder / filename(project)
-            ifc.save_ifc(scene, model, schema="IFC4X3_ADD2")
-            schema = validate_ifc(model)
-            pdfs = []
-            names = {model.name}
-            for index, comp in enumerate(scene.compositions, 1):
-                overrides = {"kind": "PL", "sequence": f"{index:02d}"}
-                overrides.update(project.get("sheet_filenames", {}).get(comp.name, {}))
-                name = filename(project, "pdf", overrides)
-                if name in names:
-                    raise ValueError("Duplicate delivery document filename")
-                names.add(name)
-                target = folder / name
-                pdf_exporter(comp, target)
-                if target.stat().st_size > project["filename"]["max_size_mb"] * 1024 * 1024:
-                    raise ValueError("Sheet exceeds the entered delivery file-size limit: " + name)
-                result = pdf_validator(target)
-                if not result.get("verified") or result.get("sha256") != digest(target):
-                    raise ValueError("PDF/A validation evidence does not match the file")
-                (folder / (name + ".verapdf.xml")).write_text(result.pop("xml", ""), encoding="utf-8")
-                pdfs.append({**result, "file": name, "sheet": comp.name,
-                             "model_fingerprint": fingerprint})
-            if fingerprint != model_fingerprint(scene):
-                raise ValueError("Model changed during delivery generation; retry")
-            report = evaluate(scene, {"issues": []}, file_size=model.stat().st_size,
-                              pdfs=pdfs, schema_evidence=schema)
-            if not report["release_ready"]:
-                # A reviewable diagnostic survives, but never a green package.
-                diagnostic = destination.with_suffix(".checks.json")
-                diagnostic.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-                raise ValueError("Delivery blocked: review the failed/pending EK-9 rows in " + str(diagnostic))
-            igz.save_scene(scene, folder / filename(project, "igz"))
-            (folder / "quality.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-            (folder / "quality.html").write_text(quality_html(report), encoding="utf-8")
-            from formats.pdfa import write_quality_pdf
-            quality_path = folder / "quality.pdf"
-            write_quality_pdf(quality_html(report), quality_path)
-            quality_proof = pdf_validator(quality_path)
-            if not quality_proof.get("verified") or quality_proof.get("sha256") != digest(quality_path):
-                raise ValueError("Quality form PDF/A evidence does not match")
-            (folder / "quality.pdf.verapdf.xml").write_text(quality_proof.pop("xml", ""), encoding="utf-8")
-            manifest = {"format": 1, "model_fingerprint": fingerprint, "ifc": schema,
-                        "pdfs": pdfs, "source_edition": "RG 2026-08-05/33331",
-                        "quality_pdf": quality_proof,
-                        "source": rules()["source"],
-                        "files": {p.name: digest(p) for p in folder.iterdir() if p.is_file()}}
-            (folder / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-            pending = folder / "package.zip"
-            with zipfile.ZipFile(pending, "w", zipfile.ZIP_DEFLATED) as archive:
-                for item in sorted(folder.iterdir()):
-                    if item != pending:
-                        archive.write(item, item.name)
-            os.replace(pending, destination)
-            return manifest
-    finally:
-        if composer is not None:
-            composer.close()
+    with tempfile.TemporaryDirectory(prefix=".formo-delivery-", dir=destination.parent) as folder:
+        folder = Path(folder)
+        model = folder / filename(project)
+        ifc.save_ifc(scene, model, schema="IFC4X3_ADD2")
+        schema = validate_ifc(model)
+        pdfs = []
+        names = {model.name}
+        for index, comp in enumerate(scene.compositions, 1):
+            overrides = {"kind": "PL", "sequence": f"{index:02d}"}
+            overrides.update(project.get("sheet_filenames", {}).get(comp.name, {}))
+            name = filename(project, "pdf", overrides)
+            if name in names:
+                raise ValueError("Duplicate delivery document filename")
+            names.add(name)
+            target = folder / name
+            pdf_exporter(comp, target)
+            if target.stat().st_size > project["filename"]["max_size_mb"] * 1024 * 1024:
+                raise ValueError("Sheet exceeds the entered delivery file-size limit: " + name)
+            result = pdf_validator(target)
+            if not result.get("verified") or result.get("sha256") != digest(target):
+                raise ValueError("PDF/A validation evidence does not match the file")
+            (folder / (name + ".verapdf.xml")).write_text(result.pop("xml", ""), encoding="utf-8")
+            pdfs.append({**result, "file": name, "sheet": comp.name,
+                         "model_fingerprint": fingerprint})
+        if fingerprint != model_fingerprint(scene):
+            raise ValueError("Model changed during delivery generation; retry")
+        report = evaluate(scene, {"issues": []}, file_size=model.stat().st_size,
+                          pdfs=pdfs, schema_evidence=schema)
+        if not report["release_ready"]:
+            # A reviewable diagnostic survives, but never a green package.
+            diagnostic = destination.with_suffix(".checks.json")
+            diagnostic.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+            raise ValueError("Delivery blocked: review the failed/pending EK-9 rows in " + str(diagnostic))
+        igz.save_scene(scene, folder / filename(project, DOCUMENT_SUFFIX[1:]))
+        (folder / "quality.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        (folder / "quality.html").write_text(quality_html(report), encoding="utf-8")
+        from formats.pdfa import write_quality_pdf
+        quality_path = folder / "quality.pdf"
+        write_quality_pdf(quality_html(report), quality_path)
+        quality_proof = pdf_validator(quality_path)
+        if not quality_proof.get("verified") or quality_proof.get("sha256") != digest(quality_path):
+            raise ValueError("Quality form PDF/A evidence does not match")
+        (folder / "quality.pdf.verapdf.xml").write_text(quality_proof.pop("xml", ""), encoding="utf-8")
+        manifest = {"format": 1, "model_fingerprint": fingerprint, "ifc": schema,
+                    "pdfs": pdfs, "source_edition": "RG 2026-08-05/33331",
+                    "quality_pdf": quality_proof,
+                    "source": rules()["source"],
+                    "files": {p.name: digest(p) for p in folder.iterdir() if p.is_file()}}
+        (folder / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        pending = folder / "package.zip"
+        with zipfile.ZipFile(pending, "w", zipfile.ZIP_DEFLATED) as archive:
+            for item in sorted(folder.iterdir()):
+                if item != pending:
+                    archive.write(item, item.name)
+        os.replace(pending, destination)
+        return manifest

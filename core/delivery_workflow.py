@@ -53,7 +53,7 @@ def filename(project, extension="ifc", overrides=None):
         raise ValueError("EK-2: unsupported document type")
     if int(fields[7]) < 1:
         raise ValueError("EK-2: sequence starts at 01")
-    if extension.lower() not in ("ifc", "pdf", "json", "html", "igz"):
+    if extension.lower() not in ("ifc", "pdf", "json", "html", "fm", "igz"):
         raise ValueError("Unsupported delivery extension")
     return "_".join(fields) + "." + extension.lower()
 

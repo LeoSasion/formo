@@ -145,8 +145,10 @@ Root: HKCU; Subkey: "Software\Microsoft\DirectX\UserGpuPreferences"; \
     ValueType: string; ValueName: "{app}\{#MyAppExeName}"; \
     ValueData: "GpuPreference=2;"; Flags: createvalueifdoesntexist uninsdeletevalue
 
-; ── .igz — FORMO · 方墨's own format: full association + branded document icon ──
-; Double-click opens the document in FORMO · 方墨 and Explorer shows the .igz icon.
+; ── FORMO documents — .fm and legacy .igz ─────────────────────────────────
+; Offer FORMO for .fm without replacing an existing default application.
+Root: HKA; Subkey: "Software\Classes\.fm\OpenWithProgids"; \
+    ValueType: none; ValueName: "FORMO.Document"; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKA; Subkey: "Software\Classes\.igz"; ValueType: string; \
     ValueData: "FORMO.Document"; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKA; Subkey: "Software\Classes\FORMO.Document"; ValueType: string; \
@@ -157,7 +159,7 @@ Root: HKA; Subkey: "Software\Classes\FORMO.Document\DefaultIcon"; \
     ValueType: string; ValueData: "{app}\formo-igz.ico,0"
 Root: HKA; Subkey: "Software\Classes\FORMO.Document\shell\open\command"; \
     ValueType: string; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
-; The picture of the model (thumbnail.png inside the .igz) in place of the
+; The picture of the model (thumbnail.png inside the document) in place of the
 ; icon: the thumbnail handler's class, and the ProgID pointing at it. The
 ; ShellEx key goes with FORMO.Document (uninsdeletekey above); the class
 ; goes with its own key. Never change the CLSID: upgrades must find it.

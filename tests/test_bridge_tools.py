@@ -420,8 +420,9 @@ def test_saving_and_opening_never_lose_unsaved_work(env, tmp_path):
     assert "never been saved" in _err(bridge, "save_document")
     assert "must be absolute" in _err(bridge, "save_document",
                                       {"path": "casa.igz"})
-    assert "saved as .igz" in _err(bridge, "save_document",
-                                   {"path": str(tmp_path / "casa.obj")})
+    invalid = tmp_path / "casa.obj"
+    assert "not a .fm or .igz path" in _err(bridge, "save_document", {"path": str(invalid)})
+    assert not invalid.exists()
     first = tmp_path / "primera.igz"
     assert _ok(bridge, "save_document", {"path": str(first)})["path"] == \
         str(first)

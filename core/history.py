@@ -319,7 +319,8 @@ class History:
         from core import openings
         openings_before = openings.records(self.scene)
         try:
-            if type(cmd) in (MoveVerticesCommand, EraseSelectionCommand, SnapshotImport):
+            if (type(cmd) in (MoveVerticesCommand, EraseSelectionCommand, SnapshotImport)
+                    or getattr(cmd, "uses_rollback_snapshot", False)):
                 cmd.do(self.scene, _rollback_snapshot=snapshot)
             else:
                 cmd.do(self.scene)
@@ -354,12 +355,15 @@ class History:
         self._follow_openings(cmd, openings_before)
         self._keep_paint_cv(cmd, before)
         self.undo_stack.append(cmd)
-        cap = int(getattr(self, "max_steps", 0) or 0)
-        if cap > 0 and len(self.undo_stack) > cap:
-            del self.undo_stack[:len(self.undo_stack) - cap]
+        self._trim_undo()
         self.redo_stack.clear()
         self._rebind_dimensions()
         return True
+
+    def _trim_undo(self):
+        cap = int(getattr(self, "max_steps", 0) or 0)
+        if cap > 0 and len(self.undo_stack) > cap:
+            del self.undo_stack[:-cap]
 
     def _follow_openings(self, cmd, openings_before) -> None:
         from core import openings
@@ -1031,14 +1035,27 @@ class AddFaceCommand(Command):
         # (the first thing loop_inside_face checks): said here with the
         # plane worked out once, and not once per face of the model.
         from core.topology import _PLANAR_TOLERANCE
+        from core.triangulate import plane_axes
         plane_n = self.face.normal()
         nx, ny, nz = plane_n.x(), plane_n.y(), plane_n.z()
         plane_d = (QVector3D.dotProduct(plane_n, self.face.loop[0].position)
                    if self.face.loop else None)
+        # The strict ray crossing test in loop_inside_face needs a crossing
+        # at the first corner's projected y. Use its exact Qt frame (even
+        # for tilted or slightly non-planar faces), not a world-space box.
+        if plane_d is not None:
+            origin = self.face.loop[0].position
+            _, axis = plane_axes(plane_n)
+            ys = [QVector3D.dotProduct(v.position - origin, axis)
+                  for v in self.face.loop]
+            low, high = min(ys), max(ys)
         for other in list(m.faces):
-            if other is self.face:
+            if other is self.face or len(other.loop) < 3:
                 continue
             if plane_d is not None:
+                y = QVector3D.dotProduct(other.loop[0].position - origin, axis)
+                if y < low or y >= high:
+                    continue
                 off = False
                 for v in other.loop:
                     x, y, z = v.position.toTuple()
@@ -6123,33 +6140,51 @@ class HealOverlapsCommand(Command):
             scene.version += 1
 
 
-_IN_TRI_SLACK = 1e-7
+def _covering_faces(old, probes):
+    """First old face covering each probe, in original face/triangle order.
+
+    Keep attributes and normals in Python. Only triangle coordinates cross
+    the bridge, once per rebuild. Empty triangulations own no hits.
+    """
+    if not probes:
+        return []
+    owners, coords = [], []
+    for face in old:
+        for tri in face[0]:
+            owners.append(face)
+            for point in tri:
+                coords.extend(point.toTuple())
+    return _coverage_hits(owners, coords, probes)
+
+
+def _plane_owners(faces, probes):
+    """Use the core's ordered edit triangles, including thin triangles
+    omitted by the renderer. Read normals and paint only for actual hits.
+    """
+    from core.orient import _face_shape, triangulate_face_indices
+
+    if not probes or not faces:
+        return [None] * len(probes)
+    shapes = {f: _face_shape(f) for f in faces}
+    xyz, indices, counts, _ = triangulate_face_indices(shapes)
+    owners = [f for f, count in zip(shapes, counts.tolist()) for _ in range(count)]
+    return _coverage_hits(owners, xyz[indices].ravel().tolist(), probes)
+
+
+def _coverage_hits(owners, coords, probes):
+    from core._native import native, qt_hypot
+
+    xyz = [x for p in probes for x in p.toTuple()]
+    hits = native.covering_triangles(coords, xyz, qt_hypot())
+    return [owners[i] if i >= 0 else None for i in hits]
 
 
 def _point_in_tri(p: QVector3D, t0: QVector3D, t1: QVector3D,
                   t2: QVector3D) -> bool:
-    """Coplanar point-in-triangle via consistent cross-product orientation.
-
-    Measured as distances (``_IN_TRI_SLACK`` metres outside an edge still
-    counts), and a sliver -- three nearly collinear corners, as a face whose
-    side was split on a straight border triangulates -- contains nothing.
-    The raw ``c·n > -1e-9`` test scaled with the triangle's area squared: a
-    sliver's tiny normal let every point through, and a 3 mm disc on the
-    border of a courtyard "covered" the 548 m² courtyard 8 m away.
-    """
-    n = QVector3D.crossProduct(t1 - t0, t2 - t0)
-    nl = n.length()
-    longest = max((t1 - t0).lengthSquared(), (t2 - t1).lengthSquared(),
-                  (t0 - t2).lengthSquared())
-    if nl < 1e-12 or nl < 1e-9 * longest:
-        return False
-    for a, b in ((t0, t1), (t1, t2), (t2, t0)):
-        c = QVector3D.crossProduct(b - a, p - a)
-        side = (b - a).length()
-        if side > 0 and QVector3D.dotProduct(c, n) / (nl * side) \
-                < -_IN_TRI_SLACK:
-            return False
-    return True
+    """Single-triangle form of the same coplanar coverage test."""
+    from core._native import native, qt_hypot
+    coords = t0.toTuple() + t1.toTuple() + t2.toTuple()
+    return native.covering_triangles(coords, p.toTuple(), qt_hypot())[0] == 0
 
 
 def _segment_grid(segments):
@@ -6270,6 +6305,7 @@ class RebuildPlanarFacesCommand(Command):
                 if _point_on_seg_incl(e.a, fa, fb) and _point_on_seg_incl(e.b, fa, fb):
                     stamp_edge_flags(e, flags)
                     break
+        targets, probes = [], []
         for outer, holes in faces:
             outer = _welded_loop(mesh, outer)
             if outer is None:
@@ -6281,12 +6317,11 @@ class RebuildPlanarFacesCommand(Command):
             tris = f.triangulate()
             if not tris:
                 continue
-            probe = (tris[0][0] + tris[0][1] + tris[0][2]) / 3.0
-            for old_tris, attrs in old_attrs:
-                if any(_point_in_tri(probe, t0, t1, t2)
-                       for t0, t1, t2 in old_tris):
-                    f.attrs.update(attrs)
-                    break
+            targets.append(f)
+            probes.append((tris[0][0] + tris[0][1] + tris[0][2]) / 3.0)
+        for f, source in zip(targets, _covering_faces(old_attrs, probes)):
+            if source is not None:
+                f.attrs.update(source[1])
         # Every region comes out facing ``normal`` (the first face's); each
         # takes back the way the face it lies in was facing — a lone arc
         # drawn on the plane turned every reversed face back otherwise.
@@ -6343,7 +6378,7 @@ class RebuildPlaneFacesCommand(Command):
         return abs(QVector3D.dotProduct(p - self.origin, self.normal)) < self._TOL
 
     def do(self, scene) -> None:
-        from core.arrangement import planar_rebuild
+        from core.arrangement import planar_arrangement
         from core.triangulate import triangulate
         from core.topology import _point_on_seg_incl
 
@@ -6366,8 +6401,16 @@ class RebuildPlaneFacesCommand(Command):
                         if e is not None and e not in plane_edges:
                             plane_edges.append(e)
         else:
-            plane_edges = [e for e in mesh.edges
-                           if self._on_plane(e.a) and self._on_plane(e.b)]
+            # Shared vertices recur on edges, adjacent faces and hole rims.
+            # No positions change until the plane has been collected.
+            membership = {}
+
+            def on_plane(vertex):
+                if vertex not in membership:
+                    membership[vertex] = self._on_plane(vertex.position)
+                return membership[vertex]
+
+            plane_edges = [e for e in mesh.edges if on_plane(e.v0) and on_plane(e.v1)]
         if not plane_edges:
             if self.faces is not None:
                 for f in plane_faces:
@@ -6376,19 +6419,16 @@ class RebuildPlaneFacesCommand(Command):
         if self.faces is None:
             plane_faces = [
                 f for f in mesh.faces
-                if all(self._on_plane(v.position) for v in f.loop)
-                and all(self._on_plane(v.position)
-                        for h in f.hole_loops for v in h)
+                if all(map(on_plane, f.loop))
+                and all(all(map(on_plane, h)) for h in f.hole_loops)
             ]
-        old = [([tuple(t) for t in f.triangulate()], f.normal(), dict(f.attrs))
-               for f in plane_faces]
-        segments = [(QVector3D(e.a), QVector3D(e.b)) for e in plane_edges]
+        segments = [(e.a, e.b) for e in plane_edges]
         # Copy/Explode can arrive without the drawing planner pre-splitting
         # crossings. Carry flags onto the arrangement's new sub-edges too.
         flagged = [(QVector3D(e.a), QVector3D(e.b), edge_flags(e))
                    for e in plane_edges if not edge_is_plain(e)]
         near_flagged = _segment_grid([(a, b) for a, b, _flags in flagged])
-        _, regions = planar_rebuild(segments, self.origin, self.normal)
+        regions = planar_arrangement(segments, self.origin, self.normal)
 
         def ring(loop):
             return frozenset(_key(p) for p in loop)
@@ -6400,11 +6440,12 @@ class RebuildPlaneFacesCommand(Command):
         # fills it, #538): a rectangle or an offset drawn AROUND a through
         # hole covered it and the fresh face filled the hole (tutorial hunt
         # 2, A15).
-        outlines = Counter(ring(f.vertices) for f in plane_faces)
         openings: dict = {}
         for f in plane_faces:
             for h in f.holes:
                 openings.setdefault(ring(h), set()).add(ring(f.vertices))
+        if openings:
+            outlines = Counter(ring(f.vertices) for f in plane_faces)
 
         def stays_open(outer) -> bool:
             owners = openings.get(ring(outer))
@@ -6412,37 +6453,32 @@ class RebuildPlaneFacesCommand(Command):
                 return False
             return not any(outlines[o] > 1 for o in owners)
 
-        def covering(outer, holes):
-            tris = triangulate(outer, holes, self.normal)
+        candidates, probes = [], []
+        for outer, holes in regions:
+            if openings and not holes and stays_open(outer):
+                continue                      # an existing opening
+            tris = triangulate(outer, holes or [], self.normal)
             if not tris:
-                return None
+                continue
             # The centroid of the largest triangle, not the first: the first
             # of a circle's fan is a sliver at the rim, and on a centimetre
             # part its centroid sat within rounding of the face around the
             # hole -- the hole read as covered and was capped (A15).
             big = max(tris, key=lambda t: QVector3D.crossProduct(
                 t[1] - t[0], t[2] - t[0]).lengthSquared())
-            probe = (big[0] + big[1] + big[2]) / 3.0
-            for old_tris, nrm, attrs in old:
-                if any(_point_in_tri(probe, t0, t1, t2)
-                       for t0, t1, t2 in old_tris):
-                    return nrm, attrs
-            return None
+            candidates.append((outer, holes))
+            probes.append((big[0] + big[1] + big[2]) / 3.0)
 
         keep = []
-        for outer, holes in regions:
-            if not holes and stays_open(outer):
-                continue                      # an existing opening
-            cov = covering(outer, holes or [])
-            if cov is None:
+        for (outer, holes), source in zip(candidates, _plane_owners(plane_faces, probes)):
+            if source is None:
                 continue                      # uncovered region: stays empty
-            nrm, attrs = cov
             # Arrangement emits CCW around self.normal; match the old face.
             from core.triangulate import _newell
-            if QVector3D.dotProduct(_newell(outer), nrm) < 0:
+            if QVector3D.dotProduct(_newell(outer), source.normal()) < 0:
                 outer = list(reversed(outer))
                 holes = [list(reversed(h)) for h in (holes or [])]
-            keep.append((outer, holes or None, attrs))
+            keep.append((outer, holes or None, source.attrs))
         for f in plane_faces:
             mesh.remove_face(f)
         restored = set()

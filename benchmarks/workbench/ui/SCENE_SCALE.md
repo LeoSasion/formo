@@ -60,11 +60,19 @@ The integrated control already supports the compact prototype snapshot and CPU
 placement updates. It still uses expanded GPU faces and the earlier face
 picker. The control source is `faces-control/rust/formo_workbench/` inside
 [`workbench-shared-prototype-gpu-evidence.zip`](../../results/workbench-shared-prototype-gpu-evidence.zip).
-Use the same current Python server, native core, and generated IGZ for both
-editions. The frozen `dc8a40c71703` checkout is the earlier end-to-end baseline.
-It predates the compact snapshot and gives a different session response size.
+Use one Python server, native core, and generated IGZ for both editions. The
+frozen `dc8a40c71703` checkout is the earlier end-to-end baseline. It predates
+the compact snapshot and gives a different session response size.
 
-From the repository root, stage the current candidate and copy the archived
+For the archived integrated comparison, run the commands from a clean export
+of `16ca1274` with the matching `formo_core` source hash `3f45855bcff866b0`.
+That commit contains the server and benchmark tools for this stage. To measure
+the renderer after a subsequent merge, use a clean export of the selected
+revision and its matching native extension. Record it as a new series. The
+pair runner reads `scripts/formo_workbench.py` from the checkout containing the
+runner, so the revision of that checkout determines the server for both arms.
+
+From that clean repository root, stage the candidate and copy the archived
 control inputs over a separate stage. The other build and asset inputs come
 from the repository. Set `FORMO_BROWSER` and `FORMO_PLAYWRIGHT_MODULE` for
 your browser setup and `FORMO_TRACE_GPU_LUID` to the measured WDDM adapter.

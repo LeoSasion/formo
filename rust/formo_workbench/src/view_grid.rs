@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "qa-benchmark"))]
 #[path = "view_benchmark.rs"]
 mod benchmark;
 
@@ -16,8 +16,8 @@ use super::{
 use crate::{
     chrome::{self, LINE, MARKER, MUTED, PANEL},
     viewport::{
-        CaptureSource, CubeFace, HomeCamera, View, Viewport, ViewportCursor, ViewportResponse,
-        ViewportTool,
+        CaptureSource, CubeFace, HomeCamera, SelectionOutline, View, Viewport, ViewportCursor,
+        ViewportResponse, ViewportTool,
     },
 };
 
@@ -106,6 +106,9 @@ struct PaneHome {
     camera: HomeCamera,
     #[serde(default)]
     locked: bool,
+    // Remember a live overview across project switches. IGZ stores exact poses.
+    #[serde(skip)]
+    follows_canvas: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -238,7 +241,7 @@ pub(super) struct ViewGrid {
     preserve_original: bool,
     document_appearance: AppearanceSnapshot,
     appearances: HashMap<usize, PaneAppearance>,
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "qa-benchmark"))]
     benchmark: Option<benchmark::Benchmark>,
 }
 
@@ -257,7 +260,7 @@ impl Default for ViewGrid {
             preserve_original: false,
             document_appearance: AppearanceSnapshot::default(),
             appearances: HashMap::new(),
-            #[cfg(debug_assertions)]
+            #[cfg(any(debug_assertions, feature = "qa-benchmark"))]
             benchmark: None,
         }
     }
@@ -288,6 +291,7 @@ impl Workbench {
                 self.lookup_pane(slot).map(|pane| PaneHome {
                     camera: pane.camera_pose(),
                     locked: pane.locked,
+                    follows_canvas: pane.follows_canvas(),
                 })
             }),
         }
@@ -356,6 +360,9 @@ impl Workbench {
                     self.view_grid.hidden[slot].as_mut().unwrap()
                 };
                 view.apply_pose(&state.camera);
+                if state.follows_canvas {
+                    view.fit_opening_view();
+                }
                 view.locked = state.locked;
             }
         }
@@ -424,6 +431,8 @@ impl Workbench {
     fn activate_pane(&mut self, slot: usize) {
         let original = self.viewport.slot();
         if original != slot {
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.tracing_path() { self.set_tool(Tool::Select); }
             self.stop_scene_transition();
             self.view_grid.scenes[original] = self.current_view.take();
             let lock = self.viewport.axis_lock;
@@ -491,7 +500,11 @@ impl Workbench {
             return;
         }
         self.stop_scene_transition();
-        if refit && self.view_grid.hidden.iter().all(Option::is_none) && !self.viewport.locked {
+        if refit
+            && self.view_grid.hidden.iter().all(Option::is_none)
+            && !self.viewport.locked
+            && self.viewport.follows_canvas()
+        {
             self.viewport.fit();
         }
         let new_panes = layout
@@ -564,24 +577,11 @@ impl Workbench {
         self.view_grid.expanded.is_some()
     }
 
-    pub(super) fn view_layout_button(&mut self, ui: &mut Ui) {
-        let label = self.t("Views", "视口");
+    pub(super) fn view_layout_button(&mut self, ui: &mut Ui, width: f32) {
         let layout = self.view_grid.layout;
-        let response = ui
-            .add_enabled_ui(self.session.is_some() && !self.busy, |ui| {
-                ui.spacing_mut().button_padding = Vec2::new(11.0, 6.0);
-                let (icon, response) =
-                    ui.allocate_exact_size(Vec2::new(31.0, 34.0), Sense::click());
-                layout_icon(ui, icon.center(), layout);
-                response.union(
-                    ui.add(
-                        egui::Button::new(RichText::new(format!("{label}  ⌄")).size(16.0))
-                            .frame_when_inactive(false),
-                    ),
-                )
-            })
-            .inner;
-        egui::Popup::menu(&response).show(|ui| {
+        let response = self.command_dropdown(ui, "four_views", self.t("View layout", "视口布局"),
+            width, self.session.is_some() && !self.busy);
+        chrome::menu(&response).show(|ui| {
             ui.label(
                 RichText::new(self.t("View layout", "视口布局"))
                     .size(17.0)
@@ -628,7 +628,7 @@ impl Workbench {
                                 if layout != choice {
                                     self.set_view_layout(choice, true);
                                     self.view_grid.preserve_original = false;
-                                    self.set_dirty(true);
+                                    self.mark_document_changed();
                                 }
                                 ui.close();
                             }
@@ -757,7 +757,7 @@ impl Workbench {
             if released {
                 self.view_grid.dragging = None;
                 if lines != drag.original {
-                    self.set_dirty(true);
+                    self.mark_document_changed();
                 }
             }
         }
@@ -833,9 +833,21 @@ impl Workbench {
             self.view_grid.pointer = Some((slot, button));
         }
         let active = self.viewport.slot();
+        #[cfg(windows)]
+        self.navigate_ndof(
+            focused
+                && !blocked
+                && !self.busy
+                && playback.is_none()
+                && self.view_grid.dragging.is_none()
+                && !egui::Popup::is_any_open(ui.ctx()),
+            panes[active],
+        );
         let visible = std::array::from_fn(|slot| {
             panes[slot].is_some()
-                && if slot == active && let Some(source) = playback {
+                && if slot == active
+                    && let Some(source) = playback
+                {
                     source.shows_model()
                 } else {
                     self.lookup_pane(slot).is_some_and(Viewport::shows_model)
@@ -844,6 +856,7 @@ impl Workbench {
         self.sync_gpu_panes(render, visible);
         let owner = self.view_grid.pointer.map(|(slot, _)| slot);
         let pointing = owner.or_else(|| hover.and_then(on_pane));
+        crate::viewport::set_typed_value(ui.ctx(), &self.value_text);
         let lock = self.viewport.axis_lock;
         let mut input: Option<(usize, ViewportResponse)> = None;
         let mut cursor = None;
@@ -872,7 +885,11 @@ impl Workbench {
             }
             let interactive =
                 !blocked && self.view_grid.dragging.is_none() && pointing == Some(slot);
-            let response = self.render_model_pane(&mut view_ui, interactive, owner == Some(slot));
+            let response = self.render_model_pane(&mut view_ui, interactive, owner == Some(slot), slot == active);
+            #[cfg(not(target_arch = "wasm32"))]
+            self.draw_solid_inspector(&view_ui, slot == active);
+            #[cfg(not(target_arch = "wasm32"))]
+            self.draw_site(&view_ui);
             if response.cursor.is_some() {
                 cursor = response.cursor;
             }
@@ -899,7 +916,7 @@ impl Workbench {
         if let Some((slot, mut response)) = input {
             if slot == self.viewport.slot() {
                 if let Some(context) = response.context.take() {
-                    self.viewport_menu(&context, response.context_target.take());
+                    self.viewport_menu(&context, response.context_target.take(), response.texture_context.take());
                 }
                 self.accept_viewport(ui.ctx(), response);
             } else {
@@ -907,6 +924,10 @@ impl Workbench {
                 response.clicked = false;
                 response.box_hits = None;
                 response.erase_ids.clear();
+                if let Some(pointer) = response.texture_pointer.as_mut() {
+                    pointer.press = None;
+                    pointer.release = false;
+                }
                 self.accept_viewport(ui.ctx(), response);
             }
         } else if self.tool == Tool::Bevel {
@@ -920,8 +941,29 @@ impl Workbench {
         ui: &mut Ui,
         interactive: bool,
         owns_pointer: bool,
+        _active: bool,
     ) -> ViewportResponse {
-        let tool = if !interactive {
+        #[cfg(not(target_arch = "wasm32"))]
+        if _active && self.blender_canvas(ui) {
+            return ViewportResponse::default();
+        }
+        let outline: SelectionOutline = self
+            .imports
+            .navigation
+            .selection_outline
+            .unwrap_or_default();
+        #[cfg(any(debug_assertions, feature = "qa-benchmark"))]
+        let outline = self.benchmark_outline().unwrap_or(outline);
+        self.viewport.selection_outline = outline;
+        let tool = if !self.busy && let Some(preview) = self.texture_position.preview() {
+            ViewportTool::TexturePosition(preview)
+        } else if !self.busy && let Some(tool) = self.precise_scale_viewport_tool() {
+            tool
+        } else if !self.busy && let Some(tool) = self.solid_viewport_tool() {
+            tool
+        } else if !self.busy && self.tool == Tool::Flip {
+            ViewportTool::Flip(self.viewport.axis_lock)
+        } else if !interactive {
             ViewportTool::Select
         } else if self.busy {
             match self.tool {
@@ -931,11 +973,19 @@ impl Workbench {
                 Tool::ZoomWindow => ViewportTool::ZoomWindow,
                 _ => ViewportTool::Select,
             }
+        } else if self.follow_me.is_some() {
+            ViewportTool::FollowMe
         } else if self.tool == Tool::Bevel {
             self.bevel.viewport_tool()
         } else if let Some(tool) = self.annotation_viewport_tool() {
             tool
-        } else if self.paste_pending || self.component_placement_active() {
+        } else if let Some(tool) = self.north.viewport_tool() {
+            tool
+        } else if let Some(tool) = self.reference_image.viewport_tool() {
+            tool
+        } else if self.paste_pending {
+            self.paste_reference().map_or(ViewportTool::Select, ViewportTool::Paste)
+        } else if self.component_placement_active() || self.solid_text_placement() {
             ViewportTool::GuidePoint
         } else {
             Self::view_tool(
@@ -947,7 +997,13 @@ impl Workbench {
             )
         };
         #[cfg(not(target_arch = "wasm32"))]
-        let tool = if interactive {
+        let tool = if self.walkthrough.open() {
+            ViewportTool::Walkthrough
+        } else if interactive && self.tracing_path() {
+            ViewportTool::GeoPath
+        } else if matches!(tool, ViewportTool::Erase(_)) && self.edit_path.is_empty() {
+            ViewportTool::Erase(self.site.eraser_paths(self.modeling.revision()))
+        } else if interactive {
             self.terrain_viewport_tool().unwrap_or(tool)
         } else {
             tool
@@ -958,7 +1014,10 @@ impl Workbench {
             }
             _ => &self.selected,
         };
-        let copy = self.alternate_mode || ui.input(|i| i.modifiers.ctrl);
+        self.viewport.plane_hint = self.plane.hint();
+        self.viewport.rectangle_lock = self.plane.rectangle;
+        let copy = self.alternate_mode
+            || (self.tool == Tool::Extrude && ui.input(|i| i.modifiers.ctrl));
         let response = self.viewport.show_pane(
             ui,
             selection,
@@ -968,8 +1027,33 @@ impl Workbench {
             &mut self.transform_preview,
             copy,
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.walkthrough.open() && _active
+            && let Some(in_view) = response.context.as_ref()
+        {
+            self.walkthrough_pane(ui, in_view, interactive, owns_pointer);
+        }
+        if self.follow_me.is_some() && !self.busy {
+            self.follow_me_pane(ui, &response, interactive, _active);
+        }
+        let marks = self.join_segments.marks();
+        if !marks.is_empty() {
+            self.viewport.draw_join_marks(ui.painter(), marks);
+        }
+        if let Some(focused) = self.focused_object.as_deref()
+            && self.objects.iter().any(|object| object.id == focused && object.locked)
+        {
+            self.viewport.draw_locked_focus(ui.painter(), focused);
+        }
         if interactive {
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.tracing_path() && _active && !self.busy {
+                self.trace_pointer(ui, &response);
+            }
+            self.paint_north(ui, &response);
+            self.paint_reference_image(ui, &response);
             self.paint_component_preview(ui, &response);
+            self.paint_solid_text_placement(ui, &response);
         }
         #[cfg(not(target_arch = "wasm32"))]
         self.draw_terrain_route(ui, &response);
@@ -1129,6 +1213,22 @@ fn layout_icon(ui: &Ui, center: Pos2, layout: ViewLayout) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adaptive_overview_is_session_only_and_never_overrides_a_saved_pose() {
+        let view = Viewport::empty(MAIN);
+        let pane = PaneHome {
+            camera: view.camera_pose(),
+            locked: false,
+            follows_canvas: view.follows_canvas(),
+        };
+        assert!(pane.follows_canvas);
+        let value = serde_json::to_value(pane).unwrap();
+        assert!(value.get("follows_canvas").is_none());
+        let saved: PaneHome = serde_json::from_value(value).unwrap();
+        assert!(!saved.follows_canvas);
+        assert!(pane.camera.same_framing(&saved.camera));
+    }
 
     #[test]
     fn layout_preserves_slot_geometry_and_restores_hidden_panes() {

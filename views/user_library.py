@@ -109,7 +109,7 @@ class UserLibraryWidget(QWidget):
         self.tree.setIconSize(QSize(ICON, ICON))
         self.tree.setSelectionMode(QTreeWidget.SingleSelection)
         self.tree.setToolTip(tr(
-            "Your own components, one .igz file each, sorted in folders — "
+            "Your own components, one .fm or .igz file each, sorted in folders — "
             "double-click one to place it"))
         self.tree.itemDoubleClicked.connect(self._on_double_click)
         self.tree.itemExpanded.connect(self._on_expanded)
@@ -206,7 +206,7 @@ class UserLibraryWidget(QWidget):
         elif not total:
             self._hint.setText(tr(
                 "No components yet. Right-click a component in the model "
-                "▸ Save to My Library…, or put .igz files in the folder."))
+                "▸ Save to My Library…, or put .fm or .igz files in the folder."))
         else:
             self._hint.setText("")
         self._hint.setVisible(bool(self._hint.text()))

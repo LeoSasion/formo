@@ -39,4 +39,4 @@ If applicable, add screenshots to help explain the problem.
 ## Additional context
 
 Add any other context about the problem here. If the bug involves a specific
-file, please attach it (`.igz` or `.skp`).
+file, please attach it (`.fm`, `.igz`, or `.skp`).

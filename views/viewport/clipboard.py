@@ -145,16 +145,23 @@ class ClipboardMixin:
         """Copy the selection, then erase it (one undoable step)."""
         if not self.copy_selection():
             return False
+        command = ClipboardMixin.cut_command(self.scene.selection)
+        if command is not None:
+            self.history.execute(command)
+        self.update()
+        return True
+
+    @staticmethod
+    def cut_command(selection):
+        """Build the same erase step for the Qt and Rust workbenches."""
         from core.history import CompoundCommand, DeleteGroupCommand
-        faces = [f for f in self.scene.selection if isinstance(f, Face)]
-        edges = [e for e in self.scene.selection if isinstance(e, Edge)]
-        groups = [g for g in self.scene.selection if isinstance(g, Group)]
+        faces = [f for f in selection if isinstance(f, Face)]
+        edges = [e for e in selection if isinstance(e, Edge)]
+        groups = [g for g in selection if isinstance(g, Group)]
         cmds: list = []
         if edges or faces:
             cmds.append(EraseSelectionCommand(edges, faces))
         cmds.extend(DeleteGroupCommand(g) for g in groups)
-        if cmds:
-            self.history.execute(
-                cmds[0] if len(cmds) == 1 else CompoundCommand(cmds))
-        self.update()
-        return True
+        if not cmds:
+            return None
+        return cmds[0] if len(cmds) == 1 else CompoundCommand(cmds)

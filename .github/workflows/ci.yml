@@ -29,6 +29,62 @@ permissions:
   contents: read            # tests only ever read the checkout
 
 jobs:
+  workbench-desktop:
+    name: Workbench desktop tests (Windows)
+    if: github.event_name != 'push' || !github.event.repository.private
+    runs-on: windows-latest
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked --manifest-path rust/formo_workbench/Cargo.toml
+
+  workbench-web:
+    name: Workbench Web release (WASM)
+    if: github.event_name != 'push' || !github.event.repository.private
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify the embedded Medium font and every on-demand glyph
+        run: |
+          python3 -m pip install fonttools==4.68.0
+          python3 scripts/workbench_web_fonts.py --check --verify
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Match wasm-bindgen CLI to the locked crate
+        run: |
+          version=$(python3 - <<'PY'
+          import tomllib
+          with open("rust/formo_workbench/Cargo.lock", "rb") as lock:
+              packages = tomllib.load(lock)["package"]
+          version, = [p["version"] for p in packages if p["name"] == "wasm-bindgen"]
+          print(version)
+          PY
+          )
+          cargo install wasm-bindgen-cli --locked --version "=$version"
+      - name: Build the browser bundle
+        shell: pwsh
+        run: ./scripts/build_formo_workbench.ps1 -Target Web -Release
+      - name: Check release files
+        working-directory: rust/formo_workbench/dist
+        run: |
+          # The JS module imports the file picker from a hashed snippet directory.
+          for file in index.html formo.ico formo_workbench.js formo_workbench_bg.wasm \
+                      snippets/*/*.js *-OFL.txt fonts/medium-0.otf fonts/medium-{12..39}.otf; do
+            test -s "$file"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: formo-workbench-web
+          path: rust/formo_workbench/dist/
+          if-no-files-found: error
+          retention-days: 7
+
   tests:
     name: pytest (not slow, shard ${{ matrix.shard }})
     # In the private development repository Actions minutes are counted, and a

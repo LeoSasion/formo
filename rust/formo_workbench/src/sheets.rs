@@ -17,14 +17,64 @@ use crate::{
 pub(crate) struct SheetSummary {
     id: String,
     name: String,
+    #[serde(default)]
+    number: Option<String>,
     paper: String,
     landscape: bool,
     margin: f32,
     size: [f32; 2],
     border: bool,
+    #[serde(default = "sheet_included")]
+    print_in_all: bool,
+    #[serde(default = "sheet_included")]
+    included: bool,
     items: Vec<SheetItem>,
     paper_options: Vec<String>,
     scales: Vec<(f32, String)>,
+}
+
+impl SheetSummary {
+    pub(crate) fn number_and_title(&self) -> (&str, &str) {
+        let name = self.name.trim();
+        // A new sheet's name doubles as the number until a title block is filled in.
+        let prefix = name.split_whitespace().next().unwrap_or_default();
+        let number = self
+            .number
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| {
+                if prefix.split_once('-').is_some_and(|(a, b)| {
+                    !a.is_empty()
+                        && a.chars().all(|c| c.is_ascii_alphabetic())
+                        && !b.is_empty()
+                        && b.chars().all(|c| c.is_ascii_digit())
+                }) {
+                    prefix
+                } else {
+                    ""
+                }
+            });
+        let title = name
+            .strip_prefix(number)
+            .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+            .unwrap_or(name)
+            .trim();
+        (number, title)
+    }
+
+    fn tab_label(&self) -> String {
+        let (number, title) = self.number_and_title();
+        if number.is_empty() || title.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{number}   {title}")
+        }
+    }
+}
+
+fn sheet_included() -> bool {
+    true
 }
 
 #[derive(Clone, Deserialize)]
@@ -38,6 +88,9 @@ struct SheetItem {
     locked: bool,
     #[serde(default)]
     text: String,
+    #[serde(default)]
+    measured: String,
+    text_style: Option<TextStyle>,
     source: Option<String>,
     #[serde(default)]
     source_label: String,
@@ -56,12 +109,38 @@ struct SheetItem {
     problem: Option<String>,
 }
 
+#[derive(Clone, serde::Serialize, Deserialize)]
+struct TextStyle {
+    family: String,
+    size_pt: f32,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    color: String,
+    align: String,
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        Self {
+            family: "Sans Serif".into(),
+            size_pt: 14.0,
+            bold: false,
+            italic: false,
+            underline: false,
+            color: "#1E242C".into(),
+            align: "left".into(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Tool {
     #[default]
     Select,
     View,
     Dimension,
+    Baseline,
     Text,
     Pan,
     Zoom,
@@ -104,11 +183,14 @@ enum Dialog {
     Text {
         point: [f32; 2],
         text: String,
+        style: TextStyle,
     },
     EditText {
         item: String,
         automatic: bool,
         text: String,
+        measured: Option<String>,
+        style: Option<TextStyle>,
     },
     Scale {
         item: String,
@@ -128,17 +210,34 @@ struct Drag {
 
 type PreviewKey = (u64, String, bool);
 
+struct SheetPreview<T> {
+    full: T,
+    compact: T,
+}
+
 enum Reply {
-    Preview(PreviewKey, Result<egui::ColorImage, String>),
+    Preview(PreviewKey, Result<SheetPreview<egui::ColorImage>, String>),
+    SetPreview(PreviewKey, Result<egui::ColorImage, String>),
     Exported(Result<Option<String>, String>),
     #[cfg(windows)]
-    Raster(Result<SheetCapabilities, String>),
+    Capabilities(Result<SheetCapabilities, String>),
+    #[cfg(windows)]
+    Printed(Result<PrintStatus, String>),
 }
 
 #[cfg(windows)]
 #[derive(Deserialize)]
 struct SheetCapabilities {
     raster: bool,
+    #[serde(default)]
+    print: bool,
+}
+
+#[cfg(windows)]
+#[derive(Deserialize)]
+struct PrintStatus {
+    state: String,
+    error: Option<String>,
 }
 
 pub(super) struct Sheets {
@@ -156,16 +255,28 @@ pub(super) struct Sheets {
     pan: Vec2,
     paper_scale: f32,
     revision: u64,
-    preview: Option<(PreviewKey, egui::TextureHandle)>,
+    preview: Option<(PreviewKey, SheetPreview<egui::TextureHandle>)>,
     requested: Option<PreviewKey>,
     preview_error: Option<String>,
     exporting: bool,
     notice: Option<String>,
     raster: bool,
     #[cfg(windows)]
-    raster_checked: bool,
+    capabilities_checked: bool,
+    #[cfg(windows)]
+    system_print_available: bool,
+    #[cfg(windows)]
+    system_printing: bool,
+    #[cfg(windows)]
+    print_poll_at: f64,
+    #[cfg(windows)]
+    print_request: bool,
     new_item: bool,
     new_sheet: bool,
+    print_set: bool,
+    set_thumbnails: bool,
+    set_preview_pending: bool,
+    set_previews: std::collections::HashMap<String, Option<egui::TextureHandle>>,
     replies: (Sender<Reply>, Receiver<Reply>),
 }
 
@@ -193,19 +304,40 @@ impl Default for Sheets {
             notice: None,
             raster: false,
             #[cfg(windows)]
-            raster_checked: false,
+            capabilities_checked: false,
+            #[cfg(windows)]
+            system_print_available: false,
+            #[cfg(windows)]
+            system_printing: false,
+            #[cfg(windows)]
+            print_poll_at: 0.0,
+            #[cfg(windows)]
+            print_request: false,
             new_item: false,
             new_sheet: false,
+            print_set: false,
+            set_thumbnails: false,
+            set_preview_pending: false,
+            set_previews: Default::default(),
             replies: mpsc::channel(),
         }
     }
 }
 
 impl Sheets {
+    pub(super) fn document_saved(&mut self, old_name: &str, new_name: &str) {
+        // Title blocks may display the file name even without a model edit.
+        if old_name != new_name {
+            self.invalidate_preview();
+            self.preview = None;
+        }
+    }
+
     pub(super) fn invalidate_preview(&mut self) {
         self.revision += 1;
         self.requested = None;
         self.preview_error = None;
+        self.set_previews.clear();
     }
 
     fn current(&self) -> Option<&SheetSummary> {
@@ -253,7 +385,11 @@ impl Workbench {
     }
 
     pub(super) fn sheets_modal(&self) -> bool {
-        self.sheets.dialog.is_some()
+        #[cfg(windows)]
+        if self.sheets.system_printing {
+            return true;
+        }
+        self.sheets.dialog.is_some() || self.sheets.print_set
     }
 
     pub(super) fn open_sheets(&mut self) {
@@ -281,6 +417,7 @@ impl Workbench {
             state.source = None;
             state.preview = None;
             state.dialog = None;
+            state.print_set = false;
             state.tool(Tool::Select);
             state.fit();
         }
@@ -337,19 +474,19 @@ impl Workbench {
     }
 
     #[cfg(windows)]
-    fn probe_sheet_raster(&mut self, ctx: &Context) {
-        if self.sheets.raster_checked {
+    fn probe_sheet_capabilities(&mut self, ctx: &Context) {
+        if self.sheets.capabilities_checked {
             return;
         }
         let Some(url) = self.session_url("sheet-capabilities") else {
             return;
         };
-        self.sheets.raster_checked = true;
+        self.sheets.capabilities_checked = true;
         let sender = self.sheets.replies.0.clone();
         let ctx = ctx.clone();
         api::fetch(api::Request::get(url), move |result| {
             if sender
-                .send(Reply::Raster(result.and_then(super::delivery::decode)))
+                .send(Reply::Capabilities(result.and_then(super::delivery::decode)))
                 .is_ok()
             {
                 ctx.request_repaint();
@@ -372,10 +509,13 @@ impl Workbench {
         api::fetch(api::Request::get(url), move |result| {
             let decoded = result.and_then(|bytes| {
                 let (size, rgba) = crate::viewport::decode_surface_png(&bytes)?;
-                Ok(egui::ColorImage::from_rgba_unmultiplied(
-                    size.map(|v| v as usize),
-                    &rgba,
-                ))
+                let size = size.map(|v| v as usize);
+                Ok(SheetPreview {
+                    full: egui::ColorImage::from_rgba_unmultiplied(size, &rgba),
+                    // At 760 px with the inspector open, the page is only 292 px wide.
+                    // Keep the reduced image below twice that width to avoid skipping strokes.
+                    compact: sheet_thumbnail(size, &rgba, [480, 480]),
+                })
             });
             if sender.send(Reply::Preview(key, decoded)).is_ok() {
                 ctx.request_repaint();
@@ -449,19 +589,53 @@ impl Workbench {
                             self.sheets.preview_error = None;
                             self.sheets.preview = Some((
                                 key,
-                                ctx.load_texture(
-                                    "sheet-paper",
-                                    image,
-                                    egui::TextureOptions::LINEAR,
-                                ),
+                                SheetPreview {
+                                    full: ctx.load_texture("sheet-paper", image.full, egui::TextureOptions::LINEAR),
+                                    compact: ctx.load_texture("sheet-compact", image.compact, egui::TextureOptions::LINEAR),
+                                },
                             ));
                         }
                         Err(error) => self.sheets.preview_error = Some(error),
                     }
                 }
                 Reply::Preview(..) => (),
+                Reply::SetPreview(key, result) => {
+                    self.sheets.set_preview_pending = false;
+                    if key.0 == self.sheets.revision {
+                        let texture = result.ok().map(|image| {
+                            ctx.load_texture("sheet-set-thumbnail", image, egui::TextureOptions::LINEAR)
+                        });
+                        self.sheets.set_previews.insert(key.1, texture);
+                    }
+                }
                 #[cfg(windows)]
-                Reply::Raster(result) => self.sheets.raster = result.is_ok_and(|caps| caps.raster),
+                Reply::Capabilities(result) => {
+                    if let Ok(caps) = result {
+                        self.sheets.raster = caps.raster;
+                        self.sheets.system_print_available = caps.print;
+                    }
+                }
+                #[cfg(windows)]
+                Reply::Printed(result) => {
+                    self.sheets.print_request = false;
+                    match result {
+                        Ok(status) if status.state == "pending" => {
+                            self.sheets.print_poll_at = ctx.input(|input| input.time) + 0.5;
+                        }
+                        result => {
+                            self.sheets.system_printing = false;
+                            self.sheets.notice = match result {
+                                Ok(status) if status.state == "done" =>
+                                    Some(self.t("Sheet set sent to the printer.", "图纸集已发送到打印机。").into()),
+                                Ok(status) if status.state == "cancelled" =>
+                                    Some(self.t("Printing cancelled.", "已取消打印。").into()),
+                                Ok(status) => status.error.or_else(|| Some(self.t("Printing could not be completed.", "无法完成打印。").into())),
+                                Err(error) => Some(error),
+                            };
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                        }
+                    }
+                }
                 Reply::Exported(result) => {
                     self.sheets.exporting = false;
                     match result {
@@ -473,6 +647,15 @@ impl Workbench {
                         Err(error) => self.error = Some(error),
                     }
                 }
+            }
+        }
+        #[cfg(windows)]
+        if self.sheets.system_printing && !self.sheets.print_request {
+            let now = ctx.input(|input| input.time);
+            if now >= self.sheets.print_poll_at {
+                self.request_system_print(ctx, false);
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(self.sheets.print_poll_at - now));
             }
         }
     }
@@ -514,6 +697,8 @@ impl Workbench {
                             | Action::Undo
                             | Action::Delete
                             | Action::FitModel
+                            | Action::Preferences
+                            | Action::Shortcuts
                     )
                 })
                 .map(KeyAction::Workbench)
@@ -561,28 +746,29 @@ impl Workbench {
         if !self.sheets.active {
             return false;
         }
+        #[cfg(windows)]
+        self.probe_sheet_capabilities(ctx);
         let sheet = self.sheets.current().cloned();
         if let Some(sheet) = &sheet {
-            #[cfg(windows)]
-            if sheet
-                .items
-                .iter()
-                .any(|item| !item.hidden && item.problem.as_deref() == Some("raster"))
-            {
-                self.probe_sheet_raster(ctx);
-            }
             if self.sheet_can_export(sheet, Format::Pdf) {
                 self.request_sheet_preview(ctx, &sheet.id);
             }
         }
         self.sheet_bottom(ctx);
-        self.sheet_tools(ctx, sheet.is_some());
         self.sheet_rail(ctx, sheet.is_some());
+        self.sheet_tools(ctx, sheet.is_some());
         if self.inspector_visible(ctx) {
             self.sheet_sidebar(ctx, sheet.as_ref());
         }
+        egui::TopBottomPanel::top("sheet-tabs")
+            .exact_height(chrome::VIEW_STRIP_HEIGHT)
+            .frame(chrome::strip().fill(PANEL).inner_margin(egui::Margin {
+                left: 6,
+                ..egui::Margin::ZERO
+            }))
+            .show(ctx, |ui| self.sheet_tabs(ui));
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(Color32::from_rgb(226, 224, 221)))
+            .frame(egui::Frame::new().fill(Color32::from_rgb(230, 228, 224)))
             .show(ctx, |ui| {
                 if let Some(sheet) = &sheet {
                     self.sheet_canvas(ui, sheet);
@@ -601,254 +787,887 @@ impl Workbench {
                 }
             });
         self.sheet_dialog(ctx);
+        self.print_set_dialog(ctx);
         true
     }
 
-    pub(super) fn sheet_tabs(&mut self, ui: &mut Ui) {
-        if sheet_tab(ui, self.t("Model", "模型"), !self.sheets.active, 69.0).clicked() {
-            self.close_sheets();
-        }
+    fn sheet_tabs(&mut self, ui: &mut Ui) {
+        let width = ui.available_width();
+        let (size, inset) = super::strip_typography(width);
+        let active = self
+            .sheets
+            .sheets
+            .iter()
+            .position(|s| self.sheets.sheet.as_ref() == Some(&s.id));
         let tabs: Vec<_> = self
             .sheets
             .sheets
             .iter()
-            .map(|sheet| (sheet.id.clone(), sheet.name.clone()))
+            .enumerate()
+            .map(|(index, sheet)| {
+                let font = if Some(index) == active {
+                    chrome::medium(size)
+                } else {
+                    FontId::proportional(size)
+                };
+                (sheet.tab_label(), font)
+            })
             .collect();
-        for (id, name) in tabs {
-            let active = self.sheets.active && self.sheets.sheet.as_deref() == Some(&id);
-            if sheet_tab(ui, &name, active, 64.0).clicked() {
-                self.sheets.select_sheet(id);
+        let ideal: Vec<_> = tabs
+            .iter()
+            .map(|(name, font)| {
+                let text = ui.painter().layout_no_wrap(name.clone(), font.clone(), INK);
+                // Allow for rounding on both edges of the button's inner text rect.
+                (text.size().x.ceil() + 2.0 * (inset + 1.0)).clamp(80.0, 260.0)
+            })
+            .collect();
+        let (visible, overflow) = super::scene_tab_widths(&ideal, active, width);
+        let mut picked = None;
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for (index, width) in visible.into_iter().enumerate().filter(|(_, w)| *w > 0.0) {
+                let (label, font) = &tabs[index];
+                let selected = Some(index) == active;
+                let paper = ui.painter().add(egui::Shape::Noop);
+                let tab = ui
+                    .push_id(&self.sheets.sheets[index].id, |ui| {
+                        ui.spacing_mut().button_padding.x = inset;
+                        ui.add_sized(
+                            [width, chrome::VIEW_STRIP_HEIGHT],
+                            egui::Button::new(RichText::new(label).font(font.clone()))
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(Stroke::NONE)
+                                .truncate(),
+                        )
+                    })
+                    .inner;
+                ui.painter().set(
+                    paper,
+                    chrome::horizontal_control_background(&tab, tab.rect, selected),
+                );
+                tab.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::SelectableLabel,
+                        tab.enabled(),
+                        selected,
+                        label,
+                    )
+                });
+                if tab.on_hover_text(label).clicked() {
+                    picked = Some(index);
+                }
             }
+            if !overflow.is_empty() {
+                let more =
+                    self.icon_button(ui, "panel_options", self.t("More sheets", "更多图纸"), true);
+                chrome::menu(&more).show(|ui| {
+                    ui.set_width((ui.ctx().content_rect().width() - 36.0).clamp(190.0, 360.0));
+                    egui::ScrollArea::vertical()
+                        .max_height(chrome::menu_list_height(
+                            ui.ctx().content_rect().height() * 0.5,
+                        ))
+                        .show(ui, |ui| {
+                            for index in overflow {
+                                let label = &tabs[index].0;
+                                let row =
+                                    chrome::menu_row(ui, label, "", Some(index) == active, true);
+                                if row.gained_focus() {
+                                    row.scroll_to_me(None);
+                                }
+                                if row.on_hover_text(label).clicked() {
+                                    picked = Some(index);
+                                    ui.close();
+                                }
+                            }
+                        });
+                });
+                ui.add_space(4.0);
+            }
+            if self
+                .icon_button(
+                    ui,
+                    "plus",
+                    self.t("New sheet", "新建图纸"),
+                    !self.busy && self.session.is_some(),
+                )
+                .clicked()
+            {
+                self.new_sheet(ui.ctx());
+            }
+        });
+        if let Some(index) = picked {
+            self.sheets
+                .select_sheet(self.sheets.sheets[index].id.clone());
+            ui.ctx().request_repaint();
         }
-        if self
-            .icon_button(
-                ui,
-                "plus",
-                self.t("New Sheet", "新建图纸"),
-                !self.busy && self.session.is_some(),
-            )
-            .clicked()
-        {
-            self.open_sheets();
-            self.new_sheet(ui.ctx());
+    }
+
+    fn request_set_thumbnail(&mut self, ctx: &Context) {
+        if self.sheets.set_preview_pending || self.busy {
+            return;
         }
+        let Some(sheet) = self.sheets.sheets.iter().find(|sheet| !self.sheets.set_previews.contains_key(&sheet.id)) else {
+            return;
+        };
+        let Some(url) = self.sheet_endpoint("sheet-preview", &sheet.id) else { return };
+        let key = (self.sheets.revision, sheet.id.clone(), self.chinese);
+        let sender = self.sheets.replies.0.clone();
+        let ctx = ctx.clone();
+        self.sheets.set_preview_pending = true;
+        api::fetch(api::Request::get(url), move |r| {
+            let image = r.and_then(|bytes| {
+                let (size, rgba) = crate::viewport::decode_surface_png(&bytes)?;
+                Ok(sheet_thumbnail(size.map(|n| n as usize), &rgba, [172, 136]))
+            });
+            if sender.send(Reply::SetPreview(key, image)).is_ok() {
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    fn print_set_dialog(&mut self, ctx: &Context) {
+        if !self.sheets.print_set {
+            return;
+        }
+        if self.sheets.set_thumbnails {
+            self.request_set_thumbnail(ctx);
+        }
+        let mut finish = false;
+        let mut export = false;
+        #[cfg(windows)]
+        let mut print = false;
+        #[cfg(windows)]
+        let printing = self.sheets.system_printing;
+        #[cfg(not(windows))]
+        let printing = false;
+        let width = chrome::dialog_width(ctx, 618.0);
+        let mut picked = None;
+        let mut edit = None;
+        let response = chrome::modal_inset(ctx, "print-set", 25, |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.horizontal(|ui| {
+                ui.heading(self.t("Sheet set", "图纸集"));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    finish = ui
+                        .add_enabled(
+                            !printing,
+                            egui::Button::new(RichText::new("×").size(26.0))
+                                .frame_when_inactive(false)
+                                .min_size(Vec2::splat(32.0)),
+                        )
+                        .on_hover_text(self.t("Close", "关闭"))
+                        .clicked();
+                });
+            });
+            ui.add_space(22.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (thumbnails, icon, label) in [
+                    (true, "scenes_thumbs", self.t("Thumbnails", "缩略图")),
+                    (false, "scenes_list", self.t("List", "列表")),
+                ] {
+                    let selected = self.sheets.set_thumbnails == thumbnails;
+                    let bg = ui.painter().add(egui::Shape::Noop);
+                    let button = if let Some(image) = self.icons.image(icon, 20.0) {
+                        egui::Button::image_and_text(image, label)
+                    } else {
+                        egui::Button::new(label)
+                    };
+                    // Frameless buttons omit egui's normal horizontal padding.
+                    let caption = ui.painter().layout_no_wrap(
+                        label.to_owned(),
+                        FontId::proportional(16.0),
+                        INK,
+                    );
+                    let width = (caption.size().x + 20.0 + 8.0 + 32.0).max(88.0);
+                    let tab = ui.add(button.frame(false).min_size(Vec2::new(width, 41.0)));
+                    ui.painter().set(
+                        bg,
+                        chrome::horizontal_control_background(&tab, tab.rect, selected),
+                    );
+                    tab.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::WidgetType::SelectableLabel,
+                            true,
+                            selected,
+                            label,
+                        )
+                    });
+                    if tab.clicked() {
+                        self.sheets.set_thumbnails = thumbnails;
+                    }
+                }
+            });
+            ui.add_space(16.0);
+            let thumbnails = self.sheets.set_thumbnails;
+            let row_height = if thumbnails { 86.0 } else { 57.0 };
+            let number_x = if thumbnails { 175.0 } else { 104.0 };
+            let title_x = number_x + 92.0;
+            let (_, header) = ui.allocate_space(Vec2::new(width, 40.0));
+            for (x, align, title) in [
+                (31.0, Align2::CENTER_CENTER, self.t("Include", "纳入打印")),
+                (number_x, Align2::LEFT_CENTER, self.t("Sheet", "图号")),
+                (
+                    title_x,
+                    Align2::LEFT_CENTER,
+                    self.t("Drawing title", "图名"),
+                ),
+                (width - 54.0, Align2::CENTER_CENTER, self.t("Order", "顺序")),
+            ] {
+                ui.painter().text(
+                    header.left_center() + Vec2::X * x,
+                    align,
+                    title,
+                    FontId::proportional(14.0),
+                    MUTED,
+                );
+            }
+            ui.painter().hline(
+                header.x_range(),
+                header.bottom(),
+                Stroke::new(1.0_f32, LINE),
+            );
+            let notice = self.error.as_ref().or(self.sheets.notice.as_ref());
+            let max_height = (ctx.content_rect().height()
+                - if notice.is_some() { 370.0 } else { 338.0 })
+            .max(row_height);
+            egui::ScrollArea::vertical()
+                .max_height(max_height)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for (index, sheet) in self.sheets.sheets.iter().enumerate() {
+                        let (_, row) =
+                            ui.allocate_space(Vec2::new(ui.available_width(), row_height));
+                        let mut controls =
+                            ui.new_child(egui::UiBuilder::new().id_salt(&sheet.id).max_rect(row));
+                        if self.busy || printing {
+                            controls.disable();
+                        }
+                        if index > 0 {
+                            ui.painter().hline(
+                                row.x_range(),
+                                row.top(),
+                                Stroke::new(1.0_f32, LINE),
+                            );
+                        }
+                        let check = Rect::from_center_size(
+                            row.left_center() + Vec2::X * 31.0,
+                            Vec2::splat(34.0),
+                        );
+                        let mut enabled = sheet.print_in_all;
+                        let include = self.t("Include in print set", "纳入打印");
+                        let response = controls
+                            .scope_builder(
+                                egui::UiBuilder::new().max_rect(check).layout(
+                                    Layout::centered_and_justified(egui::Direction::TopDown),
+                                ),
+                                |ui| {
+                                    sheet_check_style(ui, enabled);
+                                    ui.add(egui::Checkbox::without_text(&mut enabled))
+                                },
+                            )
+                            .inner;
+                        response.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::WidgetType::Checkbox,
+                                response.enabled(),
+                                enabled,
+                                include,
+                            )
+                        });
+                        if response.on_hover_text(include).changed() {
+                            edit = Some(
+                                json!({"op":"sheet_print", "sheet":sheet.id, "enabled":enabled}),
+                            );
+                        }
+                        let title_area = Rect::from_min_max(
+                            row.left_top() + Vec2::X * 65.0,
+                            row.right_bottom() - Vec2::X * 105.0,
+                        );
+                        let name = controls.interact(
+                            title_area,
+                            controls.id().with("sheet"),
+                            Sense::click(),
+                        );
+                        let label = sheet.tab_label();
+                        let selected = self.sheets.sheet.as_ref() == Some(&sheet.id);
+                        name.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::WidgetType::SelectableLabel,
+                                name.enabled(),
+                                selected,
+                                &label,
+                            )
+                        });
+                        chrome::paint_control(ui, &name, title_area, selected);
+                        if name.on_hover_text(label).clicked() {
+                            picked = Some(sheet.id.clone());
+                        }
+                        if thumbnails {
+                            let rect = Rect::from_center_size(
+                                row.left_center() + Vec2::X * 117.0,
+                                Vec2::new(86.0, 68.0),
+                            );
+                            match self.sheets.set_previews.get(&sheet.id) {
+                                Some(Some(texture)) => {
+                                    let size = texture.size_vec2();
+                                    let fit =
+                                        size * (rect.width() / size.x).min(rect.height() / size.y);
+                                    ui.painter().image(
+                                        texture.id(),
+                                        Rect::from_center_size(rect.center(), fit),
+                                        Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                                        Color32::WHITE,
+                                    );
+                                }
+                                Some(None) => {
+                                    ui.painter().text(
+                                        rect.center(),
+                                        Align2::CENTER_CENTER,
+                                        self.t("Unavailable", "暂无预览"),
+                                        FontId::proportional(13.0),
+                                        MUTED,
+                                    );
+                                }
+                                None => egui::Spinner::new().paint_at(
+                                    ui,
+                                    Rect::from_center_size(rect.center(), Vec2::splat(20.0)),
+                                ),
+                            }
+                        }
+                        let (number, title) = sheet.number_and_title();
+                        for (x, width, text) in [
+                            (number_x, title_x - number_x - 8.0, number),
+                            (
+                                title_x,
+                                title_area.right() - row.left() - title_x - 4.0,
+                                title,
+                            ),
+                        ] {
+                            let rect = Rect::from_min_size(
+                                row.left_top() + Vec2::X * x,
+                                Vec2::new(width.max(1.0), row_height),
+                            );
+                            let painter = ui.painter().with_clip_rect(rect);
+                            painter.text(
+                                rect.left_center(),
+                                Align2::LEFT_CENTER,
+                                text,
+                                FontId::proportional(17.0),
+                                INK,
+                            );
+                        }
+                        for (up, offset, label) in [
+                            (true, 76.0, self.t("Move up", "上移")),
+                            (false, 32.0, self.t("Move down", "下移")),
+                        ] {
+                            let target = if up {
+                                index.checked_sub(1)
+                            } else {
+                                (index + 1 < self.sheets.sheets.len()).then_some(index + 1)
+                            };
+                            let rect = Rect::from_center_size(
+                                row.right_center() - Vec2::X * offset,
+                                Vec2::splat(36.0),
+                            );
+                            let mut cell =
+                                controls.new_child(egui::UiBuilder::new().max_rect(rect));
+                            if target.is_none() {
+                                cell.disable();
+                            }
+                            let button = if let Some(image) = self.icons.image("chevron_down", 20.0)
+                            {
+                                egui::Button::image(if up {
+                                    image.rotate(std::f32::consts::PI, Vec2::splat(0.5))
+                                } else {
+                                    image
+                                })
+                            } else {
+                                egui::Button::new(if up { "↑" } else { "↓" })
+                            };
+                            let arrow = cell.place(rect, button.frame_when_inactive(false));
+                            arrow.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::WidgetType::Button,
+                                    arrow.enabled(),
+                                    label,
+                                )
+                            });
+                            if arrow.on_hover_text(label).clicked()
+                                && let Some(target) = target
+                            {
+                                edit = Some(
+                                    json!({"op":"sheet_move", "sheet":sheet.id, "index":target}),
+                                );
+                            }
+                        }
+                    }
+                });
+            if let Some(message) = notice {
+                ui.add(egui::Label::new(message).truncate())
+                    .on_hover_text(message);
+            }
+            ui.add_space(25.0);
+            ui.separator();
+            ui.add_space(5.0);
+            chrome::dialog_actions(ui, |ui| {
+                let ready = !self.busy
+                    && !self.sheets.exporting
+                    && !printing
+                    && self.sheets.sheets.iter().any(|sheet| sheet.included);
+                export = ui
+                    .add_enabled(
+                        ready,
+                        chrome::dialog_primary(self.t("Export set PDF", "导出图纸集 PDF"))
+                            .min_size(Vec2::new(150.0, 40.0)),
+                    )
+                    .clicked();
+                #[cfg(windows)]
+                if self.sheets.system_print_available {
+                    print = ui
+                        .add_enabled(
+                            ready,
+                            chrome::dialog_secondary(self.t("Print set…", "打印整套…")),
+                        )
+                        .clicked();
+                }
+                finish |= ui
+                    .add_enabled(!printing, chrome::dialog_secondary(self.t("Close", "关闭")))
+                    .clicked();
+            });
+        });
+        if let Some(id) = picked {
+            self.sheets.select_sheet(id);
+        }
+        if let Some(edit) = edit {
+            self.edit(ctx, edit);
+        }
+        #[cfg(windows)]
+        if print {
+            self.request_system_print(ctx, true);
+        }
+        if export {
+            self.export_print_set(ctx);
+        }
+        if !printing && (finish || response.should_close()) {
+            self.sheets.print_set = false;
+        }
+    }
+
+    #[cfg(windows)]
+    fn request_system_print(&mut self, ctx: &Context, start: bool) {
+        let Some(url) = self.session_url("sheet-system-print") else { return };
+        let request = if start {
+            self.sheets.system_printing = true;
+            self.sheets.notice = Some(self.t("Opening system print dialog…", "正在打开系统打印对话框…").into());
+            api::json_request(url, json!({
+                "owner": self.caption.hwnd(),
+                "lang": self.t("en", "zh-CN"),
+                "raster": self.sheets.raster,
+            }))
+        } else {
+            api::Request::get(url)
+        };
+        self.sheets.print_request = true;
+        let sender = self.sheets.replies.0.clone();
+        let ctx = ctx.clone();
+        api::fetch(request, move |result| {
+            let result = result.and_then(super::delivery::decode);
+            if sender.send(Reply::Printed(result)).is_ok() {
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    fn export_print_set(&mut self, ctx: &Context) {
+        let Some(url) = self.session_url("sheet-export-set") else { return };
+        let raster = u8::from(self.sheets.raster);
+        let url = format!("{url}?lang={}&raster={raster}", self.t("en", "zh-CN"));
+        let name = std::path::Path::new(&self.document_name).with_extension("pdf")
+            .file_name().and_then(|part| part.to_str()).unwrap_or("FORMO.pdf").to_owned();
+        let sender = self.sheets.replies.0.clone();
+        let ctx = ctx.clone();
+        self.sheets.exporting = true;
+        self.sheets.notice = None;
+        let done = move |r| {
+            if sender.send(Reply::Exported(r)).is_ok() {
+                ctx.request_repaint();
+            }
+        };
+        api::fetch(api::Request::get(url), move |r| match r {
+            Ok(bytes) => api::save_artifact(name, None, "PDF", "pdf", bytes,
+                move |saved| done(saved.map(|path| path.map(|value| value.display().to_string())))),
+            Err(error) => done(Err(error)),
+        });
     }
 
     fn sheet_bottom(&mut self, ctx: &Context) {
         egui::TopBottomPanel::bottom("sheet-workbench-bottom")
             .exact_height(chrome::STATUS_HEIGHT)
-            .frame(chrome::strip().inner_margin(egui::Margin::symmetric(10, 0)))
+            .frame(chrome::strip().inner_margin(egui::Margin::symmetric(12, 0)))
             .show(ctx, |ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let percent = self.sheets.paper_scale / (96.0 / 25.4) * 100.0;
-                    let zoom = if percent > 0.0 {
-                        format!("{percent:.0}%")
-                    } else {
-                        "—".into()
-                    };
-                    chrome::combo_box("sheet-workbench-zoom")
-                        .selected_text(zoom)
-                        .width(72.0)
-                        .show_ui(ui, |ui| {
-                            if ui.button(self.t("Fit Page", "适合页面")).clicked() {
+                ui.horizontal_centered(|ui| {
+                    let narrow = chrome::narrow_workspace(ctx.content_rect().width());
+                    let font = FontId::proportional(if narrow { 15.0 } else { 16.0 });
+                    let set = self.t("Sheet set", "图纸集");
+                    let toggle = self.sheet_footer_button(ui, set, Some("sheet_pages"), &font);
+                    if toggle.clicked() {
+                        self.sheets.print_set = true;
+                    }
+                    ui.separator();
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let percent = self.sheets.paper_scale / (96.0 / 25.4) * 100.0;
+                        let fit = self.t("Fit page", "适合页面");
+                        let fitted = self.sheets.zoom == 1.0 && self.sheets.pan == Vec2::ZERO;
+                        let zoom = if fitted || percent <= 0.0 {
+                            fit.to_owned()
+                        } else {
+                            format!("{percent:.0}%")
+                        };
+                        let zoom_button = self.sheet_footer_button(ui, &zoom, None, &font);
+                        chrome::menu(&zoom_button).width(156.0).show(|ui| {
+                            if chrome::menu_row(ui, fit, "", fitted, true).clicked() {
                                 self.sheets.fit();
                                 ui.close();
                             }
                             let base = percent / self.sheets.zoom;
-                            for percent in [25, 50, 75, 100, 150, 200] {
-                                if ui.button(format!("{percent}%")).clicked() && base > 0.0 {
-                                    self.sheets.zoom = (percent as f32 / base).clamp(0.2, 8.0);
+                            for value in [25, 50, 75, 100, 150, 200] {
+                                let label = format!("{value}%");
+                                if chrome::menu_row(ui, &label, "", zoom == label, base > 0.0)
+                                    .clicked()
+                                {
+                                    self.sheets.zoom = (value as f32 / base).clamp(0.2, 8.0);
                                     ui.close();
                                 }
                             }
                         });
-                    if let Some(message) = self.error.as_ref().or(self.sheets.notice.as_ref()) {
-                        ui.add(egui::Label::new(RichText::new(message).color(MUTED)).truncate());
-                    }
-                    let area = ui.available_rect_before_wrap();
-                    ui.scope_builder(
-                        egui::UiBuilder::new()
-                            .max_rect(area)
-                            .layout(Layout::left_to_right(Align::Center)),
-                        |ui| {
-                            egui::ScrollArea::horizontal()
-                                .scroll_bar_visibility(
-                                    egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
-                                )
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| self.sheet_tabs(ui));
-                                });
-                        },
-                    );
+                        let hint = match self.sheets.tool {
+                            Tool::View => {
+                                self.t("Click the page to add a view.", "单击图纸放置视图。")
+                            }
+                            Tool::Dimension | Tool::Baseline => self.t(
+                                "Click a dimension point. Esc cancels.",
+                                "单击标注点，Esc 取消。",
+                            ),
+                            Tool::Text => {
+                                self.t("Click the page to add text.", "单击图纸放置文字。")
+                            }
+                            Tool::Pan => self.t("Drag to pan the page.", "拖动平移图纸。"),
+                            Tool::Zoom => self.t("Click the page to zoom in.", "单击放大图纸。"),
+                            Tool::Select if self.sheets.current().is_none() => {
+                                self.t("Add a sheet to get started.", "新建图纸开始编排。")
+                            }
+                            Tool::Select if ctx.content_rect().width() < chrome::COMPACT_WIDTH => {
+                                self.t("Drag to position the view.", "拖动调整视图位置。")
+                            }
+                            Tool::Select => self.t(
+                                "Drag to position the view. Press Esc to exit the current tool.",
+                                "拖动调整视图位置。按 Esc 退出当前工具。",
+                            ),
+                        };
+                        let message = self
+                            .error
+                            .as_deref()
+                            .or(self.sheets.notice.as_deref())
+                            .unwrap_or(hint);
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.add(egui::Label::new(RichText::new(message).font(font)).truncate())
+                                .on_hover_text(message);
+                        });
+                    });
                 });
             });
+    }
+
+    fn sheet_footer_button(
+        &self,
+        ui: &mut Ui,
+        label: &str,
+        icon: Option<&str>,
+        font: &FontId,
+    ) -> egui::Response {
+        let text = ui
+            .painter()
+            .layout_no_wrap(label.to_owned(), font.clone(), INK);
+        let inset = if icon.is_some() { 36.0 } else { 8.0 };
+        let (rect, response) = ui.allocate_exact_size(
+            Vec2::new(inset + text.size().x + 34.0, 36.0),
+            Sense::click(),
+        );
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+        chrome::paint_control(ui, &response, rect, false);
+        if let Some(image) = icon.and_then(|name| self.icons.image(name, 20.0)) {
+            image.paint_at(
+                ui,
+                Rect::from_center_size(rect.left_center() + Vec2::X * 16.0, Vec2::splat(20.0)),
+            );
+        }
+        ui.painter().galley(
+            rect.left_center() + Vec2::new(inset, -text.size().y / 2.0),
+            text,
+            INK,
+        );
+        if let Some(arrow) = self.icons.image("chevron_down", 16.0) {
+            arrow.paint_at(
+                ui,
+                Rect::from_center_size(rect.right_center() - Vec2::X * 17.0, Vec2::splat(16.0)),
+            );
+        }
+        response
     }
 
     fn sheet_tools(&mut self, ctx: &Context, has_sheet: bool) {
         egui::TopBottomPanel::top("sheet-workbench-top")
             .exact_height(chrome::COMMAND_HEIGHT)
-            .frame(chrome::strip().inner_margin(egui::Margin::symmetric(12, 0)))
+            .frame(chrome::strip())
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.add_space(chrome::rail_width(self.chinese));
-                    if self
-                        .icon_button(ui, "new_file", self.t("New Sheet", "新建图纸"), !self.busy)
-                        .clicked()
-                    {
-                        self.new_sheet(ctx);
+                    let width = self.common_commands(ui, ctx);
+                    if self.command_button(
+                        ui,
+                        "zoom_extents",
+                        self.t("Fit page", "适合页面"),
+                        has_sheet,
+                        width,
+                        "",
+                    ) {
+                        self.sheets.fit();
                     }
-                    for (action, icon) in [(Action::Undo, "undo"), (Action::Redo, "redo")] {
-                        if self
-                            .icon_button(ui, icon, action.label(self), self.enabled(action, ctx))
-                            .clicked()
-                        {
-                            self.run(ctx, action);
-                        }
-                    }
-                    if self
-                        .icon_button(
-                            ui,
-                            "sheet_layout",
-                            self.t("Sheet Properties", "图纸属性"),
-                            has_sheet,
-                        )
-                        .clicked()
-                    {
+                    if self.command_button(
+                        ui,
+                        "sheet_layout",
+                        self.t("Sheet settings", "图纸设置"),
+                        has_sheet,
+                        width,
+                        "",
+                    ) {
                         self.sheets.page = Page::Sheet;
                         self.inspector_open = Some(true);
                     }
-                    if self
-                        .icon_button(
-                            ui,
-                            "zoom_extents",
-                            self.t("Fit Page", "适合页面"),
-                            has_sheet,
-                        )
-                        .clicked()
-                    {
-                        self.sheets.fit();
+                    if self.command_button(
+                        ui,
+                        "print_preview",
+                        self.t("Print preview", "打印预览"),
+                        has_sheet,
+                        width,
+                        "",
+                    ) {
+                        self.sheets.set_thumbnails = true;
+                        self.sheets.print_set = true;
                     }
                 });
             });
     }
 
     fn sheet_rail(&mut self, ctx: &Context, has_sheet: bool) {
+        let show_labels = chrome::sidebar_labels(
+            ctx.content_rect().width(),
+            self.imports.navigation.sidebar_labels,
+        );
         egui::SidePanel::left("sheet-workbench-rail")
             .exact_width(chrome::rail_width(self.chinese))
             .resizable(false)
             .frame(
                 chrome::strip()
                     .fill(PANEL)
-                    .inner_margin(egui::Margin::symmetric(chrome::RAIL_INSET, 10)),
+                    .inner_margin(chrome::rail_margin(ctx.content_rect().width())),
             )
             .show(ctx, |ui| {
                 let tools = [
                     (Tool::Select, "select", self.t("Select", "选择")),
-                    (Tool::View, "sheet_views", self.t("Insert View", "插入视图")),
+                    (Tool::View, "sheet_views", self.t("Add view", "插入视图")),
                     (Tool::Dimension, "dimension", self.t("Dimension", "标注")),
                     (Tool::Text, "text", self.t("Text", "文字")),
                     (Tool::Pan, "pan", self.t("Pan", "平移")),
                     (Tool::Zoom, "zoom", self.t("Zoom", "缩放")),
                 ];
-                egui::ScrollArea::vertical()
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                    .show(ui, |ui| {
-                        for (tool, icon, label) in tools {
-                            let selected = self.sheets.tool == tool;
-                            let enabled =
-                                has_sheet && (tool != Tool::View || !self.views.is_empty());
-                            let button = ui.add_enabled(
+                ui.spacing_mut().item_spacing.y = 3.0;
+                chrome::tool_rail(ui, "sheet-tools", tools.len(), self.chinese, |ui| {
+                    for (tool, icon, label) in tools {
+                        let selected = self.sheets.tool == tool;
+                        let enabled = has_sheet && (tool != Tool::View || !self.views.is_empty());
+                        let button = ui.add_enabled(
+                            enabled,
+                            egui::Button::new("")
+                                .frame(false)
+                                .min_size(Vec2::splat(chrome::TOOL_TILE_SIDE)),
+                        );
+                        button.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::WidgetType::SelectableLabel,
                                 enabled,
-                                egui::Button::new("")
-                                    .frame(false)
-                                    .min_size(Vec2::new(ui.available_width(), 86.0)),
-                            );
-                            button.widget_info(|| {
-                                egui::WidgetInfo::selected(
-                                    egui::WidgetType::SelectableLabel,
-                                    enabled,
-                                    selected,
-                                    label,
-                                )
-                            });
-                            if selected {
-                                chrome::accent(ui.painter(), button.rect);
-                            } else if button.hovered() || button.has_focus() {
-                                ui.painter().rect_filled(button.rect, 0, LINE);
-                            }
-                            if let Some(icon) = self.icons.image(icon, 39.0) {
-                                icon.paint_at(
-                                    ui,
-                                    Rect::from_center_size(
-                                        button.rect.center_top() + egui::vec2(0.0, 27.0),
-                                        Vec2::splat(39.0),
-                                    ),
-                                );
-                            }
-                            ui.painter().text(
-                                button.rect.center_bottom() - egui::vec2(0.0, 17.0),
-                                Align2::CENTER_CENTER,
+                                selected,
                                 label,
-                                FontId::new(15.0, chrome::heading_family()),
-                                if enabled { INK } else { MUTED },
-                            );
-                            if button.clicked() {
-                                self.sheets.tool(tool);
-                                if tool == Tool::View {
-                                    self.sheets.page = Page::View;
-                                    if self.sheets.source.is_none() {
-                                        self.sheets.source =
-                                            self.current_view.clone().or_else(|| {
-                                                self.views.first().map(|view| view.id.clone())
-                                            });
-                                    }
+                            )
+                        });
+                        chrome::paint_sidebar_tool(
+                            ui,
+                            &button,
+                            selected,
+                            &self.icons,
+                            icon,
+                            show_labels.then(|| {
+                                let size = if tool == Tool::Dimension && !self.chinese {
+                                    16.0
+                                } else {
+                                    18.0
+                                };
+                                (label, FontId::proportional(size))
+                            }),
+                        );
+                        if chrome::sidebar_hint(button, label, !show_labels).clicked() {
+                            self.sheets.tool(tool);
+                            if tool == Tool::View {
+                                self.sheets.page = Page::View;
+                                if self.sheets.source.is_none() {
+                                    self.sheets.source = self
+                                        .current_view
+                                        .clone()
+                                        .or_else(|| self.views.first().map(|view| view.id.clone()));
                                 }
                             }
                         }
-                    });
+                    }
+                });
             });
     }
 
     fn sheet_sidebar(&mut self, ctx: &Context, sheet: Option<&SheetSummary>) {
+        let window_width = ctx.content_rect().width();
+        let width = chrome::inspector_width(window_width);
+        let wide = width >= 396.0;
+        let inset = if wide { 20 } else { 15 };
         egui::SidePanel::right("sheet-workbench-sidebar")
-            .exact_width(chrome::inspector_width(ctx.content_rect().width()))
+            .exact_width(width)
             .resizable(false)
             .frame(chrome::strip().fill(PANEL))
             .show(ctx, |ui| {
+                let show_labels =
+                    chrome::inspector_labels(window_width, self.imports.navigation.sidebar_labels);
                 let areas = [
-                    (Page::Sheet, self.t("Sheet", "图纸")),
-                    (Page::View, self.t("View", "视图")),
-                    (Page::Objects, self.t("Objects", "对象")),
+                    (Page::Sheet, "sheet_pages", self.t("Sheet", "图纸")),
+                    (Page::View, "sheet_views", self.t("View", "视图")),
+                    (Page::Objects, "sheet_items", self.t("Objects", "对象")),
                 ];
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    for (page, label) in areas {
-                        if sheet_tab(ui, label, self.sheets.page == page, 82.0).clicked() {
-                            self.sheets.page = page;
-                        }
+                let height = chrome::VIEW_STRIP_HEIGHT;
+                let icon_size = if show_labels {
+                    chrome::SIDEBAR_TAB_ICON
+                } else {
+                    chrome::SIDEBAR_TAB_LARGE_ICON
+                };
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let (_, strip) = ui.allocate_space(Vec2::new(ui.available_width(), height));
+                let more_width = 34.0;
+                let cell = (strip.width() - more_width) / areas.len() as f32;
+                for (index, (page, icon, label)) in areas.into_iter().enumerate() {
+                    let rect = Rect::from_min_size(
+                        strip.left_top() + Vec2::X * (index as f32 * cell),
+                        Vec2::new(cell, height),
+                    );
+                    let text = ui.painter().layout_no_wrap(
+                        label.to_owned(),
+                        FontId::proportional(14.0),
+                        INK,
+                    );
+                    let padding = (cell - icon_size - 8.0 - text.size().x) * 0.5;
+                    if chrome::sidebar_tab(
+                        ui,
+                        rect,
+                        ui.id().with(("sheet panel tab", index)),
+                        self.icons.image(icon, icon_size),
+                        label,
+                        self.sheets.page == page,
+                        show_labels.then_some(padding.max(4.0)),
+                    )
+                    .clicked()
+                    {
+                        self.sheets.page = page;
+                    }
+                }
+                let more_rect = Rect::from_min_size(
+                    strip.right_top() - Vec2::X * more_width,
+                    Vec2::new(more_width, height),
+                );
+                let more = ui
+                    .scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(more_rect)
+                            .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
+                        |ui| {
+                            self.icon_button(
+                                ui,
+                                "panel_options",
+                                self.t("Sheet options", "图纸选项"),
+                                true,
+                            )
+                        },
+                    )
+                    .inner;
+                chrome::menu(&more).show(|ui| {
+                    if chrome::menu_row(
+                        ui,
+                        self.t("New sheet", "新建图纸"),
+                        "",
+                        false,
+                        !self.busy && self.session.is_some(),
+                    )
+                    .clicked()
+                    {
+                        self.new_sheet(ctx);
+                        ui.close();
+                    }
+                    if chrome::menu_row(
+                        ui,
+                        self.t("Sheet set…", "图纸集…"),
+                        "",
+                        false,
+                        sheet.is_some(),
+                    )
+                    .clicked()
+                    {
+                        self.sheets.print_set = true;
+                        ui.close();
+                    }
+                    if chrome::menu_row(ui, self.t("Hide panel", "收起面板"), "", false, true)
+                        .clicked()
+                    {
+                        self.inspector_open = Some(false);
+                        ui.close();
                     }
                 });
-                ui.separator();
+                ui.painter().hline(
+                    strip.x_range(),
+                    strip.bottom() - 0.5,
+                    Stroke::new(1.0_f32, LINE),
+                );
                 let Some(sheet) = sheet else {
                     return;
                 };
                 egui::TopBottomPanel::bottom("sheet-export")
-                    .exact_height(61.0)
+                    .exact_height(78.0)
                     .show_separator_line(false)
-                    .frame(
-                        egui::Frame::new()
-                            .fill(PANEL)
-                            .inner_margin(egui::Margin::symmetric(12, 4)),
-                    )
+                    .frame(egui::Frame::new().fill(PANEL).inner_margin(egui::Margin {
+                        left: inset,
+                        right: inset - 6,
+                        ..egui::Margin::ZERO
+                    }))
                     .show_inside(ui, |ui| {
+                        let body = ui.max_rect();
+                        ui.painter().hline(
+                            body.x_range(),
+                            body.top() + 0.5,
+                            Stroke::new(1.0_f32, LINE),
+                        );
                         ui.horizontal_centered(|ui| {
-                            let size = Vec2::new((ui.available_width() - 47.0).max(110.0), 42.0);
+                            ui.spacing_mut().item_spacing.x = 12.0;
+                            let size = Vec2::new(ui.available_width() - 46.0, 43.0);
+                            let enabled = !self.busy && !self.sheets.exporting;
                             let pdf = ui.add_enabled(
-                                !self.busy
-                                    && !self.sheets.exporting
-                                    && self.sheet_can_export(sheet, Format::Pdf),
+                                enabled && self.sheet_can_export(sheet, Format::Pdf),
                                 egui::Button::new(
                                     RichText::new(self.t("Export PDF", "导出 PDF"))
+                                        .font(chrome::medium(17.0))
                                         .color(Color32::WHITE),
                                 )
                                 .fill(INK)
@@ -860,41 +1679,63 @@ impl Workbench {
                             let more = self.icon_button(
                                 ui,
                                 "panel_options",
-                                self.t("Other Formats", "其他格式"),
-                                !self.sheets.exporting,
+                                self.t("Export options", "导出选项"),
+                                enabled,
                             );
-                            chrome::menu(&more).show(|ui| {
-                                for (format, label) in [
-                                    (Format::Svg, self.t("Export Sheet SVG", "导出图纸 SVG")),
-                                    (
-                                        Format::Dxf,
-                                        self.t("Export Selected View DXF", "导出选中视图 DXF"),
-                                    ),
-                                ] {
-                                    if ui
-                                        .add_enabled(
-                                            self.sheet_can_export(sheet, format),
-                                            egui::Button::new(label),
-                                        )
-                                        .clicked()
-                                    {
-                                        ui.close();
-                                        self.export_sheet(ctx, format);
-                                    }
-                                }
-                            });
+                            chrome::menu(&more)
+                                .width(250.0)
+                                .show(|ui| self.sheet_export_menu(ui));
                         });
                     });
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    egui::Frame::new()
-                        .inner_margin(egui::Margin::same(15))
-                        .show(ui, |ui| match self.sheets.page {
-                            Page::Sheet => self.sheet_properties(ui, sheet),
-                            Page::View => self.sheet_view_properties(ui),
-                            Page::Objects => self.sheet_objects(ui, sheet),
-                        });
-                });
+                // Keep the scroll clip inside the body, away from the fixed PDF footer.
+                ui.visuals_mut().clip_rect_margin = 0.0;
+                egui::ScrollArea::vertical()
+                    .id_salt(("sheet-page", self.sheets.page as u8))
+                    .max_height((ui.available_height() - 8.0).max(1.0))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin::symmetric(inset, if wide { 14 } else { 8 }))
+                            .show(ui, |ui| {
+                                let size = if wide { 17.0 } else { 16.0 };
+                                let style = ui.style_mut();
+                                style.spacing.item_spacing = Vec2::new(8.0, 4.0);
+                                for role in [egui::TextStyle::Body, egui::TextStyle::Button] {
+                                    style.text_styles.insert(role, FontId::proportional(size));
+                                }
+                                style.text_styles.insert(
+                                    egui::TextStyle::Heading,
+                                    chrome::medium(if wide { 20.0 } else { 18.0 }),
+                                );
+                                match self.sheets.page {
+                                    Page::Sheet => self.sheet_properties(ui, sheet),
+                                    Page::View => self.sheet_view_properties(ui, sheet, wide),
+                                    Page::Objects => self.sheet_objects(ui, sheet),
+                                }
+                            });
+                    });
             });
+    }
+
+    pub(super) fn sheet_export_menu(&mut self, ui: &mut Ui) {
+        ui.set_min_width(232.0);
+        for (format, label) in [
+            (Format::Pdf, self.t("Export PDF", "导出 PDF")),
+            (Format::Svg, self.t("Export sheet SVG", "导出图纸 SVG")),
+            (
+                Format::Dxf,
+                self.t("Export selected view DXF", "导出选中视图 DXF"),
+            ),
+        ] {
+            let enabled = !self.busy
+                && !self.sheets.exporting
+                && self.sheets.current().is_some_and(|sheet| self.sheet_can_export(sheet, format));
+            if chrome::menu_row(ui, label, "", false, enabled).clicked() {
+                ui.close();
+                self.export_sheet(ui.ctx(), format);
+                break;
+            }
+        }
     }
 
     fn sheet_can_export(&self, sheet: &SheetSummary, format: Format) -> bool {
@@ -914,73 +1755,67 @@ impl Workbench {
     }
 
     fn sheet_properties(&mut self, ui: &mut Ui, sheet: &SheetSummary) {
-        ui.heading(self.t("Sheet Properties", "图纸属性"));
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(&sheet.name).strong());
-            if ui
-                .add_enabled(
-                    !self.busy,
-                    egui::Button::new(self.t("Rename…", "重命名…")).frame(false),
-                )
-                .clicked()
-            {
-                self.sheets.dialog = Some(Dialog::Name {
-                    text: sheet.name.clone(),
-                });
-            }
-        });
+        ui.heading(self.t("Sheet settings", "图纸设置"));
+        ui.add_space(8.0);
         let mut paper = sheet.paper.clone();
         let mut landscape = sheet.landscape;
         let mut margin = sheet.margin;
         let mut border = sheet.border;
         let mut margin_finished = false;
         ui.add_enabled_ui(!self.busy, |ui| {
-            egui::Grid::new("sheet-paper-form")
-                .spacing(Vec2::new(16.0, 9.0))
-                .show(ui, |ui| {
-                    ui.label(self.t("Paper", "纸张"));
-                    chrome::combo_box("paper-size")
-                        .selected_text(&paper)
-                        .show_ui(ui, |ui| {
-                            for choice in &sheet.paper_options {
-                                chrome::combo_option(ui, &mut paper, choice.clone(), choice);
-                            }
-                        });
-                    ui.end_row();
-                    ui.label(self.t("Orientation", "方向"));
-                    chrome::combo_box("paper-orientation")
-                        .selected_text(if landscape {
-                            self.t("Landscape", "横向")
-                        } else {
-                            self.t("Portrait", "纵向")
-                        })
-                        .show_ui(ui, |ui| {
+            sheet_form_style(ui);
+            super::inspector::field_row(ui, self.t("Name", "图名"), |ui| {
+                if ui
+                    .add_sized(
+                        [ui.available_width(), 32.0],
+                        egui::Button::new(&sheet.name).frame(false).truncate(),
+                    )
+                    .on_hover_text(format!("{} · {}", sheet.name, self.t("Rename…", "重命名…")))
+                    .clicked()
+                {
+                    self.sheets.dialog = Some(Dialog::Name {
+                        text: sheet.name.clone(),
+                    });
+                }
+            });
+            super::inspector::field_row(ui, self.t("Paper", "图幅"), |ui| {
+                chrome::combo_box("paper-size")
+                    .width(ui.available_width())
+                    .selected_text(&paper)
+                    .show_ui(ui, |ui| {
+                        for choice in &sheet.paper_options {
+                            chrome::combo_option(ui, &mut paper, choice.clone(), choice);
+                        }
+                    });
+            });
+            super::inspector::field_row(ui, self.t("Orientation", "方向"), |ui| {
+                chrome::combo_box("paper-orientation")
+                    .width(ui.available_width())
+                    .selected_text(self.sheet_orientation(landscape))
+                    .show_ui(ui, |ui| {
+                        for value in [true, false] {
                             chrome::combo_option(
                                 ui,
                                 &mut landscape,
-                                true,
-                                self.t("Landscape", "横向"),
+                                value,
+                                self.sheet_orientation(value),
                             );
-                            chrome::combo_option(
-                                ui,
-                                &mut landscape,
-                                false,
-                                self.t("Portrait", "纵向"),
-                            );
-                        });
-                    ui.end_row();
-                    ui.label(self.t("Margin", "页边距"));
-                    let response = ui.add(
+                        }
+                    });
+            });
+            super::inspector::field_row(ui, self.t("Margin", "页边距"), |ui| {
+                margin_finished = ui
+                    .add(
                         egui::DragValue::new(&mut margin)
                             .range(0.0..=60.0)
                             .suffix(" mm")
+                            .speed(0.1)
                             .update_while_editing(false),
-                    );
-                    margin_finished = response.changed();
-                    ui.end_row();
-                });
-            ui.checkbox(&mut border, self.t("Show Page Border", "显示图纸边框"));
+                    )
+                    .changed();
+            });
+            ui.add_space(8.0);
+            sheet_checkbox(ui, &mut border, self.t("Show page border", "显示图纸边框"));
         });
         if paper != sheet.paper
             || landscape != sheet.landscape
@@ -995,9 +1830,77 @@ impl Workbench {
         }
     }
 
-    fn sheet_view_properties(&mut self, ui: &mut Ui) {
-        ui.heading(self.t("View Properties", "视图属性"));
-        ui.add_space(10.0);
+    fn sheet_orientation(&self, landscape: bool) -> &'static str {
+        if landscape {
+            self.t("Landscape", "横向")
+        } else {
+            self.t("Portrait", "纵向")
+        }
+    }
+
+    fn sheet_summary(&mut self, ui: &mut Ui, sheet: &SheetSummary, wide: bool) {
+        ui.add_space(if wide { 16.0 } else { 10.0 });
+        ui.separator();
+        ui.add_space(if wide { 9.0 } else { 6.0 });
+        let mut paper = (sheet.paper.clone(), sheet.landscape);
+        let id = ui.make_persistent_id(("sheet-summary", wide));
+        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, wide)
+            .show_header(ui, |ui| {
+                ui.heading(self.t("Sheet", "图纸"));
+            })
+            .body_unindented(|ui| {
+                if wide {
+                    ui.add_space(15.0);
+                }
+                sheet_form_style(ui);
+                super::inspector::field_row(ui, self.t("Number", "图号"), |ui| {
+                    let (number, _) = sheet.number_and_title();
+                    ui.add_space(8.0);
+                    ui.add(
+                        egui::Label::new(if number.is_empty() { "—" } else { number }).truncate(),
+                    )
+                    .on_hover_text(&sheet.name);
+                });
+                super::inspector::field_row(ui, self.t("Paper", "图幅"), |ui| {
+                    ui.add_enabled_ui(!self.busy, |ui| {
+                        chrome::combo_box("paper-size-orientation")
+                            .width(ui.available_width())
+                            .selected_text(format!(
+                                "{}   {}",
+                                paper.0,
+                                self.sheet_orientation(paper.1)
+                            ))
+                            .show_ui(ui, |ui| {
+                                for size in &sheet.paper_options {
+                                    for landscape in [true, false] {
+                                        let label = format!(
+                                            "{size}   {}",
+                                            self.sheet_orientation(landscape)
+                                        );
+                                        chrome::combo_option(
+                                            ui,
+                                            &mut paper,
+                                            (size.clone(), landscape),
+                                            label,
+                                        );
+                                    }
+                                }
+                            });
+                    });
+                });
+            });
+        if paper.0 != sheet.paper || paper.1 != sheet.landscape {
+            self.sheet_edit(
+                ui.ctx(),
+                "sheet_settings",
+                json!({"paper":paper.0, "landscape":paper.1}),
+            );
+        }
+    }
+
+    fn sheet_view_properties(&mut self, ui: &mut Ui, sheet: &SheetSummary, wide: bool) {
+        ui.heading(self.t("View properties", "视图属性"));
+        ui.add_space(if wide { 23.0 } else { 11.0 });
         let selected = self
             .sheets
             .selected()
@@ -1011,6 +1914,7 @@ impl Workbench {
             let mut source = self.sheets.source.clone();
             self.sheet_scene_choice(ui, "place-view-source", &mut source, "");
             self.sheets.source = source;
+            self.sheet_summary(ui, sheet, wide);
             return;
         }
         let Some(item) = selected else {
@@ -1018,6 +1922,7 @@ impl Workbench {
                 RichText::new(self.t("Select a view on this sheet.", "选择图纸中的视图。"))
                     .color(MUTED),
             );
+            self.sheet_summary(ui, sheet, wide);
             return;
         };
         let mut changes = json!({"item":item.id});
@@ -1030,87 +1935,92 @@ impl Workbench {
         let mut vector = false;
         let mut custom = false;
         ui.add_enabled_ui(!self.busy && !item.locked, |ui| {
-            egui::Grid::new("sheet-view-form")
-                .spacing(Vec2::new(13.0, 10.0))
-                .show(ui, |ui| {
-                    ui.label(self.t("Source", "来源"));
-                    self.sheet_scene_choice(
-                        ui,
-                        "edit-view-source",
-                        &mut source,
-                        &item.source_label,
-                    );
-                    ui.end_row();
-                    ui.label(self.t("Scale", "比例"));
-                    ui.add_enabled_ui(!item.perspective, |ui| {
-                        chrome::combo_box("sheet-view-scale")
-                            .selected_text(&item.scale_label)
-                            .show_ui(ui, |ui| {
-                                if let Some(sheet) = self.sheets.current() {
-                                    for (n, label) in &sheet.scales {
-                                        chrome::combo_option(ui, &mut scale, *n, label);
-                                    }
-                                }
-                                if ui.button(self.t("Custom Scale…", "自定义比例…")).clicked()
-                                {
-                                    custom = true;
-                                    ui.close();
-                                }
-                            });
-                    });
-                    ui.end_row();
-                    ui.label(self.t("Lines", "线型"));
-                    chrome::combo_box("sheet-view-lines")
-                        .selected_text(if colours {
-                            self.t("By Layer", "按图层")
-                        } else {
-                            self.t("Monochrome", "黑白")
-                        })
+            sheet_form_style(ui);
+            super::inspector::field_row(ui, self.t("Source", "来源"), |ui| {
+                self.sheet_scene_choice(ui, "edit-view-source", &mut source, &item.source_label);
+            });
+            super::inspector::field_row(ui, self.t("Scale", "比例"), |ui| {
+                ui.add_enabled_ui(!item.perspective, |ui| {
+                    chrome::combo_box("sheet-view-scale")
+                        .width(ui.available_width())
+                        .selected_text(&item.scale_label)
                         .show_ui(ui, |ui| {
-                            chrome::combo_option(
+                            for (n, label) in &sheet.scales {
+                                chrome::combo_option(ui, &mut scale, *n, label);
+                            }
+                            if chrome::menu_row(
                                 ui,
-                                &mut colours,
+                                self.t("Custom scale…", "自定义比例…"),
+                                "",
                                 false,
-                                self.t("Monochrome", "黑白"),
-                            );
-                            chrome::combo_option(
-                                ui,
-                                &mut colours,
                                 true,
-                                self.t("By Layer", "按图层"),
-                            );
+                            )
+                            .clicked()
+                            {
+                                custom = true;
+                                ui.close();
+                            }
                         });
-                    ui.end_row();
-                    ui.label(self.t("Rotation", "旋转"));
-                    ui.add(
-                        egui::DragValue::new(&mut rotation)
-                            .range(-360.0..=360.0)
-                            .suffix("°")
-                            .update_while_editing(false),
-                    );
-                    ui.end_row();
-                    ui.label(self.t("Position", "位置"));
-                    ui.horizontal(|ui| {
-                        let size = self
-                            .sheets
-                            .current()
-                            .map_or([420.0, 297.0], |sheet| sheet.size);
-                        for axis in 0..2 {
-                            ui.add(
-                                egui::DragValue::new(&mut origin[axis])
-                                    .range(0.0..=size[axis])
-                                    .prefix(if axis == 0 { "X " } else { "Y " })
-                                    .suffix(" mm")
-                                    .update_while_editing(false),
-                            );
-                        }
-                    });
-                    ui.end_row();
                 });
-            ui.checkbox(
+            });
+            super::inspector::field_row(ui, self.t("Lines", "线型"), |ui| {
+                let mono = self.t("Monochrome", "黑白");
+                let by_layer = self.t("By layer", "按图层");
+                chrome::combo_box("sheet-view-lines")
+                    .width(ui.available_width())
+                    .selected_text(if colours { by_layer } else { mono })
+                    .show_ui(ui, |ui| {
+                        chrome::combo_option(ui, &mut colours, false, mono);
+                        chrome::combo_option(ui, &mut colours, true, by_layer);
+                    });
+            });
+            super::inspector::field_row(ui, self.t("Rotation", "旋转"), |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut rotation)
+                        .range(-360.0..=360.0)
+                        .suffix("°")
+                        .update_while_editing(false),
+                );
+            });
+            let narrow = chrome::narrow_workspace(ui.ctx().content_rect().width());
+            let mut position_fields = |ui: &mut Ui| {
+                for (axis, label) in [
+                    self.t("Position X", "水平位置"),
+                    self.t("Position Y", "垂直位置"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    super::inspector::field_row(ui, label, |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut origin[axis])
+                                .range(0.0..=sheet.size[axis])
+                                .clamp_existing_to_range(false)
+                                .speed(0.1)
+                                .suffix(" mm")
+                                .update_while_editing(false),
+                        );
+                    });
+                }
+            };
+            if !narrow {
+                position_fields(ui);
+            }
+            ui.add_space(10.0);
+            sheet_checkbox(
+                ui,
                 &mut annotations,
-                self.t("Show Model Annotations", "显示模型标注"),
+                self.t("Show model annotations", "显示模型标注"),
             );
+            if narrow {
+                ui.add_space(6.0);
+                ui.separator();
+                egui::CollapsingHeader::new(
+                    RichText::new(self.t("Position", "位置")).font(chrome::medium(18.0)),
+                )
+                .id_salt("sheet-view-position")
+                .show_unindented(ui, position_fields);
+            }
             if item.problem.as_deref() == Some("raster") {
                 vector = ui
                     .button(self.t("Convert to Parallel Vector", "转换为平行矢量"))
@@ -1149,19 +2059,7 @@ impl Workbench {
         if changes.as_object().is_some_and(|obj| obj.len() > 1) {
             self.sheet_edit(ui.ctx(), "sheet_edit_item", changes);
         }
-        if let Some(sheet) = self.sheets.current() {
-            ui.separator();
-            ui.label(format!(
-                "{}   {} {}",
-                self.t("Sheet", "图纸"),
-                sheet.paper,
-                if sheet.landscape {
-                    self.t("Landscape", "横向")
-                } else {
-                    self.t("Portrait", "纵向")
-                }
-            ));
-        }
+        self.sheet_summary(ui, sheet, wide);
     }
 
     fn sheet_scene_choice(
@@ -1186,7 +2084,7 @@ impl Workbench {
         chrome::combo_box(id)
             .selected_text(current)
             .truncate()
-            .width(165.0)
+            .width(ui.available_width())
             .show_ui(ui, |ui| {
                 for view in &self.views {
                     chrome::combo_option(ui, source, Some(view.id.clone()), &view.name);
@@ -1211,7 +2109,8 @@ impl Workbench {
                             _ => self.t("Sheet Object", "图纸对象"),
                         }
                     };
-                    if sheet_tab(ui, text, selected, (ui.available_width() - 70.0).max(75.0))
+                    ui.spacing_mut().button_padding.x = 4.0;
+                    if sheet_object_row(ui, text, selected, (ui.available_width() - 84.0).max(75.0))
                         .clicked()
                     {
                         self.sheets.selected = Some(item.id.clone());
@@ -1269,9 +2168,20 @@ impl Workbench {
         {
             self.sheets.dialog = Some(Dialog::EditText {
                 item: item.id,
-                automatic: item.kind == "dimension",
+                automatic: item.kind == "dimension" && item.text.is_empty(),
+                measured: (item.kind == "dimension").then_some(item.measured),
                 text: item.text,
+                style: (item.kind == "text").then(|| item.text_style.unwrap_or_default()),
             });
+        }
+        if let Some(item) = self.sheets.selected()
+            .filter(|item| item.kind == "dimension" && !item.hidden && !item.locked)
+            .cloned()
+            && ui.add_enabled(!self.busy, egui::Button::new(self.t("Continue Baseline", "继续基线标注"))).clicked()
+        {
+            self.sheets.tool(Tool::Baseline);
+            self.sheets.first_point = Some((item.id, item.origin));
+            self.sheets.notice = Some(self.t("Click the next dimension point. Esc cancels.", "单击下一个标注点，Esc 取消。").into());
         }
         let removable = self.sheet_item_deletable();
         if ui
@@ -1290,7 +2200,7 @@ impl Workbench {
             ui.available_size().max(Vec2::splat(1.0)),
             Sense::click_and_drag(),
         );
-        let body = canvas.shrink(29.0);
+        let body = canvas.shrink(if canvas.width() > 820.0 { 28.0 } else { 16.0 });
         let mm = Vec2::new(sheet.size[0], sheet.size[1]);
         let fit = (body.width() / mm.x).min(body.height() / mm.y).max(0.05);
         let page_scale = fit * self.sheets.zoom;
@@ -1303,9 +2213,15 @@ impl Workbench {
             Color32::from_black_alpha(28),
         );
         painter.rect_filled(page, 0, Color32::WHITE);
-        let drew_preview = if let Some((key, texture)) = &self.sheets.preview
+        let drew_preview = if let Some((key, preview)) = &self.sheets.preview
             && key.1 == sheet.id
         {
+            let paper_pixels = page.width() * ui.ctx().pixels_per_point();
+            let texture = if paper_pixels < preview.full.size_vec2().x * 0.38 {
+                &preview.compact
+            } else {
+                &preview.full
+            };
             painter.image(
                 texture.id(),
                 page,
@@ -1360,6 +2276,32 @@ impl Workbench {
             let rect = item_rect(item, page, page_scale);
             selection_outline(&painter, rect, item.kind == "frame" && !item.locked);
         }
+        match self.sheets.dialog.as_ref() {
+            Some(Dialog::Text { point, text, style }) => {
+                let rect = Rect::from_min_size(
+                    page.min + egui::vec2(point[0], point[1]) * page_scale,
+                    egui::vec2(80.0, 8.0) * page_scale,
+                );
+                sheet_text_preview(&painter, rect, page_scale, text, style);
+            }
+            Some(Dialog::EditText {
+                item,
+                text,
+                style: Some(style),
+                ..
+            }) => {
+                if let Some(item) = sheet.items.iter().find(|row| row.id == *item) {
+                    sheet_text_preview(
+                        &painter,
+                        item_rect(item, page, page_scale),
+                        page_scale,
+                        text,
+                        style,
+                    );
+                }
+            }
+            _ => {}
+        }
         if let Some((_, start)) = self.sheets.first_point.as_ref() {
             let from = page.left_top() + egui::vec2(start[0], start[1]) * page_scale;
             if let Some(to) = response.hover_pos() {
@@ -1384,11 +2326,22 @@ impl Workbench {
             }
         }
         if self.sheets.tool == Tool::Pan || response.dragged_by(egui::PointerButton::Middle) {
+            if response.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            } else if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            }
             self.sheets.pan += response.drag_delta();
             return;
         }
         if self.sheets.tool == Tool::Select {
             self.sheet_drag(ui, &response, sheet, page, page_scale, &painter);
+        } else if response.hovered() || response.dragged() {
+            ui.ctx().set_cursor_icon(match self.sheets.tool {
+                Tool::Zoom if ui.input(|i| i.modifiers.shift) => egui::CursorIcon::ZoomOut,
+                Tool::Zoom => egui::CursorIcon::ZoomIn,
+                _ => egui::CursorIcon::Crosshair,
+            });
         }
         let Some(click) = response
             .interact_pointer_pos()
@@ -1445,10 +2398,18 @@ impl Workbench {
                     );
                 }
             }
+            Tool::Baseline => {
+                if let Some((item, _)) = self.sheets.first_point.take() {
+                    self.sheets.new_item = true;
+                    self.sheets.tool(Tool::Select);
+                    self.sheet_edit(ui.ctx(), "sheet_add_baseline", json!({"item":item,"point":point}));
+                }
+            }
             Tool::Text => {
                 self.sheets.dialog = Some(Dialog::Text {
                     point,
                     text: String::new(),
+                    style: TextStyle::default(),
                 })
             }
             Tool::Zoom => {
@@ -1469,46 +2430,22 @@ impl Workbench {
         scale: f32,
         painter: &egui::Painter,
     ) {
-        if response.drag_started_by(egui::PointerButton::Primary) {
-            let press = ui.input(|input| input.pointer.press_origin());
-            if let Some(press) = press {
-                let handle = self
-                    .sheets
-                    .selected()
-                    .filter(|item| item.kind == "frame" && !item.hidden && !item.locked)
-                    .and_then(|item| {
-                        let rect = item_rect(item, page, scale);
-                        corners(rect)
-                            .into_iter()
-                            .find(|(_, position)| press.distance(*position) <= 8.0)
-                            .map(|(corner, _)| (item.clone(), Some(corner)))
-                    });
-                let hit = handle.or_else(|| {
-                    sheet
-                        .items
-                        .iter()
-                        .rev()
-                        .find(|item| {
-                            !item.hidden
-                                && !item.locked
-                                && item_rect(item, page, scale).contains(press)
-                        })
-                        .cloned()
-                        .map(|item| (item, None))
-                });
-                if let Some((item, corner)) = hit {
-                    self.sheets.selected = Some(item.id.clone());
-                    self.sheets.drag = Some(Drag {
-                        item,
-                        start: press,
-                        corner,
-                    });
-                }
-            }
+        let hit = |point| sheet_drag_target(sheet, self.sheets.selected.as_deref(), page, scale, point);
+        if response.drag_started_by(egui::PointerButton::Primary)
+            && let Some(press) = ui.input(|input| input.pointer.press_origin())
+            && let Some((item, corner)) = hit(press)
+        {
+            self.sheets.selected = Some(item.id.clone());
+            self.sheets.drag = Some(Drag { item: item.clone(), start: press, corner });
+        } else if self.sheets.drag.is_none()
+            && let Some((_, corner)) = response.hover_pos().and_then(hit)
+        {
+            ui.ctx().set_cursor_icon(sheet_drag_cursor(corner));
         }
         let Some(drag) = &self.sheets.drag else {
             return;
         };
+        ui.ctx().set_cursor_icon(sheet_drag_cursor(drag.corner));
         let mouse = response
             .interact_pointer_pos()
             .or_else(|| ui.input(|i| i.pointer.latest_pos()));
@@ -1540,54 +2477,95 @@ impl Workbench {
         let Some(mut dialog) = self.sheets.dialog.take() else {
             return;
         };
-        let (title, placeholder, multiline, allow_empty, text) = match &mut dialog {
-            Dialog::Text { text, .. } => (
+        let (title, placeholder, multiline, text, style, dimension) = match &mut dialog {
+            Dialog::Text { text, style, .. } => (
                 self.t("Sheet Text", "图纸文字"),
                 self.t("Enter text…", "输入文字…"),
                 true,
-                false,
                 text,
+                Some(style),
+                None,
             ),
             Dialog::EditText {
-                automatic, text, ..
-            } => (
-                self.t("Edit Sheet Text", "编辑图纸文字"),
-                if *automatic {
-                    self.t("Automatic distance", "自动显示距离")
-                } else {
-                    self.t("Enter text…", "输入文字…")
-                },
-                true,
-                *automatic,
+                automatic,
                 text,
+                style,
+                measured,
+                ..
+            } => (
+                if measured.is_some() {
+                    self.t("Dimension text", "尺寸文字")
+                } else {
+                    self.t("Edit Sheet Text", "编辑图纸文字")
+                },
+                self.t("Enter text…", "输入文字…"),
+                true,
+                text,
+                style.as_mut(),
+                measured.as_deref().map(|value| (automatic, value)),
             ),
             Dialog::Scale { text, .. } => (
                 self.t("Custom View Scale", "自定义视图比例"),
                 "1:50",
                 false,
+                text,
+                None,
+                None,
+            ),
+            Dialog::Name { text } => (
+                self.t("Rename Sheet", "重命名图纸"),
+                "",
                 false,
                 text,
+                None,
+                None,
             ),
-            Dialog::Name { text } => (self.t("Rename Sheet", "重命名图纸"), "", false, false, text),
         };
         let mut add = false;
         let mut cancel = false;
         let modal = chrome::modal(ctx, "sheet-text", |ui| {
             ui.set_width(chrome::dialog_width(ctx, 396.0));
             chrome::dialog_title(ui, title);
-            let input = if multiline {
-                egui::TextEdit::multiline(text).desired_rows(3)
+            let mut automatic = false;
+            if let Some((setting, value)) = dimension {
+                ui.checkbox(
+                    setting,
+                    self.t("Automatically display measured value", "自动显示测量值"),
+                );
+                if *setting {
+                    ui.label(RichText::new(value).color(MUTED));
+                    automatic = true;
+                }
+            }
+            let shortcut = if multiline && !automatic {
+                let response = chrome::multiline_text(ui, text, placeholder);
+                response.has_focus() && chrome::apply_multiline(ctx)
+            } else if !multiline {
+                ui.add(chrome::dialog_input(
+                    egui::TextEdit::singleline(text).hint_text(placeholder),
+                ));
+                false
             } else {
-                egui::TextEdit::singleline(text)
+                false
             };
-            ui.add(chrome::dialog_input(input.hint_text(placeholder)));
+            if let Some(style) = style {
+                text_style_fields(ui, style, self.chinese);
+            }
+            if multiline && !automatic {
+                ui.label(
+                    RichText::new(self.t(
+                        "Enter for a new line · Ctrl+Enter to apply",
+                        "Enter 换行 · Ctrl+Enter 应用",
+                    ))
+                    .color(MUTED),
+                );
+            }
             chrome::dialog_actions(ui, |ui| {
-                add = ui
-                    .add_enabled(
-                        allow_empty || !text.trim().is_empty(),
-                        chrome::dialog_primary(self.t("Apply", "应用")),
-                    )
-                    .clicked();
+                let valid = automatic || !text.trim().is_empty();
+                add = (shortcut && valid)
+                    || ui
+                        .add_enabled(valid, chrome::dialog_primary(self.t("Apply", "应用")))
+                        .clicked();
                 cancel = ui
                     .add(chrome::dialog_secondary(self.t("Cancel", "取消")))
                     .clicked();
@@ -1595,16 +2573,29 @@ impl Workbench {
         });
         if add {
             match dialog {
-                Dialog::Text { point, text } => {
+                Dialog::Text { point, text, style } => {
                     self.sheets.new_item = true;
                     self.sheets.tool(Tool::Select);
-                    self.sheet_edit(ctx, "sheet_add_text", json!({"text":text,"point":point}));
+                    self.sheet_edit(
+                        ctx,
+                        "sheet_add_text",
+                        json!({"text":text,"point":point,"text_style":style}),
+                    );
                 }
-                Dialog::EditText { item, text, .. } => self.sheet_edit(
-                    ctx,
-                    "sheet_edit_item",
-                    json!({"item":item,"text":text.trim()}),
-                ),
+                Dialog::EditText {
+                    item,
+                    text,
+                    automatic,
+                    style,
+                    ..
+                } => {
+                    let mut fields =
+                        json!({"item":item,"text":if automatic { "" } else { text.trim() }});
+                    if let Some(style) = style {
+                        fields["text_style"] = json!(style);
+                    }
+                    self.sheet_edit(ctx, "sheet_edit_item", fields);
+                }
                 Dialog::Scale { item, text } => self.sheet_edit(
                     ctx,
                     "sheet_edit_item",
@@ -1620,33 +2611,182 @@ impl Workbench {
     }
 }
 
-fn sheet_tab(ui: &mut Ui, label: &str, selected: bool, width: f32) -> egui::Response {
-    let response = ui.add(
-        egui::Button::new("")
-            .min_size(Vec2::new(width, 36.0))
-            .frame(false),
+fn text_style_fields(ui: &mut Ui, style: &mut TextStyle, chinese: bool) {
+    let t = |en, zh| if chinese { zh } else { en };
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.label(t("Font", "字体"));
+            let label = if style.family == "Source Han Sans SC" {
+                t("Source Han Sans", "思源黑体")
+            } else {
+                &style.family
+            }
+            .to_owned();
+            chrome::combo_box("sheet-text-font")
+                .width((ui.available_width() - 99.0).max(85.0))
+                .selected_text(label)
+                .show_ui(ui, |ui| {
+                    for (family, name) in [
+                        ("Source Han Sans SC", t("Source Han Sans", "思源黑体")),
+                        ("Sans Serif", t("Sans Serif", "无衬线")),
+                        ("Serif", t("Serif", "衬线")),
+                        ("Monospace", t("Monospace", "等宽")),
+                    ] {
+                        chrome::combo_option(ui, &mut style.family, family.to_owned(), name);
+                    }
+                });
+        });
+        ui.vertical(|ui| {
+            ui.label(t("Size", "字号"));
+            ui.add(
+                egui::DragValue::new(&mut style.size_pt)
+                    .range(4.0..=180.0)
+                    .suffix(" pt"),
+            );
+        });
+    });
+    ui.horizontal_wrapped(|ui| {
+        for (label, name, value) in [
+            ("B", t("Bold", "粗体"), &mut style.bold),
+            ("I", t("Italic", "斜体"), &mut style.italic),
+            ("U", t("Underline", "下划线"), &mut style.underline),
+        ] {
+            if chrome::state_button(ui, label, *value)
+                .on_hover_text(name)
+                .clicked()
+            {
+                *value = !*value;
+            }
+        }
+        ui.separator();
+        for (key, label, name) in [
+            ("left", "≡", t("Left", "左对齐")),
+            ("center", "↔", t("Center", "居中")),
+            ("right", "☰", t("Right", "右对齐")),
+        ] {
+            if ui
+                .push_id(key, |ui| {
+                    chrome::state_button(ui, label, style.align == key)
+                        .on_hover_text(name)
+                        .clicked()
+                })
+                .inner
+            {
+                style.align = key.to_owned();
+            }
+        }
+    });
+    let mut rgb = chrome::parse_color_hex(&style.color).unwrap_or([38, 35, 31]);
+    super::inspector::field_row(ui, t("Text color", "文字颜色"), |ui| {
+        if chrome::color_edit(ui, &mut rgb, None, t("Text color", "文字颜色"), chinese).changed()
+        {
+            style.color = chrome::color_hex(rgb);
+        }
+    });
+}
+
+fn sheet_text_preview(
+    painter: &egui::Painter,
+    rect: Rect,
+    scale: f32,
+    text: &str,
+    style: &TextStyle,
+) {
+    if text.trim().is_empty() {
+        return;
+    }
+    let [r, g, b] = chrome::parse_color_hex(&style.color).unwrap_or([38, 35, 31]);
+    let color = Color32::from_rgb(r, g, b);
+    let font = if style.bold {
+        chrome::document_bold_family()
+    } else if style.family == "Monospace" {
+        egui::FontFamily::Monospace
+    } else {
+        egui::FontFamily::Proportional
+    };
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = rect.width();
+    job.halign = match style.align.as_str() {
+        "center" => Align::Center,
+        "right" => Align::Max,
+        _ => Align::Min,
+    };
+    job.append(
+        text,
+        0.0,
+        egui::TextFormat {
+            font_id: FontId::new((style.size_pt * 25.4 / 72.0 * scale).max(6.0), font),
+            color,
+            italics: style.italic,
+            underline: if style.underline {
+                Stroke::new(1.0_f32, color)
+            } else {
+                Stroke::NONE
+            },
+            ..Default::default()
+        },
+    );
+    let galley = painter.layout_job(job);
+    let x = match style.align.as_str() {
+        "center" => rect.center().x,
+        "right" => rect.right(),
+        _ => rect.left(),
+    };
+    let box_rect = Rect::from_min_size(
+        rect.min,
+        Vec2::new(rect.width(), galley.size().y.max(rect.height())),
+    );
+    painter.rect_filled(box_rect, 0.0, Color32::WHITE);
+    painter.galley(egui::pos2(x, rect.top()), galley, color);
+    selection_outline(painter, box_rect, true);
+}
+
+fn sheet_check_style(ui: &mut Ui, checked: bool) {
+    ui.spacing_mut().icon_width = 15.0;
+    ui.spacing_mut().icon_width_inner = 9.0;
+    let field = &mut ui.visuals_mut().widgets.inactive;
+    field.corner_radius = 0.into();
+    field.bg_fill = if checked { INK } else { PAPER };
+    field.bg_stroke = Stroke::new(1.0_f32, if checked { INK } else { MUTED });
+    field.fg_stroke = Stroke::new(1.5_f32, Color32::WHITE);
+}
+
+fn sheet_checkbox(ui: &mut Ui, value: &mut bool, label: &str) {
+    ui.scope(|ui| {
+        sheet_check_style(ui, *value);
+        ui.checkbox(value, RichText::new(label).color(INK));
+    });
+}
+
+fn sheet_form_style(ui: &mut Ui) {
+    let wide = ui.available_width() > 300.0;
+    let style = ui.style_mut();
+    style.spacing.item_spacing = if wide {
+        Vec2::new(15.0, 9.0)
+    } else {
+        Vec2::new(4.0, 3.0)
+    };
+    style.spacing.button_padding.x = 8.0;
+    style.spacing.icon_spacing = 10.0;
+    style.drag_value_text_style = egui::TextStyle::Body;
+    let field = &mut style.visuals.widgets.inactive;
+    field.weak_bg_fill = PANEL;
+    field.bg_fill = PANEL;
+    field.bg_stroke = Stroke::NONE;
+}
+
+fn sheet_object_row(ui: &mut Ui, label: &str, selected: bool, width: f32) -> egui::Response {
+    let bg = ui.painter().add(egui::Shape::Noop);
+    let response = ui.add_sized(
+        [width, 36.0],
+        egui::Button::new(label).frame(false).truncate(),
     );
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
     });
-    if selected {
-        chrome::accent(ui.painter(), response.rect);
-    } else if response.hovered() || response.has_focus() {
-        ui.painter().rect_filled(response.rect, 0, LINE);
-    } else {
-        ui.painter().rect_stroke(
-            response.rect,
-            2,
-            Stroke::new(1.0_f32, LINE),
-            egui::StrokeKind::Inside,
-        );
-    }
-    ui.painter().with_clip_rect(response.rect.shrink(4.0)).text(
-        response.rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(15.0),
-        INK,
+    ui.painter().set(
+        bg,
+        chrome::control_background(&response, response.rect, selected),
     );
     response.on_hover_text(label)
 }
@@ -1662,6 +2802,32 @@ fn item_rect(item: &SheetItem, page: Rect, scale: f32) -> Rect {
 fn page_point(point: Pos2, page: Rect, scale: f32, size: [f32; 2]) -> [f32; 2] {
     let mm = (point - page.min) / scale;
     [mm.x.clamp(0.0, size[0]), mm.y.clamp(0.0, size[1])]
+}
+
+fn sheet_drag_cursor(corner: Option<[bool; 2]>) -> egui::CursorIcon {
+    match corner {
+        Some([x, y]) if x == y => egui::CursorIcon::ResizeNwSe,
+        Some(_) => egui::CursorIcon::ResizeNeSw,
+        None => egui::CursorIcon::Move,
+    }
+}
+
+// Share the exact hit region for hover and press. A selected corner can
+// extend beyond the frame and has priority over overlapping sheet items.
+fn sheet_drag_target<'a>(
+    sheet: &'a SheetSummary, selected: Option<&str>, page: Rect, scale: f32, point: Pos2,
+) -> Option<(&'a SheetItem, Option<[bool; 2]>)> {
+    if let Some(id) = selected
+        && let Some(item) = sheet.items.iter().find(|i| i.id == id && !i.hidden && !i.locked && i.kind == "frame")
+        && let Some((corner, _)) = corners(item_rect(item, page, scale))
+            .into_iter()
+            .find(|(_, p)| point.distance(*p) <= 8.0)
+    {
+        return Some((item, Some(corner)));
+    }
+    sheet.items.iter().rev()
+        .find(|i| !i.hidden && !i.locked && item_rect(i, page, scale).contains(point))
+        .map(|item| (item, None))
 }
 
 fn corners(rect: Rect) -> [([bool; 2], Pos2); 4] {
@@ -1721,9 +2887,79 @@ fn dragged_rect(drag: &Drag, mouse: Pos2, page: Rect, scale: f32) -> Rect {
     }
 }
 
+// A page is mostly paper. Sampling just one pixel per texel loses thin drawing
+// lines. Preserve the darkest sample in each block when shrinking the page.
+fn sheet_thumbnail([width, height]: [usize; 2], rgba: &[u8], limit: [usize; 2]) -> egui::ColorImage {
+    let block = width.div_ceil(limit[0]).max(height.div_ceil(limit[1])).max(1);
+    let size = [width.div_ceil(block), height.div_ceil(block)];
+    let mut image = egui::ColorImage::filled(size, Color32::WHITE);
+    for (y, row) in rgba.chunks_exact(width * 4).enumerate() {
+        let offset = y / block * size[0];
+        for (x, span) in row.chunks(block * 4).enumerate() {
+            let pixel = &mut image.pixels[offset + x];
+            let mut minimum = u16::from(pixel.r()) + u16::from(pixel.g()) + u16::from(pixel.b());
+            for color in span.chunks_exact(4) {
+                let value = u16::from(color[0]) + u16::from(color[1]) + u16::from(color[2]);
+                if color[3] != 0 && value < minimum {
+                    *pixel = Color32::from_rgb(color[0], color[1], color[2]);
+                    minimum = value;
+                }
+            }
+        }
+    }
+    image
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Sheets;
+    use super::{SheetSummary, Sheets};
+
+    #[test]
+    fn sheet_thumbnail_preserves_single_pixel_lines() {
+        let mut rgba = vec![255; 420 * 297 * 4];
+        for row in rgba.chunks_exact_mut(420 * 4) {
+            row[12..15].fill(0);
+        }
+        let image = super::sheet_thumbnail([420, 297], &rgba, [172, 136]);
+        assert_eq!(image.size, [140, 99]);
+        assert!(image.pixels.chunks_exact(140).all(|row| row[1] == super::Color32::BLACK && row[0] == super::Color32::WHITE));
+    }
+
+    #[test]
+    fn sheet_tabs_use_title_block_numbers_without_duplicating_legacy_names() {
+        let mut sheet: SheetSummary = serde_json::from_value(serde_json::json!({
+            "id": "a", "name": "A-01", "paper": "A3", "landscape": true,
+            "margin": 10.0, "size": [420, 297], "border": true,
+            "items": [], "paper_options": ["A3"], "scales": []
+        }))
+        .unwrap();
+        assert_eq!(sheet.number_and_title(), ("A-01", ""));
+        assert_eq!(sheet.tab_label(), "A-01");
+        sheet.name = "A-01 平面与立面".into();
+        assert_eq!(sheet.number_and_title(), ("A-01", "平面与立面"));
+        sheet.number = Some("A-01".into());
+        assert_eq!(sheet.tab_label(), "A-01   平面与立面");
+        sheet.name = "Ground floor".into();
+        assert_eq!(sheet.tab_label(), "A-01   Ground floor");
+        sheet.number = Some(String::new());
+        assert_eq!(sheet.number_and_title(), ("", "Ground floor"));
+        assert_eq!(sheet.tab_label(), "Ground floor");
+    }
+
+    #[test]
+    fn save_as_expires_title_block_previews_only_when_the_name_changes() {
+        let mut sheets = Sheets::default();
+        let key = (sheets.revision, String::from("sheet-1"), false);
+        sheets.requested = Some(key.clone());
+        sheets.set_previews.insert(key.1.clone(), None);
+        sheets.document_saved("A.fm", "A.fm");
+        assert_eq!(sheets.requested.as_ref(), Some(&key));
+        assert!(!sheets.set_previews.is_empty());
+        sheets.document_saved("A.fm", "B.fm");
+        assert_ne!(sheets.revision, key.0);
+        assert!(sheets.requested.is_none());
+        assert!(sheets.set_previews.is_empty());
+    }
 
     #[test]
     fn model_change_while_sheet_is_closed_expires_its_preview_request() {

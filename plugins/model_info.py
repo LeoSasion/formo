@@ -11,9 +11,8 @@ with the rest of the application because they come from the same sources:
 
 - geometry reads ``scene.loose_mesh`` (NOT ``scene.mesh``, which is swapped
   while a group is open for editing — reading it would double-count);
-- materials mirror the Paint tray's idiom: ``attrs["color"]`` (floats 0–1)
-  and ``attrs["texture"]`` on each face — FORMO · 方墨 has no material
-  registry to query;
+- materials use the face's paint or the nearest painted container, with
+  registry names preserved and areas measured in the placement's frame;
 - BIM objects come from :func:`core.bim.collect_objects`, the same call
   behind the BIM tray and the IFC export, so a six-face wall with one tag
   is ONE ``IfcWall`` here too — with its area and (when the face set is
@@ -31,7 +30,7 @@ import io
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QVector3D
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -115,19 +114,21 @@ def _collect_stats(scene) -> dict:
     # Instances share their prototype mesh; counting it once per instance is
     # deliberate — these are render/entity counts, the way modellers usually
     # report them, not a dedup of prototypes.
-    from core.group import iter_placements
-    placed = [(pg, m) for g in groups for pg, m in iter_placements(g)]
+    from core.group import iter_painted_placements
+    from core.materials import effective_attrs
+    from core.triangulate import plane_axes
+    placed = [placement for group in groups for placement in iter_painted_placements(group)]
 
-    group_verts = sum(len(g.mesh.vertices) for g, _m in placed)
-    group_edges = sum(len(g.mesh.edges) for g, _m in placed)
-    group_faces = sum(len(g.mesh.faces) for g, _m in placed)
+    group_verts = sum(len(g.mesh.vertices) for g, _m, _paint in placed)
+    group_edges = sum(len(g.mesh.edges) for g, _m, _paint in placed)
+    group_faces = sum(len(g.mesh.faces) for g, _m, _paint in placed)
 
-    all_faces = list(loose.faces) + [f for g, _m in placed for f in g.mesh.faces]
+    all_faces = list(loose.faces) + [f for g, _m, _paint in placed for f in g.mesh.faces]
     tri_count = sum(len(f.loop) - 2 for f in all_faces if len(f.loop) >= 3)
 
     # --- Bounding box (world space: instance prototypes through their xform)
     positions = [v.position for v in loose.vertices]
-    for g, m in placed:
+    for g, m, _paint in placed:
         if m is not None:
             positions.extend(m.map(v.position) for v in g.mesh.vertices)
         else:
@@ -148,26 +149,39 @@ def _collect_stats(scene) -> dict:
 
     # --- Materials in use — the Paint tray's idiom (attrs, floats 0–1) -----
     colors: dict[tuple, dict] = {}
-    textures: dict[str, dict] = {}
-    for f in all_faces:
-        tex = f.attrs.get("texture")
+    textures: dict[tuple, dict] = {}
+
+    def count_material(f, matrix, inherited):
+        attrs = effective_attrs(f.attrs, inherited)
+        name = attrs.get("mat")
+        tex = attrs.get("texture")
         if tex and tex.get("path"):
             entry = textures.setdefault(
-                tex["path"], {"name": Path(tex["path"]).stem,
+                (name, tex["path"]), {"name": Path(tex["path"]).stem,
                               "faces": 0, "area": 0.0})
         else:
-            col = f.attrs.get("color")
+            col = attrs.get("color")
             if col is None:
-                continue
+                return
             entry = colors.setdefault(
-                tuple(col), {"rgb": tuple(col), "faces": 0, "area": 0.0})
+                (name, tuple(col)), {"rgb": tuple(col), "faces": 0, "area": 0.0})
         # Registry identity (attrs["mat"], core.materials): the entry shows
         # ITS name — "Concreto visto: 84 m²", a finishes takeoff line —
         # instead of an anonymous rgb() or a texture-file stem.
-        if f.attrs.get("mat") and "mat" not in entry:
-            entry["mat"] = f.attrs["mat"]
+        if name:
+            entry["mat"] = name
         entry["faces"] += 1
-        entry["area"] += bim.face_net_area(f)   # a slab's opening is not paint
+        area = bim.face_net_area(f)   # a slab's opening is not paint
+        if area and matrix is not None and not matrix.isIdentity():
+            u, v = plane_axes(f.normal())
+            area *= QVector3D.crossProduct(matrix.mapVector(u), matrix.mapVector(v)).length()
+        entry["area"] += area
+
+    for face in loose.faces:
+        count_material(face, None, None)
+    for group, matrix, paint in placed:
+        for face in group.mesh.faces:
+            count_material(face, matrix, paint)
 
     # --- BIM objects — the same call behind the BIM tray and IFC export ----
     objects = [{"class": o["class"], "name": o["name"],

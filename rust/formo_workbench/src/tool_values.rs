@@ -10,11 +10,29 @@ type ValueField = (&'static str, String);
 
 impl Workbench {
     pub(in crate::app) fn value_label(&self) -> Option<ValueField> {
+        if self.reference_image.sizing() {
+            return Some((self.t("Width", "宽度"), self.units.length(1.0)));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.tracing_path() && self.path_started() {
+            return Some((self.t("Length", "长度"), self.units.length(1.0)));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.terrain_viewport_tool().is_some() {
+            return self.sculpt_value();
+        }
+        if self.north.active {
+            return Some((self.t("Angle", "角度"), format!("{:.1}°", self.north.degrees)));
+        }
         Some(match (&self.tool, &self.gesture) {
             (Tool::Extrude, _) => (self.t("Distance", "距离"), self.units.length(1.0)),
-            (Tool::Line, Gesture::Line(_)) | (Tool::Move, Gesture::Move { .. }) => {
-                (self.t("Length", "长度"), self.units.length(1.0))
+            (Tool::Line, Gesture::Line(_)) => (self.t("Length", "长度"), self.units.length(1.0)),
+            (Tool::Move, Gesture::Move { .. }) => {
+                (self.t("Distance", "距离"), self.units.length(1.0))
             }
+            (Tool::Rectangle, Gesture::Drawing(_))
+                if self.plane.rectangle == crate::viewport::RectangleLock::Square =>
+                    (self.t("Side", "边长"), self.units.length(1.0)),
             (Tool::Rectangle, Gesture::Drawing(_)) => (
                 self.t("Size", "尺寸"),
                 format!("{} × {}", self.units.length(1.0), self.units.length(0.6)),
@@ -23,10 +41,22 @@ impl Workbench {
                 (self.t("Radius", "半径"), self.units.length(0.5))
             }
             (Tool::Circle | Tool::Polygon, _) => (self.t("Sides", "边数"), "24s".into()),
-            (Tool::Arc, _) => (self.t("Segments", "段数"), "16s".into()),
-            (Tool::Rotate, Gesture::Rotate { arm: Some(_), .. }) => {
-                (self.t("Angle", "角度"), self.units.angle_hint().to_owned())
+            (Tool::CenterArc | Tool::Pie | Tool::Protractor, Gesture::Sketch { start, second: Some(arm) })
+            | (Tool::Rotate, Gesture::Rotate { center: start, arm: Some(arm), .. }) => {
+                let angle = self.value_point.map_or_else(
+                    || self.units.angle_hint().to_owned(),
+                    |p| start.angle_label(*arm, p.position),
+                );
+                (self.t("Angle", "角度"), angle)
             }
+            (Tool::TwoPointArc, Gesture::Sketch { second: Some(_), .. }) =>
+                (self.t("Bulge", "拱高"), self.units.length(0.5)),
+            (Tool::RotatedRectangle, Gesture::Sketch { second: Some(_), .. }) =>
+                (self.t("Width", "宽度"), self.units.length(1.0)),
+            (Tool::RotatedRectangle, Gesture::Sketch { second: None, .. }) =>
+                (self.t("Length", "长度"), self.units.length(1.0)),
+            (Tool::Arc | Tool::TwoPointArc | Tool::CenterArc | Tool::Pie, _) =>
+                (self.t("Segments", "段数"), format!("{}s", self.arc_segments)),
             (Tool::Scale, Gesture::Scale(_)) => (self.t("Factor", "比例"), "1.5".into()),
             (Tool::Offset, Gesture::Offset { .. }) => {
                 (self.t("Offset", "偏移"), self.units.length(0.1))
@@ -36,11 +66,10 @@ impl Workbench {
     }
 
     pub(in crate::app) fn value_control(&mut self, ui: &mut Ui, label: &str, placeholder: &str) {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let apply = ui.add_enabled(
-                !self.busy && !self.value_text.trim().is_empty(),
-                egui::Button::new(self.t("Apply", "应用")).min_size(Vec2::new(55.0, 34.0)),
-            );
+        let apply_text = self.t("Apply", "应用");
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            let label =
+                ui.add(egui::Label::new(RichText::new(label).size(16.0).color(MUTED)).truncate());
             let response = ui
                 .add_enabled_ui(!self.busy, |ui| {
                     ui.add_sized(
@@ -50,14 +79,30 @@ impl Workbench {
                             .margin(Vec2::new(8.0, 7.0)),
                     )
                 })
-                .inner;
+                .inner
+                .labelled_by(label.id);
+            if response.changed() && self.value_invalid {
+                self.value_invalid = false;
+                self.error = None;
+            }
+            if self.value_invalid {
+                ui.painter().rect_stroke(
+                    response.rect,
+                    2,
+                    (1.0_f32, crate::chrome::MARKER),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            let apply = ui.add_enabled(
+                !self.busy && !self.value_text.trim().is_empty(),
+                egui::Button::new(apply_text).min_size(Vec2::new(55.0, 34.0)),
+            );
             if std::mem::take(&mut self.value_focus) {
                 response.request_focus();
             }
-            ui.label(RichText::new(label).size(16.0).color(MUTED));
             if response.lost_focus()
                 && ui.input(|i| i.key_pressed(Key::Escape))
-                && matches!(self.tool, Tool::Line | Tool::Move)
+                && (self.north.active || matches!(self.tool, Tool::Line | Tool::Move))
             {
                 self.value_text.clear();
             }
@@ -65,8 +110,11 @@ impl Workbench {
             if (apply.clicked() || enter) && !self.busy && !self.value_text.trim().is_empty() {
                 let text = std::mem::take(&mut self.value_text);
                 self.error = None;
+                self.value_invalid = false;
                 if !self.apply_value(ui.ctx(), &text) {
                     self.value_text = text;
+                    self.value_invalid = true;
+                    response.request_focus();
                     self.error = Some(
                         self.t("Check the value and try again.", "请检查输入数值后重试。")
                             .to_owned(),
@@ -115,13 +163,44 @@ impl Workbench {
         at_distance(start, self.value_point, length)
     }
     fn apply_value(&mut self, ctx: &Context, text: &str) -> bool {
+        if self.reference_image.sizing() {
+            if let Some((w, h)) = measure_pair(text) {
+                self.parse_measurements(ctx, ValueTarget::Tool, "length", text.to_owned(), &[w,h]);
+            } else {
+                self.parse_measurements(ctx, ValueTarget::Tool, "length", text.to_owned(), &[text]);
+            }
+            return true;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.tracing_path() {
+            let mut parts = text.split([';', '；']).collect::<Vec<_>>();
+            if parts.len() == 1 && text.matches(',').count() == 2 {
+                parts = text.split(',').collect();
+            }
+            if !matches!(parts.len(), 1 | 3) { return false; }
+            self.parse_measurements(ctx, ValueTarget::Tool, "length", text.into(), &parts);
+            return true;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.sculpt_value().is_some() {
+            if let Some((a,b)) = measure_pair(text) {
+                self.parse_measurements(ctx, ValueTarget::Tool, "length", text.to_owned(), &[a,b]);
+            } else {
+                self.parse_measurements(ctx, ValueTarget::Tool, "length", text.to_owned(), &[text]);
+            }
+            return true;
+        }
+        if self.north.active {
+            return self.apply_north_value(ctx, text);
+        }
         let text = text.trim();
-        if matches!(self.tool, Tool::Circle | Tool::Polygon | Tool::Arc) {
+        let arc = matches!(self.tool, Tool::Arc | Tool::TwoPointArc | Tool::CenterArc | Tool::Pie);
+        if arc || matches!(self.tool, Tool::Circle | Tool::Polygon) {
             let segments = text.strip_suffix(['s', 'S']).or_else(|| {
                 (self.tool == Tool::Arc || matches!(self.gesture, Gesture::Idle)).then_some(text)
             });
             if let Some(segments) = segments {
-                let minimum = if self.tool == Tool::Arc { 2 } else { 3 };
+                let minimum = if arc { 2 } else { 3 };
                 let Some(sides) = segments
                     .trim()
                     .parse::<usize>()
@@ -156,7 +235,8 @@ impl Workbench {
         }
         match (&self.tool, &self.gesture) {
             (Tool::Rectangle, Gesture::Drawing(_)) => {
-                let Some((width, depth)) = measure_pair(text) else {
+                let square = self.plane.rectangle == crate::viewport::RectangleLock::Square;
+                let Some((width, depth)) = measure_pair(text).or_else(|| square.then_some((text, text))) else {
                     return false;
                 };
                 self.parse_measurements(
@@ -167,11 +247,14 @@ impl Workbench {
                     &[width, depth],
                 );
             }
-            (Tool::Rotate, Gesture::Rotate { arm: Some(_), .. }) => {
+            (Tool::Rotate, Gesture::Rotate { arm: Some(_), .. })
+            | (Tool::CenterArc | Tool::Pie | Tool::Protractor, Gesture::Sketch { second: Some(_), .. }) => {
                 self.parse_measurements(ctx, ValueTarget::Tool, "angle", text.to_owned(), &[text]);
             }
             (Tool::Extrude, _)
             | (Tool::Line, Gesture::Line(_))
+            | (Tool::RotatedRectangle, Gesture::Sketch { .. })
+            | (Tool::TwoPointArc, Gesture::Sketch { second: Some(_), .. })
             | (Tool::Circle | Tool::Polygon, Gesture::Drawing(_))
             | (Tool::Move, Gesture::Move { .. })
             | (Tool::Offset, Gesture::Offset { .. }) => {
@@ -188,9 +271,18 @@ impl Workbench {
         text: &str,
         values: &[f32],
     ) -> bool {
+        if self.reference_image.sizing() {
+            return self.finish_reference_image(ctx, values);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.tracing_path() { return self.trace_length(values); }
         let Some(value) = values.first().copied().filter(|value| value.is_finite()) else {
             return false;
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.sculpt_value().is_some() {
+            return self.finish_sculpt_value(ctx,values);
+        }
         match (&self.tool, &self.gesture) {
             (Tool::Extrude, gesture) => {
                 let mut height = value;
@@ -240,7 +332,7 @@ impl Workbench {
                 let sx = if offset.dot(u) < 0.0 { -w } else { w };
                 let sy = if offset.dot(v) < 0.0 { -h } else { h };
                 let point = ConstructionPoint {
-                    position: (origin + u * sx + v * sy).to_array(),
+                    position: (origin + (u * sx + v * sy) * if self.alternate_mode { 0.5 } else { 1.0 }).to_array(),
                     ..*start
                 };
                 self.shape_click(ctx, point);
@@ -273,10 +365,10 @@ impl Workbench {
                     &mut self.transform_preview,
                     ids,
                     crate::viewport::TransformPreview::rotation(*center, value),
-                    false,
+                    self.alternate_mode,
                 );
                 let command = json!({ "op":"rotate", "ids":ids, "center":center.position,
-                                     "axis":center.normal, "angle_deg":angle_deg });
+                                     "axis":center.normal, "angle_deg":angle_deg, "copy":self.alternate_mode });
                 self.edit_gesture(ctx, command, Gesture::Idle);
             }
             (Tool::Offset, Gesture::Offset { id, .. }) => {
@@ -290,6 +382,50 @@ impl Workbench {
                 }
                 let command = json!({ "op":"offset", "id":id, "distance":distance });
                 self.edit_gesture(ctx, command, Gesture::Idle);
+            }
+            (Tool::CenterArc | Tool::Pie | Tool::Protractor, Gesture::Sketch { start, second: Some(base) }) => {
+                if value.abs() < 0.00001 || value.abs() > std::f32::consts::PI {
+                    return false;
+                }
+                let origin = Vec3::from_array(start.position);
+                let radial = Vec3::from_array(*base) - origin;
+                let point = origin + glam::Quat::from_axis_angle(Vec3::from_array(start.normal), value) * radial;
+                self.sketch_click(ctx, ConstructionPoint { position: point.to_array(), ..*start });
+            }
+            (Tool::RotatedRectangle, Gesture::Sketch { start, second: None }) => {
+                if value.abs() < 0.0001 {
+                    return false;
+                }
+                self.sketch_click(ctx, at_distance(*start, self.value_point, value));
+            }
+            (Tool::RotatedRectangle | Tool::TwoPointArc, Gesture::Sketch { start, second: Some(base) }) => {
+                if value.abs() < 0.0001 {
+                    return false;
+                }
+                let origin = Vec3::from_array(start.position);
+                let base = Vec3::from_array(*base);
+                let axis = (base - origin).normalize_or_zero();
+                let midpoint = origin.midpoint(base);
+                let normal = Vec3::from_array(start.normal);
+                let default = normal.cross(axis).normalize_or_zero();
+                let mut direction = self.value_point.map_or(default, |contact| {
+                    let offset = Vec3::from_array(contact.position) - midpoint;
+                    if self.tool == Tool::TwoPointArc {
+                        if offset.dot(default) < 0.0 { -default } else { default }
+                    } else {
+                        (offset - axis * offset.dot(axis)).normalize_or(default)
+                    }
+                });
+                if text.starts_with('+') {
+                    direction = default;
+                }
+                if direction.length_squared() < 0.5 {
+                    return false;
+                }
+                self.sketch_click(ctx, ConstructionPoint {
+                    position: (midpoint + direction * value).to_array(),
+                    ..*start
+                });
             }
             _ => return false,
         }

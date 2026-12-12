@@ -83,14 +83,16 @@ def _circumcenter(a: QVector3D, b: QVector3D, c: QVector3D):
     return a + t / (2.0 * nn)
 
 
-def read_curve(mesh, edge) -> CurveShape | None:
+def read_curve(mesh, edge, *, chain=None) -> CurveShape | None:
     """The regular circle, arc or polygon ``edge`` belongs to, or ``None``
     when it is not one: no curve id, a curve that is not a simple chain, or
-    points that are not evenly spaced on one circle (a freehand stroke)."""
+    points that are not evenly spaced on one circle (a freehand stroke).
+    Batch callers can supply all edges with this curve id in mesh order."""
     from core.edits import _order_chain
     if getattr(edge, "curve", None) is None:
         return None
-    chain = mesh.curve_edges(edge)
+    if chain is None:
+        chain = mesh.curve_edges(edge)
     if len(chain) < 2 or edge not in chain:
         return None
     walk = _order_chain(chain, edge)

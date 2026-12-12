@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Hidden-line vector output from the active workbench or a saved scene."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from PySide6.QtGui import QVector3D
+
+from core.camera import OrbitCamera
+from core.hlr import KIND_CUT, KIND_PROFILE, hlr_drawing, hlr_perspective
+from core.layers import line_styles
+from core.vista_caras import _Parallel, _Perspective, view_faces, view_rect
+from formats.dxf_out import save_dxf_layers
+from formats.svg_out import svg_text
+from views.composer import dxf_cut_layers, dxf_groups_by_layer
+from views.svg_export import SvgBuilder, widened
+from scripts.workbench_drafting import number
+
+
+def _camera(pose, width, height):
+    cam = OrbitCamera()
+    cam.target = QVector3D(*pose["target"])
+    for field in ("distance", "yaw", "pitch", "fov_deg", "perspective"):
+        setattr(cam, field, pose[field])
+    cam.two_point = pose.get("two_point", False)
+    cam.apply_lens(pose)
+    cam.aspect = width / height
+    return cam
+
+
+def _lines(scene, camera, axes=False):
+    if camera.perspective:
+        groups = [("VIEW", hlr_perspective(scene, camera))]
+    else:
+        tagged = len(scene.layers) > 1
+        drawing = hlr_drawing(scene, camera, layers=tagged)
+        if tagged:
+            drawing.styles = line_styles(scene, True)
+            groups = dxf_groups_by_layer(drawing, "VIEW", hidden_lines=False)
+        else:
+            kind = drawing.kinds
+            groups = [("VIEW", drawing.segs[(kind != KIND_CUT) & (kind != KIND_PROFILE)]),
+                      ("VIEW-PERFIL", drawing.segs[kind == KIND_PROFILE]),
+                      ("VIEW-CORTE", drawing.segs[kind == KIND_CUT])]
+    if axes:
+        p = _Perspective(camera) if camera.perspective else _Parallel(camera)
+        # Draw short model axes in the same projection as the hidden lines.
+        import numpy as np
+        lo, hi = scene.bounds()
+        if lo is not None:
+            radius = max(0.1, (hi - lo).length() * 0.3)
+            for axis, label, color in zip(np.eye(3), "XYZ",
+                                          ((.65, .2, .17), (.2, .5, .17), (.17, .38, .65))):
+                projected = [p.point(point) for point in (np.zeros(3), axis * radius)]
+                if all(point is not None for point in projected):
+                    groups.append((f"Axis {label}", [(*projected[0], *projected[1])], "CONTINUOUS", color))
+    return groups
+
+
+def export(doc, args, checked_pose):
+    if not isinstance(args, dict) or args.get("format") not in ("svg", "dxf"):
+        raise ValueError("Choose SVG or DXF.")
+    scene = doc.scene
+    if args.get("view") is not None:
+        rendered, pose = doc._rendered_view(args["view"])
+        scene = rendered.scene
+    else:
+        pose = checked_pose(args.get("camera"))
+        if pose is None:
+            raise ValueError("Choose a usable active viewport.")
+    width = number(args.get("width", 1200), 64, 8192, "Viewport width")
+    height = number(args.get("height", 800), 64, 8192, "Viewport height")
+    camera = _camera(pose, width, height)
+    if args["format"] == "dxf":
+        groups = _lines(scene, camera)
+        solids = []
+        if not camera.perspective:
+            lines, solids = dxf_cut_layers(scene, camera)
+            groups += lines
+        with TemporaryDirectory(prefix="formo-view-") as directory:
+            path = Path(directory) / "view.dxf"
+            save_dxf_layers(path, groups, solids)
+            return path.read_bytes()
+    mode = args.get("faces", "lines")
+    if mode not in ("lines", "materials", "unpainted"):
+        raise ValueError("Choose a vector face style.")
+    for key in ("axes", "shade", "shadows"):
+        if key in args and type(args[key]) is not bool:
+            raise ValueError("Choose a valid SVG option.")
+    scale = number(args.get("scale", 100), 1, 10000, "Paper scale")
+    paper = args.get("paper", "fit")
+    if isinstance(paper, list) and len(paper) == 2:
+        paper = tuple(number(value, 10, 5000, "Paper size") for value in paper)
+    elif paper == "fit":
+        paper = None
+    elif paper != "screen":
+        raise ValueError("Choose the viewport size, scale or a paper size.")
+    builder = SvgBuilder(
+        lambda fast=True: _lines(scene, camera, args.get("axes", False)),
+        lambda **opts: view_faces(scene, camera, **opts),
+        scale_n=scale, window=lambda: view_rect(camera),
+        screen_mm=(width * 25.4 / 96, height * 25.4 / 96),
+        widen=lambda aspect: widened(camera, aspect),
+    )
+    faces = None if mode == "lines" else {
+        "materials": mode == "materials", "textures": mode == "materials",
+        "as_view": args.get("shade", True), "shadows": args.get("shadows", False),
+    }
+    if isinstance(paper, tuple):
+        with widened(camera, paper[0] / paper[1]):
+            x0, y0, x1, y1 = view_rect(camera)
+            x, y = (x0 + x1) / 2, (y0 + y1) / 2
+            dx, dy = (value * scale / 2000 for value in paper)
+            svg, _ = svg_text(
+                _lines(scene, camera, args.get("axes", False)), scale_n=scale,
+                faces=view_faces(scene, camera, **faces) if faces else None,
+                line_colours=mode != "unpainted", paper=paper,
+                window=(x - dx, y - dy, x + dx, y + dy), margin=0,
+            )
+        return svg.encode("utf-8")
+    svg, _ = builder.build(faces, {"area": "model" if paper is None else "view", "size": paper})
+    return svg.encode("utf-8")

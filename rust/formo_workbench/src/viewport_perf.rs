@@ -452,7 +452,7 @@ fn empty_storage_is_shared_until_first_payload() {
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
     let mut gpu = Gpu::new(&device, wgpu::TextureFormat::Rgba8Unorm, false);
-    assert_eq!(gpu.member_buffer, gpu.placements.buffer);
+    assert_eq!(gpu.member_records, gpu.placements.records);
     let mut initial = Geometry::new(scene(2, 0));
     initial
         .instance_placements
@@ -483,18 +483,18 @@ fn empty_storage_is_shared_until_first_payload() {
         );
     };
     prepare(&mut gpu, &initial, Some(&selection));
-    assert!(gpu.member_buffer.size() < gpu.empty_storage.size());
-    assert_ne!(gpu.member_buffer, gpu.empty_storage);
-    assert_eq!(gpu.placements.buffer, gpu.empty_storage);
+    assert!(gpu.member_records.size() < gpu.empty_records.size());
+    assert_ne!(gpu.member_records, gpu.empty_records);
+    assert_eq!(gpu.placements.records, gpu.empty_records);
     prepare(&mut gpu, &moved, None);
-    assert_eq!(gpu.member_buffer, gpu.empty_storage);
-    assert_eq!(gpu.placements.buffer.size(), gpu.empty_storage.size());
-    assert_ne!(gpu.placements.buffer, gpu.empty_storage);
+    assert_eq!(gpu.member_records, gpu.empty_records);
+    assert_eq!(gpu.placements.records.size(), gpu.empty_records.size());
+    assert_ne!(gpu.placements.records, gpu.empty_records);
     prepare(&mut gpu, &moved, Some(&selection));
-    assert_ne!(gpu.member_buffer, gpu.placements.buffer);
+    assert_ne!(gpu.member_records, gpu.placements.records);
     prepare(&mut gpu, &initial, None);
-    assert_eq!(gpu.member_buffer, gpu.empty_storage);
-    assert_eq!(gpu.placements.buffer, gpu.empty_storage);
+    assert_eq!(gpu.member_records, gpu.empty_records);
+    assert_eq!(gpu.placements.records, gpu.empty_records);
     queue.submit([]);
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
 }

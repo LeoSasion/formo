@@ -167,9 +167,9 @@ def test_names_every_system_accepts():
 
 
 def test_a_taken_name_is_numbered(library):
-    (library / "Mesa.igz").write_bytes(b"x")
-    (library / "Mesa (2).igz").write_bytes(b"x")
-    assert lib.unique_path(library, "Mesa").name == "Mesa (3).igz"
+    (library / "Mesa.fm").write_bytes(b"x")
+    (library / "Mesa (2).fm").write_bytes(b"x")
+    assert lib.unique_path(library, "Mesa").name == "Mesa (3).fm"
     assert lib.new_folder(library, "Mesa").name == "Mesa"
     assert lib.new_folder(library, "Mesa").name == "Mesa (2)"
 
@@ -206,7 +206,7 @@ def test_a_saved_component_comes_back_alone_at_its_own_axes(tmp_path):
     scene = _scene_with(comp, mat="Ladrillo", layer="Mobiliario")
     xform_before = QMatrix4x4(comp.xform)
     path = lib.save_component(comp, scene, tmp_path / "sub" / "Banco")
-    assert path == tmp_path / "sub" / "Banco.igz" and path.exists()
+    assert path == tmp_path / "sub" / "Banco.fm" and path.exists()
     # The open document is as it was.
     assert comp.xform == xform_before and scene.groups == [comp]
 
@@ -323,12 +323,12 @@ def test_save_to_my_library_from_a_folder_row(library):
         scene.selection = {comp}
         acts = {t: cb for t, cb, _tip in w.menu_actions(folder_row) if t}
         acts["Save Selected Component Here"]()
-        assert (cocina / "Fregadero.igz").exists()
+        assert (cocina / "Fregadero.fm").exists()
         # The tree was read again and shows it.
         assert _row(w, "Fregadero").parent().text(0) == "Cocina"
         # Saved again: a second file, numbered, never the first overwritten.
         win.save_component_to_library(comp, cocina)
-        assert (cocina / "Fregadero (2).igz").exists()
+        assert (cocina / "Fregadero (2).fm").exists()
     finally:
         _close(win)
 

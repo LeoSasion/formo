@@ -16,6 +16,50 @@ pub(super) struct SurfaceAsset {
     alpha: bool,
 }
 
+#[derive(Clone, serde::Deserialize)]
+pub(super) struct ReferenceImage {
+    texture: String,
+    pub(super) corners: [[f32; 3]; 4],
+    #[serde(default)]
+    pub(super) snap: bool,
+    opacity: f32,
+}
+
+impl ReferenceImage {
+    fn vertices(&self) -> [Vertex; 6] {
+        let uv = [[0., 1.], [1., 1.], [1., 0.], [0., 0.]];
+        [0, 1, 2, 0, 2, 3].map(|i| Vertex {
+            point: self.corners[i],
+            uv: uv[i],
+            opacity: self.opacity.clamp(0.0, 1.0),
+            face_flags: Vertex::TEXTURED,
+            side: 4.0,
+            ..Vertex::default()
+        })
+    }
+}
+
+#[test]
+fn reference_image_fits_view_and_has_upright_uvs_without_editable_faces() {
+    let geometry = Geometry::new(super::RenderScene {
+        reference_images: vec![ReferenceImage {
+            texture: "asset".into(),
+            snap: true,
+            corners: [[1., 2., 3.], [5., 2., 3.], [5., 2., 5.], [1., 2., 5.]],
+            opacity: 0.6,
+        }],
+        ..Default::default()
+    });
+    assert!(geometry.triangles.is_empty() && geometry.edges.is_empty());
+    assert_eq!(geometry.bounds.min, Vec3::new(1., 2., 3.));
+    assert_eq!(geometry.bounds.max, Vec3::new(5., 2., 5.));
+    let vertices = geometry.reference_images[0].vertices();
+    assert_eq!(vertices[0].uv, [0., 1.]);
+    assert_eq!(vertices[2].uv, [1., 0.]);
+    assert_eq!(vertices[5].uv, [0., 0.]);
+    assert!(vertices.iter().all(|v| v.object == 0. && v.opacity == 0.6));
+}
+
 pub(crate) fn decode_surface_png(bytes: &[u8]) -> Result<([u32; 2], Vec<u8>), String> {
     decode_display_png(bytes, u32::MAX, 2048 * 2048 * 4)
 }
@@ -118,6 +162,7 @@ pub(super) struct SurfaceDraws {
     white: Option<wgpu::BindGroup>,
     textures: HashMap<String, wgpu::BindGroup>,
     opaque: Batches,
+    images: Batches,
     direct_opaque: bool,
     shared_opaque: Option<Arc<SharedFaceDraw>>,
     translucent: Batches,
@@ -166,6 +211,7 @@ impl SurfaceDraws {
             white: None,
             textures: HashMap::new(),
             opaque: Batches::default(),
+            images: Batches::default(),
             direct_opaque: false,
             shared_opaque: None,
             translucent: Batches::default(),
@@ -250,6 +296,21 @@ impl SurfaceDraws {
                 self.textures.insert(key.clone(), bind);
             }
         }
+        if !geometry.reference_images.is_empty() || self.has_images() {
+            let images: Vec<_> = geometry
+                .reference_images
+                .iter()
+                .filter(|image| self.textures.contains_key(&image.texture))
+                .map(|image| (image.texture.as_str(), image.vertices()))
+                .collect();
+            self.images.upload(
+                device,
+                queue,
+                images
+                    .iter()
+                    .map(|(id, vertices)| (Some(*id), vertices.as_slice())),
+            );
+        }
         self.last_placed_order = None;
         self.transparent_faces.clear();
         self.last_transform = None;
@@ -316,7 +377,7 @@ impl SurfaceDraws {
                 let texture = texture.filter(|id| self.textures.contains_key(*id));
                 if texture.is_some() {
                     for vertex in &mut vertices {
-                        vertex.texture = 1.0;
+                        vertex.face_flags |= Vertex::TEXTURED;
                     }
                 }
                 let translucent = match alpha {
@@ -487,6 +548,14 @@ impl SurfaceDraws {
 
     pub fn has_shared_faces(&self) -> bool {
         self.shared_opaque.is_some()
+    }
+
+    pub fn has_images(&self) -> bool {
+        !self.images.ranges.is_empty()
+    }
+
+    pub fn draw_images(&self, render: &mut wgpu::RenderPass<'_>) {
+        self.images.draw(render, self, 1);
     }
 
     pub fn has_opaque_batches(&self) -> bool {

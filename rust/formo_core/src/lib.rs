@@ -13,6 +13,7 @@ use pyo3::types::PyBytes;
 mod arrangement;
 mod boxes;
 mod cap_rebuild;
+mod coverage;
 mod draw_bake;
 mod earcut;
 mod facegeom;
@@ -87,6 +88,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(draw_bake::draw_buffers, m)?)?;
     m.add_function(wrap_pyfunction!(heal_face_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(triangulate_faces, m)?)?;
+    m.add_function(wrap_pyfunction!(covering_triangles, m)?)?;
     m.add_function(wrap_pyfunction!(qt_vector_probe, m)?)?;
     m.add_function(wrap_pyfunction!(qt_dot_rows, m)?)?;
     m.add_function(wrap_pyfunction!(weld_points, m)?)?;
@@ -386,6 +388,23 @@ fn orientation_probe(
     let inside = !has_holes && facegeom::probe_center_inside(&outer, c, u, v);
     let xyz = |V3(x, y, z)| [x, y, z];
     Ok((xyz(n), xyz(c), inside))
+}
+
+/// First triangle covering each coplanar query. Triples are packed xyz.
+#[pyfunction]
+fn covering_triangles(
+    py: Python<'_>,
+    triangles: Vec<f64>,
+    probes: Vec<f64>,
+    hypot: Option<&str>,
+) -> PyResult<Vec<i64>> {
+    if !triangles.len().is_multiple_of(9) || !probes.len().is_multiple_of(3) {
+        return Err(pyo3::exceptions::PyValueError::new_err("incomplete triangle or probe"));
+    }
+    // Use the calibrated Qt formula whenever available. On unrecognised
+    // Qt builds use the portable scaled norm with ordinary f32 operations.
+    let h = hypot.map(hypot_of).transpose()?.unwrap_or(facegeom::Hypot::LibStdCxx);
+    Ok(py.detach(|| coverage::first_hits(&triangles, &probes, h)))
 }
 
 fn hypot_of(name: &str) -> PyResult<facegeom::Hypot> {

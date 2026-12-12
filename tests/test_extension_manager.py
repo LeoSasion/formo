@@ -1056,9 +1056,16 @@ def test_unexpected_catalog_refresh_error_keeps_cached_catalog_visible(
     try:
         _wait_for_catalog(dialog, app)
         assert [item.id for item in dialog._extensions] == [extension.id]
+        # A queued render of the cached page can finish after the worker.
+        dialog._show_count("browse")
         assert "Could not refresh catalog" in (
             dialog._catalog_info.text())
         assert dialog._refresh.isEnabled()
+        refreshed = manager.CatalogSnapshot(
+            [extension], {}, "2026-10-07T11:00:00+00:00", False)
+        dialog._catalog_loaded(refreshed, None)
+        assert "Refreshed" in dialog._catalog_info.text()
+        assert "Could not refresh catalog" not in dialog._catalog_info.text()
     finally:
         dialog.close()
         dialog.deleteLater()

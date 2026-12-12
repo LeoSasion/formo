@@ -25,6 +25,10 @@ struct Camera {
     preview_state: vec4<u32>,
     placement_count: vec4<u32>,
     shadow_ground: vec4<f32>,
+    texture_u: vec4<f32>,
+    texture_v: vec4<f32>,
+    texture_position: vec4<f32>,
+    model_selection: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -39,7 +43,7 @@ struct Vertex {
     @location(2) object_id: f32,
     @location(3) uv: vec2<f32>,
     @location(4) opacity: f32,
-    @location(5) texture: f32,
+    @location(5) face_flags: u32,
     @location(6) side: f32,
 };
 
@@ -57,14 +61,15 @@ fn selected(object_id: f32) -> bool {
     return object_id > 0.0 && object_id == camera.selection.x;
 }
 
-@group(0) @binding(1) var<storage, read> preview_members: array<vec4<u32>>;
+fn selection_ink(fallback: vec3<f32>) -> vec3<f32> {
+    return select(fallback, camera.model_selection.rgb, camera.model_selection.w > 0.5);
+}
 
 struct PlacedObject {
     id: vec4<u32>,
     matrix: mat4x4<f32>,
     normal: mat4x4<f32>,
 };
-@group(0) @binding(2) var<storage, read> placements: array<PlacedObject>;
 
 fn placement_slot(id: f32) -> u32 {
     var low = 0u;
@@ -72,7 +77,7 @@ fn placement_slot(id: f32) -> u32 {
     if id > 0.0 {
         while low < high {
             let mid = low + (high - low) / 2u;
-            let probe = placements[mid].id.x;
+            let probe = placement_id(mid);
             if probe == u32(id) { return mid; }
             if probe < u32(id) { low = mid + 1u; } else { high = mid; }
         }
@@ -93,7 +98,7 @@ fn preview_owner(id: f32) -> u32 {
         let selected_kind = 1u + 2u * (single >> 31u);
         return select(2u, selected_kind, u32(id) == (single & 0x7fffffffu));
     }
-    return preview_members[u32(id)].x;
+    return preview_record(u32(id)).x;
 }
 
 fn preview_moves(owner: u32, p: vec3<f32>) -> bool {
@@ -103,7 +108,7 @@ fn preview_moves(owner: u32, p: vec3<f32>) -> bool {
     var high = low + camera.preview_state.z;
     while low < high {
         let middle = low + (high - low) / 2u;
-        let probe = preview_members[middle].xyz;
+        let probe = preview_record(middle).xyz;
         if all(probe == key) { return true; }
         if point_less(probe, key) { low = middle + 1u; }
         else { high = middle; }
@@ -129,8 +134,9 @@ fn preview_vertex(vertex: Vertex, instance: u32) -> PreviewVertex {
     let placed = slot < camera.placement_count.x;
     var winding = 1.0;
     if placed {
-        point = (placements[slot].matrix * vec4<f32>(point, 1.0)).xyz;
-        winding = placements[slot].normal[3][3];
+        let pose = placement(slot);
+        point = (pose.matrix * vec4<f32>(point, 1.0)).xyz;
+        winding = pose.normal[3][3];
     }
     let moving = (!copy || instance == 1u) && preview_moves(owner, point);
     let hidden = copy && instance == 1u && (owner & 1u) == 0u;
@@ -143,12 +149,30 @@ fn preview_clip(matrix: mat4x4<f32>, vertex: PreviewVertex) -> vec4<f32> {
     return select(matrix * vec4<f32>(vertex.world, 1.0), vec4<f32>(2.0, 2.0, 2.0, 1.0), vertex.hidden);
 }
 
+// Resolve coincident opaque surfaces before tinting. An editable plane wins
+// against its host, then the active face or preview copy wins a tie.
+// Four depth24 steps per layer stay below the separate edge bias.
+fn face_clip(clip: vec4<f32>, editable: bool, priority: bool) -> vec4<f32> {
+    let layer = select(select(0.0, 1.0, editable), 2.0, priority);
+    let bias = layer * (4.0 / 16777216.0);
+    return vec4<f32>(clip.xy, clip.z - min(max(clip.z, 0.0), max(clip.w, 0.0) * bias), clip.w);
+}
+
 fn face_vertex(vertex: Vertex, instance: u32) -> Fragment {
     let preview = preview_vertex(vertex, instance);
+    let highlight = selected(vertex.object_id);
     let surface = vec4<f32>(vertex.color_and_shade.w, vertex.opacity,
-                            select(0.0, 1.0, selected(vertex.object_id)), 1.0 + vertex.texture);
-    return Fragment(preview_clip(camera.transform, preview), vertex.color_and_shade.rgb,
-                    preview.world, vertex.side, vertex.uv, surface, preview.shading);
+                            select(0.0, 1.0, highlight), 1.0 + f32(vertex.face_flags & 1u));
+    var uv = vertex.uv;
+    if vertex.object_id > 0.0 && vertex.object_id == camera.texture_position.x
+        && (vertex.side == 3.0) == (camera.texture_position.y > 0.5) {
+        let world = vec4<f32>(preview.world, 1.0);
+        uv = vec2<f32>(dot(world, camera.texture_u), 1.0 - dot(world, camera.texture_v));
+    }
+    let priority = select(highlight, instance == 1u, camera.preview_state.w == 2u);
+    let clip = face_clip(preview_clip(camera.transform, preview), (vertex.face_flags & 2u) != 0u, priority);
+    return Fragment(clip, vertex.color_and_shade.rgb,
+                    preview.world, vertex.side, uv, surface, preview.shading);
 }
 
 @vertex fn vs_face(vertex: Vertex, @builtin(instance_index) instance: u32) -> Fragment {
@@ -177,7 +201,7 @@ struct FaceInstance {
     // The line belongs to the face it outlines. Nudge its depth by a few
     // depth-buffer values so it survives the different rasterisation rules.
     clip.z -= clip.w * 0.000003;
-    let rgb = select(vertex.color_and_shade.rgb, vec3<f32>(0.86, 0.24, 0.05), selected(vertex.object_id));
+    let rgb = select(vertex.color_and_shade.rgb, selection_ink(vec3<f32>(0.86, 0.24, 0.05)), selected(vertex.object_id));
     return Fragment(clip, rgb, preview.world, select(0.0, 1.0, vertex.object_id < 0.0),
                     vec2<f32>(0.0), vec4<f32>(0.0), 0.0);
 }
@@ -273,10 +297,14 @@ fn display_color(fragment: Fragment, facing: bool) -> vec4<f32> {
     if fragment.surface.w > 0.5 {
         let monochrome = camera.selection.y > 0.5 || camera.flags.x > 2.5;
         let hidden_line = camera.flags.x > 1.5 && camera.flags.x < 2.5;
-        let tint = vec3<f32>(0.97, 0.64, 0.33);
+        let tint = selection_ink(vec3<f32>(0.97, 0.64, 0.33));
         // Face vertices use the line-grid varying for their constant side policy:
         // 0 = style back, 1 = two-sided paint, 2/3 = separate front/back draws.
         let side = fragment.grid;
+        // A reference photo is independent of face style, lighting and tint.
+        if side > 3.5 {
+            return vec4<f32>(sampled.rgb, sampled.a * fragment.surface.y);
+        }
         if (side == 2.0 && !front_facing) || (side == 3.0 && front_facing) {
             discard;
         }

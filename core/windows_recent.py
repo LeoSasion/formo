@@ -7,6 +7,8 @@ Nothing touches the shell until initialize() is called by the GUI entry point.
 """
 from __future__ import annotations
 
+from formats import DOCUMENT_SUFFIXES
+
 import ctypes as C
 import logging
 import subprocess
@@ -162,7 +164,7 @@ def add_recent_document(path) -> bool:
         return False
     try:
         document = Path(path).resolve()
-        if document.suffix.lower() not in {".igz", ".skp"} or not document.is_file():
+        if document.suffix.lower() not in (*DOCUMENT_SUFFIXES, ".skp") or not document.is_file():
             return False
         executable, arguments = _launch_command(document)
         with _com() as ole32, _shell_link(ole32) as link:

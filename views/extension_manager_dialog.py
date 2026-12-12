@@ -242,6 +242,7 @@ class ExtensionManagerDialog(QDialog):
         self._reviewed: dict[str, dict] = {}
         self._custom_sources = load_extension_sources()
         self._catalog_snapshot = None
+        self._catalog_error = ""
         self._catalog_worker = None
         startup_state = getattr(parent, "_extension_startup_state", None)
         self._startup_state = (startup_state if startup_state is not None
@@ -649,9 +650,11 @@ class ExtensionManagerDialog(QDialog):
         self._refresh.setEnabled(True)
         self._sources_button.setEnabled(True)
         if snapshot is not None:
+            self._catalog_error = ""
             self._catalog_info.setToolTip("\n".join(snapshot.source_errors))
             self._apply_catalog(snapshot)
-        elif self._catalog_snapshot is None:
+            return
+        if self._catalog_snapshot is None:
             self._catalog_info.setToolTip(str(error))
             # Offline with no cached catalog: what ships with FORMO · 方墨
             # still installs from here.
@@ -660,13 +663,13 @@ class ExtensionManagerDialog(QDialog):
                 self._populate_tags(key)
                 self._pages[key]["dirty"] = True
             self._render_page(self._active_page_key())
-            self._catalog_info.setText(
-                tr("Could not load extensions: {error}", error=str(error)))
+            self._catalog_error = tr("Could not load extensions: {error}", error=str(error))
         else:
-            self._catalog_info.setText(tr(
+            self._catalog_error = tr(
                 "Could not refresh catalog. Showing the last cached catalog "
                 "from {date}. {error}",
-                date=self._catalog_snapshot.fetched_at, error=str(error)))
+                date=self._catalog_snapshot.fetched_at, error=str(error))
+        self._show_count(self._active_page_key())
 
     @staticmethod
     def _with_bundled(catalog: list) -> list:
@@ -1337,6 +1340,9 @@ class ExtensionManagerDialog(QDialog):
         return row
 
     def _catalog_status_suffix(self) -> str:
+        # Rendering cached cards may finish after the refresh worker.
+        if self._catalog_error:
+            return " · " + self._catalog_error
         snapshot = self._catalog_snapshot
         if snapshot is None:
             return ""

@@ -48,20 +48,22 @@ _UP = QVector3D(0.0, 0.0, 1.0)
 _NO_WALK_REACH = os.environ.get("INGETRAZO_NO_WALK_REACH", "") == "1"
 
 
-def eye_height() -> float:
+def eye_height(settings=None) -> float:
     """The eye height the three tools share, remembered across sessions."""
     try:
         from PySide6.QtCore import QSettings
-        v = float(QSettings().value(_SETTINGS_KEY, DEFAULT_EYE_HEIGHT))
+        store = settings if settings is not None else QSettings()
+        v = float(store.value(_SETTINGS_KEY, DEFAULT_EYE_HEIGHT))
         return v if 0.05 <= v <= 100.0 else DEFAULT_EYE_HEIGHT
     except Exception:  # noqa: BLE001 — no settings store (tests, scripts)
         return DEFAULT_EYE_HEIGHT
 
 
-def set_eye_height(value: float) -> None:
+def set_eye_height(value: float, settings=None) -> None:
     try:
         from PySide6.QtCore import QSettings
-        QSettings().setValue(_SETTINGS_KEY, float(value))
+        store = settings if settings is not None else QSettings()
+        store.setValue(_SETTINGS_KEY, float(value))
     except Exception:  # noqa: BLE001
         pass
 
@@ -72,11 +74,12 @@ DEFAULT_LOOK_SENSITIVITY = 25
 _LOOK_KEY = "walk/look_sensitivity"
 
 
-def look_sensitivity() -> int:
+def look_sensitivity(settings=None) -> int:
     """The mouse-look sensitivity, 1..100, remembered across sessions."""
     try:
         from PySide6.QtCore import QSettings
-        v = int(float(QSettings().value(_LOOK_KEY, DEFAULT_LOOK_SENSITIVITY)))
+        store = settings if settings is not None else QSettings()
+        v = int(float(store.value(_LOOK_KEY, DEFAULT_LOOK_SENSITIVITY)))
         return v if 1 <= v <= 100 else DEFAULT_LOOK_SENSITIVITY
     except Exception:  # noqa: BLE001 — no settings store (tests, scripts)
         return DEFAULT_LOOK_SENSITIVITY

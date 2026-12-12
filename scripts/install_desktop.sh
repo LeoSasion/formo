@@ -4,7 +4,7 @@
 # and the hicolor icon theme — setWindowIcon alone is not enough.
 #
 # It also registers branded *document* icons for the file types FORMO · 方墨
-# works with (.igz / .dae / .skp) via a freedesktop MIME package. This is
+# works with (.fm / .igz / .dae / .skp) via a freedesktop MIME package. This is
 # purely cosmetic: it makes the file manager show the icons, it does NOT
 # change which program opens those files.
 #
@@ -63,7 +63,7 @@ if [ -f "$ROOT/resources/icons/formo.svg" ]; then
   cp "$ROOT/resources/icons/formo.svg" "$ICONS_HICOLOR/scalable/apps/formo.svg"
 fi
 
-# ── Document icons for .igz / .dae / .skp ───────────────────────────────────
+# ── Document icons for .fm / .igz / .dae / .skp ───────────────────────────────────
 # Copy the hicolor mimetype PNGs and register the MIME package so the file
 # manager paints the branded icon on those files.
 HICOLOR_SRC="$ROOT/resources/icons/hicolor"
@@ -76,7 +76,7 @@ fi
 refresh_caches
 
 # ── Default opener: double-click opens FORMO · 方墨 ────────────────────────────
-# .igz is our own format; .skp now opens natively (openskp backend), so both
+# .fm and .igz are our own format; .skp now opens natively (openskp backend), so both
 # get FORMO · 方墨 as the default handler. .dae stays "Open with" only — we do
 # not steal it from Blender & friends.
 if command -v xdg-mime >/dev/null; then
@@ -85,4 +85,4 @@ if command -v xdg-mime >/dev/null; then
 fi
 
 echo "FORMO · 方墨 instalado en el lanzador. Búscalo como 'FORMO · 方墨'."
-echo "Doble clic en .igz y .skp abre FORMO · 方墨; .dae queda en 'Abrir con'."
+echo "Doble clic en .fm, .igz y .skp abre FORMO · 方墨; .dae queda en 'Abrir con'."

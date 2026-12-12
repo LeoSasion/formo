@@ -378,11 +378,11 @@ _KEYS = (("enabled", True), ("sensitivity", 1.0), ("invert_pan", False),
          ("lock_rotation", False))
 
 
-def load_settings():
+def load_settings(store=None):
     """The user's 3D mouse settings (Preferences ▸ 3D Mouse)."""
     from PySide6.QtCore import QSettings
     from core.ndof import NdofSettings
-    st = QSettings()
+    st = QSettings() if store is None else store
     out = NdofSettings()
     for key, default in _KEYS:
         raw = st.value(f"ndof/{key}", None)
@@ -395,6 +395,12 @@ def load_settings():
                 setattr(out, key, max(0.25, min(4.0, float(raw))))
             except (TypeError, ValueError):
                 pass
+    try:
+        deadzone = float(st.value("ndof/deadzone", out.deadzone))
+        if math.isfinite(deadzone) and 0.0 <= deadzone <= 0.95:
+            out.deadzone = deadzone
+    except (TypeError, ValueError):
+        pass
     from core.ndof import AXES, ACTIONS, DEFAULT_MAPPING
     preset = str(st.value("ndof/mapping_preset", "original"))
     out.mapping_preset = preset if preset in ("original", "custom", "freecad") else "original"
@@ -424,16 +430,17 @@ def current_settings():
     return _settings_cache
 
 
-def save_settings(settings) -> None:
+def save_settings(settings, store=None) -> None:
     global _settings_cache
     _settings_cache = settings
     from PySide6.QtCore import QSettings
-    st = QSettings()
+    st = QSettings() if store is None else store
     for key, default in _KEYS:
         val = getattr(settings, key)
         st.setValue(f"ndof/{key}",
                     ("1" if val else "0") if isinstance(default, bool)
                     else float(val))
+    st.setValue("ndof/deadzone", settings.deadzone)
     from core.ndof import AXES, ACTIONS, DEFAULT_MAPPING
     st.setValue("ndof/mapping_preset", settings.mapping_preset
                 if settings.mapping_preset in ("original", "custom", "freecad") else "original")

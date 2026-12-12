@@ -11,27 +11,18 @@ pub(super) struct Pose {
 }
 
 pub(super) struct Placements {
-    pub buffer: wgpu::Buffer,
+    pub records: gpu_records::Records,
     poses: Vec<Pose>,
     pub version: u64,
 }
 
 impl Placements {
-    pub fn new(empty_storage: &wgpu::Buffer) -> Self {
+    pub fn new(empty_records: &gpu_records::Records) -> Self {
         Self {
-            buffer: empty_storage.clone(),
+            records: empty_records.clone(),
             poses: Vec::new(),
             version: 0,
         }
-    }
-
-    fn allocate(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
-        device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("FORMO confirmed component placements"),
-            size: (std::mem::size_of::<Pose>() * count) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        })
     }
 
     pub fn count(&self) -> u32 {
@@ -52,7 +43,7 @@ impl Placements {
         queue: &wgpu::Queue,
         base: &Geometry,
         current: &Geometry,
-        empty_storage: &wgpu::Buffer,
+        empty_records: &gpu_records::Records,
     ) -> bool {
         let mut poses = Vec::new();
         if !std::ptr::eq(base, current) {
@@ -79,18 +70,23 @@ impl Placements {
             poses.sort_unstable_by_key(|p| p.id);
         }
         let stride = std::mem::size_of::<Pose>();
-        let rebound = self.poses.is_empty() != poses.is_empty()
-            || self.buffer.size() < (poses.len() * stride) as u64;
+        let rebound =
+            self.poses.is_empty() != poses.is_empty() || self.records.size() < poses.len() * stride;
         if rebound {
-            self.buffer = if poses.is_empty() {
-                empty_storage.clone()
+            self.records = if poses.is_empty() {
+                empty_records.clone()
             } else {
-                Self::allocate(device, poses.len().next_power_of_two())
+                gpu_records::Records::new(
+                    device,
+                    "FORMO confirmed component placements",
+                    stride * poses.len().next_power_of_two(),
+                )
             };
         }
         for (i, pose) in poses.iter().enumerate() {
             if rebound || self.poses.get(i) != Some(pose) {
-                queue.write_buffer(&self.buffer, (i * stride) as u64, bytemuck::bytes_of(pose));
+                self.records
+                    .write(queue, i * stride, bytemuck::bytes_of(pose));
                 #[cfg(all(test, not(target_arch = "wasm32")))]
                 super::viewport_perf::PLACEMENT_BYTES
                     .fetch_add(stride as u64, std::sync::atomic::Ordering::Relaxed);

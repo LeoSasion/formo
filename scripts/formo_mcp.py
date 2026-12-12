@@ -25,14 +25,14 @@ hermeticity guard validates the agent's recipes, and Ctrl+Z always works.
 **Without a window** — one command for the MCP client, no FORMO · 方墨 to
 start first:
 
-    formo_mcp.py --headless --open Casa.igz [--allow-save]
+    formo_mcp.py --headless --open Casa.fm [--allow-save]
                      [--save-format json] [--allow-shutdown]
 
 starts an FORMO · 方墨 of its own with no window (``formo --headless``)
 on a free port, talks to it, and ends it when the client goes. When that
 FORMO · 方墨 ends — the agent's ``shutdown``, or an open that failed — this
 server ends too, with its exit code (see ``main.EXIT_*``). An FORMO · 方墨
-started by hand without a window (``formo --server [file.igz]``, the
+started by hand without a window (``formo --server [file.fm]``, the
 short form of ``--headless --ai-bridge --open``) is reached like a
 windowed one.
 """
@@ -61,6 +61,59 @@ PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 PROTOCOL = PROTOCOLS[0]
 DISCOVERY_TIMEOUT = 0.5
 OPERATION_TIMEOUT = 180.0
+
+WORKBENCH_TOOLS = {
+    "document_info": "Read the identity, saved state and save permission of the bound native document.",
+    "query_model": "Read the bound document's geometry counts, materials, layers and BIM data.",
+    "list_scenes": "List saved scene names in the bound document.",
+    "save_document": "Save the bound document to its current local IGZ, if enabled in FORMO.",
+}
+
+
+def _workbench_call(url, token, tool):
+    from urllib.error import HTTPError, URLError
+    from urllib.parse import urlsplit
+    from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+    endpoint = urlsplit(url)
+    if (endpoint.scheme != "http" or endpoint.hostname != "127.0.0.1"
+            or endpoint.username is not None or endpoint.path != "/api/workbench-mcp"):
+        return {"content": [{"type": "text", "text": "Choose the loopback address copied from FORMO."}],
+                "isError": True}
+
+    class DirectLoopback(HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    opener = build_opener(ProxyHandler({}), DirectLoopback())
+
+    def request(**body):
+        req = Request(url, data=json.dumps(body).encode(), headers={
+            "Content-Type": "application/json", "Authorization": f"Bearer {token}",
+        })
+        with opener.open(req, timeout=6) as reply:
+            return json.load(reply)
+
+    try:
+        if tool not in WORKBENCH_TOOLS:
+            raise ValueError("This tool is unavailable for the bound workbench document.")
+        result = request(tool=tool)
+        if tool == "save_document":
+            deadline = time.monotonic() + 30
+            while result["state"] in ("queued", "running") and time.monotonic() < deadline:
+                time.sleep(0.25)
+                result = request(tool="save_status", request=result["id"])
+            if result["state"] != "done":
+                raise ValueError(result.get("message", "The workbench did not finish saving in time."))
+        return {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}]}
+    except HTTPError as error:
+        try:
+            message = json.load(error).get("error", "The native workbench refused this tool.")
+        except ValueError:
+            message = "The native workbench refused this tool."
+    except (ValueError, URLError, TimeoutError) as error:
+        message = str(error)
+    return {"content": [{"type": "text", "text": message}], "isError": True}
 
 # The recipe book the model needs, from the app's own copy — the SAME text
 # the in-app assistant teaches (core/ai_recipes.py explains what its absence
@@ -189,7 +242,7 @@ TOOLS = [
     },
     {
         "name": "open_document",
-        "description": ("Open a document (absolute path; .igz, .dae, .skp, "
+        "description": ("Open a document (absolute path; .fm, .igz, .dae, .skp, "
                         ".dxf, .dwg) in place of the one in front. An error "
                         "if it cannot be opened, and a refusal if the one "
                         "in front has unsaved changes, unless "
@@ -204,7 +257,7 @@ TOOLS = [
     {
         "name": "save_document",
         "description": (
-            "Save the open document, to its own path or to `path` (.igz). "
+            "Save the open document, to its own path or to `path` (.fm or .igz). "
             "`format`: 'json' (plain JSON for version control; images go to "
             "a <name>.assets folder beside it) or 'auto'; default: the one "
             "FORMO · 方墨 was told to use. Only works when the user allowed it "
@@ -376,7 +429,7 @@ TOOLS += [
     {
         "name": "import_file",
         "description": ("Import a file into the document (one undo step): "
-                        ".igz (as a component), .dae, .glb/.gltf, .skp, "
+                        ".fm/.igz (as a component), .dae, .glb/.gltf, .skp, "
                         ".obj, .stl, .dxf, .dwg. unit for OBJ/STL/DXF, "
                         "make_faces for DXF/DWG."),
         "inputSchema": {
@@ -557,7 +610,7 @@ def _call(name: str, args: dict) -> dict:
             "No operation was retried. Call list_documents to rediscover "
             "available documents; enable the AI bridge in the desired "
             "FORMO · 方墨 window if necessary (or start one without a window: "
-            "formo --server [file.igz]).", is_error=True)
+            "formo --server [file.fm]).", is_error=True)
     if not reply.get("ok"):
         return _tool_result(str(reply.get("error")), is_error=True)
     result = reply.get("result") or {}
@@ -604,6 +657,7 @@ def handle(msg: dict) -> dict | None:
     """One JSON-RPC message → the reply dict (None for notifications)."""
     method = msg.get("method")
     msg_id = msg.get("id")
+    workbench = os.environ.get("FORMO_WORKBENCH_MCP_URL", "")
     if method == "initialize":
         asked = (msg.get("params") or {}).get("protocolVersion")
         return {"jsonrpc": "2.0", "id": msg_id, "result": {
@@ -611,15 +665,17 @@ def handle(msg: dict) -> dict | None:
                                 else PROTOCOL),
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "formo", "version": "2.0.0"},
-            "instructions": INSTRUCTIONS,
+            "instructions": ("This connection is bound to one explicitly enabled native FORMO workbench document."
+                             if workbench else INSTRUCTIONS),
         }}
     if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": msg_id,
-                "result": {"tools": TOOLS}}
+        tools = [{"name": name, "description": description, "inputSchema": {"type": "object", "properties": {}}}
+                 for name, description in WORKBENCH_TOOLS.items()] if workbench else TOOLS
+        return {"jsonrpc": "2.0", "id": msg_id, "result": {"tools": tools}}
     if method == "tools/call":
         params = msg.get("params") or {}
-        result = _call(params.get("name", ""),
-                       params.get("arguments") or {})
+        result = (_workbench_call(workbench, os.environ.get("FORMO_WORKBENCH_MCP_TOKEN", ""), params.get("name", ""))
+                  if workbench else _call(params.get("name", ""), params.get("arguments") or {}))
         return {"jsonrpc": "2.0", "id": msg_id, "result": result}
     if method == "ping":
         return {"jsonrpc": "2.0", "id": msg_id, "result": {}}

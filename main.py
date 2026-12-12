@@ -189,7 +189,7 @@ def _configure_surface_format() -> None:
 
 
 def _open_document_in(window, doc: "Path") -> None:
-    """Open *doc* in *window*: .igz as the document, .skp imported through
+    """Open *doc* in *window*: .fm or .igz as the document, .skp imported through
     the native backend after the first paint (big models parse for seconds —
     the window must be visible, not frozen pre-show). Shared by the initial
     launch and the single-instance second-launch handler."""
@@ -197,9 +197,11 @@ def _open_document_in(window, doc: "Path") -> None:
     # may own this file type. A no-op once they are loaded.
     if hasattr(window, "load_extensions"):
         window.load_extensions()
+    from formats import DOCUMENT_SUFFIXES
+
     ext = doc.suffix.lower()
     if hasattr(window, "documents") and (
-            ext in (".igz", ".skp", ".dae", ".dxf", ".dwg")
+            ext in (*DOCUMENT_SUFFIXES, ".skp", ".dae", ".dxf", ".dwg")
             or ext in getattr(window, "file_openers", {})):
         # Projects in tabs (#1066): the document comes in a tab of its own
         # (or its tab comes to the front), so nothing is discarded and
@@ -213,7 +215,7 @@ def _open_document_in(window, doc: "Path") -> None:
         else:
             window.open_path(doc)
         return
-    if ext == ".igz" or ext in getattr(window, "file_openers", {}):
+    if ext in DOCUMENT_SUFFIXES or ext in getattr(window, "file_openers", {}):
         # A document REPLACES the drawing this window holds. File ▸ Open
         # and Open Recent ask about unsaved changes before they call
         # open_path; a path arriving from outside — a double-click handed
@@ -556,7 +558,7 @@ def _parse_cli(argv: list[str]):
         description="FORMO · 方墨 without a window: open a document and "
                     "export its sheets.")
     parser.add_argument("-i", "--input-file", required=True, type=Path,
-                        help="the document to open (.igz)")
+                        help="the document to open (.fm or .igz)")
     parser.add_argument("-o", "--output-file", type=Path,
                         help="the PDF to write (default: the input file "
                              "with .pdf, beside it)")
@@ -1051,7 +1053,7 @@ def _offer_appimage_integration(window) -> None:
         box.setWindowTitle(tr("Add FORMO · 方墨 to the applications menu?"))
         box.setText(tr(
             "You are running FORMO · 方墨 as an AppImage. Add a launcher with "
-            "its icon to your applications menu, and associate .igz files "
+            "its icon to your applications menu, and associate .fm and .igz files "
             "with it? Nothing is copied: the launcher points at this file, "
             "so keep it where it is."))
         yes = box.addButton(tr("Add to menu"), QMessageBox.AcceptRole)

@@ -105,7 +105,7 @@ python main.py
   [OpenSKP](https://github.com/iamahsanmehmood/openskp) (see
   [Acknowledgements](#acknowledgements)). There is no `.skp` export: to take
   a model to another program, export COLLADA `.dae`, OBJ or glTF.
-- **Files** — native `.igz` save/open (self-contained: textures travel inside
+- **Files** — native `.fm` save/open, with legacy `.igz` support (self-contained: textures travel inside
 the document), **import STL (with principal-plane or advanced all-surface
   coplanar merging), OBJ
   and COLLADA `.dae`**, **export STL, OBJ,
@@ -139,8 +139,8 @@ the document), **import STL (with principal-plane or advanced all-surface
   no code — scene info, layers, scenes, camera, selection, materials,
   sheet renders, open/save/import/export). Every AI action is one
   transactional undo step. The bridge also runs **without a window**
-  (`formo --headless --ai-bridge --open Casa.igz`, or for short
-  `formo --server Casa.igz`) for automation, and documents can be saved
+  (`formo --headless --ai-bridge --open Casa.fm`, or for short
+  `formo --server Casa.fm`) for automation, and documents can be saved
   as **plain JSON** for clean Git diffs — see
   [docs/ai-bridge.md](docs/ai-bridge.md). A broken
   plugin can never prevent FORMO · 方墨 from starting. Plugins are the

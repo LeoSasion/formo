@@ -14,6 +14,10 @@ pub(crate) struct Object {
     pub material: Option<String>,
     pub bounds: Option<[[f32; 3]; 2]>,
     #[serde(default)]
+    pub scale: Option<[f32; 3]>,
+    #[serde(default)]
+    pub texture_sides: [bool; 2],
+    #[serde(default)]
     pub depth: usize,
     pub layer: String,
     pub hidden: bool,
@@ -22,10 +26,35 @@ pub(crate) struct Object {
 }
 
 #[derive(Clone, Deserialize)]
+pub(crate) struct OutlinerGroup {
+    pub id: String,
+    pub name: String,
+    pub parent: Option<String>,
+    pub depth: usize,
+    pub hidden: bool,
+    pub locked: bool,
+    pub component: bool,
+    #[serde(default)]
+    pub painted: bool,
+    #[serde(default)]
+    pub billboard: bool,
+    #[serde(default)]
+    pub solid_text: bool,
+    pub layer: String,
+    pub material: Option<String>,
+}
+
+#[derive(Clone, Deserialize)]
 pub(crate) struct Layer {
     pub name: String,
     pub visible: bool,
     pub locked: bool,
+    #[serde(default)]
+    pub rgba: Option<[u8; 4]>,
+    #[serde(default)]
+    pub custom_color: bool,
+    #[serde(default)]
+    pub drafting: crate::app::drafting::LayerDrafting,
 }
 
 #[derive(Clone, Deserialize)]
@@ -33,9 +62,17 @@ pub(crate) struct SavedView {
     pub id: String,
     pub name: String,
     pub camera: Option<HomeCamera>,
+    #[serde(default)]
+    pub folder: Option<String>,
     #[cfg(windows)]
     #[serde(default)]
     pub photo: Option<crate::app::photo_match::PhotoInfo>,
+}
+
+#[derive(Clone, Deserialize)]
+pub(crate) struct SceneFolder {
+    pub name: String,
+    pub parent: Option<String>,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -99,6 +136,8 @@ pub(crate) struct GroupTranslationAck {
     pub document_id: String,
     pub base_revision: String,
     pub revision: String,
+    #[serde(default)]
+    pub history_state: u64,
     pub can_undo: bool,
     pub can_redo: bool,
     pub translation: GroupTranslation,
@@ -118,25 +157,44 @@ pub(crate) struct Snapshot {
     pub revision: Option<String>,
     pub document_id: Option<String>,
     #[serde(default)]
+    pub north_deg: f64,
+    #[serde(default)]
+    pub history_state: u64,
+    #[serde(default)]
     pub group_splices: Option<Vec<GroupSplice>>,
     #[serde(default)]
     pub placement_only: bool,
     pub session: String,
     pub name: String,
     pub objects: Option<Vec<Object>>,
+    pub outliner_groups: Option<Vec<OutlinerGroup>>,
     #[serde(default)]
     pub hidden_objects_changed: bool,
-    #[serde(default, deserialize_with = "crate::viewport::shared_geometry::deserialize")]
+    #[serde(default)]
+    pub curve_history: bool,
+    #[serde(
+        default,
+        deserialize_with = "crate::viewport::shared_geometry::deserialize"
+    )]
     pub mesh: Option<RenderScene>,
     pub can_undo: bool,
     pub can_redo: bool,
     pub selected: Option<String>,
     pub selection: Vec<String>,
+    pub outliner_selection: Option<Vec<String>>,
     pub can_paste: bool,
     pub can_group: bool,
+    #[serde(default)]
+    pub solid_tools_available: bool,
     pub layers: Vec<Layer>,
+    #[serde(default)]
+    pub drafting: crate::app::drafting::Library,
+    #[serde(default)]
+    pub drafting_import: Option<crate::app::drafting::ImportSummary>,
     pub active_layer: String,
     pub views: Vec<SavedView>,
+    #[serde(default)]
+    pub scene_folders: Vec<SceneFolder>,
     pub current_view: Option<String>,
     #[serde(default)]
     pub views_home: serde_json::Value,
@@ -157,6 +215,9 @@ pub(crate) struct Snapshot {
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(default)]
     pub terrain: crate::app::terrain::TerrainSnapshot,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(default)]
+    pub site: crate::app::site::Snapshot,
     #[serde(default)]
     pub edit_path: Vec<String>,
     #[serde(default)]
@@ -166,16 +227,33 @@ pub(crate) struct Snapshot {
 }
 
 #[derive(Clone, Copy)]
+pub(crate) enum SaveMode {
+    Current,
+    As,
+}
+
+impl SaveMode {
+    pub(crate) fn destination(self, current: &Option<PathBuf>) -> Option<PathBuf> {
+        match self {
+            Self::Current => current.clone(),
+            Self::As => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(crate) enum Update {
+    Demo,
     Replaced,
     Opened,
     Context {
-        save: bool,
+        save: Option<SaveMode>,
     },
+    OutlinerPicked,
+    OutlinerHistory,
     Clipboard,
     Resynced,
-    #[cfg(not(target_arch = "wasm32"))]
-    BimSelection,
+    Selection,
     SceneShown,
     Edited {
         select_result: bool,
@@ -186,8 +264,12 @@ pub(crate) enum Update {
 pub(crate) enum Event {
     Snapshot(u64, Result<ModelReply, String>, Update),
     Picked(Result<Option<PickedFile>, String>),
-    Downloaded(Result<Vec<u8>, String>),
+    Downloaded(Result<Vec<u8>, String>, Option<PathBuf>),
     Saved(Result<Option<PathBuf>, String>),
+    #[cfg(not(target_arch = "wasm32"))]
+    SaveBackupWarning(String),
+    #[cfg(not(target_arch = "wasm32"))]
+    SaveNameWarning(String),
 }
 
 pub(crate) struct PickedFile {
@@ -251,19 +333,23 @@ pub(crate) struct InitialSession {
     // The network can finish during WebGPU setup without decoding geometry yet.
     reply: Option<futures_channel::oneshot::Receiver<SnapshotResponse>>,
     sequence: u64,
+    owns_session: bool,
 }
 
 #[cfg(target_arch = "wasm32")]
 impl InitialSession {
-    pub(crate) fn prepare() -> (ModelingApi, Self, impl FnOnce() + Send) {
+    pub(crate) fn prepare(resume: Option<String>) -> (ModelingApi, Self, impl FnOnce() + Send) {
         let (tx, reply) = futures_channel::oneshot::channel();
         let mut modeling = ModelingApi::default();
         let sequence = modeling.next_snapshot_sequence();
-        let request = initial_session_request("");
+        let owns_session = resume.is_none();
+        let request = resume.map_or_else(|| initial_session_request(""), |session| {
+            Request::get(format!("/api/session/{}", urlencoding::encode(&session)))
+        });
         let start = move || {
             fetch_response(request, move |response| {
-                if let Err(response) = tx.send(response) {
-                    Self::receive(sequence, response, Self::close_unused);
+                if let Err(response) = tx.send(response) && owns_session {
+                    Self::receive(sequence, response, true, Self::close_unused);
                 }
             });
         };
@@ -272,6 +358,7 @@ impl InitialSession {
             Self {
                 reply: Some(reply),
                 sequence,
+                owns_session,
             },
             start,
         )
@@ -280,10 +367,12 @@ impl InitialSession {
     pub(crate) fn attach(mut self, tx: Sender<Event>, ctx: Context) {
         let mut reply = self.reply.take().expect("initial session already attached");
         let sequence = self.sequence;
+        let owns_session = self.owns_session;
         let complete = move |response| {
-            Self::receive(sequence, response, move |event| match tx.send(event) {
+            Self::receive(sequence, response, owns_session, move |event| match tx.send(event) {
                 Ok(()) => ctx.request_repaint(),
-                Err(error) => Self::close_unused(error.0),
+                Err(error) if owns_session => Self::close_unused(error.0),
+                Err(_) => {},
             });
         };
         match reply.try_recv() {
@@ -300,9 +389,11 @@ impl InitialSession {
     fn receive(
         sequence: u64,
         response: SnapshotResponse,
+        demo: bool,
         complete: impl FnOnce(Event) + Send + 'static,
     ) {
-        ModelingApi::complete_snapshot(sequence, Update::Replaced, None, response, complete);
+        let update = if demo { Update::Demo } else { Update::Replaced };
+        ModelingApi::complete_snapshot(sequence, update, None, response, complete);
     }
 
     fn close_unused(event: Event) {
@@ -322,10 +413,10 @@ impl InitialSession {
 #[cfg(target_arch = "wasm32")]
 impl Drop for InitialSession {
     fn drop(&mut self) {
-        if let Some(reply) = &mut self.reply
+        if self.owns_session && let Some(reply) = &mut self.reply
             && let Ok(Some(response)) = reply.try_recv()
         {
-            Self::receive(self.sequence, response, Self::close_unused);
+            Self::receive(self.sequence, response, self.owns_session, Self::close_unused);
         }
     }
 }
@@ -339,6 +430,10 @@ pub(crate) struct ModelingApi {
 }
 
 impl ModelingApi {
+    pub fn revision(&self) -> Option<&str> {
+        self.revision.as_deref()
+    }
+
     pub fn accepts(&self, sequence: u64) -> bool {
         self.sequence == sequence
     }
@@ -390,7 +485,10 @@ impl ModelingApi {
         #[cfg(target_arch = "wasm32")]
         let request = Request {
             // Only copy small modeling commands into the browser during a UI frame.
-            start_in_frame: request.body.as_ref().is_some_and(|(_, bytes)| bytes.len() <= 4096),
+            start_in_frame: request
+                .body
+                .as_ref()
+                .is_some_and(|(_, bytes)| bytes.len() <= 4096),
             ..request
         };
         self.send_snapshot(request, update, Some(session_url), move |event| {
@@ -451,9 +549,7 @@ impl ModelingApi {
                 update,
                 true,
             ),
-            Ok((status, _, bytes)) => {
-                (Err(checked_error(status, &bytes)), update, status >= 500)
-            }
+            Ok((status, _, bytes)) => (Err(checked_error(status, &bytes)), update, status >= 500),
             Err(error) => (Err(error), update, true),
         };
         // A lost ACK may follow a committed edit. Read once, never replay it.
@@ -473,14 +569,27 @@ impl ModelingApi {
     }
 }
 
-pub(crate) fn download(url: String, tx: Sender<Event>, ctx: Context) {
+pub(crate) fn download(url: String, path: Option<PathBuf>, tx: Sender<Event>, ctx: Context) {
     fetch(Request::get(url), move |response| {
-        deliver(&tx, &ctx, Event::Downloaded(response));
+        deliver(&tx, &ctx, Event::Downloaded(response, path));
     });
 }
 
+pub(crate) const DOCUMENT_EXTENSION: &str = "fm";
+pub(crate) const DOCUMENT_EXTENSIONS: &[&str] = &[DOCUMENT_EXTENSION, "igz"];
+
+pub(crate) fn document_stem(name: &str) -> &str {
+    name.rsplit_once('.')
+        .filter(|(_, extension)| {
+            DOCUMENT_EXTENSIONS
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(extension))
+        })
+        .map_or(name, |(stem, _)| stem)
+}
+
 pub(crate) fn pick_file(tx: Sender<Event>, ctx: Context) {
-    pick_bytes("FORMO model", &["igz"], move |result| {
+    pick_bytes("FORMO model", DOCUMENT_EXTENSIONS, move |result| {
         deliver(&tx, &ctx, Event::Picked(result));
     });
 }
@@ -504,7 +613,7 @@ pub(crate) fn pick_assets(
     receive: impl FnOnce(Result<Vec<PickedFile>, String>) + Send + 'static,
 ) {
     dispatch(async move {
-        let dialog = rfd::AsyncFileDialog::new().add_filter(label, extensions);
+        let dialog = desktop_file_dialog().add_filter(label, extensions);
         let files = if multiple {
             dialog.pick_files().await.unwrap_or_default()
         } else {
@@ -516,6 +625,7 @@ pub(crate) fn pick_assets(
                 .into_iter()
                 .map(|file| {
                     let path = file.path().to_owned();
+                    remember_directory(&path);
                     if byte_limit.is_some() {
                         let length = path.metadata().map_err(|err| err.to_string())?.len();
                         bytes_left = bytes_left
@@ -523,6 +633,83 @@ pub(crate) fn pick_assets(
                             .ok_or("The selected files exceed the import size limit.")?;
                     }
                     read_asset(path)
+                })
+                .collect(),
+        );
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn pick_blender_path(receive: impl FnOnce(Option<PathBuf>) + Send + 'static) {
+    dispatch(async move {
+        let mut dialog = desktop_file_dialog();
+        if cfg!(windows) {
+            dialog = dialog.add_filter("Blender executable", &["exe"]);
+        }
+        receive(dialog.pick_file().await.map(|file| file.path().to_owned()));
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+static FILE_DIRECTORY: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn use_document_directory(path: Option<&std::path::Path>) {
+    if let Some(parent) = path.and_then(std::path::Path::parent) {
+        FILE_DIRECTORY
+            .lock()
+            .unwrap()
+            .get_or_insert_with(|| parent.to_owned());
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn remember_directory(path: &std::path::Path) {
+    if let Some(parent) = path.parent() {
+        *FILE_DIRECTORY.lock().unwrap() = Some(parent.to_owned());
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn desktop_file_dialog() -> rfd::AsyncFileDialog {
+    let dialog = rfd::AsyncFileDialog::new();
+    if let Some(directory) = FILE_DIRECTORY.lock().unwrap().as_ref() {
+        dialog.set_directory(directory)
+    } else {
+        dialog
+    }
+}
+
+pub(crate) fn read_dropped_assets(
+    files: Vec<eframe::egui::DroppedFile>,
+    byte_limit: Option<u32>,
+    receive: impl FnOnce(Result<Vec<PickedFile>, String>) + Send + 'static,
+) {
+    dispatch(async move {
+        let mut remaining = byte_limit.map(u64::from).unwrap_or(u64::MAX);
+        receive(
+            files
+                .into_iter()
+                .map(|file| {
+                    if let Some(bytes) = file.bytes {
+                        remaining = remaining
+                            .checked_sub(bytes.len() as u64)
+                            .ok_or("Files exceed the import size limit.")?;
+                        return Ok(PickedFile {
+                            name: file.name,
+                            path: file.path,
+                            bytes: bytes.to_vec(),
+                        });
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if let Some(path) = file.path {
+                        remaining = remaining
+                            .checked_sub(path.metadata().map_err(|err| err.to_string())?.len())
+                            .ok_or("Files exceed the import size limit.")?;
+                        remember_directory(&path);
+                        return read_asset(path);
+                    }
+                    Err(format!("Could not read {}.", file.name))
                 })
                 .collect(),
         );
@@ -638,6 +825,8 @@ pub(crate) fn save_file(
     path: Option<PathBuf>,
     bytes: Vec<u8>,
     open_paths: Vec<PathBuf>,
+    previous_backup: bool,
+    saved_url: Option<String>,
     tx: Sender<Event>,
     ctx: Context,
 ) {
@@ -645,11 +834,50 @@ pub(crate) fn save_file(
         name,
         path,
         "FORMO model",
-        "igz",
+        DOCUMENT_EXTENSION,
         bytes,
         open_paths,
-        move |result| deliver(&tx, &ctx, Event::Saved(result)),
+        previous_backup,
+        move |result| {
+            let warning = result.as_ref().ok().and_then(|saved| saved.as_ref())
+                .and_then(|(_, warning)| warning.clone());
+            let result = result.map(|saved| saved.map(|(path, _)| path));
+            let name = result.as_ref().ok().and_then(Option::as_ref)
+                .and_then(|path| path.file_name())
+                .map(|name| name.to_string_lossy().into_owned());
+            let finish = move |error: Option<String>| {
+                deliver(&tx, &ctx, Event::Saved(result));
+                if let Some(warning) = warning {
+                    deliver(&tx, &ctx, Event::SaveBackupWarning(warning));
+                }
+                if let Some(error) = error {
+                    deliver(&tx, &ctx, Event::SaveNameWarning(error));
+                }
+            };
+            // Publish the basename only after the atomic write. Keep the UI busy
+            // until exports and MCP can observe the new name.
+            if let (Some(url), Some(name)) = (saved_url, name) {
+                let request = json_request(url, serde_json::json!({"name": name}));
+                fetch(request, move |reply| finish(reply.err()));
+            } else {
+                finish(None);
+            }
+        },
     );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn pick_local_path(
+    title: &'static str,
+    label: &'static str,
+    extensions: &'static [&'static str],
+    receive: impl FnOnce(Option<PathBuf>) + Send + 'static,
+) {
+    dispatch(async move {
+        let selected = desktop_file_dialog().set_title(title).add_filter(label, extensions)
+            .pick_file().await.map(|file| file.path().to_owned());
+        receive(selected);
+    });
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -661,7 +889,8 @@ pub(crate) fn save_artifact(
     bytes: Vec<u8>,
     receive: impl FnOnce(Result<Option<PathBuf>, String>) + Send + 'static,
 ) {
-    save_desktop_artifact(name, path, label, extension, bytes, Vec::new(), receive);
+    save_desktop_artifact(name, path, label, extension, bytes, Vec::new(), false,
+        move |result| receive(result.map(|saved| saved.map(|(path, _)| path))));
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -672,12 +901,14 @@ fn save_desktop_artifact(
     extension: &'static str,
     bytes: Vec<u8>,
     open_paths: Vec<PathBuf>,
-    receive: impl FnOnce(Result<Option<PathBuf>, String>) + Send + 'static,
+    previous_backup: bool,
+    receive: impl FnOnce(Result<Option<(PathBuf, Option<String>)>, String>) + Send + 'static,
 ) {
     dispatch(async move {
+        let from_dialog = path.is_none();
         let path = match path {
             Some(path) => Some(path),
-            None => rfd::AsyncFileDialog::new()
+            None => desktop_file_dialog()
                 .add_filter(label, &[extension])
                 .set_file_name(name)
                 .save_file()
@@ -685,7 +916,13 @@ fn save_desktop_artifact(
                 .map(|file| file.path().to_owned()),
         };
         let result = path
-            .map(|path| write_artifact(path, extension, &bytes, &open_paths))
+            .map(|path| {
+                let result = write_artifact(path, extension, &bytes, &open_paths, previous_backup);
+                if from_dialog && let Ok((path, _)) = &result {
+                    remember_directory(path);
+                }
+                result
+            })
             .transpose()
             .map_err(|error| error.to_string());
         receive(result);
@@ -698,7 +935,8 @@ fn write_artifact(
     extension: &str,
     bytes: &[u8],
     open_paths: &[PathBuf],
-) -> std::io::Result<PathBuf> {
+    previous_backup: bool,
+) -> std::io::Result<(PathBuf, Option<String>)> {
     if path.extension().is_none() {
         path.set_extension(extension);
     }
@@ -711,8 +949,25 @@ fn write_artifact(
             ),
         ));
     }
+    let warning = if previous_backup && path.is_file() {
+        backup_previous_file(&path, open_paths).err().map(|error| error.to_string())
+    } else {
+        None
+    };
     write_model(&path, bytes)?;
-    Ok(path)
+    Ok((path, warning))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn backup_previous_file(path: &std::path::Path, open_paths: &[PathBuf]) -> std::io::Result<()> {
+    let mut filename = path.file_name().unwrap_or_default().to_os_string();
+    filename.push(".bak");
+    let backup = path.with_file_name(filename);
+    if open_paths.iter().any(|open| same_file(&backup, open)) {
+        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "The backup is open as another project."));
+    }
+    let mut source = std::fs::File::open(path)?;
+    atomic_model_write(&backup, |temp| std::io::copy(&mut source, temp).map(|_| ()))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -727,12 +982,17 @@ pub(crate) fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn write_model(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
+    atomic_model_write(path, |temp| temp.write_all(bytes))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn atomic_model_write(path: &std::path::Path, write: impl FnOnce(&mut tempfile::NamedTempFile) -> std::io::Result<()>) -> std::io::Result<()> {
     let folder = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| std::path::Path::new("."));
     let mut temp = tempfile::NamedTempFile::new_in(folder)?;
-    temp.write_all(bytes)?;
+    write(&mut temp)?;
     temp.as_file().sync_all()?;
     temp.persist(path)?;
     Ok(())
@@ -746,9 +1006,14 @@ pub(crate) fn save_file(
     tx: Sender<Event>,
     ctx: Context,
 ) {
-    save_artifact(name, _path, "FORMO model", "igz", bytes, move |result| {
-        deliver(&tx, &ctx, Event::Saved(result));
-    });
+    save_artifact(
+        name,
+        _path,
+        "FORMO model",
+        DOCUMENT_EXTENSION,
+        bytes,
+        move |result| deliver(&tx, &ctx, Event::Saved(result)),
+    );
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -808,7 +1073,9 @@ fn fetch_response(
         ehttp::Request::get(request.url)
     };
     request.headers.insert("X-Formo-Sync", "3");
-    request.headers.insert("X-Formo-Geometry", crate::viewport::shared_geometry::FORMAT);
+    request
+        .headers
+        .insert("X-Formo-Geometry", crate::viewport::shared_geometry::FORMAT);
     request.headers.insert("X-Formo-Client", "web");
     let done = move |result: ehttp::Result<ehttp::Response>| {
         callback(result.map(|res| {
@@ -826,7 +1093,9 @@ fn fetch_response(
     use std::future::Future;
     use std::task::{Context as TaskContext, Poll, Waker};
     let mut fetch = Box::pin(ehttp::fetch_async(request));
-    let first = fetch.as_mut().poll(&mut TaskContext::from_waker(Waker::noop()));
+    let first = fetch
+        .as_mut()
+        .poll(&mut TaskContext::from_waker(Waker::noop()));
     ehttp::spawn_future(async move {
         let response = match first {
             Poll::Ready(result) => result,
@@ -929,14 +1198,36 @@ mod tests {
         let alternate_path = nested.join("..").join("open");
         let open_paths = std::slice::from_ref(&open);
 
-        let error = write_artifact(alternate_path, "igz", b"replacement", open_paths)
+        let error = write_artifact(alternate_path, "igz", b"replacement", open_paths, true)
             .expect_err("a path alias with no extension must still match the existing project");
         assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(&open)?, b"other project");
 
-        let saved = write_artifact(folder.path().join("new"), "igz", b"new model", open_paths)?;
-        assert_eq!(saved, folder.path().join("new.igz"));
+        let (saved, warning) = write_artifact(folder.path().join("new"), DOCUMENT_EXTENSION, b"new model", open_paths, true)?;
+        assert!(warning.is_none());
+        assert_eq!(saved, folder.path().join("new.fm"));
         assert_eq!(fs::read(saved)?, b"new model");
+        Ok(())
+    }
+
+    #[test]
+    fn previous_version_backup_follows_the_save_preference() -> std::io::Result<()> {
+        use std::fs;
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("model.igz");
+        let backup = folder.path().join("model.igz.bak");
+        write_artifact(path.clone(), "igz", b"first", &[], true)?;
+        assert!(!backup.exists());
+        let (_, warning) = write_artifact(path.clone(), "igz", b"second", &[], true)?;
+        assert!(warning.is_none());
+        assert_eq!(fs::read(&backup)?, b"first");
+        write_artifact(path.clone(), "igz", b"third", &[], false)?;
+        assert_eq!(fs::read(&path)?, b"third");
+        assert_eq!(fs::read(&backup)?, b"first");
+        let (_, warning) = write_artifact(path.clone(), "igz", b"fourth", &[backup.clone()], true)?;
+        assert!(warning.is_some());
+        assert_eq!(fs::read(&path)?, b"fourth");
+        assert_eq!(fs::read(&backup)?, b"first");
         Ok(())
     }
     use std::io::{BufRead, BufReader, Read, Write};
@@ -945,12 +1236,56 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn current_save_after_save_as_targets_the_open_document() {
+        let path = Some(PathBuf::from("Plan.fm"));
+        assert_eq!(SaveMode::As.destination(&path), None);
+        assert_eq!(SaveMode::Current.destination(&path), path);
+        assert_eq!(SaveMode::Current.destination(&None), None);
+    }
+
+    #[test]
+    fn saved_name_is_only_sent_after_writing_the_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("庭院.fm");
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!("http://{}/api/session/test/saved-name", listener.local_addr().unwrap());
+        let (tx, rx) = mpsc::channel();
+        let saved = path.clone();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert_eq!(std::fs::read(saved).unwrap(), b"model");
+            let mut input = BufReader::new(&mut stream);
+            let mut length = 0;
+            for line in input.by_ref().lines().map(Result::unwrap) {
+                if line.is_empty() {
+                    break;
+                }
+                if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = n.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            input.read_exact(&mut body).unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), serde_json::json!({"name": "庭院.fm"}));
+            write!(stream, "HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
+        });
+        save_file("Untitled.fm".into(), Some(path.clone()), b"model".to_vec(), vec![],
+                  false, Some(url), tx, Context::default());
+        let Event::Saved(Ok(Some(actual))) = rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
+            panic!("missing successful save");
+        };
+        assert_eq!(actual, path);
+        server.join().unwrap();
+    }
+
+    #[test]
     fn confirmed_translation_requires_the_pending_command_and_its_base() {
         let ack = || GroupTranslationAck {
             session: "session".into(),
             document_id: "doc".into(),
             base_revision: "doc-1".into(),
             revision: "doc-2".into(),
+            history_state: 1,
             can_undo: true,
             can_redo: false,
             translation: GroupTranslation {

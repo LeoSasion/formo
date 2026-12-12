@@ -425,8 +425,14 @@ impl Workbench {
                     label,
                 )
             });
-            if selected {
-                chrome::accent(ui.painter(), response.rect);
+            if inline {
+                ui.painter().add(chrome::horizontal_control_background(
+                    &response,
+                    response.rect,
+                    selected,
+                ));
+            } else {
+                chrome::paint_control(ui, &response, response.rect, selected);
             }
             ui.painter().text(
                 response.rect.left_center() + Vec2::new(13.0, 0.0),
@@ -541,9 +547,9 @@ impl Workbench {
                                         band.height(),
                                     ),
                                 );
-                                if active {
-                                    chrome::accent(ui.painter(), label);
-                                }
+                                ui.painter().add(chrome::horizontal_control_background(
+                                    &response, label, active,
+                                ));
                                 ui.painter()
                                     .with_clip_rect(label.shrink2(Vec2::new(3.0, 0.0)))
                                     .galley(label.center() - caption.size() * 0.5, caption, INK);
@@ -570,11 +576,11 @@ impl Workbench {
         };
         ui.add_space(8.0);
         let label = if fields.name.is_empty() {
-            self.t("Material", "材质")
+            self.t("Material", "材质").to_owned()
         } else {
-            &fields.name
+            fields.name.clone()
         };
-        ui.add(egui::Label::new(RichText::new(label).size(20.0).strong()).truncate());
+        ui.add(egui::Label::new(RichText::new(&label).size(20.0).strong()).truncate());
         ui.add_space(13.0);
         let mut replace = false;
         egui::Grid::new("material-details")
@@ -588,7 +594,18 @@ impl Workbench {
                 );
                 ui.end_row();
                 ui.label(self.t("Color", "颜色"));
-                chrome::color_edit(ui, &mut fields.color, self.t("Edit Color", "编辑颜色"));
+                let title = if self.chinese {
+                    format!("{label}的颜色")
+                } else {
+                    format!("{label} colour")
+                };
+                chrome::color_edit(
+                    ui,
+                    &mut fields.color,
+                    Some(&mut fields.opacity),
+                    &title,
+                    self.chinese,
+                );
                 ui.end_row();
                 ui.label(self.t("Opacity", "不透明度"));
                 ui.add(

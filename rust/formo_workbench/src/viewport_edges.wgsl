@@ -17,7 +17,7 @@ struct ModelEdge {
 
 struct StrokeFragment {
     @builtin(position) position: vec4<f32>,
-    @location(0) @interpolate(linear) pixel: vec2<f32>,
+    @location(0) /* stroke screen interpolation */ pixel: vec2<f32>,
     @location(1) @interpolate(flat) widths_length_cap: vec4<f32>,
     @location(2) @interpolate(flat) limits_caps: vec4<f32>,
     @location(3) @interpolate(flat) slopes: vec4<f32>,
@@ -31,8 +31,9 @@ fn flag_set(flags: u32, bit: u32) -> bool {
 
 fn edge_ink(object_id: f32, flags: u32) -> vec3<f32> {
     let model = select(vec3<f32>(0.39, 0.37, 0.34), camera.edge.rgb, camera.edge.w > 0.5);
-    let ink = select(model, vec3<f32>(0.75, 0.74, 0.72), flag_set(flags, OUTSIDE));
-    return select(ink, vec3<f32>(0.86, 0.24, 0.05), selected(object_id));
+    let fade = select(0.0, f32((flags >> 8u) & 255u) / 255.0, flag_set(flags, OUTSIDE));
+    let ink = mix(model, vec3<f32>(0.87, 0.86, 0.85), fade);
+    return select(ink, selection_ink(vec3<f32>(0.86, 0.24, 0.05)), selected(object_id));
 }
 
 fn projected_plane_slope(normal: vec3<f32>, point: vec3<f32>) -> vec2<f32> {
@@ -58,7 +59,7 @@ fn project_stroke(input_edge: ModelEdge, i: u32, stroke: u32) -> StrokeFragment 
     var edge = input_edge;
     let slot = placement_slot(edge.object_id);
     if slot < camera.placement_count.x {
-        let pose = placements[slot];
+        let pose = placement(slot);
         edge.a = (pose.matrix * vec4<f32>(edge.a, 1.0)).xyz;
         edge.b = (pose.matrix * vec4<f32>(edge.b, 1.0)).xyz;
         edge.normal0 = (pose.normal * vec4<f32>(edge.normal0, 0.0)).xyz;
@@ -72,7 +73,7 @@ fn project_stroke(input_edge: ModelEdge, i: u32, stroke: u32) -> StrokeFragment 
         var copied = (owner & 1u) != 0u;
         if camera.preview_state.z != 0u {
             let start = camera.preview_state.y + camera.preview_state.z;
-            let bits = preview_members[start + stroke / 128u][(stroke / 32u) % 4u];
+            let bits = preview_record(start + stroke / 128u)[(stroke / 32u) % 4u];
             copied = (bits & (1u << (stroke % 32u))) != 0u;
         }
         if !copied { return invisible_stroke(); }
@@ -157,7 +158,7 @@ fn project_stroke(input_edge: ModelEdge, i: u32, stroke: u32) -> StrokeFragment 
     let slope1 = projected_plane_slope(edge.normal1, edge.a);
     let slopes = vec4<f32>(dot(slope0, sideways), dot(slope1, sideways),
         dot(slope0, tangent), dot(slope1, tangent));
-    return StrokeFragment(clip, vec2<f32>(along, side), vec4<f32>(widths, len, cap),
+    return StrokeFragment(clip, stroke_pixel_at_vertex(vec2<f32>(along, side), clip.w), vec4<f32>(widths, len, cap),
         vec4<f32>(limits, select(0.0, 1.0, start), select(0.0, 1.0, end)),
         slopes, edge_ink(edge.object_id, edge.flags), select(wa, wb, at_end));
 }
@@ -169,7 +170,7 @@ fn project_stroke(input_edge: ModelEdge, i: u32, stroke: u32) -> StrokeFragment 
 
 struct EqualStroke {
     @builtin(position) position: vec4<f32>,
-    @location(0) @interpolate(linear) pixel: vec2<f32>,
+    @location(0) /* stroke screen interpolation */ pixel: vec2<f32>,
     @location(1) @interpolate(flat) length: f32,
     @location(2) @interpolate(flat) slopes: vec4<f32>,
     @location(3) @interpolate(flat) rgb: vec3<f32>,
@@ -188,8 +189,9 @@ struct EdgeColor {
 };
 
 fn stroke_color(fragment: StrokeFragment) -> EdgeColor {
-    let along = fragment.pixel.x;
-    let side = fragment.pixel.y;
+    let pixel = stroke_pixel_at_fragment(fragment.pixel, fragment.position.w);
+    let along = pixel.x;
+    let side = pixel.y;
     let len = fragment.widths_length_cap.z;
     let cap = fragment.widths_length_cap.w;
     let limits = fragment.limits_caps.xy;
@@ -230,8 +232,9 @@ fn stroke_color(fragment: StrokeFragment) -> EdgeColor {
 }
 
 fn equal_stroke_color(fragment: EqualStroke) -> EdgeColor {
-    let along = fragment.pixel.x;
-    let side = fragment.pixel.y;
+    let pixel = stroke_pixel_at_fragment(fragment.pixel, fragment.position.w);
+    let along = pixel.x;
+    let side = pixel.y;
     let len = fragment.length;
     let scale = camera.edge_view.z;
     // Preserve the original floating-point blend at fractional pixels-per-point.
@@ -281,7 +284,7 @@ struct EndpointMarker {
 
 struct MarkerFragment {
     @builtin(position) position: vec4<f32>,
-    @location(0) @interpolate(linear) pixel: vec2<f32>,
+    @location(0) /* stroke screen interpolation */ pixel: vec2<f32>,
     @location(1) @interpolate(flat) slope: vec2<f32>,
     @location(2) @interpolate(flat) rgb: vec3<f32>,
 };
@@ -298,11 +301,11 @@ struct MarkerFragment {
     clip.x += pixel.x * 2.0 / camera.edge_view.x * clip.w;
     clip.y += pixel.y * 2.0 / camera.edge_view.y * clip.w;
     let rgb = mix(edge_ink(marker.object_id, marker.flags), camera.fog.rgb, fog_strength(world));
-    return MarkerFragment(clip, pixel, marker.slope * (2.0 / camera.edge_view.xy), rgb);
+    return MarkerFragment(clip, stroke_pixel_at_vertex(pixel, clip.w), marker.slope * (2.0 / camera.edge_view.xy), rgb);
 }
 
 fn marker_color(fragment: MarkerFragment) -> EdgeColor {
-    let p = fragment.pixel;
+    let p = stroke_pixel_at_fragment(fragment.pixel, fragment.position.w);
     let radius = camera.edge_marker.x * camera.edge_view.z * 0.5;
     let shape = camera.edge_marker.y;
     var distance = radius - length(p);

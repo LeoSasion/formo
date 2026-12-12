@@ -58,10 +58,10 @@ cat > "$TARDIR/README.txt" <<'TXT'
 FORMO · 方墨 — portable Linux build
 ================================
 
-Run it:            ./formo          (or: ./formo model.igz)
+Run it:            ./formo          (or: ./formo model.fm)
 Self-diagnosis:    ./formo --check
 
-No installation required. To add a launcher and the .igz/.skp icons,
+No installation required. To add a launcher and the .fm/.igz/.skp icons,
 edit the Exec= line of formo.desktop to this folder's path and copy
 it to ~/.local/share/applications/.
 

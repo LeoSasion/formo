@@ -3,7 +3,7 @@
 The Windows client and the WASM client share the egui interface and wgpu
 viewport. Each client opens an independent document session through a
 local HTTP service. The service uses the existing FORMO scene, history,
-IGZ format and required `formo_core` Rust extension. The native Qt workspace
+project format (.fm and legacy .igz) and required `formo_core` Rust extension. The native Qt workspace
 and its existing MCP bridge remain available through the regular FORMO entry
 point.
 
@@ -14,16 +14,107 @@ the root README. Use Rust with the `wasm32-unknown-unknown` target and a
 `wasm-bindgen-cli` version matching `wasm-bindgen` in this crate's lockfile.
 
 ```powershell
+./.venv/Scripts/python.exe -m pip install fonttools==4.68.0
 rustup target add wasm32-unknown-unknown
 ./scripts/build_formo_workbench.ps1
 ./.venv/Scripts/python.exe scripts/formo_workbench.py --port 8765 --web-dir rust/formo_workbench/dist
 ```
 
-Open `http://127.0.0.1:8765` in a desktop browser with WebGPU. To use the
-Windows client, keep the service running and start
+The Web build regenerates the embedded Medium UI font and writes optional
+title glyphs into `dist/fonts/`. Publish the entire `dist` directory together.
+The browser fetches only the glyph ranges needed by custom titles. The bundled
+Regular face keeps those titles readable while the files load. Desktop builds
+use the full original fonts and do not require fontTools.
+
+Open `http://127.0.0.1:8765` in a desktop browser with WebGPU or WebGL 2.
+The Web workbench prefers WebGPU and switches to WebGL 2 automatically if
+WebGPU cannot start, including on Windows systems where the browser uses
+software WebGL. Both paths run the same modeling commands and renderer.
+If neither graphics path is available, the startup page shows diagnostics
+and offers a retry. To use the Windows client, keep the service running and start
 `rust/formo_workbench/target/debug/formo_workbench.exe`. Set
 `FORMO_WORKBENCH_URL` before launching the native client to use another
 local port.
+
+On Windows the native client keeps the first working DX12 device. If only
+software rendering is available, it releases those adapters and probes
+hardware directly through DXGI. A transient failure gets up to seven further
+attempts within an eight-second budget, excluding time spent inside the last
+driver call. Normal starts and software-only hosts have no added wait.
+For the Windows contour tests, set `FORMO_TRACE_NATIVE_ADAPTER` to the full
+GPU name to require that hardware. Use `FORMO_CONTOUR_SOFTWARE=1` separately
+for software coverage. The test output identifies the actual renderer.
+
+On the Web, a failure before WebGPU adapter selection gets one retry after
+250 ms, before the first document request. If that fails too, the workbench
+tries WebGL 2. Browsers with no WebGPU API skip the retry.
+
+If a device or context is lost while the browser is open, the workbench tries
+a fresh canvas and another graphics backend against the same live document
+session. Geometry, undo history and the dirty marker survive a renderer
+restart. The active camera is rebuilt from the document. The error screen can
+download the model directly while the local document service remains available.
+
+The desktop AI Assistant and Python Console require a private document service
+with a shared per-launch secret. Run the service without `--web-dir`, and set
+the same `FORMO_WORKBENCH_DESKTOP_TOKEN` in the service and native client's
+environment. For example, set the variables below in one PowerShell window,
+then start both processes from that window's environment.
+
+```powershell
+$env:FORMO_WORKBENCH_DESKTOP_TOKEN = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+$env:FORMO_WORKBENCH_URL = 'http://127.0.0.1:8765'
+Start-Process ./.venv/Scripts/python.exe -ArgumentList 'scripts/formo_workbench.py', '--port', '8765'
+Start-Process ./rust/formo_workbench/target/debug/formo_workbench.exe
+```
+
+AI Assistant sends the conversation and explicitly attached image to the chosen
+provider. Each named provider uses its own saved key or environment variable.
+The Python Console runs local Python against the current document. Undo tracks
+model edits such as mesh changes, group and layer properties, and sheet items.
+Python variables and external effects such as file writes survive undo and
+failed commands. The two tools are independent of the Local
+MCP Connection. The native workbench's MCP config is issued on demand for the
+active document and can be revoked from its connection dialog.
+
+For a release, build with `./scripts/build_formo_workbench.ps1 -Target Web -Release`.
+Publish the entire generated `dist` directory together and serve it over
+HTTPS with the modeling API on the same origin. Start a separate Workbench
+service with `--web-dir <dist> --public-origin https://formo.example.com`, and
+forward requests from your HTTPS reverse proxy to its loopback listener.
+Preserve the public `Host` and `Origin` headers. Public mode creates Web-only
+sessions and rejects the desktop client header. Serve the WASM file as
+`application/wasm`. Test one WebGPU session and one WebGL 2 session before
+publishing, including opening a model, editing and undoing, exporting PNG,
+and downloading and reopening a .fm project. Software WebGL performance depends on
+the model size and the CPU.
+
+The General preferences control sidebar captions and the outline for a
+multiple selection of groups. The visible contour option uses model depth
+and keeps the ordinary material colors inside each contour. The mode that
+includes occluded edges keeps the existing through-geometry outline.
+Visible contours are the default after comparing both modes on Windows
+DX12, browser WebGPU, and Edge WebGL 2.
+
+To compare both modes on the Courtyard Pavilion demo, build with
+`-Release -Benchmark`. Start the desktop executable with
+`FORMO_OUTLINE_BENCHMARK=1` and optionally set `FORMO_BENCHMARK_OUTPUT` to
+a JSON file. For the browser, open `/?benchmark_outlines=1` and read the
+`data-outline-benchmark` attribute on the workbench canvas when it appears.
+For a shorter check, use `/?benchmark_outlines=short` to collect 40 frames
+per round after 12 warm-up frames. Keep the browser in the foreground for
+the timed run.
+Use the same window size, pixel ratio, and model on both clients. Each
+mode has four alternating runs with 30 warm-up frames and 180 samples
+per run. Run a second desktop pass with
+`FORMO_OUTLINE_BENCHMARK_UNCAPPED=1` to request unsynchronized
+presentation. Browser frame intervals still follow the browser's refresh
+schedule. The JSON contains raw frame times, the adapter, and the
+measured canvas dimensions. Ordinary builds have no benchmark control.
+For a native QA build, set `FORMO_QA_SCREENSHOTS` to an existing directory
+and press F8 to save the current workbench window as PNG. Set
+`FORMO_QA_COMPACT=1` to start that build at 700 × 500. Leave the screenshot
+setting unset during timed runs.
 
 If the Windows GNU linker cannot write under a checkout path that contains
 non-ASCII characters, set `$env:CARGO_TARGET_DIR = Join-Path $env:TEMP
@@ -32,15 +123,15 @@ binary's location. The GNU target also needs the corresponding MinGW
 binutils on PATH. The standard Rust MSVC target uses the Visual Studio
 C++ Build Tools.
 
-The sample opens on startup. Open accepts self-contained IGZ files, including
+The sample opens on startup. Open accepts self-contained .fm and .igz files, including
 archives with embedded textures. Use Select to pick an object on the canvas or in
 the Outliner. Click two ground-plane corners with Rectangle. Choose Extrude,
 enter a distance in millimetres, then apply it. Move takes an explicit XYZ
 offset. Undo and redo operate on this session. Use the brand menu, the canvas
 context menu or F3 to find modeling commands. The right panel has Structure,
-Layers, Scenes and Display tabs. Layers and saved scenes travel with the IGZ.
+Layers, Scenes and Display tabs. Layers and saved scenes travel with the project.
 On Windows, Save updates an opened document and Save As chooses a destination.
-On the web, Download IGZ writes a copy through the browser.
+On the web, Download .fm writes a copy through the browser.
 
 ## Design reference
 

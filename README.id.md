@@ -122,7 +122,7 @@ Panduan penggunaan: [Layer](docs/layers.id.md) serta
   pada bagian [Ucapan terima kasih](#ucapan-terima-kasih). Ekspor `.skp`
   belum tersedia; gunakan COLLADA `.dae`, OBJ, atau glTF untuk membuka model
   di program lain.
-- **Berkas:** simpan/buka `.igz` yang menyertakan tekstur di dalam dokumen;
+- **Berkas:** simpan/buka `.fm` dan buka `.igz` lama, dengan format yang menyertakan tekstur di dalam dokumen;
   impor STL (dengan penggabungan bidang sebidang pada bidang utama atau
   seluruh permukaan melalui opsi lanjutan), OBJ, dan COLLADA `.dae`;
   ekspor STL, OBJ, COLLADA, serta glTF/GLB. glTF memuat material PBR dan

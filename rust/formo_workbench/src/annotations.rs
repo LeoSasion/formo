@@ -3,10 +3,10 @@ use glam::Vec3;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Gesture, Workbench};
+use super::{Gesture, Panel, Tool, Workbench, drafting::committed_field, inspector::field_row};
 use crate::{
     chrome::{self, INK, MUTED},
-    viewport::{ViewportResponse, ViewportTool},
+    viewport::{SectionBoxFrame, ViewportResponse, ViewportTool},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -20,6 +20,7 @@ pub(super) enum AnnotationTool {
 #[serde(default)]
 pub(crate) struct AnnotationSnapshot {
     sections: Vec<Section>,
+    boxes: Vec<SectionBox>,
     dimensions: Vec<Dimension>,
     labels: Vec<Label>,
     style: Style,
@@ -38,10 +39,22 @@ struct Section {
     fill_pattern: String,
 }
 
+#[derive(Clone, Deserialize, PartialEq)]
+struct SectionBox {
+    #[serde(flatten)]
+    geometry: SectionBoxFrame,
+    name: String,
+    active: bool,
+    frame: bool,
+    fill_pattern: String,
+}
+
 #[derive(Clone, Deserialize)]
 struct Dimension {
     id: String,
     label: String,
+    #[serde(default)]
+    measured: String,
     text: String,
     editable: bool,
 }
@@ -61,6 +74,9 @@ struct Style {
     precision: u8,
     show_unit: bool,
     units: Vec<String>,
+    font_size: u8,
+    color: [u8; 3],
+    base_step_mm: f32,
 }
 
 impl Default for Style {
@@ -71,6 +87,9 @@ impl Default for Style {
             precision: 2,
             show_unit: true,
             units: vec!["m".into()],
+            font_size: 9,
+            color: [45, 55, 75],
+            base_step_mm: 8.0,
         }
     }
 }
@@ -79,8 +98,11 @@ impl Default for Style {
 pub(super) struct Annotations {
     snapshot: AnnotationSnapshot,
     section: Option<u64>,
+    section_box: Option<u64>,
+    box_edit: bool,
     draft: Option<Draft>,
     dialog: Option<Dialog>,
+    focus_leader_text: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -106,7 +128,8 @@ enum Dialog {
     Text {
         update: Value,
         text: String,
-        dimension: bool,
+        measured: Option<String>,
+        automatic: bool,
     },
 }
 
@@ -120,7 +143,17 @@ impl Annotations {
                 .map(|section| (section.uid, section.normal))
                 .collect::<Vec<_>>()
         };
-        let cuts_changed = active(&self.snapshot) != active(&next);
+        let cuts_changed = active(&self.snapshot) != active(&next)
+            || self.snapshot.boxes != next.boxes;
+        let new_box = next.boxes.iter().find(|section| {
+            !self.snapshot.boxes.iter().any(|old| old.geometry.uid == section.geometry.uid)
+        });
+        if let Some(section) = new_box {
+            self.section_box = Some(section.geometry.uid);
+        } else if !next.boxes.iter().any(|section| Some(section.geometry.uid) == self.section_box) {
+            self.section_box = next.boxes.iter().find(|section| section.active)
+                .or_else(|| next.boxes.first()).map(|section| section.geometry.uid);
+        }
         if let Some(active) = next.sections.iter().find(|section| section.active)
             && !self
                 .snapshot
@@ -142,7 +175,16 @@ impl Annotations {
 }
 
 impl Workbench {
+    pub(super) fn add_section_box(&mut self, ctx: &Context) {
+        self.set_tool(Tool::Select);
+        self.panel = Panel::Annotations;
+        self.inspector_open = Some(true);
+        self.annotations.box_edit = true;
+        self.edit(ctx, json!({"op":"section_box_add","ids":self.selected}));
+    }
+
     pub(super) fn start_annotation(&mut self, tool: AnnotationTool, _ctx: &Context) {
+        self.annotations.box_edit = false;
         self.cancel_component_placement();
         self.paste_pending = false;
         self.gesture = Gesture::Idle;
@@ -158,10 +200,16 @@ impl Workbench {
     pub(super) fn cancel_annotation(&mut self) -> bool {
         let placing = self.annotations.draft.take().is_some();
         let editing = self.annotations.dialog.take().is_some();
-        placing || editing
+        let box_editing = std::mem::take(&mut self.annotations.box_edit);
+        placing || editing || box_editing
     }
 
     pub(super) fn annotation_viewport_tool(&self) -> Option<ViewportTool<'static>> {
+        if self.annotations.box_edit && self.panel == Panel::Annotations {
+            return self.annotations.snapshot.boxes.iter()
+                .find(|section| Some(section.geometry.uid) == self.annotations.section_box)
+                .map(|section| ViewportTool::SectionBox(section.geometry));
+        }
         self.annotations.draft.map(|draft| match draft {
             Draft::Section { axis } => ViewportTool::Section { axis },
             Draft::Dimension { a, b } => ViewportTool::Dimension { a, b },
@@ -170,6 +218,10 @@ impl Workbench {
     }
 
     pub(super) fn annotation_hint(&self) -> Option<&'static str> {
+        if self.annotations.box_edit && self.panel == Panel::Annotations {
+            return Some(self.t("Drag a box face to move it along its axis. Esc finishes editing.",
+                               "沿轴拖动剖切盒面。按 Esc 结束编辑。"));
+        }
         Some(match self.annotations.draft? {
             Draft::Section { .. } => self.t(
                 "Click to place a section plane. Arrow keys orient it.",
@@ -199,6 +251,12 @@ impl Workbench {
     ) -> bool {
         if self.annotations.dialog.is_some() {
             return true;
+        }
+        if self.annotations.box_edit && self.panel == Panel::Annotations {
+            if let Some((id, face, value)) = response.section_box_face {
+                self.edit(ctx, json!({"op":"section_box_edit","id":id,"face":face,"value":value}));
+            }
+            return self.annotations.section_box.is_some();
         }
         let Some(draft) = self.annotations.draft else {
             return false;
@@ -262,10 +320,12 @@ impl Workbench {
                 anchor: Some(anchor),
             } => {
                 self.annotations.draft = None;
+                self.annotations.focus_leader_text = true;
                 self.annotations.dialog = Some(Dialog::Text {
                     update: json!({"op":"label_add", "anchor":anchor, "at":picked}),
                     text: String::new(),
-                    dimension: false,
+                    measured: None,
+                    automatic: false,
                 });
             }
         }
@@ -294,6 +354,7 @@ impl Workbench {
         let mut submit = false;
         let response = chrome::modal(ctx, "annotation-edit", |ui| {
             ui.set_width(chrome::dialog_width(ctx, 396.0));
+            let mut shortcut = false;
             match &mut dialog {
                 Dialog::RenameSection { name, symbol, .. } => {
                     chrome::dialog_title(ui, self.t("Rename section", "重命名剖面"));
@@ -303,22 +364,41 @@ impl Workbench {
                     ui.add(chrome::dialog_input(egui::TextEdit::singleline(symbol)));
                 }
                 Dialog::Text {
-                    text, dimension, ..
+                    text,
+                    measured,
+                    automatic,
+                    ..
                 } => {
                     chrome::dialog_title(
                         ui,
-                        if *dimension {
+                        if measured.is_some() {
                             self.t("Dimension text", "尺寸文字")
                         } else {
                             self.t("Leader text", "引线文字")
                         },
                     );
-                    ui.add(chrome::dialog_input(
-                        egui::TextEdit::multiline(text).desired_rows(3),
-                    ));
-                    if *dimension {
+                    if let Some(measured) = measured {
+                        ui.checkbox(
+                            automatic,
+                            self.t("Automatically display measured value", "自动显示测量值"),
+                        );
+                        if *automatic {
+                            ui.label(RichText::new(measured.as_str()).color(MUTED));
+                        }
+                    }
+                    if !*automatic {
+                        let input =
+                            chrome::multiline_text(ui, text, self.t("Enter text…", "输入文字…"));
+                        if std::mem::take(&mut self.annotations.focus_leader_text) {
+                            input.request_focus();
+                        }
+                        shortcut = input.has_focus() && chrome::apply_multiline(ctx);
                         ui.label(
-                            self.t("Leave blank for the measured value.", "留空时显示实测值。"),
+                            RichText::new(self.t(
+                                "Enter for a new line · Ctrl+Enter to apply",
+                                "Enter 换行 · Ctrl+Enter 应用",
+                            ))
+                            .color(MUTED),
                         );
                     }
                 }
@@ -329,12 +409,13 @@ impl Workbench {
                         !name.trim().is_empty() && !symbol.trim().is_empty()
                     }
                     Dialog::Text {
-                        text, dimension, ..
-                    } => *dimension || !text.trim().is_empty(),
+                        text, automatic, ..
+                    } => *automatic || !text.trim().is_empty(),
                 };
-                submit = ui
-                    .add_enabled(valid, chrome::dialog_primary(self.t("Apply", "应用")))
-                    .clicked();
+                submit = (valid && shortcut)
+                    || ui
+                        .add_enabled(valid, chrome::dialog_primary(self.t("Apply", "应用")))
+                        .clicked();
                 cancel = ui
                     .add(chrome::dialog_secondary(self.t("Cancel", "取消")))
                     .clicked();
@@ -346,9 +427,12 @@ impl Workbench {
                     json!({"op":"section_rename", "id":id, "name":name, "symbol":symbol})
                 }
                 Dialog::Text {
-                    mut update, text, ..
+                    mut update,
+                    text,
+                    automatic,
+                    ..
                 } => {
-                    update["text"] = text.into();
+                    update["text"] = if automatic { "".into() } else { text.into() };
                     update
                 }
             };
@@ -376,6 +460,9 @@ impl Workbench {
                     if ui.button(label).clicked() {
                         self.start_annotation(tool, ui.ctx());
                     }
+                }
+                if ui.button(self.t("New Section Box", "新建剖切盒")).clicked() {
+                    self.add_section_box(ui.ctx());
                 }
             });
             ui.add_space(8.0);
@@ -420,11 +507,82 @@ impl Workbench {
             {
                 self.section_properties(ui, &section);
             }
+            self.section_box_panel(ui);
             ui.add_space(12.0);
             ui.separator();
             self.annotation_style(ui);
             self.annotation_rows(ui);
         });
+    }
+
+    fn section_box_panel(&mut self, ui: &mut Ui) {
+        let boxes = self.annotations.snapshot.boxes.clone();
+        if boxes.is_empty() {
+            return;
+        }
+        ui.add_space(12.0);
+        ui.label(RichText::new(self.t("Section Boxes", "剖切盒")).strong());
+        for section in &boxes {
+            let id = section.geometry.uid;
+            let selected = self.annotations.section_box == Some(id);
+            let name = if section.name.is_empty() { self.t("Section Box", "剖切盒") } else { &section.name };
+            if chrome::menu_row(ui, name, "", selected, true).clicked() {
+                self.annotations.section_box = Some(id);
+                self.annotations.box_edit = true;
+            }
+        }
+        let Some(section) = boxes.iter().find(|section| Some(section.geometry.uid) == self.annotations.section_box) else {
+            return;
+        };
+        let id = section.geometry.uid;
+        let mut cut = section.active;
+        let mut frame = section.frame;
+        if ui.checkbox(&mut cut, self.t("Cut model", "切割模型")).changed() {
+            self.edit(ui.ctx(), json!({"op":"section_box_edit","id":id,"active":cut}));
+        }
+        if ui.checkbox(&mut frame, self.t("Show box frame", "显示盒框")).changed() {
+            self.edit(ui.ctx(), json!({"op":"section_box_edit","id":id,"frame":frame}));
+        }
+        let grips_label = self.t("Edit face grips", "编辑各面手柄");
+        if ui.checkbox(&mut self.annotations.box_edit, grips_label).changed() {
+            self.annotations.draft = None;
+        }
+        let mut pattern = section.fill_pattern.as_str();
+        chrome::combo_box("section-box-fill").selected_text(self.fill_name(pattern)).show_ui(ui, |ui| {
+            for option in ["hatch", "cross", "solid", "layers", "none"] {
+                chrome::combo_option(ui, &mut pattern, option, self.fill_name(option));
+            }
+        });
+        if pattern != section.fill_pattern {
+            self.edit(ui.ctx(), json!({"op":"section_box_edit","id":id,"pattern":pattern}));
+        }
+        for (face, side) in ["X−", "X+", "Y−", "Y+", "Z−", "Z+"].into_iter().enumerate() {
+            field_row(ui, side, |ui| {
+                if let Some(value) = committed_field(ui, (id, face), self.units.length(section.geometry.value(face)), "", "") {
+                    self.edit(ui.ctx(), json!({"op":"section_box_edit","id":id,"face":face,"value":value}));
+                }
+            });
+        }
+        if ui.button(self.t("Delete Section Box", "删除剖切盒")).clicked() {
+            self.edit(ui.ctx(), json!({"op":"section_box_delete","id":id}));
+        }
+    }
+
+    pub(super) fn outliner_section_boxes(&mut self, ui: &mut Ui, search: &str) -> bool {
+        let mut matched = false;
+        for section in &self.annotations.snapshot.boxes {
+            let label = if section.name.is_empty() { self.t("Section Box", "剖切盒") } else { &section.name };
+            if !search.is_empty() && !label.to_lowercase().contains(search) {
+                continue;
+            }
+            matched = true;
+            if chrome::menu_row(ui, label, "", false, !self.busy).clicked() {
+                self.annotations.section_box = Some(section.geometry.uid);
+                self.annotations.box_edit = true;
+                self.panel = Panel::Annotations;
+            }
+        }
+        matched
     }
 
     fn section_properties(&mut self, ui: &mut Ui, section: &Section) {
@@ -506,6 +664,7 @@ impl Workbench {
         let mut precision = style.precision;
         let mut ends = style.ends.as_str();
         let mut show_unit = style.show_unit;
+        let mut color = style.color;
         egui::Grid::new("dimension-style")
             .num_columns(2)
             .spacing([12.0, 5.0])
@@ -558,8 +717,63 @@ impl Workbench {
         if show_unit != style.show_unit {
             update["show_unit"] = show_unit.into();
         }
+        let mut error = None;
+        ui.add_enabled_ui(!self.busy, |ui| {
+            field_row(ui, self.t("Text size", "文字大小"), |ui| {
+                if let Some(text) =
+                    committed_field(ui, "dimension-size", style.font_size.to_string(), "", "pt")
+                {
+                    if let Ok(value) = text.parse::<u8>()
+                        && (6..=28).contains(&value)
+                    {
+                        update["font_size"] = value.into();
+                    } else {
+                        error = Some(self.t(
+                            "Enter a whole text size from 6 to 28 pt.",
+                            "请输入 6 至 28 pt 的整数文字大小。",
+                        ));
+                    }
+                }
+            });
+            field_row(ui, self.t("Dimension color", "标注颜色"), |ui| {
+                if chrome::color_edit(
+                    ui,
+                    &mut color,
+                    None,
+                    self.t("Dimension color", "标注颜色"),
+                    self.chinese,
+                )
+                .changed()
+                {
+                    update["color"] = json!(color);
+                }
+            });
+            field_row(ui, self.t("Baseline spacing", "基线行距"), |ui| {
+                if let Some(text) = committed_field(
+                    ui,
+                    "dimension-baseline",
+                    format!("{:.1}", style.base_step_mm),
+                    "",
+                    "mm",
+                ) {
+                    if let Ok(value) = text.parse::<f32>()
+                        && (1.0..=60.0).contains(&value)
+                    {
+                        update["base_step_mm"] = json!(value);
+                    } else {
+                        error = Some(self.t(
+                            "Enter a paper baseline spacing from 1 to 60 mm.",
+                            "请输入 1 至 60 mm 的纸面基线行距。",
+                        ));
+                    }
+                }
+            });
+        });
         if update.as_object().is_some_and(|fields| fields.len() > 1) {
             self.edit(ui.ctx(), update);
+        }
+        if let Some(error) = error {
+            self.error = Some(error.into());
         }
     }
 
@@ -590,11 +804,27 @@ impl Workbench {
         ui.add_space(10.0);
         ui.separator();
         for dim in snapshot.dimensions {
-            self.annotation_row(ui, "dimension", &dim.id, &dim.label, dim.text, dim.editable);
+            self.annotation_row(
+                ui,
+                "dimension",
+                &dim.id,
+                &dim.label,
+                dim.text,
+                Some(dim.measured),
+                dim.editable,
+            );
         }
         for label in snapshot.labels {
             let summary = label.text.lines().next().unwrap_or_default().to_owned();
-            self.annotation_row(ui, "label", &label.id, &summary, label.text, label.editable);
+            self.annotation_row(
+                ui,
+                "label",
+                &label.id,
+                &summary,
+                label.text,
+                None,
+                label.editable,
+            );
         }
     }
 
@@ -605,6 +835,7 @@ impl Workbench {
         id: &str,
         summary: &str,
         text: String,
+        measured: Option<String>,
         editable: bool,
     ) {
         ui.push_id(id, |ui| {
@@ -616,8 +847,9 @@ impl Workbench {
                 {
                     self.annotations.dialog = Some(Dialog::Text {
                         update: json!({"op":format!("{kind}_edit"), "id":id}),
+                        automatic: measured.is_some() && text.is_empty(),
                         text,
-                        dimension: kind == "dimension",
+                        measured,
                     });
                 }
                 if ui

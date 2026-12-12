@@ -189,11 +189,11 @@ def test_metadata_tracks_application_dirty_state_without_retargeting(bridge_wind
     imported = _document(bridge)
     assert imported["name"] == "imported-model.obj"
     assert imported["path"] is None
-    window._current_path = tmp_path / "saved-model.igz"
+    window._current_path = tmp_path / "saved-model.fm"
     window._update_title()
     saved = _document(bridge)
     assert saved["path"] == str(window._current_path.resolve())
-    assert saved["name"] == "saved-model.igz"
+    assert saved["name"] == "saved-model.fm"
     assert saved["title"] == window.windowTitle()
     assert saved["document_id"] == imported["document_id"] == clean["document_id"]
 

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::{
     api::{self, Request},
-    chrome::{self, INK, LINE, MUTED},
+    chrome::{self, INK, MUTED},
 };
 
 use super::Workbench;
@@ -156,6 +156,46 @@ impl Default for AppearanceSnapshot {
             watermarks_visible: true,
             fog: Fog::default(),
             shadow: Shadow::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(default)]
+pub(crate) struct ModelingAids {
+    pub selected: [f32; 3],
+    pub selected_explicit: bool,
+    pub locked: [f32; 3],
+    pub guides: [f32; 3],
+    pub section_active: [f32; 3],
+    pub section_inactive: [f32; 3],
+    pub section_cut: [f32; 3],
+    pub section_cut_width: f32,
+    pub show_hidden_geometry: bool,
+    pub show_guides: bool,
+    pub show_axes: bool,
+    pub show_section_planes: bool,
+    pub show_section_cuts: bool,
+    pub color_by_layer: bool,
+}
+
+impl Default for ModelingAids {
+    fn default() -> Self {
+        Self {
+            selected: [0.95, 0.45, 0.16],
+            selected_explicit: false,
+            locked: [0.9, 0.12, 0.12],
+            guides: [70.0 / 255.0, 90.0 / 255.0, 120.0 / 255.0],
+            section_active: [243.0 / 255.0, 115.0 / 255.0, 41.0 / 255.0],
+            section_inactive: [178.0 / 255.0, 182.0 / 255.0, 188.0 / 255.0],
+            section_cut: [0.13, 0.17, 0.23],
+            section_cut_width: 2.5,
+            show_hidden_geometry: false,
+            show_guides: true,
+            show_axes: false,
+            show_section_planes: true,
+            show_section_cuts: true,
+            color_by_layer: false,
         }
     }
 }
@@ -432,7 +472,67 @@ impl Workbench {
                 RichText::new(self.t("Edges and Guides", "边线与辅助线")).strong(),
             )
             .show(ui, |ui| self.edge_controls(ui));
+            ui.separator();
+            egui::CollapsingHeader::new(
+                RichText::new(self.t("Modelling aids", "建模辅助显示")).strong(),
+            )
+            .show(ui, |ui| self.modeling_aids_panel(ui));
         });
+    }
+
+    fn modeling_aids_panel(&mut self, ui: &mut Ui) {
+        let aids = self.viewport.modeling_aids();
+        let chinese = self.chinese;
+        let t = |en, zh| if chinese { zh } else { en };
+        let mut changes = serde_json::Map::new();
+        ui.label(RichText::new(t("Viewport colours", "视口颜色")).size(17.0));
+        for (key, mut value, en, zh) in [
+            ("selected", aids.selected, "Selection", "选中"),
+            ("locked", aids.locked, "Locked objects", "锁定对象"),
+            ("guides", aids.guides, "Guides", "辅助线"),
+            ("section_active", aids.section_active, "Active plane", "活动剖面"),
+            ("section_inactive", aids.section_inactive, "Inactive plane", "非活动剖面"),
+            ("section_cut", aids.section_cut, "Section cut", "剖切线"),
+        ] {
+            if key == "section_active" {
+                ui.separator();
+                ui.label(RichText::new(t("Section rendering", "剖面渲染")).size(17.0));
+            }
+            super::inspector::field_row(ui, t(en, zh), |ui| {
+                if color_picker(ui, &mut value, t(en, zh), chinese) {
+                    changes.insert(key.into(), json!(value));
+                }
+                let [r, g, b] = value.map(|channel| (channel * 255.0).round() as u8);
+                ui.label(RichText::new(format!("#{r:02X}{g:02X}{b:02X}")).color(MUTED));
+            });
+        }
+        let mut width = aids.section_cut_width;
+        super::inspector::field_row(ui, t("Cut width", "剖切线宽"), |ui| {
+            if ui.add(egui::DragValue::new(&mut width).range(1.0..=20.0).speed(0.5).suffix(" px")).changed() {
+                changes.insert("section_cut_width".into(), json!(width));
+            }
+        });
+        ui.separator();
+        ui.label(RichText::new(t("Visibility", "可见性")).size(17.0));
+        for row in [
+            [("show_guides", aids.show_guides, "Guides", "辅助线"),
+             ("show_axes", aids.show_axes, "Model axes", "模型轴线")],
+            [("show_section_planes", aids.show_section_planes, "Section planes", "剖面"),
+             ("show_section_cuts", aids.show_section_cuts, "Section cuts", "剖切")],
+            [("show_hidden_geometry", aids.show_hidden_geometry, "Hidden geometry", "隐藏几何"),
+             ("color_by_layer", aids.color_by_layer, "Colour by layer", "按图层着色")],
+        ] {
+            ui.horizontal_wrapped(|ui| {
+                for (key, mut value, en, zh) in row {
+                    if ui.checkbox(&mut value, t(en, zh)).changed() {
+                        changes.insert(key.into(), json!(value));
+                    }
+                }
+            });
+        }
+        if !changes.is_empty() {
+            self.edit(ui.ctx(), json!({"op":"modeling_aids", "aids":changes}));
+        }
     }
 
     fn styles(&mut self, ui: &mut Ui) {
@@ -609,7 +709,12 @@ impl Workbench {
             ui.add_enabled_ui(!fog.use_background, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(self.t("Fog color", "雾颜色"));
-                    color_picker(ui, &mut fog.color, self.t("Edit Color", "编辑颜色"));
+                    color_picker(
+                        ui,
+                        &mut fog.color,
+                        self.t("Edit Color", "编辑颜色"),
+                        self.chinese,
+                    );
                 });
             });
             if ui
@@ -636,7 +741,12 @@ impl Workbench {
         ui.horizontal(|ui| {
             ui.label(self.t("Background", "背景"));
             let mut color = style.background;
-            if color_picker(ui, &mut color, self.t("Edit Color", "编辑颜色")) {
+            if color_picker(
+                ui,
+                &mut color,
+                self.t("Edit Color", "编辑颜色"),
+                self.chinese,
+            ) {
                 self.set_appearance(
                     ui,
                     "style",
@@ -710,11 +820,7 @@ fn style_selection(ui: &Ui, rect: Rect, response: &egui::Response, selected: boo
             label,
         )
     });
-    if selected {
-        chrome::accent(ui.painter(), rect);
-    } else if response.hovered() || response.has_focus() {
-        ui.painter().rect_filled(rect, 0.0, LINE);
-    }
+    ui.painter().add(chrome::horizontal_control_background(response, rect, selected));
 }
 
 fn date_combo(ui: &mut Ui, id: &str, value: &mut u8, max: u8, suffix: &str) {
@@ -740,9 +846,9 @@ fn two_digits(value: f64, _: std::ops::RangeInclusive<usize>) -> String {
     format!("{:02}", value as u16)
 }
 
-fn color_picker(ui: &mut Ui, color: &mut [f32; 3], label: &str) -> bool {
+fn color_picker(ui: &mut Ui, color: &mut [f32; 3], label: &str, chinese: bool) -> bool {
     let mut display = color.map(|channel| (channel * 255.0).round() as u8);
-    if !chrome::color_edit(ui, &mut display, label).changed() {
+    if !chrome::color_edit(ui, &mut display, None, label, chinese).changed() {
         return false;
     }
     *color = display.map(|channel| f32::from(channel) / 255.0);

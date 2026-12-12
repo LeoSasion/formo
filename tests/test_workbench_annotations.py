@@ -72,6 +72,49 @@ def test_pavilion_section_recalls_geometry_and_survives_igz(request_workbench, t
     assert reopened.text_labels[0].text == "剖切位置 A"
 
 
+def test_modeling_aids_use_model_colours_and_save_visibility(request_workbench, tmp_path):
+    request = request_workbench
+    original = request("/api/session?sync=1", {})
+    route = f"/api/session/{original['session']}"
+
+    def command(op, **args):
+        return request(route + "/command", {"op": op, **args})
+
+    guide = command("guide_point", point=[5, 1, 3])
+    assert guide["mesh"]["guides"]
+    canopy = next(obj["id"] for obj in original["objects"] if obj["name"] == "Canopy")
+    locked = command("object_lock", ids=[canopy])
+    assert any(edge.get("locked_owner") == canopy for edge in locked["mesh"]["edges"])
+    cut = command("section_place", point=[5, 0.6, 1.8], normal=[0, -1, 0])
+    assert any(edge.get("section_cut") for edge in cut["mesh"]["edges"])
+    values = {"selected": [.2, .3, .4], "locked": [.7, .2, .5],
+              "guides": [.1, .4, .7], "section_active": [.6, .2, .1],
+              "section_inactive": [.5, .6, .7], "section_cut": [.1, .5, .9],
+              "section_cut_width": 8, "color_by_layer": True,
+              "show_guides": False, "show_section_planes": False, "show_axes": True}
+    edited = command("modeling_aids", aids=values)
+    assert edited["mesh"]["modeling_aids"] | values == edited["mesh"]["modeling_aids"]
+    assert edited["mesh"]["modeling_aids"]["selected_explicit"]
+    assert not edited["mesh"]["guides"] and not edited["mesh"]["section_frames"]
+    assert [edge["ink"] for edge in edited["mesh"]["edges"] if edge.get("section_cut")]
+    assert all(edge["ink"] == [26, 128, 230] for edge in edited["mesh"]["edges"] if edge.get("section_cut"))
+    assert edited["mesh"]["triangles"] != cut["mesh"]["triangles"]
+    undone = command("undo")["mesh"]
+    assert undone["modeling_aids"] == cut["mesh"]["modeling_aids"]
+    assert undone["triangles"] == cut["mesh"]["triangles"]
+    assert [item["position"] for item in undone["guides"]] == [item["position"] for item in cut["mesh"]["guides"]]
+    assert command("redo")["mesh"] == edited["mesh"]
+
+    saved = tmp_path / "Modeling aids.igz"
+    saved.write_bytes(request(route + "/download"))
+    reopened = Scene()
+    igz.load_into(reopened, saved)
+    assert reopened.show_axes and not reopened.show_section_planes
+    assert reopened.display_style.section_cut_width == 8
+    assert reopened.display_style.modeling_colors["selected"] == (.2, .3, .4)
+    assert reopened.display_style.color_by_layer and not reopened.display_style.show_guides
+
+
 def test_native_geometry_clipping_keeps_texture_coordinates_and_line_identity():
     scene = Scene()
     plane = SectionPlane(QVector3D(), QVector3D(1, 0, 0), active=True)
@@ -94,3 +137,41 @@ def test_native_geometry_clipping_keeps_texture_coordinates_and_line_identity():
     reversed_edge = {**edge, "points": edge["points"][::-1]}
     assert clip(scene, [], [reversed_edge])[1] == [
         {**clipped, "points": clipped["points"][::-1], "caps": [False, True]}]
+
+
+def test_section_box_uses_actual_model_clipping_and_igz_history(request_workbench, tmp_path):
+    original = request_workbench("/api/session", {})
+    route = f"/api/session/{original['session']}"
+
+    def command(op, **args):
+        return request_workbench(route + "/command", {"op": op, **args})
+
+    placed = command("section_box_add")
+    box, = placed["annotations"]["boxes"]
+    uid = box["uid"]
+    assert box["active"] and box["frame"]
+    assert len(placed["mesh"]["triangles"]) == len(original["mesh"]["triangles"])
+    clipped = command("section_box_edit", id=uid, face=0, value="4500 mm", pattern="solid")
+    after, = clipped["annotations"]["boxes"]
+    assert after["lo"][0] == pytest.approx(4.5)
+    assert after["fill_pattern"] == "solid"
+    assert min(p[0] for tri in clipped["mesh"]["triangles"] for p in tri["points"]) == pytest.approx(4.5)
+    assert command("undo")["annotations"]["boxes"][0]["lo"] == box["lo"]
+    assert command("redo")["mesh"] == clipped["mesh"]
+
+    hidden = command("section_box_edit", id=uid, frame=False)
+    assert hidden["annotations"]["boxes"][0]["active"]
+    assert not hidden["mesh"]["section_boxes"]
+    assert hidden["mesh"]["triangles"] == clipped["mesh"]["triangles"]
+    off = command("section_box_edit", id=uid, active=False)
+    assert off["mesh"]["triangles"] == original["mesh"]["triangles"]
+    command("undo")
+    saved = tmp_path / "Pavilion box.igz"
+    saved.write_bytes(request_workbench(route + "/download"))
+    scene = Scene()
+    igz.load_into(scene, saved)
+    assert scene.active_section_box().uid == uid
+    assert scene.active_section_box().face_value(0) == pytest.approx(4.5)
+    assert scene.active_section_box().hidden
+    assert scene.active_section_box().fill["pattern"] == "solid"
+    assert not command("section_box_delete", id=uid)["annotations"]["boxes"]

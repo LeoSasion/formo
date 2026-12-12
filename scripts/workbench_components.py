@@ -10,12 +10,17 @@ from PySide6.QtCore import QBuffer, QIODevice
 from PySide6.QtGui import QMatrix4x4, QVector3D
 
 from core.component_categories import DEFAULT_PATHS
-from core.history import InsertGroupCommand
+from core.group import visible_placements
+from core.history import (CompoundCommand, HideCommand, InsertGroupCommand,
+                          KeepComponentCommand, MakeUniqueCommand,
+                          ReplaceComponentCommand, SplitIntoPiecesCommand)
 from core.insert import component_from_scene, ensure_layers, is_scale_figure, merge_materials
-from core.kept_components import make_template
+from core.kept_components import make_template, orphaned_by
+from core.parts import cut_list, cut_list_text, part_rows
 from core.paths import app_root
 from core.purge import iter_groups
 from core.scene import Scene
+from core.units import fmt_len_fine
 from formats import igz
 from tools.place_group import PlaceGroupTool
 from views.component_thumbs import thumbnail_image
@@ -23,6 +28,7 @@ from views.component_thumbs import thumbnail_image
 _ROOT = app_root()
 _BUILTINS = _ROOT / "resources" / "components"
 _CATEGORY_ZH = {"Furniture": "家具", "Outdoor": "户外", "Uncategorized": "未分类"}
+EDIT_COMMANDS = {"component_unique", "component_replace", "component_split", "component_parts_visible"}
 
 
 @cache
@@ -64,8 +70,13 @@ def _document_definitions(scene):
 
 def catalog(scene):
     document = sorted(_document_definitions(scene).values(), key=lambda g: g.name.casefold())
+    instances = {}
+    for group in iter_groups(scene.groups):
+        if group.is_component():
+            instances.setdefault(group.mesh, []).append(group.uid)
     return {"builtin": list(_catalog().values()), "document": [
-        {"id": group.uid, "name": group.name, "category": "", "thumbnail": True}
+        {"id": group.uid, "name": group.name, "category": "", "thumbnail": True,
+         "instances": instances.get(group.mesh, [])}
         for group in document]}
 
 
@@ -118,6 +129,51 @@ def preview(scene, source, ident):
     return group
 
 
+def paste_preview(scene, clip):
+    """A session-local wireframe relative to the point held by PasteTool."""
+    if not clip:
+        raise ValueError("Copy geometry before pasting.")
+    ref = clip["ref"]
+    parts = [(part, matrix) for group in clip["groups"] if scene.entity_visible(group)
+             for part, matrix in visible_placements(scene, group)]
+    loops = [(ring, None) for outer, holes, *_ in clip["faces"] for ring in (outer, *holes)]
+    loops.extend((image.corners(), matrix) for part, matrix in parts for image in part.images)
+    count = (len(clip["edges"]) + sum(len(ring) for ring, _ in loops)
+             + sum(len(part.mesh.edges) for part, _ in parts))
+    # Keep the hover cost bounded on imported plants and other dense
+    # components. Spread samples across the whole selection, not its prefix.
+    limit = 6000
+    step = max(1, (count + limit - 1) // limit)
+
+    offset = 0
+
+    def indices(items):
+        nonlocal offset
+        sampled = range(offset, len(items), step)
+        offset = (offset - len(items)) % step
+        return sampled
+
+    edges = []
+
+    def append(a, b, matrix):
+        if matrix is not None:
+            a, b = matrix.map(a), matrix.map(b)
+        edges.append({"points": [(a - ref).toTuple(), (b - ref).toTuple()]})
+
+    for ring, matrix in loops:
+        for i in indices(ring):
+            append(ring[i - 1], ring[i], matrix)
+    for i in indices(clip["edges"]):
+        a, b, *_ = clip["edges"][i]
+        append(a, b, None)
+    for part, matrix in parts:
+        for i in indices(part.mesh.edges):
+            edge = part.mesh.edges[i]
+            if not edge.hidden:
+                append(edge.a, edge.b, matrix)
+    return {"reference": ref.toTuple(), "mesh": {"triangles": [], "edges": edges}}
+
+
 def copy_placements(group, pairs=None):
     """Copy placement metadata and children while sharing mesh geometry."""
     staged = copy(group)
@@ -159,6 +215,77 @@ def place(scene, source, ident, point):
                                   {name: mat for name, mat in materials.items()
                                    if name not in scene.materials},
                                   staged.layers[len(scene.layers):], normalized)
+
+
+def _parts_group(scene, ident):
+    target = scene.groups_by_uid().get(ident) if isinstance(ident, str) else None
+    if target is None or target.billboard:
+        raise ValueError("Choose a model group or component.")
+    return target
+
+
+def parts(scene, ident):
+    group = _parts_group(scene, ident)
+    rows = part_rows(group)
+    lines = cut_list(rows)
+    return {
+        "id": group.uid, "name": group.name,
+        "rows": [{**{k: v for k, v in row.items() if k != "part"}, "id": row["part"].uid}
+                 for row in rows],
+        "cut": lines,
+        "text_en": cut_list_text(lines, fmt_len_fine, [
+            "Qty", "Parts", "Material", "Length", "Width", "Thickness"], surface="surface"),
+        "text_zh": cut_list_text(lines, fmt_len_fine, [
+            "数量", "零件", "材质", "长度", "宽度", "厚度"], surface="表面"),
+    }
+
+
+def command(doc, op, args):
+    scene = doc.scene
+    if op == "component_parts_visible":
+        group = _parts_group(scene, args.get("id"))
+        visible = args.get("visible")
+        if type(visible) is not bool or scene.entity_locked(group) or scene._layer_state(group)[1]:
+            raise ValueError("Choose a visible state for editable parts.")
+        part = args.get("part")
+        targets = [child for child in group.children
+                   if (part is None or part == child.uid) and child.hidden == visible]
+        if any(scene.entity_locked(child) or scene._layer_state(child)[1] for child in targets):
+            raise ValueError("Unlock the parts and their layers before changing visibility.")
+        if targets:
+            doc._execute(HideCommand(targets, not visible))
+        return
+
+    _, groups = doc._targets(args)
+    if op == "component_split":
+        from core.pieces import split_into_pieces
+        if scene.edit_group is not None or len(groups) != 1 or groups[0].billboard:
+            raise ValueError("Select one closed group or component to split.")
+        pieces = split_into_pieces(groups[0])
+        if not pieces:
+            raise ValueError("There are no separate pieces to split.")
+        doc._execute(SplitIntoPiecesCommand(groups[0], pieces))
+        return
+
+    groups = [group for group in groups if group.is_component() and not group.billboard]
+    if not groups:
+        raise ValueError("Select one or more component instances.")
+    if op == "component_unique":
+        steps = [MakeUniqueCommand(group, rename=True) for group in groups]
+    else:
+        replacement, _ = _definition(scene, "document", args.get("definition"))
+        owned = {level["share"][1] for level in scene._edit_stack if level["share"] is not None}
+        if any(part.mesh in owned for part in iter_groups([replacement])):
+            raise ValueError("A component cannot contain its own definition.")
+        replace = ReplaceComponentCommand(groups, replacement)
+        if not replace.targets:
+            raise ValueError("Choose a different component definition.")
+        keep = args.get("keep", True)
+        if type(keep) is not bool:
+            raise ValueError("Choose whether to keep the previous definitions.")
+        steps = ([KeepComponentCommand(group) for group in orphaned_by(scene, replace.targets)]
+                 if keep else []) + [replace]
+    doc._execute(steps[0] if len(steps) == 1 else CompoundCommand(steps))
 
 
 class InsertComponentCommand(InsertGroupCommand):

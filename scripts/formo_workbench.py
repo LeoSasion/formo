@@ -7,13 +7,16 @@ import json
 import hashlib
 import math
 import mimetypes
+import os
 import shutil
 import sys
 import tempfile
+from contextvars import ContextVar
 from copy import copy, deepcopy
 from dataclasses import asdict
 from functools import partial
 from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from json.encoder import encode_basestring_ascii
 from pathlib import Path
@@ -35,44 +38,64 @@ from core.arrangement import coplanar_plane
 from core.branding import APP_NAME, APP_ORGANIZATION
 from core.edits import _cycle_touches_loop, _cycle_within_loop, build_add_edge, build_rectangle
 from core import bevel_profiles
-from core.camera import LENS_DEFAULTS, MAX_SHIFT, SENSOR_RANGE_MM
+from core.camera import (LENS_DEFAULTS, MAX_SHIFT, SENSOR_RANGE_MM,
+                         read_composition_guide, read_composition_turn)
 from core.fillet import CORNERS, MEASURES, apply_fillet, plan_fillet
 from core.group import (Group, _local_points, frame_axes, group_frame, iter_painted_placements,
                         placement_points, visible_placements)
-from core.guide import Guide
+from core.group_scale import group_scale, scale_command
+from core.guide import Guide, GuideCircle
 from core.history import (
     AddGuideCommand, AddSceneCommand, AssignLayerCommand, Command, CommandRejected,
     CompoundCommand, DeleteGroupCommand, DeleteGuidesCommand, DeleteScenesCommand,
     EraseSelectionCommand, ExplodeGroupCommand, GroupInContextCommand,
-    HardenEdgesAlongCommand, HideCommand, History, LockCommand, MakeGroupCommand,
-    MakeNestedGroupCommand, MoveGroupCommand, MoveVerticesCommand, RenameGroupCommand, RotateGroupCommand,
+    GroupToComponentCommand, HardenEdgesAlongCommand, HideCommand, History, LockCommand,
+    MakeComponentOfCommand, MakeGroupCommand, MakeNestedGroupCommand, MoveGroupCommand,
+    MoveVerticesCommand, RenameGroupCommand, RotateGroupCommand,
+    ReparentGroupsCommand, ReshareDefinitionCommand, ReshareInstanceCommand, SceneTreeCommand,
     RotateVerticesCommand, ScaleGroupCommand, ScaleVerticesCommand,
     SetLayersVisibleCommand, SnapshotImport, SnapshotMutation,
     UpdateSceneCommand,
 )
-from core import layers
+from core import layers, outliner, scene_folders, select_ops
 from core.make_faces_extrude import MIN_HEIGHT, extrude_faces_to_groups
 from core.mesh import DeferredMesh, Edge, Face, face_count
 from core.materials import back_is_default, effective_attrs
 from core.outliner import editing_inside_component
 from core.profile_edges import edge_normal_sign
-from core.saved_views import MoveSceneCommand, RenameSceneCommand, SavedView
+from core.saved_views import RenameSceneCommand, SavedView
 from core.scene import Scene
 from core.scene_animation import (VIDEO_FPS, Pose, SceneAnimation, glide,
                                   video_at, video_frame_count, video_seconds)
 from core.style import DEFAULT_FACE_COLOR
+from core.sun import scene_north_deg, wrap_north_deg
 from core.texture import face_uv_axes
 from core.topology import _point_in_face_solid
 from core.vertex_bevel import plan_vertex_bevel
 from core.triangulate import plane_axes
-from formats import gltf, igz
+from formats import DOCUMENT_SUFFIX, DOCUMENT_SUFFIXES, gltf, igz
 from formats.meshexport import export_triangles
 from formats.meshexport import _MIN_TRI_AREA
 from core.orient import _face_shape, triangulate_face_indices
 from scripts import workbench_annotations, workbench_components, workbench_materials
 from scripts import workbench_appearance, workbench_imports
 from scripts import workbench_bim
+from scripts import workbench_delivery
+from scripts import workbench_drafting
+from scripts import workbench_entities
+from scripts import workbench_solid_inspector
+from scripts import workbench_site
+from scripts import workbench_preferences as document_preferences
+from scripts import workbench_workspace
 from scripts import workbench_sheets
+from scripts import workbench_mcp, workbench_solids, workbench_vector
+from scripts import workbench_mesh
+from scripts import workbench_texture_position
+from scripts import workbench_solid_text
+from scripts import workbench_model_info
+from scripts import workbench_about
+from scripts import workbench_exchange
+from scripts import workbench_blender
 from scripts import workbench_photo
 from scripts import workbench_terrain
 from scripts.workbench_render_assets import texture_asset
@@ -137,14 +160,31 @@ def bounds(points):
 def _placement_indices(shapes, *, calibrate):
     """Ordered export triangles after applying the mesh exporter's area threshold."""
     import numpy as np
+
     coords, indices, counts, _ = triangulate_face_indices(shapes, calibrate=calibrate)
     xyz = coords[indices].astype(np.float64)
-    cross = np.cross(xyz[:, 1] - xyz[:, 0], xyz[:, 2] - xyz[:, 0])
-    x, y, z = cross.T
-    kept = 0.5 * np.sqrt(x*x + y*y + z*z) >= _MIN_TRI_AREA
-    offsets = np.concatenate(([0], np.cumsum(counts, dtype=np.intp)))
-    ends = np.concatenate(([0], np.cumsum(kept, dtype=np.intp)))[offsets]
-    return indices[kept], ends
+    ab, ac = (xyz[:, 1:] - xyz[:, :1]).transpose(1, 2, 0)
+    x = ab[1] * ac[2] - ab[2] * ac[1]
+    y = ab[2] * ac[0] - ab[0] * ac[2]
+    z = ab[0] * ac[1] - ab[1] * ac[0]
+    x *= x
+    y *= y
+    z *= z
+    x += y
+    x += z
+    np.sqrt(x, out=x)
+    x *= 0.5
+    kept = x >= _MIN_TRI_AREA
+
+    offsets = np.empty(len(counts) + 1, dtype=np.intp)
+    offsets[0] = 0
+    np.cumsum(counts, dtype=np.intp, out=offsets[1:])
+    if kept.all():
+        return indices, offsets
+    kept_offsets = np.empty(len(kept) + 1, dtype=np.intp)
+    kept_offsets[0] = 0
+    np.cumsum(kept, dtype=np.intp, out=kept_offsets[1:])
+    return indices[kept], kept_offsets[offsets]
 
 
 def placement_triangles(faces, *, calibrate=True):
@@ -180,6 +220,9 @@ def _prepare_placement_mesh(mesh):
     data["_deferred_build_from_plan"] = build
 
 
+CAMERA_LENS_FIELDS = {*LENS_DEFAULTS, "composition_guide", "composition_turn"}
+
+
 def camera_home(raw):
     """The shared part of an IGZ pose, or use the client's fit-to-model."""
     if not isinstance(raw, dict):
@@ -211,13 +254,17 @@ def camera_home(raw):
     if (isinstance(sensor, (list, tuple)) and len(sensor) == 2
             and all(type(v) in (int, float) and low <= v <= high for v in sensor)):
         result["sensor"] = list(sensor)
+    if guide := read_composition_guide(lens.get("composition_guide")):
+        result["composition_guide"] = guide
+    if turn := read_composition_turn(lens.get("composition_turn")):
+        result["composition_turn"] = turn
     return result
 
 
 def camera_document(pose):
     """Store the lens under the same IGZ key as the Qt camera."""
-    result = {key: value for key, value in pose.items() if key not in LENS_DEFAULTS}
-    lens = {key: pose[key] for key in LENS_DEFAULTS if key in pose}
+    result = {key: value for key, value in pose.items() if key not in CAMERA_LENS_FIELDS}
+    lens = {key: value for key, value in pose.items() if key in CAMERA_LENS_FIELDS}
     if lens:
         result["lens"] = lens
     return result
@@ -294,8 +341,28 @@ class SetAnimationCommand(Command):
         scene.version += 1
 
 
+_PUBLIC_SETTINGS = ContextVar("formo_public_settings", default=None)
+_PUBLIC_COOKIE = "__Host-formo-workbench"
+
+
 def workbench_preferences():
+    if (store := _PUBLIC_SETTINGS.get()) is not None:
+        return store
     return QSettings(APP_ORGANIZATION, APP_NAME)
+
+
+NAVIGATION_KEYS = ("invert_wheel", "invert_orbit_y", "middle_drag_pans")
+SELECTION_OUTLINES = ("through_geometry", "visible_contours")
+
+
+def navigation_preferences(store):
+    values = {key: str(store.value("nav/" + key, "0")).lower() in ("1", "true")
+              for key in NAVIGATION_KEYS}
+    values["chinese"] = str(store.value("workbench/language", store.value("language", ""))).lower().startswith("zh")
+    values["sidebar_labels"] = str(store.value("workbench/sidebar_labels", "0")).lower() in ("1", "true")
+    outline = store.value("workbench/selection_outline")
+    values["selection_outline"] = outline if outline in SELECTION_OUTLINES else None
+    return values
 
 
 def checked_units(raw):
@@ -368,8 +435,9 @@ class EditLayerCommand(Command):
 
     keeps_paint = True
 
-    def __init__(self, op, name, new_name=None, locked=None):
+    def __init__(self, op, name, new_name=None, locked=None, color=None):
         self.op, self.name, self.new_name, self.locked = op, name, new_name, locked
+        self.color = color
         self.created = layers.Layer(name) if op == "layer_add" else None
 
     def do(self, scene):
@@ -381,6 +449,10 @@ class EditLayerCommand(Command):
                 raise CommandRejected("That layer name is unavailable.")
         elif self.op == "layer_lock":
             layers.set_locked(scene, [self.name], self.locked)
+        elif self.op == "layer_color":
+            layer = scene.layer(self.name)
+            self.previous_color = layer.color
+            layer.color = self.color
         else:
             layers.set_active(scene, self.name)
         scene.version += 1
@@ -390,29 +462,87 @@ class EditLayerCommand(Command):
             scene.layers.remove(self.created)
         elif self.op == "layer_rename":
             layers.rename_layer(scene, self.new_name, self.name)
+        elif self.op == "layer_color":
+            scene.layer(self.name).color = self.previous_color
         else:
             layers.apply_layer_state(scene, self.before)
         scene.version += 1
 
 
+class WorkbenchHistory(History):
+    """Identify undo positions even after branching or trimming the stack."""
+
+    def __init__(self, scene):
+        super().__init__(scene)
+        self._base_state = self._last_state = 0
+
+    @property
+    def state(self):
+        if self.undo_stack:
+            return self.undo_stack[-1]._workbench_state
+        return self._base_state
+
+    def execute(self, command):
+        before = self.state
+        if not super().execute(command):
+            return False
+        if isinstance(command, (ReshareDefinitionCommand, ReshareInstanceCommand)) and command.inner:
+            # Closing a component coalesces commands without adding a new
+            # document state. Keep the two endpoints of the coalesced edit.
+            command._workbench_parent = command.inner[0]._workbench_parent
+            command._workbench_state = command.inner[-1]._workbench_state
+        else:
+            self._last_state += 1
+            command._workbench_parent = before
+            command._workbench_state = self._last_state
+        self._base_state = self.undo_stack[0]._workbench_parent
+        return True
+
+    def clear(self):
+        super().clear()
+        self._last_state += 1
+        self._base_state = self._last_state
+
+    def set_limit(self, cap):
+        self.max_steps = cap
+        self._trim_undo()
+        if self.undo_stack:
+            self._base_state = self.undo_stack[0]._workbench_parent
+
+    def _trim_undo(self):
+        # Component edits are one pending command. Keep every inner step
+        # and its stack index until the outermost definition is settled.
+        if not any(level["share"] is not None for level in self.scene._edit_stack):
+            super()._trim_undo()
+
+    def redo(self):
+        restored = super().redo()
+        if restored:
+            self.set_limit(self.max_steps)
+        return restored
+
+
 class Document(GroupEditMixin):
     """A FORMO scene and its existing edit history, independent of Qt widgets."""
 
-    def __init__(self, path: Path | None = None, name: str = "Untitled.igz", *,
+    def __init__(self, path: Path | None = None, name: str = f"Untitled{DOCUMENT_SUFFIX}", *,
                  embedded_only=False):
         self.scene = Scene()
-        self.history = History(self.scene)
+        self.history = WorkbenchHistory(self.scene)
         self.name = name
         self.api_generation = 0
         self._translation_shape = None
         self._saved_view_pending = False
+        self.outliner_selection = None
         self.group_sizes = {}
+        self.reference_image_groups = set()
         self.instance_placements = {}
         self.loose_sizes = (0, 0)
         self.render_textures = set()
         self.has_texture_references = False
         self.face_ids = {}
         self.edge_ids = {}
+        self.restore_edge_ids = {}
         self.guide_ids = {}
         self.annotation_ids = {}
         self.view_ids = {}
@@ -425,6 +555,7 @@ class Document(GroupEditMixin):
         self.sheets = workbench_sheets.Sheets()
         self.terrain_cache = None, {}
         self.pending_import = None
+        self.pending_text = None
         if path is None:
             units.apply_units(self.scene, units.new_document_units(workbench_preferences()))
         else:
@@ -443,11 +574,30 @@ class Document(GroupEditMixin):
                                       and same_pose(pose, saved_view_pose(view))
                                       and workbench_appearance.matches_saved_appearance(self.scene, view)), None)
         self.pane_styles = workbench_appearance.stored_panes(self.scene.views_home)
+        store = workbench_preferences()
+        self.apply_document_preferences(document_preferences.saving(store), document_preferences.group_edit(store))
+
+    def apply_document_preferences(self, save, edit):
+        self.history.set_limit(save["undo_steps"])
+        self.edit_preferences = edit
+        self.scene.hide_similar_components = edit["hide_similar"]
+
+    def close(self):
+        self.sheets.raster.close()
+        self.close_import()
+        self.close_delivery()
 
     def close_import(self):
         if self.pending_import is not None:
             self.pending_import.close()
             self.pending_import = None
+
+    delivery_job = None
+
+    def close_delivery(self):
+        if self.delivery_job is not None:
+            self.delivery_job.close()
+            self.delivery_job = None
 
     @staticmethod
     def pane(args):
@@ -455,6 +605,11 @@ class Document(GroupEditMixin):
         return slot if type(slot) is int and slot in (0, 2, 3) else None
 
     # The same context transitions as Qt, without viewport notifications.
+    def _leave_group_edit(self, todos, notify=True):
+        super()._leave_group_edit(todos, notify)
+        # Leaving an unchanged component does not execute a reshare command.
+        self.history.set_limit(self.history.max_steps)
+
     def flash_status(self, *_args):
         pass
 
@@ -491,6 +646,15 @@ class Document(GroupEditMixin):
         scene = self.scene
         unit_settings = units.model_units_of(scene)
         annotations = workbench_annotations.snapshot(self, unit_settings)
+        site = workbench_site.snapshot(scene)
+        if site["paths"] and scene.edit_group is None:
+            # Match the site overlay order, including legacy paths without a
+            # UID. Never use a mutable list index as a destructive command ID.
+            site["eraser_ids"] = [
+                workbench_annotations._id(self, path, "geopath")
+                if scene.entity_visible(path) and scene.entity_selectable(path) else None
+                for path in scene.geo_paths if path.terrain_uid is None
+            ]
         selected = [obj.uid if isinstance(obj, Group) else self.face_ids.get(obj)
                     or self.edge_ids.get(obj) for obj in scene.selection]
         selected = [ident for ident in selected if ident is not None]
@@ -498,21 +662,30 @@ class Document(GroupEditMixin):
         for view in scene.saved_views:
             if view not in self.view_ids:
                 self.view_ids[view] = uuid4().hex
-            views.append({"id": self.view_ids[view], "name": view.name,
+            views.append({"id": self.view_ids[view], "name": view.name, "folder": view.folder,
                           "camera": saved_view_pose(view),
                           **({"photo": workbench_photo.info(view.photo)} if view.photo is not None else {})})
         return {
             "session": session, "name": self.name, "selected": next(iter(selected), None),
             "selection": selected, "can_paste": self.clipboard is not None,
+            "history_state": self.history.state,
+            "north_deg": scene_north_deg(scene),
+            "outliner_selection": self.outliner_selection,
             "can_group": not editing_inside_component(scene),
-            "layers": [{"name": ly.name, "visible": ly.visible, "locked": ly.locked}
-                       for ly in scene.layers],
+            "solid_tools_available": workbench_solids.available(),
+            "layers": workbench_drafting.layer_snapshots(scene),
+            "drafting": workbench_drafting.library(scene),
             "active_layer": layers.active_layer(scene), "views": views,
+            "scene_folders": [
+                {"name": folder, "parent": scene_folders.folder_parent(scene, folder)}
+                for folder in scene_folders.folders_of(scene)
+            ],
             "annotations": annotations,
             "animation": asdict(scene.animation),
             "appearance": workbench_appearance.snapshot(scene, appearance),
             "sheets": self.sheets.summary(scene, self.view_ids),
             "terrain": workbench_terrain.snapshot(self),
+            "site": site,
             "units": {"settings": unit_settings, "length": units.length_format(unit_settings),
                       "angle_hint": units.fmt_angle_with(math.pi / 4, unit_settings)},
             "current_view": (self.view_ids.get(self.current_view)
@@ -572,7 +745,9 @@ class Document(GroupEditMixin):
                                                   ScaleGroupCommand)) for step in steps):
             return None
         ids = {step.group.uid for step in steps}
-        if not ids.issubset(self.group_sizes) or workbench_terrain._terrain_groups(self.scene):
+        # Image corners are world coordinates, outside the spliced mesh buffers.
+        if (not ids.issubset(self.group_sizes) or not ids.isdisjoint(self.reference_image_groups)
+                or workbench_terrain._terrain_groups(self.scene)):
             return None
         if placements_only:
             # Both the previously emitted placement and its replacement must
@@ -673,10 +848,13 @@ class Document(GroupEditMixin):
                  placement_only=False, prototypes=False) -> dict:
         scene = self.scene
         appearance = workbench_appearance.render(scene)
+        aids = workbench_appearance.modeling_aids(scene)
+        by_layer = layers.layer_paint(scene) if aids["color_by_layer"] else None
         if metadata_only:
             return self._metadata(session, appearance, include_panes=False)
         full = changed_groups is None
         if full:
+            self.reference_image_groups.clear()
             self.instance_placements = {}
             self.face_ids = {face: (self.face_ids.get(face) or f"face-{uuid4().hex}")
                              for face in scene.mesh.faces}
@@ -697,7 +875,7 @@ class Document(GroupEditMixin):
         face_normals, windings = {}, {}
         paints_by_color = {}
         prototype_candidates = (self._prototype_candidates()
-                                if prototypes and full and not placement_only
+                                if prototypes and full and not placement_only and by_layer is None
                                 and scene.edit_group is None
                                 and not edge_effects and not workbench_annotations.cut_planes(scene)
                                 else {})
@@ -731,13 +909,14 @@ class Document(GroupEditMixin):
 
             return placement_normal
 
-        def object_state(entity):
-            visible = scene.entity_visible(entity)
+        def object_state(entity, visible):
             return {"layer": layers.layer_of(entity), "hidden": scene.entity_hidden(entity),
                     "locked": bool(getattr(entity, "locked", False)),
                     "editable": visible and scene.entity_selectable(entity)}
 
         layer_fills = workbench_annotations.uses_layer_fills(scene)
+        edit_mode = self.edit_preferences["mode"]
+        edit_fade = self.edit_preferences["fade_strength"] / 100.0 if edit_mode == "fade" else 0.0
 
         def face_texture(surface, face):
             texture_id, axes = None, None
@@ -764,26 +943,30 @@ class Document(GroupEditMixin):
                     wire["texture"], wire["uv"] = texture_id, uv
 
         def add_face(face, ident, paint, matrix=None, *, outside=False, layer=None, tris=None,
-                     rows=triangles):
+                     rows=triangles, point_tuple=QVector3D.toTuple):
+            if by_layer is not None and not outside:
+                palette = by_layer["by_layer"]
+                paint = {**by_layer, "color": palette.get(layer, by_layer["color"])}
             attrs = effective_attrs(face.attrs, paint) or {}
             front_paint = paint_for(attrs)
-            mapping = face_texture(attrs.get("texture") if not outside else None, face)
+            washed = outside and edit_fade > 0
+            mapping = face_texture(attrs.get("texture") if not washed else None, face)
             back = attrs.get("back")
-            separate_back = isinstance(back, dict) and bool(back) and not outside
+            separate_back = isinstance(back, dict) and bool(back) and not washed
             if separate_back:
                 back_mapping = face_texture(back.get("texture"), face)
                 back_paint = paint_for(back)
-            shared_back = outside or not back_is_default(attrs)
+            shared_back = washed or not back_is_default(attrs)
             mirrored = matrix is not None and matrix.determinant() < 0
-            if outside:
-                front_paint = {"color": [round(v * 0.25 + 235 * 0.75)
+            if washed:
+                front_paint = {"color": [round(v * (1.0 - edit_fade) + 235 * edit_fade)
                                          for v in front_paint["color"][:3]] + [255]}
             if tris is None:
                 tris = export_triangles(face, local_normal(face) if edge_effects else None)
             for tri in tris:
                 if mirrored:
                     tri = (tri[0], tri[2], tri[1])
-                points = [p.toTuple() if matrix is None else matrix.map(p).toTuple() for p in tri]
+                points = [point_tuple(p) if matrix is None else matrix.map(p).toTuple() for p in tri]
                 wire = {"points": points, **front_paint, "object": ident,
                         **({"outside": True} if outside else {})}
                 if mapping[1] is not None:
@@ -801,12 +984,20 @@ class Document(GroupEditMixin):
                 rows.append(wire)
 
         def add_edge(edge, ident, matrix=None, *, normal_at=local_normal, outside=False,
-                     copy_faces=(), rows=edges, edge_identity=True):
+                     copy_faces=(), rows=edges, edge_identity=True, locked_owner=None,
+                     point_tuple=QVector3D.toTuple):
             if edge.hidden or (edge.soft and not edge_effects):
+                if scene.show_hidden_geometry and not outside:
+                    points = [point_tuple(p) if matrix is None else matrix.map(p).toTuple()
+                              for p in (edge.a, edge.b)]
+                    rows.append({"points": points, "object": None, "ink": [144, 144, 144],
+                                 "decorative": True})
                 return
-            points = [p.toTuple() if matrix is None else matrix.map(p).toTuple()
+            points = [point_tuple(p) if matrix is None else matrix.map(p).toTuple()
                       for p in (edge.a, edge.b)]
             wire = {"points": points, "object": ident}
+            if locked_owner is not None:
+                wire["locked_owner"] = locked_owner
             if copy_faces:
                 wire["copy_faces"] = copy_faces
             if edge_effects:
@@ -821,6 +1012,7 @@ class Document(GroupEditMixin):
                     wire["soft"] = True
             if outside:
                 wire["outside"] = True
+                wire["outside_fade"] = round(edit_fade * 255)
             if (edge_identity and not outside and matrix is None
                     and (edge_id := self.edge_ids.get(edge)) is not None):
                 wire["id"] = edge_id
@@ -831,49 +1023,98 @@ class Document(GroupEditMixin):
         editing = scene.edit_group
         active_paint = next((level["group"].material for level in reversed(scene._edit_stack)
                              if level["group"].material), None)
-        for i, face in enumerate(scene.mesh.faces if full else (), 1):
+        # The active mesh owns these QVector3D positions throughout this
+        # snapshot. Share immutable coordinates across its triangle, outline
+        # and edge rows. Transformed placements have their own coordinates.
+        coordinates = {}
+
+        def mesh_point(p):
+            key = id(p)
+            if key not in coordinates:
+                coordinates[key] = p.toTuple()
+            return coordinates[key]
+
+        loose_faces = scene.mesh.faces if full else ()
+        # Use the same Rust triangulation and export area filter as placements.
+        # Membership, including an empty triangle list, records visibility.
+        loose_triangles = placement_triangles(
+            (f for f in loose_faces if not f.interior and scene.entity_visible(f)),
+            calibrate=len(loose_faces) >= 4096)
+        editable_faces = {}
+        for i, face in enumerate(loose_faces, 1):
             if face.interior:
                 continue
             ident = self.face_ids[face]
-            state = object_state(face)
+            tris = loose_triangles.get(face)
+            state = object_state(face, tris is not None)
             objects.append({"id": ident, "name": f"Face {i}", "kind": "face",
                             "material": face.attrs.get("mat"),
-                            "bounds": bounds([p.toTuple() for p in face.vertices]), **state})
-            if not scene.entity_visible(face):
+                            **({"texture_sides": texture_sides}
+                               if any(texture_sides := workbench_texture_position.sides(face)) else {}),
+                            "bounds": bounds([mesh_point(p) for p in face.vertices]), **state})
+            if tris is None:
                 continue
-            add_face(face, ident if state["editable"] else None, active_paint)
+            add_face(face, ident if state["editable"] else None, active_paint, tris=tris,
+                     point_tuple=mesh_point)
             if state["editable"]:
+                editable_faces[face] = ident
                 loops = [face.vertices, *face.holes]
                 if coplanar_plane(point for loop in loops for point in loop) is not None:
                     face_outlines.append({"object": ident,
-                                          "loops": [[p.toTuple() for p in loop] for loop in loops]})
+                                          "loops": [[mesh_point(p) for p in loop] for loop in loops]})
                 else:
                     unoutlined_faces.add(ident)
-        clipped_loose = full and bool(scene.mesh.edges) and bool(workbench_annotations.cut_planes(scene))
+        cuts = workbench_annotations.cut_planes(scene) if full and scene.mesh.edges else ()
+        clipped_loose = bool(cuts)
+        circle_centers, chains, seeds = [], {}, {}
+        restore_edges, restore_ids = [], {}
         for edge in scene.mesh.edges if full else ():
-            if scene.entity_visible(edge):
-                ident = next((self.face_ids[f] for f in edge.faces
-                              if not f.interior and scene.entity_visible(f)
-                              and scene.entity_selectable(f)), None)
+            # Fit the full chain, starting at its first visible edge in mesh order.
+            if edge.curve is not None:
+                chains.setdefault(edge.curve, []).append(edge)
+            # Keep the identity of a hardened seam for Undo. Only publish
+            # currently restorable seams, and drop edges no longer in the mesh.
+            if edge in self.restore_edge_ids:
+                restore_ids[edge] = self.restore_edge_ids[edge]
+            # IDs are only assigned to visible, selectable edges above.
+            if edge in self.edge_ids or scene.entity_visible(edge):
+                if edge.curve is not None:
+                    seeds.setdefault(edge.curve, edge)
+                # The Ctrl+Shift eraser alone can pick hidden and softened seams.
+                if (edge.soft or edge.hidden) and scene.entity_selectable(edge):
+                    key = restore_ids[edge] = restore_ids.get(edge) or f"seam-{uuid4().hex}"
+                    restore_edges.append({"points": [mesh_point(edge.a), mesh_point(edge.b)], "id": key,
+                                          **({"curve": str(edge.curve)} if edge.curve is not None else {})})
+                ident = next((editable_faces[f] for f in edge.faces if f in editable_faces), None)
                 # A second selectable owner normally supplies its own outline.
                 # After section clipping, its original loop no longer matches the visible edge.
                 others = ()
                 if len(edge.faces) > 1 and (unoutlined_faces or clipped_loose):
                     others = [other for f in edge.faces
-                              if (other := self.face_ids.get(f)) != ident and
-                              (other in unoutlined_faces or (clipped_loose and not f.interior
-                               and scene.entity_visible(f) and scene.entity_selectable(f)))]
-                add_edge(edge, ident, copy_faces=others)
+                              if (other := editable_faces.get(f)) is not None
+                              and other != ident and (other in unoutlined_faces or clipped_loose)]
+                add_edge(edge, ident, copy_faces=others, point_tuple=mesh_point)
 
+        if seeds:
+            from core.curve_segments import read_curve
+            for key, edge in seeds.items():
+                curve = read_curve(scene.mesh, edge, chain=chains[key])
+                if curve is not None and all(plane.side(curve.center) <= 1e-6 for plane in cuts):
+                    circle_centers.append(curve.center.toTuple())
+        if full:
+            self.restore_edge_ids = restore_ids
+            if clipped_loose and restore_edges:
+                _, restore_edges = workbench_annotations.clip(scene, [], restore_edges)
         shared_triangles = {}
         calibrate = not placement_only and self._calibrate_placements(changed_groups)
 
         def add_mesh(mesh, ident, paint, matrix, *, outside=False, layer=None, shared=False,
+                     locked_owner=None, preplanned=False,
                      face_writer=add_face, edge_writer=add_edge):
             normal_at = placed_normals(matrix)
             faces = shared_triangles.get(mesh)
             if faces is None:
-                if full:
+                if full and not preplanned:
                     _prepare_placement_mesh(mesh)
                 faces = placement_triangles((face for face in mesh.faces
                                              if not face.interior and scene.entity_visible(face)),
@@ -884,14 +1125,47 @@ class Document(GroupEditMixin):
                 face_writer(face, ident, paint, matrix, outside=outside, layer=layer, tris=tris)
             for edge in mesh.edges:
                 if scene.entity_visible(edge):
-                    edge_writer(edge, ident, matrix, normal_at=normal_at, outside=outside)
+                    edge_writer(edge, ident, matrix, normal_at=normal_at, outside=outside,
+                                locked_owner=locked_owner)
 
-        def add_placement(group, ident, *, outside=False, skip=()):
+        # Reference photos are independent of mesh topology, clipping and selection.
+        images = []
+
+        def add_reference(image, matrix=None, owner=None):
+            # A pathless placeholder affects group bounds but cannot supply a texture.
+            if not image.path or not scene.entity_visible(image):
+                return
+            if image.path not in surface_assets:
+                surface_assets[image.path] = texture_asset(image.path)
+            if asset := surface_assets[image.path]:
+                key, data = asset
+                textures[key] = data
+                corners = [(matrix.map(p) if matrix is not None else p).toTuple()
+                           for p in image.corners()]
+                images.append({"texture": key, "corners": corners, "opacity": image.opacity,
+                               "snap": not image.locked and scene.entity_selectable(owner or image)})
+
+        if full:
+            if editing is None or edit_mode != "hide":
+                for image in scene.image_planes:
+                    add_reference(image)
+            if editing is not None:
+                for image in editing.images:
+                    add_reference(image)
+
+        def add_placement(group, ident, *, outside=False, skip=(), locked_owner=None,
+                          preplanned=False):
             paints = {part: paint for part, _, paint in
                       iter_painted_placements(group, paint=None if outside else active_paint)}
             for part, matrix, layer in visible_placements(scene, group, with_layer=True):
                 if part not in skip:
+                    if full and part.images:
+                        self.reference_image_groups.add(group.uid)
+                        for image in part.images:
+                            add_reference(image, matrix, group)
                     add_mesh(part.mesh, ident, paints[part], matrix, outside=outside, layer=layer,
+                             locked_owner=locked_owner,
+                             preplanned=preplanned and part is group,
                              shared=part.xform is not None)
 
         def bounds_at(mesh, pose):
@@ -935,6 +1209,7 @@ class Document(GroupEditMixin):
             self.loose_sizes = len(triangles), len(edges)
         old_tri, old_edge = self.loose_sizes
         sizes = {} if full else self.group_sizes.copy()
+        world_axes = tuple(v.toTuple() for v in frame_axes(None)[1:])
         for group in self.context_groups:
             ident = group.uid
             if not full:
@@ -945,22 +1220,39 @@ class Document(GroupEditMixin):
                 if ident not in changed_groups:
                     continue
             begin_tri, begin_edge = len(triangles), len(edges)
-            state = object_state(group)
+            visible = scene.entity_visible(group)
+            state = object_state(group, visible)
             prototype_pose = prototype_candidates.get(group)
-            group_bounds = (bounds_at(group.mesh, prototype_pose) if prototype_pose is not None
-                            else bounds(placement_points(group)))
+            flat = group.xform is None and not group.children
+            preplanned = (full and not placement_only and visible and flat
+                          and type(group.mesh) is DeferredMesh)
+            if preplanned:
+                # Reuse the same welded points for the bounds and the ensuing build.
+                _prepare_placement_mesh(group.mesh)
+            if prototype_pose is not None:
+                group_bounds = bounds_at(group.mesh, prototype_pose)
+            elif flat and not group.images:
+                points = _local_points(group.mesh)
+                group_bounds = bounds(points) if points is not None else None
+            else:
+                group_bounds = bounds(placement_points(group))
+            frame = group_frame(group)
             objects.append({"id": ident, "name": group.name, "kind": "group",
                             "material": (group.material or {}).get("mat"),
                             "bounds": group_bounds,
-                            "axes": [v.toTuple() for v in frame_axes(group_frame(group))[1:]],
+                            "axes": (list(world_axes) if frame is None else
+                                     [v.toTuple() for v in frame_axes(frame)[1:]]),
+                            "scale": group_scale(group),
                             **state})
-            if scene.entity_visible(group):
+            if visible:
                 if scene.entity_selectable(group):
                     groups.append(ident)
                     if group.xform is not None:
                         instance_groups.append(ident)
                 if not placement_only and prototype_pose is None:
-                    add_placement(group, ident if state["editable"] else None)
+                    add_placement(group, ident if state["editable"] else None,
+                                  locked_owner=ident if not state["editable"] else None,
+                                  preplanned=preplanned)
             if (placement := prototype_pose if prototype_pose is not None
                              else self._instance_placement(group)) is not None:
                 self.instance_placements[ident] = placement
@@ -976,7 +1268,7 @@ class Document(GroupEditMixin):
                 spans.append({"triangles": [tri_start, old_tri_count, tri_count],
                               "edges": [edge_start, old_edge_count, edge_count]})
         self.group_sizes = sizes
-        if editing is not None:
+        if editing is not None and edit_mode != "hide":
             for face in scene.loose_mesh.faces:
                 if not face.interior and scene.entity_visible(face):
                     add_face(face, None, None, outside=True)
@@ -1013,6 +1305,14 @@ class Document(GroupEditMixin):
             edges.extend(workbench_terrain.contours(self))
             triangles, edges = workbench_annotations.clip(scene, triangles, edges)
             meta["editable_edges"] = list(self.edge_ids.values())
+            meta["outliner_groups"] = [
+                {"id": group.uid, "name": group.name, "parent": parent.uid if parent else None,
+                 "depth": depth, "hidden": group.hidden, "locked": group.locked,
+                 "component": group.is_component(), "painted": bool(group.material),
+                 "billboard": bool(group.billboard), "solid_text": workbench_solid_text.can_edit(group),
+                 "layer": layers.layer_of(group), "material": (group.material or {}).get("mat")}
+                for group, parent, depth in outliner.walk(scene.groups)
+            ]
             self.render_textures = set(textures)
         elif placement_only:
             meta["placement_only"] = True
@@ -1031,15 +1331,22 @@ class Document(GroupEditMixin):
                                             if prototype_placements else {}),
                                          "appearance": appearance,
                                          "textures": textures,
+                                         **({"reference_images": images} if full and images else {}),
+                                         **({"restore_edges": restore_edges} if restore_edges else {}),
                                          **(workbench_appearance.render_watermarks(scene.display_style)
                                             if full else {}),
                                          "guides": guides, "face_outlines": face_outlines,
-                                         "dimensions": [{key: dim[key] for key in ("anchors", "line", "label")}
+                                         "modeling_aids": aids,
+                                         "dimensions": [{key: dim[key] for key in ("anchors", "line", "label", "id", "editable")}
                                                         for dim in annotations["dimensions"] if dim["visible"]],
-                                         "text_labels": [{key: label[key] for key in ("anchor", "position", "text")}
+                                         "text_labels": [{key: label[key] for key in ("anchor", "position", "text", "id", "editable")}
                                                          for label in annotations["labels"] if label["visible"]],
                                          "section_frames": [plane for plane in annotations["sections"] if plane["frame"]],
+                                         "section_boxes": [box for box in annotations["boxes"] if box["frame"]],
+                                         "circle_centers": circle_centers,
                                          "dimension_ends": annotations["style"]["ends"],
+                                         "dimension_ink": {key: annotations["style"][key]
+                                                           for key in ("font_size", "color")},
                                          "frames": {obj["id"]: obj["axes"] for obj in objects
                                                     if "axes" in obj},
                                          "drawing_frame": ([v.toTuple() for v in frame_axes(scene.drawing_frame)]
@@ -1190,6 +1497,23 @@ class Document(GroupEditMixin):
             raise ValueError("Both rectangle dimensions must be at least 0.1 mm.")
         corners = [start + u * x + v * y for x, y in
                    ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+        self._add_rectangle(corners, normal)
+
+    def _rotated_rectangle(self, args):
+        values = args.get("points")
+        if not isinstance(values, list) or len(values) != 4:
+            raise ValueError("Choose four corners for the rotated rectangle.")
+        corners = [point(value, "Rectangle corner") for value in values]
+        a, b, c, d = corners
+        u, v = b - a, d - a
+        width, height = u.length(), v.length()
+        if (min(width, height) < MIN_HEIGHT
+                or abs(QVector3D.dotProduct(u, v)) > width * height * 1e-4
+                or (c - a - u - v).length() > max(width, height) * 1e-4):
+            raise ValueError("Choose a non-degenerate rectangular contour.")
+        self._add_rectangle(corners, QVector3D.crossProduct(u, v).normalized())
+
+    def _add_rectangle(self, corners, normal):
         command, face = build_rectangle(self.scene, corners)
         before = set(self.scene.mesh.faces)
         self._execute(command)
@@ -1221,6 +1545,16 @@ class Document(GroupEditMixin):
         center = point(args.get("center"), "Center point")
         rim = point(args.get("rim"), "Rim point")
         normal = direction(args.get("normal", [0, 0, 1]), "Plane normal")
+        if args.get("op") == "guide_circle":
+            # CircleTool._commit_guide projects a snapped rim onto the work plane.
+            u, v = plane_axes(normal)
+            d = rim - center
+            radius = math.hypot(QVector3D.dotProduct(d, u), QVector3D.dotProduct(d, v))
+            guide = GuideCircle(center, normal, radius)
+            if radius < 1e-9 or not guide.is_finite():
+                raise ValueError("The radius must be positive.")
+            self._execute(AddGuideCommand(guide))
+            return
         sides = args.get("sides", default_sides)
         if type(sides) is not int or not 3 <= sides <= MAX_RADIAL_SIDES:
             raise ValueError(f"The number of sides must be an integer from 3 to {MAX_RADIAL_SIDES}.")
@@ -1245,6 +1579,39 @@ class Document(GroupEditMixin):
             raise ValueError("Choose three different points for the arc.")
         self._execute(build_arc_edit(self.scene, points))
 
+    def _draw_curve(self, args):
+        from tools.arc import build_arc_edit
+        values = args.get("points")
+        if not isinstance(values, list) or not 2 <= len(values) <= MAX_RADIAL_SIDES + 1:
+            raise ValueError("Choose between 2 and 721 points for the curve.")
+        points = [point(value, "Curve point") for value in values]
+        if any((a - b).length() < 1e-9 for a, b in zip(points, points[1:])):
+            raise ValueError("Consecutive curve points must be different.")
+        center = point(args["center"], "Pie center") if args.get("center") is not None else None
+        if center is not None and any((endpoint - center).length() < 1e-9
+                                      for endpoint in (points[0], points[-1])):
+            raise ValueError("Choose a positive radius for the pie.")
+        self._execute(build_arc_edit(self.scene, points, close_to=center))
+
+    def _change_axes(self, args):
+        from core.axes import frame_matrix
+        from core.history import ChangeAxesCommand
+        group = self._entity(args.get("id"))
+        if not isinstance(group, Group):
+            raise ValueError("Select one group or component to change its axes.")
+        origin = point(args.get("origin"), "Axes origin")
+        red = point(args.get("red"), "Red direction") - origin
+        green = point(args.get("green"), "Green direction") - origin
+        if red.length() < 1e-6:
+            raise ValueError("Choose a different point for the red axis.")
+        red.normalize()
+        green -= red * QVector3D.dotProduct(green, red)
+        if green.length() < 1e-6:
+            raise ValueError("Choose a point off the red axis for the green direction.")
+        green.normalize()
+        blue = QVector3D.crossProduct(red, green).normalized()
+        self._execute(ChangeAxesCommand(group, frame_matrix(origin, red, green, blue)))
+
     def _offset(self, args):
         from tools.offset import build_face_offset
         face = self._entity(args.get("id"))
@@ -1261,30 +1628,78 @@ class Document(GroupEditMixin):
         self._execute(command)
 
     def _erase(self, args):
+        from core.history import (DeleteDimensionsCommand, DeleteGeoPathsCommand, DeleteTextLabelsCommand,
+                                  HideEdgesCommand, SoftenEdgesCommand, make_edges_visible_command)
+
+        mode = args.get("mode", "erase")
+        if mode not in ("erase", "hide", "soften", "restore"):
+            raise ValueError("Unknown eraser mode.")
         ids = args.get("ids")
         if not isinstance(ids, list) or not ids or any(not isinstance(key, str) for key in ids):
-            raise ValueError("The eraser needs one or more edge, group or guide IDs.")
+            raise ValueError("The eraser needs one or more target IDs.")
         scene = self.scene
-        valid_edges = {key: edge for edge, key in self.edge_ids.items()
-                       if editable_edge(scene, edge)}
+        source = self.restore_edge_ids if mode == "restore" else self.edge_ids
+        valid_edges = {key: edge for edge, key in source.items()
+                       if scene.entity_visible(edge) and scene.entity_selectable(edge)
+                       and (edge.hidden or edge.soft) == (mode == "restore")}
         valid_groups = {group.uid: group for group in self.context_groups
                         if scene.entity_visible(group) and scene.entity_selectable(group)}
         valid_guides = {key: guide for guide, key in self.guide_ids.items()
                         if scene.entity_visible(guide) and scene.entity_selectable(guide)}
-        edges, groups, guides = {}, [], []
+
+        def editable_annotations(items):
+            return {self.annotation_ids[item]: item for item in items if item in self.annotation_ids
+                    and scene.entity_visible(item) and scene.entity_selectable(item)}
+
+        valid_dimensions = editable_annotations(scene.dimensions) if mode == "erase" else {}
+        valid_labels = editable_annotations(scene.text_labels) if mode == "erase" else {}
+        valid_paths = {}
+        if mode == "erase" and scene.edit_group is None:
+            valid_paths = editable_annotations(path for path in scene.geo_paths if path.terrain_uid is None)
+        edges, groups, guides, dimensions, labels, paths = {}, [], [], [], [], []
         for key in dict.fromkeys(ids):
             if key in valid_edges:
                 edges.update(dict.fromkeys(scene.mesh.curve_edges(valid_edges[key])))
-            elif key in valid_groups:
+            elif key in valid_groups and mode in ("erase", "hide"):
                 groups.append(valid_groups[key])
-            elif key in valid_guides:
+            elif key in valid_guides and mode == "erase":
                 guides.append(valid_guides[key])
+            elif key in valid_dimensions:
+                dimensions.append(valid_dimensions[key])
+            elif key in valid_labels:
+                labels.append(valid_labels[key])
+            elif key in valid_paths:
+                paths.append(valid_paths[key])
             else:
-                raise ValueError("Choose visible, editable loose edges, groups or guides to erase.")
+                raise ValueError("Choose an editable target for this eraser mode.")
+        if mode != "erase":
+            edges = [edge for edge in edges if scene.entity_visible(edge)
+                     and scene.entity_selectable(edge)]
+            if mode == "restore":
+                command = make_edges_visible_command(edges)
+                if command:
+                    self._execute(command)
+            elif mode == "soften":
+                plain = [edge for edge in edges if not edge.soft]
+                if plain:
+                    self._execute(SoftenEdgesCommand(plain))
+            else:
+                commands = [HideEdgesCommand(edges)] if edges else []
+                if groups:
+                    commands.append(HideCommand(groups))
+                if commands:
+                    self._execute(commands[0] if len(commands) == 1 else CompoundCommand(commands))
+            return
         commands = [EraseSelectionCommand(edges)] if edges else []
         commands.extend(DeleteGroupCommand(group) for group in groups)
         if guides:
             commands.append(DeleteGuidesCommand(guides))
+        if dimensions:
+            commands.append(DeleteDimensionsCommand(dimensions))
+        if paths:
+            commands.append(DeleteGeoPathsCommand(paths))
+        if labels:
+            commands.append(DeleteTextLabelsCommand(labels))
         self._execute(commands[0] if len(commands) == 1 else CompoundCommand(commands))
 
     def _guide_point(self, args):
@@ -1388,6 +1803,22 @@ class Document(GroupEditMixin):
         angle, = coordinates([args.get("angle_deg")], 1, "Rotation angle", units="values in degrees")
         if abs(angle) <= 1e-9:
             raise ValueError("The rotation angle must be non-zero.")
+        copy = args.get("copy", False)
+        if type(copy) is not bool:
+            raise ValueError("The copy option must be true or false.")
+        if copy:
+            # Use the same atomic command as the Qt polar-copy gesture. This
+            # preserves component instances, attributes, holes and curve IDs.
+            from tools.rotate import RotateTool
+            tool = RotateTool()
+            tool.start_point = center
+            tool._custom_axis = axis
+            tool._copy = True
+            tool._groups = groups
+            tool._sel_faces = [obj for obj in targets if not isinstance(obj, (Group, Edge))]
+            tool._sel_edges = [obj for obj in targets if isinstance(obj, Edge)]
+            self._execute(tool._make_builder()([angle]))
+            return
         commands = [RotateGroupCommand(group, center, axis, angle) for group in groups]
         if vertices := self._vertices(targets):
             commands.append(RotateVerticesCommand(vertices, center, axis, angle, carry_textures=True))
@@ -1420,6 +1851,32 @@ class Document(GroupEditMixin):
             commands.append(ScaleVerticesCommand(vertices, center, factor, axes))
         self._apply_transform(targets, commands)
 
+    def _scale_exact(self, args):
+        targets, groups = self._targets(args)
+        if len(targets) != 1 or len(groups) != 1:
+            raise ValueError("Choose one editable group or component.")
+        target = coordinates(args.get("factor"), 3, "Axis factors", units="numbers")
+        if min(target) <= 1e-9:
+            raise ValueError("Scale factors must be greater than zero.")
+        center = point(args["pivot"], "Scale pivot") if args.get("pivot") is not None else None
+        if (command := scale_command(groups[0], target, center)) is not None:
+            self._apply_transform(targets, [command])
+
+    def _flip(self, args):
+        from tools.flip import flip_command
+        targets, _ = self._targets(args)
+        axis = args.get("axis")
+        if axis not in ("X", "Y", "Z"):
+            raise ValueError("Choose an X, Y, or Z reflection plane.")
+        copy = args.get("copy", False)
+        if type(copy) is not bool:
+            raise ValueError("The copy option must be true or false.")
+        normal = frame_axes(self.scene.drawing_frame)[1 + "XYZ".index(axis)]
+        command = flip_command(targets, normal, copy=copy)
+        if command is None:
+            raise ValueError("Select geometry with a reflection plane.")
+        self._apply_transform(targets, [command])
+
     def _group(self, op, args):
         scene = self.scene
         if editing_inside_component(scene):
@@ -1438,6 +1895,22 @@ class Document(GroupEditMixin):
             return
         edges = [obj for obj in targets if isinstance(obj, Edge)]
         faces = [obj for obj in targets if not isinstance(obj, (Edge, Group))]
+        if op == "component_make":
+            name = document_name(args.get("name"))
+            if any(group.billboard for group in groups):
+                raise ValueError("Choose model geometry for the component.")
+            if len(groups) == 1 and len(targets) == 1:
+                group = groups[0]
+                if group.is_component():
+                    raise ValueError("This is already a component.")
+                inner = GroupToComponentCommand(group, name)
+            elif groups:
+                inner = MakeComponentOfCommand(faces, edges, groups, name=name)
+            else:
+                inner = MakeGroupCommand(faces, edges, component=True, name=name)
+            self._execute(in_context(inner))
+            scene.select([getattr(inner, "container", None) or inner.group])
+            return
         if len(groups) == 1 and len(targets) == 1:
             raise ValueError("Select another object to create a parent group.")
         inner = (MakeNestedGroupCommand(faces, edges, groups) if groups
@@ -1470,6 +1943,116 @@ class Document(GroupEditMixin):
                 raise ValueError("Choose a layer to assign.")
             self._execute(AssignLayerCommand(targets, layer.name))
 
+    def _rename_selection(self, args):
+        names = args.get("names")
+        if not isinstance(names, dict) or len(names) < 2:
+            raise ValueError("Choose two or more groups to rename.")
+        scene = self.scene
+        groups = {group.uid: group for group in self.context_groups}
+        commands = []
+        for uid, value in names.items():
+            group = groups.get(uid)
+            if (group is None or scene.entity_locked(group) or scene._layer_state(group)[1]
+                    or not (scene.entity_visible(group) or scene.entity_hidden(group))):
+                raise ValueError("Choose groups in the current edit context.")
+            if value == group.name:
+                continue
+            new_name = document_name(value)
+            if new_name != group.name:
+                commands.append(RenameGroupCommand(group, new_name))
+        if commands:
+            self._execute(CompoundCommand(commands))
+
+    def _expand_selection(self, args):
+        seeds, _ = self._targets(args)
+        mode = args.get("mode")
+        scene = self.scene
+        if mode == "connected":
+            found = select_ops.all_connected(seeds)
+        elif mode == "bounds":
+            found = select_ops.bounding_edges(seeds)
+        elif mode == "material":
+            found = select_ops.same_material(scene, seeds)
+        elif mode == "layer":
+            found = select_ops.same_layer(scene, seeds)
+        elif mode == "definition":
+            found = select_ops.same_definition(scene, seeds)
+        else:
+            raise ValueError("Choose a selection rule.")
+        scene.select(obj for obj in found if (
+            editable_edge(scene, obj) if isinstance(obj, Edge)
+            else scene.entity_visible(obj) and scene.entity_selectable(obj)))
+
+    def _reparent_groups(self, args):
+        scene = self.scene
+        available = scene.groups_by_uid()
+        ids, parent = args.get("ids"), args.get("parent")
+        if (not isinstance(ids, list) or not ids
+                or any(not isinstance(uid, str) or uid not in available for uid in ids)
+                or parent is not None and (not isinstance(parent, str) or parent not in available)):
+            raise ValueError("Choose existing groups and a destination.")
+        target = available[parent] if parent is not None else None
+        moving = outliner.needs_moving(scene.groups, [available[uid] for uid in ids], target)
+        if not moving:
+            return
+        problem = outliner.reparent_problem(scene.groups, moving, target)
+        if problem is not None:
+            raise ValueError({
+                "cycle": "A group cannot go inside itself or a group it holds.",
+                "component": "Make the component unique before changing its contents.",
+                "locked": "Unlock the groups before moving them.",
+            }[problem])
+        for group in moving:
+            path = [*outliner.path_to(scene.groups, group), group]
+            if any(scene.entity_locked(item) or scene._layer_state(item)[1] for item in path):
+                raise ValueError("Unlock the source groups and their layers before moving them.")
+        if target is not None:
+            path = [*outliner.path_to(scene.groups, target), target]
+            if any(not scene.entity_visible(item) or not scene.entity_selectable(item) for item in path):
+                raise ValueError("Show and unlock the destination groups and their layers first.")
+        self.end_group_edit()
+        command = ReparentGroupsCommand(moving, target)
+        self._execute(command)
+        self._focus_reparent(command)
+
+    def _focus_reparent(self, command):
+        from views.outliner import open_to
+
+        scene = self.scene
+        path = outliner.path_to(scene.groups, command.groups[0])
+        if path is None or not open_to(self, path):
+            return
+        context = set(self.context_groups)
+        focused = [group for group in command.groups if group in context]
+        scene.select(group for group in focused if scene.entity_selectable(group))
+        self.outliner_selection = [group.uid for group in focused]
+
+    def _step_history(self, *, redo):
+        stack = self.history.redo_stack if redo else self.history.undo_stack
+        step = self.history.redo if redo else self.history.undo
+        if stack and isinstance(stack[-1], ReparentGroupsCommand):
+            # Open containers may have temporarily changed their own and their
+            # children's placement matrices. Replay in the saved model frame.
+            self.end_group_edit()
+        command = stack[-1] if stack else None
+        if step():
+            if isinstance(command, ReparentGroupsCommand):
+                self._focus_reparent(command)
+            elif isinstance(command, workbench_solids.SolidOperationCommand):
+                self.outliner_selection = [obj.uid for obj in self.scene.selection
+                                           if isinstance(obj, Group)]
+
+    def _pick_outliner_group(self, uid):
+        from views.outliner import open_to
+
+        scene = self.scene
+        group = scene.groups_by_uid().get(uid) if isinstance(uid, str) else None
+        path = outliner.path_to(scene.groups, group)
+        if (path is None or any(not scene.entity_selectable(item) for item in [*path, group])
+                or not open_to(self, path)):
+            raise ValueError("Show and unlock the groups and their layers before selecting inside.")
+        scene.select([group])
+
     def _edit_layers(self, op, args):
         name = args.get("layer")
         if op == "layer_add":
@@ -1480,6 +2063,14 @@ class Document(GroupEditMixin):
             raise ValueError("Choose a layer.")
         if op == "layer_visible":
             self._execute(SetLayersVisibleCommand([name], args["visible"] is True))
+        elif op == "layer_color":
+            raw = args.get("rgba")
+            if raw is not None and (not isinstance(raw, list) or len(raw) != 4
+                                    or any(type(c) is not int or not 0 <= c <= 255 for c in raw)):
+                raise ValueError("Choose a valid layer color and opacity.")
+            color = tuple(c / 255 for c in (raw[:3] if raw[3] == 255 else raw)) if raw is not None else None
+            if self.scene.layer(name).color != color:
+                self._execute(EditLayerCommand(op, name, color=color))
         else:
             new_name = document_name(args.get("name")) if op == "layer_rename" else None
             self._execute(EditLayerCommand(op, name, new_name, args.get("locked") is True))
@@ -1492,6 +2083,10 @@ class Document(GroupEditMixin):
         return view
 
     def render_scene(self, session, ident):
+        rendered, camera = self._rendered_view(ident)
+        return {"mesh": rendered.snapshot(session)["mesh"], "camera": camera}
+
+    def _rendered_view(self, ident):
         view = self._view(ident)
         camera = saved_view_pose(view)
         if camera is None:
@@ -1516,7 +2111,7 @@ class Document(GroupEditMixin):
             layer.visible = layer.name not in hidden
         workbench_annotations.apply_section_state(rendered.scene, view.section, detached=True)
         workbench_appearance.recall(rendered.scene, view)
-        return {"mesh": rendered.snapshot(session)["mesh"], "camera": camera}
+        return rendered, camera
 
     def component_preview(self, session, source, ident):
         rendered = copy(self)
@@ -1539,7 +2134,7 @@ class Document(GroupEditMixin):
             if start is None or destination is None:
                 raise ValueError("Both scenes need a usable camera.")
             first = Pose(**{key: value for key, value in start.items()
-                            if key not in LENS_DEFAULTS})
+                            if key not in CAMERA_LENS_FIELDS})
             last = Pose.of_view(view)
             count = video_frame_count(2, transition, 0.0, fps)
             frames = [{"camera": {**(start if t == 0.0 else destination),
@@ -1582,6 +2177,47 @@ class Document(GroupEditMixin):
                            "view": self.view_ids[views[index]]})
         return {"fps": fps, "frames": frames}
 
+    def _change_scene_tree(self, change):
+        def apply(scene):
+            before = scene_folders.signature(scene)
+            change(scene)
+            return scene_folders.signature(scene) != before
+        self._execute(SceneTreeCommand(apply))
+
+    def _edit_scene_tree(self, op, args):
+        scene = self.scene
+        known = scene_folders.folders_of(scene)
+        parent = args.get("parent")
+        if parent is not None and parent not in known:
+            raise ValueError("Choose an existing scene folder.")
+        if op == "scene_folder_add":
+            name = document_name(args.get("name"))
+            if name in known:
+                raise ValueError("That scene folder name already exists.")
+            self._change_scene_tree(lambda s: scene_folders.add_folder(s, name, parent))
+            return
+        folder = args.get("folder")
+        if op != "scene_tree_move" or folder is not None:
+            if folder not in known:
+                raise ValueError("Choose an existing scene folder.")
+            if op == "scene_folder_rename":
+                name = document_name(args.get("name"))
+                if name in known and name != folder:
+                    raise ValueError("That scene folder name already exists.")
+                self._change_scene_tree(lambda s: scene_folders.rename_folder(s, folder, name))
+            elif op == "scene_folder_delete":
+                self._change_scene_tree(lambda s: scene_folders.delete_folder(s, folder))
+            elif op == "scene_tree_move":
+                if parent == folder or parent in scene_folders.subfolders(scene, folder, deep=True):
+                    raise ValueError("A folder cannot contain itself or an ancestor.")
+                self._change_scene_tree(lambda s: scene_folders.move_rows(s, [], [folder], parent))
+            return
+        view = self._view(args.get("id"))
+        before = self._view(args["before"]) if args.get("before") is not None else None
+        if before is view or before is not None and scene_folders.folder_of(scene, before) != parent:
+            raise ValueError("Choose a scene position in the destination folder.")
+        self._change_scene_tree(lambda s: scene_folders.move_rows(s, [view], [], parent, before))
+
     def _edit_views(self, op, args) -> bool:
         scene = self.scene
         slot = self.pane(args)
@@ -1597,6 +2233,9 @@ class Document(GroupEditMixin):
             base = document_name(args.get("name"))
             if any(view.name == base for view in scene.saved_views):
                 raise ValueError("That scene name already exists.")
+            folder = args.get("folder")
+            if folder is not None and folder not in scene_folders.folders_of(scene):
+                raise ValueError("Choose an existing scene folder.")
         else:
             view = self._view(args.get("id"))
         if op in {"scene_add", "scene_update"}:
@@ -1604,10 +2243,11 @@ class Document(GroupEditMixin):
             if pose is None:
                 raise ValueError("There is no camera view to capture.")
             pose["target"] = QVector3D(*pose["target"])
-            lens = {key: pose[key] for key in LENS_DEFAULTS if key in pose}
+            lens = {key: value for key, value in pose.items() if key in CAMERA_LENS_FIELDS}
             camera = SimpleNamespace(**pose, lens_dict=lambda: lens)
             if op == "scene_add":
                 view = SavedView.capture(base, workbench_appearance.scene_for_pane(scene, state), camera)
+                view.folder = folder
                 self._execute(AddSceneCommand(view))
             else:
                 self._execute(UpdateSceneCommand(view, camera, state[0] if state else None,
@@ -1636,13 +2276,18 @@ class Document(GroupEditMixin):
             index = args.get("index")
             if type(index) is not int or not 0 <= index < len(scene.saved_views):
                 raise ValueError("Choose a valid scene position.")
-            self._execute(MoveSceneCommand(view, index))
+            rest = [other for other in scene.saved_views if other is not view]
+            before = rest[index] if index < len(rest) else None
+            towards = before if before is not None else rest[-1] if rest else None
+            folder = scene_folders.folder_of(scene, towards) if towards is not None else None
+            self._change_scene_tree(lambda s: scene_folders.move_rows(s, [view], [], folder, before))
         elif op == "scene_delete":
             self._execute(DeleteScenesCommand([view]))
         return False
 
     def command(self, args: dict) -> bool:
         op = args.get("op")
+        self.outliner_selection = None
         if op != "bevel":
             self._bevel_cache = None
         if op == "enter_group":
@@ -1654,16 +2299,37 @@ class Document(GroupEditMixin):
             self.end_one_group_edit()
         elif op == "leave_all_groups":
             self.end_group_edit()
+        elif op == "outliner_pick_group":
+            self._pick_outliner_group(args.get("id"))
+        elif op == "selection_expand":
+            self._expand_selection(args)
         elif op == "rectangle":
             self._rectangle(args)
+        elif op == "rotated_rectangle":
+            self._rotated_rectangle(args)
         elif op == "line":
             self._line(args)
-        elif op == "circle":
+        elif op in ("circle", "guide_circle"):
             self._radial(args, CircleTool.sides)
         elif op == "polygon":
             self._radial(args, PolygonTool.sides)
         elif op == "arc3":
             self._arc(args)
+        elif op == "draw_curve":
+            self._draw_curve(args)
+        elif op == "change_axes":
+            self._change_axes(args)
+        elif op == "set_north":
+            from core.history import SetNorthCommand
+            angle = args.get("degrees")
+            if type(angle) not in (int, float) or not math.isfinite(angle):
+                raise ValueError("Enter a finite north angle in degrees.")
+            angle = wrap_north_deg(angle)
+            if abs(wrap_north_deg(angle - scene_north_deg(self.scene))) > 1e-9:
+                self._execute(SetNorthCommand(angle))
+        elif op == "follow_me":
+            from scripts.workbench_followme import commit
+            commit(self, args)
         elif op == "offset":
             self._offset(args)
         elif op == "bevel":
@@ -1688,6 +2354,31 @@ class Document(GroupEditMixin):
             self._rotate(args)
         elif op == "scale":
             self._scale(args)
+        elif op == "scale_exact":
+            self._scale_exact(args)
+        elif op == "flip":
+            self._flip(args)
+        elif op == "solid_operation":
+            workbench_solids.apply(self, args)
+        elif op == "place_image":
+            from core.history import AddImagePlaneCommand
+            from core.image_plane import ImagePlane
+            path, aspect = self.material_assets.reference_image(args.get("texture"))
+            origin = point(args.get("origin"), "Image corner")
+            u = point(args.get("u"), "Image width")
+            v = point(args.get("v"), "Image height")
+            if (min(u.length(), v.length()) < 1e-4
+                    or abs(QVector3D.dotProduct(u.normalized(), v.normalized())) > 1e-4):
+                raise ValueError("Choose a non-empty rectangular image frame.")
+            name = args.get("name", "")
+            if not isinstance(name, str) or len(name) > 256:
+                raise ValueError("Choose a valid image name.")
+            self._execute(AddImagePlaneCommand(ImagePlane(
+                path, origin, u, v, aspect=aspect, name=name)))
+        elif op == "texture_position":
+            workbench_texture_position.apply(self, args)
+        elif op == "join_segments":
+            workbench_mesh.join(self, args)
         elif op == "move":
             self._move(args)
         elif op == "delete":
@@ -1705,26 +2396,51 @@ class Document(GroupEditMixin):
             workbench_materials.edit_material(self, args)
         elif op in {"bim_tag", "bim_untag", "bim_select"}:
             workbench_bim.command(self, args)
+        elif op in workbench_delivery.COMMANDS:
+            workbench_delivery.command(self, args)
         elif op in workbench_appearance.COMMANDS:
             workbench_appearance.command(self, args, workbench_preferences())
         elif op == "component_place":
             target = point(args.get("point"), "Component location")
             self._execute(workbench_components.place(
                 self.scene, args.get("source"), args.get("id"), target))
+        elif op in workbench_components.EDIT_COMMANDS:
+            workbench_components.command(self, op, args)
+        elif op in workbench_solid_text.COMMANDS:
+            workbench_solid_text.command(self, op, args, point, direction)
         elif op in workbench_terrain.COMMANDS:
             self._execute(workbench_terrain.command(self, args, point))
         elif op in workbench_annotations.COMMANDS:
             self._execute(workbench_annotations.command(self, args, point, direction, document_name))
-        elif op in {"make_group", "explode"}:
+        elif op in {"make_group", "explode", "component_make"}:
             self._group(op, args)
+        elif op == "group_reparent":
+            self._reparent_groups(args)
+        elif op == "object_batch_rename":
+            self._rename_selection(args)
         elif op in {"object_hide", "object_show", "object_lock", "object_unlock",
                     "object_rename", "object_layer"}:
             self._object_attributes(op, args)
-        elif op in {"layer_add", "layer_rename", "layer_visible", "layer_lock", "layer_active"}:
+        elif op in {"layer_add", "layer_rename", "layer_visible", "layer_lock", "layer_active", "layer_color"}:
             self._edit_layers(op, args)
+        elif op == "layer_drafting":
+            if (edit := workbench_drafting.layer_command(self.scene, args)) is not None:
+                self._execute(edit)
+        elif op in {"curve_segments", "edge_soften", "cut_opening"}:
+            workbench_entities.command(self, args)
+        elif op == "solid_inspector_repair":
+            workbench_solid_inspector.repair(self, args)
+        elif op in workbench_site.COMMANDS:
+            workbench_site.command(self, args)
+        elif op == "model_info_clear_location":
+            workbench_model_info.clear_location(self)
+        elif op == "blender_lighting":
+            workbench_blender.set_lighting(self, args)
         elif op in {"scene_add", "scene_update", "scene_show", "scene_rename",
                     "scene_move", "scene_delete"}:
             return self._edit_views(op, args)
+        elif op in {"scene_folder_add", "scene_folder_rename", "scene_folder_delete", "scene_tree_move"}:
+            self._edit_scene_tree(op, args)
         elif op == "animation_settings":
             if type(args.get("enabled")) is not bool:
                 raise ValueError("Enable or disable scene transitions.")
@@ -1741,24 +2457,34 @@ class Document(GroupEditMixin):
                 self._execute(SetUnitsCommand(settings))
         elif op == "photo_save":
             self.photos.save(self, args)
-        elif op == "copy":
+        elif op in ("copy", "cut"):
             targets, _ = self._targets(args)
-            self.scene.select(targets)
-            if not ClipboardMixin.copy_selection(self):
-                raise ValueError("There is no geometry to copy.")
-        elif op == "paste":
-            target = point(args.get("point"), "Paste location")
+            previous, clipboard = self.scene.selection, self.clipboard
+            self.scene.selection = set(targets)
+            try:
+                if not ClipboardMixin.copy_selection(self):
+                    raise ValueError("There is no geometry to copy.")
+                if op == "cut":
+                    self._execute(ClipboardMixin.cut_command(targets))
+            except Exception:
+                self.scene.selection = previous
+                self.clipboard = clipboard
+                raise
+        elif op in ("paste", "paste_in_place"):
             if not self.clipboard:
                 raise ValueError("Copy geometry before pasting.")
-            tool = PasteTool()
-            tool.on_activate(self)
-            if not tool.stamp(self, target - self.clipboard["ref"]):
+            if op == "paste_in_place":
+                pasted = PasteTool.in_place(self)
+            else:
+                target = point(args.get("point"), "Paste location")
+                tool = PasteTool()
+                tool.on_activate(self)
+                pasted = tool.stamp(self, target - self.clipboard["ref"])
+            if not pasted:
                 raise ValueError(self.history.last_error or self.history.last_rejected
                                  or "The copied geometry could not be pasted.")
-        elif op == "undo":
-            self.history.undo()
-        elif op == "redo":
-            self.history.redo()
+        elif op in ("undo", "redo"):
+            self._step_history(redo=op == "redo")
         elif isinstance(op, str) and op.startswith("sheet_"):
             self.sheets.command(self, op, args)
         else:
@@ -1864,11 +2590,36 @@ class Document(GroupEditMixin):
             return path.read_bytes()
 
 
+def checked_public_origin(value):
+    origin = urlsplit(value)
+    if (origin.scheme != "https" or not origin.hostname or origin.username is not None
+            or origin.path or origin.query or origin.fragment or origin.geturl() != value
+            or any(character.isspace() for character in value)):
+        raise ValueError("Choose a public HTTPS origin without a path, for example https://formo.example.com.")
+    _ = origin.port  # Validate an explicitly specified port.
+    return value
+
+
 class WorkbenchServer(HTTPServer):
     """Serialize edits and IGZ work on one thread, as in the existing app."""
 
-    def __init__(self, port: int, web_dir: Path | None):
+    def __init__(self, port: int, web_dir: Path | None, public_origin: str | None = None):
+        if public_origin and web_dir is None:
+            raise ValueError("Public mode requires the built Web workbench.")
+        self.public_origin = checked_public_origin(public_origin) if public_origin else None
+        if self.public_origin:
+            from core.paths import user_log_dir
+            scope = hashlib.sha256(self.public_origin.encode()).hexdigest()[:20]
+            self.public_profiles = user_log_dir() / "web-preferences" / scope
+        self.public_sessions = {}
         self.video_exports = VideoExports()
+        self.blender_renders = workbench_blender.Renders()
+        self.about_updates = workbench_about.Updates()
+        self.sheet_prints = workbench_sheets.SheetPrints()
+        self.bridges = workbench_mcp.Bridges()
+        from scripts.workbench_assistant import Assistant
+        self.assistant = Assistant()
+        self.desktop_token = os.environ.get("FORMO_WORKBENCH_DESKTOP_TOKEN", "") if web_dir is None else ""
         self.extensions = WorkbenchExtensions()
         self.sessions: dict[str, Document] = {}
         self.web_session_deadlines: dict[str, float] = {}
@@ -1883,6 +2634,7 @@ class WorkbenchServer(HTTPServer):
             if deadline <= now:
                 self.close_session(session)
         for document in self.sessions.values():
+            document.sheets.raster.reap(now)
             if document.pending_import is not None and document.pending_import.expired():
                 document.close_import()
 
@@ -1890,20 +2642,29 @@ class WorkbenchServer(HTTPServer):
         self.web_session_deadlines[session] = monotonic() + WEB_SESSION_TTL
 
     def close_session(self, session):
+        self.bridges.stop(session)
+        self.assistant.stop(session)
+        self.public_sessions.pop(session, None)
         self.web_session_deadlines.pop(session, None)
         document = self.sessions.pop(session)
         self.video_exports.cancel(session)
-        document.close_import()
+        self.blender_renders.remove(session)
+        self.sheet_prints.close(session)
+        document.close()
 
     def server_close(self):
         super().server_close()
+        self.assistant.close()
         try:
             self.video_exports.close()
         finally:
+            self.blender_renders.close()
+            self.sheet_prints.close()
             for document in self.sessions.values():
-                document.close_import()
+                document.close()
             self.sessions.clear()
             self.web_session_deadlines.clear()
+            self.public_sessions.clear()
 
     def get_request(self):
         connection, peer = super().get_request()
@@ -1939,6 +2700,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(length))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-store")
+        if cookie := getattr(self, "public_cookie", None):
+            self.send_header("Set-Cookie", cookie)
         for name, value in headers.items():
             self.send_header(name.replace("_", "-"), value)
         self.end_headers()
@@ -2019,10 +2782,10 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
 
     def _open_upload(self, query, session, *, clipboard=None):
         payload = self._body("application/octet-stream", MAX_UPLOAD)
-        name = parse_qs(query).get("name", ["Model.igz"])[0]
+        name = parse_qs(query).get("name", [f"Model{DOCUMENT_SUFFIX}"])[0]
         name = name.replace("\\", "/").rsplit("/", 1)[-1]
-        if not name.lower().endswith(".igz"):
-            raise ValueError("Choose an .igz document.")
+        if Path(name).suffix.lower() not in DOCUMENT_SUFFIXES:
+            raise ValueError("Choose a .fm or .igz document.")
         with tempfile.TemporaryDirectory(prefix="formo-workbench-") as folder:
             path = Path(folder) / "model.igz"
             path.write_bytes(payload)
@@ -2031,18 +2794,139 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 doc.clipboard = clipboard
                 return doc, self._document_snapshot(doc, session)
             except (ValueError, OSError, KeyError, TypeError, AttributeError, BadZipFile) as exc:
-                raise ValueError(f"Could not open the IGZ document: {exc}") from exc
+                raise ValueError(f"Could not open the FORMO document: {exc}") from exc
 
     def _api(self, parts, query):
-        if parts == ["api", "import-preferences"]:
+        if parts == ["api", "workbench-mcp"]:
+            token = self.headers.get("Authorization", "").removeprefix("Bearer ")
+            if (self.command != "POST" or not token or self.headers.get("Origin") is not None
+                    or self.headers.get("Sec-Fetch-Mode") is not None):
+                raise KeyError("Endpoint not found.")
+            args = json.loads(self._body("application/json", MAX_COMMAND))
+            if not isinstance(args, dict):
+                raise ValueError("Expected a workbench tool.")
+            self._json(self.server.bridges.call(self.server.sessions, token, args))
+            return
+        if parts == ["api", "walkthrough-preferences"]:
+            if (self.headers.get("X-Formo-Client") != "desktop"
+                    or self.headers.get("Origin") is not None
+                    or self.headers.get("Sec-Fetch-Mode") is not None
+                    or self.command not in ("GET", "POST")):
+                raise KeyError("Endpoint not found.")
+            from tools.walkthrough import eye_height, look_sensitivity, set_eye_height
             store = workbench_preferences()
-            if self.command == "GET":
-                self._json(workbench_imports.preferences(store))
-            elif self.command == "POST":
-                values = json.loads(self._body("application/json", MAX_COMMAND))
-                self._json(workbench_imports.save_preferences(store, values))
+            if self.command == "POST":
+                args = json.loads(self._body("application/json", MAX_COMMAND))
+                value = args.get("eye_height") if isinstance(args, dict) else None
+                if type(value) not in (int, float) or not 0.05 <= value <= 100.0:
+                    raise ValueError("Eye height must be between 0.05 and 100 metres.")
+                set_eye_height(value, store)
+                store.sync()
+                if store.status() != QSettings.Status.NoError:
+                    raise ValueError("Could not save the eye height.")
+            self._json({"eye_height": eye_height(store), "look_sensitivity": look_sensitivity(store)})
+            return
+        if parts in (["api", "about"], ["api", "about-update"]):
+            desktop = (self.headers.get("X-Formo-Client") == "desktop"
+                       and self.headers.get("Origin") is None
+                       and self.headers.get("Sec-Fetch-Mode") is None)
+            if parts[-1] == "about" and self.command == "GET":
+                self._json(workbench_about.snapshot(desktop))
+            elif parts[-1] == "about-update" and desktop and self.command in ("GET", "POST"):
+                if self.command == "POST":
+                    self._body("application/json", MAX_COMMAND)
+                self._json(self.server.about_updates.start() if self.command == "POST"
+                           else self.server.about_updates.status())
             else:
                 raise KeyError("Endpoint not found.")
+            return
+        if parts in (["api", "ndof-preferences"], ["api", "ndof-profile"]):
+            if (sys.platform != "win32" or self.headers.get("X-Formo-Client") != "desktop"
+                    or self.headers.get("Origin") is not None
+                    or self.headers.get("Sec-Fetch-Mode") is not None):
+                raise KeyError("Endpoint not found.")
+            from scripts import workbench_ndof
+            if parts[-1] == "ndof-profile" and self.command == "POST":
+                from core.ndof_profiles import profile_from_dict, profile_to_dict
+                raw = json.loads(self._body("application/json", MAX_COMMAND).decode("utf-8"))
+                self._json(profile_to_dict(profile_from_dict(raw)))
+            elif parts[-1] == "ndof-preferences" and self.command == "GET":
+                self._json(workbench_ndof.preferences(workbench_preferences()))
+            elif parts[-1] == "ndof-preferences" and self.command == "POST":
+                raw = json.loads(self._body("application/json", MAX_COMMAND))
+                self._json(workbench_ndof.save_preferences(workbench_preferences(), raw))
+            else:
+                raise KeyError("Endpoint not found.")
+            return
+        if parts == ["api", "navigation-preferences"] and self.command == "GET":
+            self._json(navigation_preferences(workbench_preferences()))
+            return
+        if parts == ["api", "workspace-preferences"]:
+            if (self.headers.get("X-Formo-Client") != "desktop"
+                    or self.headers.get("Origin") is not None
+                    or self.headers.get("Sec-Fetch-Mode") is not None):
+                raise KeyError("Endpoint not found.")
+            store = workbench_preferences()
+            if self.command == "GET":
+                self._json(workbench_workspace.read(store))
+            elif self.command == "POST":
+                options = json.loads(self._body("application/json", MAX_COMMAND))
+                self._json(workbench_workspace.write(store, options))
+            else:
+                raise KeyError("Endpoint not found.")
+            return
+        if parts == ["api", "import-preferences"]:
+            store = workbench_preferences()
+            settings_query = parse_qs(query)
+            general = settings_query.get("general") == ["1"]
+            extended = general and settings_query.get("document") == ["1"]
+            if self.command == "GET":
+                payload = workbench_imports.preferences(store)
+            elif self.command == "POST":
+                values = json.loads(self._body("application/json", MAX_COMMAND))
+                navigation = values.pop("navigation", None) if general and isinstance(values, dict) else None
+                if extended:
+                    save = values.pop("save", None) if isinstance(values, dict) else None
+                    group_edit = values.pop("group_edit", None) if isinstance(values, dict) else None
+                    document_preferences.validate(save, group_edit)
+                if general:
+                    required = {*NAVIGATION_KEYS, "chinese"}
+                    optional = {"sidebar_labels", "selection_outline"}
+                    if (not isinstance(navigation, dict)
+                            or not required <= navigation.keys() <= required | optional
+                            or any(type(navigation[key]) is not bool for key in required)
+                            or ("sidebar_labels" in navigation and type(navigation["sidebar_labels"]) is not bool)
+                            or navigation.get("selection_outline") not in (None, *SELECTION_OUTLINES)):
+                        raise ValueError("Choose valid navigation and appearance preferences.")
+                payload = workbench_imports.save_preferences(store, values)
+                if general:
+                    for key in NAVIGATION_KEYS:
+                        store.setValue("nav/" + key, "1" if navigation[key] else "0")
+                    store.setValue("workbench/language", "zh-CN" if navigation["chinese"] else "en")
+                    if "sidebar_labels" in navigation:
+                        store.setValue("workbench/sidebar_labels", "1" if navigation["sidebar_labels"] else "0")
+                    if "selection_outline" in navigation:
+                        if navigation["selection_outline"] is None:
+                            store.remove("workbench/selection_outline")
+                        else:
+                            store.setValue("workbench/selection_outline", navigation["selection_outline"])
+                    if extended:
+                        document_preferences.store_values(store, save, group_edit)
+                    store.sync()
+                    if store.status() != QSettings.Status.NoError:
+                        raise ValueError("Could not save navigation preferences.")
+                    if extended:
+                        for session, document in self.server.sessions.items():
+                            if not self.server.public_origin or self.server.public_sessions[session] == self.public_profile:
+                                document.apply_document_preferences(save, group_edit)
+            else:
+                raise KeyError("Endpoint not found.")
+            if general:
+                payload["navigation"] = navigation_preferences(store)
+            if extended:
+                payload["save"] = document_preferences.saving(store)
+                payload["group_edit"] = document_preferences.group_edit(store)
+            self._json(payload)
             return
         if parts == ["api", "extensions"]:
             if (self.headers.get("X-Formo-Client") != "desktop"
@@ -2069,10 +2953,19 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 kind = options.get("kind", "demo") if isinstance(options, dict) else None
                 if kind not in ("new", "demo"):
                     raise ValueError("Choose a new document or the sample.")
+                if kind == "new" and "startup_units" in options:
+                    if (self.headers.get("X-Formo-Client") != "desktop"
+                            or self.headers.get("Origin") is not None
+                            or self.headers.get("Sec-Fetch-Mode") is not None):
+                        raise KeyError("Endpoint not found.")
+                    workbench_workspace.apply_startup_units(workbench_preferences(), options["startup_units"],
+                                                            options.get("ask_units"))
                 doc = Document(DEMO, DEMO.name) if kind == "demo" else Document()
                 snapshot = self._document_snapshot(doc, session)
             sessions[session] = doc
-            if self.headers.get("X-Formo-Client") == "web":
+            if self.server.public_origin:
+                self.server.public_sessions[session] = self.public_profile
+            if self.server.public_origin or self.headers.get("X-Formo-Client") == "web":
                 self.server.touch_web_session(session)
             self._json(self._versioned(doc, snapshot), HTTPStatus.CREATED, opening=True)
             return
@@ -2080,6 +2973,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             raise KeyError("Endpoint not found.")
         session = parts[2]
         action = parts[3] if len(parts) == 4 else ""
+        if self.server.public_origin and self.server.public_sessions.get(session) != self.public_profile:
+            raise KeyError("Document session not found.")
         web_session = session in self.server.web_session_deadlines
         if self.command == "POST" and action == "retire":
             if web_session:
@@ -2102,10 +2997,28 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self._json({})
         elif self.command == "GET" and action == "":
             self._json(self._versioned(doc, self._document_snapshot(doc, session)))
+        elif self.command == "POST" and action == "saved-name":
+            if (web_session or self.headers.get("X-Formo-Client") != "desktop"
+                    or self.headers.get("Origin") is not None or self.headers.get("Sec-Fetch-Mode") is not None):
+                raise KeyError("Endpoint not found.")
+            args = json.loads(self._body("application/json", MAX_COMMAND))
+            name = args.get("name") if isinstance(args, dict) else None
+            if (not isinstance(name, str) or not 1 <= len(name) <= 255
+                    or any(c in name for c in ("/", "\\", "\0", "\r", "\n"))
+                    or Path(name).name != name or Path(name).suffix.lower() not in DOCUMENT_SUFFIXES):
+                raise ValueError("Choose a .fm or .igz document name.")
+            # This acknowledges a completed desktop write, not a modeling edit.
+            doc.name = name
+            self._json({"name": name})
         elif self.command == "POST" and action == "import-prepare":
-            doc.close_import()
             options = parse_qs(query)
             kind = options.get("kind", [""])[0]
+            if kind in workbench_imports.DESKTOP_FORMATS and (
+                    self.headers.get("X-Formo-Client") != "desktop"
+                    or self.headers.get("Origin") is not None
+                    or self.headers.get("Sec-Fetch-Mode") is not None):
+                raise KeyError("This import format is available on the desktop.")
+            doc.close_import()
             payload = self._body("application/octet-stream", workbench_imports.MAX_BUNDLE)
             doc.pending_import = workbench_imports.PendingImport(kind, payload, workbench_preferences())
             try:
@@ -2171,6 +3084,39 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self._bytes(HTTPStatus.OK, "image/png", data)
         elif self.command == "GET" and action == "bim":
             self._json(workbench_bim.snapshot(doc))
+        elif action in ("bim-delivery", "bim-delivery-package", "bim-delivery-zip"):
+            if (web_session or self.headers.get("X-Formo-Client") != "desktop"
+                    or self.headers.get("Origin") is not None
+                    or self.headers.get("Sec-Fetch-Mode") is not None):
+                raise KeyError("Project delivery is available on the desktop.")
+            if action == "bim-delivery" and self.command == "GET":
+                self._json(workbench_delivery.snapshot(doc))
+            elif action == "bim-delivery-package" and self.command == "POST":
+                from secrets import compare_digest
+                args = json.loads(self._body("application/json", MAX_COMMAND))
+                token = args.get("token") if isinstance(args, dict) else None
+                if (not isinstance(token, str) or len(self.server.desktop_token) < 32
+                        or not compare_digest(self.server.desktop_token.encode(), token.encode())):
+                    raise KeyError("Package validation requires the private desktop service.")
+                if doc.delivery_job is not None and doc.delivery_job.status()["state"] == "working":
+                    raise ValueError("File validation is already running for this project.")
+                doc.close_delivery()
+                doc.delivery_job = workbench_delivery.DeliveryJob(doc, args)
+                self._json({"state": "working"})
+            elif action == "bim-delivery-package" and self.command == "GET" and doc.delivery_job is not None:
+                if doc.delivery_job.revision != doc.revision:
+                    doc.close_delivery()
+                    self._json({"state": "error", "error": "The project changed. Build the package again."})
+                else:
+                    self._json(doc.delivery_job.status())
+            elif action == "bim-delivery-zip" and self.command == "GET" and doc.delivery_job is not None:
+                if doc.delivery_job.revision != doc.revision:
+                    raise ValueError("The project changed. Build the package again.")
+                if doc.delivery_job.status()["state"] != "ready":
+                    raise ValueError("The verified package is not ready.")
+                self._bytes(HTTPStatus.OK, "application/zip", doc.delivery_job.output.read_bytes())
+            else:
+                raise KeyError("Endpoint not found.")
         elif self.command == "GET" and action == "bim-export":
             options = parse_qs(query)
             fmt = options.get("format", [""])[0]
@@ -2197,6 +3143,19 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 int(options.get("zone", ["0"])[0]), options.get("northern", [""])[0]))
             doc.api_generation += 1
             self._json(self._versioned(doc, self._document_snapshot(doc, session)))
+        elif self.command == "POST" and action == "layer-pattern-import":
+            options = parse_qs(query)
+            if options.get("base", [doc.revision]) != [doc.revision]:
+                self._json({"error": "The document changed. Import the pattern again."}, HTTPStatus.CONFLICT)
+                return
+            data = self._body("application/octet-stream", workbench_drafting.MAX_PATTERN_FILE)
+            command, info = workbench_drafting.import_patterns(doc.scene, options.get("kind", [None])[0], data)
+            if command is not None:
+                doc._execute(command)
+                doc.api_generation += 1
+            snapshot = self._document_snapshot(doc, session)
+            snapshot["drafting_import"] = info
+            self._json(self._versioned(doc, snapshot))
         elif self.command == "GET" and action == "terrain-profile":
             self._json(workbench_terrain.profile(doc, parse_qs(query).get("id", [None])[0]))
         elif self.command == "GET" and action == "terrain-profile-csv":
@@ -2205,6 +3164,62 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                         Content_Disposition=f"attachment; filename*=UTF-8''{quote(name, safe='')}")
         elif self.command == "GET" and action == "components":
             self._json(workbench_components.catalog(doc.scene))
+        elif self.command == "GET" and action == "component-parts":
+            ident = parse_qs(query).get("id", [None])[0]
+            self._json(workbench_components.parts(doc.scene, ident))
+        elif self.command == "GET" and action == "model-info":
+            self._json(workbench_model_info.snapshot(doc.scene))
+        elif action in ("blender-config", "blender-render", "blender-output"):
+            if (self.headers.get("X-Formo-Client") != "desktop"
+                    or self.headers.get("Origin") is not None
+                    or self.headers.get("Sec-Fetch-Mode") is not None):
+                raise KeyError("Blender rendering is available on the desktop.")
+            store = workbench_preferences()
+            renders = self.server.blender_renders
+            render = renders.get(session, doc)
+            if action == "blender-config":
+                if self.command == "GET":
+                    self._json(workbench_blender.config(doc, store))
+                elif self.command == "POST":
+                    args = json.loads(self._body("application/json", MAX_COMMAND))
+                    self._json(workbench_blender.configure_path(doc, args, store))
+                else:
+                    raise KeyError("Endpoint not found.")
+            elif action == "blender-render":
+                if self.command == "GET":
+                    self._json(render.status() if render is not None else {"state": "idle"})
+                elif self.command == "POST":
+                    args = json.loads(self._body("application/json", MAX_COMMAND))
+                    if isinstance(args, dict) and args.get("cancel") is True:
+                        if render is not None:
+                            render.cancel()
+                        self._json(render.status() if render is not None else {"state": "idle"})
+                    else:
+                        self._json(renders.start(session, doc, args, store, camera_home))
+                else:
+                    raise KeyError("Endpoint not found.")
+            elif self.command == "GET" and render is not None:
+                output = parse_qs(query).get("kind", ["png"])[0]
+                if output not in ("png", "blend", "preview"):
+                    raise ValueError("Choose a Blender image or project artifact.")
+                mime, payload = render.output(output)
+                self._bytes(HTTPStatus.OK, mime, payload)
+            else:
+                raise KeyError("The Blender render is unavailable.")
+        elif action in ("solid-text", "solid-text-preview"):
+            desktop = (self.headers.get("X-Formo-Client") == "desktop"
+                       and self.headers.get("Origin") is None
+                       and self.headers.get("Sec-Fetch-Mode") is None)
+            if self.command == "GET" and action == "solid-text":
+                ident = parse_qs(query).get("id", [None])[0]
+                self._json(workbench_solid_text.options(doc, ident, desktop))
+            elif self.command == "POST" and action == "solid-text-preview":
+                self._json(workbench_solid_text.preview(
+                    doc, json.loads(self._body("application/json", MAX_COMMAND)), desktop))
+            else:
+                raise KeyError("Endpoint not found.")
+        elif self.command == "GET" and action == "paste-preview":
+            self._json(workbench_components.paste_preview(doc.scene, doc.clipboard))
         elif self.command == "GET" and action in ("component-thumbnail", "component-preview"):
             options = parse_qs(query)
             source = options.get("source", [None])[0]
@@ -2218,8 +3233,35 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self._json(doc.animation_plan(json.loads(self._body("application/json", MAX_COMMAND))))
         elif self.command == "POST" and action == "unit-values":
             self._json(doc.parse_values(json.loads(self._body("application/json", MAX_COMMAND))))
+        elif self.command == "POST" and action == "entity-properties":
+            self._json(workbench_entities.snapshot(doc, json.loads(self._body("application/json", MAX_COMMAND))))
+        elif self.command == "POST" and action in ("site-convert", "site-search", "site-preview"):
+            args = json.loads(self._body("application/json", MAX_COMMAND))
+            site_handler = {"site-convert": lambda: workbench_site.convert(doc.scene, args),
+                            "site-search": lambda: workbench_site.search(args),
+                            "site-preview": lambda: workbench_site.preview(doc.scene, args)}
+            self._json(site_handler[action]())
+        elif self.command == "GET" and action == "site-overlays":
+            self._json(workbench_site.overlays(doc.scene))
+        elif self.command == "GET" and action == "solid-inspector":
+            options = parse_qs(query)
+            self._json(workbench_solid_inspector.snapshot(doc, options.get("row", [None])[0],
+                                                        int(options.get("index", [0])[0]),
+                                                        options.get("preferred", [None])[0]))
+        elif self.command == "POST" and action == "follow-me-preview":
+            from scripts.workbench_followme import preview
+            self._json(preview(doc, json.loads(self._body("application/json", MAX_COMMAND))))
         elif self.command == "POST" and action == "bevel-preview":
             self._json(doc.bevel_preview(json.loads(self._body("application/json", MAX_COMMAND))))
+        elif self.command == "POST" and action == "solid-check":
+            self._json(workbench_solids.check(
+                doc, json.loads(self._body("application/json", MAX_COMMAND))))
+        elif self.command == "POST" and action == "texture-position":
+            self._json(workbench_texture_position.read(
+                doc, json.loads(self._body("application/json", MAX_COMMAND))))
+        elif self.command == "POST" and action == "join-preview":
+            self._json(workbench_mesh.preview(
+                doc, json.loads(self._body("application/json", MAX_COMMAND))))
         elif self.command == "POST" and action == "unit-preview":
             self._json(unit_preview(json.loads(self._body("application/json", MAX_COMMAND))))
         elif self.command == "GET" and action == "unit-defaults":
@@ -2234,6 +3276,10 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self._json({"saved": True})
         elif self.command == "GET" and action in ("download", "recovery"):
             params = parse_qs(query)
+            if action == "download" and "base" in params and params["base"] != [doc.revision]:
+                self._json({"error": "The document changed before it could be saved."},
+                           HTTPStatus.CONFLICT)
+                return
             raw_pose = params.get("camera", [None])[0]
             pose = camera_home(json.loads(raw_pose)) if raw_pose is not None else None
             raw_home = params.get("views", [None])[0]
@@ -2246,14 +3292,73 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             name = Path(doc.name).with_suffix(".glb").name
             self._bytes(HTTPStatus.OK, "application/octet-stream", doc.export_glb(args),
                         Content_Disposition=f"attachment; filename*=UTF-8''{quote(name, safe='')}")
+        elif action in ("export-model", "exchange-preferences"):
+            if (self.headers.get("X-Formo-Client") != "desktop"
+                    or self.headers.get("Origin") is not None
+                    or self.headers.get("Sec-Fetch-Mode") is not None):
+                raise KeyError("This export format is available on the desktop.")
+            store = workbench_preferences()
+            if self.command == "GET" and action == "exchange-preferences":
+                self._json({"stl_unit": workbench_exchange.stl_unit(store)})
+            elif self.command == "POST" and action == "export-model":
+                options = json.loads(self._body("application/json", MAX_COMMAND))
+                mime, body = workbench_exchange.export(doc, options, store)
+                self._bytes(HTTPStatus.OK, mime, body)
+            else:
+                raise KeyError("Endpoint not found.")
         elif self.command == "GET" and action in ("sheet-preview", "sheet-export"):
             options = {key: values[0] for key, values in parse_qs(query).items()}
             extension = "png" if action == "sheet-preview" else options.get("format")
             name, data = doc.sheets.export(doc, options, extension)
             self._bytes(HTTPStatus.OK, workbench_sheets.MIME[extension], data,
                         Content_Disposition=f"attachment; filename*=UTF-8''{quote(name + '.' + extension, safe='')}")
+        elif self.command == "GET" and action == "sheet-export-set":
+            options = {key: values[0] for key, values in parse_qs(query).items()}
+            self._bytes(HTTPStatus.OK, "application/pdf", doc.sheets.export_set(doc, options))
+        elif action == "sheet-system-print" and self.command in ("GET", "POST"):
+            if (web_session or not workbench_sheets.print_available()
+                    or self.headers.get("X-Formo-Client") != "desktop"
+                    or self.headers.get("Origin") is not None or self.headers.get("Sec-Fetch-Mode") is not None):
+                raise KeyError("Endpoint not found.")
+            if self.command == "POST":
+                args = json.loads(self._body("application/json", MAX_COMMAND))
+                self._json(self.server.sheet_prints.start(session, doc, args))
+            else:
+                self._json(self.server.sheet_prints.status(session))
+        elif self.command == "POST" and action == "export-vector":
+            args = json.loads(self._body("application/json", MAX_COMMAND))
+            data = workbench_vector.export(doc, args, camera_home)
+            mime = "image/svg+xml" if args["format"] == "svg" else "application/dxf"
+            self._bytes(HTTPStatus.OK, mime, data)
+        elif self.command == "POST" and action == "workbench-bridge":
+            if (web_session or self.headers.get("X-Formo-Client") != "desktop"
+                    or self.headers.get("Origin") is not None or self.headers.get("Sec-Fetch-Mode") is not None):
+                raise KeyError("Endpoint not found.")
+            args = json.loads(self._body("application/json", MAX_COMMAND))
+            if not isinstance(args, dict):
+                raise ValueError("Expected native bridge settings.")
+            state = self.server.bridges.control(session, doc, args)
+            if state["active"]:
+                state["command"] = workbench_mcp.client_command()
+            self._json(state)
+        elif self.command == "POST" and action in ("python-console", "assistant"):
+            from secrets import compare_digest
+            if (web_session or len(self.server.desktop_token) < 32
+                    or self.headers.get("X-Formo-Client") != "desktop"
+                    or self.headers.get("Origin") is not None or self.headers.get("Sec-Fetch-Mode") is not None):
+                raise KeyError("This tool requires a private native workbench service.")
+            args = json.loads(self._body("application/json", MAX_COMMAND))
+            token = args.get("token") if isinstance(args, dict) else None
+            if not isinstance(token, str) or not compare_digest(self.server.desktop_token.encode(), token.encode()):
+                raise KeyError("Endpoint not found.")
+            if action == "assistant":
+                self._json(self.server.assistant.call(session, doc, args, workbench_preferences()))
+            else:
+                from scripts import workbench_console
+                self._json(workbench_console.run(doc, args.get("source"), ids=args.get("ids")))
         elif self.command == "GET" and action == "sheet-capabilities":
-            self._json({"raster": workbench_sheets.raster_available()})
+            self._json({"raster": workbench_sheets.raster_available(),
+                        "print": workbench_sheets.print_available() and not web_session})
         elif self.command == "POST" and action == "photo-import":
             name = parse_qs(query).get("name", ["Photo.jpg"])[0]
             data = self._body("application/octet-stream", workbench_photo.MAX_UPLOAD)
@@ -2272,7 +3377,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                                          params.get("view", [None])[0]))
         elif self.command == "POST" and action == "open":
             doc, snapshot = self._open_upload(query, session, clipboard=doc.clipboard)
-            sessions[session].close_import()
+            sessions[session].close()
             sessions[session] = doc
             self._json(self._versioned(doc, snapshot), opening=True)
         elif self.command == "POST" and action == "command":
@@ -2286,23 +3391,33 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                             "current": self._versioned(doc, self._document_snapshot(doc, session))}, HTTPStatus.CONFLICT)
                 return
             op = args.get("op")
+            if isinstance(op, str) and op in workbench_delivery.COMMANDS and (
+                    web_session or self.headers.get("X-Formo-Client") != "desktop"
+                    or self.headers.get("Origin") is not None
+                    or self.headers.get("Sec-Fetch-Mode") is not None):
+                raise KeyError("Project delivery is available on the desktop.")
             history_command = None
+            curve_history = False
+            history_state_before = doc.history.state
             hidden_objects_changed = False
             version = self._sync_version(options)
             groups = (doc.translation_groups(args)
                       if base is not None and version == "3" and op == "move" else None)
             shape_before = doc.translation_shape(groups) if groups else None
-            if base is not None and op in ("undo", "redo"):
+            if op in ("undo", "redo"):
                 stack = doc.history.undo_stack if op == "undo" else doc.history.redo_stack
-                history_command = stack[-1] if stack else None
+                if stack:
+                    curve_history = isinstance(stack[-1], workbench_entities.ResegmentCurveCommand)
+                    if base is not None:
+                        history_command = stack[-1]
             if op == "new":
                 clipboard = doc.clipboard
-                doc.close_import()
+                doc.close()
                 doc = Document()
                 doc.clipboard = clipboard
             elif op == "demo":
                 clipboard = doc.clipboard
-                doc.close_import()
+                doc.close()
                 doc = Document(DEMO, DEMO.name)
                 doc.clipboard = clipboard
             else:
@@ -2321,9 +3436,12 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                     raise
             doc.api_generation += 1
             metadata_only = base is not None and op in (
-                "copy", "layer_active", "layer_add", "scene_add", "scene_update",
-                "scene_move", "scene_delete", "scene_rename", "animation_settings")
-            if base is not None and op in ("move", "rotate", "scale") and doc.history.undo_stack:
+                "copy", "selection_expand", "layer_active", "layer_add", "scene_add", "scene_update",
+                "scene_move", "scene_delete", "scene_rename", "scene_folder_add",
+                "scene_folder_rename", "scene_folder_delete", "scene_tree_move", "animation_settings",
+                "blender_lighting")
+            if (base is not None and op in ("move", "rotate", "scale", "scale_exact")
+                    and doc.history.state != history_state_before and doc.history.undo_stack):
                 history_command = doc.history.undo_stack[-1]
             if (groups and isinstance(history_command, CompoundCommand)
                     and not getattr(history_command, "_followers", None)
@@ -2331,6 +3449,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                     and shape_before == doc.translation_shape(groups)):
                 steps = history_command.commands
                 ack = {"session": session, "base_revision": base[0],
+                       "history_state": doc.history.state,
                        "can_undo": bool(doc.history.undo_stack), "can_redo": bool(doc.history.redo_stack),
                        "translation": {"ids": [step.group.uid for step in steps],
                                        "delta": steps[0].delta.toTuple()}}
@@ -2344,6 +3463,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 placement_only=bool(placements))
             if hidden_objects_changed:
                 snapshot["hidden_objects_changed"] = True
+            if curve_history:
+                snapshot["curve_history"] = True
             if "mesh" in snapshot and "group_splices" not in snapshot and not placements:
                 doc._saved_view_pending = False
             sessions[session] = doc
@@ -2352,13 +3473,19 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             raise KeyError("Endpoint not found.")
 
     def _dispatch(self):
+        profile_context = None
         try:
             origin = self.headers.get("Origin")
-            host = urlsplit(self.server.origin).netloc
-            if self.headers.get("Host") != host or origin not in (None, self.server.origin):
-                self._json({"error": "This workbench accepts only same-origin local requests."},
+            allowed_origin = self.server.public_origin or self.server.origin
+            host = urlsplit(allowed_origin).netloc
+            if self.headers.get("Host", "").lower() != host.lower() or origin not in (None, allowed_origin):
+                self._json({"error": "This workbench accepts only same-origin requests."},
                            HTTPStatus.FORBIDDEN)
                 return
+            if self.server.public_origin and self.headers.get("X-Formo-Client") == "desktop":
+                raise KeyError("Desktop commands are unavailable on the public workbench.")
+            if self.server.public_origin:
+                profile_context = _PUBLIC_SETTINGS.set(self._public_preferences())
             url = urlsplit(self.path)
             path = unquote(url.path)
             parts = path.strip("/").split("/")
@@ -2377,12 +3504,30 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self._json({"error": exc.args[0]}, HTTPStatus.NOT_FOUND)
         except ValueError as exc:
             self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
-        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError, TimeoutError):
             return
         except Exception as exc:
             self.log_error("%s: %s", type(exc).__name__, exc)
             self._json({"error": "The workbench could not complete the request."},
                        HTTPStatus.INTERNAL_SERVER_ERROR)
+        finally:
+            if profile_context is not None:
+                _PUBLIC_SETTINGS.reset(profile_context)
+
+    def _public_preferences(self):
+        browser = SimpleCookie()
+        try:
+            browser.load(self.headers.get("Cookie", ""))
+        except CookieError:
+            browser.clear()
+        profile = browser[_PUBLIC_COOKIE].value if _PUBLIC_COOKIE in browser else ""
+        self.public_cookie = None
+        if len(profile) != 32 or any(ch not in "0123456789abcdef" for ch in profile):
+            profile = uuid4().hex
+            self.public_cookie = (f"{_PUBLIC_COOKIE}={profile}; Path=/; Secure; HttpOnly; "
+                                  "SameSite=Strict; Max-Age=31536000")
+        self.public_profile = profile
+        return QSettings(str(self.server.public_profiles / f"{profile}.ini"), QSettings.Format.IniFormat)
 
     do_GET = do_POST = do_DELETE = _dispatch
 
@@ -2391,13 +3536,21 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--web-dir", type=Path, help="Directory containing the built browser app")
+    parser.add_argument("--public-origin", help="Public HTTPS origin accepted from a reverse proxy")
     parser.add_argument("--ready-file", type=Path, help="Write the bound URL to this file")
     args = parser.parse_args()
     _native.require()
     web_dir = args.web_dir.resolve() if args.web_dir else None
     if web_dir is not None and not (web_dir / "index.html").is_file():
         parser.error("--web-dir must contain the built index.html")
-    with WorkbenchServer(args.port, web_dir) as server:
+    if args.public_origin:
+        try:
+            checked_public_origin(args.public_origin)
+        except ValueError as error:
+            parser.error(str(error))
+        if web_dir is None:
+            parser.error("--public-origin requires --web-dir")
+    with WorkbenchServer(args.port, web_dir, args.public_origin) as server:
         if args.ready_file:
             pending = args.ready_file.with_name(args.ready_file.name + ".tmp")
             pending.write_text(server.origin + "\n", encoding="ascii")

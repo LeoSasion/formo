@@ -74,7 +74,12 @@ def test_pavilion_units_update_existing_annotation_and_round_trip(unit_api, tmp_
     reopened = request(route + "/open?name=Reopened.igz", request(route + "/download"),
                        "application/octet-stream")
     assert reopened["units"]["settings"] == settings
-    assert reopened["mesh"]["dimensions"] == changed["mesh"]["dimensions"]
+    # Editing IDs belong to the loaded document. All other fields must round-trip.
+    original, = changed["mesh"]["dimensions"]
+    restored, = reopened["mesh"]["dimensions"]
+    assert original["id"] == opened["mesh"]["dimensions"][0]["id"]
+    assert restored["id"] == reopened["annotations"]["dimensions"][0]["id"]
+    assert restored == {**original, "id": restored["id"]}
 
 
 def test_unit_inputs_use_document_defaults_and_honor_explicit_suffixes(unit_api):
