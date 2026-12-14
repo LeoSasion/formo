@@ -67,6 +67,9 @@ def _to_cam(points: np.ndarray, eye, right, up, fwd) -> np.ndarray:
 
 # ── Scene collection ────────────────────────────────────────────────────────
 
+_tick = _progress.tick
+
+
 def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
     """World-space triangles (T,3,3) and edge segments (E,2,3) of every
     visible, non-billboard entity; instance groups are baked through their
@@ -279,11 +282,16 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
         return batch
 
     def eat_plan(plan, attributes, owners, owner):
-        flags = []
-        for attrs in attributes:
-            _progress.tick()
-            flags.append(not attrs.get("hidden"))
-        mask = bytes(flags)
+        if (len(attributes) >= 128 and _progress._report is None
+                and _progress.tick is _tick):
+            mask = bytes([not attrs.get("hidden") for attrs in attributes])
+        else:
+            # A callback may cancel the export or change the next row.
+            flags = []
+            for attrs in attributes:
+                _progress.tick()
+                flags.append(not attrs.get("hidden"))
+            mask = bytes(flags)
         edge_key = (hypot, mask)
         saved = plan.extra.get("drawing_edges")
         missing = saved is None or saved[0] != edge_key
