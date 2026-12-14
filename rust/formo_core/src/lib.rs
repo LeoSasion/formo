@@ -41,6 +41,7 @@ mod outline;
 mod curve_parts;
 mod curve_tag;
 mod fillet;
+mod orphan_edges;
 mod plan_boxes;
 mod solid_mesh;
 mod membership;
@@ -204,6 +205,8 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(membership::revise_import, m)?)?;
     m.add_class::<plan_boxes::PlanBoxes>()?;
     m.add_class::<plan_boxes::MergeBoxes>()?;
+    m.add_class::<orphan_edges::MeetingBoxes>()?;
+    m.add_function(wrap_pyfunction!(orphan_edges::orphan_trims, m)?)?;
     m.add_function(wrap_pyfunction!(curve_parts::curve_junction_cuts, m)?)?;
     m.add_function(wrap_pyfunction!(outline::projected_on_segment, m)?)?;
     m.add_function(wrap_pyfunction!(sweep::sweep_preview_walls, m)?)?;

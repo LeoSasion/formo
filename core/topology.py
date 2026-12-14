@@ -1734,24 +1734,6 @@ def orient_coplanar_faces(mesh, footprint=None) -> list:
     return flipped
 
 
-def _collinear_overlapping(e1, e2) -> bool:
-    """Whether edge ``e1`` lies collinearly over ``e2`` with overlapping span."""
-    a, b, c, d = e1.a, e1.b, e2.a, e2.b
-    d1, d2 = b - a, d - c
-    if d1.length() < 1e-9 or d2.length() < 1e-9:
-        return False
-    u = d2.normalized()
-    if QVector3D.crossProduct(d1.normalized(), u).length() > 1e-4:
-        return False  # not parallel
-    rel = a - c
-    if (rel - u * QVector3D.dotProduct(rel, u)).length() > _PLANAR_TOLERANCE:
-        return False  # parallel but offset (different line)
-    ta = QVector3D.dotProduct(a - c, u)
-    tb = QVector3D.dotProduct(b - c, u)
-    lo1, hi1 = min(ta, tb), max(ta, tb)
-    return min(hi1, d2.length()) - max(lo1, 0.0) > 1e-4
-
-
 def sweep_tjunctions(mesh, seedkeys=None) -> None:
     """Split edges at interior vertices found by a 3D box query per round.
 
@@ -2119,46 +2101,40 @@ def _curve_fan_edges(mesh, face, apex, rim) -> list:
     return out
 
 
-def _box_grid(lo, hi):
-    """``meeting(i)``: the indices, ascending, of the boxes (rows of ``lo`` /
-    ``hi``) that meet box ``i`` — the same answer as testing all of them.
+def _check_extreme_boxes(lo, hi):
+    """Preserve NumPy's cast warnings and seterr exceptions on extreme input.
 
-    One NumPy sweep over every box per query was 4 s of each Line click on an
-    exploded DWG plan of 19 800 edges, 11 700 of them faceless (#491). Boxes
-    go in the cells they cover; the cell grows until they cover a few each."""
+    Only run this conversion when a coordinate can exceed int64 at the
+    smallest grid size. The spatial query itself always uses the native BVH.
+    """
     import numpy as np
+
     n = len(lo)
     size = max(float(np.median((hi - lo).max(axis=1))) if n else 1.0, 1e-6)
     while (np.prod(np.floor(hi / size) - np.floor(lo / size) + 1, axis=1)
            .sum() > 8 * max(n, 1)):
         size *= 2.0
-    c_lo = np.floor(lo / size).astype(np.int64).tolist()
-    c_hi = np.floor(hi / size).astype(np.int64).tolist()
-    lo_l, hi_l = lo.tolist(), hi.tolist()
-    grid: dict = {}
-    for k in range(n):
-        (x0, y0, z0), (x1, y1, z1) = c_lo[k], c_hi[k]
-        for cx in range(x0, x1 + 1):
-            for cy in range(y0, y1 + 1):
-                for cz in range(z0, z1 + 1):
-                    grid.setdefault((cx, cy, cz), []).append(k)
+    np.floor(lo / size).astype(np.int64)
+    np.floor(hi / size).astype(np.int64)
 
-    def meeting(i):
-        (x0, y0, z0), (x1, y1, z1) = c_lo[i], c_hi[i]
-        cand: set = set()
-        for cx in range(x0, x1 + 1):
-            for cy in range(y0, y1 + 1):
-                for cz in range(z0, z1 + 1):
-                    cand.update(grid.get((cx, cy, cz), ()))
-        (ax, ay, az), (bx, by, bz) = lo_l[i], hi_l[i]
-        out = []
-        for j in sorted(cand):
-            (px, py, pz), (qx, qy, qz) = lo_l[j], hi_l[j]
-            if (qx >= ax and qy >= ay and qz >= az
-                    and px <= bx and py <= by and pz <= bz):
-                out.append(j)
-        return out
-    return meeting
+
+def _check_extreme_edges(segments):
+    import numpy as np
+
+    a = np.asarray(segments, dtype=np.float64)
+    _check_extreme_boxes(np.minimum(a[:, 0], a[:, 1]) - _PLANAR_TOLERANCE,
+                         np.maximum(a[:, 0], a[:, 1]) + _PLANAR_TOLERANCE)
+
+
+def _box_grid(lo, hi):
+    """Indices of all 3D boxes meeting a given row, in document order."""
+    import numpy as np
+    from core._native import native
+
+    lo, hi = (np.require(arr, dtype=np.float64, requirements="A") for arr in (lo, hi))
+    if not ((np.abs(lo) < 2**63 * 1e-6).all() and (np.abs(hi) < 2**63 * 1e-6).all()):
+        _check_extreme_boxes(lo, hi)
+    return native.MeetingBoxes(lo, hi)
 
 
 def prune_collinear_orphan_edges(mesh) -> list:
@@ -2166,42 +2142,32 @@ def prune_collinear_orphan_edges(mesh) -> list:
     unwelded collinear overlaps that leave a duplicate 'division line'. Only
     the stretch the other edges run along goes: the rest of a loose line stays,
     as new edges carrying its flags. Returns the removed edges."""
-    removed = []
     edges = list(mesh.edges)
-    orphans = [e for e in edges if len(e.faces) == 0]
-    if not orphans:
-        return removed
-    import numpy as np
+    loose = [i for i, edge in enumerate(edges) if not edge.faces]
+    if not loose:
+        return []
+    from core._native import native, qt_hypot
     from core.mesh import edge_flags, stamp_edge_flags
-    # Broad phase: an edge can only overlap one whose box it meets. The bare
-    # loop tested every orphan against EVERY edge — 850k calls to the
-    # collinearity predicate on the imported barbecue, 2.8 s of a Delete.
-    P = np.array([[e.a.x(), e.a.y(), e.a.z(), e.b.x(), e.b.y(), e.b.z()]
-                  for e in edges], dtype=np.float64)
-    lo = np.minimum(P[:, :3], P[:, 3:]) - _PLANAR_TOLERANCE
-    hi = np.maximum(P[:, :3], P[:, 3:]) + _PLANAR_TOLERANCE
-    slot = {id(e): i for i, e in enumerate(edges)}
-    meeting = _box_grid(lo, hi)
-    # An orphan already pruned must not prune the one it lay on: the bare
-    # loop read the LIVE edge list, so the partner had to still be there.
-    gone: set = set()
+
+    # The old scan considers only original edges that have not been
+    # removed yet. A reinserted piece never cuts another original line.
+    # Keep the list alive throughout planning so duplicate references
+    # have the same identity, independent of position or display flags.
+    # On a first edit the full Qt calibration costs more than a few
+    # thousand vector operations. Still use a previously calibrated formula.
+    plan = native.orphan_trims(
+        [(e.a.toTuple(), e.b.toTuple()) for e in edges], edges, loose,
+        _PLANAR_TOLERANCE, qt_hypot(calibrate=len(edges) >= 6144),
+        qt_vector=QVector3D, check_extremes=_check_extreme_edges)
+    removed = []
     curved = False
-    for e in orphans:
-        i = slot[id(e)]
-        cover = [edges[j] for j in meeting(i)
-                 if edges[j] is not e and id(edges[j]) not in gone
-                 and _collinear_overlapping(e, edges[j])]
-        if not cover:
-            continue
-        # The whole edge used to go: an 8.60 m line with a face pasted across
-        # it kept only the 2.46 m inside the face, and two overlapping lines
-        # of an imported drawing lost one of them at the next Delete.
-        pieces = _uncovered_stretches(e.a, e.b, cover)
+    for row, pieces in plan:
+        e = edges[row]
         flags = edge_flags(e)
         mesh.remove_edge(e)
         removed.append(e)
-        gone.add(id(e))
-        for p, q in pieces:
+        for start, end in pieces:
+            p, q = QVector3D(*start), QVector3D(*end)
             va, vb = mesh.vertex_at(p), mesh.vertex_at(q)
             if (va is not None and vb is not None
                     and mesh.find_edge(va, vb) is not None):
@@ -2211,49 +2177,6 @@ def prune_collinear_orphan_edges(mesh) -> list:
     if curved:
         mesh.resplit_curves()   # each piece of a trimmed curve is a curve
     return removed
-
-
-def _uncovered_stretches(a: QVector3D, b: QVector3D, cover) -> list:
-    """The stretches of segment ``a``–``b`` that no edge of ``cover`` (edges
-    collinear with it) runs along, as ``(start, end)`` pairs of points.
-
-    A gap shorter than the collinearity tolerance counts as covered, and a
-    stretch that ends within it of a covering edge's corner ends on that
-    corner, so what is left of the line joins the edge instead of dangling
-    a fraction of a millimetre beside it."""
-    a, b = QVector3D(a), QVector3D(b)
-    length = (b - a).length()
-    u = (b - a) / length
-    spans = []
-    corners = []
-    for c in cover:
-        t0 = QVector3D.dotProduct(c.a - a, u)
-        t1 = QVector3D.dotProduct(c.b - a, u)
-        spans.append((min(t0, t1), max(t0, t1)))
-        corners += [c.a, c.b]
-    spans.sort()
-    bare, at = [], 0.0
-    for s0, s1 in spans:
-        if s0 - at > _PLANAR_TOLERANCE:
-            bare.append((at, s0))
-        at = max(at, s1)
-    if length - at > _PLANAR_TOLERANCE:
-        bare.append((at, length))
-
-    def point(t: float) -> QVector3D:
-        p = a + u * t
-        corner = min(corners, key=lambda c: (c - p).lengthSquared())
-        if (corner - p).length() <= _PLANAR_TOLERANCE:
-            return QVector3D(corner)
-        return p
-
-    out = []
-    for s0, s1 in bare:
-        p = a if s0 <= 0.0 else point(s0)
-        q = b if s1 >= length else point(s1)
-        if (q - p).length() > _PLANAR_TOLERANCE:
-            out.append((p, q))
-    return out
 
 
 def _mesh_is_flat(mesh) -> bool:
