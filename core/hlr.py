@@ -520,7 +520,7 @@ def _layer_groups(tags, order, offsets):
         yield tags[order[lo]], order[lo:hi]
 
 
-def _clip_to_planes(geometry, planes, tags=None):
+def _clip_to_planes(geometry, planes, tags=None, *, whole_chords=None):
     """Clip geometry and earlier chords through each plane in order."""
     tris, hard, soft, soft_n = geometry
     ttags, htags, stags = tags if tags is not None else (None, None, None)
@@ -546,8 +546,12 @@ def _clip_to_planes(geometry, planes, tags=None):
         cuts = np.concatenate((cuts, chords))
         if htags is not None:
             cut_tags = np.concatenate((cut_tags[cut_rows], ttags[chord_rows]))
+    # Only the first plane sees the whole model in its original order.
+    # Later batches cut triangles already clipped by previous planes.
+    if tags is None and whole_chords is not None:
+        whole_chords[0] = chord_batches[0][0]
     if len(planes) > 1:
-        corners = corner_lines(geometry[0], planes)
+        corners = corner_lines(geometry[0], planes, whole_chords=whole_chords)
         cuts = np.concatenate((cuts, corners))
         if cut_tags is not None:
             cut_tags = np.concatenate((cut_tags, [None] * len(corners)))
@@ -595,10 +599,19 @@ def _clip_rings(rings, planes):
     for plane in planes:
         n = np.array([plane.normal.x(), plane.normal.y(), plane.normal.z()])
         c = float(n @ [plane.point.x(), plane.point.y(), plane.point.z()])
-        starts = offsets.tolist()
-        # Preserve NumPy's per-ring projection, including near the cut.
-        distances = np.concatenate([points[lo:hi] @ n - c
-                                    for lo, hi in zip(starts, starts[1:])])
+        # A signed unit axis has just one contributing term. With a
+        # nonzero offset even the sign of an exact zero is independent
+        # of the dot product's reduction order. Sloped cuts still use
+        # each ring's original matrix shape for NumPy/BLAS rounding.
+        if (c != 0. and math.isfinite(c) and points.dtype == np.float64
+                and np.count_nonzero(n) == 1 and abs(n).max() == 1.
+                and np.isfinite(points).all()):
+            axis = np.argmax(abs(n))
+            distances = points[:, axis] * n[axis] - c
+        else:
+            starts = offsets.tolist()
+            distances = np.concatenate([points[lo:hi] @ n - c
+                                        for lo, hi in zip(starts, starts[1:])])
         points, offsets, kept = native.clip_section_rings(points, offsets, distances)
         tags = [tags[i] for i in kept.tolist()]
         if not tags:
@@ -1055,8 +1068,9 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
         whole_tris = geometry[0]
         tags = (ttags, htags, stags) if htags is not None else None
         whole_tags = np.asarray(ttags, dtype=object) if tags is not None else None
+        whole_chords = {} if tags is None and (fills or caps) else None
         (tris, hard, soft, soft_n), (htags, stags), cut_edges, cut_tags = (
-            _clip_to_planes(geometry, planes, tags))
+            _clip_to_planes(geometry, planes, tags, whole_chords=whole_chords))
     _e, _r, _u, fwd = camera_basis(camera)
 
     def empty_drawing():
@@ -1122,7 +1136,8 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
     cap_list: list = []                 # (P, Q, abg, lower, upper)
     cap_eps = 0.0
     rings = (section_rings(whole_tris, planes,
-                           whole_tags if htags is not None else None)
+                           whole_tags if htags is not None else None,
+                           whole_chords=whole_chords)
              if planes and len(cut_edges) and (fills or caps) else [])
     if rings:
         zs = np.concatenate([A[:, 2], B[:, 2]])
