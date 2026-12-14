@@ -90,8 +90,9 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
     import sys
 
     from core._native import qt_hypot
-    from core.group import (DrawingPlanCache, drawing_part, drawing_world_plan,
-                            visible_placements, world_mesh)
+    from core import mesh as _mesh
+    from core.group import (DrawingPlanCache, Group, drawing_part, drawing_world_plan,
+                            repeated_part, visible_placements, world_mesh)
     from core.layers import DEFAULT_LAYER, layer_of
     from core.profile_edges import edge_normal_sign
 
@@ -198,9 +199,14 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
         sign_parts.append(signs)
         batch = None
 
-    def eat_plan(plan, attributes, owners, owner):
+    def drawing_batch():
         nonlocal batch
+        if batch is None:
+            batch = require().HlrPlanBatch(
+                ring_starts[-1], len(ring_starts) - 1, len(face_starts) - 1)
+        return batch
 
+    def eat_plan(plan, attributes, owners, owner):
         flags = []
         for attrs in attributes:
             _progress.tick()
@@ -248,11 +254,9 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
                 (plan.edges, plan.ef_start, plan.ef_face, plan.soft, plan.hidden),
                 visible, hypot, qt_reverse)
             saved = plan.extra["drawing_edges"] = (edge_key, edges)
-        if batch is None:
-            batch = require().HlrPlanBatch(
-                ring_starts[-1], len(ring_starts) - 1, len(face_starts) - 1)
-        batch.append(plan.pos, (plan.corners, plan.ring_sizes, plan.ring_counts),
-                     plan.edges, mask, saved[1])
+        drawing_batch().append(
+            plan.pos, (plan.corners, plan.ring_sizes, plan.ring_counts),
+            plan.edges, mask, saved[1])
         if layers:
             for i, draw in enumerate(mask):
                 if draw:
@@ -275,11 +279,33 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
                 hard_l.extend([owner] * len(hard_rows))
                 soft_l.extend([owner] * len(soft_rows))
 
+    from PySide6.QtGui import QMatrix4x4
+    from core.scene import Scene
+    # The cache lives for this read only. A progress callback or custom
+    # visibility predicate may edit the source between two placements.
+    hooks = {"entity_visible", "_visible_layer_state", "entity_hidden", "_object_hidden",
+             "_face_hidden", "outside_section_box", "similar_hidden", "_layer_state", "layer"}
+    templates = ({} if hypot is not None and _progress._report is None and type(scene) is Scene
+                 and hooks.isdisjoint(vars(scene)) else None)
     eat_mesh(scene.loose_mesh, visible=scene.entity_visible)
     for group in scene.groups:
         if not scene.entity_visible(group) or getattr(group, "billboard", False):
             continue
         owner = layer_of(group) if layers else DEFAULT_LAYER
+        if (templates is not None and not group.children and type(group) is Group
+                and type(group.mesh) is _mesh.Mesh and type(group.xform) is QMatrix4x4
+                and not vars(group.xform)):
+            template = repeated_part(group.mesh, templates)
+            if template is not None:
+                n_edges = template.append(drawing_batch(), group.xform.data(),
+                                          _mesh._KEY_SCALE, (10.0 ** -_mesh._KEY_DECIMALS) ** 2)
+                if n_edges is not None:
+                    if layers:
+                        for face in group.mesh.faces:
+                            own = layer_of(face)
+                            face_l.append(own if own != DEFAULT_LAYER else owner)
+                        hard_l.extend([owner] * n_edges)
+                    continue
         placements = (list(visible_placements(scene, group, with_layer=True))
                       if group.children else None)
         planned = drawing_world_plan(group, placements, owner, cache)

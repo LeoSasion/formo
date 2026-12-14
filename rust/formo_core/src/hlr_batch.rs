@@ -40,6 +40,13 @@ fn packed<'a, T: Element, D: numpy::ndarray::Dimension>(
     Ok(a.as_slice()?)
 }
 
+fn valid_bases(bases: [i64; 3], counts: [usize; 3]) -> bool {
+    bases
+        .into_iter()
+        .zip(counts)
+        .all(|(base, n)| base >= 0 && base.checked_add(n as i64).is_some())
+}
+
 /// Offset one placement's visible rings and incident faces into the
 /// combined drawing. A short outer loop still belongs to its face.
 fn layout(
@@ -50,14 +57,11 @@ fn layout(
     adjacent: &[i64],
     [mut point, mut ring, mut face]: [i64; 3],
 ) -> Option<[Vec<i64>; 4]> {
-    for (base, len) in [
-        (point, corners.len()),
-        (ring, sizes.len()),
-        (face, counts.len()),
-    ] {
-        if base < 0 || base.checked_add(len as i64).is_none() {
-            return None;
-        }
+    if !valid_bases(
+        [point, ring, face],
+        [corners.len(), sizes.len(), counts.len()],
+    ) {
+        return None;
     }
     if visible.len() != counts.len() {
         return None;
@@ -222,6 +226,98 @@ impl HlrPlanBatch {
             PyArray1::from_vec(py, take(&mut self.adjacent)).reshape([s, 2])?,
             PyArray1::from_vec(py, take(&mut self.signs)),
         ))
+    }
+}
+
+/// Local vertices of a small component drawn more than once. A translation
+/// may weld previously distinct vertices. Only the input rows are shared.
+#[pyclass(frozen, module = "formo_core")]
+pub(crate) struct HlrPart {
+    xyz: Vec<[f32; 3]>,
+    corners: Vec<usize>,
+    sizes: Vec<i64>,
+    edges: Vec<[usize; 2]>,
+}
+
+#[pymethods]
+impl HlrPart {
+    #[staticmethod]
+    fn from_rows(
+        points: Vec<[f64; 3]>,
+        corners: Vec<usize>,
+        sizes: Vec<i64>,
+        edges: Vec<[usize; 2]>,
+    ) -> Option<Self> {
+        let mut remaining = corners.len();
+        for &n in &sizes {
+            if n < 1 {
+                return None;
+            }
+            remaining = remaining.checked_sub(usize::try_from(n).ok()?)?;
+        }
+        if remaining != 0
+            || corners
+                .iter()
+                .chain(edges.iter().flatten())
+                .any(|&i| i >= points.len())
+        {
+            return None;
+        }
+        let xyz = points
+            .into_iter()
+            .map(crate::placement_snapshot::local_point)
+            .collect::<Option<_>>()?;
+        Some(Self {
+            xyz,
+            corners,
+            sizes,
+            edges,
+        })
+    }
+
+    /// Return the number of hard edges. A refused placement leaves no
+    /// offsets or other partial rows for the next drawing source.
+    fn append(
+        &self,
+        batch: &mut HlrPlanBatch,
+        pose: Vec<f64>,
+        scale: f64,
+        tol2: f64,
+    ) -> PyResult<Option<usize>> {
+        let Some(delta) = crate::placement_snapshot::translation(&pose) else {
+            return Ok(None);
+        };
+        let world: Vec<_> = self
+            .xyz
+            .iter()
+            .map(|&p| crate::placement_snapshot::shift(p, delta))
+            .collect();
+        let points = self.corners.iter().map(|&i| world[i]).collect::<Vec<_>>();
+        let edges = self
+            .edges
+            .iter()
+            .map(|e| e.map(|i| world[i]))
+            .collect::<Vec<_>>();
+        let Some((corners, hard)) =
+            crate::mesh_plan::placed_part(&points, &self.sizes, &edges, scale, tol2)?
+        else {
+            return Ok(None);
+        };
+        let counts = [corners.len(), self.sizes.len(), self.sizes.len()];
+        if !valid_bases(batch.base, counts) {
+            return Err(PyValueError::new_err("invalid drawing plan layout"));
+        }
+        let n = hard.len();
+        for &size in &self.sizes {
+            batch.base[0] += size;
+            batch.base[1] += 1;
+            batch.rings.push(batch.base[0]);
+            batch.faces.push(batch.base[1]);
+        }
+        batch.base[2] += self.sizes.len() as i64;
+        batch.points.extend(corners.into_flattened());
+        batch.hard.extend(hard.into_flattened().into_flattened());
+        Ok(Some(n))
     }
 }
 

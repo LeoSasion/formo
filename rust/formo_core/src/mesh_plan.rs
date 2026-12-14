@@ -155,36 +155,43 @@ pub(crate) fn ordered_region_plan(
         unpacked = points.extract::<Vec<[f32; 3]>>()?;
         &unpacked
     };
-    py.detach(move || {
-        if !scale.is_finite() || scale <= 0.0 || !tol2.is_finite() || tol2 < 0.0 {
-            return Err("Invalid weld tolerance");
-        }
-        let limit = -(i64::MIN as f64) / scale;
-        if !points.iter().flatten().all(|&x| f64::from(x).abs() < limit) {
-            return Ok(None);
-        }
-        if sizes.iter().any(|&n| n < 1) {
-            return Err("Invalid region ring size");
-        }
-        let (vertices, corners, _) = crate::weld::weld(points, scale, tol2, true);
-        let cells = vertices.iter().map(|v| crate::weld::cell(v, scale)).collect();
-        let mut rows = Vec::with_capacity(corners.len());
-        let mut edge_of = EdgeRows::with_capacity_and_hasher(corners.len(), Default::default());
-        let (offsets, incidents) = add_boundaries(
-            &mut rows, &mut edge_of, |edge| <(i64, i64)>::from(edge_key(edge)),
-            &corners, &sizes, &counts,
-        )?;
-        let index = with_index.then(|| crate::WeldedPointIndex {
-            positions: crate::weld::ExactPositions::new(&vertices),
-            count: vertices.len() as i64,
-            edges: Some(edge_of),
-        });
-        let (a, b) = rows.into_iter().map(|e| (e.ends[0], e.ends[1])).unzip();
-        let ends = offsets.into_iter().skip(1).collect();
-        Ok(Some((vertices, cells, corners, (a, b, ends, incidents), index)))
-    }).map_err(PyValueError::new_err)
+    py.detach(move || ordered_regions(points, &sizes, &counts, scale, tol2, with_index))
+        .map_err(PyValueError::new_err)
 }
 
+fn ordered_regions(
+    points: &[[f32; 3]], sizes: &[i64], counts: &[i64],
+    scale: f64, tol2: f64, with_index: bool,
+) -> Result<Option<RegionPlan>, &'static str> {
+    if !scale.is_finite() || scale <= 0.0 || !tol2.is_finite() || tol2 < 0.0 {
+        return Err("Invalid weld tolerance");
+    }
+    let limit = -(i64::MIN as f64) / scale;
+    if !points.iter().flatten().all(|&x| f64::from(x).abs() < limit) {
+        return Ok(None);
+    }
+    if sizes.iter().any(|&n| n < 1) {
+        return Err("Invalid region ring size");
+    }
+    let (vertices, corners, _) = crate::weld::weld(points, scale, tol2, true);
+    let cells = vertices.iter().map(|v| crate::weld::cell(v, scale)).collect();
+    let mut rows = Vec::with_capacity(corners.len());
+    let mut edge_of = EdgeRows::with_capacity_and_hasher(corners.len(), Default::default());
+    let (offsets, incidents) = add_boundaries(
+        &mut rows, &mut edge_of, |edge| <(i64, i64)>::from(edge_key(edge)),
+        &corners, sizes, counts,
+    )?;
+    let index = with_index.then(|| crate::WeldedPointIndex {
+        positions: crate::weld::ExactPositions::new(&vertices),
+        count: vertices.len() as i64,
+        edges: Some(edge_of),
+    });
+    let (a, b) = rows.into_iter().map(|e| (e.ends[0], e.ends[1])).unzip();
+    let ends = offsets.into_iter().skip(1).collect();
+    Ok(Some((vertices, cells, corners, (a, b, ends, incidents), index)))
+}
+
+type PartRows = (Vec<[f32; 3]>, Vec<[[f64; 3]; 2]>);
 type DrawingPart<'py> = (Bound<'py, PyArray2<f32>>, Bound<'py, numpy::PyArray3<f64>>);
 
 /// A small placement drawn with hard edges alone. Reuse the same sequential
@@ -201,12 +208,56 @@ pub(crate) fn drawing_part<'py>(
     tol2: f64,
 ) -> PyResult<Option<DrawingPart<'py>>> {
     let counts = vec![1; sizes.len()];
-    let Some((pos, _, ids, (a, b, _, _), Some(index))) =
-        ordered_region_plan(py, points, sizes, counts, scale, tol2, true)?
-    else {
+    let plan = ordered_region_plan(py, points, sizes, counts, scale, tol2, true)?;
+    let Some((corners, ends)) = part_rows(plan, |index| {
+        Ok(index.edge_rows(py, edges)?.iter().all(|&id| id >= 0))
+    })? else {
         return Ok(None);
     };
-    if index.edge_rows(py, edges)?.iter().any(|&id| id < 0) {
+    let n = corners.len();
+    let m = ends.len();
+    Ok(Some((
+        PyArray1::from_vec(py, corners.into_flattened()).reshape([n, 3])?,
+        PyArray1::from_vec(py, ends.into_flattened().into_flattened()).reshape([m, 2, 3])?,
+    )))
+}
+
+/// Local positions mapped by the same translation as a workbench snapshot
+/// are already f32. Feed them to the weld and endpoint index directly.
+pub(crate) fn placed_part(
+    points: &[[f32; 3]], sizes: &[i64], edges: &[[[f32; 3]; 2]],
+    scale: f64, tol2: f64,
+) -> PyResult<Option<PartRows>> {
+    let counts = vec![1; sizes.len()];
+    let plan = ordered_regions(points, sizes, &counts, scale, tol2, true)
+        .map_err(PyValueError::new_err)?;
+    part_rows(plan, |index| {
+        let Some(rows) = index.edges.as_ref() else { return Ok(false); };
+        Ok(edges.iter().all(|edge| {
+            let [a, b] = edge.map(|p| index.positions.id(p));
+            ordered_edge(rows, a, b) >= 0
+        }))
+    })
+}
+
+pub(crate) fn ordered_edge(edges: &EdgeRows, a: i64, b: i64) -> i64 {
+    if a < 0 || b < 0 {
+        -1
+    } else if a == b {
+        -2
+    } else {
+        edges.get(&(a.min(b), a.max(b))).map_or(-2, |&id| id as i64)
+    }
+}
+
+fn part_rows(
+    plan: Option<RegionPlan>,
+    complete: impl FnOnce(&crate::WeldedPointIndex) -> PyResult<bool>,
+) -> PyResult<Option<PartRows>> {
+    let Some((pos, _, ids, (a, b, _, _), Some(index))) = plan else {
+        return Ok(None);
+    };
+    if !complete(&index)? {
         return Ok(None);
     }
     let corners: Vec<_> = ids.into_iter().map(|i| pos[i as usize]).collect();
@@ -220,12 +271,7 @@ pub(crate) fn drawing_part<'py>(
             ]
         })
         .collect();
-    let n = corners.len();
-    let m = ends.len();
-    Ok(Some((
-        PyArray1::from_vec(py, corners.into_flattened()).reshape([n, 3])?,
-        PyArray1::from_vec(py, ends.into_flattened().into_flattened()).reshape([m, 2, 3])?,
-    )))
+    Ok(Some((corners, ends)))
 }
 
 /// Unlike a deferred plan these corners already refer to welded vertices.

@@ -36,7 +36,7 @@ impl Drawing {
         if let Some(d) = delta {
             // Keep QMatrix4x4::map's single-precision translation, including
             // the rounding at 2^24. Unplaced drawings keep all f64 bits.
-            std::array::from_fn(|j| f64::from(p[j] as f32 + d[j]))
+            shift(p.map(|x| x as f32), d).map(f64::from)
         } else {
             p
         }
@@ -162,7 +162,19 @@ fn stored(x: f64) -> bool {
     x.is_finite() && f64::from(x as f32) == x
 }
 
-fn translation(pose: &[f64]) -> Option<[f32; 3]> {
+/// Qt can use either the identity or general multiply for identical
+/// matrix values. They disagree about a negative zero input vertex.
+pub(crate) fn local_point(p: [f64; 3]) -> Option<[f32; 3]> {
+    p.iter()
+        .all(|&x| stored(x) && x.to_bits() != (-0_f64).to_bits())
+        .then(|| p.map(|x| x as f32))
+}
+
+pub(crate) fn shift(p: [f32; 3], delta: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| p[i] + delta[i])
+}
+
+pub(crate) fn translation(pose: &[f64]) -> Option<[f32; 3]> {
     const AXES: [f64; 12] = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.];
     if pose.len() != 16
         || pose[..12] != AXES
@@ -201,14 +213,7 @@ impl TranslatedDrawing {
         let mut xyz = Vec::new();
         let mut index = HashMap::new();
         let mut vertex = |p: [f64; 3]| -> Option<u32> {
-            // Qt can use either the identity or general multiply for
-            // identical matrix values. They disagree about a -0 vertex.
-            if p.iter()
-                .any(|&x| !stored(x) || x.to_bits() == (-0_f64).to_bits())
-            {
-                return None;
-            }
-            let key = p.map(|x| (x as f32).to_bits());
+            let key = local_point(p)?.map(f32::to_bits);
             let next = u32::try_from(xyz.len()).ok()?;
             Some(*index.entry(key).or_insert_with(|| {
                 xyz.push(p);

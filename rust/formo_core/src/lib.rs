@@ -147,6 +147,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(hlr_section::stable_layer_rows, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_mesh::drawing_edge_rows, m)?)?;
     m.add_class::<hlr_batch::HlrPlanBatch>()?;
+    m.add_class::<hlr_batch::HlrPart>()?;
     m.add_function(wrap_pyfunction!(touching_boxes, m)?)?;
     m.add_function(wrap_pyfunction!(intersect::face_crossings, m)?)?;
     m.add_function(wrap_pyfunction!(intersect::clip_projected_crossings, m)?)?;
@@ -1776,13 +1777,7 @@ impl WeldedPointIndex {
         let mut ids = self.endpoints(py, segments)?;
         for i in 0..ids.len() / 2 {
             let (a, b) = (ids[i * 2], ids[i * 2 + 1]);
-            ids[i] = if a < 0 || b < 0 {
-                -1
-            } else if a == b {
-                -2
-            } else {
-                edges.get(&(a.min(b), a.max(b))).map_or(-2, |&id| id as i64)
-            };
+            ids[i] = mesh_plan::ordered_edge(edges, a, b);
         }
         ids.truncate(ids.len() / 2);
         Ok(ids)

@@ -895,6 +895,50 @@ class _MappedVertices(dict):
         return point
 
 
+def _drawing_template(src, sizes):
+    """Snapshot local input only. The actual weld belongs to each placement."""
+    from PySide6.QtGui import QVector3D
+    if (any(type(v) is not _mesh.Vertex or type(v.position) is not QVector3D
+            for v in src.vertices)
+            or any(type(f) is not _mesh.Face or type(f.attrs) is not dict for f in src.faces)
+            or any(type(e) is not _mesh.Edge for e in src.edges)):
+        return None
+    ids = {v: i for i, v in enumerate(src.vertices)}
+    try:
+        corners = [ids[v] for f in src.faces for v in f.loop]
+        edges = [(ids[e.v0], ids[e.v1]) for e in src.edges]
+    except KeyError:
+        return None
+    return _native.native.HlrPart.from_rows(
+        [v.position.toTuple() for v in src.vertices], corners, sizes, edges)
+
+
+def _drawing_sizes(src):
+    if (not src.faces or _uses_bulk_transform(len(src.edges), len(src.faces))
+            or any(e.soft or e.hidden or e.curve is not None or e.material or e.layer
+                   for e in src.edges)
+            or any(not f.loop or f.hole_loops or f.attrs.get("texture")
+                   or f.attrs.get("hidden") for f in src.faces)):
+        return None
+    sizes = [len(face.loop) for face in src.faces]
+    if len(src.vertices) > sum(sizes) + 2 * len(src.edges):
+        return None
+    return sizes
+
+
+def repeated_part(src, templates):
+    """Prepare a plain shared mesh on its second occurrence in one drawing."""
+    if src not in templates:
+        templates[src] = None
+        return None
+    template = templates[src]
+    if template is None:
+        sizes = _drawing_sizes(src)
+        template = _drawing_template(src, sizes) if sizes else None
+        templates[src] = template or False
+    return template or None
+
+
 def drawing_part(group):
     """Draw a small plain instance without allocating an editable copy.
 
@@ -903,17 +947,12 @@ def drawing_part(group):
     filtering, curve splits, soft edge incidence or texture remapping.
     """
     src = group.mesh
-    if (group.xform is None or group.children or type(src) is not Mesh
-            or not src.faces or _uses_bulk_transform(len(src.edges), len(src.faces))
-            or any(e.soft or e.hidden or e.curve is not None or e.material or e.layer
-                   for e in src.edges)
-            or any(not f.loop or f.hole_loops or f.attrs.get("texture")
-                   or f.attrs.get("hidden") for f in src.faces)):
+    if group.xform is None or group.children or type(src) is not Mesh:
+        return None
+    sizes = _drawing_sizes(src)
+    if not sizes:
         return None
     mirror = _is_mirror(group.xform)
-    sizes = [len(face.loop) for face in src.faces]
-    if len(src.vertices) > sum(sizes) + 2 * len(src.edges):
-        return None
     # Read each vertex exactly once. Shared coordinates appear both in
     # multiple face rings and as endpoints of the original edges.
     transform = group.xform.map
