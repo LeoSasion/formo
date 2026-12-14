@@ -1,6 +1,6 @@
 # P2 · 剖切视图与 DXF
 
-[矢量几何收集](vectors.md) · [剖切回复](sections.md) · [测试环境与规则](recovery.md#对照怎么读)
+[矢量几何收集](vectors.md) · [可编辑网格复测](editable.md) · [剖切回复](sections.md) · [测试环境与规则](recovery.md#对照怎么读)
 
 ## 图层分组与同一次出图的复用
 

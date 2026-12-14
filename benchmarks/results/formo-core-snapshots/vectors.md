@@ -1,6 +1,6 @@
 # P2 · 从工作台几何到矢量文件
 
-[剖切回复](sections.md) · [验收规则与环境](recovery.md#对照怎么读)
+[剖切回复](sections.md) · [剖切与 DXF](vector-cuts.md) · [可编辑网格复测](editable.md) · [验收规则与环境](recovery.md#对照怎么读)
 
 ## 找到消隐之前的成本
 
