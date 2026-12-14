@@ -66,6 +66,22 @@ def test_signed_scale_is_valid_if_the_eye_is_in_front():
     assert axes.place((0., 0.), (0., -1.), pm)[3] is None
 
 
+@pytest.mark.parametrize("length", ["-1.25", -0., 1., float("inf")])
+def test_packed_solution_preserves_scalar_order_and_missing_positions(length):
+    axes = native.photo_frame((2., 0.), (-2., 0.), 1.)
+    pm = photo.PhotoMatch(scale_length=length)
+    origin, handle = (0., -0.), (0., -1.)
+    # A missing scale handle must be rejected before reading the length.
+    assert axes.place_coordinates(origin, origin, None) is None
+    r, u, b, eye, flipped = axes.place(origin, handle, pm)
+    row, flag = axes.place_coordinates(origin, handle, pm)
+    assert flag is flipped
+    if eye is None:
+        assert row is None
+    else:
+        assert list(map(float.hex, row)) == list(map(float.hex, r + u + b + eye))
+
+
 def test_line_validation_precedes_bad_origin_or_size():
     pm = photo.PhotoMatch()
     pm.x_lines[0] = [[1., 1.], [1., 1.]]

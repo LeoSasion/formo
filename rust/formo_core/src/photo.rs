@@ -93,6 +93,7 @@ pub(crate) fn photo_frame(vx: (f64, f64), vy: (f64, f64), focal: f64) -> PyResul
 
 type Point = (f64, f64, f64);
 type Placement = (Point, Point, Point, Option<Point>, bool);
+type SolutionRow = (Option<[f64; 12]>, bool);
 #[pymethods]
 impl PhotoFrame {
     /// A missing placement means coincident handles. A missing eye means
@@ -132,6 +133,21 @@ impl PhotoFrame {
             eye,
             ax.flipped,
         )))
+    }
+
+    /// One scalar row for a retained solution. The public place() tuple
+    /// and the packed adapter share all length conversion and scale checks.
+    fn place_coordinates(
+        &self,
+        origin: (f64, f64),
+        handle: (f64, f64),
+        photo: &Bound<'_, PyAny>,
+    ) -> PyResult<Option<SolutionRow>> {
+        let Some((r, u, b, eye, flipped)) = self.place(origin, handle, photo)? else {
+            return Ok(None);
+        };
+        let coordinates = eye.map(|e| [r.0, r.1, r.2, u.0, u.1, u.2, b.0, b.1, b.2, e.0, e.1, e.2]);
+        Ok(Some((coordinates, flipped)))
     }
 }
 

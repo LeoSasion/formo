@@ -466,18 +466,21 @@ def _solve(pm, fixed_focal, *, snap):
 
 
 def _place(pm, frame, f, vx, vy, origin, handle):
-    placement = frame.place(origin, handle, pm)
+    placement = frame.place_coordinates(origin, handle, pm)
     if placement is None:
         raise CalibrationError(
             "scale", "Drag the blue handle away from the origin, up the "
             "blue axis.")
-    right, up, back, eye, flipped = placement
-    if eye is None:
+    coordinates, flipped = placement
+    if coordinates is None:
         raise CalibrationError(
             "scale", "The blue handle must be above the origin, up the "
             "blue axis.")
-    return Solution(focal=f, right=right, up=up, back=back, eye=eye,
-                    vp_x=vx, vp_y=vy, flipped_y=flipped)
+    # Pack scalar triples here. CPython can leave pure-float tuples out of
+    # cycle tracking, including when thousands of solutions are retained.
+    rx, ry, rz, ux, uy, uz, bx, by, bz, ex, ey, ez = coordinates
+    return Solution(f, (rx, ry, rz), (ux, uy, uz), (bx, by, bz), (ex, ey, ez),
+                    vx, vy, flipped)
 
 
 def solve_match(pm: PhotoMatch, *, snap: bool = False) -> Solution:
