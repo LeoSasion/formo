@@ -57,6 +57,8 @@ def _placed_runs(scene, hypot, min_area):
     # The caller checked visibility. Keep both caches local to this export.
     templates = {}
     bulk = {} if len(scene.groups) > 1 else None
+    scale = mesh._KEY_SCALE
+    tol2 = (10. ** -mesh._KEY_DECIMALS) ** 2
     batch = None
 
     def finish():
@@ -71,18 +73,20 @@ def _placed_runs(scene, hypot, min_area):
         if (type(g) is Group and not g.children
                 and type(g.mesh) is mesh.Mesh and type(g.xform) is QMatrix4x4
                 and not vars(g.xform)):
-            # The ordinary mapper accepts empty and iterable attribute
-            # containers. The drawing template expects dictionaries.
-            if templates.get(g.mesh, False) is None and any(
-                    type(f) is not mesh.Face or type(f.attrs) is not dict
-                    for f in g.mesh.faces):
-                templates[g.mesh] = False
-            part = repeated_part(g.mesh, templates)
-            if part is not None:
+            part = templates.get(g.mesh)
+            if part is None:
+                # The ordinary mapper accepts iterable attribute containers.
+                # Only a second visit can build a drawing template.
+                if g.mesh in templates and any(
+                        type(f) is not mesh.Face or type(f.attrs) is not dict
+                        for f in g.mesh.faces):
+                    templates[g.mesh] = False
+                else:
+                    part = repeated_part(g.mesh, templates)
+            if part:
                 if batch is None:
                     batch = native.HlrPlanBatch(0, 0, 0)
-                if part.append(batch, g.xform.data(), mesh._KEY_SCALE,
-                               (10. ** -mesh._KEY_DECIMALS) ** 2, include_edges=False) is not None:
+                if part.append(batch, g.xform.data(), scale, tol2, include_edges=False) is not None:
                     continue
         if batch is not None:
             yield True, finish()
