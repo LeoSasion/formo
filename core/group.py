@@ -511,7 +511,8 @@ def _local_bulk_stream(src, mirror, templates=None):
     # One conversion per endpoint object, retaining the precise edge-then-
     # face stream, including unused wires and vertices outside the registry.
     ids = {}
-    rows = [ids.setdefault(v, len(ids)) for e in src.edges for v in (e.v0, e.v1)]
+    rows = ([ids.setdefault(v, len(ids)) for e in src.edges for v in (e.v0, e.v1)]
+            if templates is None else [v for e in src.edges for v in (e.v0, e.v1)])
     boundary = len(rows)
     sizes, counts = [], []
     for face in src.faces:
@@ -523,16 +524,30 @@ def _local_bulk_stream(src, mirror, templates=None):
         counts.append(1 + len(holes))
         for ring in (face.loop, *holes):
             sizes.append(len(ring))
-            rows.extend(ids.setdefault(v, len(ids)) for v in _ring(ring, mirror))
+            ring = _ring(ring, mirror)
+            if templates is None:
+                rows.extend(ids.setdefault(v, len(ids)) for v in ring)
+            else:
+                rows.extend(ring)
 
-    points = np.asarray([v.position.toTuple() for v in ids], np.float64).reshape(-1, 3)
-    local = points, np.asarray(rows, np.intp), boundary, sizes, counts
+    keep = False
     if templates is not None:
-        # A plugin's coordinate conversion may vary per placement. Inspect
-        # the vertices used in the stream, including unregistered endpoints.
-        from PySide6.QtGui import QVector3D
-        if all(type(v) is _mesh.Vertex and type(v.position) is QVector3D for v in ids):
-            templates[mirror] = src, local
+        # Only ordinary vertices have identity equality. Inspect the
+        # stream itself, including unregistered endpoints and wires.
+        if all(type(v) is _mesh.Vertex for v in rows):
+            from PySide6.QtGui import QVector3D
+            first, rows_index = _native.native.first_use_objects(rows)
+            unique = [rows[i] for i in first.tolist()]
+            keep = all(type(v.position) is QVector3D for v in unique)
+        else:
+            rows = [ids.setdefault(v, len(ids)) for v in rows]
+    if templates is None or ids:
+        unique = ids
+        rows_index = np.asarray(rows, np.intp)
+    points = np.asarray([v.position.toTuple() for v in unique], np.float64).reshape(-1, 3)
+    local = points, rows_index, boundary, sizes, counts
+    if keep:
+        templates[mirror] = src, local
     return local
 
 
