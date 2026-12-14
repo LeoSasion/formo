@@ -32,7 +32,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from PySide6.QtCore import QSettings
-from PySide6.QtGui import QVector3D
+from PySide6.QtGui import QGuiApplication, QVector3D
 
 from core import _native, units
 from core.arrangement import coplanar_plane
@@ -2736,7 +2736,11 @@ class Document(GroupEditMixin):
             previous, clipboard = self.scene.selection, self.clipboard
             self.scene.selection = set(targets)
             try:
-                if not ClipboardMixin.copy_selection(self):
+                # Text previews may have started an offscreen Qt application.
+                # It has no clipboard consumer or event loop to flush ClipMime.
+                app = QGuiApplication.instance()
+                publish = app is not None and app.platformName() != "offscreen"
+                if not ClipboardMixin.copy_selection(self, publish=publish):
                     raise ValueError("There is no geometry to copy.")
                 if op == "cut":
                     self._execute(ClipboardMixin.cut_command(targets))
