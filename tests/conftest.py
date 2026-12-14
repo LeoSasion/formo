@@ -19,7 +19,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # data (the manager's screenshot cache). Set before anything reads it.
 import tempfile  # noqa: E402
 
-_data_dir = tempfile.mkdtemp(prefix="formo-tests-data-")
+_test_data = tempfile.TemporaryDirectory(prefix="formo-tests-data-", ignore_cleanup_errors=True)
+_data_dir = _test_data.name
 os.environ["XDG_DATA_HOME"] = _data_dir
 if sys.platform == "win32":
     os.environ["APPDATA"] = _data_dir
@@ -78,11 +79,10 @@ if _WIN_OFFSCREEN:
 # test placed a cota with text_pos="below" and then failed the next day
 # asserting "above". Isolating the store makes every run start from the
 # same place, here and on the CI runner.
-import tempfile  # noqa: E402
-
 from PySide6.QtCore import QSettings  # noqa: E402
 
-_settings_dir = tempfile.mkdtemp(prefix="formo-tests-settings-")
+_test_settings = tempfile.TemporaryDirectory(prefix="formo-tests-settings-", ignore_cleanup_errors=True)
+_settings_dir = _test_settings.name
 QSettings.setDefaultFormat(QSettings.IniFormat)
 for scope in (QSettings.UserScope, QSettings.SystemScope):
     QSettings.setPath(QSettings.IniFormat, scope, _settings_dir)
@@ -180,6 +180,10 @@ def pytest_unconfigure(config):
     teardown. Everything is reported by now; the status is pytest's own."""
     from core.process_exit import exit_process
 
+    # exit_process bypasses Python's finalizers. Remove only this worker's
+    # own temporary stores, after the last clipboard and settings writes.
+    _test_settings.cleanup()
+    _test_data.cleanup()
     sys.stdout.flush()
     sys.stderr.flush()
     exit_process(_exit_status[0])
