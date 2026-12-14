@@ -1073,7 +1073,16 @@ pub(crate) fn checkpoint_positions<'py>(
     vector: &Bound<'py, pyo3::types::PyType>,
 ) -> PyResult<Bound<'py, PyArray2<f32>>> {
     let n = vertices.len();
-    let mut points = Vec::with_capacity(n * 3);
+    let points = checkpoint_rows(py, vertices, vector)?;
+    PyArray1::from_vec(py, points).reshape([n, 3])
+}
+
+pub(crate) fn checkpoint_rows<'py>(
+    py: Python<'py>,
+    vertices: &Bound<'py, pyo3::types::PyList>,
+    vector: &Bound<'py, pyo3::types::PyType>,
+) -> PyResult<Vec<f32>> {
+    let mut points = Vec::with_capacity(vertices.len() * 3);
     let position = pyo3::intern!(py, "position");
     let tuple = pyo3::intern!(py, "toTuple");
     for v in vertices.iter() {
@@ -1088,7 +1097,7 @@ pub(crate) fn checkpoint_positions<'py>(
         let (x, y, z): (f32, f32, f32) = point.call_method0(tuple)?.extract()?;
         points.extend([x, y, z]);
     }
-    PyArray1::from_vec(py, points).reshape([n, 3])
+    Ok(points)
 }
 
 /// Split by lengths without cumulative overflow. A ring may be empty, a face

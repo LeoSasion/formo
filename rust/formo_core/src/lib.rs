@@ -44,6 +44,7 @@ mod fillet;
 mod plan_boxes;
 mod solid_mesh;
 mod membership;
+mod history;
 mod mesh_plan;
 mod junction;
 mod layer_geometry;
@@ -227,6 +228,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mesh_plan::regular_curve, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::mesh_debris, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::checkpoint_positions, m)?)?;
+    m.add_class::<history::PositionSnapshot>()?;
     m.add_function(wrap_pyfunction!(mesh_plan::first_use_objects, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::owns_paint_targets, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::strict_polygons, m)?)?;

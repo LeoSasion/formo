@@ -690,7 +690,9 @@ class History:
         retains = type(cmd) in (MoveVerticesCommand, RotateVerticesCommand, ScaleVerticesCommand,
                                 FlipVerticesCommand, EraseSelectionCommand, SnapshotImport,
                                 SnapshotMutation, SnapshotCompound)
-        keep_packed = (type(cmd) in (SnapshotImport, SnapshotCompound)
+        keep_packed = ((type(cmd) in (SnapshotImport, SnapshotCompound)
+                        or (type(cmd) is SnapshotMutation and cmd._mesh is None
+                            and not cmd._pass_before))
                        and cmd._after is None and "do" not in vars(cmd)
                        and type(self.scene.mesh) is Mesh
                        and "restore_state" not in vars(self.scene.mesh))
@@ -5023,8 +5025,12 @@ class SnapshotMutation(_SnapshotPair):
         scene.version += 1
 
     def undo(self, scene) -> None:
-        if self.before is not None:
-            self._target(scene).restore_state(self.before)
+        before = self._before if type(self) is SnapshotMutation else self.before
+        if before is not None:
+            target = self._target(scene)
+            if type(target) is not Mesh or "restore_state" in vars(target):
+                before = self.before
+            target.restore_state(before)
             scene.version += 1
 
 

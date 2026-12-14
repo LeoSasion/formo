@@ -1309,8 +1309,7 @@ class Mesh:
     def rollback_snapshot(state):
         """Materialize ordinary editable snapshots only on demand."""
         if Mesh._has_packed_positions(state):
-            state["vpos"] = {v: QVector3D(*p) for v, p in
-                             zip(state["vertices"], state["vpos"].tolist(), strict=True)}
+            state["vpos"] = state["vpos"].mapping(state["vertices"], QVector3D)
             state["face_state"] = [(loop, holes or [], attrs, interior)
                                    for loop, holes, attrs, interior in state["face_state"]]
         return state
@@ -1319,8 +1318,7 @@ class Mesh:
     def _has_packed_positions(state):
         if type(state) is not dict or type(state.get("vpos")) is dict:
             return False
-        from numpy import ndarray
-        return type(state.get("vpos")) is ndarray
+        return type(state.get("vpos")) is _native.native.PositionSnapshot
 
     def _capture_state(self, *, transient: bool) -> dict:
         return {
@@ -1329,7 +1327,7 @@ class Mesh:
             "faces": self.faces.copy(),
             "registry": self._registry.copy(),
             "vpos": (
-                _native.require().checkpoint_positions(self.vertices, QVector3D) if transient else
+                _native.native.PositionSnapshot(self.vertices, QVector3D) if transient else
                 {v: QVector3D(v.position) for v in self.vertices}),
             "vedges": {v: v.edges.copy() for v in self.vertices},
             # Paint recipes are replaced as a whole, as for face attributes.
@@ -1406,8 +1404,7 @@ class Mesh:
         # caller requesting the public dictionary has already expanded them.
         packed = Mesh._has_packed_positions(snap)
         if packed:
-            for v, p in zip(self.vertices, snap["vpos"].tolist(), strict=True):
-                v.position = QVector3D(*p)
+            snap["vpos"].restore(self.vertices, QVector3D)
         else:
             for v, p in snap["vpos"].items():
                 v.position = QVector3D(p)
