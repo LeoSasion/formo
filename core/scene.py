@@ -453,9 +453,11 @@ class Scene:
     def _visible_mesh_layer(self):
         """One pass over root geometry. Return a layer or None if hidden.
 
-        A layer is shared only for ordinary faces and edges. Editing an
+        A layer is shared only for ordinary mesh entities and groups. Editing an
         instance changes the layer inherited by untagged entities.
         """
+        from core.group import Group
+
         cache = {}
         check = self.entity_visible
         default = _layers.DEFAULT_LAYER
@@ -469,6 +471,10 @@ class Scene:
                     return None
                 name = _layers.layer_of(entity) if attrs else default
             elif type(entity) is Edge:
+                name = entity.layer or default
+            elif type(entity) is Group and not self._edit_stack:
+                if entity.hidden:
+                    return None
                 name = entity.layer or default
             else:
                 return _layers.layer_of(entity) if check(entity) else None

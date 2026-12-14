@@ -24,7 +24,7 @@ _MAX_FLOAT32 = 3.4028234663852886e38
 _BATCH_SIZE = 4096
 
 
-def _sources(scene):
+def _sources(scene, group_visible=None):
     """Run of loose faces or a placement, in render order."""
     if not hasattr(scene, "render_faces"):
         yield (scene.mesh.faces if hasattr(scene, "mesh") else scene.faces), None
@@ -35,7 +35,8 @@ def _sources(scene):
         return
     yield (f for f in scene.loose_mesh.faces if scene.entity_visible(f)), None
     for g in groups:
-        if scene.entity_visible(g) and not getattr(g, "billboard", False):
+        shown = scene.entity_visible(g) if group_visible is None else group_visible(g)
+        if shown and not getattr(g, "billboard", False):
             yield None, g
 
 
@@ -65,7 +66,8 @@ def _placed_runs(scene, hypot, min_area):
             hypot, None, probes=False, min_area=min_area)
         return xyz[indices]
 
-    for faces, g in _sources(scene):
+    group_visible = None if scene._edit_stack else scene._visible_mesh_layer()
+    for faces, g in _sources(scene, group_visible):
         if (type(g) is Group and not g.children
                 and type(g.mesh) is mesh.Mesh and type(g.xform) is QMatrix4x4
                 and not vars(g.xform)):
