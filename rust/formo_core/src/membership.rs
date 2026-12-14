@@ -62,6 +62,16 @@ pub(crate) fn import_changes<'py>(
     let added = PyList::empty(py);
     let removed = PyList::empty(py);
     if let Ok(list) = now.cast_exact::<PyList>() {
+        // Most imports append the first group and retain one existing layer.
+        // Plain lists need no per-type equality inspection for these two cases.
+        if before.is_exact_instance_of::<PyList>() {
+            if before.is_empty() {
+                return Ok((list.get_slice(0, list.len()), removed));
+            }
+            if before.len() == 1 && list.len() == 1 && before.get_item(0)?.is(&list.get_item(0)?) {
+                return Ok((added, removed));
+            }
+        }
         if let Some(keys) = identities(before.iter().chain(list.iter()), py)? {
             let (old, new) = keys.split_at(before.len());
             for i in missing(new, old) {

@@ -133,6 +133,24 @@ def test_import_tracks_absent_identities_in_order_across_equal_names():
 
     assert require().import_changes([Equal()], [Equal()]) == ([], [])
 
+
+def test_import_first_append_is_detached_and_retained_item_uses_identity():
+    from core._native import require
+
+    class IdentityOnly:
+        def __eq__(self, other):
+            raise AssertionError("Identity membership should never call equality")
+
+    a, b = IdentityOnly(), IdentityOnly()
+    now = [a, b, a]
+    added, removed = require().import_changes([], now)
+    assert added is not now and not removed
+    now.clear()
+    assert added == [a, b, a]
+    assert require().import_changes([a], [a]) == ([], [])
+    assert require().import_changes([], []) == ([], [])
+
+
 def test_bulk_import_replay_preserves_order_and_removes_first_occurrences():
     from core._native import require
 

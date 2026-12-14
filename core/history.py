@@ -707,7 +707,8 @@ class History:
             if (plain and registry is not None and self._registry_edit(cmd)
                     and self._plain_paint_targets(mesh)):
                 snapshot = registry
-            elif (not retains or keep_packed) and plain and len(mesh.vertices) >= 128:
+            elif ((not retains or keep_packed) and plain
+                  and (len(mesh.vertices) >= 128 or (keep_packed and type(cmd) is SnapshotImport))):
                 snapshot = mesh._capture_state(transient=True)
             else:
                 snapshot = mesh.capture_state()
@@ -4931,9 +4932,9 @@ def _coplanar_component(mesh, f0, seedkeys: set,
     return comp
 
 
-def _retained_state(mesh):
+def _retained_state(mesh, *, small=False):
     """Keep the standard mesh compact until a caller requests the dictionary."""
-    if (type(mesh) is Mesh and len(mesh.vertices) >= 128
+    if (type(mesh) is Mesh and (small or len(mesh.vertices) >= 128)
             and "capture_state" not in vars(mesh) and "restore_state" not in vars(mesh)):
         return mesh._capture_state(transient=True)
     return mesh.capture_state()
@@ -4961,7 +4962,7 @@ class _SnapshotPair(Command):
 
     def _capture(self, mesh):
         if type(self) in (SnapshotMutation, SnapshotImport, SnapshotCompound):
-            return _retained_state(mesh)
+            return _retained_state(mesh, small=type(self) is SnapshotImport)
         return mesh.capture_state()
 
 
@@ -5106,7 +5107,17 @@ class SnapshotImport(_SnapshotPair):
     @property
     def changed(self) -> bool:
         """Whether the run did anything undo would have to revert."""
-        return (self.before != self.after
+        # Both records compare their ordered vertices before their positions.
+        # Preserve dictionary key semantics for extension-defined vertices and
+        # use the public data once either snapshot has been handed to a script.
+        if (type(self) is SnapshotImport and Mesh._has_packed_positions(self._before)
+                and Mesh._has_packed_positions(self._after)
+                and all(type(v) is Vertex for v in self._before["vertices"])
+                and all(type(v) is Vertex for v in self._after["vertices"])):
+            before, after = self._before, self._after
+        else:
+            before, after = self.before, self.after
+        return (before != after
                 or any(getattr(self, added) or getattr(self, removed)
                        for _, added, removed in self._TRACKED))
 

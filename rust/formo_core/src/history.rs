@@ -42,6 +42,12 @@ impl PositionSnapshot {
         crate::mesh_plan::checkpoint_rows(py, vertices, vector).map(Self)
     }
 
+    /// Each row already went through the same f32 conversion as QVector3D.
+    /// Numeric equality treats opposite zeros equally and a NaN as unequal.
+    fn __eq__(&self, other: &Self) -> bool {
+        self.0.iter().eq(other.0.iter())
+    }
+
     /// Assign each new vector immediately, with no list of coordinate triples.
     fn restore<'py>(
         &self,
@@ -63,5 +69,20 @@ impl PositionSnapshot {
         let result = PyDict::new(py);
         self.replay(vertices, vector, |v, p| result.set_item(v, p))?;
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordered_float32_rows() {
+        let one = PositionSnapshot(vec![1.0, -0.0, f32::INFINITY]);
+        assert!(one.__eq__(&PositionSnapshot(vec![1.0, 0.0, f32::INFINITY])));
+        assert!(!one.__eq__(&PositionSnapshot(vec![0.0, 1.0, f32::INFINITY])));
+        assert!(!one.__eq__(&PositionSnapshot(Vec::new())));
+        let nan = PositionSnapshot(vec![f32::NAN; 3]);
+        assert!(!nan.__eq__(&nan));
     }
 }
