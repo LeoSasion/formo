@@ -25,6 +25,7 @@ mod fusion;
 mod gltape;
 mod hatch;
 mod hlr;
+mod hlr_batch;
 mod hlr_hidden;
 mod hlr_merge;
 mod hlr_mesh;
@@ -145,6 +146,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(hlr_section::section_loop_rows, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_section::stable_layer_rows, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_mesh::drawing_edge_rows, m)?)?;
+    m.add_class::<hlr_batch::HlrPlanBatch>()?;
     m.add_function(wrap_pyfunction!(touching_boxes, m)?)?;
     m.add_function(wrap_pyfunction!(intersect::face_crossings, m)?)?;
     m.add_function(wrap_pyfunction!(intersect::clip_projected_crossings, m)?)?;

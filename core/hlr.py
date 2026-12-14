@@ -179,16 +179,46 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
         adjacent_parts.append(np.asarray(adjacent, dtype=np.int64).reshape(-1, 2))
         sign_parts.append(np.asarray(signs, dtype=np.int8))
 
-    def eat_plan(plan, attributes, owners, owner):
-        def visible_face(attrs):
-            _progress.tick()
-            return not attrs.get("hidden")
+    # A contiguous run of array placements can share one point and edge
+    # buffer. Drain before another geometry source to keep exact face,
+    # layer and normal order, even with mixed editable and deferred groups.
+    batch = None
 
-        visible = np.fromiter(map(visible_face, attributes), dtype=bool,
-                              count=len(attributes))
-        face_offsets = np.concatenate(([0], np.cumsum(plan.ring_counts)))
-        ring_offsets = np.concatenate(([0], np.cumsum(plan.ring_sizes)))
-        points = plan.pos.astype(np.float32)
+    def flush_plans():
+        nonlocal batch
+        if batch is None:
+            return
+        points, rings, faces, hard, soft, adjacent, signs = batch.take()
+        point_parts.append(points)
+        ring_starts.extend(rings)
+        face_starts.extend(faces)
+        hard_parts.append(hard)
+        soft_parts.append(soft)
+        adjacent_parts.append(adjacent)
+        sign_parts.append(signs)
+        batch = None
+
+    def eat_plan(plan, attributes, owners, owner):
+        nonlocal batch
+
+        flags = []
+        for attrs in attributes:
+            _progress.tick()
+            flags.append(not attrs.get("hidden"))
+        mask = bytes(flags)
+        edge_key = (hypot, mask)
+        saved = plan.extra.get("drawing_edges")
+        missing = saved is None or saved[0] != edge_key
+        if missing and not require().drawing_marked(plan.soft, plan.hidden):
+            # No soft normals or hidden rows. None denotes every edge in
+            # its existing order, including free wires with no faces.
+            saved = plan.extra["drawing_edges"] = (edge_key, None)
+            missing = False
+        if missing or hypot is None:
+            visible = np.frombuffer(mask, dtype=bool)
+            face_offsets = np.concatenate(([0], np.cumsum(plan.ring_counts)))
+            ring_offsets = np.concatenate(([0], np.cumsum(plan.ring_sizes)))
+            points = plan.pos.astype(np.float32)
         qt_reverse = None
         if hypot is None:
             def ring_vectors(row):
@@ -212,35 +242,31 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
                                    if plan.ring_sizes[row] >= 3]
                 project_face(ring_normal(outer), rings)
 
-        edge_key = (hypot, visible.tobytes())
-        saved = plan.extra.get("drawing_edges")
-        if saved is None or saved[0] != edge_key:
+        if missing:
             edges = require().drawing_edge_rows(
                 points, (plan.corners, ring_offsets, face_offsets),
                 (plan.edges, plan.ef_start, plan.ef_face, plan.soft, plan.hidden),
                 visible, hypot, qt_reverse)
             saved = plan.extra["drawing_edges"] = (edge_key, edges)
-        hard_rows, soft_rows, adjacent, signs = saved[1]
-        remap = np.empty(len(visible) + 1, dtype=np.int64)
-        remap[:-1] = np.cumsum(visible) + len(face_starts) - 2
-        remap[-1] = -1
-        adjacent_parts.append(remap[adjacent])
-        hard_parts.append(plan.pos[plan.edges[hard_rows]])
-        soft_parts.append(plan.pos[plan.edges[soft_rows]])
-        sign_parts.append(signs)
-
-        ring_faces = np.repeat(np.arange(len(visible)), plan.ring_counts)
-        outer = np.arange(len(ring_faces)) == face_offsets[ring_faces]
-        keep = visible[ring_faces] & (outer | (plan.ring_sizes >= 3))
-        point_parts.append(points[plan.corners[np.repeat(keep, plan.ring_sizes)]])
-        ring_starts.extend((ring_starts[-1] + np.cumsum(plan.ring_sizes[keep])).tolist())
-        keep_counts = np.bincount(ring_faces[keep], minlength=len(visible))[visible]
-        face_starts.extend((face_starts[-1] + np.cumsum(keep_counts)).tolist())
+        if batch is None:
+            batch = require().HlrPlanBatch(
+                ring_starts[-1], len(ring_starts) - 1, len(face_starts) - 1)
+        batch.append(plan.pos, (plan.corners, plan.ring_sizes, plan.ring_counts),
+                     plan.edges, mask, saved[1])
         if layers:
-            for i in np.flatnonzero(visible):
-                own = attributes[i].get("layer") or DEFAULT_LAYER
-                inherited = owner if owners is None else owners[i]
-                face_l.append(own if own != DEFAULT_LAYER else inherited)
+            for i, draw in enumerate(mask):
+                if draw:
+                    own = attributes[i].get("layer") or DEFAULT_LAYER
+                    inherited = owner if owners is None else owners[i]
+                    face_l.append(own if own != DEFAULT_LAYER else inherited)
+            if saved[1] is None:
+                if owners is None:
+                    hard_l.extend(tag if tag and tag != DEFAULT_LAYER else owner
+                                  for tag in plan.layer)
+                else:
+                    hard_l.extend([owner] * len(plan.edges))
+                return
+            hard_rows, soft_rows = saved[1][:2]
             if owners is None:
                 for rows, tags in ((hard_rows, hard_l), (soft_rows, soft_l)):
                     edge_layers = (plan.layer[i] or DEFAULT_LAYER for i in rows.tolist())
@@ -259,7 +285,9 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
         planned = drawing_world_plan(group, placements, owner, cache)
         if planned is not None:
             eat_plan(*planned, owner)
-        elif hypot is not None and (part := drawing_part(group)) is not None:
+            continue
+        flush_plans()
+        if hypot is not None and (part := drawing_part(group)) is not None:
             points, hard, sizes = part
             # One outer ring per face. There are no soft edges or hidden
             # faces in this plan. Still notify once per source face.
@@ -277,6 +305,7 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
         else:
             mesh = world_mesh(group) if group.xform is not None else group.mesh
             eat_mesh(mesh, visible=lambda e: not scene.entity_hidden(e), owner=owner)
+    flush_plans()
     coords = np.concatenate(point_parts)
     projection = (np.asarray(qt_projection, dtype=np.float64).reshape(-1, 2)
                   if hypot is None else None)

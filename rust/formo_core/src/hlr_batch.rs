@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
+//! Gather consecutive world-space drawing plans before one triangulation.
+//! Keep loop coordinates in float32, and ink endpoints in float64.
+
+use numpy::{
+    Element, PyArray1, PyArray2, PyArray3, PyArrayMethods, PyReadonlyArray, PyReadonlyArray1,
+    PyReadonlyArray2, PyUntypedArrayMethods,
+};
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+
+type Topology<'py> = (
+    PyReadonlyArray1<'py, i64>,
+    PyReadonlyArray1<'py, i64>,
+    PyReadonlyArray1<'py, i64>,
+);
+type EdgeRows<'py> = (
+    PyReadonlyArray1<'py, usize>,
+    PyReadonlyArray1<'py, usize>,
+    PyReadonlyArray2<'py, i64>,
+    PyReadonlyArray1<'py, i8>,
+);
+type Drawing<'py> = (
+    Bound<'py, PyArray2<f32>>,
+    Vec<i64>,
+    Vec<i64>,
+    Bound<'py, PyArray3<f64>>,
+    Bound<'py, PyArray3<f64>>,
+    Bound<'py, PyArray2<i64>>,
+    Bound<'py, PyArray1<i8>>,
+);
+
+fn packed<'a, T: Element, D: numpy::ndarray::Dimension>(
+    a: &'a PyReadonlyArray<'_, T, D>,
+) -> PyResult<&'a [T]> {
+    if !a.is_c_contiguous() || !a.is_aligned() {
+        return Err(PyValueError::new_err("expected packed drawing arrays"));
+    }
+    Ok(a.as_slice()?)
+}
+
+/// Offset one placement's visible rings and incident faces into the
+/// combined drawing. A short outer loop still belongs to its face.
+fn layout(
+    mut corners: &[i64],
+    mut sizes: &[i64],
+    counts: &[i64],
+    visible: &[u8],
+    adjacent: &[i64],
+    [mut point, mut ring, mut face]: [i64; 3],
+) -> Option<[Vec<i64>; 4]> {
+    for (base, len) in [
+        (point, corners.len()),
+        (ring, sizes.len()),
+        (face, counts.len()),
+    ] {
+        if base < 0 || base.checked_add(len as i64).is_none() {
+            return None;
+        }
+    }
+    if visible.len() != counts.len() {
+        return None;
+    }
+    let mut picked = Vec::new();
+    let mut ring_ends = Vec::new();
+    let mut face_ends = Vec::new();
+    let mut remap = Vec::with_capacity(counts.len());
+    for (&count, &flag) in counts.iter().zip(visible) {
+        let draw = flag != 0;
+        if count < 1 {
+            return None;
+        }
+        let (loops, rest) = sizes.split_at_checked(usize::try_from(count).ok()?)?;
+        sizes = rest;
+        for (i, &size) in loops.iter().enumerate() {
+            let (indices, rest) = corners.split_at_checked(usize::try_from(size).ok()?)?;
+            corners = rest;
+            if draw && (i == 0 || size >= 3) {
+                picked.extend_from_slice(indices);
+                point += size;
+                ring_ends.push(point);
+                ring += 1;
+            }
+        }
+        if draw {
+            face_ends.push(ring);
+            face += 1;
+        }
+        remap.push(face - 1);
+    }
+    if !sizes.is_empty() || !corners.is_empty() {
+        return None;
+    }
+    let mut pairs = Vec::with_capacity(adjacent.len());
+    for &i in adjacent {
+        pairs.push(if i == -1 {
+            -1
+        } else {
+            *remap.get(usize::try_from(i).ok()?)?
+        });
+    }
+    Some([picked, ring_ends, face_ends, pairs])
+}
+
+#[derive(Default)]
+#[pyclass(module = "formo_core")]
+pub(crate) struct HlrPlanBatch {
+    base: [i64; 3],
+    points: Vec<f32>,
+    rings: Vec<i64>,
+    faces: Vec<i64>,
+    hard: Vec<f64>,
+    soft: Vec<f64>,
+    adjacent: Vec<i64>,
+    signs: Vec<i8>,
+}
+
+#[pymethods]
+impl HlrPlanBatch {
+    #[new]
+    fn new(points: i64, rings: i64, faces: i64) -> Self {
+        Self {
+            base: [points, rings, faces],
+            ..Self::default()
+        }
+    }
+
+    /// The caller owns the edge cache and performs any progress callbacks
+    /// before this call. Reuse its visibility bytes directly. A NumPy
+    /// true byte need not be 1, so read it as a byte, never as &bool.
+    /// Do not retain Python references across placements.
+    fn append(
+        &mut self,
+        pos: PyReadonlyArray2<'_, f64>,
+        topology: Topology<'_>,
+        edges: PyReadonlyArray2<'_, i64>,
+        visible: &[u8],
+        rows: Option<EdgeRows<'_>>,
+    ) -> PyResult<()> {
+        let (corners, sizes, counts) = topology;
+        let shape_error = || PyValueError::new_err("invalid drawing row shape");
+        let bad_index = || PyValueError::new_err("drawing row index out of range");
+        if pos.shape()[1] != 3 || edges.shape()[1] != 2 {
+            return Err(shape_error());
+        }
+        let xyz = packed(&pos)?.as_chunks::<3>().0;
+        let endpoints = packed(&edges)?.as_chunks::<2>().0;
+        let corners = packed(&corners)?;
+        let bad_vertex = |&i: &i64| i < 0 || i as usize >= xyz.len();
+        if corners.iter().any(bad_vertex) {
+            return Err(bad_index());
+        }
+        // A plan with neither flag needs no separate row, incidence or
+        // sign buffers. Check all inputs before committing any component.
+        let (filtered, adjacent, signs) = if let Some((hard, soft, adjacent, signs)) = &rows {
+            if adjacent.shape() != [soft.len(), 2] || signs.len() != soft.len() {
+                return Err(shape_error());
+            }
+            let (hard, soft) = (packed(hard)?, packed(soft)?);
+            if hard
+                .iter()
+                .chain(soft)
+                .any(|&e| e >= endpoints.len() || endpoints[e].iter().any(bad_vertex))
+            {
+                return Err(bad_index());
+            }
+            (Some((hard, soft)), packed(adjacent)?, packed(signs)?)
+        } else {
+            if endpoints.iter().flatten().any(bad_vertex) {
+                return Err(bad_index());
+            }
+            (None, &[][..], &[][..])
+        };
+        let [indices, rings, faces, pairs] = layout(
+            corners,
+            packed(&sizes)?,
+            packed(&counts)?,
+            visible,
+            adjacent,
+            self.base,
+        )
+        .ok_or_else(|| PyValueError::new_err("invalid drawing plan layout"))?;
+        self.base[0] += indices.len() as i64;
+        self.base[1] += rings.len() as i64;
+        self.base[2] += faces.len() as i64;
+        self.points.extend(
+            indices
+                .into_iter()
+                .flat_map(|i| xyz[i as usize].map(|x| x as f32)),
+        );
+        self.rings.extend(rings);
+        self.faces.extend(faces);
+        if let Some((hard, soft)) = filtered {
+            for (rows, target) in [(hard, &mut self.hard), (soft, &mut self.soft)] {
+                target.extend(
+                    rows.iter()
+                        .flat_map(|&e| endpoints[e])
+                        .flat_map(|i| xyz[i as usize]),
+                );
+            }
+        } else {
+            self.hard
+                .extend(endpoints.iter().flatten().flat_map(|&i| xyz[i as usize]));
+        }
+        self.adjacent.extend(pairs);
+        self.signs.extend_from_slice(signs);
+        Ok(())
+    }
+
+    fn take<'py>(&mut self, py: Python<'py>) -> PyResult<Drawing<'py>> {
+        use std::mem::take;
+        let n = self.points.len() / 3;
+        let h = self.hard.len() / 6;
+        let s = self.soft.len() / 6;
+        Ok((
+            PyArray1::from_vec(py, take(&mut self.points)).reshape([n, 3])?,
+            take(&mut self.rings),
+            take(&mut self.faces),
+            PyArray1::from_vec(py, take(&mut self.hard)).reshape([h, 2, 3])?,
+            PyArray1::from_vec(py, take(&mut self.soft)).reshape([s, 2, 3])?,
+            PyArray1::from_vec(py, take(&mut self.adjacent)).reshape([s, 2])?,
+            PyArray1::from_vec(py, take(&mut self.signs)),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offsets_skip_hidden_faces_and_short_holes() {
+        let output = layout(
+            &[2, 3, 4, 5, 6, 7, 8, 9],
+            &[2, 1, 3, 2, 0],
+            &[3, 1, 1],
+            &[1, 0, 255],
+            &[0, 2, 2, -1],
+            [15, 4, 2],
+        );
+        assert_eq!(
+            output,
+            Some([
+                vec![2, 3, 5, 6, 7],
+                vec![17, 20, 20],
+                vec![6, 7],
+                vec![2, 3, 3, -1]
+            ])
+        );
+        assert_eq!(
+            layout(&[], &[], &[], &[], &[-1], [1, 2, 3]),
+            Some([vec![], vec![], vec![], vec![-1]])
+        );
+    }
+    #[test]
+    fn invalid_spans_and_adjacency_have_no_layout() {
+        let one = |s: &[i64], n: &[i64], a: &[i64]| layout(&[1], s, n, &[1], a, [0; 3]);
+        assert!(one(&[1], &[1], &[1]).is_none());
+        assert!(one(&[1], &[1], &[-2]).is_none());
+        assert!(one(&[1], &[i64::MAX], &[]).is_none());
+        assert!(one(&[1], &[0], &[]).is_none());
+        assert!(one(&[-1], &[1], &[]).is_none());
+        assert!(one(&[2], &[1], &[]).is_none());
+        assert!(one(&[0], &[1], &[]).is_none());
+        assert!(one(&[1, 0], &[1], &[]).is_none());
+        assert!(one(&[1], &[], &[]).is_none());
+    }
+    #[test]
+    fn bases_are_existing_non_negative_row_counts() {
+        for base in [[-1, 0, 0], [0, i64::MAX, 0], [1, 2, i64::MAX]] {
+            assert!(layout(&[], &[0], &[1], &[1], &[], base).is_none());
+        }
+        let base = i64::from(u32::MAX);
+        assert_eq!(
+            layout(&[1], &[1], &[1], &[1], &[0, -1], [base; 3]),
+            Some([vec![1], vec![base + 1], vec![base + 1], vec![base, -1]])
+        );
+    }
+}

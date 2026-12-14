@@ -17,8 +17,10 @@ import itertools
 import struct
 import sys
 import uuid
+from functools import cache
 from threading import Lock
 
+from core import _native, mesh as _mesh
 from core.mesh import Mesh
 
 _counter = itertools.count(1)
@@ -618,18 +620,25 @@ class DrawingPlanCache:
             self._bytes += size
 
 
+@cache
+def _drawing_arrays():
+    """Load the array modules once, only when a drawing needs them."""
+    import numpy as np
+    from core import lazy_mesh
+    return np, lazy_mesh
+
+
 def drawing_world_plan(group, placements, owner, cache=None):
     """Array topology and source attributes for vector drawing.
 
     The small single-placement copy has its own sequential weld and edge
     insertion order. Classic groups keep their original edge layers.
     """
-    import numpy as np
-    from core.lazy_mesh import drawing_source, maximal_rings, plan
+    np, lazy = _drawing_arrays()
 
     nested = bool(group.children)
     if not nested:
-        local = drawing_source(group.mesh)
+        local = lazy.drawing_source(group.mesh)
         if group.xform is None:
             return (*local, None) if local is not None else None
         if local is None:
@@ -643,7 +652,7 @@ def drawing_world_plan(group, placements, owner, cache=None):
     rows, attributes, owners = [], [], []
     for placement, matrix, layer in placements:
         src = placement.mesh
-        source = drawing_source(src) if nested else local
+        source = lazy.drawing_source(src) if nested else local
         if source is None:
             face_attrs = [face.attrs for face in src.faces]
         else:
@@ -680,7 +689,7 @@ def drawing_world_plan(group, placements, owner, cache=None):
                 dtype=np.uint8, count=len(src.edges)))
         else:
             topology, _ = source
-            corners, ring_sizes, ring_counts = maximal_rings(topology)
+            corners, ring_sizes, ring_counts = lazy.maximal_rings(topology)
             if _is_mirror(matrix):
                 ends = np.cumsum(ring_sizes)
                 starts = ends - ring_sizes
@@ -697,7 +706,7 @@ def drawing_world_plan(group, placements, owner, cache=None):
     n_edge_pts = sum(map(len, edge_parts))
     points = (np.concatenate(edge_parts + face_parts) if edge_parts
               else np.empty((0, 3)))
-    topology = plan(
+    topology = lazy.plan(
         points, np.arange(n_edge_pts, dtype=np.int64).reshape(-1, 2),
         np.concatenate(flags) if flags else np.empty(0, dtype=np.uint8),
         None, None, [],
@@ -893,9 +902,6 @@ def drawing_part(group):
     _transformed_mesh_walk. Other placements still require their hole
     filtering, curve splits, soft edge incidence or texture remapping.
     """
-    from core._native import native
-    from core.mesh import _KEY_DECIMALS, _KEY_SCALE
-
     src = group.mesh
     if (group.xform is None or group.children or type(src) is not Mesh
             or not src.faces or _uses_bulk_transform(len(src.edges), len(src.faces))
@@ -917,7 +923,8 @@ def drawing_part(group):
         edges = [(world[e.v0], world[e.v1]) for e in src.edges]
     except KeyError:  # A detached loop needs the walk's lazy mapping.
         return None
-    result = native.drawing_part(points, sizes, edges, _KEY_SCALE, (10.0 ** -_KEY_DECIMALS) ** 2)
+    result = _native.native.drawing_part(
+        points, sizes, edges, _mesh._KEY_SCALE, (10.0 ** -_mesh._KEY_DECIMALS) ** 2)
     if result is None:
         return None
     return result[0], result[1], sizes
