@@ -172,3 +172,42 @@ def test_nested_and_small_json_expand_to_fresh_records(count):
         assert wb._snapshot_json(_wire(h, doc)) == wb._compact_json(_ordinary(h, doc)).encode()
     finally:
         doc.close()
+
+
+def test_full_snapshot_uses_one_current_terrain_walk_even_when_there_are_no_surfaces(monkeypatch):
+    from scripts import workbench_terrain as terrain
+
+    doc = wb.Document()
+    visits = []
+    walk = terrain._terrain_groups
+
+    def count(scene):
+        groups = walk(scene)
+        visits.append(tuple(groups))
+        return groups
+
+    monkeypatch.setattr(terrain, "_terrain_groups", count)
+    try:
+        parent = Group(name="Parent")
+        child = Group(name="Slope", uid="tin")
+        child.mesh.add_face([V(0., 0., 0.), V(2., 0., 2.), V(2., 2., 0.)])
+        parent.adopt([child])
+        doc.scene.groups = [parent]
+        assert not doc.snapshot("s")["terrain"]["surfaces"]
+        assert visits == [()]
+        child.ext = {terrain.KEY: {"spacing": 0.5}}
+        state = doc.snapshot("s")
+        assert visits == [(), ("tin",)]
+        assert state["terrain"]["surfaces"][0]["id"] == child.uid
+        assert any(row.get("decorative") for row in state["mesh"]["edges"])
+        child.hidden = True
+        state = doc.snapshot("s", metadata_only=True)
+        assert not state["terrain"]["surfaces"][0]["visible"]
+        assert visits[-1] == ("tin",) and len(visits) == 3
+        child.ext.clear()
+        state = doc.snapshot("s")
+        assert not state["terrain"]["surfaces"]
+        assert not any(row.get("decorative") for row in state["mesh"]["edges"])
+        assert visits[-1] == () and len(visits) == 4
+    finally:
+        doc.close()

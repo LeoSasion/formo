@@ -802,7 +802,7 @@ class Document(GroupEditMixin):
     def revision(self):
         return f"{self.scene.document_id}-{self.api_generation}"
 
-    def _metadata(self, session, appearance, *, include_panes):
+    def _metadata(self, session, appearance, *, include_panes, terrain_groups=None):
         scene = self.scene
         unit_settings = units.model_units_of(scene)
         annotations = workbench_annotations.snapshot(self, unit_settings)
@@ -850,7 +850,7 @@ class Document(GroupEditMixin):
             "animation": asdict(scene.animation),
             "appearance": workbench_appearance.snapshot(scene, appearance),
             "sheets": self.sheets.summary(scene, self.view_ids),
-            "terrain": workbench_terrain.snapshot(self),
+            "terrain": workbench_terrain.snapshot(self, groups=terrain_groups),
             "site": site,
             "units": {"settings": unit_settings, "length": units.length_format(unit_settings),
                       "angle_hint": units.fmt_angle_with(math.pi / 4, unit_settings)},
@@ -1580,14 +1580,17 @@ class Document(GroupEditMixin):
             if circle:
                 wire["radius"] = guide.radius
             guides.append(wire)
-        meta = self._metadata(session, appearance, include_panes=full)
+        # The inspector and the contours need the same tree, including hidden
+        # terrain. Share only this walk. Scripts may change a group in place.
+        terrain_groups = workbench_terrain._terrain_groups(scene) if full else None
+        meta = self._metadata(session, appearance, include_panes=full, terrain_groups=terrain_groups)
         annotations = meta["annotations"]
         # A missing image can appear between moves and change the emitted UVs.
         # Keep references even when image decoding or mapping did not succeed.
         if full or surface_assets:
             self.has_texture_references = bool(surface_assets)
         if full:
-            edges.extend(workbench_terrain.contours(self))
+            edges.extend(workbench_terrain.contours(self, groups=terrain_groups))
             triangles, edges = workbench_annotations.clip(scene, triangles, edges)
             meta["editable_edges"] = list(self.edge_ids.values())
             meta["outliner_groups"] = [

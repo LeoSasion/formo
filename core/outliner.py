@@ -25,7 +25,9 @@ def walk(groups, parent=None, depth: int = 0):
     order the document holds them."""
     for g in groups:
         yield g, parent, depth
-        yield from walk(getattr(g, "children", None) or (), g, depth + 1)
+        children = getattr(g, "children", None)
+        if children:
+            yield from walk(children, g, depth + 1)
 
 
 def parents(groups) -> dict:

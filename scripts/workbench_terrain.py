@@ -40,9 +40,10 @@ def _terrain_groups(scene):
     return {group.uid: group for group, _, _ in walk(scene.groups) if _entry(group) is not None}
 
 
-def snapshot(doc):
+def snapshot(doc, *, groups=None):
     scene = doc.scene
-    groups = _terrain_groups(scene)
+    if groups is None:
+        groups = _terrain_groups(scene)
     profiles = [{"id": route.uid, "name": route.name, "terrain_id": route.terrain_uid}
                 for route in scene.geo_paths if isinstance(route.uid, str) and route.terrain_uid in groups]
     surfaces = []
@@ -246,9 +247,10 @@ def _surface_lines(doc, uid, triangles, spacing, altitude):
         data[_CONTOUR_LINES] = remaining - size
 
 
-def contours(doc):
+def contours(doc, *, groups=None):
     scene = doc.scene
-    groups = _terrain_groups(scene)
+    if groups is None:
+        groups = _terrain_groups(scene)
     result = []
     for group in groups.values():
         info = _entry(group)
