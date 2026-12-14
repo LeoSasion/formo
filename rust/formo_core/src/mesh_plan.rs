@@ -1129,9 +1129,26 @@ pub(crate) fn placement_triangles<'py>(
     hypot: &str,
     min_area: f64,
 ) -> PyResult<Bound<'py, PyArray2<i64>>> {
-    use crate::facegeom::{self, V3};
-    use numpy::PyUntypedArrayMethods;
     let h = crate::hypot_of(hypot)?;
+    check_placement_arrays(&pos, &corners, &ring_sizes, &ring_counts)?;
+    let xyz = pos.as_slice()?.as_chunks::<3>().0;
+    let indices = corners.as_slice()?;
+    let sizes = ring_sizes.as_slice()?;
+    let counts = ring_counts.as_slice()?;
+    let rows = py
+        .detach(|| indexed_triangles::<i64>(xyz, indices, sizes, counts, h, min_area))
+        .ok_or_else(|| PyValueError::new_err("invalid placement rings"))?;
+    crate::flat3(py, rows.into_flattened())
+}
+
+/// Both the array API and the immutable drawing cache must reject the same layouts.
+pub(crate) fn check_placement_arrays(
+    pos: &PyReadonlyArray2<'_, f64>,
+    corners: &PyReadonlyArray1<'_, i64>,
+    ring_sizes: &PyReadonlyArray1<'_, i64>,
+    ring_counts: &PyReadonlyArray1<'_, i64>,
+) -> PyResult<()> {
+    use numpy::PyUntypedArrayMethods;
     if pos.shape()[1] != 3
         || !pos.is_c_contiguous()
         || !pos.is_aligned()
@@ -1146,42 +1163,45 @@ pub(crate) fn placement_triangles<'py>(
             "expected packed, aligned placement arrays",
         ));
     }
-    let xyz = pos.as_slice()?.as_chunks::<3>().0;
-    let indices = corners.as_slice()?;
-    let sizes = ring_sizes.as_slice()?;
-    let counts = ring_counts.as_slice()?;
-    let rows = py
-        .detach(|| {
-            let nv = u32::try_from(xyz.len()).ok()?;
-            let mut ids = Vec::with_capacity(indices.len());
-            for &c in indices {
-                let id = u32::try_from(c).ok()?;
-                if id >= nv {
-                    return None;
+    Ok(())
+}
+
+pub(crate) fn indexed_triangles<T: From<u32>>(
+    xyz: &[[f64; 3]],
+    indices: &[i64],
+    sizes: &[i64],
+    counts: &[i64],
+    h: crate::facegeom::Hypot,
+    min_area: f64,
+) -> Option<Vec<[T; 3]>> {
+    use crate::facegeom::{self, V3};
+    let nv = u32::try_from(xyz.len()).ok()?;
+    let mut ids = Vec::with_capacity(indices.len());
+    for &c in indices {
+        let id = u32::try_from(c).ok()?;
+        if id >= nv {
+            return None;
+        }
+        ids.push(id);
+    }
+    let rings = partition_rows(&ids, sizes, 0)?;
+    let faces = partition_rows(&rings, counts, 1)?;
+    let mut triangles = Vec::with_capacity(faces.len() * 2);
+    if !ids.is_empty() {
+        let points: Vec<_> = xyz
+            .iter()
+            .map(|&[x, y, z]| V3(x as f32, y as f32, z as f32))
+            .collect();
+        for face in faces {
+            let outer = face[0].iter().map(|&i| points[i as usize]);
+            let normal = facegeom::loop_normal(outer, h);
+            let tris = facegeom::triangles(&points, face, normal, h);
+            for &triangle in tris.as_slice() {
+                if facegeom::retained_triangle(&points, triangle, min_area) {
+                    triangles.push(triangle.map(T::from));
                 }
-                ids.push(id);
             }
-            let rings = partition_rows(&ids, sizes, 0)?;
-            let faces = partition_rows(&rings, counts, 1)?;
-            let mut triangles = Vec::with_capacity(faces.len() * 6);
-            if !ids.is_empty() {
-                let points: Vec<_> = xyz
-                    .iter()
-                    .map(|&[x, y, z]| V3(x as f32, y as f32, z as f32))
-                    .collect();
-                for face in faces {
-                    let outer = face[0].iter().map(|&i| points[i as usize]);
-                    let normal = facegeom::loop_normal(outer, h);
-                    let tris = facegeom::triangles(&points, face, normal, h);
-                    for &triangle in tris.as_slice() {
-                        if facegeom::retained_triangle(&points, triangle, min_area) {
-                            triangles.extend(triangle.map(i64::from));
-                        }
-                    }
-                }
-            }
-            Some(triangles)
-        })
-        .ok_or_else(|| PyValueError::new_err("invalid placement rings"))?;
-    crate::flat3(py, rows)
+        }
+    }
+    Some(triangles)
 }

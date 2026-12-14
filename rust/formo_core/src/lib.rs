@@ -44,6 +44,7 @@ mod curve_tag;
 mod fillet;
 mod orphan_edges;
 mod plan_boxes;
+mod placement_snapshot;
 mod solid_mesh;
 mod membership;
 mod history;
@@ -249,6 +250,8 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(workbench_geometry_json::workbench_geometry_json, m)?)?;
     m.add_function(wrap_pyfunction!(workbench_geometry_json::workbench_placement_points, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::placement_triangles, m)?)?;
+    m.add_class::<placement_snapshot::PlacementSnapshot>()?;
+    m.add_function(wrap_pyfunction!(placement_snapshot::placement_snapshot, m)?)?;
     m.add_class::<workbench_geometry_json::IgzPlanEncoder>()?;
     m.add_function(wrap_pyfunction!(boxes_near_px, m)?)?;
     m.add_function(wrap_pyfunction!(points_near_px, m)?)?;

@@ -271,14 +271,61 @@ def _plain_placement(mesh, *, calibrate, plan=None):
     hypot = _native.qt_hypot(calibrate=calibrate)
     if hypot is None:
         return None
-    # The plan is immutable until the mesh is materialised. Keep only the
-    # numeric indices across replies, never the styled rows or object IDs.
-    key = ("workbench_triangles", hypot, _MIN_TRI_AREA)
-    triangles = plan.extra.get(key)
-    if triangles is None:
-        triangles = plan.extra[key] = _native.native.placement_triangles(
-            plan.pos, plan.corners, plan.ring_sizes, plan.ring_counts, hypot, _MIN_TRI_AREA)
-    return _native.native.workbench_placement_points(plan.pos, triangles, plan.edges)
+    # Keep geometry only. The binding compares every input array, including
+    # the sign of zero, before it reuses the immutable snapshot.
+    previous = plan.extra.get("workbench_drawing")
+    drawing = _native.native.placement_snapshot(
+        plan.pos, plan.edges, plan.corners, plan.ring_sizes, plan.ring_counts,
+        hypot, _MIN_TRI_AREA, previous)
+    if previous is not drawing:
+        plan.extra["workbench_drawing"] = drawing
+    return drawing
+
+
+class _DrawingRows(list):
+    """Private reply buffer with logical offsets for group splices.
+
+    The native encoder consumes whole placements. The stdlib encoder, used
+    e.g. for a nested revision conflict, needs ordinary rows. Expand only
+    on Python access. Public Document.snapshot always returns plain lists.
+    """
+    __slots__ = ("lines", "extra")
+
+    def __init__(self, lines):
+        super().__init__()
+        self.lines = lines
+        self.extra = None
+
+    def placement(self, run, count):
+        if count:
+            self.append(run)
+            self.extra = (self.extra or 0) + count - 1
+
+    def __len__(self):
+        return list.__len__(self) + (self.extra or 0)
+
+    def _expand(self):
+        if self.extra is None:
+            return
+        rows = []
+        for entry in list.__iter__(self):
+            if type(entry) is tuple:
+                drawing, owner, styles = entry
+                points = drawing.points()[self.lines]
+                style = styles[self.lines]
+                rows.extend({"points": row, **style, "object": owner} for row in points)
+            else:
+                rows.append(entry)
+        self[:] = rows
+        self.extra = None
+
+    def __iter__(self):
+        self._expand()
+        return list.__iter__(self)
+
+    def __getitem__(self, index):
+        self._expand()
+        return list.__getitem__(self, index)
 
 
 CAMERA_LENS_FIELDS = {*LENS_DEFAULTS, "composition_guide", "composition_turn"}
@@ -973,7 +1020,7 @@ class Document(GroupEditMixin):
         return {group: pose for group, pose in poses.items() if members[group.mesh] > 1}
 
     def snapshot(self, session: str, *, metadata_only=False, changed_groups=None,
-                 placement_only=False, prototypes=False) -> dict:
+                 placement_only=False, prototypes=False, _wire=False) -> dict:
         scene = self.scene
         appearance = workbench_appearance.render(scene)
         aids = workbench_appearance.modeling_aids(scene)
@@ -992,6 +1039,10 @@ class Document(GroupEditMixin):
             self.guide_ids = {guide: (self.guide_ids.get(guide) or f"guide-{uuid4().hex}")
                               for guide in scene.guides if scene.entity_selectable(guide)}
         objects, triangles, edges = [], [], []
+        indexed = (_wire and full and bool(scene.groups) and not placement_only
+                   and not workbench_annotations.cut_planes(scene))
+        if indexed:
+            triangles, edges = _DrawingRows(False), _DrawingRows(True)
         textures = {}
         surface_assets = {}
         planar_axes = {}
@@ -1285,31 +1336,48 @@ class Document(GroupEditMixin):
         shared_triangles = {}
         calibrate = not placement_only and self._calibrate_placements(changed_groups, prototype_candidates)
 
-        def add_mesh(mesh, ident, paint, matrix, *, outside=False, layer=None, shared=False,
-                     locked_owner=None, prepared=None,
-                     face_writer=add_face, edge_writer=add_edge):
-            # A plain closed group has one draw owner and no per-face handles.
-            # Leave its indexed mesh deferred until an edit needs objects.
+        def plain_mesh(mesh, ident, paint, matrix, outside, prepared):
+            # A closed, unpainted group has no individual element handles.
             if (type(mesh) is DeferredMesh and matrix is None and not paint
                     and by_layer is None and not layer_fills and not edge_effects
                     and (outside or (prepared is not None and ident is not None and editing is None))):
-                plain = _plain_placement(mesh, calibrate=calibrate, plan=prepared)
-                if plain is not None:
-                    default = scene.layer(layers.DEFAULT_LAYER)
-                    if default is None or default.visible:
-                        tris, lines = plain
-                        color = paint_for({})
-                        washed = outside and edit_fade > 0
-                        surface = dict(faded_paint(color) if washed else color, object=ident)
-                        stroke = {"object": ident}
-                        if outside:
-                            surface["outside"] = True
-                            stroke.update(outside=True, outside_fade=round(edit_fade * 255))
-                        if washed:
-                            surface["back"] = True
+                return _plain_placement(mesh, calibrate=calibrate, plan=prepared)
+
+        def plain_style(ident, outside):
+            color = paint_for({})
+            washed = outside and edit_fade > 0
+            surface = dict(faded_paint(color) if washed else color, object=ident)
+            stroke = {"object": ident}
+            if outside:
+                surface["outside"] = True
+                stroke.update(outside=True, outside_fade=round(edit_fade * 255))
+            if washed:
+                surface["back"] = True
+            return surface, stroke
+
+        # All unpainted placements in a reply share at most two styles.
+        # Re-evaluate them on the next reply, including changed edit fades.
+        wire_styles = {}
+
+        def add_mesh(mesh, ident, paint, matrix, *, outside=False, layer=None, shared=False,
+                     locked_owner=None, prepared=None, plain=None,
+                     face_writer=add_face, edge_writer=add_edge):
+            if plain is not None:
+                default = scene.layer(layers.DEFAULT_LAYER)
+                if default is None or default.visible:
+                    if indexed:
+                        styles = wire_styles.get(outside)
+                        if styles is None:
+                            styles = wire_styles[outside] = plain_style(None, outside)
+                        run = (plain, ident, styles)
+                        triangles.placement(run, plain.triangle_count)
+                        edges.placement(run, plain.edge_count)
+                    else:
+                        surface, stroke = plain_style(ident, outside)
+                        tris, lines = plain.points()
                         triangles.extend({"points": row, **surface} for row in tris)
                         edges.extend({"points": row, **stroke} for row in lines)
-                    return
+                return
             normal_at = placed_normals(matrix)
             faces = shared_triangles.get(mesh)
             if faces is None:
@@ -1362,9 +1430,10 @@ class Document(GroupEditMixin):
                         self.reference_image_groups.add(group.uid)
                         for image in part.images:
                             add_reference(image, matrix, group)
+                    plan = prepared if part is group else None
+                    plain = plain_mesh(part.mesh, ident, paints[part], matrix, outside, plan)
                     add_mesh(part.mesh, ident, paints[part], matrix, outside=outside, layer=layer,
-                             locked_owner=locked_owner,
-                             prepared=prepared if part is group else None,
+                             locked_owner=locked_owner, prepared=plan, plain=plain,
                              shared=part.xform is not None)
 
         def bounds_at(mesh, pose):
@@ -1432,8 +1501,13 @@ class Document(GroupEditMixin):
             # Use the validated plan for this snapshot only. It already has
             # the ordered, welded f64 positions needed for bounds.
             prepared = _prepare_placement_mesh(group.mesh) if preplanned else None
+            plain = None
+            if prepared is not None and not group.images and state["editable"]:
+                plain = plain_mesh(group.mesh, ident, group.material or active_paint, None, False, prepared)
             if prototype_pose is not None:
                 group_bounds = bounds_at(group.mesh, prototype_pose)
+            elif plain is not None:
+                group_bounds = plain.bounds()
             elif flat and not group.images:
                 points = prepared.pos if prepared is not None else _local_points(group.mesh)
                 group_bounds = _native.native.placement_bounds(points) if points is not None else None
@@ -1461,7 +1535,7 @@ class Document(GroupEditMixin):
                         # A prepared root has no transform or children. Its
                         # paint and layer need no second tree walk.
                         add_mesh(group.mesh, owner, group.material or active_paint, None,
-                                 layer=state["layer"], locked_owner=locked, prepared=prepared)
+                                 layer=state["layer"], locked_owner=locked, prepared=prepared, plain=plain)
                     else:
                         add_placement(group, owner, locked_owner=locked, prepared=prepared)
             if (placement := prototype_pose if prototype_pose is not None
@@ -3031,7 +3105,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
             if self._sync_version(query) == "3":
                 options["prototypes"] = True
-        return doc.snapshot(session, **options)
+        return doc.snapshot(session, _wire=True, **options)
 
     def _versioned(self, doc, state):
         options = parse_qs(urlsplit(self.path).query, keep_blank_values=True)

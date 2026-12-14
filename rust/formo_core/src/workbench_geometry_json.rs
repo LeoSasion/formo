@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 
+use crate::placement_snapshot::PlacementSnapshot;
 use crate::weld::CellHasher;
 
 use numpy::{PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
@@ -38,10 +39,21 @@ pub(crate) fn workbench_placement_points<'py>(
             "expected packed, aligned placement arrays",
         ));
     }
-    let points = pos
-        .as_slice()?
-        .as_chunks::<3>()
-        .0
+    gather_points(
+        py,
+        pos.as_slice()?.as_chunks::<3>().0,
+        triangles.as_slice()?.as_chunks::<3>().0.iter().copied(),
+        edges.as_slice()?.as_chunks::<2>().0.iter().copied(),
+    )
+}
+
+pub(crate) fn gather_points<'py>(
+    py: Python<'py>,
+    xyz: &[[f64; 3]],
+    triangles: impl Iterator<Item = [i64; 3]>,
+    edges: impl Iterator<Item = [i64; 2]>,
+) -> PyResult<(Bound<'py, PyList>, Bound<'py, PyList>)> {
+    let points = xyz
         .iter()
         .map(|&[x, y, z]| (x, y, z).into_pyobject(py))
         .collect::<PyResult<Vec<_>>>()?;
@@ -52,11 +64,11 @@ pub(crate) fn workbench_placement_points<'py>(
             .ok_or_else(|| PyValueError::new_err("invalid placement vertex"))
     };
     let faces = PyList::empty(py);
-    for &[a, b, c] in triangles.as_slice()?.as_chunks::<3>().0 {
+    for [a, b, c] in triangles {
         faces.append(PyList::new(py, [point(a)?, point(b)?, point(c)?])?)?;
     }
     let lines = PyList::empty(py);
-    for &[a, b] in edges.as_slice()?.as_chunks::<2>().0 {
+    for [a, b] in edges {
         lines.append(PyList::new(py, [point(a)?, point(b)?])?)?;
     }
     Ok((faces, lines))
@@ -250,6 +262,57 @@ struct GeometryJson<'a, 'py> {
     standard: &'a Bound<'py, PyAny>,
 }
 
+/// A placement style has an object field at a fixed position. Reuse the
+/// bytes on either side of that field, preserving the original key order.
+/// These caches live only while one array of a reply is being emitted.
+#[derive(Default)]
+struct PlacementPaint<'py> {
+    template: Option<Bound<'py, PyDict>>,
+    owner: Option<Bound<'py, PyAny>>,
+    split: usize,
+    suffix: Vec<u8>,
+    row: Vec<u8>,
+}
+
+impl<'py> PlacementPaint<'py> {
+    fn prepare(
+        &mut self,
+        json: &mut GeometryJson<'_, 'py>,
+        style: Bound<'py, PyDict>,
+        owner: Bound<'py, PyAny>,
+    ) -> PyResult<()> {
+        if !self.template.as_ref().is_some_and(|s| s.is(&style)) {
+            let output = std::mem::take(&mut json.bytes);
+            let mut split = None;
+            for (key, value) in style.iter() {
+                json.bytes.push(b',');
+                json.string(key.cast::<PyString>()?)?;
+                json.bytes.push(b':');
+                if key.eq("object")? {
+                    split = Some(json.bytes.len());
+                } else {
+                    json.value(&value, 2)?;
+                }
+            }
+            json.bytes.push(b'}');
+            self.split = split.ok_or_else(|| PyValueError::new_err("missing placement owner"))?;
+            self.suffix = json.bytes.split_off(self.split);
+            self.row = std::mem::replace(&mut json.bytes, output);
+            self.template = Some(style);
+            self.owner = None;
+        }
+        if !self.owner.as_ref().is_some_and(|old| old.is(&owner)) {
+            self.row.truncate(self.split);
+            std::mem::swap(&mut json.bytes, &mut self.row);
+            json.value(&owner, 2)?;
+            std::mem::swap(&mut json.bytes, &mut self.row);
+            self.row.extend_from_slice(&self.suffix);
+            self.owner = Some(owner);
+        }
+        Ok(())
+    }
+}
+
 impl<'py> GeometryJson<'_, 'py> {
     fn string(&mut self, value: &Bound<'py, PyString>) -> PyResult<()> {
         // The snapshot retains these immutable strings throughout encoding.
@@ -350,6 +413,98 @@ impl<'py> GeometryJson<'_, 'py> {
         Ok(())
     }
 
+    /// A private reply list holds ordinary dictionaries interleaved with
+    /// (drawing, owner, styles) tuples. Group offsets count expanded rows.
+    fn drawing_rows(&mut self, rows: &Bound<'py, PyList>, edges: bool) -> PyResult<()> {
+        let mut paint = PlacementPaint::default();
+        let mut ranges = Vec::new();
+        self.bytes.push(b'[');
+        for (i, value) in rows.iter().enumerate() {
+            if i != 0 {
+                self.bytes.push(b',');
+            }
+            let Some(run) = value.cast_exact::<PyTuple>().ok().filter(|v| v.len() == 3) else {
+                self.value(&value, 1)?;
+                continue;
+            };
+            let first = run.get_item(0)?;
+            let Ok(mesh) = first.cast::<PlacementSnapshot>() else {
+                self.value(&value, 1)?;
+                continue;
+            };
+            let mesh = mesh.get();
+            let styles = run.get_item(2)?.cast_into_exact::<PyTuple>()?;
+            let fields = styles
+                .get_item(usize::from(edges))?
+                .cast_into_exact::<PyDict>()?;
+            paint.prepare(self, fields, run.get_item(1)?)?;
+            ranges.clear();
+            ranges.resize(mesh.xyz.len(), None);
+            if edges {
+                self.indexed(rows.py(), &mesh.xyz, &mesh.edges, &paint.row, &mut ranges)?;
+            } else {
+                self.indexed(
+                    rows.py(),
+                    &mesh.xyz,
+                    &mesh.triangles,
+                    &paint.row,
+                    &mut ranges,
+                )?;
+            }
+        }
+        self.bytes.push(b']');
+        Ok(())
+    }
+
+    fn indexed<const N: usize>(
+        &mut self,
+        py: Python<'py>,
+        xyz: &[[f64; 3]],
+        indices: &[[u32; N]],
+        suffix: &[u8],
+        ranges: &mut [Option<std::ops::Range<usize>>],
+    ) -> PyResult<()> {
+        if indices.is_empty() {
+            return Err(PyValueError::new_err("empty placement in drawing rows"));
+        }
+        for (i, row) in indices.iter().enumerate() {
+            if i != 0 {
+                self.bytes.push(b',');
+            }
+            self.bytes.extend_from_slice(b"{\"points\":[");
+            for (j, &v) in row.iter().enumerate() {
+                if j != 0 {
+                    self.bytes.push(b',');
+                }
+                // Indices were checked when the immutable drawing was made.
+                let slot = &mut ranges[v as usize];
+                if let Some(range) = slot {
+                    self.bytes.extend_from_within(range.clone());
+                    continue;
+                }
+                let offset = self.bytes.len();
+                self.bytes.push(b'[');
+                for (k, x) in xyz[v as usize].into_iter().enumerate() {
+                    if k != 0 {
+                        self.bytes.push(b',');
+                    }
+                    if x.is_finite() {
+                        cached(&mut self.bytes, &mut self.numbers, x.to_bits(), || {
+                            Ok(PyFloat::new(py, x).repr()?.to_str()?.to_owned())
+                        })?;
+                    } else {
+                        self.standard_value(PyFloat::new(py, x).as_any())?;
+                    }
+                }
+                self.bytes.push(b']');
+                *slot = Some(offset..self.bytes.len());
+            }
+            self.bytes.push(b']');
+            self.bytes.extend_from_slice(suffix);
+        }
+        Ok(())
+    }
+
     fn array(
         &mut self,
         values: impl Iterator<Item = Bound<'py, PyAny>>,
@@ -393,17 +548,22 @@ pub(crate) fn workbench_geometry_json<'py>(
     // coordinates and object IDs already appeared in the mesh. Omitting
     // both optional arrays retains the original pair for older callers.
     let mut encoded = Vec::with_capacity(4);
-    for rows in [triangles, edges]
+    for (index, rows) in [triangles, edges]
         .into_iter()
         .chain(outlines)
         .chain(objects)
+        .enumerate()
     {
         // Object frames share immutable world axes even in a prototype-only reply.
         if encoder.points.is_none() && objects.is_some_and(|items| items.is(rows)) {
             encoder.points = Some(Cache::default());
         }
         encoder.bytes.clear();
-        encoder.array(rows.iter(), 0)?;
+        if index < 2 && !rows.is_exact_instance_of::<PyList>() {
+            encoder.drawing_rows(rows, index == 1)?;
+        } else {
+            encoder.array(rows.iter(), 0)?;
+        }
         encoded.push(PyBytes::new(py, &encoder.bytes));
     }
     PyTuple::new(py, encoded)
