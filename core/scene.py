@@ -450,6 +450,36 @@ class Scene:
             if visible[name]:
                 yield face
 
+    def _visible_mesh_layer(self):
+        """One pass over root geometry. Return a layer or None if hidden.
+
+        A layer is shared only for ordinary faces and edges. Editing an
+        instance changes the layer inherited by untagged entities.
+        """
+        cache = {}
+        check = self.entity_visible
+        default = _layers.DEFAULT_LAYER
+
+        def visible_layer(entity):
+            if type(entity) is Face:
+                attrs = entity.attrs
+                if type(attrs) is not dict:
+                    return _layers.layer_of(entity) if check(entity) else None
+                if attrs and attrs.get("hidden"):
+                    return None
+                name = _layers.layer_of(entity) if attrs else default
+            elif type(entity) is Edge:
+                name = entity.layer or default
+            else:
+                return _layers.layer_of(entity) if check(entity) else None
+            if type(name) is not str:
+                return name if check(entity) else None
+            if name not in cache:
+                cache[name] = check(entity)
+            return name if cache[name] else None
+
+        return visible_layer
+
     def entity_display_state(self, entity) -> tuple[bool, bool]:
         """Visibility and editability of drawn geometry, in one layer lookup.
 

@@ -149,6 +149,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(hlr_layers::stable_layer_rows, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_layers::dxf_layer_rows, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_mesh::drawing_edge_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_batch::drawing_mesh_rows, m)?)?;
     m.add_class::<hlr_batch::HlrPlanBatch>()?;
     m.add_class::<hlr_batch::HlrPart>()?;
     m.add_function(wrap_pyfunction!(touching_boxes, m)?)?;

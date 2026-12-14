@@ -31,6 +31,60 @@ type Drawing<'py> = (
     Bound<'py, PyArray1<i8>>,
 );
 
+type MeshRows<'py> = (
+    Bound<'py, PyArray2<f32>>,
+    Bound<'py, PyArray3<f64>>,
+    Bound<'py, PyArray3<f64>>,
+    Bound<'py, PyArray1<i8>>,
+);
+
+/// Read each first-use vertex once without building a Python list of
+/// coordinate tuples. Keep the vertices alive while assigning their ids.
+#[pyfunction(signature = (vertices, start, end, winding=None))]
+pub(crate) fn drawing_mesh_rows<'py>(
+    py: Python<'py>,
+    vertices: &Bound<'py, pyo3::types::PyList>,
+    start: usize,
+    end: usize,
+    winding: Option<crate::hlr_mesh::MeshWindingRows>,
+) -> PyResult<MeshRows<'py>> {
+    let n = vertices.len();
+    if start > end || end > n || (end - start) % 2 != 0 || (n - end) % 2 != 0 {
+        return Err(PyValueError::new_err("invalid drawing edge ranges"));
+    }
+    let ids: Vec<_> = vertices
+        .iter()
+        .map(|v| v.as_ptr() as usize as i64)
+        .collect();
+    let (first, order) = crate::mesh_plan::first_rows(&ids, None).map_err(PyValueError::new_err)?;
+    let position = pyo3::intern!(py, "position");
+    let tuple = pyo3::intern!(py, "toTuple");
+    let mut xyz = Vec::with_capacity(first.len());
+    for i in first {
+        let p = vertices.get_item(i as usize)?.getattr(position)?;
+        let (x, y, z): (f64, f64, f64) = p.call_method0(tuple)?.extract()?;
+        xyz.push([x, y, z]);
+    }
+    let signs = match winding {
+        Some(rows) => crate::hlr_mesh::mesh_signs(&xyz, &order[..start], &order[end..], rows)?,
+        None => Vec::new(),
+    };
+    let points = order[..start]
+        .iter()
+        .flat_map(|&i| xyz[i as usize].map(|x| x as f32))
+        .collect();
+    let edges = |rows: &[i32]| {
+        let data = rows.iter().flat_map(|&i| xyz[i as usize]).collect();
+        PyArray1::from_vec(py, data).reshape([rows.len() / 2, 2, 3])
+    };
+    Ok((
+        PyArray1::from_vec(py, points).reshape([start, 3])?,
+        edges(&order[start..end])?,
+        edges(&order[end..])?,
+        PyArray1::from_vec(py, signs),
+    ))
+}
+
 fn packed<'a, T: Element, D: numpy::ndarray::Dimension>(
     a: &'a PyReadonlyArray<'_, T, D>,
 ) -> PyResult<&'a [T]> {

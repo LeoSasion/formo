@@ -81,6 +81,55 @@ impl Windings<'_> {
         }
         out
     }
+    fn sign(&self, cache: &mut [Option<HashSet<[i64; 2]>>], edge: [i64; 2],
+            a: usize, b: usize) -> i8 {
+        let mut along = |f: usize| {
+            // Scanning one triangle or quad costs less than constructing
+            // and retaining a hash table for a handful of queries.
+            let first = self.face_offset[f] as usize;
+            if self.face_offset[f + 1] as usize == first + 1 {
+                let ring = self.ring(first);
+                if ring.len() <= 8 {
+                    return ring.iter().zip(ring.iter().cycle().skip(1))
+                        .any(|(&a, &b)| [a, b] == edge);
+                }
+            }
+            cache[f].get_or_insert_with(|| self.directed_edges(f)).contains(&edge)
+        };
+        if along(a) == along(b) { -1 } else { 1 }
+    }
+}
+
+pub(crate) type MeshWindingRows = (Vec<i64>, Vec<i64>, Vec<(i64, i64)>, String);
+
+/// A mesh visitor supplies local face pairs in the order of the soft
+/// edges. A boundary or non-manifold edge has no second winding to test.
+pub(crate) fn mesh_signs(
+    positions: &[[f64; 3]], corners: &[i32], edges: &[i32], rows: MeshWindingRows,
+) -> PyResult<Vec<i8>> {
+    let (rings, faces, pairs, name) = rows;
+    let hypot = Some(crate::hypot_of(&name)?);
+    if !spans(&rings, corners.len()) || !spans(&faces, rings.len() - 1)
+        || faces.windows(2).any(|p| p[0] == p[1])
+        || pairs.len() * 2 != edges.len()
+    {
+        return Err(PyValueError::new_err("invalid mesh winding rows"));
+    }
+    // The caller supplies first-use indices into the positions it owns.
+    let points: Vec<_> = positions.iter().map(|p| p.map(|x| x as f32)).collect();
+    let corners: Vec<_> = corners.iter().copied().map(i64::from).collect();
+    let windings = Windings { points: &points, corners: &corners, ring_offset: &rings,
+        face_offset: &faces, hypot, qt_reverse: None };
+    let mut cache = vec![None; faces.len() - 1];
+    pairs.into_iter().zip(edges.chunks_exact(2)).map(|((a, b), e)| {
+        if a as usize >= cache.len() || (b != -1 && b as usize >= cache.len()) {
+            return Err(PyValueError::new_err("mesh winding face out of range"));
+        }
+        Ok(if b < 0 { 1 } else {
+            windings.sign(&mut cache, [e[0].into(), e[1].into()], a as usize, b as usize)
+        })
+    }).collect()
+
 }
 
 /// Hard and soft edge rows, their first two visible incident faces, and
@@ -151,11 +200,7 @@ pub(crate) fn drawing_edge_rows<'py>(
             let Some(a) = drawable.next() else { continue; };
             let b = drawable.next().unwrap_or(-1);
             let sign = if faces.len() == 2 && b >= 0 {
-                let mut along = |f: i64| {
-                    cached[f as usize].get_or_insert_with(|| windings.directed_edges(f as usize))
-                        .contains(&endpoints[row])
-                };
-                if along(a) == along(b) { -1i8 } else { 1 }
+                windings.sign(&mut cached, endpoints[row], a as usize, b as usize)
             } else {
                 1
             };

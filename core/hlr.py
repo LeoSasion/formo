@@ -107,7 +107,6 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
         getattr(scene, "__dict__", {})["_drawing_world_plans"] = cache
     qt_normals, qt_projection = [], []
     if hypot is None:
-        from PySide6.QtGui import QVector3D
         from core.mesh import Face, Vertex
         from core.triangulate import plane_axes
 
@@ -121,10 +120,40 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
                 qt_projection.append((QVector3D.dotProduct(p, u),
                                       QVector3D.dotProduct(p, v)))
 
-    def eat_mesh(mesh, visible, owner=DEFAULT_LAYER, owners=None):
+    def plain_vertices(mesh):
+        # Plugins can supply vertices with custom equality or vector
+        # conversion. Inspect the references, even outside Mesh.vertices.
+        vertex = _mesh.Vertex
+        for f in mesh.faces:
+            if (type(f) is not _mesh.Face or type(f.attrs) is not dict
+                    or type(f.loop) is not list or type(f.hole_loops) is not list):
+                return False
+            # The drawing drops short holes, but a winding test sees all
+            # source rings. Leave unusual lists to the live visitor.
+            if f.hole_loops and any(type(h) is not list or h is f.loop or len(h) < 3
+                                    for h in f.hole_loops):
+                return False
+            for loop in ((f.loop, *f.hole_loops) if f.hole_loops else (f.loop,)):
+                for v in loop:
+                    if type(v) is not vertex or type(v.position) is not QVector3D:
+                        return False
+        for e in mesh.edges:
+            if (type(e) is not _mesh.Edge or type(e.v0) is not vertex
+                    or type(e.v1) is not vertex or type(e.v0.position) is not QVector3D
+                    or type(e.v1.position) is not QVector3D):
+                return False
+        return True
+
+    def eat_mesh(mesh, visible, owner=DEFAULT_LAYER, owners=None, *, tagged=False):
         points, hard, soft, adjacent, signs = [], [], [], [], []
+        # A listener can move a vertex as we walk. Preserve the original
+        # first-read timing for those calls and other custom sources.
+        indexed = (templates is not None and type(mesh) is _mesh.Mesh
+                   and len(mesh.faces) + len(mesh.edges) >= 128 and plain_vertices(mesh))
         point_offset = ring_starts[-1]
+        first_face = len(face_starts) - 1
         windings = {}
+        pairs = []
         face_rows = {}
         vertex_positions = {}
 
@@ -136,47 +165,90 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
 
         for i, face in enumerate(mesh.faces):
             _progress.tick()
-            if not visible(face):
+            shown = visible(face)
+            if not shown:
                 continue
             face_rows[face] = len(face_starts) - 1
             if layers:
-                own = layer_of(face)
+                own = shown if tagged else layer_of(face)
                 face_l.append(own if own != DEFAULT_LAYER else (
                     owners[i] if owners is not None else owner))
-            rings = (face.loop, *(h for h in face.hole_loops if len(h) >= 3))
+            rings = ((face.loop, *(h for h in face.hole_loops if len(h) >= 3))
+                     if face.hole_loops else (face.loop,))
             if hypot is None:
                 project_face(face.normal(), [[vertex.position for vertex in r]
                                              for r in rings])
             for ring in rings:
-                points.extend(map(position, ring))
+                points.extend(ring if indexed else map(position, ring))
                 ring_starts.append(point_offset + len(points))
             face_starts.append(len(ring_starts) - 1)
         for e in mesh.edges:
-            if getattr(e, "hidden", False) or not visible(e):
+            if getattr(e, "hidden", False) or not (shown := visible(e)):
                 continue
             if layers:
-                own = layer_of(e)
+                own = shown if tagged else layer_of(e)
                 tag = own if own != DEFAULT_LAYER else owner
             if getattr(e, "soft", False):
-                fs = [face_rows[f] for f in e.faces if f in face_rows]
-                if not fs:
-                    continue
-                soft.append((position(e.v0), position(e.v1)))
-                adjacent.append((fs[0], fs[1] if len(fs) > 1 else -1))
-                signs.append(edge_normal_sign(e, windings) if len(fs) > 1 else 1)
+                if indexed and len(e.faces) == 2:
+                    a = face_rows.get(e.faces[0], -1)
+                    b = face_rows.get(e.faces[1], -1)
+                    if a < 0:
+                        if b < 0:
+                            continue
+                        a, b = b, -1
+                else:
+                    fs = [face_rows[f] for f in e.faces if f in face_rows]
+                    if not fs:
+                        continue
+                    a, b = fs[0], fs[1] if len(fs) > 1 else -1
+                row = (a, b)
+                adjacent.append(row)
+                if indexed:
+                    soft.extend((e.v0, e.v1))
+                    if b < 0 or len(e.faces) != 2:
+                        pairs.append((a - first_face, -1))
+                    else:
+                        pairs.append((a - first_face, b - first_face) if first_face else row)
+                else:
+                    soft.append((position(e.v0), position(e.v1)))
+                    signs.append(edge_normal_sign(e, windings) if b >= 0 else 1)
                 if layers:
                     soft_l.append(tag)
             else:
-                hard.append((position(e.v0), position(e.v1)))
+                if indexed:
+                    hard.extend((e.v0, e.v1))
+                else:
+                    hard.append((position(e.v0), position(e.v1)))
                 if layers:
                     hard_l.append(tag)
 
-        point_parts.append(np.fromiter(chain.from_iterable(points), np.float32,
-                                       count=3 * len(points)).reshape(-1, 3))
-        for target, edges in ((hard_parts, hard), (soft_parts, soft)):
-            scalars = chain.from_iterable(chain.from_iterable(edges))
-            target.append(np.fromiter(scalars, np.float64,
-                                      count=6 * len(edges)).reshape(-1, 2, 3))
+        if indexed:
+            # Number by first appearance, including detached face vertices
+            # and loose wires. Keep face corners single and edges double.
+            start = len(points)
+            end = start + len(hard)
+            points.extend(hard)
+            points.extend(soft)
+            winding = None
+            if pairs:
+                first_ring = face_starts[first_face]
+                if first_face:
+                    winding = ([i - point_offset for i in ring_starts[first_ring:]],
+                               [i - first_ring for i in face_starts[first_face:]], pairs, hypot)
+                else:
+                    winding = (ring_starts, face_starts, pairs, hypot)
+            corners, lines, curves, signs = require().drawing_mesh_rows(
+                points, start, end, winding)
+            point_parts.append(corners)
+            hard_parts.append(lines)
+            soft_parts.append(curves)
+        else:
+            point_parts.append(np.fromiter(chain.from_iterable(points), np.float32,
+                                           count=3 * len(points)).reshape(-1, 3))
+            for target, edges in ((hard_parts, hard), (soft_parts, soft)):
+                scalars = chain.from_iterable(chain.from_iterable(edges))
+                target.append(np.fromiter(scalars, np.float64,
+                                          count=6 * len(edges)).reshape(-1, 2, 3))
         adjacent_parts.append(np.asarray(adjacent, dtype=np.int64).reshape(-1, 2))
         sign_parts.append(np.asarray(signs, dtype=np.int8))
 
@@ -279,12 +351,15 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
                 hard_l.extend([owner] * len(hard_rows))
                 soft_l.extend([owner] * len(soft_rows))
 
-    from PySide6.QtGui import QMatrix4x4
+    from PySide6.QtGui import QMatrix4x4, QVector3D
     from core.scene import default_visibility
     # Both progress and custom visibility hooks may edit a prototype.
     templates = ({} if hypot is not None and _progress._report is None
                  and default_visibility(scene) else None)
-    eat_mesh(scene.loose_mesh, visible=scene.entity_visible)
+    if templates is not None and not scene._edit_stack:
+        eat_mesh(scene.loose_mesh, visible=scene._visible_mesh_layer(), tagged=True)
+    else:
+        eat_mesh(scene.loose_mesh, visible=scene.entity_visible)
     for group in scene.groups:
         if not scene.entity_visible(group) or getattr(group, "billboard", False):
             continue
