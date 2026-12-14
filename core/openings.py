@@ -524,10 +524,16 @@ def _refined(mesh, points) -> list:
 
 def _add_face(scene, points, paint: Optional[dict]):
     from core.edits import build_add_edges
-    from core.history import AddFaceCommand
+    from core.history import AddFaceCommand, SnapshotCompound
     face_cmd = AddFaceCommand([QVector3D(p) for p in points], auto=False)
-    build_add_edges(scene, _segments(points), detect_faces=False,
-                    extra=[face_cmd]).do(scene)
+    plan = build_add_edges(scene, _segments(points), detect_faces=False, extra=[face_cmd])
+    if type(plan) is SnapshotCompound:
+        # _Edits owns rollback and redo for the complete opening. Each
+        # reveal still runs its own heal and curve split in the same order.
+        plan._apply_plan(scene)
+        scene.version += 1
+    else:
+        plan.do(scene)
     face = getattr(face_cmd, "face", None)
     if face is None:
         face = _exact_face(scene.mesh, points)

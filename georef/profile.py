@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 
 from PySide6.QtGui import QVector3D
 
+from core._native import native
+
 
 @dataclass
 class ProfileSample:
@@ -111,13 +113,39 @@ def point_at_station(pts: list[QVector3D], s: float) -> tuple[float, float]:
     for a, b in zip(pts, pts[1:]):
         seg = math.hypot(b.x() - a.x(), b.y() - a.y())
         if acc + seg >= s:
-            t = (s - acc) / seg if seg > 1e-12 else 0.0
-            return a.x() + (b.x() - a.x()) * t, a.y() + (b.y() - a.y()) * t
+            offset = s - acc if seg > 1e-12 else 0.0
+            return native.profile_point((a.x(), a.y()), (b.x(), b.y()), seg, offset)
         acc += seg
     return pts[-1].x(), pts[-1].y()
 
 
 # ---- The action ----------------------------------------------------------------
+
+def sample_survey_profile(pts, sampler, spacing=None):
+    """Sample an already loaded survey whose local route stays fixed."""
+    xy = [p.toTuple()[:2] for p in pts]
+    lengths = [math.hypot(u - x, v - y) for (x, y), (u, v) in zip(xy, xy[1:])]
+    total = 0.
+    for segment in lengths:
+        total += segment
+    return _sample_profile(pts, sampler, spacing, total, (xy, lengths))
+
+
+def _profile_samples(pts, sampler, plan, length, spacing, count):
+    if plan is not None:
+        xy, lengths = plan
+        for start in range(0, count, 1024):
+            stations = [min(length, i * spacing) for i in range(start, min(start + 1024, count))]
+            positions = native.profile_stations(xy, lengths, stations)
+            elevations = sampler._profile_elevations(positions)
+            yield from zip(stations, positions, elevations)
+    else:
+        # Other samplers may mutate the trace as tiles arrive.
+        for i in range(count):
+            s = min(length, i * spacing)
+            x, y = point_at_station(pts, s)
+            yield s, (x, y), sampler.elevation_at_local(QVector3D(x, y, 0.0))
+
 
 def sample_profile(polyline: list[QVector3D], sampler,
                    spacing: float | None = None) -> Profile:
@@ -129,10 +157,11 @@ def sample_profile(polyline: list[QVector3D], sampler,
     not-yet-loaded tiles come back ``None`` (``complete=False``).
     """
     pts = list(polyline)
-    if len(pts) < 2:
-        return Profile([], 0.0, True)
-    length = polyline_length(pts)
-    if length <= 1e-9:
+    return _sample_profile(pts, sampler, spacing, polyline_length(pts), None)
+
+
+def _sample_profile(pts, sampler, spacing, length, plan):
+    if len(pts) < 2 or length <= 1e-9:
         return Profile([], 0.0, True)
     if spacing is None:
         spacing = max(length / 256.0, 1.0)
@@ -147,10 +176,7 @@ def sample_profile(polyline: list[QVector3D], sampler,
     sampler.ensure_area(min(lats), min(lons), max(lats), max(lons))
 
     samples, complete = [], True
-    for i in range(n + 1):
-        s = min(length, i * spacing)
-        x, y = point_at_station(pts, s)
-        elev = sampler.elevation_at_local(QVector3D(x, y, 0.0))
+    for s, (x, y), elev in _profile_samples(pts, sampler, plan, length, spacing, n + 1):
         if elev is None:
             complete = False
         samples.append(ProfileSample(s, x, y, elev))

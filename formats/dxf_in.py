@@ -237,8 +237,6 @@ def _entity_segments(e, sagitta: float):
     """``(runs, curved)``: connected point runs for a linework entity, or
     ``(None, False)`` for kinds this function does not translate."""
     kind = e.dxftype()
-    if kind == "LINE":
-        return [[e.dxf.start, e.dxf.end]], False
     if kind in ("LWPOLYLINE", "POLYLINE") or kind in _CURVED:
         from ezdxf import path as _path
 
@@ -322,13 +320,24 @@ def _entity_face(e):
 class _Bucket:
     """Linework + faces collected for one destination mesh."""
 
-    __slots__ = ("runs", "faces", "meshes", "points")
+    __slots__ = ("runs", "faces", "meshes", "points", "_measured")
 
     def __init__(self) -> None:
         self.runs: list = []                # (point_run, curved)
         self.faces: list = []               # point loops
         self.meshes: list = []              # one list of point loops per mesh entity
         self.points: list = []              # POINT locations (guide points)
+        self._measured = None
+
+    def measure_runs(self, scale):
+        """Called after collection, for a single load at one drawing scale."""
+        if self._measured is None:
+            from core._native import require
+
+            self._measured = require().survey_runs(
+                [(p.x, p.y, p.z) for run, _ in self.runs for p in run],
+                [len(run) for run, _ in self.runs], scale)
+        return self._measured
 
 
 def _scan(space, sagitta, skipped, counter, per_layer, depth=0):
@@ -350,7 +359,7 @@ def _scan(space, sagitta, skipped, counter, per_layer, depth=0):
             for child, sub in _iter_flat([e], depth):
                 _bucket_one(child, sub, sagitta, skipped, counter, per_layer)
             continue
-        _bucket_one(e, layer, sagitta, skipped, counter, per_layer)
+        _bucket_one(e, layer, sagitta, skipped, counter, per_layer, kind)
     return placements
 
 
@@ -388,26 +397,39 @@ def _expand_assemblies(doc, placements, depth: int = 0) -> list:
     return out
 
 
-def _bucket_one(e, layer, sagitta, skipped, counter, per_layer) -> None:
-    kind = e.dxftype()
+def _layer_bucket(per_layer, layer):
+    # setdefault(layer, _Bucket()) constructs four discarded lists on each hit.
+    bucket = per_layer.get(layer)
+    if bucket is None:
+        bucket = per_layer[layer] = _Bucket()
+    return bucket
+
+
+def _bucket_one(e, layer, sagitta, skipped, counter, per_layer, kind=None) -> None:
+    if kind is None:
+        kind = e.dxftype()
+    if kind == "LINE":
+        _layer_bucket(per_layer, layer).runs.append(((e.dxf.start, e.dxf.end), False))
+        counter[0] += 1
+        return
     if kind == "POINT":
         try:
             loc = e.dxf.location
         except Exception:
             return
         counter[0] += 1
-        per_layer.setdefault(layer, _Bucket()).points.append(loc)
+        _layer_bucket(per_layer, layer).points.append(loc)
         return
     loops = _mesh_faces(e)
     if loops is not None:
         if loops:
             counter[0] += 1
-            per_layer.setdefault(layer, _Bucket()).meshes.append(loops)
+            _layer_bucket(per_layer, layer).meshes.append(loops)
         return
     loop = _entity_face(e)
     if loop is not None:
         counter[0] += 1
-        per_layer.setdefault(layer, _Bucket()).faces.append(loop)
+        _layer_bucket(per_layer, layer).faces.append(loop)
         return
     runs, curved = _entity_segments(e, sagitta)
     if runs is None:
@@ -417,7 +439,7 @@ def _bucket_one(e, layer, sagitta, skipped, counter, per_layer) -> None:
     if not runs:
         return
     counter[0] += 1
-    bucket = per_layer.setdefault(layer, _Bucket())
+    bucket = _layer_bucket(per_layer, layer)
     bucket.runs.extend((run, curved) for run in runs)
 
 
@@ -425,55 +447,58 @@ def _build_mesh(bucket: _Bucket, scale: float, offset) -> "Mesh":
     """One welded Mesh from a bucket, in metres, recentred by ``offset``.
     Faces stitch + coplanar-merge afterwards, the OBJ importer's closing
     move, so triangulated CAD comes back as clean polygons."""
-    import numpy as np
-
     from core.mesh import Mesh
 
     mesh = Mesh()
-    pts: list[tuple] = []
-    ia: list[int] = []
-    ib: list[int] = []
-    flags: list[tuple] = []
-    for run, curved in bucket.runs:
-        curve_id = Mesh.next_curve_id() if curved and len(run) > 2 else None
-        base = len(pts)
-        for p in run:
-            pts.append((p.x * scale - offset[0],
-                        p.y * scale - offset[1],
-                        p.z * scale - offset[2]))
-        for k in range(len(run) - 1):
-            ia.append(base + k)
-            ib.append(base + k + 1)
-            flags.append((False, curve_id, None))
-    if pts:
-        vobjs, ids = mesh.bulk_weld(np.array(pts, dtype=np.float64))
-        mesh.add_edges_welded(vobjs, np.asarray(ids)[ia],
-                              np.asarray(ids)[ib], flags=flags)
+    if bucket.runs:
+        positions, starts, _, _ = bucket.measure_runs(scale)
+        flags = None
+        if any(curved for _, curved in bucket.runs):
+            flags = []
+            for run, curved in bucket.runs:
+                curve_id = Mesh.next_curve_id() if curved and len(run) > 2 else None
+                flags.extend([(False, curve_id, None)] * (len(run) - 1))
+        vobjs, ids = mesh.bulk_weld(positions - offset)
+        # Every translated run has at least two points. Exactly one
+        # segment per run means the welded ids already form endpoint pairs.
+        if len(starts) == len(bucket.runs):
+            mesh.add_edges_welded(vobjs, ids[::2], ids[1::2], flags=flags)
+        else:
+            mesh.add_edges_welded(vobjs, ids[starts], ids[starts + 1], flags=flags)
     if bucket.meshes:
         _add_mesh_entities(mesh, bucket.meshes, scale, offset)
     if bucket.faces:
-        from core.history import run_stitch
-        from core.topology import _key
-
-        added = []
-        seed = set()
-        for loop in bucket.faces:
-            corners = [QVector3D(p.x * scale - offset[0],
-                                 p.y * scale - offset[1],
-                                 p.z * scale - offset[2]) for p in loop]
-            try:
-                f = mesh.add_face(corners)
-            except Exception:
-                continue                    # degenerate sliver: only itself
-            if f is not None:
-                added.append(f)
-                seed.update(_key(c) for c in corners)
-        if added:
-            try:
-                run_stitch(mesh, seed, set(added), coplanar_merge=True)
-            except Exception:
-                pass                        # merge is a nicety, never fatal
+        _stitch_loops(mesh, bucket.faces, scale, offset)
     return mesh
+
+
+def _stitch_loops(mesh, loops, scale, offset):
+    """Build this part in source order and seed only its accepted faces."""
+    from core.history import run_stitch
+    from core._native import require
+
+    points = [(p.x * scale - offset[0], p.y * scale - offset[1],
+               p.z * scale - offset[2]) for loop in loops for p in loop]
+    before = len(mesh.faces)
+    sizes = [len(loop) for loop in loops]
+    if not mesh.add_ordered_faces(points, sizes, [1] * len(loops), None):
+        # Irregular input can register the start of an invalid face.
+        # Use the importer's normal record recovery and seed valid rows only.
+        from math import isfinite
+
+        it = iter(points)
+        rings = [[QVector3D(*next(it)) for _ in range(n)] for n in sizes]
+        mesh.add_regions(lambda: ((ring, (), None, ()) for ring in rings))
+        points = [p.toTuple() for ring in rings if all(
+            isfinite(c) for corner in ring for c in corner.toTuple()) for p in ring]
+    added = mesh.faces[before:]
+    if not added:
+        return
+    seed = set(require().fusion_keys(points))
+    try:
+        run_stitch(mesh, seed, set(added), coplanar_merge=True)
+    except Exception:
+        pass                        # keep unmerged geometry
 
 
 def _add_mesh_entities(mesh, entities, scale: float, offset) -> None:
@@ -486,31 +511,13 @@ def _add_mesh_entities(mesh, entities, scale: float, offset) -> None:
     destination mesh is quadratic in the number of faces — minutes, or a
     crash, on a real stair — while each part alone takes milliseconds. It is
     also the right scope: two parts that touch never fuse their faces."""
-    from core.history import run_stitch
     from core.mesh import Mesh
     from core.topology import _key
 
     kept = set()
     for loops in entities:
         part = Mesh()
-        added, seed = [], set()
-        for loop in loops:
-            corners = [QVector3D(p.x * scale - offset[0],
-                                 p.y * scale - offset[1],
-                                 p.z * scale - offset[2]) for p in loop]
-            try:
-                f = part.add_face(corners)
-            except Exception:
-                continue                    # degenerate sliver: only itself
-            if f is not None:
-                added.append(f)
-                seed.update(_key(c) for c in corners)
-        if not added:
-            continue
-        try:
-            run_stitch(part, seed, set(added), coplanar_merge=True)
-        except Exception:
-            pass                            # merge is a nicety, never fatal
+        _stitch_loops(part, loops, scale, offset)
         for f in part.faces:
             # Two parts flush against each other, or one part written twice,
             # bring the same face: one stays, as the layer-wide stitch left
@@ -626,9 +633,13 @@ def _load_dxf_inner(scene, path, progress=None, scale: float = 1.0,
                 hi[i] = c
 
     for bucket in per_layer.values():
-        for run, _c in bucket.runs:
-            for p in run:
-                absorb(p.x * scale, p.y * scale, p.z * scale)
+        if bucket.runs:
+            _, _, low, high = bucket.measure_runs(scale)
+            for i in range(3):
+                if low[i] < lo[i]:
+                    lo[i] = low[i]
+                if high[i] > hi[i]:
+                    hi[i] = high[i]
         for loop in bucket.faces + [l for m in bucket.meshes for l in m]:
             for p in loop:
                 absorb(p.x * scale, p.y * scale, p.z * scale)

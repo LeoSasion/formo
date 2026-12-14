@@ -8,6 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QSize, Qt
 from PySide6.QtGui import QImageReader
 
+from core._native import native
 from core.history import (CompoundCommand, EditTexturedMaterialCommand,
                           RestampMaterialCommand, SetEdgeMaterialCommand,
                           SetFaceColorCommand, SetFaceMaterialTagCommand,
@@ -32,7 +33,9 @@ def _rgba(material):
     tint = (material.texture or {}).get("tint")
     color = tint or material.color or DEFAULT_FACE_COLOR
     opacity = material.opacity if material.opacity is not None else 1
-    return [round(255 * max(0, min(1, v))) for v in (*color[:3], opacity)]
+    if type(color) is tuple and len(color) == 3:
+        return native.swatch_bytes(color + (opacity,))
+    return native.swatch_bytes((*color[:3], opacity))
 
 
 @lru_cache(maxsize=1)
@@ -75,13 +78,22 @@ class MaterialAssets:
 
     def __init__(self):
         self._textures = {}
+        self._texture_ids = {}
         self._uploaded_aspects = {}
 
     def register(self, texture):
         if not texture or not (path := texture.get("path")):
             return None
+        # The registry owns the first texture per identifier for the
+        # document's lifetime. Reusing its key does not copy the asset.
+        if type(path) is str:
+            ident = self._texture_ids.get(path)
+            if ident is not None:
+                return ident
         ident = _opaque_id("texture", path)
         self._textures.setdefault(ident, texture)
+        if type(path) is str:
+            self._texture_ids[path] = ident
         return ident
 
     def row(self, material):
@@ -144,16 +156,19 @@ def _check_color(value):
 
 
 def _paint_commands(targets, groups, material, *, register=False):
-    faces = [obj for obj in targets if isinstance(obj, Face)]
+    # The four face properties use exactly the same immutable selection.
+    faces = tuple(obj for obj in targets if isinstance(obj, Face))
     edges = [obj for obj in targets if isinstance(obj, Edge)]
     attrs = material.face_attrs()
     commands = []
     if faces or register:
         commands.append(SetFaceMaterialTagCommand(faces, material.name, material if register else None))
     if faces:
+        # All three stamps have identical targets and change no topology.
+        # Color invalidates them once, on both application and undo.
         commands.extend([SetFaceColorCommand(faces, material.color),
-                         SetFaceTextureCommand(faces, material.texture),
-                         SetFaceOpacityCommand(faces, material.opacity)])
+                         SetFaceTextureCommand(faces, material.texture, _with_color=True),
+                         SetFaceOpacityCommand(faces, material.opacity, _with_color=True)])
     for group in groups:
         commands.append(SetGroupMaterialCommand(group, attrs))
     if edges:

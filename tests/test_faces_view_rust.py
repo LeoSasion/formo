@@ -22,11 +22,9 @@ from core.camera import OrbitCamera
 from core.group import Group
 from core.mesh import Mesh
 from core.scene import Scene
+from tests import vista_reference as reference
 
-native = _native.available()
-pytestmark = pytest.mark.skipif(
-    native is None or not hasattr(native, "faces_view"),
-    reason="Rust engine without faces_view")
+native = _native.require()
 
 
 def _box(mesh, x0, y0, z0, s=1.0):
@@ -92,8 +90,8 @@ def _same_rings(a, b, tol):
 def _compare(scene, cam, sp=None):
     proj = (VC._Perspective(cam) if cam.perspective else VC._Parallel(cam))
     items = list(VC._faces_of(scene))
-    py = VC._face_geometry_py(items, cam, proj, sp)
-    rust = VC._face_geometry_native(items, cam, proj, sp, native)
+    py = reference._face_geometry_py(items, cam, proj, sp)
+    rust = reference.unpack(VC._face_geometry_native(items, cam, proj, sp, native))
     assert len(py) == len(rust) == len(items)
     kept = 0
     for gp, gr in zip(py, rust):
@@ -165,14 +163,14 @@ def test_a_face_the_camera_cannot_draw_still_casts():
     scene.version += 1
     proj = VC._Perspective(cam)
     items = list(VC._faces_of(scene))
-    py = VC._face_geometry_py(items, cam, proj, None)
-    rust = VC._face_geometry_native(items, cam, proj, None, native)
+    py = reference._face_geometry_py(items, cam, proj, None)
+    rust = reference.unpack(VC._face_geometry_native(items, cam, proj, None, native))
     assert py[0] is not None and py[0][5] is None
     assert rust[0] is not None and rust[0][5] is None
     _same_rings(py[0][0], rust[0][0], 1e-9)
 
 
-def test_view_faces_goes_through_the_engine_when_it_is_on(monkeypatch):
+def test_view_faces_uses_the_required_engine(monkeypatch):
     scene = _scene()
     cam = _camera(scene, False)
     called = []
@@ -185,11 +183,14 @@ def test_view_faces_goes_through_the_engine_when_it_is_on(monkeypatch):
     monkeypatch.setattr(VC, "_face_geometry_native", spy)
     # The visible-parts pass pinned to one engine: only the geometry
     # changes between the two runs.
-    monkeypatch.setattr(VC, "_visible_parts", VC._visible_parts_py)
-    monkeypatch.setattr(_native, "native", native)
+    monkeypatch.setattr(VC, "_visible_parts", reference.clip_by_reference)
     on = VC.view_faces(scene, cam)
     assert called and called[0] == 20
-    monkeypatch.setattr(_native, "native", None)
+    with monkeypatch.context() as patch:
+        patch.setattr(_native, "_module", None)
+        with pytest.raises(ImportError, match="formo_core"):
+            VC.view_faces(scene, cam)
+    monkeypatch.setattr(VC, "_face_geometry", reference.compact_geometry)
     off = VC.view_faces(scene, cam)
     assert len(called) == 1
     # The placement's map is Qt's, in single precision: between two faces
@@ -205,3 +206,32 @@ def test_view_faces_goes_through_the_engine_when_it_is_on(monkeypatch):
     assert [net(f) for f in on_] == pytest.approx([net(f) for f in off_],
                                                   abs=1e-6)
     assert len(on_) >= 10
+
+
+@pytest.mark.parametrize("perspective", [False, True])
+def test_occlusion_reuses_projected_coordinates(monkeypatch, perspective):
+    scene = _scene()
+    cam = _camera(scene, perspective)
+    project, clip = native.faces_view, native.visible_parts
+    observed = []
+
+    def record(*args):
+        data = project(*args)
+        observed.append(data)
+        return data
+
+    def compare(xy, rings, faces, planes, *args):
+        data, = observed
+        kept, _, _, near, _, _, _, _, pc, _, pro, pfo = data
+        mask = kept == 2
+        assert xy is pc
+        assert rings is pro
+        np.testing.assert_array_equal(faces[1:], pfo[1:][mask])
+        np.testing.assert_array_equal(planes, near[mask])
+        observed.clear()
+        return clip(xy, rings, faces, planes, *args)
+
+    monkeypatch.setattr(native, "faces_view", record)
+    monkeypatch.setattr(native, "visible_parts", compare)
+    assert VC.view_faces(scene, cam)
+    assert observed == []

@@ -26,12 +26,10 @@ when a DXF/DWG is imported with that option on.
 """
 from __future__ import annotations
 
-import math
-from bisect import bisect_left, bisect_right
-
 from PySide6.QtGui import QVector3D
 
-from core.arrangement import coplanar_plane, planar_rebuild
+from core import _native
+from core.arrangement import coplanar_plane, planar_arrangement
 from core.edits import face_up_or_toward
 from core.mesh import Edge, turn_face_over
 
@@ -115,33 +113,19 @@ def _onto_plane(mesh, edges, origin, normal) -> None:
 
 
 class _Sorted:
-    """The loop corners sorted along each axis: the ones inside an edge's
-    box are found by bisecting along the axis that leaves fewest of them
-    (a line of a plan runs along one axis), not by walking them all — a
-    big imported plan has thousands."""
+    """One ordered corner index for the original edges and later sub-edges."""
 
     def __init__(self, points) -> None:
-        pts = [(p.x(), p.y(), p.z(), p) for p in points]
-        self._by = []
-        for axis in range(3):
-            ordered = sorted(pts, key=lambda t: t[axis])
-            self._by.append(([t[axis] for t in ordered], ordered))
+        self.points = list(points)
+        self.index = _native.require().JunctionIndex.from_corners(
+            [p.toTuple() for p in self.points], _WELD)
 
-    def inside(self, lo, hi):
-        # The axis that leaves the fewest corners to look at — not the one
-        # where the box is thinnest: on a flat plan that is always the
-        # height, where every corner of the plan is "inside".
-        best = None
-        for axis in range(3):
-            keys, ordered = self._by[axis]
-            i = bisect_left(keys, lo[axis] - _WELD)
-            j = bisect_right(keys, hi[axis] + _WELD)
-            if best is None or j - i < best[1] - best[0]:
-                best = (i, j, ordered)
-        i, j, ordered = best
-        for t in ordered[i:j]:
-            if all(lo[k] - _WELD <= t[k] <= hi[k] + _WELD for k in range(3)):
-                yield t[3]
+    def _query(self, a, b, omit_endpoints):
+        return self.index.corners(a, b, omit_endpoints=omit_endpoints)
+
+    def inside(self, a, b, *, omit_endpoints=False):
+        _, rows = self._query(a, b, omit_endpoints)
+        return [self.points[i] for i in rows]
 
 
 def _split_at(mesh, edges, points) -> None:
@@ -153,13 +137,16 @@ def _split_at(mesh, edges, points) -> None:
     while work:
         e = work.pop()
         a, b = e.a, e.b
+        # Most plan edges only touch their own endpoints. Skip those exact
+        # matches at the index. Keep all near misses for the Qt tests below.
+        candidates = index.inside(a.toTuple(), b.toTuple(), omit_endpoints=True)
+        if not candidates:
+            continue
         ab = b - a
         l2 = QVector3D.dotProduct(ab, ab)
         if l2 < 1e-18:
             continue
-        lo = (min(a.x(), b.x()), min(a.y(), b.y()), min(a.z(), b.z()))
-        hi = (max(a.x(), b.x()), max(a.y(), b.y()), max(a.z(), b.z()))
-        for p in index.inside(lo, hi):
+        for p in candidates:
             t = QVector3D.dotProduct(p - a, ab) / l2
             if t <= 0.0 or t >= 1.0:
                 continue
@@ -173,36 +160,26 @@ def _split_at(mesh, edges, points) -> None:
             break
 
 
-def _cell(p) -> tuple:
-    return (math.floor(p.x() / PLANE_TOL), math.floor(p.y() / PLANE_TOL),
-            math.floor(p.z() / PLANE_TOL))
-
-
-def _vertex_grid(vertices) -> dict:
-    """The vertices filed by cells of ``PLANE_TOL``, for
-    :func:`_snap_to_vertices`."""
-    grid: dict = {}
-    for v in vertices:
-        grid.setdefault(_cell(v.position), []).append(v)
-    return grid
-
-
-def _snap_to_vertices(loop, grid):
-    """Each corner of ``loop`` on the existing vertex it stands for (the
-    arrangement hands back fresh, rounded points)."""
-    out = []
-    for p in loop:
-        best, dist = None, PLANE_TOL
-        cx, cy, cz = _cell(p)
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for dz in (-1, 0, 1):
-                    for v in grid.get((cx + dx, cy + dy, cz + dz), ()):
-                        d = (v.position - p).length()
-                        if d <= dist:
-                            best, dist = v, d
-        out.append(QVector3D(best.position) if best is not None else p)
-    return out
+def _snap_to_vertices(regions, edges):
+    """Snap fresh projected corners to the closest existing vertex in a plane."""
+    positions = [v.position for v in {id(v): v for e in edges
+                                     for v in (e.v0, e.v1)}.values()]
+    rings = [ring for outer, holes in regions for ring in (outer, *holes)]
+    corners = [p.toTuple() for ring in rings for p in ring]
+    updates = _native.require().plane_corner_updates(
+        [p.toTuple() for p in positions], corners, PLANE_TOL,
+        _native.qt_hypot(calibrate=len(corners) >= 16_384), qt_vector=QVector3D)
+    # Each projected position already has its own QVector3D. Only replace
+    # the ones that changed. Row numbers traverse the rings in input order.
+    if updates:
+        order = iter(rings)
+        ring = next(order)
+        start = 0
+        for row, vertex in updates:
+            while row >= start + len(ring):
+                start += len(ring)
+                ring = next(order)
+            ring[row - start] = QVector3D(positions[vertex])
 
 
 def _ring_key(points) -> frozenset:
@@ -263,6 +240,12 @@ def _neighbours(mesh, face) -> bool:
     return False
 
 
+def _regions(edges, origin, normal):
+    # Projection reads the endpoints synchronously. Every output position
+    # is a new vector, and the tracer only emits rings of at least 3 points.
+    return planar_arrangement(((e.a, e.b) for e in edges), origin, normal)
+
+
 def plan(edges):
     """``[(outer, holes), …]`` — the loops ``edges`` close,
     without touching the mesh. Raises :class:`MakeFacesError` with the
@@ -273,11 +256,7 @@ def plan(edges):
     clusters = _clusters_or_raise(edges)
     found = []
     for cl_edges, origin, normal in clusters:
-        segments = [(QVector3D(e.a), QVector3D(e.b)) for e in cl_edges]
-        _, regions = planar_rebuild(segments, origin, normal)
-        for outer, holes in regions:
-            if len(outer) >= 3:
-                found.append((outer, [h for h in holes if len(h) >= 3]))
+        found.extend(_regions(cl_edges, origin, normal))
     if not found:
         raise MakeFacesError(
             "The selected edges close no loop.")
@@ -359,17 +338,10 @@ def _make_in(mesh, clusters, eye) -> dict:
         _onto_plane(mesh, cl_edges, origin, normal)
         live = set(map(id, mesh.edges))
         cl_edges = [e for e in cl_edges if id(e) in live]
-        segments = [(QVector3D(e.a), QVector3D(e.b)) for e in cl_edges]
-        _, regions = planar_rebuild(segments, origin, normal)
-        regions = [(o, [h for h in (hs or []) if len(h) >= 3])
-                   for o, hs in regions if len(o) >= 3]
+        regions = _regions(cl_edges, origin, normal)
         if not regions:
             continue
-        grid = _vertex_grid({id(v): v for e in cl_edges
-                             for v in (e.v0, e.v1)}.values())
-        regions = [(_snap_to_vertices(o, grid),
-                    [_snap_to_vertices(h, grid) for h in hs])
-                   for o, hs in regions]
+        _snap_to_vertices(regions, cl_edges)
         corners = list({_ring_key([p]): p for o, hs in regions
                         for ring in (o, *hs) for p in ring}.values())
         _split_at(mesh, cl_edges, corners)

@@ -137,7 +137,10 @@ def test_headless_worker_runs_strict_packages_and_preserves_previous_file_on_fai
     from scripts.workbench_sheets import _worker_options
     command = [sys.executable, "-m", "scripts.workbench_delivery", str(source), str(target),
                str(Path(validator).resolve()), source.name, "en"]
-    result = subprocess.run(command, **_worker_options(False), timeout=120)
+    # Capture the worker's error stream in the same log as normal output,
+    # as the desktop delivery job does when a quality check blocks export.
+    options = dict(_worker_options(False), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+    result = subprocess.run(command, **options)
     assert result.returncode == 0, result.stdout.decode(errors="replace")
     with zipfile.ZipFile(target) as archive:
         names = archive.namelist()
@@ -150,6 +153,6 @@ def test_headless_worker_runs_strict_packages_and_preserves_previous_file_on_fai
     igz.load_into(scene, source)
     scene.ifc_project["description"] = "New revision"
     igz.save_scene(scene, source)
-    result = subprocess.run(command, **_worker_options(False), timeout=120)
+    result = subprocess.run(command, **options)
     assert result.returncode == 1 and b"Delivery blocked" in result.stdout
     assert target.read_bytes() == previous

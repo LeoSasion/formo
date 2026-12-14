@@ -15,9 +15,10 @@ from __future__ import annotations
 
 import random
 
+import pytest
 from PySide6.QtGui import QVector3D
 
-from core import arrangement, make_faces
+from core import _native, arrangement, make_faces
 from core.arrangement import (_area_floor, _interior_point,
                               _point_in_polygon, _signed_area)
 from core.mesh import Mesh
@@ -143,6 +144,48 @@ def test_corners_inside_a_box_are_the_ones_a_plain_walk_finds():
         assert {id(p) for p in index.inside(lo, hi)} == want
 
 
+def test_plan_returns_writable_positions_independent_from_shared_endpoints():
+    mesh = Mesh()
+    for x in (0, 1):
+        ring = [QVector3D(a, b, 0) for a, b in _rect(x, 0, x + 1, 1)]
+        for a, b in zip(ring, ring[1:] + ring[:1]):
+            mesh.add_edge(a, b)
+    before = mesh.capture_state()
+    regions = make_faces.plan(mesh.edges)
+    pts = [p for outer, holes in regions for p in outer]
+    assert len({id(p) for p in pts}) == 8
+    for p in pts:
+        p.setZ(17.)
+    assert mesh.capture_state() == before
+
+
+def test_corner_index_breaks_axis_ties_stably_and_skips_only_exact_endpoints():
+    # The first eligible corner is the point that splits the current edge.
+    # Even coincident entries must retain their individual identities.
+    pts = [QVector3D(x, y, 0.) for x, y in
+           [(0., 2.), (-0., 1.), (0., 1.), (0., 1.00005), (0., 1.5)]]
+    index = make_faces._Sorted(pts)
+    a, b = pts[0].toTuple(), pts[1].toTuple()
+    assert list(map(id, index.inside(a, b))) == list(map(id, pts))
+    assert index.index.corners(b, a, omit_endpoints=True) == (5, [3, 4])
+
+
+def test_corner_boxes_include_the_exact_tolerance_and_reject_nonfinite_rows():
+    native = _native.require()
+    a = (0., 0., 0.)
+    tol = make_faces._WELD
+    rows = [(0., t, 0.) for t in (tol, -tol, 1.00000001 * tol)]
+    index = native.JunctionIndex.from_corners(rows, tol)
+    assert index.corners(a, a) == (2, [1, 0])
+    with pytest.raises(ValueError, match="Non-finite corner"):
+        native.JunctionIndex.from_corners([(float("nan"), 0., 0.)], tol)
+    with pytest.raises(ValueError, match="Non-finite edge"):
+        index.corners(a, (float("inf"), 0., 0.))
+    for bad in (-1., float("nan")):
+        with pytest.raises(ValueError, match="tolerance"):
+            native.JunctionIndex.from_corners(rows, bad)
+
+
 def test_a_flat_plan_does_not_walk_every_corner_for_each_edge(monkeypatch):
     """On a plan every corner has the edge's height, and for an edge that
     runs askew the height is where its box is thinnest: the search goes
@@ -157,20 +200,16 @@ def test_a_flat_plan_does_not_walk_every_corner_for_each_edge(monkeypatch):
                 mesh.add_edge(a, b)
     looked = []
 
-    class Counted(list):
-        def __getitem__(self, key):
-            got = list.__getitem__(self, key)
-            if isinstance(key, slice):
-                looked.append(len(got))
-            return got
+    # The index now reports the actual length of the visited axis interval.
+    # Count inspected rows, not just the points accepted by the box filter.
+    real = make_faces._Sorted._query
 
-    real = make_faces._Sorted.__init__
+    def query(self, *args, **kwargs):
+        count, rows = real(self, *args, **kwargs)
+        looked.append(count)
+        return count, rows
 
-    def init(self, points):
-        real(self, points)
-        self._by = [(keys, Counted(ordered)) for keys, ordered in self._by]
-
-    monkeypatch.setattr(make_faces._Sorted, "__init__", init)
+    monkeypatch.setattr(make_faces._Sorted, "_query", query)
     assert make_faces.faces_from_linework(mesh) == 400
     edges, corners = 1600, 1600
     # Each edge looks at the corners of its own row or column of diamonds;

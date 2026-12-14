@@ -21,13 +21,7 @@ struct Points {
 impl Points {
     fn index(&mut self, point: [f32; 3], scale: f64) -> usize {
         let next = self.values.len() + 1;
-        if !point.iter().any(|x| x.is_nan()) {
-            // The decimal scaling of a float32 is exact in float64 at
-            // these precisions. Match Python's round and merge signed zero.
-            let key = point.map(|x| {
-                let rounded = (f64::from(x) * scale).round_ties_even();
-                if rounded == 0.0 { 0 } else { rounded.to_bits() }
-            });
+        if let Some(key) = crate::segment_faces::point_key(point, scale) {
             let i = *self.indices.entry(key).or_insert(next);
             if i != next {
                 return i;
@@ -90,25 +84,24 @@ impl ObjMesh {
         }
         let (p, _) = positions.as_slice()?.as_chunks::<3>();
         let (ns, _) = normals.as_slice()?.as_chunks::<3>();
-        py.detach(|| -> Result<(), &'static str> {
-            for (t, material) in materials.into_iter().enumerate() {
-                if material == self.groups.len() {
-                    self.groups.push(Vec::new());
-                }
-                let group = self.groups.get_mut(material).ok_or("Invalid OBJ material index")?;
-                let triangle = std::array::from_fn(|i| {
-                    let j = t * 3 + i;
-                    [
-                        self.points.index(p[j], 1_000_000.0),
-                        texture_indices[j],
-                        self.normals.index(ns[j], 100_000.0),
-                    ]
-                });
-                group.push(triangle);
-            }
-            Ok(())
-        }).map_err(PyValueError::new_err)?;
-        Ok(())
+        self.append(py, p, ns, &texture_indices, materials)
+    }
+
+    /// The editable mesh yields Python tuples. Accept them in bounded
+    /// blocks without staging the same triples in temporary NumPy arrays.
+    fn add_corners(
+        &mut self,
+        py: Python<'_>,
+        positions: Vec<[f32; 3]>,
+        normals: Vec<[f32; 3]>,
+        texture_indices: Vec<usize>,
+        materials: Vec<usize>,
+    ) -> PyResult<()> {
+        let n = texture_indices.len();
+        if positions.len() != n || normals.len() != n || materials.len().checked_mul(3) != Some(n) {
+            return Err(PyValueError::new_err("Invalid OBJ triangle arrays"));
+        }
+        self.append(py, &positions, &normals, &texture_indices, materials)
     }
 
     fn write(
@@ -146,6 +139,37 @@ impl ObjMesh {
             }
             out.flush()
         })?;
+        Ok(())
+    }
+}
+
+impl ObjMesh {
+    fn append(
+        &mut self,
+        py: Python<'_>,
+        p: &[[f32; 3]],
+        ns: &[[f32; 3]],
+        texture_indices: &[usize],
+        materials: Vec<usize>,
+    ) -> PyResult<()> {
+        py.detach(|| -> Result<(), &'static str> {
+            for (t, material) in materials.into_iter().enumerate() {
+                if material == self.groups.len() {
+                    self.groups.push(Vec::new());
+                }
+                let group = self.groups.get_mut(material).ok_or("Invalid OBJ material index")?;
+                let triangle = std::array::from_fn(|i| {
+                    let j = t * 3 + i;
+                    [
+                        self.points.index(p[j], 1_000_000.0),
+                        texture_indices[j],
+                        self.normals.index(ns[j], 100_000.0),
+                    ]
+                });
+                group.push(triangle);
+            }
+            Ok(())
+        }).map_err(PyValueError::new_err)?;
         Ok(())
     }
 }

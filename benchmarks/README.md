@@ -1,5 +1,15 @@
 # Benchmarks — the release history
 
+## Workbench Rust migration
+
+The [Chinese roadmap](../docs/workbench-rust-migration.md) links the
+modeling call paths to the [measurements and regression checks](results/workbench-rust-migration/README.md).
+The [workload index](results/workbench-rust-migration/workloads.md) separates
+server operations from HTTP timing and client decoding. These measurements
+do not include viewport rendering.
+
+## Release checks
+
 Before every release, `scripts/release_check.sh <previous tag> <real .igz>`
 measures the release candidate against the previous release **on the same
 document**, and writes `results/<version>.json`. The files stay here, one per

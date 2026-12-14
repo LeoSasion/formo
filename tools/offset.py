@@ -676,13 +676,14 @@ def _place_holes(holes: list, regions: list, normal: QVector3D):
         return [(QVector3D.dotProduct(p - origin, u),
                  QVector3D.dotProduct(p - origin, w)) for p in loop]
 
+    from core._native import native
     flat_regions = [flat(r) for r in regions]
+    flat_holes = [flat(h) for h in holes]
+    if any(native.offset_contacts(flat_holes, flat_regions, 1e-6)):
+        return None
     per_region = [[] for _ in regions]
     strip = []
-    for hole in holes:
-        fh = flat(hole)
-        if any(_outlines_meet(fh, fr) for fr in flat_regions):
-            return None
+    for hole, fh in zip(holes, flat_holes):
         # Outlines that do not meet are nested or apart: one vertex says
         # which. A region inside the hole means the offset went past it.
         for i, fr in enumerate(flat_regions):
@@ -694,32 +695,6 @@ def _place_holes(holes: list, regions: list, normal: QVector3D):
         else:
             strip.append(list(hole))
     return per_region, strip
-
-
-def _outlines_meet(a: list, b: list, eps: float = 1e-6) -> bool:
-    """Whether two closed 2D outlines cross, touch or overlap anywhere."""
-    def orient(p, q, r):
-        v = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
-        return 0 if abs(v) < eps else (1 if v > 0 else -1)
-
-    def on_seg(p, q, r):
-        return (min(p[0], r[0]) - eps <= q[0] <= max(p[0], r[0]) + eps
-                and min(p[1], r[1]) - eps <= q[1] <= max(p[1], r[1]) + eps)
-
-    for i in range(len(a)):
-        p1, p2 = a[i], a[(i + 1) % len(a)]
-        for j in range(len(b)):
-            q1, q2 = b[j], b[(j + 1) % len(b)]
-            o1, o2 = orient(p1, p2, q1), orient(p1, p2, q2)
-            o3, o4 = orient(q1, q2, p1), orient(q1, q2, p2)
-            if o1 != o2 and o3 != o4:
-                return True
-            if (o1 == 0 and on_seg(p1, q1, p2)
-                    or o2 == 0 and on_seg(p1, q2, p2)
-                    or o3 == 0 and on_seg(q1, p1, q2)
-                    or o4 == 0 and on_seg(q1, p2, q2)):
-                return True
-    return False
 
 
 def _loop_extent(loop) -> float:

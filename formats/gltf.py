@@ -33,9 +33,21 @@ _ARRAY_BUFFER = 34962
 _ELEMENT_ARRAY_BUFFER = 34963
 
 
-def _yup(v):
-    """Z-up (FORMO · 方墨) → Y-up (glTF)."""
-    return (v.x(), v.z(), -v.y())
+def _corner_batches(triangles, textured):
+    """Keep one material's corner order without flattening the whole mesh."""
+    batch = []
+    last = object()
+    for _flat, vertices in triangles:
+        for point, uv, normal in vertices:
+            if normal is not last:
+                direction = normal.toTuple()
+                last = normal
+            batch.append((point.toTuple(), direction, uv if textured else None))
+        if len(batch) >= 3 * 4096:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
 
 
 def _mime(name: str) -> str:
@@ -47,7 +59,7 @@ def _mime(name: str) -> str:
 
 def _yup_matrix(m) -> list:
     """A Z-up placement matrix as the matching glTF node matrix — the same
-    change of axes the vertices get (:func:`_yup`) on both sides, column
+    change of axes the vertices get in ``gltf_primitive`` on both sides, column
     major as glTF wants it."""
     from PySide6.QtGui import QMatrix4x4
     c = QMatrix4x4(1, 0, 0, 0,
@@ -90,7 +102,7 @@ def _file_hierarchy(scene, only=None, include_materials=True):
     from core.i18n import tr
     from core.layers import DEFAULT_LAYER, layer_of
     from core.materials import material_sig
-    from .meshexport import (SmoothNormals, _add_face, _facing_quad, _feet,
+    from .meshexport import (SmoothNormals, _add_faces, _facing_quad, _feet,
                              _resolve_finishes, _shown,
                              _turned_toward)
     smoother = SmoothNormals()
@@ -103,9 +115,9 @@ def _file_hierarchy(scene, only=None, include_materials=True):
     def toward(_anchor):
         return facing
 
-    def add_face(face, prims, paint=None):
-        attrs = _shown(face, paint) if include_materials else {}
-        _add_face(face, materials, prims, attrs, smoother)
+    def add_faces(faces, prims, paint):
+        painted = ((f, _shown(f, paint) if include_materials else {}) for f in faces)
+        _add_faces(painted, materials, prims, smoother)
 
     editing = scene.edit_group if only is not None else None
     base_mesh = scene.loose_mesh if editing is None else scene.mesh
@@ -114,8 +126,7 @@ def _file_hierarchy(scene, only=None, include_materials=True):
              and scene.entity_visible(f) and (only is None or f in only)]
     if loose:
         prims: dict = {}
-        for f in loose:
-            add_face(f, prims, open_paint)
+        add_faces(loose, prims, open_paint)
         meshes["loose"] = prims
         roots.append({"name": tr("Loose geometry"), "matrix": None,
                       "mesh": "loose", "children": []})
@@ -135,8 +146,7 @@ def _file_hierarchy(scene, only=None, include_materials=True):
             turned = (_turned_toward(mesh, toward) if kind == "mesh"
                       else _facing_quad(mesh, toward))
             prims = {}
-            for f in turned.faces:
-                add_face(f, prims, paint)
+            add_faces(turned.faces, prims, paint)
             if prims:
                 key = ("figure", len(figures))
                 meshes[key] = prims
@@ -152,12 +162,10 @@ def _file_hierarchy(scene, only=None, include_materials=True):
         key = (id(g.mesh), material_sig(paint) if include_materials else None)
         if key not in meshes:
             prims = {}
-            for f in g.mesh.faces:
-                if f.interior or scene.entity_hidden(f):
-                    continue
-                # Untagged faces follow their already-visible placement.
-                if layer_of(f) == DEFAULT_LAYER or scene.entity_visible(f):
-                    add_face(f, prims, paint)
+            # Untagged faces follow their already-visible placement.
+            visible = (f for f in g.mesh.faces if not f.interior and not scene.entity_hidden(f)
+                       and (layer_of(f) == DEFAULT_LAYER or scene.entity_visible(f)))
+            add_faces(visible, prims, paint)
             meshes[key] = prims
         node = {"name": getattr(g, "name", "") or tr("Group"),
                 "matrix": m, "mesh": key if meshes[key] else None,
@@ -345,54 +353,25 @@ def save_glb(scene, path, face_me=None, only=None, *, include_materials=True,
 
     # ---- geometry: one primitive per material -------------------------------
     def _primitives(source: dict) -> list[dict]:
+        from core._native import native
+
         primitives: list[dict] = []
         for key in keys:
             if key not in source:
                 continue
             tris = source[key]
             textured = include_materials and include_textures and key[0] == "tex"
-            positions: list[tuple] = []
-            normals: list[tuple] = []
-            uvs: list[tuple] = []
-            indices: list[int] = []
-            vindex: dict[tuple, int] = {}
-            for _flat, verts in tris:
-                for pos, uv, normal in verts:
-                    p = _yup(pos)
-                    nn = _yup(normal)      # smooth across soft edges
-                    uvk = (round(uv[0], 6), round(uv[1], 6)) if textured else (0.0, 0.0)
-                    vkey = (round(p[0], 6), round(p[1], 6), round(p[2], 6),
-                            round(nn[0], 4), round(nn[1], 4), round(nn[2], 4), uvk)
-                    idx = vindex.get(vkey)
-                    if idx is None:
-                        idx = vindex[vkey] = len(positions)
-                        positions.append(p)
-                        normals.append(nn)
-                        if textured:
-                            # glTF texcoord origin is top-left; OBJ/COLLADA UVs are
-                            # bottom-left, so flip V.
-                            uvs.append((uv[0], 1.0 - uv[1]))
-                    indices.append(idx)
-            if not positions:
+            packed = native.gltf_primitive(_corner_batches(tris, textured), textured)
+            if packed is None:
                 continue
-
-            pos_bytes = b"".join(struct.pack("<3f", *p) for p in positions)
-            xs = [p[0] for p in positions]
-            ys = [p[1] for p in positions]
-            zs = [p[2] for p in positions]
-            pos_acc = _accessor(pos_bytes, _F32, len(positions), "VEC3",
-                                _ARRAY_BUFFER,
-                                [min(xs), min(ys), min(zs)],
-                                [max(xs), max(ys), max(zs)])
-            nrm_bytes = b"".join(struct.pack("<3f", *n) for n in normals)
-            nrm_acc = _accessor(nrm_bytes, _F32, len(normals), "VEC3", _ARRAY_BUFFER)
+            pos_bytes, nrm_bytes, uv_bytes, idx_bytes, lo, hi = packed
+            count = len(pos_bytes) // 12
+            pos_acc = _accessor(pos_bytes, _F32, count, "VEC3", _ARRAY_BUFFER, lo, hi)
+            nrm_acc = _accessor(nrm_bytes, _F32, count, "VEC3", _ARRAY_BUFFER)
             attrs = {"POSITION": pos_acc, "NORMAL": nrm_acc}
-            if textured and uvs:
-                uv_bytes = b"".join(struct.pack("<2f", *t) for t in uvs)
-                attrs["TEXCOORD_0"] = _accessor(uv_bytes, _F32, len(uvs), "VEC2",
-                                                _ARRAY_BUFFER)
-            idx_bytes = struct.pack(f"<{len(indices)}I", *indices)
-            idx_acc = _accessor(idx_bytes, _U32, len(indices), "SCALAR",
+            if textured:
+                attrs["TEXCOORD_0"] = _accessor(uv_bytes, _F32, count, "VEC2", _ARRAY_BUFFER)
+            idx_acc = _accessor(idx_bytes, _U32, len(idx_bytes) // 4, "SCALAR",
                                 _ELEMENT_ARRAY_BUFFER)
             primitives.append({"attributes": attrs, "indices": idx_acc,
                                "material": mat_index[key], "mode": 4})

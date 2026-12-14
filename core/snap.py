@@ -1481,12 +1481,9 @@ def _perpendicular_face_snap(
 
 
 def _pair_meetings(edges):
-    """``(e1, e2, point)`` for each pair of ``edges`` (in pair order) that
-    ``segment_intersection`` finds meeting. Through the engine when it
-    gives Python's very points (``_native_hits``): the first stroke of a
-    Line inside the Plaza's 9 674-face group asked ~470 pairs, ~20 ms of
-    Python (19-11); a pair whose arithmetic raises in Python is asked of
-    Python, which raises there as before."""
+    """Return meeting pairs in input order. Both paths use formo_core's
+    segment solver. Small batches and arithmetic errors use the scalar
+    adapter with Qt lengths and the original exception order."""
     from core.topology import segment_intersection
     pairs = list(_pairs_that_may_meet(edges))
     mod, hypot = (_native_hits() if len(pairs) >= _HITS_NATIVE_MIN
@@ -1507,8 +1504,8 @@ def _pair_meetings(edges):
                                    np.ascontiguousarray(ij[:, 1]),
                                    _SPLIT_TOLERANCE, hypot)
     if _HITS_SHADOW[0] > 0:
-        # Still on trial: Python answers, and the engine's answers are
-        # compared with it (see _native_hits).
+        # Compare the calibrated batch with the scalar Qt adapter before
+        # relying on the batch alone (see _native_hits).
         out = []
         same = True
         for k, (i, j) in enumerate(pairs):
@@ -1534,13 +1531,12 @@ def _pair_meetings(edges):
                 yield e1, e2, hit
 
 
-#: From this many pairs the intersection snap asks the engine.
+#: Minimum number of pairs for the calibrated batch call.
 _HITS_NATIVE_MIN = 8
-#: (module, hypot) once the engine's pairs were found to be Python's, or
-#: (None, None); unset until first asked.
+#: (module, hypot) when batch and scalar points agree, (None, None)
+#: for scalar queries. Unset until first asked.
 _HITS_NATIVE = None
-#: How many live pairs are still answered by Python and compared with the
-#: engine before the engine answers alone (any difference: Python for good).
+#: Number of live pairs to cross-check against Qt lengths.
 _HITS_SHADOW = [300]
 
 
@@ -1556,21 +1552,15 @@ def _same_hit(status, pt, hit) -> bool:
 
 
 def _native_hits():
-    """``(core._native module, its QVector3D hypot)`` when the engine's
-    ``segment_hits`` may stand in for ``segment_intersection`` here, else
-    ``(None, None)``. Checked once on a fixed sample — crossings, near
-    misses, parallels, shared ends, zero length, guide lines of ±10 km,
-    NaN and infinity: the sums are CPython's compensated ``sum`` and the
-    powers its C library's ``pow``, which another build may round
-    otherwise — and then on the first live pairs (``_HITS_SHADOW``), still
-    answered by Python: the sample is kept small (~5 ms), as it runs on the
-    first stroke."""
+    """Use batched intersections when the platform length arithmetic
+    matches Qt. Verify crossings, near misses, guide lines, infinities and
+    degenerate segments on a fixed sample and then on live pairs."""
     if _HITS_NATIVE is not None:
         return _HITS_NATIVE
     from core import _native
     mod = _native.native
     if mod is None or not hasattr(mod, "segment_hits"):
-        return None, None                 # not cached: the switch may change
+        return None, None
     hypot = _native.qt_hypot()
     _set_hits_native((None, None))
     if hypot is None:
@@ -1578,7 +1568,7 @@ def _native_hits():
     try:
         if _hits_match(mod, hypot, _hit_sample()):
             _set_hits_native((mod, hypot))
-    except Exception:  # noqa: BLE001 — then Python
+    except Exception:  # noqa: BLE001 — keep scalar Qt measurements
         pass
     return _HITS_NATIVE
 
@@ -1627,13 +1617,13 @@ def _hits_match(mod, hypot, sample) -> bool:
     rows = ends.tolist()
     for k, (i, j) in enumerate(pairs.tolist()):
         if status[k] == 2:
-            continue                      # asked of Python anyway
+            continue                      # resolved by the scalar call
         p = [QVector3D(*rows[i][0]), QVector3D(*rows[i][1]),
              QVector3D(*rows[j][0]), QVector3D(*rows[j][1])]
         try:
             want = segment_intersection(*p)
         except (OverflowError, ValueError, ZeroDivisionError):
-            return False                  # Python raised, the engine did not
+            return False                  # scalar raised, batch did not
         if want is None:
             if status[k] != 0:
                 return False

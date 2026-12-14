@@ -89,10 +89,13 @@ def text_style(data):
                    for key in ("bold", "italic", "underline")})
 
 
-def frame_problem(frame, scene):
-    if frame.view_key.startswith("scene:") and not any(
-            frame.view_key == "scene:" + view.name for view in scene.saved_views):
-        return "missing_scene"
+def frame_problem(frame, scene, *, view_keys=None):
+    if frame.view_key.startswith("scene:"):
+        # A newly loaded view can have a name before it has a session ID.
+        if view_keys is None:
+            view_keys = ("scene:" + view.name for view in scene.saved_views)
+        if frame.view_key not in view_keys:
+            return "missing_scene"
     if frame.perspective or frame.style != "vectorial":
         return "raster"
     return None
@@ -105,12 +108,14 @@ def index_of_identity(items, wanted):
     raise ValueError("Choose an item on this sheet.")
 
 
-def object_label(item):
+def object_label(item, measured=None):
     label = getattr(item, "list_name", "") or ""
     if label:
         return label
     if isinstance(item, MarcoVista):
         return item.title_text or item.view_key.partition(":")[2] or item.view_key
+    if type(item) is CotaItem:
+        return item.label(measured=measured)
     if isinstance(item, CotaItem):
         return item.label()
     if isinstance(item, TextoItem):
@@ -152,6 +157,8 @@ class Sheets:
         return found
 
     def summary(self, scene, view_ids):
+        from core._native import require
+        dimension_bounds = require().sheet_dimension_bounds
         by_key = {"scene:" + view.name: view_ids.get(view) for view in scene.saved_views}
         all_scales = sorted(set(COMMON_SCALES).union(
             scale for scale in scene.custom_scales if 0.01 <= scale <= 100000))
@@ -165,14 +172,12 @@ class Sheets:
                 h = max(4.0, float(getattr(item, "h_mm", 8.0)))
                 x, y = item.x_mm, item.y_mm
                 if isinstance(item, CotaItem):
-                    points = [(0, 0), (item.dx_mm, item.dy_mm), *item.line_points()]
-                    xs, ys = zip(*points)
-                    x += min(xs)
-                    y += min(ys)
-                    w, h = max(3.0, max(xs) - min(xs)), max(4.0, max(ys) - min(ys))
+                    x, y, w, h = dimension_bounds(
+                        x, y, item.dx_mm, item.dy_mm, item.line_points())
+                measured = item.auto_label() if type(item) is CotaItem else None
                 wire = {
                     "id": self._id(item), "kind": item_kind(item),
-                    "label": object_label(item),
+                    "label": object_label(item, measured),
                     "bounds": [x, y, w, h],
                     "origin": [item.x_mm, item.y_mm],
                     "locked": getattr(item, "locked", False),
@@ -182,7 +187,7 @@ class Sheets:
                     wire.update(scale=item.scale_n, scale_label=format_scale(item.scale_n),
                                 source=by_key.get(item.view_key), source_label=item.view_key,
                                 layer_colours=item.layer_colours, annotations=item.annotations,
-                                rotation=item.rot_deg, problem=frame_problem(item, scene),
+                                rotation=item.rot_deg, problem=frame_problem(item, scene, view_keys=by_key),
                                 perspective=item.perspective)
                 elif isinstance(item, (TextoItem, CotaItem)):
                     wire["text"] = item.text
@@ -190,7 +195,8 @@ class Sheets:
                         wire["text_style"] = {key: getattr(item, key) for key in (
                             "family", "size_pt", "bold", "italic", "underline", "color", "align")}
                     else:
-                        wire["measured"] = replace(item, text="").label()
+                        wire["measured"] = (measured if type(item) is CotaItem
+                                            else replace(item, text="").label())
                 items.append(wire)
             number = sheet_number(sheet) or ""
             result.append({

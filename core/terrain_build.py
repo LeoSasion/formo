@@ -56,12 +56,26 @@ def merge_points(points, tol: float = MERGE) -> list:
             for k in order]
 
 
+def _survey_underflow(op, x, y):
+    """Let the matching NumPy arithmetic report a possible underflow."""
+    import numpy as np
+    if op == "square":
+        np.square([x])
+    elif op == "multiply":
+        np.float64(x) * np.float64(y)
+    elif op == "divide":
+        np.float64(x) / np.float64(y)
+    else:
+        np.float64(x) ** 2
+
+
 def delaunay(xy) -> list:
     """Delaunay triangles ``[(i, j, k), ...]`` (counter-clockwise) of the
     plan points ``xy`` (``[(x, y), ...]``, no duplicates): Bowyer–Watson,
     each point inserted into the triangles whose circumcircle holds it,
-    the circumcircle test vectorised over every live triangle."""
+    emitted in insertion order."""
     import numpy as np
+    from core._native import native
 
     n = len(xy)
     if n < 3:
@@ -75,69 +89,12 @@ def delaunay(xy) -> list:
     P = (pts - mid) / span
     big = 1.0e4      # far enough that no hull edge sees its corners
     P = np.vstack([P, [[-big, -big], [big, -big], [0.0, big]]])
-    cap = 8 * n + 16
-    tri = np.zeros((cap, 3), dtype=np.int64)
-    cx = np.zeros(cap)
-    cy = np.zeros(cap)
-    r2 = np.zeros(cap)
-    alive = np.zeros(cap, dtype=bool)
-    count = 0
-
-    def add(a, b, c):
-        nonlocal count, tri, cx, cy, r2, alive, cap
-        if count == cap:
-            cap *= 2
-            tri = np.resize(tri, (cap, 3))
-            cx, cy, r2 = (np.resize(arr, cap) for arr in (cx, cy, r2))
-            grown = np.zeros(cap, dtype=bool)
-            grown[:count] = alive[:count]
-            alive = grown
-        (ax, ay), (bx, by), (qx, qy) = P[a], P[b], P[c]
-        if (bx - ax) * (qy - ay) - (by - ay) * (qx - ax) < 0:
-            b, c = c, b                      # keep every triangle CCW
-            (bx, by), (qx, qy) = (qx, qy), (bx, by)
-        d = 2.0 * (ax * (by - qy) + bx * (qy - ay) + qx * (ay - by))
-        if abs(d) < 1e-30:
-            ux, uy, rr = ax, ay, np.inf       # degenerate: always "bad"
-        else:
-            a2, b2, c2 = ax * ax + ay * ay, bx * bx + by * by, qx * qx + qy * qy
-            ux = (a2 * (by - qy) + b2 * (qy - ay) + c2 * (ay - by)) / d
-            uy = (a2 * (qx - bx) + b2 * (ax - qx) + c2 * (bx - ax)) / d
-            rr = (ax - ux) ** 2 + (ay - uy) ** 2
-        tri[count] = (a, b, c)
-        cx[count], cy[count], r2[count] = ux, uy, rr
-        alive[count] = True
-        count += 1
-
-    add(n, n + 1, n + 2)
-    # A spatially sorted order keeps each cavity small and local.
+    # Keep NumPy's stable tie order, including equal-height rows in the
+    # same rounded x bin. The complete insertion loop stays in formo_core.
     order = np.lexsort((P[:n, 1], np.round(P[:n, 0] * 64)))
-    for i in order:
-        px, py = P[i]
-        live = np.flatnonzero(alive[:count])
-        d2 = (cx[live] - px) ** 2 + (cy[live] - py) ** 2
-        bad = live[d2 < r2[live] * (1.0 + 1e-12)]
-        if not len(bad):
-            continue
-        edges: dict = {}
-        for t in bad:
-            a, b, c = tri[t]
-            for u, v in ((a, b), (b, c), (c, a)):
-                key = (min(u, v), max(u, v))
-                if key in edges:
-                    del edges[key]           # shared by two bad: inside
-                else:
-                    edges[key] = (u, v)
-        alive[bad] = False
-        for u, v in edges.values():
-            add(int(u), int(v), int(i))
-    out = []
-    for t in np.flatnonzero(alive[:count]):
-        a, b, c = (int(k) for k in tri[t])
-        if a >= n or b >= n or c >= n:
-            continue                         # touches the super-triangle
-        out.append((a, b, c))
-    return out
+    return native.survey_delaunay(
+        np.ascontiguousarray(P), np.ascontiguousarray(order, dtype=np.int64),
+        check_underflow=_survey_underflow if np.geterr()["under"] != "ignore" else None)
 
 
 def peel_long_rim(xy, triangles, max_side: float) -> list:
@@ -185,9 +142,15 @@ def points_terrain(points, max_side: float = 0.0):
     if not tris:
         raise TerrainBuildError(
             "Every triangle is longer than the longest side allowed.")
-    used = sorted({k for t in tris for k in t})
+    referenced = {k for t in tris for k in t}
+    if len(referenced) == len(pts):
+        # Every point survived peeling. The existing index triples already
+        # address the exported vertex list in the correct order.
+        # merge_points already constructed independent, owned vectors.
+        return pts, tris
+    used = sorted(referenced)
     remap = {k: i for i, k in enumerate(used)}
-    return ([QVector3D(pts[k]) for k in used],
+    return ([pts[k] for k in used],
             [tuple(remap[k] for k in t) for t in tris])
 
 

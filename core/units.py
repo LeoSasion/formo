@@ -21,7 +21,8 @@ import math
 import re
 from contextlib import contextmanager
 from dataclasses import dataclass
-from fractions import Fraction
+
+from core._native import native
 
 IN_M = 0.0254
 FT_M = 0.3048
@@ -121,18 +122,20 @@ def convert(value: float, from_unit: str, to_unit: str) -> float:
     return float(value) * a.factor / b.factor
 
 
+def _clamp_decimals(decimals):
+    n = int(decimals)
+    return 0 if n < 0 else 6 if n > 6 else n
+
+
 def _frac_inches(inches: float, decimals: int) -> str:
     """``6.5`` → ``6 1/2``; ``0.75`` → ``3/4``; ``6.0`` → ``6``."""
-    denom = _FRAC_DENOMS.get(max(0, min(4, int(decimals))), 16)
-    total = Fraction(round(inches * denom)), denom
-    q = Fraction(total[0], total[1])
-    whole = int(q)
-    rest = q - whole
-    if rest == 0:
-        return str(whole)
-    if whole == 0:
-        return f"{rest.numerator}/{rest.denominator}"
-    return f"{whole} {rest.numerator}/{rest.denominator}"
+    return _inch_label(inches, _clamp_decimals(decimals))
+
+
+def _inch_label(inches, n):
+    # format_length has already clamped the precision.
+    denom = _FRAC_DENOMS[4 if n > 4 else n]
+    return native.inch_parts(round(inches * denom), denom)
 
 
 def _fixed(value: float, n: int) -> str:
@@ -154,7 +157,7 @@ def format_length(metres: float, units: str = "m", decimals: int = 2,
     the bare number — «1.30», not «1.30 m» — for drawings that state the
     unit once, in the title block or a note (#374, #637). Feet and inches
     together keep their marks: without them 5'3" reads «5 3»."""
-    n = max(0, min(6, int(decimals)))
+    n = _clamp_decimals(decimals)
     u = units or "m"
     metres = float(metres)
     if not math.isfinite(metres):
@@ -167,7 +170,7 @@ def format_length(metres: float, units: str = "m", decimals: int = 2,
         sign = "-" if metres < 0 else ""
         total_in = abs(metres) / IN_M
         if u == "in-frac":
-            txt = _frac_inches(total_in, n)
+            txt = _inch_label(total_in, n)
             return (f"{sign if txt != '0' else ''}{txt}"
                     + ('"' if show_unit else ""))
         feet = int(total_in // 12)
@@ -178,7 +181,7 @@ def format_length(metres: float, units: str = "m", decimals: int = 2,
             txt = f"{inches:.{n}f}"
             zero = feet == 0 and float(txt) == 0
             return f"{'' if zero else sign}{feet}'{txt}\""
-        txt = _frac_inches(inches, n)
+        txt = _inch_label(inches, n)
         if txt == "12":
             feet, txt = feet + 1, "0"
         zero = feet == 0 and txt == "0"

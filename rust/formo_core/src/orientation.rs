@@ -67,28 +67,49 @@ pub fn face_incidence(
     Ok((first_rows, labels, partitions))
 }
 
+type Walks = HashMap<(usize, usize, usize), (usize, i64)>;
+
+fn add_walk(uses: &mut Walks, component: usize, reversed: bool, vertices: &[usize]) {
+    let Some(&last) = vertices.last() else {
+        return;
+    };
+    let turn = if reversed { -1 } else { 1 };
+    let mut prev = last;
+    for &cur in vertices {
+        let (key, way) = if prev < cur {
+            ((component, prev, cur), turn)
+        } else {
+            ((component, cur, prev), -turn)
+        };
+        let entry = uses.entry(key).or_default();
+        entry.0 += 1;
+        entry.1 += way;
+        prev = cur;
+    }
+}
+
+/// Only two equal directions count as a conflict. Boundaries and edges
+/// with three or more incident faces are diagnosed separately.
+#[pyfunction]
+pub fn winding_conflicts(loops: Vec<Vec<usize>>) -> usize {
+    let mut uses = Walks::new();
+    for ring in &loops {
+        add_walk(&mut uses, 0, false, ring);
+    }
+    uses.into_values()
+        .filter(|&(n, dir)| n == 2 && dir != 0)
+        .count()
+}
+
 /// Components with any loop segment other than two opposite walks.
 #[pyfunction]
 pub fn incoherent_shell_components(
     py: Python<'_>, loops: Vec<(usize, bool, Vec<usize>)>,
 ) -> Vec<usize> {
     py.detach(|| {
-        let mut uses = HashMap::<(usize, usize, usize), (usize, i64)>::new();
+        let mut uses = Walks::new();
         for (component, reversed, vertices) in loops {
-            let Some(&last) = vertices.last() else { continue; };
-            let turn = if reversed { -1 } else { 1 };
-            let mut prev = last;
-            for cur in vertices {
-                let (key, way) = if prev < cur {
-                    ((component, prev, cur), turn)
-                } else {
-                    ((component, cur, prev), -turn)
-                };
-                let entry = uses.entry(key).or_default();
-                entry.0 += 1;
-                entry.1 += way;
-                prev = cur;
-            }
+            add_walk(&mut uses, component, reversed, &vertices);
         }
         let bad: HashSet<_> = uses.into_iter().filter_map(|((c, _, _), walks)| {
             (walks != (2, 0)).then_some(c)
@@ -143,25 +164,29 @@ impl OrientationTris {
     }
 
     /// Probe front and, only if needed, back, in the supplied face order.
-    /// `random_words` is a fresh seeded CPython stream, covering both sides.
-    #[pyo3(signature = (probes, boundary, random_words, spread, hypot=None, qt_rays=None))]
+    /// Each batch starts at the beginning of the same seeded CPython stream.
+    #[pyo3(signature = (probes, boundary, random_words, spread, hypot=None, qt_rays=None, *, batches=None))]
     fn classify(
         &self, py: Python<'_>, probes: Vec<Probe>, boundary: PyReadonlyArray1<'_, bool>,
         random_words: &[u8], spread: f64, hypot: Option<&str>, qt_rays: Option<Py<PyAny>>,
+        batches: Option<Vec<usize>>,
     ) -> PyResult<Vec<Option<&'static str>>> {
         let boundary = boundary.as_slice()?;
+        let batches = batches.unwrap_or_else(|| vec![probes.len()]);
+        let longest = batches.iter().copied().max().unwrap_or(0);
         if boundary.len() != self.component.len()
             || probes.iter().any(|p| p.0 >= boundary.len())
-            || probes.len().checked_mul(192) != Some(random_words.len())
+            || batches.iter().copied().try_fold(0usize, usize::checked_add) != Some(probes.len())
+            || longest.checked_mul(192) != Some(random_words.len())
         {
             return Err(PyValueError::new_err("invalid orientation probes, mask or random stream"));
         }
         if let Some(name) = hypot {
             let h = super::hypot_of(name)?;
-            py.detach(|| self.classify_rows(&probes, boundary, random_words, Some(h),
+            py.detach(|| self.classify_rows(&probes, &batches, boundary, random_words, Some(h),
                 |n, draws| Ok(parity::jittered_rays(n, draws, spread, h))))
         } else if let Some(qt_rays) = qt_rays {
-            self.classify_rows(&probes, boundary, random_words, None, |V3(x, y, z), draws| {
+            self.classify_rows(&probes, &batches, boundary, random_words, None, |V3(x, y, z), draws| {
                 qt_rays.call1(py, ([x, y, z], draws))?.extract(py)
             })
         } else {
@@ -172,7 +197,7 @@ impl OrientationTris {
 
 impl OrientationTris {
     fn classify_rows(
-        &self, probes: &[Probe], boundary: &[bool], words: &[u8], h: Option<Hypot>,
+        &self, probes: &[Probe], batches: &[usize], boundary: &[bool], words: &[u8], h: Option<Hypot>,
         mut make_rays: impl FnMut(V3, [f64; 12]) -> PyResult<Rays>,
     ) -> PyResult<Vec<Option<&'static str>>> {
         let masks = if boundary.iter().all(|&f| f) {
@@ -181,40 +206,45 @@ impl OrientationTris {
             self.triangles.iter().map(|t| t.as_ref().map(|t| t.face_mask(boundary))).collect()
         };
         let mut stack = Vec::with_capacity(64);
-        let mut stream = words.chunks_exact(8);
-        // CPython random() takes the top 27 and 26 bits of two consecutive
-        // words. randbytes() supplies those same words in little-endian order.
-        let mut draws = || std::array::from_fn(|_| {
-            let bytes = stream.next().unwrap();
-            let hi = (u32::from_le_bytes(bytes[..4].try_into().unwrap()) >> 5) as u64;
-            let lo = (u32::from_le_bytes(bytes[4..].try_into().unwrap()) >> 6) as u64;
-            ((hi << 26) | lo) as f64 * (1.0 / 9_007_199_254_740_992.0)
-        });
         let mut states = Vec::with_capacity(probes.len());
-        for &(face, normal, origin) in probes {
-            let [x, y, z] = normal;
-            let n = V3(x, y, z);
-            if h.map_or(normal == [0.0; 3], |h| (facegeom::length(n, h) as f64) < 1e-9) {
-                states.push(None);
-                continue;
-            }
-            let group = self.component[face];
-            let mut outside = |n| -> PyResult<Option<bool>> {
-                let d = draws();
-                let Some(t) = &self.triangles[group] else { return Ok(Some(true)); };
-                let rays = make_rays(n, d)?;
-                Ok(t.outside_with_stack(origin.map(f64::from), &rays,
-                    masks.get(group).and_then(Option::as_deref), Some(face as i64), &mut stack))
-            };
-            states.push(match outside(n)? {
-                Some(true) => Some("outward"),
-                None => None,
-                Some(false) => match outside(V3(-x, -y, -z))? {
-                    Some(true) => Some("inward"),
-                    Some(false) => Some("interior"),
-                    None => None,
-                },
+        let mut remaining = probes;
+        for &size in batches {
+            let (part, rest) = remaining.split_at(size);
+            remaining = rest;
+            let mut stream = words.chunks_exact(8);
+            // CPython random() takes the top 27 and 26 bits of two consecutive
+            // words. randbytes() supplies those same words in little-endian order.
+            let mut draws = || std::array::from_fn(|_| {
+                let bytes = stream.next().unwrap();
+                let hi = (u32::from_le_bytes(bytes[..4].try_into().unwrap()) >> 5) as u64;
+                let lo = (u32::from_le_bytes(bytes[4..].try_into().unwrap()) >> 6) as u64;
+                ((hi << 26) | lo) as f64 * (1.0 / 9_007_199_254_740_992.0)
             });
+            for &(face, normal, origin) in part {
+                let [x, y, z] = normal;
+                let n = V3(x, y, z);
+                if h.map_or(normal == [0.0; 3], |h| (facegeom::length(n, h) as f64) < 1e-9) {
+                    states.push(None);
+                    continue;
+                }
+                let group = self.component[face];
+                let mut outside = |n| -> PyResult<Option<bool>> {
+                    let d = draws();
+                    let Some(t) = &self.triangles[group] else { return Ok(Some(true)); };
+                    let rays = make_rays(n, d)?;
+                    Ok(t.outside_with_stack(origin.map(f64::from), &rays,
+                        masks.get(group).and_then(Option::as_deref), Some(face as i64), &mut stack))
+                };
+                states.push(match outside(n)? {
+                    Some(true) => Some("outward"),
+                    None => None,
+                    Some(false) => match outside(V3(-x, -y, -z))? {
+                        Some(true) => Some("inward"),
+                        Some(false) => Some("interior"),
+                        None => None,
+                    },
+                });
+            }
         }
         Ok(states)
     }

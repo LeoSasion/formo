@@ -1,0 +1,300 @@
+{
+  "A": {
+    "extension": "3226cde6517cb649",
+    "world_boxes_match": true,
+    "marquee": [
+      [
+        1,
+        -1,
+        0
+      ],
+      [
+        1,
+        1,
+        1
+      ]
+    ],
+    "events": [
+      [
+        "marquee_box_sides",
+        "tools/select.py",
+        "classify",
+        424,
+        "c_call",
+        2
+      ],
+      [
+        "marquee_box_sides",
+        "tools/select.py",
+        "classify",
+        424,
+        "c_return",
+        2
+      ],
+      [
+        "qt_world_boxes",
+        "core/_native.py",
+        "_probe_world_boxes",
+        170,
+        "c_call",
+        1
+      ],
+      [
+        "qt_world_boxes",
+        "core/_native.py",
+        "_probe_world_boxes",
+        170,
+        "c_return",
+        1
+      ]
+    ]
+  },
+  "N143k": {
+    "extension": "0dcb80c6754ee592",
+    "world_boxes_match": true,
+    "marquee": [
+      [
+        1,
+        -1,
+        0
+      ],
+      [
+        1,
+        1,
+        1
+      ]
+    ],
+    "events": [
+      [
+        "marquee_box_sides",
+        "tools/select.py",
+        "classify",
+        424,
+        "c_call",
+        2
+      ],
+      [
+        "marquee_box_sides",
+        "tools/select.py",
+        "classify",
+        424,
+        "c_return",
+        2
+      ],
+      [
+        "qt_world_boxes",
+        "core/_native.py",
+        "_probe_world_boxes",
+        169,
+        "c_call",
+        1
+      ],
+      [
+        "qt_world_boxes",
+        "core/_native.py",
+        "_probe_world_boxes",
+        169,
+        "c_return",
+        1
+      ]
+    ]
+  },
+  "lookups": [
+    [
+      "core/_native.py",
+      114,
+      "getattr",
+      "getattr(me.native, 'qt_world_boxes', None)",
+      "qt_world_boxes"
+    ],
+    [
+      "core/edge_grid.py",
+      104,
+      "hasattr",
+      "hasattr(mod, 'edge_grid_bins')",
+      "edge_grid_bins"
+    ],
+    [
+      "core/edge_grid.py",
+      162,
+      "hasattr",
+      "hasattr(mod, 'edge_grid_near')",
+      "edge_grid_near"
+    ],
+    [
+      "core/edge_grid.py",
+      196,
+      "hasattr",
+      "hasattr(mod, 'segment_distances')",
+      "segment_distances"
+    ],
+    [
+      "core/snap.py",
+      1562,
+      "hasattr",
+      "hasattr(mod, 'segment_hits')",
+      "segment_hits"
+    ],
+    [
+      "core/snap_batch.py",
+      91,
+      "hasattr",
+      "hasattr(mod, 'snap_feet_near')",
+      "snap_feet_near"
+    ],
+    [
+      "tools/pushpull.py",
+      393,
+      "hasattr",
+      "hasattr(mod, 'px_near_sorted')",
+      "px_near_sorted"
+    ],
+    [
+      "tools/select.py",
+      411,
+      "getattr",
+      "getattr(_native.native, 'marquee_box_sides', None)",
+      "marquee_box_sides"
+    ],
+    [
+      "views/viewport/_support.py",
+      551,
+      "_pick_native",
+      "_pick_native('ray_boxes_meet')",
+      "ray_boxes_meet"
+    ],
+    [
+      "views/viewport/_support.py",
+      693,
+      "hasattr",
+      "hasattr(mod, 'occlusion_span')",
+      "occlusion_span"
+    ],
+    [
+      "views/viewport/_support.py",
+      1339,
+      "hasattr",
+      "hasattr(mod, 'points_near_px')",
+      "points_near_px"
+    ],
+    [
+      "views/viewport/_support.py",
+      1403,
+      "hasattr",
+      "hasattr(mod, 'nearest_within')",
+      "nearest_within"
+    ],
+    [
+      "views/viewport/_support.py",
+      1814,
+      "hasattr",
+      "hasattr(mod, 'ray_tris')",
+      "ray_tris"
+    ],
+    [
+      "views/viewport/_support.py",
+      1815,
+      "hasattr",
+      "hasattr(mod, 'ray_face_min')",
+      "ray_face_min"
+    ],
+    [
+      "views/viewport/_support.py",
+      1816,
+      "hasattr",
+      "hasattr(mod, 'ray_dot3_probe')",
+      "ray_dot3_probe"
+    ],
+    [
+      "views/viewport/chunks.py",
+      233,
+      "hasattr",
+      "hasattr(nat, 'textured_faces_bake')",
+      "textured_faces_bake"
+    ],
+    [
+      "views/viewport/instancing.py",
+      2059,
+      "hasattr",
+      "hasattr(mod, 'GlReplay')",
+      "GlReplay"
+    ],
+    [
+      "views/viewport/picking.py",
+      298,
+      "hasattr",
+      "hasattr(mod, 'InstanceSet')",
+      "InstanceSet"
+    ],
+    [
+      "views/viewport/picking.py",
+      385,
+      "hasattr",
+      "hasattr(mod, 'InstanceSet')",
+      "InstanceSet"
+    ],
+    [
+      "views/viewport/picking.py",
+      427,
+      "hasattr",
+      "hasattr(mod, 'InstanceSet')",
+      "InstanceSet"
+    ],
+    [
+      "views/viewport/picking.py",
+      938,
+      "hasattr",
+      "hasattr(mod, 'boxes_near_px')",
+      "boxes_near_px"
+    ],
+    [
+      "views/viewport/projection.py",
+      802,
+      "hasattr",
+      "hasattr(mod, 'project_px')",
+      "project_px"
+    ],
+    [
+      "views/viewport/render.py",
+      3380,
+      "hasattr",
+      "hasattr(nat, 'MovePreview')",
+      "MovePreview"
+    ],
+    [
+      "views/viewport/render.py",
+      3521,
+      "hasattr",
+      "hasattr(nat, 'preview_sweep_lines')",
+      "preview_sweep_lines"
+    ],
+    [
+      "views/viewport/render.py",
+      3581,
+      "hasattr",
+      "hasattr(nat, 'preview_faces_bake')",
+      "preview_faces_bake"
+    ],
+    [
+      "views/viewport/render.py",
+      3582,
+      "hasattr",
+      "hasattr(nat, 'preview_sweep_bake')",
+      "preview_sweep_bake"
+    ],
+    [
+      "views/viewport/render.py",
+      3594,
+      "hasattr",
+      "hasattr(nat, 'preview_sweep_lines')",
+      "preview_sweep_lines"
+    ],
+    [
+      "views/viewport/render.py",
+      3596,
+      "hasattr",
+      "hasattr(nat, 'textured_faces_bake')",
+      "textured_faces_bake"
+    ]
+  ]
+}

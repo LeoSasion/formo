@@ -378,7 +378,8 @@ class Scene:
         whether the hidden-things view is on."""
         return self._object_hidden(entity) or self._face_hidden(entity)
 
-    def entity_visible(self, entity) -> bool:
+    def _visible_layer_state(self, entity) -> tuple[bool, bool]:
+        """Layer visibility and lock, after excluding undrawn entities."""
         # A hidden thing is gone from every consumer that asks this —
         # render, pick, snap, bounds, export — whatever its layer says.
         # The hidden-things view does NOT change that: it draws them as a
@@ -386,12 +387,67 @@ class Scene:
         if not getattr(self.display_style, "show_guides", True):
             from core.guide import Guide
             if isinstance(entity, Guide):
-                return False
+                return False, False
         if self.entity_hidden(entity) or self.similar_hidden(entity):
-            return False
+            return False, False
         if self.outside_section_box(entity):
-            return False
-        return self._layer_state(entity)[0]
+            return False, False
+        return self._layer_state(entity)
+
+    def entity_visible(self, entity) -> bool:
+        return self._visible_layer_state(entity)[0]
+
+    def visible_faces(self, faces, *, include_interior=True):
+        """Filter one read-only pass in input order, sharing each layer check.
+
+        Ordinary mesh faces have only a per-face hide flag and a layer.
+        While editing, even two untagged faces can follow different layers
+        depending on which mesh they belong to. Ask individually there.
+        """
+        if self._edit_stack or type(self) is not Scene or "entity_visible" in vars(self):
+            if not include_interior:
+                faces = (f for f in faces if not f.interior)
+            yield from filter(self.entity_visible, faces)
+            return
+        visible = {}
+        untagged = None
+        for face in faces:
+            if not include_interior and face.interior:
+                continue
+            if type(face) is not Face:
+                if self.entity_visible(face):
+                    yield face
+                continue
+            if not face.attrs:
+                if untagged is None:
+                    name = _layers.DEFAULT_LAYER
+                    if name not in visible:
+                        visible[name] = self.entity_visible(face)
+                    untagged = visible[name]
+                if untagged:
+                    yield face
+                continue
+            if self._face_hidden(face):
+                continue
+            name = _layers.layer_of(face)
+            if type(name) is not str:
+                if self.entity_visible(face):
+                    yield face
+                continue
+            if name not in visible:
+                visible[name] = self.entity_visible(face)
+            if visible[name]:
+                yield face
+
+    def entity_display_state(self, entity) -> tuple[bool, bool]:
+        """Visibility and editability of drawn geometry, in one layer lookup.
+
+        Ghosts can be selectable without being visible. Their callers still
+        need entity_selectable. A visible entity has passed all its checks
+        except the locks on the layer and the owning object.
+        """
+        visible, locked = self._visible_layer_state(entity)
+        return visible, visible and not locked and not self.entity_locked(entity)
 
     def outside_section_box(self, entity) -> bool:
         """Whether the section box cutting now leaves this annotation out —
@@ -723,7 +779,7 @@ class Scene:
         from core.group import transformed_mesh
         inverse, ok = xform.inverted()
         local = transformed_mesh(edited, inverse if ok else xform)
-        proto.restore_state(local.capture_state())
+        proto.adopt_geometry(local)
         # A face reversed in the session was counted on the world copy, and
         # a reversed loop is all the definition's chunk could not see.
         proto.note_rewound()
@@ -783,11 +839,14 @@ class Scene:
             yield from g.mesh.edges
 
     def render_faces(self):
-        for f in self.loose_mesh.faces:
-            if self.entity_visible(f):
-                yield f
-        for g, _m in self.placements():
-            yield from g.mesh.faces
+        from itertools import chain
+
+        def batches():
+            yield (f for f in self.loose_mesh.faces if self.entity_visible(f))
+            for g, _m in self.placements():
+                yield g.mesh.faces
+
+        return chain.from_iterable(batches())
 
     # ---- Mutations ----------------------------------------------------------
     def add_edge(self, a: QVector3D, b: QVector3D) -> Edge:

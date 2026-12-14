@@ -14,14 +14,6 @@
 
 use crate::facegeom::{length, normalized, triangles, Hypot, V3};
 
-// The C library's, as Python's float `**` and `math.cos`/`math.sin` call
-// them (glibc's pow is not sqrt: it may differ from it in the last bit).
-extern "C" {
-    fn pow(x: f64, y: f64) -> f64;
-    fn cos(x: f64) -> f64;
-    fn sin(x: f64) -> f64;
-}
-
 #[inline]
 fn add(a: V3, b: V3) -> V3 {
     V3(a.0 + b.0, a.1 + b.1, a.2 + b.2)
@@ -88,29 +80,7 @@ fn shade_factor(n: V3, light: V3, h: Hypot) -> Option<f64> {
     Some(x.round_ties_even() / 32.0)
 }
 
-/// `core.texture.projection_basis` (doubles), as QVector3D axes.
-fn projection_basis(n: V3) -> (V3, V3) {
-    let (mut nx, mut ny, mut nz) = (n.0 as f64, n.1 as f64, n.2 as f64);
-    let ln = unsafe { pow(nx * nx + ny * ny + nz * nz, 0.5) };
-    if ln > 1e-30 {
-        nx /= ln;
-        ny /= ln;
-        nz /= ln;
-    }
-    let (mut xx, mut xy) = (-ny, nx);
-    let lx = unsafe { pow(xx * xx + xy * xy, 0.5) };
-    if lx < 1e-3 {
-        return if nz > 0.0 {
-            (V3(1.0, 0.0, 0.0), V3(0.0, 1.0, 0.0))
-        } else {
-            (V3(-1.0, 0.0, 0.0), V3(0.0, 1.0, 0.0))
-        };
-    }
-    xx /= lx;
-    xy /= lx;
-    (V3(xx as f32, xy as f32, 0.0),
-     V3((-nz * xy) as f32, (nz * xx) as f32, (nx * xy - ny * xx) as f32))
-}
+
 
 /// `core.texture.face_uv_axes`: `(gu, cu, gv, cv)`.
 fn uv_axes(uvw: &Option<[f64; 8]>, rot: f64, sw: f64, sh: f64, n: V3) -> (V3, f64, V3, f64) {
@@ -118,15 +88,14 @@ fn uv_axes(uvw: &Option<[f64; 8]>, rot: f64, sw: f64, sh: f64, n: V3) -> (V3, f6
         return (V3(m[0] as f32, m[1] as f32, m[2] as f32), m[3],
                 V3(m[4] as f32, m[5] as f32, m[6] as f32), m[7]);
     }
-    let (mut u, mut v) = projection_basis(n);
-    if rot != 0.0 {
+    let turn = if rot != 0.0 {
         let a = rot * (std::f64::consts::PI / 180.0);
-        let (c, s) = unsafe { (cos(a) as f32, sin(a) as f32) };
-        let (u0, v0) = (u, v);
-        u = add(u0.mul(c), v0.mul(s));
-        v = v0.mul(c).sub(u0.mul(s));
-    }
-    (u.div(sw as f32), 0.0, v.div(sh as f32), 0.0)
+        Some((crate::cos(a) as f32, crate::sin(a) as f32))
+    } else {
+        None
+    };
+    let (u, v) = crate::texture::planar_map(n, turn, sw as f32, sh as f32);
+    (u, 0.0, v, 0.0)
 }
 
 /// What one bake produced: the colour faces' positions with one
@@ -182,11 +151,8 @@ pub fn bake(faces: &[PFace], mats: &[Mat], light: V3, h: Hypot) -> Option<Baked>
                 for t in tris {
                     for &i in t {
                         let p = f.pos[i as usize];
-                        buf.extend_from_slice(&[
-                            p.0, p.1, p.2,
-                            (gu.dot(p, h) as f64 + cu) as f32,
-                            (gv.dot(p, h) as f64 + cv) as f32,
-                        ]);
+                        let (u, v) = crate::texture::sample(gu, cu, gv, cv, p, h);
+                        buf.extend_from_slice(&[p.0, p.1, p.2, u as f32, v as f32]);
                     }
                 }
             }
@@ -265,11 +231,8 @@ pub fn bake_textured(faces: &[PFace], mats: &[Mat], light: V3, h: Hypot) -> TexB
                 for t in tris {
                     for &i in t {
                         let p = f.pos[i as usize];
-                        out.floats.extend_from_slice(&[
-                            p.0, p.1, p.2,
-                            (gu.dot(p, h) as f64 + cu) as f32,
-                            (gv.dot(p, h) as f64 + cv) as f32,
-                        ]);
+                        let (u, v) = crate::texture::sample(gu, cu, gv, cv, p, h);
+                        out.floats.extend_from_slice(&[p.0, p.1, p.2, u as f32, v as f32]);
                         out.tris.push(i);
                     }
                 }

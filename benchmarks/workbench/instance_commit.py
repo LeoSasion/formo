@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlencode
 
-from modeling_http import ROOT, measured_server, request_sample
+from modeling_http import ROOT, geometry_counts, measured_server, request_sample
 
 
 def measure(base, sync, repeats):
@@ -28,7 +28,7 @@ def measure(base, sync, repeats):
     far = command("place_far", "component_place", source="builtin", id="banco", point=[5, -4, 1])
     a, b = near["selected"], far["selected"]
     assert a != b
-    geometry = {name: len(far["mesh"][name]) for name in ("triangles", "edges", "groups")}
+    geometry = geometry_counts(far["mesh"])
     for n in range(repeats):
         sign = 1 if n % 2 == 0 else -1
         command("move_near", "move", id=a, delta=[sign * .125, 0, 0])
@@ -40,7 +40,7 @@ def measure(base, sync, repeats):
         command("redo_mirror", "redo")
     full = request_sample(route, None, "verify_full", rows, sync=sync)
     assert [o["id"] for o in full["objects"] if o["name"] == "Bench"] == [a, b]
-    assert {name: len(full["mesh"][name]) for name in geometry} == geometry
+    assert geometry_counts(full["mesh"]) == geometry
     model = ROOT / "resources/components/banco.igz"
     return {"fixture": "resources/components/banco.igz", "sha256": hashlib.sha256(model.read_bytes()).hexdigest(),
             "protocol": sync, "geometry": geometry, "samples": rows}
@@ -50,7 +50,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--server-source", type=Path)
-    parser.add_argument("--sync", type=int, choices=(1, 2), default=2)
+    parser.add_argument("--sync", type=int, choices=(1, 2, 3), default=2)
     parser.add_argument("--repeats", type=int, default=4)
     args = parser.parse_args()
     with measured_server(args.server_source) as url:

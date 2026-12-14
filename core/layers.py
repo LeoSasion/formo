@@ -15,6 +15,7 @@ parallel projection with the right layers on IS the plan drawing.
 from __future__ import annotations
 
 import re
+from contextvars import ContextVar
 
 DEFAULT_LAYER = "Layer 0"
 
@@ -998,8 +999,10 @@ def layer_hatch_families(scene, ly):
     drawn with the layer's brick (its own or the document's). ``None``
     otherwise."""
     key = getattr(ly, "hatch", None)
-    families = hatch_families(scene, key)
-    brick = layer_brick(scene, ly)
+    return _piece_families(key, hatch_families(scene, key), layer_brick(scene, ly))
+
+
+def _piece_families(key, families, brick):
     if families is None and brick is not None:
         from core.hatches import BRICKS, brick_families
         if key in BRICKS:
@@ -1042,21 +1045,21 @@ def cut_hatch_forms(scene, scale_n: float = 100.0) -> dict:
         key = getattr(ly, "hatch", None)
         if not key:
             continue
-        size = float(getattr(ly, "hatch_scale", 1.0) or 1.0)
+        size = hatch_scale = float(getattr(ly, "hatch_scale", 1.0) or 1.0)
+        brick = layer_brick(scene, ly)
         if hatch_grows(ly):
             from core.hatches import real_scale
-            real = real_scale(key, scale_n, layer_brick(scene, ly))
+            real = real_scale(key, scale_n, brick)
             size *= (real if real is not None
                      else 100.0 / max(1e-6, float(scale_n or 100.0)))
         out[ly.name] = {"angle": float(getattr(ly, "hatch_angle", 0.0) or 0.0),
                         "scale": size,
-                        "families": layer_hatch_families(scene, ly),
-                        "brick": layer_brick(scene, ly),
+                        "families": _piece_families(key, hatch_families(scene, key), brick),
+                        "brick": brick,
                         "cross": bool(getattr(ly, "hatch_cross", False)),
                         "joints": getattr(ly, "joints", None),
                         "mortar": bool(getattr(ly, "mortar", False)),
-                        "hatch_scale": float(getattr(ly, "hatch_scale", 1.0)
-                                             or 1.0),
+                        "hatch_scale": hatch_scale,
                         "offset": getattr(ly, "hatch_offset", None),
                         "scale_n": float(scale_n or 100.0)}
     return out
@@ -1130,9 +1133,13 @@ def folders_of(scene) -> list[str]:
     from that list."""
     out = [f for f in getattr(scene, "layer_folders", None) or ()
            if isinstance(f, str) and f]
+    known = set(out)
     for ly in getattr(scene, "layers", None) or ():
-        if ly.folder and ly.folder not in out:
-            out.append(ly.folder)
+        name = ly.folder
+        if name and name not in (known if isinstance(name, str) else out):
+            out.append(name)
+            if isinstance(name, str):
+                known.add(name)
     return out
 
 
@@ -1145,30 +1152,28 @@ def unique_name(taken, base: str) -> str:
     return f"{base} {n}"
 
 
+def folder_links(scene, folders, *, query=()):
+    """Resolve all known layer folders in one pass, preserving their order."""
+    from core.scene_folders import parent_map
+    parents = getattr(scene, "folder_parents", None)
+    return parent_map(folders, parents, query=query)
+
+
 def folder_parent(scene, name: str) -> str | None:
     """The folder ``name`` sits in, or ``None`` at the top. A parent that
     no longer exists, or one that would make a loop, reads as the top."""
-    parents = getattr(scene, "folder_parents", None) or {}
-    parent = parents.get(name)
-    if not parent or parent not in folders_of(scene):
-        return None
-    seen = {name}
-    up = parent
-    while up is not None:
-        if up in seen:
-            return None
-        seen.add(up)
-        up = parents.get(up) if parents.get(up) in folders_of(scene) else None
-    return parent
+    return folder_links(scene, folders_of(scene), query=(name,))[name]
+
+
+def folder_children(scene, folders):
+    from core.scene_folders import children_by_parent
+    return children_by_parent(folders, folder_links(scene, folders))
 
 
 def subfolders(scene, name: str, deep: bool = False) -> list[str]:
     """The folders directly in ``name`` — or, ``deep``, at any depth."""
-    out = [f for f in folders_of(scene) if folder_parent(scene, f) == name]
-    if deep:
-        for f in list(out):
-            out += subfolders(scene, f, deep=True)
-    return out
+    from core.scene_folders import descendants
+    return descendants(folder_children(scene, folders_of(scene)), name, deep)
 
 
 def layers_in_folder(scene, name: str) -> list[str]:
@@ -1199,9 +1204,7 @@ def ordered_names(scene) -> list[str]:
     for ly in layers:
         if ly.name != DEFAULT_LAYER:
             held.setdefault(ly.folder, []).append(ly.name)
-    below: dict = {}
-    for f in folders:
-        below.setdefault(folder_parent(scene, f), []).append(f)
+    below = folder_children(scene, folders)
 
     def block(folder, out) -> None:
         for f in made(below.get(folder, ()), folder_place):
@@ -1286,10 +1289,45 @@ def move_to_folder(scene, names, folder: str | None) -> None:
             ly.folder = folder or None
 
 
+# A command can switch layers between two drawings, including inside
+# nested script commands. Keep each assignment local to its document
+# and command. Pure layer controls have no pending drawings.
+_drawing = ContextVar("drawing_layers", default=None)
+
+
+class DrawingLayers:
+    def __init__(self, scene, before, assign):
+        self.scene = scene
+        self.before = before
+        self.assign = assign
+        # A component replay temporarily binds scene.mesh to a private
+        # working copy. Layer boundaries must still inspect the same loose
+        # geometry as they did before the command started.
+        self.loose = _loose_mesh(scene) if before is not None else None
+
+    def __enter__(self):
+        self.token = _drawing.set(self)
+        return self
+
+    def __exit__(self, *exc):
+        _drawing.reset(self.token)
+        self.scene = self.assign = self.loose = self.token = None
+
+
+def _changing_layer(scene):
+    drawing = _drawing.get()
+    if drawing is not None and drawing.scene is scene and drawing.before is not None:
+        drawing.assign(drawing.before)
+        # Capture all geometry before the next drawing. The default-layer
+        # shortcut records only guides and annotations.
+        drawing.before = object_ids(scene)
+
+
 def set_visible(scene, names, on: bool) -> bool:
     """Show or hide the layers ``names``. Returns True when that hid the
     active layer, which then gives way to the default layer (new objects
     must never be drawn straight into hiding)."""
+    _changing_layer(scene)
     for name in names:
         ly = scene.layer(name)
         if ly is not None:
@@ -1300,6 +1338,7 @@ def set_visible(scene, names, on: bool) -> bool:
 def set_locked(scene, names, on: bool) -> bool:
     """Lock or unlock the layers ``names``; like :func:`set_visible`,
     True when that locked the active layer."""
+    _changing_layer(scene)
     for name in names:
         ly = scene.layer(name)
         if ly is not None:
@@ -1310,6 +1349,7 @@ def set_locked(scene, names, on: bool) -> bool:
 def isolate(scene, names) -> bool:
     """Show only the layers ``names`` (and the default layer: it holds the
     insides of every object, so hiding it would empty the visible ones)."""
+    _changing_layer(scene)
     keep = set(names) | {DEFAULT_LAYER}
     for ly in scene.layers:
         ly.visible = ly.name in keep
@@ -1354,6 +1394,7 @@ def set_active(scene, name: str | None) -> None:
     """Make ``name`` the layer new objects go to — shown and unlocked, as a
     layer you are about to draw on has to be. ``None`` or the default
     layer: back to the default."""
+    _changing_layer(scene)
     if not name or name == DEFAULT_LAYER or scene.layer(name) is None:
         scene.active_layer = None
         return
@@ -1374,6 +1415,7 @@ def layer_state(scene) -> dict:
 def apply_layer_state(scene, state: dict) -> None:
     """Put back a :func:`layer_state`. Layers made since keep theirs, and a
     layer deleted since is simply not there to restore."""
+    _changing_layer(scene)
     for ly in scene.layers:
         saved = state.get("layers", {}).get(ly.name)
         if saved is not None:
@@ -1413,8 +1455,8 @@ def template_of(scene) -> dict:
     out = {TEMPLATE_KEY: 1,
            "folders": folders_of(scene),
            "layers": [ly.to_dict() for ly in scene.layers]}
-    parents = {f: folder_parent(scene, f) for f in folders_of(scene)
-               if folder_parent(scene, f)}
+    parents = {f: parent for f, parent in folder_links(scene, out["folders"]).items()
+               if parent}
     if parents:
         out["folder_parents"] = parents
     used = {ly.linetype[len(CUSTOM_LINETYPE):] for ly in scene.layers
@@ -1526,30 +1568,27 @@ def _release_active(scene) -> bool:
 
 class _IdsBefore(set):
     """The ids :func:`object_ids` returns, with the loose mesh's geometry
-    alongside (``segments``, ``tris``, ``face_edges``). Loose faces and
+    alongside (segments, rings and triangles). Loose faces and
     edges are rebuilt from scratch by some commands (a planar rebuild
     clears the mesh and draws it again), so identity alone cannot tell a
     redrawn old line from a new one — the geometry can."""
 
     segments: tuple = ()
     tris: tuple = ()
-    face_edges: frozenset = frozenset()
+    indexed = None
+    layer_names: tuple = ()
+    rings: tuple = ()
 
 
 def _xyz(point) -> tuple:
     return (point.x(), point.y(), point.z())
 
 
-def _pair_key(a: tuple, b: tuple) -> tuple:
-    """An edge's endpoints as a set-like key (direction does not matter),
-    rounded so a rebuilt edge still matches the one it replaces."""
-    ra = tuple(round(c, 4) for c in a)
-    rb = tuple(round(c, 4) for c in b)
-    return (ra, rb) if ra <= rb else (rb, ra)
-
-
 def _loose_mesh(scene):
     """The scene's loose mesh (never an open group's), or None."""
+    drawing = _drawing.get()
+    if drawing is not None and drawing.scene is scene and drawing.loose is not None:
+        return drawing.loose
     try:
         mesh = getattr(scene, "loose_mesh", None)
     except Exception:  # noqa: BLE001 — a stub scene must not break tagging
@@ -1572,26 +1611,41 @@ def object_ids(scene) -> set:
         ids.update(id(o) for o in getattr(scene, coll, None) or ())
     mesh = _loose_mesh(scene)
     if mesh is not None:
-        segments = []
+        from core.mesh import Edge, Face
+        from core.orient import _face_shape, triangulate_face_indices
+
+        segments, names = [], []
         for e in getattr(mesh, "edges", None) or ():
             ids.add(id(e))
-            segments.append((_xyz(e.a), _xyz(e.b), layer_of(e)))
+            if type(e) is Edge:
+                segments.append((e.v0.position.toTuple(), e.v1.position.toTuple()))
+            else:
+                segments.append((_xyz(e.a), _xyz(e.b)))
+            names.append(layer_of(e))
         ids.segments = tuple(segments)
+        ids.layer_names = tuple(names)
         tris = []
-        face_edges = set()
+        shapes = {}
+        rings = []
         for f in getattr(mesh, "faces", None) or ():
             ids.add(id(f))
-            loops = [f.vertices] + list(f.holes)
-            for loop in loops:
-                for i in range(len(loop)):
-                    face_edges.add(_pair_key(_xyz(loop[i]),
-                                             _xyz(loop[(i + 1) % len(loop)])))
-            try:
-                tris += [tuple(_xyz(p) for p in t) for t in f.triangulate()]
-            except Exception:  # noqa: BLE001 — a face that will not
-                continue          # triangulate simply covers nothing
+            if type(f) is Face:
+                outer, holes = shapes[f] = _face_shape(f)
+            else:
+                # Foreign face providers own their triangulation.
+                outer = tuple(map(_xyz, f.vertices))
+                holes = [tuple(map(_xyz, h)) for h in f.holes]
+                try:
+                    tris.extend([tuple(map(_xyz, t)) for t in f.triangulate()])
+                except Exception:  # noqa: BLE001 — an untriangulable face covers nothing
+                    pass
+            rings.append(outer)
+            rings.extend(holes)
+        if shapes:
+            coords, indices, _, _ = triangulate_face_indices(shapes)
+            ids.indexed = coords, indices
         ids.tris = tuple(tris)
-        ids.face_edges = frozenset(face_edges)
+        ids.rings = tuple(rings)
     return ids
 
 
@@ -1670,19 +1724,6 @@ def _cross(a: tuple, b: tuple) -> tuple:
 _GEOMETRY_TOL = 1e-3
 
 
-def _on_segment(p: tuple, a: tuple, b: tuple) -> bool:
-    """Whether ``p`` lies on segment ``a``–``b``, endpoints included."""
-    ab = _sub(b, a)
-    length_sq = _dot(ab, ab)
-    if length_sq < _GEOMETRY_TOL * _GEOMETRY_TOL:
-        return _dot(_sub(p, a), _sub(p, a)) < _GEOMETRY_TOL ** 2
-    t = _dot(_sub(p, a), ab) / length_sq
-    if t < -1e-9 or t > 1.0 + 1e-9:
-        return False
-    near = (a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t)
-    return _dot(_sub(p, near), _sub(p, near)) < _GEOMETRY_TOL ** 2
-
-
 def _line_key(a: tuple, b: tuple):
     """The infinite line through ``a`` and ``b`` as a hashable key, so the
     segments that lie on one line can be found without scanning them all."""
@@ -1711,71 +1752,63 @@ class _BeforeGeometry:
     def __init__(self, before: set) -> None:
         self.segments = getattr(before, "segments", ()) or ()
         self.tris = getattr(before, "tris", ()) or ()
-        self.face_edges = getattr(before, "face_edges", frozenset())
-        self.pairs = {_pair_key(a, b) for a, b, _layer in self.segments}
-        self.by_line: dict = {}
-        self.by_point: dict = {}
-        for seg in self.segments:
-            key = _line_key(seg[0], seg[1])
+        self.indexed = getattr(before, "indexed", None)
+        self.layer_names = getattr(before, "layer_names", ())
+        self.rings = getattr(before, "rings", ())
+        self._lines = None
+        self.grid = None
+
+    @property
+    def lines(self):
+        if self._lines is None:
+            from core._native import native
+            self._lines = native.LayerSegments(self.segments, self.rings)
+        return self._lines
+
+    def _index_triangles(self) -> None:
+        from core._native import native
+
+        if self.indexed is None:
+            import numpy as np
+            self.indexed = np.empty((0, 3), dtype=np.float32), np.empty((0, 3), dtype=np.uint32)
+        self.grid = native.LayerCoverage(*self.indexed, self.tris)
+        # Keep Python's power operation at exact cell boundaries.
+        self.cell = self.grid.longest_squared ** 0.5 or 1.0
+
+    def _sources(self, a: tuple, b: tuple):
+        known, sources, interior = self.lines.sources(a, b)
+        if interior:
+            # Containment alone does not make parallel lines the same
+            # line. Preserve Python's decimal rounding of direction and
+            # foot, and never match two short lines by a missing key.
+            key = _line_key(a, b)
             if key is not None:
-                self.by_line.setdefault(key, []).append(seg)
-            for p in seg[:2]:
-                self.by_point.setdefault(tuple(round(c, 4) for c in p),
-                                         []).append(seg)
-        # The triangles bucketed by the cells their box overlaps, so a
-        # probe only tests the triangles that can contain it. The cell is
-        # the largest triangle's diagonal: no box spans more than two
-        # cells per axis.
-        self.cell = 1.0
-        self.grid: dict = {}
-        if self.tris:
-            self.cell = max(
-                max(_dot(_sub(p, q), _sub(p, q)) ** 0.5
-                    for p, q in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])))
-                for t in self.tris) or 1.0
-            for tri in self.tris:
-                for cell in self._cells(tri):
-                    self.grid.setdefault(cell, []).append(tri)
-
-    def _cells(self, points) -> set:
-        axes = []
-        for axis in range(3):
-            lo = min(p[axis] for p in points)
-            hi = max(p[axis] for p in points)
-            axes.append(range(int(lo // self.cell), int(hi // self.cell) + 1))
-        return {(x, y, z) for x in axes[0] for y in axes[1] for z in axes[2]}
-
-    def _covering(self, a: tuple, b: tuple) -> list:
-        """The old segments that wholly contain segment ``a``–``b``."""
-        candidates = list(self.by_point.get(tuple(round(c, 4) for c in a), ()))
-        candidates += self.by_point.get(tuple(round(c, 4) for c in b), ())
-        key = _line_key(a, b)
-        if key is not None:
-            candidates += self.by_line.get(key, ())
-        return [seg for seg in candidates
-                if _on_segment(a, seg[0], seg[1])
-                and _on_segment(b, seg[0], seg[1])]
+                sources.extend(i for i in interior if _line_key(*self.segments[i]) == key)
+        return known, sources
 
     def edge_is_new(self, a: tuple, b: tuple) -> bool:
-        """Whether segment ``a``–``b`` is drawn geometry, not an old edge
-        or a piece of one (an old edge split by a crossing, or an edge a
-        planar rebuild drew again, is the old edge still)."""
-        if _pair_key(a, b) in self.pairs:
-            return False
-        return not self._covering(a, b)
+        known, sources = self._sources(a, b)
+        return not known and not sources
 
-    def inherited_layer(self, a: tuple, b: tuple):
-        """The layer of the old edge ``a``–``b`` is a piece of, when every
-        old edge covering it agrees — the piece a split made of a tagged
-        edge, recreated without its layer by the split, takes it back.
-        None when there is no such edge or they disagree."""
-        layers = {seg[2] for seg in self._covering(a, b)}
+    def edge_layer(self, a: tuple, b: tuple, active: str):
+        """A new edge takes the active layer. A rebuilt edge inherits
+        only if every old segment that contains it agrees."""
+        known, sources = self._sources(a, b)
+        if not known and not sources:
+            return active
+        layers = {self.layer_names[i] for i in sources}
         return layers.pop() if len(layers) == 1 else None
 
     def covered(self, probe: tuple) -> bool:
         """Whether ``probe`` lies inside a face that was already there."""
-        cell = tuple(int(probe[axis] // self.cell) for axis in range(3))
-        for tri in self.grid.get(cell, ()):
+        if self.grid is None:
+            self._index_triangles()
+        xyz, indices = self.indexed
+        for row in self.grid.candidates(probe, self.cell):
+            if row < len(self.tris):
+                tri = self.tris[row]
+            else:
+                tri = xyz[indices[row - len(self.tris)]].tolist()
             if _in_tri(probe, *tri):
                 return True
         return False
@@ -1805,13 +1838,14 @@ def _face_is_new(face, geo: _BeforeGeometry) -> bool:
     edges (a disc drawn inside a square, a rectangle carved out of a
     wall), or standing where no face was (a pushed-up side, an offset's
     ring). A piece of a split old face is neither — it keeps its layer."""
-    loops = [face.vertices] + list(face.holes)
-    pairs = [(_xyz(loop[i]), _xyz(loop[(i + 1) % len(loop)]))
-             for loop in loops for i in range(len(loop))]
-    if pairs and all(geo.edge_is_new(a, b) for a, b in pairs):
+    loops = [list(map(_xyz, ring)) for ring in (face.vertices, *face.holes)]
+    any_old, same_boundary = geo.lines.boundary(loops)
+    if not any_old and any(loops) and all(
+            geo.edge_is_new(point, ring[(i + 1) % len(ring)])
+            for ring in loops for i, point in enumerate(ring)):
         return True
-    if {_pair_key(a, b) for a, b in pairs} <= geo.face_edges:
-        return False                      # an old face, redrawn as it was
+    if same_boundary:
+        return False
     try:
         tris = face.triangulate()
     except Exception:  # noqa: BLE001 — an untriangulable face is no proof
@@ -1839,15 +1873,10 @@ def _tag_loose(scene, before: set, name: str) -> int:
     for e in getattr(mesh, "edges", None) or ():
         if id(e) in before or layer_of(e) != DEFAULT_LAYER:
             continue
-        a, b = _xyz(e.a), _xyz(e.b)
-        if geo.edge_is_new(a, b):
-            assign_layer(e, name)
+        target = geo.edge_layer(_xyz(e.a), _xyz(e.b), name)
+        if target and target != DEFAULT_LAYER:
+            assign_layer(e, target)
             n += 1
-        else:
-            inherited = geo.inherited_layer(a, b)
-            if inherited and inherited != DEFAULT_LAYER:
-                assign_layer(e, inherited)
-                n += 1
     for f in getattr(mesh, "faces", None) or ():
         if id(f) in before or layer_of(f) != DEFAULT_LAYER:
             continue
@@ -1855,6 +1884,27 @@ def _tag_loose(scene, before: set, name: str) -> int:
             assign_layer(f, name)
             n += 1
     return n
+
+
+def tag_appended_guide(scene, index: int) -> bool:
+    """Handle one known guide append without building an ID table.
+
+    A caller may append the very same guide again. Keep its layer, just
+    as the general pass does when its identity is already present.
+    """
+    from itertools import islice
+    guide = scene.guides[index]
+    if layer_of(guide) != DEFAULT_LAYER:
+        return False
+    if any(prior is guide for prior in islice(scene.guides, index)):
+        return False
+    name = active_layer(scene)
+    if name == DEFAULT_LAYER:
+        name = auto_layer(scene, "Guides")
+    if name == DEFAULT_LAYER:
+        return False
+    assign_layer(guide, name)
+    return True
 
 
 def tag_new_objects(scene, before: set) -> int:

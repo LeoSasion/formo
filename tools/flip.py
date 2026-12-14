@@ -69,13 +69,16 @@ def flip_command(targets, axis: QVector3D, *, copy=False):
     else:
         if groups:
             cmds.append(FlipGroupsCommand(groups, centre, axis))
-        positions = {}
-        points = [p for face in faces for loop in (face.vertices, *face.holes) for p in loop]
-        points.extend(p for edge in edges for p in (edge.a, edge.b))
-        for point in points:
-            positions.setdefault(tuple(round(value, 6) for value in point.toTuple()), point)
-        if positions:
-            cmds.append(FlipVerticesCommand(positions.values(), centre, axis, faces=faces))
+        if faces or edges:
+            from core._native import native
+
+            # Faces first, including holes, then the selected endpoints.
+            # This six-place key precedes the editor's four-place match.
+            points = [v.position for f in faces for loop in (f.loop, *f.hole_loops) for v in loop]
+            points.extend(p for e in edges for p in (e.a, e.b))
+            first = native.first_rounded_points([p.toTuple() for p in points], 6)
+            if first:
+                cmds.append(FlipVerticesCommand((points[i] for i in first), centre, axis, faces=faces))
     return cmds[0] if len(cmds) == 1 else CompoundCommand(cmds) if cmds else None
 
 
@@ -91,14 +94,18 @@ def _selection_bounds(targets):
             if len(arr):
                 arrays.append(arr)
         elif isinstance(ent, Face):
-            pts.extend(p.toTuple() for p in ent.vertices)
+            # The outer loop determines the mirror plane. Holes still
+            # participate in the transform itself.
+            for vertex in ent.loop:
+                pts.append(vertex.position.toTuple())
         elif isinstance(ent, Edge):
-            pts.extend(p.toTuple() for p in (ent.a, ent.b))
+            pts.append(ent.a.toTuple())
+            pts.append(ent.b.toTuple())
     if pts:
         arrays.append(np.asarray(pts, dtype=np.float64))
     if not arrays:
         return None, None
-    allp = np.concatenate(arrays)
+    allp = arrays[0] if pts and len(arrays) == 1 else np.concatenate(arrays)
     lo, hi = allp.min(axis=0), allp.max(axis=0)
     return QVector3D(*lo.tolist()), QVector3D(*hi.tolist())
 

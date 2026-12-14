@@ -623,20 +623,6 @@ def _plane_basis(normal):
     return u, np.cross(n, u)
 
 
-def _inside(points, poly):
-    """Even-odd point-in-polygon for many points: (K,) bools."""
-    import numpy as np
-    x = points[:, 0][:, None]
-    y = points[:, 1][:, None]
-    x1, y1 = poly[:, 0][None, :], poly[:, 1][None, :]
-    x2 = np.roll(poly[:, 0], -1)[None, :]
-    y2 = np.roll(poly[:, 1], -1)[None, :]
-    straddle = (y1 > y) != (y2 > y)
-    dy = np.where(y2 == y1, 1.0, y2 - y1)
-    xint = x1 + (y - y1) * (x2 - x1) / dy
-    return ((straddle & (x < xint)).sum(axis=1) % 2) == 1
-
-
 def _fill_groups(chords, normal):
     """The filled areas of a cut: ``([(rings3d, rings2d)], (u, v))`` —
     each area an outer ring followed by its holes, in world and in plane
@@ -650,32 +636,49 @@ def _fill_groups(chords, normal):
     if not rings:
         return [], None
     u, v = _plane_basis(normal)
-    flat = [np.stack([r @ u, r @ v], axis=1) for r in rings]
-    area = np.array([abs(0.5 * float(np.dot(f[:, 0], np.roll(f[:, 1], -1))
-                                     - np.dot(f[:, 1], np.roll(f[:, 0], -1))))
-                     for f in flat])
-    lo = np.array([f.min(axis=0) for f in flat])
-    hi = np.array([f.max(axis=0) for f in flat])
-    count = len(rings)
-    # Which rings hold ring i: a larger ring whose box holds i's box (one
-    # vectorised pass over all of them), then i's vertices inside it — a
-    # ring touching another only along a wall face is not nested in it.
-    holders: list = [[] for _ in range(count)]
-    for i in range(count):
-        cand = np.nonzero((area > area[i]) & (lo <= lo[i]).all(axis=1)
-                          & (hi >= hi[i]).all(axis=1))[0]
-        for j in cand:
-            if _inside(flat[i], flat[j]).mean() >= 0.9:
-                holders[i].append(int(j))
-    depth = [len(h) for h in holders]
-    parent = [min(h, key=lambda j: area[j]) if h else None for h in holders]
+    sizes = list(map(len, rings))
+    xy = np.empty((sum(sizes), 2))
+    if len(sizes) > 1 and sizes.count(sizes[0]) == len(sizes):
+        # Keep each matrix-vector product at its original shape. Avoid
+        # flattening to (count * size, 3), which can change BLAS rounding.
+        parts = np.stack(rings)
+        rows = xy.reshape(len(sizes), sizes[0], 2)
+        rows[:, :, 0] = parts @ u
+        rows[:, :, 1] = parts @ v
+        flat = list(rows)
+    else:
+        flat = []
+        start = 0
+        for ring, size in zip(rings, sizes):
+            coords = xy[start:start + size]
+            # Keep the original per-ring matrix-vector products.
+            coords[:, 0] = ring @ u
+            coords[:, 1] = ring @ v
+            flat.append(coords)
+            start += size
+    # Two contiguous columns of successor coordinates, closing each
+    # ring at its own start. Keep both original, strided dot products.
+    ends = np.cumsum(sizes)
+    following = np.arange(1, len(xy) + 1)
+    following[ends - 1] = ends - sizes
+    next_x, next_y = np.ascontiguousarray(xy[following].T)
+    area = []
+    first = 0
+    for f, end in zip(flat, ends):
+        area.append(abs(0.5 * float(np.dot(f[:, 0], next_y[first:end])
+                                    - np.dot(f[:, 1], next_x[first:end]))))
+        first = end
+    from core._native import require
+    hierarchy = require().section_nesting(xy, sizes, area)
+    if all(depth == 0 for depth, _ in hierarchy):
+        return [([ring], [f]) for ring, f in zip(rings, flat)], (u, v)
     holes_of: dict = {}
-    for k in range(count):
-        if depth[k] % 2 and parent[k] is not None:
-            holes_of.setdefault(parent[k], []).append(k)
+    for k, (depth, parent) in enumerate(hierarchy):
+        if depth % 2 and parent is not None:
+            holes_of.setdefault(parent, []).append(k)
     groups = []
-    for i in range(count):
-        if depth[i] % 2:
+    for i, (depth, _) in enumerate(hierarchy):
+        if depth % 2:
             continue                        # a hole, cut out of its parent
         members = [i] + holes_of.get(i, [])
         groups.append(([rings[k] for k in members],
@@ -700,22 +703,14 @@ def fill_triangles(chords, normal):
 def _group_triangles(groups):
     """The areas of :func:`_fill_groups` as triangles ((T, 3, 3) float32)."""
     import numpy as np
-    from core.triangulate import earcut
-    empty = np.zeros((0, 3, 3), dtype=np.float32)
-    parts: list = []
-    for rings3, rings2 in groups:
-        pts2: list = []
-        starts: list = []
-        for k, f in enumerate(rings2):
-            if k:
-                starts.append(len(pts2))
-            pts2.extend(f.tolist())
-        idx = earcut(pts2, starts)
-        if idx:
-            parts.append(np.concatenate(rings3)[np.asarray(idx)])
-    if not parts:
-        return empty
-    return np.concatenate(parts).astype(np.float32)
+    from core._native import require
+    if not groups:
+        return np.zeros((0, 3, 3), dtype=np.float32)
+    sizes = [list(map(len, rings2)) for _, rings2 in groups]
+    xy = np.concatenate([r for _, rings2 in groups for r in rings2])
+    indices = require().section_triangles(xy, sizes)
+    xyz = np.concatenate([r for rings3, _ in groups for r in rings3])
+    return xyz[indices].astype(np.float32)
 
 
 def hatch_segments(chords, normal, spacing: float, cross: bool = False):
@@ -723,9 +718,51 @@ def hatch_segments(chords, normal, spacing: float, cross: bool = False):
     plane (and at 135° too when ``cross``), ``spacing`` apart, clipped to
     the same areas :func:`fill_triangles` fills — each with its holes,
     even-odd, so the lines stop at a hollow and at the room."""
+    groups, basis = _fill_groups(chords, normal)
+    return _group_hatch(groups, basis, spacing, cross)
+
+
+def hatched_fill(chords, normal, spacing, cross):
+    """Build the solid ground and its strokes from the very same rings."""
+    groups, basis = _fill_groups(chords, normal)
+    return _group_triangles(groups), _group_hatch(groups, basis, spacing, cross)
+
+
+def _hatch_hits(rings, levels, m, d, single_projection):
+    """Group hits by line. Preserve ring order and the per-ring dot product."""
+    import numpy as np
+    from core._native import require
+
+    native = require()
+    edges = []
+    for a in rings:
+        b = np.empty_like(a)
+        b[:-1], b[-1] = a[1:], a[0]
+        pa = single_projection if single_projection is not None else a @ m
+        edges.append(np.column_stack((a, b, pa, b @ m)))
+    # Limit temporary intersection storage even when all edges meet all lines.
+    batch = max(1, 262144 // sum(map(len, edges)))
+    for start in range(0, len(levels), batch):
+        chunk = levels[start:start + batch]
+        lines = [[] for _ in chunk]
+        for rows in edges:
+            points, offsets = native.hatch_crossings(rows, chunk)
+            # With exactly two hits on every stroke, batch the identical
+            # 2 x 2 matrix-vector products without merging their rows.
+            if offsets == list(range(0, 2 * len(chunk) + 1, 2)):
+                pairs = (points.reshape(-1, 2, 2) @ d).tolist()
+                for hits, pair in zip(lines, pairs):
+                    hits.extend(pair)
+                continue
+            for hits, lo, hi in zip(lines, offsets, offsets[1:]):
+                if lo != hi:
+                    hits.extend((points[lo:hi] @ d).tolist())
+        yield from zip(chunk, lines)
+
+
+def _group_hatch(groups, basis, spacing, cross):
     import numpy as np
     empty = np.zeros((0, 2, 3), dtype=np.float32)
-    groups, basis = _fill_groups(chords, normal)
     if not groups or spacing <= 0:
         return empty
     u, v = basis
@@ -737,35 +774,31 @@ def hatch_segments(chords, normal, spacing: float, cross: bool = False):
         t = np.radians(ang)
         d = np.array([np.cos(t), np.sin(t)])         # along a line
         m = np.array([-d[1], d[0]])                  # across, line to line
+        along, across = [], []
         for _rings3, rings2 in groups:
             # Lines at multiples of ``spacing`` from the plane's origin:
             # neighbouring areas hatch as one pattern.
-            s_all = np.concatenate(rings2) @ m
+            # A single ring already has the same row layout. For holes
+            # keep both the combined and per-ring products unchanged.
+            single = rings2[0] @ m if len(rings2) == 1 else None
+            s_all = single if single is not None else np.concatenate(rings2) @ m
             k0 = int(np.ceil(s_all.min() / spacing))
             k1 = int(np.floor(s_all.max() / spacing))
             if k1 - k0 > 20000:
                 continue                     # too fine to mean anything
-            edges = [(f, np.roll(f, -1, axis=0)) for f in rings2]
-            for k in range(k0, k1 + 1):
-                s = k * spacing
-                hits: list = []
-                for a, b in edges:
-                    sa, sb = a @ m - s, b @ m - s
-                    crossing = (sa > 0) != (sb > 0)
-                    if not crossing.any():
-                        continue
-                    tt = sa[crossing] / (sa[crossing] - sb[crossing])
-                    p = a[crossing] + (b[crossing] - a[crossing]) * tt[:, None]
-                    hits.extend((p @ d).tolist())
+            levels = [k * spacing for k in range(k0, k1 + 1)]
+            for s, hits in _hatch_hits(rings2, levels, m, d, single):
                 hits.sort()
-                for j in range(0, len(hits) - 1, 2):
-                    p0 = d * hits[j] + m * s
-                    p1 = d * hits[j + 1] + m * s
-                    out.append((p0[0] * u + p0[1] * v + off,
-                                p1[0] * u + p1[1] * v + off))
-    if not out:
-        return empty
-    return np.asarray(out, dtype=np.float32)
+                n = len(hits) - (len(hits) % 2)
+                along.extend(hits[:n])
+                across.extend([s] * n)
+        if along:
+            # Keep the same operation order for each endpoint, then
+            # reshape adjacent pairs without changing line or ring order.
+            p = np.asarray(along)[:, None] * d + np.asarray(across)[:, None] * m
+            xyz = p[:, :1] * u + p[:, 1:] * v + off
+            out.append(xyz.reshape(-1, 2, 3).astype(np.float32))
+    return np.concatenate(out) if out else empty
 
 
 def _sheet_basis(normal):

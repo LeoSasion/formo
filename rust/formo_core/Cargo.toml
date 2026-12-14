@@ -3,7 +3,7 @@ name = "formo_core"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "Native kernels for FORMO · 方墨's heavy computations (optional: Python falls back)"
+description = "Required native modeling and geometry kernels for FORMO · 方墨"
 publish = false
 
 [lib]

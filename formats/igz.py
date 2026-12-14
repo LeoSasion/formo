@@ -525,6 +525,7 @@ def _pack_geometry(mesh, sink: dict) -> dict:
     vertices. Holes nested in a bigger hole are dropped here, where the
     JSON reader drops them (:func:`core.topology._maximal_holes`)."""
     import numpy as np
+    from struct import Struct
     from core.topology import _maximal_holes
 
     edges = mesh.edges
@@ -537,6 +538,10 @@ def _pack_geometry(mesh, sink: dict) -> dict:
     face_attr: list = []
     table: list = []
     table_index: dict = {}
+    # Many imported meshes alternate between a small set of named colours.
+    # JSON remains the authority on a miss (and for every other attribute).
+    pack_rgb = Struct("ddd").pack
+    palette = {}
     previous_color = previous_mat = None
     previous_index = -1
     for f in mesh.faces:
@@ -556,7 +561,7 @@ def _pack_geometry(mesh, sink: dict) -> dict:
         if not raw:
             face_attr.append(-1)
             continue
-        color = mat = remember_color = None
+        color = mat = remember_color = shade = None
         if type(raw) is dict and len(raw) == 2:
             color, mat = raw.get("color"), raw.get("mat")
         if (type(color) in (list, tuple) and len(color) == 3
@@ -569,9 +574,14 @@ def _pack_geometry(mesh, sink: dict) -> dict:
                     and b is previous_color[2]):
                 face_attr.append(previous_index)
                 continue
-            attrs = {"color": list(color), "mat": mat}
             if type(r) is float and type(g) is float and type(b) is float:
+                shade = mat, pack_rgb(r, g, b)
+                known = palette.get(shade)
+                if known is not None:
+                    face_attr.append(known)
+                    continue
                 remember_color = (r, g, b)
+            attrs = {"color": list(color), "mat": mat}
         else:
             attrs = _face_attrs_json(f)
         k = -1
@@ -584,12 +594,13 @@ def _pack_geometry(mesh, sink: dict) -> dict:
         face_attr.append(k)
         if remember_color is not None:
             previous_color, previous_mat, previous_index = remember_color, mat, k
+            if len(palette) < 4096:
+                palette[shade] = k
 
     # Number the vertex objects by first appearance.
     from core._native import native
 
-    ids = np.fromiter(map(id, corners), dtype=np.uint64, count=len(corners))
-    first, index = native.first_use_indices(ids.view(np.int64), None)
+    first, index = native.first_use_objects(corners)
     pos = np.array([corners[i].position.toTuple() for i in first.tolist()],
                    dtype=np.float32).reshape(-1, 3)
     if not np.isfinite(pos).all():
@@ -608,7 +619,10 @@ def _pack_geometry(mesh, sink: dict) -> dict:
     curves = layers = None
     layer_table: list = []
     layer_index: dict = {}
+    painted: list = []
     for i, e in enumerate(edges):
+        if e.material:
+            painted.append(e)
         if e.soft:
             flags[i] |= 1
         if e.hidden:
@@ -631,9 +645,8 @@ def _pack_geometry(mesh, sink: dict) -> dict:
     if layers is not None:
         arrays["edge_layer"] = layers
     meta = _write_geometry(arrays, table, layer_table, sink)
-    painted = [_edge_json(edge) for edge in edges if edge.material]
     if painted:
-        meta["edge_materials"] = painted
+        meta["edge_materials"] = [_edge_json(edge) for edge in painted]
     return meta
 
 
@@ -678,6 +691,7 @@ def _pack_plan(mesh, plan, sink: dict) -> dict:
     (``plan``, core.lazy_mesh), from its arrays: the same point numbering,
     rings, attribute and layer tables, flags — the same bytes."""
     import numpy as np
+    from core._native import native
     from core.lazy_mesh import maximal_rings
 
     src = mesh.__dict__["_deferred_source"]
@@ -685,34 +699,39 @@ def _pack_plan(mesh, plan, sink: dict) -> dict:
     corners = np.concatenate([plan.edges.reshape(-1), corners_v]) \
         if len(plan.edges) else corners_v
     order, index = _plan_vertex_indices(corners, len(plan.pos))
-    pos = plan.pos[order].astype(np.float32).reshape(-1, 3)
+    pos = plan.pos.take(order, axis=0).astype(np.float32).reshape(-1, 3)
     if not np.isfinite(pos).all():
         raise NonFiniteDocumentError("geometry")
     # The attribute table, renumbered in the order faces first use it.
     raw = src["meta"].get("face_attrs") or []
-    fa_src = np.asarray(src["face_attr"], dtype=np.int64)
+    fa_src = np.ascontiguousarray(src["face_attr"], dtype=np.int64)
     table: list = []
     table_index: dict = {}
-    remap: dict = {}
-    if len(fa_src):
-        u, firsts = np.unique(fa_src, return_index=True)
-        for k in u[np.argsort(firsts, kind="stable")].tolist():
-            attrs = _face_attrs_from_json(raw[k]) if k >= 0 else None
-            js = _face_attrs_json(SimpleNamespace(attrs=attrs)) \
-                if attrs else None
-            if js:
-                key = _attrs_key(js)
-                t = table_index.get(key)
-                if t is None:
-                    t = table_index[key] = len(table)
-                    table.append(js)
-                remap[k] = t
-            else:
-                remap[k] = -1
-    keys = np.array(sorted(remap), dtype=np.int64)
-    vals = np.array([remap[k] for k in keys.tolist()], dtype=np.int32)
-    face_attr = vals[np.searchsorted(keys, fa_src)] if len(fa_src) else \
-        np.zeros(0, dtype=np.int32)
+    # Number the source rows once in face order. Distinct source records
+    # may still collapse to the same canonical attributes on export.
+    # Reserve slot zero for absent attributes. A sparse/invalid source
+    # still goes through the original table lookup in first-use order.
+    last = int(fa_src.max(initial=-1))
+    if last + 2 <= len(fa_src):
+        slots = np.maximum(fa_src, -1)
+        slots += 1
+        first, uses = native.first_use_indices(slots, last + 2)
+    else:
+        first, uses = native.first_use_indices(fa_src, None)
+    remap = []
+    for k in fa_src[first].tolist():
+        attrs = _face_attrs_from_json(raw[k]) if k >= 0 else None
+        js = _face_attrs_json(SimpleNamespace(attrs=attrs)) if attrs else None
+        if not js:
+            remap.append(-1)
+            continue
+        key = _attrs_key(js)
+        t = table_index.get(key)
+        if t is None:
+            t = table_index[key] = len(table)
+            table.append(js)
+        remap.append(t)
+    face_attr = np.asarray(remap, dtype=np.int32)[uses]
     ne = len(plan.edges)
     arrays = {
         "pos": pos,
@@ -720,7 +739,7 @@ def _pack_plan(mesh, plan, sink: dict) -> dict:
         "rings": index[2 * ne:],
         "ring_sizes": np.asarray(sizes, dtype=np.int32),
         "ring_counts": np.asarray(counts, dtype=np.int32),
-        "face_attr": face_attr.astype(np.int32),
+        "face_attr": face_attr,
     }
     flags = (plan.soft.astype(np.uint8) | (plan.hidden.astype(np.uint8) << 1))
     arrays["edge_flags"] = flags
@@ -802,13 +821,37 @@ def _save_scene_inner(scene, path: Path, thumbnail, progress, plain) -> dict:
                           progress=progress, plain=plain)
 
 
+def _unpainted_plan(mesh, plan):
+    """A small JSON block that only needs coordinates and edge flags."""
+    if plan is None:
+        return False
+    ne, nf = len(plan.edges), plan.nfaces
+    if _bulk_sized(ne, nf):
+        return False
+    src = mesh.__dict__["_deferred_source"]
+    indices = src["face_attr"]
+    return (not src["meta"].get("edge_materials")
+            and plan.curve.count(None) == ne and plan.layer.count(None) == ne
+            and len(indices) == nf and (not nf or max(indices.tolist()) < 0))
+
+
 def _save_document(scene, path, *, large, stream=None, thumbnail=None,
                    progress=None, plain=False):
+    from core.lazy_mesh import plan_of
+
     # Accept a Scene or a bare Mesh (the M1 read-compat path feeds a Mesh).
     mesh = scene.mesh if hasattr(scene, "mesh") else scene
     geom = stream if large else None
 
     def mesh_json(mesh):
+        if stream is not None and _unpainted_plan(mesh, plan := plan_of(mesh)):
+            try:
+                return stream.unpainted(plan)
+            except ValueError as error:
+                if str(error) != "non-finite small mesh":
+                    raise
+                where = _non_finite_where(_plan_json(mesh, plan))
+                raise NonFiniteDocumentError(where) from None
         block = _mesh_json(mesh, geom)
         if stream is not None:
             _, missing = _pack_textures(block, blobs=stream.blobs, resolved=stream.resolved)
@@ -932,11 +975,13 @@ def _save_document(scene, path, *, large, stream=None, thumbnail=None,
     folders = getattr(scene, "layer_folders", None)
     if folders:
         payload["layer_folders"] = list(folders)
-    from core.layers import folder_parent
-    parents = {f: folder_parent(scene, f) for f in folders or ()
-               if folder_parent(scene, f)}
-    if parents:
-        payload["layer_folder_parents"] = parents
+        from core.layers import folder_links, folders_of
+        # Inferred folders participate in resolution, but only explicitly
+        # listed folders have their own parent written to this IGZ field.
+        links = folder_links(scene, folders_of(scene), query=folders)
+        parents = {f: links[f] for f in folders if links[f]}
+        if parents:
+            payload["layer_folder_parents"] = parents
     own_lines = getattr(scene, "line_types", None)
     if own_lines:
         payload["line_types"] = {
@@ -964,11 +1009,10 @@ def _save_document(scene, path, *, large, stream=None, thumbnail=None,
     # The Scenes tab's folders (#1158). Older readers ignore both keys and
     # the "folder" of each scene: the scenes show as one flat list there.
     from core import scene_folders as SF
-    scene_folders = SF.folders_of(scene)
+    scene_folders = SF.relationships(scene)
     if scene_folders:
-        payload["scene_folders"] = scene_folders
-        parents = {f: SF.folder_parent(scene, f) for f in scene_folders
-                   if SF.folder_parent(scene, f)}
+        payload["scene_folders"] = list(scene_folders)
+        parents = {f: parent for f, parent in scene_folders.items() if parent}
         if parents:
             payload["scene_folder_parents"] = parents
     comps = getattr(scene, "compositions", None)
@@ -2608,8 +2652,10 @@ def _geometry_arrays(meta, blob: bytes) -> dict:
         size = count * np.dtype(dtype).itemsize
         if offset + size > len(blob):
             raise bad(name)
-        out[name] = np.frombuffer(blob, dtype=dtype, count=count,
-                                  offset=offset).reshape(shape)
+        array = np.frombuffer(blob, dtype=dtype, count=count, offset=offset).reshape(shape)
+        # Our writer aligns each block to eight bytes. An imported block
+        # can be byte-packed, but native array views require aligned data.
+        out[name] = array if array.flags.aligned else array.copy()
     for name in ("pos", "edges", "rings", "ring_sizes", "ring_counts",
                  "face_attr", "edge_flags"):
         if name not in out:
@@ -2690,6 +2736,13 @@ def _load_geometry(mesh, meta, geom: dict) -> None:
         rings = rings[np.repeat(keep_r, sizes)]
         sizes, counts = sizes[keep_r], counts[~face_bad]
         face_attr = face_attr[~face_bad]
+        # Bounds and both welders read the whole position array. Retain
+        # points referenced by surviving records, in their original order.
+        used = np.zeros(len(pos), dtype=bool)
+        used[edges] = True
+        used[rings] = True
+        remap = np.cumsum(used, dtype=np.int64) - 1
+        pos, edges, rings = pos[used], remap[edges], remap[rings]
     if not len(pos) or not (len(edges) or len(counts)):
         return
     if curves is not None and curves.size:

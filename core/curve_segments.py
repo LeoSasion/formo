@@ -88,17 +88,26 @@ def read_curve(mesh, edge, *, chain=None) -> CurveShape | None:
     when it is not one: no curve id, a curve that is not a simple chain, or
     points that are not evenly spaced on one circle (a freehand stroke).
     Batch callers can supply all edges with this curve id in mesh order."""
-    from core.edits import _order_chain
+    return _read_curve(mesh, edge, chain, center_only=False)
+
+
+def curve_center(mesh, edge, *, chain=None) -> QVector3D | None:
+    """Read the snapping center without asking if the curve is editable."""
+    return _read_curve(mesh, edge, chain, center_only=True)
+
+
+def _read_curve(mesh, edge, chain, *, center_only):
+    from core._native import native, qt_hypot
+    from core.edits import _curve_walk
     if getattr(edge, "curve", None) is None:
         return None
     if chain is None:
         chain = mesh.curve_edges(edge)
     if len(chain) < 2 or edge not in chain:
         return None
-    walk = _order_chain(chain, edge)
+    walk, verts = _curve_walk(chain, edge)
     if len(walk) != len(chain):
         return None                                  # not one simple chain
-    verts = [walk[0][1]] + [w for _e, _v, w in walk]
     closed = verts[-1] is verts[0]
     if closed:
         verts = verts[:-1]
@@ -111,12 +120,12 @@ def read_curve(mesh, edge, *, chain=None) -> CurveShape | None:
     # and the centre computed from coordinates kilometres out lost the
     # few millimetres a small circle there is made of.
     origin = QVector3D(pts[0])
-    rel = [p - origin for p in pts]
-    k = len(rel)
-    if closed:
-        a, b, c = rel[0], rel[k // 3], rel[(2 * k) // 3]
-    else:
-        a, b, c = rel[0], rel[k // 2], rel[-1]
+    # Only the frame needs Qt objects. Validate the complete walk in
+    # one pass over the original positions, identical for both consumers.
+    k = len(pts)
+    a = pts[0] - origin
+    b = pts[k // 3 if closed else k // 2] - origin
+    c = pts[(2 * k) // 3 if closed else -1] - origin
     c_rel = _circumcenter(a, b, c)
     if c_rel is None:
         return None
@@ -127,39 +136,43 @@ def read_curve(mesh, edge, *, chain=None) -> CurveShape | None:
     # which grows with the distance from the origin.
     far = max(abs(origin.x()), abs(origin.y()), abs(origin.z()))
     tol = max(_REL_TOL * radius, _F32_STEPS * _F32_EPS * far)
-    if any(abs((p - c_rel).length() - radius) > tol for p in rel):
-        return None
-    loop = rel + [rel[0]] if closed else rel
-    chords = [(q - p).length() for p, q in zip(loop, loop[1:])]
-    if max(chords) - min(chords) > 2.0 * tol:
-        return None                                  # unevenly spaced
-    u = (rel[0] - c_rel).normalized()
-    normal = QVector3D.crossProduct(u, rel[1] - c_rel).normalized()
+    u = (a - c_rel).normalized()
+    d1 = pts[1] - origin - c_rel
+    normal = QVector3D.crossProduct(u, d1).normalized()
     if normal.length() < 0.5:
         return None
-    if any(abs(QVector3D.dotProduct(p - c_rel, normal)) > tol for p in rel):
-        return None                                  # not in one plane
+    if not native.regular_curve([p.toTuple() for p in pts], c_rel.toTuple(),
+                                normal.toTuple(), radius, tol, closed,
+                                qt_hypot(), qt_vector=QVector3D):
+        return None
     v = QVector3D.crossProduct(normal, u)
     if closed:
         sweep = 2.0 * math.pi
     else:
-        d = rel[-1] - c_rel
+        d = c - c_rel
         sweep = math.atan2(QVector3D.dotProduct(d, v),
                            QVector3D.dotProduct(d, u))
         if sweep <= 1e-9:
             sweep += 2.0 * math.pi
         # The vertices must run evenly round to the far end, not the
         # short way back (a 300° arc read as its 60° complement).
-        step = sweep / (len(rel) - 1)
-        d1 = rel[1] - c_rel
+        step = sweep / (k - 1)
         mid = math.atan2(QVector3D.dotProduct(d1, v),
                          QVector3D.dotProduct(d1, u))
         if abs(mid - step) > max(1e-3 * max(1.0, step), 4.0 * tol / radius):
             return None
     center = origin + c_rel
+    if center_only:
+        return center
     flat = True
+    # A disk can reference the same long cap from every rim segment.
+    # Its normal and the plane of its vertices only need one check.
+    checked = set()
     for e in chain:
         for f in e.faces:
+            if id(f) in checked:
+                continue
+            checked.add(id(f))
             fn = f.normal()
             if (abs(QVector3D.dotProduct(fn, normal)) < 0.999
                     or any(abs(QVector3D.dotProduct(p - origin - c_rel,
@@ -169,7 +182,7 @@ def read_curve(mesh, edge, *, chain=None) -> CurveShape | None:
                 break
         if not flat:
             break
-    return CurveShape([e for e, _f, _t in walk], verts, closed, center,
+    return CurveShape(walk, verts, closed, center,
                       normal, u, v, radius, sweep, flat)
 
 
@@ -238,8 +251,12 @@ def resegment(mesh, shape: CurveShape, n: int) -> bool:
     flags = edge_flags(shape.edges[0])
     for f in faces:
         mesh.remove_face(f)
+    # Detach the old arc in walking order. Leave all unrelated edges in
+    # place instead of searching the whole mesh twice for each segment.
+    detached = set()
     for e in shape.edges:
-        mesh.remove_edge(e)
+        mesh.remove_edge(e, _detached=detached)
+    mesh.compact_detached_edges(detached)
     mesh.prune_orphan_vertices()
     pairs = list(zip(new_pts, new_pts[1:]))
     if shape.closed:
@@ -259,13 +276,24 @@ class ResegmentCurveCommand(Command):
     """Entity Info's segment count: rebuild one curve, one undo step. The
     curve stays selected either way, so the field keeps showing it."""
 
-    def __init__(self, edge, n: int) -> None:
+    uses_rollback_snapshot = True
+
+    def __init__(self, edge, n: int, *, _validated=None) -> None:
         self.edge = edge
         self.n = int(n)
         self.cid = getattr(edge, "curve", None)
+        # The Workbench checks the complete selection immediately before
+        # executing. Consume that result once, only on the same mesh version.
+        serial = _validated[0]._mut_serial if _validated is not None else None
 
         def mutate(scene) -> None:
-            shape = read_curve(scene.mesh, self.edge)
+            nonlocal _validated
+            checked, _validated = _validated, None
+            if (checked is not None and checked[0] is scene.mesh
+                    and scene.mesh._mut_serial == serial and self.edge.curve == self.cid):
+                shape = checked[1]
+            else:
+                shape = read_curve(scene.mesh, self.edge)
             if shape is None or not resegment(scene.mesh, shape, self.n):
                 raise CommandRejected("curve cannot be rebuilt")
         self._inner = SnapshotMutation(mutate)
@@ -276,8 +304,8 @@ class ResegmentCurveCommand(Command):
             if e.curve == self.cid:
                 scene.selection.add(e)
 
-    def do(self, scene) -> None:
-        self._inner.do(scene)
+    def do(self, scene, *, _rollback_snapshot=None) -> None:
+        self._inner.do(scene, _rollback_snapshot=_rollback_snapshot)
         self._select(scene)
 
     def undo(self, scene) -> None:

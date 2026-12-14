@@ -5,6 +5,8 @@ import json
 import tempfile
 from json.encoder import encode_basestring_ascii
 
+from core._native import native
+
 _CHUNK = 1024 * 1024
 _COMPACT = json.JSONEncoder(separators=(",", ":"), allow_nan=False).encode
 
@@ -12,14 +14,13 @@ _COMPACT = json.JSONEncoder(separators=(",", ":"), allow_nan=False).encode
 class Fragment:
     """An immutable byte range; the owning save closes the scratch file."""
 
-    def __init__(self, file, offset, size):
-        self.file, self.offset, self.size = file, offset, size
+    def __init__(self, stream, offset, size):
+        self.stream, self.offset, self.size = stream, offset, size
 
     def chunks(self):
         offset, remaining = self.offset, self.size
         while remaining:
-            self.file.seek(offset)
-            data = self.file.read(min(_CHUNK, remaining))
+            data = self.stream._read(offset, min(_CHUNK, remaining))
             if not data:
                 raise OSError("Truncated IGZ scratch data")
             yield data
@@ -32,6 +33,8 @@ class SaveStream:
 
     def __init__(self):
         self.file = tempfile.TemporaryFile()
+        self._plan_encoder = native.IgzPlanEncoder()
+        self._end = self._cursor = 0
         self.geometry = {}
         self.blobs = {}
         self.resolved = {}
@@ -50,31 +53,61 @@ class SaveStream:
         return iter(self.geometry)
 
     def __getitem__(self, member):
-        return self.geometry[member]
+        return Fragment(self, *self.geometry[member])
 
     def __setitem__(self, member, data):
-        start = self.file.seek(0, 2)
-        self.geometry[member] = Fragment(self.file, start, self.file.write(data))
+        start = self._end
+        self._append(data)
+        self.geometry[member] = (start, self._end - start)
+
+    def _read(self, offset, length):
+        if self._cursor != offset:
+            self.file.seek(offset)
+        data = self.file.read(length)
+        self._cursor = offset + len(data)
+        return data
+
+    def _append(self, data):
+        if self._cursor != self._end:
+            self.file.seek(self._end)
+        size = self.file.write(data)
+        expected = len(data) if isinstance(data, (bytes, bytearray)) else memoryview(data).nbytes
+        if size != expected:
+            raise OSError("Incomplete IGZ scratch write")
+        self._cursor = self._end = self._end + size
 
     def store(self, chunks):
         # A document can read existing ranges of this SAME file while being
-        # appended. Seek explicitly on both paths, and batch small JSON tokens.
-        start = self.file.seek(0, 2)
-        size = 0
+        # appended. Most reads and writes within each phase are sequential.
+        start = self._end
         pending = bytearray()
         for chunk in chunks:
             pending.extend(chunk)
             if len(pending) >= _CHUNK:
-                self.file.seek(0, 2)
-                size += self.file.write(pending)
+                self._append(pending)
                 pending.clear()
         if pending:
-            self.file.seek(0, 2)
-            size += self.file.write(pending)
-        return Fragment(self.file, start, size)
+            self._append(pending)
+        return Fragment(self, start, self._end - start)
 
     def json(self, value):
+        # A small mesh already fits in the encoder's single batch.
+        # Keep its delimiters and write the bytes without a token buffer.
+        if type(value) in (list, tuple) and len(value) <= 256:
+            data = _COMPACT(value).encode("utf-8")
+            start = self._end
+            self._append(data)
+            return Fragment(self, start, len(data))
         return self.store(plain_json_chunks(value))
+
+    def unpainted(self, plan):
+        data, split = self._plan_encoder.members(
+            plan.pos, plan.edges, plan.soft.view("u1"), plan.hidden.view("u1"),
+            plan.corners, plan.ring_sizes, plan.ring_counts)
+        start = self._end
+        self._append(data)
+        return {"edges": Fragment(self, start, split),
+                "faces": Fragment(self, start + split, len(data) - split)}
 
     def document(self, value):
         return self.store(json_chunks(value))
@@ -120,17 +153,24 @@ def json_chunks(value):
     elif isinstance(value, dict):
         yield b"{"
         for i, (key, item) in enumerate(value.items()):
-            if i:
-                yield b","
             if isinstance(key, str):
-                yield encode_basestring_ascii(key).encode("utf-8")
-                yield b":"
+                header = encode_basestring_ascii(key) + ":"
             else:
                 # Let the stdlib convert supported non-string keys and reject
                 # unsupported ones, exactly as for the complete document.
-                header = _COMPACT({key: None})
-                yield header[1:-5].encode("utf-8")
-            yield from json_chunks(item)
+                header = _COMPACT({key: None})[1:-5]
+            if i:
+                header = "," + header
+            # A typical group has its name, uid and several fragments.
+            # Keep the same scalar encoder but emit fewer separate tokens.
+            if type(item) is str:
+                yield (header + encode_basestring_ascii(item)).encode("utf-8")
+            else:
+                yield header.encode("utf-8")
+                if isinstance(item, Fragment):
+                    yield from item.chunks()
+                else:
+                    yield from json_chunks(item)
         yield b"}"
     elif isinstance(value, (list, tuple)) and any(
             isinstance(v, (dict, list, tuple, Fragment)) for v in value):

@@ -21,8 +21,7 @@ import math
 import uuid
 from pathlib import Path
 
-from core.bim import (IFC_CLASSES, class_quantities, collect_objects,
-                      face_set_volume, object_faces)
+from core.bim import IFC_CLASSES, class_quantities, collect_objects, object_faces
 from core.ifc_identity import compressed_guid, object_identity, stable_guid
 from core.ifc_identity import _CHARS as _GUID_CHARS
 from core.sun import north_vector_xy, scene_north_deg
@@ -50,6 +49,9 @@ def ifc_guid() -> str:
 
 def _s(text: str) -> str:
     """IFC string literal: apostrophes doubled, non-ASCII as STEP X2/X4 escapes."""
+    # All generated GlobalIds and most STEP identifiers are already ASCII.
+    if type(text) is str and text.isascii():
+        return "'" + text.replace("'", "''") + "'"
     out = []
     run: list[str] = []
 
@@ -150,45 +152,19 @@ def _header(path, stamp: str, schema: str = "IFC4") -> str:
     )
 
 
-def _brep(w: _Writer, faces, context_id: int) -> int:
+def _brep(w: _Writer, faces, context_id: int, *, closed: bool) -> tuple:
     """Faceted geometry for a face set → IfcShapeRepresentation id. Closed
     sets become an IfcFacetedBrep; open ones an IfcShellBasedSurfaceModel."""
-    point_ids: dict = {}
+    from core._native import native
 
-    def pt(v) -> int:
-        key = (round(v.x(), 6), round(v.y(), 6), round(v.z(), 6))
-        pid = point_ids.get(key)
-        if pid is None:
-            pid = w.add("IFCCARTESIANPOINT",
-                        f"({_f(key[0])},{_f(key[1])},{_f(key[2])})")
-            point_ids[key] = pid
-        return pid
-
-    face_ids = []
-    for f in faces:
-        bounds = []
-        outer = w.add("IFCPOLYLOOP",
-                      "(" + ",".join(f"#{pt(v.position)}" for v in f.loop)
-                      + ")")
-        bounds.append(f"#{w.add('IFCFACEOUTERBOUND', f'#{outer}', '.T.')}")
-        for h in f.hole_loops:
-            loop = w.add("IFCPOLYLOOP",
-                         "(" + ",".join(f"#{pt(v.position)}" for v in h) + ")")
-            bounds.append(f"#{w.add('IFCFACEBOUND', f'#{loop}', '.T.')}")
-        face_ids.append(w.add("IFCFACE", "(" + ",".join(bounds) + ")"))
-
-    face_list = "(" + ",".join(f"#{i}" for i in face_ids) + ")"
-    closed = face_set_volume(faces) is not None
-    if closed:
-        shell = w.add("IFCCLOSEDSHELL", face_list)
-        item = w.add("IFCFACETEDBREP", f"#{shell}")
-        rep_type = "'Brep'"
-    else:
-        shell = w.add("IFCOPENSHELL", face_list)
-        item = w.add("IFCSHELLBASEDSURFACEMODEL", f"(#{shell})")
-        rep_type = "'SurfaceModel'"
-    return w.add("IFCSHAPEREPRESENTATION", f"#{context_id}", "'Body'",
-                 rep_type, f"(#{item})")
+    shapes = [[[v.position.toTuple() for v in ring]
+               for ring in (f.loop, *f.hole_loops)] for f in faces]
+    # Body geometry contains no IfcRoot entities. Stable placement, owner
+    # history and property rows continue to use the project writer.
+    rows, extents = native.ifc_body(shapes, w._next, context_id, closed)
+    w.lines.extend(rows)
+    w._next += len(rows)
+    return w._next - 1, extents
 
 
 def _compound_angle(deg):
@@ -362,11 +338,12 @@ def save_ifc(scene, path, project_name: str = "FORMO · 方墨 project", *,
         faces = object_faces(obj)
         if not faces:
             continue
-        rep = _brep(w, faces, body)
+        rep, extents = _brep(w, faces, body, closed=obj["volume"] is not None)
         pds = w.add("IFCPRODUCTDEFINITIONSHAPE", "$", "$", f"(#{rep})")
         cls = obj["class"] if obj["class"] in IFC_CLASSES \
             else "IfcBuildingElementProxy"
-        qset_name, qentries, _metrado = class_quantities(obj["class"], faces)
+        qset_name, qentries, _metrado = class_quantities(
+            obj["class"], faces, _totals=(obj["area"], obj["volume"]), _spans=extents)
         total = _ATTR_COUNT.get(cls, _DEFAULT_ATTRS)
         # Slot 8 is the element's own mark (Tag; LongName on IfcSpace):
         # left empty until the user can give one.

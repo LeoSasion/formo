@@ -1,0 +1,9 @@
+输入	版本	选中面	选中边	do	erase_edge	_index_merge	_dying_faces	dissolve_coplanar_region
+grid-64	N143k	0	1	2	2	2	0	2
+grid-64	E145k	0	1	2	2	2	0	2
+deletestripe-96	N143k	4608	0	2	0	0	0	0
+deletestripe-96	E145k	4608	0	2	0	0	0	0
+deleteblock-96	N143k	4608	9264	2	18528	0	18528	0
+deleteblock-96	E145k	4608	9264	2	18528	0	18528	0
+deletefringe-96	N143k	0	96	2	192	0	192	0
+deletefringe-96	E145k	0	96	2	192	0	192	0

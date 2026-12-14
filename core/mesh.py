@@ -18,15 +18,17 @@ connectivity is rediscovered by matching rounded positions — here a
 This is the classic surface-modeller model. Moving a vertex moves every edge and face that
 references it for free — no position-matching, no float tolerance.
 
-Built in parallel with the legacy model; the app is migrated onto it
-incrementally (phase M2) behind the ``Command`` facade. Nothing here is wired
-into the running app yet.
+This is the editable mesh owned by the scene and its command history.
+FORMO's native core plans batch operations on its coordinates and indices.
 """
 from __future__ import annotations
 
+from itertools import accumulate, repeat
 from typing import Iterable, Optional
 
 from PySide6.QtGui import QVector3D
+
+from core import _native
 
 
 # Weld tolerance — two positions within this many decimals (~0.1 mm at metric
@@ -44,6 +46,8 @@ _STITCH_TOL = 1e-4
 
 
 _KEY_SCALE = 10.0 ** _KEY_DECIMALS
+_WELD_STEP = 10.0 ** -_KEY_DECIMALS
+_WELD_DISTANCE2 = _WELD_STEP * _WELD_STEP
 
 
 def _key(p: QVector3D) -> tuple[int, int, int]:
@@ -89,49 +93,11 @@ def _cells_beside_held(keys, reg, offsets) -> list:
 
 
 def _weld_candidates(keys):
-    """Which distinct cells touch another cell in the batch (26 neighbours).
-
-    Compress each axis, keeping a gap of two for every gap larger than one:
-    adjacency is unchanged, but the packed keys fit in int64 for far larger
-    coordinate ranges. Two padding cells prevent carries between axes from
-    looking like neighbours. Each positive offset finds both ends of a pair,
-    so thirteen integer searches replace twenty-six three-axis searches.
-    """
+    """Which distinct cells touch another input cell (26 neighbours)."""
     import numpy as np
-
-    candidate = np.zeros(len(keys), dtype=bool)
-    if len(keys) < 2:
-        return candidate
-    codes, spans = [], []
-    for axis in keys.T:
-        values, inverse = np.unique(axis, return_inverse=True)
-        steps = np.ones(len(values), dtype=np.int64)
-        steps[0] = 0
-        steps[1:] += np.diff(values) != 1
-        ranks = steps.cumsum()
-        codes.append(ranks[inverse])
-        spans.append(int(ranks[-1]) + 3)
-    nx, ny, nz = spans
-    if nx * ny * nz > np.iinfo(np.int64).max:
-        # An exceptionally large batch: use unbounded integers, never wrap
-        # a packed key and change the set (and thus the vertex order).
-        codes = [c.astype(object) for c in codes]
-    packed = (codes[0] * ny + codes[1]) * nz + codes[2]
-    order = np.argsort(packed)
-    ordered = packed[order]
-    for dx in (0, 1):
-        for dy in (-1, 0, 1):
-            for dz in (-1, 0, 1):
-                offset = (dx * ny + dy) * nz + dz
-                if offset <= 0:
-                    continue
-                indices = np.searchsorted(ordered, ordered + offset)
-                src = np.flatnonzero(indices < len(ordered))
-                dst = indices[src]
-                hit = ordered[dst] == ordered[src] + offset
-                candidate[order[src[hit]]] = True
-                candidate[order[dst[hit]]] = True
-    return candidate
+    from core._native import require
+    cells = np.require(keys, dtype=np.int64, requirements=("C", "A"))
+    return require().weld_cells(cells)[2]
 
 
 def edge_material_key(a, b) -> tuple:
@@ -152,8 +118,11 @@ class Vertex:
 
     __slots__ = ("position", "edges")
 
-    def __init__(self, position: QVector3D) -> None:
-        self.position = QVector3D(position)
+    def __init__(self, position: QVector3D | list[float]) -> None:
+        # Bulk import already has the three numbers. Construct exactly one
+        # owned vector, while still copying mutable vectors from callers.
+        self.position = (QVector3D(*position) if isinstance(position, list)
+                         else QVector3D(position))
         self.edges: set[Edge] = set()
 
     def faces(self) -> set[Face]:
@@ -410,6 +379,41 @@ class Face:
         return f"Face({len(self.loop)} verts, {len(self.holes)} holes)"
 
 
+def _junction_breaks(edges, large):
+    """Keep the live order of the two curve neighbours at each attachment."""
+    from core._native import native, qt_hypot
+
+    own = set(edges)
+    seen = set()
+    tests, ids = [], []
+    for edge in edges:
+        for v in (edge.v0, edge.v1):
+            if len(v.edges) <= 2 or v in seen:
+                continue
+            seen.add(v)
+            mine, others = [], []
+            for e in v.edges:
+                (mine if e in own else others).append(e)
+            if len(mine) != 2:
+                continue
+            a = mine[0].other(v).position.toTuple()
+            b = mine[1].other(v).position.toTuple()
+            p = v.position.toTuple()
+            for e in others:
+                # Keep coordinates in a single buffer, without a tree of
+                # live tuples for every four-point junction test.
+                tests.extend(p)
+                tests.extend(a)
+                tests.extend(b)
+                tests.extend(e.other(v).position.toTuple())
+                ids.append(id(v))
+    if not tests:
+        return []
+    hypot = qt_hypot(calibrate=large or len(ids) >= 512)
+    cuts = native.curve_junction_cuts(tests, hypot, qt_vector=QVector3D)
+    return [ids[i] for i in cuts]
+
+
 class Mesh:
     """Owns the shared vertices, edges and faces and keeps their incidence in
     sync. The single place geometry is mutated; all welding happens here.
@@ -449,19 +453,9 @@ class Mesh:
     def _probe_neighbours(self, k, position: QVector3D) -> Optional[Vertex]:
         """The boundary-hole rescue of :meth:`_lookup`: probe the 26 cells
         around ``k`` and accept a vertex within real weld distance."""
-        step = 10.0 ** -_KEY_DECIMALS
-        tol2 = step * step
         kx, ky, kz = k
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for dz in (-1, 0, 1):
-                    if dx == 0 and dy == 0 and dz == 0:
-                        continue
-                    n = self._registry.get((kx + dx, ky + dy, kz + dz))
-                    if n is not None and (
-                            (n.position - position).lengthSquared() < tol2):
-                        return n
-        return None
+        return _native.native.probe_neighbour(
+            self._registry, kx, ky, kz, position, _WELD_DISTANCE2)
 
     def vertex(self, position: QVector3D) -> Vertex:
         """Get-or-create the shared vertex at ``position`` (welds coincident
@@ -524,31 +518,44 @@ class Mesh:
         Robust to splits: an edge is tagged when both its endpoints fall on one
         of the loop's segments, so a segment split by crossing geometry still has
         all its pieces tagged. Returns the id, or ``None`` if nothing matched."""
-        self._chunk_dirty = True
-        self._mut_serial += 1
+        return self.tag_curves([loop_points], closed=closed)[0]
+
+    def tag_curves(self, paths, *, closed: bool) -> list[int | None]:
+        """Apply paths in order. The first path to claim an edge keeps it.
+        An empty or entirely pre-tagged path consumes no curve number.
+        """
+        from core._native import native, qt_hypot
         from core.topology import _point_on_seg_incl
-        global _CURVE_COUNTER
-        pts = list(loop_points)
-        if len(pts) < 2:
-            return None
-        cid = _CURVE_COUNTER
-        pairs = list(zip(pts, pts[1:]))
-        if closed:
-            pairs.append((pts[-1], pts[0]))
-        tagged = False
-        for e in self.edges:
-            if e.curve is not None:
-                continue
-            a, b = e.a, e.b
-            for pa, pb in pairs:
-                if _point_on_seg_incl(a, pa, pb) and _point_on_seg_incl(b, pa, pb):
-                    e.curve = cid
-                    tagged = True
-                    break
-        if tagged:
-            _CURVE_COUNTER += 1
-            return cid
-        return None
+
+        points = [list(path) for path in paths]
+        if not points:
+            return []
+        self._chunk_dirty = True
+        self._mut_serial += len(points)
+        ids = [None] * len(points)
+        size = sum(len(path) for path in points if len(path) >= 2)
+        if not size:
+            return ids
+        edges = [e for e in self.edges if e.curve is None]
+        if not edges:
+            return ids
+
+        def qt_on(i, k, j):
+            path = points[k]
+            a, b = path[j], path[(j + 1) % len(path)]
+            e = edges[i]
+            return _point_on_seg_incl(e.a, a, b) and _point_on_seg_incl(e.b, a, b)
+
+        groups = native.tag_curve_paths(
+            [[p.toTuple() for p in path] for path in points],
+            [(e.a.toTuple(), e.b.toTuple()) for e in edges], bool(closed),
+            qt_hypot(calibrate=len(edges) * size >= 16384), qt_on=qt_on)
+        for k, hits in enumerate(groups):
+            if hits:
+                ids[k] = cid = Mesh.next_curve_id()
+                for i in hits:
+                    edges[i].curve = cid
+        return ids
 
     def curve_edges(self, edge) -> list:
         """All edges sharing ``edge``'s curve id (``[edge]`` if it has none)."""
@@ -575,63 +582,22 @@ class Mesh:
         for e in self.edges:
             if e.curve is not None:
                 by_id.setdefault(e.curve, []).append(e)
+        from core._native import native
+
+        large = sum(map(len, by_id.values())) >= 1024
         for cid, edges in by_id.items():
-            eset = set(edges)
-
-            def is_break(v) -> bool:
-                mine = [e for e in v.edges if e in eset]
-                if len(mine) != 2:
-                    return True
-                if len(v.edges) == 2:
-                    return False
-                p = v.position
-                a = mine[0].other(v).position - p
-                b = mine[1].other(v).position - p
-                n = QVector3D.crossProduct(a, b)
-                if n.length() <= 1e-6 * a.length() * b.length():
-                    return True              # straight through: no plane
-                n.normalize()
-                for e in v.edges:
-                    if e in eset:
-                        continue
-                    u = e.other(v).position - p
-                    length = u.length()
-                    if (length <= 1e-12
-                            or abs(QVector3D.dotProduct(u, n)) < 0.05 * length):
-                        return True
-                return False
-
-            # Walk chains between break vertices; a break-free component is a
-            # closed loop (one chain).
-            unvisited = set(edges)
-            chains: list[list[Edge]] = []
-            # Seed from break vertices first so open chains are walked end-to-end.
-            seeds = [e for e in edges if is_break(e.v0) or is_break(e.v1)]
-            for seed in seeds + edges:
-                if seed not in unvisited:
-                    continue
-                start_v = seed.v0 if is_break(seed.v0) else (
-                    seed.v1 if is_break(seed.v1) else seed.v0)
-                chain, v, e = [], start_v, seed
-                while e in unvisited:
-                    unvisited.discard(e)
-                    chain.append(e)
-                    v = e.other(v)
-                    if is_break(v):
-                        break
-                    nxt = next((n for n in v.edges if n in unvisited), None)
-                    if nxt is None:
-                        break
-                    e = nxt
-                chains.append(chain)
-            if len(chains) <= 1:
-                continue  # still one contour — keep the id stable
-            for i, chain in enumerate(chains):
-                new_id = cid if i == 0 else _CURVE_COUNTER
-                if i > 0:
-                    _CURVE_COUNTER += 1
-                for e in chain:
-                    e.curve = new_id
+            if len(edges) <= 1:
+                continue
+            rows = []
+            for e in edges:
+                rows.extend((id(e), id(e.v0), id(e.v1)))
+            ranks = native.curve_partitions(rows, _junction_breaks(edges, large))
+            if ranks is None:
+                continue
+            first = _CURVE_COUNTER
+            _CURVE_COUNTER += max(ranks)
+            for e, rank in zip(edges, ranks):
+                e.curve = cid if rank == 0 else first + rank - 1
 
     def _link_edge(self, v0: Vertex, v1: Vertex) -> Edge:
         self._chunk_dirty = True
@@ -660,12 +626,19 @@ class Mesh:
         e.v0.edges.discard(e)
         e.v1.edges.discard(e)
 
-    def remove_edge(self, e: Edge) -> None:
+    def remove_edge(self, e: Edge, *, _detached: set[Edge] | None = None) -> None:
         """Detach and drop an edge. Callers remove any incident faces first when
-        needed; this does not cascade."""
+        needed. A batch can update incidence now and compact the list once."""
         self._detach_edge(e)
-        if e in self.edges:
+        if _detached is not None:
+            _detached.add(e)
+        elif e in self.edges:
             self.edges.remove(e)
+
+    def compact_detached_edges(self, detached: set[Edge]) -> None:
+        """Publish the surviving edges in their original order, in place."""
+        if detached:
+            self.edges[:] = [e for e in self.edges if e not in detached]
 
     def prune_orphan_vertices(self) -> int:
         """Drop vertices nothing references any more. Returns how many went.
@@ -710,33 +683,26 @@ class Mesh:
         is not enough on its own: the corners of a face with no free edges
         would go with it. Both are checked.
         """
-        doomed = {id(v) for v in self.vertices if not v.edges}
-        if doomed:
-            for f in self.faces:
-                doomed.difference_update(map(id, f.loop))
-                for hole in f.hole_loops:
-                    doomed.difference_update(map(id, hole))
-                if not doomed:
-                    break
-        live = set(map(id, self.vertices))
-        live.difference_update(doomed)
-        ghosts = [k for k, v in self._registry.items() if id(v) not in live]
-        for k in list(self._displaced):
-            waiting = [v for v in self._displaced[k] if id(v) in live]
+        from core._native import native
+
+        rings = (ring for f in self.faces for ring in (f.loop, *f.hole_loops))
+        dropped, kept, ghosts, queues = native.mesh_debris(
+            self.vertices, [v for v in self.vertices if not v.edges], rings,
+            self._registry, self._displaced)
+        for k, waiting in zip(list(self._displaced), queues, strict=True):
             if waiting:
                 self._displaced[k] = waiting
             else:
                 del self._displaced[k]
-        if not doomed and not ghosts:
+        if not dropped and not ghosts:
             return 0, 0
-        if doomed:
-            self.vertices[:] = [v for v in self.vertices
-                                if id(v) not in doomed]
+        if kept is not None:
+            self.vertices[:] = kept
         for k in ghosts:
             del self._registry[k]
         self._chunk_dirty = True
         self._mut_serial += 1
-        return len(doomed), len(ghosts)
+        return dropped, len(ghosts)
 
     def relink_vertices(self, vertices) -> None:
         """Re-attach vertices a previous :meth:`drop_orphan_vertices` took
@@ -773,12 +739,15 @@ class Mesh:
         return len(doomed)
 
     # ---- Bulk construction (imports / .igz load) ----------------------------
-    def bulk_weld(self, pos):
+    def bulk_weld(self, pos, *, with_positions=False, source_order=False):
         """Weld a ``(P, 3)`` float array of positions into shared vertices —
         the exact vectorized equivalent of calling :meth:`vertex` on each
         point in order. Returns ``(vobjs, point_ids)``: the list of distinct
         :class:`Vertex` objects touched and a ``(P,)`` index array mapping
-        each input point to its vertex in that list.
+        each input point to its vertex in that list. With ``with_positions``,
+        also return the welded float32 coordinates in vertex order.
+        ``source_order`` preserves scalar insertion order in the mesh and
+        registry. The returned table and ids are always local to this call.
 
         Parity strategy: a cell with NO neighbouring cell present (in the
         batch or the pre-existing registry) can never weld across a boundary
@@ -787,102 +756,79 @@ class Mesh:
         sequential per-point logic exactly, probes and all — including the
         subtle case where a probe welds a point WITHOUT claiming its cell,
         so a later, farther point of the same cell creates its own vertex."""
+        import struct
         import numpy as np
         # Round-trip through float32 first: the sequential path stores every
         # position in a QVector3D (C float), so cell keys and probe distances
         # are computed on float32 values — a float64 input must quantize the
         # same way or boundary cells (and thus welds) diverge.
-        pos = np.ascontiguousarray(pos, dtype=np.float32).astype(np.float64)
+        pos = np.ascontiguousarray(pos, dtype=np.float32)
         if not len(pos):
+            if with_positions:
+                return [], np.empty(0, dtype=np.int64), np.empty((0, 3), dtype=np.float32)
             return [], np.empty(0, dtype=np.int64)
-        keys = np.round(pos * _KEY_SCALE).astype(np.int64)
-        # Byte records group equal int64 triples without the field-by-field
-        # structured sort. Only equality matters: first occurrence restores
-        # the cell order below, regardless of the byte sort's ordering.
-        view = np.ascontiguousarray(keys).view("V24").reshape(-1)
-        uview, first, inverse = np.unique(
-            view, return_index=True, return_inverse=True)
-        order = np.argsort(first, kind="stable")
-        rank = np.empty_like(order)
-        rank[order] = np.arange(len(order))
-        inverse = rank[inverse]                # point → unique cell (creation order)
-        first = first[order]
-        ukeys = keys[first]                    # unique cells, creation order
-        nu = len(first)
-        candidate = _weld_candidates(ukeys)
-        if self._registry:
-            # Pre-existing vertices can also satisfy a probe: any batch cell
-            # whose 3×3×3 neighbourhood touches a registered cell is a
-            # candidate too. (Membership via the registry dict itself — the
-            # batch is usually far larger than the probes saved.)
-            registry = self._registry
-            key_rows = ukeys.tolist()
-            flat = ~candidate
-            for u in np.flatnonzero(flat).tolist():
-                kx, ky, kz = key_rows[u]
-                found = False
-                for dx in (-1, 0, 1):
-                    for dy in (-1, 0, 1):
-                        for dz in (-1, 0, 1):
-                            if (kx + dx, ky + dy, kz + dz) in registry:
-                                found = True
-                                break
-                        if found:
-                            break
-                    if found:
-                        break
-                candidate[u] = found
+        # Promote only the scaled keys. Keep the original positions as f32
+        # for QVector3D and round in place, with ties going to even.
+        scaled = np.multiply(pos, _KEY_SCALE, dtype=np.float64)
+        keys = np.rint(scaled, out=scaled).astype(np.int64)
+        del scaled
+        from core._native import require
+        first, inverse, candidate = require().weld_cells(keys, self._registry)
         registry = self._registry
         vertices = self.vertices
-        vobjs: list = []
-        vindex: dict = {}
+        before = len(vertices)
+        # Isolated cells are emitted first. No later probe can reach them,
+        # so only the candidate subset needs an object-to-index mapping.
+        mixed = candidate.any()
+        isolated = first[~candidate] if mixed else first
+        positions = pos[isolated]
+        vobjs = [Vertex(p) for p in positions.tolist()]
+        # Packed native int64 triples already match the registry's keys.
+        # Unpack directly to tuples without a second list of every key.
+        registry.update(zip(struct.iter_unpack("=qqq", keys[isolated]), vobjs))
+        vertices.extend(vobjs)
+        if not mixed:
+            point_ids = inverse.astype(np.int64, copy=False)
+            return (vobjs, point_ids, positions) if with_positions else (vobjs, point_ids)
 
-        def _vid(v):
-            i = vindex.get(id(v))
-            if i is None:
-                i = len(vobjs)
-                vindex[id(v)] = i
-                vobjs.append(v)
-            return i
-
-        point_ids = np.empty(len(pos), dtype=np.int64)
-        cand_pt = candidate[inverse]
-        # Non-candidate cells: one vertex at the cell's first point.
-        nc_cells = np.flatnonzero(~candidate)
-        cell_vid = np.full(nu, -1, dtype=np.int64)
-        if len(nc_cells):
-            nc_keys = ukeys[nc_cells].tolist()
-            nc_pos = pos[first[nc_cells]].tolist()
-            ids = np.empty(len(nc_cells), dtype=np.int64)
-            for j, (k3, p3) in enumerate(zip(nc_keys, nc_pos)):
-                v = Vertex(QVector3D(p3[0], p3[1], p3[2]))
-                registry[(k3[0], k3[1], k3[2])] = v
-                vertices.append(v)
-                ids[j] = _vid(v)
-            cell_vid[nc_cells] = ids
-            ncp = ~cand_pt
-            point_ids[ncp] = cell_vid[inverse[ncp]]
-        # Candidate points: exact sequential replay, in input order.
-        cp = np.flatnonzero(cand_pt)
-        if len(cp):
-            cp_list = cp.tolist()
-            cp_keys = keys[cp].tolist()
-            cp_pos = pos[cp].tolist()
-            probe = self._probe_neighbours
-            get = registry.get
-            for j, i in enumerate(cp_list):
-                k3 = cp_keys[j]
-                k = (k3[0], k3[1], k3[2])
-                v = get(k)
+        # Revisit candidate points in input order, including every use of a
+        # cell that might have welded to a neighbour without claiming it.
+        rank = np.cumsum(~candidate, dtype=np.int64) - 1
+        point_ids = rank[inverse]
+        cp = np.flatnonzero(candidate[inverse])
+        probe = self._probe_neighbours
+        touched = {}
+        for i, cell, xyz in zip(cp.tolist(), keys[cp].tolist(), pos[cp].tolist()):
+            k = tuple(cell)
+            v = registry.get(k)
+            if v is None:
+                p = QVector3D(*xyz)
+                v = probe(k, p)
                 if v is None:
-                    p3 = cp_pos[j]
-                    p = QVector3D(p3[0], p3[1], p3[2])
-                    v = probe(k, p)
-                    if v is None:
-                        v = Vertex(p)
-                        registry[k] = v
-                        vertices.append(v)
-                point_ids[i] = _vid(v)
+                    v = Vertex(p)
+                    registry[k] = v
+                    vertices.append(v)
+            j = touched.setdefault(v, len(vobjs))
+            if j == len(vobjs):
+                vobjs.append(v)
+            point_ids[i] = j
+        if source_order and len(isolated) and len(vertices) > before + len(isolated):
+            # Only a mixture of new isolated and new candidate vertices
+            # could have changed insertion order. Leave old objects and
+            # the local ids alone and publish new registry entries in order.
+            first_use, _ = require().first_use_indices(point_ids, len(vobjs))
+            order = point_ids[first_use]
+            added = set(vertices[before:])
+            ordered = [vobjs[i] for i in order.tolist() if vobjs[i] in added]
+            vertices[before:] = ordered
+            for vertex in ordered:
+                key = _key(vertex.position)
+                registry[key] = registry.pop(key)
+        if with_positions:
+            # A candidate may have welded to an older vertex, so use
+            # the resolved positions for this subset, in first-use order.
+            resolved = np.asarray([v.position.toTuple() for v in touched], dtype=np.float32)
+            return vobjs, point_ids, np.concatenate((positions, resolved))
         return vobjs, point_ids
 
     def add_edges_welded(self, vobjs, ia, ib, flags=None):
@@ -930,7 +876,8 @@ class Mesh:
         return emap
 
     def add_faces_welded(self, vobjs, inverse, ring_sizes, face_ring_counts,
-                         attrs=None, edge_map=None):
+                         attrs=None, edge_map=None, *, with_incidence=False,
+                         preserve_empty_rings=False):
         """Create faces from pre-welded corners — the vectorized equivalent
         of :meth:`add_face` per face, minus the nested-hole filter (callers
         run :func:`core.topology._maximal_holes` while flattening, where the
@@ -942,93 +889,265 @@ class Mesh:
         how many rings each face owns. ``attrs`` (optional) is one dict or
         ``None`` per face, applied via ``face.attrs.update``. ``edge_map``
         is the pair→edge dict from :meth:`add_edges_welded` (or ``None`` to
-        derive it from ``self.edges``). Returns the new faces in order."""
+        derive it from ``self.edges``). Returns the new faces in order.
+
+        With ``with_incidence``, also return the offsets and local face
+        indices for this batch's edges in first-use order. On a fresh
+        mesh this is exactly mesh edge order, including collapsed edges.
+        Explicit imported polygons can preserve empty rings as in add_face.
+        The legacy JSON array format has its own closing-index convention."""
         import numpy as np
+        from core._native import require
         self._chunk_dirty = True
         self._mut_serial += 1
         u = len(vobjs)
-        inverse = np.ascontiguousarray(inverse, dtype=np.int64)
-        ring_sizes = np.ascontiguousarray(ring_sizes, dtype=np.int64)
-        face_ring_counts = np.ascontiguousarray(face_ring_counts,
-                                                dtype=np.int64)
+        inverse = np.require(inverse, dtype=np.int64, requirements=("C", "A"))
+        ring_sizes = np.require(ring_sizes, dtype=np.int64, requirements=("C", "A"))
+        face_ring_counts = np.require(face_ring_counts, dtype=np.int64,
+                                      requirements=("C", "A"))
         if not len(face_ring_counts):
+            if with_incidence:
+                return [], np.zeros(1, dtype=np.int64), np.empty(0, dtype=np.int64)
             return []
-        ring_ends = np.cumsum(ring_sizes)
-        ring_starts = ring_ends - ring_sizes
-        total = int(ring_ends[-1]) if len(ring_ends) else 0
-        # Boundary segments: each corner to the next within its ring.
-        nxt = np.arange(1, total + 1, dtype=np.int64)
-        nxt[ring_ends - 1] = ring_starts
-        seg_a = inverse
-        seg_b = inverse[nxt]
-        packed = np.minimum(seg_a, seg_b) * u + np.maximum(seg_a, seg_b)
+        owners = None
+        sizes, counts = ring_sizes, face_ring_counts
+        if preserve_empty_rings and not ring_sizes.all():
+            # Empty rings remain on the Face, but contribute no edges.
+            # A face with no populated rings also has no radial incidence.
+            populated = ring_sizes != 0
+            starts = np.cumsum(face_ring_counts) - face_ring_counts
+            # The Rust boundary consumes i64 counts. NumPy 1.x on Windows
+            # otherwise reduces this boolean mask to 32-bit integers.
+            per_face = np.add.reduceat(populated, starts, dtype=np.int64)
+            owners = np.flatnonzero(per_face)
+            sizes, counts = ring_sizes[populated], per_face[owners]
+        elif len(ring_sizes) and ring_sizes[-1] == 0:
+            # In the legacy JSON bulk reader a trailing empty ring refers
+            # one past the last corner, or to -1 for an entirely empty batch.
+            n = len(inverse)
+            raise IndexError(f"index {n or -1} is out of bounds for axis 0 with size {n}")
+        pairs, offsets, incidents = require().welded_boundaries(u, inverse, sizes, counts)
+        if owners is not None:
+            incidents = owners[incidents]
+        # The plan already contains each edge once. Only an explicit
+        # caller-owned map needs to receive newly created entries.
+        publish_edges = edge_map is not None
         if edge_map is None:
             edge_map = {}
             if self.edges:
-                vid_of = {id(v): i for i, v in enumerate(vobjs)}
-                for e in self.edges:
-                    i0 = vid_of.get(id(e.v0))
-                    i1 = vid_of.get(id(e.v1))
-                    if i0 is not None and i1 is not None:
+                # Only old vertices touched by this batch can own a shared
+                # boundary. Visit each old edge from its first endpoint.
+                vid_of = {v: i for i, v in enumerate(vobjs) if v.edges}
+                order = None
+                for v, i0 in vid_of.items():
+                    for e in v.edges:
+                        if e.v0 is not v:
+                            continue
+                        i1 = vid_of.get(e.v1)
+                        if i1 is None:
+                            continue
                         key = i0 * u + i1 if i0 <= i1 else i1 * u + i0
-                        edge_map.setdefault(key, e)
-        upacked, efirst, einv = np.unique(
-            packed, return_index=True, return_inverse=True)
-        eorder = np.argsort(efirst, kind="stable")
-        erank = np.empty_like(eorder)
-        erank[eorder] = np.arange(len(eorder))
-        einv = erank[einv]
-        upacked = upacked[eorder]
-        efirst = efirst[eorder]
+                        if key in edge_map:
+                            # Multiple explicit input blocks can duplicate
+                            # an edge. Preserve the first in mesh order.
+                            if order is None:
+                                order = {old: i for i, old in enumerate(self.edges)}
+                            if order[e] > order[edge_map[key]]:
+                                continue
+                        edge_map[key] = e
+        a, b = pairs.T
+        if edge_map or publish_edges:
+            keys = (np.minimum(a, b) * u + np.maximum(a, b)).tolist()
+        else:
+            keys = repeat(None)
+        # Unpack one part of a large plan at a time. Keep the NumPy
+        # incidence arrays for the importer that needs them for smoothing.
+        edges = self._publish_edges(vobjs, zip(keys, a.tolist(), b.tolist()),
+                                    edge_map, publish_edges)
+        corners = [vobjs[i] for i in inverse.tolist()]
+        boundaries = [0] + np.cumsum(ring_sizes).tolist()
+        faces_out = self._publish_faces(corners, boundaries, face_ring_counts.tolist(), attrs)
+        self._attach_faces(edges, faces_out, offsets[1:].tolist(), incidents.tolist())
+        if with_incidence:
+            return faces_out, offsets, incidents
+        return faces_out
+
+    def _publish_edges(self, vobjs, records, edge_map=None, publish_edges=False):
+        """Materialize the first oriented use of each planned edge."""
         eobjs: list = []
-        seg_a_list = seg_a.tolist()
-        seg_b_list = seg_b.tolist()
-        for key, src in zip(upacked.tolist(), efirst.tolist()):
-            e = edge_map.get(key)
+        for key, i, j in records:
+            e = edge_map.get(key) if edge_map else None
             if e is None:
-                v0 = vobjs[seg_a_list[src]]    # first occurrence's orientation
-                v1 = vobjs[seg_b_list[src]]
+                v0, v1 = vobjs[i], vobjs[j]     # first occurrence's orientation
                 e = Edge(v0, v1)
                 v0.edges.add(e)
                 v1.edges.add(e)
                 self.edges.append(e)
-                edge_map[key] = e
+                if publish_edges:
+                    edge_map[key] = e
             eobjs.append(e)
+        return eobjs
+
+    def _publish_faces(self, corner_list, boundaries, counts, attrs):
         # Face objects, loops sliced from the welded corner list (plain list
         # slicing — np.split into hundreds of thousands of views is slow).
-        corner_list = [vobjs[i] for i in inverse.tolist()]
-        rs_list = ring_starts.tolist()
-        re_list = ring_ends.tolist()
         faces_out = []
         ri = 0
-        for nr in face_ring_counts.tolist():
-            loop = corner_list[rs_list[ri]:re_list[ri]]
-            holes = [corner_list[rs_list[ri + k]:re_list[ri + k]]
-                     for k in range(1, nr)]
+        for nr in counts:
+            loop = corner_list[boundaries[ri]:boundaries[ri + 1]]
+            holes = None
+            if nr > 1:
+                holes = [corner_list[boundaries[i]:boundaries[i + 1]]
+                         for i in range(ri + 1, ri + nr)]
             ri += nr
-            face = Face(loop, holes or None)
+            face = Face(loop, holes)
             if attrs is not None:
                 a = attrs[len(faces_out)]
                 if a:
                     face.attrs.update(a)
             self.faces.append(face)
             faces_out.append(face)
+        return faces_out
+
+    @staticmethod
+    def _attach_faces(eobjs, faces_out, ends, incidents):
         # Radial incidence: every boundary segment registers its face on its
         # edge, in global segment order (= add_face's per-face order),
         # multiplicity preserved.
-        seg_face = np.repeat(np.arange(len(face_ring_counts), dtype=np.int64),
-                             np.add.reduceat(ring_sizes,
-                                             np.cumsum(face_ring_counts)
-                                             - face_ring_counts))
-        order2 = np.argsort(einv, kind="stable")
-        sorted_faces = [faces_out[i] for i in seg_face[order2].tolist()]
-        bounds = np.cumsum(np.bincount(einv, minlength=len(eobjs))).tolist()
+        sorted_faces = [faces_out[i] for i in incidents]
         b0 = 0
-        for ei, b1 in enumerate(bounds):
-            if b1 > b0:
-                eobjs[ei].faces.extend(sorted_faces[b0:b1])
+        for edge, b1 in zip(eobjs, ends):
+            edge.faces.extend(sorted_faces[b0:b1])
             b0 = b1
-        return faces_out
+
+    def add_ordered_faces(self, pos, ring_sizes, face_ring_counts, attrs, *,
+                          with_index=False, with_incidence=False):
+        """Append valid import regions as if added one at a time.
+
+        The caller has already filtered nested holes. Return False without
+        edits for coordinates outside the batch planner's integer grid so
+        the importer can handle unbounded keys and malformed source rows.
+        A fresh part can retain either the native edge index for applying
+        display flags or the incidence rows for smoothing. Neither survives
+        an edit.
+        """
+        if with_index and with_incidence:
+            raise ValueError("Only one ordered plan can be requested")
+        if not len(face_ring_counts):
+            return True
+        if not self.vertices and not self._registry and not self.edges:
+            plan = _native.require().ordered_region_plan(
+                pos, ring_sizes, face_ring_counts, _KEY_SCALE, (10.0 ** -_KEY_DECIMALS) ** 2,
+                with_index=with_index)
+            if plan is None:
+                return False
+            positions, keys, ids, (a, b, ends, incidents), index = plan
+            vertices = [Vertex(p) for p in positions]
+            self.vertices.extend(vertices)
+            self._registry.update(zip(keys, vertices))
+            self._chunk_dirty = True
+            self._mut_serial += len(pos) + len(face_ring_counts)
+            edges = self._publish_edges(vertices, zip(repeat(None), a, b))
+            boundaries = list(accumulate(ring_sizes, initial=0))
+            faces = self._publish_faces([vertices[i] for i in ids], boundaries,
+                                        face_ring_counts, attrs)
+            self._attach_faces(edges, faces, ends, incidents)
+            if with_incidence:
+                return positions, ids, ring_sizes, [0, *ends], incidents
+            return index if with_index else True
+        if with_index or with_incidence:
+            raise ValueError("Only a new import part can retain an ordered plan")
+        import numpy as np
+        pos = np.asarray(pos, dtype=np.float32)
+        limit = 2**63 / _KEY_SCALE
+        if not (float(pos.max()) < limit and float(pos.min()) > -limit):
+            return False
+        vertices, ids = self.bulk_weld(pos, source_order=True)
+        self.add_faces_welded(vertices, ids, ring_sizes, face_ring_counts, attrs)
+        self._mut_serial += len(pos) + len(face_ring_counts) - 1
+        return True
+
+    def add_regions(self, iter_regions, *, retain_plain=False, with_index=False,
+                    strict=False):
+        """Append one ordered batch of (outer, holes, attrs, original loops).
+
+        The caller supplies an iterator factory so transforming a component
+        only needs one temporary region at a time. Irregular input may need
+        a second pass to preserve partial point registration.
+        Filter nested holes before the builder registers their edges. An
+        unpainted batch without holes can retain its plan for smoothing.
+        For a small transformed component the caller needs the boundary
+        index instead, to attach the original edge flags in input order.
+        When exporting live geometry, propagate invalid positions rather
+        than using the importer's recovery from individual source loops.
+        """
+        points, sizes, counts, materials = [], [], [], []
+        for outer, holes, attrs, _ in iter_regions():
+            if not outer or (holes and any(len(hole) < 3 for hole in holes)):
+                return self._add_irregular_regions(iter_regions(), strict=strict)
+            points.extend(outer)
+            sizes.append(len(outer))
+            if len(holes) > 1:
+                from core.topology import _maximal_holes
+                holes = _maximal_holes(holes)
+            for ring in holes:
+                points.extend(ring)
+                sizes.append(len(ring))
+            counts.append(1 + len(holes))
+            materials.append(attrs)
+        if not counts:
+            return None
+        retain = retain_plain and len(sizes) == len(counts) and not any(materials)
+        plan = self.add_ordered_faces([p.toTuple() for p in points], sizes, counts, materials,
+                                      with_incidence=retain, with_index=with_index)
+        if not plan:
+            self._add_irregular_regions(iter_regions(), strict=strict)
+        elif retain or with_index:
+            return plan
+
+    def _add_irregular_regions(self, regions, *, strict=False):
+        """Resolve invalid points and unbounded integer keys in record order.
+        Valid rings still go through the same native boundary planner."""
+        from core.topology import _maximal_holes
+
+        vertices = {}
+        corners, sizes, counts, materials = [], [], [], []
+        attempts = 0
+
+        def collect(outer, holes, attrs):
+            nonlocal attempts
+            attempts += 1
+            # Resolve the outer ring first. Even a rejected region may have
+            # registered some of its points before the original loops are tried.
+            points = [self.vertex(p) for p in outer]
+            if len(holes) > 1:
+                holes = _maximal_holes(holes)
+            for hole in holes:
+                points.extend(self.vertex(p) for p in hole)
+            corners.extend(vertices.setdefault(v, len(vertices)) for v in points)
+            sizes.append(len(outer))
+            sizes.extend(map(len, holes))
+            counts.append(1 + len(holes))
+            materials.append(attrs)
+
+        for outer, holes, attrs, originals in regions:
+            try:
+                collect(outer, holes, attrs)
+            except (IndexError, ValueError, OverflowError):  # malformed source region
+                if strict:
+                    raise
+                for pts in originals:
+                    try:
+                        collect(pts, (), attrs)
+                    except (IndexError, ValueError, OverflowError):
+                        continue
+
+        if counts:
+            self.add_faces_welded(list(vertices), corners, sizes, counts, materials,
+                                  preserve_empty_rings=True)
+        # add_face marks a change per attempted face and per linked segment.
+        self._chunk_dirty = True
+        self._mut_serial += attempts + len(corners) - bool(counts)
 
     def add_faces_bulk(self, pos, ring_sizes, face_ring_counts, attrs=None):
         """Convenience: :meth:`bulk_weld` + :meth:`add_faces_welded`."""
@@ -1093,9 +1212,7 @@ class Mesh:
                             stack.append(g)
         return list(seen)
 
-    def remove_face(self, face: Face) -> None:
-        """Drop a face and detach it from its boundary edges' radial lists. The
-        edges themselves stay (they may border other faces or stand alone)."""
+    def _detach_face(self, face: Face) -> None:
         self._chunk_dirty = True
         self._mut_serial += 1
         for lp in (face.loop, *face.hole_loops):
@@ -1104,8 +1221,31 @@ class Mesh:
                 edge = self.find_edge(lp[i], lp[(i + 1) % n])
                 if edge is not None and face in edge.faces:
                     edge.faces.remove(face)
+
+    def remove_face(self, face: Face) -> None:
+        """Drop a face and detach it from its boundary edges' radial lists. The
+        edges themselves stay (they may border other faces or stand alone)."""
+        self._detach_face(face)
         if face in self.faces:
             self.faces.remove(face)
+
+    def remove_face_rows(self, rows: list[int]) -> list[Face]:
+        """Apply the distinct rows returned by formo_core.EraseFaceQuery.
+
+        Detach in request order, including hole and slit edges. Keep both
+        the original face list and the order of its surviving objects.
+        """
+        if not rows:
+            return []
+        removed = [self.faces[i] for i in rows]
+        for face in removed:
+            self._detach_face(face)
+        if len(rows) == 1:
+            del self.faces[rows[0]]
+        else:
+            drop = set(rows)
+            self.faces[:] = [face for i, face in enumerate(self.faces) if i not in drop]
+        return removed
 
     # ---- Re-link (undo support) --------------------------------------------
     def relink_edge(self, edge: Edge) -> None:
@@ -1163,48 +1303,127 @@ class Mesh:
 
         Used by the stitch pass, whose splits/merges/collapses interact too much
         for a clean per-op inverse — restoring the whole touched mesh is robust."""
+        return self._capture_state(transient=False)
+
+    @staticmethod
+    def rollback_snapshot(state):
+        """Materialize ordinary editable snapshots only on demand."""
+        if Mesh._has_packed_positions(state):
+            state["vpos"] = {v: QVector3D(*p) for v, p in
+                             zip(state["vertices"], state["vpos"].tolist(), strict=True)}
+            state["face_state"] = [(loop, holes or [], attrs, interior)
+                                   for loop, holes, attrs, interior in state["face_state"]]
+        return state
+
+    @staticmethod
+    def _has_packed_positions(state):
+        if type(state) is not dict or type(state.get("vpos")) is dict:
+            return False
+        from numpy import ndarray
+        return type(state.get("vpos")) is ndarray
+
+    def _capture_state(self, *, transient: bool) -> dict:
         return {
-            "vertices": list(self.vertices),
-            "edges": list(self.edges),
-            "faces": list(self.faces),
-            "registry": dict(self._registry),
-            "vpos": {v: QVector3D(v.position) for v in self.vertices},
-            "vedges": {v: set(v.edges) for v in self.vertices},
-            "edge_state": [(list(e.faces), e.soft, e.hidden, e.layer, e.curve)
+            "vertices": self.vertices.copy(),
+            "edges": self.edges.copy(),
+            "faces": self.faces.copy(),
+            "registry": self._registry.copy(),
+            "vpos": (
+                _native.require().checkpoint_positions(self.vertices, QVector3D) if transient else
+                {v: QVector3D(v.position) for v in self.vertices}),
+            "vedges": {v: v.edges.copy() for v in self.vertices},
+            # Paint recipes are replaced as a whole, as for face attributes.
+            # The scripting console additionally snapshots nested edits.
+            "edge_state": [(e.faces.copy(), e.soft, e.hidden, e.layer, e.curve, e.material)
                            for e in self.edges],
             # Winding and the interior flag can change during the edit.
-            "face_state": [(list(f.loop), [list(h) for h in f.hole_loops],
-                            dict(f.attrs), f.interior) for f in self.faces],
+            "face_state": [(f.loop.copy(), [h.copy() for h in f.hole_loops]
+                            if f.hole_loops else (None if transient else []),
+                            f.attrs.copy(), f.interior) for f in self.faces],
         }
 
-    def restore_state(self, snap: dict) -> None:
-        """Restore a :meth:`capture_state` snapshot. Objects created since are
-        dropped; captured ones are re-listed with their fields reset."""
+    def capture_transform(self, before: dict, *, painted: bool, moving=None,
+                          winding=False) -> dict:
+        """Capture the second state of a transform without a fold or weld.
+
+        Both snapshots share unchanged connectivity and edge flags:
+        restore_state always copies them back to the mesh. Mirrored
+        faces can reverse both outer and inner loops without a fold.
+        """
+        face_state = before["face_state"]
+        if winding:
+            # Read actual loop order. A command may reference one face
+            # twice, or only a subset of the faces touching moved points.
+            face_state = [(face.loop.copy(), [h.copy() for h in face.hole_loops]
+                           if face.hole_loops else [], state[2], state[3])
+                          for face, state in zip(self.faces, face_state, strict=True)]
+        if painted:
+            face_state = face_state.copy()
+            for i, face in enumerate(self.faces):
+                if "texture" in face.attrs:
+                    loop, holes, _, interior = face_state[i]
+                    face_state[i] = loop, holes, face.attrs.copy(), interior
+        if moving is None or len(moving) == len(self.vertices):
+            positions = {v: QVector3D(v.position) for v in self.vertices}
+        else:
+            # The two snapshots own the unchanged vectors, which are
+            # never published to the live mesh without a copy.
+            positions = before["vpos"].copy()
+            for v in moving:
+                positions[v] = QVector3D(v.position)
+        return {**before, "registry": self._registry.copy(),
+                "vpos": positions, "face_state": face_state}
+
+    def _replace_geometry(self, vertices, edges, faces, registry):
+        """Keep the mesh and list objects held by the scene and history."""
         self._chunk_dirty = True
         # The faces' attrs come back too, and a repaint moves no vertex: a
         # bake that took this for a move kept the old material on screen.
         self._attrs_dirty = True
         self._mut_serial += 1
-        self.vertices[:] = snap["vertices"]
-        self.edges[:] = snap["edges"]
-        self.faces[:] = snap["faces"]
+        self.vertices[:] = vertices
+        self.edges[:] = edges
+        self.faces[:] = faces
         self._registry.clear()
-        self._registry.update(snap["registry"])
+        self._registry.update(registry)
         self._displaced.clear()
-        for v, p in snap["vpos"].items():
-            v.position = QVector3D(p)
+
+    def adopt_geometry(self, built: Mesh) -> None:
+        """Publish a freshly built temporary mesh with no other owners.
+
+        Its vertices, edges and faces already own their final fields. Only a
+        history snapshot needs the per-object field restoration below.
+        """
+        if built is self:
+            raise ValueError("Cannot adopt the current mesh")
+        self._replace_geometry(built.vertices, built.edges, built.faces, built._registry)
+
+    def restore_state(self, snap: dict) -> None:
+        """Restore a :meth:`capture_state` snapshot. Objects created since are
+        dropped; captured ones are re-listed with their fields reset."""
+        self._replace_geometry(snap["vertices"], snap["edges"], snap["faces"], snap["registry"])
+        # Internal history can replay packed positions in mesh order. Any
+        # caller requesting the public dictionary has already expanded them.
+        packed = Mesh._has_packed_positions(snap)
+        if packed:
+            for v, p in zip(self.vertices, snap["vpos"].tolist(), strict=True):
+                v.position = QVector3D(*p)
+        else:
+            for v, p in snap["vpos"].items():
+                v.position = QVector3D(p)
         for v, es in snap["vedges"].items():
-            v.edges = set(es)
-        for e, (fs, soft, hidden, layer, curve) in zip(self.edges, snap["edge_state"]):
-            e.faces = list(fs)
+            v.edges = es.copy()
+        for e, (fs, soft, hidden, layer, curve, material) in zip(self.edges, snap["edge_state"]):
+            e.faces = fs.copy()
             e.soft = soft
             e.hidden = hidden
             e.layer = layer
             e.curve = curve
+            e.material = material
         for f, (loop, holes, attrs, interior) in zip(self.faces, snap["face_state"]):
-            f.loop = list(loop)
-            f.hole_loops = [list(h) for h in holes]
-            f.attrs = dict(attrs)
+            f.loop = loop.copy()
+            f.hole_loops = [h.copy() for h in holes] if holes else []
+            f.attrs = attrs.copy()
             f.interior = interior
 
     def note_rewound(self) -> None:
@@ -1234,6 +1453,43 @@ class Mesh:
         return v.faces()
 
     # ---- Mutation -----------------------------------------------------------
+    def move_vertices(self, vertices, *, delta=None, matrix=None, offsets=None) -> None:
+        """Move an ordered selection of distinct vertices or a whole mesh.
+
+        Plan keys before changing the registry. Publish each position and
+        rekey it together, in order: a later holder may release a cell to a
+        waiting vertex. Matrix mapping retains QMatrix4x4's exact arithmetic.
+        """
+        if not vertices:
+            return
+        plan = _native.require().motion_plan
+        shift = delta.toTuple() if delta is not None else None
+        self._chunk_dirty = True
+        # Do not keep a second copy of the full mesh plus two lists of
+        # registry keys alive during an edit. A move never inserts vertices.
+        batch = 192
+        for start in range(0, len(vertices), batch):
+            part = vertices[start:start + batch]
+            mapped = ([matrix.map(v.position).toTuple() for v in part]
+                      if matrix is not None else None)
+            steps = ([offsets[v].toTuple() for v in part] if offsets is not None else None)
+            rows = plan([v.position.toTuple() for v in part], _KEY_SCALE,
+                        delta=shift, mapped=mapped, offsets=steps)
+            for v, (old, x, y, z, new) in zip(part, rows, strict=True):
+                self._mut_serial += 1
+                if old is None:
+                    old = _key(v.position)
+                v.position = QVector3D(x, y, z)
+                if new is None:
+                    new = _key(v.position)
+                else:
+                    # The native tuple is GC-tracked. Build the permanent
+                    # integer key as in _key so published keys do not keep
+                    # adding to the collector's pending object count.
+                    i, j, k = new
+                    new = (i, j, k)
+                self._file_moved(v, old, new)
+
     def move_vertex(self, v: Vertex, delta: QVector3D) -> None:
         """Translate a vertex. Every edge and face referencing it follows for
         free (they hold the same object) — the headline win over the legacy
@@ -1247,7 +1503,9 @@ class Mesh:
         self._mut_serial += 1
         old = _key(v.position)
         v.position = v.position + delta
-        new = _key(v.position)
+        self._file_moved(v, old, _key(v.position))
+
+    def _file_moved(self, v, old, new):
         if old == new:
             return
         reg = self._registry
@@ -1266,15 +1524,7 @@ class Mesh:
         self._mut_serial += 1
         old = _key(v.position)
         v.position = QVector3D(position)
-        new = _key(v.position)
-        if old == new:
-            return
-        reg = self._registry
-        if not self._displaced and reg.get(old) is v and new not in reg:
-            del reg[old]               # the common case, kept inline
-            reg[new] = v
-            return
-        self._rekey(v, old, new)
+        self._file_moved(v, old, _key(v.position))
 
     def _rekey(self, v: Vertex, old: tuple, new: tuple) -> None:
         """File a moved vertex under its new key.
@@ -1289,9 +1539,13 @@ class Mesh:
         if self._registry.get(old) is v:
             del self._registry[old]
             for w in self._displaced.pop(old, ()):
-                if w is not v and w.edges and _key(w.position) == old:
-                    self._registry[old] = w
-                    break
+                if w is not v and w.edges:
+                    claimed = _key(w.position)
+                    if claimed == old:
+                        # Use this vertex's permanent key, not the temporary
+                        # one returned by the batch for the outgoing holder.
+                        self._registry[claimed] = w
+                        break
         else:
             waiting = self._displaced.get(old)
             if waiting is not None:
@@ -1589,11 +1843,7 @@ class Mesh:
         mesh edge list once. Incidence is updated immediately in either case."""
         v0, v1 = edge.v0, edge.v1
         incident = list(edge.faces)
-        if _detached is None:
-            self.remove_edge(edge)
-        else:
-            self._detach_edge(edge)
-            _detached.add(edge)
+        self.remove_edge(edge, _detached=_detached)
         e0_new = self.find_edge(v0, mid) is None
         e0 = self._link_edge(v0, mid)
         e1_new = self.find_edge(mid, v1) is None

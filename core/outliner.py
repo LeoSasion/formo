@@ -144,9 +144,7 @@ def layer_outline(scene) -> list:
     for ly in layers:
         if ly.name != L.DEFAULT_LAYER:
             held.setdefault(ly.folder, []).append(ly.name)
-    below: dict = {}
-    for f in folders:
-        below.setdefault(L.folder_parent(scene, f), []).append(f)
+    below = L.folder_children(scene, folders)
 
     out = []
 
@@ -563,19 +561,13 @@ def free_slot(sheet, w_mm: float, h_mm: float, gap: float = 10.0,
     taken = [(f.x_mm, f.y_mm, f.x_mm + f.w_mm, f.y_mm + f.h_mm)
              for f in sheet.frames]
 
-    def free(x, y) -> bool:
-        return all(x + w_mm + gap / 2 <= a or x - gap / 2 >= c
-                   or y + h_mm + gap / 2 <= b or y - gap / 2 >= d
-                   for a, b, c, d in taken)
+    from core._native import require
 
-    y = m + gap
-    while y + h_mm <= ph - m:
-        x = m + gap
-        while x + w_mm <= pw - m:
-            if free(x, y):
-                return x, y
-            x += gap
-        y += gap
+    # Sum each corner in its stored types before passing millimetres to Rust.
+    # The fallback uses the original last frame and the original numeric types.
+    spot = require().first_sheet_slot((pw, ph), m, w_mm, h_mm, gap, taken)
+    if spot is not None:
+        return spot
     if not fallback:
         return None
     if taken:

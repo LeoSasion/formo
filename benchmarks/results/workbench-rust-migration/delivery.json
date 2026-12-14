@@ -1,0 +1,454 @@
+{
+  "base": "dd3ee08465f6594484164d5e25d95022fe6eb7d6",
+  "test": [
+    "tests/test_dwg_bridge.py::test_dwg_round_trip_through_the_real_converters",
+    "tests/test_workbench_delivery.py::test_headless_worker_runs_strict_packages_and_preserves_previous_file_on_failure"
+  ],
+  "tools": {
+    "dwg": "0.15",
+    "dwg_zip_sha256": "d1470a554df855d6adc6423e6e6dc564ff1ac64506d552c34816ce6b454e23da",
+    "java": "openjdk version \"21.0.13.1\" 2026-11-17 LTS",
+    "veraPDF": "veraPDF 1.30.4",
+    "jar_sha256": "61f833f6766ca277784fe70b2048161b2ca65ee0de2f3ba092b822ba883c63ac"
+  },
+  "results": [
+    {
+      "label": "A",
+      "source": "3226cde6517cb649",
+      "archive_sha256": "6f5b94ece3d16a6c778b3019ffafca6a8232d8871d8e5de750e1c2072d2b7c28",
+      "test_sha256": "492ec2075ec16a01912dc4128c08368778044cdf66d95aa03555b79a726e62bc",
+      "response": {
+        "names": [
+          "260001_00_MM_XXXX_MD_XXX_NNN_01_000.fm",
+          "260001_00_MM_XXXX_MD_XXX_NNN_01_000.ifc",
+          "260001_00_MM_XXXX_PL_XXX_NNN_01_000.pdf",
+          "260001_00_MM_XXXX_PL_XXX_NNN_01_000.pdf.verapdf.xml",
+          "manifest.json",
+          "quality.html",
+          "quality.json",
+          "quality.pdf",
+          "quality.pdf.verapdf.xml"
+        ],
+        "checks": [
+          [
+            1,
+            "pass"
+          ],
+          [
+            2,
+            "pass"
+          ],
+          [
+            3,
+            "pass"
+          ],
+          [
+            4,
+            "pass"
+          ],
+          [
+            5,
+            "pass"
+          ],
+          [
+            6,
+            "pass"
+          ],
+          [
+            7,
+            "pass"
+          ],
+          [
+            8,
+            "pass"
+          ],
+          [
+            9,
+            "pass"
+          ],
+          [
+            10,
+            "pass"
+          ],
+          [
+            11,
+            "pass"
+          ],
+          [
+            12,
+            "pass"
+          ],
+          [
+            13,
+            "pass"
+          ],
+          [
+            14,
+            "pass"
+          ],
+          [
+            15,
+            "pass"
+          ],
+          [
+            16,
+            "pass"
+          ],
+          [
+            17,
+            "pass"
+          ],
+          [
+            18,
+            "pass"
+          ],
+          [
+            19,
+            "pass"
+          ],
+          [
+            20,
+            "pass"
+          ],
+          [
+            21,
+            "pass"
+          ]
+        ],
+        "ifc": [
+          "IfcOpenShell",
+          "0.9.0.post1",
+          "IFC4X3_ADD2"
+        ],
+        "pdfa": 2,
+        "model": "a536589740a89111b9d20dfd19e57a7c95a16a81b2e10f54d938f87f9a89ce76"
+      },
+      "shared_igz": "14ede9cb06253981aae9e836ea15bcf1ca544bd81b2420be365ae14f743edb2f",
+      "common": {
+        "names": [
+          "260001_00_MM_XXXX_MD_XXX_NNN_01_000.fm",
+          "260001_00_MM_XXXX_MD_XXX_NNN_01_000.ifc",
+          "260001_00_MM_XXXX_PL_XXX_NNN_01_000.pdf",
+          "260001_00_MM_XXXX_PL_XXX_NNN_01_000.pdf.verapdf.xml",
+          "manifest.json",
+          "quality.html",
+          "quality.json",
+          "quality.pdf",
+          "quality.pdf.verapdf.xml"
+        ],
+        "checks": [
+          [
+            1,
+            "pass"
+          ],
+          [
+            2,
+            "pass"
+          ],
+          [
+            3,
+            "pass"
+          ],
+          [
+            4,
+            "pass"
+          ],
+          [
+            5,
+            "pass"
+          ],
+          [
+            6,
+            "pass"
+          ],
+          [
+            7,
+            "pass"
+          ],
+          [
+            8,
+            "pass"
+          ],
+          [
+            9,
+            "pass"
+          ],
+          [
+            10,
+            "pass"
+          ],
+          [
+            11,
+            "pass"
+          ],
+          [
+            12,
+            "pass"
+          ],
+          [
+            13,
+            "pass"
+          ],
+          [
+            14,
+            "pass"
+          ],
+          [
+            15,
+            "pass"
+          ],
+          [
+            16,
+            "pass"
+          ],
+          [
+            17,
+            "pass"
+          ],
+          [
+            18,
+            "pass"
+          ],
+          [
+            19,
+            "pass"
+          ],
+          [
+            20,
+            "pass"
+          ],
+          [
+            21,
+            "pass"
+          ]
+        ],
+        "ifc": [
+          "IfcOpenShell",
+          "0.9.0.post1",
+          "IFC4X3_ADD2"
+        ],
+        "pdfa": 2,
+        "model": "54bccc42ea3edf48f43be67c92c3f12d8ba05665c86bf027de958de593a67030"
+      }
+    },
+    {
+      "label": "N143k",
+      "source": "0dcb80c6754ee592",
+      "archive_sha256": "c77bca9b85f2afac44befa1a978f01f290deaa00e7cba4f23d30535fab84c4b3",
+      "test_sha256": "492ec2075ec16a01912dc4128c08368778044cdf66d95aa03555b79a726e62bc",
+      "response": {
+        "names": [
+          "260001_00_MM_XXXX_MD_XXX_NNN_01_000.fm",
+          "260001_00_MM_XXXX_MD_XXX_NNN_01_000.ifc",
+          "260001_00_MM_XXXX_PL_XXX_NNN_01_000.pdf",
+          "260001_00_MM_XXXX_PL_XXX_NNN_01_000.pdf.verapdf.xml",
+          "manifest.json",
+          "quality.html",
+          "quality.json",
+          "quality.pdf",
+          "quality.pdf.verapdf.xml"
+        ],
+        "checks": [
+          [
+            1,
+            "pass"
+          ],
+          [
+            2,
+            "pass"
+          ],
+          [
+            3,
+            "pass"
+          ],
+          [
+            4,
+            "pass"
+          ],
+          [
+            5,
+            "pass"
+          ],
+          [
+            6,
+            "pass"
+          ],
+          [
+            7,
+            "pass"
+          ],
+          [
+            8,
+            "pass"
+          ],
+          [
+            9,
+            "pass"
+          ],
+          [
+            10,
+            "pass"
+          ],
+          [
+            11,
+            "pass"
+          ],
+          [
+            12,
+            "pass"
+          ],
+          [
+            13,
+            "pass"
+          ],
+          [
+            14,
+            "pass"
+          ],
+          [
+            15,
+            "pass"
+          ],
+          [
+            16,
+            "pass"
+          ],
+          [
+            17,
+            "pass"
+          ],
+          [
+            18,
+            "pass"
+          ],
+          [
+            19,
+            "pass"
+          ],
+          [
+            20,
+            "pass"
+          ],
+          [
+            21,
+            "pass"
+          ]
+        ],
+        "ifc": [
+          "IfcOpenShell",
+          "0.9.0.post1",
+          "IFC4X3_ADD2"
+        ],
+        "pdfa": 2,
+        "model": "96502b3b490916b1842581cb379f664398f94c9e3a88d5be362f59ea674de861"
+      },
+      "shared_igz": "14ede9cb06253981aae9e836ea15bcf1ca544bd81b2420be365ae14f743edb2f",
+      "common": {
+        "names": [
+          "260001_00_MM_XXXX_MD_XXX_NNN_01_000.fm",
+          "260001_00_MM_XXXX_MD_XXX_NNN_01_000.ifc",
+          "260001_00_MM_XXXX_PL_XXX_NNN_01_000.pdf",
+          "260001_00_MM_XXXX_PL_XXX_NNN_01_000.pdf.verapdf.xml",
+          "manifest.json",
+          "quality.html",
+          "quality.json",
+          "quality.pdf",
+          "quality.pdf.verapdf.xml"
+        ],
+        "checks": [
+          [
+            1,
+            "pass"
+          ],
+          [
+            2,
+            "pass"
+          ],
+          [
+            3,
+            "pass"
+          ],
+          [
+            4,
+            "pass"
+          ],
+          [
+            5,
+            "pass"
+          ],
+          [
+            6,
+            "pass"
+          ],
+          [
+            7,
+            "pass"
+          ],
+          [
+            8,
+            "pass"
+          ],
+          [
+            9,
+            "pass"
+          ],
+          [
+            10,
+            "pass"
+          ],
+          [
+            11,
+            "pass"
+          ],
+          [
+            12,
+            "pass"
+          ],
+          [
+            13,
+            "pass"
+          ],
+          [
+            14,
+            "pass"
+          ],
+          [
+            15,
+            "pass"
+          ],
+          [
+            16,
+            "pass"
+          ],
+          [
+            17,
+            "pass"
+          ],
+          [
+            18,
+            "pass"
+          ],
+          [
+            19,
+            "pass"
+          ],
+          [
+            20,
+            "pass"
+          ],
+          [
+            21,
+            "pass"
+          ]
+        ],
+        "ifc": [
+          "IfcOpenShell",
+          "0.9.0.post1",
+          "IFC4X3_ADD2"
+        ],
+        "pdfa": 2,
+        "model": "54bccc42ea3edf48f43be67c92c3f12d8ba05665c86bf027de958de593a67030"
+      }
+    }
+  ]
+}

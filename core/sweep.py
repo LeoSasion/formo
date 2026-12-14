@@ -62,16 +62,12 @@ def order_path_edges(edges):
     return pts, closed
 
 
-def _project_ring(points, direction, plane_pt, plane_n):
-    """Slide each point parallel to ``direction`` onto the joint plane."""
-    denom_dir = QVector3D.dotProduct(direction, plane_n)
-    if abs(denom_dir) < 1e-9:
-        return None                                  # segment ⟂ joint plane
-    out = []
-    for p in points:
-        t = QVector3D.dotProduct(plane_pt - p, plane_n) / denom_dir
-        out.append(p + direction * t)
-    return out
+def _qt_dot(a, b):
+    return QVector3D.dotProduct(QVector3D(*a), QVector3D(*b))
+
+
+def _qt_length(a, b):
+    return (QVector3D(*a) - QVector3D(*b)).length()
 
 
 def _wall(quad):
@@ -226,9 +222,22 @@ def sweep_rings(face, path, closed):
     Returns ``(rings, dirs, spans)`` or ``None`` on degenerate input — a
     180° reversal in the path, a segment parallel to a joint plane, a
     zero-length span."""
+    return _sweep(face, path, closed, preview=False)
+
+
+def sweep_preview_loops(face, path, closed):
+    """Read-only coordinate tuples for Workbench, in display order."""
+    return _sweep(face, path, closed, preview=True) or []
+
+
+def _sweep(face, path, closed, *, preview):
     if closed:
         rev = _revolution_rings(face, path)
         if rev is not None:
+            if preview:
+                rows = [[[p.toTuple() for p in loop] for loop in station]
+                        for station in rev[0]]
+                return list(_sweep_walls(rows, closed, coordinates=True))
             return rev
     dirs = []
     n = len(path)
@@ -255,25 +264,59 @@ def sweep_rings(face, path, closed):
             return None                              # 180° reversal
         return s.normalized()
 
-    loops = [[QVector3D(v) for v in face.vertices]]
-    loops += [[QVector3D(v) for v in h] for h in face.holes]
+    from core._native import native, qt_hypot
 
-    stations = n                                  # one ring per path vertex
-    rings: list = []
-    for i in range(stations):
+    steps = []
+    for i in range(n):
         pn = joint_normal(i)
         if pn is None:
             return None
-        anchor = path[i % n]
-        if i == 0:
-            ring = [_project_ring(lp, dirs[0], anchor, pn) for lp in loops]
-        else:
-            ring = [_project_ring(prev_lp, dirs[i - 1], anchor, pn)
-                    for prev_lp in rings[-1]]
-        if any(lp is None for lp in ring):
-            return None
-        rings.append(ring)
+        direction = dirs[i - 1] if i else dirs[0]
+        steps.append((direction.toTuple(), path[i].toTuple(), pn.toTuple()))
+    loops = [face.vertices, *face.holes]
+    points = [p.toTuple() for loop in loops for p in loop]
+    hypot = qt_hypot(calibrate=n * len(points) >= 4096)
+    dot = _qt_dot if hypot is None else None
+    if preview:
+        return native.sweep_project_preview(points, steps, [len(loop) for loop in loops],
+                                            closed, hypot, dot, _qt_length)
+    stations = native.sweep_project(points, steps, hypot, dot)
+    if stations is None:
+        return None
+    rings = []
+    for station in stations:
+        pos = 0
+        group = []
+        for loop in loops:
+            end = pos + len(loop)
+            group.append([QVector3D(*p) for p in station[pos:end]])
+            pos = end
+        rings.append(group)
     return rings, dirs, spans
+
+
+def _sweep_walls(rings, closed, *, coordinates=False):
+    """Build the same ordered, collapsed walls for preview and commit."""
+    from core._native import native, qt_hypot
+
+    points = [p for station in rings for loop in station for p in loop]
+    sizes = [len(loop) for loop in rings[0]]
+    hypot = qt_hypot(calibrate=len(points) >= 4096)
+
+    raw = points if coordinates else [p.toTuple() for p in points]
+    qt_length = None
+    if hypot is None:
+        def qt_length(i, j):
+            if coordinates:
+                return _qt_length(raw[i], raw[j])
+            return (points[i] - points[j]).length()
+
+    if coordinates:
+        yield from native.sweep_preview_walls(raw, sizes, closed, hypot, qt_length)
+        return
+    rows = native.sweep_wall_indices(raw, sizes, closed, hypot, qt_length)
+    for row in rows:
+        yield [points[i] for i in row]
 
 
 def sweep_preview_faces(face, path, closed):
@@ -284,21 +327,9 @@ def sweep_preview_faces(face, path, closed):
     got = sweep_rings(face, path, closed)
     if got is None:
         return []
-    rings, _dirs, spans = got
+    rings, _dirs, _spans = got
     attrs = dict(face.attrs) if face.attrs else None
-    stations = len(rings)
-    out = []
-    for s in range(spans):
-        r0 = rings[s]
-        r1 = rings[(s + 1) % stations] if closed else rings[s + 1]
-        for lp0, lp1 in zip(r0, r1):
-            m = len(lp0)
-            for j in range(m):
-                a, b = lp0[j], lp0[(j + 1) % m]
-                b2, a2 = lp1[(j + 1) % m], lp1[j]
-                quad = _wall([a, b, b2, a2])
-                if quad is not None:
-                    out.append(Face(quad, attrs=attrs))
+    out = [Face(quad, attrs=attrs) for quad in _sweep_walls(rings, closed)]
     if not closed:
         out.append(Face(list(rings[-1][0]), list(rings[-1][1:]) or None,
                         attrs=attrs))
@@ -429,6 +460,19 @@ def orient_closed_path(pts, face):
     return pts
 
 
+def _stitch_scope(rings):
+    # With coplanar merging disabled, stitch reads only the coordinate
+    # extrema of its seed keys. Decimal rounding is monotone. Reduce first
+    # so we round just the two corners, retaining the same weld precision.
+    import numpy as np
+
+    points = [p.toTuple() for ring in rings for loop in ring for p in loop]
+    if not points:
+        return set()
+    xyz = np.asarray(points, dtype=np.float64)
+    return {_key(QVector3D(*xyz.min(axis=0))), _key(QVector3D(*xyz.max(axis=0)))}
+
+
 def sweep_profile(mesh, face, path, closed) -> bool:
     """Sweep ``face`` (with holes) along ``path``; mutates ``mesh`` in place.
 
@@ -439,7 +483,6 @@ def sweep_profile(mesh, face, path, closed) -> bool:
         return False
     rings, _dirs, spans = got
     n = len(path)
-    stations = n                                  # one ring per path vertex
 
     # Build: walls per span per loop edge; the closed path's last span goes
     # straight back to ring 0 (exact weld, no seam).
@@ -454,24 +497,16 @@ def sweep_profile(mesh, face, path, closed) -> bool:
     span_curves = [getattr(_edge_at(mesh, path[s], path[(s + 1) % n]),
                            "curve", None) for s in range(spans)]
     mesh.remove_face(face)                           # profile is consumed
-    for s in range(spans):
-        r0 = rings[s]
-        r1 = rings[(s + 1) % stations] if closed else rings[s + 1]
-        for lp0, lp1 in zip(r0, r1):
-            m = len(lp0)
-            for j in range(m):
-                a, b = lp0[j], lp0[(j + 1) % m]
-                b2, a2 = lp1[(j + 1) % m], lp1[j]
-                # A span that doesn't move this edge adds nothing; one that
-                # moves only one end (a point on a revolution axis) is a
-                # triangle.
-                quad = _wall([a, b, b2, a2])
-                if quad is not None:
-                    mesh.add_face(quad)
-    if not closed:
-        mesh.add_face(list(reversed(rings[0][0])),
-                      [list(reversed(h)) for h in rings[0][1:]] or None)
-        mesh.add_face(rings[-1][0], rings[-1][1:] or None)
+
+    def regions():
+        for quad in _sweep_walls(rings, closed):
+            yield quad, (), None, ()
+        if not closed:
+            yield (list(reversed(rings[0][0])),
+                   [list(reversed(h)) for h in rings[0][1:]], None, ())
+            yield rings[-1][0], rings[-1][1:], None, ()
+
+    mesh.add_regions(regions, strict=True)
 
     # The profile's own edges go with it: when station 0 is a mitre (the
     # profile at a corner of a closed path) they no longer bound anything
@@ -482,8 +517,11 @@ def sweep_profile(mesh, face, path, closed) -> bool:
             e = mesh.find_edge(lp[i], lp[(i + 1) % n_lp])
             if e is not None and not e.faces:
                 mesh.remove_edge(e)
-    seed = {_key(p) for ring in rings for lp in ring for p in lp}
+    seed = _stitch_scope(rings)
     run_stitch(mesh, seed, None, coplanar_merge=False)
+    # Stitch may rewrite loops. Share normals only now, while geometry is fixed.
+    from core.cap_rebuild import RebuildCache
+    normal = RebuildCache().normal
     # Soften the seams of a curved sweep (shallow dihedral between successive
     # spans) so a moulding around a circle reads smooth; real corners stay.
     # An edge that existed before counts too when the sweep built BOTH of its
@@ -495,8 +533,7 @@ def sweep_profile(mesh, face, path, closed) -> bool:
             continue
         if e in before_edges and any(id(f) in before_faces for f in e.faces):
             continue
-        d = QVector3D.dotProduct(e.faces[0].normal().normalized(),
-                                 e.faces[1].normal().normalized())
+        d = QVector3D.dotProduct(normal(e.faces[0]), normal(e.faces[1]))
         if _CURVE_FACET_COS < d < 0.99995:
             e.soft = True
     _tag_sweep_curves(mesh, rings, closed, spans, profile_curves, span_curves)

@@ -31,20 +31,21 @@ def _faces(scene):
     if hasattr(scene, "render_faces"):
         groups = getattr(scene, "groups", [])
         if not any(getattr(g, "xform", None) is not None for g in groups):
-            yield from scene.render_faces()
-            return
-        from core.group import world_mesh
-        for f in scene.loose_mesh.faces:
-            if scene.entity_visible(f):
-                yield f
-        for g in groups:
-            if not scene.entity_visible(g) or getattr(g, "billboard", False):
-                continue
-            yield from world_mesh(g).faces
-    elif hasattr(scene, "mesh"):
-        yield from scene.mesh.faces
-    else:
-        yield from scene.faces
+            return iter(scene.render_faces())
+        return _placed_faces(scene, groups)
+    return iter(scene.mesh.faces if hasattr(scene, "mesh") else scene.faces)
+
+
+def _placed_faces(scene, groups):
+    from core.group import world_mesh
+
+    for f in scene.loose_mesh.faces:
+        if scene.entity_visible(f):
+            yield f
+    for g in groups:
+        if not scene.entity_visible(g) or getattr(g, "billboard", False):
+            continue
+        yield from world_mesh(g).faces
 
 
 def iter_triangles(scene):
@@ -81,6 +82,50 @@ def _non_degenerate(triangle) -> bool:
              ab[2] * ac[0] - ab[0] * ac[2],
              ab[0] * ac[1] - ab[1] * ac[0])
     return math.hypot(*cross) > 1e-12
+
+
+def _binary_chunks(path, count, scale, progress, box):
+    """Read up to the next callback, weld in batches of accepted triangles."""
+    import numpy as np
+    from core._native import require
+
+    decode = require().binary_stl_points
+    step = max(count // 100, 1)
+    next_tick = 1
+    limit = 3 * _BATCH_SIZE
+    parts, buffered = [], 0
+    with path.open("rb") as source:
+        source.seek(_BINARY_HEADER_SIZE)
+        index = 0
+        while index < count:
+            take = min(_BATCH_SIZE, count - index)
+            if progress is not None:
+                take = min(take, next_tick - index)
+            size = take * _BINARY_TRIANGLE_SIZE
+            data = source.read(size)
+            points, bounds = decode(data, scale)
+            if len(data) != size:
+                raise ValueError("STL binary facet data is truncated")
+            if bounds is not None:
+                box.add(*bounds[0])
+                box.add(*bounds[1])
+            # Degenerate records do not consume space in a weld batch.
+            # Preserve the old split even across progress callbacks.
+            need = limit - buffered
+            if len(points) >= need:
+                yield np.concatenate([*parts, points[:need]]) if parts else points
+                parts.clear()
+                buffered = 0
+                points = points[need:]
+            if len(points):
+                parts.append(points)
+                buffered += len(points)
+            index += take
+            if progress is not None and index == next_tick:
+                _tick(progress, 0.05 + 0.65 * index / count, "Reading file…")
+                next_tick += step
+    if parts:
+        yield np.concatenate(parts) if len(parts) > 1 else parts[0]
 
 
 def _ascii_stl(path: Path, scale: float, progress, file_size: int):
@@ -216,45 +261,31 @@ def _parse_stl_inner(path: Path, progress=None, scale: float = 1.0,
     from core.mesh import Mesh
     from formats.recenter import Bounds
     target = Mesh()
-    batch = []
     # The triangles wait in double precision until the whole file is
     # measured: a file in survey coordinates must move near the origin
     # BEFORE its first vertex turns single precision in the mesh.
     chunks: list = []
     box = Bounds()
 
-    def flush_batch():
-        if not batch:
-            return
-        positions = np.asarray(batch, dtype=np.float64).reshape(-1, 3)
-        box.add_array(positions)
-        chunks.append(positions)
-        batch.clear()
-
     if binary:
-        with path.open("rb") as source:
-            source.seek(_BINARY_HEADER_SIZE)
-            for index in range(count):
-                record = source.read(_BINARY_TRIANGLE_SIZE)
-                if len(record) != _BINARY_TRIANGLE_SIZE:
-                    raise ValueError("STL binary facet data is truncated")
-                data = struct.unpack("<12fH", record)
-                triangle = tuple(
-                    _scaled_point(data[i:i + 3], scale) for i in (3, 6, 9))
-                if _non_degenerate(triangle):
-                    batch.append(triangle)
-                    if len(batch) >= _BATCH_SIZE:
-                        flush_batch()
-                if index % max(count // 100, 1) == 0:
-                    _tick(progress, 0.05 + 0.65 * (index + 1) /
-                          max(count, 1), "Reading file…")
+        chunks.extend(_binary_chunks(path, count, scale, progress, box))
     else:
+        batch = []
+
+        def flush_batch():
+            if not batch:
+                return
+            positions = np.asarray(batch, dtype=np.float64).reshape(-1, 3)
+            box.add_array(positions)
+            chunks.append(positions)
+            batch.clear()
+
         for triangle in _ascii_stl(path, scale, progress, size):
             if _non_degenerate(triangle):
                 batch.append(triangle)
                 if len(batch) >= _BATCH_SIZE:
                     flush_batch()
-    flush_batch()
+        flush_batch()
 
     offset = box.offset()
     if report is not None:
@@ -319,18 +350,23 @@ def save_stl(scene, path, unit: str = "m") -> None:
     import numpy as np
 
     from core._native import native, qt_hypot
+    from .meshexport import export_triangle_batches
 
     scale = 1.0 / STL_UNITS[unit]
-    tris = list(iter_triangles(scene))
     hypot = qt_hypot()
+    # Collect packed coordinates before opening the destination. A malformed
+    # face must not truncate an existing file, and the count goes first.
+    batches = list(export_triangle_batches(_faces(scene)))
     with open(Path(path), "wb") as f:
         f.write("FORMO · 方墨 STL export".encode("utf-8").ljust(80, b"\x00"))  # 80-byte header
-        f.write(struct.pack("<I", len(tris)))
-        for start in range(0, len(tris), _BATCH_SIZE):
-            batch = tris[start:start + _BATCH_SIZE]
-            points = np.fromiter((c for tri in batch for p in tri for c in p.toTuple()),
-                                 dtype=np.float32, count=9 * len(batch)).reshape(-1, 3, 3)
-            normals = None
-            if hypot is None:
-                normals = np.asarray([_normal(*tri).toTuple() for tri in batch], dtype=np.float32)
-            f.write(native.binary_facets(points, scale, hypot, normals))
+        f.write(struct.pack("<I", sum(map(len, batches))))
+        for batch in batches:
+            for start in range(0, len(batch), _BATCH_SIZE):
+                points = batch[start:start + _BATCH_SIZE].astype(np.float32, copy=False)
+                normals = None
+                if hypot is None:
+                    normals = np.asarray([
+                        _normal(*(QVector3D(*p) for p in tri)).toTuple()
+                        for tri in points.tolist()
+                    ], dtype=np.float32)
+                f.write(native.binary_facets(points, scale, hypot, normals))

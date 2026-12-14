@@ -84,3 +84,27 @@ def test_follow_me_is_scoped_to_open_group_and_rejects_other_contexts():
     assert is_closed(doc.scene.mesh)
     doc.command({"op": "undo"})
     assert len(doc.scene.mesh.faces) == 1
+
+
+def test_follow_me_batch_error_restores_profile_and_path(monkeypatch):
+    doc, face, a, b = _scene()
+    try:
+        mesh = doc.scene.mesh
+        before = (mesh.faces[:], mesh.vertices[:], mesh.edges[:])
+        state = doc.history.state
+        original = mesh.add_regions
+
+        def interrupted(regions, **kwargs):
+            assert kwargs.get("strict") is True
+            original(regions, **kwargs)
+            assert len(mesh.faces) > 1
+            raise RuntimeError("interrupted sweep")
+
+        monkeypatch.setattr(mesh, "add_regions", interrupted)
+        with pytest.raises(ValueError, match="interrupted sweep"):
+            doc.command({"op": "follow_me", "id": face, "path": [a, b]})
+        assert (mesh.faces, mesh.vertices, mesh.edges) == before
+        assert doc.history.state == state
+        assert not doc.history.undo_stack
+    finally:
+        doc.close()

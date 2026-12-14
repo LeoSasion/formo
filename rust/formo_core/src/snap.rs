@@ -104,127 +104,221 @@ fn scan(rows: &[[f64; 3]], m: &[[f64; 4]; 4], w: f64, h: f64, sx: f64, sy: f64, 
     (hits.iter().map(|t| t.1 as i64).collect(), hits.iter().map(|t| t.0).collect(), bx)
 }
 
-extern "C" {
-    // The C library's pow, as Python's float ``**`` calls it: Rust's own
-    // powf may be folded (pow(x, 2) into x*x) when the exponent is known.
-    fn pow(x: f64, y: f64) -> f64;
-}
-
-/// Python's ``x ** y`` for a float ``x`` and ``y`` 2.0 or 0.5 (CPython's
-/// float_pow: its special cases, then the C pow of |x|), or None where
-/// Python would raise (the C pow over- or underflowing past zero sets
-/// ERANGE: OverflowError).
+/// CPython's scalar powers of 2 and 1/2. Underflow on a finite square
+/// is allowed, including a nonzero subnormal double on a very skew pair.
 #[inline]
 fn py_pow(x: f64, y: f64) -> Option<f64> {
     if x.is_nan() {
         return Some(x);
     }
     if x.is_infinite() {
-        return Some(f64::INFINITY);     // y > 0, not odd
+        return Some(f64::INFINITY); // y > 0, not odd
     }
     if x == 0.0 {
         return Some(0.0);
     }
     if x < 0.0 && y != y.floor() {
-        return None;                    // complex: never asked here
+        return None; // complex: never asked here
     }
     let a = x.abs();
     if a == 1.0 {
         return Some(1.0);
     }
-    let r = unsafe { pow(a, std::hint::black_box(y)) };
-    if r.is_infinite() || (r != 0.0 && r.abs() < f64::MIN_POSITIVE) {
+    let r = crate::scalar_pow(a, y);
+    if r.is_infinite() {
         return None;
     }
     Some(r)
 }
 
-/// Python's ``sum()`` of three floats (CPython 3.12+): ``0 + x0``, then
-/// Neumaier's compensated sum of the rest, the compensation added last
-/// when it is finite and not zero.
-#[inline]
-fn py_sum3(x0: f64, x1: f64, x2: f64) -> f64 {
-    let mut f = 0.0 + x0;
-    let mut c = 0.0f64;
-    for x in [x1, x2] {
-        let t = f + x;
-        if f.abs() >= x.abs() {
-            c += (f - t) + x;
-        } else {
-            c += (x - t) + f;
+fn delta(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn sum3(xs: [f64; 3], compensated: bool) -> f64 {
+    crate::facegeom::py_sum(xs.into_iter(), compensated)
+}
+
+// Keep the direction subtraction at Qt precision. Divide each component
+// in double precision before evaluating the determinant: guide segments
+// up to 20 km long lose ordinary crossings with an unscaled f32 solve.
+#[derive(Clone, Copy)]
+struct Segment {
+    origin: [f32; 3],
+    unit: [f64; 3],
+    len: f64,
+}
+
+impl Segment {
+    fn directed(origin: [f32; 3], step: [f32; 3], len: f64) -> Self {
+        Self {
+            origin,
+            unit: step.map(|x| f64::from(x) / len),
+            len,
         }
-        f = t;
     }
-    if c != 0.0 && c.is_finite() {
-        f += c;
+
+    fn ends([a, b]: [[f32; 3]; 2], h: Hypot) -> Self {
+        let d = delta(b, a);
+        Self::directed(a, d, f64::from(crate::facegeom::hypot3(d, h)))
     }
-    f
 }
 
-#[inline]
-fn py_max(a: f64, b: f64) -> f64 {
-    if b > a { b } else { a }
+struct Approach {
+    parameters: [f64; 2],
+    first: [f64; 3],
+    second: [f64; 3],
 }
 
-/// What ``core.topology.segment_intersection(p1, p2, p3, p4, tol)`` returns
-/// for float32 ends: ``Ok(None)``, ``Ok(Some(point))`` (float32, as the
-/// QVector3D it builds) or ``Err(())`` where Python's arithmetic raises.
-fn segment_hit(p1: [f32; 3], p2: [f32; 3], p3: [f32; 3], p4: [f32; 3], tol: f64,
-               h: crate::facegeom::Hypot) -> Result<Option<[f32; 3]>, ()> {
-    use crate::facegeom::{length, V3};
-    let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    let f64s = |a: [f32; 3]| [a[0] as f64, a[1] as f64, a[2] as f64];
-    let d1 = sub(p2, p1);
-    let d2 = sub(p4, p3);
-    let len1 = length(V3(d1[0], d1[1], d1[2]), h) as f64;
-    let len2 = length(V3(d2[0], d2[1], d2[2]), h) as f64;
-    if len1 < tol || len2 < tol {
-        return Ok(None);
+impl Approach {
+    fn midpoint(&self) -> [f32; 3] {
+        std::array::from_fn(|k| ((self.first[k] + self.second[k]) * 0.5) as f32)
     }
-    let (d1c, d2c) = (f64s(d1), f64s(d2));
-    let u1 = [d1c[0] / len1, d1c[1] / len1, d1c[2] / len1];
-    let u2 = [d2c[0] / len2, d2c[1] / len2, d2c[2] / len2];
-    let dot = |l: [f64; 3], r: [f64; 3]| py_sum3(l[0] * r[0], l[1] * r[1], l[2] * r[2]);
+    fn gap(&self, compensated: bool) -> Option<f64> {
+        let sq = |k: usize| py_pow(self.first[k] - self.second[k], 2.0);
+        py_pow(sum3([sq(0)?, sq(1)?, sq(2)?], compensated), 0.5)
+    }
+}
+
+fn closest(left: Segment, right: Segment, compensated: bool) -> Option<Approach> {
+    let (a0, b0) = (left.origin, right.origin);
+    let (u1, u2) = (left.unit, right.unit);
+    let dot = |l: [f64; 3], r: [f64; 3]| sum3([l[0] * r[0], l[1] * r[1], l[2] * r[2]], compensated);
     let a = dot(u1, u1);
     let b = dot(u1, u2);
     let c = dot(u2, u2);
-    let w = f64s(sub(p1, p3));
+    let w = delta(a0, b0).map(f64::from);
     let d = dot(u1, w);
     let e = dot(u2, w);
     let denom = a * c - b * b;
     if denom < 1e-12 {
-        return Ok(None);
+        return None;
     }
     let s = (b * e - c * d) / denom;
     let t = (a * e - b * d) / denom;
-    let margin1 = tol / len1;
-    let margin2 = tol / len2;
-    let s1 = s / len1;
-    if !(-margin1 <= s1 && s1 <= 1.0 + margin1) {
-        return Ok(None);
-    }
-    let t2 = t / len2;
-    if !(-margin2 <= t2 && t2 <= 1.0 + margin2) {
-        return Ok(None);
-    }
-    let (p1c, p3c) = (f64s(p1), f64s(p3));
+
+    let (p1c, p3c) = (a0.map(f64::from), b0.map(f64::from));
     let on1 = [p1c[0] + u1[0] * s, p1c[1] + u1[1] * s, p1c[2] + u1[2] * s];
     let on2 = [p3c[0] + u2[0] * t, p3c[1] + u2[1] * t, p3c[2] + u2[2] * t];
-    let sq = |k: usize| py_pow(on1[k] - on2[k], 2.0).ok_or(());
-    let gap = py_pow(py_sum3(sq(0)?, sq(1)?, sq(2)?), 0.5).ok_or(())?;
-    let distance_tol = py_max(tol, 1.0e-7 * py_max(len1, len2));
-    if gap > distance_tol {
+
+    Some(Approach {
+        parameters: [s / left.len, t / right.len],
+        first: on1,
+        second: on2,
+    })
+}
+
+type Directed = ([f32; 3], [f32; 3], f64);
+
+/// One pair from Python, using Qt's measured lengths. Scalar callers may
+/// use a non-double tolerance with its own rounding and comparison rules.
+#[pyfunction]
+#[allow(clippy::type_complexity)]
+pub fn segment_approach(
+    py: Python<'_>,
+    left: Directed,
+    right: Directed,
+    compensated: bool,
+) -> PyResult<Option<(f64, f64, f64, [f32; 3])>> {
+    if left.2 == 0. || right.2 == 0. {
+        let message = if py.version_info() >= (3, 14) {
+            "division by zero"
+        } else {
+            "float division by zero"
+        };
+        return Err(pyo3::exceptions::PyZeroDivisionError::new_err(message));
+    }
+    let segment = |(p, d, len)| Segment::directed(p, d, len);
+    let Some(hit) = closest(segment(left), segment(right), compensated) else {
+        return Ok(None);
+    };
+    let gap = hit
+        .gap(compensated)
+        .ok_or_else(|| pyo3::exceptions::PyOverflowError::new_err((34, "Result too large")))?;
+    Ok(Some((
+        hit.parameters[0],
+        hit.parameters[1],
+        gap,
+        hit.midpoint(),
+    )))
+}
+
+fn segment_hit(
+    left: Segment,
+    right: Segment,
+    tol: f64,
+    compensated: bool,
+) -> Result<Option<[f32; 3]>, ()> {
+    let (len1, len2) = (left.len, right.len);
+    if len1 < tol || len2 < tol {
         return Ok(None);
     }
-    Ok(Some([((on1[0] + on2[0]) * 0.5) as f32, ((on1[1] + on2[1]) * 0.5) as f32,
-             ((on1[2] + on2[2]) * 0.5) as f32]))
+    if len1 == 0. || len2 == 0. {
+        return Err(());
+    }
+    let Some(hit) = closest(left, right, compensated) else {
+        return Ok(None);
+    };
+    for (k, len) in [len1, len2].into_iter().enumerate() {
+        let m = tol / len;
+        if !(-m <= hit.parameters[k] && hit.parameters[k] <= 1.0 + m) {
+            return Ok(None);
+        }
+    }
+    let py_max = |a: f64, b: f64| if b > a { b } else { a };
+    if hit.gap(compensated).ok_or(())? > py_max(tol, 1.0e-7 * py_max(len1, len2)) {
+        return Ok(None);
+    }
+    Ok(Some(hit.midpoint()))
+}
+
+/// Return hits in live edge order. The stroke is normalized once. Use
+/// actual Qt lengths even before the platform vector probe has ever run.
+#[pyfunction]
+pub fn segment_contacts(
+    py: Python<'_>,
+    stroke: Directed,
+    edges: Vec<Directed>,
+    tol: f64,
+    compensated: bool,
+) -> PyResult<Vec<(usize, [f32; 3])>> {
+    let at = |(p, d, len)| Segment::directed(p, d, len);
+    let stroke = at(stroke);
+    let edges_count = edges.len();
+    let find = || {
+        let mut out = Vec::new();
+        for (i, row) in edges.into_iter().enumerate() {
+            let edge = at(row);
+            match segment_hit(stroke, edge, tol, compensated) {
+                Ok(Some(hit)) => out.push((i, hit)),
+                Ok(None) => {}
+                Err(()) if stroke.len == 0. || edge.len == 0. => {
+                    return Err(pyo3::exceptions::PyZeroDivisionError::new_err(
+                        "division by zero",
+                    ))
+                }
+                Err(()) => {
+                    return Err(pyo3::exceptions::PyOverflowError::new_err((
+                        34,
+                        "Result too large",
+                    )))
+                }
+            }
+        }
+        Ok(out)
+    };
+    if edges_count >= 256 {
+        py.detach(find)
+    } else {
+        find()
+    }
 }
 
 /// ``core.topology.segment_intersection`` for the pairs ``(ii[k], jj[k])``
 /// of the segments ``ends`` (N, 2, 3) float32, QVector3D's arithmetic
 /// (its length ``hypot``) and then Python's, operation for operation:
 /// ``(status, points)`` — status 0 no meeting, 1 the meeting point in
-/// ``points[k]``, 2 one Python's arithmetic raises on (ask it there). The
+/// ``points[k]``, 2 for invalid arithmetic (report via the scalar API). The
 /// intersection snap's pairs: up to ~470 under the cursor on the first
 /// stroke of a Line inside the Plaza's 9 674-face group, ~20 ms (19-11).
 #[pyfunction]
@@ -252,13 +346,14 @@ pub fn segment_hits<'py>(py: Python<'py>, ends: numpy::PyReadonlyArray3<'py, f32
         pairs.push((i as usize, j as usize));
     }
     let pt = |i: usize, k: usize| [ev[[i, k, 0]], ev[[i, k, 1]], ev[[i, k, 2]]];
-    let segs: Vec<[[f32; 3]; 2]> = (0..n).map(|i| [pt(i, 0), pt(i, 1)]).collect();
+    let compensated = py.version_info() >= (3, 12);
+    let segs: Vec<_> = (0..n).map(|i| Segment::ends([pt(i, 0), pt(i, 1)], h)).collect();
     let (status, flat) = py.detach(|| {
         let mut status = Vec::with_capacity(pairs.len());
         let mut flat = Vec::with_capacity(3 * pairs.len());
         for &(i, j) in &pairs {
             let (a, b) = (segs[i], segs[j]);
-            match segment_hit(a[0], a[1], b[0], b[1], tol, h) {
+            match segment_hit(a, b, tol, compensated) {
                 Ok(None) => { status.push(0u8); flat.extend([0.0f32; 3]); }
                 Ok(Some(p)) => { status.push(1u8); flat.extend(p); }
                 Err(()) => { status.push(2u8); flat.extend([0.0f32; 3]); }

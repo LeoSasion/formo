@@ -1,0 +1,1718 @@
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell unavailable / Batch 00 / Exit 0 ==
+........................................................................ [ 16%]
+..................s..................................................... [ 32%]
+.................................................s...................... [ 48%]
+........................................................................ [ 64%]
+........................................................................ [ 80%]
+........................................................................ [ 96%]
+..............                                                           [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_workbench_bim.py:70: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_workbench_delivery.py:130: External veraPDF CLI required for independent ZIP validation
+444 passed, 2 skipped in 196.91s (0:03:16)
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell unavailable / Batch 01 / Exit 0 ==
+........................................................................ [ 18%]
+..........................s........sss.................................. [ 36%]
+..........................s..s.......................................... [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 91%]
+...................................                                      [100%]
+============================== warnings summary ===============================
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[0]
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[4]
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[6]
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[8]
+  <repo>\core\edge_grid.py:245: RuntimeWarning: invalid value encountered in add
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+tests/test_snap_native.py: 10 warnings
+  <repo>\core\edge_grid.py:245: RuntimeWarning: invalid value encountered in divide
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_delivery_workflow.py:67: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_delivery_workflow.py:157: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_delivery_workflow.py:182: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_delivery_workflow.py:200: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_malloc_arenas.py:15: glibc only
+SKIPPED [1] tests\test_malloc_arenas.py:32: glibc only
+389 passed, 6 skipped, 14 warnings in 33.61s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell unavailable / Batch 02 / Exit 0 ==
+....................................................................ssss [ 20%]
+ssssssssssssssssssssssssssss......ssssssssss............................ [ 40%]
+........................................................................ [ 60%]
+........................................................................ [ 80%]
+.....................................................................    [100%]
+============================== warnings summary ===============================
+tests/test_edge_grid_native.py::test_the_hover_grid_answers_as_before
+  <repo>\core\edge_grid.py:243: RuntimeWarning: overflow encountered in multiply
+    l2 = dx * dx + dy * dy
+
+tests/test_edge_grid_native.py::test_the_hover_grid_answers_as_before
+  <repo>\core\edge_grid.py:245: RuntimeWarning: overflow encountered in multiply
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+tests/test_edge_grid_native.py::test_the_hover_grid_answers_as_before
+  <repo>\core\edge_grid.py:245: RuntimeWarning: invalid value encountered in divide
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [32] tests\test_ifc43_export.py:29: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [2] tests\test_ifc43_export.py:78: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [2] tests\test_ifc43_export.py:107: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [2] tests\test_ifc43_export.py:128: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [4] tests\test_ifc43_export.py:137: could not import 'ifcopenshell': No module named 'ifcopenshell'
+315 passed, 42 skipped, 3 warnings in 36.72s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell unavailable / Batch 03 / Exit 0 ==
+..........................................................s............. [ 30%]
+........................................................................ [ 60%]
+........................................................................ [ 90%]
+......................                                                   [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_ifc_bridge.py:78: IngePresupuestos checkout not present
+237 passed, 1 skipped in 9.23s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell unavailable / Batch 04 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 73%]
+........................................................................ [ 91%]
+..................................                                       [100%]
+394 passed in 16.82s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell unavailable / Batch 05 / Exit 0 ==
+....ss.................................................................. [ 25%]
+.....................s.................................................. [ 50%]
+........................................................................ [ 75%]
+.....................................................................    [100%]
+=========================== short test summary info ===========================
+SKIPPED [2] tests\test_bim_reinforcing_bar.py:66: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_ifc_identity.py:210: could not import 'ifcopenshell': No module named 'ifcopenshell'
+282 passed, 3 skipped in 18.88s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell unavailable / Batch 06 / Exit 0 ==
+........................................................................ [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 58%]
+........................................................................ [ 78%]
+........................................................................ [ 97%]
+........                                                                 [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_scan_native.py: 16 warnings
+  <repo>\views\viewport\_support.py:1686: RuntimeWarning: invalid value encountered in multiply
+    + pts[:, 2:3] * M[:, 2] + M[:, 3])
+
+tests/test_pushpull_scan_native.py: 11 warnings
+  <repo>\views\viewport\_support.py:1690: RuntimeWarning: invalid value encountered in divide
+    px = (clip[:, 0] / safe * 0.5 + 0.5) * width
+
+tests/test_pushpull_scan_native.py: 12 warnings
+  <repo>\views\viewport\_support.py:1691: RuntimeWarning: invalid value encountered in divide
+    py = (1.0 - (clip[:, 1] / safe * 0.5 + 0.5)) * height
+
+tests/test_pushpull_scan_native.py: 11 warnings
+  <repo>\views\viewport\_support.py:1685: RuntimeWarning: invalid value encountered in multiply
+    clip = (pts[:, 0:1] * M[:, 0] + pts[:, 1:2] * M[:, 1]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_ifc_owner_history.py:15: could not import 'ifcopenshell': No module named 'ifcopenshell'
+368 passed, 1 skipped, 50 warnings in 17.05s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell unavailable / Batch 07 / Exit 0 ==
+..........................x............................................. [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 59%]
+........................................................................ [ 79%]
+........................................................................ [ 98%]
+....                                                                     [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_ifc_validation.py:19: could not import 'ifcopenshell': No module named 'ifcopenshell'
+XFAIL tests/test_component_copies_follow_edits.py::test_the_other_copies_follow_live_while_editing - #930: the other copies follow when the edit is left, not live while it happens
+363 passed, 1 skipped, 1 xfailed in 20.04s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell unavailable / Batch 08 / Exit 0 ==
+........................................................................ [ 22%]
+........................................................................ [ 45%]
+........................................................................ [ 68%]
+........................................................................ [ 91%]
+...........................                                              [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_tape_guide_point
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_tape_guide_point
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_tape_guide_point
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_guide_line
+tests/test_pushpull_snaps_to_guides.py::test_without_the_guide_the_push_follows_the_cursor
+  <repo>\tests\test_pushpull_snaps_to_guides.py:53: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    vp._dispatch_tool_click(QMouseEvent(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+315 passed, 5 warnings in 31.04s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell unavailable / Batch 09 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 90%]
+........................................                                 [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_click_on_the_cap.py::test_the_pull_follows_the_cursor_past_the_horizon_and_the_top_click_commits
+tests/test_pushpull_click_on_the_cap.py::test_the_pull_follows_the_cursor_past_the_horizon_and_the_top_click_commits
+  <repo>\tests\test_pushpull_click_on_the_cap.py:66: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    vp._dispatch_tool_click(QMouseEvent(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+400 passed, 2 warnings in 25.37s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell unavailable / Batch 10 / Exit 0 ==
+........................................................................ [ 16%]
+........................................................................ [ 32%]
+........................................................................ [ 48%]
+........................................................................ [ 65%]
+........................................................................ [ 81%]
+........................................................................ [ 97%]
+..........                                                               [100%]
+442 passed in 38.34s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell unavailable / Batch 11 / Exit 0 ==
+........................................................................ [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 59%]
+........................................................................ [ 78%]
+........................................................................ [ 98%]
+......                                                                   [100%]
+366 passed in 76.75s (0:01:16)
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell unavailable / Batch 12 / Exit 0 ==
+......................................................ss................ [ 23%]
+........................................................................ [ 47%]
+........................................................................ [ 71%]
+........................................................................ [ 94%]
+................                                                         [100%]
+============================== warnings summary ===============================
+tests/test_move_single_vertex.py::test_in_the_viewport_a_corner_grabs_one_vertex
+tests/test_move_single_vertex.py::test_the_drag_reads_the_same_point_coming_and_going
+  <repo>\tests\test_move_single_vertex.py:182: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    vp._dispatch_tool_click(QMouseEvent(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_extension_sky_override.py:13: no OpenGL context on this platform
+SKIPPED [1] tests\test_extension_sky_override.py:27: no OpenGL context on this platform
+302 passed, 2 skipped, 2 warnings in 19.01s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell unavailable / Batch 13 / Exit 0 ==
+....................................s................................... [ 17%]
+........................................................................ [ 34%]
+........................................................................ [ 51%]
+........................................................................ [ 68%]
+........................................................................ [ 86%]
+..........................................................               [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_dwg_bridge.py:84: LibreDWG bundle not present
+417 passed, 1 skipped in 15.24s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell unavailable / Batch 14 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 37%]
+.......s................................................................ [ 56%]
+........................................................................ [ 75%]
+........................................sssssssssssssss................. [ 94%]
+......sss.....sss....                                                    [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_mirrored_instances_draw.py:41: no OpenGL context on this platform
+SKIPPED [15] tests\test_turkiye_delivery.py:53: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_turkiye_delivery.py:221: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_turkiye_delivery.py:236: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_turkiye_delivery.py:253: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_turkiye_delivery.py:285: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [2] tests\test_turkiye_delivery.py:306: could not import 'ifcopenshell': No module named 'ifcopenshell'
+359 passed, 22 skipped in 30.10s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell unavailable / Batch 15 / Exit 0 ==
+........................................................................ [ 10%]
+........................................................................ [ 20%]
+........................................................................ [ 30%]
+........................................................................ [ 40%]
+........................................................................ [ 50%]
+........................................................................ [ 61%]
+........................................................................ [ 71%]
+........................................................................ [ 81%]
+........................................................................ [ 91%]
+............................................................             [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_measures_from_the_click.py::test_a_pull_clicked_near_a_slab_corner_follows_the_cursor
+tests/test_pushpull_measures_from_the_click.py::test_a_ring_pulled_one_metre_rises_one_metre
+  <repo>\tests\test_pushpull_measures_from_the_click.py:40: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    return QMouseEvent(QMouseEvent.MouseButtonPress, QPointF(px, py),
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+708 passed, 1 deselected, 2 warnings in 18.62s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell unavailable / Batch 16 / Exit 0 ==
+........................................................................ [ 15%]
+........................................................................ [ 31%]
+........................................................................ [ 46%]
+........................................................................ [ 62%]
+........................................................................ [ 77%]
+........................................................................ [ 93%]
+...............................                                          [100%]
+463 passed in 13.39s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell unavailable / Batch 17 / Exit 0 ==
+........................................................................ [ 15%]
+........................................................................ [ 31%]
+.....s.................................................................. [ 47%]
+........................................................................ [ 63%]
+........................................................................ [ 79%]
+........................................................................ [ 95%]
+.....................                                                    [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_delete_paste_keep_rows.py:281: no OpenGL context on this platform
+452 passed, 1 skipped in 22.91s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell unavailable / Batch 18 / Exit 0 ==
+........................s.....ss........................................ [ 15%]
+........................................................................ [ 30%]
+........................................................................ [ 45%]
+........................................................................ [ 60%]
+........................................................................ [ 75%]
+........................................................................ [ 90%]
+.............................................                            [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_crash_log_paths.py:43: running as a user that writes anywhere
+SKIPPED [1] tests\test_delivery_package.py:81: Set INGETRAZO_TEST_VERAPDF to exercise the external PDF/A validator
+SKIPPED [1] tests\test_delivery_package.py:100: Set INGETRAZO_TEST_VERAPDF for the full delivery integration test
+474 passed, 3 skipped, 800 deselected in 30.60s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell unavailable / Batch 19 / Exit 0 ==
+..................                                                       [100%]
+18 passed in 1.78s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell 0.9.0.post1 / Batch 00 / Exit 0 ==
+........................................................................ [ 16%]
+........................................................................ [ 32%]
+.................................................s...................... [ 48%]
+........................................................................ [ 64%]
+........................................................................ [ 80%]
+........................................................................ [ 96%]
+..............                                                           [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_workbench_delivery.py:130: External veraPDF CLI required for independent ZIP validation
+445 passed, 1 skipped in 191.11s (0:03:11)
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell 0.9.0.post1 / Batch 01 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+..........................s..s.......................................... [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 91%]
+...................................                                      [100%]
+============================== warnings summary ===============================
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[0]
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[4]
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[6]
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[8]
+  <repo>\core\edge_grid.py:245: RuntimeWarning: invalid value encountered in add
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+tests/test_snap_native.py: 10 warnings
+  <repo>\core\edge_grid.py:245: RuntimeWarning: invalid value encountered in divide
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_malloc_arenas.py:15: glibc only
+SKIPPED [1] tests\test_malloc_arenas.py:32: glibc only
+393 passed, 2 skipped, 14 warnings in 39.72s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell 0.9.0.post1 / Batch 02 / Exit 0 ==
+........................................................................ [ 20%]
+........................................................................ [ 40%]
+........................................................................ [ 60%]
+........................................................................ [ 80%]
+.....................................................................    [100%]
+============================== warnings summary ===============================
+tests/test_edge_grid_native.py::test_the_hover_grid_answers_as_before
+  <repo>\core\edge_grid.py:243: RuntimeWarning: overflow encountered in multiply
+    l2 = dx * dx + dy * dy
+
+tests/test_edge_grid_native.py::test_the_hover_grid_answers_as_before
+  <repo>\core\edge_grid.py:245: RuntimeWarning: overflow encountered in multiply
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+tests/test_edge_grid_native.py::test_the_hover_grid_answers_as_before
+  <repo>\core\edge_grid.py:245: RuntimeWarning: invalid value encountered in divide
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+357 passed, 3 warnings in 91.27s (0:01:31)
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell 0.9.0.post1 / Batch 03 / Exit 0 ==
+..........................................................s............. [ 30%]
+........................................................................ [ 60%]
+........................................................................ [ 90%]
+......................                                                   [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_ifc_bridge.py:78: IngePresupuestos checkout not present
+237 passed, 1 skipped in 8.92s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell 0.9.0.post1 / Batch 04 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 73%]
+........................................................................ [ 91%]
+..................................                                       [100%]
+394 passed in 15.81s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell 0.9.0.post1 / Batch 05 / Exit 0 ==
+........................................................................ [ 25%]
+........................................................................ [ 50%]
+........................................................................ [ 75%]
+.....................................................................    [100%]
+285 passed in 17.56s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell 0.9.0.post1 / Batch 06 / Exit 0 ==
+........................................................................ [ 19%]
+........................................................................ [ 38%]
+........................................................................ [ 57%]
+........................................................................ [ 76%]
+........................................................................ [ 95%]
+..................                                                       [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_scan_native.py: 16 warnings
+  <repo>\views\viewport\_support.py:1686: RuntimeWarning: invalid value encountered in multiply
+    + pts[:, 2:3] * M[:, 2] + M[:, 3])
+
+tests/test_pushpull_scan_native.py: 11 warnings
+  <repo>\views\viewport\_support.py:1690: RuntimeWarning: invalid value encountered in divide
+    px = (clip[:, 0] / safe * 0.5 + 0.5) * width
+
+tests/test_pushpull_scan_native.py: 12 warnings
+  <repo>\views\viewport\_support.py:1691: RuntimeWarning: invalid value encountered in divide
+    py = (1.0 - (clip[:, 1] / safe * 0.5 + 0.5)) * height
+
+tests/test_pushpull_scan_native.py: 11 warnings
+  <repo>\views\viewport\_support.py:1685: RuntimeWarning: invalid value encountered in multiply
+    clip = (pts[:, 0:1] * M[:, 0] + pts[:, 1:2] * M[:, 1]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+378 passed, 50 warnings in 17.15s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell 0.9.0.post1 / Batch 07 / Exit 0 ==
+..........................x............................................. [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 58%]
+........................................................................ [ 78%]
+........................................................................ [ 97%]
+........                                                                 [100%]
+=========================== short test summary info ===========================
+XFAIL tests/test_component_copies_follow_edits.py::test_the_other_copies_follow_live_while_editing - #930: the other copies follow when the edit is left, not live while it happens
+367 passed, 1 xfailed in 18.53s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell 0.9.0.post1 / Batch 08 / Exit 0 ==
+........................................................................ [ 22%]
+........................................................................ [ 45%]
+........................................................................ [ 68%]
+........................................................................ [ 91%]
+...........................                                              [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_tape_guide_point
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_tape_guide_point
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_tape_guide_point
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_guide_line
+tests/test_pushpull_snaps_to_guides.py::test_without_the_guide_the_push_follows_the_cursor
+  <repo>\tests\test_pushpull_snaps_to_guides.py:53: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    vp._dispatch_tool_click(QMouseEvent(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+315 passed, 5 warnings in 28.25s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell 0.9.0.post1 / Batch 09 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 90%]
+........................................                                 [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_click_on_the_cap.py::test_the_pull_follows_the_cursor_past_the_horizon_and_the_top_click_commits
+tests/test_pushpull_click_on_the_cap.py::test_the_pull_follows_the_cursor_past_the_horizon_and_the_top_click_commits
+  <repo>\tests\test_pushpull_click_on_the_cap.py:66: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    vp._dispatch_tool_click(QMouseEvent(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+400 passed, 2 warnings in 23.59s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell 0.9.0.post1 / Batch 10 / Exit 0 ==
+........................................................................ [ 16%]
+........................................................................ [ 32%]
+........................................................................ [ 48%]
+........................................................................ [ 65%]
+........................................................................ [ 81%]
+........................................................................ [ 97%]
+..........                                                               [100%]
+442 passed in 34.29s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell 0.9.0.post1 / Batch 11 / Exit 0 ==
+........................................................................ [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 59%]
+........................................................................ [ 78%]
+........................................................................ [ 98%]
+......                                                                   [100%]
+366 passed in 68.34s (0:01:08)
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell 0.9.0.post1 / Batch 12 / Exit 0 ==
+......................................................ss................ [ 23%]
+........................................................................ [ 47%]
+........................................................................ [ 71%]
+........................................................................ [ 94%]
+................                                                         [100%]
+============================== warnings summary ===============================
+tests/test_move_single_vertex.py::test_in_the_viewport_a_corner_grabs_one_vertex
+tests/test_move_single_vertex.py::test_the_drag_reads_the_same_point_coming_and_going
+  <repo>\tests\test_move_single_vertex.py:182: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    vp._dispatch_tool_click(QMouseEvent(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_extension_sky_override.py:13: no OpenGL context on this platform
+SKIPPED [1] tests\test_extension_sky_override.py:27: no OpenGL context on this platform
+302 passed, 2 skipped, 2 warnings in 17.09s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell 0.9.0.post1 / Batch 13 / Exit 0 ==
+....................................s................................... [ 17%]
+........................................................................ [ 34%]
+........................................................................ [ 51%]
+........................................................................ [ 68%]
+........................................................................ [ 86%]
+..........................................................               [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_dwg_bridge.py:84: LibreDWG bundle not present
+417 passed, 1 skipped in 13.88s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell 0.9.0.post1 / Batch 14 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 37%]
+.......s................................................................ [ 56%]
+........................................................................ [ 75%]
+........................................................................ [ 94%]
+.....................                                                    [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_mirrored_instances_draw.py:41: no OpenGL context on this platform
+380 passed, 1 skipped in 58.72s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell 0.9.0.post1 / Batch 15 / Exit 0 ==
+........................................................................ [ 10%]
+........................................................................ [ 20%]
+........................................................................ [ 30%]
+........................................................................ [ 40%]
+........................................................................ [ 50%]
+........................................................................ [ 61%]
+........................................................................ [ 71%]
+........................................................................ [ 81%]
+........................................................................ [ 91%]
+............................................................             [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_measures_from_the_click.py::test_a_pull_clicked_near_a_slab_corner_follows_the_cursor
+tests/test_pushpull_measures_from_the_click.py::test_a_ring_pulled_one_metre_rises_one_metre
+  <repo>\tests\test_pushpull_measures_from_the_click.py:40: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    return QMouseEvent(QMouseEvent.MouseButtonPress, QPointF(px, py),
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+708 passed, 1 deselected, 2 warnings in 16.62s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell 0.9.0.post1 / Batch 16 / Exit 0 ==
+........................................................................ [ 15%]
+........................................................................ [ 31%]
+........................................................................ [ 46%]
+........................................................................ [ 62%]
+........................................................................ [ 77%]
+........................................................................ [ 93%]
+...............................                                          [100%]
+463 passed in 12.27s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell 0.9.0.post1 / Batch 17 / Exit 0 ==
+........................................................................ [ 15%]
+........................................................................ [ 31%]
+.....s.................................................................. [ 47%]
+........................................................................ [ 63%]
+........................................................................ [ 79%]
+........................................................................ [ 95%]
+.....................                                                    [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_delete_paste_keep_rows.py:281: no OpenGL context on this platform
+452 passed, 1 skipped in 20.37s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell 0.9.0.post1 / Batch 18 / Exit 0 ==
+........................s.....ss........................................ [ 15%]
+........................................................................ [ 30%]
+........................................................................ [ 45%]
+........................................................................ [ 60%]
+........................................................................ [ 75%]
+........................................................................ [ 90%]
+.............................................                            [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_crash_log_paths.py:43: running as a user that writes anywhere
+SKIPPED [1] tests\test_delivery_package.py:81: Set INGETRAZO_TEST_VERAPDF to exercise the external PDF/A validator
+SKIPPED [1] tests\test_delivery_package.py:100: Set INGETRAZO_TEST_VERAPDF for the full delivery integration test
+474 passed, 3 skipped, 800 deselected in 24.43s
+
+== Python 3.11.9 / NumPy 1.26.4 / IfcOpenShell 0.9.0.post1 / Batch 19 / Exit 0 ==
+..................                                                       [100%]
+18 passed in 1.24s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 00 / Exit 0 ==
+........................................................................ [ 16%]
+..................s..................................................... [ 32%]
+.................................................s...................... [ 48%]
+........................................................................ [ 64%]
+........................................................................ [ 80%]
+........................................................................ [ 96%]
+..............                                                           [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_workbench_bim.py:70: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_workbench_delivery.py:130: External veraPDF CLI required for independent ZIP validation
+444 passed, 2 skipped in 199.80s (0:03:19)
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 01 / Exit 0 ==
+........................................................................ [ 18%]
+..........................s........sss.................................. [ 36%]
+..........................s..s.......................................... [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 91%]
+...................................                                      [100%]
+============================== warnings summary ===============================
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[0]
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[4]
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[6]
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[8]
+  <repo>\core\edge_grid.py:245: RuntimeWarning: invalid value encountered in add
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+tests/test_snap_native.py: 10 warnings
+  <repo>\core\edge_grid.py:245: RuntimeWarning: invalid value encountered in divide
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_delivery_workflow.py:67: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_delivery_workflow.py:157: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_delivery_workflow.py:182: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_delivery_workflow.py:200: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_malloc_arenas.py:15: glibc only
+SKIPPED [1] tests\test_malloc_arenas.py:32: glibc only
+389 passed, 6 skipped, 14 warnings in 31.35s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 02 / Exit 0 ==
+....................................................................ssss [ 20%]
+ssssssssssssssssssssssssssss......ssssssssss............................ [ 40%]
+........................................................................ [ 60%]
+........................................................................ [ 80%]
+.....................................................................    [100%]
+============================== warnings summary ===============================
+tests/test_edge_grid_native.py::test_the_hover_grid_answers_as_before
+  <repo>\core\edge_grid.py:243: RuntimeWarning: overflow encountered in multiply
+    l2 = dx * dx + dy * dy
+
+tests/test_edge_grid_native.py::test_the_hover_grid_answers_as_before
+  <repo>\core\edge_grid.py:245: RuntimeWarning: overflow encountered in multiply
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+tests/test_edge_grid_native.py::test_the_hover_grid_answers_as_before
+  <repo>\core\edge_grid.py:245: RuntimeWarning: invalid value encountered in divide
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [32] tests\test_ifc43_export.py:29: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [2] tests\test_ifc43_export.py:78: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [2] tests\test_ifc43_export.py:107: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [2] tests\test_ifc43_export.py:128: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [4] tests\test_ifc43_export.py:137: could not import 'ifcopenshell': No module named 'ifcopenshell'
+315 passed, 42 skipped, 3 warnings in 36.72s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 03 / Exit 0 ==
+..........................................................s............. [ 30%]
+........................................................................ [ 60%]
+........................................................................ [ 90%]
+......................                                                   [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_ifc_bridge.py:78: IngePresupuestos checkout not present
+237 passed, 1 skipped in 11.49s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 04 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 73%]
+........................................................................ [ 91%]
+..................................                                       [100%]
+394 passed in 20.78s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 05 / Exit 0 ==
+....ss.................................................................. [ 25%]
+.....................s.................................................. [ 50%]
+........................................................................ [ 75%]
+.....................................................................    [100%]
+=========================== short test summary info ===========================
+SKIPPED [2] tests\test_bim_reinforcing_bar.py:66: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_ifc_identity.py:210: could not import 'ifcopenshell': No module named 'ifcopenshell'
+282 passed, 3 skipped in 23.41s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 06 / Exit 0 ==
+........................................................................ [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 58%]
+........................................................................ [ 78%]
+........................................................................ [ 97%]
+........                                                                 [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_scan_native.py: 16 warnings
+  <repo>\views\viewport\_support.py:1686: RuntimeWarning: invalid value encountered in multiply
+    + pts[:, 2:3] * M[:, 2] + M[:, 3])
+
+tests/test_pushpull_scan_native.py: 11 warnings
+  <repo>\views\viewport\_support.py:1690: RuntimeWarning: invalid value encountered in divide
+    px = (clip[:, 0] / safe * 0.5 + 0.5) * width
+
+tests/test_pushpull_scan_native.py: 12 warnings
+  <repo>\views\viewport\_support.py:1691: RuntimeWarning: invalid value encountered in divide
+    py = (1.0 - (clip[:, 1] / safe * 0.5 + 0.5)) * height
+
+tests/test_pushpull_scan_native.py: 11 warnings
+  <repo>\views\viewport\_support.py:1685: RuntimeWarning: invalid value encountered in multiply
+    clip = (pts[:, 0:1] * M[:, 0] + pts[:, 1:2] * M[:, 1]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_ifc_owner_history.py:15: could not import 'ifcopenshell': No module named 'ifcopenshell'
+368 passed, 1 skipped, 50 warnings in 20.33s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 07 / Exit 0 ==
+..........................x............................................. [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 59%]
+........................................................................ [ 79%]
+........................................................................ [ 98%]
+....                                                                     [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_ifc_validation.py:19: could not import 'ifcopenshell': No module named 'ifcopenshell'
+XFAIL tests/test_component_copies_follow_edits.py::test_the_other_copies_follow_live_while_editing - #930: the other copies follow when the edit is left, not live while it happens
+363 passed, 1 skipped, 1 xfailed in 22.68s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 08 / Exit 0 ==
+........................................................................ [ 22%]
+........................................................................ [ 45%]
+........................................................................ [ 68%]
+........................................................................ [ 91%]
+...........................                                              [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_tape_guide_point
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_tape_guide_point
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_tape_guide_point
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_guide_line
+tests/test_pushpull_snaps_to_guides.py::test_without_the_guide_the_push_follows_the_cursor
+  <repo>\tests\test_pushpull_snaps_to_guides.py:53: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    vp._dispatch_tool_click(QMouseEvent(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+315 passed, 5 warnings in 33.39s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 09 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 90%]
+........................................                                 [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_click_on_the_cap.py::test_the_pull_follows_the_cursor_past_the_horizon_and_the_top_click_commits
+tests/test_pushpull_click_on_the_cap.py::test_the_pull_follows_the_cursor_past_the_horizon_and_the_top_click_commits
+  <repo>\tests\test_pushpull_click_on_the_cap.py:66: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    vp._dispatch_tool_click(QMouseEvent(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+400 passed, 2 warnings in 29.00s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 10 / Exit 0 ==
+........................................................................ [ 16%]
+........................................................................ [ 32%]
+........................................................................ [ 48%]
+........................................................................ [ 65%]
+........................................................................ [ 81%]
+........................................................................ [ 97%]
+..........                                                               [100%]
+442 passed in 42.26s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 11 / Exit 0 ==
+........................................................................ [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 59%]
+........................................................................ [ 78%]
+........................................................................ [ 98%]
+......                                                                   [100%]
+366 passed in 82.96s (0:01:22)
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 12 / Exit 0 ==
+......................................................ss................ [ 23%]
+........................................................................ [ 47%]
+........................................................................ [ 71%]
+........................................................................ [ 94%]
+................                                                         [100%]
+============================== warnings summary ===============================
+tests/test_move_single_vertex.py::test_in_the_viewport_a_corner_grabs_one_vertex
+tests/test_move_single_vertex.py::test_the_drag_reads_the_same_point_coming_and_going
+  <repo>\tests\test_move_single_vertex.py:182: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    vp._dispatch_tool_click(QMouseEvent(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_extension_sky_override.py:13: no OpenGL context on this platform
+SKIPPED [1] tests\test_extension_sky_override.py:27: no OpenGL context on this platform
+302 passed, 2 skipped, 2 warnings in 21.23s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 13 / Exit 0 ==
+....................................s................................... [ 17%]
+........................................................................ [ 34%]
+........................................................................ [ 51%]
+........................................................................ [ 68%]
+........................................................................ [ 86%]
+..........................................................               [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_dwg_bridge.py:84: LibreDWG bundle not present
+417 passed, 1 skipped in 17.67s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 14 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 37%]
+.......s................................................................ [ 56%]
+........................................................................ [ 75%]
+........................................sssssssssssssss................. [ 94%]
+......sss.....sss....                                                    [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_mirrored_instances_draw.py:41: no OpenGL context on this platform
+SKIPPED [15] tests\test_turkiye_delivery.py:53: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_turkiye_delivery.py:221: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_turkiye_delivery.py:236: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_turkiye_delivery.py:253: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_turkiye_delivery.py:285: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [2] tests\test_turkiye_delivery.py:306: could not import 'ifcopenshell': No module named 'ifcopenshell'
+359 passed, 22 skipped in 33.89s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 15 / Exit 0 ==
+........................................................................ [ 10%]
+........................................................................ [ 20%]
+........................................................................ [ 30%]
+........................................................................ [ 40%]
+........................................................................ [ 50%]
+........................................................................ [ 61%]
+........................................................................ [ 71%]
+........................................................................ [ 81%]
+........................................................................ [ 91%]
+............................................................             [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_measures_from_the_click.py::test_a_pull_clicked_near_a_slab_corner_follows_the_cursor
+tests/test_pushpull_measures_from_the_click.py::test_a_ring_pulled_one_metre_rises_one_metre
+  <repo>\tests\test_pushpull_measures_from_the_click.py:40: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    return QMouseEvent(QMouseEvent.MouseButtonPress, QPointF(px, py),
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+708 passed, 1 deselected, 2 warnings in 20.74s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 16 / Exit 0 ==
+........................................................................ [ 15%]
+........................................................................ [ 31%]
+........................................................................ [ 46%]
+........................................................................ [ 62%]
+........................................................................ [ 77%]
+........................................................................ [ 93%]
+...............................                                          [100%]
+463 passed in 15.53s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 17 / Exit 0 ==
+........................................................................ [ 15%]
+........................................................................ [ 31%]
+.....s.................................................................. [ 47%]
+........................................................................ [ 63%]
+........................................................................ [ 79%]
+........................................................................ [ 95%]
+.....................                                                    [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_delete_paste_keep_rows.py:281: no OpenGL context on this platform
+452 passed, 1 skipped in 25.52s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 18 / Exit 0 ==
+........................s.....ss........................................ [ 15%]
+........................................................................ [ 30%]
+........................................................................ [ 45%]
+........................................................................ [ 60%]
+........................................................................ [ 75%]
+........................................................................ [ 90%]
+.............................................                            [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_crash_log_paths.py:43: running as a user that writes anywhere
+SKIPPED [1] tests\test_delivery_package.py:81: Set INGETRAZO_TEST_VERAPDF to exercise the external PDF/A validator
+SKIPPED [1] tests\test_delivery_package.py:100: Set INGETRAZO_TEST_VERAPDF for the full delivery integration test
+474 passed, 3 skipped, 800 deselected in 30.66s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 19 / Exit 0 ==
+..................                                                       [100%]
+18 passed in 1.60s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 00 / Exit 0 ==
+........................................................................ [ 16%]
+........................................................................ [ 32%]
+.................................................s...................... [ 48%]
+........................................................................ [ 64%]
+........................................................................ [ 80%]
+........................................................................ [ 96%]
+..............                                                           [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_workbench_delivery.py:130: External veraPDF CLI required for independent ZIP validation
+445 passed, 1 skipped in 181.18s (0:03:01)
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 01 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+..........................s..s.......................................... [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 91%]
+...................................                                      [100%]
+============================== warnings summary ===============================
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[0]
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[4]
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[6]
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[8]
+  <repo>\core\edge_grid.py:245: RuntimeWarning: invalid value encountered in add
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+tests/test_snap_native.py: 10 warnings
+  <repo>\core\edge_grid.py:245: RuntimeWarning: invalid value encountered in divide
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_malloc_arenas.py:15: glibc only
+SKIPPED [1] tests\test_malloc_arenas.py:32: glibc only
+393 passed, 2 skipped, 14 warnings in 38.04s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 02 / Exit 0 ==
+........................................................................ [ 20%]
+........................................................................ [ 40%]
+........................................................................ [ 60%]
+........................................................................ [ 80%]
+.....................................................................    [100%]
+============================== warnings summary ===============================
+tests/test_edge_grid_native.py::test_the_hover_grid_answers_as_before
+  <repo>\core\edge_grid.py:243: RuntimeWarning: overflow encountered in multiply
+    l2 = dx * dx + dy * dy
+
+tests/test_edge_grid_native.py::test_the_hover_grid_answers_as_before
+  <repo>\core\edge_grid.py:245: RuntimeWarning: overflow encountered in multiply
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+tests/test_edge_grid_native.py::test_the_hover_grid_answers_as_before
+  <repo>\core\edge_grid.py:245: RuntimeWarning: invalid value encountered in divide
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+357 passed, 3 warnings in 82.89s (0:01:22)
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 03 / Exit 0 ==
+..........................................................s............. [ 30%]
+........................................................................ [ 60%]
+........................................................................ [ 90%]
+......................                                                   [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_ifc_bridge.py:78: IngePresupuestos checkout not present
+237 passed, 1 skipped in 9.84s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 04 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 73%]
+........................................................................ [ 91%]
+..................................                                       [100%]
+394 passed in 16.85s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 05 / Exit 0 ==
+........................................................................ [ 25%]
+........................................................................ [ 50%]
+........................................................................ [ 75%]
+.....................................................................    [100%]
+285 passed in 22.21s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 06 / Exit 0 ==
+........................................................................ [ 19%]
+........................................................................ [ 38%]
+........................................................................ [ 57%]
+........................................................................ [ 76%]
+........................................................................ [ 95%]
+..................                                                       [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_scan_native.py: 16 warnings
+  <repo>\views\viewport\_support.py:1686: RuntimeWarning: invalid value encountered in multiply
+    + pts[:, 2:3] * M[:, 2] + M[:, 3])
+
+tests/test_pushpull_scan_native.py: 11 warnings
+  <repo>\views\viewport\_support.py:1690: RuntimeWarning: invalid value encountered in divide
+    px = (clip[:, 0] / safe * 0.5 + 0.5) * width
+
+tests/test_pushpull_scan_native.py: 12 warnings
+  <repo>\views\viewport\_support.py:1691: RuntimeWarning: invalid value encountered in divide
+    py = (1.0 - (clip[:, 1] / safe * 0.5 + 0.5)) * height
+
+tests/test_pushpull_scan_native.py: 11 warnings
+  <repo>\views\viewport\_support.py:1685: RuntimeWarning: invalid value encountered in multiply
+    clip = (pts[:, 0:1] * M[:, 0] + pts[:, 1:2] * M[:, 1]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+378 passed, 50 warnings in 22.32s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 07 / Exit 0 ==
+..........................x............................................. [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 58%]
+........................................................................ [ 78%]
+........................................................................ [ 97%]
+........                                                                 [100%]
+=========================== short test summary info ===========================
+XFAIL tests/test_component_copies_follow_edits.py::test_the_other_copies_follow_live_while_editing - #930: the other copies follow when the edit is left, not live while it happens
+367 passed, 1 xfailed in 19.85s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 08 / Exit 0 ==
+........................................................................ [ 22%]
+........................................................................ [ 45%]
+........................................................................ [ 68%]
+........................................................................ [ 91%]
+...........................                                              [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_tape_guide_point
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_tape_guide_point
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_tape_guide_point
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_guide_line
+tests/test_pushpull_snaps_to_guides.py::test_without_the_guide_the_push_follows_the_cursor
+  <repo>\tests\test_pushpull_snaps_to_guides.py:53: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    vp._dispatch_tool_click(QMouseEvent(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+315 passed, 5 warnings in 29.24s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 09 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 90%]
+........................................                                 [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_click_on_the_cap.py::test_the_pull_follows_the_cursor_past_the_horizon_and_the_top_click_commits
+tests/test_pushpull_click_on_the_cap.py::test_the_pull_follows_the_cursor_past_the_horizon_and_the_top_click_commits
+  <repo>\tests\test_pushpull_click_on_the_cap.py:66: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    vp._dispatch_tool_click(QMouseEvent(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+400 passed, 2 warnings in 25.14s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 10 / Exit 0 ==
+........................................................................ [ 16%]
+........................................................................ [ 32%]
+........................................................................ [ 48%]
+........................................................................ [ 65%]
+........................................................................ [ 81%]
+........................................................................ [ 97%]
+..........                                                               [100%]
+442 passed in 37.42s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 11 / Exit 0 ==
+........................................................................ [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 59%]
+........................................................................ [ 78%]
+........................................................................ [ 98%]
+......                                                                   [100%]
+366 passed in 70.35s (0:01:10)
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 12 / Exit 0 ==
+......................................................ss................ [ 23%]
+........................................................................ [ 47%]
+........................................................................ [ 71%]
+........................................................................ [ 94%]
+................                                                         [100%]
+============================== warnings summary ===============================
+tests/test_move_single_vertex.py::test_in_the_viewport_a_corner_grabs_one_vertex
+tests/test_move_single_vertex.py::test_the_drag_reads_the_same_point_coming_and_going
+  <repo>\tests\test_move_single_vertex.py:182: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    vp._dispatch_tool_click(QMouseEvent(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_extension_sky_override.py:13: no OpenGL context on this platform
+SKIPPED [1] tests\test_extension_sky_override.py:27: no OpenGL context on this platform
+302 passed, 2 skipped, 2 warnings in 18.39s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 13 / Exit 0 ==
+....................................s................................... [ 17%]
+........................................................................ [ 34%]
+........................................................................ [ 51%]
+........................................................................ [ 68%]
+........................................................................ [ 86%]
+..........................................................               [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_dwg_bridge.py:84: LibreDWG bundle not present
+417 passed, 1 skipped in 14.66s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 14 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 37%]
+.......s................................................................ [ 56%]
+........................................................................ [ 75%]
+........................................................................ [ 94%]
+.....................                                                    [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_mirrored_instances_draw.py:41: no OpenGL context on this platform
+380 passed, 1 skipped in 58.75s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 15 / Exit 0 ==
+........................................................................ [ 10%]
+........................................................................ [ 20%]
+........................................................................ [ 30%]
+........................................................................ [ 40%]
+........................................................................ [ 50%]
+........................................................................ [ 61%]
+........................................................................ [ 71%]
+........................................................................ [ 81%]
+........................................................................ [ 91%]
+............................................................             [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_measures_from_the_click.py::test_a_pull_clicked_near_a_slab_corner_follows_the_cursor
+tests/test_pushpull_measures_from_the_click.py::test_a_ring_pulled_one_metre_rises_one_metre
+  <repo>\tests\test_pushpull_measures_from_the_click.py:40: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    return QMouseEvent(QMouseEvent.MouseButtonPress, QPointF(px, py),
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+708 passed, 1 deselected, 2 warnings in 17.42s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 16 / Exit 0 ==
+........................................................................ [ 15%]
+........................................................................ [ 31%]
+........................................................................ [ 46%]
+........................................................................ [ 62%]
+........................................................................ [ 77%]
+........................................................................ [ 93%]
+...............................                                          [100%]
+463 passed in 12.90s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 17 / Exit 0 ==
+........................................................................ [ 15%]
+........................................................................ [ 31%]
+.....s.................................................................. [ 47%]
+........................................................................ [ 63%]
+........................................................................ [ 79%]
+........................................................................ [ 95%]
+.....................                                                    [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_delete_paste_keep_rows.py:281: no OpenGL context on this platform
+452 passed, 1 skipped in 21.77s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 18 / Exit 0 ==
+........................s.....ss........................................ [ 15%]
+........................................................................ [ 30%]
+........................................................................ [ 45%]
+........................................................................ [ 60%]
+........................................................................ [ 75%]
+........................................................................ [ 90%]
+.............................................                            [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_crash_log_paths.py:43: running as a user that writes anywhere
+SKIPPED [1] tests\test_delivery_package.py:81: Set INGETRAZO_TEST_VERAPDF to exercise the external PDF/A validator
+SKIPPED [1] tests\test_delivery_package.py:100: Set INGETRAZO_TEST_VERAPDF for the full delivery integration test
+474 passed, 3 skipped, 800 deselected in 24.30s
+
+== Python 3.12.10 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 19 / Exit 0 ==
+..................                                                       [100%]
+18 passed in 1.42s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 00 / Exit 0 ==
+........................................................................ [ 16%]
+..................s..................................................... [ 32%]
+.................................................s...................... [ 48%]
+........................................................................ [ 64%]
+........................................................................ [ 80%]
+........................................................................ [ 96%]
+..............                                                           [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_workbench_bim.py:70: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_workbench_delivery.py:130: External veraPDF CLI required for independent ZIP validation
+444 passed, 2 skipped in 136.52s (0:02:16)
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 01 / Exit 0 ==
+........................................................................ [ 18%]
+..........................s........sss.................................. [ 36%]
+..........................s..s.......................................... [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 91%]
+...................................                                      [100%]
+============================== warnings summary ===============================
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[0]
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[4]
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[6]
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[8]
+  <repo>\core\edge_grid.py:245: RuntimeWarning: invalid value encountered in add
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+tests/test_snap_native.py: 10 warnings
+  <repo>\core\edge_grid.py:245: RuntimeWarning: invalid value encountered in divide
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_delivery_workflow.py:67: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_delivery_workflow.py:157: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_delivery_workflow.py:182: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_delivery_workflow.py:200: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_malloc_arenas.py:15: glibc only
+SKIPPED [1] tests\test_malloc_arenas.py:32: glibc only
+389 passed, 6 skipped, 14 warnings in 26.20s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 02 / Exit 0 ==
+....................................................................ssss [ 20%]
+ssssssssssssssssssssssssssss......ssssssssss............................ [ 40%]
+........................................................................ [ 60%]
+........................................................................ [ 80%]
+.....................................................................    [100%]
+============================== warnings summary ===============================
+tests/test_edge_grid_native.py::test_the_hover_grid_answers_as_before
+  <repo>\core\edge_grid.py:243: RuntimeWarning: overflow encountered in multiply
+    l2 = dx * dx + dy * dy
+
+tests/test_edge_grid_native.py::test_the_hover_grid_answers_as_before
+  <repo>\core\edge_grid.py:245: RuntimeWarning: overflow encountered in multiply
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+tests/test_edge_grid_native.py::test_the_hover_grid_answers_as_before
+  <repo>\core\edge_grid.py:245: RuntimeWarning: invalid value encountered in divide
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [32] tests\test_ifc43_export.py:29: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [2] tests\test_ifc43_export.py:78: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [2] tests\test_ifc43_export.py:107: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [2] tests\test_ifc43_export.py:128: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [4] tests\test_ifc43_export.py:137: could not import 'ifcopenshell': No module named 'ifcopenshell'
+315 passed, 42 skipped, 3 warnings in 29.50s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 03 / Exit 0 ==
+..........................................................s............. [ 30%]
+........................................................................ [ 60%]
+........................................................................ [ 90%]
+......................                                                   [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_ifc_bridge.py:78: IngePresupuestos checkout not present
+237 passed, 1 skipped in 7.71s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 04 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 73%]
+........................................................................ [ 91%]
+..................................                                       [100%]
+394 passed in 14.11s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 05 / Exit 0 ==
+....ss.................................................................. [ 25%]
+.....................s.................................................. [ 50%]
+........................................................................ [ 75%]
+.....................................................................    [100%]
+=========================== short test summary info ===========================
+SKIPPED [2] tests\test_bim_reinforcing_bar.py:66: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_ifc_identity.py:210: could not import 'ifcopenshell': No module named 'ifcopenshell'
+282 passed, 3 skipped in 17.11s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 06 / Exit 0 ==
+........................................................................ [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 58%]
+........................................................................ [ 78%]
+........................................................................ [ 97%]
+........                                                                 [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_scan_native.py: 16 warnings
+  <repo>\views\viewport\_support.py:1686: RuntimeWarning: invalid value encountered in multiply
+    + pts[:, 2:3] * M[:, 2] + M[:, 3])
+
+tests/test_pushpull_scan_native.py: 11 warnings
+  <repo>\views\viewport\_support.py:1690: RuntimeWarning: invalid value encountered in divide
+    px = (clip[:, 0] / safe * 0.5 + 0.5) * width
+
+tests/test_pushpull_scan_native.py: 12 warnings
+  <repo>\views\viewport\_support.py:1691: RuntimeWarning: invalid value encountered in divide
+    py = (1.0 - (clip[:, 1] / safe * 0.5 + 0.5)) * height
+
+tests/test_pushpull_scan_native.py: 11 warnings
+  <repo>\views\viewport\_support.py:1685: RuntimeWarning: invalid value encountered in multiply
+    clip = (pts[:, 0:1] * M[:, 0] + pts[:, 1:2] * M[:, 1]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_ifc_owner_history.py:15: could not import 'ifcopenshell': No module named 'ifcopenshell'
+368 passed, 1 skipped, 50 warnings in 14.93s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 07 / Exit 0 ==
+..........................x............................................. [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 59%]
+........................................................................ [ 79%]
+........................................................................ [ 98%]
+....                                                                     [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_ifc_validation.py:19: could not import 'ifcopenshell': No module named 'ifcopenshell'
+XFAIL tests/test_component_copies_follow_edits.py::test_the_other_copies_follow_live_while_editing - #930: the other copies follow when the edit is left, not live while it happens
+363 passed, 1 skipped, 1 xfailed in 17.06s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 08 / Exit 0 ==
+........................................................................ [ 22%]
+........................................................................ [ 45%]
+........................................................................ [ 68%]
+........................................................................ [ 91%]
+...........................                                              [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_tape_guide_point
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_tape_guide_point
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_tape_guide_point
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_guide_line
+tests/test_pushpull_snaps_to_guides.py::test_without_the_guide_the_push_follows_the_cursor
+  <repo>\tests\test_pushpull_snaps_to_guides.py:53: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    vp._dispatch_tool_click(QMouseEvent(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+315 passed, 5 warnings in 29.90s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 09 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 90%]
+........................................                                 [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_click_on_the_cap.py::test_the_pull_follows_the_cursor_past_the_horizon_and_the_top_click_commits
+tests/test_pushpull_click_on_the_cap.py::test_the_pull_follows_the_cursor_past_the_horizon_and_the_top_click_commits
+  <repo>\tests\test_pushpull_click_on_the_cap.py:66: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    vp._dispatch_tool_click(QMouseEvent(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+400 passed, 2 warnings in 21.02s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 10 / Exit 0 ==
+........................................................................ [ 16%]
+........................................................................ [ 32%]
+........................................................................ [ 48%]
+........................................................................ [ 65%]
+........................................................................ [ 81%]
+........................................................................ [ 97%]
+..........                                                               [100%]
+442 passed in 33.08s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 11 / Exit 0 ==
+........................................................................ [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 59%]
+........................................................................ [ 78%]
+........................................................................ [ 98%]
+......                                                                   [100%]
+366 passed in 62.95s (0:01:02)
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 12 / Exit 0 ==
+......................................................ss................ [ 23%]
+........................................................................ [ 47%]
+........................................................................ [ 71%]
+........................................................................ [ 94%]
+................                                                         [100%]
+============================== warnings summary ===============================
+tests/test_move_single_vertex.py::test_in_the_viewport_a_corner_grabs_one_vertex
+tests/test_move_single_vertex.py::test_the_drag_reads_the_same_point_coming_and_going
+  <repo>\tests\test_move_single_vertex.py:182: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    vp._dispatch_tool_click(QMouseEvent(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_extension_sky_override.py:13: no OpenGL context on this platform
+SKIPPED [1] tests\test_extension_sky_override.py:27: no OpenGL context on this platform
+302 passed, 2 skipped, 2 warnings in 18.92s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 13 / Exit 0 ==
+....................................s................................... [ 17%]
+........................................................................ [ 34%]
+........................................................................ [ 51%]
+........................................................................ [ 68%]
+........................................................................ [ 86%]
+..........................................................               [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_dwg_bridge.py:84: LibreDWG bundle not present
+417 passed, 1 skipped in 11.75s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 14 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 37%]
+.......s................................................................ [ 56%]
+........................................................................ [ 75%]
+........................................sssssssssssssss................. [ 94%]
+......sss.....sss....                                                    [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_mirrored_instances_draw.py:41: no OpenGL context on this platform
+SKIPPED [15] tests\test_turkiye_delivery.py:53: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_turkiye_delivery.py:221: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_turkiye_delivery.py:236: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_turkiye_delivery.py:253: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [1] tests\test_turkiye_delivery.py:285: could not import 'ifcopenshell': No module named 'ifcopenshell'
+SKIPPED [2] tests\test_turkiye_delivery.py:306: could not import 'ifcopenshell': No module named 'ifcopenshell'
+359 passed, 22 skipped in 24.68s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 15 / Exit 0 ==
+........................................................................ [ 10%]
+........................................................................ [ 20%]
+........................................................................ [ 30%]
+........................................................................ [ 40%]
+........................................................................ [ 50%]
+........................................................................ [ 61%]
+........................................................................ [ 71%]
+........................................................................ [ 81%]
+........................................................................ [ 91%]
+............................................................             [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_measures_from_the_click.py::test_a_pull_clicked_near_a_slab_corner_follows_the_cursor
+tests/test_pushpull_measures_from_the_click.py::test_a_ring_pulled_one_metre_rises_one_metre
+  <repo>\tests\test_pushpull_measures_from_the_click.py:40: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    return QMouseEvent(QMouseEvent.MouseButtonPress, QPointF(px, py),
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+708 passed, 1 deselected, 2 warnings in 14.20s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 16 / Exit 0 ==
+........................................................................ [ 15%]
+........................................................................ [ 31%]
+........................................................................ [ 46%]
+........................................................................ [ 62%]
+........................................................................ [ 77%]
+........................................................................ [ 93%]
+...............................                                          [100%]
+463 passed in 10.39s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 17 / Exit 0 ==
+........................................................................ [ 15%]
+........................................................................ [ 31%]
+.....s.................................................................. [ 47%]
+........................................................................ [ 63%]
+........................................................................ [ 79%]
+........................................................................ [ 95%]
+.....................                                                    [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_delete_paste_keep_rows.py:281: no OpenGL context on this platform
+452 passed, 1 skipped in 18.74s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 18 / Exit 0 ==
+........................s.....ss........................................ [ 15%]
+........................................................................ [ 30%]
+........................................................................ [ 45%]
+........................................................................ [ 60%]
+........................................................................ [ 75%]
+........................................................................ [ 90%]
+.............................................                            [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_crash_log_paths.py:43: running as a user that writes anywhere
+SKIPPED [1] tests\test_delivery_package.py:81: Set INGETRAZO_TEST_VERAPDF to exercise the external PDF/A validator
+SKIPPED [1] tests\test_delivery_package.py:100: Set INGETRAZO_TEST_VERAPDF for the full delivery integration test
+474 passed, 3 skipped, 800 deselected in 21.63s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell unavailable / Batch 19 / Exit 0 ==
+..................                                                       [100%]
+18 passed in 0.71s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 00 / Exit 0 ==
+........................................................................ [ 16%]
+........................................................................ [ 32%]
+.................................................s...................... [ 48%]
+........................................................................ [ 64%]
+........................................................................ [ 80%]
+........................................................................ [ 96%]
+..............                                                           [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_workbench_delivery.py:130: External veraPDF CLI required for independent ZIP validation
+445 passed, 1 skipped in 135.36s (0:02:15)
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 01 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+..........................s..s.......................................... [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 91%]
+...................................                                      [100%]
+============================== warnings summary ===============================
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[0]
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[4]
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[6]
+tests/test_snap_native.py::test_nearby_loose_edges_same_edges_engine_or_not[8]
+  <repo>\core\edge_grid.py:245: RuntimeWarning: invalid value encountered in add
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+tests/test_snap_native.py: 10 warnings
+  <repo>\core\edge_grid.py:245: RuntimeWarning: invalid value encountered in divide
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_malloc_arenas.py:15: glibc only
+SKIPPED [1] tests\test_malloc_arenas.py:32: glibc only
+393 passed, 2 skipped, 14 warnings in 31.43s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 02 / Exit 0 ==
+........................................................................ [ 20%]
+........................................................................ [ 40%]
+........................................................................ [ 60%]
+........................................................................ [ 80%]
+.....................................................................    [100%]
+============================== warnings summary ===============================
+tests/test_edge_grid_native.py::test_the_hover_grid_answers_as_before
+  <repo>\core\edge_grid.py:243: RuntimeWarning: overflow encountered in multiply
+    l2 = dx * dx + dy * dy
+
+tests/test_edge_grid_native.py::test_the_hover_grid_answers_as_before
+  <repo>\core\edge_grid.py:245: RuntimeWarning: overflow encountered in multiply
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+tests/test_edge_grid_native.py::test_the_hover_grid_answers_as_before
+  <repo>\core\edge_grid.py:245: RuntimeWarning: invalid value encountered in divide
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / safe, 0.0, 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+357 passed, 3 warnings in 61.68s (0:01:01)
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 03 / Exit 0 ==
+..........................................................s............. [ 30%]
+........................................................................ [ 60%]
+........................................................................ [ 90%]
+......................                                                   [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_ifc_bridge.py:78: IngePresupuestos checkout not present
+237 passed, 1 skipped in 7.45s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 04 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 73%]
+........................................................................ [ 91%]
+..................................                                       [100%]
+394 passed in 14.66s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 05 / Exit 0 ==
+........................................................................ [ 25%]
+........................................................................ [ 50%]
+........................................................................ [ 75%]
+.....................................................................    [100%]
+285 passed in 16.37s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 06 / Exit 0 ==
+........................................................................ [ 19%]
+........................................................................ [ 38%]
+........................................................................ [ 57%]
+........................................................................ [ 76%]
+........................................................................ [ 95%]
+..................                                                       [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_scan_native.py: 16 warnings
+  <repo>\views\viewport\_support.py:1686: RuntimeWarning: invalid value encountered in multiply
+    + pts[:, 2:3] * M[:, 2] + M[:, 3])
+
+tests/test_pushpull_scan_native.py: 11 warnings
+  <repo>\views\viewport\_support.py:1690: RuntimeWarning: invalid value encountered in divide
+    px = (clip[:, 0] / safe * 0.5 + 0.5) * width
+
+tests/test_pushpull_scan_native.py: 12 warnings
+  <repo>\views\viewport\_support.py:1691: RuntimeWarning: invalid value encountered in divide
+    py = (1.0 - (clip[:, 1] / safe * 0.5 + 0.5)) * height
+
+tests/test_pushpull_scan_native.py: 11 warnings
+  <repo>\views\viewport\_support.py:1685: RuntimeWarning: invalid value encountered in multiply
+    clip = (pts[:, 0:1] * M[:, 0] + pts[:, 1:2] * M[:, 1]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+378 passed, 50 warnings in 15.22s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 07 / Exit 0 ==
+..........................x............................................. [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 58%]
+........................................................................ [ 78%]
+........................................................................ [ 97%]
+........                                                                 [100%]
+=========================== short test summary info ===========================
+XFAIL tests/test_component_copies_follow_edits.py::test_the_other_copies_follow_live_while_editing - #930: the other copies follow when the edit is left, not live while it happens
+367 passed, 1 xfailed in 17.36s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 08 / Exit 0 ==
+........................................................................ [ 22%]
+........................................................................ [ 45%]
+........................................................................ [ 68%]
+........................................................................ [ 91%]
+...........................                                              [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_tape_guide_point
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_tape_guide_point
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_tape_guide_point
+tests/test_pushpull_snaps_to_guides.py::test_push_stops_level_with_a_guide_line
+tests/test_pushpull_snaps_to_guides.py::test_without_the_guide_the_push_follows_the_cursor
+  <repo>\tests\test_pushpull_snaps_to_guides.py:53: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    vp._dispatch_tool_click(QMouseEvent(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+315 passed, 5 warnings in 32.28s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 09 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 90%]
+........................................                                 [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_click_on_the_cap.py::test_the_pull_follows_the_cursor_past_the_horizon_and_the_top_click_commits
+tests/test_pushpull_click_on_the_cap.py::test_the_pull_follows_the_cursor_past_the_horizon_and_the_top_click_commits
+  <repo>\tests\test_pushpull_click_on_the_cap.py:66: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    vp._dispatch_tool_click(QMouseEvent(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+400 passed, 2 warnings in 21.44s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 10 / Exit 0 ==
+........................................................................ [ 16%]
+........................................................................ [ 32%]
+........................................................................ [ 48%]
+........................................................................ [ 65%]
+........................................................................ [ 81%]
+........................................................................ [ 97%]
+..........                                                               [100%]
+442 passed in 34.83s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 11 / Exit 0 ==
+........................................................................ [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 59%]
+........................................................................ [ 78%]
+........................................................................ [ 98%]
+......                                                                   [100%]
+366 passed in 67.30s (0:01:07)
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 12 / Exit 0 ==
+......................................................ss................ [ 23%]
+........................................................................ [ 47%]
+........................................................................ [ 71%]
+........................................................................ [ 94%]
+................                                                         [100%]
+============================== warnings summary ===============================
+tests/test_move_single_vertex.py::test_in_the_viewport_a_corner_grabs_one_vertex
+tests/test_move_single_vertex.py::test_the_drag_reads_the_same_point_coming_and_going
+  <repo>\tests\test_move_single_vertex.py:182: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    vp._dispatch_tool_click(QMouseEvent(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_extension_sky_override.py:13: no OpenGL context on this platform
+SKIPPED [1] tests\test_extension_sky_override.py:27: no OpenGL context on this platform
+302 passed, 2 skipped, 2 warnings in 16.76s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 13 / Exit 0 ==
+....................................s................................... [ 17%]
+........................................................................ [ 34%]
+........................................................................ [ 51%]
+........................................................................ [ 68%]
+........................................................................ [ 86%]
+..........................................................               [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_dwg_bridge.py:84: LibreDWG bundle not present
+417 passed, 1 skipped in 14.04s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 14 / Exit 0 ==
+........................................................................ [ 18%]
+........................................................................ [ 37%]
+.......s................................................................ [ 56%]
+........................................................................ [ 75%]
+........................................................................ [ 94%]
+.....................                                                    [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_mirrored_instances_draw.py:41: no OpenGL context on this platform
+380 passed, 1 skipped in 44.53s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 15 / Exit 0 ==
+........................................................................ [ 10%]
+........................................................................ [ 20%]
+........................................................................ [ 30%]
+........................................................................ [ 40%]
+........................................................................ [ 50%]
+........................................................................ [ 61%]
+........................................................................ [ 71%]
+........................................................................ [ 81%]
+........................................................................ [ 91%]
+............................................................             [100%]
+============================== warnings summary ===============================
+tests/test_pushpull_measures_from_the_click.py::test_a_pull_clicked_near_a_slab_corner_follows_the_cursor
+tests/test_pushpull_measures_from_the_click.py::test_a_ring_pulled_one_metre_rises_one_metre
+  <repo>\tests\test_pushpull_measures_from_the_click.py:40: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+    return QMouseEvent(QMouseEvent.MouseButtonPress, QPointF(px, py),
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+708 passed, 1 deselected, 2 warnings in 14.82s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 16 / Exit 0 ==
+........................................................................ [ 15%]
+........................................................................ [ 31%]
+........................................................................ [ 46%]
+........................................................................ [ 62%]
+........................................................................ [ 77%]
+........................................................................ [ 93%]
+...............................                                          [100%]
+463 passed in 10.38s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 17 / Exit 0 ==
+........................................................................ [ 15%]
+........................................................................ [ 31%]
+.....s.................................................................. [ 47%]
+........................................................................ [ 63%]
+........................................................................ [ 79%]
+........................................................................ [ 95%]
+.....................                                                    [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_delete_paste_keep_rows.py:281: no OpenGL context on this platform
+452 passed, 1 skipped in 18.57s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 18 / Exit 0 ==
+........................s.....ss........................................ [ 15%]
+........................................................................ [ 30%]
+........................................................................ [ 45%]
+........................................................................ [ 60%]
+........................................................................ [ 75%]
+........................................................................ [ 90%]
+.............................................                            [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_crash_log_paths.py:43: running as a user that writes anywhere
+SKIPPED [1] tests\test_delivery_package.py:81: Set INGETRAZO_TEST_VERAPDF to exercise the external PDF/A validator
+SKIPPED [1] tests\test_delivery_package.py:100: Set INGETRAZO_TEST_VERAPDF for the full delivery integration test
+474 passed, 3 skipped, 800 deselected in 22.20s
+
+== Python 3.14.3 / NumPy 2.5.5 / IfcOpenShell 0.9.0.post1 / Batch 19 / Exit 0 ==
+..................                                                       [100%]
+18 passed in 0.72s

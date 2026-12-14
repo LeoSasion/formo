@@ -14,44 +14,96 @@ mod arrangement;
 mod boxes;
 mod cap_rebuild;
 mod coverage;
+mod datum;
+mod dimension;
 mod draw_bake;
 mod earcut;
 mod facegeom;
 mod facesview;
+mod fusion;
 mod gltape;
+mod hatch;
 mod hlr;
 mod hlr_hidden;
 mod hlr_merge;
 mod hlr_mesh;
 mod hlr_section;
+mod section_fill;
 mod hlr_spans;
 mod instances;
 mod intersect;
 mod jsondoc;
+mod shell;
+mod ifc;
+mod solid_edges;
+mod sweep;
+mod outline;
+mod curve_parts;
+mod curve_tag;
+mod fillet;
+mod plan_boxes;
+mod solid_mesh;
+mod membership;
 mod mesh_plan;
 mod junction;
+mod layer_geometry;
+mod gltf;
 mod obj;
 mod occlusion;
 mod orientation;
+mod paper;
+mod paint;
 mod parity;
+mod photo;
 mod pick;
 mod preview;
+mod texture;
+mod tint;
+mod pushpull;
 mod pushpull_folds;
 mod rays;
 mod segment_faces;
 mod snap;
 mod stl;
+mod terrain;
+mod units;
 mod visible;
 mod weld;
 mod workbench_geometry_json;
+
+// CPython calls the platform math library. The default MSVCRT selected
+// by a GNU Windows compiler can differ from CPython's UCRT by one ulp.
+// SAFETY: these C functions accept doubles without memory preconditions
+// and return doubles even on domain or range errors.
+#[cfg_attr(all(target_os = "windows", target_env = "gnu"),
+           link(name = "ucrtbase", kind = "raw-dylib"))]
+unsafe extern "C" {
+    safe fn pow(x: f64, y: f64) -> f64;
+    safe fn cos(x: f64) -> f64;
+    safe fn sin(x: f64) -> f64;
+    safe fn tan(x: f64) -> f64;
+}
+
+/// The exponent must not be folded to a multiply or square root.
+pub(crate) fn scalar_pow(x: f64, y: f64) -> f64 {
+    pow(x, std::hint::black_box(y))
+}
 
 #[pymodule]
 fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add("SOURCE_HASH", env!("INGETRAZO_SOURCE_HASH"))?;
     m.add_function(wrap_pyfunction!(arrangement::arrangement_graph_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(datum::utm_project, m)?)?;
+    m.add_function(wrap_pyfunction!(datum::utm_constants, m)?)?;
+    m.add_function(wrap_pyfunction!(datum::utm_factors, m)?)?;
+    m.add_function(wrap_pyfunction!(arrangement::arrangement_cycles, m)?)?;
     m.add_function(wrap_pyfunction!(cap_rebuild::plane_crease_mask, m)?)?;
     m.add_function(wrap_pyfunction!(cap_rebuild::coplanar_face_rows, m)?)?;
+    m.add_class::<cap_rebuild::PlaneFaces>()?;
+    m.add_class::<cap_rebuild::PlaneEdges>()?;
+    m.add_class::<pushpull::PushEdgeBoxes>()?;
+    m.add_function(wrap_pyfunction!(pushpull::push_lateral_limit, m)?)?;
     m.add_function(wrap_pyfunction!(pushpull_folds::pushpull_protected_risers, m)?)?;
     m.add_function(wrap_pyfunction!(pushpull_folds::pushpull_region_crosses_fold, m)?)?;
     m.add_function(wrap_pyfunction!(pushpull_folds::pushpull_isolated_prism_levels, m)?)?;
@@ -61,10 +113,28 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(hlr_spans::drawing_spans, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_spans::segment_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_section::clip_section_triangles, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_section::clip_section_heights, m)?)?;
+    m.add_function(wrap_pyfunction!(terrain::survey_delaunay, m)?)?;
+    m.add_function(wrap_pyfunction!(terrain::profile_point, m)?)?;
+    m.add_function(wrap_pyfunction!(terrain::profile_stations, m)?)?;
+    m.add_function(wrap_pyfunction!(terrain::profile_cells, m)?)?;
+    m.add_function(wrap_pyfunction!(terrain::terrain_weight, m)?)?;
+    m.add_function(wrap_pyfunction!(terrain::terrain_lifts, m)?)?;
+    m.add_function(wrap_pyfunction!(terrain::terrain_intersections, m)?)?;
+    m.add_function(wrap_pyfunction!(terrain::terrain_projections, m)?)?;
+    m.add_function(wrap_pyfunction!(terrain::terrain_faces, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_section::clip_section_edges, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_section::clip_section_triangle_planes, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_section::display_section_triangles, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_section::section_uv_systems, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_section::section_triangle_points, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_section::clip_section_edge_planes, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_section::display_section_edges, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_section::clip_section_rings, m)?)?;
+    m.add_function(wrap_pyfunction!(section_fill::section_nesting, m)?)?;
+    m.add_function(wrap_pyfunction!(section_fill::hatch_crossings, m)?)?;
+    m.add_function(wrap_pyfunction!(hatch::clip_hatch_marks, m)?)?;
+    m.add_function(wrap_pyfunction!(section_fill::section_triangles, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_section::section_loop_rows, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_section::stable_layer_rows, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_mesh::drawing_edge_rows, m)?)?;
@@ -74,9 +144,15 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<junction::JunctionIndex>()?;
     m.add_class::<ParityTris>()?;
     m.add_class::<orientation::OrientationTris>()?;
+    m.add_function(wrap_pyfunction!(photo::photo_frame, m)?)?;
     m.add_function(wrap_pyfunction!(orientation::face_incidence, m)?)?;
     m.add_function(wrap_pyfunction!(orientation::incoherent_shell_components, m)?)?;
+    m.add_function(wrap_pyfunction!(orientation::winding_conflicts, m)?)?;
     m.add_class::<segment_faces::SegmentFaces>()?;
+    m.add_class::<segment_faces::EraseFaceQuery>()?;
+    m.add_class::<segment_faces::GroupCutQuery>()?;
+    m.add_class::<layer_geometry::LayerSegments>()?;
+    m.add_class::<layer_geometry::LayerCoverage>()?;
     m.add_function(wrap_pyfunction!(segment_faces::erase_face_rows, m)?)?;
     m.add_function(wrap_pyfunction!(orientation_probe, m)?)?;
     m.add_class::<occlusion::OcclusionSpanIndex>()?;
@@ -87,22 +163,91 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(draw_bake::shade_factors, m)?)?;
     m.add_function(wrap_pyfunction!(draw_bake::draw_buffers, m)?)?;
     m.add_function(wrap_pyfunction!(heal_face_geometry, m)?)?;
+    m.add_function(wrap_pyfunction!(export_triangle_positions, m)?)?;
+    m.add_function(wrap_pyfunction!(export_quad_positions, m)?)?;
     m.add_function(wrap_pyfunction!(triangulate_faces, m)?)?;
+    m.add_function(wrap_pyfunction!(warped_faces, m)?)?;
     m.add_function(wrap_pyfunction!(covering_triangles, m)?)?;
+    m.add_function(wrap_pyfunction!(covering_faces, m)?)?;
     m.add_function(wrap_pyfunction!(qt_vector_probe, m)?)?;
+    m.add_function(wrap_pyfunction!(qt_matching_hypot, m)?)?;
     m.add_function(wrap_pyfunction!(qt_dot_rows, m)?)?;
     m.add_function(wrap_pyfunction!(weld_points, m)?)?;
+    m.add_function(wrap_pyfunction!(weld_cells, m)?)?;
+    m.add_function(wrap_pyfunction!(weld::registered_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(weld::probe_neighbour, m)?)?;
+    m.add_function(wrap_pyfunction!(weld::survey_runs, m)?)?;
+    m.add_function(wrap_pyfunction!(weld::motion_plan, m)?)?;
+    m.add_function(wrap_pyfunction!(weld::motion_targets, m)?)?;
+    m.add_function(wrap_pyfunction!(weld::first_rounded_points, m)?)?;
+    m.add_function(wrap_pyfunction!(weld::plane_corner_updates, m)?)?;
+    m.add_function(wrap_pyfunction!(weld::cut_indices, m)?)?;
+    m.add_class::<WeldedPointIndex>()?;
+    m.add_function(wrap_pyfunction!(shell::shell_closed, m)?)?;
+    m.add_function(wrap_pyfunction!(shell::shell_volume, m)?)?;
+    m.add_function(wrap_pyfunction!(shell::skin_moments, m)?)?;
+    m.add_function(wrap_pyfunction!(shell::shell_totals, m)?)?;
+    m.add_function(wrap_pyfunction!(ifc::ifc_body, m)?)?;
+    m.add_function(wrap_pyfunction!(solid_edges::solid_edge_sources, m)?)?;
+    m.add_function(wrap_pyfunction!(sweep::sweep_wall_indices, m)?)?;
+    m.add_function(wrap_pyfunction!(outline::offset_contacts, m)?)?;
+    m.add_class::<outline::Outline2D>()?;
+    m.add_function(wrap_pyfunction!(curve_parts::curve_partitions, m)?)?;
+    m.add_function(wrap_pyfunction!(curve_tag::tag_curve_paths, m)?)?;
+    m.add_function(wrap_pyfunction!(fillet::bevel_patch, m)?)?;
+    m.add_function(wrap_pyfunction!(dimension::dimension_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(dimension::sheet_dimension_bounds, m)?)?;
+    m.add_function(wrap_pyfunction!(membership::import_changes, m)?)?;
+    m.add_function(wrap_pyfunction!(membership::folder_links, m)?)?;
+    m.add_function(wrap_pyfunction!(membership::removal_slots, m)?)?;
+    m.add_function(wrap_pyfunction!(membership::revise_import, m)?)?;
+    m.add_class::<plan_boxes::PlanBoxes>()?;
+    m.add_class::<plan_boxes::MergeBoxes>()?;
+    m.add_function(wrap_pyfunction!(curve_parts::curve_junction_cuts, m)?)?;
+    m.add_function(wrap_pyfunction!(outline::projected_on_segment, m)?)?;
+    m.add_function(wrap_pyfunction!(sweep::sweep_preview_walls, m)?)?;
+    m.add_function(wrap_pyfunction!(sweep::sweep_project_preview, m)?)?;
+    m.add_function(wrap_pyfunction!(sweep::sweep_project, m)?)?;
+    m.add_function(wrap_pyfunction!(solid_mesh::solid_triangles, m)?)?;
+    m.add_function(wrap_pyfunction!(solid_mesh::solid_ring_edits, m)?)?;
+    m.add_function(wrap_pyfunction!(solid_mesh::solid_shell, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::planned_topology, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::welded_boundaries, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::ordered_region_plan, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::drawing_part, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::fusion_neighbours, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::smooth_edge_indices, m)?)?;
+    m.add_function(wrap_pyfunction!(fusion::fusion_key, m)?)?;
+    m.add_function(wrap_pyfunction!(fusion::fusion_keys, m)?)?;
+    m.add_function(wrap_pyfunction!(fusion::fusion_area, m)?)?;
+    m.add_function(wrap_pyfunction!(fusion::fusion_shapes, m)?)?;
+    m.add_function(wrap_pyfunction!(fusion::fusion_edge_sources, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::first_use_indices, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::ordered_chain, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::regular_curve, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::mesh_debris, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::checkpoint_positions, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::first_use_objects, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::owns_paint_targets, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::strict_polygons, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::glyph_wall_seams, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::dae_indices, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::nested_hole_faces, m)?)?;
     m.add_function(wrap_pyfunction!(stl::binary_facets, m)?)?;
+    m.add_function(wrap_pyfunction!(stl::binary_stl_points, m)?)?;
+    m.add_function(wrap_pyfunction!(gltf::gltf_primitive, m)?)?;
     m.add_class::<obj::ObjMesh>()?;
     m.add_function(wrap_pyfunction!(json_mesh_blocks, m)?)?;
     m.add_function(wrap_pyfunction!(workbench_geometry_json::workbench_geometry_json, m)?)?;
+    m.add_function(wrap_pyfunction!(workbench_geometry_json::workbench_placement_points, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::placement_triangles, m)?)?;
+    m.add_class::<workbench_geometry_json::IgzPlanEncoder>()?;
     m.add_function(wrap_pyfunction!(boxes_near_px, m)?)?;
     m.add_function(wrap_pyfunction!(points_near_px, m)?)?;
     m.add_function(wrap_pyfunction!(segment_distances, m)?)?;
     m.add_function(wrap_pyfunction!(snap::px_near_sorted, m)?)?;
+    m.add_function(wrap_pyfunction!(snap::segment_approach, m)?)?;
+    m.add_function(wrap_pyfunction!(snap::segment_contacts, m)?)?;
     m.add_function(wrap_pyfunction!(snap::segment_hits, m)?)?;
     // Bloque 6b: the snap search's per-edge passes, batched.
     m.add_function(wrap_pyfunction!(snap::qt_px_near, m)?)?;
@@ -118,6 +263,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(project_px, m)?)?;
     m.add_function(wrap_pyfunction!(marquee_box_sides, m)?)?;
     m.add_function(wrap_pyfunction!(qt_world_boxes, m)?)?;
+    m.add_function(wrap_pyfunction!(placement_bounds, m)?)?;
     m.add_function(wrap_pyfunction!(edge_grid_bins, m)?)?;
     // Bloque 6a: the hover's picks under the cursor (pick.rs).
     m.add_function(wrap_pyfunction!(pick::ray_boxes_meet, m)?)?;
@@ -125,8 +271,25 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(placed_pick_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(visible_parts, m)?)?;
     m.add_function(wrap_pyfunction!(earcut_indices, m)?)?;
+    m.add_function(wrap_pyfunction!(earcut_rows, m)?)?;
     m.add_function(wrap_pyfunction!(faces_view, m)?)?;
+    m.add("TEXTURE_VERTICAL_TOLERANCE", texture::VERTICAL_TOLERANCE)?;
+    m.add_function(wrap_pyfunction!(texture::texture_basis, m)?)?;
+    m.add_function(wrap_pyfunction!(texture::texture_axes, m)?)?;
+    m.add_class::<texture::UvTransform>()?;
+    m.add_function(wrap_pyfunction!(texture::texture_triangle, m)?)?;
+    m.add_function(wrap_pyfunction!(texture::texture_triangle_dots, m)?)?;
+    m.add_function(wrap_pyfunction!(texture::pin_transverse, m)?)?;
+    m.add_function(wrap_pyfunction!(texture::pin_corners, m)?)?;
+    m.add_function(wrap_pyfunction!(texture::pin_texture, m)?)?;
+    m.add_function(wrap_pyfunction!(paper::first_sheet_slot, m)?)?;
+    m.add_function(wrap_pyfunction!(units::inch_parts, m)?)?;
     m.add_function(wrap_pyfunction!(preview_faces_bake, m)?)?;
+    m.add_function(wrap_pyfunction!(paint::swatch_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(paint::surface_paint, m)?)?;
+    m.add_function(wrap_pyfunction!(tint::tint_rgba, m)?)?;
+    m.add_function(wrap_pyfunction!(tint::texture_sample, m)?)?;
+    m.add_function(wrap_pyfunction!(tint::texture_cutout, m)?)?;
     m.add_function(wrap_pyfunction!(preview_sweep_bake, m)?)?;
     // Bloque 6c: a push's drag preview (textured mesh faces, sweep lines).
     m.add_function(wrap_pyfunction!(textured_faces_bake, m)?)?;
@@ -405,6 +568,57 @@ fn covering_triangles(
     // Qt builds use the portable scaled norm with ordinary f32 operations.
     let h = hypot.map(hypot_of).transpose()?.unwrap_or(facegeom::Hypot::LibStdCxx);
     Ok(py.detach(|| coverage::first_hits(&triangles, &probes, h)))
+}
+
+/// First old face covering each query. The arrays are the C-order output
+/// of triangulate_face_indices, with counts (not cumulative offsets). With
+/// axes, queries are regions to triangulate in the given frame. Without
+/// them, queries are packed xyz probes in the same plane. Returns owner
+/// indices and, only for regions, the outer rings' raw area vectors.
+#[pyfunction(signature = (points, triangles, counts, queries, hypot, *, axes=None))]
+fn covering_faces(
+    py: Python<'_>,
+    points: PyReadonlyArray2<'_, f32>,
+    triangles: PyReadonlyArray2<'_, u32>,
+    counts: PyReadonlyArray1<'_, usize>,
+    queries: &Bound<'_, PyAny>,
+    hypot: Option<&str>,
+    axes: Option<[[f32; 3]; 2]>,
+) -> PyResult<(Vec<i64>, Vec<[f32; 3]>)> {
+    use numpy::PyUntypedArrayMethods;
+    use pyo3::exceptions::PyValueError;
+    if points.shape()[1] != 3 || triangles.shape()[1] != 3 {
+        return Err(PyValueError::new_err("expected xyz points and triangle triples"));
+    }
+    if !points.is_c_contiguous() || !triangles.is_c_contiguous() || !counts.is_c_contiguous()
+        || !points.is_aligned() || !triangles.is_aligned() || !counts.is_aligned()
+    {
+        return Err(PyValueError::new_err("expected packed, aligned rows"));
+    }
+    let h = hypot.map(hypot_of).transpose()?.unwrap_or(facegeom::Hypot::LibStdCxx);
+    let (probes, areas): (Vec<_>, Vec<_>) = if let Some(axes) = axes {
+        let [u, v] = axes.map(|[x, y, z]| facegeom::V3(x, y, z));
+        let regions: Vec<coverage::Region> = queries.extract()?;
+        py.detach(|| {
+            regions.into_iter().map(|region| {
+                let area = facegeom::region_area(&region.0);
+                coverage::region_probe(region, (u, v), h).map(|p| (p, area))
+            }).collect::<Result<_, _>>()
+        }).map_err(PyValueError::new_err)?
+    } else {
+        let xyz: Vec<f32> = queries.extract()?;
+        let (rows, tail) = xyz.as_chunks::<3>();
+        if !tail.is_empty() {
+            return Err(PyValueError::new_err("incomplete probe"));
+        }
+        (rows.iter().map(|&[x, y, z]| Some(facegeom::V3(x, y, z))).collect(), Vec::new())
+    };
+    let points = points.as_slice()?.as_chunks::<3>().0;
+    let triangles = triangles.as_slice()?.as_chunks::<3>().0;
+    let counts = counts.as_slice()?;
+    py.detach(|| coverage::first_owners(points, triangles, counts, &probes, h))
+        .map(|hits| (hits, areas))
+        .map_err(PyValueError::new_err)
 }
 
 fn hypot_of(name: &str) -> PyResult<facegeom::Hypot> {
@@ -773,6 +987,48 @@ fn qt_world_box(local: &[f32; 6], m: &[f32; 16]) -> Option<[f32; 6]> {
     Some(bounds)
 }
 
+fn include_position([lo, hi]: &mut [[f64; 3]; 2], p: [f64; 3]) {
+    for k in 0..3 {
+        if p[k] < lo[k] {
+            lo[k] = p[k];
+        }
+        if p[k] > hi[k] {
+            hi[k] = p[k];
+        }
+    }
+}
+
+/// Exact bounds of the final local or world positions, including image
+/// corners. Keep the first value on ties (including signed zero), as in
+/// Python min/max. Transforming the corners of a local box is not equivalent.
+#[pyfunction]
+fn placement_bounds(
+    py: Python<'_>,
+    points: PyReadonlyArray2<'_, f64>,
+) -> PyResult<Option<[[f64; 3]; 2]>> {
+    use numpy::{PyArrayMethods, PyUntypedArrayMethods};
+    // NumPy accepts padded fields whose byte strides cannot be expressed
+    // as ndarray element strides. Only those views need an aligned copy.
+    let points = if points.is_aligned() {
+        points
+    } else {
+        points.cast_array::<f64>(false)?.readonly()
+    };
+    let points = points.as_array();
+    if points.ncols() != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("Expected xyz positions."));
+    }
+    Ok(py.detach(|| {
+        let mut rows = points.rows().into_iter();
+        let first = rows.next()?;
+        let mut bounds = [[first[0], first[1], first[2]]; 2];
+        for p in rows {
+            include_position(&mut bounds, [p[0], p[1], p[2]]);
+        }
+        Some(bounds)
+    }))
+}
+
 /// Float32 local and world box rows are lx,ly,lz,hx,hy,hz. Matrices are
 /// float32 column-major. The mask marks rows that need no Qt fallback.
 #[pyfunction]
@@ -904,6 +1160,37 @@ fn placed_pick_geometry<'py>(
     Ok((edge_bytes, world_triangles))
 }
 
+/// Compare only the length and normalization used in calibration. No plane
+/// axes, output arrays or Python lists are needed for a rejected formula.
+#[pyfunction]
+fn qt_matching_hypot(
+    py: Python<'_>,
+    rows: PyReadonlyArray2<'_, f32>,
+    reference: Vec<(f64, [f64; 3])>,
+    names: Vec<String>,
+) -> PyResult<Option<String>> {
+    use facegeom::{length, normalized_with_length, V3};
+    let rows = rows.as_array();
+    if rows.dim() != (reference.len(), 3) {
+        return Err(pyo3::exceptions::PyValueError::new_err("expected matching Qt sample rows"));
+    }
+    for name in names {
+        let h = hypot_of(&name)?;
+        if py.detach(|| rows.outer_iter().zip(&reference).all(|(p, &(len, normalized))| {
+            let point = V3(p[0], p[1], p[2]);
+            let l = length(point, h);
+            if f64::from(l) != len {
+                return false;
+            }
+            let V3(x, y, z) = normalized_with_length(point, l);
+            [x, y, z].map(f64::from) == normalized
+        })) {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
+}
+
 /// QVector3D's own arithmetic on each row of ``v`` (N,3) float32, for the
 /// start-up check that ``hypot`` is this Qt's: ``(length (N,), normalized
 /// (N,3), plane u (N,3), plane v (N,3))`` — core.triangulate.plane_axes.
@@ -916,6 +1203,9 @@ fn qt_vector_probe<'py>(
                Bound<'py, PyArray2<f32>>, Bound<'py, PyArray2<f32>>)> {
     let h = hypot_of(hypot)?;
     let v = v.as_array();
+    if v.shape()[1] != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("expected (N,3) vectors"));
+    }
     let n = v.shape()[0];
     // With the interpreter let go: the bakes of a big model run side by side,
     // one of these for each (#1092).
@@ -1114,9 +1404,88 @@ fn heal_face_geometry<'py>(
     Ok((flat3(py, normals)?, PyArray1::from_vec(py, areas), flat3(py, lower)?, flat3(py, upper)?))
 }
 
+/// Original row numbers requiring an autofold. The host concatenates
+/// each outer ring and its holes, without deduplicating shared points.
+#[pyfunction]
+fn warped_faces(
+    py: Python<'_>, faces: Vec<Vec<[f32; 3]>>, tolerance: f64, line_gap: f64,
+) -> Vec<usize> {
+    py.detach(|| {
+        faces.iter().enumerate().filter_map(|(i, row)| {
+            (row.len() > 3 && !facegeom::fold_planar(row, tolerance, line_gap)).then_some(i)
+        }).collect()
+    })
+}
+
+/// A triangle soup has no rings to project or triangulate. Use exactly
+/// the same local area threshold as the general mesh exporter.
+#[pyfunction]
+fn export_triangle_positions<'py>(
+    py: Python<'py>, positions: Vec<[f32; 3]>, indices: PyReadonlyArray1<'_, i32>,
+    min_area: f64,
+) -> PyResult<Bound<'py, numpy::PyArray3<f32>>> {
+    use numpy::PyArrayMethods;
+    let (triples, rest) = indices.as_slice()?.as_chunks::<3>();
+    if !rest.is_empty() {
+        return Err(pyo3::exceptions::PyValueError::new_err("expected triangle indices"));
+    }
+    let triangles = py.detach(|| {
+        let mut out = Vec::with_capacity(triples.len());
+        for tri in triples {
+            if tri.iter().any(|&i| i as usize >= positions.len()) {
+                return Err("triangle index out of range");
+            }
+            let corners = tri.map(|i| positions[i as usize]);
+            if facegeom::triangle_area(corners) >= min_area {
+                out.push(corners);
+            }
+        }
+        Ok(out)
+    }).map_err(pyo3::exceptions::PyValueError::new_err)?;
+    let count = triangles.len();
+    PyArray1::from_vec(py, triangles.into_flattened().into_flattened()).reshape([count, 3, 3])
+}
+
+/// A uniform block of four-corner faces needs no ring offsets or global
+/// vertex indices. The general face kernel still decides how to split a
+/// concave or twisted quad and applies the same area threshold.
+#[pyfunction]
+fn export_quad_positions<'py>(
+    py: Python<'py>, positions: Vec<[f32; 3]>, rows: PyReadonlyArray1<'_, i32>,
+    min_area: f64, hypot: &str,
+) -> PyResult<Bound<'py, numpy::PyArray3<f32>>> {
+    use numpy::PyArrayMethods;
+    let h = hypot_of(hypot)?;
+    let (quads, rest) = rows.as_slice()?.as_chunks::<4>();
+    if !rest.is_empty() {
+        return Err(pyo3::exceptions::PyValueError::new_err("expected quad indices"));
+    }
+    let triangles = py.detach(|| {
+        let mut out = Vec::with_capacity(quads.len() * 2);
+        for row in quads {
+            if row.iter().any(|&i| i as usize >= positions.len()) {
+                return Err("quad index out of range");
+            }
+            let quad = row.map(|i| positions[i as usize]);
+            let points = quad.map(|[x, y, z]| facegeom::V3(x, y, z));
+            let normal = facegeom::mesh_normal(&points, h);
+            let indices = facegeom::triangles(&points, &[&[0, 1, 2, 3]], normal, h);
+            for tri in indices.as_slice() {
+                let corners = tri.map(|i| quad[i as usize]);
+                if facegeom::triangle_area(corners) >= min_area {
+                    out.push(corners);
+                }
+            }
+        }
+        Ok(out)
+    }).map_err(pyo3::exceptions::PyValueError::new_err)?;
+    let count = triangles.len();
+    PyArray1::from_vec(py, triangles.into_flattened().into_flattened()).reshape([count, 3, 3])
+}
+
 /// Ordered triangles for the orientation pass. Each face owns a span of
 /// rings; each ring owns a span of consecutive corner positions.
-#[pyfunction(signature = (pos, ring_starts, face_starts, compensated_sum, hypot=None, projection=None, *, probes=true))]
+#[pyfunction(signature = (pos, ring_starts, face_starts, compensated_sum, hypot=None, projection=None, *, probes=true, min_area=None, offsets=false, planarity=None, normals=None))]
 fn triangulate_faces<'py>(
     py: Python<'py>,
     pos: PyReadonlyArray2<'_, f32>,
@@ -1126,11 +1495,29 @@ fn triangulate_faces<'py>(
     hypot: Option<&str>,
     projection: Option<PyReadonlyArray2<'_, f64>>,
     probes: bool,
+    min_area: Option<f64>,
+    offsets: bool,
+    planarity: Option<&Bound<'py, PyArray1<i8>>>,
+    normals: Option<&Bound<'py, PyArray2<f32>>>,
 ) -> PyResult<(Bound<'py, PyArray2<u32>>, Bound<'py, PyArray1<usize>>, Vec<Option<FaceProbe>>)> {
+    use numpy::{PyArrayMethods, PyUntypedArrayMethods};
     use rayon::prelude::*;
     let h = hypot.map(hypot_of).transpose()?;
     let pos = pos.as_array();
     let projection = projection.as_ref().map(|p| p.as_array());
+    let mut output = planarity.map(|a| a.try_readwrite()).transpose()
+        .map_err(|_| pyo3::exceptions::PyValueError::new_err("planarity must be writable"))?;
+    let flags = output.as_mut().map(|a| a.as_slice_mut()).transpose()?;
+    // These are already needed for projection on the calibrated path.
+    // Keep the normal only when the caller will shade this same face.
+    if normals.is_some_and(|a| probes || h.is_none() || !a.is_c_contiguous()
+        || !a.is_aligned() || a.shape() != [face_starts.len().saturating_sub(1), 3])
+    {
+        return Err(pyo3::exceptions::PyValueError::new_err("invalid normal output"));
+    }
+    let mut normal_out = normals.map(|a| a.try_readwrite()).transpose()
+        .map_err(|_| pyo3::exceptions::PyValueError::new_err("normals must be writable"))?;
+    let normals = normal_out.as_mut().map(|a| a.as_slice_mut()).transpose()?;
     let points = pos.nrows();
     let valid_starts = |starts: &[usize], end: usize| {
         starts.first() == Some(&0) && starts.last() == Some(&end)
@@ -1140,6 +1527,7 @@ fn triangulate_faces<'py>(
         || !valid_starts(&ring_starts, points)
         || !valid_starts(&face_starts, ring_starts.len() - 1)
         || face_starts.windows(2).any(|p| p[0] == p[1])
+        || flags.as_ref().is_some_and(|a| a.len() != face_starts.len() - 1)
         || (h.is_none() && !projection.as_ref().is_some_and(|p| p.dim() == (points, 2)))
     {
         return Err(pyo3::exceptions::PyValueError::new_err("invalid face rings or projection"));
@@ -1147,15 +1535,24 @@ fn triangulate_faces<'py>(
     let (triangles, counts, probes) = py.detach(|| {
         let pts: Vec<_> = pos.rows().into_iter()
             .map(|row| facegeom::V3(row[0], row[1], row[2])).collect();
+        if let Some(flags) = flags {
+            for (flag, face) in flags.iter_mut().zip(face_starts.windows(2)) {
+                let corners = &pts[ring_starts[face[0]]..ring_starts[face[1]]];
+                *flag = facegeom::outline_planar(corners, h).map_or(-1, i8::from);
+            }
+        }
         let ids: Vec<_> = (0..points as u32).collect();
-        let triangulate = |pair: &[usize]| {
+        let triangulate = |pair: &[usize], output: Option<&mut [f32]>| {
             let rings: Vec<_> = (pair[0]..pair[1])
                 .map(|r| &ids[ring_starts[r]..ring_starts[r + 1]]).collect();
             if let Some(h) = h {
                 let outer = &pts[ring_starts[pair[0]]..ring_starts[pair[0] + 1]];
                 if !probes {
-                    return (facegeom::triangles(&pts, &rings, facegeom::mesh_normal(outer, h), h),
-                            None);
+                    let normal = facegeom::mesh_normal(outer, h);
+                    if let Some(row) = output {
+                        row.copy_from_slice(&[normal.0, normal.1, normal.2]);
+                    }
+                    return (facegeom::triangles(&pts, &rings, normal, h), None);
                 }
                 let (normal, center, u, v) = facegeom::probe_frame(outer, h, compensated_sum);
                 let inside = rings.len() == 1 && facegeom::probe_center_inside(outer, center, u, v);
@@ -1169,35 +1566,229 @@ fn triangulate_faces<'py>(
             }
         };
         let faces: Vec<_> = if probes {
-            face_starts.par_windows(2).map(triangulate).collect()
+            face_starts.par_windows(2).map(|p| triangulate(p, None)).collect()
+        } else if let Some(out) = normals {
+            face_starts.windows(2).zip(out.chunks_exact_mut(3))
+                .map(|(p, row)| triangulate(p, Some(row))).collect()
         } else {
-            face_starts.windows(2).map(triangulate).collect()
+            face_starts.windows(2).map(|p| triangulate(p, None)).collect()
         };
-        let counts = faces.iter().map(|(tris, _)| tris.as_slice().len()).collect();
-        let probes = faces.iter().map(|(_, probe)| *probe).collect();
-        let triangles = faces.iter()
-            .flat_map(|(tris, _)| tris.as_slice().iter().flatten().copied()).collect();
-        (triangles, counts, probes)
+        let mut triangles = Vec::with_capacity(faces.len() * 6);
+        let mut counts = Vec::with_capacity(faces.len() + usize::from(offsets));
+        if offsets {
+            counts.push(0);
+        }
+        let mut face_probes = Vec::with_capacity(faces.len());
+        for (tris, probe) in faces {
+            let start = triangles.len();
+            for &tri in tris.as_slice() {
+                // Only display geometry discards slivers. Editing, face ownership
+                // and orientation still use every triangle, in the original order.
+                if min_area.is_none_or(|min| facegeom::retained_triangle(&pts, tri, min)) {
+                    triangles.extend_from_slice(&tri);
+                }
+            }
+            counts.push(if offsets { triangles.len() / 3 } else { (triangles.len() - start) / 3 });
+            face_probes.push(probe);
+        }
+        (triangles, counts, face_probes)
     });
     Ok((flat3(py, triangles)?, PyArray1::from_vec(py, counts), probes))
+}
+
+/// The first occurrence of each quantized cell, the row-to-cell mapping
+/// and exactly the cells that need ordered probes against live vertices.
+#[pyfunction(signature = (keys, registry=None))]
+fn weld_cells<'py>(
+    py: Python<'py>,
+    keys: PyReadonlyArray2<'_, i64>,
+    registry: Option<&Bound<'py, pyo3::types::PyDict>>,
+) -> PyResult<(Bound<'py, PyArray1<usize>>, Bound<'py, PyArray1<usize>>, Bound<'py, PyArray1<bool>>)> {
+    use numpy::PyUntypedArrayMethods;
+    use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
+    if keys.shape()[1] != 3 || !keys.is_c_contiguous() || !keys.is_aligned() {
+        return Err(PyValueError::new_err("expected packed, aligned cell triples"));
+    }
+    let triples = keys.as_slice()?.as_chunks::<3>().0;
+    let (cells, first, inverse) = py.detach(|| {
+        weld::group_cells(triples.iter().map(|&[x, y, z]| (x, y, z)))
+    });
+    // A small insertion in a large drawing needs at most 27 lookups per
+    // distinct cell. Never copy the entire document for such an insertion.
+    let mut held = Vec::new();
+    let mut probe = None;
+    if let Some(reg) = registry.filter(|r| !r.is_empty()) {
+        if reg.len() > cells.len().saturating_mul(27) {
+            probe = Some(reg);
+        } else {
+            let entries = reg.iter().map(|(key, _)| key.extract::<weld::Cell>());
+            match entries.collect::<PyResult<Vec<_>>>() {
+                Ok(keys) => held = keys,
+                // Foreign keys (including Python integers beyond i64)
+                // must obey the dictionary's normal membership rules.
+                Err(e) if e.is_instance_of::<PyOverflowError>(py)
+                    || e.is_instance_of::<PyTypeError>(py)
+                    || e.is_instance_of::<PyValueError>(py) => probe = Some(reg),
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    let mut mask = py.detach(|| weld::candidate_mask(&cells, &held, false));
+    if let Some(reg) = probe {
+        for (&(x, y, z), active) in cells.iter().zip(mask.iter_mut()) {
+            if *active { continue; }
+            'near: for dx in -1..=1i128 {
+                for dy in -1..=1i128 {
+                    for dz in -1..=1i128 {
+                        if reg.contains((x as i128 + dx, y as i128 + dy, z as i128 + dz))? {
+                            *active = true;
+                            break 'near;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok((PyArray1::from_vec(py, first), PyArray1::from_vec(py, inverse), PyArray1::from_vec(py, mask)))
+}
+
+/// Immutable lookup shared by all soft-edge chunks of an imported part.
+#[pyclass(frozen)]
+struct WeldedPointIndex {
+    positions: weld::ExactPositions,
+    count: i64,
+    edges: Option<mesh_plan::EdgeRows>,
+}
+
+#[pymethods]
+impl WeldedPointIndex {
+    #[new]
+    fn new(py: Python<'_>, points: &Bound<'_, PyAny>) -> PyResult<Self> {
+        use numpy::PyUntypedArrayMethods;
+        let build = |points: &[[f32; 3]]| Self {
+            positions: weld::ExactPositions::new(points),
+            count: points.len() as i64,
+            edges: None,
+        };
+        if let Ok(rows) = points.extract::<PyReadonlyArray2<'_, f32>>() {
+            if rows.shape()[1] != 3 {
+                return Err(pyo3::exceptions::PyValueError::new_err("Expected xyz positions"));
+            }
+            let xyz = rows.as_slice()?.as_chunks::<3>().0;
+            return Ok(py.detach(|| build(xyz)));
+        }
+        let xyz = points.extract::<Vec<[f32; 3]>>()?;
+        Ok(py.detach(|| build(&xyz)))
+    }
+
+    /// Two ids per segment, with -1 for endpoints requiring a registry probe.
+    fn endpoints(&self, py: Python<'_>, segments: &Bound<'_, PyAny>) -> PyResult<Vec<i64>> {
+        use numpy::PyUntypedArrayMethods;
+        if let Ok(rows) = segments.extract::<PyReadonlyArray3<'_, f32>>() {
+            if rows.shape()[1..] != [2, 3] {
+                return Err(pyo3::exceptions::PyValueError::new_err("Expected endpoint pairs"));
+            }
+            let points = rows.as_slice()?.as_chunks::<3>().0;
+            return Ok(py.detach(|| points.iter().map(|&p| self.positions.id(p)).collect()));
+        }
+
+        // Old adapters can also supply f64 tuples or lists. An endpoint
+        // rounded to f32 is not necessarily an exact match. At 2^53 and
+        // above even extracting an integer as f64 can round it.
+        let pairs = segments.extract::<Vec<[Bound<'_, PyAny>; 2]>>()?;
+        let mut ids = Vec::with_capacity(2 * pairs.len());
+        for pair in pairs {
+            for raw in pair {
+                let p = match raw.extract::<[f64; 3]>() {
+                    Ok(p) => p,
+                    // Integers outside f64 cannot equal a stored coordinate.
+                    Err(e) if e.is_instance_of::<pyo3::exceptions::PyOverflowError>(py) => {
+                        ids.push(-1);
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                };
+                let point = p.map(|v| v as f32);
+                let mut id = if point.map(f64::from) == p { self.positions.id(point) } else { -1 };
+                if id >= 0 {
+                    for (axis, value) in p.into_iter().enumerate() {
+                        if value.abs() >= (1u64 << 53) as f64 {
+                            let x = raw.get_item(axis)?;
+                            if !x.eq(value)? {
+                                id = -1;
+                                break;
+                            }
+                        }
+                    }
+                }
+                ids.push(id);
+            }
+        }
+        Ok(ids)
+    }
+
+    /// Map exact pairs to the same undirected keys as welded_boundaries.
+    /// A collapsed pair has no display edge. Keep unresolved pairs in
+    /// their original slots so registry lookups still occur in order.
+    fn edge_keys(
+        &self, py: Python<'_>, segments: &Bound<'_, PyAny>,
+    ) -> PyResult<(Vec<i64>, Vec<(i64, i64)>)> {
+        let mut ids = self.endpoints(py, segments)?;
+        let mut missing = Vec::new();
+        for i in 0..ids.len() / 2 {
+            let (a, b) = (ids[i * 2], ids[i * 2 + 1]);
+            ids[i] = if a < 0 || b < 0 {
+                missing.push((a, b));
+                -1
+            } else if a == b {
+                -2
+            } else {
+                a.min(b).checked_mul(self.count).and_then(|x| x.checked_add(a.max(b)))
+                    .ok_or_else(|| pyo3::exceptions::PyOverflowError::new_err("Edge key out of range"))?
+            };
+        }
+        ids.truncate(ids.len() / 2);
+        Ok((ids, missing))
+    }
+
+    /// Ordered parts already have an edge index. An unresolved point
+    /// needs a final registry probe (-1), a collapsed or absent edge does not (-2).
+    fn edge_rows(&self, py: Python<'_>, segments: &Bound<'_, PyAny>) -> PyResult<Vec<i64>> {
+        let edges = self.edges.as_ref().ok_or_else(||
+            pyo3::exceptions::PyValueError::new_err("No ordered edge index"))?;
+        let mut ids = self.endpoints(py, segments)?;
+        for i in 0..ids.len() / 2 {
+            let (a, b) = (ids[i * 2], ids[i * 2 + 1]);
+            ids[i] = if a < 0 || b < 0 {
+                -1
+            } else if a == b {
+                -2
+            } else {
+                edges.get(&(a.min(b), a.max(b))).map_or(-2, |&id| id as i64)
+            };
+        }
+        ids.truncate(ids.len() / 2);
+        Ok(ids)
+    }
 }
 
 /// core.lazy_mesh.weld (Mesh.bulk_weld on an empty mesh): ``pos`` (N,3)
 /// float32 points, ``scale`` the weld cell (10**decimals), ``tol2`` the
 /// probe's squared distance. Returns ``(vertex positions (V,3) float32,
 /// point → vertex (N,), the point each vertex was made at (V,))``.
-#[pyfunction]
+#[pyfunction(signature = (pos, scale, tol2, *, sequential=false))]
 fn weld_points<'py>(
     py: Python<'py>,
     pos: PyReadonlyArray2<'_, f32>,
     scale: f64,
     tol2: f64,
+    sequential: bool,
 ) -> PyResult<(Bound<'py, PyArray2<f32>>, Bound<'py, PyArray1<i64>>,
                Bound<'py, PyArray1<i64>>)> {
     let p = pos.as_array();
     let (flat, ids, origin) = py.detach(|| {
         let pts: Vec<[f32; 3]> = (0..p.shape()[0]).map(|i| [p[[i, 0]], p[[i, 1]], p[[i, 2]]]).collect();
-        let (vpos, ids, origin) = weld::weld(&pts, scale, tol2);
+        let (vpos, ids, origin) = weld::weld(&pts, scale, tol2, sequential);
         let flat: Vec<f32> = vpos.iter().flatten().copied().collect();
         (flat, ids, origin)
     });
@@ -2041,10 +2632,16 @@ fn visible_parts<'py>(
     Ok((arr, PyArray1::from_vec(py, ring_out), PyArray1::from_vec(py, face_out)))
 }
 
-/// `core.triangulate.earcut` (see `earcut.rs`): `points` (N, 2), the outer
-/// ring then each hole's points, `holes` where each hole starts; the
-/// triangles as an (M, 3) array of indices into `points`, the same ones
-/// the Python port gives, in the same order.
+fn check_hole_indices(n: usize, holes: &[usize]) -> PyResult<()> {
+    if holes.last().is_some_and(|&last| last >= n)
+        || holes.windows(2).any(|w| w[0] >= w[1])
+    {
+        return Err(pyo3::exceptions::PyValueError::new_err("expected increasing hole offsets inside the point array"));
+    }
+    Ok(())
+}
+
+/// Ordered Earcut triangles for NumPy callers, including strided input.
 #[pyfunction]
 #[pyo3(name = "earcut", signature = (points, holes=Vec::new()))]
 fn earcut_indices<'py>(
@@ -2052,15 +2649,29 @@ fn earcut_indices<'py>(
     points: PyReadonlyArray2<'py, f64>,
     holes: Vec<usize>,
 ) -> PyResult<Bound<'py, PyArray2<i64>>> {
+    use numpy::PyArrayMethods;
     let p = points.as_array();
-    let pts: Vec<[f64; 2]> = (0..p.shape()[0]).map(|k| [p[[k, 0]], p[[k, 1]]]).collect();
-    let tris = py.detach(|| earcut::earcut(&pts, &holes));
-    let rows: Vec<Vec<i64>> = tris.iter().map(|t| vec![t[0] as i64, t[1] as i64, t[2] as i64]).collect();
-    if rows.is_empty() {
-        Ok(PyArray2::zeros(py, [0, 3], false))
-    } else {
-        Ok(PyArray2::from_vec2(py, &rows)?)
+    if p.shape()[1] != 2 {
+        return Err(pyo3::exceptions::PyValueError::new_err("expected (N, 2) earcut points"));
     }
+    check_hole_indices(p.shape()[0], &holes)?;
+    let pts: Vec<_> = (0..p.shape()[0]).map(|k| (p[[k, 0]], p[[k, 1]])).collect();
+    let tris = py.detach(|| earcut::earcut(&pts, &holes));
+    let n = tris.len();
+    let flat = tris.into_iter().flatten().map(|i| i as i64).collect();
+    Ok(PyArray1::from_vec(py, flat).reshape([n, 3])?)
+}
+
+/// Ordered tuple rows for Python modelers and section loops.
+#[pyfunction]
+fn earcut_rows(
+    py: Python<'_>, points: Vec<[f64; 2]>, holes: Vec<usize>,
+) -> PyResult<Vec<(usize, usize, usize)>> {
+    check_hole_indices(points.len(), &holes)?;
+    Ok(py.detach(move || {
+        let pts: Vec<_> = points.into_iter().map(|[x, y]| (x, y)).collect();
+        earcut::earcut(&pts, &holes).into_iter().map(|[a, b, c]| (a, b, c)).collect()
+    }))
 }
 
 /// The geometry of every face of a view (see `facesview.rs`), for
@@ -2143,48 +2754,50 @@ fn faces_view<'py>(
     let out = py.detach(|| facesview::faces_view(&faces, &mats, &camera, sec.as_ref()));
     let mut kept = vec![0i8; n];
     let mut back = vec![false; n];
-    let mut normal = vec![vec![0.0f64; 3]; n];
-    let mut near = vec![vec![f64::NAN; 3]; n];
+    let mut normal = vec![[0.0f64; 3]; n];
+    let mut near = vec![[f64::NAN; 3]; n];
     let mut depth = vec![f64::NAN; n];
-    let mut wc: Vec<Vec<f64>> = Vec::new();
+    let mut wc = Vec::with_capacity(c.nrows());
     let mut wro: Vec<i64> = vec![0];
     let mut wfo: Vec<i64> = vec![0];
-    let mut pc: Vec<Vec<f64>> = Vec::new();
-    let mut pd: Vec<f64> = Vec::new();
+    let mut pc = Vec::with_capacity(c.nrows());
+    let mut pd = Vec::with_capacity(c.nrows());
     let mut pro: Vec<i64> = vec![0];
     let mut pfo: Vec<i64> = vec![0];
     for (i, f) in out.iter().enumerate() {
         if let Some(f) = f {
             kept[i] = if f.drawn.is_empty() { 1 } else { 2 };
             back[i] = f.back;
-            normal[i] = f.normal.to_vec();
-            near[i] = f.near.to_vec();
+            normal[i] = f.normal;
+            near[i] = f.near;
             depth[i] = f.depth;
             for r in &f.world {
-                for p in r {
-                    wc.push(p.to_vec());
-                }
+                wc.extend_from_slice(r);
                 wro.push(wc.len() as i64);
             }
             for (r, d) in f.drawn.iter().zip(&f.depths) {
-                for (p, &z) in r.iter().zip(d) {
-                    pc.push(p.to_vec());
-                    pd.push(z);
-                }
+                pc.extend_from_slice(r);
+                pd.extend_from_slice(d);
                 pro.push(pc.len() as i64);
             }
         }
         wfo.push(wro.len() as i64 - 1);
         pfo.push(pro.len() as i64 - 1);
     }
-    let arr2 = |py: Python<'py>, v: &Vec<Vec<f64>>, w: usize| -> PyResult<Bound<'py, PyArray2<f64>>> {
-        if v.is_empty() { Ok(PyArray2::zeros(py, [0, w], false)) } else { Ok(PyArray2::from_vec2(py, v)?) }
-    };
+    // Transfer the packed rows to NumPy without allocating a Vec per
+    // vertex and then copying every coordinate again in from_vec2.
+    use numpy::PyArrayMethods;
+    let nw = wc.len();
+    let np = pc.len();
     Ok((
-        PyArray1::from_vec(py, kept), PyArray1::from_vec(py, back), arr2(py, &normal, 3)?,
-        arr2(py, &near, 3)?, PyArray1::from_vec(py, depth),
-        arr2(py, &wc, 3)?, PyArray1::from_vec(py, wro), PyArray1::from_vec(py, wfo),
-        arr2(py, &pc, 2)?, PyArray1::from_vec(py, pd), PyArray1::from_vec(py, pro), PyArray1::from_vec(py, pfo),
+        PyArray1::from_vec(py, kept), PyArray1::from_vec(py, back),
+        PyArray1::from_vec(py, normal.into_flattened()).reshape([n, 3])?,
+        PyArray1::from_vec(py, near.into_flattened()).reshape([n, 3])?,
+        PyArray1::from_vec(py, depth),
+        PyArray1::from_vec(py, wc.into_flattened()).reshape([nw, 3])?,
+        PyArray1::from_vec(py, wro), PyArray1::from_vec(py, wfo),
+        PyArray1::from_vec(py, pc.into_flattened()).reshape([np, 2])?,
+        PyArray1::from_vec(py, pd), PyArray1::from_vec(py, pro), PyArray1::from_vec(py, pfo),
     ))
 }
 

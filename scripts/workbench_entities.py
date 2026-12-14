@@ -46,7 +46,7 @@ def command(doc, args):
         if type(count) is not int or not curve.minimum <= count <= MAX_SEGMENTS:
             raise ValueError(f"Choose between {curve.minimum} and {MAX_SEGMENTS} segments.")
         if count != curve.segments:
-            doc._execute(ResegmentCurveCommand(targets[0], count))
+            doc._execute(ResegmentCurveCommand(targets[0], count, _validated=(doc.scene.mesh, curve)))
     elif op == "edge_soften":
         soft = args.get("soft")
         if type(soft) is not bool:

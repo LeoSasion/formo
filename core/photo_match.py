@@ -35,6 +35,8 @@ import math
 import struct
 from dataclasses import dataclass, field
 
+from core._native import native
+
 
 # ---- Small vector helpers (3-tuples) ----------------------------------------
 def _sub(a, b):
@@ -411,6 +413,10 @@ def solve(pm: PhotoMatch, fixed_focal: float | None = None) -> Solution:
     lines give none. ``fixed_focal`` (image units) imposes the focal length
     instead of reading it from the two vanishing points — the photo's own,
     from its EXIF."""
+    return _solve(pm, fixed_focal, snap=False)
+
+
+def _solve(pm, fixed_focal, *, snap):
     to_img = pm.to_image
     xl = [(to_img(a), to_img(b)) for a, b in pm.x_lines]
     yl = [(to_img(a), to_img(b)) for a, b in pm.y_lines]
@@ -444,63 +450,42 @@ def solve(pm: PhotoMatch, fixed_focal: float | None = None) -> Solution:
                 "angle in this photo: their vanishing points must lie on "
                 "either side of the centre, far enough apart.")
         f = math.sqrt(f2)
-    dx = _norm((vx[0], vx[1], -f))
-    dy = _norm((vy[0], vy[1], -f))
-    if dx is None or dy is None:
-        raise CalibrationError("focal", "No camera fits these lines.")
-    # With a fixed focal length the two rays need not be quite square:
-    # keep red and square green to it.
-    dy = _norm(_sub(dy, _mul(dx, _dot(dx, dy))))
-    if dy is None:
-        raise CalibrationError("same_point", "No camera fits these lines.")
-    dz = _cross(dx, dy)
-    flipped = False
-    if dz[1] < 0.0:
-        # Blue must point up in the picture: the green axis goes the other
-        # way, toward the camera from the origin.
-        dy = _mul(dy, -1.0)
-        dz = _mul(dz, -1.0)
-        flipped = True
-    # dx, dy, dz: the world axes in camera coordinates — the columns of
-    # the world → camera rotation. Its rows are the camera's axes in world
-    # coordinates.
-    right = (dx[0], dy[0], dz[0])
-    up = (dx[1], dy[1], dz[1])
-    back = (dx[2], dy[2], dz[2])
-    # Where the camera stands: the origin lies along the ray through its
-    # handle, at the depth that makes the blue length come out right.
-    ox, oy = to_img(pm.origin)
-    sx, sy = to_img(pm.scale_point)
-    r_o = (ox, oy, -f)
-    r_s = (sx, sy, -f)
-    a = _cross(r_o, r_s)
-    b = _cross(dz, r_s)
-    aa = _dot(a, a)
-    if aa < 1e-18:
+    try:
+        frame = native.photo_frame(vx, vy, f)
+    except ValueError as exc:
+        raise CalibrationError(str(exc), "No camera fits these lines.") from None
+    origin = to_img(pm.origin)
+    handle = to_img(pm.scale_point)
+    solution = _place(pm, frame, f, vx, vy, origin, handle)
+    if snap:
+        # The snap changes only the blue scale handle. Both vanishing
+        # points, the axes and the focal length stay fixed.
+        _snap_image(pm, solution, origin, handle)
+        solution = _place(pm, frame, f, vx, vy, origin, to_img(pm.scale_point))
+    return solution
+
+
+def _place(pm, frame, f, vx, vy, origin, handle):
+    placement = frame.place(origin, handle, pm)
+    if placement is None:
         raise CalibrationError(
             "scale", "Drag the blue handle away from the origin, up the "
             "blue axis.")
-    # O = s·r_o, P = O + L·z must lie on the ray r_s: s·a + L·b = 0.
-    s = -float(pm.scale_length) * _dot(b, a) / aa
-    if not (s > 0.0 and math.isfinite(s)):
+    right, up, back, eye, flipped = placement
+    if eye is None:
         raise CalibrationError(
             "scale", "The blue handle must be above the origin, up the "
             "blue axis.")
-    o_cam = _mul(r_o, s)
-    # o_cam = R·(0 − eye) → eye = −Rᵀ·o_cam.
-    eye = (-(o_cam[0] * right[0] + o_cam[1] * up[0] + o_cam[2] * back[0]),
-           -(o_cam[0] * right[1] + o_cam[1] * up[1] + o_cam[2] * back[1]),
-           -(o_cam[0] * right[2] + o_cam[1] * up[2] + o_cam[2] * back[2]))
     return Solution(focal=f, right=right, up=up, back=back, eye=eye,
                     vp_x=vx, vp_y=vy, flipped_y=flipped)
 
 
-def solve_match(pm: PhotoMatch) -> Solution:
-    """:func:`solve` as the photo asks: with its EXIF focal length kept
-    when it says so and has one."""
+def solve_match(pm: PhotoMatch, *, snap: bool = False) -> Solution:
+    """Fit the requested focal length. Optionally place the scale on the blue axis."""
+    focal = None
     if pm.use_exif_focal and pm.exif_focal_35:
-        return solve(pm, focal_from_35mm(pm.exif_focal_35, pm.aspect))
-    return solve(pm)
+        focal = focal_from_35mm(pm.exif_focal_35, pm.aspect)
+    return _solve(pm, focal, snap=snap)
 
 
 def grid_segments(planes, spacing: float, count: int = 12) -> list:
@@ -556,8 +541,10 @@ def project_segment(sol: Solution, a, b, near: float = 1e-3):
 def snap_scale_to_axis(pm: PhotoMatch, sol: Solution) -> None:
     """Put the blue handle back ON the image of the blue axis (it drifts
     off it when the lines move), keeping its distance from the origin."""
-    o = pm.to_image(pm.origin)
-    s = pm.to_image(pm.scale_point)
+    _snap_image(pm, sol, pm.to_image(pm.origin), pm.to_image(pm.scale_point))
+
+
+def _snap_image(pm, sol, o, s):
     d = sol.axis_image_direction(o, (0.0, 0.0, 1.0))
     if d is None:
         return

@@ -46,20 +46,26 @@ class PointRows:
         return NotImplemented
 
 
-def flatten_rings(rings, size):
+def flatten_rings(rings, size, *, borrow=False):
     """Copy payload rings to weld input without expanding packed rows.
 
     Internal providers expose ``_coordinate_span() -> (array, range)``. The
     source is borrowed read-only and never mutated; reverse/strided ranges
     retain their exact order. Adjacent spans of one array are copied together.
     Ordinary list and QVector3D rings keep their existing interpretation.
-    Only the large-mesh route uses this function: small meshes still replay
-    scalar welding, whose vertex order can differ from bulk welding.
+    With borrow=True the ordered builder can read a single contiguous span
+    without allocating a new array. Its weld order still differs from bulk.
     """
-    import numpy as np
-    out = np.empty((size, 3), dtype=np.float32)
+    out = None
     offset = 0
     source = span = None
+
+    def buffer():
+        nonlocal out
+        if out is None:
+            import numpy as np
+            out = np.empty((size, 3), dtype=np.float32)
+        return out
 
     def copy_span():
         nonlocal offset
@@ -67,7 +73,7 @@ def flatten_rings(rings, size):
         # range.stop may be -1 for a reversed span: slice(None) is needed
         # because an ndarray interprets literal -1 relative to its end.
         stop = None if span.step < 0 and span.stop < 0 else span.stop
-        out[offset:offset + n] = source[span.start:stop:span.step]
+        buffer()[offset:offset + n] = source[span.start:stop:span.step]
         offset += n
 
     for ring in rings:
@@ -90,8 +96,11 @@ def flatten_rings(rings, size):
             n = len(ring)
             if hasattr(ring[0], "x"):
                 ring = [p.toTuple() for p in ring]
-            out[offset:offset + n] = ring
+            buffer()[offset:offset + n] = ring
             offset += n
     if source is not None:
+        if (borrow and out is None and span.step == 1 and source.dtype == "f4"
+                and source.flags.c_contiguous and source.flags.aligned):
+            return source[span.start:span.stop]
         copy_span()
-    return out
+    return buffer()

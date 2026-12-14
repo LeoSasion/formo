@@ -1,0 +1,18 @@
+输入	计时步骤数	另采帧数	字节一致帧数	差异帧索引从0起及变动字段
+smallv3-10000	1	2	2	
+sharedv3-10000	1	2	2	
+largev3-10000	1	2	2	
+binaryv3-10000	1	2	2	
+binaryedit-10000	1	4	4	
+multilevelv3-5000	1	2	2	
+wallsv3-64	1	2	2	
+grid-32	12	14	14	
+grid-64	12	14	12	6 mesh, 8 mesh
+history-64	4	6	6	
+targetcold-64	1	5	3	3 selected/selection, 4 selected/selection
+targets-64	1	4	2	2 selected/selection, 3 selected/selection
+small-10000	1	1	1	
+shared-10000	1	1	1	
+largeedit-10000	1	4	4	
+line-32	1	4	4	
+line-64	1	4	4	

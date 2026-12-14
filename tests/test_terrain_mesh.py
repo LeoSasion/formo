@@ -607,3 +607,46 @@ def test_stamp_hint_follows_its_three_steps():
     assert phase_of("terrain_stamp", tool) == "ground"
     tool.start_point = QVector3D(14, 10, 0)
     assert phase_of("terrain_stamp", tool) == "height"
+
+
+def test_terrain_reads_each_reference_once_but_welds_every_corner():
+    import numpy as np
+    from core.mesh import Mesh
+
+    class Points(list):
+        def __getitem__(self, k):
+            reads.append(k)
+            return super().__getitem__(k)
+
+    # B probes A, C later occupies B's original cell. B must still be
+    # looked up again in that cell when the next triangle references it.
+    a, b, c = [QVector3D(x, y, 0.) for x, y in
+               ((.000049, .000049), (.000051, .000049), (.000149, -.000049))]
+    pts = [a, b, c, QVector3D(0., 1., 0.), QVector3D(2., 0., 1.), None]
+    indices = [(0, 3, 1), (2, 3, 4), (1, -2, 3), (4, 1, 0)]
+    rows = np.array([pts[i].toTuple() for tri in indices for i in tri], np.float64)
+    expected = Mesh()
+    expected.add_faces_bulk(rows, np.full(len(indices), 3), np.ones(len(indices), dtype=np.int64))
+    reads = []
+    mesh = terrain_mesh(Points(pts), indices)
+    assert reads == [0, 3, 1, 2, 4, -2]
+
+    def geometry(m):
+        ids = {v: i for i, v in enumerate(m.vertices)}
+        return ([v.position.toTuple() for v in m.vertices],
+                [(key, ids[v]) for key, v in m._registry.items()],
+                [(ids[e.v0], ids[e.v1]) for e in m.edges],
+                [[ids[v] for v in f.loop] for f in m.faces])
+
+    assert geometry(mesh) == geometry(expected)
+    assert all(e.soft == (len(e.faces) >= 2) for e in mesh.edges)
+
+
+def test_terrain_accepts_extension_points_with_only_xyz_accessors():
+    def point(x, y):
+        return SimpleNamespace(x=lambda: x, y=lambda: y, z=lambda: 3.)
+
+    pts = [point(0., 0.), point(2., 0.), point(0., 2.)]
+    m = terrain_mesh(pts, [(0, 1, 2)])
+    assert [v.position.toTuple() for v in m.faces[0].loop] == [
+        (0., 0., 3.), (2., 0., 3.), (0., 2., 3.)]

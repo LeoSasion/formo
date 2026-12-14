@@ -43,27 +43,16 @@ def weld(pos: np.ndarray, sequential: bool = False):
     mesh, as positions instead of vertices (same order: the vertex list).
     ``sequential``: in the order :meth:`Mesh.vertex` called point by point
     makes them instead — the same vertices, each where its point comes."""
-    vpos, ids, origin = _weld(pos)
-    if sequential and len(vpos):
-        order = np.argsort(origin, kind="stable")
-        rank = np.empty_like(order)
-        rank[order] = np.arange(len(order))
-        vpos, ids = vpos[order], rank[ids]
-    return vpos, ids
-
-
-def _weld(pos: np.ndarray):
-    """``(vpos, point_ids, origin)`` — the weld, and the input point each
-    vertex was made at."""
     from core._native import require
 
     pos = np.ascontiguousarray(pos, dtype=np.float32)
+    sequential = bool(sequential)
     if not len(pos):
-        return (np.zeros((0, 3)), np.empty(0, dtype=np.int64),
-                np.empty(0, dtype=np.int64))
-    vpos, ids, origin = require().weld_points(
-        pos, _mesh._KEY_SCALE, (10.0 ** -_mesh._KEY_DECIMALS) ** 2)
-    return vpos.astype(np.float64), ids, origin
+        return np.zeros((0, 3)), np.empty(0, dtype=np.int64)
+    vpos, ids, _ = require().weld_points(
+        pos, _mesh._KEY_SCALE, (10.0 ** -_mesh._KEY_DECIMALS) ** 2,
+        sequential=sequential)
+    return vpos.astype(np.float64), ids
 
 
 def plan(pos, edges, flags, curves, layers, layer_names, rings, sizes,
@@ -113,8 +102,12 @@ def plan_of(mesh) -> Plan | None:
     return hit
 
 
-def drawing_source(mesh):
-    """A deferred mesh's exact drawable topology and face attribute rows."""
+def drawing_plan(mesh) -> Plan | None:
+    """Return topology only within the editable builder's weld range.
+
+    A cached plan from another reader is not proof that the source passed
+    this check. NumPy and Rust can quantize out-of-range points differently.
+    """
     if type(mesh) is not _mesh.DeferredMesh:
         return None
     source = mesh.__dict__.get("_deferred_source")
@@ -126,9 +119,15 @@ def drawing_source(mesh):
     limit = 2**63 / _mesh._KEY_SCALE
     if not np.isfinite(extent) or extent >= np.nextafter(np.float32(limit), np.float32(0)):
         return None
-    topology = plan_of(mesh)
+    return plan_of(mesh)
+
+
+def drawing_source(mesh):
+    """A deferred mesh's exact drawable topology and face attribute rows."""
+    topology = drawing_plan(mesh)
     if topology is None:
         return None
+    source = mesh.__dict__["_deferred_source"]
     table = source["meta"].get("face_attrs") or []
     empty = {}
     return topology, [table[i] if i >= 0 else empty for i in source["face_attr"].tolist()]

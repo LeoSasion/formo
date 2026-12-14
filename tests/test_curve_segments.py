@@ -246,3 +246,176 @@ def test_a_small_circle_far_from_the_origin_is_still_read(offset, r):
     mesh.tag_curve(pts, closed=True)
     shape = read_curve(mesh, _curve_edge(mesh))
     assert shape is not None and shape.radius == pytest.approx(r, rel=1e-2)
+
+
+def test_regular_arc_asks_about_each_adjacent_face_once(monkeypatch):
+    from core.mesh import Face, Mesh
+
+    mesh = Mesh()
+    cap, points = _arc_with_chord(mesh, n=128)
+    extra = mesh.add_face([points[24], points[25], points[25] + V(0, 0, 1)])
+    assert extra is not None
+    old = Face.normal
+    seen = []
+
+    def trace(face):
+        seen.append(face)
+        return old(face)
+
+    monkeypatch.setattr(Face, "normal", trace)
+    curve = read_curve(mesh, _curve_edge(mesh))
+    assert curve is not None and not curve.flat
+    assert seen.count(cap) == 1 and seen.count(extra) == 1
+    mesh.remove_face(extra)
+    seen.clear()
+    assert read_curve(mesh, _curve_edge(mesh)).flat
+    assert seen == [cap]
+
+
+def test_center_and_editability_have_independent_consumers(monkeypatch):
+    from core.curve_segments import curve_center
+    from core.mesh import Face, Mesh
+
+    mesh = Mesh()
+    cap, points = _arc_with_chord(mesh, n=32)
+    mesh.add_face([points[1], points[2], points[2]+V(0, 0, 1)])
+    edge = _curve_edge(mesh)
+    expected = read_curve(mesh, edge)
+    assert not expected.flat
+    monkeypatch.setattr(Face, "normal", lambda *args: pytest.fail("edit check while snapping"))
+    assert curve_center(mesh, edge) == expected.center
+    cap.loop[3].position.setZ(1.)
+    assert curve_center(mesh, edge) is None
+
+
+def test_chord_spread_compares_the_closing_segment_only_on_closed_curves():
+    from core._native import native, qt_hypot
+
+    pts = [(1., 0., 0.), (0., 1., 0.), (-1., 0., 0.)]
+    center = (-1., 0., 0.)
+    axis = (0., 0., 1.)
+    cutoff = (2. - V(1, 1, 0).length()) / 2.
+    for mode in (qt_hypot(), None):
+        def check(points, tol, closed):
+            return native.regular_curve(points, center, axis, 1., tol, closed,
+                                        mode, qt_vector=V)
+        assert check(pts, 0., False)
+        assert not check(pts, 0., True)
+        assert check(pts, cutoff, True)
+        assert not check(pts, math.nextafter(cutoff, 0.), True)
+        assert not check(pts[:2] + [(0., 0., 1.)], .3, False)
+        with pytest.raises(ValueError, match="at least three points"):
+            check(pts[:2], 0., True)
+
+
+def test_resegment_only_compacts_the_curve_once_and_keeps_bystanders(monkeypatch):
+    from core.history import History
+    from core.scene import Scene
+
+    scene = Scene()
+    mesh = scene.mesh
+    original = mesh.edges
+    history = History(scene)
+    outside = [mesh.add_edge(V(i, 5, 0), V(i + 1, 5, 0)) for i in range(256)]
+    face, _points = _arc_with_chord(mesh, n=128)
+    edge = _curve_edge(mesh)
+    face.attrs = {"mat": "copper", "hidden": True}
+    edge.material = {"mat": "polished"}
+    outside.extend(e for e in mesh.edges[len(outside):] if e.curve is None)
+    outside.append(mesh.add_edge(V(4, 6, 0), V(4, 7, 0)))
+    before = mesh.capture_state()
+    batches = []
+    compact = mesh.compact_detached_edges
+
+    def trace(edges):
+        batches.append(set(edges))
+        return compact(edges)
+
+    monkeypatch.setattr(mesh, "compact_detached_edges", trace)
+    assert history.execute(ResegmentCurveCommand(edge, 42))
+    assert mesh.edges is original and mesh.edges[:len(outside)] == outside
+    assert batches == [{e for e in before["edges"] if e.curve is not None}]
+    assert mesh.faces[0].attrs == face.attrs
+    assert all(e.material == edge.material for e in scene.selection)
+    after = mesh.capture_state()
+    history.undo()
+    assert before == mesh.capture_state()
+    history.redo()
+    assert after == mesh.capture_state() and len(batches) == 1
+
+
+def test_segment_history_uses_transaction_input_and_rolls_back_failure(monkeypatch):
+    from core.history import History
+    from core.scene import Scene
+
+    scene = Scene()
+    mesh = scene.mesh
+    history = History(scene)
+    _arc_with_chord(mesh, n=8)
+    edge = _curve_edge(mesh)
+    capture = mesh.capture_state
+    before = capture()
+    calls = []
+
+    def counted():
+        calls.append(capture())
+        return calls[-1]
+
+    monkeypatch.setattr(mesh, "capture_state", counted)
+    cmd = ResegmentCurveCommand(edge, 19)
+    assert history.execute(cmd)
+    assert len(calls) == 2
+    assert cmd._inner.before is calls[0] and cmd._inner.after is calls[1]
+    history.undo()
+    assert capture() == before
+
+    def reject(*_args, **_kwargs):
+        raise ValueError("failed to rebuild")
+
+    monkeypatch.setattr(mesh, "add_face", reject)
+    assert not history.execute(ResegmentCurveCommand(edge, 20))
+    assert "failed to rebuild" in history.last_error
+    assert capture() == before and history.redo_stack == [cmd]
+    history.redo()
+    assert capture() == calls[1]
+
+
+def test_workbench_uses_matching_curve_once_and_rechecks_delayed_commands(monkeypatch):
+    from core import curve_segments
+    from scripts import workbench_entities as entities
+    from scripts.formo_workbench import Document
+
+    doc = Document()
+    try:
+        mesh = doc.scene.mesh
+        _arc_with_chord(mesh, n=16)
+        doc.snapshot("test")
+        edges = [e for e in mesh.edges if e.curve is not None]
+        targets = edges[5:] + edges[:5]
+        before = mesh.capture_state()
+        calls = []
+
+        def record(m, seed):
+            calls.append(seed)
+            return read_curve(m, seed)
+
+        monkeypatch.setattr(entities, "read_curve", record)
+        monkeypatch.setattr(curve_segments, "read_curve", record)
+        doc.command(dict(op="curve_segments", ids=[doc.edge_ids[e] for e in targets], count=19))
+        assert calls == [targets[0]]
+        assert len(doc.scene.selection) == 19
+        after = mesh.capture_state()
+        doc.command(dict(op="undo"))
+        assert before == mesh.capture_state() and doc.scene.selection == set(edges)
+        doc.command(dict(op="redo"))
+        assert after == mesh.capture_state() and len(calls) == 1
+        doc.command(dict(op="undo"))
+        edge = edges[0]
+        checked = read_curve(mesh, edge)
+        delayed = ResegmentCurveCommand(edge, 24, _validated=(mesh, checked))
+        mesh.add_edge(V(0, 10, 0), V(1, 10, 0))
+        assert doc.history.execute(delayed)
+        assert calls == [targets[0], edge]
+        assert len(doc.scene.selection) == 24
+    finally:
+        doc.close()

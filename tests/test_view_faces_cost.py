@@ -17,16 +17,8 @@ import pytest
 
 pytest.importorskip("manifold3d")
 
-from core import _native                                # noqa: E402
-from core import vista_caras as VC                      # noqa: E402
 from core.vista_caras import FaceFill                   # noqa: E402
-
-
-@pytest.fixture(autouse=True)
-def python_pass(monkeypatch):
-    """These count the Python pass's own steps (its grid, its unions): the
-    Rust engine, which has its own, stays out of them."""
-    monkeypatch.setattr(_native, "native", None)
+from tests import vista_reference as VC                 # noqa: E402
 
 
 def _brute(lo, hi, opaque, i):
@@ -161,12 +153,12 @@ def test_faces_the_roof_hides_are_dropped_as_the_full_union_drops_them(
         return real(visible, covers)
 
     monkeypatch.setattr(VC, "_take_away", counted)
-    fast = VC._visible_parts([FaceFill(**vars(f)) for f in base])
+    fast = VC._visible_parts_py([FaceFill(**vars(f)) for f in base])
     shortcut = len(unions)
     unions.clear()
     monkeypatch.setattr(VC, "_hidden_by_the_biggest",
                         lambda *a, **k: False)
-    plain = VC._visible_parts([FaceFill(**vars(f)) for f in base])
+    plain = VC._visible_parts_py([FaceFill(**vars(f)) for f in base])
     assert _canon(fast) == _canon(plain)
     # About half the tiles are under the roof: they never reach the union.
     assert shortcut < 0.75 * len(unions)
@@ -219,7 +211,7 @@ def test_the_visible_parts_cover_what_they_covered(monkeypatch):
     per face, no roof shortcut): the same faces, the same area."""
     rng = np.random.default_rng(33)
     base = _scene(rng, 400)
-    fast = VC._visible_parts([FaceFill(**vars(f)) for f in base])
+    fast = VC._visible_parts_py([FaceFill(**vars(f)) for f in base])
 
     class Everything(VC._OverlapGrid):
         def overlapping(self, i):
@@ -229,7 +221,7 @@ def test_the_visible_parts_cover_what_they_covered(monkeypatch):
     monkeypatch.setattr(VC, "_hidden_by_the_biggest",
                         lambda *a, **k: False)
     monkeypatch.setattr(VC, "_COVER_BATCH", 10 ** 9)
-    plain = VC._visible_parts([FaceFill(**vars(f)) for f in base])
+    plain = VC._visible_parts_py([FaceFill(**vars(f)) for f in base])
     assert [f.depth for f in fast] == [f.depth for f in plain]
     assert abs(_area(fast) - _area(plain)) < 1e-9
     assert len(fast) > 50

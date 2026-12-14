@@ -170,8 +170,17 @@ def terrain_mesh(vertices, triangles):
     mesh = Mesh()
     if not triangles:
         return mesh
-    pos = np.array([(vertices[k].x(), vertices[k].y(), vertices[k].z())
-                    for tri in triangles for k in tri], dtype=np.float64)
+    # Read each referenced survey point once. Expand the original *corner*
+    # stream before welding: a neighbour probe can leave a cell unclaimed,
+    # and a later corner in that cell can affect a repeated use of the point.
+    from operator import index
+    slots = {}
+    rows = np.fromiter((slots.setdefault(index(k), len(slots))
+                        for tri in triangles for k in tri), dtype=np.intp)
+    unique = (vertices[k] for k in slots)
+    points = np.asarray([p.toTuple() if type(p) is QVector3D else (p.x(), p.y(), p.z())
+                         for p in unique], dtype=np.float32)
+    pos = points.reshape(-1, 3)[rows]
     count = len(triangles)
     mesh.add_faces_bulk(pos, np.full(count, 3, dtype=np.int64),
                         np.ones(count, dtype=np.int64))
@@ -193,9 +202,10 @@ def falloff(distance: float, radius: float) -> float:
     """The share of the push a point ``distance`` from the centre takes: 1 at
     the centre, 0 at ``radius`` and beyond, a cosine in between — level at
     both ends, so the mound neither peaks nor leaves a step at its rim."""
+    from core._native import native
     if radius <= 0.0 or distance >= radius:
         return 0.0
-    return 0.5 * (1.0 + math.cos(math.pi * max(distance, 0.0) / radius))
+    return native.terrain_weight(math.pi * max(distance, 0.0) / radius)
 
 
 def _world(xform, p: QVector3D) -> QVector3D:
@@ -220,18 +230,24 @@ def deform_offsets(mesh, center: QVector3D, radius: float, height: float,
         inv, ok = xform.inverted()
         if not ok:
             return out
-    cx, cy = center.x(), center.y()
+    from core._native import native
+    vertices = mesh.vertices
+    if not vertices:
+        return out
     r2 = radius * radius
-    for v in mesh.vertices:
-        w = _world(xform, v.position)
-        d2 = (w.x() - cx) ** 2 + (w.y() - cy) ** 2
-        if d2 >= r2:
-            continue
-        rise = falloff(math.sqrt(d2), radius) * height
-        if abs(rise) < 1e-9:
-            continue
+    if type(r2) is int:
+        # Preserve a float < integer comparison when an API caller supplied
+        # a radius larger than the exact integer range of a double.
+        try:
+            bound = float(r2)
+        except OverflowError:
+            bound = math.inf
+        r2 = math.nextafter(bound, math.inf) if bound < r2 else bound
+    points = ([v.position.toTuple() for v in vertices] if xform is None
+              else [xform.map(v.position).toTuple() for v in vertices])
+    for i, rise in native.terrain_lifts(points, center.toTuple(), radius, r2, height):
         up = QVector3D(0.0, 0.0, rise)
-        out[v] = inv.mapVector(up) if inv is not None else up
+        out[vertices[i]] = inv.mapVector(up) if inv is not None else up
     return out
 
 
@@ -264,8 +280,7 @@ def deform_mesh(mesh, center, radius, height, xform=None) -> int:
     from core.topology import fold_nonplanar_faces
 
     offsets = deform_offsets(mesh, center, radius, height, xform)
-    for v, off in offsets.items():
-        mesh.place_vertex(v, v.position + off)
+    mesh.move_vertices(list(offsets), offsets=offsets)
     if offsets and any(len(f.loop) > 3 or f.hole_loops for f in mesh.faces):
         fold_nonplanar_faces(mesh, moved={_key(v.position) for v in offsets})
     return len(offsets)
@@ -296,61 +311,35 @@ def _bbox_xy(points):
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def _along(a: QVector3D, b: QVector3D, x: float, y: float):
-    """``(t, distance)`` of plan point ``(x, y)`` from segment a→b: where
-    along it the nearest point lies (``t``, unclamped) and how far, in
-    plan, from the segment itself."""
-    dx, dy = b.x() - a.x(), b.y() - a.y()
-    l2 = dx * dx + dy * dy
-    if l2 < 1e-24:
-        return 0.0, math.hypot(x - a.x(), y - a.y())
-    t = ((x - a.x()) * dx + (y - a.y()) * dy) / l2
-    tc = max(0.0, min(1.0, t))
-    return t, math.hypot(x - (a.x() + dx * tc), y - (a.y() + dy * tc))
-
-
-def _cross(ax, ay, bx, by, p: QVector3D, q: QVector3D):
-    """``(t, s)`` where plan segments A→B and p→q cross (``t`` along A→B,
-    ``s`` along p→q), or ``None`` when they are parallel or miss."""
-    rx, ry = bx - ax, by - ay
-    sx, sy = q.x() - p.x(), q.y() - p.y()
-    den = rx * sy - ry * sx
-    if abs(den) < 1e-14:
-        return None
-    qx, qy = p.x() - ax, p.y() - ay
-    t = (qx * sy - qy * sx) / den
-    s = (qx * ry - qy * rx) / den
-    if t < 0.0 or t > 1.0 or s < 0.0 or s > 1.0:
-        return None
-    return t, s
-
-
 class _Ground:
     """The upward faces of a mesh within a plan rectangle, as triangles in a
     bucket index, and the splits that cut lines into them. Faces with more
     corners are triangulated first (inner edges soft): a cut works on
     triangles."""
 
-    def __init__(self, mesh, rect, margin: float) -> None:
+    def __init__(self, mesh, rect, margin: float, *, index=True) -> None:
         from collections import defaultdict
         self.mesh = mesh
         x0, y0, x1, y1 = rect
         x0, y0, x1, y1 = x0 - margin, y0 - margin, x1 + margin, y1 + margin
         self.faces = set()
-        self.buckets = defaultdict(set)
-        candidates = []
-        for f in list(mesh.faces):
-            if f.normal().z() <= UPWARD:
-                continue
-            fx0, fy0, fx1, fy1 = self._fbox(f)
-            if fx1 < x0 or fx0 > x1 or fy1 < y0 or fy0 > y1:
-                continue
-            candidates.append(f)
+        self.buckets = defaultdict(set) if index else None
+        from core._native import native, qt_hypot
+
+        faces = list(mesh.faces)
+        loops = []
+        for f in faces:
+            if not f.loop:
+                self._fbox(f)  # Preserve the original min() error for a malformed face.
+            loops.append([v.position.toTuple() for v in f.loop])
+        hits = native.terrain_faces(loops, (x0, y0, x1, y1), UPWARD,
+                                    qt_hypot(calibrate=False), qt_vector=QVector3D)
         area = max((x1 - x0) * (y1 - y0), 1e-6)
-        self.size = max(math.sqrt(area / max(len(candidates), 1)) * 1.5, 0.05)
-        for f in candidates:
-            self._add(f)
-        for f in candidates:
+        self.size = max(math.sqrt(area / max(len(hits), 1)) * 1.5, 0.05)
+        for i, box in hits:
+            self._add(faces[i], box)
+        for i, _ in hits:
+            f = faces[i]
             if len(f.loop) != 3 or f.hole_loops:
                 tris = f.triangulate()
                 if tris:
@@ -368,13 +357,17 @@ class _Ground:
                            int(math.floor(y1 / s)) + 1):
                 yield i, j
 
-    def _add(self, f) -> None:
+    def _add(self, f, box=None) -> None:
         self.faces.add(f)
-        for c in self._cells(*self._fbox(f)):
+        if self.buckets is None:
+            return
+        for c in self._cells(*(box if box is not None else self._fbox(f))):
             self.buckets[c].add(f)
 
     def _drop(self, f) -> None:
         self.faces.discard(f)
+        if self.buckets is None:
+            return
         for c in self._cells(*self._fbox(f)):
             self.buckets[c].discard(f)
 
@@ -396,7 +389,9 @@ class _Ground:
         points — in the same turn), carrying its paint; the edges the new
         faces add are soft. Returns the new faces."""
         mesh = self.mesh
-        before = {id(e) for e in mesh.edges}
+        # Removing a face leaves its boundary in place. add_face reuses
+        # existing edges and appends only the new spokes and diagonals.
+        before = len(mesh.edges)
         attrs = dict(old.attrs)
         indexed = old in self.faces
         if indexed:
@@ -410,12 +405,8 @@ class _Ground:
             out.append(f)
             if indexed:
                 self._add(f)
-        for f in out:
-            n = len(f.loop)
-            for k in range(n):
-                e = mesh.find_edge(f.loop[k], f.loop[(k + 1) % n])
-                if e is not None and id(e) not in before:
-                    e.soft = True
+        for e in mesh.edges[before:]:
+            e.soft = True
         return out
 
     def split_edge(self, e, t: float):
@@ -484,10 +475,14 @@ class _Ground:
         for v in loop:
             if math.hypot(v.position.x() - x, v.position.y() - y) < SNAP:
                 return v
-        for k in range(3):
-            u, v = loop[k], loop[(k + 1) % 3]
-            t, d = _along(u.position, v.position, x, y)
-            if d < SNAP and 0.0 < t < 1.0:
+        from core._native import native
+
+        coords = [v.position.toTuple() for v in loop]
+        sides = [(coords[k], coords[(k + 1) % 3]) for k in range(3)]
+        offsets = native.terrain_projections(sides, [(x, y)] * 3)
+        for k, (t, dx, dy) in enumerate(offsets):
+            if math.hypot(dx, dy) < SNAP and 0.0 < t < 1.0:
+                u, v = loop[k], loop[(k + 1) % 3]
                 e = self.mesh.find_edge(u, v)
                 if e is not None:
                     return self.split_edge(e, t if e.v0 is u else 1.0 - t)
@@ -507,36 +502,40 @@ class _Ground:
         self.insert_point(ax, ay)
         self.insert_point(bx, by)
         tiny = SNAP / length
-        crossings = []
+        from core._native import native
+
+        candidates = []
         seen = set()
         for f in self.near(ax, ay, bx, by):
             n = len(f.loop)
             for k in range(n):
                 e = self.mesh.find_edge(f.loop[k], f.loop[(k + 1) % n])
-                if e is None or id(e) in seen:
-                    continue
-                seen.add(id(e))
-                hit = _cross(ax, ay, bx, by, e.v0.position, e.v1.position)
-                if hit is None:
-                    continue
-                t, s = hit
-                elen = math.hypot(e.v1.position.x() - e.v0.position.x(),
-                                  e.v1.position.y() - e.v0.position.y())
-                es = SNAP / max(elen, 1e-12)
-                if tiny < t < 1.0 - tiny and es < s < 1.0 - es:
-                    crossings.append((t, e, s))
+                if e is not None and id(e) not in seen:
+                    seen.add(id(e))
+                    candidates.append(e)
+        hits = native.terrain_intersections(
+            (ax, ay, bx, by), [(e.a.toTuple(), e.b.toTuple()) for e in candidates])
+        crossings = []
+        for i, t, s in hits:
+            e = candidates[i]
+            elen = math.hypot(e.b.x() - e.a.x(), e.b.y() - e.a.y())
+            es = SNAP / max(elen, 1e-12)
+            if tiny < t < 1.0 - tiny and es < s < 1.0 - es:
+                crossings.append((t, e, s))
         for _t, e, s in sorted(crossings, key=lambda c: c[0]):
             if e in e.v0.edges:
                 self.split_edge(e, s)
         # The ground vertices now on the segment, in order along it.
         a = QVector3D(ax, ay, 0.0)
         b = QVector3D(bx, by, 0.0)
+        vertices = [v for f in self.near(ax, ay, bx, by) for v in f.loop]
+        offsets = native.terrain_projections(
+            [(a.toTuple(), b.toTuple())],
+            [(v.position.x(), v.position.y()) for v in vertices])
         on = {}
-        for f in self.near(ax, ay, bx, by):
-            for v in f.loop:
-                t, d = _along(a, b, v.position.x(), v.position.y())
-                if d < SNAP and -tiny <= t <= 1.0 + tiny:
-                    on[id(v)] = (t, v)
+        for v, (t, dx, dy) in zip(vertices, offsets):
+            if math.hypot(dx, dy) < SNAP and -tiny <= t <= 1.0 + tiny:
+                on[id(v)] = (t, v)
         chain = sorted(on.values(), key=lambda tv: tv[0])
         edges = []
         for (_t0, u), (_t1, v) in zip(chain, chain[1:]):
@@ -647,7 +646,10 @@ def stamp_platform(mesh, footprint, height: float, slope: float,
     scale = 1.0
     if xform is not None:
         scale = max(xform.mapVector(QVector3D(1.0, 0.0, 0.0)).length(), 1e-12)
-    ground = _Ground(mesh, _bbox_xy(flat), max(slope, 0.0) / scale + SNAP * 10)
+    # The slope pass takes all vertices in these faces. Only the earlier
+    # footprint cuts query neighbours by grid cell.
+    ground = _Ground(mesh, _bbox_xy(flat), max(slope, 0.0) / scale + SNAP * 10,
+                     index=False)
     verts = list(ground.vertices())
     if not verts:
         return 0
@@ -687,14 +689,33 @@ class _TerrainEdit(Command):
     def apply(self) -> int:  # pragma: no cover - overridden
         raise NotImplementedError
 
-    def do(self, scene) -> None:
+    @property
+    def uses_rollback_snapshot(self):
+        return (type(self) in (DeformTerrainCommand, DrapeCommand, StampCommand, SetHeightCommand)
+                and "do" not in vars(self))
+
+    def do(self, scene, *, _rollback_snapshot=None) -> None:
         if self._after is not None:              # redo
             self.mesh.restore_state(self._after)
             scene.version += 1
             return
-        self._before = self.mesh.capture_state()
-        self.result = self.apply()
-        self._after = self.mesh.capture_state()
+        shared = _rollback_snapshot is not None and self.mesh is scene.mesh
+        self._before = _rollback_snapshot if shared else self.mesh.capture_state()
+        try:
+            self.result = self.apply()
+            # A brush moves positions. A folded face is removed and replaced
+            # by new faces, so the ordered face identities detect any fold.
+            if (type(self) is DeformTerrainCommand and "apply" not in vars(self)
+                    and self.mesh.faces == self._before["faces"]):
+                self._after = self.mesh.capture_transform(self._before, painted=False)
+            else:
+                self._after = self.mesh.capture_state()
+        except Exception:
+            # An edit from outside a group targets another mesh. History's
+            # rollback snapshot only protects the active mesh.
+            if not shared:
+                self.mesh.restore_state(self._before)
+            raise
         scene.version += 1
 
     def undo(self, scene) -> None:

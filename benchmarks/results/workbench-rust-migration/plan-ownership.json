@@ -1,0 +1,70 @@
+{
+ "small-10000": [
+  {
+   "stage": "A",
+   "native": "3226cde6517cb649",
+   "fixture": "small-10000",
+   "input": "4f27fd7f506fa8ecfe9cb62bbc872ebf0f942aa925ebf3732c5f8dd094ee3f55",
+   "groups": 10000,
+   "retained": 0,
+   "meshes": 10000,
+   "positions": 10000,
+   "topologies": 1,
+   "arrays": 60000,
+   "logical_bytes": 1760000,
+   "writes": 6,
+   "plan_sha256": "98fada5fff3356f0888a1143e69c81f52050a3a4f1f0e1379ddf21227ee1411a",
+   "reply_sha256": "cee676b3b8955c81b5f19272764eca4cba5ecc46299dabe4bda1f3aa5a828ee1"
+  },
+  {
+   "stage": "N143k",
+   "native": "0dcb80c6754ee592",
+   "fixture": "small-10000",
+   "input": "4f27fd7f506fa8ecfe9cb62bbc872ebf0f942aa925ebf3732c5f8dd094ee3f55",
+   "groups": 10000,
+   "retained": 10000,
+   "meshes": 10000,
+   "positions": 10000,
+   "topologies": 1,
+   "arrays": 60000,
+   "logical_bytes": 1760000,
+   "writes": 6,
+   "plan_sha256": "98fada5fff3356f0888a1143e69c81f52050a3a4f1f0e1379ddf21227ee1411a",
+   "reply_sha256": "cee676b3b8955c81b5f19272764eca4cba5ecc46299dabe4bda1f3aa5a828ee1"
+  }
+ ],
+ "shared-10000": [
+  {
+   "stage": "A",
+   "native": "3226cde6517cb649",
+   "fixture": "shared-10000",
+   "input": "987c21b95da8d11d9a543bf93c2d869f43f352f8aa95a5e2a7a73a0e06f885f1",
+   "groups": 10000,
+   "retained": 0,
+   "meshes": 1,
+   "positions": 1,
+   "topologies": 1,
+   "arrays": 6,
+   "logical_bytes": 176,
+   "writes": 0,
+   "plan_sha256": "5bdbd80b4a236f1489b23b80081ea60df8b9c105c9f739fb0b4a0665e33e182c",
+   "reply_sha256": "489dcee76caabfbec805f1905ba2ffbdae3eadc9c202dc9fbee8b0a95655dedb"
+  },
+  {
+   "stage": "N143k",
+   "native": "0dcb80c6754ee592",
+   "fixture": "shared-10000",
+   "input": "987c21b95da8d11d9a543bf93c2d869f43f352f8aa95a5e2a7a73a0e06f885f1",
+   "groups": 10000,
+   "retained": 0,
+   "meshes": 1,
+   "positions": 1,
+   "topologies": 1,
+   "arrays": 6,
+   "logical_bytes": 176,
+   "writes": 0,
+   "plan_sha256": "5bdbd80b4a236f1489b23b80081ea60df8b9c105c9f739fb0b4a0665e33e182c",
+   "reply_sha256": "489dcee76caabfbec805f1905ba2ffbdae3eadc9c202dc9fbee8b0a95655dedb"
+  }
+ ]
+}

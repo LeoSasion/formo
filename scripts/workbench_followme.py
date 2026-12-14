@@ -5,7 +5,7 @@ from PySide6.QtGui import QVector3D
 from core.history import CommandRejected, SnapshotMutation
 from core.mesh import Edge, Face
 from core.sweep import (manual_path_extend, manual_path_start, order_path_edges,
-                        orient_closed_path, sweep_preview_faces, sweep_profile)
+                        orient_closed_path, sweep_preview_loops, sweep_profile)
 
 
 def _plan(doc, args):
@@ -64,10 +64,8 @@ def _plan(doc, args):
 
 def preview(doc, args):
     face, path, closed = _plan(doc, args)
-    faces = sweep_preview_faces(face, path, closed)
     return {"path": [p.toTuple() for p in path], "closed": closed,
-            "loops": [[p.toTuple() for p in loop] for f in faces
-                      for loop in [f.vertices, *(f.holes or [])]]}
+            "loops": sweep_preview_loops(face, path, closed)}
 
 
 def commit(doc, args):

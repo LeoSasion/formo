@@ -8,45 +8,102 @@ type Point = (f64, f64);
 type Segment = (Point, Point);
 type Point3 = (f32, f32, f32);
 
-// Qt returns a float dot product. Bound the error even if its compiler fuses
-// products and sums; at the predicate boundary the caller uses Qt itself.
-fn dot_with_error(a: Point3, b: Point3) -> (f64, f64) {
-    let x = f64::from(a.0) * f64::from(b.0);
-    let y = f64::from(a.1) * f64::from(b.1);
-    let z = f64::from(a.2) * f64::from(b.2);
-    let magnitude = x.abs() + y.abs() + z.abs();
-    let error = if magnitude.is_finite() && magnitude < f64::from(f32::MAX) {
-        magnitude * 1e-6 + 1e-37
-    } else {
-        f64::INFINITY
-    };
-    (x + y + z, error)
-}
+use crate::facegeom::dot_with_error;
 
 #[pyfunction]
 pub(crate) fn coplanar_face_rows(
     normals: Vec<Point3>, centers: Vec<Point3>, origin: Point3, normal: Point3,
     tol: f64,
 ) -> PyResult<Vec<(usize, i8)>> {
-    if normals.len() != centers.len() {
-        return Err(PyValueError::new_err("normal and centroid counts differ"));
+    Ok(PlaneFaces::new(normals, centers)?.candidates(origin, normal, tol))
+}
+
+/// Immutable face geometry shared by all plane queries on one scope.
+#[pyclass(frozen)]
+pub(crate) struct PlaneFaces {
+    normals: Vec<Point3>,
+    centers: Vec<Point3>,
+}
+
+#[pymethods]
+impl PlaneFaces {
+    #[new]
+    fn new(normals: Vec<Point3>, centers: Vec<Point3>) -> PyResult<Self> {
+        if normals.len() != centers.len() {
+            return Err(PyValueError::new_err("normal and centroid counts differ"));
+        }
+        Ok(Self { normals, centers })
     }
+
+    fn candidates(&self, origin: Point3, normal: Point3, tol: f64) -> Vec<(usize, i8)> {
+        coplanar(&self.normals, &self.centers, origin, normal, tol, false)
+    }
+
+    fn covering(&self, origin: Point3, normal: Point3, tol: f64) -> Vec<(usize, i8)> {
+        coplanar(&self.normals, &self.centers, origin, normal, tol, true)
+    }
+}
+
+fn coplanar(
+    normals: &[Point3], centers: &[Point3], origin: Point3, normal: Point3, tol: f64,
+    inclusive: bool,
+) -> Vec<(usize, i8)> {
     let mut out = Vec::new();
-    for (i, (n, c)) in normals.into_iter().zip(centers).enumerate() {
+    for (i, (&n, &c)) in normals.iter().zip(centers).enumerate() {
         let (alignment, a_err) = dot_with_error(n, normal);
-        if alignment.abs() + a_err <= 0.999 {
+        let upper = alignment.abs() + a_err;
+        if upper < 0.999 || (!inclusive && upper == 0.999) {
             continue;
         }
         let delta = (c.0 - origin.0, c.1 - origin.1, c.2 - origin.2);
         let (distance, d_err) = dot_with_error(delta, normal);
-        if distance.abs() - d_err >= tol {
+        let lower = distance.abs() - d_err;
+        if lower > tol || (!inclusive && lower == tol) {
             continue;
         }
         let certain = alignment.abs() - a_err > 0.999 && distance.abs() + d_err < tol;
         let winding = if !certain { 0 } else if alignment > 0.0 { 1 } else { -1 };
         out.push((i, winding));
     }
-    Ok(out)
+    out
+}
+
+/// Ordered endpoints for a single rebuild scope. A plane may touch the
+/// same set of edges several times, until a rebuild replaces some faces.
+#[pyclass(frozen)]
+pub(crate) struct PlaneEdges {
+    rows: Vec<(Point3, Point3)>,
+}
+
+#[pymethods]
+impl PlaneEdges {
+    #[new]
+    fn new(rows: Vec<(Point3, Point3)>) -> Self {
+        Self { rows }
+    }
+
+    /// The bool is false only when the caller must check the endpoints
+    /// with Qt. This keeps the strict comparison even at a rounding boundary.
+    fn candidates(&self, origin: Point3, normal: Point3, tol: f64) -> Vec<(usize, bool)> {
+        let on_plane = |p: Point3| {
+            let delta = (p.0 - origin.0, p.1 - origin.1, p.2 - origin.2);
+            let (distance, error) = dot_with_error(delta, normal);
+            if distance.abs() - error >= tol {
+                None
+            } else {
+                Some(distance.abs() + error < tol)
+            }
+        };
+        self.rows
+            .iter()
+            .enumerate()
+            .filter_map(|(row, &(a, b))| {
+                let a = on_plane(a)?;
+                let b = on_plane(b)?;
+                Some((row, a && b))
+            })
+            .collect()
+    }
 }
 
 struct Crease {

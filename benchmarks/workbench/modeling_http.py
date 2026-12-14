@@ -67,7 +67,9 @@ def serve(ready, source=None, *, timings=True, frozen_core=None):
 
     if timings:
         wb.json = MeasuredJSON
-        if hasattr(wb, "_open_snapshot_json"):
+        if hasattr(wb, "_snapshot_json"):
+            wb._snapshot_json = timed("server_encode", wb._snapshot_json)
+        elif hasattr(wb, "_open_snapshot_json"):
             wb._open_snapshot_json = timed("server_encode", wb._open_snapshot_json)
         wb.Document.snapshot = timed("snapshot", wb.Document.snapshot)
         wb.Document.command = timed("command", wb.Document.command)
@@ -117,6 +119,8 @@ def request_sample(url, body, label, rows, *, sync=1, mime="application/json"):
     raw = json.dumps(body, separators=(",", ":")).encode() if isinstance(body, dict) else body
     encoded = CLOCK()
     headers = {"Content-Type": mime, "X-Formo-Sync": str(sync)}
+    if sync == 3:
+        headers["X-Formo-Geometry"] = "prototypes-v1"
     with urlopen(Request(url, data=raw, headers=headers), timeout=120) as resp:
         payload = resp.read()
         read_body = CLOCK()
@@ -130,6 +134,16 @@ def request_sample(url, body, label, rows, *, sync=1, mime="application/json"):
                      client_decode=(decoded - received) / 1e6, total=(decoded - start) / 1e6,
                      timing_header_and_close=(received - read_body) / 1e6, **stages))
     return reply
+
+
+def geometry_counts(mesh):
+    """Count displayed primitives, including each v3 prototype placement."""
+    counts = {key: len(mesh[key]) for key in ("triangles", "edges", "groups")}
+    for placement in mesh.get("prototype_placements", ()):
+        prototype = mesh["geometry_prototypes"][placement["prototype"]]
+        for key in ("triangles", "edges"):
+            counts[key] += len(prototype[key])
+    return counts
 
 
 def measure(base, scenario, copies, repeats, sync=1):
@@ -151,7 +165,7 @@ def measure(base, scenario, copies, repeats, sync=1):
     groups = [o["id"] for o in state["objects"] if o["kind"] == "group" and o["editable"]]
     canopy = next(o["id"] for o in state["objects"] if o["name"] == "Canopy")
     view_id = state["views"][0]["id"]
-    counts = {k: len(state["mesh"][k]) for k in ("triangles", "edges", "groups")}
+    counts = geometry_counts(state["mesh"])
     command("scene_add", "scene_add", name="Bench", camera=state["views"][0]["camera"])
     for n in range(repeats):
         command("scene_rename", "scene_rename", id=view_id, name=f"Benchmark {n}")
@@ -199,7 +213,8 @@ def main():
     p.add_argument("--server-source", type=Path, help="Use a saved workbench server from this checkout")
     p.add_argument("--frozen-core", type=Path, help="Directory with the matching _native.py and orient.py")
     p.add_argument("--copies", type=int, default=64)
-    p.add_argument("--sync", type=int, choices=[1, 2], default=1, help="Negotiated modeling protocol version")
+    p.add_argument("--sync", type=int, choices=[1, 2, 3], default=1,
+                   help="Negotiated protocol (3 also requests shared prototypes as in Workbench)")
     p.add_argument("--repeats", type=int, default=5)
     args = p.parse_args()
     if args.serve:

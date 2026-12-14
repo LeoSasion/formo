@@ -26,6 +26,7 @@ Qt types appear while reading the scene and camera.
 from __future__ import annotations
 
 import math
+from itertools import chain
 
 import numpy as np
 
@@ -89,7 +90,7 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
     import sys
 
     from core._native import qt_hypot
-    from core.group import (DrawingPlanCache, drawing_world_plan,
+    from core.group import (DrawingPlanCache, drawing_part, drawing_world_plan,
                             visible_placements, world_mesh)
     from core.layers import DEFAULT_LAYER, layer_of
     from core.profile_edges import edge_normal_sign
@@ -169,9 +170,12 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
                 if layers:
                     hard_l.append(tag)
 
-        point_parts.append(np.asarray(points, dtype=np.float32).reshape(-1, 3))
-        hard_parts.append(np.asarray(hard, dtype=np.float64).reshape(-1, 2, 3))
-        soft_parts.append(np.asarray(soft, dtype=np.float64).reshape(-1, 2, 3))
+        point_parts.append(np.fromiter(chain.from_iterable(points), np.float32,
+                                       count=3 * len(points)).reshape(-1, 3))
+        for target, edges in ((hard_parts, hard), (soft_parts, soft)):
+            scalars = chain.from_iterable(chain.from_iterable(edges))
+            target.append(np.fromiter(scalars, np.float64,
+                                      count=6 * len(edges)).reshape(-1, 2, 3))
         adjacent_parts.append(np.asarray(adjacent, dtype=np.int64).reshape(-1, 2))
         sign_parts.append(np.asarray(signs, dtype=np.int8))
 
@@ -255,20 +259,44 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
         planned = drawing_world_plan(group, placements, owner, cache)
         if planned is not None:
             eat_plan(*planned, owner)
+        elif hypot is not None and (part := drawing_part(group)) is not None:
+            points, hard, sizes = part
+            # One outer ring per face. There are no soft edges or hidden
+            # faces in this plan. Still notify once per source face.
+            for face, size in zip(group.mesh.faces, sizes, strict=True):
+                _progress.tick()
+                ring_starts.append(ring_starts[-1] + size)
+                face_starts.append(len(ring_starts) - 1)
+                if layers:
+                    own = layer_of(face)
+                    face_l.append(own if own != DEFAULT_LAYER else owner)
+            point_parts.append(points)
+            hard_parts.append(hard)
+            if layers:
+                hard_l.extend([owner] * len(hard))
         else:
             mesh = world_mesh(group) if group.xform is not None else group.mesh
             eat_mesh(mesh, visible=lambda e: not scene.entity_hidden(e), owner=owner)
     coords = np.concatenate(point_parts)
     projection = (np.asarray(qt_projection, dtype=np.float64).reshape(-1, 2)
                   if hypot is None else None)
-    indices, counts, probes = require().triangulate_faces(
+    adjacent = np.concatenate(adjacent_parts)
+    # Drawing needs no orientation probes. Only the two faces bordering
+    # a soft edge will contribute normals to the silhouette pass.
+    normals = (np.empty((len(face_starts) - 1, 3), dtype=np.float32)
+               if hypot is not None and len(adjacent) else None)
+    indices, counts, _ = require().triangulate_faces(
         coords, ring_starts, face_starts, sys.version_info >= (3, 12),
-        hypot, projection)
+        hypot, projection, probes=False, normals=normals)
     tri = coords[indices].astype(np.float64)
-    normals = qt_normals if hypot is None else [probe[0] for probe in probes]
-    norm = np.asarray([*normals, (np.nan,) * 3], dtype=np.float64)
-    soft_norm = norm[np.concatenate(adjacent_parts)]
-    soft_norm[:, 1] *= np.concatenate(sign_parts)[:, None]
+    if len(adjacent):
+        norm = np.empty((len(face_starts), 3), dtype=np.float64)
+        norm[:-1] = qt_normals if hypot is None else normals
+        norm[-1] = np.nan  # Index -1 denotes a missing second face.
+        soft_norm = norm[adjacent]
+        soft_norm[:, 1] *= np.concatenate(sign_parts)[:, None]
+    else:
+        soft_norm = np.empty((0, 2, 3), dtype=np.float64)
     hard = np.concatenate(hard_parts)
     soft = np.concatenate(soft_parts)
     tri_l = (np.repeat(np.asarray(face_l, dtype=object), counts.astype(np.intp))
@@ -471,14 +499,24 @@ def _clip_to_planes(geometry, planes, tags=None):
     return (tris, hard, soft, soft_n), (htags, stags), cuts, cut_tags
 
 
-def corner_lines(tris, planes):
+def _whole_chords(triangles, equation, i, cache):
+    """Untagged cuts through the original array, shared within one clip only."""
+    if cache is not None and i in cache:
+        return cache[i]
+    _, (chords, _) = require().clip_section_triangles(triangles, equation, True)
+    if cache is not None:
+        cache[i] = chords
+    return chords
+
+
+def corner_lines(tris, planes, *, whole_chords=None):
     """Lines where two cutting planes meet inside material."""
     from core.section import plane_pair_line
     out = []
     native = require()
     equations = [_section_equation(p) for p in planes]
     for i, a in enumerate(planes[:-1]):
-        _, (chords, _) = native.clip_section_triangles(tris, equations[i], True)
+        chords = _whole_chords(tris, equations[i], i, whole_chords)
         for j in range(i + 1, len(planes)):
             lines = plane_pair_line(a, planes[j], chords)
             if lines is None:
@@ -515,7 +553,7 @@ def _clip_rings(rings, planes):
             for lo, hi, tag in zip(starts, starts[1:], tags)]
 
 
-def section_rings(tris, planes, tags=None) -> list:
+def section_rings(tris, planes, tags=None, *, whole_chords=None) -> list:
     """``[(plane, [(ring, layer), ...])]``: each cutting plane's closed
     section rings (:func:`section_loops` of its chords through the WHOLE
     model), each ring clipped by the other planes. The cut of one plane is
@@ -531,11 +569,13 @@ def section_rings(tris, planes, tags=None) -> list:
     tags, (tris,) = _sort_section_data(tags, tris)
     tris = np.ascontiguousarray(tris)
     for i, plane in enumerate(planes):
-        _, (chords, rows) = native.clip_section_triangles(
-            tris, _section_equation(plane), True)
         if tags is None:
+            chords = _whole_chords(tris, _section_equation(plane), i, whole_chords)
             rings = [(ring, None) for ring in section_loops(chords)]
         else:
+            # Tags sort triangles into a different row order.
+            _, (chords, rows) = native.clip_section_triangles(
+                tris, _section_equation(plane), True)
             ring_tags = np.fromiter(closing_tags(chords, tags[rows]), dtype=object,
                                     count=len(chords))
             order, offsets = native.stable_layer_rows(ring_tags)
@@ -572,10 +612,12 @@ def section_loops(cut_edges, tol: float | None = None,
     indices, offsets, chord_rows = require().section_loop_rows(
         edges, tol, 1.0 / tol, members is not None)
     cuts = offsets.tolist()
-    points = edges.reshape(-1, 3)
+    # The gather owns a copy. The individual rings are disjoint and
+    # share neither endpoints nor storage with the supplied chords.
+    points = edges.reshape(-1, 3)[indices]
     loops = []
     for lo, hi in zip(cuts, cuts[1:]):
-        loops.append(points[indices[lo:hi]])
+        loops.append(points[lo:hi])
         if members is not None:
             members.append(chord_rows[lo:hi].tolist())
     return loops

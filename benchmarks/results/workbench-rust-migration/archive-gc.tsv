@@ -1,0 +1,17 @@
+case	flow	stage	segment	pairs	command_ms	full_pair_ms	p95_pair_ms	undo_mesh_ms	redo_mesh_ms	pairs_with_gc	median_gc_ms	reply_bytes
+archiverestore-56	fresh_gc	V129b	first	8	6.0022	6.0022	6.1959	3.1473	2.6438	0	0.0000	0.0
+archiverestore-56	fresh_gc	V129b	repeated	88	5.5898	5.5898	5.9779	2.8157	2.6231	0	0.0000	0.0
+archiverestore-56	fresh_gc	H130a	first	8	15.4363	15.4363	16.2183	3.0435	12.2230	8	9.4276	0.0
+archiverestore-56	fresh_gc	H130a	repeated	88	15.0828	15.0828	16.4707	2.7325	12.1672	88	9.4321	0.0
+archiverestore-56	gc_off	V129b	first	8	5.9694	5.9694	6.4554	3.1569	2.6315	0	0.0000	0.0
+archiverestore-56	gc_off	V129b	repeated	88	4.9202	4.9202	5.2011	2.4101	2.4367	0	0.0000	0.0
+archiverestore-56	gc_off	H130a	first	8	5.8105	5.8105	6.0149	3.0392	2.6252	0	0.0000	0.0
+archiverestore-56	gc_off	H130a	repeated	88	4.9174	4.9174	5.3153	2.3401	2.5147	0	0.0000	0.0
+archiverestore-56	natural	V129b	first	8	5.7199	5.7199	5.9508	2.9037	2.6053	0	0.0000	0.0
+archiverestore-56	natural	V129b	repeated	88	5.0571	5.0571	5.5105	2.4553	2.5083	0	0.0000	0.0
+archiverestore-56	natural	H130a	first	8	5.3699	5.3699	5.7802	2.7349	2.5433	8	0.0011	0.0
+archiverestore-56	natural	H130a	repeated	88	4.8726	4.8726	5.3332	2.3132	2.4938	88	0.0009	0.0
+archiverestore-56	v3	V129b	first	4	6.5078	161.9923	163.0862	3.2526	2.9960	4	15.4996	8660135.0
+archiverestore-56	v3	V129b	repeated	12	6.2655	162.3886	170.0534	2.9988	3.0477	12	14.2426	8660135.0
+archiverestore-56	v3	H130a	first	4	6.2862	163.3602	166.9127	3.1363	2.9637	4	16.4457	8660135.0
+archiverestore-56	v3	H130a	repeated	12	6.0868	161.8368	172.1429	2.8743	3.0463	12	16.0049	8660135.0

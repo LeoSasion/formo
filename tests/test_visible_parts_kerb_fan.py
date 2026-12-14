@@ -26,13 +26,11 @@ import pytest
 from core import _native
 from core import vista_caras as VC
 from core.vista_caras import FaceFill
+from tests import vista_reference as reference
 
 FIXTURE = Path(__file__).resolve().parent / "data" / "plaza_kerb_fan.json"
 
-native = _native.available()
-pytestmark = pytest.mark.skipif(
-    native is None or not hasattr(native, "visible_parts"),
-    reason="Rust engine without visible_parts")
+native = _native.require()
 
 CHILD = r"""
 import json, sys, numpy as np
@@ -58,7 +56,7 @@ def test_the_kerb_under_the_fan_of_facets_finishes_as_python_does():
     faces = _faces()
     assert len(faces) == 62
     py = [(f.depth, sum(VC._area(r) for r in f.rings))
-          for f in VC._visible_parts_py(faces)]
+          for f in reference._visible_parts_py(faces)]
     try:
         done = subprocess.run(
             [sys.executable, "-c", CHILD, str(FIXTURE)], capture_output=True,

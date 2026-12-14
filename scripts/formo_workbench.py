@@ -9,6 +9,7 @@ import math
 import mimetypes
 import os
 import shutil
+import struct
 import sys
 import tempfile
 from contextvars import ContextVar
@@ -66,7 +67,7 @@ from core.profile_edges import edge_normal_sign
 from core.saved_views import RenameSceneCommand, SavedView
 from core.scene import Scene
 from core.scene_animation import (VIDEO_FPS, Pose, SceneAnimation, glide,
-                                  video_at, video_frame_count, video_seconds)
+                                  video_frame_count, video_poses, video_seconds)
 from core.style import DEFAULT_FACE_COLOR
 from core.sun import scene_north_deg, wrap_north_deg
 from core.texture import face_uv_axes
@@ -75,7 +76,7 @@ from core.vertex_bevel import plan_vertex_bevel
 from core.triangulate import plane_axes
 from formats import DOCUMENT_SUFFIX, DOCUMENT_SUFFIXES, gltf, igz
 from formats.meshexport import export_triangles
-from formats.meshexport import _MIN_TRI_AREA
+from formats.meshexport import _MIN_TRI_AREA, triangles_by_face
 from core.orient import _face_shape, triangulate_face_indices
 from scripts import workbench_annotations, workbench_components, workbench_materials
 from scripts import workbench_appearance, workbench_imports
@@ -135,19 +136,34 @@ def direction(value, label: str) -> QVector3D:
 
 
 def editable_edge(scene, edge) -> bool:
-    return (not edge.soft and not edge.hidden
-            and scene.entity_visible(edge) and scene.entity_selectable(edge))
+    return not edge.soft and not edge.hidden and scene.entity_display_state(edge)[1]
+
+
+def _eraser_edges(scene, selected, mode):
+    """Expand each hit curve once, at its first hit, in mesh edge order."""
+    chains = {edge.curve: [] for edge in selected if edge.curve is not None}
+    if not chains:
+        return selected
+    for edge in scene.mesh.edges:
+        if edge.curve in chains:
+            chains[edge.curve].append(edge)
+    result = []
+    for edge in selected:
+        if edge.curve is None:
+            result.append(edge)
+        else:
+            result.extend(chains.pop(edge.curve, ()))
+    # A plain erasure removes the whole curve. Flag changes must respect
+    # the visibility and locks of even the segments not hit by the stroke.
+    if mode == "erase":
+        return result
+    checked = set(selected)
+    return [edge for edge in result if edge in checked or scene.entity_display_state(edge)[1]]
 
 
 def face_paint(attrs) -> dict:
     rgb = attrs.get("color") or DEFAULT_FACE_COLOR
-    values = [max(0, min(1, v)) for v in (*rgb[:3], attrs.get("opacity", 1.0))]
-    color = [round(255 * v) for v in values]
-    # Keep the byte colour for existing clients. The matte bake uses the
-    # original material so byte rounding cannot tip it into another shade bin.
-    if any(v != byte / 255 for v, byte in zip(values, color)):
-        return {"color": color, "material_rgba": values}
-    return {"color": color}
+    return _native.native.surface_paint((*rgb[:3], attrs.get("opacity", 1.0)))
 
 
 def bounds(points):
@@ -157,46 +173,40 @@ def bounds(points):
     return [[min(axis) for axis in axes], [max(axis) for axis in axes]]
 
 
-def _placement_indices(shapes, *, calibrate):
+def _placement_indices(shapes, *, calibrate, planarity=None, projection_cache=None):
     """Ordered export triangles after applying the mesh exporter's area threshold."""
     import numpy as np
 
-    coords, indices, counts, _ = triangulate_face_indices(shapes, calibrate=calibrate)
-    xyz = coords[indices].astype(np.float64)
-    ab, ac = (xyz[:, 1:] - xyz[:, :1]).transpose(1, 2, 0)
-    x = ab[1] * ac[2] - ab[2] * ac[1]
-    y = ab[2] * ac[0] - ab[0] * ac[2]
-    z = ab[0] * ac[1] - ab[1] * ac[0]
-    x *= x
-    y *= y
-    z *= z
-    x += y
-    x += z
-    np.sqrt(x, out=x)
-    x *= 0.5
-    kept = x >= _MIN_TRI_AREA
-
-    offsets = np.empty(len(counts) + 1, dtype=np.intp)
-    offsets[0] = 0
-    np.cumsum(counts, dtype=np.intp, out=offsets[1:])
-    if kept.all():
-        return indices, offsets
-    kept_offsets = np.empty(len(kept) + 1, dtype=np.intp)
-    kept_offsets[0] = 0
-    np.cumsum(kept, dtype=np.intp, out=kept_offsets[1:])
-    return indices[kept], kept_offsets[offsets]
+    _, indices, offsets, _ = triangulate_face_indices(
+        shapes, calibrate=calibrate, min_area=_MIN_TRI_AREA, offsets=True, planarity=planarity,
+        projection_cache=projection_cache)
+    # Native usize offsets index a live array and fit in Py_ssize_t.
+    return indices, offsets.view(np.intp)
 
 
-def placement_triangles(faces, *, calibrate=True):
+def placement_triangles(faces, *, calibrate=True, nonplanar=None):
     """Keep Qt's vertex positions for placement and texture projection."""
     shapes = {face: _face_shape(face) for face in faces}
+    return _triangles_from_shapes(shapes, calibrate=calibrate, nonplanar=nonplanar)
+
+
+def _triangles_from_shapes(shapes, *, calibrate, nonplanar, projection_cache=None):
+    import numpy as np
+
     if not shapes:
         return {}
-    indices, ends = _placement_indices(shapes, calibrate=calibrate)
-    corners = [vertex.position for face in shapes for ring in (face.loop, *face.hole_loops)
-               for vertex in ring]
-    triangles = [(corners[i], corners[j], corners[k]) for i, j, k in indices.tolist()]
-    return {face: triangles[start:end] for face, start, end in zip(shapes, ends[:-1], ends[1:])}
+    flags = np.empty(len(shapes), dtype=np.int8) if nonplanar is not None else None
+    indices, ends = _placement_indices(shapes, calibrate=calibrate, planarity=flags,
+                                       projection_cache=projection_cache)
+    if flags is not None and not (flags == 1).all():
+        for face, flag in zip(shapes, flags.tolist(), strict=True):
+            if flag < 0:
+                # Only tilted rings without a calibrated Qt vector formula.
+                points = (v.position for ring in (face.loop, *face.hole_loops) for v in ring)
+                flag = coplanar_plane(points) is not None
+            if not flag:
+                nonplanar.add(face)
+    return triangles_by_face(shapes, indices, ends)
 
 
 def _prepare_placement_mesh(mesh):
@@ -204,20 +214,63 @@ def _prepare_placement_mesh(mesh):
         return
     data = mesh.__dict__
     source = data.get("_deferred_source")
-    # Keep the original loader for legacy edge paints and noncanonical loops.
-    if (not source or not source.get("sequential") or source["meta"].get("edge_materials")
-            or (source["counts"] > 2).any() or (source["sizes"] <= 0).any()):
+    if not source:
         return
-    from core.lazy_mesh import drawing_source
-    if drawing_source(mesh) is None:
+    from core.lazy_mesh import drawing_plan
+    # Binary blocks already have their own plan consumer, unless IGZ
+    # removed non-finite records. Share the weld with the bounds query.
+    if "sequential" not in source:
+        if "_deferred_build_from_plan" in data:
+            return drawing_plan(mesh)
+        return
+    # Legacy JSON edge paints and noncanonical loops need the IGZ walk.
+    if (source["meta"].get("edge_materials")
+            or source["counts"].max(initial=0) > 2 or source["sizes"].min(initial=1) <= 0):
+        return
+    plan = drawing_plan(mesh)
+    if plan is None:
         return
 
     def build(mesh, plan):
         igz._build_planned_geometry(mesh, source["meta"], plan, source["face_attr"])
         mesh._chunk_dirty = True
-        mesh._mut_serial += 1
+        # The bulk builder mutates once for each nonempty entity array.
+        mesh._mut_serial += (1 if source["sequential"] else
+                             bool(len(source["edges"])) + bool(len(source["counts"])))
 
     data["_deferred_build_from_plan"] = build
+    return plan
+
+
+def _plain_placement(mesh, *, calibrate, plan=None):
+    """Ordered drawing points for a closed, unpainted placement.
+
+    Topology and the eventual editable mesh share the same welded plan.
+    Without a calibrated Qt projection we need the actual faces instead.
+    """
+    from core.lazy_mesh import drawing_plan
+
+    data = mesh.__dict__
+    source = data.get("_deferred_source")
+    if ("_deferred_build_from_plan" not in data
+            or source["meta"].get("face_attrs")
+            or source["meta"].get("edge_materials")):
+        return None
+    if plan is None:
+        plan = drawing_plan(mesh)
+    if plan is None or any(plan.layer) or plan.soft.any() or plan.hidden.any():
+        return None
+    hypot = _native.qt_hypot(calibrate=calibrate)
+    if hypot is None:
+        return None
+    # The plan is immutable until the mesh is materialised. Keep only the
+    # numeric indices across replies, never the styled rows or object IDs.
+    key = ("workbench_triangles", hypot, _MIN_TRI_AREA)
+    triangles = plan.extra.get(key)
+    if triangles is None:
+        triangles = plan.extra[key] = _native.native.placement_triangles(
+            plan.pos, plan.corners, plan.ring_sizes, plan.ring_counts, hypot, _MIN_TRI_AREA)
+    return _native.native.workbench_placement_points(plan.pos, triangles, plan.edges)
 
 
 CAMERA_LENS_FIELDS = {*LENS_DEFAULTS, "composition_guide", "composition_turn"}
@@ -313,10 +366,30 @@ def document_name(value):
     return name
 
 
-def saved_view_pose(view):
+def _camera_frame(camera, pose, ident):
+    # A client can supply a list for the starting target. Camera frames
+    # may share immutable tuples, but must not alias that list.
+    result = {**camera, **vars(pose)}
+    if isinstance(pose.target, list):
+        result["target"] = pose.target.copy()
+    return {"camera": result, "view": ident}
+
+
+def saved_view_pose(view, *, photo_states=None):
     if view.photo is not None:
+        pm = view.photo
         try:
-            return camera_home(workbench_photo.camera_state(view.photo)[1])
+            key = workbench_photo.calibration_key(pm) if photo_states is not None else None
+            if key is None:
+                return camera_home(workbench_photo.camera_state(pm)[1])
+            previous, current = photo_states
+            state = current.get(key) or previous.get(key)
+            if state is None:
+                state = camera_home(workbench_photo.camera_state(pm)[1])
+                if state is None:
+                    return None
+            current[key] = state
+            return {**state, "target": state["target"].copy()}
         except workbench_photo.photo_match.CalibrationError:
             pass
     return camera_home({**vars(view), **(view.lens or {}), "target": list(view.target)})
@@ -434,6 +507,7 @@ class EditLayerCommand(Command):
     """Keep layer names and assignments consistent with the edit history."""
 
     keeps_paint = True
+    edits_layer_settings = True
 
     def __init__(self, op, name, new_name=None, locked=None, color=None):
         self.op, self.name, self.new_name, self.locked = op, name, new_name, locked
@@ -471,6 +545,34 @@ class EditLayerCommand(Command):
 
 class WorkbenchHistory(History):
     """Identify undo positions even after branching or trimming the stack."""
+
+    _layer_editor = EditLayerCommand
+    _display_controls = (workbench_appearance.SetAppearance,
+                         workbench_appearance.SetPaneAppearance,
+                         workbench_appearance.SetModelingAids)
+
+    def _display_only(self, cmd):
+        """Only the workbench's built-ins are known to leave geometry alone."""
+        if type(cmd) not in self._display_controls or getattr(cmd, "_followers", None):
+            return False
+        if any(name in vars(cmd) for name in ("do", "undo", "_put", "uses_rollback_snapshot")):
+            return False
+        if type(cmd) is workbench_appearance.SetPaneAppearance:
+            return type(cmd.panes) is dict and type(cmd.ident) is int
+        if type(getattr(cmd, "after", None)) is not tuple or not cmd.after:
+            return False
+        for style in (self.scene.display_style, cmd.after[0]):
+            if type(style) is not workbench_appearance.Style:
+                return False
+            if "copy" in vars(style) or "to_dict" in vars(style):
+                return False
+        return True
+
+    def _objects_before(self, cmd=None):
+        # These settings can change visibility, but never draw a new object.
+        if self._display_only(cmd):
+            return None
+        return super()._objects_before(cmd)
 
     def __init__(self, scene):
         super().__init__(scene)
@@ -531,6 +633,7 @@ class Document(GroupEditMixin):
         self.history = WorkbenchHistory(self.scene)
         self.name = name
         self.api_generation = 0
+        self._loose_projection = {}
         self._translation_shape = None
         self._saved_view_pending = False
         self.outliner_selection = None
@@ -542,10 +645,12 @@ class Document(GroupEditMixin):
         self.has_texture_references = False
         self.face_ids = {}
         self.edge_ids = {}
+        self._faces_by_id = self._edges_by_id = None
         self.restore_edge_ids = {}
         self.guide_ids = {}
         self.annotation_ids = {}
         self.view_ids = {}
+        self._photo_states = {}
         self.current_view = None
         self.pane_views = {}
         self.clipboard = None
@@ -659,12 +764,18 @@ class Document(GroupEditMixin):
                     or self.edge_ids.get(obj) for obj in scene.selection]
         selected = [ident for ident in selected if ident is not None]
         views = []
+        # Keep numeric fits for one generation of saved views, never image
+        # bytes or references to a mutable photo or view.
+        photo_states = self._photo_states, {}
         for view in scene.saved_views:
             if view not in self.view_ids:
                 self.view_ids[view] = uuid4().hex
-            views.append({"id": self.view_ids[view], "name": view.name, "folder": view.folder,
-                          "camera": saved_view_pose(view),
-                          **({"photo": workbench_photo.info(view.photo)} if view.photo is not None else {})})
+            row = {"id": self.view_ids[view], "name": view.name, "folder": view.folder,
+                   "camera": saved_view_pose(view, photo_states=photo_states)}
+            if view.photo is not None:
+                row["photo"] = workbench_photo.info(view.photo)
+            views.append(row)
+        self._photo_states = photo_states[1]
         return {
             "session": session, "name": self.name, "selected": next(iter(selected), None),
             "selection": selected, "can_paste": self.clipboard is not None,
@@ -677,8 +788,8 @@ class Document(GroupEditMixin):
             "drafting": workbench_drafting.library(scene),
             "active_layer": layers.active_layer(scene), "views": views,
             "scene_folders": [
-                {"name": folder, "parent": scene_folders.folder_parent(scene, folder)}
-                for folder in scene_folders.folders_of(scene)
+                {"name": folder, "parent": parent}
+                for folder, parent in scene_folders.relationships(scene).items()
             ],
             "annotations": annotations,
             "animation": asdict(scene.animation),
@@ -701,9 +812,12 @@ class Document(GroupEditMixin):
             "can_undo": bool(self.history.undo_stack), "can_redo": bool(self.history.redo_stack),
         }
 
-    def _instance_placement(self, group):
-        if (self.scene.edit_group is not None or group.xform is None
-                or not self.scene.entity_visible(group) or not self.scene.entity_selectable(group)):
+    def _instance_placement(self, group, *, editable=None):
+        if self.scene.edit_group is not None or group.xform is None:
+            return None
+        if editable is None:
+            editable = self.scene.entity_display_state(group)[1]
+        if not editable:
             return None
         # A singular child does not switch winding with a mirrored parent.
         # Keep such trees on the authoritative primitive path.
@@ -713,7 +827,7 @@ class Document(GroupEditMixin):
                 return None
         return group.xform.data()  # column-major, like glam::Mat4::from_cols_array
 
-    def _calibrate_placements(self, changed_groups):
+    def _calibrate_placements(self, changed_groups, prototypes=()):
         if _native.qt_hypot(calibrate=False) is not None:
             return True
         # On a cold process the full Qt calibration costs about as much as
@@ -722,9 +836,16 @@ class Document(GroupEditMixin):
         seen = set()
         total = 0
         for group in self.context_groups:
+            # These visible placements have no children. A previous occurrence
+            # of the same mesh already contributed every face it can add.
+            if prototypes and group in prototypes and group.mesh in seen:
+                continue
             if ((changed_groups is None or group.uid in changed_groups)
                     and self.scene.entity_visible(group)):
-                for part, _ in visible_placements(self.scene, group):
+                # The root is already visible. Walk the tree only for nested groups.
+                parts = ((part for part, _ in visible_placements(self.scene, group))
+                         if group.children else (group,))
+                for part in parts:
                     if part.mesh not in seen:
                         seen.add(part.mesh)
                         total += face_count(part.mesh)
@@ -833,8 +954,7 @@ class Document(GroupEditMixin):
         for group in self.scene.groups:
             if (not group.is_component() or group.children or group.material
                     or group.images or group.billboard or workbench_terrain._entry(group) is not None
-                    or not self.scene.entity_visible(group)
-                    or not self.scene.entity_selectable(group)):
+                    or not self.scene.entity_display_state(group)[1]):
                 continue
             pose = group.xform.data()
             if (tuple(pose[:12]) != axes or pose[15] != 1
@@ -856,6 +976,7 @@ class Document(GroupEditMixin):
         if full:
             self.reference_image_groups.clear()
             self.instance_placements = {}
+            self._faces_by_id = self._edges_by_id = None
             self.face_ids = {face: (self.face_ids.get(face) or f"face-{uuid4().hex}")
                              for face in scene.mesh.faces}
             self.edge_ids = {edge: (self.edge_ids.get(edge) or f"edge-{uuid4().hex}")
@@ -865,6 +986,7 @@ class Document(GroupEditMixin):
         objects, triangles, edges = [], [], []
         textures = {}
         surface_assets = {}
+        planar_axes = {}
         groups = []
         instance_groups = []
         face_outlines = []
@@ -909,14 +1031,37 @@ class Document(GroupEditMixin):
 
             return placement_normal
 
-        def object_state(entity, visible):
-            return {"layer": layers.layer_of(entity), "hidden": scene.entity_hidden(entity),
+        def object_state(entity, visible, editable):
+            # An invisible object can also be on a disabled layer. Only an
+            # explicit Hide is exported in the object's own hidden field.
+            return {"layer": layers.layer_of(entity),
+                    "hidden": not visible and scene.entity_hidden(entity),
                     "locked": bool(getattr(entity, "locked", False)),
-                    "editable": visible and scene.entity_selectable(entity)}
+                    "editable": editable}
 
         layer_fills = workbench_annotations.uses_layer_fills(scene)
         edit_mode = self.edit_preferences["mode"]
         edit_fade = self.edit_preferences["fade_strength"] / 100.0 if edit_mode == "fade" else 0.0
+
+        def faded_paint(paint):
+            return {"color": [round(v * (1.0 - edit_fade) + 235 * edit_fade)
+                              for v in paint["color"][:3]] + [255]}
+
+        def texture_axes(surface, face):
+            if surface.get("uvw"):
+                return face_uv_axes(surface, None)
+            normal = local_normal(face)
+            sw, sh = surface.get("sw", 1.0), surface.get("sh", 1.0)
+            rot = surface.get("rot", 0.0)
+            if (type(sw) not in (int, float) or type(sh) not in (int, float)
+                    or type(rot) not in (int, float)):
+                return face_uv_axes(surface, normal)
+            # A signed zero in the normal can change the projected zero.
+            # Every other field in the planar map uses a nonzero default.
+            key = (struct.pack("=3f", *normal.toTuple()), sw, sh, rot)
+            if key not in planar_axes:
+                planar_axes[key] = face_uv_axes(surface, normal)
+            return planar_axes[key]
 
         def face_texture(surface, face):
             texture_id, axes = None, None
@@ -925,22 +1070,29 @@ class Document(GroupEditMixin):
                     surface_assets[path] = texture_asset(path)
                 if (asset := surface_assets[path]) is not None:
                     try:
-                        axes = face_uv_axes(surface, local_normal(face) if edge_effects else face.normal())
+                        axes = texture_axes(surface, face)
                     except (IndexError, TypeError, ValueError, ZeroDivisionError):
                         axes = None
                     if axes:
                         texture_id, data = asset
                         textures[texture_id] = data
+                        gu, cu, gv, cv = axes
+                        mode = _native.qt_hypot(calibrate=len(loose_faces) >= 1024)
+                        if mode is not None:
+                            gu, gv = gu.toTuple(), gv.toTuple()
+                        axes = (gu, cu, gv, cv, mode)
             return texture_id, axes
 
-        def apply_texture(wire, tri, mapping):
-            texture_id, axes = mapping
-            if axes is not None:
-                gu, cu, gv, cv = axes
-                uv = [(QVector3D.dotProduct(gu, p) + cu,
-                       1.0 - (QVector3D.dotProduct(gv, p) + cv)) for p in tri]
-                if all(math.isfinite(v) for pair in uv for v in pair):
-                    wire["texture"], wire["uv"] = texture_id, uv
+        def apply_texture(wire, tri, points, mapping):
+            texture_id, (gu, cu, gv, cv, mode) = mapping
+            if mode is None:
+                dot = QVector3D.dotProduct
+                uv = _native.native.texture_triangle_dots(
+                    [(dot(gu, p), dot(gv, p)) for p in tri], cu, cv)
+            else:
+                uv = _native.native.texture_triangle(points, gu, cu, gv, cv, mode)
+            if uv is not None:
+                wire["texture"], wire["uv"] = texture_id, uv
 
         def add_face(face, ident, paint, matrix=None, *, outside=False, layer=None, tris=None,
                      rows=triangles, point_tuple=QVector3D.toTuple):
@@ -959,8 +1111,7 @@ class Document(GroupEditMixin):
             shared_back = washed or not back_is_default(attrs)
             mirrored = matrix is not None and matrix.determinant() < 0
             if washed:
-                front_paint = {"color": [round(v * (1.0 - edit_fade) + 235 * edit_fade)
-                                         for v in front_paint["color"][:3]] + [255]}
+                front_paint = faded_paint(front_paint)
             if tris is None:
                 tris = export_triangles(face, local_normal(face) if edge_effects else None)
             for tri in tris:
@@ -969,12 +1120,16 @@ class Document(GroupEditMixin):
                 points = [point_tuple(p) if matrix is None else matrix.map(p).toTuple() for p in tri]
                 wire = {"points": points, **front_paint, "object": ident,
                         **({"outside": True} if outside else {})}
-                if mapping[1] is not None:
-                    apply_texture(wire, tri, mapping)
+                if mapping[1] is not None or (separate_back and back_mapping[1] is not None):
+                    # Placement points in the wire have already moved, while
+                    # both texture maps refer to the prototype coordinates.
+                    local = points if matrix is None else [p.toTuple() for p in tri]
+                    if mapping[1] is not None:
+                        apply_texture(wire, tri, local, mapping)
                 if separate_back:
                     wire["back"] = dict(back_paint)
                     if back_mapping[1] is not None:
-                        apply_texture(wire["back"], tri, back_mapping)
+                        apply_texture(wire["back"], tri, local, back_mapping)
                 elif shared_back:
                     wire["back"] = True
                 if layer_fills:
@@ -1035,33 +1190,47 @@ class Document(GroupEditMixin):
             return coordinates[key]
 
         loose_faces = scene.mesh.faces if full else ()
+        nonplanar = set()
         # Use the same Rust triangulation and export area filter as placements.
         # Membership, including an empty triangle list, records visibility.
-        loose_triangles = placement_triangles(
-            (f for f in loose_faces if not f.interior and scene.entity_visible(f)),
-            calibrate=len(loose_faces) >= 4096)
+        # Reuse these rings for bounds and the editable wire. A shared vertex
+        # crosses the Qt/Python boundary just once for the active mesh.
+        loose_shapes = {}
         editable_faces = {}
+        for face in loose_faces:
+            if face.interior:
+                continue
+            visible, editable = scene.entity_display_state(face)
+            if visible:
+                loose_shapes[face] = ([mesh_point(v.position) for v in face.loop],
+                                      [[mesh_point(v.position) for v in ring] for ring in face.hole_loops])
+                if editable:
+                    editable_faces[face] = self.face_ids[face]
+        loose_triangles = _triangles_from_shapes(
+            loose_shapes, calibrate=len(loose_faces) >= 4096, nonplanar=nonplanar,
+            projection_cache=self._loose_projection)
         for i, face in enumerate(loose_faces, 1):
             if face.interior:
                 continue
             ident = self.face_ids[face]
             tris = loose_triangles.get(face)
-            state = object_state(face, tris is not None)
+            if tris is None:
+                outer = [mesh_point(v.position) for v in face.loop]
+            else:
+                outer, holes = loose_shapes[face]
+            state = object_state(face, tris is not None, face in editable_faces)
             objects.append({"id": ident, "name": f"Face {i}", "kind": "face",
                             "material": face.attrs.get("mat"),
                             **({"texture_sides": texture_sides}
                                if any(texture_sides := workbench_texture_position.sides(face)) else {}),
-                            "bounds": bounds([mesh_point(p) for p in face.vertices]), **state})
+                            "bounds": bounds(outer), **state})
             if tris is None:
                 continue
             add_face(face, ident if state["editable"] else None, active_paint, tris=tris,
                      point_tuple=mesh_point)
             if state["editable"]:
-                editable_faces[face] = ident
-                loops = [face.vertices, *face.holes]
-                if coplanar_plane(point for loop in loops for point in loop) is not None:
-                    face_outlines.append({"object": ident,
-                                          "loops": [[mesh_point(p) for p in loop] for loop in loops]})
+                if face not in nonplanar:
+                    face_outlines.append({"object": ident, "loops": [outer, *holes]})
                 else:
                     unoutlined_faces.add(ident)
         cuts = workbench_annotations.cut_planes(scene) if full and scene.mesh.edges else ()
@@ -1096,25 +1265,47 @@ class Document(GroupEditMixin):
                 add_edge(edge, ident, copy_faces=others, point_tuple=mesh_point)
 
         if seeds:
-            from core.curve_segments import read_curve
+            from core.curve_segments import curve_center
             for key, edge in seeds.items():
-                curve = read_curve(scene.mesh, edge, chain=chains[key])
-                if curve is not None and all(plane.side(curve.center) <= 1e-6 for plane in cuts):
-                    circle_centers.append(curve.center.toTuple())
+                center = curve_center(scene.mesh, edge, chain=chains[key])
+                if center is not None and all(plane.side(center) <= 1e-6 for plane in cuts):
+                    circle_centers.append(center.toTuple())
         if full:
             self.restore_edge_ids = restore_ids
             if clipped_loose and restore_edges:
                 _, restore_edges = workbench_annotations.clip(scene, [], restore_edges)
         shared_triangles = {}
-        calibrate = not placement_only and self._calibrate_placements(changed_groups)
+        calibrate = not placement_only and self._calibrate_placements(changed_groups, prototype_candidates)
 
         def add_mesh(mesh, ident, paint, matrix, *, outside=False, layer=None, shared=False,
-                     locked_owner=None, preplanned=False,
+                     locked_owner=None, prepared=None,
                      face_writer=add_face, edge_writer=add_edge):
+            # A plain closed group has one draw owner and no per-face handles.
+            # Leave its indexed mesh deferred until an edit needs objects.
+            if (type(mesh) is DeferredMesh and matrix is None and not paint
+                    and by_layer is None and not layer_fills and not edge_effects
+                    and (outside or (prepared is not None and ident is not None and editing is None))):
+                plain = _plain_placement(mesh, calibrate=calibrate, plan=prepared)
+                if plain is not None:
+                    default = scene.layer(layers.DEFAULT_LAYER)
+                    if default is None or default.visible:
+                        tris, lines = plain
+                        color = paint_for({})
+                        washed = outside and edit_fade > 0
+                        surface = dict(faded_paint(color) if washed else color, object=ident)
+                        stroke = {"object": ident}
+                        if outside:
+                            surface["outside"] = True
+                            stroke.update(outside=True, outside_fade=round(edit_fade * 255))
+                        if washed:
+                            surface["back"] = True
+                        triangles.extend({"points": row, **surface} for row in tris)
+                        edges.extend({"points": row, **stroke} for row in lines)
+                    return
             normal_at = placed_normals(matrix)
             faces = shared_triangles.get(mesh)
             if faces is None:
-                if full and not preplanned:
+                if full and prepared is None:
                     _prepare_placement_mesh(mesh)
                 faces = placement_triangles((face for face in mesh.faces
                                              if not face.interior and scene.entity_visible(face)),
@@ -1154,7 +1345,7 @@ class Document(GroupEditMixin):
                     add_reference(image)
 
         def add_placement(group, ident, *, outside=False, skip=(), locked_owner=None,
-                          preplanned=False):
+                          prepared=None):
             paints = {part: paint for part, _, paint in
                       iter_painted_placements(group, paint=None if outside else active_paint)}
             for part, matrix, layer in visible_placements(scene, group, with_layer=True):
@@ -1165,7 +1356,7 @@ class Document(GroupEditMixin):
                             add_reference(image, matrix, group)
                     add_mesh(part.mesh, ident, paints[part], matrix, outside=outside, layer=layer,
                              locked_owner=locked_owner,
-                             preplanned=preplanned and part is group,
+                             prepared=prepared if part is group else None,
                              shared=part.xform is not None)
 
         def bounds_at(mesh, pose):
@@ -1174,11 +1365,13 @@ class Document(GroupEditMixin):
             cached = prototype_bounds.get(mesh)
             if cached is None or cached[0] is not type(mesh):
                 points = _local_points(mesh)
-                local_bounds = bounds(points) if points is not None else None
+                local_bounds = _native.native.placement_bounds(points) if points is not None else None
                 cached = type(mesh), local_bounds
                 prototype_bounds[mesh] = cached
-            return [[value + pose[12 + axis] for axis, value in enumerate(corner)]
-                    for corner in cached[1]] if cached[1] is not None else None
+            if cached[1] is None:
+                return None
+            dx, dy, dz = pose[12:15]
+            return [[x + dx, y + dy, z + dz] for x, y, z in cached[1]]
 
         def add_prototype(mesh, ident):
             item = prototype_indices.get(mesh)
@@ -1220,41 +1413,51 @@ class Document(GroupEditMixin):
                 if ident not in changed_groups:
                     continue
             begin_tri, begin_edge = len(triangles), len(edges)
-            visible = scene.entity_visible(group)
-            state = object_state(group, visible)
             prototype_pose = prototype_candidates.get(group)
+            # Prototype eligibility was tested in this same full snapshot.
+            visible, editable = ((True, True) if prototype_pose is not None
+                                 else scene.entity_display_state(group))
+            state = object_state(group, visible, editable)
             flat = group.xform is None and not group.children
             preplanned = (full and not placement_only and visible and flat
                           and type(group.mesh) is DeferredMesh)
-            if preplanned:
-                # Reuse the same welded points for the bounds and the ensuing build.
-                _prepare_placement_mesh(group.mesh)
+            # Use the validated plan for this snapshot only. It already has
+            # the ordered, welded f64 positions needed for bounds.
+            prepared = _prepare_placement_mesh(group.mesh) if preplanned else None
             if prototype_pose is not None:
                 group_bounds = bounds_at(group.mesh, prototype_pose)
             elif flat and not group.images:
-                points = _local_points(group.mesh)
-                group_bounds = bounds(points) if points is not None else None
+                points = prepared.pos if prepared is not None else _local_points(group.mesh)
+                group_bounds = _native.native.placement_bounds(points) if points is not None else None
             else:
-                group_bounds = bounds(placement_points(group))
-            frame = group_frame(group)
+                group_bounds = _native.native.placement_bounds(placement_points(group))
+            # The prototype test already proved the placement is a translation.
+            # Component-local axes can still carry a rotation or a scale.
+            frame = (None if prototype_pose is not None and group.axes is None
+                     else group_frame(group))
             objects.append({"id": ident, "name": group.name, "kind": "group",
                             "material": (group.material or {}).get("mat"),
                             "bounds": group_bounds,
                             "axes": (list(world_axes) if frame is None else
                                      [v.toTuple() for v in frame_axes(frame)[1:]]),
-                            "scale": group_scale(group),
+                            "scale": (1.0, 1.0, 1.0) if frame is None else group_scale(group),
                             **state})
             if visible:
-                if scene.entity_selectable(group):
+                if state["editable"]:
                     groups.append(ident)
                     if group.xform is not None:
                         instance_groups.append(ident)
                 if not placement_only and prototype_pose is None:
-                    add_placement(group, ident if state["editable"] else None,
-                                  locked_owner=ident if not state["editable"] else None,
-                                  preplanned=preplanned)
+                    owner, locked = (ident, None) if state["editable"] else (None, ident)
+                    if prepared is not None and not group.images:
+                        # A prepared root has no transform or children. Its
+                        # paint and layer need no second tree walk.
+                        add_mesh(group.mesh, owner, group.material or active_paint, None,
+                                 layer=state["layer"], locked_owner=locked, prepared=prepared)
+                    else:
+                        add_placement(group, owner, locked_owner=locked, prepared=prepared)
             if (placement := prototype_pose if prototype_pose is not None
-                             else self._instance_placement(group)) is not None:
+                             else self._instance_placement(group, editable=editable)) is not None:
                 self.instance_placements[ident] = placement
             else:
                 self.instance_placements.pop(ident, None)
@@ -1426,11 +1629,25 @@ class Document(GroupEditMixin):
                 "loops": wire(plan.new_faces) if plan is not None else [],
                 "curves": wire(plan.curves) if plan is not None else []}
 
+    def _mesh_target(self, ident):
+        # Only a full response publishes a new set of mesh identifiers.
+        # Retain the reverse mapping through metadata and placement replies,
+        # never the permission to edit a particular object.
+        if ident.startswith("face-"):
+            if self._faces_by_id is None:
+                self._faces_by_id = dict(zip(self.face_ids.values(), self.face_ids))
+            return self._faces_by_id.get(ident)
+        if ident.startswith("edge-"):
+            if self._edges_by_id is None:
+                self._edges_by_id = dict(zip(self.edge_ids.values(), self.edge_ids))
+            return self._edges_by_id.get(ident)
+        return None
+
     def _entity(self, ident):
         entity = next((g for g in self.context_groups if g.uid == ident), None)
-        if entity is None:
-            entity = next((f for f, key in self.face_ids.items() if key == ident), None)
-        if entity is None or not self.scene.entity_visible(entity) or not self.scene.entity_selectable(entity):
+        if entity is None and isinstance(ident, str):
+            entity = self._mesh_target(ident)
+        if entity is None or isinstance(entity, Edge) or not self.scene.entity_display_state(entity)[1]:
             raise ValueError("Choose an editable object.")
         return entity
 
@@ -1438,16 +1655,23 @@ class Document(GroupEditMixin):
         ids = args.get("ids", [args.get("id")])
         if not isinstance(ids, list) or not ids or any(not isinstance(key, str) for key in ids):
             raise ValueError("Choose one or more editable objects.")
-        available = {group.uid: group for group in self.context_groups}
-        available.update((key, face) for face, key in self.face_ids.items())
-        available.update((key, edge) for edge, key in self.edge_ids.items()
-                         if editable_edge(self.scene, edge))
-        targets = [available.get(key) for key in dict.fromkeys(ids)]
+        requested = dict.fromkeys(ids)
+        for group in self.context_groups:
+            if group.uid in requested:
+                requested[group.uid] = group
         scene = self.scene
+        for key in requested:
+            obj = self._mesh_target(key)
+            if obj is not None and (not isinstance(obj, Edge) or editable_edge(scene, obj)):
+                requested[key] = obj
+        targets = list(requested.values())
+
         def allowed(obj):
             if obj is None:
                 return False
-            if scene.entity_visible(obj) and scene.entity_selectable(obj):
+            # An edge has already passed editable_edge above, even for
+            # operations allowed to unhide faces or unlock groups.
+            if isinstance(obj, Edge) or scene.entity_display_state(obj)[1]:
                 return True
             layer = scene.layer(layers.layer_of(obj))
             return ((allow_hidden and scene.entity_hidden(obj))
@@ -1460,9 +1684,18 @@ class Document(GroupEditMixin):
 
     @staticmethod
     def _vertices(targets):
-        return [point for obj in targets if not isinstance(obj, Group)
-                for point in ((obj.a, obj.b) if isinstance(obj, Edge)
-                              else (*obj.vertices, *(p for h in obj.holes for p in h)))]
+        # A selected face and its selected edges refer to the very same
+        # vertices. Snapshot each position once. Keep distinct vertices
+        # even when their positions share a rounded cell.
+        vertices = {}
+        for obj in targets:
+            if isinstance(obj, Edge):
+                vertices[obj.v0] = vertices[obj.v1] = None
+            elif not isinstance(obj, Group):
+                for ring in (obj.loop, *obj.hole_loops):
+                    for v in ring:
+                        vertices[v] = None
+        return [v.position for v in vertices]
 
     def _contour_face(self, before, contour, center, normal):
         """Find the new region under the center after a plane rebuild."""
@@ -1627,6 +1860,26 @@ class Document(GroupEditMixin):
             raise ValueError("The offset closes this face. Choose a smaller distance.")
         self._execute(command)
 
+    def _eraser_hits(self, ids, restore):
+        """Resolve only published edge IDs, checking current flags and locks."""
+        hits = dict.fromkeys(ids)
+        if not restore and self._edges_by_id is not None:
+            candidates = ((self._edges_by_id.get(key), key) for key in hits)
+        else:
+            # Most strokes read published IDs just once, before the next
+            # full snapshot. Stop at the last hit without indexing the mesh.
+            source = self.restore_edge_ids if restore else self.edge_ids
+            candidates = ((edge, key) for edge, key in source.items() if key in hits)
+        missing = len(hits)
+        for edge, key in candidates:
+            if (edge is not None and (edge.hidden or edge.soft) == restore
+                    and self.scene.entity_display_state(edge)[1]):
+                hits[key] = edge
+                missing -= 1
+                if not missing:
+                    break
+        return hits
+
     def _erase(self, args):
         from core.history import (DeleteDimensionsCommand, DeleteGeoPathsCommand, DeleteTextLabelsCommand,
                                   HideEdgesCommand, SoftenEdgesCommand, make_edges_visible_command)
@@ -1638,31 +1891,35 @@ class Document(GroupEditMixin):
         if not isinstance(ids, list) or not ids or any(not isinstance(key, str) for key in ids):
             raise ValueError("The eraser needs one or more target IDs.")
         scene = self.scene
-        source = self.restore_edge_ids if mode == "restore" else self.edge_ids
-        valid_edges = {key: edge for edge, key in source.items()
-                       if scene.entity_visible(edge) and scene.entity_selectable(edge)
-                       and (edge.hidden or edge.soft) == (mode == "restore")}
-        valid_groups = {group.uid: group for group in self.context_groups
-                        if scene.entity_visible(group) and scene.entity_selectable(group)}
-        valid_guides = {key: guide for guide, key in self.guide_ids.items()
-                        if scene.entity_visible(guide) and scene.entity_selectable(guide)}
+        hits = self._eraser_hits(ids, mode == "restore")
+        # Edge IDs take precedence over other kinds, including imported
+        # groups whose UID happens to equal a published edge ID.
+        valid_groups, valid_guides = {}, {}
+        valid_dimensions, valid_labels, valid_paths = {}, {}, {}
+        if None in hits.values():
+            remaining = {key for key, edge in hits.items() if edge is None}
+            if mode in ("erase", "hide"):
+                valid_groups = {g.uid: g for g in self.context_groups
+                                if g.uid in remaining and scene.entity_display_state(g)[1]}
+            if mode == "erase":
+                valid_guides = {key: guide for guide, key in self.guide_ids.items()
+                                if key in remaining and scene.entity_display_state(guide)[1]}
 
-        def editable_annotations(items):
-            return {self.annotation_ids[item]: item for item in items if item in self.annotation_ids
-                    and scene.entity_visible(item) and scene.entity_selectable(item)}
+                def editable_annotations(items):
+                    return {key: item for item in items if (key := self.annotation_ids.get(item)) in remaining
+                            and scene.entity_display_state(item)[1]}
 
-        valid_dimensions = editable_annotations(scene.dimensions) if mode == "erase" else {}
-        valid_labels = editable_annotations(scene.text_labels) if mode == "erase" else {}
-        valid_paths = {}
-        if mode == "erase" and scene.edit_group is None:
-            valid_paths = editable_annotations(path for path in scene.geo_paths if path.terrain_uid is None)
-        edges, groups, guides, dimensions, labels, paths = {}, [], [], [], [], []
-        for key in dict.fromkeys(ids):
-            if key in valid_edges:
-                edges.update(dict.fromkeys(scene.mesh.curve_edges(valid_edges[key])))
-            elif key in valid_groups and mode in ("erase", "hide"):
+                valid_dimensions = editable_annotations(scene.dimensions)
+                valid_labels = editable_annotations(scene.text_labels)
+                if scene.edit_group is None:
+                    valid_paths = editable_annotations(path for path in scene.geo_paths if path.terrain_uid is None)
+        picked, groups, guides, dimensions, labels, paths = [], [], [], [], [], []
+        for key, edge in hits.items():
+            if edge is not None:
+                picked.append(edge)
+            elif key in valid_groups:
                 groups.append(valid_groups[key])
-            elif key in valid_guides and mode == "erase":
+            elif key in valid_guides:
                 guides.append(valid_guides[key])
             elif key in valid_dimensions:
                 dimensions.append(valid_dimensions[key])
@@ -1672,9 +1929,8 @@ class Document(GroupEditMixin):
                 paths.append(valid_paths[key])
             else:
                 raise ValueError("Choose an editable target for this eraser mode.")
+        edges = _eraser_edges(scene, picked, mode)
         if mode != "erase":
-            edges = [edge for edge in edges if scene.entity_visible(edge)
-                     and scene.entity_selectable(edge)]
             if mode == "restore":
                 command = make_edges_visible_command(edges)
                 if command:
@@ -1756,22 +2012,37 @@ class Document(GroupEditMixin):
         tool._normal = tool._outward_normal(face, self.scene.mesh)
         tool._attached, tool._prism_cap = tool._classify_base(self.scene)
         tool._cap_positions = tool._cap_loop_positions(face)
-        tool._compute_inward_limit(self.scene)
-        tool._clamp_extrusion()
+        # This command has its final signed distance. Inward limits only
+        # clamp negative distances; the commit still checks the solid.
+        if distance < 0:
+            tool._compute_inward_limit(self.scene)
+            tool._clamp_extrusion()
         if abs(tool.extrusion) < _MIN_EXTRUDE:
             raise ValueError("The face needs a push or pull distance of at least 0.2 mm.")
 
-        def apply(scene):
-            tool._mutate_or_top_out(scene)
+        def apply(scene, before):
+            tool._mutate_or_top_out(scene, before=before)
             if tool._refused:
                 raise CommandRejected("The push or pull would break the solid.")
 
-        self._execute(SnapshotMutation(apply))
+        self._execute(SnapshotMutation(apply, pass_before=True))
 
     def _apply_transform(self, targets, commands):
         self._execute(commands[0] if len(commands) == 1 else CompoundCommand(commands))
+        # A weld or fold may have replaced some targets. Intersect with
+        # each ordered collection once, then select in request order.
+        faces, edges = set(), set()
+        for obj in targets:
+            if isinstance(obj, Edge):
+                edges.add(obj)
+            elif not isinstance(obj, Group):
+                faces.add(obj)
+        if faces:
+            faces.intersection_update(self.scene.mesh.faces)
+        if edges:
+            edges.intersection_update(self.scene.mesh.edges)
         self.scene.select(obj for obj in targets if isinstance(obj, Group)
-                          or obj in self.scene.mesh.faces or obj in self.scene.mesh.edges)
+                          or obj in faces or obj in edges)
 
     def _move(self, args):
         targets, groups = self._targets(args)
@@ -1981,7 +2252,7 @@ class Document(GroupEditMixin):
             raise ValueError("Choose a selection rule.")
         scene.select(obj for obj in found if (
             editable_edge(scene, obj) if isinstance(obj, Edge)
-            else scene.entity_visible(obj) and scene.entity_selectable(obj)))
+            else scene.entity_display_state(obj)[1]))
 
     def _reparent_groups(self, args):
         scene = self.scene
@@ -2137,15 +2408,19 @@ class Document(GroupEditMixin):
                             if key not in CAMERA_LENS_FIELDS})
             last = Pose.of_view(view)
             count = video_frame_count(2, transition, 0.0, fps)
-            frames = [{"camera": {**(start if t == 0.0 else destination),
-                                  **asdict(glide(first, last, transition, t))},
-                       "view": args["view"]}
+            frames = [_camera_frame(start if t == 0.0 else destination,
+                                    glide(first, last, transition, t), args["view"])
                       for t in (i / fps if i < count - 1 else transition
                                 for i in range(count))]
             return {"fps": fps, "frames": frames}
 
-        views = [view for view in self.scene.saved_views
-                 if saved_view_pose(view) is not None]
+        views = []
+        cameras = []
+        for view in self.scene.saved_views:
+            camera = saved_view_pose(view)
+            if camera is not None:
+                views.append(view)
+                cameras.append(camera)
         if not views:
             raise ValueError("Save a scene before playing or exporting animation.")
         if "start_view" in args:
@@ -2154,11 +2429,13 @@ class Document(GroupEditMixin):
                 raise ValueError("This scene does not have a usable camera.")
             index = views.index(selected)
             views = views[index:] + views[:index]
+            cameras = cameras[index:] + cameras[:index]
         repeat = args.get("loop") is True and len(views) > 1
         if repeat:
             views.append(views[0])
+            # Preserve an independent lens list when returning to the first scene.
+            cameras.append(saved_view_pose(views[0]))
         poses = [Pose.of_view(view) for view in views]
-        cameras = [saved_view_pose(view) for view in views]
         pause = animation.pause
         duration = video_seconds(len(views), transition, pause)
         if repeat:
@@ -2166,15 +2443,12 @@ class Document(GroupEditMixin):
         count = max(1, int(round(duration * fps)) + 1)
         if count > MAX_VIDEO_FRAMES:
             raise ValueError(f"Choose a shorter animation (up to {MAX_VIDEO_FRAMES} frames).")
-        frames = []
-        for i in range(count):
-            if i == count - 1:
-                index = len(poses) - 1 if count > 1 else 0
-                pose = poses[index]
-            else:
-                pose, index = video_at(poses, transition, pause, i / fps)
-            frames.append({"camera": {**cameras[index], **asdict(pose)},
-                           "view": self.view_ids[views[index]]})
+        times = (i / fps for i in range(count - 1))
+        samples = video_poses(poses, transition, pause, times)
+        frames = [_camera_frame(cameras[i], pose, self.view_ids[views[i]])
+                  for pose, i in samples]
+        i = len(poses) - 1 if count > 1 else 0
+        frames.append(_camera_frame(cameras[i], poses[i], self.view_ids[views[i]]))
         return {"fps": fps, "frames": frames}
 
     def _change_scene_tree(self, change):
@@ -2409,7 +2683,7 @@ class Document(GroupEditMixin):
         elif op in workbench_solid_text.COMMANDS:
             workbench_solid_text.command(self, op, args, point, direction)
         elif op in workbench_terrain.COMMANDS:
-            self._execute(workbench_terrain.command(self, args, point))
+            workbench_terrain.execute(self, args, point)
         elif op in workbench_annotations.COMMANDS:
             self._execute(workbench_annotations.command(self, args, point, direction, document_name))
         elif op in {"make_group", "explode", "component_make"}:
@@ -2676,19 +2950,40 @@ def _compact_json(value):
     return json.dumps(value, separators=(",", ":"), allow_nan=False)
 
 
-def _open_snapshot_json(snapshot):
-    mesh = snapshot["mesh"]
-    triangles, edges = _native.require().workbench_geometry_json(
-        mesh["triangles"], mesh["edges"], encode_basestring_ascii, _compact_json)
+def _snapshot_json(snapshot):
+    """Use the batched geometry encoder for full scenes and large edits."""
+    mesh = snapshot.get("mesh")
+    # Splitting out the drawing arrays costs more than it saves for small
+    # patches. Shared prototypes can have many objects but no loose geometry.
+    if mesh is None or (len(mesh["triangles"]) + len(mesh["edges"])
+                        + len(snapshot.get("objects", ())) < 256):
+        return _compact_json(snapshot).encode()
+    outlines, objects = mesh.get("face_outlines"), snapshot.get("objects")
+    arrays = _native.require().workbench_geometry_json(
+        mesh["triangles"], mesh["edges"], encode_basestring_ascii, _compact_json,
+        outlines=outlines, objects=objects)
 
-    def encode_object(fields, raw):
-        return b"{" + b",".join(
-            _compact_json(key).encode() + b":" +
-            (raw[key] if key in raw else _compact_json(value).encode())
-            for key, value in fields.items()) + b"}"
+    # Join once. Each nested bytes concatenation used to copy the full mesh.
+    def fragments(fields, raw):
+        parts = [b"{"]
+        for i, (key, value) in enumerate(fields.items()):
+            if i:
+                parts.append(b",")
+            parts.append(encode_basestring_ascii(key).encode() + b":")
+            if key in raw:
+                parts.extend(raw[key])
+            else:
+                parts.append(_compact_json(value).encode())
+        parts.append(b"}")
+        return parts
 
-    geometry = encode_object(mesh, {"triangles": triangles, "edges": edges})
-    return encode_object(snapshot, {"mesh": geometry})
+    raw = {"triangles": [arrays[0]], "edges": [arrays[1]]}
+    if outlines is not None:
+        raw["face_outlines"] = [arrays[2]]
+    fields = {"mesh": fragments(mesh, raw)}
+    if objects is not None:
+        fields["objects"] = [arrays[-1]]
+    return b"".join(fragments(snapshot, fields))
 
 
 class WorkbenchHandler(BaseHTTPRequestHandler):
@@ -2710,9 +3005,11 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         self._headers(code, mime, len(payload), **headers)
         self.wfile.write(payload)
 
-    def _json(self, data, status=HTTPStatus.OK, *, opening=False, **headers):
-        payload = _open_snapshot_json(data) if opening else _compact_json(data).encode()
-        self._bytes(status, "application/json", payload, **headers)
+    def _json(self, data, status=HTTPStatus.OK, **headers):
+        self._bytes(status, "application/json", _compact_json(data).encode(), **headers)
+
+    def _send_snapshot(self, doc, state, status=HTTPStatus.OK):
+        self._bytes(status, "application/json", _snapshot_json(self._versioned(doc, state)))
 
     def _sync_version(self, options):
         return self.headers.get("X-Formo-Sync") or options.get("sync", [""])[0]
@@ -2967,7 +3264,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 self.server.public_sessions[session] = self.public_profile
             if self.server.public_origin or self.headers.get("X-Formo-Client") == "web":
                 self.server.touch_web_session(session)
-            self._json(self._versioned(doc, snapshot), HTTPStatus.CREATED, opening=True)
+            self._send_snapshot(doc, snapshot, HTTPStatus.CREATED)
             return
         if len(parts) not in (3, 4) or parts[:2] != ["api", "session"]:
             raise KeyError("Endpoint not found.")
@@ -2996,7 +3293,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self.server.close_session(session)
             self._json({})
         elif self.command == "GET" and action == "":
-            self._json(self._versioned(doc, self._document_snapshot(doc, session)))
+            self._send_snapshot(doc, self._document_snapshot(doc, session))
         elif self.command == "POST" and action == "saved-name":
             if (web_session or self.headers.get("X-Formo-Client") != "desktop"
                     or self.headers.get("Origin") is not None or self.headers.get("Sec-Fetch-Mode") is not None):
@@ -3072,7 +3369,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             data = self._body("application/octet-stream", workbench_appearance.MAX_WATERMARK_UPLOAD)
             workbench_appearance.import_watermark(doc, name, data, slot)
             doc.api_generation += 1
-            self._json(self._versioned(doc, self._document_snapshot(doc, session)))
+            self._send_snapshot(doc, self._document_snapshot(doc, session))
         elif self.command == "GET" and action == "watermark-image":
             options = parse_qs(query)
             ident = options.get("id", [""])[0]
@@ -3142,7 +3439,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 options.get("coordinates", ["local"])[0],
                 int(options.get("zone", ["0"])[0]), options.get("northern", [""])[0]))
             doc.api_generation += 1
-            self._json(self._versioned(doc, self._document_snapshot(doc, session)))
+            self._send_snapshot(doc, self._document_snapshot(doc, session))
         elif self.command == "POST" and action == "layer-pattern-import":
             options = parse_qs(query)
             if options.get("base", [doc.revision]) != [doc.revision]:
@@ -3155,7 +3452,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 doc.api_generation += 1
             snapshot = self._document_snapshot(doc, session)
             snapshot["drafting_import"] = info
-            self._json(self._versioned(doc, snapshot))
+            self._send_snapshot(doc, snapshot)
         elif self.command == "GET" and action == "terrain-profile":
             self._json(workbench_terrain.profile(doc, parse_qs(query).get("id", [None])[0]))
         elif self.command == "GET" and action == "terrain-profile-csv":
@@ -3379,7 +3676,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             doc, snapshot = self._open_upload(query, session, clipboard=doc.clipboard)
             sessions[session].close()
             sessions[session] = doc
-            self._json(self._versioned(doc, snapshot), opening=True)
+            self._send_snapshot(doc, snapshot)
         elif self.command == "POST" and action == "command":
             args = json.loads(self._body("application/json", MAX_COMMAND))
             if not isinstance(args, dict):
@@ -3468,7 +3765,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             if "mesh" in snapshot and "group_splices" not in snapshot and not placements:
                 doc._saved_view_pending = False
             sessions[session] = doc
-            self._json(self._versioned(doc, snapshot))
+            self._send_snapshot(doc, snapshot)
         else:
             raise KeyError("Endpoint not found.")
 

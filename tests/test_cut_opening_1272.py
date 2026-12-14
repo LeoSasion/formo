@@ -698,3 +698,52 @@ def test_window_and_wall_inside_the_same_open_group():
     xs = {round(v.position.x(), 4) for v in wall.mesh.vertices}
     assert 1.7 in xs and 1.0 not in xs
     scene.end_group_edit()
+
+
+def test_opening_records_just_the_two_host_states(model, monkeypatch):
+    scene, _ = model
+    mesh = scene.mesh
+    original = mesh.capture_state
+    before = original()
+    calls = []
+
+    def capture():
+        calls.append(len(mesh.faces))
+        return original()
+
+    monkeypatch.setattr(mesh, "capture_state", capture)
+    records = openings.records(scene)
+    InsertGroupCommand(_window()).do(scene)
+    cmd = openings.follow(scene, records)
+    assert calls == [6, 10]
+    after = original()
+    cmd.undo(scene)
+    assert original() == before
+    cmd.do(scene)
+    assert original() == after
+
+
+def test_opening_failure_in_third_side_restores_original_objects(model, monkeypatch):
+    from core.history import SnapshotCompound
+
+    scene, _ = model
+    mesh = scene.mesh
+    before = mesh.capture_state()
+    records = openings.records(scene)
+    group = _window()
+    InsertGroupCommand(group).do(scene)
+    apply = SnapshotCompound._apply_plan
+    calls = []
+
+    def interrupted(self, target):
+        apply(self, target)
+        calls.append(self)
+        if len(calls) == 3:
+            raise ValueError("third side")
+
+    monkeypatch.setattr(SnapshotCompound, "_apply_plan", interrupted)
+    with pytest.raises(ValueError, match="third side"):
+        openings.follow(scene, records)
+    assert len(calls) == 3 and scene.mesh is mesh
+    assert mesh.capture_state() == before
+    assert openings.wants_opening(group) and openings.made(group) is None

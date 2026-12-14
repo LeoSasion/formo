@@ -375,3 +375,204 @@ def test_rebuild_order_independent_on_overhang():
             assert seams == [], f"seam left with order {perm}"
     finally:
         pp.seam_planes = orig
+
+
+def test_kept_shadow_is_scoped_to_the_current_faces_and_live_input(monkeypatch):
+    from core import cap_rebuild as cap
+    from core.mesh import Face, Vertex
+
+    outer = [V(-4, -4), V(4, -4), V(4, 4), V(-4, 4)]
+    inner = [V(-1, -1), V(1, -1), V(1, 1), V(-1, 1)]
+    sheet = Face([Vertex(v) for v in outer])
+    base = Face([Vertex(v) for v in inner])
+    hole = Face([Vertex(v) for v in outer], [[Vertex(v) for v in reversed(inner)]])
+    faces = [sheet, base]
+    cache = cap.RebuildCache()
+    count = []
+    original = cap._shadowed_faces
+
+    def record(scope, fresh, memo=None):
+        count.append(len(fresh))
+        return original(scope, fresh, memo)
+
+    monkeypatch.setattr(cap, "_shadowed_faces", record)
+    assert cache.shadowed(faces, {base}) == {base}
+    assert cache.shadowed(faces, {base}) == {base}
+    assert count == [1]
+    assert not cache.shadowed(faces, {base, sheet})
+    assert cache.shadowed(faces, {base}) == {base}
+    assert not cache.shadowed([hole, base], {base})
+    assert cache.shadowed(faces, {base}) == {base}
+    faces[0] = hole
+    cache.token += 1
+    assert not cache.shadowed(faces, {base})
+    assert count == [1, 2, 1, 1, 1, 1]
+
+
+def test_live_set_is_rebuilt_when_a_plane_changes():
+    from core.cap_rebuild import RebuildCache
+    from core.mesh import Mesh
+
+    m = Mesh()
+    old = m.add_face([V(0, 0), V(1, 0), V(1, 1)])
+    cache = RebuildCache()
+    assert cache.live_faces(m) == {old}
+    assert old in cache.components_of(m, [old])
+    m.remove_face(old)
+    new = m.add_face([V(0, 0), V(1, 0), V(0, 1)])
+    cache.token += 1
+    assert cache.live_faces(m) == {new}
+    assert set(cache.components_of(m, [new, old])) == {new}
+
+
+def test_plane_edge_scope_threshold_and_expiry():
+    from core.cap_rebuild import RebuildCache, _ON_PLANE, _edges_on_plane, _on_plane
+    from core.mesh import Edge, Vertex
+
+    o, n = V(0, 0), V(0, 0, 1)
+    p = [V(1, 1, z) for z in [0., .01, _ON_PLANE, _ON_PLANE * 1.0000001,
+                               -_ON_PLANE, -_ON_PLANE * 1.0000001, float("nan")]]
+    edges = [Edge(Vertex(a), Vertex(b)) for a in p for b in p]
+    edges.append(edges[0])
+    cache = RebuildCache()
+
+    def compare(seq, origin, axis):
+        wanted = [e for e in seq if _on_plane(e.a, origin, axis)
+                  and _on_plane(e.b, origin, axis)]
+        assert _edges_on_plane(seq, origin, axis, cache) == wanted
+        assert _edges_on_plane(seq, origin, axis) == wanted
+
+    compare(edges, o, n)
+    compare(edges, V(0, 0, .01), n)
+    compare(edges[:19], o, n)
+    compare(edges, o, n)
+    edges[0] = Edge(Vertex(V(1, 0, 1)), Vertex(o))
+    cache.token += 1
+    compare(edges, o, n)
+
+
+def test_coplanar_table_is_reused_across_planes_until_scope_changes():
+    from core import cap_rebuild as cap
+    from core._native import native
+    from core.mesh import Face, Vertex
+
+    def square(z):
+        return Face([Vertex(V(x, y, z)) for x, y in ((0, 0), (1, 0), (1, 1), (0, 1))])
+
+    with pytest.raises(ValueError, match="normal and centroid counts differ"):
+        native.PlaneFaces([(0., 0., 1.)], [])
+    cache = cap.RebuildCache()
+    planes = [square(0.), square(1.), square(cap._ON_PLANE)]
+    identities = []
+    for normal in (V(0., 0., 1.), V(0., 0., -1.), V(.01, 0., 1.)):
+        for f in planes:
+            point = f.centroid()
+            fresh = cap._coplanar_faces(planes, point, normal)
+            assert cache.coplanar(planes, point, normal) == fresh
+            identities.append(cache._plane_faces[-1])
+    assert all(x is identities[0] for x in identities)
+    n = V(0., 0., 1.)
+    cache.coplanar(list(reversed(planes)), V(0., 0.), n)
+    assert cache._plane_faces[-1] is not identities[0]
+    cache.coplanar(planes, V(0., 0.), n)
+    planes[0] = square(2.)
+    cache.token += 1
+    assert cache.coplanar(planes, V(0., 0.), n) == cap._coplanar_faces(planes, V(0., 0.), n)
+
+
+def test_rim_table_follows_captured_positions_across_mesh_revisions():
+    from core import cap_rebuild as cap
+
+    points = [V(1, 2, z) for z in (0., cap._ON_PLANE, .5, 1.)]
+    pairs = [(a, b) for a in points for b in points]
+    pairs.append(pairs[0])
+    cache = cap.RebuildCache(pairs)
+    for z in [0., .5, 1.]:
+        origin, n = V(0., 0., z), V(0., 0., 1.)
+        want = [(a, b) for a, b in pairs
+                if cap._on_plane(a, origin, n) and cap._on_plane(b, origin, n)]
+        assert list(cap._rims_on_plane(pairs, origin, n, cache)) == want
+        if z == 0.:
+            original = cache._rim_table
+        assert cache._rim_table is original
+        assert list(cap._rims_on_plane(reversed(pairs), origin, n, cache)) == want[::-1]
+        assert cache._rim_table is original
+        cache.token += 1
+
+
+def test_covering_and_strict_coplanarity_resolve_thresholds_with_qt(monkeypatch):
+    from core import cap_rebuild as cap
+    from core.mesh import Face, Vertex
+
+    def square(z):
+        return Face([Vertex(V(x, y, z)) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+
+    monkeypatch.setattr(cap, "_ON_PLANE", .125)
+    fresh = square(0.)
+    for z, covered, strict in [(0., True, True), (.125, True, False),
+                               (-.125, True, False), (.126, False, False)]:
+        sheet = square(z)
+        faces = [fresh, sheet]
+        cache = cap.RebuildCache()
+        rows = cache.coplanar(faces, fresh.centroid(), fresh.normal())
+        assert (sheet in dict(rows)) == strict
+        assert bool(cache.shadowed(faces, {fresh})) == covered
+
+
+def test_seams_and_plane_filters_share_the_live_face_normals(monkeypatch):
+    from core import cap_rebuild as cap
+    from core.mesh import Face, Mesh
+
+    mesh = Mesh()
+    def square(x):
+        return mesh.add_face([V(x, 0.), V(x + 1., 0.), V(x + 1., 1.), V(x, 1.)])
+
+    faces = [square(0.), square(1.), square(2.)]
+    cache = cap.RebuildCache()
+    called = []
+    original = Face.normal
+
+    def observe(face):
+        called.append(face)
+        return original(face)
+
+    monkeypatch.setattr(Face, "normal", observe)
+    plane, = cap.seam_planes(mesh, faces, cache)
+    assert cap.seam_planes(mesh, faces, cache) == [plane]
+    assert len(cache.coplanar(mesh.faces, *plane)) == 3
+    assert len(called) == 3 and set(called) == set(faces)
+    added = square(3.)
+    cache.token += 1
+    assert cap.seam_planes(mesh, [added], cache)
+    assert added in called
+
+
+def test_new_facet_softening_shares_normals_only_for_this_pass(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.mesh import Face, Mesh
+    from tools.pushpull import PushPullTool
+
+    mesh = Mesh()
+    faces = []
+    for i, a, b in [(0, 0., 0.), (1, 0., .125), (2, .125, .375)]:
+        faces.append(mesh.add_face([V(i, 0, a), V(i + 1, 0, b),
+                                    V(i + 1, 1, b), V(i, 1, a)]))
+    calls = []
+    original = Face.normal
+
+    def read_normal(face):
+        calls.append(face)
+        return original(face)
+
+    monkeypatch.setattr(Face, "normal", read_normal)
+    tool = SimpleNamespace(_CURVE_FACET_COS=PushPullTool._CURVE_FACET_COS)
+    PushPullTool._soften_curve_facets(tool, mesh, set())
+    assert len(calls) == 3 and set(calls) == set(faces)
+    assert sum(e.soft for e in mesh.edges) == 2
+    for v in mesh.vertices:
+        v.position.setZ(0.)
+    for e in mesh.edges:
+        e.soft = False
+    PushPullTool._soften_curve_facets(tool, mesh, set())
+    assert len(calls) == 6 and not any(e.soft for e in mesh.edges)

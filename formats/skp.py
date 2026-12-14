@@ -25,6 +25,9 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+from core import _native
+from formats.skp_consumption import SoftSegments
+
 
 class NeedsConverter(Exception):
     """No backend can read this ``.skp``; the caller reports it. (The name is
@@ -150,13 +153,11 @@ def parse_skp(path, progress=None) -> dict:
 
 
 def apply_payload(scene, payload, progress=None, *, consume: bool | None = None) -> str:
-    """Add a parsed payload's geometry to ``scene`` as reference groups (an
-    isolated ``Mesh`` per group, like the big-DAE import). Runs the same
-    clean-up the DAE reference import does — coplanar fusion (merges the raw
-    ``.skp`` polygons and drops double-sided duplicates) and smooth-edge
-    softening — so a ``.skp`` opened through the pure backend looks identical
-    to one that came through the converter. Cheap relative to the parse; the
-    caller wraps it in a command for undo. Returns the backend name.
+    """Add a parsed payload's geometry to ``scene`` as reference groups.
+    Keep the original polygons and edge flags when the adapter supplies
+    them. Legacy payloads without flags receive the same coplanar fusion
+    and smooth-edge softening as DAE. The caller wraps the import in a
+    command for undo. Returns the backend name.
 
     ``progress(frac, text)``, when given, is called now and then (at most
     every 0.15 s) while the scene is built: on a 946 000-face file this
@@ -172,11 +173,6 @@ def apply_payload(scene, payload, progress=None, *, consume: bool | None = None)
     SnapshotImport redo restores the built groups, without reading the payload.
     ``consume=False`` retains the input geometry explicitly."""
     import gc
-    from PySide6.QtGui import QVector3D
-    from core.group import Group
-    from core.mesh import Mesh
-    from formats.dae import _add_fused
-    from formats.fuse import fuse_coplanar_loops, soften_smooth_edges
 
     # Mass object construction ahead (vertices/edges/faces per group): the
     # generational GC re-scans the ever-growing heap throughout and can cost
@@ -193,46 +189,108 @@ def apply_payload(scene, payload, progress=None, *, consume: bool | None = None)
             gc.enable()
 
 
-def _soften_bulk_edges(mesh, vertices, edge_map, segments, tick):
-    """Use the weld's vertices and face pass's edge index for display flags.
+def _segment_blocks(segments, tick):
+    """Keep the adapter's packed rows and its global 4,096-edge tick cadence."""
+    if isinstance(segments, SoftSegments):
+        chunks = segments.chunks
+    elif hasattr(segments, "__getitem__") and hasattr(segments, "__len__"):
+        chunks = (segments,)
+    else:
+        from itertools import islice
+        it = iter(segments)
+        chunks = iter(lambda: list(islice(it, 4096)), [])
+    at = 0
+    for chunk in chunks:
+        start = 0
+        while start < len(chunk):
+            if at == 0:
+                tick()
+            end = min(start + 4096 - at, len(chunk))
+            block = chunk[start:end]
+            if (hasattr(block, "flags")
+                    and not (block.flags.c_contiguous and block.flags.aligned)):
+                import numpy as np
+                block = np.require(block, requirements=("C", "A"))
+            yield block
+            at = (at + end - start) % 4096
+            start = end
 
-    Exact stored positions need no second weld lookup. Other endpoints
-    (including points welded across cell boundaries) use the final registry:
-    a point's vertex during construction is not necessarily what vertex_at
-    returns after a later point has claimed its cell. Cache those lookups too.
-    """
-    from PySide6.QtGui import QVector3D
 
-    point_ids = {v.position.toTuple(): i for i, v in enumerate(vertices)}
+def _soften_bulk_edges(mesh, welded, edge_map, segments, tick):
+    """Match exact endpoints in bulk. Only unresolved points need vertex_at
+    against the final registry, where a later point may have claimed a cell
+    that previously welded to its neighbour."""
+    if hasattr(welded, "shape"):
+        # A new part's vertices are already in the weld table's order.
+        positions, vertices = welded, mesh.vertices
+    else:
+        vertices = welded
+        positions = [v.position.toTuple() for v in vertices]
+    lookup = _native.require().WeldedPointIndex(positions)
     vertex_ids = None
-    missing = object()
+    if edge_map is None:
+        vertex_ids = {v: i for i, v in enumerate(vertices)}
+        n = len(vertices)
+        edge_map = {}
+        for edge in mesh.edges:
+            a, b = vertex_ids[edge.v0], vertex_ids[edge.v1]
+            edge_map[a * n + b if a <= b else b * n + a] = edge
+    resolved = {}
 
-    def resolve(point):
+    def resolve(point, vector):
         nonlocal vertex_ids
-        vertex = mesh.vertex_at(QVector3D(*point))
-        if vertex_ids is None:
-            vertex_ids = {v: i for i, v in enumerate(vertices)}
-        index = vertex_ids.get(vertex)
-        point_ids[point] = index
-        return index
+        point = tuple(point.tolist() if hasattr(point, "tolist") else point)
+        if point not in resolved:
+            vertex = mesh.vertex_at(vector(*point))
+            if vertex_ids is None:
+                vertex_ids = {v: i for i, v in enumerate(vertices)}
+            resolved[point] = vertex_ids.get(vertex)
+        return resolved[point]
 
-    count = len(vertices)
-    for k, (a, b) in enumerate(segments):
-        if not k & 4095:
-            tick()
-        a, b = tuple(a), tuple(b)
-        ia = point_ids.get(a, missing)
-        ib = point_ids.get(b, missing)
-        if ia is missing:
-            ia = resolve(a)
-        if ib is missing:
-            ib = resolve(b)
-        if ia is None or ib is None or ia == ib:
-            continue
-        key = ia * count + ib if ia <= ib else ib * count + ia
-        edge = edge_map.get(key)
-        if edge is not None:
-            edge.soft = True
+    def repair_keys(block, keys, missing):
+        from PySide6.QtGui import QVector3D
+        count = len(vertices)
+        pending = iter(missing)
+        for k, key in enumerate(keys):
+            if key < 0:
+                if key == -2:    # both corners already welded to the same vertex
+                    continue
+                ia, ib = next(pending)
+                if ia < 0:
+                    ia = resolve(block[k][0], QVector3D)
+                if ib < 0:
+                    ib = resolve(block[k][1], QVector3D)
+                if ia is None or ib is None or ia == ib:
+                    continue
+                key = ia * count + ib if ia <= ib else ib * count + ia
+            yield key
+
+    for block in _segment_blocks(segments, tick):
+        keys, missing = lookup.edge_keys(block)
+        if missing:
+            keys = repair_keys(block, keys, missing)
+        # Packed undirected keys are non-negative, so the sentinel for a
+        # collapsed segment is also a miss in the direct lookup below.
+        for edge in map(edge_map.get, keys):
+            if edge is not None:
+                edge.soft = True
+
+
+def _soften_ordered_edges(mesh, index, segments, tick, vector):
+    """An ordered part can still use the boundary plan's exact edge numbers."""
+    for block in _segment_blocks(segments, tick):
+        for k, row in enumerate(index.edge_rows(block)):
+            if row >= 0:
+                mesh.edges[row].soft = True
+            elif row == -1:
+                # A later point can claim the cell of an earlier corner.
+                a, b = block[k]
+                va = mesh.vertex_at(vector(*a))
+                vb = mesh.vertex_at(vector(*b))
+                if va is not None and vb is not None and va is not vb:
+                    edge = mesh.find_edge(va, vb)
+                    if edge is not None:
+                        edge.soft = True
 
 
 def _apply_payload_inner(scene, payload, progress=None, *, consume=False) -> str:
@@ -240,8 +298,9 @@ def _apply_payload_inner(scene, payload, progress=None, *, consume=False) -> str
     from PySide6.QtGui import QVector3D
     from core.group import Group
     from core.mesh import Mesh
-    from formats.dae import _add_fused
-    from formats.fuse import fuse_coplanar_loops, soften_smooth_edges
+    from core.topology import _maximal_holes
+    from formats.fuse import _add_fused, fuse_coplanar_loops, soften_smooth_edges
+    from formats.skp_coordinates import PointRows, flatten_rings
 
     groups = payload.get("groups", []) or []
     protos = payload.get("protos", []) or []
@@ -309,13 +368,9 @@ def _apply_payload_inner(scene, payload, progress=None, *, consume=False) -> str
             # soften exactly the flagged edges. No coplanar fusion: the .skp
             # format keeps coplanar same-material faces separate with their
             # edges visible (glass mullions, beam/column lines), so fusing them
-            # dissolved real user lines. Built in one vectorized bulk pass —
-            # the per-face add_face welding dominated big imports.
-            from core.topology import _maximal_holes
-            from formats.skp_coordinates import flatten_rings
+            # dissolved real user lines. Keep the original threshold between
+            # scalar-order and bulk-order welding. Both plan edges in Rust.
             flat_rings: list = []
-            corner_count = 0
-            ring_sizes: list = []
             ring_counts: list = []
             attrs_list: list = []
             for outer, holes, attrs in faces:
@@ -326,69 +381,68 @@ def _apply_payload_inner(scene, payload, progress=None, *, consume=False) -> str
                         holes = [[p.toTuple() for p in h] for h in holes]
                     except Exception:  # noqa: BLE001 — degenerate hole ring
                         continue       # add_face would have raised: skip face
-                rings = [outer] + [h for h in (holes or [])]
-                ring_counts.append(len(rings))
-                for r in rings:
-                    ring_sizes.append(len(r))
-                    flat_rings.append(r)
-                    corner_count += len(r)
+                flat_rings.append(outer)
+                if holes:
+                    flat_rings.extend(holes)
+                ring_counts.append(1 + len(holes) if holes else 1)
                 attrs_list.append(attrs)
             bulk = None
+            ordered = None
             if ring_counts:
-                if corner_count >= 1024:          # corners; bulk wins above ~700
-                    vertices, inverse = mesh.bulk_weld(
-                        flatten_rings(flat_rings, corner_count))
-                    edge_map = {}
+                ring_sizes = list(map(len, flat_rings))
+                corner_count = sum(ring_sizes)
+                if corner_count >= 1024:
+                    points = flatten_rings(flat_rings, corner_count)
+                    edge_map = None
+                    if soft_edges:
+                        vertices, inverse, positions = mesh.bulk_weld(points, with_positions=True)
+                        edge_map = {}
+                        bulk = positions, edge_map
+                    else:
+                        vertices, inverse = mesh.bulk_weld(points)
+                    del points
                     mesh.add_faces_welded(vertices, inverse, ring_sizes,
                                           ring_counts, attrs_list, edge_map=edge_map)
-                    bulk = vertices, edge_map
                 else:
-                    # Small group: the bulk pass's fixed NumPy cost loses to
-                    # the plain per-face walk (a file with a thousand small
-                    # groups pays that fixed cost a thousand times).
-                    corners = [_q(p) for ring in flat_rings for p in ring]
-                    ci = 0
-                    ri = 0
-                    for fi, nr in enumerate(ring_counts):
-                        rings = []
-                        for k in range(nr):
-                            n = ring_sizes[ri + k]
-                            rings.append(corners[ci:ci + n])
-                            ci += n
-                        ri += nr
-                        try:
-                            face = mesh.add_face(rings[0], rings[1:] or None)
-                        except Exception:  # noqa: BLE001 — degenerate
-                            continue
-                        if attrs_list[fi]:
-                            face.attrs.update(attrs_list[fi])
-            if soft_edges and bulk is not None:
-                _soften_bulk_edges(mesh, *bulk, soft_edges, _tick)
-            elif soft_edges:
-                # Soften through the WELD itself: resolve each flagged
-                # segment's endpoints to their shared vertices and mark that
-                # edge — the weld tolerance is the matching tolerance, so
-                # float noise between the payload's segment coordinates and
-                # the stored vertex positions can never drop a flag (the old
-                # rounded-cell comparison could).
-                for k, (a, b) in enumerate(soft_edges):
-                    if not k & 4095:
-                        _tick()     # one group can carry 1.7 M flags
-                    va = mesh.vertex_at(QVector3D(a[0], a[1], a[2]))
-                    vb = mesh.vertex_at(QVector3D(b[0], b[1], b[2]))
-                    if va is None or vb is None or va is vb:
-                        continue
-                    e = mesh.find_edge(va, vb)
-                    if e is not None:
-                        e.soft = True
+                    # Small groups historically welded in input order. Keep
+                    # the file's own polygons, including coplanar seams.
+                    if all(isinstance(ring, PointRows) for ring in flat_rings):
+                        points = flatten_rings(flat_rings, corner_count, borrow=True)
+                    else:
+                        points = [p.toTuple() if hasattr(p, "x") else (p[0], p[1], p[2])
+                                  for ring in flat_rings for p in ring]
+                    if all(ring_sizes):
+                        ordered = mesh.add_ordered_faces(
+                            points, ring_sizes, ring_counts, attrs_list,
+                            with_index=bool(soft_edges))
+                    if not ordered:
+                        # The adapter can supply malformed records. Resolve
+                        # and retain the same partial registrations as add_face.
+                        regions = []
+                        ri = 0
+                        for nr, attrs in zip(ring_counts, attrs_list):
+                            rings = [[_q(p) for p in ring] for ring in flat_rings[ri:ri + nr]]
+                            ri += nr
+                            regions.append((rings[0], rings[1:], attrs, ()))
+                        _add_fused(mesh, regions)
+            if soft_edges:
+                if bulk is None:
+                    bulk = mesh.vertices, None
+                    if not isinstance(soft_edges, SoftSegments):
+                        # Early adapters can include fields after xyz.
+                        soft_edges = (((a[0], a[1], a[2]), (b[0], b[1], b[2]))
+                                      for a, b in soft_edges)
+                if ordered:
+                    _soften_ordered_edges(mesh, ordered, soft_edges, _tick, QVector3D)
+                else:
+                    _soften_bulk_edges(mesh, *bulk, soft_edges, _tick)
             return mesh
         # Legacy payloads without edge flags: the DAE-style clean-up.
         # Fusion works on plain loops; faces with holes (window rings) keep
         # their explicit topology and are added directly.
         raw = [([_q(p) for p in outer], attrs)
                for outer, holes, attrs in faces if not holes]
-        for item in fuse_coplanar_loops(raw):
-            _add_fused(mesh, [item])
+        _add_fused(mesh, fuse_coplanar_loops(raw))
         for outer, holes, attrs in faces:
             if not holes:
                 continue

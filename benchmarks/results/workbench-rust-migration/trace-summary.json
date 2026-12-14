@@ -1,0 +1,51 @@
+{
+  "paths": 1642,
+  "processes": 96,
+  "roots": {
+    "http": 1576,
+    "command": 523,
+    "snapshot": 438,
+    "save": 15,
+    "contours": 8,
+    "export": 3,
+    "glb": 1
+  },
+  "sources": {
+    "pytest": 2396,
+    "extra_actions/paste-preview": 3,
+    "extra_actions/solid_text_place": 4,
+    "extra_actions/delivery_project_set": 4,
+    "extra_actions/object_batch_rename": 4,
+    "dispatch_replay": 110,
+    "actions_replay": 15,
+    "extra_actions/component-preview": 2,
+    "extra_actions/change_axes": 4,
+    "extra_actions/render-scene": 4,
+    "extra_actions/entity-properties": 2,
+    "extra_actions/paste": 5,
+    "extra_routes": 11
+  },
+  "samples": 2564,
+  "symbols": 148,
+  "calls": 31375,
+  "summary": {
+    "命令": {
+      "registered": 144,
+      "seen": 144,
+      "returned": 144,
+      "body": 62,
+      "snapshot": 106,
+      "others": 77,
+      "unseen": []
+    },
+    "会话 action": {
+      "registered": 68,
+      "seen": 68,
+      "returned": 68,
+      "body": 1,
+      "snapshot": 9,
+      "others": 30,
+      "unseen": []
+    }
+  }
+}

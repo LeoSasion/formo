@@ -896,13 +896,18 @@ def request_workbench(tmp_path):
     with subprocess.Popen(args, cwd=ROOT, stderr=subprocess.PIPE) as proc:
         try:
             deadline = time.monotonic() + 15
-            while not ready.exists():
+            while True:
+                try:
+                    base = ready.read_text(encoding="ascii").strip()
+                    break
+                except (FileNotFoundError, PermissionError) as exc:
+                    # Windows can expose the name while the server still
+                    # holds the handle for its atomic rename.
+                    if time.monotonic() >= deadline:
+                        pytest.fail(f"The workbench URL was not readable: {exc}")
                 if proc.poll() is not None:
                     pytest.fail(proc.stderr.read().decode(errors="replace"))
-                if time.monotonic() >= deadline:
-                    pytest.fail("The workbench did not start")
                 time.sleep(0.02)
-            base = ready.read_text(encoding="ascii").strip()
 
             def request(path, data=None, mime="application/json", **headers):
                 if isinstance(data, dict):

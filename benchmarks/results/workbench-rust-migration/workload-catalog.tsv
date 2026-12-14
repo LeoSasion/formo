@@ -1,0 +1,251 @@
+输入	功能	场景	关联批次
+smallv3-10000	工程打开	一万个独立小组	1–6、10、141
+sharedv3-10000	工程打开	一万个共享实例	1–6、10、141
+largev3-10000	工程打开	一万面，JSON 大组	1–6、10、141
+binaryv3-10000	工程打开	一万面，二进制	1–6、10、141
+binaryedit-10000	工程打开	二进制开档并进入第一组	1–6、10、141
+multilevelv3-5000	工程打开	五千份多级几何	1–6、10、141
+wallsv3-64	工程打开	示例庭院与 64 份墙体	1–6、10、141
+grid-32	组内编辑	32² 格网的十二步编辑	3、7–9、43
+grid-64	组内编辑	64² 格网的十二步编辑	3、7–9、43
+history-64	组内编辑	四个提交及历史回放	3、7–9、43
+stl-128	网格导入	STL 读入 128²	11–14
+glb-128	网格导入	已解码 GLB 三角形建网格，128²	11–14
+stl-256	网格导入	STL 读入 256²	11–14
+soft-128	网格导入	GLB 建面与软边	11–14
+both-128	网格导入	OBJ 平滑组与邻面夹角	11–14
+objbuild-64	网格导入	OBJ 单组起伏曲面导入，含装配计时	15–17
+objflatbuild-64	网格导入	OBJ 分段坡面导入，含装配计时	15–17
+targetcold-64	选择	首次目标选择和元数据回复	7、18
+targets-64	选择	再次选择和元数据回复	7、18
+skppacked-128	网格导入	已解码 SKP 几何装配，紧凑边标记	19–21
+skppanels-32	网格导入	已解码 SKP 面板装配	19–21
+skpparts-16	网格导入	已解码 SKP 小部件装配	19–21
+skplegacy-32	网格导入	旧版 SKP 几何数据装配	19–21
+simplify-64	网格简化	普通面片简化	22
+simplifycolor-32	网格简化	带边材质的简化	22
+reshare-32	组与组件	退出编辑并共享回写	23–24
+tinycopy-4	组与组件	批量复制小组件	23–24
+copy-64	组与组件	复制网格	23–24
+shiftwhole-96	变换	整组移动与前后检查	25–26
+turnwhole-64	变换	整组旋转与前后检查	25–26
+regions-64	平面建模	轮廓区域划分	27–30
+drawplan-64	平面建模	线稿建面规划	27–30
+importmake-32	平面建模	导入线稿建面	27–30
+erasehide-64	擦除与删除	64² 格网上隐藏一条边	31–33
+erasering-1024	擦除与删除	柔化同一圆环的 1,024 条边	31–33
+deletestripe-96	擦除与删除	条带删除	31–33
+deleteblock-96	擦除与删除	块状删除	31–33
+layerline-32	图层	当前图层画线	34
+looseall-64	变换	移动全部松散几何	35–37、42
+looseone-64	变换	移动单一目标	35–37、42
+looseflip-64	变换	原地翻转松散几何	35–37、42
+savemany-5000	工程保存	五千个小组打包为 IGZ	38–41
+savecolor-128	工程保存	带色面片打包为 IGZ	38–41
+savedetail-128	工程保存	隐藏与细节属性	38–41
+savegrid-128	工程保存	规则格网	38–41
+savetable-256	工程保存	延迟网格属性表	38–41
+pushcap-512	推拉	向外拉伸	43–44
+pushdrop-256	推拉	向内推拉	43–44
+curvedisk-512	曲线	圆盘快照	45–46
+curveinfo-512	曲线	圆弧属性	45–46
+reseggrid-64	曲线	格网上的分段修改	45–46
+tinlocal-4096	地形	4,096 个本地测量点	47–49
+contourcold-96	地形	首次取等高线	47–49
+contourwarmdense-96	地形	密集等高线	47–49
+pushcapkeep-128	推拉	保留底面的拉伸	50
+exportstl-128	模型导出	STL 导出	51–55
+exportglb-96	模型导出	GLB 导出	51–55
+exportobj-96	模型导出	OBJ 导出	51–55
+exportdae-96	模型导出	DAE 导出	51–55
+exportstlselect-128	模型导出	导出 STL 选区	51–55
+bimcold-16	BIM	首次工程量查询	56–58
+bimifc-10	BIM	IFC 写出	56–58
+bimedit-16	BIM	编辑组属性目标	56–58
+solidcut-256	实体布尔	带来源的切割	59–61
+solidplaced-64	实体布尔	带放置变换的布尔	59–61
+solidplain-512	实体布尔	软边切割	59–61
+followpreviewarc-256	路径跟随	弧线预览	62–63
+followtorus-64	路径跟随	圆环提交	62–63
+followlathe-32	路径跟随	旋转体提交	62–63
+probe-7000	数值校准	向量平台探测	64
+offsetannulus-256	平面建模	环形轮廓偏移	65–66
+fillinner-256	平面建模	带内环建面	65–66
+partscylinder-1024	曲线	圆柱重分段	67–68
+tagcircle-512	曲线	标记圆弧	67–68
+guideactive-64	辅助线	活动层添加参考点	69
+bevelcached-24	倒角	复用预览的倒角提交	70–71
+bevelpatch-8	倒角	三边圆角预览	70–71
+inspect-16	实体诊断	实体检查	72
+bimshell-10	BIM	闭壳工程量	56、60、72
+textpreview-4	文字	三维文字预览	73
+opening-256	开洞	墙体开洞	74
+section-32	剖切	剖面快照	75–80
+sectionuv-10	剖切	重算剖面纹理坐标	75–80
+sectionbox-16	剖切	剖切框	75–80
+earhole-4096	剖切	二维带孔 Earcut	75–80
+poche-24	剖切	填充环嵌套	75–80
+pochehatch-10	剖切	剖切交叉排线	75–80
+paintactive-64	材质	活动层涂刷	81–83
+uvturned-8192	材质	旋转贴图基底	81–83
+uvdual-32	材质	正反面坐标	81–83
+guidefull-32	辅助线	参考圆命令与快照	69、69 补测
+reproject-32	辅助线	首次重复投影与编码	69、69 补测
+reprojectwarm-32	辅助线	已校准的重复投影	69、69 补测
+meetguides-2048	平面建模	长线跨越 2,048 条边	84–85
+meetgrid-512	平面建模	切分格网的 512 条边	84–85
+meetnearcmd-256	平面建模	错开切点的提交	84–85
+landstamp-28	地形	压平台	86–88
+landline-36	地形	贴地线	86–88
+landrise-52	地形	隆起笔刷	86–88
+sectionall-16	剖切	全部面相交	75
+sectionedge-32	剖切	仅切边	75
+ink-16	矢量输出	256 盒可见面	89–91
+inksvg-8	矢量输出	完整 SVG	89–91
+inkcollectshared-16	矢量输出	收集 256 个共享对象	89–91
+inklinespersp-16	矢量输出	透视隐线	89–91
+dxflines-72	DXF	10,368 条直线	92–93
+dxffacesislands-30	DXF	900 个独立面	92–93
+dxfmesh-6	DXF	MESH 实体	92–93
+dxfdisk-18	DXF	含磁盘读取	92–93
+anchoradd-3400	尺寸标注	3,400 共享实例的锚点	94–96
+anchoraddlazyset-3400	尺寸标注	164 类延迟原型上的锚点	94–96
+anchorview-512	尺寸标注	发布 512 条尺寸	94–96
+catalogcycle-1900	导入事务	1,900 组的导入和回放	97
+catalogdxf-640	导入事务	640 个 DXF 块	97
+dropbatch-512	擦除与删除	512 组与松散几何	98
+dropbatchbare-1700	擦除与删除	1,700 组	98
+guardedge-56	历史	6,272 面上添加一条边并回放	99、130
+guardreject-56	历史	中途拒绝后的恢复	99、130
+archivecycle-28	历史	28² 拓扑编辑与历史	99、130
+guardlayeractivecolor-56	图层	6,272 面上改层色和回放	100
+guardlayer-48	图层	新增图层和回放	100
+papermeasure-3072	图纸	3,072 个标注的测量	101–103
+paperwire-512	图纸	含快照与编码	101–103
+paperframe-672	图纸	672 个视图引用	101–103
+papermixed-640	图纸	混合图纸	101–103
+paperplace-24	图纸	24 框放置	101–103
+paperslotlate-72	图纸	尾部阻挡的空位查找	101–103
+lengthfraction-8192	单位	8,192 条英尺英寸	104
+lengthsheet-1536	单位	图纸上的英寸显示	104
+sitesurvey-1000	地理定位	千点经纬路径	105、109–110
+sitelocal-1000	地理定位	千点本地路径	105、109–110
+siteutm-768	地理定位	固定分区 UTM	105、109–110
+graderead-100	纵剖面	100 节点插值与高程	106–108
+gradecycle-100	纵剖面	添加、读取与 CSV 写出	106–108
+graderead-2	纵剖面	两节点插值	106–108
+gradecoldlarge-16	纵剖面	首次读取 2,048 面地形	106–108
+gradecached-100	纵剖面	重复读取报告	106–108
+gradecachedcsv-100	纵剖面	重复请求 CSV	106–108
+siteforward-8192	地理定位	8,192 点 UTM 正算	109–110
+siteutminverse-8192	地理定位	8,192 点 UTM 逆算	109–110
+tour-48	相机与场景	48 场景的帧计划	111
+tourphotostill-192	相机与场景	192 个照片场景	111
+tourmany-600	相机与场景	600 个短场景	111
+photosnap-512	照片匹配	512 幅相机吸附	112
+photofit-1536	照片匹配	1,536 个相机基底	112
+photowiresnap-128	照片匹配	吸附与回复	112
+markinkformcut-128	图层图案	交叉排线与 49 个孔	113–114
+markinkint-28	图层图案	整数坐标裁剪	113–114
+markinkswatch-256	图层图案	256 层预览	113–114
+markinksnap-128	图层图案	含 128 层的快照	113–114
+treeset-160	文件夹	160 个场景文件夹	115–117
+treesetmove-36	文件夹	移动单景	115–117
+treesetsavelayer-72	文件夹	写出 72 个图层目录	115–117
+camerareply-192	照片匹配	重复请求 192 幅照片	118
+camerareplycold-96	照片匹配	首次请求 96 幅照片	118
+tintset-4096	材质	4,096 条材质记录	119
+tintsetmeshdual-16	材质	双面网格颜色	119
+tintsetsurface-4096	材质	4,096 个面颜色	119
+recoat-384	材质	全模型 384 个根组改色	120–121、123
+recoattexresize-128	材质	同名贴图缩放	120–121、123
+recoatloop-192	材质	全模型改色及历史	120–121、123
+recoatlooseactiveloop-128	材质	活动层上改色及历史	120–121、123
+recoatloose-128	材质	松散网格改色	120–121、123
+recoatloosenone-128	材质	未命中松散网格	120–121、123
+dyestone-384	贴图	石材色移	122
+dyetint-256	贴图	全色染色	122
+dyemasktint-192	贴图	含镂空的染色	122
+recoatnone-512	材质	512 个根组无匹配	123
+recoatsparse-256	材质	稀疏匹配	123
+lacquer-12	贴图	12 组重复贴图	124
+lacquerunique-6	贴图	各组独立贴图	124
+lacquerlarge-3	贴图	大贴图	124
+palette-192	材质导入	192 个 SKP 材质	125–126
+paletteunique-64	材质导入	64 个独立 SKP 材质	125–126
+cutouts-96	材质导入	96 张普通 PNG	125–126
+cutoutsdae-96	材质导入	DAE 贴图	125–126
+cutoutsmask-72	材质导入	镂空贴图	125–126
+anchoraddgap-600	尺寸标注	跨焊接格的标注	94–95、129
+anchoradddistinct-800	尺寸标注	800 个独立组标注	94–95、129
+anchoraddlazydistinct-800	尺寸标注	800 个独立延迟组标注	94–95、129
+marksmetatiny-256	样式	重复读取 256 张小水印	127–128
+marksmeta-8	样式	重复读取 8 张水印	127–128
+lookactiveloop-144	样式	活动层样式与回放	127–128
+lookactivepaneloop-96	样式	分窗样式与回放	127–128
+look-160	样式	默认层样式	127–128
+celltrace-4096	焊点	按顺序添加 4,096 条边	129
+celltraceprobe-2500	焊点	2,500 次无匹配查询	129
+celltraceprobenear-1800	焊点	1,800 次跨格查询	129
+archivecycle-56	历史	6,272 面编辑与历史	130
+archivecommit-56	历史	仅提交拓扑修改	130
+archiverestore-56	历史	撤销、重做各一次	130
+archivejump-40	历史	撤销、重做各三次	130
+bundle-32	组与组件	512 面建组与回放	131、134
+bundlecommit-31	组与组件	建组首次提交	131、134
+bundlejump-27	组与组件	建组历史	131、134
+bundleone-42	组与组件	只选一面	131、134
+bundleall-17	组与组件	全选建组	131、134
+bundlecomponent-22	组与组件	反序组件	131、134
+bundlewire-1600	组与组件	纯线建组	131、134
+panel-32	组与组件	2,048 面建组	132、134
+panelpaint-24	组与组件	含边涂料	132、134
+paneltilt-22	组与组件	局部坐标	132、134
+bundlecommitall-24	组与组件	全选提交	132、134
+bundlecommitcomponent-34	组与组件	组件提交	132、134
+panel-1	组与组件	64 个两面小组	132、134
+unpack-32	组与组件	2,048 面解组	133–134
+unpackcycle-23	组与组件	解组含撤销重做	133–134
+unpackpaint-21	组与组件	含边材质	133–134
+unpackmirror-23	组与组件	镜像解组	133–134
+unpackresident-14	组与组件	解组到非空网格	133–134
+unpackwire-1400	组与组件	纯线解组	133–134
+unpack-2	组与组件	八面小组	133–134
+unpackguard-52	组与组件	解组到 5,408 面模型	133–134
+unpackguardcycle-36	组与组件	解组到大模型与回放	133–134
+unpackguardnested-31	组与组件	打开父组时解组	133–134
+lattice-512	组与组件	交错 512 面	135
+latticeoverlap-14	组与组件	实际重叠	135
+latticecycle-224	组与组件	含撤销重做	135
+latticeone-670	组与组件	仅加一面	135
+pinmap-48	贴图	变换 4,608 个面的贴图映射	136–137
+pinmapmixed-30	贴图	无贴图、隐式与显式贴图混合	136–137
+pinrotate-34	贴图	有贴图组旋转	136–137
+pinmove-32	贴图	有贴图组移动	136–137
+pinworld-34	贴图	解组 2,312 个面	136–137
+pinworldjoin-30	贴图	嵌套放置	136–137
+weaveoff-23	矢量输出	1,058 面材质色	138–139
+weave-16	矢量输出	正交投影贴图	138–139
+weavepersp-13	矢量输出	透视投影贴图	138–139
+weavesvg-8	矢量输出	带贴图的 SVG	138–139
+gradeheight-1024	纵剖面	1,024 次单点测高	106–107
+gradesingle-100	纵剖面	单站插值	106–107
+sitesnapshot-384	地理定位	场地路径与快照	105、109–110
+handoff-54	历史	5,833 面上拉伸成组	140
+handoffcycle-42	历史	拉伸与回放	140
+handoffscript-34	历史	脚本检查变更	140
+handoffcopy-38	历史	复制两条边	140
+handoff-5	历史	小项目拉伸	140
+deck-5000	工程打开	五千个顺序小组冷开	141
+deckenter-5000	工程打开	进入首个小组	141
+deckread-800	工程打开	重发 800 个小组	141
+deckwarm-800	工程打开	已校准的 800 个组	141
+deck-8	工程打开	八个小组	141
+small-10000	工程打开	一万个独立小组，直接组装快照	1–2
+shared-10000	工程打开	一万个共享实例，直接组装快照	4–5
+largeedit-10000	工程打开	一万面 JSON 开档并进入第一组	6、10
+line-32	组内编辑	1,024 面组内画线、快照和编码	8
+line-64	组内编辑	4,096 面组内画线、快照和编码	8
+stlmesh-128	网格导入	STL 建面全程，含拓扑计时	11–14
+obj-64	网格导入	OBJ 曲面合并和装配，含融合计时	15–17
+drawmake-32	平面建模	线稿拆边和建面	27–30

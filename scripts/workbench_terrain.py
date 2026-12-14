@@ -15,11 +15,11 @@ from core.history import (AddGeoPathCommand, AddGeoPointsCommand, Command,
                           CompoundCommand, DeleteGeoPathsCommand, InsertGroupCommand)
 from core.terrain_build import points_terrain
 from core.terrain_mesh import terrain_group
-from formats.meshexport import export_triangles
+from formats.meshexport import export_triangle_batches
 from georef.geopath import GeoPath
 from georef.photomesh import PhotoMesh, PhotoMeshSampler
 from georef.points import GeoPoint, datum_for_rows, parse_points_csv, points_from_rows
-from georef.profile import profile_to_csv, sample_profile
+from georef.profile import profile_to_csv, sample_survey_profile
 
 MAX_CSV = 2 * 1024 * 1024
 KEY = "formo.terrain"
@@ -138,6 +138,7 @@ def _route_for(scene, ident):
 
 def _visible_triangles(scene, group):
     """Triangle soup in document coordinates, using the model's visible placements."""
+    chunks = []
     for root in scene.groups:
         if not scene.entity_visible(root):
             continue
@@ -150,11 +151,12 @@ def _visible_triangles(scene, group):
                 continue
             # The root-to-terrain matrix is already resolved by the viewport walk.
             matrix = visible[part]
-            for face in part.mesh.faces:
-                if not face.interior and scene.entity_visible(face):
-                    for tri in export_triangles(face):
-                        yield [p.toTuple() if matrix is None else matrix.map(p).toTuple() for p in tri]
-        return
+            faces = scene.visible_faces(part.mesh.faces, include_interior=False)
+            chunks.extend(export_triangle_batches(faces, matrix))
+        break
+    if not chunks:
+        return np.empty((0, 3, 3), dtype=np.float64)
+    return np.concatenate(chunks, dtype=np.float64)
 
 
 def _surface_data(doc, group):
@@ -166,7 +168,7 @@ def _surface_data(doc, group):
         doc.terrain_cache = version, {}
     data = doc.terrain_cache[1]
     if group.uid not in data:
-        triangles = np.asarray(list(_visible_triangles(scene, group)), dtype=np.float64).reshape(-1, 3, 3)
+        triangles = _visible_triangles(scene, group)
         vertices = triangles.reshape(-1, 3)
         indices = np.arange(len(vertices), dtype=np.uint32).reshape(-1, 3)
         mesh = PhotoMesh(vertices, None, indices, [])
@@ -188,6 +190,62 @@ class _AltitudeReference:
         return 0.0, 0.0, point.z() + self.alt
 
 
+_CONTOUR_LINES = object()
+_CONTOUR_BYTES = 16 * 1024 * 1024
+
+
+def _contour_levels(triangles, spacing, altitude):
+    low = float(triangles[:, :, 2].min())
+    high = float(triangles[:, :, 2].max())
+    start = math.ceil((low + altitude) / spacing)
+    end = math.floor((high + altitude) / spacing)
+    levels = [(index, level) for index in range(start, min(end + 1, start + 2001))
+              if low < (level := index * spacing - altitude) < high]
+    # Limit temporary chord storage even for a steep wall crossing every
+    # level. Keep the original index for the ink, including equal heights.
+    width = max(1, 1_048_576 // len(triangles))
+    for offset in range(0, len(levels), width):
+        batch = levels[offset:offset + width]
+        heights = np.asarray([h for _, h in batch], dtype=np.float64)
+        cuts = require().clip_section_heights(triangles, heights, nonzero=True)
+        for (index, _), (chords, _) in zip(batch, cuts, strict=True):
+            if len(chords):
+                yield index, chords
+
+
+def _surface_lines(doc, uid, triangles, spacing, altitude):
+    """Keep packed chords with the current version of the terrain only.
+
+    The surface cache is replaced on edits, visibility changes and undo.
+    Limit retained arrays across all surfaces. Never cache the mutable
+    lists and dictionaries that a snapshot returns to its caller.
+    """
+    data = doc.terrain_cache[1]
+    slot = _CONTOUR_LINES, uid
+    key = spacing, altitude
+    previous = data.get(slot)
+    if previous and previous[0] == key:
+        yield from previous[1]
+        return
+    remaining = data.get(_CONTOUR_LINES, _CONTOUR_BYTES)
+    if previous:
+        del data[slot]
+        remaining += previous[2]
+        data[_CONTOUR_LINES] = remaining
+    pending = []
+    size = 0
+    for index, chords in _contour_levels(triangles, spacing, altitude):
+        size += chords.nbytes + 256
+        if size <= remaining:
+            pending.append((index, chords))
+        elif pending:
+            pending.clear()
+        yield index, chords
+    if size <= remaining:
+        data[slot] = key, pending, size
+        data[_CONTOUR_LINES] = remaining - size
+
+
 def contours(doc):
     scene = doc.scene
     groups = _terrain_groups(scene)
@@ -199,24 +257,16 @@ def contours(doc):
         triangles, _ = _surface_data(doc, group)
         if not len(triangles):
             continue
-        low = float(triangles[:, :, 2].min())
-        high = float(triangles[:, :, 2].max())
         spacing = _read_spacing(info)
         altitude = info.get("datum_alt") or 0.0
         if type(altitude) not in (int, float) or not math.isfinite(altitude):
             altitude = 0.0
-        start = math.ceil((low + altitude) / spacing)
-        end = math.floor((high + altitude) / spacing)
-        for index in range(start, min(end + 1, start + 2001)):
-            level = index * spacing - altitude
-            if not low < level < high:
-                continue
-            _, (chords, _) = require().clip_section_triangles(triangles, [0., 0., 1., level], True)
-            major = index % 5 == 0
-            ink = [156, 147, 133] if major else [187, 178, 165]
+        for index, chords in _surface_lines(doc, group.uid, triangles, spacing, altitude):
+            ink = [156, 147, 133] if index % 5 == 0 else [187, 178, 165]
+            line = {"points": None, "object": None, "ink": ink, "decorative": True}
             for chord in chords.tolist():
-                if chord[0] != chord[1]:
-                    result.append({"points": chord, "object": None, "ink": ink, "decorative": True})
+                line["points"] = chord
+                result.append(line.copy())
     return result
 
 
@@ -304,6 +354,19 @@ def _sculpt(doc, args, point):
     return tm.DrapeCommand(mesh, segments, matrix)
 
 
+def execute(doc, args, point):
+    cmd = command(doc, args, point)
+    before = doc.scene.version
+    doc._execute(cmd)
+    # Adding a profile only appends a GeoPath. Its validation read the
+    # exact terrain that the inspector and CSV will request immediately.
+    # Any further edits, layer changes and history still invalidate it.
+    current = doc.scene.version
+    if (type(cmd) is AddGeoPathCommand and current == before + 1
+            and doc.terrain_cache[0] == before and not getattr(cmd, "_followers", None)):
+        doc.terrain_cache = current, doc.terrain_cache[1]
+
+
 def command(doc, args, point):
     scene = doc.scene
     op = args["op"]
@@ -316,7 +379,7 @@ def command(doc, args, point):
         group = doc._entity(args.get("id"))
         if not isinstance(group, Group):
             raise ValueError("Select one group containing a terrain surface.")
-        triangles = np.asarray(list(_visible_triangles(scene, group)))
+        triangles = _visible_triangles(scene, group)
         if not len(triangles):
             raise ValueError("The selected group has no visible terrain faces.")
         relief = float(np.ptp(triangles[:, :, 2]))
@@ -352,9 +415,28 @@ def command(doc, args, point):
     return AddGeoPathCommand(route)
 
 
+_PROFILE = object()
+
+
 def _profile(doc, route, group):
     _, sampler = _surface_data(doc, group)
-    return sample_profile(route.profile_points(), sampler), sampler.datum.alt
+    points = route.profile_points()
+    if len(points) > 4096:
+        # The editor limits new routes to 100 points. Do not retain a
+        # large signature for an unbounded path from an existing file.
+        return sample_survey_profile(points, sampler), sampler.datum.alt
+
+    # One result per document version, shared by profile reads and CSV.
+    # The path can also be modified in place. Keep exact signed float32
+    # coordinates, separate from the caller's mutable response objects.
+    data = doc.terrain_cache[1]
+    key = sampler, np.asarray([p.toTuple() for p in points], dtype=np.float32).tobytes()
+    saved = data.get(_PROFILE)
+    if saved is not None and saved[0] == key:
+        return saved[1], sampler.datum.alt
+    result = sample_survey_profile(points, sampler)
+    data[_PROFILE] = key, result
+    return result, sampler.datum.alt
 
 
 def profile(doc, ident):

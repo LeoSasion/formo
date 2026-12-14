@@ -13,11 +13,13 @@ decimal places (≈ 0.1 mm at metric scale) are treated as the same node.
 from __future__ import annotations
 
 import math
+import sys
 from collections import deque
 from typing import Iterable, Optional
 
 from PySide6.QtGui import QVector3D
 
+from core._native import require
 from core.geometry import Edge, Face
 
 
@@ -246,34 +248,8 @@ def is_planar(vertices: list[QVector3D], tolerance: float = _PLANAR_TOLERANCE) -
     # a plane through real vertices, and not a best-fit one, keeps what is
     # refused: a best fit would share a corner lifted 1.5 mm out as
     # ±0.4 mm and call the warped quad flat.
-    ax, ay, az = vertices[0].toTuple()
-    if not (math.isfinite(ax) and math.isfinite(ay) and math.isfinite(az)):
-        return False
-    rel = [(0.0, 0.0, 0.0)]
-    ux = uy = uz = farthest2 = 0.0
-    for vertex in vertices[1:]:
-        x, y, z = vertex.toTuple()
-        x, y, z = x - ax, y - ay, z - az
-        rel.append((x, y, z))
-        distance2 = x * x + y * y + z * z
-        if distance2 > farthest2:
-            ux, uy, uz, farthest2 = x, y, z, distance2
-    nx = ny = nz = 0.0
-    best = 0.0
-    for vx, vy, vz in rel:
-        cx, cy, cz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
-        size = cx * cx + cy * cy + cz * cz
-        if size > best:
-            best, nx, ny, nz = size, cx, cy, cz
-    length = math.sqrt(best)
-    if not _spans_a_plane(length, math.sqrt(farthest2)):
-        return False                      # every vertex in one line
-    nx, ny, nz = nx / length, ny / length, nz / length
-    for x, y, z in rel:
-        # An unordered distance also fails the tolerance test.
-        if not (abs(nx * x + ny * y + nz * z) <= tolerance):
-            return False
-    return True
+    from core._native import native
+    return not native.warped_faces([[v.toTuple() for v in vertices]], tolerance, _LINE_GAP)
 
 
 def segment_intersection(
@@ -301,54 +277,22 @@ def segment_intersection(
     if len1 < tol or len2 < tol:
         return None
 
-    # Solve with unit directions. Guide lines are represented as segments of
-    # +/- 10 km; using the raw vectors makes ``a*c - b*b`` subtract values
-    # around 1e17 in float32 and loses the determinant for ordinary crossings.
-    # Keeping the direction products near one avoids that cancellation while
-    # preserving the segment parameters below in world units.
-    components = lambda vector: (float(vector.x()), float(vector.y()),
-                                 float(vector.z()))
-    d1c = components(d1)
-    d2c = components(d2)
-    u1 = tuple(component / len1 for component in d1c)
-    u2 = tuple(component / len2 for component in d2c)
-    dot = lambda left, right: sum(left[i] * right[i] for i in range(3))
-    a = dot(u1, u1)
-    b = dot(u1, u2)
-    c = dot(u2, u2)
-    w0 = p1 - p3
-    w = components(w0)
-    d = dot(u1, w)
-    e = dot(u2, w)
-    denom = a * c - b * b
-    if denom < 1e-12:
-        return None  # parallel or collinear
-
-    s = (b * e - c * d) / denom
-    t = (a * e - b * d) / denom
-
-    # Allow a hair past the endpoints (proportional to length) so a touch
-    # exactly at a vertex still registers; same_position decides interior
-    # vs endpoint later.
-    margin1 = tol / len1
-    margin2 = tol / len2
-    if not (-margin1 <= s / len1 <= 1.0 + margin1):
+    # The scalar path uses the actual Qt lengths, even before calibration.
+    # NumPy tolerances can also change the precision of the comparisons.
+    approach = require().segment_approach(
+        (p1.toTuple(), d1.toTuple(), len1), (p3.toTuple(), d2.toTuple(), len2),
+        sys.version_info >= (3, 12))
+    if approach is None:
         return None
-    if not (-margin2 <= t / len2 <= 1.0 + margin2):
+    s, t, gap, point = approach
+    margin1, margin2 = tol / len1, tol / len2
+    if not (-margin1 <= s <= 1.0 + margin1):
         return None
-
-    p1c = components(p1)
-    p3c = components(p3)
-    point_on_1 = tuple(p1c[i] + u1[i] * s for i in range(3))
-    point_on_2 = tuple(p3c[i] + u2[i] * t for i in range(3))
-    gap = sum((point_on_1[i] - point_on_2[i]) ** 2 for i in range(3)) ** 0.5
-    # QVector3D stores endpoints as float32. Long guide segments therefore
-    # carry a small, length-dependent rounding error after normalization.
-    distance_tol = max(tol, 1.0e-7 * max(len1, len2))
-    if gap > distance_tol:
-        return None  # skew: lines pass without meeting
-    return QVector3D(*((point_on_1[i] + point_on_2[i]) * 0.5
-                       for i in range(3)))
+    if not (-margin2 <= t <= 1.0 + margin2):
+        return None
+    if gap > max(tol, 1.0e-7 * max(len1, len2)):
+        return None
+    return QVector3D(*point)
 
 
 def _order_along(a: QVector3D, b: QVector3D, points: list[QVector3D]) -> list[QVector3D]:
@@ -358,15 +302,48 @@ def _order_along(a: QVector3D, b: QVector3D, points: list[QVector3D]) -> list[QV
     Coincidence is by real distance, not the rounded ``same_position`` key —
     two points can sit 1e-5 apart yet straddle a rounding cell, and a chain
     piece that short welds to a degenerate edge downstream."""
-    d = b - a
-    uniq: list[QVector3D] = []
+    if not points:
+        return []
+    from core._native import qt_hypot
+    xyz = [*a.toTuple(), *b.toTuple()]
     for p in points:
-        if (p - a).length() <= _SPLIT_TOLERANCE or (p - b).length() <= _SPLIT_TOLERANCE:
-            continue
-        if not any((p - q).length() <= _SPLIT_TOLERANCE for q in uniq):
-            uniq.append(p)
+        xyz.extend(p.toTuple())
+    kept = require().cut_indices(xyz, _SPLIT_TOLERANCE, qt_hypot(calibrate=False),
+                                 qt_vector=QVector3D)
+    uniq = [points[i] for i in kept]
+    d = b - a
     uniq.sort(key=lambda p: QVector3D.dotProduct(p - a, d))
     return uniq
+
+
+def _directed(a, b):
+    d = b - a
+    return a.toTuple(), d.toTuple(), d.length()
+
+
+def _edge_contacts(edges, a, b):
+    # The planner supplies a stable list of live edges. Keep one-at-a-time
+    # consumption for iterators whose producer may change an edge in place.
+    if type(edges) in (list, tuple) and len(edges) >= 4:
+        # Bound the temporary tuples. Long strokes can otherwise trigger
+        # a collection of the whole scene while building the argument.
+        stroke = _directed(a, b)
+        contacts = require().segment_contacts
+        for start in range(0, len(edges), 192):
+            batch = edges[start:start + 192]
+            rows = []
+            for edge in batch:
+                origin = edge.a
+                step = edge.b - origin
+                rows.append((origin.toTuple(), step.toTuple(), step.length()))
+            for i, point in contacts(stroke, rows, _SPLIT_TOLERANCE, sys.version_info >= (3, 12)):
+                yield batch[i], QVector3D(*point)
+            del rows
+        return
+    for e in edges:
+        point = segment_intersection(a, b, e.a, e.b)
+        if point is not None:
+            yield e, point
 
 
 def plan_edge_split(
@@ -387,10 +364,11 @@ def plan_edge_split(
     """
     new_cuts: list[QVector3D] = []
     edge_cuts: dict[Edge, QVector3D] = {}
-    for e in edges:
-        point = segment_intersection(a, b, e.a, e.b)
-        if point is None:
-            continue
+    # Plan lists keep the same stroke endpoints. An iterator can
+    # reposition a vector between yields. Do not cache those endpoints.
+    stable = isinstance(edges, (list, tuple))
+    ends = None
+    for e, point in _edge_contacts(edges, a, b):
         # Snap a graze to the vertex it grazes. A float32 tangency (circle
         # vertex snapped onto an edge endpoint) lands the crossing a hair past
         # the vertex; the rounded ``same_position`` key can miss the pair when
@@ -400,9 +378,13 @@ def plan_edge_split(
             if (point - anchor).length() <= _SPLIT_TOLERANCE:
                 point = anchor
                 break
-        if not (same_position(point, a) or same_position(point, b)):
+        # The snapped point is identical for all four endpoint tests.
+        key = _key(point)
+        if ends is None or not stable:
+            ends = _key(a), _key(b)
+        if key not in ends:
             new_cuts.append(point)
-        if not (same_position(point, e.a) or same_position(point, e.b)):
+        if key != _key(e.a) and key != _key(e.b):
             edge_cuts[e] = point
 
     ordered = _order_along(a, b, new_cuts)
@@ -423,35 +405,15 @@ def face_exists(faces: Iterable[Face], cycle: list[QVector3D]) -> bool:
 # ---- Containment (face split / hole punching) ------------------------------
 
 def _on_segment_2d(p, a, b, tol: float = 1e-7) -> bool:
-    """Whether 2D point ``p`` lies on segment ``a``–``b`` within ``tol``."""
-    cross = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
-    if abs(cross) > tol:
-        return False
-    dot = (p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])
-    if dot < -tol:
-        return False
-    sqlen = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2
-    return dot <= sqlen + tol
+    """Whether a projected point lies on the directed segment."""
+    from core._native import native
+    return native.projected_on_segment(p, a, b, tol)
 
 
 def _strictly_inside_2d(p, poly: list[tuple[float, float]]) -> bool:
-    """Ray-cast point-in-polygon, strict: points on the boundary are *not*
-    inside (they signal a shared-edge case, which is a chord split, not a
-    hole)."""
-    n = len(poly)
-    j = n - 1
-    inside = False
-    for i in range(n):
-        if _on_segment_2d(p, poly[i], poly[j]):
-            return False
-        xi, yi = poly[i]
-        xj, yj = poly[j]
-        if (yi > p[1]) != (yj > p[1]):
-            xint = xi + (xj - xi) * (p[1] - yi) / (yj - yi)
-            if p[0] < xint:
-                inside = not inside
-        j = i
-    return inside
+    """Strict ray test. A boundary point signals a split, not a hole."""
+    from core._native import native
+    return native.Outline2D(poly).contains(p)
 
 
 def loop_inside_face(mother: Face, loop: list[QVector3D],
@@ -484,11 +446,13 @@ def loop_inside_face(mother: Face, loop: list[QVector3D],
         rel = p - origin
         return (QVector3D.dotProduct(rel, u), QVector3D.dotProduct(rel, w))
 
-    poly2 = [proj(p) for p in mother.vertices]
-    if not all(_strictly_inside_2d(proj(v), poly2) for v in loop):
+    from core._native import native
+    outer = native.Outline2D([proj(p) for p in mother.vertices])
+    loop2 = [proj(v) for v in loop]
+    if not outer.contains_all(loop2):
         return False
     if outside_holes:
-        loop2 = [proj(v) for v in loop]
+        inner = native.Outline2D(loop2)
         lx = [q[0] for q in loop2]
         ly = [q[1] for q in loop2]
         lx0, lx1, ly0, ly1 = min(lx), max(lx), min(ly), max(ly)
@@ -503,14 +467,13 @@ def loop_inside_face(mother: Face, loop: list[QVector3D],
             hy = [q[1] for q in hole2]
             if min(hy) > ly1 + gap or max(hy) < ly0 - gap:
                 continue
-            if any(_strictly_inside_2d(q, hole2) for q in loop2):
+            if native.Outline2D(hole2).contains_any(loop2):
                 return False
             # A loop that wraps or straddles the hole without a corner in
             # it overlaps the opening all the same; punched as a second hole
             # the two crossed, the face triangulated over its own opening
             # and the next rebuild filled it (#519).
-            if (any(_strictly_inside_2d(q, loop2) for q in hole2)
-                    or _loops_cross_2d(loop2, hole2)):
+            if inner.contains_any(hole2) or _loops_cross_2d(loop2, hole2):
                 return False
     return True
 
@@ -858,7 +821,6 @@ def classify_push_edge(
     """
     if memo is None:
         memo = {}
-    eset = frozenset((_key(a), _key(b)))
     # A segment on a face's boundary lies inside the face's box grown by the
     # test's tolerances (and a face listing the edge has both ends among its
     # corners): a face whose box leaves out either end is not asked. Every
@@ -869,21 +831,20 @@ def classify_push_edge(
     # ~0.1 s a push there (19-11). Same answers, in the same order.
     boxes = memo.get("boxes")
     if boxes is None or boxes[0] is not face:
-        boxes = memo["boxes"] = (face,) + _face_boxes(faces)
+        from core._native import native
+
+        flist, lo, hi, bare = _face_boxes(faces)
+        questions = len(face.loop) + sum(map(len, face.hole_loops))
+        index = native.PushEdgeBoxes(lo, hi, bare.view("u1"), questions)
+        boxes = memo["boxes"] = (face, flist, index)
         memo["edges"] = {}
         memo["coplanar"] = {}
-    _, flist, lo, hi, bare = boxes
+        memo["normal"] = None
+    _, flist, index = boxes
     edges = memo["edges"]
     flat = memo["coplanar"]
-    if flist:
-        import numpy as np
-        p = np.array([[a.x(), a.y(), a.z()], [b.x(), b.y(), b.z()]])
-        inside = ((lo <= p[0]).all(axis=1) & (p[0] <= hi).all(axis=1)
-                  & (lo <= p[1]).all(axis=1) & (p[1] <= hi).all(axis=1))
-        near = np.flatnonzero(inside | bare).tolist()
-    else:
-        near = []
-    fn = None
+    near = index.hits(a.toTuple(), b.toTuple())
+    fn = memo["normal"]
     coplanar, others = [], []
     for i in near:
         g = flist[i]
@@ -892,9 +853,11 @@ def classify_push_edge(
         c = flat.get(g)
         if c is None:
             if fn is None:
-                fn = face.normal()
+                fn = memo["normal"] = face.normal()
             c = flat[g] = _faces_coplanar(fn, g.normal())
         (coplanar if c else others).append(g)
+    if coplanar:
+        eset = frozenset((_key(a), _key(b)))
     for g in coplanar:
         all_edges = edges.get(g)
         if all_edges is None:
@@ -1616,20 +1579,28 @@ def _g_inside_a_hole(face: Face, loop: list[QVector3D]) -> bool:
     return any(_loop_inside_loop(loop, h, n) for h in face.holes if len(h) >= 3)
 
 
-def _point_in_face_solid(face: Face, point: QVector3D) -> bool:
-    """Whether ``point`` lies in ``face``'s solid region — inside its outer loop
-    and outside every hole."""
+def _point_in_face_solid(face: Face, point: QVector3D, *, projections=None) -> bool:
+    """Test the outer loop and holes. A read-only plan can reuse each
+    face's outer projection while testing successive tangent points."""
     from core.triangulate import plane_axes
-    n = face.normal()
-    u, w = plane_axes(n)
-    origin = face.vertices[0]
 
-    def proj(p):
-        rel = p - origin
-        return (QVector3D.dotProduct(rel, u), QVector3D.dotProduct(rel, w))
+    entry = projections.get(face) if projections is not None else None
+    if entry is None:
+        u, w = plane_axes(face.normal())
+        vertices = face.vertices
+        origin = vertices[0]
 
+        def proj(p):
+            rel = p - origin
+            return (QVector3D.dotProduct(rel, u), QVector3D.dotProduct(rel, w))
+
+        outer = [proj(v) for v in vertices]
+        if projections is not None:
+            projections[face] = proj, outer
+    else:
+        proj, outer = entry
     pt = proj(point)
-    if not _point_inside_2d(pt, [proj(v) for v in face.vertices]):
+    if not _point_inside_2d(pt, outer):
         return False
     return not any(_point_inside_2d(pt, [proj(v) for v in h]) for h in face.holes)
 
@@ -2011,6 +1982,26 @@ def _strip_triangles(face, moved: set):
             QVector3D(b[-1]), [QVector3D(p) for p in a[1:-1]])
 
 
+def _warped_faces(mesh, tolerance):
+    """Keep the original face order while the caller replaces warped faces.
+
+    A fold changes adjacency but never moves the remaining corners. Only
+    the plane test can run ahead. Bound temporary point storage per call.
+    """
+    from core._native import native
+    faces = [f for f in mesh.faces if f.hole_loops or len(f.loop) > 3]
+    for start in range(0, len(faces), 256):
+        batch = faces[start:start + 256]
+        rows = []
+        for f in batch:
+            points = [v.position.toTuple() for v in f.loop]
+            if f.hole_loops:
+                points.extend(v.position.toTuple() for h in f.hole_loops for v in h)
+            rows.append(points)
+        for i in native.warped_faces(rows, tolerance, _LINE_GAP):
+            yield batch[i]
+
+
 def fold_nonplanar_faces(mesh, tolerance: float = _PLANAR_TOLERANCE,
                          moved: set | None = None) -> list:
     """*Autofold*: split every face a move has warped out of its
@@ -2032,15 +2023,7 @@ def fold_nonplanar_faces(mesh, tolerance: float = _PLANAR_TOLERANCE,
     curve's own wall did; the fold between the flat piece and the cone
     stays a line."""
     folded = []
-    for face in list(mesh.faces):
-        holes = face.hole_loops
-        if not holes and len(face.loop) <= 3:
-            continue
-        pts = face.vertices
-        for hole in holes:
-            pts.extend(v.position for v in hole)
-        if len(pts) <= 3 or is_planar(pts, tolerance):
-            continue
+    for face in _warped_faces(mesh, tolerance):
         strip = _strip_triangles(face, moved) if moved else None
         tris = strip[0] if strip else face.triangulate()
         soft = _curve_fan_edges(mesh, face, *strip[1:]) if strip else []

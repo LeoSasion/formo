@@ -1,0 +1,92 @@
+验证单元	独立函数	录制匹配	其中预期报错	新输入	扰动	影子调用	影子差异	桥接耗时占比百分数	生产入口	实现文件	生产回放	调用证据	涉及负载数	涉及负载	说明
+area	retained	1051	200	30	50	850	0	90.9	triangulate_faces	facegeom.rs	native_replay	负载与分派	34	binaryedit-10000 curvedisk-512 deck-8 deckenter-5000 exportglb-96 exportobj-96 followlathe-32 followtorus-64 grid-32 grid-64 guidefull-32 history-64 inkcollectshared-16 inklinespersp-16 inksvg-8 inspect-16 largeedit-10000 latticeoverlap-14 layerline-32 line-32 line-64 multilevelv3-5000 opening-256 pushcap-512 pushcapkeep-128 pushdrop-256 reproject-32 reprojectwarm-32 shared-10000 sharedv3-10000 tintsetmeshdual-16 uvdual-32 wallsv3-64 weavesvg-8	最小面积过滤
+weldorder	ordered	925	100	30	50	724	0	12.6	weld_points	weld.rs	native_replay	负载与分派	15	binaryedit-10000 binaryv3-10000 deck-5000 deck-8 deckwarm-800 largeedit-10000 largev3-10000 multilevelv3-5000 savemany-5000 savetable-256 shared-10000 sharedv3-10000 small-10000 smallv3-10000 wallsv3-64	同一入口顺序模式
+outline	planar	1756	107	29	50	1555	0	81.8	triangulate_faces	facegeom.rs	native_replay	负载与分派	34	binaryedit-10000 curvedisk-512 deck-8 deckenter-5000 exportglb-96 exportobj-96 followlathe-32 followtorus-64 grid-32 grid-64 guidefull-32 history-64 inkcollectshared-16 inklinespersp-16 inksvg-8 inspect-16 largeedit-10000 latticeoverlap-14 layerline-32 line-32 line-64 multilevelv3-5000 opening-256 pushcap-512 pushcapkeep-128 pushdrop-256 reproject-32 reprojectwarm-32 shared-10000 sharedv3-10000 tintsetmeshdual-16 uvdual-32 wallsv3-64 weavesvg-8	平面判定标志，不确定时仍需平台向量判定
+extent	limits	542	108	30	50	341	0	94.0	placement_bounds	lib.rs	native_replay	负载与分派	14	binaryedit-10000 binaryv3-10000 deck-5000 deck-8 deckread-800 deckwarm-800 largeedit-10000 largev3-10000 multilevelv3-5000 shared-10000 sharedv3-10000 small-10000 smallv3-10000 wallsv3-64	
+indexed	rows	721	209	48	50	516	0	96.9	covering_faces	coverage.rs	indexed_replay	负载与分派	7	grid-32 grid-64 history-64 latticeoverlap-14 layerline-32 line-32 line-64	按索引查归属
+peak	probe	1411	203	36	50	1210	0	100.0	covering_faces	coverage.rs	region_replay	负载与分派	7	grid-32 grid-64 history-64 latticeoverlap-14 layerline-32 line-32 line-64	最大三角形质心
+looparea	area_vector	1358	103	29	50	1157	0	89.7	covering_faces	coverage.rs	region_replay	负载与分派	7	grid-32 grid-64 history-64 latticeoverlap-14 layerline-32 line-32 line-64	有序面积向量
+displayrows	gather	1318	334	49	50	1114	0	76.6	workbench_placement_points	workbench_geometry_json.rs	displayrows_replay	负载与分派	10	binaryedit-10000 binaryv3-10000 deck-5000 deckenter-5000 deckread-800 deckwarm-800 largeedit-10000 largev3-10000 small-10000 smallv3-10000	保留数组批处理，逐行列表接口未采用
+weldcells	group	1470	158	44	50	1266	0	41.4	weld_cells	weld.rs	weldcells_replay	负载与分派	21	bevelcached-24 catalogdxf-640 copy-64 dxfdisk-18 dxflines-72 followlathe-32 followtorus-64 glb-128 lattice-512 latticecycle-224 latticeone-670 latticeoverlap-14 pinworldjoin-30 reshare-32 skppacked-128 soft-128 stl-128 stl-256 stlmesh-128 tinlocal-4096 unpackresident-14	
+stlread	decode	2958	826	42	50	2746	0	71.0	binary_stl_points	stl.rs	stlread_replay	负载	3	stl-128 stl-256 stlmesh-128	
+weldrings	boundary	1813	468	50	50	1599	0	60.7	welded_boundaries	mesh_plan.rs	weldrings_replay	负载与分派	19	bevelcached-24 catalogdxf-640 copy-64 followlathe-32 followtorus-64 glb-128 lattice-512 latticecycle-224 latticeone-670 latticeoverlap-14 pinworldjoin-30 reshare-32 skppacked-128 soft-128 stl-128 stl-256 stlmesh-128 tinlocal-4096 unpackresident-14	
+smoothangle	smooth	1433	222	50	50	1219	0	83.9	smooth_edge_indices	mesh_plan.rs	smoothangle_replay	负载与分派	10	both-128 glb-128 obj-64 objbuild-64 objflatbuild-64 simplify-64 simplifycolor-32 skplegacy-32 skpparts-16 soft-128	
+fusekeys	keys	1622	196	35	50	1421	0	80.7	fusion_keys fusion_shapes	fusion.rs	fusekeys_replay	负载 负载与分派	13	catalogdxf-640 dxffacesislands-30 dxfmesh-6 obj-64 objbuild-64 objflatbuild-64 simplify-64 simplifycolor-32 skplegacy-32 skpparts-16 solidcut-256 solidplaced-64 solidplain-512	
+skpflags	exact	1741	347	44	50	1539	0	78.7	WeldedPointIndex	weld.rs	skpflags_replay	负载与分派	22	bundle-32 bundleall-17 bundlecommit-31 bundlecommitall-24 bundlecommitcomponent-34 bundlecomponent-22 bundleone-42 panel-1 panel-32 panelpaint-24 paneltilt-22 pinworld-34 skppacked-128 skppanels-32 solidplaced-64 tinycopy-4 unpack-2 unpack-32 unpackcycle-23 unpackmirror-23 unpackpaint-21 weavesvg-8	
+independent/edgeflags	sources	1702	526	49	50	1495	0	50.2	fusion_edge_sources	fusion.rs	edgeflags_replay	负载	1	simplifycolor-32	采用独立复核后的样例集
+motion	plan	851	200	48	50	645	0	64.2	motion_plan	weld.rs	motion_replay	负载与分派	11	history-64 landrise-52 looseall-64 looseflip-64 looseone-64 pinmove-32 pinrotate-34 pushcap-512 pushdrop-256 shiftwhole-96 turnwhole-64	
+halfedges	cycles	684	256	48	50	481	0	46.1	arrangement_cycles	arrangement.rs	arrangement_replay	负载与分派	14	drawmake-32 drawplan-64 grid-32 grid-64 history-64 importmake-32 latticeoverlap-14 layerline-32 line-32 line-64 offsetannulus-256 pushcapkeep-128 regions-64 tagcircle-512	10 万顶点用例只做行为校验
+corners	candidates	513	236	47	50	311	0	59.4	JunctionIndex	junction.rs	corners_replay	负载与分派	19	catalogdxf-640 drawmake-32 dxffacesislands-30 dxfmesh-6 fillinner-256 followlathe-32 followtorus-64 grid-32 grid-64 history-64 importmake-32 layerline-32 line-32 offsetannulus-256 opening-256 pushcap-512 pushcapkeep-128 pushdrop-256 tagcircle-512	
+looppoints	nearest	904	250	43	50	702	0	31.0	plane_corner_updates	weld.rs	looppoints_replay	负载与分派	2	drawmake-32 importmake-32	
+eraserows	resolve	887	233	50	50	670	0	60.2	EraseFaceQuery erase_face_rows	segment_faces.rs	eraserows_replay	负载 未见调用	2	deleteblock-96 deletestripe-96	
+layermatch	parts	804	216	43	50	602	0	53.1	LayerSegments	layer_geometry.rs	layermatch_replay	负载与分派	1	layerline-32	
+layercells	search	1100	234	48	50	888	0	49.0	LayerCoverage	layer_geometry.rs	layercells_replay	负载	1	layerline-32	
+layerexact	keys	1126	104	33	50	925	0	79.3	LayerSegments	layer_geometry.rs	layerexact_replay	负载与分派	1	layerline-32	
+moveset	classify	992	213	50	50	784	0	45.4	motion_targets	weld.rs	moveset_replay	负载与分派	4	history-64 looseall-64 looseflip-64 looseone-64	
+foldplanes	warped	914	221	48	50	702	0	82.8	warped_faces	facegeom.rs	foldplanes_replay	负载与分派	4	history-64 looseall-64 looseflip-64 looseone-64	
+plantext	members	1874	403	50	50	1663	0	28.0	IgzPlanEncoder	workbench_geometry_json.rs	plantext_replay	负载与分派	5	savecolor-128 savedetail-128 savegrid-128 savemany-5000 savetable-256	
+flipkeys	first	1206	127	30	50	1005	0	46.8	first_rounded_points	weld.rs	flipkeys_replay	负载与分派	1	looseflip-64	
+lateral	inward	1388	218	50	50	1182	0	90.4	push_lateral_limit	pushpull.rs	lateral_replay	负载与分派	1	pushdrop-256	
+pushboxes	hits	1218	222	50	50	1011	0	68.7	PushEdgeBoxes	pushpull.rs	pushbox_replay	负载与分派	6	grid-32 grid-64 history-64 pushcap-512 pushcapkeep-128 pushdrop-256	
+edgewalk	walk	1399	396	34	50	1192	0	33.5	ordered_chain	mesh_plan.rs	edgewalk_replay	负载与分派	3	curvedisk-512 curveinfo-512 reseggrid-64	
+tin	survey	2010	118	31	50	1809	0	11.5	survey_delaunay	terrain.rs	tin_replay	负载与分派	1	tinlocal-4096	
+heights	rows	1464	246	44	50	1262	0	36.2	clip_section_heights	hlr_section.rs	heights_replay	负载与分派	2	contourcold-96 contourwarmdense-96	
+planeedges	plane_edges	1331	230	50	50	1126	0	90.5	PlaneEdges	cap_rebuild.rs	planeedges_replay	负载与分派	1	pushcapkeep-128	
+glbstream	pack	2108	324	32	50	1907	0	39.2	gltf_primitive	gltf.rs	glbstream_replay	负载与分派	1	exportglb-96	
+ringfit	regular	2104	277	50	50	1881	0	84.0	regular_curve	mesh_plan.rs	ringfit_replay	负载与分派	3	curvedisk-512 curveinfo-512 reseggrid-64	
+debris	prune	1811	0	50	50	1603	0	60.6	mesh_debris	mesh_plan.rs	debris_replay	负载与分派	17	bundle-32 bundleall-17 bundlecommit-31 bundlecommitall-24 bundlecommitcomponent-34 bundlecomponent-22 bundlejump-27 bundleone-42 bundlewire-1600 deleteblock-96 deletestripe-96 dropbatch-512 dropbatchbare-1700 grid-32 grid-64 opening-256 reseggrid-64	
+turns	turns	1617	185	40	50	1413	0	97.0	strict_polygons	mesh_plan.rs	turns_replay	负载与分派	1	exportdae-96	
+shellvol	measure	1418	176	47	50	1215	0	75.9	shell_closed shell_totals shell_volume	shell.rs	bim_replay	负载与分派 负载与分派 仅静态线索	8	bimcold-16 bimedit-16 bimifc-10 bimshell-10 inspect-16 solidcut-256 solidplaced-64 solidplain-512	
+breprows	encode	937	262	48	50	720	0	29.3	ifc_body	ifc.rs	breprows_replay	负载与分派	1	bimifc-10	
+edgeorigin	origin	1095	221	48	50	884	0	82.7	solid_edge_sources	solid_edges.rs	edgeorigin_replay	负载	1	solidcut-256	
+solidin	index_triangles	2002	656	47	50	1790	0	65.4	solid_triangles	solid_mesh.rs	solidin_replay	仅静态线索	0		
+straight	kept	1412	203	50	50	1201	0	34.1	solid_ring_edits	solid_mesh.rs	straight_replay	负载与分派	3	solidcut-256 solidplaced-64 solidplain-512	
+sweepwalls	walls	2489	399	45	50	2285	0	69.2	sweep_wall_indices	sweep.rs	sweepwalls_replay	负载与分派	2	followlathe-32 followtorus-64	
+sweepproject	project	1714	321	44	50	1512	0	86.8	sweep_project sweep_project_preview	sweep.rs	sweepproject_replay	分派 负载与分派	1	followpreviewarc-256	提交和预览共用计算
+holemeet	contacts	1699	165	49	50	1486	0	75.4	offset_contacts	outline.rs	holemeet_replay	负载与分派	1	offsetannulus-256	
+strictloop	test_loop	2299	275	50	50	2069	0	81.7	Outline2D	outline.rs	strictloop_replay	负载与分派	10	fillinner-256 grid-32 grid-64 history-64 layerline-32 line-32 line-64 offsetannulus-256 pushdrop-256 tagcircle-512	
+curveparts	labels	1676	238	46	50	1474	0	36.3	curve_partitions	curve_parts.rs	curveparts_replay	负载与分派	2	partscylinder-1024 tagcircle-512	
+tagcurve	tagged	1042	212	47	50	838	0	52.8	tag_curve_paths	curve_tag.rs	tagcurve_replay	负载与分派	2	bevelcached-24 tagcircle-512	单条曲线
+planpick	select_rows	1312	258	50	50	1098	0	96.8	PlanBoxes	plan_boxes.rs	planpick_replay	负载与分派	9	grid-32 grid-64 history-64 layerline-32 line-32 line-64 meetnearcmd-256 opening-256 tagcircle-512	
+curveplane	cuts	1963	233	31	50	1762	0	85.2	curve_junction_cuts	curve_parts.rs	curveplane_replay	负载	1	partscylinder-1024	
+daetext	array_text index_text	1387	0	65	100	985	0	1.2 63.7	dae_indices	mesh_plan.rs	daetext_replay	负载与分派	1	exportdae-96	只采用 index_text，浮点 array_text 候选变慢，沿用原有实现
+curvebatch	assign	890	238	50	50	684	0	38.9	tag_curve_paths	curve_tag.rs	curvebatch_replay	负载与分派	2	bevelcached-24 tagcircle-512	多条曲线复用标记入口
+patchgrid	patch	1333	267	50	50	1113	0	74.5	bevel_patch	fillet.rs	patchgrid_replay	负载	1	bevelpatch-8	
+skincheck	conflicts reversed_volume	2549	508	73	100	2145	0	47.8 80.9	winding_conflicts skin_moments	orientation.rs shell.rs	skincheck_replay	负载与分派 负载与分派	1	inspect-16	
+glyphwalls	seams	1318	258	48	50	1114	0	84.6	glyph_wall_seams	mesh_plan.rs	glyphwalls_replay	负载与分派	1	textpreview-4	
+cutpatch	changes	1771	329	50	50	1558	0	92.3	clip_section_edge_planes clip_section_triangle_planes	hlr_section.rs	cutpatch_replay	负载与分派 仅静态线索	1	sectionbox-16	
+cutbasis	systems	1313	289	49	50	1107	0	89.3	section_uv_systems	hlr_section.rs	cutbasis_replay	负载	1	sectionuv-10	
+ringowners	nesting	1282	260	49	50	1077	0	66.0	section_nesting	section_fill.rs	ringowners_replay	负载与分派	6	poche-24 pochehatch-10 section-32 sectionall-16 sectionbox-16 sectionuv-10	
+hatchhits	crossings	1443	266	44	50	1241	0	77.1	hatch_crossings	section_fill.rs	hatchhits_replay	负载与分派	1	pochehatch-10	
+uvbasis	basis axes	4485	524	78	100	4082	0	79.6 85.7	texture_basis texture_axes	texture.rs	uvbasis_replay-all uvbasis_replay-basis	仅静态线索 负载与分派	3	pinmapmixed-30 uvdual-32 uvturned-8192	
+uvwire	mapped	1361	306	47	50	1157	0	68.2	texture_triangle texture_triangle_dots	texture.rs	uvwire_replay	负载与分派 分派	1	uvdual-32	
+crossings3d	meeting	3862	295	40	50	3652	0	73.4	segment_hits	snap.rs	crossings3d_replay	仅静态线索	0		
+cutselect	retained	1368	223	34	50	1167	0	56.1	cut_indices	weld.rs	cutselect_replay	负载	1	meetgrid-512	
+landpick	select	1294	243	50	50	1081	0	80.7	terrain_faces	terrain.rs	landpick_replay	负载与分派	2	landline-36 landstamp-28	
+landcut	intersections project	1809	455	90	100	1404	0	89.7 85.7	terrain_intersections terrain_projections	terrain.rs	landcut_replay	负载与分派 负载与分派	2	landline-36 landstamp-28	
+landbrush	lifts weight	2437	212	79	100	2000	0	56.6 97.8	terrain_weight terrain_lifts	terrain.rs	landbrush_replay	仅静态线索 负载与分派	1	landrise-52	
+surveyruns	runs	1786	383	49	50	1574	0	92.3	survey_runs	weld.rs	surveyruns_replay	负载与分派	3	catalogdxf-640 dxfdisk-18 dxflines-72	
+anchorcells	candidates	2784	271	44	50	2582	0	52.9	registered_rows	weld.rs	anchorcells_replay	负载	2	anchoradd-3400 anchoraddgap-600	
+dimrows	project	4758	367	37	50	4552	0	75.1	dimension_rows	dimension.rs	dimrows_replay	负载与分派	6	anchoradd-3400 anchoradddistinct-800 anchoraddgap-600 anchoraddlazydistinct-800 anchoraddlazyset-3400 anchorview-512	
+catalogrows	changes revise	2766	150	94	100	2356	0	38.5 37.7	import_changes revise_import	membership.rs	catalogrows_replay	负载与分派 负载与分派	10	catalogcycle-1900 catalogdxf-640 dxfdisk-18 dxffacesislands-30 dxflines-72 dxfmesh-6 handoff-5 handoff-54 handoffcycle-42 handoffscript-34	
+removerows	slots	1939	0	42	50	1736	0	41.6	removal_slots	membership.rs	removerows_replay	负载	2	dropbatch-512 dropbatchbare-1700	
+guardcoords	checkpoint	1269	129	36	50	1068	0	99.3	checkpoint_positions	mesh_plan.rs	guardcoords_replay	负载与分派	38	archivecommit-56 archivecycle-28 archivecycle-56 bevelcached-24 bundle-32 bundleall-17 bundlecommit-31 bundlecommitall-24 bundlecommitcomponent-34 bundlecomponent-22 bundlejump-27 bundleone-42 bundlewire-1600 dropbatch-512 fillinner-256 followlathe-32 followtorus-64 grid-32 grid-64 guardedge-56 guardreject-56 handoff-54 handoffcopy-38 handoffcycle-42 handoffscript-34 lattice-512 latticecycle-224 latticeone-670 layerline-32 line-32 line-64 meetnearcmd-256 offsetannulus-256 opening-256 tagcircle-512 unpackguard-52 unpackguardcycle-36 unpackguardnested-31	
+sheetbounds	bounds	2374	216	33	50	2173	0	93.4	sheet_dimension_bounds	dimension.rs	sheetbounds_replay	负载与分派	4	lengthsheet-1536 papermeasure-3072 papermixed-640 paperwire-512	
+frameslot	slot	2573	263	45	50	2370	0	45.5	first_sheet_slot	paper.rs	frameslot_replay	负载	2	paperplace-24 paperslotlate-72	
+inchparts	digits	4682	160	0	50	4528	0	77.5	inch_parts	units.rs	inchparts_replay	负载与分派	5	lengthfraction-8192 lengthsheet-1536 papermeasure-3072 papermixed-640 paperwire-512	
+chainage	stations	2560	276	47	50	2354	0	89.2	profile_stations	terrain.rs	chainage_replay	负载与分派	4	gradecoldlarge-16 gradecycle-100 graderead-100 graderead-2	
+probecells	rows	3293	760	50	50	3073	0	86.6	profile_cells	terrain.rs	probecells_replay	负载与分派	4	gradecoldlarge-16 gradecycle-100 graderead-100 graderead-2	生产按数组传递，不采用逐项调用
+utmproject	project	4436	188	48	50	4209	0	49.5	utm_project	datum.rs	utmcore_replay-utmproject	负载与分派	3	siteforward-8192 sitesnapshot-384 sitesurvey-1000	
+utmfactors	factors	4339	4	3	50	4314	0	43.7	utm_constants utm_factors	datum.rs	utmcore_replay-utmfactors	仅静态线索 负载与分派	3	sitelocal-1000 siteutm-768 siteutminverse-8192	
+photoframe	fit	8090	1594	50	50	7870	0	88.2	photo_frame	photo.rs	photocore_replay	负载与分派	5	camerareplycold-96 photofit-1536 photosnap-512 photowiresnap-128 tourphotostill-192	
+markclip	clip	1694	297	48	50	1488	0	48.1	clip_hatch_marks	hatch.rs	mark_replay	负载与分派	22	binaryedit-10000 binaryv3-10000 camerareplycold-96 curvedisk-512 deck-5000 deck-8 deckwarm-800 largeedit-10000 largev3-10000 markinkformcut-128 markinkint-28 markinksnap-128 markinkswatch-256 multilevelv3-5000 paperwire-512 shared-10000 sharedv3-10000 sitesnapshot-384 small-10000 smallv3-10000 treeset-160 wallsv3-64	
+folderlinks	resolve	1718	0	31	50	1517	0	65.1	folder_links	membership.rs	folderlinks_replay	负载与分派	3	treeset-160 treesetmove-36 treesetsavelayer-72	
+bytepaint	palette	4022	473	35	50	3821	0	82.7	swatch_bytes surface_paint	paint.rs	chip_replay	负载与分派 负载与分派	37	binaryedit-10000 binaryv3-10000 curvedisk-512 deck-5000 deck-8 deckenter-5000 deckread-800 deckwarm-800 grid-32 grid-64 guidefull-32 lacquer-12 lacquerlarge-3 lacquerunique-6 largeedit-10000 largev3-10000 line-32 line-64 multilevelv3-5000 recoat-384 recoatloop-192 recoatloose-128 recoatlooseactiveloop-128 recoatloosenone-128 recoatnone-512 recoatsparse-256 reproject-32 reprojectwarm-32 shared-10000 sharedv3-10000 small-10000 smallv3-10000 tintset-4096 tintsetmeshdual-16 tintsetsurface-4096 uvdual-32 wallsv3-64	
+tintpixels	shift	2034	262	29	50	1833	0	46.7	tint_rgba	tint.rs	tintpixels_replay	负载与分派	8	dyemasktint-192 dyestone-384 dyetint-256 lacquer-12 lacquerlarge-3 lacquerunique-6 palette-192 paletteunique-64	
+colorsample	rgba_stats	2280	280	29	50	2079	0	93.0	texture_cutout texture_sample	tint.rs	colorsample_replay	负载与分派 负载	6	cutouts-96 cutoutsdae-96 cutoutsmask-72 palette-192 paletteunique-64 uvdual-32	
+walkcells	neighbour	2949	120	30	50	2748	0	76.1	probe_neighbour	weld.rs	walkcells_replay	负载与分派	33	anchoradd-3400 anchoradddistinct-800 anchoraddgap-600 anchoraddlazydistinct-800 anchoraddlazyset-3400 archivecommit-56 archivecycle-28 archivecycle-56 bundlewire-1600 celltrace-4096 celltraceprobe-2500 celltraceprobenear-1800 dxfmesh-6 fillinner-256 grid-32 grid-64 guardreject-56 handoff-5 handoff-54 handoffcopy-38 handoffcycle-42 history-64 landline-36 landstamp-28 offsetannulus-256 opening-256 pushcapkeep-128 reseggrid-64 tagcircle-512 unpackguard-52 unpackguardcycle-36 unpackguardnested-31 unpackwire-1400	
+groupcut	resolve	2350	252	33	50	2149	0	48.5	GroupCutQuery	segment_faces.rs	groupcut_replay	负载与分派	9	bundle-32 bundleall-17 bundlecommit-31 bundlecommitall-24 bundlecommitcomponent-34 bundlecomponent-22 bundlejump-27 bundleone-42 bundlewire-1600	
+mergeboxes	candidates	1401	232	50	50	1191	0	93.1	MergeBoxes	plan_boxes.rs	mergeboxes_replay	负载与分派	5	lattice-512 latticecycle-224 latticeone-670 latticeoverlap-14 unpackresident-14	
+uvcarry	carry	1554	241	45	50	1352	0	90.9	UvTransform	texture.rs	uvcarry_replay	负载与分派	10	pinmap-48 pinmapmixed-30 pinmove-32 pinrotate-34 pinworld-34 pinworldjoin-30 weave-16 weaveoff-23 weavepersp-13 weavesvg-8	保持调用方提供的矩阵、异常和运算顺序
+pinquad	transverse corners texture	2061	688	131	150	1444	0	94.3 93.9 93.8	pin_transverse pin_corners pin_texture	texture.rs	pinquad_replay	负载 负载 负载	3	weave-16 weavepersp-13 weavesvg-8	
+drawrings	partition	1633	473	49	50	1419	0	76.1	placement_triangles	mesh_plan.rs	drawrings_replay	负载与分派	8	binaryedit-10000 binaryv3-10000 deck-5000 deckwarm-800 largeedit-10000 largev3-10000 small-10000 smallv3-10000	有序索引计划只计算一次

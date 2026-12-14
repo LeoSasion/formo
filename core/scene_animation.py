@@ -258,11 +258,20 @@ def video_frame_count(count: int, transition: float, pause: float,
 def video_at(poses: list, transition: float, pause: float, t: float) -> tuple:
     """The pose ``t`` seconds into the video and the index of the scene
     whose layers and style show then (the last one reached)."""
+    return next(video_poses(poses, transition, pause, (t,)))
+
+
+def video_poses(poses, transition, pause, times):
+    """Sample a fixed list of scenes. Materialize the run on its first use."""
     if not poses:
         raise ValueError("a video needs at least one scene")
     pause = max(0.0, pause)
-    if t < pause or len(poses) == 1:
-        return poses[0], 0
-    run = Run(poses[0], poses[1:], transition, pause, loop=False)
-    pose, reached = run.at(t - pause)
-    return pose, reached + 1
+    run = None
+    for t in times:
+        if t < pause or len(poses) == 1:
+            yield poses[0], 0
+            continue
+        if run is None:
+            run = Run(poses[0], poses[1:], transition, pause, loop=False)
+        pose, reached = run.at(t - pause)
+        yield pose, reached + 1

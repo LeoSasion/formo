@@ -1,0 +1,2 @@
+# Keep independent repair patches byte-identical on Windows and Unix.
+*.diff text eol=lf

@@ -343,3 +343,78 @@ def test_a_dxf_of_points_only_imports():
         stats = load_dxf(scene, path, scale=1.0)
     assert stats["points"] == 5 and stats["groups"] == 0
     assert len(scene.guides) == 5
+
+
+@pytest.mark.parametrize("xy, expected", [
+    ([(0., 0.), (1., 0.), (1., 1.), (0., 1.)], [(3, 0, 2), (0, 1, 2)]),
+    ([(0., 0.), (0., 1.), (1., 0.), (1., 1.)], [(1, 0, 3), (0, 2, 3)]),
+    ([(0., 0.), (1., 0.), (1., 1.), (0., 1.), (1., 1.)], [(3, 0, 4), (0, 1, 4)]),
+    ([(0., 0.), (0., 1.), (1., 0.), (1., 1.), (.5, .5)],
+     [(1, 0, 4), (4, 0, 2), (1, 4, 3), (4, 2, 3)]),
+])
+def test_survey_triangle_order_is_stable_on_circle_ties(xy, expected):
+    points = np.asfortranarray(xy)
+    assert delaunay(points) == expected
+    assert delaunay([[str(x), str(y)] for x, y in xy]) == expected
+    np.testing.assert_array_equal(points, xy)
+
+
+def test_survey_circumcircle_uses_scalar_power_and_vector_distance():
+    r = 0.11318100391922531
+    q = 0.1131810039192819
+    pts = [(-.5, -.5), (.5, .5), (-r, 0.), (0., -r), (0., r), (q, 0.)]
+    # A single low bit of the scalar power can change the diagonal.
+    # The exact result depends on the platform C library.
+    inside = q * q < (np.float64(r) ** 2) * (1. + 1e-12)
+    middle = [(2, 3, 5), (4, 2, 5)] if inside else [(2, 3, 4), (4, 3, 5)]
+    assert delaunay(pts) == [(2, 0, 3), *middle, (4, 5, 1)]
+
+
+def test_survey_empty_conversion_errors_and_invalid_order():
+    from core._native import native
+
+    assert delaunay([None, None]) == []
+    with np.errstate(over="raise"), pytest.raises(FloatingPointError):
+        delaunay([(1.e308, 0.), (1.e308, 1.), (1.e308, 2.)])
+    tiny = [(1.e-200, -.5), (-1.e-200, .5), (0., 0.)]
+    with np.errstate(under="ignore"):
+        assert delaunay(tiny) == []
+    with np.errstate(under="raise"), pytest.raises(FloatingPointError, match="square"):
+        delaunay(tiny)
+    flat = [(0., -1e-178), (1e-178, -1e-178), (1., -1e-178),
+            (1., -1e-178), (-1e-178, 1e-178)]
+    with np.errstate(under="raise"), pytest.raises(FloatingPointError, match="scalar multiply"):
+        delaunay(flat)
+    for order in ([-1, 1, 2], [0, 1, 1], [0, 1, 3]):
+        with pytest.raises(ValueError, match="permutation"):
+            native.survey_delaunay(np.zeros((6, 2)), np.array(order, dtype="i8"))
+    with pytest.raises(ValueError, match="enclosing"):
+        native.survey_delaunay(np.zeros((3, 2)), np.arange(3, dtype="i8"))
+    with pytest.raises(ValueError, match="enclosing"):
+        native.survey_delaunay(np.zeros((2, 6)).T, np.arange(3, dtype="i8"))
+
+
+def test_an_x_bin_can_move_backwards_and_reopen_a_cavity():
+    # Rows 2..6 are all in one x bin, sorted by y. Row 5 lies to the
+    # right of the circle through (2, 3, 4), but row 6 falls back inside.
+    pts = [(-.5, -.5), (.5, .5), (-.002, -.002), (.002, -.002),
+           (.002, 0.), (.006, .0001), (0., .0002)]
+    assert (2, 3, 4) in delaunay(pts[:-1])
+    assert delaunay(pts) == [
+        (2, 0, 3), (3, 0, 5), (4, 3, 5), (0, 2, 6),
+        (2, 3, 6), (3, 4, 6), (4, 5, 6), (6, 5, 1),
+    ]
+
+
+@pytest.mark.parametrize("clipped", [False, True])
+def test_terrain_owns_its_returned_points_after_merging(clipped):
+    source = [QVector3D(x, y, 2) for x, y in [(0, 0), (0, 1), (1, 1), (1, 0)]]
+    if clipped:
+        source.append(QVector3D(25, 0, 2))
+    saved = [p.toTuple() for p in source]
+    pts, triangles = points_terrain(source, 2 if clipped else 0)
+    assert len(pts) == 4 and len(triangles) == 2
+    pts[0].setZ(10)
+    assert [p.toTuple() for p in source] == saved
+    source[1].setZ(11)
+    assert pts[1].z() == 2

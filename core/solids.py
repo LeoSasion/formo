@@ -62,20 +62,21 @@ def _lazily_open(mesh) -> bool:
     return plan is not None and bool((np.diff(plan.ef_start) != 2).any())
 
 
-def solid_report(mesh) -> tuple[bool, float | None]:
-    """``(is_solid, volume)`` for a mesh: every edge between exactly two
-    faces, no stray edges, at least one face. Volume in m³ when solid."""
-    if _lazily_open(mesh):
-        return False, None
-    if not mesh.faces:
-        return False, None
+def _solid_faces(mesh):
+    if _lazily_open(mesh) or not mesh.faces:
+        return []
     for e in mesh.edges:
         n = sum(1 for f in e.faces if not getattr(f, "interior", False))
         if n != 2:
-            return False, None
+            return []
+    return [f for f in mesh.faces if not getattr(f, "interior", False)]
+
+
+def solid_report(mesh) -> tuple[bool, float | None]:
+    """``(is_solid, volume)`` for a mesh: every edge between exactly two
+    faces, no stray edges, at least one face. Volume in m³ when solid."""
     from core.bim import face_set_volume
-    vol = face_set_volume([f for f in mesh.faces
-                           if not getattr(f, "interior", False)])
+    vol = face_set_volume(_solid_faces(mesh))
     if vol is None or vol <= 1e-12:
         return False, None
     return True, vol
@@ -88,12 +89,18 @@ def is_solid(group) -> bool:
 def solid_volume(group) -> float | None:
     """The group's volume when it is a solid (a «Solid Group»),
     else ``None``. Nested groups disqualify it."""
-    if not isinstance(group, Group) or getattr(group, "children", None):
+    mesh = _candidate(group)
+    if mesh is None:
         return None
-    if _lazily_open(group.mesh):
-        return None
-    ok, vol = solid_report(world_mesh(group))
+    ok, vol = solid_report(mesh)
     return vol if ok else None
+
+
+def _candidate(group):
+    if (not isinstance(group, Group) or getattr(group, "children", None)
+            or _lazily_open(group.mesh)):
+        return None
+    return world_mesh(group)
 
 
 # ---- Group <-> manifold --------------------------------------------------------
@@ -113,41 +120,56 @@ class _Sources:
         self.flagged: list[tuple] = []
 
 
-def _to_manifold(group, sources: _Sources, index_in_op: int = 0):
+def _inward(operands):
+    """One cross product batch, with a separate, ordered sum per operand.
+
+    The winding check uses the world origin, not the local reference point
+    used by the volume guard. Keep NumPy's reduction even near cancellation.
+    Bound the temporary arrays when many large shells are in the selection.
+    """
+    start = 0
+    while start < len(operands):
+        end = start + 1
+        total = len(operands[start][2][1])
+        while end < len(operands):
+            count = len(operands[end][2][1])
+            if total + count > 8192:
+                break
+            total += count
+            end += 1
+        batch = [rows for _, _, rows in operands[start:end]]
+        if len(batch) == 1:
+            v, t, _ = batch[0]
+            a, b, c = v[t[:, 0]], v[t[:, 1]], v[t[:, 2]]
+        else:
+            a, b, c = (np.concatenate([v[t[:, j]] for v, t, _ in batch]) for j in range(3))
+        terms = np.einsum("ij,ij->i", a, np.cross(b, c))
+        del a, b, c
+        pos = 0
+        for _, t, _ in batch:
+            stop = pos + len(t)
+            yield terms[pos:stop].sum() < 0
+            pos = stop
+        start = end
+
+
+def _to_manifold(group, operand, sources: _Sources, index_in_op: int, inward):
     import manifold3d as m3d
     from core.materials import effective_attrs
     from core.group import effective_material
-    mesh = world_mesh(group)
+    mesh, faces, (v, t, f) = operand
     paint = effective_material(group)
-    index: dict = {}
-    verts: list = []
-    tris: list = []
-    fids: list = []
     face_id: dict = {}
 
-    def vid(p: QVector3D) -> int:
-        k = (p.x(), p.y(), p.z())
-        i = index.get(k)
-        if i is None:
-            i = index[k] = len(verts)
-            verts.append(k)
-        return i
-
-    for f in mesh.faces:
-        if getattr(f, "interior", False):
-            continue
+    for face in faces:
         fid = len(sources.attrs)
-        face_id[id(f)] = fid
-        attrs = effective_attrs(dict(f.attrs or {}), paint)
+        face_id[id(face)] = fid
+        attrs = effective_attrs(dict(face.attrs or {}), paint)
         sources.attrs.append({k: (dict(v) if isinstance(v, dict) else v)
                               for k, v in attrs.items()})
-        n = f.normal()
-        for a, b, c in f.triangulate(n):
-            tris.append((vid(a), vid(b), vid(c)))
-            fids.append(fid)
     for e in mesh.edges:
         if getattr(e, "soft", False):
-            fs = [face_id.get(id(f)) for f in e.faces]
+            fs = [face_id.get(id(face)) for face in e.faces]
             fs = [x for x in fs if x is not None]
             if len(fs) == 2:
                 sources.soft_pairs.add((min(fs), max(fs)))
@@ -156,17 +178,12 @@ def _to_manifold(group, sources: _Sources, index_in_op: int = 0):
         hidden = getattr(e, "hidden", False)
         if cid is not None or layer is not None or hidden:
             sources.flagged.append((
-                (e.a.x(), e.a.y(), e.a.z()), (e.b.x(), e.b.y(), e.b.z()),
+                e.a.toTuple(), e.b.toTuple(),
                 None if cid is None else (index_in_op, cid), layer, hidden))
-    if not tris:
+    if not len(t):
         raise SolidError("empty")
-    v = np.asarray(verts, dtype=np.float64)
-    t = np.asarray(tris, dtype=np.uint32)
-    # Outward orientation: a negative signed volume means the faces point in.
-    a, b, c = v[t[:, 0]], v[t[:, 1]], v[t[:, 2]]
-    if np.einsum("ij,ij->i", a, np.cross(b, c)).sum() < 0:
+    if inward:
         t = t[:, ::-1].copy()
-    f = np.asarray(fids, dtype=np.uint32)
     man = m3d.Manifold(m3d.Mesh64(vert_properties=v, tri_verts=t, face_id=f))
     if man.status() != m3d.Error.NoError:
         # A face's triangulation can leave a corner of a neighbouring face
@@ -249,11 +266,14 @@ def _loops_from(man, sources: _Sources, drop_voids: bool = False):
     keep = np.ones(len(t), dtype=bool)
     if drop_voids:
         keep = _outer_shell_mask(v, t)
+    # Only the lists of corners change during fusion and simplification.
+    # Materialise each output vector once, then let Mesh own its vertices.
+    coords = [QVector3D(*row) for row in v.tolist()]
     loops = []
     for (i, j, k), f, ok in zip(t.tolist(), fid.tolist(), keep.tolist()):
         if not ok:
             continue
-        pts = [QVector3D(*v[i]), QVector3D(*v[j]), QVector3D(*v[k])]
+        pts = [coords[i], coords[j], coords[k]]
         attrs = sources.attrs[f] if 0 <= f < len(sources.attrs) else {}
         loops.append((pts, attrs, f))
     return loops
@@ -292,9 +312,15 @@ def _group_from_loops(loops, sources: _Sources, name: str, layer):
     seams between faces that came from a soft pair kept soft."""
     from formats.fuse import fuse_coplanar_loops
     tagged = []
+    # Triangles of one source face share read-only attributes until
+    # add_regions gives each resulting face its own dictionary.
+    by_face = {}
     for pts, attrs, f in loops:
-        a = dict(attrs)
-        a["_solid_src"] = f            # travels through the fuse, then goes
+        key = (f, id(attrs))
+        a = by_face.get(key)
+        if a is None:
+            a = by_face[key] = dict(attrs)
+            a["_solid_src"] = f
         tagged.append((pts, a))
     fused = fuse_coplanar_loops(tagged)
     mesh = Mesh()
@@ -303,28 +329,21 @@ def _group_from_loops(loops, sources: _Sources, name: str, layer):
         polys.append((list(outer), [list(h) for h in (holes or [])],
                       attrs, originals))
     _drop_collinear(polys)
-    face_src: dict = {}
-    for outer, holes, attrs, originals in polys:
-        clean = dict(attrs or {})
-        src = clean.pop("_solid_src", None)
-        try:
-            face = mesh.add_face(outer, holes or None)
-            made = [face]
-        except Exception:  # noqa: BLE001 — fall back to the source loops
-            made = []
-            for pts in originals:
-                try:
-                    made.append(mesh.add_face(pts))
-                except Exception:  # noqa: BLE001
-                    pass
-        for face in made:
-            face.attrs.update(clean)
-            face_src[id(face)] = src
-    for e in mesh.edges:
-        fs = [face_src.get(id(f)) for f in e.faces]
-        if len(fs) == 2 and None not in fs:
-            if (min(fs), max(fs)) in sources.soft_pairs:
-                e.soft = True
+    # Retain the source number until the new edges have their incidences.
+    # Each face owns its attribute dictionary, even for repaired regions.
+    mesh.add_regions(lambda: iter(polys))
+    if sources.soft_pairs:
+        for e in mesh.edges:
+            if len(e.faces) != 2:
+                continue
+            left, right = e.faces
+            a, b = left.attrs.get("_solid_src"), right.attrs.get("_solid_src")
+            if a is not None and b is not None:
+                pair = (a, b) if a <= b else (b, a)
+                if pair in sources.soft_pairs:
+                    e.soft = True
+    for face in mesh.faces:
+        face.attrs.pop("_solid_src", None)
     _carry_edge_flags(mesh, sources)
     g = Group(mesh, name=name)
     if layer is not None:
@@ -339,32 +358,16 @@ def _carry_edge_flags(mesh, sources: _Sources, rel_tol: float = 1e-7) -> None:
     the cut broke comes back as one curve per remaining arc."""
     if not sources.flagged or not mesh.edges:
         return
-    a = np.array([f[0] for f in sources.flagged], dtype=np.float64)
-    b = np.array([f[1] for f in sources.flagged], dtype=np.float64)
-    d = b - a
-    len2 = np.maximum((d * d).sum(axis=1), 1e-300)
-    lo, hi = np.minimum(a, b), np.maximum(a, b)
-    scale = max(1.0, float(np.abs(np.concatenate([a, b])).max()))
-    tol = rel_tol * scale
+    from core._native import native
 
-    def off2(p):
-        s = np.clip(((p - a) * d).sum(axis=1) / len2, 0.0, 1.0)
-        q = a + s[:, None] * d - p
-        return (q * q).sum(axis=1)
-
+    origins = native.solid_edge_sources(
+        [row[:2] for row in sources.flagged],
+        [(e.a.toTuple(), e.b.toTuple()) for e in mesh.edges], rel_tol)
     by_key: dict = {}
-    for e in mesh.edges:
-        pa = np.array((e.a.x(), e.a.y(), e.a.z()))
-        pb = np.array((e.b.x(), e.b.y(), e.b.z()))
-        near = (np.all(lo <= np.minimum(pa, pb) + tol, axis=1)
-                & np.all(hi >= np.maximum(pa, pb) - tol, axis=1))
-        if not near.any():
+    for e, index in zip(mesh.edges, origins, strict=True):
+        if index < 0:
             continue
-        hit = near & (off2(pa) <= tol * tol) & (off2(pb) <= tol * tol)
-        idx = np.flatnonzero(hit)
-        if not len(idx):
-            continue
-        _a, _b, key, layer, hidden = sources.flagged[int(idx[0])]
+        _a, _b, key, layer, hidden = sources.flagged[index]
         e.layer = layer
         e.hidden = bool(hidden)
         if key is not None:
@@ -373,7 +376,6 @@ def _carry_edge_flags(mesh, sources: _Sources, rel_tol: float = 1e-7) -> None:
     # exactly two of its edges meet (the side seams of a cylinder meet the
     # rim there too, so other edges do not break it).
     for edges in by_key.values():
-        eset = set(edges)
         parent = {e: e for e in edges}
 
         def find(x):
@@ -382,11 +384,14 @@ def _carry_edge_flags(mesh, sources: _Sources, rel_tol: float = 1e-7) -> None:
                 x = parent[x]
             return x
 
+        incident = {}
         for e in edges:
-            for v in (e.v0, e.v1):
-                mine = [o for o in v.edges if o in eset]
-                if len(mine) == 2:
-                    parent[find(mine[0])] = find(mine[1])
+            incident.setdefault(e.v0, []).append(e)
+            if e.v1 is not e.v0:
+                incident.setdefault(e.v1, []).append(e)
+        for mine in incident.values():
+            if len(mine) == 2:
+                parent[find(mine[0])] = find(mine[1])
         ids: dict = {}
         for e in edges:
             r = find(e)
@@ -398,37 +403,59 @@ def _carry_edge_flags(mesh, sources: _Sources, rel_tol: float = 1e-7) -> None:
 def _drop_collinear(polys, tol: float = 1e-9) -> None:
     """A corner every ring passes straight through is not a corner: the
     triangulation left them along edges, and the classic result has none."""
-    def key(p):
-        return (round(p.x(), 7), round(p.y(), 7), round(p.z(), 7))
+    from core._native import native, qt_hypot
 
-    rings = []
-    for outer, holes, _a, _o in polys:
-        rings.append(outer)
-        rings.extend(holes or [])
-    straight: dict = {}
-    for ring in rings:
-        n = len(ring)
-        for i in range(n):
-            p0, p1, p2 = ring[i - 1], ring[i], ring[(i + 1) % n]
-            d1, d2 = p1 - p0, p2 - p1
-            ok = (QVector3D.crossProduct(d1, d2).length()
-                  <= tol * max(d1.length() * d2.length(), 1e-12) * 1e3
-                  and QVector3D.dotProduct(d1, d2) > 0)
-            k = key(p1)
-            straight[k] = straight.get(k, True) and ok
-    drop = {k for k, v in straight.items() if v}
-    if not drop:
+    rings = [ring for outer, holes, *_ in polys for ring in (outer, *(holes or ()))]
+    if not rings:
         return
-    for ring in rings:
-        if len(ring) - sum(1 for p in ring if key(p) in drop) >= 3:
-            ring[:] = [p for p in ring if key(p) not in drop]
+    hypot = qt_hypot(calibrate=sum(map(len, rings)) >= 4096)
+    metrics = None
+    if hypot is None:
+        # On an uncalibrated build Qt supplies only the vector quantities.
+        metrics = []
+        for ring in rings:
+            for i, point in enumerate(ring):
+                a, b = point - ring[i - 1], ring[(i + 1) % len(ring)] - point
+                metrics.append((QVector3D.crossProduct(a, b).length(), a.length(),
+                                b.length(), QVector3D.dotProduct(a, b)))
+    edits = native.solid_ring_edits(
+        [[p.toTuple() for p in ring] for ring in rings], tol, hypot, metrics)
+    for index, keep in edits:
+        ring = rings[index]
+        ring[:] = [ring[i] for i in keep]
 
 
 # ---- The operations ------------------------------------------------------------
 
-def _need_solid(g) -> None:
-    if not is_solid(g):
+def _need_solid(g, base):
+    from core._native import native, qt_hypot
+    from core.mesh import Face
+    from core.orient import _face_shape, _project_faces
+
+    mesh = _candidate(g)
+    faces = _solid_faces(mesh) if mesh is not None else []
+    if not faces:
         raise SolidError("not a solid")
+    if all(type(f) is Face for f in faces):
+        rings = [ring for f in faces for ring in (f.loop, *f.hole_loops)]
+        if not native.shell_closed(rings):
+            raise SolidError("not a solid")
+        hypot = qt_hypot(calibrate=len(faces) >= 512)
+        projection = _project_faces(faces) if hypot is None else None
+        volume, rows = native.solid_shell(
+            [_face_shape(f) for f in faces], base, hypot, projection)
+    else:
+        # Custom face providers own their tessellation.
+        from core.bim import face_set_volume
+        volume = face_set_volume(faces)
+        rows = None
+    if volume is None or volume <= 1e-12:
+        raise SolidError("not a solid")
+    if rows is None:
+        rows = native.solid_triangles(
+            [[tuple((p.x(), p.y(), p.z()) for p in tri)
+              for tri in f.triangulate(f.normal())] for f in faces], base)
+    return mesh, faces, rows
 
 
 def run(op: str, groups: list) -> tuple[list, list]:
@@ -441,10 +468,18 @@ def run(op: str, groups: list) -> tuple[list, list]:
         raise ValueError(op)
     if len(groups) < 2:
         raise SolidError("two solids")
+    # Validate the entire selection before starting a boolean. A placed
+    # mesh includes transformed materials and can serve both operations.
+    operands = []
+    base = 0
     for g in groups:
-        _need_solid(g)
+        operand = _need_solid(g, base)
+        base += len(operand[1])
+        operands.append(operand)
     sources = _Sources()
-    mans = [_to_manifold(g, sources, i) for i, g in enumerate(groups)]
+    mans = [_to_manifold(groups[i], operands[i], sources, i, inward)
+            for i, inward in enumerate(_inward(operands))]
+    del operands, operand
     first, second = groups[0], groups[1]
     from core.i18n import tr
     name = tr(RESULT_NAMES[op])

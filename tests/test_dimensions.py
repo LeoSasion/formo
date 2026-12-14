@@ -514,3 +514,39 @@ def test_linear_dimension_survives_igz_round_trip(tmp_path):
     igz.load_into(back, path)
     (d,) = back.dimensions
     assert d.axis == "x" and abs(d.value() - 4.0) < 1e-6
+
+def test_dimension_native_rows_match_qt_and_resolve_once(monkeypatch):
+    import pytest
+    from core._native import qt_hypot, require
+    from core.dimension import dimension_geometry
+
+    rows = [((0., 0., 0.), b, (1., 2., 3.), u)
+            for b in ((3., 4., 0.), (3., 0., 0.), (0., 0., 0.), (1.e-8, -3., .1))
+            for u in (None, (1., 0., 0.), (0., 1., 0.))]
+    fn = require().dimension_rows
+    expected = fn(rows, qt_vector=QVector3D)
+    assert expected[1] == (3., (0., 2., 0.), (0., 2., 0.), (3., 2., 0.), (0., 1., 0.))
+    assert expected[4][4] is None and expected[6][1] == (1., 2., 3.)
+    assert fn(rows, qt_hypot(), qt_vector=QVector3D) == expected
+    with pytest.raises(ValueError, match="expected Qt vector arithmetic"):
+        fn(rows)
+    with pytest.raises(ValueError, match="unknown hypot"):
+        fn(rows, "invalid")
+
+    scene = Scene()
+    for axis in ("x", "y", "z", "X", None, 2**90):
+        scene.dimensions.append(Dimension(V(0, 0), V(3, 4), V(1, 2, 3), axis=axis))
+    events = []
+    live = Dimension._live
+
+    def trace(self, which, *args, **kwargs):
+        events.append((self, which))
+        return live(self, which, *args, **kwargs)
+
+    monkeypatch.setattr(Dimension, "_live", trace)
+    shapes = list(dimension_geometry(scene))
+    assert events == [(d, end) for d in scene.dimensions for end in ("a", "b")]
+    assert [row[1] for row in shapes] == [3., 4., 0., 5., 5., 5.]
+    for dim, value, ends, line in shapes:
+        assert value == dim.value() and ends == [dim.a.toTuple(), dim.b.toTuple()]
+        assert line == [p.toTuple() for p in dim.line_points()]
