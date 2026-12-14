@@ -34,7 +34,7 @@ if str(ROOT) not in sys.path:
 from PySide6.QtCore import QSettings
 from PySide6.QtGui import QGuiApplication, QVector3D
 
-from core import _native, units
+from core import _native, lazy_mesh, units
 from core.arrangement import coplanar_plane
 from core.branding import APP_NAME, APP_ORGANIZATION
 from core.edits import _cycle_touches_loop, _cycle_within_loop, build_add_edge, build_rectangle
@@ -209,6 +209,22 @@ def _triangles_from_shapes(shapes, *, calibrate, nonplanar, projection_cache=Non
     return triangles_by_face(shapes, indices, ends)
 
 
+class _PlannedPlacement:
+    """Keep the source alive until the first edit. A read never reinstalls it."""
+    __slots__ = ("source",)
+
+    def __init__(self, source):
+        self.source = source
+
+    def __call__(self, mesh, plan):
+        source = self.source
+        igz._build_planned_geometry(mesh, source["meta"], plan, source["face_attr"])
+        mesh._chunk_dirty = True
+        # The bulk builder mutates once for each nonempty entity array.
+        mesh._mut_serial += (1 if source["sequential"] else
+                             bool(len(source["edges"])) + bool(len(source["counts"])))
+
+
 def _prepare_placement_mesh(mesh):
     if type(mesh) is not DeferredMesh:
         return
@@ -216,29 +232,22 @@ def _prepare_placement_mesh(mesh):
     source = data.get("_deferred_source")
     if not source:
         return
-    from core.lazy_mesh import drawing_plan
     # Binary blocks already have their own plan consumer, unless IGZ
     # removed non-finite records. Share the weld with the bounds query.
     if "sequential" not in source:
         if "_deferred_build_from_plan" in data:
-            return drawing_plan(mesh)
+            return lazy_mesh.drawing_plan(mesh)
         return
     # Legacy JSON edge paints and noncanonical loops need the IGZ walk.
-    if (source["meta"].get("edge_materials")
-            or source["counts"].max(initial=0) > 2 or source["sizes"].min(initial=1) <= 0):
+    if source["meta"].get("edge_materials"):
         return
-    plan = drawing_plan(mesh)
+    plan = lazy_mesh.drawing_plan(mesh, simple_rings=True)
     if plan is None:
         return
 
-    def build(mesh, plan):
-        igz._build_planned_geometry(mesh, source["meta"], plan, source["face_attr"])
-        mesh._chunk_dirty = True
-        # The bulk builder mutates once for each nonempty entity array.
-        mesh._mut_serial += (1 if source["sequential"] else
-                             bool(len(source["edges"])) + bool(len(source["counts"])))
-
-    data["_deferred_build_from_plan"] = build
+    builder = data.get("_deferred_build_from_plan")
+    if type(builder) is not _PlannedPlacement or builder.source is not source:
+        data["_deferred_build_from_plan"] = _PlannedPlacement(source)
     return plan
 
 
@@ -248,8 +257,6 @@ def _plain_placement(mesh, *, calibrate, plan=None):
     Topology and the eventual editable mesh share the same welded plan.
     Without a calibrated Qt projection we need the actual faces instead.
     """
-    from core.lazy_mesh import drawing_plan
-
     data = mesh.__dict__
     source = data.get("_deferred_source")
     if ("_deferred_build_from_plan" not in data
@@ -257,8 +264,9 @@ def _plain_placement(mesh, *, calibrate, plan=None):
             or source["meta"].get("edge_materials")):
         return None
     if plan is None:
-        plan = drawing_plan(mesh)
-    if plan is None or any(plan.layer) or plan.soft.any() or plan.hidden.any():
+        plan = lazy_mesh.drawing_plan(mesh)
+    if (plan is None or any(plan.layer)
+            or _native.native.drawing_marked(plan.soft, plan.hidden)):
         return None
     hypot = _native.qt_hypot(calibrate=calibrate)
     if hypot is None:

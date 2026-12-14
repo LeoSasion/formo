@@ -17,6 +17,7 @@ mod coverage;
 mod datum;
 mod dimension;
 mod draw_bake;
+mod drawing_input;
 mod earcut;
 mod facegeom;
 mod facesview;
@@ -219,6 +220,8 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mesh_plan::welded_boundaries, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::ordered_region_plan, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::drawing_part, m)?)?;
+    m.add_function(wrap_pyfunction!(drawing_input::drawing_extent, m)?)?;
+    m.add_function(wrap_pyfunction!(drawing_input::drawing_marked, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::fusion_neighbours, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::smooth_edge_indices, m)?)?;
     m.add_function(wrap_pyfunction!(fusion::fusion_key, m)?)?;
