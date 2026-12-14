@@ -182,6 +182,18 @@ pub(crate) struct TranslatedDrawing {
     pub(crate) delta: [f32; 3],
 }
 
+/// Both the section clipper and the encoder read the same placed points.
+pub(crate) fn drawing_data<'a>(
+    item: &'a Bound<'_, PyAny>,
+) -> Option<(&'a Drawing, Option<[f32; 3]>)> {
+    if let Ok(saved) = item.cast::<PlacementSnapshot>() {
+        Some((&saved.get().drawing, None))
+    } else {
+        let placed = item.cast::<TranslatedDrawing>().ok()?.get();
+        Some((placed.drawing.as_ref(), Some(placed.delta)))
+    }
+}
+
 #[pymethods]
 impl TranslatedDrawing {
     #[staticmethod]

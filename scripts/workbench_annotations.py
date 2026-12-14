@@ -385,6 +385,22 @@ def _ring_segments(rings):
     return segments
 
 
+def _indexed_strokes(native, edges, equations):
+    """Only allocate edge dictionaries outside complete placement runs."""
+    rows, extra, (patches, positions), caps = native.workbench_section_strokes(edges, equations)
+    for segment, pos, mask in zip(patches.tolist(), positions.tolist(), caps):
+        item = rows[pos]
+        if type(item) is tuple:
+            _, owner, styles = item
+            edge = {"points": segment, **styles[1], "object": owner}
+        else:
+            edge = {**item, "points": segment}
+        if mask != 3:
+            edge["caps"] = [bool(mask & 1), bool(mask & 2)]
+        rows[pos] = edge
+    return type(edges)(True, rows, extra) if extra is not None else rows
+
+
 def clip(scene, triangles, edges):
     """Cut pickable geometry and add section fills and their visible outlines."""
     planes = cut_planes(scene)
@@ -392,22 +408,36 @@ def clip(scene, triangles, edges):
         return triangles, edges
     from operator import itemgetter
     native = require()
+    equations = [_section_equation(plane) for plane in planes]
     points = itemgetter("points")
-    source_points = native.section_triangle_points(list(map(points, triangles)))
+    indexed = getattr(triangles, "extra", None) is not None
+    if not indexed:
+        # Dense inputs already have one dictionary per primitive. Keep
+        # their array adapter and avoid building a second owner table.
+        source_points = native.section_triangle_points(list(map(points, triangles)))
+        sources, (patches, updated), chords = native.display_section_triangles(
+            source_points, equations)
+        clipped_triangles = [triangles[i] for i in sources]
+        extra = None
+    else:
+        source_points, selected, chords = native.workbench_section_surfaces(triangles, equations)
+        clipped_triangles, extra, (patches, updated), sources = selected
     source_tags = np.asarray([tri.pop("_section_layer", DEFAULT_LAYER) for tri in triangles],
                              dtype=object) if uses_layer_fills(scene) else None
-    equations = [_section_equation(plane) for plane in planes]
-    indices, (patches, updated), chords = native.display_section_triangles(
-        source_points, equations)
-    clipped_triangles = [triangles[i] for i in indices]
     textured = []
     targets = []
     for row, (pos, patch_points) in enumerate(zip(updated.tolist(), patches.tolist())):
         tri = clipped_triangles[pos]
+        if type(tri) is tuple:
+            _, owner, styles = tri
+            clipped_triangles[pos] = {"points": patch_points, **styles[0], "object": owner}
+            continue
         ret = {**tri, "points": patch_points}
         back = tri.get("back")
         if "uv" in tri or (isinstance(back, dict) and "uv" in back):
-            textured.append((indices[pos], row))
+            # Indexed selections return one source per patch. Dense
+            # selections return one per output triangle, splits included.
+            textured.append((sources[row if indexed else pos], row))
             targets.append(ret)
         clipped_triangles[pos] = ret
     if textured:
@@ -430,14 +460,21 @@ def clip(scene, triangles, edges):
             # One indexed gather for both sides, including repeated rows.
             _remap_uvs(sides, solved[positions] if packed else
                        np.asarray([solved[i] for i in positions]))
-    original_edges = list(map(points, edges))
-    (clipped_edges, edge_indices), caps = native.display_section_edges(original_edges, equations)
-    visible_edges = []
-    for segment, i, mask in zip(clipped_edges.tolist(), edge_indices.tolist(), caps):
-        edge = {**edges[i], "points": segment}
-        if mask != 3:
-            edge["caps"] = [bool(mask & 1), bool(mask & 2)]
-        visible_edges.append(edge)
+    # Retained placements stay indexed through JSON encoding. Do not
+    # expand a whole placement to patch an unrelated ordinary dictionary.
+    if extra is not None:
+        clipped_triangles = type(triangles)(False, clipped_triangles, extra)
+    if getattr(edges, "extra", None) is None:
+        original_edges = list(map(points, edges))
+        (clipped_edges, edge_indices), caps = native.display_section_edges(original_edges, equations)
+        visible_edges = []
+        for segment, i, mask in zip(clipped_edges.tolist(), edge_indices.tolist(), caps):
+            edge = {**edges[i], "points": segment}
+            if mask != 3:
+                edge["caps"] = [bool(mask & 1), bool(mask & 2)]
+            visible_edges.append(edge)
+    else:
+        visible_edges = _indexed_strokes(native, edges, equations)
     cut_ink = [round(channel * 255) for channel in modeling_color(scene.display_style, "section_cut")]
     ring_chords = {}
     if len(planes) > 1:

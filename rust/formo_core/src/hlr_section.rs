@@ -18,7 +18,7 @@ use crate::hlr_merge::{cell_key, neighbours};
 use crate::weld::CellHasher;
 
 type Point = [f64; 3];
-type GeometryRows<'py> = (Bound<'py, PyArray3<f64>>, Bound<'py, PyArray1<usize>>);
+pub(crate) type GeometryRows<'py> = (Bound<'py, PyArray3<f64>>, Bound<'py, PyArray1<usize>>);
 const EPS: f64 = 1e-9;
 const CLIP_CHUNK: usize = 4096;
 
@@ -32,9 +32,9 @@ fn crossing(a: Point, b: Point, da: f64, db: f64) -> Point {
 }
 
 #[derive(Default)]
-struct ClipRows {
-    flat: Vec<f64>,
-    rows: Vec<usize>,
+pub(crate) struct ClipRows {
+    pub(crate) flat: Vec<f64>,
+    pub(crate) rows: Vec<usize>,
 }
 
 impl ClipRows {
@@ -48,7 +48,7 @@ impl ClipRows {
         self.rows.append(&mut other.rows);
     }
 
-    fn into_python(self, py: Python<'_>, width: usize) -> PyResult<GeometryRows<'_>> {
+    pub(crate) fn into_python(self, py: Python<'_>, width: usize) -> PyResult<GeometryRows<'_>> {
         Ok((
             PyArray1::from_vec(py, self.flat).reshape([self.rows.len(), width, 3])?,
             PyArray1::from_vec(py, self.rows),
@@ -235,7 +235,7 @@ pub(crate) fn clip_section_triangle_planes<'py>(
     Ok((kept.into_python(py, 3)?, chords))
 }
 
-fn triangle_planes<'py>(
+pub(crate) fn triangle_planes<'py>(
     py: Python<'py>,
     triangles: &PyReadonlyArray3<'py, f64>,
     planes: Vec<[f64; 4]>,
@@ -359,7 +359,7 @@ pub(crate) fn clip_section_edge_planes<'py>(
     edge_planes(py, edges, planes)?.into_python(py, 2)
 }
 
-fn edge_planes<'py>(
+pub(crate) fn edge_planes<'py>(
     py: Python<'py>,
     edges: &[[f64; 6]],
     planes: Vec<[f64; 4]>,
@@ -384,6 +384,10 @@ fn edge_planes<'py>(
 }
 
 /// Endpoint bits after all planes, relative to the uncut source edge.
+pub(crate) fn edge_caps(line: &[f64; 6], src: &[f64; 6]) -> u8 {
+    u8::from(line[..3] == src[..3]) | (u8::from(line[3..] == src[3..]) << 1)
+}
+
 #[pyfunction]
 pub(crate) fn display_section_edges<'py>(
     py: Python<'py>,
@@ -398,10 +402,7 @@ pub(crate) fn display_section_edges<'py>(
             .0
             .iter()
             .zip(&kept.rows)
-            .map(|(line, &i)| {
-                let src = &original[i];
-                u8::from(line[..3] == src[..3]) | (u8::from(line[3..] == src[3..]) << 1)
-            })
+            .map(|(line, &i)| edge_caps(line, &original[i]))
             .collect()
     });
     Ok((kept.into_python(py, 2)?, bits))

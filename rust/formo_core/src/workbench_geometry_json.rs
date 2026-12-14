@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 
-use crate::placement_snapshot::{PlacementSnapshot, TranslatedDrawing};
+use crate::placement_snapshot::drawing_data;
 use crate::weld::CellHasher;
 
 use numpy::{PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
@@ -432,12 +432,7 @@ impl<'py> GeometryJson<'_, 'py> {
                 continue;
             };
             let first = run.get_item(0)?;
-            let (mesh, shift) = if let Ok(saved) = first.cast::<PlacementSnapshot>() {
-                (&saved.get().drawing, None)
-            } else if let Ok(placed) = first.cast::<TranslatedDrawing>() {
-                let data = placed.get();
-                (data.drawing.as_ref(), Some(data.delta))
-            } else {
+            let Some((mesh, shift)) = drawing_data(&first) else {
                 self.value(&value, 1)?;
                 continue;
             };

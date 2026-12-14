@@ -29,6 +29,7 @@ mod hlr_hidden;
 mod hlr_merge;
 mod hlr_mesh;
 mod hlr_section;
+mod workbench_section;
 mod section_fill;
 mod hlr_spans;
 mod instances;
@@ -130,6 +131,8 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(hlr_section::clip_section_edges, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_section::clip_section_triangle_planes, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_section::display_section_triangles, m)?)?;
+    m.add_function(wrap_pyfunction!(workbench_section::workbench_section_surfaces, m)?)?;
+    m.add_function(wrap_pyfunction!(workbench_section::workbench_section_strokes, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_section::section_uv_systems, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_section::section_triangle_points, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_section::clip_section_edge_planes, m)?)?;

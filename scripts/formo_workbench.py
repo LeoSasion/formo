@@ -291,10 +291,10 @@ class _DrawingRows(list):
     """
     __slots__ = ("lines", "extra")
 
-    def __init__(self, lines):
-        super().__init__()
+    def __init__(self, lines, rows=(), extra=None):
+        super().__init__(rows)
         self.lines = lines
-        self.extra = None
+        self.extra = extra
 
     def placement(self, run, count):
         if count:
@@ -1039,10 +1039,6 @@ class Document(GroupEditMixin):
             self.guide_ids = {guide: (self.guide_ids.get(guide) or f"guide-{uuid4().hex}")
                               for guide in scene.guides if scene.entity_selectable(guide)}
         objects, triangles, edges = [], [], []
-        indexed = (_wire and full and bool(scene.groups) and not placement_only
-                   and not workbench_annotations.cut_planes(scene))
-        if indexed:
-            triangles, edges = _DrawingRows(False), _DrawingRows(True)
         textures = {}
         surface_assets = {}
         planar_axes = {}
@@ -1099,6 +1095,10 @@ class Document(GroupEditMixin):
                     "editable": editable}
 
         layer_fills = workbench_annotations.uses_layer_fills(scene)
+        plain_styles = by_layer is None and not layer_fills and not edge_effects
+        indexed = _wire and full and bool(scene.groups) and not placement_only and plain_styles
+        if indexed:
+            triangles, edges = _DrawingRows(False), _DrawingRows(True)
         edit_mode = self.edit_preferences["mode"]
         edit_fade = self.edit_preferences["fade_strength"] / 100.0 if edit_mode == "fade" else 0.0
 
@@ -1339,7 +1339,7 @@ class Document(GroupEditMixin):
         def plain_mesh(mesh, ident, paint, matrix, outside, prepared):
             # A closed, unpainted group has no individual element handles.
             if (type(mesh) is DeferredMesh and matrix is None and not paint
-                    and by_layer is None and not layer_fills and not edge_effects
+                    and plain_styles
                     and (outside or (prepared is not None and ident is not None and editing is None))):
                 return _plain_placement(mesh, calibrate=calibrate, plan=prepared)
 
@@ -1374,8 +1374,7 @@ class Document(GroupEditMixin):
                 triangles.extend({"points": row, **surface} for row in tris)
                 edges.extend({"points": row, **stroke} for row in lines)
 
-        translate_visible = (by_layer is None and not layer_fills and not edge_effects
-                             and type(scene) is Scene and "entity_visible" not in vars(scene))
+        translate_visible = plain_styles and type(scene) is Scene and "entity_visible" not in vars(scene)
 
         def visible_template(mesh, faces):
             # One visibility pass per shared mesh and response, outside
