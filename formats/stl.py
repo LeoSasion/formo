@@ -34,9 +34,23 @@ def _sources(scene, group_visible=None):
         yield scene.render_faces(), None
         return
     yield (f for f in scene.loose_mesh.faces if scene.entity_visible(f)), None
+    if group_visible is None:
+        for g in groups:
+            if scene.entity_visible(g) and not getattr(g, "billboard", False):
+                yield None, g
+        return
+    # The caller verified ordinary groups. An untagged root shares a
+    # layer decision, but its own hide flag still takes precedence.
+    untagged = None
     for g in groups:
-        shown = scene.entity_visible(g) if group_visible is None else group_visible(g)
-        if shown and not getattr(g, "billboard", False):
+        if g.hidden or g.billboard:
+            continue
+        if not g.layer:
+            if untagged is None:
+                untagged = bool(group_visible(g))
+            if untagged:
+                yield None, g
+        elif group_visible(g):
             yield None, g
 
 
@@ -156,7 +170,7 @@ def _stable_placements(scene):
                 or type(g.hidden) is not bool or type(g.billboard) is not bool
                 or (g.layer is not None and type(g.layer) is not str)):
             return False
-        if g.xform is not None and (type(g.xform) is not QMatrix4x4 or vars(g.xform)):
+        if g.xform is not None and (type(g.xform) is not QMatrix4x4 or g.xform.__dict__):
             return False
         sources.add(g.mesh)
     return all(map(_plain_mesh, sources))
