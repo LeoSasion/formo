@@ -11,6 +11,8 @@ use numpy::{PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyList;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 struct Input<'a> {
     xyz: &'a [[f64; 3]],
@@ -22,11 +24,41 @@ struct Input<'a> {
     min_area: f64,
 }
 
-#[pyclass(frozen, module = "formo_core")]
-pub(crate) struct PlacementSnapshot {
+pub(crate) struct Drawing {
     pub(crate) xyz: Box<[[f64; 3]]>,
     pub(crate) edges: Box<[[u32; 2]]>,
     pub(crate) triangles: Box<[[u32; 3]]>,
+}
+
+impl Drawing {
+    pub(crate) fn point(&self, i: usize, delta: Option<[f32; 3]>) -> [f64; 3] {
+        let p = self.xyz[i];
+        if let Some(d) = delta {
+            // Keep QMatrix4x4::map's single-precision translation, including
+            // the rounding at 2^24. Unplaced drawings keep all f64 bits.
+            std::array::from_fn(|j| f64::from(p[j] as f32 + d[j]))
+        } else {
+            p
+        }
+    }
+
+    fn points<'py>(
+        &self,
+        py: Python<'py>,
+        delta: Option<[f32; 3]>,
+    ) -> PyResult<(Bound<'py, PyList>, Bound<'py, PyList>)> {
+        gather_points(
+            py,
+            (0..self.xyz.len()).map(|i| self.point(i, delta)),
+            self.triangles.iter().map(|t| t.map(i64::from)),
+            self.edges.iter().map(|e| e.map(i64::from)),
+        )
+    }
+}
+
+#[pyclass(frozen, module = "formo_core")]
+pub(crate) struct PlacementSnapshot {
+    pub(crate) drawing: Drawing,
     bounds: Option<[[f64; 3]; 2]>,
     // The original three index arrays share one allocation.
     rings: Box<[i64]>,
@@ -40,14 +72,16 @@ impl PlacementSnapshot {
         self.hypot == input.hypot
             && self.min_area.to_bits() == input.min_area.to_bits()
             && self.layout == [input.corners.len(), input.sizes.len()]
-            && self.xyz.len() == input.xyz.len()
-            && self.edges.len() == input.pairs.len()
+            && self.drawing.xyz.len() == input.xyz.len()
+            && self.drawing.edges.len() == input.pairs.len()
             && self
+                .drawing
                 .xyz
                 .iter()
                 .zip(input.xyz)
                 .all(|(&old, &now)| old.map(f64::to_bits) == now.map(f64::to_bits))
             && self
+                .drawing
                 .edges
                 .iter()
                 .zip(input.pairs)
@@ -86,9 +120,11 @@ impl PlacementSnapshot {
             bounds
         });
         Ok(Self {
-            xyz: input.xyz.into(),
-            edges: edges.into_boxed_slice(),
-            triangles: triangles.into_boxed_slice(),
+            drawing: Drawing {
+                xyz: input.xyz.into(),
+                edges: edges.into_boxed_slice(),
+                triangles: triangles.into_boxed_slice(),
+            },
             bounds,
             rings: [input.corners, input.sizes, input.counts]
                 .concat()
@@ -108,22 +144,102 @@ impl PlacementSnapshot {
 
     #[getter]
     fn triangle_count(&self) -> usize {
-        self.triangles.len()
+        self.drawing.triangles.len()
     }
 
     #[getter]
     fn edge_count(&self) -> usize {
-        self.edges.len()
+        self.drawing.edges.len()
     }
 
     /// Public document snapshots need ordinary, independently editable lists.
     fn points<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyList>, Bound<'py, PyList>)> {
-        gather_points(
-            py,
-            &self.xyz,
-            self.triangles.iter().map(|t| t.map(i64::from)),
-            self.edges.iter().map(|e| e.map(i64::from)),
-        )
+        self.drawing.points(py, None)
+    }
+}
+
+fn stored(x: f64) -> bool {
+    x.is_finite() && f64::from(x as f32) == x
+}
+
+fn translation(pose: &[f64]) -> Option<[f32; 3]> {
+    const AXES: [f64; 12] = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.];
+    if pose.len() != 16
+        || pose[..12] != AXES
+        || pose[15] != 1.
+        || !pose[12..15].iter().copied().all(stored)
+    {
+        return None;
+    }
+    Some([pose[12] as f32, pose[13] as f32, pose[14] as f32])
+}
+
+/// Visible, already triangulated geometry of a shared mesh, local to one
+/// reply. Each placement holds a reference to it and its own exact delta.
+#[pyclass(frozen, module = "formo_core")]
+pub(crate) struct TranslatedDrawing {
+    pub(crate) drawing: Arc<Drawing>,
+    pub(crate) delta: [f32; 3],
+}
+
+#[pymethods]
+impl TranslatedDrawing {
+    #[staticmethod]
+    fn from_rows(triangles: Vec<[[f64; 3]; 3]>, edges: Vec<[[f64; 3]; 2]>) -> Option<Self> {
+        let mut xyz = Vec::new();
+        let mut index = HashMap::new();
+        let mut vertex = |p: [f64; 3]| -> Option<u32> {
+            // Qt can use either the identity or general multiply for
+            // identical matrix values. They disagree about a -0 vertex.
+            if p.iter()
+                .any(|&x| !stored(x) || x.to_bits() == (-0_f64).to_bits())
+            {
+                return None;
+            }
+            let key = p.map(|x| (x as f32).to_bits());
+            let next = u32::try_from(xyz.len()).ok()?;
+            Some(*index.entry(key).or_insert_with(|| {
+                xyz.push(p);
+                next
+            }))
+        };
+        let mut tris = Vec::with_capacity(triangles.len());
+        for [a, b, c] in triangles {
+            tris.push([vertex(a)?, vertex(b)?, vertex(c)?]);
+        }
+        let mut lines = Vec::with_capacity(edges.len());
+        for [a, b] in edges {
+            lines.push([vertex(a)?, vertex(b)?]);
+        }
+        Some(Self {
+            drawing: Arc::new(Drawing {
+                xyz: xyz.into_boxed_slice(),
+                edges: lines.into_boxed_slice(),
+                triangles: tris.into_boxed_slice(),
+            }),
+            delta: [0.; 3],
+        })
+    }
+
+    fn at(&self, pose: Vec<f64>) -> Option<Self> {
+        Some(Self {
+            drawing: self.drawing.clone(),
+            delta: translation(&pose)?,
+        })
+    }
+
+    #[getter]
+    fn triangle_count(&self) -> usize {
+        self.drawing.triangles.len()
+    }
+
+    #[getter]
+    fn edge_count(&self) -> usize {
+        self.drawing.edges.len()
+    }
+
+    fn points<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyList>, Bound<'py, PyList>)> {
+        self.drawing.points(py, Some(self.delta))
     }
 }
 
@@ -177,6 +293,35 @@ pub(crate) fn placement_snapshot(
 mod tests {
     use super::*;
 
+    fn check_translations() -> Option<()> {
+        let p = [0., 1., 2.];
+        let q = [1., 1., 2.];
+        let r = [2., 3., 4.];
+        let base = TranslatedDrawing::from_rows(vec![[p, q, r], [p, r, q]], vec![[q, p], [p, q]])?;
+        assert_eq!(base.drawing.xyz.len(), 3);
+        assert_eq!(&*base.drawing.triangles, &[[0, 1, 2], [0, 2, 1]]);
+        assert_eq!(&*base.drawing.edges, &[[1, 0], [0, 1]]);
+        let mut pose = vec![
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 16777216., -1., -2., 1.,
+        ];
+        let shifted = base.at(pose.clone())?;
+        assert!(Arc::ptr_eq(&base.drawing, &shifted.drawing));
+        assert_eq!(
+            shifted.drawing.point(1, Some(shifted.delta)),
+            [16777216., 0., 0.]
+        );
+        assert_eq!(base.drawing.point(1, None), q);
+        pose[0] = -1.;
+        assert!(base.at(pose).is_none());
+        assert!(TranslatedDrawing::from_rows(vec![], vec![[[-0., 1., 2.], p]]).is_none());
+        Some(())
+    }
+
+    #[test]
+    fn translations_share_indices_and_round_once() {
+        assert!(check_translations().is_some());
+    }
+
     #[test]
     fn signed_zero_and_winding_are_part_of_the_identity() -> PyResult<()> {
         let mut input = Input {
@@ -190,7 +335,7 @@ mod tests {
         };
         let data = PlacementSnapshot::build(&input)?;
         assert!(data.matches(&input));
-        assert_eq!(&*data.triangles, &[[0, 1, 2]]);
+        assert_eq!(&*data.drawing.triangles, &[[0, 1, 2]]);
         assert!(data.bounds.is_some_and(|bb| bb[0][0].is_sign_negative()));
         input.corners = &[2, 1, 0];
         assert!(!data.matches(&input));

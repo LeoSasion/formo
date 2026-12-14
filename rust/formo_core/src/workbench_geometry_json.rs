@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 
-use crate::placement_snapshot::PlacementSnapshot;
+use crate::placement_snapshot::{PlacementSnapshot, TranslatedDrawing};
 use crate::weld::CellHasher;
 
 use numpy::{PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
@@ -41,7 +41,7 @@ pub(crate) fn workbench_placement_points<'py>(
     }
     gather_points(
         py,
-        pos.as_slice()?.as_chunks::<3>().0,
+        pos.as_slice()?.as_chunks::<3>().0.iter().copied(),
         triangles.as_slice()?.as_chunks::<3>().0.iter().copied(),
         edges.as_slice()?.as_chunks::<2>().0.iter().copied(),
     )
@@ -49,13 +49,12 @@ pub(crate) fn workbench_placement_points<'py>(
 
 pub(crate) fn gather_points<'py>(
     py: Python<'py>,
-    xyz: &[[f64; 3]],
+    xyz: impl Iterator<Item = [f64; 3]>,
     triangles: impl Iterator<Item = [i64; 3]>,
     edges: impl Iterator<Item = [i64; 2]>,
 ) -> PyResult<(Bound<'py, PyList>, Bound<'py, PyList>)> {
     let points = xyz
-        .iter()
-        .map(|&[x, y, z]| (x, y, z).into_pyobject(py))
+        .map(|[x, y, z]| (x, y, z).into_pyobject(py))
         .collect::<PyResult<Vec<_>>>()?;
     let point = |i: i64| {
         usize::try_from(i)
@@ -433,11 +432,16 @@ impl<'py> GeometryJson<'_, 'py> {
                 continue;
             };
             let first = run.get_item(0)?;
-            let Ok(mesh) = first.cast::<PlacementSnapshot>() else {
+            let (mesh, shift) = if let Ok(saved) = first.cast::<PlacementSnapshot>() {
+                (&saved.get().drawing, None)
+            } else if let Ok(placed) = first.cast::<TranslatedDrawing>() {
+                let data = placed.get();
+                (data.drawing.as_ref(), Some(data.delta))
+            } else {
                 self.value(&value, 1)?;
                 continue;
             };
-            let mesh = mesh.get();
+            let point = |i| mesh.point(i, shift);
             let styles = run.get_item(2)?.cast_into_exact::<PyTuple>()?;
             let fields = styles
                 .get_item(usize::from(edges))?
@@ -446,15 +450,9 @@ impl<'py> GeometryJson<'_, 'py> {
             ranges.clear();
             ranges.resize(mesh.xyz.len(), None);
             if edges {
-                self.indexed(rows.py(), &mesh.xyz, &mesh.edges, &paint.row, &mut ranges)?;
+                self.indexed(rows.py(), point, &mesh.edges, &paint.row, &mut ranges)?;
             } else {
-                self.indexed(
-                    rows.py(),
-                    &mesh.xyz,
-                    &mesh.triangles,
-                    &paint.row,
-                    &mut ranges,
-                )?;
+                self.indexed(rows.py(), point, &mesh.triangles, &paint.row, &mut ranges)?;
             }
         }
         self.bytes.push(b']');
@@ -464,7 +462,7 @@ impl<'py> GeometryJson<'_, 'py> {
     fn indexed<const N: usize>(
         &mut self,
         py: Python<'py>,
-        xyz: &[[f64; 3]],
+        point: impl Fn(usize) -> [f64; 3],
         indices: &[[u32; N]],
         suffix: &[u8],
         ranges: &mut [Option<std::ops::Range<usize>>],
@@ -489,7 +487,7 @@ impl<'py> GeometryJson<'_, 'py> {
                 }
                 let offset = self.bytes.len();
                 self.bytes.push(b'[');
-                for (k, x) in xyz[v as usize].into_iter().enumerate() {
+                for (k, x) in point(v as usize).into_iter().enumerate() {
                     if k != 0 {
                         self.bytes.push(b',');
                     }

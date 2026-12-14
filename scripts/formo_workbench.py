@@ -32,7 +32,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from PySide6.QtCore import QSettings
-from PySide6.QtGui import QGuiApplication, QVector3D
+from PySide6.QtGui import QGuiApplication, QMatrix4x4, QVector3D
 
 from core import _native, lazy_mesh, units
 from core.arrangement import coplanar_plane
@@ -60,7 +60,7 @@ from core.history import (
 )
 from core import layers, outliner, scene_folders, select_ops
 from core.make_faces_extrude import MIN_HEIGHT, extrude_faces_to_groups
-from core.mesh import DeferredMesh, Edge, Face, face_count
+from core.mesh import DeferredMesh, Edge, Face, Mesh, face_count
 from core.materials import back_is_default, effective_attrs
 from core.outliner import editing_inside_component
 from core.profile_edges import edge_normal_sign
@@ -1358,6 +1358,35 @@ class Document(GroupEditMixin):
         # All unpainted placements in a reply share at most two styles.
         # Re-evaluate them on the next reply, including changed edit fades.
         wire_styles = {}
+        translated = {}
+
+        def write_drawing(plain, ident, outside):
+            if indexed:
+                styles = wire_styles.get(outside)
+                if styles is None:
+                    styles = wire_styles[outside] = plain_style(None, outside)
+                run = (plain, ident, styles)
+                triangles.placement(run, plain.triangle_count)
+                edges.placement(run, plain.edge_count)
+            else:
+                surface, stroke = plain_style(ident, outside)
+                tris, lines = plain.points()
+                triangles.extend({"points": row, **surface} for row in tris)
+                edges.extend({"points": row, **stroke} for row in lines)
+
+        translate_visible = (by_layer is None and not layer_fills and not edge_effects
+                             and type(scene) is Scene and "entity_visible" not in vars(scene))
+
+        def visible_template(mesh, faces):
+            # One visibility pass per shared mesh and response, outside
+            # the active edit. No individual edge IDs or special effects.
+            if (all(type(f) is Face and not f.attrs for f in faces)
+                    and all(type(e) is Edge for e in mesh.edges)):
+                point = QVector3D.toTuple
+                tris = [[point(p) for p in tri] for rows in faces.values() for tri in rows]
+                lines = [(point(e.a), point(e.b)) for e in mesh.edges
+                         if scene.entity_visible(e) and not e.hidden and not e.soft]
+                return _native.native.TranslatedDrawing.from_rows(tris, lines)
 
         def add_mesh(mesh, ident, paint, matrix, *, outside=False, layer=None, shared=False,
                      locked_owner=None, prepared=None, plain=None,
@@ -1365,20 +1394,9 @@ class Document(GroupEditMixin):
             if plain is not None:
                 default = scene.layer(layers.DEFAULT_LAYER)
                 if default is None or default.visible:
-                    if indexed:
-                        styles = wire_styles.get(outside)
-                        if styles is None:
-                            styles = wire_styles[outside] = plain_style(None, outside)
-                        run = (plain, ident, styles)
-                        triangles.placement(run, plain.triangle_count)
-                        edges.placement(run, plain.edge_count)
-                    else:
-                        surface, stroke = plain_style(ident, outside)
-                        tris, lines = plain.points()
-                        triangles.extend({"points": row, **surface} for row in tris)
-                        edges.extend({"points": row, **stroke} for row in lines)
+                    write_drawing(plain, ident, outside)
                 return
-            normal_at = placed_normals(matrix)
+            normal_at = placed_normals(matrix) if edge_effects else local_normal
             faces = shared_triangles.get(mesh)
             if faces is None:
                 if full and prepared is None:
@@ -1388,6 +1406,14 @@ class Document(GroupEditMixin):
                                             calibrate=calibrate)
                 if shared:
                     shared_triangles[mesh] = faces
+            elif (outside and shared and translate_visible and not paint
+                  and type(matrix) is QMatrix4x4 and not vars(matrix) and type(mesh) is Mesh):
+                if mesh not in translated:
+                    translated[mesh] = visible_template(mesh, faces)
+                template = translated[mesh]
+                if template is not None and (drawing := template.at(matrix.data())) is not None:
+                    write_drawing(drawing, ident, outside)
+                    return
             for face, tris in faces.items():
                 face_writer(face, ident, paint, matrix, outside=outside, layer=layer, tris=tris)
             for edge in mesh.edges:
@@ -1422,6 +1448,14 @@ class Document(GroupEditMixin):
 
         def add_placement(group, ident, *, outside=False, skip=(), locked_owner=None,
                           prepared=None):
+            if outside and group.xform is not None and not group.children and not group.images:
+                # The caller has already checked root visibility. Neither
+                # paint nor a transform is inherited above a top-level group.
+                if group not in skip:
+                    add_mesh(group.mesh, ident, group.material or None, group.xform,
+                             outside=True, layer=layers.layer_of(group) if layer_fills else None,
+                             shared=True)
+                return
             paints = {part: paint for part, _, paint in
                       iter_painted_placements(group, paint=None if outside else active_paint)}
             for part, matrix, layer in visible_placements(scene, group, with_layer=True):
