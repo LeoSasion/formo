@@ -43,7 +43,7 @@ def test_mirrored_small_part_keeps_hole_order_and_painted_wires():
     last = copied.edges[-1]
     assert last.v0 is first.loop[-1] and last.v1 is copied.vertices[-1]
     assert last.soft and last.curve == 44 and not last.faces
-    assert not last.hidden and last.layer is None
+    assert not last.hidden and last.layer == wire.layer == "old"
     assert last.material == wire.material and last.material["color"] is not wire.material["color"]
     assert len(face.holes) == 3 and wire.hidden and wire.layer == "old"
 

@@ -838,7 +838,7 @@ def _ring(points, mirror: bool):
 
 def transformed_mesh(src: Mesh, m) -> Mesh:
     """A DEEP copy of ``src`` with every position mapped through ``m``,
-    carrying face attrs, soft/curve flags and re-fitted texture UV maps.
+    carrying face attrs, edge layers, soft/curve flags and re-fitted texture UV maps.
 
     A mirror keeps each face's front the front, as a mirrored placement draws
     it (``Viewport._instance_chunk``): opening one for editing showed every
@@ -855,7 +855,7 @@ def transformed_mesh(src: Mesh, m) -> Mesh:
     edge_points, face_points, sizes, counts = _bulk_placement_rows(src, m, joined=True)
     n_edge_pts = len(edge_points)
     vobjs, inverse = new.bulk_weld(np.concatenate((edge_points, face_points)))
-    flags = [(e.soft, e.curve, None, e.hidden,
+    flags = [(e.soft, e.curve, e.layer, e.hidden,
               copy.deepcopy(e.material) if e.material else None) for e in src.edges]
     emap = None
     if n_edge_pts:
@@ -964,6 +964,8 @@ def _transformed_mesh_walk(src: Mesh, m) -> Mesh:
                     continue
         ne.soft = e.soft
         ne.curve = e.curve
+        if e.layer is not None:
+            ne.layer = e.layer
         if e.material:
             ne.material = copy.deepcopy(e.material)
     new.resplit_curves()
