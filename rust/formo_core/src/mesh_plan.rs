@@ -159,7 +159,7 @@ pub(crate) fn ordered_region_plan(
         .map_err(PyValueError::new_err)
 }
 
-fn weldable(points: &[[f32; 3]], scale: f64, tol2: f64) -> Result<bool, &'static str> {
+pub(crate) fn weldable(points: &[[f32; 3]], scale: f64, tol2: f64) -> Result<bool, &'static str> {
     if !scale.is_finite() || scale <= 0.0 || !tol2.is_finite() || tol2 < 0.0 {
         return Err("Invalid weld tolerance");
     }

@@ -290,6 +290,7 @@ pub(crate) struct HlrPart {
     xyz: Vec<[f32; 3]>,
     corners: Vec<usize>,
     sizes: Vec<i64>,
+    bound_edges: bool,
     edges: Vec<[usize; 2]>,
 }
 
@@ -317,6 +318,11 @@ impl HlrPart {
         {
             return None;
         }
+        let mut used = vec![false; points.len()];
+        for &v in &corners {
+            used[v] = true;
+        }
+        let bound_edges = edges.iter().flatten().all(|&i| used[i]);
         let xyz = points
             .into_iter()
             .map(crate::placement_snapshot::local_point)
@@ -325,18 +331,21 @@ impl HlrPart {
             xyz,
             corners,
             sizes,
+            bound_edges,
             edges,
         })
     }
 
     /// Return the number of hard edges. A refused placement leaves no
     /// offsets or other partial rows for the next drawing source.
+    #[pyo3(signature = (batch, pose, scale, tol2, *, include_edges = true))]
     fn append(
         &self,
         batch: &mut HlrPlanBatch,
         pose: Vec<f64>,
         scale: f64,
         tol2: f64,
+        include_edges: bool,
     ) -> PyResult<Option<usize>> {
         let Some(delta) = crate::placement_snapshot::translation(&pose) else {
             return Ok(None);
@@ -347,15 +356,33 @@ impl HlrPart {
             .map(|&p| crate::placement_snapshot::shift(p, delta))
             .collect();
         let points = self.corners.iter().map(|&i| world[i]).collect::<Vec<_>>();
-        let edges = self
-            .edges
-            .iter()
-            .map(|e| e.map(|i| world[i]))
-            .collect::<Vec<_>>();
-        let Some((corners, hard)) =
-            crate::mesh_plan::placed_part(&points, &self.sizes, &edges, scale, tol2)?
-        else {
-            return Ok(None);
+        let (corners, hard) = if include_edges {
+            let edges = self
+                .edges
+                .iter()
+                .map(|e| e.map(|i| world[i]))
+                .collect::<Vec<_>>();
+            let Some(rows) =
+                crate::mesh_plan::placed_part(&points, &self.sizes, &edges, scale, tol2)?
+            else {
+                return Ok(None);
+            };
+            rows
+        } else {
+            // A face-only consumer needs the same face-first weld, but
+            // no boundary index, radial incidence or edge coordinate rows.
+            // Leave free endpoints to the ordinary copy.
+            if !self.bound_edges
+                || !crate::mesh_plan::weldable(&points, scale, tol2)
+                    .map_err(PyValueError::new_err)?
+            {
+                return Ok(None);
+            }
+            let (xyz, ids, _) = crate::weld::weld(&points, scale, tol2, true);
+            (
+                ids.into_iter().map(|i| xyz[i as usize]).collect(),
+                Vec::new(),
+            )
         };
         let counts = [corners.len(), self.sizes.len(), self.sizes.len()];
         if !valid_bases(batch.base, counts) {
