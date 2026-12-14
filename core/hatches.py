@@ -1086,25 +1086,8 @@ def fill_quads(rings) -> list:
     has no hatch), so a solid fill reaches any CAD as it is."""
     rings = [[(float(x), float(y)) for x, y in r] for r in rings
              if len(r) >= 3]
-    edges = [(a, b) for r in rings for a, b in zip(r, r[1:] + r[:1])
-             if abs(a[1] - b[1]) > 1e-12]
     ys = sorted({p[1] for r in rings for p in r})
-    out = []
-
-    def x_at(edge, y):
-        (ax, ay), (bx, by) = edge
-        return ax + (y - ay) * (bx - ax) / (by - ay)
-    for y0, y1 in zip(ys, ys[1:]):
-        if y1 - y0 < 1e-12:
-            continue
-        ym = (y0 + y1) / 2.0
-        live = sorted((e for e in edges
-                       if min(e[0][1], e[1][1]) < ym < max(e[0][1], e[1][1])),
-                      key=lambda e: x_at(e, ym))
-        for left, right in zip(live[0::2], live[1::2]):
-            out.append(((x_at(left, y0), y0), (x_at(right, y0), y0),
-                        (x_at(left, y1), y1), (x_at(right, y1), y1)))
-    return out
+    return native.fill_quads(rings, ys)
 
 
 def hatch_lines(key, rings, form=None, frame_scale: float = 1.0,

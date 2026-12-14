@@ -71,13 +71,14 @@ def _cube(scene, layer):
         scene.mesh.add_face(ring).attrs["layer"] = layer.name
 
 
-@pytest.mark.parametrize("tagged,plane,pattern,walks", [
-    (True, True, "solid", 1),
-    (True, True, sorted(WOOD)[0], 1),
-    (True, False, "solid", 1),
-    (False, True, "solid", 2),
+@pytest.mark.parametrize("tagged,plane,pattern", [
+    (True, True, "solid"),
+    (True, True, sorted(WOOD)[0]),
+    (True, False, "solid"),
+    (False, True, "solid"),
+    (False, False, "solid"),
 ])
-def test_hatched_dxf_respects_row_order_and_progress(monkeypatch, tagged, plane, pattern, walks):
+def test_hatched_dxf_respects_row_order_and_progress(monkeypatch, tagged, plane, pattern):
     doc = wb.Document()
     try:
         scene = doc.scene
@@ -102,7 +103,9 @@ def test_hatched_dxf_respects_row_order_and_progress(monkeypatch, tagged, plane,
         monkeypatch.setattr(hlr, "collect_geometry", observe)
         monkeypatch.setattr(progress, "time", SimpleNamespace(monotonic=count().__next__))
         data = vector.export(doc, args, wb.camera_home)
-        assert visits == [tagged] + [True] * (walks - 1)
+        # With a single model layer, untagged lines and tagged rings
+        # reuse only the input arrays. No listener observes a second walk.
+        assert visits == [tagged or plane]
         assert (b"-TRAMA" in data) == plane
         visits.clear()
         called = []
@@ -118,6 +121,11 @@ def test_hatched_dxf_respects_row_order_and_progress(monkeypatch, tagged, plane,
         with progress.reporting(cancel_on_second_walk), pytest.raises(InterruptedError):
             vector.export(doc, args, wb.camera_home)
         assert vector.export(doc, args, wb.camera_home) == data
+        visits.clear()
+        visible = scene.entity_visible
+        scene.entity_visible = lambda entity: visible(entity)
+        assert vector.export(doc, args, wb.camera_home) == data
+        assert visits == [tagged, True]
         assert not doc.history.undo_stack
     finally:
         doc.close()

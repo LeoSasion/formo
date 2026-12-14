@@ -280,13 +280,10 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
                 soft_l.extend([owner] * len(soft_rows))
 
     from PySide6.QtGui import QMatrix4x4
-    from core.scene import Scene
-    # The cache lives for this read only. A progress callback or custom
-    # visibility predicate may edit the source between two placements.
-    hooks = {"entity_visible", "_visible_layer_state", "entity_hidden", "_object_hidden",
-             "_face_hidden", "outside_section_box", "similar_hidden", "_layer_state", "layer"}
-    templates = ({} if hypot is not None and _progress._report is None and type(scene) is Scene
-                 and hooks.isdisjoint(vars(scene)) else None)
+    from core.scene import default_visibility
+    # Both progress and custom visibility hooks may edit a prototype.
+    templates = ({} if hypot is not None and _progress._report is None
+                 and default_visibility(scene) else None)
     eat_mesh(scene.loose_mesh, visible=scene.entity_visible)
     for group in scene.groups:
         if not scene.entity_visible(group) or getattr(group, "billboard", False):
@@ -999,10 +996,13 @@ def _merge_collinear(segs, world, kinds, tol: float, tags=None):
 def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
                 fills: bool = True, caps: bool = True,
                 hidden: bool = False, layers: bool = False,
-                depth_layers=None) -> HlrDrawing:
+                depth_layers=None, *, rings_only=False) -> HlrDrawing:
     """The full line drawing of *scene* under *camera* (parallel): visible
     segments classified as edge / profile / cut, plus the section-cut
     rings to fill. :func:`hlr_view` is the segments-only view of this.
+
+    A fill-only pass (rings_only=True) stops after projecting the
+    rings. It has no line segments to occlude or merge.
 
     Profiles: soft edges where the surface turns away from the
     eye (and open boundaries), and hard edges with the background on one
@@ -1174,6 +1174,13 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
                              np.ascontiguousarray(cap_Q), abg.tolist(),
                              cap_P.min(axis=0).tolist(),
                              cap_P.max(axis=0).tolist()))
+
+    if rings_only:
+        drawing = empty_drawing()
+        drawing.loops = loops
+        drawing.loop_layers = loop_tags
+        drawing.loop_depths = loop_depths if depth_layers else None
+        return drawing
 
     native = require()
     occ = native.HlrOccluders(np.ascontiguousarray(TC)) if TC is not None else None

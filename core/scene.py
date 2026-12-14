@@ -62,6 +62,17 @@ def _inside(local, d, lo, hi) -> bool:
 _ANNOTATION_KINDS = frozenset({"Dimension", "TextLabel", "Guide", "GeoPoint"})
 
 
+_VISIBILITY_HOOKS = frozenset({
+    "entity_visible", "_visible_layer_state", "entity_hidden", "_object_hidden",
+    "_face_hidden", "outside_section_box", "similar_hidden", "_layer_state", "layer",
+})
+
+
+def default_visibility(scene):
+    """Custom predicates may edit the source during a geometry walk."""
+    return type(scene) is Scene and _VISIBILITY_HOOKS.isdisjoint(vars(scene))
+
+
 @dataclass
 class Scene:
     #: Runtime document lifetime, never persisted or restored by undo.

@@ -142,6 +142,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(hlr_section::clip_section_rings, m)?)?;
     m.add_function(wrap_pyfunction!(section_fill::section_nesting, m)?)?;
     m.add_function(wrap_pyfunction!(section_fill::hatch_crossings, m)?)?;
+    m.add_function(wrap_pyfunction!(hatch::fill_quads, m)?)?;
     m.add_function(wrap_pyfunction!(hatch::clip_hatch_marks, m)?)?;
     m.add_function(wrap_pyfunction!(section_fill::section_triangles, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_section::section_loop_rows, m)?)?;

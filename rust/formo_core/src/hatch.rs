@@ -264,9 +264,148 @@ pub(crate) fn clip_hatch_marks<'py>(
     Ok(output)
 }
 
+type Edge = [f64; 4];
+type Strip = [f64; 6];
+
+fn x_at([ax, ay, bx, by]: Edge, y: f64) -> f64 {
+    ax + (y - ay) * (bx - ax) / (by - ay)
+}
+
+/// A NaN key makes less-than a partial order. Let Python do exactly the
+/// original list sort on those rare rows, in the original edge order.
+fn sort_nan(row: &mut Vec<(f64, usize)>) -> PyResult<()> {
+    row.sort_unstable_by_key(|p| p.1);
+    Python::attach(|py| {
+        let values = PyList::new(py, row.iter().copied())?;
+        // Tuple ordering takes a different comparison path on some Python
+        // builds. The original sorted the edges using only their float key.
+        let kwargs = pyo3::types::PyDict::new(py);
+        let x = py.import("operator")?.getattr("itemgetter")?.call1((0,))?;
+        kwargs.set_item("key", x)?;
+        values.call_method("sort", (), Some(&kwargs))?;
+        *row = values.extract()?;
+        Ok(())
+    })
+}
+
+/// Sweep the strip midpoints. An edge touching a midpoint at either end
+/// is not live. Reset after a reversed pair of heights in a direct call.
+fn strips(edges: &[Edge], levels: &[f64]) -> PyResult<Vec<Strip>> {
+    let mut starts = Vec::new();
+    for (i, &[_, a, _, b]) in edges.iter().enumerate() {
+        if (a - b).abs() > 1e-12 {
+            starts.push((a.min(b), a.max(b), i));
+        }
+    }
+    starts.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    let mut next = 0;
+    let mut previous = f64::NEG_INFINITY;
+    let mut active: Vec<(f64, usize)> = Vec::new();
+    let mut row = Vec::new();
+    let mut result = Vec::new();
+    for &[y0, y1] in levels.array_windows::<2>() {
+        if y1 - y0 < 1e-12 {
+            continue;
+        }
+        let mid = (y0 + y1) / 2.0;
+        if !mid.is_finite() {
+            continue;
+        }
+        if mid < previous {
+            next = 0;
+            active.clear();
+        }
+        previous = mid;
+        active.retain(|&(end, _)| mid < end);
+        while next < starts.len() && starts[next].0 < mid {
+            let (_, end, i) = starts[next];
+            if mid < end {
+                active.push((end, i));
+            }
+            next += 1;
+        }
+        row.clear();
+        row.extend(active.iter().map(|&(_, i)| (x_at(edges[i], mid), i)));
+        if row.iter().any(|p| p.0.is_nan()) {
+            sort_nan(&mut row)?;
+        } else {
+            // Stable ties include +0 and -0. Sweep insertion order may
+            // differ from the order in which the original edges appeared.
+            row.sort_unstable_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then(a.1.cmp(&b.1)));
+        }
+        for &[(_, i), (_, j)] in row.as_chunks::<2>().0 {
+            let (left, right) = (edges[i], edges[j]);
+            result.push([
+                x_at(left, y0),
+                x_at(right, y0),
+                y0,
+                x_at(left, y1),
+                x_at(right, y1),
+                y1,
+            ]);
+        }
+    }
+    Ok(result)
+}
+
+type Quad = (P, P, P, P);
+
+/// Paper SOLIDs need the horizontal vertex levels, even those contributed
+/// only by flat edges. Python keeps its existing set semantics for signed
+/// zero and non-finite heights and sends the sorted levels once.
+#[pyfunction]
+pub(crate) fn fill_quads(
+    py: Python<'_>,
+    rings: Vec<Vec<P>>,
+    levels: Vec<f64>,
+) -> PyResult<Vec<Quad>> {
+    py.detach(|| {
+        let mut edges = Vec::new();
+        for ring in rings {
+            for (&(ax, ay), &(bx, by)) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                edges.push([ax, ay, bx, by]);
+            }
+        }
+        Ok(strips(&edges, &levels)?
+            .into_iter()
+            .map(|[a, b, y0, c, d, y1]| ((a, y0), (b, y0), (c, y1), (d, y1)))
+            .collect())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signs_and_source_order_win_ties() {
+        let e = [[0., 0., 2., 2.], [3., -1., 0., 2.], [2., 2., 3., 2.]];
+        let rows = strips(&e, &[0., 2.]).unwrap();
+        assert_eq!(rows, [[0., 2., 0., 2., 0., 2.]]);
+        let rows = strips(&e, &[-0., 0., 1e-14, 2.]).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0][2], 1e-14);
+    }
+
+    #[test]
+    fn omit_only_short_strips_and_ignore_unpaired_last_edge() {
+        let e = [[1., -1., 1., 1.], [3., -1., 3., 1.], [6., -1., 6., 1.]];
+        let rows = strips(&e, &[-0., 1e-12]).unwrap();
+        assert_eq!(rows, [[1., 3., 0., 1., 3., 1e-12]]);
+        assert!(rows[0][2].is_sign_negative());
+        assert!(strips(&e, &[1., 2., 3.]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn isolated_tiny_edges_split_the_strips_but_are_not_live() {
+        let e = [[0., -1., 0., 1.], [1., 0., 1., 1e-12], [2., -1., 2., 1.]];
+        let rows = strips(&e, &[0., 1e-12, 1.]).unwrap();
+        assert_eq!(
+            rows,
+            [[0., 2., 0., 0., 2., 1e-12], [0., 2., 1e-12, 0., 2., 1.]]
+        );
+    }
+
     #[test]
     fn a_hole_is_not_drawn_and_direction_is_preserved() {
         let outside = [(0., 0.), (5., 0.), (5., 5.), (0., 5.)];

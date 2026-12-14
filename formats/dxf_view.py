@@ -35,6 +35,7 @@ def dxf_cut_layers(scene, camera, scale_n: float = DXF_VIEW_SCALE, k=None,
     ``scale_n`` for metres); ``frame_scale`` the frame's own hatch size."""
     import numpy as np
     from core.hatches import fill_quads, hatch_lines
+    from core import progress
     from core.hlr import hlr_drawing
     from core.layers import (cut_hatch_forms, cut_hatches, hatch_ground_rgb,
                              hatch_ink_rgb, layer_color)
@@ -47,9 +48,13 @@ def dxf_cut_layers(scene, camera, scale_n: float = DXF_VIEW_SCALE, k=None,
     # A tagged view can supply its own cut rings and grain depths.
     # Profile classification happens after the loops have been computed.
     if drawing is None:
+        # No line styles or depth tests are needed by the fill writer.
+        # Preserve every progress notification for callers that listen.
+        rings_only = progress._report is None
         drawing = hlr_drawing(scene, camera, profiles=False, fills=True,
                               layers=True, depth_layers=grain_layers(scene),
-                              geometry=geometry)
+                              geometry=geometry, caps=not rings_only,
+                              rings_only=rings_only)
     if drawing.loop_layers is None:
         return [], []
     scale_n = float(scale_n or DXF_VIEW_SCALE)

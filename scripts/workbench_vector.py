@@ -6,10 +6,11 @@ from tempfile import TemporaryDirectory
 from PySide6.QtGui import QVector3D
 
 from core.camera import OrbitCamera
-from core import progress
+from core import hlr, progress
 from core.hlr import (KIND_CUT, KIND_PROFILE, hlr_drawing, hlr_perspective,
                       scene_cut_planes)
 from core.layers import cut_hatches, line_styles
+from core.scene import default_visibility
 from core.vista_caras import _Parallel, _Perspective, view_faces, view_rect
 from formats.dxf_out import save_dxf_layers
 from formats.dxf_view import dxf_cut_layers, dxf_groups_by_layer, grain_layers
@@ -34,11 +35,16 @@ def _parallel(scene, camera, *, fills=False):
     tagged = len(scene.layers) > 1
     # A listener may cancel the second walk or edit the scene. Keep its
     # sequence of notifications. A single-layer line view has no tags.
-    listening = progress._report is not None
-    if fills and not listening:
+    reuse = fills and progress._report is None and default_visibility(scene)
+    geometry = None
+    if reuse:
         fills = bool(cut_hatches(scene) and scene_cut_planes(scene))
-    share = tagged and fills and not listening
-    drawing = hlr_drawing(scene, camera, layers=tagged,
+        if fills and not tagged:
+            # Plain lines and tagged fills may chain different rings.
+            # Share only their source, before any row reordering.
+            geometry = hlr.collect_geometry(scene, layers=True, arrays=True)
+    share = tagged and fills and reuse
+    drawing = hlr_drawing(scene, camera, geometry=geometry, layers=tagged,
                           depth_layers=grain_layers(scene) if share else None)
     if tagged:
         drawing.styles = line_styles(scene, True)
@@ -50,7 +56,8 @@ def _parallel(scene, camera, *, fills=False):
                   ("VIEW-CORTE", drawing.segs[kind == KIND_CUT])]
     solids = []
     if fills:
-        lines, solids = dxf_cut_layers(scene, camera, drawing=drawing if share else None)
+        lines, solids = dxf_cut_layers(scene, camera, geometry=geometry,
+                                       drawing=drawing if share else None)
         groups.extend(lines)
     return groups, solids
 
