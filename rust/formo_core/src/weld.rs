@@ -19,6 +19,28 @@ pub(crate) fn cell(point: &[f32; 3], scale: f64) -> Cell {
     point.map(|x| (f64::from(x) * scale).round_ties_even() as i64).into()
 }
 
+/// On tiny placements a scan can prove the face-first weld is the
+/// identity. Even one equal or neighbouring cell needs the full weld.
+/// Use the same wrapping cell neighbourhood as the point planner.
+pub(crate) fn isolated_corners(points: &[[f32; 3]], scale: f64) -> bool {
+    let mut seen = [(0, 0, 0); 8];
+    if points.len() > seen.len() {
+        return false;
+    }
+    for (i, p) in points.iter().enumerate() {
+        let (x, y, z) = cell(p, scale);
+        if seen[..i].iter().any(|&(a, b, c)| {
+            x.wrapping_sub(a).unsigned_abs() <= 1
+                && y.wrapping_sub(b).unsigned_abs() <= 1
+                && z.wrapping_sub(c).unsigned_abs() <= 1
+        }) {
+            return false;
+        }
+        seen[i] = (x, y, z);
+    }
+    true
+}
+
 type MotionTargets = (Vec<usize>, Vec<usize>, bool, Vec<(f64, f64, f64)>);
 
 /// Resolve saved positions in current mesh order. Test the planned landing
@@ -602,6 +624,31 @@ impl ExactPositions {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn isolated_short_loops_exclude_every_weld_candidate() {
+        let origin = [0., -0., 0.];
+        for x in -3_i32..=3 {
+            for y in -3_i32..=3 {
+                for z in -3_i32..=3 {
+                    let p = [x as f32, y as f32, z as f32];
+                    let pair = [origin, p];
+                    let disjoint = x.abs().max(y.abs()).max(z.abs()) > 1;
+                    assert_eq!(super::isolated_corners(&pair, 1.), disjoint);
+                    if disjoint {
+                        let (_, ids, _) = super::weld(&pair, 1., 1., true);
+                        assert_eq!(ids, [0, 1]);
+                    }
+                }
+            }
+        }
+        let cells = std::array::from_fn::<_, 9, _>(|i| [i as f32 * 2., 0., 0.]);
+        assert!(super::isolated_corners(&cells[..8], 1.));
+        assert!(!super::isolated_corners(&cells, 1.));
+        assert!(!super::isolated_corners(&[origin, [0.5, 0., 0.]], 1.));
+        assert!(!super::isolated_corners(&[origin, [1.49, 0., 0.]], 1.));
+        assert!(super::isolated_corners(&[origin, [1.5, 0., 0.]], 1.));
+    }
+
     use super::*;
     use std::collections::HashSet;
 

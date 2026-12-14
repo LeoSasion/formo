@@ -378,11 +378,13 @@ impl HlrPart {
             {
                 return Ok(None);
             }
-            let (xyz, ids, _) = crate::weld::weld(&points, scale, tol2, true);
-            (
-                ids.into_iter().map(|i| xyz[i as usize]).collect(),
-                Vec::new(),
-            )
+            let corners = if crate::weld::isolated_corners(&points, scale) {
+                points
+            } else {
+                let (xyz, ids, _) = crate::weld::weld(&points, scale, tol2, true);
+                ids.into_iter().map(|i| xyz[i as usize]).collect()
+            };
+            (corners, Vec::new())
         };
         let counts = [corners.len(), self.sizes.len(), self.sizes.len()];
         if !valid_bases(batch.base, counts) {
