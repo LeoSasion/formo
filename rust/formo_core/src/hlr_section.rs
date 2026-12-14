@@ -11,7 +11,6 @@ use numpy::{
 };
 use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
 use rayon::prelude::*;
 
 use crate::hlr_merge::{cell_key, neighbours};
@@ -613,51 +612,6 @@ pub(crate) fn section_loop_rows<'py>(
         PyArray1::from_vec(py, offsets),
         members.map(|rows| PyArray1::from_vec(py, rows)),
     ))
-}
-
-type LayerRows<'py> = (Option<Bound<'py, PyArray1<usize>>>, Vec<usize>);
-
-/// Stable layer blocks in first-seen order. None means that the input
-/// already has that order. Python's dictionary retains key equality.
-#[pyfunction]
-pub(crate) fn stable_layer_rows<'py>(
-    py: Python<'py>,
-    tags: PyReadonlyArray1<'py, Py<PyAny>>,
-) -> PyResult<LayerRows<'py>> {
-    let mut groups: Vec<Vec<usize>> = Vec::new();
-    let ids = PyDict::new(py);
-    let mut previous_ptr = std::ptr::null_mut();
-    let mut previous = 0;
-    let mut reordered = false;
-
-    for (row, tag) in tags.as_array().iter().enumerate() {
-        let ptr = tag.as_ptr();
-        let group = if ptr == previous_ptr {
-            previous
-        } else {
-            let tag = tag.bind(py);
-            if let Some(group) = ids.get_item(tag)? {
-                group.extract()?
-            } else {
-                let group = groups.len();
-                ids.set_item(tag, group)?;
-                groups.push(Vec::new());
-                group
-            }
-        };
-        reordered |= group < previous;
-        groups[group].push(row);
-        previous = group;
-        previous_ptr = ptr;
-    }
-
-    let mut offsets = Vec::with_capacity(groups.len() + 1);
-    offsets.push(0);
-    for group in &groups {
-        offsets.push(offsets.last().unwrap() + group.len());
-    }
-    let order = reordered.then(|| PyArray1::from_vec(py, groups.into_iter().flatten().collect()));
-    Ok((order, offsets))
 }
 
 /// Pack the three corners of each display triangle once. Plane clipping,

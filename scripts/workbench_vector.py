@@ -6,12 +6,14 @@ from tempfile import TemporaryDirectory
 from PySide6.QtGui import QVector3D
 
 from core.camera import OrbitCamera
-from core.hlr import KIND_CUT, KIND_PROFILE, hlr_drawing, hlr_perspective
-from core.layers import line_styles
+from core import progress
+from core.hlr import (KIND_CUT, KIND_PROFILE, hlr_drawing, hlr_perspective,
+                      scene_cut_planes)
+from core.layers import cut_hatches, line_styles
 from core.vista_caras import _Parallel, _Perspective, view_faces, view_rect
 from formats.dxf_out import save_dxf_layers
+from formats.dxf_view import dxf_cut_layers, dxf_groups_by_layer, grain_layers
 from formats.svg_out import svg_text
-from views.composer import dxf_cut_layers, dxf_groups_by_layer
 from views.svg_export import SvgBuilder, widened
 from scripts.workbench_drafting import number
 
@@ -27,20 +29,37 @@ def _camera(pose, width, height):
     return cam
 
 
+def _parallel(scene, camera, *, fills=False):
+    """Tag lines and cut rings in one drawing when their row order agrees."""
+    tagged = len(scene.layers) > 1
+    # A listener may cancel the second walk or edit the scene. Keep its
+    # sequence of notifications. A single-layer line view has no tags.
+    listening = progress._report is not None
+    if fills and not listening:
+        fills = bool(cut_hatches(scene) and scene_cut_planes(scene))
+    share = tagged and fills and not listening
+    drawing = hlr_drawing(scene, camera, layers=tagged,
+                          depth_layers=grain_layers(scene) if share else None)
+    if tagged:
+        drawing.styles = line_styles(scene, True)
+        groups = dxf_groups_by_layer(drawing, "VIEW", hidden_lines=False)
+    else:
+        kind = drawing.kinds
+        groups = [("VIEW", drawing.segs[(kind != KIND_CUT) & (kind != KIND_PROFILE)]),
+                  ("VIEW-PERFIL", drawing.segs[kind == KIND_PROFILE]),
+                  ("VIEW-CORTE", drawing.segs[kind == KIND_CUT])]
+    solids = []
+    if fills:
+        lines, solids = dxf_cut_layers(scene, camera, drawing=drawing if share else None)
+        groups.extend(lines)
+    return groups, solids
+
+
 def _lines(scene, camera, axes=False):
     if camera.perspective:
         groups = [("VIEW", hlr_perspective(scene, camera))]
     else:
-        tagged = len(scene.layers) > 1
-        drawing = hlr_drawing(scene, camera, layers=tagged)
-        if tagged:
-            drawing.styles = line_styles(scene, True)
-            groups = dxf_groups_by_layer(drawing, "VIEW", hidden_lines=False)
-        else:
-            kind = drawing.kinds
-            groups = [("VIEW", drawing.segs[(kind != KIND_CUT) & (kind != KIND_PROFILE)]),
-                      ("VIEW-PERFIL", drawing.segs[kind == KIND_PROFILE]),
-                      ("VIEW-CORTE", drawing.segs[kind == KIND_CUT])]
+        groups, _ = _parallel(scene, camera)
     if axes:
         p = _Perspective(camera) if camera.perspective else _Parallel(camera)
         # Draw short model axes in the same projection as the hidden lines.
@@ -71,11 +90,10 @@ def export(doc, args, checked_pose):
     height = number(args.get("height", 800), 64, 8192, "Viewport height")
     camera = _camera(pose, width, height)
     if args["format"] == "dxf":
-        groups = _lines(scene, camera)
-        solids = []
-        if not camera.perspective:
-            lines, solids = dxf_cut_layers(scene, camera)
-            groups += lines
+        if camera.perspective:
+            groups, solids = _lines(scene, camera), []
+        else:
+            groups, solids = _parallel(scene, camera, fills=True)
         with TemporaryDirectory(prefix="formo-view-") as directory:
             path = Path(directory) / "view.dxf"
             save_dxf_layers(path, groups, solids)

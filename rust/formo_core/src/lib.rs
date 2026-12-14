@@ -27,6 +27,7 @@ mod hatch;
 mod hlr;
 mod hlr_batch;
 mod hlr_hidden;
+mod hlr_layers;
 mod hlr_merge;
 mod hlr_mesh;
 mod hlr_section;
@@ -144,7 +145,8 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(hatch::clip_hatch_marks, m)?)?;
     m.add_function(wrap_pyfunction!(section_fill::section_triangles, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_section::section_loop_rows, m)?)?;
-    m.add_function(wrap_pyfunction!(hlr_section::stable_layer_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_layers::stable_layer_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_layers::dxf_layer_rows, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_mesh::drawing_edge_rows, m)?)?;
     m.add_class::<hlr_batch::HlrPlanBatch>()?;
     m.add_class::<hlr_batch::HlrPart>()?;
