@@ -24,28 +24,60 @@ _MAX_FLOAT32 = 3.4028234663852886e38
 _BATCH_SIZE = 4096
 
 
-def _faces(scene):
-    """Every renderable face in WORLD space: loose mesh + groups. Component
-    instances share a prototype mesh in local coordinates, so their faces
-    come from a transformed copy."""
-    if hasattr(scene, "render_faces"):
-        groups = getattr(scene, "groups", [])
-        if not any(getattr(g, "xform", None) is not None for g in groups):
-            return iter(scene.render_faces())
-        return _placed_faces(scene, groups)
-    return iter(scene.mesh.faces if hasattr(scene, "mesh") else scene.faces)
+def _parts(scene, pack=None):
+    """Render-order runs of faces, or a pre-triangulated placed mesh."""
+    if not hasattr(scene, "render_faces"):
+        yield False, scene.mesh.faces if hasattr(scene, "mesh") else scene.faces
+        return
+    groups = getattr(scene, "groups", [])
+    if not any(getattr(g, "xform", None) is not None for g in groups):
+        yield False, scene.render_faces()
+        return
 
-
-def _placed_faces(scene, groups):
     from core.group import world_mesh
 
-    for f in scene.loose_mesh.faces:
-        if scene.entity_visible(f):
-            yield f
+    yield False, (f for f in scene.loose_mesh.faces if scene.entity_visible(f))
     for g in groups:
         if not scene.entity_visible(g) or getattr(g, "billboard", False):
             continue
-        yield from world_mesh(g).faces
+        if pack is not None and (batch := pack(g)) is not None:
+            yield True, batch
+        else:
+            yield False, world_mesh(g).faces
+
+
+def _faces(scene):
+    """Every renderable world-space face, including component instances."""
+    for _, faces in _parts(scene):
+        yield from faces
+
+
+def _triangle_batches(scene, hypot):
+    from itertools import chain, groupby
+    from operator import itemgetter
+    from core.group import bulk_export_triangles
+    from .meshexport import _MIN_TRI_AREA, export_triangle_batches
+    from core.scene import default_visibility
+
+    # The original visitor reads up to 4096 faces before converting them.
+    # A later callback can still move a loose vertex in that pending block.
+    if hypot is None or not default_visibility(scene) or type(scene.groups) is not list:
+        yield from export_triangle_batches(_faces(scene))
+        return
+    templates = {} if len(scene.groups) > 1 else None
+
+    def pack(g):
+        return bulk_export_triangles(g, hypot, _MIN_TRI_AREA, templates)
+
+    # Keep small adjacent meshes together. A packed instance must not move
+    # ahead of the loose or ordinary faces that preceded it.
+    runs = _parts(scene, pack)
+    for packed, parts in groupby(runs, itemgetter(0)):
+        rows = map(itemgetter(1), parts)
+        if packed:
+            yield from rows
+        else:
+            yield from export_triangle_batches(chain.from_iterable(rows))
 
 
 def iter_triangles(scene):
@@ -350,13 +382,12 @@ def save_stl(scene, path, unit: str = "m") -> None:
     import numpy as np
 
     from core._native import native, qt_hypot
-    from .meshexport import export_triangle_batches
 
     scale = 1.0 / STL_UNITS[unit]
     hypot = qt_hypot()
     # Collect packed coordinates before opening the destination. A malformed
     # face must not truncate an existing file, and the count goes first.
-    batches = list(export_triangle_batches(_faces(scene)))
+    batches = list(_triangle_batches(scene, hypot))
     with open(Path(path), "wb") as f:
         f.write("FORMO · 方墨 STL export".encode("utf-8").ljust(80, b"\x00"))  # 80-byte header
         f.write(struct.pack("<I", sum(map(len, batches))))

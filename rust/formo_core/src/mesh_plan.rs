@@ -159,15 +159,22 @@ pub(crate) fn ordered_region_plan(
         .map_err(PyValueError::new_err)
 }
 
-fn ordered_regions(
-    points: &[[f32; 3]], sizes: &[i64], counts: &[i64],
-    scale: f64, tol2: f64, with_index: bool,
-) -> Result<Option<RegionPlan>, &'static str> {
+fn weldable(points: &[[f32; 3]], scale: f64, tol2: f64) -> Result<bool, &'static str> {
     if !scale.is_finite() || scale <= 0.0 || !tol2.is_finite() || tol2 < 0.0 {
         return Err("Invalid weld tolerance");
     }
     let limit = -(i64::MIN as f64) / scale;
     if !points.iter().flatten().all(|&x| f64::from(x).abs() < limit) {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+fn ordered_regions(
+    points: &[[f32; 3]], sizes: &[i64], counts: &[i64],
+    scale: f64, tol2: f64, with_index: bool,
+) -> Result<Option<RegionPlan>, &'static str> {
+    if !weldable(points, scale, tol2)? {
         return Ok(None);
     }
     if sizes.iter().any(|&n| n < 1) {
@@ -1217,8 +1224,55 @@ pub(crate) fn check_placement_arrays(
     Ok(())
 }
 
+/// Use the editable bulk copy's edge-first weld, then triangulate only
+/// the face portion. Do not write a vertex table back to the host.
+#[pyfunction]
+#[expect(clippy::too_many_arguments, reason = "PyO3 exposes the weld and triangle parameters directly")]
+pub(crate) fn placed_triangle_positions<'py>(
+    py: Python<'py>,
+    world: PyReadonlyArray2<'_, f32>,
+    boundary: usize,
+    sizes: Vec<i64>,
+    counts: Vec<i64>,
+    scale: f64,
+    tol2: f64,
+    hypot: &str,
+    min_area: f64,
+) -> PyResult<Option<Bound<'py, numpy::PyArray3<f32>>>> {
+    use numpy::PyUntypedArrayMethods;
+    if world.shape()[1] != 3
+        || !world.is_c_contiguous()
+        || !world.is_aligned()
+        || boundary > world.shape()[0]
+        || !boundary.is_multiple_of(2)
+    {
+        return Err(PyValueError::new_err("invalid placed vertex stream"));
+    }
+    let h = crate::hypot_of(hypot)?;
+    let points = world.as_slice()?.as_chunks::<3>().0;
+    let triangles = py.detach(|| {
+        if !weldable(points, scale, tol2)? {
+            return Ok(None);
+        }
+        let (pos, ids, _) = crate::weld::weld(points, scale, tol2, false);
+        let indices = indexed_triangles::<u32>(
+            &pos, &ids[boundary..], &sizes, &counts, h, min_area,
+        ).ok_or("invalid placement rings")?;
+        let out: Vec<_> = indices.into_iter()
+            .map(|row| row.map(|i| pos[i as usize]))
+            .collect();
+        Ok::<_, &'static str>(Some(out))
+    }).map_err(PyValueError::new_err)?;
+    let Some(triangles) = triangles else {
+        return Ok(None);
+    };
+    let n = triangles.len();
+    let flat = triangles.into_flattened().into_flattened();
+    Ok(Some(PyArray1::from_vec(py, flat).reshape([n, 3, 3])?))
+}
+
 pub(crate) fn indexed_triangles<T: From<u32>>(
-    xyz: &[[f64; 3]],
+    xyz: &[[impl Copy + Into<f64>; 3]],
     indices: &[i64],
     sizes: &[i64],
     counts: &[i64],
@@ -1241,7 +1295,7 @@ pub(crate) fn indexed_triangles<T: From<u32>>(
     if !ids.is_empty() {
         let points: Vec<_> = xyz
             .iter()
-            .map(|&[x, y, z]| V3(x as f32, y as f32, z as f32))
+            .map(|&[x, y, z]| V3(x.into() as f32, y.into() as f32, z.into() as f32))
             .collect();
         for face in faces {
             let outer = face[0].iter().map(|&i| points[i as usize]);

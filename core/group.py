@@ -496,10 +496,18 @@ def world_mesh(group, placements=None) -> Mesh:
 
 def _bulk_placement_rows(src, matrix, *, joined=False):
     """Positions in the edge-then-face order used to weld an instance."""
+    ordered, boundary, sizes, counts = _bulk_placement_stream(src, matrix)
+    return ordered[:boundary], ordered[boundary:], sizes, counts
+
+
+def _bulk_placement_stream(src, matrix):
+    return _map_bulk_stream(_local_bulk_stream(src, _is_mirror(matrix)), matrix)
+
+
+def _local_bulk_stream(src, mirror, templates=None):
     import numpy as np
     from core.topology import _maximal_holes
 
-    mirror = _is_mirror(matrix)
     # One conversion per endpoint object, retaining the precise edge-then-
     # face stream, including unused wires and vertices outside the registry.
     ids = {}
@@ -518,11 +526,60 @@ def _bulk_placement_rows(src, matrix, *, joined=False):
             rows.extend(ids.setdefault(v, len(ids)) for v in _ring(ring, mirror))
 
     points = np.asarray([v.position.toTuple() for v in ids], np.float64).reshape(-1, 3)
+    local = points, np.asarray(rows, np.intp), boundary, sizes, counts
+    if templates is not None:
+        # A plugin's coordinate conversion may vary per placement. Inspect
+        # the vertices used in the stream, including unregistered endpoints.
+        from PySide6.QtGui import QVector3D
+        if all(type(v) is _mesh.Vertex and type(v.position) is QVector3D for v in ids):
+            templates[mirror] = src, local
+    return local
+
+
+def _map_bulk_stream(local, matrix):
+    points, rows, boundary, sizes, counts = local
     if matrix is not None:
         rot, trans = np_affine(matrix)
         points = points @ rot.T + trans
-    ordered = points[np.asarray(rows, np.intp)]
-    return ordered[:boundary], ordered[boundary:], sizes, counts
+    return points[rows], boundary, sizes, counts
+
+
+def bulk_export_triangles(group, hypot, min_area, templates):
+    """World triangles for a placed solid, without an editable copy.
+
+    Match transformed_mesh, including mirrored loops, outermost holes,
+    edge-first snapping and the float32 store before measuring area. Curves,
+    textures and nested assemblies still need the full placement adapter.
+    """
+    if type(group) is not Group or group.xform is None or group.children:
+        return None
+    src = group.mesh
+    if (type(src) is not Mesh or not src.faces
+            or not _uses_bulk_transform(len(src.edges), len(src.faces))):
+        return None
+    import numpy as np
+    from PySide6.QtGui import QMatrix4x4
+
+    if type(group.xform) is not QMatrix4x4 or vars(group.xform):
+        return None
+    # Retain at most one local stream per winding. A long list of
+    # unrelated prototypes should not keep a copy of every array alive.
+    mirror = _is_mirror(group.xform)
+    hit = templates.get(mirror) if templates is not None else None
+    if hit is not None and hit[0] is src:
+        local = hit[1]
+    else:
+        if (any(type(e) is not _mesh.Edge or e.curve is not None or e.material is not None
+                for e in src.edges)
+                or any(type(f) is not _mesh.Face or type(f.attrs) is not dict
+                       or "texture" in f.attrs or not f.loop
+                       or (f.hole_loops and not all(f.hole_loops)) for f in src.faces)):
+            return None
+        local = _local_bulk_stream(src, mirror, templates)
+    ordered, boundary, sizes, counts = _map_bulk_stream(local, group.xform)
+    return _native.native.placed_triangle_positions(
+        ordered.astype(np.float32), boundary, sizes, counts, _mesh._KEY_SCALE,
+        (10.0 ** -_mesh._KEY_DECIMALS) ** 2, hypot, min_area)
 
 
 def _map_placement_rows(edges, faces, matrix, joined):

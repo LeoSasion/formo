@@ -259,6 +259,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(json_mesh_blocks, m)?)?;
     m.add_function(wrap_pyfunction!(workbench_geometry_json::workbench_geometry_json, m)?)?;
     m.add_function(wrap_pyfunction!(workbench_geometry_json::workbench_placement_points, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::placed_triangle_positions, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::placement_triangles, m)?)?;
     m.add_class::<placement_snapshot::PlacementSnapshot>()?;
     m.add_class::<placement_snapshot::TranslatedDrawing>()?;
