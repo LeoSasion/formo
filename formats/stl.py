@@ -49,14 +49,13 @@ def _faces(scene):
 
 def _placed_runs(scene, hypot, min_area):
     import sys
-    from PySide6.QtGui import QMatrix4x4
     from core import mesh
     from core._native import native
-    from core.group import Group, bulk_export_triangles, repeated_part, world_mesh
+    from core.group import bulk_export_triangles, repeated_part, world_mesh
 
-    # The caller checked visibility. Keep both caches local to this export.
+    # The caller checked the source objects. Neither cache survives an export.
     templates = {}
-    bulk = {} if len(scene.groups) > 1 else None
+    bulk = {}
     scale = mesh._KEY_SCALE
     tol2 = (10. ** -mesh._KEY_DECIMALS) ** 2
     batch = None
@@ -70,19 +69,10 @@ def _placed_runs(scene, hypot, min_area):
 
     group_visible = None if scene._edit_stack else scene._visible_mesh_layer()
     for faces, g in _sources(scene, group_visible):
-        if (type(g) is Group and not g.children
-                and type(g.mesh) is mesh.Mesh and type(g.xform) is QMatrix4x4
-                and not vars(g.xform)):
+        if g is not None and g.xform is not None:
             part = templates.get(g.mesh)
             if part is None:
-                # The ordinary mapper accepts iterable attribute containers.
-                # Only a second visit can build a drawing template.
-                if g.mesh in templates and any(
-                        type(f) is not mesh.Face or type(f.attrs) is not dict
-                        for f in g.mesh.faces):
-                    templates[g.mesh] = False
-                else:
-                    part = repeated_part(g.mesh, templates)
+                part = repeated_part(g.mesh, templates)
             if part:
                 if batch is None:
                     batch = native.HlrPlanBatch(0, 0, 0)
@@ -94,7 +84,8 @@ def _placed_runs(scene, hypot, min_area):
         if g is None:
             yield False, faces
         else:
-            packed = bulk_export_triangles(g, hypot, min_area, bulk)
+            packed = (bulk_export_triangles(g, hypot, min_area, bulk)
+                      if g.xform is not None else None)
             if packed is not None:
                 yield True, packed
             else:

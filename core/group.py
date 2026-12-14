@@ -496,23 +496,22 @@ def world_mesh(group, placements=None) -> Mesh:
 
 def _bulk_placement_rows(src, matrix, *, joined=False):
     """Positions in the edge-then-face order used to weld an instance."""
-    ordered, boundary, sizes, counts = _bulk_placement_stream(src, matrix)
+    local = _local_bulk_stream(src, _is_mirror(matrix))
+    ordered, boundary, sizes, counts = _map_bulk_stream(local, matrix)
     return ordered[:boundary], ordered[boundary:], sizes, counts
 
 
-def _bulk_placement_stream(src, matrix):
-    return _map_bulk_stream(_local_bulk_stream(src, _is_mirror(matrix)), matrix)
-
-
-def _local_bulk_stream(src, mirror, templates=None):
+def _local_bulk_stream(src, mirror, *, plain=False):
     import numpy as np
     from core.topology import _maximal_holes
 
     # One conversion per endpoint object, retaining the precise edge-then-
     # face stream, including unused wires and vertices outside the registry.
-    ids = {}
-    rows = ([ids.setdefault(v, len(ids)) for e in src.edges for v in (e.v0, e.v1)]
-            if templates is None else [v for e in src.edges for v in (e.v0, e.v1)])
+    if plain:
+        rows = [v for e in src.edges for v in (e.v0, e.v1)]
+    else:
+        ids = {}
+        rows = [ids.setdefault(v, len(ids)) for e in src.edges for v in (e.v0, e.v1)]
     boundary = len(rows)
     sizes, counts = [], []
     for face in src.faces:
@@ -525,30 +524,21 @@ def _local_bulk_stream(src, mirror, templates=None):
         for ring in (face.loop, *holes):
             sizes.append(len(ring))
             ring = _ring(ring, mirror)
-            if templates is None:
-                rows.extend(ids.setdefault(v, len(ids)) for v in ring)
-            else:
+            if plain:
                 rows.extend(ring)
+            else:
+                rows.extend(ids.setdefault(v, len(ids)) for v in ring)
 
-    keep = False
-    if templates is not None:
-        # Only ordinary vertices have identity equality. Inspect the
-        # stream itself, including unregistered endpoints and wires.
-        if all(type(v) is _mesh.Vertex for v in rows):
-            from PySide6.QtGui import QVector3D
-            first, rows_index = _native.native.first_use_objects(rows)
-            unique = [rows[i] for i in first.tolist()]
-            keep = all(type(v.position) is QVector3D for v in unique)
-        else:
-            rows = [ids.setdefault(v, len(ids)) for v in rows]
-    if templates is None or ids:
+    if plain:
+        # STL checked identity equality on the whole stream before
+        # starting. The editable mapper needs custom hash and equality.
+        first, rows_index = _native.native.first_use_objects(rows)
+        unique = (rows[i] for i in first.tolist())
+    else:
         unique = ids
         rows_index = np.asarray(rows, np.intp)
     points = np.asarray([v.position.toTuple() for v in unique], np.float64).reshape(-1, 3)
-    local = points, rows_index, boundary, sizes, counts
-    if keep:
-        templates[mirror] = src, local
-    return local
+    return points, rows_index, boundary, sizes, counts
 
 
 def _map_bulk_stream(local, matrix):
@@ -560,37 +550,25 @@ def _map_bulk_stream(local, matrix):
 
 
 def bulk_export_triangles(group, hypot, min_area, templates):
-    """World triangles for a placed solid, without an editable copy.
+    """STL adapter for an already checked plain, transformed placement.
 
     Match transformed_mesh, including mirrored loops, outermost holes,
-    edge-first snapping and the float32 store before measuring area. Curves,
-    textures and nested assemblies still need the full placement adapter.
+    edge-first snapping and the float32 store before measuring area.
     """
-    if type(group) is not Group or group.xform is None or group.children:
-        return None
     src = group.mesh
-    if (type(src) is not Mesh or not src.faces
-            or not _uses_bulk_transform(len(src.edges), len(src.faces))):
+    if not src.faces or not _uses_bulk_transform(len(src.edges), len(src.faces)):
         return None
     import numpy as np
-    from PySide6.QtGui import QMatrix4x4
 
-    if type(group.xform) is not QMatrix4x4 or vars(group.xform):
-        return None
-    # Retain at most one local stream per winding. A long list of
-    # unrelated prototypes should not keep a copy of every array alive.
+    # Keep at most one local stream per winding, even with a long list
+    # of unrelated prototypes.
     mirror = _is_mirror(group.xform)
-    hit = templates.get(mirror) if templates is not None else None
+    hit = templates.get(mirror)
     if hit is not None and hit[0] is src:
         local = hit[1]
     else:
-        if (any(type(e) is not _mesh.Edge or e.curve is not None or e.material is not None
-                for e in src.edges)
-                or any(type(f) is not _mesh.Face or type(f.attrs) is not dict
-                       or "texture" in f.attrs or not f.loop
-                       or (f.hole_loops and not all(f.hole_loops)) for f in src.faces)):
-            return None
-        local = _local_bulk_stream(src, mirror, templates)
+        local = _local_bulk_stream(src, mirror, plain=True)
+        templates[mirror] = src, local
     ordered, boundary, sizes, counts = _map_bulk_stream(local, group.xform)
     return _native.native.placed_triangle_positions(
         ordered.astype(np.float32), boundary, sizes, counts, _mesh._KEY_SCALE,
