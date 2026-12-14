@@ -3048,9 +3048,13 @@ def _snapshot_json(snapshot):
                         + len(snapshot.get("objects", ())) < 256):
         return _compact_json(snapshot).encode()
     outlines, objects = mesh.get("face_outlines"), snapshot.get("objects")
+    # Group transforms are large enough to benefit from sharing the
+    # encoder's axes and coordinate spellings. Short patches stay as-is.
+    members = {key: mesh[key] for key in ("frames", "instance_placements")
+               if type(mesh.get(key)) in (dict, list) and len(mesh[key]) >= 256}
     arrays = _native.require().workbench_geometry_json(
         mesh["triangles"], mesh["edges"], encode_basestring_ascii, _compact_json,
-        outlines=outlines, objects=objects)
+        outlines=outlines, objects=objects, members=tuple(members.values()))
 
     # Join once. Each nested bytes concatenation used to copy the full mesh.
     def fragments(fields, raw):
@@ -3069,9 +3073,12 @@ def _snapshot_json(snapshot):
     raw = {"triangles": [arrays[0]], "edges": [arrays[1]]}
     if outlines is not None:
         raw["face_outlines"] = [arrays[2]]
+    offset = 2 + (outlines is not None) + (objects is not None)
+    for key, encoded in zip(members, arrays[offset:], strict=True):
+        raw[key] = [encoded]
     fields = {"mesh": fragments(mesh, raw)}
     if objects is not None:
-        fields["objects"] = [arrays[-1]]
+        fields["objects"] = [arrays[offset - 1]]
     return b"".join(fragments(snapshot, fields))
 
 

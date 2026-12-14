@@ -407,3 +407,39 @@ def test_snapshot_bounds_use_real_transformed_vertices_and_empty_groups():
         assert second["bounds"] is None
     finally:
         doc.close()
+
+
+@pytest.mark.parametrize("size", [0, 1, 255, 256, 4097])
+@pytest.mark.parametrize("outlines", [False, True])
+def test_transform_tables_match_the_original_wire_at_cache_boundaries(size, outlines):
+    unit = [(1., 0., -0.), (0., 1., 0.), (0., 0., 1.)]
+    groups = [f'窗框 \u0000 {i} \\ " \ud800' for i in range(size)]
+    objects = [{"id": k, "axes": list(unit)} for k in groups]
+    mesh = {"edges": [{"object": "e"}] * 256, "triangles": [],
+            "frames": {row["id"]: row["axes"] for row in objects},
+            "instance_placements": {k: [1., -0., 2.5e-30, 0.] * 3 + [float(i), 1e20, 0., 1.]
+                                    for i, k in enumerate(groups)},
+            "prototype_placements": [{"object": k, "prototype": 2, "triangles_at": i, "edges_at": i}
+                                      for i, k in enumerate(groups)]}
+    if outlines:
+        mesh["face_outlines"] = []
+    state = {"objects": objects, "mesh": mesh,
+             "outliner_groups": [{"id": k, "parent": None, "component": True} for k in groups]}
+    assert wb._snapshot_json(state) == wb._compact_json(state).encode()
+    if groups:
+        obj = groups[-1]
+        objects[-1]["axes"][1] = (-0., 0., 1e28)
+        mesh["instance_placements"][obj][-2] = np.float64(-0.)
+        assert wb._snapshot_json(state) == wb._compact_json(state).encode()
+        mesh["frames"][33] = mesh["frames"].pop(obj)
+        state.pop("objects")
+        assert wb._snapshot_json(state) == wb._compact_json(state).encode()
+        mesh["instance_placements"][obj][-1] = float("nan")
+        with pytest.raises(ValueError):
+            wb._snapshot_json(state)
+
+
+def test_absent_or_null_optional_tables_keep_stdlib_semantics():
+    mesh = {"triangles": [], "edges": [{}] * 256, "frames": None, "instance_placements": None}
+    state = {"mesh": mesh, "outliner_groups": None}
+    assert wb._snapshot_json(state) == wb._compact_json(state).encode()

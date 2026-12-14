@@ -394,6 +394,11 @@ impl<'py> GeometryJson<'_, 'py> {
                 }
             }
         } else if let Ok(fields) = value.cast_exact::<PyDict>() {
+            // A script can choose non-string IDs. Let the standard encoder
+            // handle their key conversion or error for a top-level table.
+            if depth == 0 && fields.iter().any(|(k, _)| k.cast::<PyString>().is_err()) {
+                return self.standard_value(value);
+            }
             self.bytes.push(b'{');
             for (i, (key, value)) in fields.iter().enumerate() {
                 if i != 0 {
@@ -522,16 +527,17 @@ impl<'py> GeometryJson<'_, 'py> {
     }
 }
 
-#[pyfunction(signature = (triangles, edges, quote, standard, *, outlines=None, objects=None))]
+#[pyfunction(signature = (triangles, edges, quote, standard, *, outlines=None, objects=None, members=None))]
 pub(crate) fn workbench_geometry_json<'py>(
-    py: Python<'py>,
     triangles: &Bound<'py, PyList>,
     edges: &Bound<'py, PyList>,
     quote: &Bound<'py, PyAny>,
     standard: &Bound<'py, PyAny>,
     outlines: Option<&Bound<'py, PyList>>,
     objects: Option<&Bound<'py, PyList>>,
+    members: Option<&Bound<'py, PyTuple>>,
 ) -> PyResult<Bound<'py, PyTuple>> {
+    let py = triangles.py();
     let mut encoder = GeometryJson {
         bytes: Vec::new(),
         numbers: Cache::default(),
@@ -565,6 +571,15 @@ pub(crate) fn workbench_geometry_json<'py>(
             encoder.array(rows.iter(), 0)?;
         }
         encoded.push(PyBytes::new(py, &encoder.bytes));
+    }
+    // Group frames and instance matrices reuse the coordinates, axes and
+    // string IDs from objects. Keep this batch scoped to one response.
+    if let Some(members) = members {
+        for value in members.iter() {
+            encoder.bytes.clear();
+            encoder.value(&value, 0)?;
+            encoded.push(PyBytes::new(py, &encoder.bytes));
+        }
     }
     PyTuple::new(py, encoded)
 }
