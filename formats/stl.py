@@ -99,6 +99,74 @@ def _placed_runs(scene, hypot, min_area):
         yield True, finish()
 
 
+def _plain_mesh(src):
+    """Inspect actual references, including wires and detached corners."""
+    from core.mesh import Edge, Face, Vertex
+
+    if type(src.vertices) is not list or type(src.faces) is not list or type(src.edges) is not list:
+        return False
+    for f in src.faces:
+        if (type(f) is not Face or type(f.attrs) is not dict or "texture" in f.attrs
+                or type(f.loop) is not list or type(f.hole_loops) is not list):
+            return False
+        if f.attrs:
+            name = f.attrs.get("layer")
+            if ((name is not None and type(name) is not str)
+                    or type(f.attrs.get("hidden", False)) is not bool):
+                return False
+        for ring in ((f.loop, *f.hole_loops) if f.hole_loops else (f.loop,)):
+            if type(ring) is not list or not ring:
+                return False
+            for v in ring:
+                if type(v) is not Vertex or type(v.position) is not QVector3D or vars(v.position):
+                    return False
+    for e in src.edges:
+        if (type(e) is not Edge or e.material is not None or e.curve is not None
+                or type(e.hidden) is not bool or type(e.soft) is not bool
+                or (e.layer is not None and type(e.layer) is not str)
+                or type(e.v0) is not Vertex or type(e.v1) is not Vertex
+                or type(e.v0.position) is not QVector3D or type(e.v1.position) is not QVector3D
+                or vars(e.v0.position) or vars(e.v1.position)):
+            return False
+    return True
+
+
+def _stable_placements(scene):
+    """Could a later placement call back into a pending source?
+
+    A plugin matrix, container or coordinate can edit even an unrelated
+    earlier face. Keep the original 4096-face blocks for those scenes.
+    Check types before touching containers, even on a hidden component.
+    """
+    from PySide6.QtGui import QMatrix4x4
+    from core.group import Group
+    from core.layers import Layer
+    from core.mesh import Mesh
+
+    groups = scene.groups
+    if type(groups) is not list or any(type(g) is not Group for g in groups):
+        return False
+    if not any(g.xform is not None for g in groups):
+        return True
+    if (type(scene.layers) is not list
+            or any(type(layer) is not Layer or type(layer.name) is not str
+                   or type(layer.visible) is not bool for layer in scene.layers)):
+        return False
+    loose = scene.loose_mesh
+    if type(loose) is not Mesh:
+        return False
+    sources = {loose}
+    for g in groups:
+        if (type(g.children) is not list or g.children or type(g.mesh) is not Mesh
+                or type(g.hidden) is not bool or type(g.billboard) is not bool
+                or (g.layer is not None and type(g.layer) is not str)):
+            return False
+        if g.xform is not None and (type(g.xform) is not QMatrix4x4 or vars(g.xform)):
+            return False
+        sources.add(g.mesh)
+    return all(map(_plain_mesh, sources))
+
+
 def _triangle_batches(scene, hypot):
     from itertools import chain, groupby
     from operator import itemgetter
@@ -108,7 +176,7 @@ def _triangle_batches(scene, hypot):
 
     # A later visibility callback can still edit an earlier loose face
     # while it is pending in a 4096-face block.
-    if hypot is None or not default_visibility(scene) or type(scene.groups) is not list:
+    if hypot is None or not default_visibility(scene) or not _stable_placements(scene):
         yield from export_triangle_batches(_faces(scene))
         return
     # Keep small adjacent meshes together. A packed instance must not move
