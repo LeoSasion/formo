@@ -84,3 +84,55 @@ def test_registered_rows_never_treat_queries_as_existing_vertices():
     assert fn([(.1, 0., float("inf"))], {}, 1.e4) is None
     with pytest.raises(ValueError):
         fn([], {}, 0.)
+
+
+def test_deferred_anchor_filter_reuses_the_bounds_but_checks_the_vertices(monkeypatch):
+    import numpy as np
+    from core._native import require
+    from core.dimension import _may_hold
+
+    bounds = require().placement_bounds
+    calls = []
+
+    def count(rows):
+        calls.append(rows.shape)
+        return bounds(rows)
+
+    def deferred(points):
+        def unexpected(_):
+            raise AssertionError("The filter must not build a mesh")
+
+        mesh = M.Mesh()
+        M.DeferredMesh.defer(mesh, unexpected, 0, {"pos": points})
+        return mesh
+
+    monkeypatch.setattr(require(), "placement_bounds", count)
+    mesh = deferred(np.array([[0., -0., -1.], [3., 2., 1.]], dtype=np.float32))
+    assert not _may_hold(mesh, V(11, 9, 8), 1e-4)
+    assert not _may_hold(mesh, V(1, 1, 0), 1e-4)
+    assert _may_hold(mesh, V(3.00015, 2, 1), 1e-4)
+    assert calls == [(2, 3)]
+    # Non-finite extension data must not hide a finite point in that array.
+    unusual = deferred([[float("nan"), 0., 0.], [3., 2., 1.]])
+    assert _may_hold(unusual, V(3, 2, 1), 1e-4)
+    assert not _may_hold(deferred([]), V(), 1e-4)
+    assert calls == [(2, 3)]
+
+
+def test_repeated_mesh_with_instance_lookup_visits_short_and_long_runs_in_order():
+    from core.group import Group
+    from core.scene import Scene
+    from PySide6.QtGui import QMatrix4x4
+
+    scene = Scene()
+    seen = []
+    for length in (1, 4, 15, 16, 100):
+        mesh = M.Mesh()
+        mesh.vertex_at = lambda p: seen.append(p.x())
+        for i in range(length):
+            group = Group(mesh)
+            group.xform = QMatrix4x4()
+            group.xform.translate(len(scene.groups), 0., 0.)
+            scene.groups.append(group)
+    assert resolve_vertex_anchor(scene, V()) is None
+    assert seen == [-i for i in range(len(scene.groups))]

@@ -32,6 +32,7 @@ tool should be able to measure aligned (as it does now), but also linear»).
 """
 from __future__ import annotations
 
+import numpy as np
 from PySide6.QtGui import QMatrix4x4, QVector3D
 
 from core._native import qt_hypot, require
@@ -137,9 +138,14 @@ def _may_hold(mesh, local: QVector3D, tol: float) -> bool:
         return False
     box = d.get("_anchor_box")
     if box is None:
-        import numpy as np
         a = np.asarray(pos, dtype=np.float64)
-        box = d["_anchor_box"] = a.min(axis=0).tolist() + a.max(axis=0).tolist()
+        if a.ndim == 2 and a.shape[1] == 3 and np.isfinite(a).all():
+            lo, hi = require().placement_bounds(a)
+            box = tuple(lo + hi)
+        else:
+            # Preserve the shape errors and NaN propagation of extension data.
+            box = a.min(axis=0).tolist() + a.max(axis=0).tolist()
+        d["_anchor_box"] = box
     # The weld can move a point by its own resolution: a margin of a few.
     pad = 4.0 * tol
     p = local.toTuple()
@@ -147,7 +153,6 @@ def _may_hold(mesh, local: QVector3D, tol: float) -> bool:
             p[1] < box[1] - pad or p[1] > box[4] + pad or
             p[2] < box[2] - pad or p[2] > box[5] + pad):
         return False
-    import numpy as np
     a = np.asarray(pos, dtype=np.float64)
     near = np.all(np.abs(a - np.array(p)) <= pad, axis=1)
     return bool(near.any())
@@ -202,7 +207,11 @@ def _anchor_placements(placements, point, tol):
             i += 1
             continue
         end = i + 1
-        if i and type(mesh) is Mesh and "vertex_at" not in vars(mesh):
+        # Reading vars(mesh) materializes a dictionary on each independent
+        # instance. Only a run of placements can use the registry batch.
+        if (i and type(mesh) is Mesh and end < len(placements)
+                and placements[end][1].mesh is mesh and "vertex_at" not in vars(mesh)):
+            end += 1
             while end < len(placements) and placements[end][1].mesh is mesh:
                 end += 1
         if end - i >= 16:
@@ -212,10 +221,11 @@ def _anchor_placements(placements, point, tol):
                 g, placed, _ = placements[i + row]
                 yield g, placed, local[row]
         else:
-            for j in range(i, end):
-                g, placed, inv = placements[j]
-                local = point if inv is None else inv.map(point)
-                yield g, placed, local
+            yield g, placed, point if inv is None else inv.map(point)
+            if end > i + 1:
+                for j in range(i + 1, end):
+                    g, placed, inv = placements[j]
+                    yield g, placed, point if inv is None else inv.map(point)
         i = end
 
 
