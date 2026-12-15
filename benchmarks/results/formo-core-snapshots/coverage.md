@@ -1,6 +1,6 @@
 # 工作台功能与 Rust 内核的实际分工
 
-[路线图](../../../docs/workbench-rust-migration-progress.md) · [62 个功能组及排序](features.tsv) · [212 个入口及调用阶段](routes.tsv) · [21 个验证单元](gate-units.tsv) · [回复差异](reply-frames.tsv)
+[路线图](../../../docs/workbench-rust-migration-progress.md) · [62 个功能组及排序](features.tsv) · [212 个入口及调用阶段](routes.tsv) · [21 个验证单元](gate-units.tsv) · [回复差异](reply-frames.tsv) · [调用与跨环境验证](live.md)
 
 ## 哪些部分已交给 Rust
 

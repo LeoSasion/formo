@@ -2,7 +2,7 @@
 
 [首轮审计与路线图](workbench-rust-migration.md) · [按功能查服务端入口](../benchmarks/results/workbench-rust-migration/domains.md) · [对照方法与环境](../benchmarks/results/formo-core-snapshots/recovery.md#对照怎么读) · [编译内核](../rust/formo_core/src/lib.rs)
 
-[当前分工与调用证据](../benchmarks/results/formo-core-snapshots/coverage.md) · [62 组后续优先级](../benchmarks/results/formo-core-snapshots/features.tsv) · [212 个服务端入口](../benchmarks/results/formo-core-snapshots/routes.tsv) · [历史数据按最快值复算](../benchmarks/results/formo-core-snapshots/historical-fast.md)
+[当前分工与调用证据](../benchmarks/results/formo-core-snapshots/coverage.md) · [62 组后续优先级](../benchmarks/results/formo-core-snapshots/features.tsv) · [212 个服务端入口](../benchmarks/results/formo-core-snapshots/routes.tsv) · [250 个输入的调用关系](../benchmarks/results/formo-core-snapshots/live.md) · [历史数据按最快值复算](../benchmarks/results/formo-core-snapshots/historical-fast.md)
 
 ## 当前结论
 
