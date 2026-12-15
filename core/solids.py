@@ -153,11 +153,10 @@ def _inward(operands):
         start = end
 
 
-def _to_manifold(group, operand, sources: _Sources, index_in_op: int, inward):
-    import manifold3d as m3d
+def _register_sources(group, mesh, faces, sources: _Sources, index_in_op: int):
+    """Index material, layer, curve and smoothing provenance before native conversion."""
     from core.materials import effective_attrs
     from core.group import effective_material
-    mesh, faces, (v, t, f) = operand
     paint = effective_material(group)
     face_id: dict = {}
 
@@ -180,6 +179,12 @@ def _to_manifold(group, operand, sources: _Sources, index_in_op: int, inward):
             sources.flagged.append((
                 e.a.toTuple(), e.b.toTuple(),
                 None if cid is None else (index_in_op, cid), layer, hidden))
+
+
+def _to_manifold(group, operand, sources: _Sources, index_in_op: int, inward):
+    import manifold3d as m3d
+    mesh, faces, (v, t, f) = operand
+    _register_sources(group, mesh, faces, sources, index_in_op)
     if not len(t):
         raise SolidError("empty")
     if inward:

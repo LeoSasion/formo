@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Measurement only. The price of setup, inspection and reporting is excluded.
 //! A block is timed as a unit and never divided into an average per operation.
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -26,7 +26,7 @@ pub fn memory() -> Value {
     if unsafe { GetProcessMemoryInfo(-1, &mut m, size) } == 0 {
         return Value::Null;
     }
-    json!({"peak_rss":m.peak, "rss":m.rss})
+    serde_json::json!({"peak_rss":m.peak, "rss":m.rss})
 }
 
 #[cfg(not(windows))]
@@ -42,7 +42,7 @@ pub fn memory() -> Value {
             .and_then(|n| n.parse::<usize>().ok())
             .map(|n| n * 1024)
     };
-    json!({"peak_rss":read("VmHWM:"), "rss":read("VmRSS:")})
+    serde_json::json!({"peak_rss":read("VmHWM:"), "rss":read("VmRSS:")})
 }
 
 pub fn sample<T>(name: &str, calls: usize, mut f: impl FnMut() -> T, verify: impl Fn(&T) -> Value) {
@@ -70,7 +70,7 @@ pub fn prepared<S, T>(
         let ns = start.elapsed().as_nanos() as u64;
         let value = verify(&result);
         let same = value == expected;
-        let mut row = json!({"ns":ns,"stable":same});
+        let mut row = serde_json::json!({"ns":ns,"stable":same});
         if !same {
             row["values"] = value;
         }
@@ -78,7 +78,7 @@ pub fn prepared<S, T>(
     }
     println!(
         "{}",
-        json!({"case":name,"calls":calls,"values":expected,
+        serde_json::json!({"case":name,"calls":calls,"values":expected,
         "samples":samples,"before":before,"after":memory()})
     );
 }
