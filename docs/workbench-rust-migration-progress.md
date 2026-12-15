@@ -16,12 +16,12 @@
 | P1 | 打开工程、读模型、进组、画线与撤销 | 高频大场景收益高，风险中 | [工作台只读几何](../benchmarks/results/formo-core-snapshots/snapshots.md)直接复用有序坐标和拓扑，安全条件不成立时按实际文档读取 |
 | P2 | 剖切、矢量图、图层及填充 | 大量可见或被裁掉的摆放收益高，次序风险中高 | [剖切](../benchmarks/results/formo-core-snapshots/sections.md)、[矢量收集](../benchmarks/results/formo-core-snapshots/vectors.md)、[可编辑网格](../benchmarks/results/formo-core-snapshots/editable.md)、[排线与 DXF](../benchmarks/results/formo-core-snapshots/vector-cuts.md)使用相同的建模内核 |
 | P3 | 文件导出 | 大模型收益高，风险取决于变换、焊点和材质 | [STL 摆放与文件回读](../benchmarks/results/formo-core-snapshots/stl.md)在导出时省去重建可编辑网格的步骤。[GLB 与 OBJ](../benchmarks/results/formo-core-snapshots/painted.md)复用分块的角点和三角形索引，核对法线、贴图和正反两面 |
-| P4 | 局部编辑与历史 | 连续编辑收益高，对象身份和回滚风险很高 | [删除事务和外环](../benchmarks/results/formo-core-snapshots/erase.md)沿用文档的唯一提交入口。[平面修复](../benchmarks/results/formo-core-snapshots/flat.md)复用同次编辑的法线，单独核对命令与完整回复 |
-| P5 | 批量改名、相机计划、轻量设置和宿主服务 | 批量条件下有收益，单字段通常很低 | 优先消除与当前编辑无关的网格扫描，保留动态规则和运行平台约束 |
+| P4 | 局部编辑与历史 | 连续编辑收益高，对象身份和回滚风险很高 | [删除事务和外环](../benchmarks/results/formo-core-snapshots/erase.md)沿用文档的唯一提交入口。[平面修复](../benchmarks/results/formo-core-snapshots/flat.md)复用同次编辑的法线，分别核对命令时间与含快照的时间 |
+| P5 | 批量改名、相机计划、轻量设置和宿主服务 | 批量条件下有收益，单字段通常很低 | [批量改名](../benchmarks/results/formo-core-snapshots/rename.md)复用图层权限，跳过无关的几何快照。保留动态规则和运行平台约束 |
 
 ## 可直接比较的几组数据
 
-以下各行在同一组机器、release 构建、操作和输入下独立配对。时间均为 P50，单位为毫秒，数据表另列 P95 和内存。各行基线不同，不能跨行相加。进程内请求从读入请求体或命令开始，到工作台产生实际输出为止。七次回复包括进入组、局部编辑、撤销、重做和退出，不包括开档。
+以下各行在同一组机器、release 构建、操作和输入下独立配对。时间均为 P50，单位为毫秒，数据表另列 P95 和内存。各行基线不同，不能跨行相加。进程内请求从读入请求体或命令开始，到工作台产生实际输出为止。七次回复包括进入组、局部编辑、撤销、重做和退出，不包括开档。标有“快照与通用编码”的删除行只计入命令、文档快照与通用 JSON 编码，未经过同步请求处理器。
 
 | 操作 | 对照版本 | 起点 → 末版 | 节省 | 配对数 |
 |---|---|---:|---:|---:|
@@ -36,9 +36,11 @@
 | [同规模网格导出 OBJ](../benchmarks/results/formo-core-snapshots/paint-controls.tsv) | S177a → M177f | 79.569 → 61.132 | 23.17% | 14 |
 | [贴图网格导出 GLB](../benchmarks/results/formo-core-snapshots/paint-textures.tsv) | S177a → M177f | 22.106 → 22.386 | −1.27% | 24 |
 | [56 × 56 单面删除链，含撤销和重做](../benchmarks/results/formo-core-snapshots/erase-guard.tsv) | S177a → E180a | 128.945 → 87.100 | 32.45% | 10 |
-| [同一删除链，含完整回复](../benchmarks/results/formo-core-snapshots/erase-guard.tsv) | S177a → E180a | 1,895.797 → 1,855.918 | 2.10% | 10 |
+| [同一删除链，含快照与通用编码](../benchmarks/results/formo-core-snapshots/erase-guard.tsv) | S177a → E180a | 1,895.797 → 1,855.918 | 2.10% | 10 |
 | [36 × 36 平面删除链](../benchmarks/results/formo-core-snapshots/flat-final.tsv) | D181x → D185a | 424.994 → 116.124 | 72.68% | 16 |
-| [同一平面删除链，含完整回复](../benchmarks/results/formo-core-snapshots/flat-final.tsv) | D181x → D185a | 1,086.710 → 792.910 | 27.04% | 16 |
+| [同一平面删除链，含快照与通用编码](../benchmarks/results/formo-core-snapshots/flat-final.tsv) | D181x → D185a | 1,086.710 → 792.910 | 27.04% | 16 |
+| [跨 96 个图层给一万个组改名、撤销和重做](../benchmarks/results/formo-core-snapshots/rename-integrated.tsv) | D185a → R185b | 55.250 → 22.405 | 59.45% | 16 |
+| [6,400 面文档有活动层，只改两组，含撤销和重做](../benchmarks/results/formo-core-snapshots/rename-integrated.tsv) | D185a → R185b | 64.037 → 5.652 | 91.17% | 16 |
 | [普通剖切排线再测](../benchmarks/results/formo-core-snapshots/editable-hatch-repeat.tsv) | Q162c → B173e | 58.803 → 60.120 | −2.24% | 24 |
 
 这些数据记录对应阶段的取舍。后续若发现插件回调或非标准输入差异，相关旧计时保留为历史记录，再单独复查新版本。设置类命令、第三方服务和客户端耗时未混入各行节省比例。
