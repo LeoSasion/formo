@@ -122,6 +122,15 @@ trait Host {
     fn context(&self) -> &Context;
     fn object(&self, id: &str) -> Result<Option<Object>>;
     fn objects(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Object>)>;
+    /// Visit only metadata needed by the predicate. Resolve full records
+    /// for the returned page after counting matches and testing uniqueness.
+    fn scan(
+        &self,
+        budget: usize,
+        filter: &formo_api::ObjectFilter,
+        limit: usize,
+        visit: impl FnMut(batch::Candidate<'_>) -> Result<()>,
+    ) -> Result<usize>;
     fn material(&self, name: &str) -> Result<Option<Material>>;
     fn materials(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Material>)>;
     fn local_measurement(&self, id: &str) -> Result<Measurement>;

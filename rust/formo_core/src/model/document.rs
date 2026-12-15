@@ -141,6 +141,20 @@ impl Host for Document {
         ))
     }
 
+    fn scan(
+        &self,
+        budget: usize,
+        _: &formo_api::ObjectFilter,
+        _: usize,
+        mut visit: impl FnMut(super::batch::Candidate<'_>) -> Result<()>,
+    ) -> Result<usize> {
+        let count = super::batch::check_count(self.objects.len(), budget)?;
+        for c in &self.objects {
+            visit((&c.object).into())?;
+        }
+        Ok(count)
+    }
+
     fn material(&self, name: &str) -> Result<Option<Material>> {
         Ok(self.materials.iter().find(|m| m.name == name).cloned())
     }

@@ -237,11 +237,26 @@ class _LiveScene:
         owner = self._definitions[group.mesh]
         return owner.uid if owner.ext == group.ext else None
 
+    def _editable(self, group):
+        return bool(not group.hidden and self.scene.entity_display_state(group)[1])
+
+    def group_count(self):
+        return len(self.scene.groups)
+
+    def candidates(self, start, end, fields):
+        """Project the requested fields. Rust owns matching and edit overlays."""
+        name, layer, material, editable, prototype = fields
+        return [(g.uid, g.name if name else "", g.layer if layer else None,
+                 (g.material or {}).get("mat") if material else None,
+                 self._editable(g) if editable else False,
+                 self._prototype_id(g) if prototype and _placement(g) is not None else None)
+                for g in self.scene.groups[start:end]]
+
     def _row(self, group):
         translation = _placement(group)
         return {"id": group.uid, "name": group.name, "layer": group.layer,
                 "prototype_id": self._prototype_id(group) if translation is not None else None,
-                "editable": bool(not group.hidden and self.scene.entity_display_state(group)[1]),
+                "editable": self._editable(group),
                 "material": (group.material or {}).get("mat"), "translation": translation}
 
     def object(self, uid):

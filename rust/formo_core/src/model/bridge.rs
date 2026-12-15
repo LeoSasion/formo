@@ -118,6 +118,74 @@ impl Host for Live<'_> {
         read(self.scene.call_method1("objects", (offset, limit)))
     }
 
+    fn scan(
+        &self,
+        budget: usize,
+        filter: &formo_api::ObjectFilter,
+        limit: usize,
+        mut visit: impl FnMut(super::batch::Candidate<'_>) -> Result<()>,
+    ) -> Result<usize> {
+        const BLOCK: usize = 512;
+        type Fields = (
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            bool,
+            Option<String>,
+        );
+        let count: usize = self
+            .scene
+            .call_method0("group_count")
+            .and_then(|v| v.extract())
+            .map_err(|_| invalid_scene())?;
+        super::batch::check_count(count, budget)?;
+        // A small scene or a request for most of its rows costs less in
+        // the original complete pages than in a projection plus N lookups.
+        if count <= formo_api::MAX_PAGE || count <= 2 * limit {
+            for start in (0..count).step_by(formo_api::MAX_PAGE) {
+                let (total, page) = self.objects(start, formo_api::MAX_PAGE)?;
+                if total != count || page.len() != (count - start).min(formo_api::MAX_PAGE) {
+                    return Err(invalid_scene());
+                }
+                for item in &page {
+                    visit(item.into())?;
+                }
+            }
+            return Ok(count);
+        }
+        let fields = (
+            filter.name.is_some(),
+            filter.layer.is_some(),
+            filter.material.is_some(),
+            filter.editable.is_some(),
+            filter.instances_of.is_some(),
+        );
+        for start in (0..count).step_by(BLOCK) {
+            let end = count.min(start + BLOCK);
+            let rows: Vec<Fields> = self
+                .scene
+                .call_method1("candidates", (start, end, fields))
+                .and_then(|v| v.extract())
+                .map_err(|_| invalid_scene())?;
+            if rows.len() != end - start {
+                return Err(invalid_scene());
+            }
+            for (id, name, layer, material, editable, prototype) in &rows {
+                visit(super::batch::Candidate {
+                    id,
+                    name,
+                    layer: layer.as_deref(),
+                    material: material.as_deref(),
+                    editable: *editable,
+                    prototype_id: prototype.as_deref(),
+                    complete: None,
+                })?;
+            }
+        }
+        Ok(count)
+    }
+
     fn material(&self, name: &str) -> Result<Option<Material>> {
         read(self.scene.call_method1("material", (name,)))
     }

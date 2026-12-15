@@ -941,3 +941,53 @@ def test_native_instances_reopen_in_the_live_host_and_wasm_can_add_to_a_sibling(
             finally:
                 proc.stdin.close()
                 assert proc.wait(10) == 0
+
+
+def test_search_projects_only_the_needed_fields_across_blocks_and_observes_pending_edits(document):
+    from core.group import Group
+    from scripts.workbench_model_api import _LiveScene
+
+    doc = document
+    doc.scene.groups.extend(Group(name="Other") for _ in range(513))
+    first, last = doc.scene.groups[0], doc.scene.groups[-1]
+    first.name = last.name = "Duplicate"
+    assert apply(doc, WALL + COLOR)["ok"]
+    painted = doc.scene.groups[-1]
+    unique = {"op": "find_objects", "filter": {"name": "Duplicate"}, "as": "one", "limit": 1}
+    original = doc.revision
+    err = apply(doc, [unique], action="query", access=False)
+    assert err["error"]["code"] == "ambiguous"
+    steps = [
+        {"op": "rename", "target": {"id": first.uid}, "name": "Renamed"},
+        unique,
+        {"op": "paint", "target": {"ref": "one"}, "material": "砖红"},
+        {"op": "find_objects", "filter": {"material": "砖红", "editable": True}},
+        {"op": "find_objects", "filter": {"material": "砖红"}, "offset": 1, "limit": 1},
+        {"op": "box", "size": [100, 200, 300], "name": "Renamed"},
+        {"op": "find_objects", "filter": {"name": "Renamed"}},
+    ]
+    dry = apply(doc, steps, action="preview", access=False)
+    assert dry["ok"] and dry["revision"] == original
+    rows = dry["results"]
+    assert rows[1]["items"][0]["id"] == last.uid
+    assert [g["id"] for g in rows[3]["items"]] == [last.uid, painted.uid]
+    assert rows[4]["items"][0]["id"] == painted.uid
+    assert [g["id"] for g in rows[6]["items"]] == [first.uid, "preview:0"]
+    assert first.name == "Duplicate" and last.material is None
+    # Count real host projection calls without overriding product callbacks.
+    class Counted(_LiveScene):
+        full_rows = 0
+
+        def _row(self, group):
+            self.full_rows += 1
+            return super()._row(group)
+
+    live = Counted(doc, None)
+    body = recipe("query", [{"op": "find_objects", "filter": {"name": "Wall"}}])
+    r = _native.require().model_request(live, json.dumps(body).encode(), False)
+    assert r["ok"] and r["results"][0]["total"] == 1
+    assert live.full_rows == 1
+    over_budget = [{"op": "find_objects", "filter": {"name": "Absent"}, "limit": 1}] * 128
+    r = apply(doc, over_budget, action="query", access=False)
+    assert r["error"]["code"] == "limit" and r["error"]["step"] == 127
+    assert doc.revision == original and len(doc.scene.groups) == 514

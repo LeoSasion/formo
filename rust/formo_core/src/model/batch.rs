@@ -7,6 +7,38 @@ use formo_api::{
 use std::collections::HashMap;
 use uuid::Uuid;
 
+/// Borrowed filter inputs. Fields outside the filter may be absent.
+pub(super) struct Candidate<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub layer: Option<&'a str>,
+    pub material: Option<&'a str>,
+    pub editable: bool,
+    pub prototype_id: Option<&'a str>,
+    pub complete: Option<&'a Object>,
+}
+
+impl<'a> From<&'a Object> for Candidate<'a> {
+    fn from(o: &'a Object) -> Self {
+        Self {
+            id: &o.id,
+            name: &o.name,
+            layer: o.layer.as_deref(),
+            material: o.material.as_deref(),
+            editable: o.editable,
+            prototype_id: o.prototype_id.as_deref(),
+            complete: Some(o),
+        }
+    }
+}
+
+pub(super) fn check_count(count: usize, budget: usize) -> Result<usize> {
+    if count > budget {
+        return fail("limit", "Search at most 65536 group records per recipe.");
+    }
+    Ok(count)
+}
+
 /// Only touched records live in the overlay. Creation order is preserved
 /// through pagination, file export, rollback and history replay.
 pub(super) struct Batch<'a, H> {
@@ -100,15 +132,18 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     fn read(&self, target: Target) -> Result<Object> {
-        let id = self.id(target)?;
-        if let Some(record) = self.creation(&id) {
+        self.by_id(&self.id(target)?)
+    }
+
+    fn by_id(&self, id: &str) -> Result<Object> {
+        if let Some(record) = self.creation(id) {
             return Ok(record.object.clone());
         }
-        if let Some(object) = self.edited(&id) {
+        if let Some(object) = self.edited(id) {
             return Ok(object.clone());
         }
         self.host
-            .object(&id)?
+            .object(id)?
             .ok_or_else(|| Failure::new("not_found", "No such top-level group."))
     }
 
@@ -171,6 +206,7 @@ impl<'a, H: Host> Batch<'a, H> {
         self.page(offset, limit)?;
         let prototype = filter
             .instances_of
+            .clone()
             .map(|target| self.component(target))
             .transpose()?;
         if (prototype.is_none()
@@ -193,49 +229,44 @@ impl<'a, H: Host> Batch<'a, H> {
             .collect();
         let mut items = Vec::new();
         let mut total = 0;
-        let mut visit = |item: &Object| {
+        let mut visit = |row: Candidate<'_>| {
+            let item = match edited.get(row.id) {
+                Some(&after) => Candidate::from(after),
+                None => row,
+            };
             if prototype
                 .as_ref()
-                .is_some_and(|p| item.prototype_id != p.prototype_id)
-                || filter.name.as_ref().is_some_and(|x| x != &item.name)
+                .is_some_and(|p| item.prototype_id != p.prototype_id.as_deref())
+                || filter.name.as_deref().is_some_and(|x| x != item.name)
                 || filter
                     .layer
-                    .as_ref()
-                    .is_some_and(|x| Some(x) != item.layer.as_ref())
+                    .as_deref()
+                    .is_some_and(|x| Some(x) != item.layer)
                 || filter
                     .material
-                    .as_ref()
-                    .is_some_and(|x| Some(x) != item.material.as_ref())
+                    .as_deref()
+                    .is_some_and(|x| Some(x) != item.material)
                 || filter.editable.is_some_and(|x| x != item.editable)
             {
-                return;
+                return Ok(());
             }
             if total >= offset && items.len() < limit {
-                items.push(item.clone());
+                items.push(match item.complete {
+                    Some(record) => record.clone(),
+                    None => self.by_id(item.id)?,
+                });
             }
             total += 1;
+            Ok(())
         };
-        let mut cursor = 0;
-        loop {
-            let (count, records) = self.host.objects(cursor, MAX_PAGE)?;
-            if count.saturating_add(self.patch.created.len()) > self.scan_budget {
-                return fail("limit", "Search at most 65536 group records per recipe.");
-            }
-            if cursor > count || records.len() != (count - cursor).min(MAX_PAGE) {
-                return fail("document", "The host returned an incomplete group page.");
-            }
-            for record in &records {
-                visit(edited.get(record.id.as_str()).copied().unwrap_or(record));
-            }
-            cursor += records.len();
-            if cursor == count {
-                self.scan_budget -= count + self.patch.created.len();
-                break;
-            }
-        }
+        let added = check_count(self.patch.created.len(), self.scan_budget)?;
+        let count = self
+            .host
+            .scan(self.scan_budget - added, &filter, limit, &mut visit)?;
         for c in &self.patch.created {
-            visit(&c.object);
+            visit((&c.object).into())?;
         }
+        self.scan_budget -= count + added;
         if let Some(alias) = alias {
             match total {
                 0 => return fail("not_found", "No group matches the filter."),
