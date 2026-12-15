@@ -17,7 +17,7 @@
 | P2 | 剖切、矢量图、图层及填充 | 大量可见或被裁掉的摆放收益高，次序风险中高 | [剖切](../benchmarks/results/formo-core-snapshots/sections.md)、[矢量收集](../benchmarks/results/formo-core-snapshots/vectors.md)、[可编辑网格](../benchmarks/results/formo-core-snapshots/editable.md)、[排线](../benchmarks/results/formo-core-snapshots/vector-cuts.md)和 [DXF 文件输出](../benchmarks/results/formo-core-snapshots/dxf-output.md)使用相同的建模内核 |
 | P3 | 文件导出 | 大模型收益高，风险取决于变换、焊点和材质 | [STL 摆放与文件回读](../benchmarks/results/formo-core-snapshots/stl.md)在导出时省去重建可编辑网格的步骤。[GLB 与 OBJ](../benchmarks/results/formo-core-snapshots/painted.md)复用分块的角点和三角形索引，核对法线、贴图和正反两面 |
 | P4 | 局部编辑与历史 | 连续编辑收益高，对象身份和回滚风险很高 | [删除事务和外环](../benchmarks/results/formo-core-snapshots/erase.md)沿用文档的唯一提交入口。[平面修复](../benchmarks/results/formo-core-snapshots/flat.md)复用同次编辑的法线，分别核对命令时间与含快照的时间 |
-| P5 | 批量改名、相机计划、轻量设置和宿主服务 | 批量条件下有收益，单字段通常很低 | [批量改名](../benchmarks/results/formo-core-snapshots/rename.md)复用图层权限，跳过无关的几何快照。保留动态规则和运行平台约束 |
+| P5 | 批量改名、相机计划、轻量设置和宿主服务 | 批量条件下有收益，单字段通常很低 | [批量改名](../benchmarks/results/formo-core-snapshots/rename.md)复用图层权限，跳过无关的几何快照。[相机计划](../benchmarks/results/formo-core-snapshots/camera.md)批量插值，保留实时静帧的原有时钟 |
 
 ## 可直接比较的几组数据
 
@@ -43,6 +43,9 @@
 | [6,400 面文档有活动层，只改两组，含撤销和重做](../benchmarks/results/formo-core-snapshots/rename-integrated.tsv) | D185a → R185b | 64.037 → 5.652 | 91.17% | 16 |
 | [普通 DXF 剖切排线，含文件编码](../benchmarks/results/formo-core-snapshots/dxf-integrated.tsv) | R185b → J189a | 60.309 → 17.975 | 70.19% | 14 |
 | [多图层 DXF 剖切排线](../benchmarks/results/formo-core-snapshots/dxf-integrated.tsv) | R185b → J189a | 90.497 → 65.695 | 27.41% | 14 |
+| [48 个视图生成 6,920 帧的相机计划](../benchmarks/results/formo-core-snapshots/camera-integrated.tsv) | J189b → P193a | 19.225 → 8.396 | 56.33% | 20 |
+| [2,400 次转场实时取样](../benchmarks/results/formo-core-snapshots/camera-integrated.tsv) | J189b → P193a | 3.571 → 3.255 | 8.83% | 20 |
+| [6,000 次静帧实时取样，沿用原逻辑](../benchmarks/results/formo-core-snapshots/camera-integrated.tsv) | J189b → P193a | 1.220 → 1.258 | −3.08% | 20 |
 | [普通剖切排线再测](../benchmarks/results/formo-core-snapshots/editable-hatch-repeat.tsv) | Q162c → B173e | 58.803 → 60.120 | −2.24% | 24 |
 
 这些数据记录对应阶段的取舍。后续若发现插件回调或非标准输入差异，相关旧计时保留为历史记录，再单独复查新版本。设置类命令、第三方服务和客户端耗时未混入各行节省比例。
