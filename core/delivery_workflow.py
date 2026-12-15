@@ -235,7 +235,86 @@ def bounds(obj):
         max(p[i] for p in points) for i in range(3))
 
 
+_ORIGINAL_BOUNDS = bounds
+
+
+def _plain_spaces(spaces):
+    """A live vertex reader may move a later room on every access."""
+    from types import MethodDescriptorType
+    from PySide6.QtGui import QVector3D
+    from core.mesh import Face, Vertex, standard_solid_reads
+
+    if bounds is not _ORIGINAL_BOUNDS or not standard_solid_reads():
+        return False
+    if not all(type(axis) is MethodDescriptorType for axis in
+               (QVector3D.x, QVector3D.y, QVector3D.z)):
+        return False
+    for obj in spaces:
+        if (type(obj) is not dict or any(type(k) is not str for k in obj)
+                or type(obj.get("name")) is not str or type(obj.get("faces")) is not list
+                or not obj["faces"]):
+            return False
+        for face in obj["faces"]:
+            if (type(face) is not Face or type(getattr(face, "loop", None)) is not list
+                    or not face.loop or type(getattr(face, "hole_loops", None)) is not list
+                    or face.hole_loops):
+                return False
+            for v in face.loop:
+                if (type(v) is not Vertex or type(getattr(v, "position", None)) is not QVector3D
+                        or v.position.__dict__):
+                    return False
+    return True
+
+
+def _room_pairs(spaces):
+    """Yield only potential intersections in the order used by the report."""
+    if not spaces:
+        return
+    from core._native import native
+
+    if not _plain_spaces(spaces):
+        # An extension may supply positions whose coordinates change on
+        # each access. Read the next box after the previous solid check.
+        for i, a in enumerate(spaces):
+            al, ah = bounds(a)
+            for b in spaces[i + 1:]:
+                bl, bh = bounds(b)
+                if native.MeetingBoxes.room_pair((al, ah), (bl, bh)):
+                    yield a, b
+        return
+
+    vertices, ends = [], []
+    for space in spaces:
+        for face in space["faces"]:
+            vertices.extend(face.loop)
+        ends.append(len(vertices))
+    n = len(vertices)
+    rows = native.drawing_mesh_rows(vertices, n, n)[0]
+    boxes = native.MeetingBoxes.from_outer_rows(rows, ends)
+    for i, a in enumerate(spaces):
+        for j in boxes.rooms_after(i):
+            yield a, spaces[j]
+
+
+def _duplicate_signature(obj):
+    """Preserve the textual duplicate key for both mesh and extension input."""
+    from core._native import native
+
+    if _plain_spaces((obj,)):
+        rows = [[v.position.toTuple() for v in face.loop] for face in obj["faces"]]
+        result = native.delivery_signature(rows)
+        if result is not None:
+            return obj["class"], result
+    # Some providers expose Decimal, wider floats, or coordinates that
+    # change after each read. Keep each call to __round__ in input order.
+    coords = native.delivery_live_corners(
+        ((round(v.position.x(), 7), round(v.position.y(), 7), round(v.position.z(), 7))
+         for v in face.loop) for face in obj["faces"])
+    return obj["class"], repr(coords)
+
+
 def geometry_checks(scene, objects):
+    from core import bim
     from core.bim import face_set_volume, class_quantities
     from core.turkiye_delivery import metadata
     results = {k: [] for k in ("duplicates", "space_closed", "space_overlap", "storeys", "areas", "materials")}
@@ -246,9 +325,7 @@ def geometry_checks(scene, objects):
     floor_areas = {}
     for obj in objects:
         name = obj["name"]
-        coords = sorted(tuple(sorted((round(v.position.x(), 7), round(v.position.y(), 7),
-            round(v.position.z(), 7)) for v in f.loop)) for f in obj["faces"])
-        signature = (obj["class"], repr(coords))
+        signature = _duplicate_signature(obj)
         if signature in signatures:
             results["duplicates"].append(f"{name} / {signatures[signature]}")
         signatures[signature] = name
@@ -273,11 +350,24 @@ def geometry_checks(scene, objects):
             if low[2] < floor["elevation"] - 0.05 or (above and low[2] >= above[0] + 0.05):
                 results["storeys"].append(name)
         if obj["class"] == "IfcSpace":
-            if not face_set_volume(obj["faces"]):
+            share = _plain_spaces((obj,)) and bim.standard_room_quantities()
+            if share:
+                # The delivery bound reads outer loops only. Holes require
+                # the full quantity traversal even for ordinary vertices.
+                faces = obj["faces"]
+                spans = tuple(b - a for a, b in zip(low, high))
+                totals = bim._measure_shell(faces)
+                volume = totals[1]
+            else:
+                volume = face_set_volume(obj["faces"])
+            if not volume:
                 results["space_closed"].append(name)
             else:
                 spaces.append(obj)
-            _q, entries, _measure = class_quantities("IfcSpace", obj["faces"])
+            if share:
+                _, entries, _ = class_quantities("IfcSpace", faces, _totals=totals, _spans=spans)
+            else:
+                _, entries, _ = class_quantities("IfcSpace", obj["faces"])
             area = next((v for _, key, v in entries if key == "NetFloorArea"), 0)
             key = data.get("storey_id")
             floor_areas[key] = floor_areas.get(key, 0) + area
@@ -307,16 +397,12 @@ def geometry_checks(scene, objects):
                 raise ValueError("Room mesh cannot be checked by the solid kernel")
             solids[key] = man
         return solids[key]
-    for i, a in enumerate(spaces):
-        al, ah = bounds(a)
-        for b in spaces[i + 1:]:
-            bl, bh = bounds(b)
-            if all(min(ah[k], bh[k]) - max(al[k], bl[k]) > 1e-6 for k in range(3)):
-                try:
-                    if (solid(a) ^ solid(b)).volume() > 1e-7:
-                        results["space_overlap"].append(a["name"] + " / " + b["name"])
-                except (ValueError, RuntimeError) as exc:
-                    results["space_overlap"].append(str(exc))
+    for a, b in _room_pairs(spaces):
+        try:
+            if (solid(a) ^ solid(b)).volume() > 1e-7:
+                results["space_overlap"].append(a["name"] + " / " + b["name"])
+        except (ValueError, RuntimeError) as exc:
+            results["space_overlap"].append(str(exc))
     for uid, area in floor_areas.items():
         floor = floors.get(uid, {})
         expected = floor.get("psets", {}).get("Qto_BuildingStoreyBaseQuantities", {}).get("NetFloorArea")

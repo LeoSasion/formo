@@ -608,6 +608,15 @@ def class_quantities(ifc_class: str, faces, *, _totals=None, _spans=None):
     return QSET_NAMES.get(ifc_class, "BaseQuantities"), entries, (metrado, unit)
 
 
+_SHELL_READS = face_set_volume, class_quantities, _measure_shell, _extents
+
+
+def standard_room_quantities():
+    """An extension can replace either measurement independently."""
+    return (face_set_volume is _SHELL_READS[0] and class_quantities is _SHELL_READS[1]
+            and _measure_shell is _SHELL_READS[2] and _extents is _SHELL_READS[3])
+
+
 def object_matches(obj: dict, query: str = "",
                    classes: set | None = None) -> bool:
     """Whether a takeoff object passes the BIM panel's filters: its class

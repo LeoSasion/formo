@@ -14,6 +14,16 @@ use pyo3::types::PyList;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
+/// Python's min and max keep their *first* operand on ties and unordered
+/// comparisons. This matters for a NaN on one side of the pair.
+fn space_meets((al, ah): Box3, (bl, bh): Box3) -> bool {
+    (0..3).all(|k| {
+        let upper = if bh[k] < ah[k] { bh[k] } else { ah[k] };
+        let lower = if bl[k] > al[k] { bl[k] } else { al[k] };
+        upper - lower > 1e-6
+    })
+}
+
 #[pyclass(frozen)]
 pub(crate) struct MeetingBoxes {
     bounds: Vec<Box3>,
@@ -63,6 +73,73 @@ impl MeetingBoxes {
                 .map(|(a, b)| ([a[0], a[1], a[2]], [b[0], b[1], b[2]]))
                 .collect(),
         )
+    }
+
+    /// Build the same placement tree over consecutive outer-loop corners.
+    /// First-operand ties and NaNs must match the per-room bounds reader.
+    #[staticmethod]
+    fn from_outer_rows(points: PyReadonlyArray2<'_, f32>, ends: Vec<usize>) -> PyResult<Self> {
+        if points.shape()[1] != 3 || !points.is_aligned() || !points.is_c_contiguous() {
+            return Err(PyValueError::new_err("Expected packed XYZ rows"));
+        }
+        let (values, _) = points.as_slice()?.as_chunks::<3>();
+        let mut boxes = Vec::with_capacity(ends.len());
+        let mut start = 0;
+        for end in ends {
+            if end <= start || end > values.len() {
+                return Err(PyValueError::new_err("Expected non-empty room ranges"));
+            }
+            let mut bounds = [values[start].map(f64::from); 2];
+            for &point in &values[start + 1..end] {
+                crate::include_position(&mut bounds, point.map(f64::from));
+            }
+            boxes.push((bounds[0], bounds[1]));
+            start = end;
+        }
+        if start != values.len() {
+            return Err(PyValueError::new_err("Expected all room corners"));
+        }
+        Self::build(boxes)
+    }
+
+    /// Stable report order, with at most one room's candidates in memory.
+    fn rooms_after(&self, i: usize) -> PyResult<Vec<usize>> {
+        let Some(&a) = self.bounds.get(i) else {
+            return Err(PyIndexError::new_err("list index out of range"));
+        };
+        let mut rows = Vec::new();
+        self.index.visit(
+            |lo, hi| space_meets(a, (lo, hi)),
+            |j| {
+                if j > i && space_meets(a, self.bounds[j]) {
+                    rows.push(j);
+                }
+                true
+            },
+        );
+        rows.sort_unstable();
+        Ok(rows)
+    }
+
+    /// Preserve custom numbers, comparison direction and exceptions when
+    /// the two boxes were read from a live extension rather than a snapshot.
+    #[staticmethod]
+    fn room_pair(
+        first: (Bound<'_, PyAny>, Bound<'_, PyAny>),
+        second: (Bound<'_, PyAny>, Bound<'_, PyAny>),
+    ) -> PyResult<bool> {
+        let (al, ah) = first;
+        let (bl, bh) = second;
+        for k in 0..3 {
+            let (a, b) = (ah.get_item(k)?, bh.get_item(k)?);
+            let upper = if b.lt(&a)? { b } else { a };
+            let (a, b) = (al.get_item(k)?, bl.get_item(k)?);
+            let lower = if b.gt(&a)? { b } else { a };
+            if !upper.sub(lower)?.gt(1e-6)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn __call__(&self, i: isize) -> PyResult<Vec<usize>> {

@@ -401,6 +401,17 @@ def standard_point_reads():
             and Face.__hash__ is object.__hash__ and Face.__eq__ is object.__eq__)
 
 
+_SOLID_READS = (Face.normal, Face._newell, Face.triangulate, Face.vertices, Face.holes,
+                QVector3D.x, QVector3D.y, QVector3D.z)
+
+
+def standard_solid_reads():
+    """Can a solid check inspect one room without calling custom face readers?"""
+    reads = (Face.normal, Face._newell, Face.triangulate, Face.vertices, Face.holes,
+             QVector3D.x, QVector3D.y, QVector3D.z)
+    return standard_point_reads() and all(a is b for a, b in zip(reads, _SOLID_READS))
+
+
 def _junction_breaks(edges, large):
     """Keep the live order of the two curve neighbours at each attachment."""
     from core._native import native, qt_hypot

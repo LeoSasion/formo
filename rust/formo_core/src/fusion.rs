@@ -17,8 +17,107 @@ type Key = (f64, f64, f64);
 /// This does not apply to the double-precision UV coefficients.
 #[pyfunction]
 pub fn fusion_key(point: [f32; 3]) -> Key {
-    let [x, y, z] = point.map(|v| (f64::from(v) * 10_000.).round_ties_even() / 10_000.);
+    rounded_corner(point, 10_000.)
+}
+
+fn rounded_corner(point: [f32; 3], scale: f64) -> Key {
+    let [x, y, z] = point.map(|v| (f64::from(v) * scale).round_ties_even() / scale);
     (x, y, z)
+}
+
+/// Duplicate checks preserve every outer ring and multiplicity. Equal
+/// coordinates keep their input order: the caller's repr distinguishes
+/// +0.0 from -0.0 although they compare equal. Nonfinite coordinates
+/// require Python's ordered comparisons instead of a Rust total order.
+fn delivery_rings(loops: Vec<Vec<[f32; 3]>>) -> Option<Vec<Vec<Key>>> {
+    use std::cmp::Ordering;
+
+    let mut rings = Vec::with_capacity(loops.len());
+    for points in loops {
+        let mut ring = Vec::with_capacity(points.len());
+        for p in points {
+            if !p.iter().all(|v| v.is_finite()) {
+                return None;
+            }
+            // The odd factor of 10^7 is 78125. At most 24 + 17 bits are
+            // needed for the exact product of a stored f32 and the scale.
+            ring.push(rounded_corner(p, 10_000_000.));
+        }
+        ring.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+        rings.push(ring);
+    }
+    rings.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+    Some(rings)
+}
+
+/// The report keys ordinary meshes and extension objects in the same
+/// dictionary. Use Python's float spelling so the keys agree even for
+/// exponent notation. Reuse only exact bit matches in the current key.
+#[pyfunction]
+pub(crate) fn delivery_signature(
+    py: Python<'_>,
+    loops: Vec<Vec<[f32; 3]>>,
+) -> PyResult<Option<String>> {
+    use pyo3::types::{PyFloat, PyStringMethods};
+    let Some(rings) = delivery_rings(loops) else {
+        return Ok(None);
+    };
+    let mut recent = [(0u64, 0usize, 0usize); 64];
+    let mut out = String::with_capacity(2 + 86 * rings.len());
+    out.push('[');
+    for (i, ring) in rings.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        out.push('(');
+        for (j, &(x, y, z)) in ring.iter().enumerate() {
+            if j > 0 {
+                out.push_str(", ");
+            }
+            out.push('(');
+            for (axis, v) in [x, y, z].into_iter().enumerate() {
+                if axis > 0 {
+                    out.push_str(", ");
+                }
+                let bits = v.to_bits();
+                let slot = &mut recent
+                    [((bits ^ (bits >> 24) ^ (bits >> 48) ^ (bits >> 52)) & 63) as usize];
+                let (stored, start, end) = *slot;
+                if bits == stored && start < end {
+                    out.extend_from_within(start..end);
+                } else {
+                    let start = out.len();
+                    out.push_str(PyFloat::new(py, v).repr()?.to_str()?);
+                    *slot = (bits, start, out.len());
+                }
+            }
+            out.push(')');
+        }
+        if ring.len() == 1 {
+            out.push(',');
+        }
+        out.push(')');
+    }
+    out.push(']');
+    Ok(Some(out))
+}
+
+/// Consume an extension's live coordinates one ring at a time without
+/// casting them to f32 or delaying a comparison until the next ring.
+#[pyfunction]
+pub(crate) fn delivery_live_corners<'py>(
+    py: Python<'py>,
+    loops: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, pyo3::types::PyList>> {
+    use pyo3::types::PyList;
+    let out = PyList::empty(py);
+    let sorted = py.import("builtins")?.getattr("sorted")?;
+    for ring in loops.try_iter()? {
+        let points = sorted.call1((ring?,))?.cast_into::<PyList>()?;
+        out.append(points.to_tuple())?;
+    }
+    out.sort()?;
+    Ok(out)
 }
 
 /// Use the original corners as stitch seeds, before neighbouring cells weld.
