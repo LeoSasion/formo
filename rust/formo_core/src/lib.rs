@@ -160,6 +160,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(hlr_layers::dxf_layer_rows, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_mesh::drawing_edge_rows, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_batch::drawing_mesh_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(hlr_batch::unique_vertex_rows, m)?)?;
     m.add_class::<hlr_batch::HlrPlanBatch>()?;
     m.add_class::<hlr_batch::HlrPart>()?;
     m.add_function(wrap_pyfunction!(touching_boxes, m)?)?;
@@ -263,6 +264,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<history::PositionSnapshot>()?;
     m.add_function(wrap_pyfunction!(mesh_plan::triangle_objects, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::first_use_objects, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::igz_tag_indices, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::owns_paint_targets, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::strict_polygons, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::glyph_wall_seams, m)?)?;

@@ -644,6 +644,93 @@ pub fn mesh_debris<'py>(
     Ok((gone.len(), kept, ghosts, queues))
 }
 
+// A plain IFC attribute contains an integer ID, two strings, and an
+// optional UID. They determine its sorted JSON key without allocating
+// one JSON object and one encoded string for every face.
+type IfcTag = (i64, String, String, Option<String>);
+
+fn ifc_tag_key(raw: &Bound<'_, PyAny>) -> Option<IfcTag> {
+    use pyo3::types::{PyDict, PyInt, PyString};
+    let attrs = raw.cast_exact::<PyDict>().ok()?;
+    if attrs.len() != 1 {
+        return None;
+    }
+    let (name, value) = attrs.iter().next()?;
+    if name.cast_exact::<PyString>().ok()?.to_str().ok()? != "ifc" {
+        return None;
+    }
+    let tag = value.cast_exact::<PyDict>().ok()?;
+    let (mut id, mut class, mut label, mut uid) = (None, None, None, None);
+    for (key, value) in tag.iter() {
+        let text = || {
+            Some(
+                value
+                    .cast_exact::<PyString>()
+                    .ok()?
+                    .to_str()
+                    .ok()?
+                    .to_owned(),
+            )
+        };
+        match key.cast_exact::<PyString>().ok()?.to_str().ok()? {
+            "id" => id = Some(value.cast_exact::<PyInt>().ok()?.extract::<i64>().ok()?),
+            "class" => class = Some(text()?),
+            "name" => label = Some(text()?),
+            "uid" => uid = Some(text()?),
+            _ => return None,
+        }
+    }
+    Some((id?, class?, label?, uid))
+}
+
+/// Number the leading run of simple tags in first-use order. Stop before
+/// a face that needs the writer's full JSON or hole processing rules.
+#[pyfunction]
+pub fn igz_tag_indices<'py>(
+    py: Python<'py>,
+    faces: &Bound<'py, pyo3::types::PyList>,
+    face_type: &Bound<'py, pyo3::types::PyType>,
+) -> Option<(Vec<usize>, Bound<'py, PyArray1<i32>>)> {
+    use pyo3::types::PyList;
+    let mut table = HashMap::new();
+    let mut first = Vec::new();
+    let mut indices = Vec::with_capacity(faces.len().min(4096));
+    // The host has verified the three member descriptors. Access plain
+    // slots only. Custom iteration or a nested hole can change later tags.
+    let attrs = pyo3::intern!(py, "attrs");
+    let outer = pyo3::intern!(py, "loop");
+    let holes = pyo3::intern!(py, "hole_loops");
+    let simple = |face: Bound<'py, PyAny>| {
+        if !face.get_type().is(face_type) {
+            return None;
+        }
+        let row = ifc_tag_key(&face.getattr(attrs).ok()?)?;
+        face.getattr(outer).ok()?.cast_exact::<PyList>().ok()?;
+        if !face
+            .getattr(holes)
+            .ok()?
+            .cast_exact::<PyList>()
+            .ok()?
+            .is_empty()
+        {
+            return None;
+        }
+        Some(row)
+    };
+    for (i, row) in faces.iter().map_while(simple).enumerate() {
+        let next = i32::try_from(table.len()).ok()?;
+        let index = table.entry(row).or_insert_with(|| {
+            first.push(i);
+            next
+        });
+        indices.push(*index);
+    }
+    if indices.is_empty() && !faces.is_empty() {
+        return None;
+    }
+    Some((first, PyArray1::from_vec(py, indices)))
+}
+
 /// First-use numbering by identity for the editable writer. The corner
 /// list retains the vertices; do not call user hash or equality methods.
 #[pyfunction]

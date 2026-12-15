@@ -82,7 +82,7 @@ from PySide6.QtGui import QMatrix4x4, QVector3D
 
 from core.dimension import Dimension
 from core.group import Group
-from core.mesh import Mesh
+from core.mesh import Face, Mesh
 from georef.datum import SceneDatum
 from georef.geopath import GeoPath
 
@@ -516,6 +516,31 @@ def _bulk_sized(n_edges: int, n_faces: int) -> bool:
     return n_edges + n_faces * 4 >= _BULK_MIN
 
 
+_MIN_IFC_TABLE = 256
+_ATTR_READERS = _attrs_key, _face_attrs_json
+_ATTR_SLOTS = {key: vars(Face).get(key) for key in ("attrs", "loop", "hole_loops")}
+
+
+def _simple_ifc_table(faces):
+    """Return the first-use table and indices for a block's initial plain faces."""
+    from types import MemberDescriptorType
+
+    key, attrs = _ATTR_READERS
+    slots = vars(Face)
+    if (type(faces) is not list or len(faces) < _MIN_IFC_TABLE
+            or "__getattribute__" in slots or "__getattr__" in slots
+            or any(type(slot) is not MemberDescriptorType or slots.get(k) is not slot
+                   for k, slot in _ATTR_SLOTS.items())
+            or _attrs_key is not key or _face_attrs_json is not attrs):
+        return None
+    from core._native import native
+    packed = native.igz_tag_indices(faces, Face)
+    if packed is None or len(packed[1]) < _MIN_IFC_TABLE:
+        return None
+    first, indices = packed
+    return [attrs(faces[i]) for i in first], indices
+
+
 def _pack_geometry(mesh, sink: dict) -> dict:
     """Write ``mesh`` as a format-3 geometry block into ``sink`` (member
     name → bytes) and return its JSON side.
@@ -536,7 +561,7 @@ def _pack_geometry(mesh, sink: dict) -> dict:
         corners.append(e.v1)
     ring_sizes: list = []
     ring_counts: list = []
-    face_attr: list = []
+    face_attr: list | np.ndarray = []
     table: list = []
     table_index: dict = {}
     # Many imported meshes alternate between a small set of named colours.
@@ -545,7 +570,26 @@ def _pack_geometry(mesh, sink: dict) -> dict:
     palette = {}
     previous_color = previous_mat = None
     previous_index = -1
-    for f in mesh.faces:
+    faces = mesh.faces
+    plain = _simple_ifc_table(faces)
+    if plain is not None:
+        table, indices = plain
+        n = len(indices)
+        if n < len(faces):
+            # Later metadata can refer to an earlier entry. Rebuild only
+            # the distinct JSON keys before invoking any live readers.
+            table_index = {_attrs_key(attrs): i for i, attrs in enumerate(table)}
+            face_attr = indices.tolist()
+        else:
+            face_attr = indices
+        faces = iter(faces)
+        ring_counts = [1] * n
+        for _ in range(n):
+            loop = next(faces).loop
+            ring_sizes.append(len(loop))
+            corners.extend(loop)
+
+    for f in faces:
         loop = f.loop
         holes = f.hole_loops or ()
         if len(holes) > 1:
@@ -601,9 +645,16 @@ def _pack_geometry(mesh, sink: dict) -> dict:
     # Number the vertex objects by first appearance.
     from core._native import native
 
-    first, index = native.first_use_objects(corners)
-    pos = np.array([corners[i].position.toTuple() for i in first.tolist()],
-                   dtype=np.float32).reshape(-1, 3)
+    from core.mesh import packed_vertex_rows
+
+    packed = packed_vertex_rows(corners) if len(corners) >= 1024 else None
+    if packed is None:
+        first, index = native.first_use_objects(corners)
+        pos = np.array([corners[i].position.toTuple() for i in first.tolist()],
+                       dtype=np.float32).reshape(-1, 3)
+    else:
+        xyz, index = packed
+        pos = xyz.astype(np.float32)
     if not np.isfinite(pos).all():
         raise NonFiniteDocumentError("geometry")
 

@@ -38,23 +38,19 @@ type MeshRows<'py> = (
     Bound<'py, PyArray1<i8>>,
 );
 
+type MeshPointTypes<'py> = (Bound<'py, pyo3::types::PyType>, Bound<'py, pyo3::types::PyType>);
+type DistinctPoints = (Vec<[f64; 3]>, Vec<i32>);
+type StoredPoints<'py> = (Bound<'py, PyArray2<f64>>, Bound<'py, PyArray1<i32>>);
+
 /// Read each first-use vertex once without building a Python list of
 /// coordinate tuples. Keep the vertices alive while assigning their ids.
 /// When plain types are requested, inspect only first occurrences and
 /// leave nonstandard objects to their ordered reader.
-#[pyfunction(signature = (vertices, start, end, winding=None, *, plain_types=None))]
-pub(crate) fn drawing_mesh_rows<'py>(
+fn distinct_points<'py>(
     py: Python<'py>,
     vertices: &Bound<'py, pyo3::types::PyList>,
-    start: usize,
-    end: usize,
-    winding: Option<crate::hlr_mesh::MeshWindingRows>,
-    plain_types: Option<(Bound<'py, pyo3::types::PyType>, Bound<'py, pyo3::types::PyType>)>,
-) -> PyResult<Option<MeshRows<'py>>> {
-    let n = vertices.len();
-    if start > end || end > n || (end - start) % 2 != 0 || (n - end) % 2 != 0 {
-        return Err(PyValueError::new_err("invalid drawing edge ranges"));
-    }
+    plain_types: Option<MeshPointTypes<'py>>,
+) -> PyResult<Option<DistinctPoints>> {
     let ids: Vec<_> = vertices
         .iter()
         .map(|v| v.as_ptr() as usize as i64)
@@ -79,6 +75,43 @@ pub(crate) fn drawing_mesh_rows<'py>(
         let (x, y, z): (f64, f64, f64) = p.call_method0(tuple)?.extract()?;
         xyz.push([x, y, z]);
     }
+    Ok(Some((xyz, order)))
+}
+
+/// Return the same first-use table without expanding repeated corners.
+/// Mesh writers keep the indices and only need each distinct point once.
+#[pyfunction]
+pub(crate) fn unique_vertex_rows<'py>(
+    py: Python<'py>,
+    vertices: &Bound<'py, pyo3::types::PyList>,
+    plain_types: MeshPointTypes<'py>,
+) -> PyResult<Option<StoredPoints<'py>>> {
+    let Some((xyz, order)) = distinct_points(py, vertices, Some(plain_types))? else {
+        return Ok(None);
+    };
+    let n = xyz.len();
+    Ok(Some((
+        PyArray1::from_vec(py, xyz.into_flattened()).reshape([n, 3])?,
+        PyArray1::from_vec(py, order),
+    )))
+}
+
+#[pyfunction(signature = (vertices, start, end, winding=None, *, plain_types=None))]
+pub(crate) fn drawing_mesh_rows<'py>(
+    py: Python<'py>,
+    vertices: &Bound<'py, pyo3::types::PyList>,
+    start: usize,
+    end: usize,
+    winding: Option<crate::hlr_mesh::MeshWindingRows>,
+    plain_types: Option<MeshPointTypes<'py>>,
+) -> PyResult<Option<MeshRows<'py>>> {
+    let n = vertices.len();
+    if start > end || end > n || (end - start) % 2 != 0 || (n - end) % 2 != 0 {
+        return Err(PyValueError::new_err("invalid drawing edge ranges"));
+    }
+    let Some((xyz, order)) = distinct_points(py, vertices, plain_types)? else {
+        return Ok(None);
+    };
     let signs = match winding {
         Some(rows) => crate::hlr_mesh::mesh_signs(&xyz, &order[..start], &order[end..], rows)?,
         None => Vec::new(),

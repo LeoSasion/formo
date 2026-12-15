@@ -468,6 +468,25 @@ def standard_plane_reads():
             and all(fields.get(name) is original for fields, name, original in _PLANE_READERS))
 
 
+def packed_vertex_rows(corners):
+    """Return distinct positions and corner indices for an ordinary mesh."""
+    from inspect import getattr_static
+    from types import BuiltinFunctionType, GetSetDescriptorType
+    from core._native import native
+
+    # No face methods are needed here. In particular the class-level
+    # form of a plugin's toTuple descriptor may have side effects.
+    if ("__getattribute__" in _VERTEX_FIELDS or "__getattr__" in _VERTEX_FIELDS
+            or _VERTEX_FIELDS.get("position") is not _POSITION
+            or type(_VECTOR_TUPLE) is not MethodDescriptorType
+            or getattr_static(QVector3D, "toTuple", None) is not _VECTOR_TUPLE
+            or getattr_static(QVector3D, "__getattribute__", None) is not _VECTOR_READ
+            or type(getattr_static(QVector3D, "__dict__", None)) is not GetSetDescriptorType
+            or type(native.first_use_objects) is not BuiltinFunctionType):
+        return None
+    return native.unique_vertex_rows(corners, (Vertex, QVector3D))
+
+
 def packed_outer_rows(faces):
     """Return float32 corners and offsets for ordinary nonempty face rings.
 
