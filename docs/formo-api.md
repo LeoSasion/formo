@@ -1,0 +1,85 @@
+# FORMO 建模接口 v1
+
+[命令定义](../rust/formo_api/src/lib.rs) · [事务执行](../rust/formo_core/src/model/mod.rs) · [Rust 插件](formo-plugin-api.md) · [复用目录](rust-open-source-reuse.md)
+
+## 从一个可运行的文件开始
+
+原生 CLI 直接链接 `formo_core`。本地新建文档无需 Python、窗口或显卡。以下命令在仓库根目录运行，输出文件须使用新路径。
+
+```sh
+cargo build --locked --manifest-path rust/Cargo.toml -p formo --release
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- schema
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/wall.json --output wall.fm
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/cylinder.json --output cylinder.step
+```
+
+`formo run` 也接受标准输入。只在这次调用自己创建的空文档中，可以省略 `apply` 的 `base`。返回结果始终包括 `document_id`、`revision` 和 `ok`。以进程退出码识别执行失败，读取结构化错误定位命令。输出路径错误走标准错误。原生文件导出支持新建的无附件 `.fm`、`.igz` 及单实体 `.step`、`.stp`。目前打开已有工程应通过已加载该工程的工作台会话，避免丢失未知字段、资源或附件。
+
+[墙体示例](../examples/model/wall.json)的矩形、拉伸、材质和量测在同一批内完成。它生成带颜色的普通实体组，没有额外附加 IFC 墙类或构件关系。
+
+```json
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op": "rectangle", "as": "w", "name": "外墙", "size": [4000, 200]},
+    {"op": "extrude", "target": {"ref": "w"}, "height": 3000},
+    {"op": "define_material", "name": "砖红", "rgb": [188, 73, 52]},
+    {"op": "paint", "target": {"ref": "w"}, "material": "砖红"},
+    {"op": "measure", "target": {"ref": "w"}},
+    {"op": "inspect", "target": {"ref": "w"}}
+  ]
+}
+```
+
+## 多步会话和授权
+
+| 入口 | 会话与授权 |
+|---|---|
+| Rust 宿主 | 通过 [Document](../rust/formo_core/src/model/document.rs) 的 `execute` 或 `execute_json` 调用。宿主传 `Access`，请求不能赋予自己权限 |
+| `formo stdio` | 每行一个 v1 请求和回复。单进程持有一份原生文档。可附加 `--workbench` 绑定本机已授权的工作台 |
+| `formo mcp` | 标准输入输出 JSON-RPC。通过 `tools/list` 发现 `formo_model` 和显式加载的插件命令。默认只读，启动参数 `--allow-modeling` 放开本机写入。绑定模式还要工作台允许建模 |
+| 工作台 | “建模配方”接受 JSON，省略 `base` 时使用当前显示的版本。保留显式传入的旧版本以检测冲突。工作台服务的会话路由为 `/api/session/{session}/model` 和 `/model-schema` |
+| 绑定现有文档 | 显式启用本机桥，按工作台提供的会话配置运行 `formo mcp --workbench`。仅连接已启用的本机回环地址。建模与保存分开授权，保存排队或执行期间禁止桥写入。凭据只在受信宿主内传递。禁止写到配方、日志和版本库 |
+| Rust 插件 | 由宿主显式载入 WASM，按入口、命令声明和宿主授权共同限制。返回有类型的步骤，全部交给同一个事务执行器 |
+
+工作台原有的 `document_info`、`query_model`、`list_scenes`、`save_document` 保留在工作台的 MCP 服务入口。新增的 `formo_model` 复用同一文档。原生 `formo mcp` 自己公布的工具以 `tools/list` 为准。
+
+1. 先发 `{"version":1,"action":"query"}`。将取得的 `revision` 作为不透明字符串使用。
+2. 用 `validate` 校验同一批步骤，成功时不附逐步结果。需要看结果则用 `preview`。二者都不改文档，临时 `preview:` ID 不能在下次请求中使用。预览成功仍需实际写入权限。
+3. 把当前版本填入 `base`，以 `apply` 提交。批内可通过 `{"ref":"w"}` 指向先前用 `as` 命名的对象。批外使用 `{"id":"…"}`，ID 取自创建结果或 `events[0].changes.created`。名称可修改，不用于唯一定位。
+4. 任一步失败时检查 `error.code`、`error.message` 和可选的从 0 开始的 `error.step`。失败不会发布部分编辑，也不会清空已有重做。遇到 `conflict` 先重新查询并核对意图，再决定是否重试。
+5. 成功提交只产生一个事件和一个历史项。用新的 `base` 分别发 `undo` 或 `redo`，不能混入步骤。工作台桥只允许撤销或重做栈顶属于自己的建模批次，不能越过其他用户操作。原生文档保留最近 200 个历史项。
+
+只读请求可以携带 `base` 检查版本。在工作台一组物体内部编辑时，先退出该上下文再使用顶层接口。批量操作按请求顺序执行，同批内后续查询可以看到尚未提交的变化。客户端只应在成功事件后更新持久对象引用。
+
+## 命令边界
+
+| 步骤 | 输入和结果 |
+|---|---|
+| `rectangle`、`box` | 以 `origin` 为最小角点，按 `size` 新建独立 XY 面或正向实体。原点默认 [0,0,0] |
+| `cylinder` | [圆柱示例](../examples/model/cylinder.json)以底圆心为原点，沿 +Z，半径 `radius`、高度 `height`、分段 `segments`。上下圈保留曲线，侧壁接缝平滑。每个圆柱 3 至 2048 段，每批累计不超过 8192 段 |
+| `extrude` | 只拉伸本批新建的矩形，沿 +Z，保留原对象 ID。任意面推拉继续由现有工作台命令负责 |
+| `translate`、`rename` | 分别指定 `delta` 或 `name`。平移限可编辑、仅含平移变换的叶级对象。保留共享原型和其他实例。锁定状态和当前新建图层由宿主判定 |
+| `define_material`、`paint` | 以唯一名称和 0 至 255 的 RGB 新建材质。使用 `material` 名称给组着色，保留各面的独立用料。不会覆盖已有材质 |
+| `list`、`get`、`materials` | 分页读顶层对象和文档材质，或按 ID 读单个对象。分页参数 `offset`、`limit` 默认 0、50，每页 1 至 100 行，全批累计请求最多 1024 行 |
+| `measure`、`inspect` | 量测返回顶点、边、面数量及世界坐标包围盒。检查返回边界、孤边、非流形、退化、壳数量、绕向和面积。单一闭合正向实体才给体积。允许报告开放几何，不自动修补 |
+| `select_faces` | 通过 `by` 指定方向或极值，如 `top`、`sides`、`max_x`。返回中心、法线、面积、孔数。命中孔洞面的部分三角形会拒绝。结果用于本次定位，面序号未承诺跨拆面、合面持久 |
+| `features` | 平面区数量、拟合圆柱总数和前 32 个候选。实体另给可用的采样厚度估计。拟合结果不用于反写几何或认定精确曲面 |
+| `section` | 单实体内部世界高度 `z` 的截面积、周长和环数。避开端面，按实际分段面计算 |
+| `clearance` | 以 `a`、`b` 选两个对象。返回间距和接触估计。薄重叠可能归入 `contact_or_thin_overlap`，回复给出尺度相关阈值。精确干涉审查还需实体布尔 |
+| `render` | 按需渲染单个对象的 CPU 四视图 PNG，`size` 取 128 至 512，默认 256，每批一幅。仅显示形状。MCP 通过独立图像块返回，结构化字段中的图片字符串置空 |
+| `export_step` | 每批一个单实体，返回 AP214 文本、表示方式、面数和体积。文件以 mm 计量，最大 2 MiB。只交付几何，不携带材质库、图层、历史或 IFC 属性。MCP 不接受服务端文件路径 |
+
+### 两种 STEP 输出
+
+默认 `planar` 保持当前多边形、孔洞和用户分割边。显式 `analytic_cylinder` 要求原始参数仍在，且实际顶点、每条有向边界、绕向与重建的分段圆柱逐一对应。参数过期、拟合圆柱、普通多边形和已改变拓扑的圆柱均返回错误。解析体积和分段体积存在预期差异，`inspect` 始终测量模型中的分段几何。两种输出都检查壳、重建状态、残差和体积。文件写出要求最后一步为 `export_step`。
+
+### 精度和预算
+
+长度输入单位为 `m`、`mm`、`cm`、`in` 或 `ft`，默认 m。结果采用 m、m² 和 m³。模型沿用 f32 存储精度，空间分析在局部坐标用 f64 运算。长度必须大于 0.1 mm，细分圆周还需满足相邻顶点分离条件。绝对坐标上限 10⁹ m。若位移或尺寸在保存精度下消失，返回 `precision` 或 `size`。
+
+请求至多 1 MiB、256 步。单批最多定位 64 次分析对象，双对象和重复查询均计数。局部投影按对象复用，顶点与面角累计工作量上限 131072。工作台只借用有关几何，常规投影限制为 8192 个点、8192 个三角形、单面合计最多 2048 个角。旋转、子组、受管理的开洞或过大输入会明确拒绝。随意放宽限制或将复杂对象替换成包围盒会改变业务结果。
+
+[原生校验与事务测试](../rust/formo_core/tests/model.rs) · [跨入口和文件往返测试](../tests/test_formo_model_api.py) · [完整成本对照](../benchmarks/reuse/agent.py)

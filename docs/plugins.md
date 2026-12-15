@@ -1,7 +1,7 @@
 # Legacy FORMO Python plugin reference
 
-New plugins target the [Rust SDK](../rust/formo_plugin_api/src/lib.rs) and
-the shared [modeling API](../rust/formo_api/src/lib.rs). The
+New plugins target the [Rust SDK](formo-plugin-api.md) and
+the shared [modeling API](formo-api.md). The
 [WASM example](../rust/plugins/wall) illustrates the current command scope.
 This page documents the Python host during migration. Its callbacks,
 monkey patches and dynamic overrides carry no compatibility guarantee.
@@ -469,7 +469,7 @@ Wilson's Windowizer 3 by Bane Andreev, an architect, written with AI help.
   viewport, document data, a child process, and the image in a window of
   its own. The reference for a full panel extension.
 
-## Roadmap
+## Legacy host feature status
 
 - Tool registration — **done** (Extensions menu, this page).
 - Importer / exporter registration.

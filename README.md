@@ -128,8 +128,11 @@ the document), **import STL (with principal-plane or advanced all-surface
   «Corte A-A» was taken), model-anchored dimensions (chains with a stacked
   total, level marks that read the point's height), detail callouts,
   title block, vector PDF export, DXF with one layer per line class.
-- **Extensions** — a plugin system: drop a Python file in the plugins folder
-  and its tools appear in the **Extensions** menu. Reference plugins ship
+- **Rust modeling commands and plugins** — use the [v1 API](docs/formo-api.md)
+  for headless recipes, CLI, MCP and workbench transactions. Start new
+  plugin commands with the [Rust WASM SDK](docs/formo-plugin-api.md).
+- **Legacy desktop extensions** — the Python host still discovers tools
+  in the plugins folder during migration. Reference plugins ship
   with the app: **Model Info** (model statistics), a **Python Console**
   (live scripting over the open document, undo-integrated), **Solid
   Inspector**, and two AI plugins — an in-app **AI Assistant** (chat that
@@ -142,9 +145,9 @@ the document), **import STL (with principal-plane or advanced all-surface
   (`formo --headless --ai-bridge --open Casa.fm`, or for short
   `formo --server Casa.fm`) for automation, and documents can be saved
   as **plain JSON** for clean Git diffs — see
-  [docs/ai-bridge.md](docs/ai-bridge.md). A broken
-  plugin can never prevent FORMO · 方墨 from starting. Plugins are the
-  lowest-friction way to contribute — see [docs/plugins.md](docs/plugins.md).
+  [docs/ai-bridge.md](docs/ai-bridge.md). The [Python reference](docs/plugins.md)
+  documents existing extensions. Its APIs and dynamic overrides have no
+  compatibility guarantee.
 - **Undo/redo** — every edit is a single atomic step (console scripts
   included).
 
@@ -169,7 +172,8 @@ Deliberately minimal — heavy dependencies arrive only when a feature needs the
 
 | Layer | What we use |
 |-------|-------------|
-| UI | **PySide6 6.11** (Qt 6) — the only runtime dependency |
+| UI | **PySide6 6.11** (Qt 6) |
+| Modeling core | The Python host loads the compiled `formo_core` extension. Native Rust hosts link the same crate directly. Building from source requires the Rust toolchain. |
 | 3D rendering | Qt's bundled OpenGL (`QOpenGLShaderProgram` / `QOpenGLBuffer` / VAO), GLSL 3.30 Core |
 | 3D math | `QMatrix4x4` / `QVector3D` (QtGui) — **no NumPy** |
 | Vertex packing | `array` (Python stdlib) |

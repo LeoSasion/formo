@@ -9,7 +9,7 @@
 
 - Run interactive FORMO tests one client at a time. Before launching, close previous test windows and Web tabs and stop stale test servers. Finish and close the current client before switching between Qt, Rust desktop, and Web. Close test instances when finished unless the user asks to keep one open.
 
-- Rust is a required runtime dependency throughout FORMO. Build and package `rust/formo_core` for development, CI, and releases.
+- The Python host requires the compiled `formo_core` extension. Build and install it from `rust/formo_core` for development and CI, and package it with Python-hosted releases. Native hosts link the same crate directly. The Rust toolchain is a build dependency.
 - When a Rust implementation passes geometry, edit-history, and performance checks, replace the superseded algorithm. Keep one production path and add no Python-only fallback or engine switch for the migrated operation.
 - Offer a preference only when users have a meaningful trade-off between behavior and performance. Apply behavior-preserving speedups by default.
 - Keep each verified implementation whose results match and whose elapsed time matches or improves on the previous accepted version.
