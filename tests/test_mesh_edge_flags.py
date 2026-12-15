@@ -38,7 +38,7 @@ def test_inherited_labels_omitted_geometry_seams_and_duplicates(name):
 
 def _edges():
     a, b = (Vertex(QVector3D(x, 0., 0.)) for x in (4., 5.))
-    return [Edge(a, b) for _ in range(97)]
+    return [Edge(a, b) for _ in range(289)]
 
 
 def test_visibility_and_pickability_are_independent_across_edit_stack():

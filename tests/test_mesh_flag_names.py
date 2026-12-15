@@ -6,7 +6,7 @@ from scripts import formo_workbench as wb
 
 
 def _edges():
-    return [Edge(None, None) for _ in range(64)]
+    return [Edge(None, None) for _ in range(256)]
 
 
 def test_surrogates_in_inherited_and_public_layer_names():

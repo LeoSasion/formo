@@ -645,7 +645,9 @@ _FACE_SLOTS = {key: vars(Face)[key] for key in ("attrs", "interior")}
 def _active_face_flags(scene, faces):
     from core.mesh import plain_face_rows
 
-    if (type(faces) is not list or len(faces) < 64
+    # For small edits, collecting and verifying all readers costs more
+    # than looking up the layer as each entity is visited.
+    if (type(faces) is not list or len(faces) < 128
             or {"__getattr__", "children", "owner", "hidden"}.intersection(vars(Face))
             or any(vars(Face).get(k) is not d for k, d in _FACE_SLOTS.items())):
         return None
@@ -662,7 +664,7 @@ def _active_face_flags(scene, faces):
 
 
 def _active_edge_flags(scene, edges, ids):
-    if (type(edges) is not list or len(edges) < 64 or type(ids) is not dict
+    if (type(edges) is not list or len(edges) < 256 or type(ids) is not dict
             or editable_edge is not _EDITABLE_EDGE or uuid4 is not _NEW_ID
             or Edge.__getattribute__ is not object.__getattribute__
             or Edge.__hash__ is not object.__hash__ or Edge.__eq__ is not object.__eq__

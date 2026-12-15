@@ -18,7 +18,7 @@ def _mesh():
     scene._edit_stack = [{"group": owner}]
     scene.edit_group = owner
     vertices = [Vertex(QVector3D(x, y, 0.)) for x, y in ((0., 0.), (1., 0.), (1., 1.))]
-    faces = scene.mesh.faces = [Face(vertices) for _ in range(125)]
+    faces = scene.mesh.faces = [Face(vertices) for _ in range(145)]
     return scene, faces
 
 
