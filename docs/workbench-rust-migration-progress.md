@@ -6,9 +6,11 @@
 
 ## 当前结论
 
-当前代码 `ceca4517` 在 [绘制和开洞时由 Rust 建立范围索引](../benchmarks/results/formo-core-snapshots/planbounds.md)，扩展指纹为 `c25f883c818fa0d5`。64 × 64 建索引并查询节省 41.83%，一个洞和六个洞的完整会话分别节省 5.53% 和 5.75%。最小开洞场景的提交慢 0.3881 毫秒。
+当前代码 `7207b2db` 单独修正了[独立高分段圆柱在拼接时丢失侧壁及平滑标记](../benchmarks/results/formo-core-snapshots/cylinder.md)，扩展指纹为 `8d4daeaac6153390`。768 段在 12 次进程重启验证中均保留 770 个面和 2,304 条边，支持后续拉长、缩短、撤销、重做和重开。修复前后几何不同的用例不计提速。
 
-`14933b8f` 让 [推拉前的轮廓细分](../benchmarks/results/formo-core-snapshots/rimpoints.md)复用 `formo_core` 的空间索引，扩展指纹为 `129488f2df4a4dc4`。512 段圆首次推拉节省 8.59%，推拉和撤销连做八次节省 10.23%。64 段圆首次推拉慢 1.94 毫秒，连续编辑节省 2.13%。另有旧版就会发生的 768 段圆柱拼接丢面，已从性能统计中排除。
+`ceca4517` 在 [绘制和开洞时由 Rust 建立范围索引](../benchmarks/results/formo-core-snapshots/planbounds.md)，扩展指纹为 `c25f883c818fa0d5`。64 × 64 建索引并查询节省 41.83%，一个洞和六个洞的完整会话分别节省 5.53% 和 5.75%。最小开洞场景的提交慢 0.3881 毫秒。
+
+`14933b8f` 让 [推拉前的轮廓细分](../benchmarks/results/formo-core-snapshots/rimpoints.md)复用 `formo_core` 的空间索引，扩展指纹为 `129488f2df4a4dc4`。512 段圆首次推拉节省 8.59%，推拉和撤销连做八次节省 10.23%。64 段圆首次推拉慢 1.94 毫秒，连续编辑节省 2.13%。原版也会复现的 768 段圆柱丢面已从性能统计中排除，见后续[单独修复](../benchmarks/results/formo-core-snapshots/cylinder.md)。
 
 `e2e9ca0e` 在 [formo_core 内串联平面拆边与闭环](../benchmarks/results/formo-core-snapshots/arrangement.md)，扩展指纹为 `d7cc412e09eb83c9`。对起点和采用版各取 24 次中的最快完整样本，64 × 64 求面节省 4.21%，同规模画线、撤销和重做含回复节省 4.19%。第二轮附加角度缓存未采用。
 
