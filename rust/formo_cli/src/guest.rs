@@ -2,7 +2,7 @@
 //! Explicitly loaded, import-free WASM recipe providers. Every invocation
 //! starts with a fresh store. No filesystem, networking or scene callbacks.
 use formo_api::{Action, Failure, Request, MAX_REQUEST_BYTES, VERSION};
-use formo_plugin_api::{Call, CommandSpec, Entry, Manifest, Response, ABI_VERSION};
+use formo_plugin_api::{Call, Capability, CommandSpec, Entry, Manifest, Response, ABI_VERSION};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::Read;
@@ -181,15 +181,19 @@ impl Guest {
         })
     }
 
-    pub fn tools(&self, entry: Entry) -> impl Iterator<Item = Value> + '_ {
-        self.commands(entry).map(|(name, spec)| {
+    pub fn tools(&self, entry: Entry, writable: bool) -> impl Iterator<Item = Value> + '_ {
+        self.commands(entry).map(move |(name, spec)| {
+            let mut actions = vec!["query", "validate", "preview"];
+            if writable && spec.permissions.contains(&Capability::ModelWrite) {
+                actions.push("apply");
+            }
             let mut args = spec.input_schema.clone();
             let defs = args.as_object_mut().and_then(|o| o.remove("$defs"));
             let mut schema = json!({
                 "type": "object", "additionalProperties": false,
                 "required": ["action", "arguments"],
                 "properties": {
-                    "action": {"enum":["query","validate","preview","apply"]},
+                    "action": {"enum":actions},
                     "base": {"type":"string"}, "arguments":args
                 }
             });

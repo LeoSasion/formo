@@ -20,10 +20,14 @@ $guest = 'rust/target/wasm32-unknown-unknown/release/formo_wall.wasm'
 & $cli schema --plugin $guest
 '{"action":"apply","arguments":{"length_mm":4000,"thickness_mm":200,"height_mm":3000}}' |
     & $cli run --plugin $guest --command formo.example.wall --output wall-plugin.fm
-& $cli mcp --plugin $guest --allow-modeling
+'{"action":"query","arguments":{"name":"Wall"}}' |
+    & $cli run --open wall-plugin.fm --plugin $guest --command formo.example.inspect_named
+& $cli mcp --open wall-plugin.fm --plugin $guest --allow-modeling
 ```
 
-最后一条命令启动持续的 MCP 服务。通过 `tools/list` 查看该入口已登记的工具。调用 `formo_model` 查询版本，再以 `base`、`action`、`arguments` 调用 `formo.example.wall`。默认 MCP 只读，允许验证和预览。只有明确要写入时才启用建模。若连接工作台，另加 `--workbench` 并从已授权的本机桥取得会话配置。绑定工作台的 CLI 和 MCP 仍按各自入口校验权限。桌面界面内直接安装和打开插件面板尚未交付。
+第二个插件命令 `formo.example.inspect_named` 只需 `model_read`。它用同一配方查找名称唯一的组、量测和检查几何。无匹配或重名时拒绝选择。即使宿主允许写入，这个命令仍然只读。
+
+最后一条命令以已有快照启动持续的 MCP 服务。通过 `tools/list` 查看该入口已登记的工具。调用 `formo_model` 查询版本，再以 `base`、`action`、`arguments` 调用 `formo.example.wall`。默认 MCP 只读，允许验证和预览。只有明确要写入时才启用建模。若连接工作台，将 `--open wall-plugin.fm` 改为 `--workbench` 并从已授权的本机桥取得会话配置。绑定工作台的 CLI 和 MCP 仍按各自入口校验权限。桌面界面内直接安装和打开插件面板尚未交付。
 
 ## 插件作者的约定
 

@@ -61,8 +61,8 @@ impl Session {
             .failed(error)
     }
 
-    pub fn call(&mut self, name: &str, input: &[u8]) -> Reply {
-        let parsed = if name == "formo_model" {
+    fn plan(&self, name: &str, input: &[u8]) -> Result<Request, Failure> {
+        if name == "formo_model" {
             model::decode(input)
         } else if let Some(guest) = &self.guest {
             serde_json::from_slice(input)
@@ -73,13 +73,23 @@ impl Session {
                 "plugin_command",
                 "No plugin registered this command.",
             ))
-        };
-        let mut request = match parsed {
-            Ok(request) => request,
-            Err(error) => return self.failure(error),
-        };
-        // This convenience applies only to a one-shot CLI command that created
-        // its own empty document. Stateful and live writers always need a base.
+        }
+    }
+
+    pub fn call(&mut self, name: &str, input: &[u8]) -> Reply {
+        self.invoke(name, input).1
+    }
+
+    pub fn invoke(&mut self, name: &str, input: &[u8]) -> (Option<Action>, Reply) {
+        match self.plan(name, input) {
+            Ok(request) => (Some(request.action), self.execute(request)),
+            Err(error) => (None, self.failure(error)),
+        }
+    }
+
+    fn execute(&mut self, mut request: Request) -> Reply {
+        // One-shot local runs read a private snapshot and never overwrite
+        // the input. Stateful and live writers always need an explicit base.
         if let Some(doc) = &mut self.local {
             if self.fresh_run && request.action == Action::Apply && request.base.is_none() {
                 request.base = Some(doc.status().revision);
@@ -105,7 +115,7 @@ impl Session {
             "outputSchema":formo_api::reply_schema()
         })];
         if let Some(guest) = &self.guest {
-            tools.extend(guest.tools(self.entry));
+            tools.extend(guest.tools(self.entry, self.access.write));
         }
         tools
     }

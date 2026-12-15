@@ -10,10 +10,16 @@
 cargo build --locked --manifest-path rust/Cargo.toml -p formo --release
 cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- schema
 cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/wall.json --output wall.fm
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/check-wall.json --open wall.fm
 cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/cylinder.json --output cylinder.step
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- --licenses
 ```
 
-`formo run` 也接受标准输入。只在这次调用自己创建的空文档中，可以省略 `apply` 的 `base`。返回结果始终包括 `document_id`、`revision` 和 `ok`。以进程退出码识别执行失败，读取结构化错误定位命令。输出路径错误走标准错误。原生文件导出支持新建的无附件 `.fm`、`.igz` 及单实体 `.step`、`.stp`。目前打开已有工程应通过已加载该工程的工作台会话，避免丢失未知字段、资源或附件。
+`formo run` 也接受标准输入。单次 `run` 在自己的空文档或 `--open` 私有副本中可以省略 `apply` 的 `base`。返回结果始终包括 `document_id`、`revision` 和 `ok`。以进程退出码识别执行失败，读取结构化错误定位命令。输出路径错误走标准错误。原生文件导出支持新建的无附件 `.fm`、`.igz` 及单实体 `.step`、`.stp`。
+
+`run`、`stdio`、`mcp` 的 `--open` 只接收当前原生编码器生成的规范快照。文件最大 64 MiB，记录顶层独立矩形、长方体、带参数圆柱、平移和纯色材质。读取后重建并逐字节核对，不能无损重现即拒绝。手工改过 JSON 排版、含未知字段、嵌套组、共享定义、纹理、归档或其他一般工作台模型请用 `--workbench` 绑定已打开的工程。两种模式互斥。
+
+重新打开保留对象 ID 和 IFC 命名空间，生成新会话与版本，撤销历史从空栈开始。`--open` 不写回输入。单次运行用 `--output` 指定新路径保存提交结果。只读 `query` 也可对打开的快照导出最后一步返回的 STEP。持久会话的修改留在内存，MCP 参数中不能传入服务端路径。
 
 [墙体示例](../examples/model/wall.json)的矩形、拉伸、材质和量测在同一批内完成。它生成带颜色的普通实体组，没有额外附加 IFC 墙类或构件关系。
 
@@ -48,7 +54,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 
 1. 先发 `{"version":1,"action":"query"}`。将取得的 `revision` 作为不透明字符串使用。
 2. 用 `validate` 校验同一批步骤，成功时不附逐步结果。需要看结果则用 `preview`。二者都不改文档，临时 `preview:` ID 不能在下次请求中使用。预览成功仍需实际写入权限。
-3. 把当前版本填入 `base`，以 `apply` 提交。批内可通过 `{"ref":"w"}` 指向先前用 `as` 命名的对象。批外使用 `{"id":"…"}`，ID 取自创建结果或 `events[0].changes.created`。名称可修改，不用于唯一定位。
+3. 把当前版本填入 `base`，以 `apply` 提交。批内可通过 `{"ref":"w"}` 指向先前用 `as` 命名的对象。批外使用 `{"id":"…"}`，ID 取自创建结果或 `events[0].changes.created`。名称可修改，跨批定位优先保存稳定 ID。
 4. 任一步失败时检查 `error.code`、`error.message` 和可选的从 0 开始的 `error.step`。失败不会发布部分编辑，也不会清空已有重做。遇到 `conflict` 先重新查询并核对意图，再决定是否重试。
 5. 成功提交只产生一个事件和一个历史项。用新的 `base` 分别发 `undo` 或 `redo`，不能混入步骤。工作台桥只允许撤销或重做栈顶属于自己的建模批次，不能越过其他用户操作。原生文档保留最近 200 个历史项。
 
@@ -64,6 +70,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 | `translate`、`rename` | 分别指定 `delta` 或 `name`。平移限可编辑、仅含平移变换的叶级对象。保留共享原型和其他实例。锁定状态和当前新建图层由宿主判定 |
 | `define_material`、`paint` | 以唯一名称和 0 至 255 的 RGB 新建材质。使用 `material` 名称给组着色，保留各面的独立用料。不会覆盖已有材质 |
 | `list`、`get`、`materials` | 分页读顶层对象和文档材质，或按 ID 读单个对象。分页参数 `offset`、`limit` 默认 0、50，每页 1 至 100 行，全批累计请求最多 1024 行 |
+| `find_objects` | [按条件查找](../examples/model/check-wall.json)。`filter` 至少一个精确条件，`name`、`layer`、`material`、`editable` 同时满足。共享分页预算，每批扫描上限 65,536 条顶层对象记录。指定 `as` 要求 `offset` 为 0，所有页面中恰好一项匹配。无匹配返回 `not_found`，重名返回 `ambiguous` 并整批回滚。去掉 `as` 可分页取得候选 ID |
 | `measure`、`inspect` | 量测返回顶点、边、面数量及世界坐标包围盒。检查返回边界、孤边、非流形、退化、壳数量、绕向和面积。单一闭合正向实体才给体积。允许报告开放几何，不自动修补 |
 | `select_faces` | 通过 `by` 指定方向或极值，如 `top`、`sides`、`max_x`。返回中心、法线、面积、孔数。命中孔洞面的部分三角形会拒绝。结果用于本次定位，面序号未承诺跨拆面、合面持久 |
 | `features` | 平面区数量、拟合圆柱总数和前 32 个候选。实体另给可用的采样厚度估计。拟合结果不用于反写几何或认定精确曲面 |

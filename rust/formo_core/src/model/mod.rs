@@ -9,10 +9,12 @@ mod batch;
 pub(crate) mod bridge;
 mod document;
 mod fm;
+mod fm_input;
 mod geometry;
 mod step;
 
 pub use document::Document;
+pub use fm_input::MAX_NATIVE_FILE_BYTES;
 use geometry::Mesh;
 
 use formo_api::{

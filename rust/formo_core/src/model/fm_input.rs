@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Reopen native, attachment-free snapshots. One parser for mesh blocks across
+//! hosts. Metadata below only proposes a model. The complete canonical encoding
+//! must still match before Document::from_fm returns it to any caller.
+use super::{
+    batch::name,
+    fail,
+    geometry::{self, Cylinder, Point},
+    Creation, Mesh, Result,
+};
+use crate::jsondoc::{mesh_blocks, Block};
+use formo_api::{Failure, Material, Object};
+use serde::Deserialize;
+use std::collections::HashSet;
+
+pub const MAX_NATIVE_FILE_BYTES: usize = 64 * 1024 * 1024;
+
+pub(super) fn unsupported() -> Failure {
+    Failure::new(
+        "unsupported_document",
+        "Expected an unchanged native FORMO snapshot. Open general documents in the workbench.",
+    )
+}
+
+pub(super) struct Loaded {
+    pub namespace: String,
+    pub materials: Vec<Material>,
+    pub objects: Vec<Creation>,
+}
+
+#[derive(Deserialize)]
+struct File {
+    scene: Scene,
+}
+
+#[derive(Deserialize)]
+struct Scene {
+    ifc_namespace: String,
+    groups: Vec<Group>,
+    materials: Vec<Paint>,
+    protos: Vec<Proto>,
+}
+
+#[derive(Deserialize)]
+struct Proto {
+    #[serde(rename = "_njb")]
+    block: usize,
+}
+
+#[derive(Deserialize)]
+struct Paint {
+    name: String,
+    color: Point,
+}
+
+#[derive(Deserialize)]
+struct Reference {
+    mat: String,
+}
+
+#[derive(Deserialize)]
+struct Group {
+    uid: String,
+    name: String,
+    xform: [f64; 16],
+    material: Option<Reference>,
+    ext: Option<Extension>,
+    proto: usize,
+}
+
+#[derive(Deserialize)]
+struct Extension {
+    #[serde(rename = "formo.cylinder.v1")]
+    cylinder: Cylinder,
+}
+
+fn identity(text: &str) -> bool {
+    text.len() == 32
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+
+fn primitive(block: &Block, ext: Option<Extension>) -> Result<Mesh> {
+    if let Some(Extension { cylinder: c }) = ext {
+        // Check counts before allocating a tessellation from untrusted metadata.
+        if !(3..=2048).contains(&c.segments) || block.counts.len() != c.segments as usize + 2 {
+            return Err(unsupported());
+        }
+        return Mesh::cylinder(c.radius, c.height, c.segments);
+    }
+    let mut extent = [0_f64; 3];
+    for point in block.pos.as_chunks::<3>().0 {
+        for (i, &v) in point.iter().enumerate() {
+            extent[i] = extent[i].max(v);
+        }
+    }
+    let [x, y, z] = extent;
+    match block.counts.len() {
+        1 => Mesh::rectangle(x, y),
+        6 => Mesh::cuboid(x, y, z),
+        _ => Err(unsupported()),
+    }
+}
+
+pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
+    if bytes.len() > MAX_NATIVE_FILE_BYTES {
+        return fail("limit", "Open files larger than 64 MiB in the workbench.");
+    }
+    let (text, blocks) = mesh_blocks(bytes).map_err(|_| unsupported())?;
+    let File { scene } = serde_json::from_slice(&text).map_err(|_| unsupported())?;
+    if !identity(&scene.ifc_namespace)
+        || scene.groups.len() != blocks.len()
+        || scene.protos.len() != blocks.len()
+    {
+        return Err(unsupported());
+    }
+    let mut palette = HashSet::new();
+    let mut materials = Vec::with_capacity(scene.materials.len());
+    for paint in scene.materials {
+        let key = name(paint.name)?;
+        if !palette.insert(key.clone()) {
+            return Err(unsupported());
+        }
+        // export_fm equality also checks the unrounded channel values.
+        materials.push(Material {
+            name: key,
+            rgb: Some(paint.color.map(|v| (v * 255.).round() as u8)),
+        });
+    }
+    let mut objects = Vec::with_capacity(scene.groups.len());
+    for (index, ((group, proto), block)) in scene
+        .groups
+        .into_iter()
+        .zip(scene.protos)
+        .zip(blocks)
+        .enumerate()
+    {
+        if !identity(&group.uid)
+            || group.uid == scene.ifc_namespace
+            || group.proto != index
+            || proto.block != index
+        {
+            return Err(unsupported());
+        }
+        let material = group.material.map(|r| r.mat);
+        if material.as_ref().is_some_and(|key| !palette.contains(key)) {
+            return Err(unsupported());
+        }
+        let x = group.xform;
+        let translation = geometry::point([x[12], x[13], x[14]])?;
+        let mesh = primitive(&block, group.ext)?;
+        geometry::placed(mesh.local(), translation)?;
+        objects.push(Creation {
+            object: Object {
+                id: group.uid,
+                name: name(group.name)?,
+                layer: None,
+                material,
+                translation: Some(translation),
+                editable: true,
+            },
+            mesh,
+        });
+    }
+    Ok(Loaded {
+        namespace: scene.ifc_namespace,
+        materials,
+        objects,
+    })
+}

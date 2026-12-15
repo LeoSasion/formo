@@ -77,7 +77,7 @@ impl Request {
 pub enum Target {
     /// Stable, document-local group identifier.
     Id { id: String },
-    /// An earlier creation in this recipe, named with "as".
+    /// An earlier creation or unique lookup in this recipe, named with "as".
     Ref {
         #[serde(rename = "ref")]
         alias: String,
@@ -234,6 +234,18 @@ pub enum Step {
         #[schemars(range(min = 128, max = 512))]
         size: usize,
     },
+    /// Return matches in document order. With "as", require exactly one
+    /// match across all pages and bind its stable ID for subsequent steps.
+    FindObjects {
+        filter: ObjectFilter,
+        #[serde(rename = "as", default)]
+        alias: Option<String>,
+        #[serde(default)]
+        offset: usize,
+        #[serde(default = "page_size")]
+        #[schemars(range(min = 1, max = 100))]
+        limit: usize,
+    },
     List {
         #[serde(default)]
         offset: usize,
@@ -256,6 +268,7 @@ impl Step {
             self,
             Self::Get { .. }
                 | Self::List { .. }
+                | Self::FindObjects { .. }
                 | Self::Measure { .. }
                 | Self::Materials { .. }
                 | Self::Inspect { .. }
@@ -267,6 +280,21 @@ impl Step {
                 | Self::ExportStep { .. }
         )
     }
+}
+
+/// Exact metadata on top-level groups. All supplied predicates must match.
+/// No substring, case folding, or implied selection of a similarly named item.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectFilter {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editable: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]

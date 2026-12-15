@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::geometry::{placed, point, translate, Point};
 use super::{fail, Creation, Edit, Host, Mesh, Patch, Result};
-use formo_api::{Failure, Material, Measurement, Object, Outcome, Step, Target, MAX_PAGE};
+use formo_api::{
+    Failure, Material, Measurement, Object, ObjectFilter, Outcome, Step, Target, MAX_PAGE,
+};
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -15,12 +17,13 @@ pub(super) struct Batch<'a, H> {
     patch: Patch,
     measurements: HashMap<String, Measurement>,
     page_budget: usize,
+    scan_budget: usize,
     segments_left: u32,
     exported: bool,
     analysis: super::analysis::Cache,
 }
 
-fn name(value: String) -> Result<String> {
+pub(super) fn name(value: String) -> Result<String> {
     if value.trim().is_empty() || value.chars().count() > 120 || value.chars().any(char::is_control)
     {
         return fail(
@@ -56,6 +59,7 @@ impl<'a, H: Host> Batch<'a, H> {
             patch: Patch::default(),
             measurements: HashMap::new(),
             page_budget: 1024,
+            scan_budget: 65536,
             segments_left: 8192,
             exported: false,
             analysis: Default::default(),
@@ -77,7 +81,7 @@ impl<'a, H: Host> Batch<'a, H> {
             Target::Ref { alias } => self.aliases.get(&alias).cloned().ok_or_else(|| {
                 Failure::new(
                     "unknown_ref",
-                    "Reference must name an earlier creation in this recipe.",
+                    "Reference must name an earlier creation or unique lookup in this recipe.",
                 )
             }),
         }
@@ -145,6 +149,98 @@ impl<'a, H: Host> Batch<'a, H> {
         Outcome::Object { object: after }
     }
 
+    fn bind(&mut self, alias: String, id: &str) -> Result<()> {
+        if self.aliases.insert(name(alias)?, id.to_owned()).is_some() {
+            return fail(
+                "duplicate_ref",
+                "Each alias must be unique within the recipe.",
+            );
+        }
+        Ok(())
+    }
+
+    /// Search only object metadata, retaining at most one page. Always count
+    /// matches outside the requested page before binding a stable reference.
+    fn find(
+        &mut self,
+        filter: ObjectFilter,
+        alias: Option<String>,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Outcome> {
+        self.page(offset, limit)?;
+        if (filter.name.is_none()
+            && filter.layer.is_none()
+            && filter.material.is_none()
+            && filter.editable.is_none())
+            || (alias.is_some() && offset != 0)
+        {
+            return fail(
+                "invalid_filter",
+                "Provide a search condition. A unique alias requires offset zero.",
+            );
+        }
+        let edited: HashMap<_, _> = self
+            .patch
+            .edited
+            .iter()
+            .map(|e| (e.after.id.as_str(), &e.after))
+            .collect();
+        let mut items = Vec::new();
+        let mut total = 0;
+        let mut visit = |item: &Object| {
+            if filter.name.as_ref().is_some_and(|x| x != &item.name)
+                || filter
+                    .layer
+                    .as_ref()
+                    .is_some_and(|x| Some(x) != item.layer.as_ref())
+                || filter
+                    .material
+                    .as_ref()
+                    .is_some_and(|x| Some(x) != item.material.as_ref())
+                || filter.editable.is_some_and(|x| x != item.editable)
+            {
+                return;
+            }
+            if total >= offset && items.len() < limit {
+                items.push(item.clone());
+            }
+            total += 1;
+        };
+        let mut cursor = 0;
+        loop {
+            let (count, records) = self.host.objects(cursor, MAX_PAGE)?;
+            if count.saturating_add(self.patch.created.len()) > self.scan_budget {
+                return fail("limit", "Search at most 65536 group records per recipe.");
+            }
+            if cursor > count || records.len() != (count - cursor).min(MAX_PAGE) {
+                return fail("document", "The host returned an incomplete group page.");
+            }
+            for record in &records {
+                visit(edited.get(record.id.as_str()).copied().unwrap_or(record));
+            }
+            cursor += records.len();
+            if cursor == count {
+                self.scan_budget -= count + self.patch.created.len();
+                break;
+            }
+        }
+        for c in &self.patch.created {
+            visit(&c.object);
+        }
+        if let Some(alias) = alias {
+            match total {
+                0 => return fail("not_found", "No group matches the filter."),
+                1 => self.bind(alias, &items[0].id)?,
+                _ => return fail(
+                    "ambiguous",
+                    "Multiple groups match. Query candidates without an alias and choose an ID.",
+                ),
+            }
+        }
+        Ok(Outcome::Objects { total, items })
+    }
+
     fn create(
         &mut self,
         alias: Option<String>,
@@ -162,13 +258,7 @@ impl<'a, H: Host> Batch<'a, H> {
             Uuid::new_v4().simple().to_string()
         };
         if let Some(alias) = alias {
-            let key = name(alias)?;
-            if self.aliases.insert(key, id.clone()).is_some() {
-                return fail(
-                    "duplicate_ref",
-                    "Each creation alias must be unique within the recipe.",
-                );
-            }
+            self.bind(alias, &id)?;
         }
         let translation = point(origin.map(|x| x * self.scale))?;
         placed(mesh.local(), translation)?;
@@ -374,6 +464,12 @@ impl<'a, H: Host> Batch<'a, H> {
                 self.analysis.reserve_render(size)?;
                 self.locate(target)?.render(size)
             }
+            Step::FindObjects {
+                filter,
+                alias,
+                offset,
+                limit,
+            } => self.find(filter, alias, offset, limit),
             Step::List { offset, limit } => {
                 self.page(offset, limit)?;
                 let (count, mut rows) = self.host.objects(offset, limit)?;

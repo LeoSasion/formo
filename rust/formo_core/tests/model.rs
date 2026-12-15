@@ -393,3 +393,229 @@ fn step_export_rejects_open_geometry_and_does_not_guess_curves() {
     assert!(q.ok, "{:?}", q.error);
     assert_eq!(json!(q.results)[1]["faces"], 6);
 }
+
+// Standalone documents are deliberately limited to our canonical, complete
+// snapshots. Preserve identities while rejecting revisions from other sessions.
+#[test]
+fn native_files_reopen_with_stable_objects_and_a_fresh_revision_scope() {
+    let mut doc = Document::default();
+    let empty = doc.export_fm();
+    assert_eq!(Document::from_fm(&empty).unwrap().export_fm(), empty);
+    let made = run(&mut doc, "apply", recipe());
+    let id = &made.events[0].changes.created[0];
+    let extra = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"rectangle","size":[4200,200],"name":"底面"},
+            {"op":"cylinder","radius":350,"height":3100,"segments":768,"origin":[-150,20,100]},
+            {"op":"cylinder","radius":130,"height":550,"segments":3},
+            {"op":"cylinder","radius":250,"height":400,"segments":2048}
+        ]),
+    );
+    assert!(extra.ok);
+    let start = doc.status();
+    let bytes = doc.export_fm();
+    let mut reopened = Document::from_fm(&bytes).unwrap();
+    assert_ne!(reopened.status().document_id, start.document_id);
+    assert_eq!(reopened.export_fm(), bytes);
+    let previous = json!({"version":1,"action":"apply","base":start.revision,
+        "steps":[{"op":"rename","target":{"id":id},"name":"stale"}]});
+    let conflict = reopened.execute_json(Access::OWNER, previous.to_string().as_bytes());
+    assert_eq!(conflict.error.unwrap().code, "conflict");
+    assert_eq!(
+        run(&mut reopened, "undo", json!([])).error.unwrap().code,
+        "history"
+    );
+    let lookup = json!([
+        {"op":"get","target":{"id":id}},
+        {"op":"measure","target":{"id":id}},
+        {"op":"materials"},
+        {"op":"list"},
+        {"op":"export_step","target":{"id":extra.events[0].changes.created[1]},"representation":"analytic_cylinder"}
+    ]);
+    let a = run(&mut doc, "query", lookup.clone());
+    let b = run(&mut reopened, "query", lookup);
+    assert!(a.ok && b.ok);
+    assert_eq!(a.results, b.results);
+    assert!(
+        run(
+            &mut reopened,
+            "apply",
+            json!([
+                {"op":"translate","target":{"id":id},"delta":[125,0,0]},
+                {"op":"rename","target":{"id":id},"name":"墙二"}
+            ])
+        )
+        .ok
+    );
+    let changed = reopened.export_fm();
+    assert_ne!(changed, bytes);
+    assert!(run(&mut reopened, "undo", json!([])).ok);
+    assert_eq!(reopened.export_fm(), bytes);
+    assert!(run(&mut reopened, "redo", json!([])).ok);
+    assert_eq!(reopened.export_fm(), changed);
+    assert_eq!(Document::from_fm(&changed).unwrap().export_fm(), changed);
+}
+
+#[test]
+fn native_read_refuses_to_guess_or_drop_file_data() {
+    let mut doc = Document::default();
+    assert!(run(&mut doc, "apply", recipe()).ok);
+    assert!(
+        run(
+            &mut doc,
+            "apply",
+            json!([
+                {"op":"cylinder","radius":300,"height":1000,"segments":12}
+            ])
+        )
+        .ok
+    );
+    let bytes = doc.export_fm();
+    for data in [
+        &bytes[..bytes.len() - 1],
+        b"PK\x03\x04".as_slice(),
+        b"{}".as_slice(),
+        b"",
+    ] {
+        assert!(Document::from_fm(data).is_err());
+    }
+    let base: Value = serde_json::from_slice(&bytes).unwrap();
+    // serde_json's field order is also the order in native v1 snapshots.
+    assert_eq!(serde_json::to_vec(&base).unwrap(), bytes);
+    let reject = |edit: fn(&mut Value)| {
+        let mut tree = base.clone();
+        edit(&mut tree["scene"]);
+        assert!(Document::from_fm(&serde_json::to_vec(&tree).unwrap()).is_err());
+    };
+    reject(|s| s["user_data"] = json!({"keep":true}));
+    reject(|s| s["groups"][1]["uid"] = s["groups"][0]["uid"].clone());
+    reject(|s| s["groups"][0]["uid"] = json!("bad"));
+    reject(|s| s["groups"][1]["proto"] = json!(0));
+    reject(|s| s["groups"][0]["xform"][1] = json!(0.25));
+    reject(|s| s["groups"][0]["material"]["mat"] = json!("missing"));
+    reject(|s| s["materials"][0]["color"][0] = json!(0.123456789));
+    reject(|s| s["groups"][1]["ext"]["formo.cylinder.v1"]["segments"] = json!(2048));
+    reject(|s| s["groups"][1]["ext"]["formo.cylinder.v1"]["radius"] = json!(0.5));
+    reject(|s| {
+        s["protos"][0]["faces"][0]["vertices"]
+            .as_array_mut()
+            .unwrap()
+            .reverse()
+    });
+    reject(|s| s["protos"][0]["faces"][0]["material"] = json!({"mat":"砖"}));
+    reject(|s| s["protos"][1]["edges"][0]["curve"] = json!(999));
+    reject(|s| s["protos"][1]["edges"][2]["soft"] = json!(false));
+}
+
+#[test]
+fn find_objects_only_binds_unambiguous_ids_in_the_pending_state() {
+    let mut doc = Document::default();
+    let made = run(&mut doc, "apply", recipe());
+    let original = &made.events[0].changes.created[0];
+    let saved = doc.export_fm();
+    let pending = json!([
+        {"op":"find_objects","filter":{"material":"砂岩","editable":true},"as":"one"},
+        {"op":"rename","target":{"ref":"one"},"name":"北墙"},
+        {"op":"box","name":"北墙","size":[300,400,500]},
+        {"op":"find_objects","filter":{"name":"北墙"},"limit":1,"offset":1},
+        {"op":"find_objects","filter":{"name":"北墙","material":"砂岩"},"as":"same"},
+        {"op":"translate","target":{"ref":"same"},"delta":[1000,0,0]},
+        {"op":"measure","target":{"ref":"one"}}
+    ]);
+    let preview = run(&mut doc, "preview", pending.clone());
+    assert!(preview.ok, "{:?}", preview.error);
+    let rows = json!(preview.results);
+    assert_eq!(rows[0]["items"][0]["id"], *original);
+    assert_eq!(rows[3]["total"], 2);
+    assert_eq!(rows[3]["items"][0]["id"], "preview:0");
+    assert_eq!(rows[4]["items"][0]["id"], *original);
+    assert_eq!(rows[6]["geometry"]["bounds"][0][0], 1.5);
+    assert_eq!(doc.export_fm(), saved);
+    let mut mistake = pending.clone();
+    mistake[4]["filter"] = json!({"name":"北墙"});
+    mistake[4]["limit"] = json!(1);
+    let error = run(&mut doc, "apply", mistake).error.unwrap();
+    assert_eq!(error.code, "ambiguous");
+    assert_eq!(error.step, Some(4));
+    assert_eq!(doc.export_fm(), saved);
+    let changed = run(&mut doc, "apply", pending);
+    assert!(changed.ok);
+    let delta = &changed.events[0].changes;
+    assert_eq!(delta.updated, std::slice::from_ref(original));
+    assert_eq!(delta.created.len(), 1);
+    let find = json!([{"op":"find_objects","filter":{"name":"北墙"}}]);
+    let listed = run(&mut doc, "query", find.clone());
+    assert_eq!(json!(listed.results)[0]["total"], 2);
+    let edited = doc.export_fm();
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), saved);
+    for (step, code) in [
+        (json!({"op":"find_objects","filter":{} }), "invalid_filter"),
+        (
+            json!({"op":"find_objects","filter":{"name":" 北墙"},"as":"m"}),
+            "not_found",
+        ),
+        (
+            json!({"op":"find_objects","filter":{"material":"砂岩"},"as":"m","offset":1}),
+            "invalid_filter",
+        ),
+        (
+            json!({"op":"find_objects","filter":{"name":"x","regex":true}}),
+            "invalid_request",
+        ),
+    ] {
+        assert_eq!(
+            run(&mut doc, "query", json!([step])).error.unwrap().code,
+            code
+        );
+    }
+    let duplicate = json!([
+        {"op":"find_objects","filter":{"material":"砂岩"},"as":"m"},
+        {"op":"rectangle","size":[20,25],"as":"m"}
+    ]);
+    assert_eq!(
+        run(&mut doc, "apply", duplicate).error.unwrap().code,
+        "duplicate_ref"
+    );
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    assert_eq!(doc.export_fm(), edited);
+    let mut copy = Document::from_fm(&edited).unwrap();
+    assert_eq!(run(&mut copy, "query", find).results, listed.results);
+}
+
+#[test]
+fn search_never_confuses_page_end_with_a_unique_hit() {
+    let mut doc = Document::default();
+    let objects: Vec<Value> = (0..256)
+        .map(|i| json!({"op":"box","name":if i==0||i==255{"A"}else{"B"},"size":[300,200,100]}))
+        .collect();
+    let made = run(&mut doc, "apply", Value::Array(objects));
+    assert!(made.ok);
+    let ids = &made.events[0].changes.created;
+    let listed = run(
+        &mut doc,
+        "query",
+        json!([
+            {"op":"find_objects","filter":{"name":"A"},"offset":1,"limit":1},
+            {"op":"find_objects","filter":{"editable":false}},
+            {"op":"find_objects","filter":{"name":"B"},"offset":500}
+        ]),
+    );
+    assert!(listed.ok);
+    let rows = json!(listed.results);
+    assert_eq!(rows[0]["total"], 2);
+    assert_eq!(rows[0]["items"][0]["id"], ids[255]);
+    assert_eq!(rows[1]["total"], 0);
+    assert_eq!(rows[2]["total"], 254);
+    assert_eq!(rows[2]["items"], json!([]));
+    let rejected = run(
+        &mut doc,
+        "query",
+        json!([
+            {"op":"find_objects","filter":{"name":"A"},"limit":1,"as":"a"}
+        ]),
+    );
+    assert_eq!(rejected.error.unwrap().code, "ambiguous");
+}

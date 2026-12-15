@@ -3,7 +3,7 @@ mod guest;
 mod session;
 
 use formo_api::{Failure, Outcome, MAX_REQUEST_BYTES};
-use formo_core::model::{Access, Document};
+use formo_core::model::{Access, Document, MAX_NATIVE_FILE_BYTES};
 use formo_plugin_api::Entry;
 use guest::Guest;
 use serde_json::{json, Value};
@@ -13,15 +13,33 @@ use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const HELP: &str = "formo run [recipe.json|-] [--output new.fm|new.step] [--workbench]
-formo stdio [--workbench]                  one model request per line
-formo mcp [--allow-modeling] [--workbench]  JSON-RPC over stdio, read-only by default
+const HELP: &str = "formo run [recipe.json|-] [--output new.fm|new.step] [--open input.fm | --workbench]
+formo stdio [--open input.fm | --workbench]                  one model request per line
+formo mcp [--allow-modeling] [--open input.fm | --workbench]  JSON-RPC over stdio, read-only by default
 formo schema                               list typed model commands
 formo --licenses                           display bundled license notices
 Add --plugin path.wasm to load one Rust plugin, and --command id.name to run it.
 A new .step or .stp file requires a final export_step operation.
+--open reads native FORMO snapshots only. It never overwrites the input.
 The default document is new and in memory. Use --workbench for the explicitly
 enabled local workbench connection. No Python runtime is needed for local files.";
+
+fn read_snapshot(path: &Path) -> Result<Document, &'static str> {
+    let file = File::open(path).map_err(|_| "Cannot open the document.")?;
+    let meta = file
+        .metadata()
+        .map_err(|_| "Cannot inspect the document.")?;
+    if !meta.is_file() || meta.len() > MAX_NATIVE_FILE_BYTES as u64 {
+        return Err("Use a native FORMO file up to 64 MiB.");
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(MAX_NATIVE_FILE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Cannot read the document.")?;
+    Document::from_fm(&bytes).map_err(|_| {
+        "Unsupported or damaged native snapshot. Open general documents in the workbench."
+    })
+}
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<(), &'static str> {
     let mut file = OpenOptions::new()
@@ -88,6 +106,7 @@ fn run() -> Result<bool, &'static str> {
     }
     let rpc = mode == "mcp";
     let mut input = None;
+    let mut open = None;
     let mut output = None;
     let mut plugin = None;
     let mut command = None;
@@ -97,6 +116,9 @@ fn run() -> Result<bool, &'static str> {
         match arg.as_str() {
             "--workbench" if mode != "schema" => remote = true,
             "--allow-modeling" if rpc => edit = true,
+            "--open" if open.is_none() && mode != "schema" => {
+                open = Some(PathBuf::from(args.next().ok_or("Missing input document.")?))
+            }
             "--plugin" if plugin.is_none() => {
                 plugin = Some(PathBuf::from(args.next().ok_or("Missing plugin file.")?))
             }
@@ -112,6 +134,9 @@ fn run() -> Result<bool, &'static str> {
             _ => return Err("Unsupported argument. See formo --help."),
         }
     }
+    if remote && open.is_some() {
+        return Err("Choose one document source.");
+    }
     if output.is_some() && remote {
         return Err("Use workbench save for live documents.");
     }
@@ -124,7 +149,11 @@ fn run() -> Result<bool, &'static str> {
         guest,
         entry: if rpc { Entry::Mcp } else { Entry::Cli },
         fresh_run: mode == "run" && !remote,
-        local: (!remote).then(Document::default),
+        local: match open.as_deref() {
+            Some(path) => Some(read_snapshot(path)?),
+            None if remote => None,
+            None => Some(Document::default()),
+        },
         access: if edit { Access::OWNER } else { Access::READ },
     };
     match mode.as_str() {
@@ -139,22 +168,26 @@ fn run() -> Result<bool, &'static str> {
                 .take((MAX_REQUEST_BYTES + 1) as u64)
                 .read_to_end(&mut bytes)
                 .map_err(|_| "Cannot read recipe.")?;
-            let reply = if bytes.len() > MAX_REQUEST_BYTES {
-                session.failure(Failure::new("limit", "Recipe exceeds 1 MiB."))
+            let (action, reply) = if bytes.len() > MAX_REQUEST_BYTES {
+                (
+                    None,
+                    session.failure(Failure::new("limit", "Recipe exceeds 1 MiB.")),
+                )
             } else {
-                session.call(command.as_deref().unwrap_or("formo_model"), &bytes)
+                session.invoke(command.as_deref().unwrap_or("formo_model"), &bytes)
             };
+            let read_only_export = open.is_some() && action == Some(formo_api::Action::Query);
             if reply.ok {
                 if let Some(path) = output.as_deref() {
-                    if reply.events.is_empty() {
-                        return Err("Only an applied batch produces a file.");
-                    }
                     let ext = path
                         .extension()
                         .and_then(|s| s.to_str())
                         .unwrap_or("")
                         .to_ascii_lowercase();
                     match ext.as_str() {
+                        "fm" | "igz" if reply.events.is_empty() => {
+                            return Err("Only an applied batch produces a document.");
+                        }
                         "fm" | "igz" => write_new(
                             path,
                             &session
@@ -164,6 +197,9 @@ fn run() -> Result<bool, &'static str> {
                                 .export_fm(),
                         )?,
                         "step" | "stp" => {
+                            if reply.events.is_empty() && !read_only_export {
+                                return Err("Use an applied batch or a query on an open document.");
+                            }
                             let Some(Outcome::StepFile { text, .. }) = reply.results.last() else {
                                 return Err(
                                     "End the recipe with export_step to write a STEP file.",

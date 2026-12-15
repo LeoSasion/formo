@@ -10,6 +10,8 @@ const HISTORY_LIMIT: usize = 200;
 
 pub struct Document {
     ctx: Context,
+    // Files retain their IFC identity. Each open gets a fresh revision scope.
+    ifc_namespace: String,
     objects: Vec<Creation>,
     index: HashMap<String, usize>,
     materials: Vec<Material>,
@@ -19,9 +21,11 @@ pub struct Document {
 
 impl Default for Document {
     fn default() -> Self {
+        let id = Uuid::new_v4().simple().to_string();
         Self {
+            ifc_namespace: id.clone(),
             ctx: Context {
-                document_id: Uuid::new_v4().simple().to_string(),
+                document_id: id,
                 generation: 0,
                 active_layer: None,
                 can_draw: true,
@@ -80,10 +84,32 @@ impl Document {
         self.ctx.generation += 1;
     }
 
-    /// New, attachment-free documents use FORMO's existing plain IGZ format.
-    /// Never use this export to rewrite an imported file with unknown fields.
+    /// Read the exact subset produced by this native host. A general FORMO
+    /// file must be opened through the workbench so no data is lost.
+    pub fn from_fm(bytes: &[u8]) -> Result<Self> {
+        let scene = super::fm_input::read(bytes)?;
+        let mut doc = Self {
+            ifc_namespace: scene.namespace,
+            materials: scene.materials,
+            objects: scene.objects,
+            ..Self::default()
+        };
+        for (i, item) in doc.objects.iter().enumerate() {
+            if doc.index.insert(item.object.id.clone(), i).is_some() {
+                return fail("duplicate_id", "The document has duplicate object IDs.");
+            }
+        }
+        // This proof covers the entire input, including the ordered oriented
+        // rings, flags, colors, curve IDs and any fields this version ignores.
+        if doc.export_fm() != bytes {
+            return Err(super::fm_input::unsupported());
+        }
+        Ok(doc)
+    }
+
+    /// Native documents use FORMO's existing attachment-free IGZ format.
     pub fn export_fm(&self) -> Vec<u8> {
-        super::fm::encode(&self.ctx.document_id, &self.objects, &self.materials)
+        super::fm::encode(&self.ifc_namespace, &self.objects, &self.materials)
     }
 }
 

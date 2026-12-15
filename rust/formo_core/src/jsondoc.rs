@@ -14,6 +14,7 @@
 //! [`Bail`]: the caller reads the whole document the old way, so a document
 //! never opens differently (or fails differently) because of this file.
 
+#[cfg(feature = "python")]
 use rayon::prelude::*;
 use std::collections::HashMap;
 
@@ -591,10 +592,13 @@ pub fn mesh_blocks(d: &[u8]) -> R<(Vec<u8>, Vec<Block>)> {
     if ws(d, i + 1) != d.len() {
         return Err(Bail);
     }
-    let blocks = w
-        .spans
-        .par_iter()
-        .map(|sp| {
+    // The standalone host links this same reader without the Python host's
+    // parallel scheduler. Both paths return blocks in file order.
+    #[cfg(feature = "python")]
+    let spans = w.spans.par_iter();
+    #[cfg(not(feature = "python"))]
+    let spans = w.spans.iter();
+    let blocks = spans.map(|sp| {
             let mut b = Block::default();
             if let Some((s, _)) = sp.edges {
                 let mut names = HashMap::new();

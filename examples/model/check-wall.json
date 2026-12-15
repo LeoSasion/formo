@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "action": "query",
+  "steps": [
+    {"op": "find_objects", "as": "wall", "filter": {"name": "外墙", "material": "砖红"}, "limit": 1},
+    {"op": "measure", "target": {"ref": "wall"}},
+    {"op": "inspect", "target": {"ref": "wall"}},
+    {"op": "select_faces", "target": {"ref": "wall"}, "by": "top"}
+  ]
+}

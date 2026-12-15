@@ -34,7 +34,6 @@ mod section_fill;
 mod hlr_spans;
 mod instances;
 mod intersect;
-mod jsondoc;
 mod shell;
 mod ifc;
 mod solid_edges;

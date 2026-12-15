@@ -569,3 +569,178 @@ def test_cli_mcp_and_workbench_share_analytic_step_without_replacing_polygonal_m
                 assert "CYLINDRICAL_SURFACE(" not in f["text"] and f["volume_m3"] < 2 * 3.141592653589793
     finally:
         restored.close()
+
+
+def test_native_files_are_private_snapshots_for_cli_mcp_and_guests(tmp_path):
+    cli, guest = binaries()
+    first, second = tmp_path / "原始.fm", tmp_path / "工作稿.igz"
+    made = execute_cli([cli, "run", "--output", first], recipe("apply", WALL + COLOR + [_cylinder()]))
+    source = first.read_bytes()
+    wall, cylinder = made["events"][0]["changes"]["created"]
+    query = recipe("query", [{"op": "list"}, {"op": "materials"}, {"op": "inspect", "target": {"id": cylinder}}])
+    request = [cli, "run", "--open", first]
+    info = execute_cli(request, query)
+    assert info["document_id"] != made["document_id"]
+    assert info["results"][0]["items"][0]["material"] == "砖红"
+    assert info["results"][0]["items"][1]["id"] == cylinder
+    assert info["results"][2]["topology"]["watertight"]
+    edited = execute_cli(request + ["--output", second], recipe("apply", [
+        {"op": "translate", "target": {"id": wall}, "delta": [3000, 0, 0]},
+        {"op": "rename", "target": {"id": wall}, "name": "东墙"}]))
+    assert edited["events"][0]["changes"]["updated"] == [wall]
+    assert first.read_bytes() == source
+    assert json.loads(source)["scene"]["ifc_namespace"] == json.loads(second.read_bytes())["scene"]["ifc_namespace"]
+    target = tmp_path / "cylinder.step"
+    out = execute_cli(request + ["--output", target],
+                      recipe("query", [_step({"id": cylinder}, "analytic_cylinder")]))
+    assert target.read_bytes() == out["results"][0]["text"].encode()
+    assert out["results"][0]["faces"] == 3
+    denied = tmp_path / "preview.step"
+    bad = subprocess.run(request + ["--output", denied],
+                         input=json.dumps(recipe("preview", [_step({"id": cylinder})])).encode(),
+                         capture_output=True, timeout=30)
+    assert bad.returncode != 0 and not denied.exists()
+    bad = subprocess.run(request + ["--output", first], input=json.dumps(recipe("apply", WALL)).encode(),
+                         capture_output=True, timeout=30)
+    assert bad.returncode != 0 and first.read_bytes() == source
+    for args in (["--workbench", "--open", first], ["--open", first, "--open", second]):
+        assert subprocess.run([cli, "run", *args], input=b"{}", capture_output=True, timeout=30).returncode != 0
+    bad_path = tmp_path / "extra.fm"
+    extended = json.loads(source)
+    extended["scene"]["unknown"] = {"preserve": True}
+    bad_path.write_text(json.dumps(extended), encoding="utf8")
+    assert subprocess.run([cli, "stdio", "--open", bad_path], input=b"", capture_output=True,
+                          timeout=30).returncode != 0
+    with subprocess.Popen([cli, "mcp", "--open", first, "--plugin", guest, "--allow-modeling"],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        def send(command, body):
+            msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"name": command, "arguments": body}}
+            proc.stdin.write(json.dumps(msg).encode() + b"\n")
+            proc.stdin.flush()
+            return json.loads(proc.stdout.readline())["result"]["structuredContent"]
+        try:
+            current = send("formo_model", query)
+            assert current["results"] == info["results"]
+            stale = send("formo_model", recipe("apply", WALL, info["revision"]))
+            assert stale["error"]["code"] == "conflict"
+            added = send("formo.example.wall", {"action": "apply", "base": current["revision"], "arguments": GUEST})
+            assert len(added["events"][0]["changes"]["created"]) == 1
+            assert send("formo_model", query)["results"][0]["total"] == 3
+            assert send("formo_model", recipe("undo", base=added["revision"]))["ok"]
+            assert send("formo_model", query)["results"] == info["results"]
+        finally:
+            proc.stdin.close()
+            assert proc.wait(10) == 0
+    assert first.read_bytes() == source
+    doc = Document(second)
+    try:
+        assert [g.uid for g in doc.scene.groups] == [wall, cylinder]
+        assert doc.scene.groups[0].name == "东墙"
+        assert doc.scene.groups[0].xform.data()[12] == 3
+        assert doc.scene.groups[0].material["mat"] == "砖红"
+        _check_cylinder(doc.scene.groups[1], 768)
+    finally:
+        doc.close()
+
+
+def test_unique_selection_observes_live_edits_layers_and_protected_groups(document):
+    s = document.scene
+    s.layers.append(layers.Layer("外墙"))
+    s.active_layer = "外墙"
+    assert apply(document, WALL + COLOR)["ok"]
+    a, = s.groups
+    s.active_layer = layers.DEFAULT_LAYER
+    assert apply(document, WALL)["ok"]
+    b = s.groups[1]
+    before = document.revision
+    find = {"op": "find_objects", "filter": {"name": "Wall"}, "limit": 1}
+    # A page with one row cannot prove that the underlying match is unique.
+    r = apply(document, [find], action="query", access=False)["results"][0]
+    assert r["total"] == 2 and [o["id"] for o in r["items"]] == [a.uid]
+    target = {"ref": "match"}
+    bad = apply(document, [{"op": "define_material", "name": "未提交", "rgb": [1, 2, 3]},
+                           dict(find, **{"as": "match"}), {"op": "rename", "target": target, "name": "错"}])
+    assert bad["error"]["code"] == "ambiguous" and bad["error"]["step"] == 1
+    assert not bad["events"] and "未提交" not in s.materials
+    assert document.revision == before and a.name == b.name == "Wall"
+    unique = dict(find, filter={"layer": "外墙", "material": "砖红"}, **{"as": "match"})
+    action = [unique, {"op": "rename", "target": target, "name": "北侧"},
+              {"op": "find_objects", "filter": {"name": "北侧", "editable": True}}]
+    done = apply(document, action)
+    assert done["events"][0]["changes"]["updated"] == [a.uid]
+    assert done["results"][2]["items"][0]["id"] == a.uid
+    assert apply(document, [], action="undo")["ok"]
+    assert a.name == b.name == "Wall"
+    s.layers[-1].locked = True
+    blocked = apply(document, action)
+    assert blocked["error"]["code"] == "locked"
+    assert apply(document, [unique], action="query", access=False)["results"][0]["items"][0]["editable"] is False
+    assert a.name == b.name == "Wall"
+    s.layers[-1].locked = False
+    assert apply(document, [], action="redo")["ok"]
+    assert a.name == "北侧" and b.name == "Wall"
+
+
+def test_readonly_plugin_resolves_named_groups_without_borrowing_the_document(tmp_path):
+    cli, guest = binaries()
+    path = tmp_path / "只读.fm"
+    made = execute_cli([cli, "run", "--output", path], recipe("apply", WALL))
+    uid, = made["events"][0]["changes"]["created"]
+    tool = "formo.example.inspect_named"
+    request = {"action": "query", "arguments": {"name": "Wall"}}
+    args = ["--open", path, "--plugin", guest]
+    answer = execute_cli([cli, "run", *args, "--command", tool], request)
+    assert not answer["events"] and answer["results"][1]["id"] == uid
+    assert answer["results"][2]["topology"]["watertight"]
+    for granted in (False, True):
+        cmd = [cli, "mcp", *args, *(["--allow-modeling"] if granted else [])]
+        with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+            def rpc(method, params):
+                msg = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+                proc.stdin.write(json.dumps(msg).encode() + b"\n")
+                proc.stdin.flush()
+                return json.loads(proc.stdout.readline())["result"]
+
+            def call(body):
+                return rpc("tools/call", {"name": tool, "arguments": body})["structuredContent"]
+
+            try:
+                tools = {t["name"]: t for t in rpc("tools/list", {})["tools"]}
+                assert tools[tool]["_meta"]["formo/permissions"] == ["model_read"]
+                for name, can_write in ((tool, False), ("formo.example.wall", granted)):
+                    actions = tools[name]["inputSchema"]["properties"]["action"]["enum"]
+                    assert ("apply" in actions) == can_write
+                observed = call(request)
+                assert observed["results"] == answer["results"]
+                assert call(dict(request, action="apply", base=observed["revision"]))["ok"] is False
+                missing = call(dict(request, arguments={"name": "不存在"}))
+                assert missing["error"]["code"] == "not_found"
+                assert call(request) == observed
+            finally:
+                proc.stdin.close()
+                assert proc.wait(10) == 0
+
+
+def test_published_recipes_create_reopen_and_inspect_matching_geometry(tmp_path):
+    cli, _ = binaries()
+    root = Path(__file__).resolve().parents[1] / "examples/model"
+
+    def example(name, *params):
+        result = subprocess.run([cli, "run", root / f"{name}.json", *params],
+                                capture_output=True, timeout=30, check=True)
+        return json.loads(result.stdout)
+
+    wall = tmp_path / "外墙.fm"
+    step = tmp_path / "圆柱.step"
+    made = example("wall", "--output", wall)
+    before = wall.read_bytes()
+    query = example("check-wall", "--open", wall)
+    assert query["ok"] and not query["events"] and wall.read_bytes() == before
+    selected, measured, inspection, top = query["results"]
+    uid, = made["events"][0]["changes"]["created"]
+    assert selected["total"] == 1 and selected["items"][0]["id"] == uid
+    assert measured == made["results"][-2] and inspection == made["results"][-1]
+    assert top["total"] == 1 and top["items"][0]["area_m2"] == pytest.approx(0.8)
+    cylinder = example("cylinder", "--output", step)
+    assert cylinder["ok"] and cylinder["results"][-1]["text"].encode() == step.read_bytes()

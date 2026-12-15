@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Rust plugin SDK. Guests receive only typed arguments and return a recipe.
 //! A plugin cannot choose the action, revision, document, file or host grant.
-pub use formo_api::{Failure, Step, Target, Unit};
+pub use formo_api::{FaceFilter, Failure, ObjectFilter, Step, StepRepresentation, Target, Unit};
 use schemars::JsonSchema;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
