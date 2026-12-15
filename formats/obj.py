@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 
 from PySide6.QtGui import QVector3D
 
-from .meshexport import (SmoothNormals, painted_triangles,
+from .meshexport import (SmoothNormals, _texture_path, painted_triangles,
                          material_key, world_faces_painted)
 
 # Cream painted on faces with no material colour (mirrors the viewport default).
@@ -31,12 +31,10 @@ def save_obj(scene, path) -> None:
     flat normal everywhere else."""
     import shutil
     from core._native import require
-    from core.texture import affine_uv, planar_uv
+    from core.texture import _triangle_uvs, affine_uv, planar_uv
 
     path = Path(path)
     geometry = require().ObjMesh()
-    uvs: list[tuple[float, float]] = []
-    uvindex: dict[tuple, int] = {}
     positions = []
     normals = []
     texture_indices = []
@@ -49,29 +47,22 @@ def save_obj(scene, path) -> None:
         texture_indices.clear()
         material_indices.clear()
 
-    def uvidx(uv) -> int:
-        key = (round(uv[0], 6), round(uv[1], 6))
-        i = uvindex.get(key)
-        if i is None:
-            uvs.append((uv[0], uv[1]))
-            i = uvindex[key] = len(uvs)
-        return i
-
     # Order materials by their first emitted triangle.
     materials: dict[tuple, dict] = {}
     groups: dict[tuple, int] = {}
     # Every face as it SHOWS: the paint of a group or component reaches the
     # faces inside that wear the default material, as in the viewport.
+    paths = {}
     smoother = SmoothNormals()
     for face, attrs, triangles in painted_triangles(world_faces_painted(scene), smoother):
         tex = attrs.get("texture") or {}
-        key = material_key(attrs, with_opacity=False)
+        key = material_key(attrs, with_opacity=False, paths=paths)
         flat = smoother.flat(face)
         flat_xyz = flat.toTuple()
         smooth = smoother.corners(face)
         textured = bool(tex.get("path"))
         if textured:
-            src = Path(tex["path"])
+            src = _texture_path(tex["path"], paths)
             materials.setdefault(key, {"color": (1.0, 1.0, 1.0),
                                        "map": src.name, "src": src})
             sw = tex.get("sw", 1.0) or 1.0
@@ -89,6 +80,19 @@ def save_obj(scene, path) -> None:
             continue
         group = groups.setdefault(key, len(groups))
         flat_row = (flat_xyz,) * 3
+        projections = None
+        if textured and not smooth:
+            # Pending live corners must keep their first-use order. Submit a
+            # whole face only if there is no earlier batch waiting to flush.
+            direct = (not material_indices and type(flat) is QVector3D and not flat.__dict__
+                      and type(triangles) is list and len(triangles) <= 4096)
+            rows = _triangle_uvs(triangles, flat, sw, sh, rot, uvw, obj=geometry,
+                                 append=(flat_xyz, group) if direct else None)
+            if direct:
+                if rows:
+                    continue
+            elif rows is not None:
+                projections = iter(rows)
         for tri in triangles:
             a, b, c = tri
             corners = (a.toTuple(), b.toTuple(), c.toTuple())
@@ -98,9 +102,12 @@ def save_obj(scene, path) -> None:
             else:
                 normals.extend(flat_row)
             if textured:
-                pts = list(tri)
-                uv = affine_uv(uvw, pts) if uvw else planar_uv(flat, pts, sw, sh, rot)
-                texture_indices.extend(uvidx(uv[k]) for k in range(3))
+                if projections is not None:
+                    texture_indices.extend(next(projections))
+                else:
+                    pts = list(tri)
+                    uv = affine_uv(uvw, pts) if uvw else planar_uv(flat, pts, sw, sh, rot)
+                    texture_indices.extend(geometry.uv_index(uv[k]) for k in range(3))
             else:
                 texture_indices.extend((0, 0, 0))
             material_indices.append(group)
@@ -142,7 +149,7 @@ def save_obj(scene, path) -> None:
                 m.write(f"map_Kd {mat['map']}\n")
             m.write("\n")
 
-    geometry.write(path, mtl_path.name, [matname[k] for k in keys], uvs)
+    geometry.write_indexed(path, mtl_path.name, [matname[k] for k in keys])
 
 
 # ---- Import --------------------------------------------------------------------

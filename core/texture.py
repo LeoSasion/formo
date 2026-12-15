@@ -264,12 +264,16 @@ def projection_axes(normal, rot: float = 0.0) -> tuple[QVector3D, QVector3D]:
     return _planar_axes(normal, rot, 1., 1.)
 
 
+def _rotation(rot):
+    if not rot:
+        return None
+    a = math.radians(rot)
+    return math.cos(a), math.sin(a)
+
+
 def _planar_axes(normal, rot, sw, sh):
     n = normal if type(normal) is QVector3D else QVector3D(normal)
-    turn = None
-    if rot:
-        a = math.radians(rot)
-        turn = math.cos(a), math.sin(a)
+    turn = _rotation(rot)
     if type(sw) not in (float, int) or type(sh) not in (float, int):
         # Preserve the vector overload and errors for non-scalar arguments.
         u, v = native.texture_axes(n.toTuple(), turn)
@@ -385,6 +389,63 @@ def affine_uv(uvw, positions):
         out.append((ux * x + uy * y + uz * z + uc,
                     vx * x + vy * y + vz * z + vc))
     return out
+
+
+_ORIGINAL_PLANAR = planar_uv
+_ORIGINAL_AFFINE = affine_uv
+_ORIGINAL_AXES = projection_axes
+_ORIGINAL_TURN = _planar_axes
+_VECTOR_READER = QVector3D.__getattribute__
+_VECTOR_TUPLE = QVector3D.toTuple
+_VECTOR_DOT = QVector3D.dotProduct
+_VECTOR_XYZ = QVector3D.x, QVector3D.y, QVector3D.z
+
+
+@lru_cache(maxsize=1)
+def _uv_dot_mode():
+    """Check dot products independently of Qt's length and normalization."""
+    import numpy as np
+
+    a, b = np.random.default_rng(28177).normal(size=(2, 96, 3)).astype(np.float32)
+    a[0] = [1. + 2.**-23, -1., 0.]
+    b[0] = [1. - 2.**-23, 1., 0.]
+    expect = np.array([QVector3D.dotProduct(QVector3D(*p), QVector3D(*q))
+                       for p, q in zip(a.tolist(), b.tolist())], np.float32)
+    for mode in ("msvc", "libc++"):
+        if native.qt_dot_rows(a, b, mode).tobytes() == expect.tobytes():
+            return mode
+    return None
+
+
+def _triangle_uvs(triangles, normal, sw, sh, rot, uvw, *, obj=None, append=None):
+    """Project ordinary corners. OBJ can consume a complete flat face directly."""
+    if append is None:
+        project = native.texture_export_uvs if obj is None else obj.projected_indices
+        args = triangles, QVector3D
+    else:
+        project = obj.add_projected
+        args = triangles, QVector3D, *append
+    if (type(triangles) is not list or not triangles
+            or QVector3D.__getattribute__ is not _VECTOR_READER
+            or QVector3D.toTuple is not _VECTOR_TUPLE):
+        return None
+    if uvw is not None:
+        if (type(uvw) not in (list, tuple) or len(uvw) != 8 or affine_uv is not _ORIGINAL_AFFINE
+                or any(type(x) is not float for x in uvw)
+                or (QVector3D.x, QVector3D.y, QVector3D.z) != _VECTOR_XYZ):
+            return None
+        return project(*args, affine=uvw)
+    if (type(sw) is not float or type(sh) is not float or type(rot) is not float
+            or type(normal) is not QVector3D or normal.__dict__
+            or planar_uv is not _ORIGINAL_PLANAR or projection_axes is not _ORIGINAL_AXES
+            or _planar_axes is not _ORIGINAL_TURN or QVector3D.dotProduct is not _VECTOR_DOT
+            or not math.isfinite(rot)):
+        return None
+    mode = _uv_dot_mode()
+    if mode is None:
+        return None
+    frame = normal.toTuple(), _rotation(rot), sw, sh, mode
+    return project(*args, planar=frame)
 
 
 def face_uv_axes(tex: dict, normal):

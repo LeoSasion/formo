@@ -446,7 +446,21 @@ def collect_geometry_split(scene, face_me):
     return materials, prims, figures
 
 
-def material_key(attrs, with_opacity: bool = True) -> tuple:
+def _texture_path(value, paths=None):
+    """One path lookup per spelling within this export. A PathLike
+    provider is consulted at each read, even when it compares equal."""
+    if paths is None or type(value) is not str:
+        return Path(value)
+    path = paths.get(value)
+    if path is None:
+        path = Path(value)
+        if len(paths) >= 256:
+            paths.clear()
+        paths[value] = path
+    return path
+
+
+def material_key(attrs, with_opacity: bool = True, *, paths=None) -> tuple:
     """The key a face's triangles are grouped under in an exported file:
     ``("tex", basename)`` for a textured face, ``("color", rgb)`` otherwise,
     then the translucency when there is one (``with_opacity``), then the
@@ -461,7 +475,7 @@ def material_key(attrs, with_opacity: bool = True) -> tuple:
     op = None if op is None or float(op) >= 0.999 else round(float(op), 3)
     tex = attrs.get("texture")
     if tex is not None and tex.get("path"):
-        key: tuple = ("tex", Path(tex["path"]).name)
+        key: tuple = ("tex", _texture_path(tex["path"], paths).name)
     else:
         key = ("color", tuple(attrs.get("color") or _DEFAULT_COLOR)[:3])
     if with_opacity and op is not None:
@@ -618,11 +632,12 @@ def base_material_key(key: tuple) -> tuple:
 
 
 def _add_faces(painted, materials, prims, smoother, *, compact=False) -> None:
+    paths = {} if compact else None
     for face, attrs, tris in painted_triangles(painted, smoother):
-        _add_face(face, materials, prims, attrs, smoother, tris, compact=compact)
+        _add_face(face, materials, prims, attrs, smoother, tris, compact=compact, paths=paths)
 
 
-def _add_face(face, materials, prims, attrs, smoother, tris, *, compact=False) -> None:
+def _add_face(face, materials, prims, attrs, smoother, tris, *, compact=False, paths=None) -> None:
     """One face's triangles into ``prims`` under its material's key, each
     corner with its normal: the face's own, or the surface's at a corner on
     a soft edge (:class:`SmoothNormals`). ``attrs`` is what the face shows
@@ -640,26 +655,26 @@ def _add_face(face, materials, prims, attrs, smoother, tris, *, compact=False) -
     in 0.6.1. Every other face follows :func:`_worn_outright`."""
     shown = (face.attrs if attrs is None else attrs) or {}
     if type(shown) is dict and not shown:
-        _add_side(face, shown, materials, prims, smoother, tris, compact=compact)
+        _add_side(face, shown, materials, prims, smoother, tris, compact=compact, paths=paths)
         return
     back = shown.get("back")
     if (isinstance(back, dict) and has_own_material(back)
             and has_own_material(face.attrs or {})):
-        front_key = material_key(shown)
-        back_key = material_key(back)
+        front_key = material_key(shown, paths=paths)
+        back_key = material_key(back, paths=paths)
         if front_key != back_key:
             sides = ((shown, front_key, False), (back, back_key, True))
             for side, side_key, turned in sides:
                 key = side_key + (_SINGLE_SIDED,)
                 _add_side(face, side, materials, prims, smoother, tris, key=key,
-                          reverse=turned, compact=compact)
+                          reverse=turned, compact=compact, paths=paths)
                 materials[key]["single_sided"] = True
             return
-    _add_side(face, _worn_outright(shown), materials, prims, smoother, tris, compact=compact)
+    _add_side(face, _worn_outright(shown), materials, prims, smoother, tris, compact=compact, paths=paths)
 
 
 def _add_side(face, attrs, materials, prims, smoother, tris, key=None,
-              reverse: bool = False, *, compact=False) -> None:
+              reverse: bool = False, *, compact=False, paths=None) -> None:
     """One side of ``face`` into ``prims``: its triangles under ``key``
     (the side's own material key by default), textured or plain as
     ``attrs`` says. ``reverse`` turns the copy round — corners in the
@@ -684,10 +699,10 @@ def _add_side(face, attrs, materials, prims, smoother, tris, key=None,
         op = None if op is None or float(op) >= 0.999 else round(float(op), 3)
         tex = attrs.get("texture")
         if key is None:
-            key = material_key(attrs)
+            key = material_key(attrs, paths=paths)
     if tex is not None and tex.get("path"):
         from core.texture import affine_uv, planar_uv
-        src = Path(tex["path"])
+        src = _texture_path(tex["path"], paths)
         materials.setdefault(key, {"color": (1.0, 1.0, 1.0),
                                    "map": src.name, "src": src,
                                    "opacity": op})
@@ -697,6 +712,19 @@ def _add_side(face, attrs, materials, prims, smoother, tris, key=None,
         sh = tex.get("sh", 1.0) or 1.0
         rot = float(tex.get("rot", 0.0))
         uvw = tex.get("uvw")
+        if (compact and type(smooth) is dict and not smooth
+                and type(prims) is dict and type(key) is tuple):
+            from core.texture import _triangle_uvs
+
+            projected = _triangle_uvs(tris, flat, sw, sh, rot, uvw)
+            if projected is not None:
+                bucket = prims.setdefault(key, [])
+                for tri, coords in zip(tris, projected):
+                    corners = [(tri[k], coords[k], out_flat) for k in range(3)]
+                    if reverse:
+                        corners.reverse()
+                    bucket.append((out_flat, corners))
+                return
         for tri in tris:
             pts = list(tri)
             uv = affine_uv(uvw, pts) if uvw else planar_uv(

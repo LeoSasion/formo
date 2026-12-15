@@ -105,6 +105,126 @@ pub(crate) fn texture_triangle_dots(dots: [Dots; 3], cu: f64, cv: f64) -> Option
     wire(dots.map(|p| offset(p, cu, cv)))
 }
 
+/// Coordinates for OBJ/GLB use the unscaled projection axes. Qt rounds
+/// each dot product to f32. Tile size division *after* that is binary64.
+/// Imported affine maps instead multiply the stored doubles directly.
+enum ExportMap {
+    Planar(V3, V3, f64, f64, crate::facegeom::Hypot),
+    Affine([f64; 8]),
+}
+
+impl ExportMap {
+    fn sample(&self, p: V3) -> UV {
+        match *self {
+            Self::Planar(u, v, sw, sh, h) => {
+                (f64::from(p.dot(u, h)) / sw, f64::from(p.dot(v, h)) / sh)
+            }
+            Self::Affine([a, b, c, d, e, f, g, h]) => {
+                let (x, y, z) = (f64::from(p.0), f64::from(p.1), f64::from(p.2));
+                (a * x + b * y + c * z + d, e * x + f * y + g * z + h)
+            }
+        }
+    }
+}
+
+pub(crate) type PlanarTile = (Triplet, Option<(f32, f32)>, f64, f64, String);
+
+/// One projection per side. An extension-owned corner is deliberately
+/// left for the caller to consume in the original triangle order.
+#[pyfunction(signature=(triangles, vector, *, planar=None, affine=None))]
+pub(crate) fn texture_export_uvs(
+    triangles: &Bound<'_, pyo3::types::PyList>,
+    vector: &Bound<'_, pyo3::types::PyType>,
+    planar: Option<PlanarTile>,
+    affine: Option<[f64; 8]>,
+) -> PyResult<Option<Vec<[UV; 3]>>> {
+    project_triangles(triangles, vector, planar, affine, |_, uv| uv)
+}
+
+pub(crate) fn project_triangles<T: Copy + Default>(
+    triangles: &Bound<'_, pyo3::types::PyList>,
+    vector: &Bound<'_, pyo3::types::PyType>,
+    planar: Option<PlanarTile>,
+    affine: Option<[f64; 8]>,
+    store: impl Fn([f32; 3], UV) -> T,
+) -> PyResult<Option<Vec<[T; 3]>>> {
+    use pyo3::types::{PyDict, PyTuple};
+    let map = match (planar, affine) {
+        (Some(((x, y, z), turn, sw, sh, kind)), None) => {
+            let size = |x: f64| if x.abs() > 1e-9 { x } else { 1. };
+            let (u, v) = projected_axes(V3(x, y, z), turn);
+            ExportMap::Planar(u, v, size(sw), size(sh), crate::hypot_of(&kind)?)
+        }
+        (None, Some(coefficients)) => ExportMap::Affine(coefficients),
+        _ => {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "expected a single texture map",
+            ))
+        }
+    };
+    let py = triangles.py();
+    let mut result = Vec::with_capacity(triangles.len());
+    for tri in triangles.iter() {
+        let Ok(tri) = tri.cast_exact::<PyTuple>() else {
+            return Ok(None);
+        };
+        if tri.len() != 3 {
+            return Ok(None);
+        }
+        let mut row = [T::default(); 3];
+        for (dest, point) in row.iter_mut().zip(tri.iter()) {
+            if !point.get_type().is(vector)
+                || !point
+                    .getattr(pyo3::intern!(py, "__dict__"))?
+                    .cast_exact::<PyDict>()?
+                    .is_empty()
+            {
+                return Ok(None);
+            }
+            let (x, y, z): Triplet = point
+                .call_method0(pyo3::intern!(py, "toTuple"))?
+                .extract()?;
+            *dest = store([x, y, z], map.sample(V3(x, y, z)));
+        }
+        result.push(row);
+    }
+    Ok(Some(result))
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+
+    #[test]
+    fn tile_scale_follows_the_dot_product() {
+        let map = ExportMap::Planar(
+            V3(1., 0., 0.),
+            V3(0., 1., 0.),
+            10.,
+            -2.,
+            crate::facegeom::Hypot::Msvc,
+        );
+        assert_eq!(map.sample(V3(3., 4., 5.)), (0.3, -2.));
+        let x = 1. + f32::EPSILON;
+        let y = 1. - f32::EPSILON;
+        let map = ExportMap::Planar(
+            V3(y, 1., 0.),
+            V3(0., 1., 0.),
+            1.,
+            1.,
+            crate::facegeom::Hypot::Msvc,
+        );
+        assert_eq!(map.sample(V3(x, -1., 0.)), (0., -1.));
+    }
+
+    #[test]
+    fn affine_coefficients_stay_double() {
+        let factor = 1. + f64::EPSILON;
+        let map = ExportMap::Affine([factor, 0., 0., -1., 0., 1., 1., 0.]);
+        assert_eq!(map.sample(V3(1., 2., 3.)), (f64::EPSILON, 5.));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

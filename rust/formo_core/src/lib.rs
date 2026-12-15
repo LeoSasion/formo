@@ -315,6 +315,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(texture::texture_basis, m)?)?;
     m.add_function(wrap_pyfunction!(texture::texture_axes, m)?)?;
     m.add_class::<texture::UvTransform>()?;
+    m.add_function(wrap_pyfunction!(texture::texture_export_uvs, m)?)?;
     m.add_function(wrap_pyfunction!(texture::texture_triangle, m)?)?;
     m.add_function(wrap_pyfunction!(texture::texture_triangle_dots, m)?)?;
     m.add_function(wrap_pyfunction!(texture::pin_transverse, m)?)?;

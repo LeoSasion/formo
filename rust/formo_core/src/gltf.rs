@@ -16,7 +16,7 @@ type V = [f32; 3];
 // two distinct bins never round back to the same float. Above the
 // boundary, rounding has no effect. The bit pattern of a large finite
 // value cannot collide with the small integer bin representation.
-fn uv_key(x: f64) -> u64 {
+pub(crate) fn uv_key(x: f64) -> u64 {
     let bits = x.to_bits();
     if x.abs() >= (1_u64 << 33) as f64 || !x.is_finite() {
         return bits;
