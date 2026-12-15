@@ -405,7 +405,7 @@ pub(crate) fn placement_snapshot(
     hypot: &str,
     min_area: f64,
     previous: Option<Py<PlacementSnapshot>>,
-) -> PyResult<Option<Py<PlacementSnapshot>>> {
+) -> PyResult<Py<PlacementSnapshot>> {
     let hypot = crate::hypot_of(hypot)?;
     check_placement_arrays(&pos, &corners, &ring_sizes, &ring_counts)?;
     if edges.shape()[1] != 2 || !edges.is_c_contiguous() || !edges.is_aligned() {
@@ -424,7 +424,7 @@ pub(crate) fn placement_snapshot(
     };
     if let Some(snapshot) = previous {
         if snapshot.get().matches(&input) {
-            return Ok(Some(snapshot));
+            return Ok(snapshot);
         }
     }
     let build = || PlacementSnapshot::build(&input);
@@ -433,7 +433,7 @@ pub(crate) fn placement_snapshot(
     } else {
         py.detach(build)?
     };
-    Py::new(py, snapshot).map(Some)
+    Py::new(py, snapshot)
 }
 
 #[cfg(test)]

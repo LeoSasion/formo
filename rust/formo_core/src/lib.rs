@@ -246,6 +246,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mesh_plan::mesh_debris, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::checkpoint_positions, m)?)?;
     m.add_class::<history::PositionSnapshot>()?;
+    m.add_function(wrap_pyfunction!(mesh_plan::triangle_objects, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::first_use_objects, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::owns_paint_targets, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::strict_polygons, m)?)?;
@@ -254,6 +255,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mesh_plan::nested_hole_faces, m)?)?;
     m.add_function(wrap_pyfunction!(stl::binary_facets, m)?)?;
     m.add_function(wrap_pyfunction!(stl::binary_stl_points, m)?)?;
+    m.add_class::<gltf::GltfCorners>()?;
     m.add_function(wrap_pyfunction!(gltf::gltf_primitive, m)?)?;
     m.add_class::<obj::ObjMesh>()?;
     m.add_function(wrap_pyfunction!(json_mesh_blocks, m)?)?;

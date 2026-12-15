@@ -131,7 +131,7 @@ def placement_snapshot(plan, hypot, min_area):
     drawing = _native.native.placement_snapshot(
         plan.pos, plan.edges, plan.corners, plan.ring_sizes, plan.ring_counts,
         hypot, min_area, previous)
-    if drawing is not None and previous is not drawing:
+    if previous is not drawing:
         plan.extra["workbench_drawing"] = drawing
     return drawing
 

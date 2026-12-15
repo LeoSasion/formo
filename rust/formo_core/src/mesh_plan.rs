@@ -547,6 +547,48 @@ pub fn first_use_indices<'py>(
     first_use(py, ids.as_slice()?, vertex_count)
 }
 
+/// The exporters keep Qt point identity for texture mapping and
+/// shading. Resolve an ordered triangulation into the original objects
+/// directly, without a nested Python list of temporary integer triples.
+#[pyfunction]
+pub(crate) fn triangle_objects<'py>(
+    py: Python<'py>,
+    corners: &Bound<'py, pyo3::types::PyList>,
+    indices: PyReadonlyArray2<'_, u32>,
+    offsets: PyReadonlyArray1<'_, usize>,
+) -> PyResult<Bound<'py, pyo3::types::PyList>> {
+    use numpy::PyUntypedArrayMethods;
+    use pyo3::types::{PyList, PyTuple};
+
+    if indices.shape()[1] != 3 || !indices.is_c_contiguous() || !indices.is_aligned()
+        || !offsets.is_aligned()
+    {
+        return Err(PyValueError::new_err("invalid triangle rows"));
+    }
+    let offsets = offsets.as_slice()?;
+    let rows = indices.as_slice()?.as_chunks::<3>().0;
+    if offsets.first() != Some(&0) || offsets.last() != Some(&rows.len())
+        || offsets.windows(2).any(|ab| ab[0] > ab[1])
+    {
+        return Err(PyValueError::new_err("invalid triangle indices or offsets"));
+    }
+    // get_item retains the original list indexing error for a model
+    // edited between normal calculation and resolving the corners.
+    let faces = PyList::empty(py);
+    for ab in offsets.windows(2) {
+        let face = PyList::empty(py);
+        for &[a, b, c] in &rows[ab[0]..ab[1]] {
+            face.append(PyTuple::new(py, [
+                corners.get_item(a as usize)?,
+                corners.get_item(b as usize)?,
+                corners.get_item(c as usize)?,
+            ])?)?;
+        }
+        faces.append(face)?;
+    }
+    Ok(faces)
+}
+
 /// Mark only by identity. The caller holds the model, including all keys
 /// and rings, throughout the scan. Never hash vertices or compare positions.
 #[pyfunction]

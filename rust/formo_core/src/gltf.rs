@@ -112,6 +112,94 @@ impl Primitive {
 }
 
 type Corner = (V, V, Option<[f64; 2]>);
+/// Delay scalar conversion until the GLB writer consumes a block.
+/// A producer can still update a UV or return mutable coordinate rows.
+type CornerObjects = [Py<PyAny>; 3];
+
+#[pyclass(frozen, module = "formo_core")]
+pub(crate) struct GltfCorners {
+    rows: Vec<CornerObjects>,
+}
+
+type LastNormal<'py> = Option<(Bound<'py, PyAny>, Bound<'py, PyAny>)>;
+
+#[pymethods]
+impl GltfCorners {
+    /// Read through the end of a triangle, keeping the previous normal
+    /// across blocks. A source can reuse a point and move it on next().
+    #[staticmethod]
+    #[pyo3(signature = (source, textured, previous, unpack, compact=false))]
+    fn read<'py>(
+        py: Python<'py>,
+        source: &Bound<'py, pyo3::types::PyIterator>,
+        textured: bool,
+        mut previous: LastNormal<'py>,
+        unpack: &Bound<'py, PyAny>,
+        compact: bool,
+    ) -> PyResult<(Self, LastNormal<'py>, bool)> {
+        use pyo3::types::PyTuple;
+        let record = |item: Bound<'py, PyAny>, count: usize| -> PyResult<Bound<'py, PyTuple>> {
+            // The exporter supplies tuples. Use Python's own unpacking
+            // for other iterables and its diagnostics on malformed rows.
+            if let Ok(t) = item.cast_exact::<PyTuple>() {
+                if t.len() == count {
+                    return Ok(t.clone());
+                }
+            }
+            Ok(unpack.call1((item, count))?.cast_into::<PyTuple>()?)
+        };
+        let tuple = pyo3::intern!(py, "toTuple");
+        let mut rows = Vec::new();
+        let mut exhausted = true;
+        let mut direction = |normal: Bound<'py, PyAny>| -> PyResult<Bound<'py, PyAny>> {
+            if let Some((last, xyz)) = &previous {
+                if last.is(&normal) {
+                    return Ok(xyz.clone());
+                }
+            }
+            let xyz = normal.call_method0(tuple)?;
+            previous = Some((normal, xyz.clone()));
+            Ok(xyz)
+        };
+        for tri in source {
+            let tri = tri?;
+            let flat = tri
+                .cast_exact::<PyTuple>()
+                .ok()
+                .filter(|t| compact && t.len() == 4);
+            if let Some(t) = flat {
+                let xyz = direction(t.get_item(0)?)?;
+                for i in 1..4 {
+                    let p = t.get_item(i)?.call_method0(tuple)?;
+                    rows.push([p.unbind(), xyz.clone().unbind(), py.None()]);
+                }
+            } else {
+                let vertices = record(tri, 2)?.get_item(1)?;
+                for corner in vertices.try_iter()? {
+                    let corner = record(corner?, 3)?;
+                    let xyz = direction(corner.get_item(2)?)?;
+                    let point = corner.get_item(0)?.call_method0(tuple)?;
+                    let uv = if textured {
+                        corner.get_item(1)?.unbind()
+                    } else {
+                        py.None()
+                    };
+                    rows.push([point.unbind(), xyz.unbind(), uv]);
+                }
+            }
+            if rows.len() >= 4096 * 3 {
+                exhausted = false;
+                break;
+            }
+        }
+        Ok((Self { rows }, previous, exhausted))
+    }
+
+    fn __len__(&self) -> usize {
+        self.rows.len()
+    }
+}
+
 type Packed<'py> = (
     Bound<'py, PyBytes>,
     Bound<'py, PyBytes>,
@@ -131,7 +219,17 @@ pub(crate) fn gltf_primitive<'py>(
 ) -> PyResult<Option<Packed<'py>>> {
     let mut prim = Primitive::default();
     for item in batches.try_iter()? {
-        let rows: Vec<Corner> = item?.extract()?;
+        let item = item?;
+        let rows: Vec<Corner> = if let Ok(block) = item.cast::<GltfCorners>() {
+            block
+                .get()
+                .rows
+                .iter()
+                .map(|[p, n, uv]| Ok((p.extract(py)?, n.extract(py)?, uv.extract(py)?)))
+                .collect::<PyResult<_>>()?
+        } else {
+            item.extract()?
+        };
         if !rows.len().is_multiple_of(3) {
             return Err(PyValueError::new_err("expected complete GLB triangles"));
         }

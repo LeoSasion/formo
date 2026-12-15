@@ -40,14 +40,17 @@ type MeshRows<'py> = (
 
 /// Read each first-use vertex once without building a Python list of
 /// coordinate tuples. Keep the vertices alive while assigning their ids.
-#[pyfunction(signature = (vertices, start, end, winding=None))]
+/// When plain types are requested, inspect only first occurrences and
+/// leave nonstandard objects to their ordered reader.
+#[pyfunction(signature = (vertices, start, end, winding=None, *, plain_types=None))]
 pub(crate) fn drawing_mesh_rows<'py>(
     py: Python<'py>,
     vertices: &Bound<'py, pyo3::types::PyList>,
     start: usize,
     end: usize,
     winding: Option<crate::hlr_mesh::MeshWindingRows>,
-) -> PyResult<MeshRows<'py>> {
+    plain_types: Option<(Bound<'py, pyo3::types::PyType>, Bound<'py, pyo3::types::PyType>)>,
+) -> PyResult<Option<MeshRows<'py>>> {
     let n = vertices.len();
     if start > end || end > n || (end - start) % 2 != 0 || (n - end) % 2 != 0 {
         return Err(PyValueError::new_err("invalid drawing edge ranges"));
@@ -61,7 +64,18 @@ pub(crate) fn drawing_mesh_rows<'py>(
     let tuple = pyo3::intern!(py, "toTuple");
     let mut xyz = Vec::with_capacity(first.len());
     for i in first {
-        let p = vertices.get_item(i as usize)?.getattr(position)?;
+        let vertex = vertices.get_item(i as usize)?;
+        if let Some((kind, _)) = &plain_types {
+            if !vertex.get_type().is(kind) {
+                return Ok(None);
+            }
+        }
+        let p = vertex.getattr(position)?;
+        if let Some((_, vector)) = &plain_types {
+            if !p.get_type().is(vector) || p.getattr(pyo3::intern!(py, "__dict__"))?.is_truthy()? {
+                return Ok(None);
+            }
+        }
         let (x, y, z): (f64, f64, f64) = p.call_method0(tuple)?.extract()?;
         xyz.push([x, y, z]);
     }
@@ -77,12 +91,12 @@ pub(crate) fn drawing_mesh_rows<'py>(
         let data = rows.iter().flat_map(|&i| xyz[i as usize]).collect();
         PyArray1::from_vec(py, data).reshape([rows.len() / 2, 2, 3])
     };
-    Ok((
+    Ok(Some((
         PyArray1::from_vec(py, points).reshape([start, 3])?,
         edges(&order[start..end])?,
         edges(&order[end..])?,
         PyArray1::from_vec(py, signs),
-    ))
+    )))
 }
 
 fn packed<'a, T: Element, D: numpy::ndarray::Dimension>(

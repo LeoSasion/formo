@@ -117,29 +117,69 @@ def _ring_batches(faces, matrix):
         yield batch()
 
 
+def _painted_rows(faces):
+    """Pack a block once. Never retain a vertex after this export block."""
+    from PySide6.QtGui import QVector3D
+    from core._native import native
+    from core.mesh import Vertex
+
+    vertices, rings, boundaries = [], [0], [0]
+    for face in faces:
+        if type(face.loop) is not list or type(face.hole_loops) is not list:
+            return None
+        for ring in ((face.loop, *face.hole_loops) if face.hole_loops else (face.loop,)):
+            if type(ring) is not list:
+                return None
+            vertices.extend(ring)
+            rings.append(len(vertices))
+        boundaries.append(len(rings) - 1)
+    # A nonstandard reader must run on every occurrence.
+    n = len(vertices)
+    packed = native.drawing_mesh_rows(vertices, n, n, plain_types=(Vertex, QVector3D))
+    return None if packed is None else (packed[0], rings, boundaries)
+
+
 def triangles_by_face(shapes, indices, ends):
     """Resolve native corner indices back to each face's original Qt points."""
-    from itertools import pairwise
+    import numpy as np
+    from core._native import native
 
-    corners = [vertex.position for face in shapes for ring in (face.loop, *face.hole_loops)
-               for vertex in ring]
-    triangles = [(corners[i], corners[j], corners[k]) for i, j, k in indices.tolist()]
-    return {face: triangles[start:end]
-            for face, (start, end) in zip(shapes, pairwise(ends.tolist()), strict=True)}
+    corners = [v.position for f in shapes for r in (f.loop, *f.hole_loops) for v in r]
+    # Workbench views the same native offsets as Py_ssize_t for indexing.
+    if ends.dtype == np.intp:
+        ends = ends.view(np.uintp)
+    rows = native.triangle_objects(corners, indices, ends)
+    return dict(zip(shapes, rows, strict=True))
 
 
 def painted_triangles(painted, smoother=None):
     """Batch the face splits while preserving paint, order and corner identity."""
     from itertools import islice
+    from core.mesh import standard_point_reads
     from core.orient import _face_shape, triangulate_face_indices
 
     it = iter(painted)
     while batch := list(islice(it, 4096)):
-        shapes = {face: _face_shape(face) for face, _ in batch if type(face) is MeshFace}
+        rows = None
+        # Inspect types before reading any position or consulting the
+        # normal cache. A provider can edit the mesh during either step.
+        if (len(batch) >= 64 and standard_point_reads()
+                and (smoother is None or (type(smoother) is SmoothNormals
+                     and SmoothNormals.__getattribute__ is object.__getattribute__
+                     and "_flat" not in vars(SmoothNormals)
+                     and type(vars(smoother).get("_flat")) is dict))
+                and all(type(item) is tuple and len(item) == 2 for item in batch)):
+            shapes = dict.fromkeys(f for f, _ in batch if type(f) is MeshFace)
+            if len(shapes) >= 64:
+                rows = _painted_rows(shapes)
+        if rows is None:
+            shapes = {f: _face_shape(f) for f, _ in batch if type(f) is MeshFace}
         if shapes:
             _, indices, ends, _ = triangulate_face_indices(
                 shapes, calibrate=len(shapes) >= 4096, min_area=_MIN_TRI_AREA, offsets=True,
-                normal_cache=None if smoother is None else smoother._flat)
+                normal_cache=None if smoother is None else smoother._flat, corner_rows=rows)
+            # Projection can call back into the mesh. Resolve the live Qt
+            # references at the same point as the workbench.
             triangles = triangles_by_face(shapes, indices, ends)
         for face, attrs in batch:
             # A nonmesh provider chooses its own triangles. Both sides use
@@ -577,12 +617,12 @@ def base_material_key(key: tuple) -> tuple:
     return key
 
 
-def _add_faces(painted, materials, prims, smoother) -> None:
+def _add_faces(painted, materials, prims, smoother, *, compact=False) -> None:
     for face, attrs, tris in painted_triangles(painted, smoother):
-        _add_face(face, materials, prims, attrs, smoother, tris)
+        _add_face(face, materials, prims, attrs, smoother, tris, compact=compact)
 
 
-def _add_face(face, materials, prims, attrs, smoother, tris) -> None:
+def _add_face(face, materials, prims, attrs, smoother, tris, *, compact=False) -> None:
     """One face's triangles into ``prims`` under its material's key, each
     corner with its normal: the face's own, or the surface's at a corner on
     a soft edge (:class:`SmoothNormals`). ``attrs`` is what the face shows
@@ -599,6 +639,9 @@ def _add_face(face, materials, prims, attrs, smoother, tris) -> None:
     keeps the one-material rule, the container's look on both sides, as
     in 0.6.1. Every other face follows :func:`_worn_outright`."""
     shown = (face.attrs if attrs is None else attrs) or {}
+    if type(shown) is dict and not shown:
+        _add_side(face, shown, materials, prims, smoother, tris, compact=compact)
+        return
     back = shown.get("back")
     if (isinstance(back, dict) and has_own_material(back)
             and has_own_material(face.attrs or {})):
@@ -609,14 +652,14 @@ def _add_face(face, materials, prims, attrs, smoother, tris) -> None:
             for side, side_key, turned in sides:
                 key = side_key + (_SINGLE_SIDED,)
                 _add_side(face, side, materials, prims, smoother, tris, key=key,
-                          reverse=turned)
+                          reverse=turned, compact=compact)
                 materials[key]["single_sided"] = True
             return
-    _add_side(face, _worn_outright(shown), materials, prims, smoother, tris)
+    _add_side(face, _worn_outright(shown), materials, prims, smoother, tris, compact=compact)
 
 
 def _add_side(face, attrs, materials, prims, smoother, tris, key=None,
-              reverse: bool = False) -> None:
+              reverse: bool = False, *, compact=False) -> None:
     """One side of ``face`` into ``prims``: its triangles under ``key``
     (the side's own material key by default), textured or plain as
     ``attrs`` says. ``reverse`` turns the copy round — corners in the
@@ -631,11 +674,17 @@ def _add_side(face, attrs, materials, prims, smoother, tris, key=None,
         base = smooth.get(_corner(p), flat) if smooth else flat
         return -base if reverse else base
 
-    op = attrs.get("opacity")
-    op = None if op is None or float(op) >= 0.999 else round(float(op), 3)
-    tex = attrs.get("texture")
-    if key is None:
-        key = material_key(attrs)
+    # Recheck after the smooth-normal lookup. A provider can have
+    # painted this side while inspecting the neighbouring faces.
+    if key is None and type(attrs) is dict and not attrs:
+        key = ("color", _DEFAULT_COLOR)
+        op = tex = None
+    else:
+        op = attrs.get("opacity")
+        op = None if op is None or float(op) >= 0.999 else round(float(op), 3)
+        tex = attrs.get("texture")
+        if key is None:
+            key = material_key(attrs)
     if tex is not None and tex.get("path"):
         from core.texture import affine_uv, planar_uv
         src = Path(tex["path"])
@@ -668,6 +717,12 @@ def _add_side(face, attrs, materials, prims, smoother, tris, key=None,
         if not tris:
             return
         bucket = prims.setdefault(key, [])
+        if compact and not smooth:
+            # The GLB stream reads each point at write time. Keep the
+            # three live references and the one shared normal.
+            for a, b, c in tris:
+                bucket.append((out_flat, c, b, a) if reverse else (out_flat, a, b, c))
+            return
         for a, b, c in tris:
             if reverse:
                 a, c = c, a

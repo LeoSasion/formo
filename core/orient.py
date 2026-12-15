@@ -115,26 +115,31 @@ def _face_shape(face, outer=None) -> tuple:
 
 
 def triangulate_face_indices(shapes, *, probes=False, calibrate=True, min_area=None, offsets=False,
-                             planarity=None, normal_cache=None, projection_cache=None):
+                             planarity=None, normal_cache=None, projection_cache=None,
+                             corner_rows=None):
     """Return coordinates, ordered indices, counts and optional probes.
 
     Drawing callers request a minimum area and cumulative offsets (including
     zero) instead of counts. Editing keeps thin triangles for face ownership.
     An optional int8 output per face classifies its outline as planar (1),
     nonplanar (0), or requiring a Qt plane test before calibration (-1).
-    Exporters can retain the projection normals for shading.
+    Exporters can pass the packed corners and ring offsets of this exact
+    face order, and retain the projection normals for shading.
     """
     import numpy as np
     from core._native import native, qt_hypot
 
-    points, ring_starts, face_starts = [], [0], [0]
-    for outer, holes in shapes.values():
-        for ring in (outer, *holes):
-            points.extend(ring)
-            ring_starts.append(len(points))
-        face_starts.append(len(ring_starts) - 1)
-    coords = np.fromiter(chain.from_iterable(points), dtype=np.float32,
-                         count=3 * len(points)).reshape(-1, 3)
+    if corner_rows is not None:
+        coords, ring_starts, face_starts = corner_rows
+    else:
+        points, ring_starts, face_starts = [], [0], [0]
+        for outer, holes in shapes.values():
+            for ring in (outer, *holes):
+                points.extend(ring)
+                ring_starts.append(len(points))
+            face_starts.append(len(ring_starts) - 1)
+        coords = np.fromiter(chain.from_iterable(points), dtype=np.float32,
+                             count=3 * len(points)).reshape(-1, 3)
     hypot = qt_hypot() if calibrate else qt_hypot(calibrate=False)
     normals = (np.empty((len(shapes), 3), np.float32)
                if normal_cache is not None and hypot is not None and not probes else None)

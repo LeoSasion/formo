@@ -33,21 +33,26 @@ _ARRAY_BUFFER = 34962
 _ELEMENT_ARRAY_BUFFER = 34963
 
 
-def _corner_batches(triangles, textured):
+def _corner_batches(triangles, textured, *, compact=False):
     """Keep one material's corner order without flattening the whole mesh."""
-    batch = []
-    last = object()
-    for _flat, vertices in triangles:
-        for point, uv, normal in vertices:
-            if normal is not last:
-                direction = normal.toTuple()
-                last = normal
-            batch.append((point.toTuple(), direction, uv if textured else None))
-        if len(batch) >= 3 * 4096:
+    from core._native import native
+
+    def unpack(item, width):
+        if width == 2:
+            normal, vertices = item
+            return normal, vertices
+        point, uv, normal = item
+        return point, uv, normal
+
+    source = iter(triangles)
+    previous = None
+    while True:
+        batch, previous, exhausted = native.GltfCorners.read(
+            source, textured, previous, unpack, compact)
+        if batch:
             yield batch
-            batch = []
-    if batch:
-        yield batch
+        if exhausted:
+            return
 
 
 def _mime(name: str) -> str:
@@ -85,7 +90,7 @@ def _mesh_name(key, tree) -> str:
 _FILE_FACING = (0.0, -1.0, 0.0)
 
 
-def _file_hierarchy(scene, only=None, include_materials=True):
+def _file_hierarchy(scene, only=None, include_materials=True, *, compact=False):
     """The model as a tree for a file: ``(materials, meshes, roots)``.
 
     ``meshes`` maps a key to the triangles of ONE mesh in its own
@@ -117,7 +122,7 @@ def _file_hierarchy(scene, only=None, include_materials=True):
 
     def add_faces(faces, prims, paint):
         painted = ((f, _shown(f, paint) if include_materials else {}) for f in faces)
-        _add_faces(painted, materials, prims, smoother)
+        _add_faces(painted, materials, prims, smoother, compact=compact)
 
     editing = scene.edit_group if only is not None else None
     base_mesh = scene.loose_mesh if editing is None else scene.mesh
@@ -220,7 +225,7 @@ def save_glb(scene, path, face_me=None, only=None, *, include_materials=True,
         from formats.meshexport import collect_geometry_split
         materials_in, prims, figures = collect_geometry_split(scene, face_me)
     else:
-        materials_in, mesh_prims, tree = _file_hierarchy(scene, only, include_materials)
+        materials_in, mesh_prims, tree = _file_hierarchy(scene, only, include_materials, compact=True)
         if only is not None and not any(mesh_prims.values()):
             raise ValueError("Select at least one visible surface to export.")
         prims = {}
@@ -361,7 +366,8 @@ def save_glb(scene, path, face_me=None, only=None, *, include_materials=True,
                 continue
             tris = source[key]
             textured = include_materials and include_textures and key[0] == "tex"
-            packed = native.gltf_primitive(_corner_batches(tris, textured), textured)
+            batches = _corner_batches(tris, textured, compact=tree is not None)
+            packed = native.gltf_primitive(batches, textured)
             if packed is None:
                 continue
             pos_bytes, nrm_bytes, uv_bytes, idx_bytes, lo, hi = packed
