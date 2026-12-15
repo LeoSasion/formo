@@ -329,6 +329,23 @@ def collect_objects(scene, memo: dict | None = None) -> list[dict]:
     group's object while its :func:`_group_signature` is unchanged, so an
     edit re-measures only what it touched (#857: 238 rebar bars took 25 s
     each time); entries no longer in the model are dropped from it."""
+    return _collect_objects(scene, memo, labels=False)
+
+
+def delivery_labels(scene):
+    """Re-read the workbench object list after checking this same geometry.
+
+    Object identity and delivery metadata use the owning group or the
+    tag on the first face. Keep the grouping rules in one place.
+    """
+    return _collect_objects(scene, None, labels=True)
+
+
+def _label(tag, **source):
+    return {"class": tag.get("class", ""), "name": tag.get("name", ""), **source}
+
+
+def _collect_objects(scene, memo, *, labels):
     out: list[dict] = []
     by_id: dict = {}
     for f in scene.loose_mesh.faces:
@@ -337,6 +354,9 @@ def collect_objects(scene, memo: dict | None = None) -> list[dict]:
             by_id.setdefault(tag.get("id"), (tag, []))[1].append(f)
     for obj_id, (tag, faces) in sorted(by_id.items(),
                                        key=lambda kv: kv[0] or 0):
+        if labels:
+            out.append(_label(tag, faces=faces))
+            continue
         area, volume = _measure_shell(faces, calibrate=len(by_id) >= 128)
         out.append({
             "key": ("faces", obj_id),
@@ -358,6 +378,9 @@ def collect_objects(scene, memo: dict | None = None) -> list[dict]:
                     found.items(), key=lambda kv: kv[0] or 0):
                 if m is not None:
                     faces = _moved_faces(faces, m)
+                if labels:
+                    out.append(_label(ftag, faces=faces, owner=g))
+                    continue
                 area, volume = _measure_shell(faces, calibrate=len(found) >= 128)
                 out.append({
                     "key": ("group-faces", id(g), obj_id),
@@ -380,6 +403,11 @@ def collect_objects(scene, memo: dict | None = None) -> list[dict]:
                 continue
         # Quantities are world-space, and a component's nested placements
         # are part of the object being measured.
+        # A group carries its label directly, without building its
+        # transformed geometry a second time.
+        if labels:
+            out.append(_label(tag, group=g))
+            continue
         faces = _tagged_group_faces(g, base)
         area, volume = _measure_shell(faces)
         obj = {

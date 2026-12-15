@@ -384,6 +384,10 @@ class Face:
 # on the class. In that case a read can change what a later corner sees.
 _VECTOR_TUPLE = QVector3D.toTuple
 _VECTOR_READ = QVector3D.__getattribute__
+# Keep the live mapping proxies. Comparing a descriptor through the
+# class can execute plugin code before any instance has been visited.
+_VERTEX_FIELDS = vars(Vertex)
+_FACE_FIELDS = vars(Face)
 _POSITION = Vertex.position
 _FACE_LOOP = Face.loop
 _FACE_HOLES = Face.hole_loops
@@ -395,9 +399,10 @@ def standard_point_reads():
             and QVector3D.toTuple is _VECTOR_TUPLE
             and QVector3D.__getattribute__ is _VECTOR_READ
             and Vertex.__getattribute__ is object.__getattribute__
-            and Vertex.position is _POSITION
+            and _VERTEX_FIELDS.get("position") is _POSITION
             and Face.__getattribute__ is object.__getattribute__
-            and Face.loop is _FACE_LOOP and Face.hole_loops is _FACE_HOLES
+            and _FACE_FIELDS.get("loop") is _FACE_LOOP
+            and _FACE_FIELDS.get("hole_loops") is _FACE_HOLES
             and Face.__hash__ is object.__hash__ and Face.__eq__ is object.__eq__)
 
 
@@ -407,7 +412,8 @@ _SOLID_READS = (Face.normal, Face._newell, Face.triangulate, Face.vertices, Face
 
 def standard_solid_reads():
     """Can a solid check inspect one room without calling custom face readers?"""
-    reads = (Face.normal, Face._newell, Face.triangulate, Face.vertices, Face.holes,
+    get = _FACE_FIELDS.get
+    reads = (get("normal"), get("_newell"), get("triangulate"), get("vertices"), get("holes"),
              QVector3D.x, QVector3D.y, QVector3D.z)
     return standard_point_reads() and all(a is b for a, b in zip(reads, _SOLID_READS))
 
@@ -449,7 +455,7 @@ def _junction_breaks(edges, large):
 
 _NEWELL_PLANE = _newell_normal
 _PLANE_READERS = tuple(
-    (cls, name, getattr(cls, name))
+    (vars(cls), name, vars(cls).get(name))
     for cls, fields in ((Face, ("normal", "_newell", "vertices", "holes")),
                         (QVector3D, ("dotProduct", "normalized", "length", "x", "y", "z", "__truediv__")))
     for name in fields
@@ -459,7 +465,7 @@ _PLANE_READERS = tuple(
 def standard_plane_reads():
     """Projection may only reuse coordinates under the built-in plane operations."""
     return (_newell_normal is _NEWELL_PLANE
-            and all(getattr(cls, name) is original for cls, name, original in _PLANE_READERS))
+            and all(fields.get(name) is original for fields, name, original in _PLANE_READERS))
 
 
 def packed_outer_rows(faces):

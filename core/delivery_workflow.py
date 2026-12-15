@@ -444,8 +444,13 @@ def model_fingerprint(scene):
 def evaluate(scene, base_report, *, file_size=None, pdfs=None, schema_evidence=None):
     """EK-9 rows, automated facts plus separately identified human review."""
     from core.bim import collect_objects
+    return evaluate_objects(scene, base_report, collect_objects(scene), file_size=file_size,
+                            pdfs=pdfs, schema_evidence=schema_evidence)
+
+
+def evaluate_objects(scene, base_report, objects, *, file_size=None, pdfs=None, schema_evidence=None):
+    """Evaluate a complete collection from this model, never a UI selection."""
     from core.turkiye_delivery import metadata
-    objects = collect_objects(scene)
     issues = base_report["issues"] + project_issues(scene, objects)
     geometry = geometry_checks(scene, objects)
     p = scene.ifc_project

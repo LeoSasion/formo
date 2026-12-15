@@ -29,13 +29,134 @@ def settled_scene(doc):
     return scene
 
 
+# Share the complete collection only within a single workbench request.
+# A field check, document serializer or coordinate reader supplied by a
+# plugin may change the result of the next collection.
+def _report_readers():
+    from core import bim, delivery_workflow, group, ifc_identity, turkiye_delivery
+    from core.group import Group
+    from core.mesh import Face
+    from core.scene import Scene
+    from formats import igz
+    # A descriptor may support instance reads only. A reuse check must
+    # compare the actual descriptors without invoking their __get__.
+    slots = vars(Group)
+    return (igz.save_scene, igz._read_document, vars(Scene).get("loose_mesh"),
+            vars(Face).get("attrs"), slots.get("ifc"), slots.get("children"),
+            slots.get("xform"), slots.get("mesh"),
+            collect_objects, check_scene, evaluate, metadata, rules, object_key,
+            ifc_identity.object_identity, group.world_mesh, bim._moved_faces,
+            bim._placed_groups, bim._face_tags_in, bim._compose,
+            bim.collect_objects, bim._measure_shell, bim._tagged_group_faces,
+            delivery_workflow.evaluate, delivery_workflow.evaluate_objects,
+            turkiye_delivery.field_report,
+            delivery_workflow.model_fingerprint, delivery_workflow.geometry_checks,
+            delivery_workflow.project_issues, turkiye_delivery.check_scene,
+            turkiye_delivery.metadata, turkiye_delivery.object_issues)
+
+
+_READERS = _report_readers()
+
+
+def _plain_fields(value):
+    """Project and IFC dictionaries may perform edits while reading a field."""
+    pending = [value]
+    seen = set()
+    while pending:
+        item = pending.pop()
+        kind = type(item)
+        if item is None or kind is str or kind is int or kind is float or kind is bool:
+            continue
+        if id(item) in seen:
+            return False
+        seen.add(id(item))
+        if kind is dict and all(type(k) is str for k in item):
+            pending.extend(item.values())
+        elif kind is list or kind is tuple:
+            pending.extend(item)
+        else:
+            return False
+    return True
+
+
+def _plain_tags(scene, objects):
+    if not _plain_fields(scene.ifc_project):
+        return False
+    for obj in objects:
+        group = obj.get("group")
+        if group is not None:
+            tag = group.ifc
+        else:
+            attrs = obj["faces"][0].attrs
+            if type(attrs) is not dict or any(type(k) is not str for k in attrs):
+                return False
+            tag = attrs.get("ifc")
+        if type(tag) is not dict or not _plain_fields(tag):
+            return False
+    return True
+
+
+def _report_source(scene):
+    from PySide6.QtGui import QMatrix4x4
+    from core.group import Group
+    from core.mesh import Mesh, standard_solid_reads
+    from core.scene import Scene
+    if (type(scene) is not Scene or Scene.__getattribute__ is not object.__getattribute__
+            or Group.__getattribute__ is not object.__getattribute__
+            or Mesh.__getattribute__ is not object.__getattribute__
+            or not standard_solid_reads()
+            or any(a is not b for a, b in zip(_READERS, _report_readers()))
+            or type(scene.ifc_project) is not dict or type(scene.groups) is not list
+            or type(scene.loose_mesh) is not Mesh or type(scene.loose_mesh.faces) is not list):
+        return None
+    model = scene.loose_mesh
+    stamp = [(id(model), model._mut_serial)]
+    seen = set()
+    queue = list(scene.groups)
+    while queue:
+        group = queue.pop()
+        if (type(group) is not Group or id(group) in seen
+                or type(group.children) is not list
+                or (group.xform is not None and (type(group.xform) is not QMatrix4x4
+                                                  or group.xform.__dict__))
+                or type(group.mesh) is not Mesh or type(group.mesh.faces) is not list
+                or (group.ifc is not None and type(group.ifc) is not dict)):
+            return None
+        seen.add(id(group))
+        queue.extend(group.children)
+        stamp.append((id(group), id(group.mesh), group.mesh._mut_serial, id(group.ifc)))
+    return scene.version, stamp
+
+
+def _labels(scene, source):
+    # Revision readers and model serialization can change tags even
+    # without editing geometry. Read names, grouping and IDs here.
+    if source is not None and source == _report_source(scene):
+        from core.bim import delivery_labels
+        return delivery_labels(scene)
+    return collect_objects(scene)
+
+
 def snapshot(doc):
     scene = settled_scene(doc)
     project = {key: value for key, value in scene.ifc_project.items() if key != "validator"}
     spec = specification()
-    report = check_scene(scene)
-    if project.get("delivery_version") != 2:
-        report = evaluate(scene, report)
+    source = None
+    stamp = _report_source(scene)
+    if stamp is not None:
+        from core import delivery_workflow, turkiye_delivery
+        objects = collect_objects(scene)
+        ordinary = delivery_workflow._plain_spaces(objects) and _plain_tags(scene, objects)
+        fields = turkiye_delivery.field_report(scene.ifc_project, objects)
+        if ordinary and stamp == _report_source(scene):
+            report = delivery_workflow.evaluate_objects(scene, fields, objects)
+            source = stamp
+        else:
+            report = evaluate(scene, fields)
+    else:
+        report = check_scene(scene)
+        if project.get("delivery_version") != 2:
+            report = evaluate(scene, report)
     return {
         "revision": doc.revision, "project": project, "report": report, "today": date.today().isoformat(),
         "forms": spec["forms"], "spatial": spec["spatial"], "quality": spec["quality"],
@@ -45,7 +166,7 @@ def snapshot(doc):
         "objects": [
             {"id": object_key(scene, item), "name": item["name"] or item["class"], "class": item["class"],
              "spec": rules()["classes"].get(item["class"]), "data": metadata(item)}
-            for item in collect_objects(scene)
+            for item in _labels(scene, source)
         ],
         "sheets": len(scene.compositions),
         "dependencies": [name for name in ("ifcopenshell", "pypdf") if importlib.util.find_spec(name) is None],
