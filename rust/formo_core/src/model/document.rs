@@ -3,7 +3,6 @@
 //! A batch only retains the records it changed, not a clone of the document.
 use super::{fail, Context, Creation, Host, Patch, Result};
 use formo_api::{Action, Changes, Failure, Material, Measurement, Object};
-use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use uuid::Uuid;
 
@@ -84,74 +83,8 @@ impl Document {
     /// New, attachment-free documents use FORMO's existing plain IGZ format.
     /// Never use this export to rewrite an imported file with unknown fields.
     pub fn export_fm(&self) -> Vec<u8> {
-        let mut groups = Vec::with_capacity(self.objects.len());
-        let mut protos = Vec::with_capacity(self.objects.len());
-        for Creation { object, mesh } in &self.objects {
-            let [x, y, z] = object.translation.unwrap_or_default();
-            let mut group = json!({
-                "uid": object.id, "name": object.name, "component": false, "proto": protos.len(),
-                "xform": [1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1]
-            });
-            if let Some(name) = &object.material {
-                let mut attrs = json!({"mat": name});
-                if let Some(material) = self.materials.iter().find(|m| &m.name == name) {
-                    attrs["color"] = color(material);
-                }
-                group["material"] = attrs;
-            }
-            let mesh = mesh.wire();
-            if let Some(params) = mesh.cylinder {
-                group["ext"] = json!({"formo.cylinder.v1":params});
-            }
-            groups.push(group);
-            let edges: Vec<_> = mesh
-                .edges
-                .iter()
-                .enumerate()
-                .map(|(index, &[a, b])| {
-                    let mut edge = json!({"a":mesh.points[a],"b":mesh.points[b]});
-                    match mesh.edge_roles.get(index) {
-                        Some(0) => edge["soft"] = json!(true),
-                        Some(&role) => edge["curve"] = json!(2 * protos.len() + role as usize),
-                        None => {}
-                    }
-                    edge
-                })
-                .collect();
-            let faces: Vec<_> = mesh
-                .faces
-                .iter()
-                .map(|face| {
-                    json!({
-                        "vertices": face.iter().map(|&i| mesh.points[i]).collect::<Vec<_>>()
-                    })
-                })
-                .collect();
-            protos.push(json!({"edges": edges, "faces": faces}));
-        }
-        let materials: Vec<_> = self
-            .materials
-            .iter()
-            .map(|m| {
-                json!({
-                    "name": m.name, "color": color(m)
-                })
-            })
-            .collect();
-        let doc = json!({
-            "igz_format": 1, "app_version": env!("CARGO_PKG_VERSION"),
-            "scene": {
-                "ifc_namespace": self.ctx.document_id,
-                "edges": [], "faces": [], "groups": groups, "protos": protos,
-                "materials": materials
-            }
-        });
-        serde_json::to_vec(&doc).expect("finite native geometry")
+        super::fm::encode(&self.ctx.document_id, &self.objects, &self.materials)
     }
-}
-
-fn color(m: &Material) -> Value {
-    json!(m.rgb.map(|rgb| rgb.map(|v| f64::from(v) / 255.)))
 }
 
 impl Host for Document {

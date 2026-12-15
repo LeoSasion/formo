@@ -8,6 +8,7 @@ mod batch;
 #[cfg(feature = "python")]
 pub(crate) mod bridge;
 mod document;
+mod fm;
 mod geometry;
 mod step;
 
