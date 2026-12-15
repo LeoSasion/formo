@@ -1605,14 +1605,15 @@ def _parse_native(raw: bytes):
     return data
 
 
-def _parse_document(read, pump=None):
+def _parse_document(read, pump=None, *, mesh_blocks=True):
     """The tree of the document ``read()`` returns the bytes of (read in the
     worker too: inflating is most of the wait)."""
     def work():
         raw = read()
-        data = _parse_native(raw)
-        if data is not None:
-            return data
+        if mesh_blocks:
+            data = _parse_native(raw)
+            if data is not None:
+                return data
         text = raw.decode("utf-8")
         del raw
         return json.loads(text, parse_constant=_note_constant)
@@ -1641,14 +1642,15 @@ def _read_member_flat(archive, name):
     return buf
 
 
-def _read_document(path: Path, pump=None):
+def _read_document(path: Path, pump=None, *, mesh_blocks=True):
     """``(data, archive)`` for a document of either shape — the archive is
     ``None`` for a plain-JSON one, and stays open while the caller extracts
-    embedded images."""
+    embedded images. Set mesh_blocks=False when the consumer needs the
+    saved JSON tree itself, before mesh arrays are prepared for loading."""
     with path.open("rb") as f:
         if f.read(len(_ZIP_MAGIC)) != _ZIP_MAGIC:
             f.seek(0)
-            return _parse_document(f.read, pump), None
+            return _parse_document(f.read, pump, mesh_blocks=mesh_blocks), None
     import zipfile
     from core import zip_limits
     archive = zipfile.ZipFile(path)
@@ -1657,7 +1659,7 @@ def _read_document(path: Path, pump=None):
         # this archive: one check covers them all.
         zip_limits.check(archive, path.name)
         data = _parse_document(lambda: _read_member_flat(archive, _DOC_ENTRY),
-                               pump)
+                               pump, mesh_blocks=mesh_blocks)
     except KeyError:
         archive.close()
         raise ValueError(

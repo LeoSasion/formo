@@ -331,7 +331,9 @@ def model_fingerprint(scene):
     with tempfile.TemporaryDirectory(prefix="formo-fingerprint-") as folder:
         path = Path(folder) / "model.igz"
         igz.save_scene(scene, path)
-        data, archive = igz._read_document(path)
+        # Hash saved values, including the original mesh metadata. The
+        # reader's NumPy arrays are internal to loading a document.
+        data, archive = igz._read_document(path, mesh_blocks=False)
         try:
             payload = data["scene"]
             # A sheet referencing the live camera changes when that camera
