@@ -32,16 +32,6 @@ from PySide6.QtGui import QVector3D
 from core import _native
 
 
-# Coordinate streams can only share the first read if the Qt method
-# has not been replaced by an extension.
-_VECTOR_TUPLE = QVector3D.toTuple
-
-
-def standard_point_reads():
-    """An extension can replace the conversion on the entire Qt class."""
-    return type(_VECTOR_TUPLE) is MethodDescriptorType and QVector3D.toTuple is _VECTOR_TUPLE
-
-
 # Weld tolerance — two positions within this many decimals (~0.1 mm at metric
 # scale) are the same vertex. Same value as legacy ``core.topology``.
 _KEY_DECIMALS = 4
@@ -388,6 +378,27 @@ class Face:
 
     def __repr__(self) -> str:  # pragma: no cover - debug aid
         return f"Face({len(self.loop)} verts, {len(self.holes)} holes)"
+
+
+# A plugin may temporarily replace even a slot or the conversion method
+# on the class. In that case a read can change what a later corner sees.
+_VECTOR_TUPLE = QVector3D.toTuple
+_VECTOR_READ = QVector3D.__getattribute__
+_POSITION = Vertex.position
+_FACE_LOOP = Face.loop
+_FACE_HOLES = Face.hole_loops
+
+
+def standard_point_reads():
+    """May a coordinate stream share the first read of each vertex?"""
+    return (type(_VECTOR_TUPLE) is MethodDescriptorType
+            and QVector3D.toTuple is _VECTOR_TUPLE
+            and QVector3D.__getattribute__ is _VECTOR_READ
+            and Vertex.__getattribute__ is object.__getattribute__
+            and Vertex.position is _POSITION
+            and Face.__getattribute__ is object.__getattribute__
+            and Face.loop is _FACE_LOOP and Face.hole_loops is _FACE_HOLES
+            and Face.__hash__ is object.__hash__ and Face.__eq__ is object.__eq__)
 
 
 def _junction_breaks(edges, large):
