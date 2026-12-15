@@ -289,6 +289,8 @@ def optimization(folder, dest):
             "lookup3": "rejected_stop",
             "native1": "pilot_not_deployed",
             "nativeS": "accepted",
+            "report1": "accepted",
+            "report2": "accepted_stop",
         }
         decision = decisions[b[primary]["version"]]
         assert a.keys() == b.keys() and primary in a
@@ -355,6 +357,20 @@ def optimization(folder, dest):
                 counts = read(sub / f"profile-lookup{v}.jsonl")
                 assert len(counts) == 5
                 assert all(r["values"] == timed[k]["values"] for k, r in counts.items())
+    for sub in sorted(folder.glob("report?-report?")):
+        a, b = sub.name.split("-")
+        left, right = read(sub / f"{a}.jsonl"), read(sub / f"{b}.jsonl")
+        assert len(left) == len(right) == 10
+        compare(left, right, "rooms-26")
+        for version, timed in ((a, left), (b, right)):
+            profile = read(sub / f"profile-{version}.jsonl")
+            assert profile.keys() == timed.keys()
+            for case, item in profile.items():
+                assert item["values"] == timed[case]["values"]
+                assert item["calls"]["model_fingerprint"] == 1
+                if case == "rooms-26":
+                    assert item["calls"]["_measure_shell"] == (1352 if version == "report0" else 676)
+                    assert item["calls"]["bounds"] == (0 if version == "report2" else 676)
     assert rows, "Missing optimization data"
     tsv(dest / "optimization.tsv", "baseline candidate case primary before_ns after_ns "
         "observed_delta_pct baseline_peak_rss_B candidate_peak_rss_B decision accepted_primary_savings_pct", rows)

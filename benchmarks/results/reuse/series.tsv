@@ -906,6 +906,46 @@ read		empty.cli	1	9	1	5916200	123637760	252198912	-
 read		empty.live	1	9	4	771100	123764736	252198912	-
 read		fm0-empty.open	1	9	4	800	3952640	3956736	-
 read		fm0-empty.file_query	1	9	8	20100	4190208	4194304	-
+report0-report1/report0	report0	rooms-26	1	9	8	110910500	121810944	143196160	-
+report0-report1/report0	report0	placed-21	1	9	2	92942800	123281408	143196160	-
+report0-report1/report0	report0	mixed-17	1	9	6	35967600	125214720	143196160	-
+report0-report1/report0	report0	columns-20	1	9	8	45646500	125239296	143196160	-
+report0-report1/report0	report0	touch-12	1	9	8	26582500	124895232	143196160	-
+report0-report1/report0	report0	crossopen-8	1	9	6	14136600	126390272	143196160	-
+report0-report1/report0	report0	hole-3	1	9	8	3292200	125374464	143196160	-
+report0-report1/report0	report0	equal-3	1	9	8	3501800	125374464	143196160	-
+report0-report1/report0	report0	legacy-4	1	9	5	4116300	125542400	143196160	-
+report0-report1/report0	report0	rooms-1	1	9	2	1736900	125542400	143196160	-
+report0-report1/report1	report1	rooms-26	1	9	3	86174200	121581568	142995456	-
+report0-report1/report1	report1	placed-21	1	9	3	78211200	123240448	142995456	-
+report0-report1/report1	report1	mixed-17	1	9	3	34654600	125157376	142995456	-
+report0-report1/report1	report1	columns-20	1	9	9	42456100	125820928	142995456	-
+report0-report1/report1	report1	touch-12	1	9	6	22160900	125358080	142995456	-
+report0-report1/report1	report1	crossopen-8	1	9	8	12530300	127991808	142995456	-
+report0-report1/report1	report1	hole-3	1	9	8	3277600	124887040	142995456	-
+report0-report1/report1	report1	equal-3	1	9	8	3124700	124887040	142995456	-
+report0-report1/report1	report1	legacy-4	1	9	9	3488800	124887040	142995456	-
+report0-report1/report1	report1	rooms-1	1	9	1	1675600	123838464	142995456	-
+report1-report2/report1	report1	rooms-26	1	9	2	87177000	121778176	143179776	-
+report1-report2/report1	report1	placed-21	1	9	5	80053100	123101184	143179776	-
+report1-report2/report1	report1	mixed-17	1	9	8	33790200	125440000	143179776	-
+report1-report2/report1	report1	columns-20	1	9	6	41727900	125497344	143179776	-
+report1-report2/report1	report1	touch-12	1	9	6	22025100	124366848	143179776	-
+report1-report2/report1	report1	crossopen-8	1	9	9	12264400	126795776	143179776	-
+report1-report2/report1	report1	hole-3	1	9	4	3196100	123666432	143179776	-
+report1-report2/report1	report1	equal-3	1	9	9	3127900	122617856	143179776	-
+report1-report2/report1	report1	legacy-4	1	9	1	3461900	122617856	143179776	-
+report1-report2/report1	report1	rooms-1	1	9	8	1637100	122617856	143179776	-
+report1-report2/report2	report2	rooms-26	1	9	1	83292500	120655872	142106624	-
+report1-report2/report2	report2	placed-21	1	9	2	74084200	123449344	142106624	-
+report1-report2/report2	report2	mixed-17	1	9	5	30907500	125386752	142106624	-
+report1-report2/report2	report2	columns-20	1	9	7	38768400	125882368	142106624	-
+report1-report2/report2	report2	touch-12	1	9	3	20039300	124764160	142106624	-
+report1-report2/report2	report2	crossopen-8	1	9	5	11226000	126222336	142106624	-
+report1-report2/report2	report2	hole-3	1	9	5	3263800	126246912	142106624	-
+report1-report2/report2	report2	equal-3	1	9	7	3084800	125198336	142106624	-
+report1-report2/report2	report2	legacy-4	1	9	7	3378700	125198336	142106624	-
+report1-report2/report2	report2	rooms-1	1	9	1	1697600	125198336	142106624	-
 sawhorse		command_wall	1	9	8	43700	5484544	5488640	-
 sawhorse		split_face_push_undo_redo	1	9	5	111500	6135808	6193152	-
 sawhorse		failed_second_edit	1	9	8	92100	6238208	6242304	-

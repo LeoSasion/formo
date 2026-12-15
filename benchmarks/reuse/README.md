@@ -166,3 +166,16 @@ python -B benchmarks/reuse/summary.py $out --only index optimization
 ```
 
 主项是单次查找最后一个名称，原生示例另计 `shared.find`。小场景、整页、无命中、按原型、组合条件、预览和八次连续查找作为检查项。摘要按文档次序归一化 ID，核对坐标、原型、顺序、版本、无事件、未展开网格及完整返回内容。调用次数单独采集，不参与计时。
+
+## IFC 工作台交付快照
+
+`report0` 取 `f3c38190`，`report1` 取 `93676ad3`，`report2` 取 `ccf4ef66`。各自使用对应 release 扩展和源码。使用当前 [delivery.py](delivery.py) 作为共同驱动，`$src` 指向该版本，`$pair` 为独立的 `report0-report1` 或 `report1-report2` 目录。每组先在两个独立进程核对调用次数和摘要，随后同序另起进程测速。
+
+```powershell
+$env:FORMO_AUDIT_RUNS="9"
+python -B benchmarks/reuse/delivery.py --source $src --label $label --profile > "$pair/profile-$label.jsonl"
+python -B benchmarks/reuse/delivery.py --source $src --label $label > "$pair/$label.jsonl"
+python -B benchmarks/reuse/summary.py $out --only index optimization
+```
+
+主项 `rooms-26` 是 26×26 个房间的一次 `workbench_delivery.snapshot`，含收集、工程量、字段检查、几何、文档指纹、交付清单和依赖状态。使用固定文档 ID、IFC 命名空间及对象标识，核对版本号不变，校验日期和一次性标识的存在后将这两项排除在报告摘要之外。计时不含准备场景、摘要校验、网络、导出 IFC 和外部 EXPRESS 合规验证。每轮 10 个模型，另有相接、重叠、完全重合、开放面、带洞、平移旋转、混合类别、无房间和旧版项目字段。
