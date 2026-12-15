@@ -297,15 +297,20 @@ def _room_pairs(spaces, boxes=None):
             yield a, spaces[j]
 
 
-def _duplicate_signature(obj, *, plain=False):
+def _duplicate_signature(obj):
     """Preserve the textual duplicate key for both mesh and extension input."""
     from core._native import native
 
-    if plain or _plain_spaces((obj,)):
+    if _plain_spaces((obj,)):
         rows = [[v.position.toTuple() for v in face.loop] for face in obj["faces"]]
         result = native.delivery_signature(rows)
         if result is not None:
             return obj["class"], result
+    return _live_signature(obj)
+
+
+def _live_signature(obj):
+    from core._native import native
     # Some providers expose Decimal, wider floats, or coordinates that
     # change after each read. Keep each call to __round__ in input order.
     coords = native.delivery_live_corners(
@@ -328,13 +333,23 @@ def geometry_checks(scene, objects, *, _snapshot=False):
     floor_areas = {}
     for obj in objects:
         name = obj["name"]
-        signature = _duplicate_signature(obj, plain=_snapshot)
+        outer = None
+        if _snapshot:
+            from core._native import native
+            shape = native.delivery_shape([[v.position.toTuple() for v in face.loop] for face in obj["faces"]])
+            if shape is None:
+                signature = _live_signature(obj)
+            else:
+                key, outer = shape
+                signature = obj["class"], key
+        else:
+            signature = _duplicate_signature(obj)
         if signature in signatures:
             results["duplicates"].append(f"{name} / {signatures[signature]}")
         signatures[signature] = name
         data = metadata(obj)
         floor = floors.get(data.get("storey_id"))
-        low, high = bounds(obj)
+        low, high = bounds(obj) if outer is None else outer
         if obj["class"] == "IfcCovering" and data.get("layer"):
             layer = data["layer"]
             axis = {"AXIS1": 0, "AXIS2": 1, "AXIS3": 2}.get(layer.get("axis"))

@@ -29,7 +29,10 @@ fn rounded_corner(point: [f32; 3], scale: f64) -> Key {
 /// coordinates keep their input order: the caller's repr distinguishes
 /// +0.0 from -0.0 although they compare equal. Nonfinite coordinates
 /// require Python's ordered comparisons instead of a Rust total order.
-fn delivery_rings(loops: Vec<Vec<[f32; 3]>>) -> Option<Vec<Vec<Key>>> {
+fn delivery_rings(
+    loops: Vec<Vec<[f32; 3]>>,
+    bounds: &mut Option<[[f32; 3]; 2]>,
+) -> Option<Vec<Vec<Key>>> {
     use std::cmp::Ordering;
 
     let mut rings = Vec::with_capacity(loops.len());
@@ -41,6 +44,9 @@ fn delivery_rings(loops: Vec<Vec<[f32; 3]>>) -> Option<Vec<Vec<Key>>> {
             }
             // The odd factor of 10^7 is 78125. At most 24 + 17 bits are
             // needed for the exact product of a stored f32 and the scale.
+            // The report needs the unrounded outer span, in the original
+            // loop order (including the sign of zero on ties).
+            crate::include_position(bounds.get_or_insert([p; 2]), p);
             ring.push(rounded_corner(p, 10_000_000.));
         }
         ring.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
@@ -58,10 +64,22 @@ pub(crate) fn delivery_signature(
     py: Python<'_>,
     loops: Vec<Vec<[f32; 3]>>,
 ) -> PyResult<Option<String>> {
-    use pyo3::types::{PyFloat, PyStringMethods};
-    let Some(rings) = delivery_rings(loops) else {
+    Ok(delivery_shape(py, loops)?.map(|(signature, _)| signature))
+}
+
+type DeliveryShape = (String, Option<[[f32; 3]; 2]>);
+
+/// Reuse the same coordinates for duplicate detection and the room BVH.
+#[pyfunction]
+pub(crate) fn delivery_shape(
+    py: Python<'_>,
+    loops: Vec<Vec<[f32; 3]>>,
+) -> PyResult<Option<DeliveryShape>> {
+    let mut bounds = None;
+    let Some(rings) = delivery_rings(loops, &mut bounds) else {
         return Ok(None);
     };
+    use pyo3::types::{PyFloat, PyStringMethods};
     let mut recent = [(0u64, 0usize, 0usize); 64];
     let mut out = String::with_capacity(2 + 86 * rings.len());
     out.push('[');
@@ -99,7 +117,7 @@ pub(crate) fn delivery_signature(
         out.push(')');
     }
     out.push(']');
-    Ok(Some(out))
+    Ok(Some((out, bounds)))
 }
 
 /// Consume an extension's live coordinates one ring at a time without

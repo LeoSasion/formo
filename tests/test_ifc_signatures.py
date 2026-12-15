@@ -107,3 +107,21 @@ def test_class_partition_and_last_matching_name_include_extension_objects():
     out = delivery.geometry_checks(SimpleNamespace(ifc_project={}),
                                    [first, other, second, shifted, third])
     assert out["duplicates"] == ["B / A", "C / B"]
+
+
+def test_delivery_bounds_do_not_round_or_sort_original_world_coordinates():
+    rng = random.Random(888)
+    for _ in range(100):
+        first = (-0., 0., 1.1e-8)
+        rows = [[first, (0., -0., 2.2e-8)], [], [(0., 0., 1.7e-8)]]
+        rows.extend([[(rng.uniform(-1e8, 1e8), rng.uniform(-1e8, 1e8), rng.random() * 1.e-6)
+                      for _ in range(rng.randrange(1, 10))] for _ in range(rng.randrange(8))])
+        obj = _object(rows)
+        key, outer = native.delivery_shape(rows)
+        assert key == _key(obj)[1]
+        expected = delivery.bounds(obj)
+        for actual, source in zip(outer, expected, strict=True):
+            assert struct.pack("ddd", *actual) == struct.pack("ddd", *source)
+    assert native.delivery_shape([[], []]) == ("[(), ()]", None)
+    for x in (nan, inf, -inf):
+        assert native.delivery_shape([[(0., 0., x)]]) is None
