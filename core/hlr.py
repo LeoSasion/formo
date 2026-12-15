@@ -95,7 +95,7 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
     from core._native import qt_hypot
     from core import mesh as _mesh
     from core.group import (DrawingPlanCache, Group, drawing_part, drawing_world_plan,
-                            repeated_part, visible_placements, world_mesh)
+                            repeated_part, template_source, visible_placements, world_mesh)
     from core.layers import DEFAULT_LAYER, layer_of
     from core.profile_edges import edge_normal_sign
 
@@ -123,36 +123,17 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
                 qt_projection.append((QVector3D.dotProduct(p, u),
                                       QVector3D.dotProduct(p, v)))
 
-    def plain_vertices(mesh):
-        # Plugins can supply vertices with custom equality or vector
-        # conversion. Inspect the references, even outside Mesh.vertices.
-        vertex = _mesh.Vertex
-        for f in mesh.faces:
-            if (type(f) is not _mesh.Face or type(f.attrs) is not dict
-                    or type(f.loop) is not list or type(f.hole_loops) is not list):
-                return False
-            # The drawing drops short holes, but a winding test sees all
-            # source rings. Leave unusual lists to the live visitor.
-            if f.hole_loops and any(type(h) is not list or h is f.loop or len(h) < 3
-                                    for h in f.hole_loops):
-                return False
-            for loop in ((f.loop, *f.hole_loops) if f.hole_loops else (f.loop,)):
-                for v in loop:
-                    if type(v) is not vertex or type(v.position) is not QVector3D:
-                        return False
-        for e in mesh.edges:
-            if (type(e) is not _mesh.Edge or type(e.v0) is not vertex
-                    or type(e.v1) is not vertex or type(e.v0.position) is not QVector3D
-                    or type(e.v1.position) is not QVector3D):
-                return False
-        return True
-
-    def eat_mesh(mesh, visible, owner=DEFAULT_LAYER, owners=None, *, tagged=False):
+    def eat_mesh(mesh, visible, owner=DEFAULT_LAYER, owners=None, *, loose=False):
         points, hard, soft, adjacent, signs = [], [], [], [], []
         # A listener can move a vertex as we walk. Preserve the original
         # first-read timing for those calls and other custom sources.
-        indexed = (templates is not None and type(mesh) is _mesh.Mesh
-                   and len(mesh.faces) + len(mesh.edges) >= 128 and plain_vertices(mesh))
+        indexed = (type(mesh) is _mesh.Mesh
+                   and type(mesh.faces) is list and type(mesh.edges) is list
+                   and len(mesh.faces) + len(mesh.edges) >= 128
+                   and stable() and _mesh.plain_mesh_rows(mesh))
+        tagged = indexed and loose and not scene._edit_stack
+        if tagged:
+            visible = scene._visible_mesh_layer()
         point_offset = ring_starts[-1]
         first_face = len(face_starts) - 1
         windings = {}
@@ -167,7 +148,8 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
             return xyz
 
         for i, face in enumerate(mesh.faces):
-            _progress.tick()
+            if not indexed:
+                _progress.tick()
             shown = visible(face)
             if not shown:
                 continue
@@ -186,12 +168,14 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
                 ring_starts.append(point_offset + len(points))
             face_starts.append(len(ring_starts) - 1)
         for e in mesh.edges:
-            if getattr(e, "hidden", False) or not (shown := visible(e)):
+            hidden = e.hidden if indexed else getattr(e, "hidden", False)
+            if hidden or not (shown := visible(e)):
                 continue
             if layers:
                 own = shown if tagged else layer_of(e)
                 tag = own if own != DEFAULT_LAYER else owner
-            if getattr(e, "soft", False):
+            is_soft = e.soft if indexed else getattr(e, "soft", False)
+            if is_soft:
                 if indexed and len(e.faces) == 2:
                     a = face_rows.get(e.faces[0], -1)
                     b = face_rows.get(e.faces[1], -1)
@@ -361,22 +345,55 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
 
     from PySide6.QtGui import QMatrix4x4, QVector3D
     from core.scene import default_visibility
-    # Both progress and custom visibility hooks may edit a prototype.
-    templates = ({} if hypot is not None and _progress._report is None
-                 and default_visibility(scene) else None)
-    if templates is not None and not scene._edit_stack:
-        eat_mesh(scene.loose_mesh, visible=scene._visible_mesh_layer(), tagged=True)
-    else:
-        eat_mesh(scene.loose_mesh, visible=scene.entity_visible)
+
+    def stable():
+        return (hypot is not None and _progress._report is None
+                and _progress.tick is _tick and default_visibility(scene))
+
+    eat_mesh(scene.loose_mesh, visible=scene.entity_visible, loose=True)
+    templates = {} if type(scene.groups) is list and not scene._edit_stack and stable() else None
+    root_layers = None
     for group in scene.groups:
-        if not scene.entity_visible(group) or getattr(group, "billboard", False):
-            continue
-        owner = layer_of(group) if layers else DEFAULT_LAYER
-        if (templates is not None and not group.children and type(group) is Group
-                and type(group.mesh) is _mesh.Mesh and type(group.xform) is QMatrix4x4
-                and not vars(group.xform)):
-            template = repeated_part(group.mesh, templates)
-            if template is not None:
+        # A callback on another placement can also move this prototype.
+        # Discard previous rows before touching any such provider.
+        ordinary = (templates is not None and type(group) is Group
+                    and type(group.mesh) is _mesh.Mesh and type(group.xform) is QMatrix4x4
+                    and not group.xform.__dict__ and type(group.children) is list
+                    and not group.children and type(group.hidden) is bool
+                    and type(group.billboard) is bool
+                    and (group.layer is None or type(group.layer) is str))
+        if ordinary and not templates and (scene._edit_stack or not stable()):
+            templates = None
+            ordinary = False
+        if not ordinary:
+            root_layers = None
+            if templates:
+                templates.clear()
+            if not scene.entity_visible(group) or getattr(group, "billboard", False):
+                continue
+            owner = layer_of(group) if layers else DEFAULT_LAYER
+        else:
+            if group.hidden or group.billboard:
+                continue
+            if root_layers is None:
+                root_layers = scene._visible_mesh_layer()
+                untagged = False
+            if group.layer:
+                owner = root_layers(group)
+            else:
+                if untagged is False:
+                    untagged = root_layers(group)
+                owner = untagged
+            if owner is None:
+                continue
+            template = templates.get(group.mesh)
+            if template is None:
+                if group.mesh not in templates and not template_source(group.mesh):
+                    templates.clear()
+                    root_layers = None
+                else:
+                    template = repeated_part(group.mesh, templates)
+            if template:
                 n_edges = template.append(drawing_batch(), group.xform.data(),
                                           _mesh._KEY_SCALE, (10.0 ** -_mesh._KEY_DECIMALS) ** 2)
                 if n_edges is not None:

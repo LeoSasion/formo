@@ -2217,6 +2217,57 @@ class DeferredMesh(Mesh):
         return self.__reduce_ex__(protocol)
 
 
+def plain_mesh_rows(mesh, *, placement=False):
+    """May a drawing or STL export read this mesh in one batch?
+
+    Inspect actual references, including detached corners and free wires.
+    Even an exact QVector3D can have an instance-level toTuple override.
+    Placement export also requires simple edge and texture attributes.
+    """
+    if type(mesh.faces) is not list or type(mesh.edges) is not list or type(mesh.vertices) is not list:
+        return False
+    vertices = set()
+    for face in mesh.faces:
+        if (type(face) is not Face or type(face.attrs) is not dict
+                or type(face.loop) is not list or not face.loop or type(face.hole_loops) is not list):
+            return False
+        if face.attrs:
+            for key in face.attrs:
+                if type(key) is not str:
+                    return False
+            name = face.attrs.get("layer")
+            if ((name is not None and type(name) is not str)
+                    or type(face.attrs.get("hidden", False)) is not bool
+                    or (placement and "texture" in face.attrs)):
+                return False
+        holes = face.hole_loops
+        if holes and any(type(h) is not list or h is face.loop or len(h) < 3 for h in holes):
+            return False
+        for ring in ((face.loop, *holes) if holes else (face.loop,)):
+            for v in ring:
+                if type(v) is not Vertex:
+                    return False
+            vertices.update(ring)
+    for e in mesh.edges:
+        if (type(e) is not Edge or type(e.hidden) is not bool or type(e.soft) is not bool
+                or (e.layer is not None and type(e.layer) is not str)
+                or (placement and (e.material is not None or e.curve is not None))
+                or (e.soft and type(e.faces) is not list)
+                or type(e.v0) is not Vertex or type(e.v1) is not Vertex):
+            return False
+        if e.soft:
+            for f in e.faces:
+                if type(f) is not Face:
+                    return False
+        vertices.add(e.v0)
+        vertices.add(e.v1)
+    for vertex in vertices:
+        point = vertex.position
+        if type(point) is not QVector3D or point.__dict__:
+            return False
+    return True
+
+
 def face_count(mesh) -> int:
     """``len(mesh.faces)``, without building a deferred mesh to learn it."""
     if type(mesh) is DeferredMesh:

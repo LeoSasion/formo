@@ -5,7 +5,7 @@ from PySide6.QtGui import QMatrix4x4, QVector3D as V
 
 from core import _native
 from core.group import Group
-from core.mesh import Mesh
+from core.mesh import Mesh, Vertex
 from core.scene import Scene
 from formats import meshexport, stl
 
@@ -18,7 +18,8 @@ def _plate(n=1):
 
 
 @pytest.mark.parametrize("mode", ["faces", "children", "method", "unplaced", "loose", "hidden",
-                                   "layer", "layers", "group", "attrs", "edge"])
+                                   "layer", "layers", "group", "attrs", "edge",
+                                   "style", "keys", "section", "unused"])
 def test_extensions_are_called_in_face_block_order(tmp_path, mode):
     key = _native.qt_hypot()
     if key is None:
@@ -65,7 +66,36 @@ def test_extensions_are_called_in_face_block_order(tmp_path, mode):
         g.xform.translate(float(i*3.), 1., 0.)
         s.groups.append(g)
     mid = s.groups[2]
-    if mode in ("faces", "hidden"):
+    if mode == "unused":
+        v = Vertex(V(2., 0., 0.))
+        m.vertices.append(v)
+        read = v.position.toTuple
+
+        def unused():
+            move()
+            return read()
+
+        v.position.toTuple = unused
+    elif mode == "style":
+        class Options:
+            @property
+            def show_guides(self):
+                move()
+                return True
+
+        s.display_style = Options()
+    elif mode == "keys":
+        class Key(str):
+            __hash__ = str.__hash__
+
+            def __eq__(self, other):
+                move()
+                return super().__eq__(other)
+
+        m.faces[0].attrs[Key("layer")] = "visible"
+    elif mode == "section":
+        s.section_boxes = Kids()
+    elif mode in ("faces", "hidden"):
         large.faces = Faces(large.faces)
         mid.hidden = mode == "hidden"
     elif mode == "children":

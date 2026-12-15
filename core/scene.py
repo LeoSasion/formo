@@ -64,13 +64,22 @@ _ANNOTATION_KINDS = frozenset({"Dimension", "TextLabel", "Guide", "GeoPoint"})
 
 _VISIBILITY_HOOKS = frozenset({
     "entity_visible", "_visible_layer_state", "entity_hidden", "_object_hidden",
+    "_visible_mesh_layer", "_open_group_layer",
     "_face_hidden", "outside_section_box", "similar_hidden", "_layer_state", "layer",
 })
 
 
 def default_visibility(scene):
     """Custom predicates may edit the source during a geometry walk."""
-    return type(scene) is Scene and _VISIBILITY_HOOKS.isdisjoint(vars(scene))
+    from core.style import Style
+
+    return (type(scene) is Scene and _VISIBILITY_HOOKS.isdisjoint(vars(scene))
+            and type(scene.display_style) is Style and type(scene.display_style.show_guides) is bool
+            and type(scene.section_boxes) is list and type(scene.show_section_cuts) is bool
+            and type(scene._edit_stack) is list and type(scene.hide_similar_components) is bool
+            and type(scene.layers) is list
+            and all(type(layer) is _layers.Layer and type(layer.name) is str
+                    and type(layer.visible) is bool for layer in scene.layers))
 
 
 @dataclass

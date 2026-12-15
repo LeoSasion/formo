@@ -948,8 +948,9 @@ class _MappedVertices(dict):
 def _drawing_template(src, sizes):
     """Snapshot local input only. The actual weld belongs to each placement."""
     from PySide6.QtGui import QVector3D
-    if (any(type(v) is not _mesh.Vertex or type(v.position) is not QVector3D
-            for v in src.vertices)
+    if (type(src.vertices) is not list
+            or any(type(v) is not _mesh.Vertex or type(v.position) is not QVector3D
+                   or v.position.__dict__ for v in src.vertices)
             or any(type(f) is not _mesh.Face or type(f.attrs) is not dict for f in src.faces)
             or any(type(e) is not _mesh.Edge for e in src.edges)):
         return None
@@ -974,6 +975,14 @@ def _drawing_sizes(src):
     if len(src.vertices) > sum(sizes) + 2 * len(src.edges):
         return None
     return sizes
+
+
+def template_source(src):
+    """Can the next placement run without changing any earlier template?"""
+    return (type(src.faces) is list and type(src.edges) is list
+            and not _uses_bulk_transform(len(src.edges), len(src.faces))
+            and _mesh.plain_mesh_rows(src, placement=True)
+            and all(type(v) is _mesh.Vertex for v in src.vertices))
 
 
 def repeated_part(src, templates):
