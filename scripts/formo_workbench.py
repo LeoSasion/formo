@@ -2008,6 +2008,10 @@ class Document(GroupEditMixin):
             if group.uid in requested:
                 requested[group.uid] = group
         scene = self.scene
+        if len(requested) >= 256 and allow_hidden is False and allow_locked is False:
+            batch = _editable_mesh_targets(self, scene, requested)
+            if batch is not None:
+                return batch, []
         for key in requested:
             obj = self._mesh_target(key)
             if obj is not None and (not isinstance(obj, Edge) or editable_edge(scene, obj)):
@@ -3253,6 +3257,166 @@ class Document(GroupEditMixin):
             gltf.save_glb(self.scene, path, only=only, include_materials=materials,
                           include_textures=textures)
             return path.read_bytes()
+
+
+_MESH_TARGET = Document._mesh_target
+
+
+def _target_table(forward, reverse, limit):
+    # Keep the map private until all IDs have been resolved. An early
+    # plugin error must not publish an index the command never reached.
+    if type(forward) is not dict or (reverse is not None and type(reverse) is not dict):
+        return None
+    keys = forward.values() if reverse is None else reverse
+    if len(keys) > limit or any(type(key) is not str for key in keys):
+        return None
+    return dict(zip(keys, forward)) if reverse is None else reverse
+
+
+def _plain_request_layers(scene):
+    """Preflight before reading display fields or even an unused layer.
+
+    A substituted descriptor can change the next edge. The live lookup
+    stops at its first matching layer and may never touch incomplete rows.
+    """
+    from core.style import Style
+
+    if (type(scene) is not Scene or Scene.__getattribute__ is not object.__getattribute__
+            or Scene.__setattr__ is not object.__setattr__ or type(layers.DEFAULT_LAYER) is not str
+            or Style.__getattribute__ is not object.__getattribute__
+            or type(vars(Style).get("show_guides")) is not bool
+            or layers.Layer.__getattribute__ is not object.__getattribute__
+            or {"name", "visible", "locked"}.intersection(vars(layers.Layer))
+            or {"layers", "display_style", "section_boxes", "_edit_stack",
+                "_open_mesh_ids", "mesh", "__getattr__"}.intersection(vars(Scene))
+            or type(vars(Scene).get("version")) is not int
+            or type(vars(Scene).get("show_section_cuts")) is not bool
+            or type(vars(Scene).get("hide_similar_components")) is not bool):
+        return False
+    fields = vars(scene)
+    return (type(fields.get("layers")) is list and type(fields.get("version")) is int
+            and {"display_style", "section_boxes", "_edit_stack", "mesh"}.issubset(fields)
+            and all(type(layer) is layers.Layer
+                    and {"name", "visible", "locked"}.issubset(vars(layer))
+                    for layer in scene.layers))
+
+
+def _editable_mesh_targets(doc, scene, requested):
+    """Check a large ordinary command against the current layer table.
+
+    The ID cache survives metadata replies. It carries no permissions.
+    Groups, collisions, custom readers and incomplete tables are resolved
+    in the normal request order by Document._targets.
+    """
+    if (not _plain_snapshot_tables(doc) or "_mesh_target" in vars(doc)
+            or vars(Document).get("_mesh_target") is not _MESH_TARGET
+            or any({"_faces_by_id", "_edges_by_id"}.intersection(vars(cls))
+                   for cls in Document.__mro__[:-1])
+            or editable_edge is not _EDITABLE_EDGE or id is not _POSITION_ID
+            or not standard_edge_reads() or not _plain_request_layers(scene)
+            or {"attrs", "children", "owner", "locked"}.intersection(vars(Edge))
+            or {"hidden", "children", "owner", "locked"}.intersection(vars(Face))
+            or any(vars(Edge).get(k) is not d for k, d in _EDGE_SLOTS.items())
+            or vars(Face).get("attrs") is not _FACE_SLOTS["attrs"]):
+        return None
+    edges = faces = None
+    targets = []
+    by_layer = {}
+    # Don't scan a large published ID table to validate a sparse request.
+    limit = 16 * len(requested)
+    for key, group in requested.items():
+        if group is not None or type(key) is not str:
+            return None
+        if key.startswith("edge-"):
+            if edges is None:
+                edges = _target_table(doc.edge_ids, doc._edges_by_id, limit)
+                if edges is None:
+                    return None
+            obj = edges.get(key)
+            if (type(obj) is not Edge or not hasattr(obj, "v0")
+                    or type(getattr(obj, "soft", None)) is not bool
+                    or type(getattr(obj, "hidden", None)) is not bool):
+                return None
+            name = getattr(obj, "layer", None)
+            omit, seam = False, obj.soft or obj.hidden
+        elif key.startswith("face-"):
+            if faces is None:
+                faces = _target_table(doc.face_ids, doc._faces_by_id, limit)
+                if faces is None:
+                    return None
+            obj = faces.get(key)
+            if type(obj) is not Face or type(getattr(obj, "attrs", None)) is not dict:
+                return None
+            if obj.attrs and any(type(k) is not str for k in obj.attrs):
+                return None
+            name = obj.attrs.get("layer")
+            # An already published interior face still has an editable ID.
+            omit, seam = obj.attrs.get("hidden", False), False
+        else:
+            return None
+        if (name is not None and type(name) is not str) or type(omit) is not bool:
+            return None
+        targets.append(obj)
+        # Permission is the conjunction over all requested IDs. A single
+        # seam or omitted face vetoes its whole layer. Preserve every
+        # target for the open-mesh membership check and the result.
+        tag = name or ""
+        if tag not in by_layer or omit or seam:
+            by_layer[tag] = obj, (tag, omit, seam)
+
+    inherited = _active_default(scene)
+    if inherited is None:
+        return None
+    default = None
+    if inherited:
+        default = next((obj for obj, (name, _, _) in by_layer.values()
+                        if not name or name == layers.DEFAULT_LAYER), None)
+        if default is None:
+            # All explicit. In particular, do not touch a deferred mesh.
+            inherited = ""
+        elif (type(scene.mesh) is not Mesh or Mesh.__getattribute__ is not object.__getattribute__
+              or {"faces", "edges"}.intersection(vars(Mesh))
+              or type(vars(scene.mesh).get("faces")) is not list
+              or type(vars(scene.mesh).get("edges")) is not list):
+            return None
+        else:
+            memo = vars(scene).get("_open_mesh_ids")
+            if memo is not None and (type(memo) is not tuple or len(memo) != 2
+                                     or type(memo[0]) is not tuple or len(memo[0]) != 4
+                                     or any(type(k) is not int for k in memo[0])
+                                     or type(memo[1]) is not set
+                                     or any(type(i) is not int for i in memo[1])):
+                return None
+    flags = _mesh_flags(scene, targets, [row for _, row in by_layer.values()], inherited)
+    if flags is None:
+        return None
+    permitted = all(bits & 2 for bits in flags)
+    if default is not None:
+        if not permitted:
+            # ID resolution checks all ordinary edges before testing any
+            # face permissions. Only populate the membership cache when an
+            # edge is certain to request it, even on a rejected command.
+            default = next((obj for obj in targets
+                            if type(obj) is Edge and not obj.soft and not obj.hidden
+                            and layers.layer_of(obj) == layers.DEFAULT_LAYER), None)
+            if default is None:
+                return None
+        # IDs may have survived a mesh replacement since publication.
+        # Use the same live membership cache as Scene._layer_state.
+        if scene._open_group_layer(default) != inherited:
+            return None
+        members = scene._open_mesh_ids[1]
+        if any(id(obj) not in members for obj in targets):
+            return None
+    if faces is not None:
+        doc._faces_by_id = faces
+    if edges is not None:
+        doc._edges_by_id = edges
+    if not permitted:
+        # The ordinary path also resolves every ID before deciding.
+        # Both reverse maps have now been published in the same state.
+        raise ValueError("Choose an editable object.")
+    return targets
 
 
 def checked_public_origin(value):
