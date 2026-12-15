@@ -10,7 +10,25 @@ from live_cases import load_adapter
 from samples import sample
 
 
-def run(api, count, version):
+def profile_sample(case, run, verify, *, version, adapter):
+    import cProfile
+    import pstats
+
+    if case.split(".")[-1] not in ("name", "family", "missing", "page", "repeat"):
+        return verify(run(None))
+    profile = cProfile.Profile()
+    result = profile.runcall(run, None)
+    values = verify(result)
+    counts = dict.fromkeys(("_row", "_placement", "_prototype_id", "entity_display_state",
+                            "_managed", "_shareable", "candidates", "objects"), 0)
+    for (file, _, name), (_, calls, *_) in pstats.Stats(profile).stats.items():
+        if name in counts and Path(file).name in {adapter, "scene.py"}:
+            counts[name] += calls
+    print(json.dumps(dict(version=version, case=case, calls=counts, values=values)))
+    return values
+
+
+def run(api, count, version, *, profile=False):
     from scripts.formo_workbench import Document
     from core import lazy_mesh
 
@@ -56,6 +74,9 @@ def run(api, count, version):
             return stable(rows, ids)
 
         def case(key, steps, action="query"):
+            if profile:
+                return profile_sample(f"{count}.{key}", lambda _: run_steps(steps, action), verify,
+                                      version=version, adapter=Path(api.__file__).name)
             data = sample(f"{count}.{key}", lambda _: run_steps(steps, action), verify, version=version)
             assert "error" not in data
             return data
@@ -99,6 +120,7 @@ if __name__ == "__main__":
     parser.add_argument("--adapter", type=Path)
     parser.add_argument("--label", default="current")
     parser.add_argument("--counts", type=int, nargs="+", default=[5000, 128, 3])
+    parser.add_argument("--profile", action="store_true", help="Count calls separately from timing")
     args = parser.parse_args()
     for n in args.counts:
-        run(load_adapter(args.adapter), n, args.label)
+        run(load_adapter(args.adapter), n, args.label, profile=args.profile)

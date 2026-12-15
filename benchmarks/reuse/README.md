@@ -151,3 +151,18 @@ New-Item -ItemType Directory -Path "$out/shared-1" | Out-Null
 python -B benchmarks/reuse/instances.py > "$out/shared-1/agents.jsonl"
 python -B benchmarks/reuse/summary.py $out --only index shared
 ```
+
+## 共享组件的查找
+
+以 `87943439` 的源码为 lookup0，`c0d9dbe0` 为 lookupS，`01320e8f` 为 lookup2。未上线的 lookup1 和 lookup3 分别从 lookup0 和 lookup2 的隔离副本应用 [试验一](../results/reuse/lookup-0-1/candidate.json)和[试验三](../results/reuse/lookup-2-3/candidate.json)的 `diff` 字段得到。每版使用自己的扩展和 `scripts/workbench_model_api.py`，lookupS、2、3 共用同一版 Rust 二进制。四组顺序分别为 0→1、0→S、S→2、2→3，每轮重测两侧。构建 release 后用同一版驱动，沿用前文的 PYTHONPATH、单线程和独占客户端设置。示例中 `$label` 取 `lookupS`，`$pair` 为本轮独立目录，`$src` 指向该版源码。仅前两组运行原生示例，仅后三组另外统计调用。
+
+```powershell
+$env:FORMO_AUDIT_RUNS="9"
+$adapter="$src/scripts/workbench_model_api.py"
+python -B benchmarks/reuse/lookup.py --label $label --adapter $adapter > "$pair/$label.jsonl"
+& "$lab/model-target/release/examples/measure_instances.exe" > "$pair/native-$label.jsonl"
+python -B benchmarks/reuse/lookup.py --label $label --adapter $adapter --counts 5000 --profile > "$pair/profile-$label.jsonl"
+python -B benchmarks/reuse/summary.py $out --only index optimization
+```
+
+主项是单次查找最后一个名称，原生示例另计 `shared.find`。小场景、整页、无命中、按原型、组合条件、预览和八次连续查找作为检查项。摘要按文档次序归一化 ID，核对坐标、原型、顺序、版本、无事件、未展开网格及完整返回内容。调用次数单独采集，不参与计时。

@@ -283,6 +283,12 @@ def optimization(folder, dest):
             "large1": "accepted",
             "large2": "accepted",
             "large3": "rejected_stop",
+            "lookup1": "pilot_not_deployed",
+            "lookupS": "accepted",
+            "lookup2": "accepted",
+            "lookup3": "rejected_stop",
+            "native1": "pilot_not_deployed",
+            "nativeS": "accepted",
         }
         decision = decisions[b[primary]["version"]]
         assert a.keys() == b.keys() and primary in a
@@ -330,6 +336,25 @@ def optimization(folder, dest):
         a, b = read(sub / f"{old}.jsonl"), read(sub / f"{new}.jsonl")
         assert len(a) == len(b) == 21
         compare(a, b, "cylinder768.apply")
+    for name, old, new in (("0-1", "0", "1"), ("scope", "0", "S"), ("S-2", "S", "2"), ("2-3", "2", "3")):
+        sub = folder / f"lookup-{name}"
+        if not sub.exists():
+            continue
+        a, b = (read(sub / f"lookup{v}.jsonl") for v in (old, new))
+        assert len(a) == len(b) == 21
+        compare(a, b, "5000.name")
+        if old == "0":
+            native = []
+            for v in (old, new):
+                data = read(sub / f"native-lookup{v}.jsonl")
+                assert len(data) == 7
+                native.append({k: dict(r, version=f"native{v}") for k, r in data.items()})
+            compare(*native, "shared.find")
+        if name != "0-1":
+            for v, timed in ((old, a), (new, b)):
+                counts = read(sub / f"profile-lookup{v}.jsonl")
+                assert len(counts) == 5
+                assert all(r["values"] == timed[k]["values"] for k, r in counts.items())
     assert rows, "Missing optimization data"
     tsv(dest / "optimization.tsv", "baseline candidate case primary before_ns after_ns "
         "observed_delta_pct baseline_peak_rss_B candidate_peak_rss_B decision accepted_primary_savings_pct", rows)
