@@ -15,7 +15,7 @@
 | P0 | 故障恢复、活动层、材质与删除后的撤销重做 | 数据正确性优先，风险高 | [四项独立修复](workbench-rust-migration.md#四项独立修复)已落地。另复核 [11 个慢输入、组件边图层和离屏退出](../benchmarks/results/formo-core-snapshots/recovery.md) |
 | P1 | 打开工程、读模型、进组、画线与撤销 | 高频大场景收益高，风险中 | [工作台只读几何](../benchmarks/results/formo-core-snapshots/snapshots.md)直接复用有序坐标和拓扑，安全条件不成立时按实际文档读取 |
 | P2 | 剖切、矢量图、图层及填充 | 大量可见或被裁掉的摆放收益高，次序风险中高 | [剖切](../benchmarks/results/formo-core-snapshots/sections.md)、[矢量收集](../benchmarks/results/formo-core-snapshots/vectors.md)、[可编辑网格](../benchmarks/results/formo-core-snapshots/editable.md)、[排线与 DXF](../benchmarks/results/formo-core-snapshots/vector-cuts.md)使用相同的建模内核 |
-| P3 | 文件导出 | 大模型收益高，风险取决于变换、焊点和材质 | [STL 摆放与文件回读](../benchmarks/results/formo-core-snapshots/stl.md)在导出时省去重建可编辑网格的步骤。带材质格式单独验证法线、贴图和正反两面 |
+| P3 | 文件导出 | 大模型收益高，风险取决于变换、焊点和材质 | [STL 摆放与文件回读](../benchmarks/results/formo-core-snapshots/stl.md)在导出时省去重建可编辑网格的步骤。[GLB 与 OBJ](../benchmarks/results/formo-core-snapshots/painted.md)复用分块的角点和三角形索引，核对法线、贴图和正反两面 |
 | P4 | 局部编辑与历史 | 连续编辑收益高，对象身份和回滚风险很高 | 先核对几何和历史，再分开检查命令本身与完整回复。保留文档的唯一提交入口 |
 | P5 | 批量改名、相机计划、轻量设置和宿主服务 | 批量条件下有收益，单字段通常很低 | 优先消除与当前编辑无关的网格扫描，保留动态规则和运行平台约束 |
 
@@ -32,6 +32,9 @@
 | [一万个共享实例导出 STL](../benchmarks/results/formo-core-snapshots/stl-control.tsv) | F163i → B173e | 239.816 → 15.441 | 93.56% | 10 |
 | [一万个延迟组首次导出 STL](../benchmarks/results/formo-core-snapshots/stl.md#首次导出和重复导出) | B173e → T174d | 230.578 → 53.274 | 76.90% | 12 |
 | [8 个大网格首次导出 STL](../benchmarks/results/formo-core-snapshots/stl-large-repeat.tsv) | B173e → T174d | 103.939 → 9.226 | 91.12% | 26 |
+| [普通网格导出 GLB 18,432 个三角形](../benchmarks/results/formo-core-snapshots/paint-final-steps.tsv) | S177a → M177f | 77.747 → 53.480 | 31.21% | 10 |
+| [同规模网格导出 OBJ](../benchmarks/results/formo-core-snapshots/paint-controls.tsv) | S177a → M177f | 79.569 → 61.132 | 23.17% | 14 |
+| [贴图网格导出 GLB](../benchmarks/results/formo-core-snapshots/paint-textures.tsv) | S177a → M177f | 22.106 → 22.386 | −1.27% | 24 |
 | [普通剖切排线再测](../benchmarks/results/formo-core-snapshots/editable-hatch-repeat.tsv) | Q162c → B173e | 58.803 → 60.120 | −2.24% | 24 |
 
 这些数据记录对应阶段的取舍。后续若发现插件回调或非标准输入差异，相关旧计时保留为历史记录，再单独复查新版本。设置类命令、第三方服务和客户端耗时未混入各行节省比例。

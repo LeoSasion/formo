@@ -1,0 +1,6 @@
+功能	输入	数据组	进程对数	预热	重复	起点	候选一	采纳一	候选二	采纳二	T0 毫秒	T1 毫秒	T2 毫秒	两轮节省%	判定
+GLB 导出	exportglb-96	paintGuard	10	1	3	S177a	M177a	M177a	M177b	M177b	79.03385	74.538	71.959	8.95	达到 8%
+GLB 导出	exportglb-96	paintGuard	10	1	3	M177a	M177b	M177b	M177c	M177c	74.538	71.959	62.5638	16.06	达到 8%
+GLB 导出	exportglb-96	paintGuard	10	1	3	M177b	M177c	M177c	M177d	M177d	71.959	62.5638	56.83775	21.01	达到 8%
+GLB 导出	exportglb-96	paintBlocks	10	1	3	M177c	M177d	M177d	M177e	M177e	60.62715	56.8966	55.3485	8.71	达到 8%
+GLB 导出	exportglb-96	paintBlocks	10	1	3	M177d	M177e	M177e	M177f	M177f	56.8966	55.3485	53.48025	6.0	停止
