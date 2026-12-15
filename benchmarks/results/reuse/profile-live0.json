@@ -1,0 +1,499 @@
+{
+  "schema": "rust-anything/profile@1",
+  "language": "python",
+  "command": [
+    "python",
+    "benchmarks/reuse/profile_live.py"
+  ],
+  "total_ms": 9382.264799999999,
+  "repo_pct": 30.500663336639196,
+  "hot": [
+    {
+      "name": "<module>",
+      "file": "benchmarks/reuse/profile_live.py",
+      "line": 1,
+      "unit": "benchmarks/reuse/",
+      "exported": false,
+      "self_ms": 0.20450000000000002,
+      "total_ms": 8482.6689,
+      "total_pct": 90.4117404573787,
+      "calls": 1,
+      "callers": [],
+      "portable": true,
+      "params": []
+    },
+    {
+      "name": "main",
+      "file": "benchmarks/reuse/profile_live.py",
+      "line": 21,
+      "unit": "benchmarks/reuse/",
+      "exported": true,
+      "self_ms": 0.2533,
+      "total_ms": 3922.9529,
+      "total_pct": 41.812429979593,
+      "calls": 1,
+      "callers": [
+        {
+          "name": "<module>",
+          "file": "benchmarks/reuse/profile_live.py",
+          "line": 1,
+          "ms": 3922.9529,
+          "calls": 1
+        }
+      ],
+      "portable": true,
+      "js_only": "a command-line entry point: it stays in Python, and `app front-door` takes the command line over when the whole app moves",
+      "params": []
+    },
+    {
+      "name": "create",
+      "file": "benchmarks/reuse/profile_live.py",
+      "line": 11,
+      "unit": "benchmarks/reuse/",
+      "exported": true,
+      "self_ms": 0.39130000000000004,
+      "total_ms": 3917.4941000000003,
+      "total_pct": 41.754247865611305,
+      "calls": 24,
+      "callers": [
+        {
+          "name": "main",
+          "file": "benchmarks/reuse/profile_live.py",
+          "line": 21,
+          "ms": 3917.4941000000003,
+          "calls": 24
+        }
+      ],
+      "portable": true,
+      "params": [
+        "doc",
+        "steps"
+      ]
+    },
+    {
+      "name": "apply",
+      "file": "benchmarks/reuse/profile_live.py",
+      "line": 12,
+      "unit": "benchmarks/reuse/",
+      "exported": false,
+      "self_ms": 0.3083,
+      "total_ms": 3917.0786000000003,
+      "total_pct": 41.74981929736199,
+      "calls": 72,
+      "callers": [
+        {
+          "name": "create",
+          "file": "benchmarks/reuse/profile_live.py",
+          "line": 11,
+          "ms": 3917.0786000000003,
+          "calls": 72
+        }
+      ],
+      "portable": true,
+      "params": []
+    },
+    {
+      "name": "execute",
+      "file": "scripts/workbench_model_api.py",
+      "line": 275,
+      "unit": "scripts/",
+      "exported": true,
+      "self_ms": 0.6221,
+      "total_ms": 3916.7703,
+      "total_pct": 41.7465333103794,
+      "calls": 72,
+      "callers": [
+        {
+          "name": "apply",
+          "file": "benchmarks/reuse/profile_live.py",
+          "line": 12,
+          "ms": 3916.7703,
+          "calls": 72
+        }
+      ],
+      "portable": false,
+      "params": [
+        "doc",
+        "request",
+        "allow_edit",
+        "owner"
+      ]
+    },
+    {
+      "name": "commit",
+      "file": "scripts/workbench_model_api.py",
+      "line": 252,
+      "unit": "scripts/",
+      "exported": false,
+      "self_ms": 0.8199000000000001,
+      "total_ms": 3802.5856000000003,
+      "total_pct": 40.52950626590715,
+      "calls": 24,
+      "callers": [],
+      "portable": false,
+      "params": []
+    },
+    {
+      "name": "__init__",
+      "file": "scripts/workbench_model_api.py",
+      "line": 76,
+      "unit": "scripts/",
+      "exported": false,
+      "self_ms": 57.7727,
+      "total_ms": 3771.9519000000005,
+      "total_pct": 40.202999813008915,
+      "calls": 24,
+      "callers": [
+        {
+          "name": "commit",
+          "file": "scripts/workbench_model_api.py",
+          "line": 252,
+          "ms": 3771.9519000000005,
+          "calls": 24
+        }
+      ],
+      "portable": false,
+      "params": []
+    },
+    {
+      "name": "_new_group",
+      "file": "scripts/workbench_model_api.py",
+      "line": 39,
+      "unit": "scripts/",
+      "exported": false,
+      "self_ms": 223.67340000000002,
+      "total_ms": 3714.1792,
+      "total_pct": 39.58723484333975,
+      "calls": 432,
+      "callers": [
+        {
+          "name": "__init__",
+          "file": "scripts/workbench_model_api.py",
+          "line": 76,
+          "ms": 3714.1792,
+          "calls": 432
+        }
+      ],
+      "portable": false,
+      "params": []
+    },
+    {
+      "name": "<module>",
+      "file": "scripts/formo_workbench.py",
+      "line": 1,
+      "unit": "scripts/",
+      "exported": false,
+      "self_ms": 2.7803000000000004,
+      "total_ms": 2214.0848,
+      "total_pct": 23.598617681308678,
+      "calls": 1,
+      "callers": [],
+      "portable": false,
+      "params": []
+    },
+    {
+      "name": "<module>",
+      "file": "scripts/workbench_model_api.py",
+      "line": 1,
+      "unit": "scripts/",
+      "exported": false,
+      "self_ms": 0.3931,
+      "total_ms": 2055.2293,
+      "total_pct": 21.905471054281055,
+      "calls": 1,
+      "callers": [],
+      "portable": false,
+      "params": []
+    },
+    {
+      "name": "add_edge",
+      "file": "core/mesh.py",
+      "line": 720,
+      "unit": "core/",
+      "exported": false,
+      "self_ms": 106.7641,
+      "total_ms": 1950.7189,
+      "total_pct": 20.79155663992771,
+      "calls": 115200,
+      "callers": [
+        {
+          "name": "_new_group",
+          "file": "scripts/workbench_model_api.py",
+          "line": 39,
+          "ms": 1950.7189,
+          "calls": 115200
+        }
+      ],
+      "portable": false,
+      "params": []
+    },
+    {
+      "name": "vertex",
+      "file": "core/mesh.py",
+      "line": 566,
+      "unit": "core/",
+      "exported": false,
+      "self_ms": 350.1608,
+      "total_ms": 1819.1655000000003,
+      "total_pct": 19.389406915907983,
+      "calls": 460800,
+      "callers": [
+        {
+          "name": "add_edge",
+          "file": "core/mesh.py",
+          "line": 720,
+          "ms": 1210.6357,
+          "calls": 230400
+        },
+        {
+          "name": "add_face",
+          "file": "core/mesh.py",
+          "line": 1265,
+          "ms": 608.5298,
+          "calls": 230400
+        }
+      ],
+      "portable": false,
+      "params": []
+    },
+    {
+      "name": "add_face",
+      "file": "core/mesh.py",
+      "line": 1265,
+      "unit": "core/",
+      "exported": false,
+      "self_ms": 365.0372,
+      "total_ms": 1528.1256,
+      "total_pct": 16.287385109829774,
+      "calls": 39264,
+      "callers": [
+        {
+          "name": "_new_group",
+          "file": "scripts/workbench_model_api.py",
+          "line": 39,
+          "ms": 1528.1256,
+          "calls": 39264
+        }
+      ],
+      "portable": false,
+      "params": []
+    },
+    {
+      "name": "_link_edge",
+      "file": "core/mesh.py",
+      "line": 708,
+      "unit": "core/",
+      "exported": false,
+      "self_ms": 492.1748,
+      "total_ms": 1103.7189,
+      "total_pct": 11.763885623863443,
+      "calls": 345600,
+      "callers": [
+        {
+          "name": "add_edge",
+          "file": "core/mesh.py",
+          "line": 720,
+          "ms": 633.3191,
+          "calls": 115200
+        },
+        {
+          "name": "add_face",
+          "file": "core/mesh.py",
+          "line": 1265,
+          "ms": 470.3998,
+          "calls": 230400
+        }
+      ],
+      "portable": false,
+      "params": []
+    },
+    {
+      "name": "<module>",
+      "file": "core/lazy_mesh.py",
+      "line": 1,
+      "unit": "core/",
+      "exported": false,
+      "self_ms": 0.0952,
+      "total_ms": 927.6582000000001,
+      "total_pct": 9.887358966888252,
+      "calls": 1,
+      "callers": [],
+      "portable": false,
+      "params": []
+    },
+    {
+      "name": "_key",
+      "file": "core/mesh.py",
+      "line": 54,
+      "unit": "core/",
+      "exported": false,
+      "self_ms": 412.8254,
+      "total_ms": 798.3767,
+      "total_pct": 8.509424078501814,
+      "calls": 460800,
+      "callers": [
+        {
+          "name": "vertex",
+          "file": "core/mesh.py",
+          "line": 566,
+          "ms": 798.3767,
+          "calls": 460800
+        }
+      ],
+      "portable": false,
+      "params": []
+    },
+    {
+      "name": "find_edge",
+      "file": "core/mesh.py",
+      "line": 602,
+      "unit": "core/",
+      "exported": false,
+      "self_ms": 394.8817,
+      "total_ms": 525.09,
+      "total_pct": 5.596623109592899,
+      "calls": 345600,
+      "callers": [
+        {
+          "name": "_link_edge",
+          "file": "core/mesh.py",
+          "line": 708,
+          "ms": 525.09,
+          "calls": 345600
+        }
+      ],
+      "portable": false,
+      "params": []
+    },
+    {
+      "name": "__init__",
+      "file": "core/mesh.py",
+      "line": 122,
+      "unit": "core/",
+      "exported": false,
+      "self_ms": 272.34950000000003,
+      "total_ms": 285.47159999999997,
+      "total_pct": 3.0426725964929062,
+      "calls": 76800,
+      "callers": [
+        {
+          "name": "vertex",
+          "file": "core/mesh.py",
+          "line": 566,
+          "ms": 285.47159999999997,
+          "calls": 76800
+        }
+      ],
+      "portable": false,
+      "params": []
+    },
+    {
+      "name": "<module>",
+      "file": "scripts/workbench_appearance.py",
+      "line": 1,
+      "unit": "scripts/",
+      "exported": false,
+      "self_ms": 0.1844,
+      "total_ms": 273.2257,
+      "total_pct": 2.912150806061241,
+      "calls": 1,
+      "callers": [],
+      "portable": false,
+      "params": []
+    },
+    {
+      "name": "<module>",
+      "file": "core/openings.py",
+      "line": 1,
+      "unit": "core/",
+      "exported": false,
+      "self_ms": 0.2007,
+      "total_ms": 266.3826,
+      "total_pct": 2.839214258800285,
+      "calls": 1,
+      "callers": [],
+      "portable": false,
+      "params": []
+    },
+    {
+      "name": "_probe_neighbours",
+      "file": "core/mesh.py",
+      "line": 559,
+      "unit": "core/",
+      "exported": false,
+      "self_ms": 28.899,
+      "total_ms": 259.0878,
+      "total_pct": 2.76146330894434,
+      "calls": 76800,
+      "callers": [
+        {
+          "name": "vertex",
+          "file": "core/mesh.py",
+          "line": 566,
+          "ms": 259.0878,
+          "calls": 76800
+        }
+      ],
+      "portable": false,
+      "params": []
+    },
+    {
+      "name": "<module>",
+      "file": "views/viewport/__init__.py",
+      "line": 1,
+      "unit": "core/",
+      "exported": false,
+      "self_ms": 1.0074,
+      "total_ms": 255.0218,
+      "total_pct": 2.7181262247042954,
+      "calls": 1,
+      "callers": [],
+      "portable": false,
+      "params": []
+    },
+    {
+      "name": "<module>",
+      "file": "scripts/workbench_bim.py",
+      "line": 1,
+      "unit": "scripts/",
+      "exported": false,
+      "self_ms": 0.1227,
+      "total_ms": 189.27480000000003,
+      "total_pct": 2.017367917392398,
+      "calls": 1,
+      "callers": [],
+      "portable": false,
+      "params": []
+    },
+    {
+      "name": "<module>",
+      "file": "scripts/workbench_delivery.py",
+      "line": 1,
+      "unit": "scripts/",
+      "exported": false,
+      "self_ms": 0.22360000000000002,
+      "total_ms": 170.1802,
+      "total_pct": 1.813849892618678,
+      "calls": 1,
+      "callers": [],
+      "portable": false,
+      "params": []
+    },
+    {
+      "name": "<module>",
+      "file": "scripts/workbench_vector.py",
+      "line": 1,
+      "unit": "scripts/",
+      "exported": false,
+      "self_ms": 0.2169,
+      "total_ms": 152.24960000000002,
+      "total_pct": 1.6227382539874597,
+      "calls": 1,
+      "callers": [],
+      "portable": false,
+      "params": []
+    }
+  ],
+  "workload": "benchmarks/reuse/profile_live.py",
+  "observation": "rust-anything diagnostic only. Omitted per-call average and environment-specific advice."
+}
