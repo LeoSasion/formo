@@ -1,7 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Hidden-line vector output from the active workbench or a saved scene."""
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from PySide6.QtGui import QVector3D
 
@@ -12,7 +10,7 @@ from core.hlr import (KIND_CUT, KIND_PROFILE, hlr_drawing, hlr_perspective,
 from core.layers import cut_hatches, line_styles
 from core.scene import default_visibility
 from core.vista_caras import _Parallel, _Perspective, view_faces, view_rect
-from formats.dxf_out import save_dxf_layers
+from formats.dxf_out import dxf_bytes
 from formats.dxf_view import dxf_cut_layers, dxf_groups_by_layer, grain_layers
 from formats.svg_out import svg_text
 from views.svg_export import SvgBuilder, widened
@@ -56,8 +54,18 @@ def _parallel(scene, camera, *, fills=False):
                   ("VIEW-CORTE", drawing.segs[kind == KIND_CUT])]
     solids = []
     if fills:
+        if geometry is not None and drawing.loops and progress._report is None:
+            # With a single triangle tag the stable layer ordering is
+            # already the input order. Chaining the same chords applies
+            # that tag to every ring. Grain still needs its depth pass.
+            tags = geometry[4]
+            if (len(tags) and type(tag := tags[0]) is str
+                    and all(type(t) is str and t == tag for t in tags)
+                    and tag not in grain_layers(scene)):
+                drawing.loop_layers = [tag] * len(drawing.loops)
+                share = True
         lines, solids = dxf_cut_layers(scene, camera, geometry=geometry,
-                                       drawing=drawing if share else None)
+                                       drawing=drawing if share else None, packed=True)
         groups.extend(lines)
     return groups, solids
 
@@ -101,10 +109,7 @@ def export(doc, args, checked_pose):
             groups, solids = _lines(scene, camera), []
         else:
             groups, solids = _parallel(scene, camera, fills=True)
-        with TemporaryDirectory(prefix="formo-view-") as directory:
-            path = Path(directory) / "view.dxf"
-            save_dxf_layers(path, groups, solids)
-            return path.read_bytes()
+        return dxf_bytes(groups, solids)
     mode = args.get("faces", "lines")
     if mode not in ("lines", "materials", "unpainted"):
         raise ValueError("Choose a vector face style.")

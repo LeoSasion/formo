@@ -23,6 +23,7 @@ mod facegeom;
 mod facesview;
 mod fusion;
 mod gltape;
+mod dxf_rows;
 mod hatch;
 mod hlr;
 mod hlr_batch;
@@ -142,6 +143,8 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(hlr_section::clip_section_rings, m)?)?;
     m.add_function(wrap_pyfunction!(section_fill::section_nesting, m)?)?;
     m.add_function(wrap_pyfunction!(section_fill::hatch_crossings, m)?)?;
+    m.add_function(wrap_pyfunction!(dxf_rows::dxf_format, m)?)?;
+    m.add_function(wrap_pyfunction!(dxf_rows::dxf_entities, m)?)?;
     m.add_function(wrap_pyfunction!(hatch::fill_quads, m)?)?;
     m.add_function(wrap_pyfunction!(hatch::clip_hatch_marks, m)?)?;
     m.add_function(wrap_pyfunction!(section_fill::section_triangles, m)?)?;

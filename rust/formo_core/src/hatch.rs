@@ -353,24 +353,54 @@ type Quad = (P, P, P, P);
 /// Paper SOLIDs need the horizontal vertex levels, even those contributed
 /// only by flat edges. Python keeps its existing set semantics for signed
 /// zero and non-finite heights and sends the sorted levels once.
-#[pyfunction]
-pub(crate) fn fill_quads(
-    py: Python<'_>,
+#[pyfunction(signature = (rings, levels, *, model_scale=None, packed=false))]
+pub(crate) fn fill_quads<'py>(
+    py: Python<'py>,
     rings: Vec<Vec<P>>,
     levels: Vec<f64>,
-) -> PyResult<Vec<Quad>> {
-    py.detach(|| {
+    model_scale: Option<f64>,
+    packed: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    use numpy::{PyArray1, PyArrayMethods};
+
+    let rows = py.detach(|| {
         let mut edges = Vec::new();
         for ring in rings {
             for (&(ax, ay), &(bx, by)) in ring.iter().zip(ring.iter().cycle().skip(1)) {
                 edges.push([ax, ay, bx, by]);
             }
         }
-        Ok(strips(&edges, &levels)?
-            .into_iter()
-            .map(|[a, b, y0, c, d, y1]| ((a, y0), (b, y0), (c, y1), (d, y1)))
-            .collect())
-    })
+        let rows = strips(&edges, &levels)?;
+        if model_scale == Some(0.0) && !rows.is_empty() {
+            return Err(pyo3::exceptions::PyZeroDivisionError::new_err(
+                "float division by zero",
+            ));
+        }
+        Ok(rows)
+    })?;
+    let quads = rows.into_iter().map(|[a, b, y0, c, d, y1]| -> Quad {
+        match model_scale {
+            // The sheet has its y axis down. Keep Python's division
+            // (not multiplication by a precomputed reciprocal).
+            Some(k) => (
+                (c / k, -y1 / k),
+                (d / k, -y1 / k),
+                (a / k, -y0 / k),
+                (b / k, -y0 / k),
+            ),
+            None => ((a, y0), (b, y0), (c, y1), (d, y1)),
+        }
+    });
+    if packed {
+        let n = quads.len();
+        let values = quads
+            .flat_map(|((a, b), (c, d), (e, f), (g, h))| [a, b, c, d, e, f, g, h])
+            .collect();
+        return Ok(PyArray1::from_vec(py, values)
+            .reshape([n, 4, 2])?
+            .into_any());
+    }
+    Ok(PyList::new(py, quads)?.into_any())
 }
 
 #[cfg(test)]

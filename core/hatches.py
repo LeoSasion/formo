@@ -1079,15 +1079,18 @@ def clip_segments(lines, rings) -> list:
     return native.clip_hatch_marks(segments, rings)
 
 
-def fill_quads(rings) -> list:
+def fill_quads(rings, *, model_scale=None, packed=False):
     """The region inside ``rings`` (even-odd: a hollow wall stays hollow)
     cut into horizontal strips, each a quadrilateral ``((x, y) bottom left,
     bottom right, top left, top right)`` — what a DXF R12 SOLID holds (it
-    has no hatch), so a solid fill reaches any CAD as it is."""
+    has no hatch), so a solid fill reaches any CAD as it is. For a DXF
+    view, model_scale converts paper millimetres back to model units and
+    turns the paper's downward y axis upward. The workbench can pass the
+    same four corners to the file writer as a packed (N, 4, 2) array."""
     rings = [[(float(x), float(y)) for x, y in r] for r in rings
              if len(r) >= 3]
     ys = sorted({p[1] for r in rings for p in r})
-    return native.fill_quads(rings, ys)
+    return native.fill_quads(rings, ys, model_scale=model_scale, packed=packed)
 
 
 def hatch_lines(key, rings, form=None, frame_scale: float = 1.0,

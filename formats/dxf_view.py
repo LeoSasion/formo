@@ -22,7 +22,7 @@ DXF_VIEW_SCALE = 50.0
 
 
 def dxf_cut_layers(scene, camera, scale_n: float = DXF_VIEW_SCALE, k=None,
-                   frame_scale: float = 1.0, geometry=None, *, drawing=None) -> tuple:
+                   frame_scale: float = 1.0, geometry=None, *, drawing=None, packed=False) -> tuple:
     """The section cut of ``scene`` under ``camera`` (parallel) as a DXF
     carries it, in MODEL units like the view's lines: ``(groups, solids)``
     for formats.dxf_out.save_dxf_layers. ``groups``: one layer
@@ -71,8 +71,6 @@ def dxf_cut_layers(scene, camera, scale_n: float = DXF_VIEW_SCALE, k=None,
             rings.append([(float(x) * k, -float(y) * k) for x, y in ring])
             ds.append(None if d is None else d * k)
 
-    def back(pts):
-        return tuple((x / k, -y / k) for x, y in pts)
     groups, solids = [], []
     for tag, (rings, ds) in by_tag.items():
         ly = scene.layer(tag) if hasattr(scene, "layer") else None
@@ -82,7 +80,7 @@ def dxf_cut_layers(scene, camera, scale_n: float = DXF_VIEW_SCALE, k=None,
         quads = None
         if ground is not None or hatches[tag] == "solid":
             # Strips in model units, the right way up again.
-            quads = [back((q[2], q[3], q[0], q[1])) for q in fill_quads(rings)]
+            quads = fill_quads(rings, model_scale=k, packed=packed)
         if ground is not None:
             solids.append((f"{tag}-FONDO", quads, ground))
         if hatches[tag] == "solid":
