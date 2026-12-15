@@ -14,13 +14,20 @@
 |---|---|---|---|
 | P0 | 故障恢复、活动层、材质与删除后的撤销重做 | 数据正确性优先，风险高 | [四项独立修复](workbench-rust-migration.md#四项独立修复)已落地。另复核 [11 个慢输入、组件边图层和离屏退出](../benchmarks/results/formo-core-snapshots/recovery.md)，独立修复 [IFC 大文档审核指纹](../benchmarks/results/formo-core-snapshots/fingerprint-fix.md) |
 | P1 | 打开工程、读模型、进组、画线与撤销 | 高频大场景收益高，风险中 | [工作台只读几何](../benchmarks/results/formo-core-snapshots/snapshots.md)直接复用有序坐标和拓扑，安全条件不成立时按实际文档读取 |
+| P1 | 保存 IGZ 工程、去重 IFC 属性和顶点 | 大型二进制工程收益高，格式与插件兼容风险中高 | [保存与重开](../benchmarks/results/formo-core-snapshots/storage.md)复用首次出现的属性和顶点索引。两轮边信息试验在常见输入上变慢，保留 S211a |
 | P2 | 剖切、矢量图、图层及填充 | 大量可见或被裁掉的摆放收益高，次序风险中高 | [剖切](../benchmarks/results/formo-core-snapshots/sections.md)、[矢量收集](../benchmarks/results/formo-core-snapshots/vectors.md)、[可编辑网格](../benchmarks/results/formo-core-snapshots/editable.md)、[排线](../benchmarks/results/formo-core-snapshots/vector-cuts.md)和 [DXF 文件输出](../benchmarks/results/formo-core-snapshots/dxf-output.md)使用相同的建模内核 |
 | P3 | 文件导出 | 大模型收益高，风险取决于变换、焊点和材质 | [STL 摆放与文件回读](../benchmarks/results/formo-core-snapshots/stl.md)在导出时省去重建可编辑网格的步骤。[GLB 与 OBJ](../benchmarks/results/formo-core-snapshots/painted.md)复用分块角点和三角形索引，继续合并[纹理投影与 OBJ 索引](../benchmarks/results/formo-core-snapshots/uv.md) |
 | P4 | 局部编辑与历史 | 连续编辑收益高，对象身份和回滚风险很高 | [删除事务和外环](../benchmarks/results/formo-core-snapshots/erase.md)沿用文档的唯一提交入口。[平面修复](../benchmarks/results/formo-core-snapshots/flat.md)复用同次编辑的法线，分别核对命令时间与含快照的时间。[连续编辑回复](../benchmarks/results/formo-core-snapshots/edit-replies.md)复用可见性和投影结果，列出小场景退化 |
 | P5 | IFC 交付与审核 | 高密度房间和重复实体收益高，误报或漏报风险高 | [空间配对和重复判断](../benchmarks/results/formo-core-snapshots/ifc-checks.md)保留实体求交、报告顺序和自定义数值行为。[交付快照](../benchmarks/results/formo-core-snapshots/delivery.md)复用一次测量，[审核指纹](../benchmarks/results/formo-core-snapshots/review.md)保留原有附件校验 |
 | P6 | 批量改名、相机计划、轻量设置和宿主服务 | 批量条件下有收益，单字段通常很低 | [批量改名](../benchmarks/results/formo-core-snapshots/rename.md)复用图层权限，跳过无关的几何快照。[相机计划](../benchmarks/results/formo-core-snapshots/camera.md)批量插值，保留实时静帧的原有时钟 |
 
-## 可直接比较的几组数据
+## 最快有效整次耗时
+
+自保存阶段复验起，同一输入、版本、预热与重复次数下取最快的一次完整操作。慢样本留档，不做平均。多步操作先按单次执行汇总，再取最短时间。调用追踪及编译与正式计时分开。
+
+[保存 IGZ 的 14 组对照](../benchmarks/results/formo-core-snapshots/storage-fast.tsv)中，E209a → S211a 的 1,296 个房间从 27.8776 降到 15.3946 毫秒，2,916 个房间从 57.4896 降到 29.4447 毫秒，分别节省 44.78% 和 48.78%。仍走 JSON 的 576 个房间慢 0.26%。[后两轮试验](../benchmarks/results/formo-core-snapshots/storage-final.tsv)在密集层和曲线上节省约 11%，普通房间和稀疏输入都变慢。两轮均未采用，计入的节省为 0%。
+
+## 早期各阶段的历史中位数
 
 以下各行在同一组机器、release 构建、操作和输入下独立配对。时间均为 P50，单位为毫秒，数据表另列 P95 和内存。各行基线不同，不能跨行相加。进程内请求从读入请求体或命令开始，到工作台产生实际输出为止。七次回复包括进入组、局部编辑、撤销、重做和退出，不包括开档。标有“快照与通用编码”的删除行只计入命令、文档快照与通用 JSON 编码，未经过同步请求处理器。
 
