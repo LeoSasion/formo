@@ -436,6 +436,21 @@ def _junction_breaks(edges, large):
     return [ids[i] for i in cuts]
 
 
+_NEWELL_PLANE = _newell_normal
+_PLANE_READERS = tuple(
+    (cls, name, getattr(cls, name))
+    for cls, fields in ((Face, ("normal", "_newell", "vertices", "holes")),
+                        (QVector3D, ("dotProduct", "normalized", "length", "x", "y", "z", "__truediv__")))
+    for name in fields
+)
+
+
+def standard_plane_reads():
+    """Projection may only reuse coordinates under the built-in plane operations."""
+    return (_newell_normal is _NEWELL_PLANE
+            and all(getattr(cls, name) is original for cls, name, original in _PLANE_READERS))
+
+
 def packed_outer_rows(faces):
     """Return float32 corners and offsets for ordinary nonempty face rings.
 

@@ -1605,26 +1605,55 @@ def _point_in_face_solid(face: Face, point: QVector3D, *, projections=None) -> b
     return not any(_point_inside_2d(pt, [proj(v) for v in h]) for h in face.holes)
 
 
-def winding_footprint(mesh):
+class _WindingRows:
+    """Immutable pre-edit geometry for hole-free ordinary face loops.
+
+    Most deletions need only the normals. Create vectors for the old
+    boundary only if healing actually asks for an ownership check.
+    """
+    def __init__(self, faces, rows, normals):
+        self.faces = faces.copy()
+        self.rows = rows
+        self.normals = normals
+
+    def expand(self):
+        points, offsets = self.rows
+        out = []
+        for i, (face, normal) in enumerate(zip(self.faces, self.normals.tolist())):
+            outer = [QVector3D(*p) for p in points[offsets[i]:offsets[i+1]].tolist()]
+            out.append((face, QVector3D(*normal), outer, [], _outer_box(outer)))
+        return out
+
+
+def _outer_box(outer):
+    xs = [v.x() for v in outer]
+    ys = [v.y() for v in outer]
+    zs = [v.z() for v in outer]
+    return min(xs), min(ys), min(zs), max(xs), max(ys), max(zs)
+
+
+def winding_footprint(mesh, *, defer=False):
     """How the faces of a flat drawing face BEFORE an edit, for
     :func:`orient_coplanar_faces` to respect afterwards: ``(face, normal,
     outer, holes)`` per face, positions copied (a face the edit removes may
     not keep its loop), plus its bounding box for a cheap first test.
     ``None`` where the orientation pass never runs — a 3D model, or one
     past the heal cap."""
-    if len(mesh.faces) > _HEAL_FACE_CAP or not _mesh_is_flat(mesh):
+    if len(mesh.faces) > _HEAL_FACE_CAP:
         return None
+    flat, scanned = _plane_status(mesh)
+    if not flat:
+        return None
+    if (defer and scanned is not None
+            and all(type(f.hole_loops) is list and not f.hole_loops for f in mesh.faces)):
+        return _WindingRows(mesh.faces, *scanned)
     out = []
     for f in mesh.faces:
         outer = [QVector3D(v) for v in f.vertices]
         if not outer:
             continue
-        xs = [v.x() for v in outer]
-        ys = [v.y() for v in outer]
-        zs = [v.z() for v in outer]
-        box = (min(xs), min(ys), min(zs), max(xs), max(ys), max(zs))
         out.append((f, f.normal(), outer,
-                    [[QVector3D(v) for v in h] for h in f.holes], box))
+                    [[QVector3D(v) for v in h] for h in f.holes], _outer_box(outer)))
     return out
 
 
@@ -2179,21 +2208,42 @@ def prune_collinear_orphan_edges(mesh) -> list:
     return removed
 
 
+_PLANE_PREDICATE = _faces_coplanar
+
+
 def _mesh_is_flat(mesh) -> bool:
     """Whether every face lies on one common plane — a flat 2D drawing, where the
     aggressive partial-overlap cleanup is safe (in 3D, coplanar faces inside each
     other are legitimate)."""
+    return _plane_status(mesh)[0]
+
+
+def _plane_status(mesh):
+    """Also return the scanned geometry when the edit can reuse it."""
     faces = mesh.faces
     if len(faces) < 2:
-        return True
+        return True, None
     n0 = faces[0].normal()
     d0 = QVector3D.dotProduct(n0, faces[0].vertices[0])
-    for f in faces[1:]:
+    for i, f in enumerate(faces[1:], 1):
+        # Most solids fail on their first few faces. Pack only a drawing
+        # that survives those checks and has ordinary vertex storage.
+        if (i == 3 and type(faces) is list and len(faces) >= 128
+                and _faces_coplanar is _PLANE_PREDICATE):
+            from core._native import native, qt_hypot
+            from core.mesh import packed_outer_rows, standard_plane_reads
+
+            hypot = qt_hypot(calibrate=False) if standard_plane_reads() else None
+            if hypot is not None and (rows := packed_outer_rows(faces)) is not None:
+                normals = native.flat_face_normals(*rows, hypot, _PLANAR_TOLERANCE)
+                if normals is None:
+                    return False, None
+                return True, (rows, normals)
         if not _faces_coplanar(n0, f.normal()):
-            return False
+            return False, None
         if abs(QVector3D.dotProduct(n0, f.vertices[0]) - d0) > _PLANAR_TOLERANCE:
-            return False
-    return True
+            return False, None
+    return True, None
 
 
 #: Above this many faces the overlap heal is skipped entirely — see the
@@ -2217,6 +2267,10 @@ def _heal_partners(N, A, LO, HI) -> dict:
     from core._native import native
     out: dict = {}
     n = len(A)
+    # The strict A[j] < A[i] predicate fails for every pair of
+    # equal-area tiles. The caller still applies its coverage threshold.
+    if n and np.all(A == A[0]):
+        return out
     lower, upper = LO - _BOX_PAD, HI + _BOX_PAD
     for start in range(0, n, 512):
         rows = slice(start, min(start + 512, n))
@@ -2265,19 +2319,30 @@ def _partial_partners(normals, areas, lower, upper):
                 yield i, hits
 
 
-def _heal_geometry(faces):
+def _heal_geometry(faces, *, keep_loops=True):
     """Read outer loops once for overlap checks and subsequent winding."""
     from itertools import chain
 
     import numpy as np
     from core._native import native, qt_hypot
 
-    loops = [tuple(v.position.toTuple() for v in f.loop) for f in faces]
-    starts = [0]
-    for loop in loops:
-        starts.append(starts[-1] + len(loop))
-    coords = np.fromiter(chain.from_iterable(chain.from_iterable(loops)),
-                         dtype=np.float32, count=3 * starts[-1]).reshape(-1, 3)
+    from core.mesh import packed_outer_rows
+
+    # Only a 3D outward pass can use Python tuples here. A planar heal
+    # needs fresh coordinates after the junctions have split the loops.
+    packed = None
+    if not keep_loops and type(faces) is list and len(faces) >= 128:
+        packed = packed_outer_rows(faces)
+    if packed is not None:
+        coords, starts = packed
+        loops = None
+    else:
+        loops = [tuple(v.position.toTuple() for v in f.loop) for f in faces]
+        starts = [0]
+        for loop in loops:
+            starts.append(starts[-1] + len(loop))
+        coords = np.fromiter(chain.from_iterable(chain.from_iterable(loops)),
+                             dtype=np.float32, count=3 * starts[-1]).reshape(-1, 3)
     hypot = qt_hypot()
     normals, areas, lower, upper = native.heal_face_geometry(coords, starts, hypot)
     if hypot is None:
@@ -2346,11 +2411,18 @@ def heal_overlapping_faces(mesh, coverage: float = 0.5, partial=None,
         # Equal normals before and after the edit leave neither an old
         # owner nor an area vote that can reverse a face. Read the batch
         # needed by the overlap pass once, after all T-junction splits.
-        geometry = _heal_geometry(mesh.faces)
+        geometry = _heal_geometry(mesh.faces, keep_loops=False)
         normals = geometry[0]
         first = tuple(normals[0])
-        if (not (normals == normals[0]).all()
-                or (footprint and any(entry[1].toTuple() != first for entry in footprint))):
+        same = (normals == normals[0]).all()
+        if same and footprint:
+            if isinstance(footprint, _WindingRows):
+                same = (footprint.normals == normals[0]).all()
+            else:
+                same = all(entry[1].toTuple() == first for entry in footprint)
+        if not same:
+            if isinstance(footprint, _WindingRows):
+                footprint = footprint.expand()
             if orient_coplanar_faces(mesh, footprint):
                 geometry = None
 
@@ -2376,10 +2448,16 @@ def heal_overlapping_faces(mesh, coverage: float = 0.5, partial=None,
     # REMOVED here, and a removed face stays alive in ``removed``, so no
     # cached id can be reused under us.
     snap = list(mesh.faces)
-    N, A, LO, HI, outer = geometry if geometry is not None else _heal_geometry(snap)
+    N, A, LO, HI, outer = geometry if geometry is not None else _heal_geometry(snap, keep_loops=not flat)
     gone: set = set()
     partners = _heal_partners(N, A, LO, HI)
-    for i, face in enumerate(snap):
+    # A face with no smaller candidate has zero coverage. Only
+    # skip its comparison under the built-in half-area rule. A
+    # caller may supply a negative or custom threshold.
+    indices = (partners if type(coverage) is float and coverage == 0.5
+               else range(len(snap)))
+    for i in indices:
+        face = snap[i]
         a_face = A[i]
         if a_face < _SPLIT_TOLERANCE:
             continue
@@ -2413,9 +2491,13 @@ def heal_overlapping_faces(mesh, coverage: float = 0.5, partial=None,
         from collections import defaultdict
         # The redundant-face pass only removes faces. The surviving geometry
         # and its order are still the ones read above.
-        rows = [i for i, f in enumerate(snap) if id(f) not in gone]
-        snap3 = [snap[i] for i in rows]
-        N3, A3, LO3, HI3 = N[rows], A[rows], LO[rows], HI[rows]
+        if not gone:
+            snap3 = snap
+            N3, A3, LO3, HI3 = N, A, LO, HI
+        else:
+            rows = [i for i, f in enumerate(snap) if id(f) not in gone]
+            snap3 = [snap[i] for i in rows]
+            N3, A3, LO3, HI3 = N[rows], A[rows], LO[rows], HI[rows]
         punch: dict = defaultdict(list)
         for i3, candidates in _partial_partners(N3, A3, LO3, HI3):
             face = snap3[i3]

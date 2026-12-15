@@ -1258,7 +1258,10 @@ class EraseSelectionCommand(_MeshSnapshotCommand):
     def do(self, scene, *, _rollback_snapshot: dict | None = None) -> None:
         m = scene.mesh
         self._remember_mesh(m, _rollback_snapshot)
-        footprint = winding_footprint(m)
+        from core.topology import _WindingRows
+
+        footprint = winding_footprint(m, defer=True)
+        scanned = footprint.rows if isinstance(footprint, _WindingRows) else None
         # Loop->face lookups through ONE index: _find_face_by_loop scans the
         # whole mesh per call, and deleting thousands of box-selected faces
         # froze for ~26 s on a 28k-face mesh (piscina.igz report, round 2).
@@ -1270,7 +1273,7 @@ class EraseSelectionCommand(_MeshSnapshotCommand):
 
         selected_face_pack = None
         if self._face_query is not None:
-            corners, starts = _packed_outer_loops(m.faces)
+            corners, starts = scanned or _packed_outer_loops(m.faces)
             selected_rows = [i for i in self._face_query.resolve(corners, starts) if i is not None]
             if self._edge_endpoints:
                 selected_face_pack = (corners, starts, selected_rows)

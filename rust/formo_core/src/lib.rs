@@ -176,6 +176,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(face_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(draw_bake::shade_factors, m)?)?;
     m.add_function(wrap_pyfunction!(draw_bake::draw_buffers, m)?)?;
+    m.add_function(wrap_pyfunction!(flat_face_normals, m)?)?;
     m.add_function(wrap_pyfunction!(heal_face_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(export_triangle_positions, m)?)?;
     m.add_function(wrap_pyfunction!(export_quad_positions, m)?)?;
@@ -1378,6 +1379,60 @@ fn face_geometry<'py>(
     Ok((flat3(py, normal)?, PyArray1::from_vec(py, ln), flat3(py, cen)?, flat3(py, tris)?,
         PyArray1::from_vec(py, tri_face), flat3(py, unit)?, flat3(py, tris_u)?,
         PyArray1::from_vec(py, tri_face_u)))
+}
+
+/// Plane test for a whole drawing. Use the first point of each loop,
+/// including oblique faces. Qt computes each dot in float32 before
+/// Python subtracts the two distances in double precision.
+#[pyfunction]
+fn flat_face_normals<'py>(
+    py: Python<'py>,
+    pos: PyReadonlyArray2<'_, f32>,
+    starts: Vec<usize>,
+    hypot: &str,
+    tolerance: f64,
+) -> PyResult<Option<Bound<'py, PyArray2<f32>>>> {
+    use facegeom::{loop_normal, normalized, V3};
+    use numpy::PyUntypedArrayMethods;
+    let h = hypot_of(hypot)?;
+    if !pos.is_c_contiguous()
+        || !pos.is_aligned()
+        || pos.shape()[1] != 3
+        || starts.first() != Some(&0)
+        || starts.last() != Some(&pos.shape()[0])
+        || starts.windows(2).any(|p| p[0] >= p[1])
+    {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "invalid face plane loops",
+        ));
+    }
+    let pos = pos.as_slice()?.as_chunks::<3>().0;
+    let normals = py.detach(|| {
+        let mut normals = Vec::with_capacity(starts.len() - 1);
+        let point = |i: usize| V3(pos[i][0], pos[i][1], pos[i][2]);
+        let mut rows = starts.windows(2).map(|span| {
+            let loop_ = (span[0]..span[1]).map(point);
+            (loop_normal(loop_, h), point(span[0]))
+        });
+        let Some((first, anchor)) = rows.next() else {
+            return Some(normals);
+        };
+        normals.push([first.0, first.1, first.2]);
+        let reference = normalized(first, h);
+        let base = f64::from(first.dot(anchor, h));
+        for (normal, at) in rows {
+            let parallel = f64::from(reference.dot(normalized(normal, h), h).abs()) > 0.999;
+            if !parallel || (f64::from(first.dot(at, h)) - base).abs() > tolerance {
+                return None;
+            }
+            normals.push([normal.0, normal.1, normal.2]);
+        }
+        Some(normals)
+    });
+    let Some(normals) = normals else {
+        return Ok(None);
+    };
+    flat3(py, normals.into_flattened()).map(Some)
 }
 
 /// Outer-loop bounds, areas and normals for overlap healing. If the Qt
