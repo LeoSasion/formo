@@ -266,13 +266,13 @@ def _plain_spaces(spaces):
     return True
 
 
-def _room_pairs(spaces):
+def _room_pairs(spaces, boxes=None):
     """Yield only potential intersections in the order used by the report."""
     if not spaces:
         return
     from core._native import native
 
-    if not _plain_spaces(spaces):
+    if boxes is None and not _plain_spaces(spaces):
         # An extension may supply positions whose coordinates change on
         # each access. Read the next box after the previous solid check.
         for i, a in enumerate(spaces):
@@ -283,24 +283,25 @@ def _room_pairs(spaces):
                     yield a, b
         return
 
-    vertices, ends = [], []
-    for space in spaces:
-        for face in space["faces"]:
-            vertices.extend(face.loop)
-        ends.append(len(vertices))
-    n = len(vertices)
-    rows = native.drawing_mesh_rows(vertices, n, n)[0]
-    boxes = native.MeetingBoxes.from_outer_rows(rows, ends)
+    if boxes is None:
+        vertices, ends = [], []
+        for space in spaces:
+            for face in space["faces"]:
+                vertices.extend(face.loop)
+            ends.append(len(vertices))
+        n = len(vertices)
+        rows = native.drawing_mesh_rows(vertices, n, n)[0]
+        boxes = native.MeetingBoxes.from_outer_rows(rows, ends)
     for i, a in enumerate(spaces):
         for j in boxes.rooms_after(i):
             yield a, spaces[j]
 
 
-def _duplicate_signature(obj):
+def _duplicate_signature(obj, *, plain=False):
     """Preserve the textual duplicate key for both mesh and extension input."""
     from core._native import native
 
-    if _plain_spaces((obj,)):
+    if plain or _plain_spaces((obj,)):
         rows = [[v.position.toTuple() for v in face.loop] for face in obj["faces"]]
         result = native.delivery_signature(rows)
         if result is not None:
@@ -313,7 +314,8 @@ def _duplicate_signature(obj):
     return obj["class"], repr(coords)
 
 
-def geometry_checks(scene, objects):
+def geometry_checks(scene, objects, *, _snapshot=False):
+    """Only the current workbench snapshot owns fresh, verified quantities."""
     from core import bim
     from core.bim import face_set_volume, class_quantities
     from core.turkiye_delivery import metadata
@@ -322,10 +324,11 @@ def geometry_checks(scene, objects):
     spatial = scene.ifc_project.get("spatial", {})
     floors = {n.get("id"): n for n in spatial.get("storeys", [])}
     spaces = []
+    room_low, room_high = [], []
     floor_areas = {}
     for obj in objects:
         name = obj["name"]
-        signature = _duplicate_signature(obj)
+        signature = _duplicate_signature(obj, plain=_snapshot)
         if signature in signatures:
             results["duplicates"].append(f"{name} / {signatures[signature]}")
         signatures[signature] = name
@@ -350,13 +353,13 @@ def geometry_checks(scene, objects):
             if low[2] < floor["elevation"] - 0.05 or (above and low[2] >= above[0] + 0.05):
                 results["storeys"].append(name)
         if obj["class"] == "IfcSpace":
-            share = _plain_spaces((obj,)) and bim.standard_room_quantities()
+            share = _snapshot or (_plain_spaces((obj,)) and bim.standard_room_quantities())
             if share:
                 # The delivery bound reads outer loops only. Holes require
                 # the full quantity traversal even for ordinary vertices.
                 faces = obj["faces"]
                 spans = tuple(b - a for a, b in zip(low, high))
-                totals = bim._measure_shell(faces)
+                totals = (obj["area"], obj["volume"]) if _snapshot else bim._measure_shell(faces)
                 volume = totals[1]
             else:
                 volume = face_set_volume(obj["faces"])
@@ -364,6 +367,9 @@ def geometry_checks(scene, objects):
                 results["space_closed"].append(name)
             else:
                 spaces.append(obj)
+                if _snapshot:
+                    room_low.append(low)
+                    room_high.append(high)
             if share:
                 _, entries, _ = class_quantities("IfcSpace", faces, _totals=totals, _spans=spans)
             else:
@@ -397,7 +403,12 @@ def geometry_checks(scene, objects):
                 raise ValueError("Room mesh cannot be checked by the solid kernel")
             solids[key] = man
         return solids[key]
-    for a, b in _room_pairs(spaces):
+    boxes = None
+    if _snapshot and spaces:
+        import numpy as np
+        from core._native import native
+        boxes = native.MeetingBoxes(np.asarray(room_low), np.asarray(room_high))
+    for a, b in _room_pairs(spaces, boxes):
         try:
             if (solid(a) ^ solid(b)).volume() > 1e-7:
                 results["space_overlap"].append(a["name"] + " / " + b["name"])
@@ -451,11 +462,13 @@ def evaluate(scene, base_report, *, file_size=None, pdfs=None, schema_evidence=N
                             pdfs=pdfs, schema_evidence=schema_evidence)
 
 
-def evaluate_objects(scene, base_report, objects, *, file_size=None, pdfs=None, schema_evidence=None):
+def evaluate_objects(scene, base_report, objects, *, file_size=None, pdfs=None, schema_evidence=None,
+                     _snapshot=False):
     """Evaluate a complete collection from this model, never a UI selection."""
     from core.turkiye_delivery import metadata
     issues = base_report["issues"] + project_issues(scene, objects)
-    geometry = geometry_checks(scene, objects)
+    geometry = (geometry_checks(scene, objects, _snapshot=True) if _snapshot
+                else geometry_checks(scene, objects))
     p = scene.ifc_project
     review = p.get("review", {})
     definition = specification()["quality"]["MM" if p.get("filename", {}).get("discipline") == "MM" else "OTHER"]

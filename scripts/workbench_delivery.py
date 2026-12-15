@@ -149,7 +149,7 @@ def snapshot(doc):
         ordinary = delivery_workflow._plain_spaces(objects) and _plain_tags(scene, objects)
         fields = turkiye_delivery.field_report(scene.ifc_project, objects)
         if ordinary and stamp == _report_source(scene):
-            report = delivery_workflow.evaluate_objects(scene, fields, objects)
+            report = delivery_workflow.evaluate_objects(scene, fields, objects, _snapshot=True)
             source = stamp
         else:
             report = evaluate(scene, fields)
