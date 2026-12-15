@@ -4,7 +4,6 @@
 //! identity-matrix entries and floating-point translations.
 use super::{geometry::Point, Creation, Material};
 use serde::{Serialize, Serializer};
-use serde_json::json;
 
 pub(super) fn encode(id: &str, objects: &[Creation], materials: &[Material]) -> Vec<u8> {
     #[derive(Serialize)]
@@ -22,26 +21,63 @@ pub(super) fn encode(id: &str, objects: &[Creation], materials: &[Material]) -> 
         materials: M,
         protos: P,
     }
+    #[derive(Serialize)]
+    struct Group<'a, T> {
+        component: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ext: Option<Extension>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        material: Option<Paint<'a>>,
+        name: &'a str,
+        proto: usize,
+        uid: &'a str,
+        xform: T,
+    }
+    #[derive(Serialize)]
+    struct Paint<'a> {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        color: Option<Point>,
+        mat: &'a str,
+    }
+    #[derive(Serialize)]
+    struct PaletteEntry<'a> {
+        color: Option<Point>,
+        name: &'a str,
+    }
+    #[derive(Serialize)]
+    struct Extension {
+        #[serde(rename = "formo.cylinder.v1")]
+        cylinder: Source,
+    }
+    #[derive(Serialize)]
+    struct Source {
+        height: f64,
+        radius: f64,
+        segments: u32,
+    }
     let groups = objects
         .iter()
         .enumerate()
         .map(|(proto, Creation { object, mesh })| {
             let [x, y, z] = object.translation.unwrap_or_default();
-            let mut group = json!({
-                "uid":object.id,"name":object.name,"component":false,"proto":proto,
-                "xform":[1,0,0,0,0,1,0,0,0,0,1,0,x,y,z,1]
-            });
-            if let Some(name) = &object.material {
-                let mut paint = json!({"mat":name});
-                if let Some(m) = materials.iter().find(|m| &m.name == name) {
-                    paint["color"] = json!(color(m));
-                }
-                group["material"] = paint;
+            Group {
+                component: false,
+                ext: mesh.source().map(|c| Extension {
+                    cylinder: Source {
+                        height: c.height,
+                        radius: c.radius,
+                        segments: c.segments,
+                    },
+                }),
+                material: object.material.as_deref().map(|mat| Paint {
+                    color: materials.iter().find(|m| m.name == mat).and_then(color),
+                    mat,
+                }),
+                name: &object.name,
+                proto,
+                uid: &object.id,
+                xform: (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1),
             }
-            if let Some(c) = mesh.source() {
-                group["ext"] = json!({"formo.cylinder.v1":c});
-            }
-            group
         });
     let doc = File {
         app_version: env!("CARGO_PKG_VERSION"),
@@ -51,11 +87,10 @@ pub(super) fn encode(id: &str, objects: &[Creation], materials: &[Material]) -> 
             faces: [],
             groups: Rows(groups),
             ifc_namespace: id,
-            materials: Rows(
-                materials
-                    .iter()
-                    .map(|m| json!({"color":color(m),"name":m.name})),
-            ),
+            materials: Rows(materials.iter().map(|m| PaletteEntry {
+                color: color(m),
+                name: &m.name,
+            })),
             protos: Rows(
                 objects
                     .iter()
