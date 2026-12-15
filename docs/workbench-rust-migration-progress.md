@@ -6,7 +6,9 @@
 
 ## 当前结论
 
-当前代码 `e2e9ca0e` 在 [formo_core 内串联平面拆边与闭环](../benchmarks/results/formo-core-snapshots/arrangement.md)，扩展指纹为 `d7cc412e09eb83c9`。对起点和采用版各取 24 次中的最快完整样本，64 × 64 求面节省 4.21%，同规模画线、撤销和重做含回复节省 4.19%。第二轮附加角度缓存未采用。
+当前代码 `14933b8f` 让 [推拉前的轮廓细分](../benchmarks/results/formo-core-snapshots/rimpoints.md)复用 `formo_core` 的空间索引，扩展指纹为 `129488f2df4a4dc4`。512 段圆首次推拉节省 8.59%，推拉和撤销连做八次节省 10.23%。64 段圆首次推拉慢 1.94 毫秒，连续编辑节省 2.13%。另有旧版就会发生的 768 段圆柱拼接丢面，已从性能统计中排除。
+
+`e2e9ca0e` 在 [formo_core 内串联平面拆边与闭环](../benchmarks/results/formo-core-snapshots/arrangement.md)，扩展指纹为 `d7cc412e09eb83c9`。对起点和采用版各取 24 次中的最快完整样本，64 × 64 求面节省 4.21%，同规模画线、撤销和重做含回复节省 4.19%。第二轮附加角度缓存未采用。
 
 `64b5fd49` 让[活动面的范围](../benchmarks/results/formo-core-snapshots/bounds.md)复用原生三角化输入，扩展指纹为 `3eda25e8009d814e`。四个触发场景的最快完整耗时降低 3.38% 至 7.98%。15 × 15 未触发，最快值慢 1.26%。
 

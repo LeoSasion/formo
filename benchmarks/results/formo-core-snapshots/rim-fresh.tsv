@@ -1,0 +1,11 @@
+输入	每版有效样本数	起点批次	T215a 最快毫秒	第一轮批次	R216a 最快毫秒	第二轮批次	R216c 最快毫秒	首轮节省%	两轮节省%	第二轮对首轮节省%	首轮不慢组数	第二轮对起点不慢组数
+pushcircle-512	24	rimFresh	85.677	rimFresh	79.3159	rimFresh	78.3173	7.4245	8.5901	1.259	21	21
+pushcircle-256	24	rimFresh	63.5632	rimFresh	63.0501	rimEndpoints	61.6802	0.8072	2.9624	2.1727	15	16
+pushcircle-64	24	rimEndpoints	45.5419	rimEndpoints	48.2294	rimFresh	47.4864	-5.9012	-4.2697	1.5406	14	14
+pushcapkeep-128	24	rimFresh	62.5976	rimFresh	62.07	rimEndpoints	62.7513	0.8428	-0.2455	-1.0976	11	10
+pushhole-16	24	rimEndpoints	65.8615	rimFresh	65.0323	rimFresh	65.1	1.259	1.1562	-0.1041	15	11
+pushlayer-16	24	rimEndpoints	46.5332	rimFresh	46.2706	rimFresh	45.2946	0.5643	2.6618	2.1093	11	13
+pushcap-512	24	rimEndpoints	34.585	rimFresh	33.9917	rimEndpoints	34.5787	1.7155	0.0182	-1.7269	12	17
+pushdrop-256	24	rimFresh	30.51	rimFresh	30.1365	rimEndpoints	30.3247	1.2242	0.6073	-0.6245	10	9
+rimcircle-512	24	rimEndpoints	105.2574	rimEndpoints	100.0206	rimEndpoints	97.8461	4.9752	7.0411	2.1741	18	23
+rimcapkeep-128	24	rimFresh	68.3451	rimFresh	67.0415	rimEndpoints	67.7696	1.9074	0.8421	-1.086	14	9

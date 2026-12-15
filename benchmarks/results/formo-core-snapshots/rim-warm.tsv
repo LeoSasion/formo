@@ -1,0 +1,5 @@
+输入	每版有效样本数	起点批次	T215a 最快毫秒	第一轮批次	R216a 最快毫秒	第二轮批次	R216c 最快毫秒	首轮节省%	两轮节省%	第二轮对首轮节省%	首轮不慢组数	第二轮对起点不慢组数
+warmcircle-512	48	rimCheck	47.6022	rimCheck	44.4391	rimReady	42.7374	6.6449	10.2197	3.8293	23	24
+warmcircle-256	48	rimReady	27.614	rimCheck	25.7092	rimCheck	24.5257	6.898	11.1838	4.6034	18	21
+warmcircle-64	48	rimReady	12.159	rimCheck	11.9309	rimCheck	12.6464	1.876	-4.0086	-5.997	16	9
+warmcapkeep-128	48	rimReady	61.898	rimCheck	61.6854	rimReady	60.1852	0.3435	2.7671	2.432	14	20
