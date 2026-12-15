@@ -11,6 +11,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
 mod arrangement;
+mod camera;
 mod boxes;
 mod cap_rebuild;
 mod coverage;
@@ -88,6 +89,8 @@ mod workbench_geometry_json;
 unsafe extern "C" {
     safe fn pow(x: f64, y: f64) -> f64;
     safe fn cos(x: f64) -> f64;
+    safe fn log(x: f64) -> f64;
+    safe fn exp(x: f64) -> f64;
     safe fn sin(x: f64) -> f64;
     safe fn tan(x: f64) -> f64;
 }
@@ -101,6 +104,10 @@ pub(crate) fn scalar_pow(x: f64, y: f64) -> f64 {
 fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add("SOURCE_HASH", env!("INGETRAZO_SOURCE_HASH"))?;
+    m.add_function(wrap_pyfunction!(camera::camera_ease, m)?)?;
+    m.add_function(wrap_pyfunction!(camera::camera_turn, m)?)?;
+    m.add_function(wrap_pyfunction!(camera::camera_values, m)?)?;
+    m.add_function(wrap_pyfunction!(camera::camera_frames, m)?)?;
     m.add_function(wrap_pyfunction!(arrangement::arrangement_graph_rows, m)?)?;
     m.add_function(wrap_pyfunction!(datum::utm_project, m)?)?;
     m.add_function(wrap_pyfunction!(datum::utm_constants, m)?)?;

@@ -66,8 +66,8 @@ from core.outliner import editing_inside_component
 from core.profile_edges import edge_normal_sign
 from core.saved_views import RenameSceneCommand, SavedView
 from core.scene import Scene
-from core.scene_animation import (VIDEO_FPS, Pose, SceneAnimation, glide,
-                                  video_frame_count, video_poses, video_seconds)
+from core.scene_animation import (VIDEO_FPS, Pose, SceneAnimation,
+                                  plan_pose_type, video_frame_count, video_seconds)
 from core.style import DEFAULT_FACE_COLOR
 from core.sun import scene_north_deg, wrap_north_deg
 from core.texture import face_uv_axes
@@ -395,15 +395,6 @@ def document_name(value):
     if not isinstance(value, str) or not (name := value.strip()) or len(name) > 240:
         raise ValueError("Enter a name between 1 and 240 characters.")
     return name
-
-
-def _camera_frame(camera, pose, ident):
-    # A client can supply a list for the starting target. Camera frames
-    # may share immutable tuples, but must not alias that list.
-    result = {**camera, **vars(pose)}
-    if isinstance(pose.target, list):
-        result["target"] = pose.target.copy()
-    return {"camera": result, "view": ident}
 
 
 def saved_view_pose(view, *, photo_states=None):
@@ -2623,10 +2614,9 @@ class Document(GroupEditMixin):
                             if key not in CAMERA_LENS_FIELDS})
             last = Pose.of_view(view)
             count = video_frame_count(2, transition, 0.0, fps)
-            frames = [_camera_frame(start if t == 0.0 else destination,
-                                    glide(first, last, transition, t), args["view"])
-                      for t in (i / fps if i < count - 1 else transition
-                                for i in range(count))]
+            frames = _native.native.camera_frames(
+                [first, last], [start, destination], None, args, transition, 0., fps, count,
+                plan_pose_type(), Pose)
             return {"fps": fps, "frames": frames}
 
         views = []
@@ -2658,12 +2648,9 @@ class Document(GroupEditMixin):
         count = max(1, int(round(duration * fps)) + 1)
         if count > MAX_VIDEO_FRAMES:
             raise ValueError(f"Choose a shorter animation (up to {MAX_VIDEO_FRAMES} frames).")
-        times = (i / fps for i in range(count - 1))
-        samples = video_poses(poses, transition, pause, times)
-        frames = [_camera_frame(cameras[i], pose, self.view_ids[views[i]])
-                  for pose, i in samples]
-        i = len(poses) - 1 if count > 1 else 0
-        frames.append(_camera_frame(cameras[i], poses[i], self.view_ids[views[i]]))
+        frames = _native.native.camera_frames(
+            poses, cameras, views, self, transition, max(0., pause), fps, count,
+            plan_pose_type(), Pose)
         return {"fps": fps, "frames": frames}
 
     def _change_scene_tree(self, change):
