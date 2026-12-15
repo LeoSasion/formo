@@ -574,6 +574,19 @@ class EditLayerCommand(Command):
         scene.version += 1
 
 
+_DOCUMENT_NAME = document_name
+_GROUP_FIELDS = {key: vars(Group)[key] for key in
+                 ("name", "locked", "hidden", "owner", "children", "layer")}
+
+
+def _plain_groups():
+    """An extension can replace the name slot with a property that draws."""
+    return (Group.__getattribute__ is object.__getattribute__
+            and Group.__setattr__ is object.__setattr__
+            and "attrs" not in vars(Group) and "__getattr__" not in vars(Group)
+            and all(vars(Group).get(key) is field for key, field in _GROUP_FIELDS.items()))
+
+
 class WorkbenchHistory(History):
     """Identify undo positions even after branching or trimming the stack."""
 
@@ -582,8 +595,72 @@ class WorkbenchHistory(History):
                          workbench_appearance.SetPaneAppearance,
                          workbench_appearance.SetModelingAids)
 
+    _capture_mesh = Mesh.capture_state
+    _capture_fields = Mesh._capture_state
+    _rename_do = RenameGroupCommand.do
+    _batch_do = CompoundCommand.do
+
+    def _renames_only(self, cmd):
+        """A rename writes a group name and the scene counter, even on redo."""
+        scene = self.scene
+        if (type(scene) is not Scene or Scene.__getattribute__ is not object.__getattribute__
+                or "mesh" in vars(Scene) or vars(Scene).get("active_layer") is not None):
+            return False
+        mesh = scene.mesh
+        if (type(mesh) is not Mesh or Mesh.__getattribute__ is not object.__getattribute__
+                or type(mesh.vertices) is not list or type(mesh.faces) is not list
+                or type(mesh.edges) is not list):
+            return False
+        # With no geometry and no active layer keep the normal transaction.
+        # In particular, don't inspect plugin or incomplete commands here.
+        if (not mesh.faces and not mesh.edges and not mesh.vertices
+                and scene.active_layer is None):
+            return False
+        if type(cmd) is CompoundCommand:
+            if (CompoundCommand.do is not WorkbenchHistory._batch_do
+                    or CompoundCommand.__getattribute__ is not object.__getattribute__
+                    or "commands" in vars(CompoundCommand)):
+                return False
+            parts = vars(cmd).get("commands")
+            if (type(parts) is not list or not parts or type(parts[0]) is not RenameGroupCommand
+                    or "do" in vars(cmd) or "undo" in vars(cmd)
+                    or "uses_rollback_snapshot" in vars(cmd) or getattr(cmd, "_followers", None)):
+                return False
+        else:
+            parts = (cmd,)
+        if (Scene.__setattr__ is not object.__setattr__
+                or type(vars(Scene).get("version")) is not int or type(scene.version) is not int
+                or not _plain_groups() or RenameGroupCommand.do is not WorkbenchHistory._rename_do
+                or RenameGroupCommand.__setattr__ is not object.__setattr__
+                or RenameGroupCommand.__getattribute__ is not object.__getattribute__
+                or {"group", "name", "old"}.intersection(vars(RenameGroupCommand))
+                or Mesh.capture_state is not WorkbenchHistory._capture_mesh
+                or Mesh._capture_state is not WorkbenchHistory._capture_fields
+                or "capture_state" in vars(mesh) or "_capture_state" in vars(mesh)):
+            return False
+        for part in parts:
+            if type(part) is not RenameGroupCommand:
+                return False
+            # Incomplete commands must fail inside execute(), where the
+            # transaction can restore earlier names and report last_error.
+            fields = vars(part)
+            group = fields.get("group")
+            if (type(group) is not Group or type(fields.get("name")) is not str
+                    or type(getattr(group, "name", None)) is not str
+                    or "do" in fields or "undo" in fields
+                    or "uses_rollback_snapshot" in fields or getattr(part, "_followers", None)):
+                return False
+        # A foreign mesh can provide its own capture or read callbacks.
+        from core.mesh import plain_mesh_rows
+        if not plain_mesh_rows(mesh):
+            return False
+        loose = scene.loose_mesh
+        return loose is mesh or (type(loose) is Mesh and plain_mesh_rows(loose))
+
     def _display_only(self, cmd):
         """Only the workbench's built-ins are known to leave geometry alone."""
+        if type(cmd) is RenameGroupCommand or type(cmd) is CompoundCommand:
+            return self._renames_only(cmd)
         if type(cmd) not in self._display_controls or getattr(cmd, "_followers", None):
             return False
         if any(name in vars(cmd) for name in ("do", "undo", "_put", "uses_rollback_snapshot")):
@@ -600,7 +677,8 @@ class WorkbenchHistory(History):
         return True
 
     def _objects_before(self, cmd=None):
-        # These settings can change visibility, but never draw a new object.
+        # Recheck on redo. The command, its members or followers may
+        # have changed since it was first put on the history stack.
         if self._display_only(cmd):
             return None
         return super()._objects_before(cmd)
@@ -2308,17 +2386,60 @@ class Document(GroupEditMixin):
                 raise ValueError("Choose a layer to assign.")
             self._execute(AssignLayerCommand(targets, layer.name))
 
+    def _rename_permissions(self, groups, names):
+        """One layer lookup per ordinary group at the root of the model."""
+        from core.scene import standard_group_access
+
+        scene = self.scene
+        if (type(names) is not dict or document_name is not _DOCUMENT_NAME
+                or not _plain_groups()
+                or not standard_group_access(scene)
+                or any(type(uid) is not str for uid in groups)):
+            return None
+        rows = []
+        for uid, value in names.items():
+            if type(uid) is not str or type(value) is not str:
+                return None
+            group = groups.get(uid)
+            if (type(group) is not Group or not hasattr(group, "children")
+                    or type(getattr(group, "name", None)) is not str
+                    or type(getattr(group, "locked", None)) is not bool
+                    or type(getattr(group, "hidden", None)) is not bool):
+                return None
+            owner = getattr(group, "owner", None)
+            if owner is not None and (type(owner) is not Group or not hasattr(owner, "children")
+                                      or type(getattr(owner, "locked", None)) is not bool):
+                return None
+            tag = getattr(group, "layer", None)
+            if tag is not None and type(tag) is not str:
+                return None
+            rows.append((tag or layers.DEFAULT_LAYER, group.locked,
+                         owner is not None and owner.locked, group.hidden))
+        states = [(layer.name, layer.visible, layer.locked) for layer in scene.layers]
+        return _native.native.rename_permissions(states, rows)
+
     def _rename_selection(self, args):
         names = args.get("names")
         if not isinstance(names, dict) or len(names) < 2:
             raise ValueError("Choose two or more groups to rename.")
         scene = self.scene
         groups = {group.uid: group for group in self.context_groups}
+        # A few live lookups cost less than checking all context IDs
+        # and building the complete layer table.
+        permissions = (self._rename_permissions(groups, names)
+                       if type(names) is dict and len(names) >= 16 else None)
         commands = []
-        for uid, value in names.items():
+        for i, (uid, value) in enumerate(names.items()):
             group = groups.get(uid)
-            if (group is None or scene.entity_locked(group) or scene._layer_state(group)[1]
-                    or not (scene.entity_visible(group) or scene.entity_hidden(group))):
+            # Interleave errors with name validation in request order.
+            # Live predicates and nested context checks run at this point.
+            if permissions is None:
+                allowed = (group is not None and not scene.entity_locked(group)
+                           and not scene._layer_state(group)[1]
+                           and (scene.entity_visible(group) or scene.entity_hidden(group)))
+            else:
+                allowed = permissions[i]
+            if not allowed:
                 raise ValueError("Choose groups in the current edit context.")
             if value == group.name:
                 continue

@@ -262,6 +262,10 @@ class _MaterialState:
 
     @classmethod
     def edits(cls, cmd):
+        # Common leaf of a large outliner edit. It owns no recipe or
+        # subcommands. Keep visiting every sibling in a mixed command.
+        if type(cmd) is RenameGroupCommand:
+            return False
         if isinstance(cmd, RestampMaterialCommand):
             return True
         parts = cls._children(cmd)
@@ -700,8 +704,10 @@ class History:
                        and "restore_state" not in vars(self.scene.mesh))
         registry = _MaterialState.capture(self.scene, cmd)
         snapshot = self._layer_snapshot(cmd)
-        if (snapshot is None and flags is None and guide_state is None
-                and paint is None and not self._display_only(cmd)):
+        needs_rollback = (snapshot is None and flags is None
+                          and guide_state is None and paint is None)
+        display_only = needs_rollback and self._display_only(cmd)
+        if needs_rollback and not display_only:
             mesh = self.scene.mesh
             plain = type(mesh) is Mesh and "capture_state" not in vars(mesh)
             share_group = (plain and type(cmd) in (MakeGroupCommand, ExplodeGroupCommand)
@@ -729,7 +735,7 @@ class History:
         # the tagging baseline would triangulate every loose face in the model.
         attributes_only = flags is not None or paint is not None or type(snapshot) is _MaterialState
         objs_before = (self._objects_before(cmd)
-                       if not attributes_only and guide_state is None else None)
+                       if not (attributes_only or display_only) and guide_state is None else None)
         from core import openings
         openings_before = openings.records(self.scene)
         try:

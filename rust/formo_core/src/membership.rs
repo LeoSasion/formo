@@ -3,11 +3,41 @@
 //! Ordered membership, import changes and folder links. Object references and
 //! indices live only for this operation. The document owns the lists.
 use pyo3::prelude::*;
-use pyo3::types::{PyList, PyType};
+use pyo3::types::{PyDict, PyList, PyString, PyType};
 use std::hash::BuildHasherDefault;
 
 type IdentityHash = BuildHasherDefault<crate::weld::CellHasher>;
 type Ids = std::collections::HashSet<u64, IdentityHash>;
+
+/// First layer of a given name wins, exactly as in Scene.layer. Retain
+/// Python string keys so even lone surrogates compare without transcoding.
+/// Input tuples keep each group, its owner lock and its own hide flag together.
+#[pyfunction]
+pub(crate) fn rename_permissions(
+    py: Python<'_>,
+    layers: Vec<(Py<PyString>, bool, bool)>,
+    groups: Vec<(Py<PyString>, bool, bool, bool)>,
+) -> PyResult<Vec<bool>> {
+    let states = PyDict::new(py);
+    for (name, shown, lock) in layers {
+        if !states.contains(name.bind(py))? {
+            states.set_item(name, (shown, lock))?;
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(tag, obj, owner, hide)| {
+            if obj || owner {
+                return Ok(false);
+            }
+            let Some(state) = states.get_item(tag)? else {
+                return Ok(true);
+            };
+            let (shown, lock) = state.extract::<(bool, bool)>()?;
+            Ok(!lock && (shown || hide))
+        })
+        .collect()
+}
 
 /// Only use identity for types that compare by identity. Extension-supplied
 /// lists and objects with Python equality keep their normal list operations.
@@ -43,7 +73,11 @@ fn missing(source: &[u64], other: &[u64]) -> Vec<usize> {
     if other.starts_with(source) {
         return Vec::new();
     }
-    let skip = if source.starts_with(other) { other.len() } else { 0 };
+    let skip = if source.starts_with(other) {
+        other.len()
+    } else {
+        0
+    };
     let known: Ids = other.iter().copied().collect();
     source
         .iter()

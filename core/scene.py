@@ -1288,3 +1288,22 @@ class Scene:
         self._bounds_cache = (self.version, ((minx, miny, minz),
                                              (maxx, maxy, maxz)), content)
         return QVector3D(minx, miny, minz), QVector3D(maxx, maxy, maxz)
+
+
+# Even a method on the scene class may have been replaced by a plugin.
+_GROUP_READS = {name: getattr(Scene, name) for name in (*_VISIBILITY_HOOKS, "entity_locked")}
+
+
+_GROUP_LAYER = _layers.layer_of
+
+
+def standard_group_access(scene):
+    """Only plain root groups can be checked before validating each name."""
+    return (Scene.__getattribute__ is object.__getattribute__
+            and _layers.layer_of is _GROUP_LAYER
+            and _layers.Layer.__getattribute__ is object.__getattribute__
+            and not {"locked", "visible", "name"}.intersection(vars(_layers.Layer))
+            and default_visibility(scene) and not scene._edit_stack
+            and "entity_locked" not in vars(scene)
+            and all(getattr(Scene, name) is fn for name, fn in _GROUP_READS.items())
+            and all(type(layer.locked) is bool for layer in scene.layers))

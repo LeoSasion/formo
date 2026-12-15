@@ -215,6 +215,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(membership::import_changes, m)?)?;
     m.add_function(wrap_pyfunction!(membership::folder_links, m)?)?;
     m.add_function(wrap_pyfunction!(membership::removal_slots, m)?)?;
+    m.add_function(wrap_pyfunction!(membership::rename_permissions, m)?)?;
     m.add_function(wrap_pyfunction!(membership::revise_import, m)?)?;
     m.add_class::<plan_boxes::PlanBoxes>()?;
     m.add_class::<plan_boxes::MergeBoxes>()?;
