@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from json.encoder import encode_basestring_ascii
 from pathlib import Path
 from time import monotonic
-from types import BuiltinFunctionType, SimpleNamespace
+from types import BuiltinFunctionType, MethodType, SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 from uuid import uuid4
 from zipfile import BadZipFile
@@ -3505,6 +3505,31 @@ def _compact_json(value):
     return json.dumps(value, separators=(",", ":"), allow_nan=False)
 
 
+_COMPACT = _compact_json
+_DUMPS = json.dumps
+_QUOTE = encode_basestring_ascii
+_ENCODER = json.JSONEncoder
+_ENCODER_METHODS = {k: vars(_ENCODER).get(k) for k in ("__init__", "encode", "iterencode")}
+_MAKE_ENCODER = getattr(json.encoder, "c_make_encoder", None)
+
+
+def _batch_preview(data):
+    # The two endpoints share the geometry fields. A saved view adds a
+    # camera outside the mesh. A component returns the mesh directly.
+    if (_compact_json is not _COMPACT or json.dumps is not _DUMPS
+            or encode_basestring_ascii is not _QUOTE or json.JSONEncoder is not _ENCODER
+            or getattr(json.encoder, "encode_basestring_ascii", None) is not _QUOTE
+            or getattr(json.encoder, "c_make_encoder", None) is not _MAKE_ENCODER
+            or any(vars(_ENCODER).get(k) is not f for k, f in _ENCODER_METHODS.items())
+            or type(data) is not dict or any(type(k) is not str for k in data)):
+        return False
+    mesh = data.get("mesh", data)
+    if type(mesh) is not dict or any(type(k) is not str for k in mesh):
+        return False
+    faces, lines = mesh.get("triangles"), mesh.get("edges")
+    return type(faces) is list and type(lines) is list and len(faces) + len(lines) >= 256
+
+
 def _snapshot_json(snapshot):
     """Use the batched geometry encoder for full scenes and large edits."""
     mesh = snapshot.get("mesh")
@@ -3569,6 +3594,21 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
 
     def _json(self, data, status=HTTPStatus.OK, **headers):
         self._bytes(status, "application/json", _compact_json(data).encode(), **headers)
+
+    _standard_handler = _json
+
+    def _send_preview(self, send, data):
+        # Custom handlers receive the original object and are bound before
+        # projecting the view, just as they are for other API replies.
+        if (type(send) is MethodType and send.__self__ is self
+                and send.__func__ is WorkbenchHandler._standard_handler
+                and _batch_preview(data)):
+            payload = _native.native.workbench_preview_json(
+                data, encode_basestring_ascii, _compact_json)
+            if payload is not None:
+                self._bytes(HTTPStatus.OK, "application/json", payload)
+                return
+        send(data)
 
     def _send_snapshot(self, doc, state, status=HTTPStatus.OK):
         self._bytes(status, "application/json", _snapshot_json(self._versioned(doc, state)))
@@ -3992,7 +4032,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             data = self._body("application/octet-stream", workbench_materials.MAX_TEXTURE_UPLOAD)
             self._json(doc.material_assets.upload(data, name))
         elif self.command == "GET" and action == "render-scene":
-            self._json(doc.render_scene(session, parse_qs(query).get("view", [None])[0]))
+            self._send_preview(self._json, doc.render_scene(session, parse_qs(query).get("view", [None])[0]))
         elif self.command == "POST" and action == "terrain-import":
             options = parse_qs(query)
             data = self._body("application/octet-stream", workbench_terrain.MAX_CSV)
@@ -4087,7 +4127,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 self._bytes(HTTPStatus.OK, "image/png",
                             workbench_components.thumbnail(doc.scene, source, ident))
             else:
-                self._json(doc.component_preview(session, source, ident))
+                self._send_preview(self._json, doc.component_preview(session, source, ident))
         elif self.command == "POST" and action == "animation-plan":
             self._json(doc.animation_plan(json.loads(self._body("application/json", MAX_COMMAND))))
         elif self.command == "POST" and action == "unit-values":

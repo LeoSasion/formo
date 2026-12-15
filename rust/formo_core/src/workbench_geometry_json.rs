@@ -76,6 +76,7 @@ pub(crate) fn gather_points<'py>(
 
 // The bounded caches only look up machine words, never iterate them.
 type Cache<V> = HashMap<u64, V, BuildHasherDefault<CellHasher>>;
+type Projected = HashMap<(u64, u64, u64), std::ops::Range<usize>, BuildHasherDefault<CellHasher>>;
 
 fn cached(
     output: &mut Vec<u8>,
@@ -95,7 +96,7 @@ fn cached(
     Ok(())
 }
 
-// Eligibility applies to the actual Python types in the IGZ save tree.
+// Eligibility applies to the actual Python types in an IGZ tree or reply.
 // In particular, subclasses can run code during iteration or conversion.
 fn ordinary_json(value: &Bound<'_, PyAny>, depth: u8) -> bool {
     if depth > 32 {
@@ -292,13 +293,14 @@ impl IgzPlanEncoder {
     }
 }
 
-struct GeometryJson<'a, 'py> {
+struct GeometryJson<'a, 'py, const PREVIEW: bool = false> {
     bytes: Vec<u8>,
     numbers: Cache<String>,
     strings: Cache<String>,
     integers: Cache<String>,
     points: Option<Cache<std::ops::Range<usize>>>,
     point_bytes: Vec<u8>,
+    projected: Projected,
     quote: &'a Bound<'py, PyAny>,
     standard: &'a Bound<'py, PyAny>,
 }
@@ -354,7 +356,25 @@ impl<'py> PlacementPaint<'py> {
     }
 }
 
-impl<'py> GeometryJson<'_, 'py> {
+impl<'a, 'py, const PREVIEW: bool> GeometryJson<'a, 'py, PREVIEW> {
+    fn new(
+        quote: &'a Bound<'py, PyAny>,
+        standard: &'a Bound<'py, PyAny>,
+        share_points: bool,
+    ) -> Self {
+        Self {
+            bytes: Vec::new(),
+            numbers: Cache::default(),
+            strings: Cache::default(),
+            integers: Cache::default(),
+            points: share_points.then(Cache::default),
+            point_bytes: Vec::new(),
+            projected: HashMap::default(),
+            quote,
+            standard,
+        }
+    }
+
     fn string(&mut self, value: &Bound<'py, PyString>) -> PyResult<()> {
         // The snapshot retains these immutable strings throughout encoding.
         cached(
@@ -368,14 +388,23 @@ impl<'py> GeometryJson<'_, 'py> {
         )
     }
 
-    fn standard_value(&mut self, value: &Bound<'py, PyAny>) -> PyResult<()> {
+    // Preview responses have to defer the *entire* reply to the host if
+    // any field needs dynamic iteration or a contextual encoding error.
+    // This is a per-call buffer. No bytes are sent until it is complete.
+    fn standard_value(&mut self, value: &Bound<'py, PyAny>) -> PyResult<bool> {
+        if PREVIEW {
+            return Ok(false);
+        }
         let encoded = self.standard.call1((value,))?.cast_into::<PyString>()?;
         self.bytes.extend_from_slice(encoded.to_str()?.as_bytes());
-        Ok(())
+        Ok(true)
     }
 
-    fn value(&mut self, value: &Bound<'py, PyAny>, depth: usize) -> PyResult<()> {
+    fn value(&mut self, value: &Bound<'py, PyAny>, depth: usize) -> PyResult<bool> {
         if depth > 32 {
+            if PREVIEW {
+                return Ok(false);
+            }
             return Err(PyValueError::new_err(
                 "Unexpected nesting in workbench geometry",
             ));
@@ -386,6 +415,9 @@ impl<'py> GeometryJson<'_, 'py> {
             self.bytes
                 .extend_from_slice(if value.is_true() { b"true" } else { b"false" });
         } else if let Ok(number) = value.cast::<PyFloat>() {
+            if PREVIEW && !value.is_exact_instance_of::<PyFloat>() {
+                return Ok(false);
+            }
             let f = number.value();
             if !f.is_finite() {
                 return self.standard_value(value);
@@ -403,6 +435,9 @@ impl<'py> GeometryJson<'_, 'py> {
                 Ok(repr.to_str()?.to_owned())
             })?;
         } else if let Ok(value) = value.cast_exact::<PyInt>() {
+            if PREVIEW && value.extract::<i64>().is_err() {
+                return Ok(false);
+            }
             cached(
                 &mut self.bytes,
                 &mut self.integers,
@@ -410,15 +445,18 @@ impl<'py> GeometryJson<'_, 'py> {
                 || Ok(value.repr()?.to_str()?.to_owned()),
             )?;
         } else if let Ok(value) = value.cast::<PyString>() {
+            if PREVIEW && !value.is_exact_instance_of::<PyString>() {
+                return Ok(false);
+            }
             self.string(value)?;
         } else if let Ok(items) = value.cast_exact::<PyList>() {
-            self.array(items.iter(), depth)?;
+            return self.array(items.iter(), depth);
         } else if let Ok(items) = value.cast_exact::<PyTuple>() {
-            self.tuple(items, depth)?;
+            return self.tuple(items, depth);
         } else if let Ok(fields) = value.cast_exact::<PyDict>() {
             // A script can choose non-string IDs. Let the standard encoder
             // handle their key conversion or error for a top-level table.
-            if depth == 0 && fields.iter().any(|(k, _)| k.cast::<PyString>().is_err()) {
+            if !PREVIEW && depth == 0 && fields.iter().any(|(k, _)| k.cast::<PyString>().is_err()) {
                 return self.standard_value(value);
             }
             self.bytes.push(b'{');
@@ -426,21 +464,56 @@ impl<'py> GeometryJson<'_, 'py> {
                 if i != 0 {
                     self.bytes.push(b',');
                 }
-                // These wire dictionaries have string literal keys.
+                if PREVIEW
+                    && !key
+                        .cast_exact::<PyString>()
+                        .is_ok_and(|s| s.to_str().is_ok())
+                {
+                    return Ok(false);
+                }
                 self.string(key.cast::<PyString>()?)?;
                 self.bytes.push(b':');
-                self.value(&value, depth + 1)?;
+                if !self.value(&value, depth + 1)? {
+                    return Ok(false);
+                }
             }
             self.bytes.push(b'}');
         } else {
             // Keep stdlib spellings and error handling for exceptional values,
             // including Python number subclasses.
-            self.standard_value(value)?;
+            return self.standard_value(value);
         }
-        Ok(())
+        Ok(true)
     }
 
-    fn tuple(&mut self, items: &Bound<'py, PyTuple>, depth: usize) -> PyResult<()> {
+    fn tuple(&mut self, items: &Bound<'py, PyTuple>, depth: usize) -> PyResult<bool> {
+        if PREVIEW {
+            // Projection creates distinct tuples for repeated world positions.
+            // Preview bytes stay in one buffer. Remember a range only after
+            // all three exact floats have passed the usual checks.
+            if items.len() == 3 && depth < 32 {
+                let xyz = [items.get_item(0)?, items.get_item(1)?, items.get_item(2)?];
+                let bits = |v: &Bound<'py, PyAny>| {
+                    v.cast_exact::<PyFloat>().ok().map(|n| n.value().to_bits())
+                };
+                if let [Some(x), Some(y), Some(z)] = xyz.each_ref().map(bits) {
+                    let key = (x, y, z);
+                    if let Some(range) = self.projected.get(&key) {
+                        self.bytes.extend_from_within(range.clone());
+                        return Ok(true);
+                    }
+                    let start = self.bytes.len();
+                    if !self.array(xyz.into_iter(), depth)? {
+                        return Ok(false);
+                    }
+                    if self.projected.len() < CACHE_LIMIT {
+                        self.projected.insert(key, start..self.bytes.len());
+                    }
+                    return Ok(true);
+                }
+            }
+            return self.array(items.iter(), depth);
+        }
         // The editable mesh shares the same immutable position tuple in
         // triangles, edges and outlines. All remain alive for this call.
         let key = items.as_ptr() as u64;
@@ -449,7 +522,9 @@ impl<'py> GeometryJson<'_, 'py> {
                 .extend_from_slice(&self.point_bytes[range.clone()]);
         } else {
             let start = self.bytes.len();
-            self.array(items.iter(), depth)?;
+            if !self.array(items.iter(), depth)? {
+                return Ok(false);
+            }
             if let Some(cache) = &mut self.points {
                 if cache.len() < CACHE_LIMIT
                     && items.len() == 3
@@ -461,9 +536,29 @@ impl<'py> GeometryJson<'_, 'py> {
                 }
             }
         }
-        Ok(())
+        Ok(true)
     }
 
+    fn array(
+        &mut self,
+        values: impl Iterator<Item = Bound<'py, PyAny>>,
+        depth: usize,
+    ) -> PyResult<bool> {
+        self.bytes.push(b'[');
+        for (i, value) in values.enumerate() {
+            if i != 0 {
+                self.bytes.push(b',');
+            }
+            if !self.value(&value, depth + 1)? {
+                return Ok(false);
+            }
+        }
+        self.bytes.push(b']');
+        Ok(true)
+    }
+}
+
+impl<'a, 'py> GeometryJson<'a, 'py> {
     fn active_edges(&mut self, py: Python<'py>, lines: &ActiveEdges) -> PyResult<()> {
         for (i, line) in lines.0.iter().enumerate() {
             if i != 0 {
@@ -577,22 +672,22 @@ impl<'py> GeometryJson<'_, 'py> {
         }
         Ok(())
     }
+}
 
-    fn array(
-        &mut self,
-        values: impl Iterator<Item = Bound<'py, PyAny>>,
-        depth: usize,
-    ) -> PyResult<()> {
-        self.bytes.push(b'[');
-        for (i, value) in values.enumerate() {
-            if i != 0 {
-                self.bytes.push(b',');
-            }
-            self.value(&value, depth + 1)?;
-        }
-        self.bytes.push(b']');
-        Ok(())
+/// Saved views and component previews have no revision or object envelope.
+/// Check before emitting any part of the reply. Dynamic values and unusual
+/// keys need the host's original iteration order and JSON exception context.
+#[pyfunction]
+pub(crate) fn workbench_preview_json<'py>(
+    value: &Bound<'py, PyAny>,
+    quote: &Bound<'py, PyAny>,
+    standard: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyBytes>>> {
+    let mut encoder = GeometryJson::<true>::new(quote, standard, false);
+    if !encoder.value(value, 0)? {
+        return Ok(None);
     }
+    Ok(Some(PyBytes::new(value.py(), &encoder.bytes)))
 }
 
 #[pyfunction(signature = (triangles, edges, quote, standard, *, outlines=None, objects=None, members=None))]
@@ -606,18 +701,11 @@ pub(crate) fn workbench_geometry_json<'py>(
     members: Option<&Bound<'py, PyTuple>>,
 ) -> PyResult<Bound<'py, PyTuple>> {
     let py = triangles.py();
-    let mut encoder = GeometryJson {
-        bytes: Vec::new(),
-        numbers: Cache::default(),
-        strings: Cache::default(),
-        integers: Cache::default(),
-        points: outlines
-            .filter(|rows| !rows.is_empty())
-            .map(|_| Cache::default()),
-        point_bytes: Vec::new(),
+    let mut encoder = GeometryJson::<false>::new(
         quote,
         standard,
-    };
+        outlines.is_some_and(|rows| !rows.is_empty()),
+    );
     // Keep one spelling cache for the whole batch. In particular, outline
     // coordinates and object IDs already appeared in the mesh. Omitting
     // both optional arrays retains the original pair for older callers.
