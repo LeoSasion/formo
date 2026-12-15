@@ -24,11 +24,22 @@ FORMO's native core plans batch operations on its coordinates and indices.
 from __future__ import annotations
 
 from itertools import accumulate, repeat
+from types import MethodDescriptorType
 from typing import Iterable, Optional
 
 from PySide6.QtGui import QVector3D
 
 from core import _native
+
+
+# Coordinate streams can only share the first read if the Qt method
+# has not been replaced by an extension.
+_VECTOR_TUPLE = QVector3D.toTuple
+
+
+def standard_point_reads():
+    """An extension can replace the conversion on the entire Qt class."""
+    return type(_VECTOR_TUPLE) is MethodDescriptorType and QVector3D.toTuple is _VECTOR_TUPLE
 
 
 # Weld tolerance — two positions within this many decimals (~0.1 mm at metric
@@ -2224,7 +2235,8 @@ def plain_mesh_rows(mesh, *, placement=False):
     Even an exact QVector3D can have an instance-level toTuple override.
     Placement export also requires simple edge and texture attributes.
     """
-    if type(mesh.faces) is not list or type(mesh.edges) is not list or type(mesh.vertices) is not list:
+    if (not standard_point_reads() or type(mesh.faces) is not list
+            or type(mesh.edges) is not list or type(mesh.vertices) is not list):
         return False
     vertices = set()
     for face in mesh.faces:
