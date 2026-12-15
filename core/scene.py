@@ -1297,13 +1297,27 @@ _GROUP_READS = {name: getattr(Scene, name) for name in (*_VISIBILITY_HOOKS, "ent
 _GROUP_LAYER = _layers.layer_of
 
 
-def standard_group_access(scene):
-    """Only plain root groups can be checked before validating each name."""
+def _standard_layer_access(scene):
+    """Layer flags can be read as a batch only with the original hooks."""
     return (Scene.__getattribute__ is object.__getattribute__
             and _layers.layer_of is _GROUP_LAYER
             and _layers.Layer.__getattribute__ is object.__getattribute__
             and not {"locked", "visible", "name"}.intersection(vars(_layers.Layer))
-            and default_visibility(scene) and not scene._edit_stack
-            and "entity_locked" not in vars(scene)
+            and default_visibility(scene) and "entity_locked" not in vars(scene)
             and all(getattr(Scene, name) is fn for name, fn in _GROUP_READS.items())
             and all(type(layer.locked) is bool for layer in scene.layers))
+
+
+def standard_group_access(scene):
+    """Only plain root groups can be checked before validating each name."""
+    return _standard_layer_access(scene) and not scene._edit_stack
+
+
+_DISPLAY_STATE = Scene.entity_display_state
+
+
+def standard_mesh_access(scene):
+    """An active mesh has no annotations, group owners or similar instances."""
+    return (_standard_layer_access(scene)
+            and Scene.entity_display_state is _DISPLAY_STATE
+            and "entity_display_state" not in vars(scene))

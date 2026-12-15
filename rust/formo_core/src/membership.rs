@@ -11,6 +11,62 @@ type Ids = std::collections::HashSet<u64, IdentityHash>;
 
 /// First layer of a given name wins, exactly as in Scene.layer. Retain
 /// Python string keys so even lone surrogates compare without transcoding.
+fn layer_table(
+    py: Python<'_>,
+    layers: Vec<(Py<PyString>, bool, bool)>,
+) -> PyResult<Bound<'_, PyDict>> {
+    let states = PyDict::new(py);
+    for (name, shown, lock) in layers {
+        if !states.contains(name.bind(py))? {
+            states.set_item(name, (shown, lock))?;
+        }
+    }
+    Ok(states)
+}
+
+/// Visibility (bit 0) and ordinary pickability (bit 1) of one active
+/// mesh. Scene owns the edit stack and supplies its effective default
+/// layer. Keep the public, unmodified layer name on each entity.
+#[pyfunction]
+pub(crate) fn mesh_display_flags<'py>(
+    py: Python<'py>,
+    layers: Vec<(Py<PyString>, bool, bool)>,
+    rows: Vec<(Py<PyString>, bool, bool)>,
+    default_layer: &Bound<'py, PyString>,
+    inherited: &Bound<'py, PyString>,
+) -> PyResult<Vec<u8>> {
+    let table = layer_table(py, layers)?;
+    let default = if inherited.is_empty()? {
+        default_layer
+    } else {
+        inherited
+    };
+    rows.into_iter()
+        .map(|(name, omitted, seam)| {
+            if omitted {
+                return Ok(0);
+            }
+            let name = name.bind(py);
+            let tag = if name.is_empty()? || name.as_any().eq(default_layer)? {
+                default
+            } else {
+                name
+            };
+            let (shown, lock) = match table.get_item(tag)? {
+                Some(state) => state.extract::<(bool, bool)>()?,
+                None => (true, false),
+            };
+            Ok(if !shown {
+                0
+            } else if lock || seam {
+                1
+            } else {
+                3
+            })
+        })
+        .collect()
+}
+
 /// Input tuples keep each group, its owner lock and its own hide flag together.
 #[pyfunction]
 pub(crate) fn rename_permissions(
@@ -18,12 +74,7 @@ pub(crate) fn rename_permissions(
     layers: Vec<(Py<PyString>, bool, bool)>,
     groups: Vec<(Py<PyString>, bool, bool, bool)>,
 ) -> PyResult<Vec<bool>> {
-    let states = PyDict::new(py);
-    for (name, shown, lock) in layers {
-        if !states.contains(name.bind(py))? {
-            states.set_item(name, (shown, lock))?;
-        }
-    }
+    let states = layer_table(py, layers)?;
     groups
         .into_iter()
         .map(|(tag, obj, owner, hide)| {

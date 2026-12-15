@@ -2277,6 +2277,51 @@ class DeferredMesh(Mesh):
         return self.__reduce_ex__(protocol)
 
 
+def _plain_face_vertices(faces, placement):
+    vertices = set()
+    for face in faces:
+        if (type(face) is not Face or type(getattr(face, "attrs", None)) is not dict
+                or type(getattr(face, "loop", None)) is not list or not face.loop
+                or type(getattr(face, "hole_loops", None)) is not list):
+            return None
+        if face.attrs:
+            for key in face.attrs:
+                if type(key) is not str:
+                    return None
+            name = face.attrs.get("layer")
+            if ((name is not None and type(name) is not str)
+                    or type(face.attrs.get("hidden", False)) is not bool
+                    or (placement and "texture" in face.attrs)):
+                return None
+        holes = face.hole_loops
+        if holes and any(type(h) is not list or h is face.loop or len(h) < 3 for h in holes):
+            return None
+        for ring in ((face.loop, *holes) if holes else (face.loop,)):
+            for v in ring:
+                if type(v) is not Vertex:
+                    return None
+            vertices.update(ring)
+    return vertices
+
+
+def _plain_positions(vertices):
+    for vertex in vertices:
+        point = getattr(vertex, "position", None)
+        if type(point) is not QVector3D or point.__dict__:
+            return False
+    return True
+
+
+def plain_face_rows(faces):
+    """Positions read during the face display pass cannot change later flags."""
+    if (not standard_point_reads() or type(faces) is not list
+            or Vertex.__hash__ is not object.__hash__ or Vertex.__eq__ is not object.__eq__
+            or "__getattr__" in vars(Vertex)):
+        return False
+    vertices = _plain_face_vertices(faces, False)
+    return vertices is not None and _plain_positions(vertices)
+
+
 def plain_mesh_rows(mesh, *, placement=False):
     """May a drawing or STL export read this mesh in one batch?
 
@@ -2287,28 +2332,9 @@ def plain_mesh_rows(mesh, *, placement=False):
     if (not standard_point_reads() or type(mesh.faces) is not list
             or type(mesh.edges) is not list or type(mesh.vertices) is not list):
         return False
-    vertices = set()
-    for face in mesh.faces:
-        if (type(face) is not Face or type(face.attrs) is not dict
-                or type(face.loop) is not list or not face.loop or type(face.hole_loops) is not list):
-            return False
-        if face.attrs:
-            for key in face.attrs:
-                if type(key) is not str:
-                    return False
-            name = face.attrs.get("layer")
-            if ((name is not None and type(name) is not str)
-                    or type(face.attrs.get("hidden", False)) is not bool
-                    or (placement and "texture" in face.attrs)):
-                return False
-        holes = face.hole_loops
-        if holes and any(type(h) is not list or h is face.loop or len(h) < 3 for h in holes):
-            return False
-        for ring in ((face.loop, *holes) if holes else (face.loop,)):
-            for v in ring:
-                if type(v) is not Vertex:
-                    return False
-            vertices.update(ring)
+    vertices = _plain_face_vertices(mesh.faces, placement)
+    if vertices is None:
+        return False
     for e in mesh.edges:
         if (type(e) is not Edge or type(e.hidden) is not bool or type(e.soft) is not bool
                 or (e.layer is not None and type(e.layer) is not str)
@@ -2322,11 +2348,7 @@ def plain_mesh_rows(mesh, *, placement=False):
                     return False
         vertices.add(e.v0)
         vertices.add(e.v1)
-    for vertex in vertices:
-        point = vertex.position
-        if type(point) is not QVector3D or point.__dict__:
-            return False
-    return True
+    return _plain_positions(vertices)
 
 
 def face_count(mesh) -> int:

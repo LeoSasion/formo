@@ -578,6 +578,90 @@ def _plain_groups():
             and all(vars(Group).get(key) is field for key, field in _GROUP_FIELDS.items()))
 
 
+_EDITABLE_EDGE = editable_edge
+_NEW_ID = uuid4
+_EDGE_SLOTS = {key: vars(Edge)[key] for key in ("hidden", "soft", "layer")}
+
+
+def _active_default(scene):
+    """Resolve only ordinary enclosing groups. A plugin may replace a reader."""
+    from core.scene import standard_mesh_access
+
+    if not standard_mesh_access(scene) or not _plain_groups():
+        return None
+    for level in reversed(scene._edit_stack):
+        if type(level) is not dict or any(type(k) is not str for k in level):
+            return None
+        group = level.get("group")
+        if type(group) is not Group:
+            return None
+        tag = getattr(group, "layer", None)
+        if tag is not None:
+            if type(tag) is not str:
+                return None
+            if tag:
+                return tag
+    return ""
+
+
+def _mesh_flags(scene, items, rows, inherited):
+    if inherited:
+        # A tool can replace individual entities without changing the
+        # mesh version. Respect the same membership as _open_group_layer.
+        memo = getattr(scene, "_open_mesh_ids", None)
+        key = (id(scene.mesh), scene.version, len(scene.mesh.faces), len(scene.mesh.edges))
+        if (memo is not None and memo[0] == key
+                and any(id(item) not in memo[1] for item in items)):
+            return None
+    layers_read = [(layer.name, layer.visible, layer.locked) for layer in scene.layers]
+    return _native.native.mesh_display_flags(layers_read, rows, layers.DEFAULT_LAYER, inherited)
+
+
+_FACE_SLOTS = {key: vars(Face)[key] for key in ("attrs", "interior")}
+
+
+def _active_face_flags(scene, faces):
+    from core.mesh import plain_face_rows
+
+    if (type(faces) is not list or len(faces) < 64
+            or {"__getattr__", "children", "owner", "hidden"}.intersection(vars(Face))
+            or any(vars(Face).get(k) is not d for k, d in _FACE_SLOTS.items())):
+        return None
+    inherited = _active_default(scene)
+    if inherited is None or not plain_face_rows(faces):
+        return None
+    rows = []
+    for face in faces:
+        if type(getattr(face, "interior", None)) is not bool:
+            return None
+        omitted = face.interior or face.attrs.get("hidden", False)
+        rows.append((face.attrs.get("layer") or "", omitted, False))
+    return _mesh_flags(scene, faces, rows, inherited)
+
+
+def _active_edge_flags(scene, edges, ids):
+    if (type(edges) is not list or len(edges) < 64 or type(ids) is not dict
+            or editable_edge is not _EDITABLE_EDGE or uuid4 is not _NEW_ID
+            or Edge.__getattribute__ is not object.__getattribute__
+            or Edge.__hash__ is not object.__hash__ or Edge.__eq__ is not object.__eq__
+            or {"__getattr__", "attrs", "children", "owner"}.intersection(vars(Edge))
+            or any(vars(Edge).get(k) is not d for k, d in _EDGE_SLOTS.items())):
+        return None
+    inherited = _active_default(scene)
+    if inherited is None or any(type(k) is not Edge or type(v) is not str for k, v in ids.items()):
+        return None
+    rows = []
+    for edge in edges:
+        if (type(edge) is not Edge or type(getattr(edge, "soft", None)) is not bool
+                or type(getattr(edge, "hidden", None)) is not bool):
+            return None
+        name = getattr(edge, "layer", None)
+        if name is not None and type(name) is not str:
+            return None
+        rows.append((name or "", False, edge.soft or edge.hidden))
+    return _mesh_flags(scene, edges, rows, inherited)
+
+
 class WorkbenchHistory(History):
     """Identify undo positions even after branching or trimming the stack."""
 
@@ -1079,8 +1163,11 @@ class Document(GroupEditMixin):
             self._faces_by_id = self._edges_by_id = None
             self.face_ids = {face: (self.face_ids.get(face) or f"face-{uuid4().hex}")
                              for face in scene.mesh.faces}
+            active_edges = scene.mesh.edges
+            edge_flags = _active_edge_flags(scene, active_edges, self.edge_ids)
             self.edge_ids = {edge: (self.edge_ids.get(edge) or f"edge-{uuid4().hex}")
-                             for edge in scene.mesh.edges if editable_edge(scene, edge)}
+                             for i, edge in enumerate(active_edges)
+                             if (editable_edge(scene, edge) if edge_flags is None else edge_flags[i] & 2)}
             self.guide_ids = {guide: (self.guide_ids.get(guide) or f"guide-{uuid4().hex}")
                               for guide in scene.guides if scene.entity_selectable(guide)}
         objects, triangles, edges = [], [], []
@@ -1301,10 +1388,14 @@ class Document(GroupEditMixin):
         # crosses the Qt/Python boundary just once for the active mesh.
         loose_shapes = {}
         editable_faces = {}
-        for face in loose_faces:
+        face_flags = _active_face_flags(scene, loose_faces)
+        for index, face in enumerate(loose_faces):
             if face.interior:
                 continue
-            visible, editable = scene.entity_display_state(face)
+            if face_flags is None:
+                visible, editable = scene.entity_display_state(face)
+            else:
+                visible, editable = face_flags[index] & 1, face_flags[index] & 2
             if visible:
                 loose_shapes[face] = ([mesh_point(v.position) for v in face.loop],
                                       [[mesh_point(v.position) for v in ring] for ring in face.hole_loops])
