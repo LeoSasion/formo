@@ -1,0 +1,152 @@
+{
+  "nested": {
+    "path": "src/openskp/packages/rust/tests/fixtures/create_reference/nested.skp",
+    "size": 12555,
+    "sha256": "d4bab02f60b5e1cd5f83b0da0b6b7776c56389f19a1fb66c28ab11f3b2ca3116"
+  },
+  "components": {
+    "path": "src/openskp/packages/rust/tests/fixtures/create_reference/components.skp",
+    "size": 8421,
+    "sha256": "a8c3d89808a1c6a5b15f06e0861ac4587a65bba5b463aa9461ba9f938598624d"
+  },
+  "groups_only": {
+    "path": "src/openskp/packages/rust/tests/fixtures/create_reference/groups_only.skp",
+    "size": 7028,
+    "sha256": "e9202b0fdc8a04cfc62fb043053750d944fff5315d5f7440edbb04e0c2d015e3"
+  },
+  "edge_flags": {
+    "path": "src/openskp/packages/rust/tests/fixtures/create_reference/edge_flags.skp",
+    "size": 8461,
+    "sha256": "2d8bdfd86ea35141a667d35549fff3105ea583264dce5d3fe5e9e82e1fc4fcc1"
+  },
+  "dimension_vectors": {
+    "path": "src/openskp/packages/rust/tests/fixtures/create_reference/dimension_vectors.skp",
+    "size": 8720,
+    "sha256": "c212d311fac688ed4448a345ccfbc67d93f91a6e8b401ca3bc1f4dd0eb754d8c"
+  },
+  "textures": {
+    "path": "src/openskp/packages/rust/tests/fixtures/create_reference/textures.skp",
+    "size": 8031,
+    "sha256": "8383a0d8a0ea4d74157e8b20d95eed786f706bc3b9dba979bc0f7a06978e7024"
+  },
+  "nesting_2017": {
+    "path": "src/openskp/packages/rust/tests/fixtures/nesting_2017.skp",
+    "size": 8761,
+    "sha256": "174febfa5d2e92aa68aaee54cbf3846aeb57c83dabf2860fccdfcdbe273b0e84"
+  },
+  "nesting_2021": {
+    "path": "src/openskp/packages/rust/tests/fixtures/nesting_2021.skp",
+    "size": 5136,
+    "sha256": "7603d7e73503fcb18b4975f5bfd63933c08da487913c5fe1afae78d417374384"
+  },
+  "instance_scale_term_v6": {
+    "path": "src/openskp/packages/rust/tests/fixtures/instance_scale_term_v6.skp",
+    "size": 7899,
+    "sha256": "27b7c2d5c0473a767bdfd45b89383e8ebbe3398d7910ca340ee6658b1190d53f"
+  },
+  "instance_scale_term_2021": {
+    "path": "src/openskp/packages/rust/tests/fixtures/instance_scale_term_2021.skp",
+    "size": 5691,
+    "sha256": "e93c1977a4f5ec02e359539fb0446a34b56017e7a9ae9264d12116b8d790a794"
+  },
+  "annotation_layers_legacy": {
+    "path": "src/openskp/packages/rust/tests/fixtures/annotation_layers_legacy.skp",
+    "size": 10685,
+    "sha256": "8b4b9c1ab0fe9a55740be29153ef4f1e0c8d7ea8a1c6d50cdddfc9ff203c36b6"
+  },
+  "annotation_layers_vff": {
+    "path": "src/openskp/packages/rust/tests/fixtures/annotation_layers_vff.skp",
+    "size": 7789,
+    "sha256": "0e4a00ac5c80792d30b201368e2d781f1de4df28a5c13aa308a6b971b5581c52"
+  },
+  "text_labels_2018": {
+    "path": "src/openskp/packages/rust/tests/fixtures/text_labels_2018.skp",
+    "size": 16265,
+    "sha256": "a45adae2582172043945891c5acb77a25deefd9305c560a2ab592d970063ec94"
+  },
+  "text_labels_2027": {
+    "path": "src/openskp/packages/rust/tests/fixtures/text_labels_2027.skp",
+    "size": 75292,
+    "sha256": "c3e8065fa5fc0dd7379664519409f89a11a5d88ebdd99e4b3a89cf7338548597"
+  },
+  "classic_face_text_anchors_2017": {
+    "path": "src/openskp/packages/rust/tests/fixtures/classic_face_text_anchors_2017.skp",
+    "size": 11229,
+    "sha256": "62b76ef6eb1978b74dff75142ddc7627e57ede78928198efdf77c5a7e42aeb61"
+  },
+  "vff_face_text_anchors_2025": {
+    "path": "src/openskp/packages/rust/tests/fixtures/vff_face_text_anchors_2025.skp",
+    "size": 7800,
+    "sha256": "bf19e4832b4ef362e62044a05adbdc0243194ebb7b373604f78fd2cd542e55f1"
+  },
+  "classic_scenes_2018": {
+    "path": "src/openskp/packages/rust/tests/fixtures/classic_scenes_2018.skp",
+    "size": 261665,
+    "sha256": "f3f2f267f771e384bed64361516a293425a2354749eb21f733b4a050f8226dc7"
+  },
+  "scene_without_camera_2021": {
+    "path": "src/openskp/packages/rust/tests/fixtures/scene_without_camera_2021.skp",
+    "size": 5595,
+    "sha256": "513972492cd19d8a6b29bdbbfb8c88f4237dab44f2d014191c4394c34282cc35"
+  },
+  "sdk_saved_tag_line_styles_2019": {
+    "path": "src/openskp/packages/rust/tests/fixtures/sdk_saved_tag_line_styles_2019.skp",
+    "size": 9479,
+    "sha256": "93cacf1b0625f50ac583c88aa23c8a662d7ee81a0d800374bdc110d85b796aec"
+  },
+  "sdk_scene_hidden_back_uv_2017": {
+    "path": "src/openskp/packages/rust/tests/fixtures/sdk_scene_hidden_back_uv_2017.skp",
+    "size": 14410,
+    "sha256": "f95a2c3ca5945b5f2c92785a476d1bb3691383dbae91b572ebdc6d09c42526a7"
+  },
+  "sdk_scene_hidden_back_uv_2021": {
+    "path": "src/openskp/packages/rust/tests/fixtures/sdk_scene_hidden_back_uv_2021.skp",
+    "size": 8041,
+    "sha256": "d4d268cc00f8fb5b666a8c578bcce7b1dc2f863f8655f414a21198672ed0f534"
+  },
+  "sdk_colorized_textures_2018": {
+    "path": "src/openskp/packages/rust/tests/fixtures/sdk_colorized_textures_2018.skp",
+    "size": 9370,
+    "sha256": "5c07f7cc9ca821a4ca4c3e3d0d570b1b808badee417afc284a142e6c40ac8e28"
+  },
+  "sdk_colorized_textures_2021": {
+    "path": "src/openskp/packages/rust/tests/fixtures/sdk_colorized_textures_2021.skp",
+    "size": 9404,
+    "sha256": "550f3d9c508d525b66ce664a972eb2de2a885513255e8687efb117d66c01e3b0"
+  },
+  "sdk_saved_leaderless_text_edges_2020": {
+    "path": "src/openskp/packages/rust/tests/fixtures/sdk_saved_leaderless_text_edges_2020.skp",
+    "size": 9128,
+    "sha256": "ea1bedcd99721bf3deb670c4cea684d8cb03dc9fbde645725b924f9ca443af42"
+  },
+  "zero_material_custom_layer_v18": {
+    "path": "src/openskp/packages/rust/tests/fixtures/zero_material_custom_layer_v18.skp",
+    "size": 8475,
+    "sha256": "48c85a5b02bd03767f0bc7ef1c2fee907d355698b0d5bb572ff4e41cb3926585"
+  },
+  "coedge_orientation_regression": {
+    "path": "src/openskp/packages/rust/tests/fixtures/coedge_orientation_regression.skp",
+    "size": 5501514,
+    "sha256": "c644fc408f034946453c62813c493c4f3cb03f52828aae9c2713370562e804b4"
+  },
+  "formo_export": {
+    "path": "fixtures/skp/formo_export.skp",
+    "size": 142851,
+    "sha256": "bb417603df3e2fdb741b2edec8a163a1b800f6a5068ee725252b3ffb472034be"
+  },
+  "formo_mirror_3": {
+    "path": "fixtures/skp/formo_mirror_3.skp",
+    "size": 7238,
+    "sha256": "148f7587cbdf8954fdc858b605b652d4a0df6932c3608560799dd10742922e65"
+  },
+  "formo_mirror_4096": {
+    "path": "fixtures/skp/formo_mirror_4096.skp",
+    "size": 659688,
+    "sha256": "8817b652d79321b7fb0e130f3bb6af529295684e3721698ff0f3bd33203fe431"
+  },
+  "truncated": {
+    "path": "fixtures/skp/truncated.skp",
+    "size": 128,
+    "sha256": "33033aba03893397933e8cfee175680f1b53ce7b06647b52b7dcc1932b28fe97"
+  }
+}

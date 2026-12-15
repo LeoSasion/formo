@@ -1,0 +1,65 @@
+{
+  "project": "larsbrubaker/manifold-rust",
+  "commit": "0ea2b7f52391e499447c3e26a41c5d830b50eed2",
+  "date": "2026-12-12T23:08:17-08:00",
+  "lock_sha256": "90ed315c4cd807f493a5dde36609779fc0d93eb5035d8b0ac9ff3df61748e4a4",
+  "notice_sha256": {
+    "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+  },
+  "packages": [
+    {
+      "name": "manifold-ffi",
+      "dir": "ffi",
+      "version": "0.3.2",
+      "license": "Apache-2.0",
+      "external_direct": [],
+      "internal_direct": [
+        "manifold-rust"
+      ],
+      "rs": 11,
+      "lines": 3206,
+      "test_attributes": 41
+    },
+    {
+      "name": "manifold-rust",
+      "dir": ".",
+      "version": "0.19.8",
+      "license": "Apache-2.0",
+      "external_direct": [
+        "dashu-int ^0.5.1",
+        "dashu-ratio ^0.5.1",
+        "num-traits ^0.2",
+        "rayon ^1.10",
+        "rustc-hash ^2.1"
+      ],
+      "internal_direct": [
+        "clipper2-rust"
+      ],
+      "rs": 173,
+      "lines": 69804,
+      "test_attributes": 1021
+    },
+    {
+      "name": "manifold-wasm",
+      "dir": "demo/wasm",
+      "version": "0.1.0",
+      "license": "Apache-2.0",
+      "external_direct": [
+        "console_error_panic_hook ^0.1",
+        "js-sys ^0.3",
+        "wasm-bindgen ^0.2"
+      ],
+      "internal_direct": [
+        "manifold-rust"
+      ],
+      "rs": 3,
+      "lines": 1143,
+      "test_attributes": 0
+    }
+  ],
+  "outside_workspace": {
+    "rs": 0,
+    "lines": 0,
+    "test_attributes": 0
+  }
+}
