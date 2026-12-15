@@ -1,0 +1,15 @@
+功能	输入	数据组	进程对数	预热	重复	起点	候选一	采纳一	候选二	采纳二	T0 毫秒	T1 毫秒	T2 毫秒	两轮节省%	判定
+单组件世界坐标	exportstlmove-96	placedPlain	10	1	3	F163i	G164d	G164d	G164e	G164e	53.8424	38.4832	37.7266	29.93	达到 8%
+单组件世界坐标	exportstlmove-96	placedPlain	10	1	3	G164d	G164e	G164e	G164f	G164f	38.4832	37.7266	37.1866	3.37	停止
+多组件世界坐标	exportstlmany-32	placedPlain	10	1	3	F163i	G164d	G164d	G164e	G164e	47.59345	19.74715	13.31495	72.02	达到 8%
+多组件世界坐标	exportstlmany-32	placedPlain	10	1	3	G164d	G164e	G164e	G164f	G164f	19.74715	13.31495	12.7639	35.36	达到 8%
+多组件世界坐标	exportstlmany-32	placedPlain	10	1	3	G164e	G164f	G164f	G164g	G164g	13.31495	12.7639	12.13465	8.86	达到 8%
+小型共享实例	exportstldeckshared-10000	sharedPlain	10	1	2	G164g	G165a	G165a	G165b	G165a	261.9752	35.2022	35.2022	86.56	达到 8%
+小型共享实例	exportstldeckshared-10000	sharedPlain+templatesPlain+sharedReverse	40	1	2	G165a	G165b	G165a	G165c	G165c	35.79955	35.79955	29.5923	17.34	达到 8%
+小型共享实例	exportstldeckshared-10000	templatesPlain	10	1	2	G165a	G165c	G165c	G165d	G165d	35.9371	29.7613	24.14135	32.82	达到 8%
+小型共享实例	exportstldeckshared-10000	templatesPlain	10	1	2	G165c	G165d	G165d	G165e	G165e	29.7613	24.14135	20.0076	32.77	达到 8%
+小型共享实例	exportstldeckshared-10000	templatesPlain	10	1	2	G165d	G165e	G165e	G165f	G165f	24.14135	20.0076	18.00635	25.41	达到 8%
+小型共享实例	exportstldeckshared-10000	streamPlain	10	1	2	G165e	G165f	G165f	G165g	G165g	20.9306	18.33565	17.09325	18.33	达到 8%
+小型共享实例	exportstldeckshared-10000	sharedRoot	10	1	2	G165f	G165g	G165g	G165h	G165h	18.1363	17.4004	15.42705	14.94	达到 8%
+小型共享实例	exportstldeckshared-10000	sharedLast	12	1	2	G165g	G165h	G165h	G165i	G165h	16.7887	15.0063	15.0063	10.62	达到 8%
+小型共享实例	exportstldeckshared-10000	sharedLast	12	1	2	G165h	G165i	G165h	G165j	G165h	15.0063	15.0063	15.0063	0.0	停止
