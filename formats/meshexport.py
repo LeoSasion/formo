@@ -139,12 +139,15 @@ def _painted_rows(faces):
     return None if packed is None else (packed[0], rings, boundaries)
 
 
-def triangles_by_face(shapes, indices, ends):
-    """Resolve native corner indices back to each face's original Qt points."""
+def triangles_by_face(shapes, indices, ends, *, coordinates=False):
+    """Resolve indices to the original points or the caller’s captured coordinates."""
     import numpy as np
     from core._native import native
 
-    corners = [v.position for f in shapes for r in (f.loop, *f.hole_loops) for v in r]
+    if coordinates:
+        corners = [p for outer, holes in shapes.values() for ring in (outer, *holes) for p in ring]
+    else:
+        corners = [v.position for f in shapes for r in (f.loop, *f.hole_loops) for v in r]
     # Workbench views the same native offsets as Py_ssize_t for indexing.
     if ends.dtype == np.intp:
         ends = ends.view(np.uintp)

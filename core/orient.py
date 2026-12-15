@@ -125,6 +125,8 @@ def triangulate_face_indices(shapes, *, probes=False, calibrate=True, min_area=N
     nonplanar (0), or requiring a Qt plane test before calibration (-1).
     Exporters can pass the packed corners and ring offsets of this exact
     face order, and retain the projection normals for shading.
+    With calibrate=None, a workbench edit may trigger calibration only
+    after repeated misses in this document's cold projection cache.
     """
     import numpy as np
     from core._native import native, qt_hypot
@@ -150,9 +152,23 @@ def triangulate_face_indices(shapes, *, probes=False, calibrate=True, min_area=N
     if (projection_cache is not None and hypot is None and normal_cache is None
             and len(coords) <= 16_384 and len(ring_starts) <= 4_096):
         key = coords.tobytes(), ring_starts, face_starts
-        if projection_cache.get("key") != key:
-            projection_cache.update(key=key, xy=_project_faces(shapes))
-        projection = projection_cache["xy"]
+        if projection_cache.get("key") == key:
+            projection = projection_cache["xy"]
+        else:
+            if calibrate is None:
+                # Triangles need no projection. Count a quadrilateral as
+                # one unit and charge nothing for identical snapshots.
+                work = max(0, len(coords) - 3 * len(shapes))
+                previous = projection_cache.get("work", 0)
+                projection_cache["work"] = min(4096, previous + work)
+                if previous and work and previous + work >= 4096:
+                    hypot = qt_hypot()
+            if hypot is None:
+                projection = _project_faces(shapes)
+                projection_cache.update(key=key, xy=projection)
+            else:
+                projection_cache.clear()
+                projection = None
     else:
         if projection_cache:
             projection_cache.clear()

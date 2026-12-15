@@ -173,6 +173,27 @@ def bounds(points):
     return [[min(axis) for axis in axes], [max(axis) for axis in axes]]
 
 
+_VECTOR_PLANE = (QVector3D.crossProduct, QVector3D.__sub__, QVector3D.__mul__)
+_QT_HYPOT = _native.qt_hypot
+
+
+def _edit_calibration(faces, flags):
+    """Permit calibration on repeated edits to ordinary coordinate rows."""
+    if len(faces) >= 4096:
+        return True
+    if flags is None:
+        return False
+    from core import triangulate
+    from core.mesh import standard_plane_reads
+
+    if (_native.qt_hypot is _QT_HYPOT and triangulate.plane_axes is plane_axes
+            and standard_plane_reads()
+            and QVector3D.crossProduct is _VECTOR_PLANE[0]
+            and QVector3D.__sub__ is _VECTOR_PLANE[1] and QVector3D.__mul__ is _VECTOR_PLANE[2]):
+        return None
+    return False
+
+
 def _placement_indices(shapes, *, calibrate, planarity=None, projection_cache=None):
     """Ordered export triangles after applying the mesh exporter's area threshold."""
     import numpy as np
@@ -190,7 +211,8 @@ def placement_triangles(faces, *, calibrate=True, nonplanar=None):
     return _triangles_from_shapes(shapes, calibrate=calibrate, nonplanar=nonplanar)
 
 
-def _triangles_from_shapes(shapes, *, calibrate, nonplanar, projection_cache=None):
+def _triangles_from_shapes(shapes, *, calibrate, nonplanar, projection_cache=None,
+                           coordinates=False):
     import numpy as np
 
     if not shapes:
@@ -206,7 +228,7 @@ def _triangles_from_shapes(shapes, *, calibrate, nonplanar, projection_cache=Non
                 flag = coplanar_plane(points) is not None
             if not flag:
                 nonplanar.add(face)
-    return triangles_by_face(shapes, indices, ends)
+    return triangles_by_face(shapes, indices, ends, coordinates=coordinates)
 
 
 def _prepare_placement_mesh(mesh):
@@ -1308,7 +1330,10 @@ class Document(GroupEditMixin):
             for tri in tris:
                 if mirrored:
                     tri = (tri[0], tri[2], tri[1])
-                points = [point_tuple(p) if matrix is None else matrix.map(p).toTuple() for p in tri]
+                if point_tuple is None:
+                    points = list(tri)
+                else:
+                    points = [point_tuple(p) if matrix is None else matrix.map(p).toTuple() for p in tri]
                 wire = {"points": points, **front_paint, "object": ident,
                         **({"outside": True} if outside else {})}
                 if mapping[1] is not None or (separate_back and back_mapping[1] is not None):
@@ -1401,9 +1426,13 @@ class Document(GroupEditMixin):
                                       [[mesh_point(v.position) for v in ring] for ring in face.hole_loops])
                 if editable:
                     editable_faces[face] = self.face_ids[face]
+        # The calibrated texture path consumes coordinates too. Keep Qt
+        # points for live readers and for dot products on other builds.
+        captured = (face_flags is not None and _native.qt_hypot is _QT_HYPOT
+                    and _native.qt_hypot(calibrate=False) is not None)
         loose_triangles = _triangles_from_shapes(
-            loose_shapes, calibrate=len(loose_faces) >= 4096, nonplanar=nonplanar,
-            projection_cache=self._loose_projection)
+            loose_shapes, calibrate=_edit_calibration(loose_faces, face_flags), nonplanar=nonplanar,
+            projection_cache=self._loose_projection, coordinates=captured)
         for i, face in enumerate(loose_faces, 1):
             if face.interior:
                 continue
@@ -1422,7 +1451,7 @@ class Document(GroupEditMixin):
             if tris is None:
                 continue
             add_face(face, ident if state["editable"] else None, active_paint, tris=tris,
-                     point_tuple=mesh_point)
+                     point_tuple=None if captured else mesh_point)
             if state["editable"]:
                 if face not in nonplanar:
                     face_outlines.append({"object": ident, "loops": [outer, *holes]})
