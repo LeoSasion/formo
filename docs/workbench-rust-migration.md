@@ -1,6 +1,6 @@
 # FORMO 的 Rust 迁移审计与实施路线图
 
-**后续执行进展**　[按收益与风险查看第二阶段记录](workbench-rust-migration-progress.md)，含首轮慢输入复核、十万组实测、剖切、矢量图和文件导出。下文保留首轮版本的测量口径和决策。
+**后续执行进展**　[按收益与风险查看第二阶段记录](workbench-rust-migration-progress.md)，包括[62 组当前职责及下一步](../benchmarks/results/formo-core-snapshots/coverage.md)、[实际入口](../benchmarks/results/formo-core-snapshots/routes.tsv)、十万组实测、编辑历史、文件导出和 IFC 交付。[按最快完整操作复查阶段计时](../benchmarks/results/formo-core-snapshots/historical-fast.md)。下文保留首轮版本的测量口径和决策。
 
 基线 `dd3ee084` · 迁移计时版 `N143k` · 含删除修复的交付版 `E145k` · `formo_core` 指纹 `0dcb80c6754ee592` · Windows x86_64
 

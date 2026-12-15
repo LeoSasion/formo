@@ -2,13 +2,21 @@
 
 [首轮审计与路线图](workbench-rust-migration.md) · [按功能查服务端入口](../benchmarks/results/workbench-rust-migration/domains.md) · [对照方法与环境](../benchmarks/results/formo-core-snapshots/recovery.md#对照怎么读) · [编译内核](../rust/formo_core/src/lib.rs)
 
+[当前分工与调用证据](../benchmarks/results/formo-core-snapshots/coverage.md) · [62 组后续优先级](../benchmarks/results/formo-core-snapshots/features.tsv) · [212 个服务端入口](../benchmarks/results/formo-core-snapshots/routes.tsv) · [历史数据按最快值复算](../benchmarks/results/formo-core-snapshots/historical-fast.md)
+
+## 当前结论
+
+生产代码以 `2b90a90e` 为准，必需扩展 `formo_core` 的指纹为 `2988fb7fe53e6eb5`。本阶段新增 33 个公开函数或类，专项测试已逐一观测到实际调用。62 个功能组中，54 组已有部分计算进入 Rust，4 组主要职责仍在 Python，4 组保留宿主适配。按完整职责统计，尚无一组脱离工作台的文档或服务层独立运行。
+
+[后续优先级](../benchmarks/results/formo-core-snapshots/features.tsv)按剩余收益与实施风险排序。首选是在不改变同步协议的前提下，查清同一修订内重复创建的回复数据。其次是大模型局部绘制、删除、推拉和变换，需要同时保证编辑身份、材质、历史和失败恢复。[原始帧核对](../benchmarks/results/formo-core-snapshots/coverage.md#没有输出指纹的输入如何核对)单列了三角划分与选择顺序的差异。
+
 ## 迁移的边界
 
 [工作台服务](../scripts/formo_workbench.py)持有文档、对象及其身份、编辑上下文和历史栈。几何计算和批量数据处理统一到必需的 `formo_core` 扩展。每次修改保持一套正式算法。插件拥有的动态属性、源文件解析和文档事务在读取时仍可执行原有回调。客户端视觉设计、旧 Qt 界面、协议传输和显卡绘制不在本轮计时内。
 
 本页接续首轮的 `E145k`。首轮固定的统计包括 144 条文档命令、68 个会话动作与 62 个功能组。原始表格的“部分”表示组内已有原生计算，“尚未”表示该组主要职责仍归宿主。以完整功能组、单一算法、客户端三个不同尺度核对，避免把调用了一次 Rust 的功能误算成整项迁移完成。
 
-## 按收益和实施风险排定的执行顺序
+## 已执行的迁移顺序和依据
 
 | 顺序 | 用户操作和实际路径 | 收益与实施风险 | 进展与依据 |
 |---|---|---|---|
@@ -26,6 +34,8 @@
 自保存阶段复验起，同一输入、版本、预热与重复次数下取最快的一次完整操作。慢样本留档，不做平均。多步操作先按单次执行汇总，再取最短时间。调用追踪及编译与正式计时分开。
 
 [保存 IGZ 的 14 组对照](../benchmarks/results/formo-core-snapshots/storage-fast.tsv)中，E209a → S211a 的 1,296 个房间从 27.8776 降到 15.3946 毫秒，2,916 个房间从 57.4896 降到 29.4447 毫秒，分别节省 44.78% 和 48.78%。仍走 JSON 的 576 个房间慢 0.26%。[后两轮试验](../benchmarks/results/formo-core-snapshots/storage-final.tsv)在密集层和曲线上节省约 11%，普通房间和稀疏输入都变慢。两轮均未采用，计入的节省为 0%。
+
+[79 组阶段最快值](../benchmarks/results/formo-core-snapshots/stage-fast.tsv)和[61 个两轮窗口](../benchmarks/results/formo-core-snapshots/windows-fast.tsv)已从原始记录复算。5 个历史窗口按最快值计算会落在 8% 的另一侧。下方保留原始阶段决策的历史口径。
 
 ## 早期各阶段的历史中位数
 
