@@ -1,5 +1,7 @@
 # FORMO 的 Rust 迁移审计与实施路线图
 
+**后续执行进展**　[按收益与风险查看第二阶段记录](workbench-rust-migration-progress.md)，含首轮慢输入复核、十万组实测、剖切、矢量图和文件导出。下文保留首轮版本的测量口径和决策。
+
 基线 `dd3ee084` · 迁移计时版 `N143k` · 含删除修复的交付版 `E145k` · `formo_core` 指纹 `0dcb80c6754ee592` · Windows x86_64
 
 **建模算法继续统一到 [formo_core](../rust/formo_core/src/lib.rs)。** 这次先让内核批量接收点、环和索引，再清理调用前后的重复装配。工作台服务仍持有文档、对象身份和历史栈。桌面与 Web 客户端未改动，旧 Qt 界面不在迁移范围内。
@@ -174,7 +176,7 @@
 - **沿外边界批量删除与重做。** 合并后的新面可能复用已删除中间面的地址。现在按当前索引中的实际对象判断。5 × 5 格网左侧的一格删去四条边后，首次删除和重做都剩同一组 21 个面，撤销恢复原来的 25 个。[地址复用测试](../tests/test_erase_face_lifetime.py) · [重复执行记录](../benchmarks/results/workbench-rust-migration/erase/erase-repeat.tsv)
 - **重合面。** 两面合并时保留的原面只占一个有效索引行。再删外边时删除失去边界的面，再删洞边时填洞。单独验证两个补丁、再叠加验证。共 1,728 组旋转与删边次序检查，另有两类场景共 144 次保存重开。[重合面测试](../tests/test_erase_stacked_faces.py) · [源码与补丁](../benchmarks/results/workbench-rust-migration/erase.md)
 
-修复保证今后的编辑和故障恢复，不会猜测旧文件中已经丢失的图层或原材质。另有两项在基线、迁移中间版与末版都能复现的行为单独记录。[带变换组件进入编辑时丢失边图层](../benchmarks/results/workbench-rust-migration/component-layers.md)不需要切换活动层即可触发。[工作台离屏文字预览后复制再退出](../benchmarks/results/workbench-rust-migration/clipboard-shutdown.md)会让 Windows 服务进程异常退出。这两项尚未修改。
+修复保证今后的编辑和故障恢复，不会猜测旧文件中已经丢失的图层或原材质。另有两项在基线、迁移中间版与首轮末版都能复现的行为单独记录。[带变换组件进入编辑时丢失边图层](../benchmarks/results/workbench-rust-migration/component-layers.md)不需要切换活动层即可触发。[工作台离屏文字预览后复制再退出](../benchmarks/results/workbench-rust-migration/clipboard-shutdown.md)会让 Windows 服务进程异常退出。第二阶段已[分两次提交修复并复验](../benchmarks/results/formo-core-snapshots/recovery.md#按独立提交修复旧行为)。
 
 ## 余下工作按收益与风险排序
 

@@ -1,0 +1,43 @@
+# FORMO 的 Rust 迁移进展与后续优先级
+
+[首轮审计与路线图](workbench-rust-migration.md) · [按功能查服务端入口](../benchmarks/results/workbench-rust-migration/domains.md) · [对照方法与环境](../benchmarks/results/formo-core-snapshots/recovery.md#对照怎么读) · [编译内核](../rust/formo_core/src/lib.rs)
+
+## 迁移的边界
+
+[工作台服务](../scripts/formo_workbench.py)持有文档、对象及其身份、编辑上下文和历史栈。几何计算和批量数据处理统一到必需的 `formo_core` 扩展。每次修改保持一套正式算法。插件拥有的动态属性、源文件解析和文档事务在读取时仍可执行原有回调。客户端视觉设计、旧 Qt 界面、协议传输和显卡绘制不在本轮计时内。
+
+本页接续首轮的 `E145k`。首轮固定的统计包括 144 条文档命令、68 个会话动作与 62 个功能组。原始表格的“部分”表示组内已有原生计算，“尚未”表示该组主要职责仍归宿主。以完整功能组、单一算法、客户端三个不同尺度核对，避免把调用了一次 Rust 的功能误算成整项迁移完成。
+
+## 按收益和实施风险排定的执行顺序
+
+| 顺序 | 用户操作和实际路径 | 收益与实施风险 | 进展与依据 |
+|---|---|---|---|
+| P0 | 故障恢复、活动层、材质与删除后的撤销重做 | 数据正确性优先，风险高 | [四项独立修复](workbench-rust-migration.md#四项独立修复)已落地。另复核 [11 个慢输入、组件边图层和离屏退出](../benchmarks/results/formo-core-snapshots/recovery.md) |
+| P1 | 打开工程、读模型、进组、画线与撤销 | 高频大场景收益高，风险中 | [工作台只读几何](../benchmarks/results/formo-core-snapshots/snapshots.md)直接复用有序坐标和拓扑，安全条件不成立时按实际文档读取 |
+| P2 | 剖切、矢量图、图层及填充 | 大量可见或被裁掉的摆放收益高，次序风险中高 | [剖切](../benchmarks/results/formo-core-snapshots/sections.md)、[矢量收集](../benchmarks/results/formo-core-snapshots/vectors.md)、[可编辑网格](../benchmarks/results/formo-core-snapshots/editable.md)、[排线与 DXF](../benchmarks/results/formo-core-snapshots/vector-cuts.md)使用相同的建模内核 |
+| P3 | 文件导出 | 大模型收益高，风险取决于变换、焊点和材质 | [STL 摆放与文件回读](../benchmarks/results/formo-core-snapshots/stl.md)在导出时省去重建可编辑网格的步骤。带材质格式单独验证法线、贴图和正反两面 |
+| P4 | 局部编辑与历史 | 连续编辑收益高，对象身份和回滚风险很高 | 先核对几何和历史，再分开检查命令本身与完整回复。保留文档的唯一提交入口 |
+| P5 | 批量改名、相机计划、轻量设置和宿主服务 | 批量条件下有收益，单字段通常很低 | 优先消除与当前编辑无关的网格扫描，保留动态规则和运行平台约束 |
+
+## 可直接比较的几组数据
+
+以下各行在同一组机器、release 构建、操作和输入下独立配对。时间均为 P50，单位为毫秒，数据表另列 P95 和内存。各行基线不同，不能跨行相加。进程内请求从读入请求体或命令开始，到工作台产生实际输出为止。七次回复包括进入组、局部编辑、撤销、重做和退出，不包括开档。
+
+| 操作 | 对照版本 | 起点 → 末版 | 节省 | 配对数 |
+|---|---|---:|---:|---:|
+| [十万个独立组的七次回复](../benchmarks/results/formo-core-snapshots/snapshots.md#十万组验收) | L152c → H156d | 24,706 → 10,654 | 56.88% | 8 |
+| [十万个共享实例的七次回复](../benchmarks/results/formo-core-snapshots/snapshots.md#十万组验收) | L152c → H156d | 18,379 → 4,922 | 73.22% | 8 |
+| [十万个独立组的中部剖切回复](../benchmarks/results/formo-core-snapshots/sections.md#十万组和普通网格的复测) | H156d → C157d | 2,646 → 1,553 | 41.31% | 6 |
+| [十万个共享实例的带层矢量收集](../benchmarks/results/formo-core-snapshots/template-control-scale.tsv) | C157d → B173e | 1,455.798 → 278.845 | 80.85% | 6 |
+| [一万个共享实例导出 STL](../benchmarks/results/formo-core-snapshots/stl-control.tsv) | F163i → B173e | 239.816 → 15.441 | 93.56% | 10 |
+| [一万个延迟组首次导出 STL](../benchmarks/results/formo-core-snapshots/stl.md#首次导出和重复导出) | B173e → T174d | 230.578 → 53.274 | 76.90% | 12 |
+| [8 个大网格首次导出 STL](../benchmarks/results/formo-core-snapshots/stl-large-repeat.tsv) | B173e → T174d | 103.939 → 9.226 | 91.12% | 26 |
+| [普通剖切排线再测](../benchmarks/results/formo-core-snapshots/editable-hatch-repeat.tsv) | Q162c → B173e | 58.803 → 60.120 | −2.24% | 24 |
+
+这些数据记录对应阶段的取舍。后续若发现插件回调或非标准输入差异，相关旧计时保留为历史记录，再单独复查新版本。设置类命令、第三方服务和客户端耗时未混入各行节省比例。
+
+## 保留哪些证据
+
+- 每个功能以同一操作、同一规模、相同预热和进程内重复次数做对照。拒绝的方案按零改进计算。最近两轮从各自的起点一次计算节省，低于 8% 时停止该项优化。正确性修复和复验独立完成。
+- 单元迁移先用 rust-anything 记录、逐例对照、检查错误和留出样本，再在实际的 `formo_core` 绑定中对照真实文件、命令或回复。单元桥接用时与用户操作耗时分开记录。
+- 阶段清理限于本次实验生成的临时副本和构建目录。版本可重建、内容摘要一致且不再需要运行后，才移除重复副本。用户文档、开发环境、原始测量和复验所需的源码保留。
