@@ -991,3 +991,26 @@ def test_search_projects_only_the_needed_fields_across_blocks_and_observes_pendi
     r = apply(doc, over_budget, action="query", access=False)
     assert r["error"]["code"] == "limit" and r["error"]["step"] == 127
     assert doc.revision == original and len(doc.scene.groups) == 514
+
+
+def test_prototype_lookup_preserves_first_supported_placement_in_any_query_order(document):
+    doc = document
+    # Equal meshes in different definitions are separate, even if lookups
+    # visit the later one first or an earlier sibling is unsupported.
+    assert apply(doc, _shared_columns()["steps"])["ok"]
+    assert apply(doc, _shared_columns()["steps"][:4])["ok"]
+    a, b, c, d, e, f = doc.scene.groups
+    assert a.mesh is b.mesh is c.mesh and d.mesh is e.mesh is f.mesh and a.mesh is not f.mesh
+    a.xform.rotate(90, 0, 0, 1)
+    targets = [f, c, e, b, a]
+    query = [{"op": "get", "target": {"id": g.uid}} for g in targets]
+    answer = apply(doc, query + [_instances(c.uid), _instances(e.uid)], action="query", access=False)
+    assert answer["ok"]
+    items = answer["results"]
+    assert [row["object"].get("prototype_id") for row in items[:5]] == [d.uid, b.uid, d.uid, b.uid, None]
+    assert [row["id"] for row in items[5]["items"]] == [b.uid, c.uid]
+    assert [row["id"] for row in items[6]["items"]] == [d.uid, e.uid, f.uid]
+    # A new request observes an edited component, not the previous lookup cache.
+    a.xform.setToIdentity()
+    groups = apply(doc, [_instances(c.uid)], action="query", access=False)["results"][0]["items"]
+    assert [row["prototype_id"] for row in groups] == [a.uid] * 3

@@ -198,7 +198,8 @@ class _LiveScene:
     def __init__(self, doc, owner):
         self.doc, self.scene, self.owner = doc, doc.scene, owner
         self._index = None
-        self._definitions = None
+        self._definitions = {}
+        self._unseen = None
 
     @property
     def index(self):
@@ -229,13 +230,19 @@ class _LiveScene:
     def _prototype_id(self, group):
         if not self._shareable(group):
             return None
-        if self._definitions is None:
-            self._definitions = {}
-            for item in self.index.values():
+        # First supported placement in document order, regardless of which
+        # sibling the caller asked for. Continue the same scan only on a miss.
+        owner = self._definitions.get(group.mesh)
+        if owner is None:
+            if self._unseen is None:
+                self._unseen = iter(self.index.values())
+            for item in self._unseen:
                 if self._shareable(item) and _placement(item) is not None:
                     self._definitions.setdefault(item.mesh, item)
-        owner = self._definitions[group.mesh]
-        return owner.uid if owner.ext == group.ext else None
+                    if item.mesh is group.mesh:
+                        owner = item
+                        break
+        return owner.uid if owner is not None and owner.ext == group.ext else None
 
     def _editable(self, group):
         return bool(not group.hidden and self.scene.entity_display_state(group)[1])
