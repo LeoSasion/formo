@@ -686,6 +686,8 @@ class History:
             guide_state = (len(self.scene.guides), len(self.scene.layers),
                            cmd.guide, cmd.guide.layer)
         paint = self._paint_snapshot(cmd) if self._paint_only(cmd) else None
+        share_erase = (type(cmd) is EraseSelectionCommand and "do" not in vars(cmd)
+                       and EraseSelectionCommand.do is _ERASE_DO)
         share_group = False
         retains = type(cmd) in (MoveVerticesCommand, RotateVerticesCommand, ScaleVerticesCommand,
                                 FlipVerticesCommand, EraseSelectionCommand, SnapshotImport,
@@ -707,6 +709,8 @@ class History:
             if (plain and registry is not None and self._registry_edit(cmd)
                     and self._plain_paint_targets(mesh)):
                 snapshot = registry
+            elif share_erase:
+                snapshot = _erase_snapshot(mesh)
             elif ((not retains or keep_packed) and plain
                   and (len(mesh.vertices) >= 128 or (keep_packed and type(cmd) is SnapshotImport))):
                 snapshot = mesh._capture_state(transient=True)
@@ -733,7 +737,7 @@ class History:
                 # These top-level commands capture their own before-state before
                 # making any changes. Subcommands must see preceding mutations.
                 if share_group or retains or getattr(cmd, "uses_rollback_snapshot", False):
-                    if not share_group and not keep_packed:
+                    if not (share_group or share_erase or keep_packed):
                         snapshot = Mesh.rollback_snapshot(snapshot)
                     cmd.do(self.scene, _rollback_snapshot=snapshot)
                 else:
@@ -1167,6 +1171,11 @@ def _packed_outer_loops(faces):
 
     import numpy as np
 
+    if type(faces) is list and len(faces) >= 128:
+        from core.mesh import packed_outer_rows
+        rows = packed_outer_rows(faces)
+        if rows is not None:
+            return rows
     starts = [0]
     for f in faces:
         starts.append(starts[-1] + len(f.loop))
@@ -1176,7 +1185,55 @@ def _packed_outer_loops(faces):
     return corners, starts
 
 
-class EraseSelectionCommand(Command):
+_CAPTURE_STATE = Mesh.capture_state
+_CAPTURE_FIELDS = Mesh._capture_state
+_RESTORE_STATE = Mesh.restore_state
+
+
+def _plain_restore(mesh):
+    return (type(mesh) is Mesh and Mesh.restore_state is _RESTORE_STATE
+            and "restore_state" not in vars(mesh))
+
+
+def _erase_snapshot(mesh):
+    """Keep Qt's copy and hash semantics for custom vertices and meshes."""
+    from core.mesh import standard_point_reads
+    if (not standard_point_reads() or not _plain_restore(mesh)
+            or Mesh.capture_state is not _CAPTURE_STATE or Mesh._capture_state is not _CAPTURE_FIELDS
+            or Vertex.__hash__ is not object.__hash__ or Vertex.__eq__ is not object.__eq__
+            or "capture_state" in vars(mesh) or "_capture_state" in vars(mesh)
+            or type(mesh.vertices) is not list or len(mesh.vertices) < 128):
+        return mesh.capture_state()
+    for v in mesh.vertices:
+        if type(v) is not Vertex or type(v.position) is not QVector3D or v.position.__dict__:
+            return mesh.capture_state()
+    return mesh._capture_state(transient=True)
+
+
+class _MeshSnapshotCommand(Command):
+    """Erase, group and explode need the state before each do (including redo)."""
+
+    @property
+    def snapshot(self):
+        return Mesh.rollback_snapshot(self._snapshot)
+
+    @snapshot.setter
+    def snapshot(self, state):
+        self._snapshot = state
+
+    def _remember_mesh(self, mesh, guard):
+        if guard is not None:
+            self.snapshot = guard
+        elif (type(self) is EraseSelectionCommand and EraseSelectionCommand.do is _ERASE_DO
+              and "do" not in vars(self)):
+            self._snapshot = _erase_snapshot(mesh)
+        elif type(self) in (MakeGroupCommand, ExplodeGroupCommand):
+            self._snapshot = _retained_state(mesh)
+        else:
+            self.snapshot = mesh.capture_state()
+
+
+class EraseSelectionCommand(_MeshSnapshotCommand):
     """Erase selected edges and faces, the usual way.
 
     An edge that divides two *coplanar* faces goes alone and the faces merge
@@ -1200,7 +1257,7 @@ class EraseSelectionCommand(Command):
 
     def do(self, scene, *, _rollback_snapshot: dict | None = None) -> None:
         m = scene.mesh
-        self.snapshot = m.capture_state() if _rollback_snapshot is None else _rollback_snapshot
+        self._remember_mesh(m, _rollback_snapshot)
         footprint = winding_footprint(m)
         # Loop->face lookups through ONE index: _find_face_by_loop scans the
         # whole mesh per call, and deleting thousands of box-selected faces
@@ -1415,9 +1472,14 @@ class EraseSelectionCommand(Command):
         scene.version += 1
 
     def undo(self, scene) -> None:
-        if self.snapshot is not None:
-            scene.mesh.restore_state(self.snapshot)
+        state = (self._snapshot if type(self) is EraseSelectionCommand
+                 and _plain_restore(scene.mesh) else self.snapshot)
+        if state is not None:
+            scene.mesh.restore_state(state)
             scene.version += 1
+
+
+_ERASE_DO = EraseSelectionCommand.do
 
 
 class TagCurveCommand(Command):
@@ -5257,27 +5319,7 @@ class MeshSnapshotCommand(Command):
             scene.version += 1
 
 
-class _GroupMeshCommand(Command):
-    """Grouping and exploding need the state before each do (including redo)."""
-
-    @property
-    def snapshot(self):
-        return Mesh.rollback_snapshot(self._snapshot)
-
-    @snapshot.setter
-    def snapshot(self, state):
-        self._snapshot = state
-
-    def _remember_mesh(self, mesh, guard):
-        if guard is not None:
-            self._snapshot = guard
-        elif type(self) in (MakeGroupCommand, ExplodeGroupCommand):
-            self._snapshot = _retained_state(mesh)
-        else:
-            self._snapshot = mesh.capture_state()
-
-
-class MakeGroupCommand(_GroupMeshCommand):
+class MakeGroupCommand(_MeshSnapshotCommand):
     """Encapsulate the selected faces and edges into a new Group with its own
     mesh, removing them from the loose mesh so they no longer weld to the rest.
     Snapshot undo (geometry crosses meshes — too tangled for a per-op inverse)."""
@@ -6255,7 +6297,7 @@ class SetGroupMaterialCommand(Command):
         scene.version += 1
 
 
-class ExplodeGroupCommand(_GroupMeshCommand):
+class ExplodeGroupCommand(_MeshSnapshotCommand):
     """Dissolve ONE level of a group: its own geometry merges back into the
     loose mesh (welding to whatever it touches) and the groups and
     components nested in it come out whole, as top-level objects in its

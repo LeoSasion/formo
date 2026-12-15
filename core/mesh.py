@@ -436,6 +436,29 @@ def _junction_breaks(edges, large):
     return [ids[i] for i in cuts]
 
 
+def packed_outer_rows(faces):
+    """Return float32 corners and offsets for ordinary nonempty face rings.
+
+    Keep the actual references, including unregistered vertices. Repeated
+    points share a single read. A custom vertex or vector can change on its
+    next read and must be visited in order by the caller.
+    """
+    from core._native import native
+
+    if type(faces) is not list or not standard_point_reads():
+        return None
+    refs, offsets = [], [0]
+    for face in faces:
+        if type(face) is not Face or type(face.loop) is not list or not face.loop:
+            return None
+        for v in face.loop:
+            if type(v) is not Vertex or type(v.position) is not QVector3D or v.position.__dict__:
+                return None
+        refs.extend(face.loop)
+        offsets.append(len(refs))
+    return native.drawing_mesh_rows(refs, len(refs), len(refs))[0], offsets
+
+
 class Mesh:
     """Owns the shared vertices, edges and faces and keeps their incidence in
     sync. The single place geometry is mutated; all welding happens here.
