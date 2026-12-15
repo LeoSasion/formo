@@ -4,9 +4,13 @@
 
 [当前分工与调用证据](../benchmarks/results/formo-core-snapshots/coverage.md) · [62 组后续优先级](../benchmarks/results/formo-core-snapshots/features.tsv) · [212 个服务端入口](../benchmarks/results/formo-core-snapshots/routes.tsv) · [250 个输入的调用关系](../benchmarks/results/formo-core-snapshots/live.md) · [历史数据按最快值复算](../benchmarks/results/formo-core-snapshots/historical-fast.md)
 
-## 当前结论
+## 统一接口和复用审计
 
-当前代码 `e0a1b813` 复用[多层共享组件的绘图和选择范围](../benchmarks/results/formo-core-snapshots/floors.md)。5,000 个摆放对象首次打开从 177.1082 降至 76.5174 毫秒，节省 56.80%。初始回复、隐藏一层、撤销和重做合计节省 66.69%。混合旋转、镜像与独立材质的对照慢 7.21%。扩展指纹为 `ec168df3b01e0d7a`。
+本地提交 `b5875fd6` 打通 Rust 原生文档、工作台会话、WASM 插件示例、CLI 和 MCP 的配方执行。当前范围是顶层对象的矩形、长方体、批内矩形拉伸、平移、改名、材质、分页查询、量测和历史。其余工作台命令仍按原入口运行。后续依据[复用目录](rust-open-source-reuse.md)与[最新路线图](workbench-rust-migration.md)逐项验收。
+
+## 早期工作台性能与修复记录
+
+阶段代码 `e0a1b813` 复用[多层共享组件的绘图和选择范围](../benchmarks/results/formo-core-snapshots/floors.md)。5,000 个摆放对象首次打开从 177.1082 降至 76.5174 毫秒，节省 56.80%。初始回复、隐藏一层、撤销和重做合计节省 66.69%。混合旋转、镜像与独立材质的对照慢 7.21%。扩展指纹为 `ec168df3b01e0d7a`。
 
 `e67e2a2a` 对[保存视图和组件预览](../benchmarks/results/formo-core-snapshots/views.md)复用内核几何编码器。128 个共享放置的完整 GET 从 38.4027 降至 31.4441 毫秒，节省 18.12%。重开方格的视图回复节省 46.13%。单个放置多用 0.0477 毫秒，小组件多用 0.0145 毫秒。扩展指纹为 `40a7140aa35b0fde`。
 

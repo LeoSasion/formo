@@ -1,5 +1,21 @@
 # FORMO 的 Rust 迁移审计与实施路线图
 
+## 2026-12-16 调整后的执行顺序
+
+[《Rust 开源技术复用目录》](rust-open-source-reuse.md)记录逐项结论与版本。[内核与接口进展](workbench-rust-migration-progress.md)记录已落地的能力。后文的首轮基线用于追溯。
+
+| 优先级 | 交付和上游对照 | 预期收益 | 风险与验收条件 |
+|---|---|---|---|
+| P0 | 锁定版本、许可和可重复输入。用 Sawhorse、cadr 核对拓扑、来源、稳定引用和编辑历史 | 避免过早固化丢失孔洞、曲面与非流形状态的数据模型 | 结构风险高。先验证拆合、分割边、自由孤边与共享实例 |
+| P0 | 工作台、Rust 插件、CLI、MCP 共用 [formo_api](../rust/formo_api/src/lib.rs) 和 [formo_core](../rust/formo_core/src/model/mod.rs)。对照 Solidcraft、Sculta | 一份配方能校验、预览、提交和单步撤销。减少跨语言往返 | 中等。核对权限、冲突、失败整批回滚、对象 ID 和保存重开 |
+| P1 | 接入通过验证的只读检查、语义选面和按需预览。布尔对照 manifold-rust、Sawhorse、Sculta 和现有 Manifold | 检查可供所有入口复用。布尔有望减少转换 | 只读风险较低。实体替换须保留来源、材质、图层、孔洞、高分段和薄体，且完整操作不变慢 |
+| P1 | BIMCraft 的楼层与改墙，meshbrep 的解析重建，OpenSKP 与 acadrust 的文件往返 | 减少局部修改的重复计算，降低文件交换成本 | 数据损失风险高。实测后分功能放行，失真时保留现有路径并说明差距 |
+| P2 | 将宿主的文档、资源与历史逐项移入 Rust，按原插件能力扩展 SDK | 逐步退出 Python 运行时和任意代码执行 | 保留实际依赖与业务语义。无需维护 Python 插件、动态覆盖或 monkey patch 契约 |
+
+所有正式建模计算经 `formo_core`。每个会话只保留一个权威文档。前端继续按既定分工开发，旧 Qt 界面不在迁移范围。新增测试取同条件同次数最快有效整次样本，按功能执行两轮合计 8% 的停止规则。
+
+## 首轮与第二阶段记录
+
 **后续执行进展**　[按收益与风险查看第二阶段记录](workbench-rust-migration-progress.md)，包括[62 组当前职责及下一步](../benchmarks/results/formo-core-snapshots/coverage.md)、[实际入口](../benchmarks/results/formo-core-snapshots/routes.tsv)、十万组实测、编辑历史、文件导出和 IFC 交付。[按最快完整操作复查阶段计时](../benchmarks/results/formo-core-snapshots/historical-fast.md)。下文保留首轮版本的测量口径和决策。
 
 基线 `dd3ee084` · 迁移计时版 `N143k` · 含删除修复的交付版 `E145k` · `formo_core` 指纹 `0dcb80c6754ee592` · Windows x86_64

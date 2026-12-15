@@ -1,0 +1,52 @@
+# Rust 开源技术复用目录
+
+[迁移路线图](workbench-rust-migration.md) · [项目规则](../AGENTS.md) · [行为契约](../rust/RULES.md) · [已有计算入口](../benchmarks/results/workbench-rust-migration/kernel-map.md)
+
+## 新能力如何选型
+
+先查 [formo_core](../rust/formo_core/src) 和本目录。找到合适实现后，固定提交和依赖，检查许可证、第三方来源及分发文件。用真实输入与边界反例核对结果、完整耗时和内存。选用时记录依赖、薄适配或局部复用的理由。只有现有方案存在具体差距才开发专用算法。每次采用或淘汰都更新条目和证据。
+
+每个会话只有一个权威文档。工作台、插件、CLI 和 MCP 共享 [Rust 命令与事务](../rust/formo_core/src/model/mod.rs)。正式建模只走 `formo_core`，每个操作保留一条实现。临时探针、上游应用和性能对照不进入产品。优先传递受影响的对象、索引与数据切片，避免全量转换。
+
+**状态按具体功能记录。** 候选表示尚待核查。已审计表示已追踪源码、许可和失败边界。已实测须能复现本地运行并指出未通过项。已接入须有正式调用入口及对应验收。某项通过不代表整个库可替代 FORMO。
+
+## 已有与优先审计组
+
+| 功能 | 归属、版本与上游 | 许可 | 关键入口 | 状态、依赖与决策 |
+|---|---|---|---|---|
+| 平面轮廓叠加 | [iShape-Rust/iOverlay](https://github.com/iShape-Rust/iOverlay) `i_overlay 9.1.0` | MIT 或 Apache-2.0，见锁定包 | [visible.rs](../rust/formo_core/src/visible.rs) · [锁文件](../rust/formo_core/Cargo.lock) | 已接入。沿用整数网格和既有填充规则，升级需复验精度与洞环 |
+| 空间、特征、检查和预览 | [wrong-nebula/sculta](https://github.com/wrong-nebula/sculta/tree/bdf85539a2b458ba50e2acd92ec8a15d3bbc048b) 0.4.8-dev `bdf85539` | GPL-3.0-or-later | [spatial.rs](https://github.com/wrong-nebula/sculta/blob/bdf85539a2b458ba50e2acd92ec8a15d3bbc048b/crates/sculta-core/src/spatial.rs) · [计算内核](../rust/formo_core/src/model) | 已实测。只评估纯 Rust 的 sculta-core，保留 FORMO 文档、布尔和高分段建模 |
+| 拓扑、推拉、捕捉、布尔重建 | [sawhorse3d/sawhorse](https://github.com/sawhorse3d/sawhorse) 0.1.0-alpha.7 [`33e84f58`](https://github.com/sawhorse3d/sawhorse/tree/33e84f58dfd69d9b4b906111655eebeba2a13e3e) | MIT 或 Apache-2.0 | [上游](https://github.com/sawhorse3d/sawhorse/blob/33e84f58dfd69d9b4b906111655eebeba2a13e3e/crates/kernel/src/boolean.rs) · [FORMO](../core/mesh.py) | 候选。纯 Rust，实体依赖固定 0.16.0。先核对开放边和用户分割线 |
+| 实体布尔与来源 | [larsbrubaker/manifold-rust](https://github.com/larsbrubaker/manifold-rust) 0.19.8 [`0ea2b7f5`](https://github.com/larsbrubaker/manifold-rust/tree/0ea2b7f52391e499447c3e26a41c5d830b50eed2) | Apache-2.0 | [上游](https://github.com/larsbrubaker/manifold-rust/blob/0ea2b7f52391e499447c3e26a41c5d830b50eed2/src/types_meshgl.rs) · [FORMO](../core/solids.py) | 候选。纯 Rust，源码需要同级 clipper2-rust。保留每个面和实例的来源 |
+| SKP | [iamahsanmehmood/openskp](https://github.com/iamahsanmehmood/openskp) 1.9.0 [`2ab050e6`](https://github.com/iamahsanmehmood/openskp/tree/2ab050e6bd2f4c4f47e34554c716ea161d722f57) | MIT | [上游](https://github.com/iamahsanmehmood/openskp/blob/2ab050e6bd2f4c4f47e34554c716ea161d722f57/packages/rust/src/lib.rs) · [FORMO](../formats/openskp_compat.py) | 候选。Rust 包无运行依赖。现用 Python 包的提交另计 |
+| 命令与插件 | [tangency-labs/solidcraft](https://github.com/tangency-labs/solidcraft) 0.65.0 [`e6ac67a3`](https://github.com/tangency-labs/solidcraft/tree/e6ac67a307d64e61ff51151fa52d86aae4bb387c) | MIT 或 Apache-2.0，品牌另计 | [上游](https://github.com/tangency-labs/solidcraft/blob/e6ac67a307d64e61ff51151fa52d86aae4bb387c/crates/craft-plugin/wit/plugin.wit) · [FORMO](../rust/formo_plugin_api/src/lib.rs) | 候选。Rust 工作区含内嵌 SolidCore 和 vendor。对照独立与绑定会话，排除品牌美术 |
+| 房间、墙与楼层 | [IPedrax/BIMCraft](https://github.com/IPedrax/BIMCraft) 1.0.0-pre.1 [`59b9c9b6`](https://github.com/IPedrax/BIMCraft/tree/59b9c9b6265d4d59e5aefaf8dcb5c8f3561a65e1) | MIT 或 Apache-2.0，分包复核 | [上游](https://github.com/IPedrax/BIMCraft/blob/59b9c9b6265d4d59e5aefaf8dcb5c8f3561a65e1/crates/core/src/rooms.rs) · [FORMO](../scripts/formo_workbench.py) | 候选。只测建模与图纸，不引入 RVT。默认含 LAZ，单列 NOTICE |
+| 非流形、历史、约束和隐藏线 | [ml-rust/cadr](https://github.com/ml-rust/cadr) 0.6.5 [`1f5587dc`](https://github.com/ml-rust/cadr/tree/1f5587dcdc16818e7a1b23b121c8b5034360e71a) | Apache-2.0 | [上游](https://github.com/ml-rust/cadr/blob/1f5587dcdc16818e7a1b23b121c8b5034360e71a/crates/cadr-brep/src/history/mod.rs) · [FORMO](../rust/formo_core/src/hlr_section.rs) | 候选。Rust 拓扑和数值依赖。先验证拆面、合面和引用歧义 |
+| 曲面重建和 STEP | [neoscad/meshbrep](https://github.com/neoscad/meshbrep) 0.4.0 [`27cfbf86`](https://github.com/neoscad/meshbrep/tree/27cfbf86d9b1b862ec5ca0f88438f7bbd2e06208) | MIT 或 Apache-2.0 | [上游](https://github.com/neoscad/meshbrep/blob/27cfbf86d9b1b862ec5ca0f88438f7bbd2e06208/src/lib.rs) · [FORMO](../rust/formo_core/src/solid_mesh.rs) | 候选。Rust 加 libm。OCCT 仅作可选回读检查。核对无标签输入 |
+| DWG 与 DXF | [hakanaktt/acadrust](https://github.com/hakanaktt/acadrust) 0.6.9 [`c8a735f9`](https://github.com/hakanaktt/acadrust/tree/c8a735f96c6e27c13cb0a7860d3364f8298fa100) | MPL-2.0，含 ACadSharp 的 MIT 通知 | [上游](https://github.com/hakanaktt/acadrust/blob/c8a735f96c6e27c13cb0a7860d3364f8298fa100/src/io/dwg) · [FORMO](../formats/dwg_bridge.py) | 候选。原生 Rust 读写，需保留第三方通知并核对真实图纸 |
+
+## 共同的验收边界
+
+- 自由几何允许孤边、开口、非流形及用户分割线。封闭实体另查方向、孔洞、体积、薄体、大坐标和共面。BIM 构件另查宿主、楼层、分类和交付数据。
+- 记录精度、单位、稳定引用、面来源、材质、图层、父子实例、文件往返、失败整批回滚和单次撤销重做。语义改变或有损降级不能计成加速。
+- 相同构建、工作量、条件和次数取最快有效整次样本。分别测核心、装配、命令和端到端。各阶段最低值不可相加。新增能力报绝对成本。两轮优化按 [AGENTS.md](../AGENTS.md) 计算。正确性修复与验证独立完成。
+
+## 按需复核的候选
+
+下列为选型线索，尚未按优先组标准验收。引入前需补全提交、许可、依赖、实际调用和成本。
+
+| 功能 | 上游 | 需要验证的差距 |
+|---|---|---|
+| 几何一致性 | [springcraft-ai/brep-conformance](https://github.com/springcraft-ai/brep-conformance) | 复用几何测试契约与适配器，按自由几何、实体、构件分别验收 |
+| 布尔与基准 | [komietty/boolmesh](https://github.com/komietty/boolmesh)、[zmerlynn/manifold-csg](https://github.com/zmerlynn/manifold-csg) | 后者为 C++ Manifold 绑定，单列编译与跨语言成本 |
+| SKP 交叉核验 | [hew3d/skpwright](https://github.com/hew3d/skpwright)、[dutchman-cad/skp](https://github.com/dutchman-cad/skp) | 区分经典、VFF、材质、场景、标注和写入能力 |
+| DXF | [ixmilia/dxf-rs](https://github.com/ixmilia/dxf-rs) | 复核单位、布局、文字及未知记录的保留 |
+| IFC 和工程量 | [LTplus-AG/ifc-lite](https://github.com/LTplus-AG/ifc-lite)、[ml-rust/ifcr](https://github.com/ml-rust/ifcr)、[ml-rust/aecr](https://github.com/ml-rust/aecr) | 分别核对 FORMO 自有 IFC 导出、工程量与 IfcOpenShell 的 EXPRESS 交付校验 |
+| 草图与约束 | [neoscad/sketch-solver](https://github.com/neoscad/sketch-solver)、[akiselev/solverang](https://github.com/akiselev/solverang)、[muni-works/vcad](https://github.com/muni-works/vcad) | 欠约束与冲突诊断、增量求解、重放一致性 |
+| 制图与 PDF | [draconitic-labs/gnomon](https://github.com/draconitic-labs/gnomon)、[LaurenzV/krilla](https://github.com/LaurenzV/krilla)、[J-F-Liu/lopdf](https://github.com/J-F-Liu/lopdf) | 比例、字体、矢量图纸、中文文字与图层 |
+| 空间查询和稳健谓词 | [dimforge/parry](https://github.com/dimforge/parry)、[georust/rstar](https://github.com/georust/rstar)、[georust/robust](https://github.com/georust/robust) | 实际索引维护成本、距离、近退化结果 |
+| 轮廓、曲线和三角网 | [jbuckmccready/cavalier_contours](https://github.com/jbuckmccready/cavalier_contours)、[Stoeoef/spade](https://github.com/Stoeoef/spade)、[mattatz/curvo](https://github.com/mattatz/curvo)、[Arinko-inc/geo-straight-skeleton](https://github.com/Arinko-inc/geo-straight-skeleton) | 圆弧、孔洞、偏移、曲面和屋面 |
+| 隐式与地理坐标 | [mkeeter/fidget](https://github.com/mkeeter/fidget)、[3liz/proj4rs](https://github.com/3liz/proj4rs) | 单位与大坐标，避免以网格误差代替解析误差 |
+| 建模内核参考 | [ricosjp/truck](https://github.com/ricosjp/truck)、[virtualritz/monstertruck](https://github.com/virtualritz/monstertruck)、[tangency-labs/solidcore](https://github.com/tangency-labs/solidcore)、[OpenGeometry-io/OpenGeometry](https://github.com/OpenGeometry-io/OpenGeometry)、[springcraft-ai/springrep](https://github.com/springcraft-ai/springrep)、[timschmidt/csgrs](https://github.com/timschmidt/csgrs)、[Open-Physical-Systems/Chamfera](https://github.com/Open-Physical-Systems/Chamfera)、[netrondev/cadrs](https://github.com/netrondev/cadrs) | 核对拓扑、容差、来源与编辑生命周期，避免第二套场景 |
+| 应用与原生绑定 | [KittyCAD/modeling-app](https://github.com/KittyCAD/modeling-app)、[bschwind/opencascade-rs](https://github.com/bschwind/opencascade-rs) | 应用交互分工，后者为 C++ 绑定 |
+| 历史参考 | [hannobraun/fornjot](https://github.com/hannobraun/fornjot)、[CADmium-Co/CADmium](https://github.com/CADmium-Co/CADmium) | 归档项目只用于设计追溯 |
