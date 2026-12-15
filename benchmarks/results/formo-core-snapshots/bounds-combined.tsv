@@ -1,0 +1,6 @@
+输入	交错组数	每版完整样本数	W213c 批次	W213c 最快毫秒	F214f 批次	F214f 最快毫秒	F214g 批次	F214g 最快毫秒	第一轮节省%	第二轮候选节省%	两轮均接入时节省%
+wireerase-56	24	24	boundCorners	908.8883	boundCorners	873.6851	boundCorners	856.0488	3.8732	2.0186	5.8136
+wireerasepaintspan-36	24	24	boundCorners	467.1861	boundCorners	443.3851	boundRepeat	446.198	5.0945	-0.6344	4.4924
+wireeraselayers-36	24	24	boundRepeat	470.73879999999997	boundCorners	433.1871	boundRepeat	430.7652	7.9772	0.5591	8.4917
+wireeraseowner-32	24	24	boundCorners	366.96410000000003	boundCorners	354.5686	boundCorners	353.0577	3.3779	0.4261	3.7896
+wireerase-15	24	48	boundRepeat	107.6046	boundCorners	108.9654	boundCorners	105.9308	-1.2646	2.7849	1.5555
