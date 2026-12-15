@@ -3,7 +3,7 @@
 //! serialized duplicate of the scene. The host publishes one prepared patch.
 use super::analysis::Surface;
 use super::{Access, Context, Host, Patch, Result};
-use formo_api::{Action, Changes, Failure, Material, Measurement, Object};
+use formo_api::{Action, Changes, Failure, Layer, Material, Measurement, Object};
 use pyo3::prelude::*;
 use pythonize::{depythonize, pythonize};
 use serde::de::DeserializeOwned;
@@ -102,6 +102,8 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
     data.set_item("created", created)?;
     data.set_item("edited", pythonize(py, &patch.edited)?)?;
     data.set_item("materials", pythonize(py, &patch.materials)?)?;
+    data.set_item("layers", pythonize(py, &patch.layers)?)?;
+    data.set_item("active_layer", pythonize(py, &patch.active_layer)?)?;
     Ok(data.into_any())
 }
 
@@ -184,6 +186,14 @@ impl Host for Live<'_> {
             }
         }
         Ok(count)
+    }
+
+    fn layer(&self, name: &str) -> Result<Option<Layer>> {
+        read(self.scene.call_method1("layer", (name,)))
+    }
+
+    fn layers(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Layer>)> {
+        read(self.scene.call_method1("layers", (offset, limit)))
     }
 
     fn material(&self, name: &str) -> Result<Option<Material>> {

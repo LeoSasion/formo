@@ -8,6 +8,8 @@ pub const VERSION: u32 = 1;
 pub const MAX_STEPS: usize = 256;
 pub const MAX_REQUEST_BYTES: usize = 1_048_576;
 pub const MAX_PAGE: usize = 100;
+/// Public name of the implicit default. A placement stores this as no label.
+pub const DEFAULT_LAYER: &str = "Layer 0";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -197,6 +199,19 @@ pub enum Step {
         name: String,
         rgb: [u8; 3],
     },
+    /// Add a visible, unlocked layer without changing the active layer.
+    DefineLayer {
+        name: String,
+    },
+    /// Change the destination of subsequent creations. Never unlock a layer.
+    ActivateLayer {
+        name: String,
+    },
+    /// Change one placement's label without editing its shared mesh.
+    AssignLayer {
+        target: Target,
+        layer: String,
+    },
     /// Apply an existing document material to the group, preserving face paint.
     Paint {
         target: Target,
@@ -268,6 +283,14 @@ pub enum Step {
         #[schemars(range(min = 1, max = 100))]
         limit: usize,
     },
+    /// Page through the document's layers, including the implicit default.
+    Layers {
+        #[serde(default)]
+        offset: usize,
+        #[serde(default = "page_size")]
+        #[schemars(range(min = 1, max = 100))]
+        limit: usize,
+    },
     Materials {
         #[serde(default)]
         offset: usize,
@@ -278,6 +301,14 @@ pub enum Step {
 }
 
 impl Step {
+    /// A shared capability check for the core, guest manifest and host.
+    pub fn writes_resources(&self) -> bool {
+        matches!(
+            self,
+            Self::DefineMaterial { .. } | Self::DefineLayer { .. } | Self::ActivateLayer { .. }
+        )
+    }
+
     pub fn writes(&self) -> bool {
         !matches!(
             self,
@@ -286,6 +317,7 @@ impl Step {
                 | Self::FindObjects { .. }
                 | Self::Measure { .. }
                 | Self::Materials { .. }
+                | Self::Layers { .. }
                 | Self::Inspect { .. }
                 | Self::Features { .. }
                 | Self::Section { .. }
@@ -328,6 +360,23 @@ pub struct Object {
     /// Metres, only present for supported translation-only placements.
     pub translation: Option<[f64; 3]>,
     pub editable: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Layer {
+    pub name: String,
+    pub visible: bool,
+    pub locked: bool,
+}
+
+impl Layer {
+    pub fn new(name: String) -> Self {
+        Self {
+            name,
+            visible: true,
+            locked: false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -401,6 +450,15 @@ pub enum Outcome {
         id: String,
         geometry: Measurement,
     },
+    Layer {
+        layer: Layer,
+        active: bool,
+    },
+    Layers {
+        total: usize,
+        active: String,
+        items: Vec<Layer>,
+    },
     Material {
         material: Material,
     },
@@ -456,6 +514,12 @@ pub enum Outcome {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct ActiveLayerChange {
+    pub before: String,
+    pub after: String,
+}
+
 /// One event per accepted transaction, never emitted for a dry run.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Changes {
@@ -464,6 +528,12 @@ pub struct Changes {
     pub removed: Vec<String>,
     pub materials_added: Vec<String>,
     pub materials_removed: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers_added: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers_removed: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_layer: Option<ActiveLayerChange>,
 }
 
 impl Changes {
@@ -474,6 +544,12 @@ impl Changes {
             removed: self.created.clone(),
             materials_added: self.materials_removed.clone(),
             materials_removed: self.materials_added.clone(),
+            layers_added: self.layers_removed.clone(),
+            layers_removed: self.layers_added.clone(),
+            active_layer: self.active_layer.as_ref().map(|c| ActiveLayerChange {
+                before: c.after.clone(),
+                after: c.before.clone(),
+            }),
         }
     }
 }

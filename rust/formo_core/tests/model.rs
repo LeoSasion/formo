@@ -824,3 +824,134 @@ fn dense_instances_preserve_source_and_share_one_tessellation() {
     corrupt["scene"]["groups"][200]["ext"]["formo.cylinder.v1"]["segments"] = json!(384);
     assert!(Document::from_fm(&serde_json::to_vec(&corrupt).unwrap()).is_err());
 }
+
+#[test]
+fn layer_order_and_placement_ownership_survive_history_and_reopen() {
+    let mut doc = Document::default();
+    let empty = doc.export_fm();
+    let steps = json!([
+        {"op":"rectangle","size":[1000,1000],"as":"first"},
+        {"op":"make_component","target":{"ref":"first"}},
+        {"op":"define_layer","name":"外墙"},
+        {"op":"layers"},
+        {"op":"activate_layer","name":"外墙"},
+        {"op":"instance","target":{"ref":"first"},"as":"part","origin":[3000,0,0]},
+        {"op":"define_layer","name":"内墙"},
+        {"op":"assign_layer","target":{"ref":"part"},"layer":"内墙"},
+        {"op":"layers","offset":1,"limit":1},
+        {"op":"find_objects","filter":{"layer":"Layer 0"}},
+        {"op":"find_objects","filter":{"layer":"内墙"}}
+    ]);
+    assert!(run(&mut doc, "validate", steps.clone()).ok);
+    let dry = run(&mut doc, "preview", steps.clone());
+    assert!(dry.ok && dry.events.is_empty());
+    assert_eq!(doc.export_fm(), empty);
+    let reply = run(&mut doc, "apply", steps);
+    assert!(reply.ok, "{reply:?}");
+    let changes = &reply.events[0].changes;
+    assert_eq!(changes.layers_added, ["外墙", "内墙"]);
+    assert_eq!(changes.active_layer.as_ref().unwrap().before, "Layer 0");
+    assert_eq!(changes.active_layer.as_ref().unwrap().after, "外墙");
+    let result = json!(reply.results);
+    assert_eq!(result[3]["active"], "Layer 0");
+    assert_eq!(result[5]["object"]["layer"], "外墙");
+    assert_eq!(result[8]["total"], 3);
+    assert_eq!(
+        result[8]["items"],
+        json!([{"name":"外墙","locked":false,"visible":true}])
+    );
+    assert_eq!(result[8]["active"], "外墙");
+    assert_eq!(result[9]["total"], 1);
+    assert_eq!(result[9]["items"][0]["id"], changes.created[0]);
+    assert_eq!(result[10]["items"][0]["id"], changes.created[1]);
+    assert_eq!(result[10]["items"][0]["prototype_id"], changes.created[0]);
+    let saved = doc.export_fm();
+    let mut loaded = Document::from_fm(&saved).unwrap();
+    assert_eq!(loaded.export_fm(), saved);
+    let next = run(
+        &mut loaded,
+        "apply",
+        json!([{"op":"box","size":[100,100,100]}]),
+    );
+    assert_eq!(json!(next.results)[0]["object"]["layer"], "外墙");
+    let undo = run(&mut doc, "undo", json!([]));
+    assert_eq!(undo.events[0].changes, changes.inverse());
+    assert_eq!(doc.export_fm(), empty);
+    assert_eq!(run(&mut doc, "redo", json!([])).events[0].changes, *changes);
+    assert_eq!(doc.export_fm(), saved);
+
+    let moved = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"activate_layer","name":"Layer 0"},
+            {"op":"assign_layer","target":{"id":changes.created[1]},"layer":"Layer 0"},
+            {"op":"find_objects","filter":{"layer":"Layer 0"}}
+        ]),
+    );
+    assert_eq!(json!(moved.results)[2]["total"], 2);
+    assert_eq!(
+        moved.events[0].changes.updated,
+        [changes.created[1].clone()]
+    );
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), saved);
+
+    let file: Value = serde_json::from_slice(&saved).unwrap();
+    for pointer in [
+        "/scene/active_layer",
+        "/scene/groups/1/layer",
+        "/scene/layers/2/name",
+    ] {
+        let mut altered = file.clone();
+        *altered.pointer_mut(pointer).unwrap() = json!(if pointer.ends_with("name") {
+            "外墙"
+        } else {
+            "missing"
+        });
+        assert!(Document::from_fm(&serde_json::to_vec(&altered).unwrap()).is_err());
+    }
+}
+
+#[test]
+fn layer_definitions_require_resources_and_errors_do_not_publish_partial_state() {
+    let mut doc = Document::default();
+    let before = doc.export_fm();
+    let start = doc.status();
+    for (last, code) in [
+        (
+            json!({"op":"define_layer","name":"Layer 0"}),
+            "layer_exists",
+        ),
+        (json!({"op":"define_layer","name":"A"}), "layer_exists"),
+        (json!({"op":"activate_layer","name":"B"}), "missing_layer"),
+        (
+            json!({"op":"assign_layer","target":{"ref":"r"},"layer":"B"}),
+            "missing_layer",
+        ),
+    ] {
+        let recipe = json!([{"op":"define_layer","name":"A"},{"op":"activate_layer","name":"A"},
+            {"op":"rectangle","size":[100,200],"as":"r"},last]);
+        let err = run(&mut doc, "apply", recipe).error.unwrap();
+        assert_eq!(err.code, code);
+        assert_eq!(err.step, Some(3));
+        assert_eq!(doc.status(), start);
+        assert_eq!(doc.export_fm(), before);
+    }
+    for action in ["define_layer", "activate_layer"] {
+        let req = json!({"version":1,"action":"apply","base":start.revision,
+            "steps":[{"op":action,"name":"A"}]});
+        let error = doc.execute_json(
+            Access {
+                resources: false,
+                ..Access::OWNER
+            },
+            &serde_json::to_vec(&req).unwrap(),
+        );
+        assert_eq!(error.error.unwrap().code, "permission");
+    }
+    assert_eq!(
+        run(&mut doc, "undo", json!([])).error.unwrap().code,
+        "history"
+    );
+}

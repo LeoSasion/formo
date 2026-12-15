@@ -94,3 +94,26 @@ fn one_undeclared_write_invalidates_the_whole_plan() {
     spec.permissions = vec![ResourceWrite, ModelRead];
     assert!(!spec.permits(Cli, &recipe));
 }
+
+#[test]
+fn layer_commands_use_the_same_capabilities_as_the_host() {
+    let mut spec = List::spec();
+    let mut recipe = List::plan(Args { limit: 10 }).unwrap();
+    recipe.steps.push(Step::Layers {
+        offset: 0,
+        limit: 10,
+    });
+    assert!(spec.permits(Cli, &recipe));
+    spec.permissions.push(ModelWrite);
+    for step in [
+        Step::DefineLayer { name: "A".into() },
+        Step::ActivateLayer { name: "A".into() },
+    ] {
+        recipe.steps.push(step);
+        assert!(!spec.permits(Cli, &recipe));
+        spec.permissions.push(ResourceWrite);
+        assert!(spec.permits(Cli, &recipe));
+        spec.permissions.pop();
+        recipe.steps.pop();
+    }
+}

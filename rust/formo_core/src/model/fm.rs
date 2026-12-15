@@ -3,10 +3,17 @@
 //! Keep the previous field order and JSON number types, including integer
 //! identity-matrix entries and floating-point translations.
 use super::{geometry::Point, Creation, Material, Mesh};
+use formo_api::Layer;
 use serde::{Serialize, Serializer};
 use std::collections::HashMap;
 
-pub(super) fn encode(id: &str, objects: &[Creation], materials: &[Material]) -> Vec<u8> {
+pub(super) fn encode(
+    id: &str,
+    objects: &[Creation],
+    materials: &[Material],
+    layers: &[Layer],
+    active: Option<&str>,
+) -> Vec<u8> {
     #[derive(Serialize)]
     struct File<'a, G, M, P> {
         app_version: &'static str,
@@ -15,18 +22,28 @@ pub(super) fn encode(id: &str, objects: &[Creation], materials: &[Material]) -> 
     }
     #[derive(Serialize)]
     struct Scene<'a, G, M, P> {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        active_layer: Option<&'a str>,
         edges: [(); 0],
         faces: [(); 0],
         groups: G,
         ifc_namespace: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        layers: Option<Vec<LayerName<'a>>>,
         materials: M,
         protos: P,
+    }
+    #[derive(Serialize)]
+    struct LayerName<'a> {
+        name: &'a str,
     }
     #[derive(Serialize)]
     struct Group<'a, T> {
         component: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         ext: Option<Extension>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        layer: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         material: Option<Paint<'a>>,
         name: &'a str,
@@ -81,6 +98,7 @@ pub(super) fn encode(id: &str, objects: &[Creation], materials: &[Material]) -> 
                     segments: c.segments,
                 },
             }),
+            layer: object.layer.as_deref(),
             material: object.material.as_deref().map(|mat| Paint {
                 color: materials.iter().find(|m| m.name == mat).and_then(color),
                 mat,
@@ -95,10 +113,14 @@ pub(super) fn encode(id: &str, objects: &[Creation], materials: &[Material]) -> 
         app_version: env!("CARGO_PKG_VERSION"),
         igz_format: 1,
         scene: Scene {
+            active_layer: active,
             edges: [],
             faces: [],
             groups: Rows(groups),
             ifc_namespace: id,
+            // Omit the implicit Layer 0 for byte-identical legacy snapshots.
+            layers: (layers.len() > 1)
+                .then(|| layers.iter().map(|l| LayerName { name: &l.name }).collect()),
             materials: Rows(materials.iter().map(|m| PaletteEntry {
                 color: color(m),
                 name: &m.name,

@@ -2,7 +2,8 @@
 use super::geometry::{placed, point, translate, Point};
 use super::{fail, Creation, Edit, Host, Mesh, Patch, Result};
 use formo_api::{
-    Failure, Material, Measurement, Object, ObjectFilter, Outcome, Step, Target, MAX_PAGE,
+    ActiveLayerChange, Failure, Layer, Material, Measurement, Object, ObjectFilter, Outcome, Step,
+    Target, DEFAULT_LAYER, MAX_PAGE,
 };
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -64,6 +65,10 @@ pub(super) fn name(value: String) -> Result<String> {
         );
     }
     Ok(value)
+}
+
+pub(super) fn layer_label(name: &str) -> Option<String> {
+    (name != DEFAULT_LAYER).then(|| name.to_owned())
 }
 
 fn merge_page<T>(
@@ -241,7 +246,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 || filter
                     .layer
                     .as_deref()
-                    .is_some_and(|x| Some(x) != item.layer)
+                    .is_some_and(|x| x != item.layer.unwrap_or(DEFAULT_LAYER))
                 || filter
                     .material
                     .as_deref()
@@ -300,7 +305,7 @@ impl<'a, H: Host> Batch<'a, H> {
         default: &str,
         prototype_id: Option<String>,
     ) -> Result<Outcome> {
-        if !self.host.context().can_draw {
+        if self.patch.active_layer.is_none() && !self.host.context().can_draw {
             return fail("layer", "The active layer must be visible and unlocked.");
         }
         let id = if self.dry_run {
@@ -322,7 +327,7 @@ impl<'a, H: Host> Batch<'a, H> {
             id,
             prototype_id,
             name: name(label.unwrap_or_else(|| default.into()))?,
-            layer: self.host.context().active_layer.clone(),
+            layer: layer_label(self.active_layer()),
             material: None,
             translation: Some(translation),
             editable: true,
@@ -332,6 +337,35 @@ impl<'a, H: Host> Batch<'a, H> {
             mesh,
         });
         Ok(Outcome::Object { object })
+    }
+
+    fn active_layer(&self) -> &str {
+        self.patch
+            .active_layer
+            .as_ref()
+            .map(|change| change.after.as_str())
+            .or(self.host.context().active_layer.as_deref())
+            .unwrap_or(DEFAULT_LAYER)
+    }
+
+    fn layer(&self, name: &str) -> Result<Option<Layer>> {
+        if let Some(item) = self.patch.layers.iter().find(|layer| layer.name == name) {
+            return Ok(Some(item.clone()));
+        }
+        self.host.layer(name)
+    }
+
+    fn writable_layer(&self, key: &str) -> Result<Layer> {
+        let Some(layer) = self.layer(key)? else {
+            return fail("missing_layer", "Use an existing document layer.");
+        };
+        if !layer.visible || layer.locked {
+            return fail(
+                "layer",
+                "The destination layer must be visible and unlocked.",
+            );
+        }
+        Ok(layer)
     }
 
     fn material(&self, name: &str) -> Result<Option<Material>> {
@@ -512,6 +546,45 @@ impl<'a, H: Host> Batch<'a, H> {
                 after.name = name(label)?;
                 Ok(self.update(before, after, false))
             }
+            Step::DefineLayer { name: label } => {
+                let key = name(label)?;
+                if key == DEFAULT_LAYER || self.layer(&key)?.is_some() {
+                    return fail(
+                        "layer_exists",
+                        "This document already has a layer with that name.",
+                    );
+                }
+                let layer = Layer::new(key);
+                self.patch.layers.push(layer.clone());
+                Ok(Outcome::Layer {
+                    layer,
+                    active: false,
+                })
+            }
+            Step::ActivateLayer { name } => {
+                let layer = self.writable_layer(&name)?;
+                let before = self
+                    .host
+                    .context()
+                    .active_layer
+                    .as_deref()
+                    .unwrap_or(DEFAULT_LAYER);
+                self.patch.active_layer = (name != before).then(|| ActiveLayerChange {
+                    before: before.to_owned(),
+                    after: name,
+                });
+                Ok(Outcome::Layer {
+                    layer,
+                    active: true,
+                })
+            }
+            Step::AssignLayer { target, layer } => {
+                let before = self.writable(target)?;
+                self.writable_layer(&layer)?;
+                let mut after = before.clone();
+                after.layer = layer_label(&layer);
+                Ok(self.update(before, after, false))
+            }
             Step::DefineMaterial { name: label, rgb } => {
                 let name = name(label)?;
                 if self.material(&name)?.is_some() {
@@ -597,6 +670,22 @@ impl<'a, H: Host> Batch<'a, H> {
                     added.iter().map(|c| c.object.clone()),
                 );
                 Ok(Outcome::Objects { total, items })
+            }
+            Step::Layers { offset, limit } => {
+                self.page(offset, limit)?;
+                let added = &self.patch.layers;
+                let (total, items) = merge_page(
+                    offset,
+                    limit,
+                    self.host.layers(offset, limit)?,
+                    added.len(),
+                    added.iter().cloned(),
+                );
+                Ok(Outcome::Layers {
+                    total,
+                    active: self.active_layer().to_owned(),
+                    items,
+                })
             }
             Step::Materials { offset, limit } => {
                 self.page(offset, limit)?;

@@ -57,7 +57,7 @@ impl CommandSpec {
             && self.permissions.contains(&Capability::ModelRead)
             && recipe.steps.iter().all(|s| {
                 (!s.writes() || self.permissions.contains(&Capability::ModelWrite))
-                    && (!matches!(s, Step::DefineMaterial { .. })
+                    && (!s.writes_resources()
                         || self.permissions.contains(&Capability::ResourceWrite))
             })
     }

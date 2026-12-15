@@ -18,7 +18,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- --licen
 
 `formo run` 也接受标准输入。单次 `run` 在自己的空文档或 `--open` 私有副本中可以省略 `apply` 的 `base`。返回结果始终包括 `document_id`、`revision` 和 `ok`。以进程退出码识别执行失败，读取结构化错误定位命令。输出路径错误走标准错误。原生文件导出支持新建的无附件 `.fm`、`.igz` 及单实体 `.step`、`.stp`。
 
-`run`、`stdio`、`mcp` 的 `--open` 只接收当前原生编码器生成的规范快照。文件最大 64 MiB，记录顶层矩形、长方体、带参数圆柱、共享原型、平移和纯色材质。读取后重建并逐字节核对，不能无损重现即拒绝。手工改过 JSON 排版、含未知字段、嵌套组、旋转或镜像放置、纹理、归档或其他一般工作台模型请用 `--workbench` 绑定已打开的工程。两种模式互斥。
+`run`、`stdio`、`mcp` 的 `--open` 只接收当前原生编码器生成的规范快照。文件最大 64 MiB，记录顶层矩形、长方体、带参数圆柱、共享原型、平移、纯色材质、普通图层和活动层。读取后重建并逐字节核对，不能无损重现即拒绝。手工改过 JSON 排版、含未知字段、嵌套组、旋转或镜像放置、纹理、归档或其他一般工作台模型请用 `--workbench` 绑定已打开的工程。两种模式互斥。
 
 重新打开保留对象 ID 和 IFC 命名空间，生成新会话与版本，撤销历史从空栈开始。`--open` 不写回输入。单次运行用 `--output` 指定新路径保存提交结果。只读 `query` 也可对打开的快照导出最后一步返回的 STEP。持久会话的修改留在内存，MCP 参数中不能传入服务端路径。
 
@@ -72,7 +72,9 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- --licen
 | `instance` | 引用已有的可编辑组件 `target`，按绝对 `origin` 新建共享相同几何的实例。可给 `name` 和批内别名 `as`。外层材质初始为空，使用当前活动层 |
 | `translate`、`rename` | 分别指定 `delta` 或 `name`。平移限可编辑、仅含平移变换的叶级对象。保留共享原型和其他实例。锁定状态和当前新建图层由宿主判定 |
 | `define_material`、`paint` | 以唯一名称和 0 至 255 的 RGB 新建材质。使用 `material` 名称给组着色，保留各面的独立用料。不会覆盖已有材质 |
-| `list`、`get`、`materials` | 分页读顶层对象和文档材质，或按 ID 读单个对象。分页参数 `offset`、`limit` 默认 0、50，每页 1 至 100 行，全批累计请求最多 1024 行 |
+| `define_layer`、`activate_layer` | 提供 `name`，分别创建可见且未锁定的层，或把已有层设为后续创建的目标。两项写入均需资源写权限。不会改变已有对象的分层 |
+| `assign_layer` | 提供 `target` 和已有的 `layer` 名称，只给这一次摆放分层。共享原型、其他实例与面上的标记保持原样 |
+| `list`、`get`、`materials`、`layers` | 分页读顶层对象、材质或图层，或按 ID 读单个对象。分页参数 `offset`、`limit` 默认 0、50，每页 1 至 100 行，全批累计请求最多 1024 行 |
 | `find_objects` | [按条件查找](../examples/model/check-wall.json)。`filter` 至少一个精确条件，`name`、`layer`、`material`、`editable`、`instances_of` 中指定的条件须同时满足。共享分页预算，每批扫描上限 65,536 条顶层对象记录。指定 `as` 要求 `offset` 为 0，所有页面中恰好一项匹配。无匹配返回 `not_found`，重名返回 `ambiguous` 并整批回滚。去掉 `as` 可分页取得候选 ID |
 | `measure`、`inspect` | 量测返回顶点、边、面数量及世界坐标包围盒。检查返回边界、孤边、非流形、退化、壳数量、绕向和面积。单一闭合正向实体才给体积。允许报告开放几何，不自动修补 |
 | `select_faces` | 通过 `by` 指定方向或极值，如 `top`、`sides`、`max_x`。返回中心、法线、面积、孔数。命中孔洞面的部分三角形会拒绝。结果用于本次定位，面序号未承诺跨拆面、合面持久 |
@@ -81,6 +83,19 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- --licen
 | `clearance` | 以 `a`、`b` 选两个对象。返回间距和接触估计。薄重叠可能归入 `contact_or_thin_overlap`，回复给出尺度相关阈值。精确干涉审查还需实体布尔 |
 | `render` | 按需渲染单个对象的 CPU 四视图 PNG，`size` 取 128 至 512，默认 256，每批一幅。仅显示形状。MCP 通过独立图像块返回，结构化字段中的图片字符串置空 |
 | `export_step` | 每批一个单实体，返回 AP214 文本、表示方式、面数和体积。文件以 mm 计量，最大 2 MiB。只交付几何，不携带材质库、图层、历史或 IFC 属性。MCP 不接受服务端文件路径 |
+
+### 给构件分层
+
+[分层示例](../examples/model/layers.json)先在默认层画底座，再创建并激活“一层”。两根柱子共用几何，第二根通过 `assign_layer` 标为“待复核”。末尾的查询返回默认层的底座、当前活动层和三个顶层对象。
+
+```powershell
+cargo run --release --manifest-path rust/Cargo.toml -p formo -- run examples/model/layers.json --output layers.fm
+```
+
+- `layers` 返回 `active`、`total` 和分页的 `items`，每项有 `name`、`visible`、`locked`。默认层的正式名称是 `Layer 0`。用它筛选、激活或取消对象的自定义分层。对象上的 `layer: null` 表示未单独标记。
+- 新建对象使用该步骤执行时的活动层。建层不会自动激活。未知层返回 `missing_layer`，重名返回 `layer_exists`，隐藏或锁定的目标层返回 `layer`，源对象受到保护返回 `locked`。不自动解锁、不补建缺失的目标层。
+- 同一批可多次切换，事件的 `active_layer` 只记录初始和最终名称 `before`、`after`。无净变化时省略。新增和撤销建层分别使用 `layers_added` 和 `layers_removed`。整批失败不留新层、改动或历史。
+- 原生文件支持普通可见、未锁定的图层。带颜色、线型、隐藏、锁定和文件夹等附加设置的既有工作台文件继续在工作台打开。图层显示和锁定控制留在原工具中。
 
 ### 重复摆放一个组件
 

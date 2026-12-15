@@ -18,8 +18,8 @@ pub use fm_input::MAX_NATIVE_FILE_BYTES;
 use geometry::Mesh;
 
 use formo_api::{
-    Action, Changes, Event, Failure, Material, Measurement, Object, Reply, Request, Step,
-    MAX_REQUEST_BYTES, MAX_STEPS, VERSION,
+    Action, ActiveLayerChange, Changes, Event, Failure, Layer, Material, Measurement, Object,
+    Reply, Request, Step, MAX_REQUEST_BYTES, MAX_STEPS, VERSION,
 };
 use serde::{Deserialize, Serialize};
 
@@ -103,6 +103,8 @@ struct Patch {
     pub created: Vec<Creation>,
     pub edited: Vec<Edit>,
     pub materials: Vec<Material>,
+    pub layers: Vec<Layer>,
+    pub active_layer: Option<ActiveLayerChange>,
 }
 
 impl Patch {
@@ -111,6 +113,8 @@ impl Patch {
             created: self.created.iter().map(|c| c.object.id.clone()).collect(),
             updated: self.edited.iter().map(|e| e.after.id.clone()).collect(),
             materials_added: self.materials.iter().map(|m| m.name.clone()).collect(),
+            layers_added: self.layers.iter().map(|layer| layer.name.clone()).collect(),
+            active_layer: self.active_layer.clone(),
             ..Changes::default()
         }
     }
@@ -131,6 +135,8 @@ trait Host {
         limit: usize,
         visit: impl FnMut(batch::Candidate<'_>) -> Result<()>,
     ) -> Result<usize>;
+    fn layer(&self, name: &str) -> Result<Option<Layer>>;
+    fn layers(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Layer>)>;
     fn material(&self, name: &str) -> Result<Option<Material>>;
     fn materials(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Material>)>;
     fn local_measurement(&self, id: &str) -> Result<Measurement>;
@@ -184,11 +190,7 @@ fn dispatch(host: &mut impl Host, access: Access, request: Request) -> Result<Re
     if !access.read
         || (write && !access.write)
         || (history && !access.history)
-        || (write
-            && !access.resources
-            && steps
-                .iter()
-                .any(|s| matches!(s, Step::DefineMaterial { .. })))
+        || (write && !access.resources && steps.iter().any(Step::writes_resources))
     {
         return fail("permission", "The host has not granted this operation.");
     }

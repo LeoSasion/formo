@@ -1014,3 +1014,138 @@ def test_prototype_lookup_preserves_first_supported_placement_in_any_query_order
     a.xform.setToIdentity()
     groups = apply(doc, [_instances(c.uid)], action="query", access=False)["results"][0]["items"]
     assert [row["prototype_id"] for row in groups] == [a.uid] * 3
+
+
+def _layer_recipe():
+    return json.loads((Path(__file__).resolve().parents[1] / "examples/model/layers.json").read_text("utf8"))
+
+
+def test_batch_layers_apply_at_each_creation_and_keep_the_original_scene(document, tmp_path):
+    doc, scene = document, document.scene
+    assert apply(doc, WALL)["ok"]
+    old, = scene.groups
+    default, = scene.layers
+    original = old.mesh
+    before = doc.revision
+    steps = _layer_recipe()["steps"]
+    dry = apply(doc, steps, action="preview", access=False)
+    assert dry["ok"] and not dry["events"] and dry["results"][-3]["total"] == 2
+    assert scene.layers == [default] and scene.groups == [old] and not scene.active_layer
+    assert apply(doc, steps, action="query")["error"]["code"] == "read_only"
+    assert apply(doc, steps, access=False)["error"]["code"] == "permission"
+    failure = apply(doc, steps + [{"op": "activate_layer", "name": "missing"}])
+    assert failure["error"]["code"] == "missing_layer" and failure["error"]["step"] == len(steps)
+    assert scene.layers == [default] and scene.groups == [old] and doc.revision == before
+    ok = apply(doc, steps)
+    assert ok["ok"] and len(ok["events"]) == 1
+    changes = ok["events"][0]["changes"]
+    assert changes["layers_added"] == ["一层", "待复核"]
+    assert changes["active_layer"] == {"before": "Layer 0", "after": "一层"}
+    assert [g.layer for g in scene.groups] == [None, None, "一层", "待复核"]
+    assert not old.layer and old.mesh is original and scene.active_layer == "一层"
+    _, base, pillar, review = scene.groups
+    assert pillar.mesh is review.mesh
+    assert all(f.attrs.get("layer") is None for f in pillar.mesh.faces)
+    layer_ids = [id(layer) for layer in scene.layers]
+    undo = apply(doc, [], action="undo")
+    assert undo["events"][0]["changes"]["active_layer"] == {"before": "一层", "after": "Layer 0"}
+    assert scene.groups == [old] and scene.layers == [default] and scene.active_layer is None
+    assert apply(doc, [], action="redo")["events"][0]["changes"] == changes
+    assert [id(layer) for layer in scene.layers] == layer_ids
+    assert scene.groups == [old, base, pillar, review]
+    assert [g.layer for g in scene.groups] == [None, None, "一层", "待复核"]
+    path = tmp_path / "分层.fm"
+    igz.save_scene(scene, path)
+    reopened = Document(path)
+    try:
+        assert reopened.scene.active_layer == "一层"
+        assert [g.layer for g in reopened.scene.groups] == [None, None, "一层", "待复核"]
+        assert reopened.scene.groups[2].mesh is reopened.scene.groups[3].mesh
+        assert apply(reopened, WALL)["results"][0]["object"]["layer"] == "一层"
+    finally:
+        reopened.close()
+
+
+@pytest.mark.parametrize("flag", ["locked", "hidden"])
+def test_batch_layers_cannot_bypass_locks_or_visibility(document, flag):
+    scene = document.scene
+    layer = layers.Layer("受保护", visible=flag != "hidden", locked=flag == "locked")
+    scene.layers.append(layer)
+    state = layers.layer_state(scene)
+    uid = apply(document, WALL)["events"][0]["changes"]["created"][0]
+    before = document.revision
+    for step in ({"op": "activate_layer", "name": layer.name},
+                 {"op": "assign_layer", "target": {"id": uid}, "layer": layer.name}):
+        result = apply(document, [{"op": "define_layer", "name": "临时"}, step])
+        assert result["error"]["code"] == "layer" and not result["events"]
+        assert layers.layer_state(scene) == state and document.revision == before
+    scene.groups[0].layer = layer.name
+    result = apply(document, [{"op": "assign_layer", "target": {"id": uid}, "layer": layers.DEFAULT_LAYER}])
+    assert result["error"]["code"] == "locked" and scene.groups[0].layer == layer.name
+    assert layers.layer_state(scene) == state and document.revision == before
+
+
+def test_late_layer_failure_reverts_resources_and_redo_state(document, monkeypatch):
+    doc, scene = document, document.scene
+    uid = apply(doc, WALL)["events"][0]["changes"]["created"][0]
+    wall, = scene.groups
+    old = scene.layers[:]
+    edit = _layer_recipe()["steps"] + [{"op": "assign_layer", "target": {"id": uid}, "layer": "一层"}]
+    assert apply(doc, edit)["ok"]
+    assert apply(doc, [], action="undo")["ok"]
+    assert wall.layer is None and scene.layers == old
+    stacks = doc.history.undo_stack[:], doc.history.redo_stack[:]
+    state = doc.revision, doc.history.state, scene.version
+    with monkeypatch.context() as patch:
+        def fail():
+            assert wall.layer == scene.active_layer == "一层" and len(scene.layers) == 3
+            raise ValueError("late history failure")
+
+        patch.setattr(doc.history, "_rebind_dimensions", fail)
+        for action in ("apply", "redo"):
+            error = apply(doc, edit if action == "apply" else [], action=action)["error"]
+            assert error["code"] == ("commit" if action == "apply" else "document")
+            assert state == (doc.revision, doc.history.state, scene.version)
+            assert stacks == (doc.history.undo_stack, doc.history.redo_stack)
+            assert scene.groups == [wall] and not wall.layer and not scene.active_layer and scene.layers == old
+    assert apply(doc, [], action="redo")["ok"]
+    assert wall.layer == scene.active_layer == "一层"
+
+
+def test_native_layer_file_matches_workbench_and_wasm_uses_active_layer(document, tmp_path):
+    cli, guest = binaries()
+    path = tmp_path / "分层原型.fm"
+    body = _layer_recipe()
+    made = execute_cli([cli, "run", "--output", path], body)
+    assert made["ok"]
+    content = path.read_bytes()
+    scene = json.loads(content)["scene"]
+    assert scene["active_layer"] == "一层"
+    assert scene["layers"] == [{"name": name} for name in ("Layer 0", "一层", "待复核")]
+    assert [g.get("layer") for g in scene["groups"]] == [None, "一层", "待复核"]
+    live = apply(document, body["steps"])
+    assert live["ok"]
+
+    def norm(reply):
+        text = json.dumps([reply["results"], reply["events"][0]["changes"]], sort_keys=True)
+        for i, uid in enumerate(reply["events"][0]["changes"]["created"]):
+            text = text.replace(uid, f"#{i}")
+        return text
+
+    assert norm(made) == norm(live)
+    reopened = Document(path)
+    try:
+        query = recipe("query", [{"op": "layers"}, {"op": "list"},
+                                 {"op": "find_objects", "filter": {"layer": "待复核"}}])
+        native = execute_cli([cli, "run", "--open", path], query)
+        read = apply(reopened, query["steps"], action="query", access=False)
+        assert native["results"] == json.loads(json.dumps(read["results"]))
+        _, a, b = reopened.scene.groups
+        assert a.mesh is b.mesh
+        assert native["results"][-1]["items"][0]["id"] == b.uid
+    finally:
+        reopened.close()
+    placed = execute_cli([cli, "run", "--open", path, "--plugin", guest,
+                          "--command", "formo.example.wall"], {"action": "apply", "arguments": GUEST})
+    assert placed["ok"] and placed["results"][0]["object"]["layer"] == "一层"
+    assert path.read_bytes() == content

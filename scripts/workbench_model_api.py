@@ -103,15 +103,22 @@ def _planned_group(group, mesh):
 
 
 def _fields(group):
-    return group.name, group.xform, group.material
+    return group.name, group.xform, group.material, group.layer
 
 
 class ModelBatch(Command):
     """Keep real object references on the workbench's one existing history stack."""
 
+    # Rust assigned each placement at its creation step. A final active-layer
+    # pass would also relabel earlier creations belonging to Layer 0.
+    edits_layer_settings = True
+
     def __init__(self, view, patch, changes):
         self.changes = changes
         self.owner = view.owner
+        self.new_layers = [layers.Layer(item["name"]) for item in patch["layers"]]
+        self.activation = patch["active_layer"]
+        self.previous_layer = view.scene.active_layer
         self.added = {m["name"]: Material(m["name"], tuple(c / 255 for c in m["rgb"]))
                       for m in patch["materials"]}
 
@@ -140,25 +147,39 @@ class ModelBatch(Command):
             self.before[group] = _fields(group)
             pose = (group.xform if item["translation"] == edit["before"]["translation"]
                     else _matrix(item["translation"]))
-            self.after[group] = (item["name"], pose, paint(item) if edit["repaint"] else group.material)
+            self.after[group] = (item["name"], pose, paint(item) if edit["repaint"] else group.material,
+                                 item["layer"])
 
     def do(self, scene):
         if self.added.keys() & scene.materials.keys():
             raise ValueError("A material with this name already exists.")
+        if any(scene.layer(item.name) is not None for item in self.new_layers):
+            raise ValueError("A layer with this name already exists.")
+        scene.layers.extend(self.new_layers)
+        if self.activation is not None:
+            name = self.activation["after"]
+            scene.active_layer = None if name == layers.DEFAULT_LAYER else name
         scene.materials.update(self.added)
         for group, state in self.after.items():
-            group.name, group.xform, group.material = state
+            group.name, group.xform, group.material, group.layer = state
         scene.groups.extend(self.created)
         scene.version += 1
 
     def undo(self, scene):
+        if self.new_layers and any(a is not b for a, b in
+                                   zip(scene.layers[-len(self.new_layers):], self.new_layers, strict=True)):
+            raise ValueError("The layer history is out of order.")
         if self.created:
             if scene.groups[-len(self.created):] != self.created:
                 raise ValueError("The group history is out of order.")
             del scene.groups[-len(self.created):]
             scene.selection.difference_update(self.created)
         for group, state in self.before.items():
-            group.name, group.xform, group.material = state
+            group.name, group.xform, group.material, group.layer = state
+        if self.activation is not None:
+            scene.active_layer = self.previous_layer
+        if self.new_layers:
+            del scene.layers[-len(self.new_layers):]
         for name in self.added:
             del scene.materials[name]
         scene.version += 1
@@ -168,6 +189,8 @@ class ModelBatch(Command):
         """Protect the write set through history callbacks, including redo failures."""
         scene = history.scene
         count = len(scene.groups)
+        previous_layers = scene.layers[:] if self.new_layers else None
+        active = scene.active_layer
         version = scene.version
         selection = scene.selection.copy()
         states = {g: _fields(g) for g in self.before}
@@ -181,8 +204,11 @@ class ModelBatch(Command):
                 scene.groups.extend(self.created)
             else:
                 del scene.groups[count:]
+            if previous_layers is not None:
+                scene.layers[:] = previous_layers
+            scene.active_layer = active
             for group, state in states.items():
-                group.name, group.xform, group.material = state
+                group.name, group.xform, group.material, group.layer = state
             for key in self.added:
                 scene.materials.pop(key, None)
             scene.materials.update(old)
@@ -273,6 +299,18 @@ class _LiveScene:
     def objects(self, offset, limit):
         groups = self.scene.groups
         return len(groups), [self._row(group) for group in groups[offset:offset + limit]]
+
+    @staticmethod
+    def _layer(item):
+        return {"name": item.name, "visible": item.visible, "locked": item.locked}
+
+    def layer(self, name):
+        item = self.scene.layer(name)
+        return self._layer(item) if item is not None else None
+
+    def layers(self, offset, limit):
+        items = self.scene.layers
+        return len(items), [self._layer(item) for item in items[offset:offset + limit]]
 
     @staticmethod
     def _resource(material):

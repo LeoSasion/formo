@@ -9,7 +9,7 @@ use super::{
     Creation, Mesh, Result,
 };
 use crate::jsondoc::{mesh_blocks, Block};
-use formo_api::{Failure, Material, Object};
+use formo_api::{Failure, Layer, Material, Object, DEFAULT_LAYER};
 use serde::Deserialize;
 use std::collections::HashSet;
 
@@ -25,6 +25,8 @@ pub(super) fn unsupported() -> Failure {
 pub(super) struct Loaded {
     pub namespace: String,
     pub materials: Vec<Material>,
+    pub layers: Vec<Layer>,
+    pub active_layer: Option<String>,
     pub objects: Vec<Creation>,
 }
 
@@ -37,6 +39,9 @@ struct File {
 struct Scene {
     ifc_namespace: String,
     groups: Vec<Group>,
+    #[serde(default)]
+    layers: Vec<LayerName>,
+    active_layer: Option<String>,
     materials: Vec<Paint>,
     protos: Vec<Proto>,
 }
@@ -45,6 +50,11 @@ struct Scene {
 struct Proto {
     #[serde(rename = "_njb")]
     block: usize,
+}
+
+#[derive(Deserialize)]
+struct LayerName {
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -65,6 +75,7 @@ struct Group {
     name: String,
     xform: [f64; 16],
     material: Option<Reference>,
+    layer: Option<String>,
     ext: Option<Extension>,
     proto: usize,
 }
@@ -121,6 +132,21 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     {
         return Err(unsupported());
     }
+    let mut layers = Vec::with_capacity(scene.layers.len().max(1));
+    for entry in scene.layers {
+        layers.push(Layer::new(name(entry.name)?));
+    }
+    if layers.is_empty() {
+        layers.push(Layer::new(DEFAULT_LAYER.into()));
+    }
+    let names: HashSet<_> = layers.iter().map(|layer| layer.name.as_str()).collect();
+    let invalid_layer = |s: &str| s == DEFAULT_LAYER || !names.contains(s);
+    if layers[0].name != DEFAULT_LAYER
+        || names.len() != layers.len()
+        || scene.active_layer.as_deref().is_some_and(invalid_layer)
+    {
+        return Err(unsupported());
+    }
     let mut palette = HashSet::new();
     let mut materials = Vec::with_capacity(scene.materials.len());
     for paint in scene.materials {
@@ -138,6 +164,9 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     let mut owners = Vec::with_capacity(blocks.len());
     for group in scene.groups {
         if !identity(&group.uid) || group.uid == scene.ifc_namespace {
+            return Err(unsupported());
+        }
+        if group.layer.as_deref().is_some_and(invalid_layer) {
             return Err(unsupported());
         }
         let material = group.material.map(|r| r.mat);
@@ -170,7 +199,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
                 id: group.uid,
                 prototype_id,
                 name: name(group.name)?,
-                layer: None,
+                layer: group.layer,
                 material,
                 translation: Some(translation),
                 editable: true,
@@ -183,6 +212,8 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     }
     Ok(Loaded {
         namespace: scene.ifc_namespace,
+        layers,
+        active_layer: scene.active_layer,
         materials,
         objects,
     })

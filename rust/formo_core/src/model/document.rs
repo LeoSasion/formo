@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A headless document owns its resources, stable identities and history.
 //! A batch only retains the records it changed, not a clone of the document.
-use super::{fail, Context, Creation, Host, Patch, Result};
-use formo_api::{Action, Changes, Failure, Material, Measurement, Object};
+use super::{batch::layer_label, fail, Context, Creation, Host, Patch, Result};
+use formo_api::{Action, Changes, Failure, Layer, Material, Measurement, Object, DEFAULT_LAYER};
 use std::collections::{HashMap, VecDeque};
 use uuid::Uuid;
 
@@ -15,6 +15,7 @@ pub struct Document {
     objects: Vec<Creation>,
     index: HashMap<String, usize>,
     materials: Vec<Material>,
+    layers: Vec<Layer>,
     undo: VecDeque<Patch>,
     redo: Vec<Patch>,
 }
@@ -34,6 +35,7 @@ impl Default for Document {
             objects: Vec::new(),
             index: HashMap::new(),
             materials: Vec::new(),
+            layers: vec![Layer::new(DEFAULT_LAYER.into())],
             undo: VecDeque::new(),
             redo: Vec::new(),
         }
@@ -59,6 +61,10 @@ impl Document {
 
     fn forward(&mut self, patch: &Patch) {
         self.materials.extend_from_slice(&patch.materials);
+        self.layers.extend_from_slice(&patch.layers);
+        if let Some(change) = &patch.active_layer {
+            self.ctx.active_layer = layer_label(&change.after);
+        }
         for edit in &patch.edited {
             self.objects[self.index[&edit.before.id]].object = edit.after.clone();
         }
@@ -81,6 +87,10 @@ impl Document {
         }
         self.materials
             .truncate(self.materials.len() - patch.materials.len());
+        if let Some(change) = &patch.active_layer {
+            self.ctx.active_layer = layer_label(&change.before);
+        }
+        self.layers.truncate(self.layers.len() - patch.layers.len());
         self.ctx.generation += 1;
     }
 
@@ -91,9 +101,11 @@ impl Document {
         let mut doc = Self {
             ifc_namespace: scene.namespace,
             materials: scene.materials,
+            layers: scene.layers,
             objects: scene.objects,
             ..Self::default()
         };
+        doc.ctx.active_layer = scene.active_layer;
         for (i, item) in doc.objects.iter().enumerate() {
             if doc.index.insert(item.object.id.clone(), i).is_some() {
                 return fail("duplicate_id", "The document has duplicate object IDs.");
@@ -116,7 +128,13 @@ impl Document {
 
     /// Native documents use FORMO's existing attachment-free IGZ format.
     pub fn export_fm(&self) -> Vec<u8> {
-        super::fm::encode(&self.ifc_namespace, &self.objects, &self.materials)
+        super::fm::encode(
+            &self.ifc_namespace,
+            &self.objects,
+            &self.materials,
+            &self.layers,
+            self.ctx.active_layer.as_deref(),
+        )
     }
 }
 
@@ -153,6 +171,22 @@ impl Host for Document {
             visit((&c.object).into())?;
         }
         Ok(count)
+    }
+
+    fn layer(&self, name: &str) -> Result<Option<Layer>> {
+        Ok(self.layers.iter().find(|layer| layer.name == name).cloned())
+    }
+
+    fn layers(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Layer>)> {
+        Ok((
+            self.layers.len(),
+            self.layers
+                .iter()
+                .skip(offset)
+                .take(limit)
+                .cloned()
+                .collect(),
+        ))
     }
 
     fn material(&self, name: &str) -> Result<Option<Material>> {
