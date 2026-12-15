@@ -744,3 +744,34 @@ def test_published_recipes_create_reopen_and_inspect_matching_geometry(tmp_path)
     assert top["total"] == 1 and top["items"][0]["area_m2"] == pytest.approx(0.8)
     cylinder = example("cylinder", "--output", step)
     assert cylinder["ok"] and cylinder["results"][-1]["text"].encode() == step.read_bytes()
+
+
+@pytest.mark.parametrize("n", [255, 256, 768, 2048])
+def test_mixed_recipe_keeps_ordered_rims_and_stable_references_until_first_edit(document, n):
+    from core import lazy_mesh
+
+    doc = document
+    result = apply(doc, [*WALL, *COLOR, _cylinder(n),
+                         {"op": "paint", "target": {"ref": "round"}, "material": "砖红"}])
+    assert result["ok"], result.get("error")
+    wall, drum = doc.scene.groups
+    ids = result["events"][0]["changes"]["created"]
+    assert ids == [wall.uid, drum.uid]
+    assert lazy_mesh.plan_of(wall.mesh) is None
+    plan = lazy_mesh.plan_of(drum.mesh)
+    assert (plan is not None) == (n >= 256)
+    target = {"id": drum.uid}
+    query = [{"op": "measure", "target": target},
+             {"op": "inspect", "target": target},
+             _step(target, "analytic_cylinder")]
+    geometry, inspection, export = apply(doc, query, action="query", access=False)["results"]
+    assert geometry["geometry"]["faces"] == n + 2
+    assert inspection["topology"]["watertight"] and export["faces"] == 3
+    assert lazy_mesh.plan_of(drum.mesh) is plan
+    assert apply(doc, [], action="undo")["ok"]
+    assert not doc.scene.groups and "砖红" not in doc.scene.materials
+    assert apply(doc, [], action="redo")["ok"] and doc.scene.groups == [wall, drum]
+    assert drum.material["mat"] == "砖红" and lazy_mesh.plan_of(drum.mesh) is plan
+    _check_cylinder(drum, n)
+    assert lazy_mesh.plan_of(drum.mesh) is None
+    assert apply(doc, query, action="query", access=False)["results"] == [geometry, inspection, export]
