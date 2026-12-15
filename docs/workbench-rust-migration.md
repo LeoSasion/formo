@@ -12,7 +12,7 @@
 | P1 | BIMCraft 的楼层与改墙，meshbrep 的解析重建，OpenSKP 与 acadrust 的文件往返 | 减少局部修改的重复计算，降低文件交换成本 | 数据损失风险高。实测后分功能放行，失真时保留现有路径并说明差距 |
 | P2 | 将宿主的文档、资源与历史逐项移入 Rust，按原插件能力扩展 SDK | 逐步退出 Python 运行时和任意代码执行 | 保留实际依赖与业务语义。无需维护 Python 插件、动态覆盖或 monkey patch 契约 |
 
-所有正式建模计算经 `formo_core`。每个会话只保留一个权威文档。前端继续按既定分工开发，旧 Qt 界面不在迁移范围。新增测试取同条件同次数最快有效整次样本，按功能执行两轮合计 8% 的停止规则。
+所有正式建模计算经 `formo_core`。每个会话只保留一个权威文档。前端继续按既定分工开发，旧 Qt 界面不在迁移范围。按[现行规则](../AGENTS.md#performance-optimization)，相同条件和次数取最快有效整次样本。每个功能只看末次有效优化，节省低于 15% 就转下一项。已通过的改进保留，正确性与迁移验收继续完成。
 
 ## 首轮与第二阶段记录
 
@@ -215,7 +215,7 @@
 - **行为验证。** rust-anything 5.3.1 独立验证 91 个单元、99 个函数，172,431 条录制逐条精确匹配，含 25,387 个预期报错。152,217 次影子调用无差异。[独立重验](../benchmarks/results/workbench-rust-migration/gate-recheck.tsv)再核对了全部录制。录制范围外的[输入类型、数值范围和对应调用点](../benchmarks/results/workbench-rust-migration/contract-limits.md)另列 44 个单元的观察，包括直接传异常类型时可能不同的返回值或报错。数值验证和用户授权的行为修复分别记录。[独立验证](../benchmarks/results/workbench-rust-migration/contracts.tsv) · [生产回放 179 组](../benchmarks/results/workbench-rust-migration/production-replays.tsv)，其中 [3 组首次未通过，复核后通过](../benchmarks/results/workbench-rust-migration/production-review.md)
 - **集成测试。** 迁移版工作台与共用建模测试为 7,575 通过，12 跳过，1 预期失败，801 未选。解释器、依赖、Rust 测试、模糊测试与跳过项见[验收范围](../benchmarks/results/workbench-rust-migration/validation.md)。不同套件有重叠，不相加。另有[整数位宽、交付与 DWG 补测](../benchmarks/results/workbench-rust-migration/runtime-checks.md)和[删除修复后的再次验收](../benchmarks/results/workbench-rust-migration/erase.md)。
 - **交付版跨环境复查。** [Python 3.11、3.12 和 3.14 的 571 文件回归](../benchmarks/results/workbench-rust-migration/runtime-dev.md)在配置 IFC 校验依赖后，每个环境各 7,593 项通过、12 项跳过、1 项预期失败、801 项未选。3.12 第一轮有一次图纸栅格预览超时，完整复跑通过。独立回放还有一次未通过栅格能力检测。保留[两次失败和实际渲染器](../benchmarks/results/workbench-rust-migration/runtime-raster.json)。Windows 隐藏图纸进程使用 llvmpipe 软件兼容模式，硬件渲染尚未验证。
-- **性能取舍。** 同一场景用主指标 P50 选择版本。慢的候选不保留，该轮按零计。按最近两轮整体计算 `100 × (T0 − T2) / T0`，低于 8% 停止。两份判定表共 510 个有效的两轮窗口，其中 104 个窗口的末轮候选未采纳。首轮、作废、取消和代码整理实验不计入这两个数。表中 690 是第 69 批后追加的投影复用实验编号。[早期判定](../benchmarks/results/workbench-rust-migration/early-decisions.tsv) · [后续判定](../benchmarks/results/workbench-rust-migration/decisions.tsv) · [顺序组长尾](../benchmarks/results/workbench-rust-migration/deckcheck.md)
+- **首轮历史口径。** 当时同一场景用主指标 P50 选择版本。慢的候选不保留，该轮按零计。按最近两轮整体计算 `100 × (T0 − T2) / T0`，低于 8% 停止。两份判定表共 510 个有效的两轮窗口，其中 104 个窗口的末轮候选未采纳。首轮、作废、取消和代码整理实验不计入这两个数。表中 690 是第 69 批后追加的投影复用实验编号。[早期判定](../benchmarks/results/workbench-rust-migration/early-decisions.tsv) · [后续判定](../benchmarks/results/workbench-rust-migration/decisions.tsv) · [顺序组长尾](../benchmarks/results/workbench-rust-migration/deckcheck.md)
 - **已知限制。** 独立门禁通过不代表整个原生库没有诊断项。两次整理候选因主指标变慢撤回。Clippy 警告从 70 条增至 85 条。rustfmt 从 32 个文件的 535 处差异增至 33 个文件的 634 处差异。见[质量复查](../benchmarks/results/workbench-rust-migration/rounds-127-141.md#bquality)。原版可复现的 58 项离屏 Qt 预览失败和 1 项非有限数测试失败单列。没有用软件渲染或无窗口测试声称硬件图形验证通过。
 - **文件与环境。** 两份随仓示例原先以 CRLF 签出，现已恢复为 Git 中的原始字节。原临时副本消失后，按已有换行记录[重建了两份 CRLF 副本](../benchmarks/results/workbench-rust-migration/examples-crlf.zip)，逐份字节数和 SHA-256 均与[处理前记录](../benchmarks/results/workbench-rust-migration/example-endings.tsv)吻合。项目运行时要求已编译的 `formo_core`，未添加引擎切换或 Python 备用实现。
 

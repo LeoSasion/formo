@@ -53,4 +53,4 @@
 - [十万独立小网格](../benchmarks/results/workbench-small-mesh-cold.md) 的历史桌面和 Web 首帧分别为 20.80 s、20.06 s。[共享原型](../benchmarks/results/workbench-shared-prototype-snapshot.md) 将另一类模型的 10 万例响应从 157,213,435 B 减到 66,855,155 B。两类数据不能混作一组。
 - [通信优化](../benchmarks/results/workbench-modeling.md) 已覆盖局部提交。[场景基础设施](../benchmarks/results/workbench-scene-infrastructure.md) 已有实例化、分层拾取和 GPU 复用。保留客户端职责，暂不引入新协议、图形后端或设置开关。
 - [旧面覆盖](../benchmarks/results/workbench-plane-coverage.md)、[重叠清理](../benchmarks/results/workbench-heal-snapshot.md)、[画线重建](../benchmarks/results/workbench-line-rebuild.md) 已做过多轮优化。尊重已完成的停止条件，不重跑已经拒绝的参数调整。
-- 每项先做独立差分，再测同配置、同输入的生产路径。只保留正确且不慢的版本。每轮对最近两轮计算 `100 × (T0 − T2) / T0`，拒绝的轮次按零收益处理。低于 8% 后转下一项。保留测试参考实现，生产端没有旧算法切换开关。
+- 每项先做独立差分，再测同配置、同输入、同次数的生产路径。按[现行规则](../AGENTS.md#performance-optimization)比较最快有效整次耗时，只保留正确且不慢的版本。末次有效优化节省低于 15% 就转下一项，拒绝的候选记零。保留测试参考实现，生产端没有旧算法切换开关。
