@@ -775,3 +775,169 @@ def test_mixed_recipe_keeps_ordered_rims_and_stable_references_until_first_edit(
     _check_cylinder(drum, n)
     assert lazy_mesh.plan_of(drum.mesh) is None
     assert apply(doc, query, action="query", access=False)["results"] == [geometry, inspection, export]
+
+
+def _instances(source):
+    return {"op": "find_objects", "filter": {"instances_of": {"id": source}}}
+
+
+def _shared_columns():
+    path = Path(__file__).resolve().parents[1] / "examples/model/shared-columns.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_component_instances_have_local_paint_and_share_geometry_after_undo_and_load(document, tmp_path):
+    doc = document
+    scene = doc.scene
+    steps = _shared_columns()["steps"]
+    steps[0]["segments"] = 768
+    assert apply(doc, steps, action="preview", access=False)["ok"] and not scene.groups
+    assert apply(doc, steps, access=False)["error"]["code"] == "permission"
+    result = apply(doc, steps)
+    assert result["ok"], result.get("error")
+    a, b, c = scene.groups
+    ids = result["events"][0]["changes"]["created"]
+    assert [a.uid, b.uid, c.uid] == ids and len(set(ids)) == 3
+    assert a.mesh is b.mesh is c.mesh
+    assert all(g.is_component() for g in (a, b, c))
+    assert a.material is c.material is None and b.material["mat"] == "砖红"
+    assert a.ext == b.ext == c.ext and a.ext is not b.ext
+    assert a.ext["formo.cylinder.v1"] is not c.ext["formo.cylinder.v1"]
+    from core import lazy_mesh
+
+    plan = lazy_mesh.plan_of(a.mesh)
+    assert plan is not None
+    query = [_instances(c.uid), _step({"id": b.uid}, "analytic_cylinder")]
+    data = apply(doc, query, action="query", access=False)["results"]
+    assert [g["prototype_id"] for g in data[0]["items"]] == [a.uid] * 3
+    assert data[1]["faces"] == 3 and data[1]["id"] == b.uid
+    assert lazy_mesh.plan_of(a.mesh) is plan
+
+    scene.layers.append(layers.Layer("上层"))
+    scene.active_layer = "上层"
+    insert = {"op": "instance", "as": "d", "target": {"id": b.uid}, "origin": [0, 0, 6000]}
+    moved = {"op": "translate", "target": {"id": c.uid}, "delta": [0, 100, 0]}
+    rev = doc.revision
+    for bad, code in [
+        (dict(insert, target={"ref": "missing"}), "unknown_ref"),
+        (dict(insert, origin=[1e11, 0, 0], **{"as": "bad"}), "precision"),
+        ({"op": "find_objects", "filter": {"instances_of": {"ref": "d"}}, "as": "only"}, "ambiguous"),
+    ]:
+        r = apply(doc, [moved, insert, bad])
+        assert not r["events"] and r["error"]["code"] == code and r["error"]["step"] == 2
+        assert doc.revision == rev and len(doc.history.undo_stack) == 1
+        assert scene.groups == [a, b, c] and c.xform.data()[13] == 0
+    done = apply(doc, [insert, moved, {"op": "measure", "target": {"ref": "d"}}])
+    assert done["ok"] and done["results"][2]["geometry"]["bounds"][0][2] == 6
+    d = scene.groups[3]
+    assert d.layer == "上层" and d.material is None and d.mesh is a.mesh
+    assert all(g.layer is None for g in (a, b, c))
+    assert c.xform.data()[13] == pytest.approx(0.1) and a.xform.data()[13] == 0
+    assert apply(doc, [], action="undo")["ok"] and scene.groups == [a, b, c]
+    assert c.xform.data()[13] == 0 and lazy_mesh.plan_of(a.mesh) is plan
+    assert apply(doc, [], action="redo")["ok"] and scene.groups[-1] is d
+    assert d.mesh is a.mesh and b.material["mat"] == "砖红"
+
+    path = tmp_path / "shared.fm"
+    igz.save_scene(scene, path)
+    other = Document(path)
+    try:
+        groups = other.scene.groups
+        assert [g.uid for g in groups] == [*ids, d.uid]
+        assert all(g.mesh is groups[0].mesh for g in groups)
+        assert groups[3].layer == "上层" and groups[1].material["mat"] == "砖红"
+        items, step = apply(other, query, action="query", access=False)["results"]
+        assert items["total"] == 4 and step == data[1]
+        assert apply(other, [insert])["ok"] and other.scene.groups[-1].mesh is groups[0].mesh
+        _check_cylinder(groups[0], 768)
+    finally:
+        other.close()
+
+
+def test_instances_cannot_bypass_protected_or_managed_geometry(document):
+    doc = document
+    assert apply(doc, _shared_columns()["steps"] + WALL)["ok"]
+    a, b, c, ordinary = doc.scene.groups
+    before = doc.revision
+
+    def blocked(group, code):
+        r = apply(doc, [{"op": "instance", "origin": [2000, 0, 0], "target": {"id": group.uid}}])
+        assert r["error"]["code"] == code and not r["events"]
+        assert doc.revision == before and len(doc.scene.groups) == 4
+
+    blocked(ordinary, "not_component")
+    a.locked = True
+    blocked(a, "locked")
+    a.locked = False
+    b.ifc = {"type": "IfcColumn"}
+    blocked(b, "not_component")
+    c.xform.rotate(90, 0, 0, 1)
+    blocked(c, "not_component")
+    assert apply(doc, [_instances(a.uid)], action="query")["results"][0]["total"] == 1
+    assert b.ifc == {"type": "IfcColumn"} and a.mesh is b.mesh is c.mesh
+
+
+def test_native_instances_reopen_in_the_live_host_and_wasm_can_add_to_a_sibling(document, tmp_path):
+    cli, guest = binaries()
+    path = tmp_path / "原型.fm"
+    body = _shared_columns()
+    made = execute_cli([cli, "run", "--output", path], body)
+    by_id = made["events"][0]["changes"]["created"]
+    assert len(by_id) == 3 and len(json.loads(path.read_bytes())["scene"]["protos"]) == 1
+    live = apply(document, body["steps"])
+    assert live["ok"] and made["ok"]
+
+    def normalized(r):
+        rows = json.dumps(r["results"], sort_keys=True)
+        for i, uid in enumerate(r["events"][0]["changes"]["created"]):
+            rows = rows.replace(uid, f"#{i}")
+        return json.loads(rows)
+
+    assert normalized(live) == normalized(made)
+    sibling = by_id[-1]
+    other = Document(path)
+    try:
+        a, b, c = other.scene.groups
+        assert a.mesh is b.mesh is c.mesh and c.uid == sibling
+        query = recipe("query", [_instances(sibling)])
+        api = execute_cli([cli, "run", "--open", path], query)
+        seen = apply(other, query["steps"], action="query", access=False)
+        assert json.loads(json.dumps(seen["results"])) == api["results"]
+    finally:
+        other.close()
+    tool = "formo.example.place_instances"
+    for granted in (False, True):
+        with subprocess.Popen([cli, "mcp", "--open", path, "--plugin", guest,
+                               *(["--allow-modeling"] if granted else [])],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+            def call(name, payload):
+                msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": name, "arguments": payload}}
+                proc.stdin.write(json.dumps(msg).encode() + b"\n")
+                proc.stdin.flush()
+                return json.loads(proc.stdout.readline())["result"]["structuredContent"]
+
+            try:
+                state = call("formo_model", query)
+                origins = [[0, 0, 6000], [0, 0, 9000]]
+                request = {"action": "apply", "base": state["revision"],
+                           "arguments": {"source_id": sibling, "origins_mm": origins}}
+                r = call(tool, request)
+                if not granted:
+                    assert r["error"]["code"] == "permission"
+                    assert call("formo_model", query) == state
+                    continue
+                assert r["ok"] and [x["object"]["prototype_id"] for x in r["results"]] == [by_id[0]] * 2
+                assert call("formo_model", query)["results"][0]["total"] == 5
+                assert call(tool, request)["error"]["code"] == "conflict"
+                undo = call("formo_model", recipe("undo", base=r["revision"]))
+                assert call("formo_model", query)["results"] == state["results"]
+                request["base"] = undo["revision"]
+                origins[1][0] = 1e11
+                assert call(tool, request)["error"]["code"] == "precision"
+                assert call("formo_model", query)["results"] == state["results"]
+                redo = call("formo_model", recipe("redo", base=undo["revision"]))
+                assert redo["events"][0]["changes"] == r["events"][0]["changes"]
+            finally:
+                proc.stdin.close()
+                assert proc.wait(10) == 0

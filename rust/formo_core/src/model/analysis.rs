@@ -121,14 +121,15 @@ impl Cache {
             );
         }
         let id = object.id;
-        if !self.surfaces.contains_key(&id) {
+        let owner = object.prototype_id.as_ref().unwrap_or(&id);
+        if !self.surfaces.contains_key(owner) {
             let data = match created {
                 Some(primitive) => Surface::primitive(&primitive),
-                None => host.surface(&id)?,
+                None => host.surface(owner)?,
             };
-            self.surfaces.insert(id.clone(), Rc::new(data));
+            self.surfaces.insert(owner.clone(), Rc::new(data));
         }
-        let data = self.surfaces[&id].clone();
+        let data = self.surfaces[owner].clone();
         self.analyses += 1;
         self.work +=
             data.mesh.verts.len() + data.mesh.faces.iter().map(|f| f.verts.len()).sum::<usize>();

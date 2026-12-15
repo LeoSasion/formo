@@ -2,8 +2,9 @@
 //! Serialize a fresh, attachment-free scene directly into the IGZ byte buffer.
 //! Keep the previous field order and JSON number types, including integer
 //! identity-matrix entries and floating-point translations.
-use super::{geometry::Point, Creation, Material};
+use super::{geometry::Point, Creation, Material, Mesh};
 use serde::{Serialize, Serializer};
+use std::collections::HashMap;
 
 pub(super) fn encode(id: &str, objects: &[Creation], materials: &[Material]) -> Vec<u8> {
     #[derive(Serialize)]
@@ -55,30 +56,41 @@ pub(super) fn encode(id: &str, objects: &[Creation], materials: &[Material]) -> 
         radius: f64,
         segments: u32,
     }
-    let groups = objects
-        .iter()
-        .enumerate()
-        .map(|(proto, Creation { object, mesh })| {
-            let [x, y, z] = object.translation.unwrap_or_default();
-            Group {
-                component: false,
-                ext: mesh.source().map(|c| Extension {
-                    cylinder: Source {
-                        height: c.height,
-                        radius: c.radius,
-                        segments: c.segments,
-                    },
-                }),
-                material: object.material.as_deref().map(|mat| Paint {
-                    color: materials.iter().find(|m| m.name == mat).and_then(color),
-                    mat,
-                }),
-                name: &object.name,
-                proto,
-                uid: &object.id,
-                xform: (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1),
+    // The definition always precedes its siblings. Allocate lookup entries
+    // only for shared meshes. Equal independent groups stay independent.
+    let mut shared = HashMap::new();
+    let mut next = 0;
+    let groups = objects.iter().map(move |Creation { object, mesh }| {
+        let (proto, mesh) = if let Some(mesh) = mesh {
+            let proto = next;
+            next += 1;
+            if object.prototype_id.is_some() {
+                shared.insert(object.id.as_str(), (proto, mesh));
             }
-        });
+            (proto, mesh)
+        } else {
+            shared[object.prototype_id.as_deref().expect("instance owner")]
+        };
+        let [x, y, z] = object.translation.unwrap_or_default();
+        Group {
+            component: object.prototype_id.is_some(),
+            ext: mesh.source().map(|c| Extension {
+                cylinder: Source {
+                    height: c.height,
+                    radius: c.radius,
+                    segments: c.segments,
+                },
+            }),
+            material: object.material.as_deref().map(|mat| Paint {
+                color: materials.iter().find(|m| m.name == mat).and_then(color),
+                mat,
+            }),
+            name: &object.name,
+            proto,
+            uid: &object.id,
+            xform: (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1),
+        }
+    });
     let doc = File {
         app_version: env!("CARGO_PKG_VERSION"),
         igz_format: 1,
@@ -94,8 +106,9 @@ pub(super) fn encode(id: &str, objects: &[Creation], materials: &[Material]) -> 
             protos: Rows(
                 objects
                     .iter()
+                    .filter_map(|c| c.mesh.as_ref())
                     .enumerate()
-                    .map(|(i, record)| Proto(i, record)),
+                    .map(|(i, mesh)| Proto(i, mesh)),
             ),
         },
     };
@@ -119,7 +132,7 @@ where
     }
 }
 
-struct Proto<'a>(usize, &'a Creation);
+struct Proto<'a>(usize, &'a Mesh);
 
 #[derive(Serialize)]
 struct Edge {
@@ -139,7 +152,7 @@ struct Face<V> {
 impl Serialize for Proto<'_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mesh = self.1.mesh.wire();
+        let mesh = self.1.wire();
         let edges = mesh.edges.iter().enumerate().map(|(i, &[a, b])| {
             let role = mesh.edge_roles.get(i);
             Edge {

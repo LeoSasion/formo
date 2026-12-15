@@ -84,7 +84,10 @@ impl Context {
 #[derive(Clone, Debug, Serialize)]
 struct Creation {
     pub object: Object,
-    pub mesh: Mesh,
+    // Only the first placement owns geometry. A sibling references that
+    // placement directly, even when its source was itself an instance.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mesh: Option<Mesh>,
 }
 
 #[derive(Clone, Debug, Serialize)]

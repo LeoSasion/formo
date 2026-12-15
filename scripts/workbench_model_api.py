@@ -36,13 +36,19 @@ def _placement(group):
     return None
 
 
-def _new_group(creation, paint):
-    item, mesh = creation["object"], creation["mesh"]
-    group = Group(name=item["name"], uid=item["id"])
+def _new_group(creation, paint, prototype=None):
+    item, mesh = creation["object"], creation.get("mesh")
+    group = Group(mesh=prototype.mesh if prototype is not None else None,
+                  name=item["name"], uid=item["id"])
     group.layer = item["layer"]
     group.xform = _matrix(item["translation"])
-    group.component = False
+    group.component = item.get("prototype_id") is not None
     group.material = paint(item)
+    if prototype is not None:
+        # The new placement owns its paint and metadata. Only geometry is shared.
+        if prototype.ext:
+            group.ext = {"formo.cylinder.v1": dict(prototype.ext["formo.cylinder.v1"])}
+        return group
     # The live graph is cheaper for small primitives. Use a planned mesh
     # for large wires, with the same topology, drawing, and edit history.
     if "refs" in mesh:
@@ -116,7 +122,17 @@ class ModelBatch(Command):
             return (self.added.get(key) or view.scene.materials[key]).face_attrs()
 
         # Finish allocation and all lookups before exposing anything in the document.
-        self.created = [_new_group(c, paint) for c in patch["created"]]
+        self.created = []
+        definitions = {}
+        for c in patch["created"]:
+            owner = c["object"].get("prototype_id")
+            prototype = None
+            if "mesh" not in c:
+                prototype = definitions.get(owner) or view.index[owner]
+            group = _new_group(c, paint, prototype)
+            if owner == group.uid:
+                definitions[owner] = group
+            self.created.append(group)
         self.before, self.after = {}, {}
         for edit in patch["edited"]:
             item = edit["after"]
@@ -182,6 +198,7 @@ class _LiveScene:
     def __init__(self, doc, owner):
         self.doc, self.scene, self.owner = doc, doc.scene, owner
         self._index = None
+        self._definitions = None
 
     @property
     def index(self):
@@ -199,10 +216,33 @@ class _LiveScene:
                 "can_draw": state is None or (state.visible and not state.locked),
                 "editing_group": self.scene.edit_group is not None}
 
+    @staticmethod
+    def _shareable(group):
+        # Do not turn a BIM host, a managed asset or an assembly into a
+        # geometry-only placement. The mesh itself is the IGZ definition.
+        return (group.is_component() and not group.ifc and not group.text3d
+                and not group.source and group.axes is None
+                and (not group.ext or (isinstance(group.ext, dict)
+                     and set(group.ext) == {"formo.cylinder.v1"}
+                     and isinstance(group.ext["formo.cylinder.v1"], dict))))
+
+    def _prototype_id(self, group):
+        if not self._shareable(group):
+            return None
+        if self._definitions is None:
+            self._definitions = {}
+            for item in self.index.values():
+                if self._shareable(item) and _placement(item) is not None:
+                    self._definitions.setdefault(item.mesh, item)
+        owner = self._definitions[group.mesh]
+        return owner.uid if owner.ext == group.ext else None
+
     def _row(self, group):
+        translation = _placement(group)
         return {"id": group.uid, "name": group.name, "layer": group.layer,
+                "prototype_id": self._prototype_id(group) if translation is not None else None,
                 "editable": bool(not group.hidden and self.scene.entity_display_state(group)[1]),
-                "material": (group.material or {}).get("mat"), "translation": _placement(group)}
+                "material": (group.material or {}).get("mat"), "translation": translation}
 
     def object(self, uid):
         group = self.index.get(uid)

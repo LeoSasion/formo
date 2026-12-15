@@ -33,7 +33,7 @@ fn planned_creation<'py>(py: Python<'py>, item: &super::Creation) -> PyResult<Bo
     use numpy::{PyArray1, PyArrayMethods};
     use pyo3::types::PyDict;
 
-    let wire = item.mesh.wire();
+    let wire = item.mesh.as_ref().expect("planned definition").wire();
     let n = wire.points.len();
     let ne = wire.edges.len();
     let nf = wire.faces.len();
@@ -81,7 +81,12 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
 
     // Small groups cost less as editable records. This is a choice of
     // transport, not a second implementation of the modeling operation.
-    let planned = |c: &super::Creation| c.mesh.source().is_some_and(|s| s.segments >= 256);
+    let planned = |c: &super::Creation| {
+        c.mesh
+            .as_ref()
+            .and_then(super::Mesh::source)
+            .is_some_and(|s| s.segments >= 256)
+    };
     if !patch.created.iter().any(planned) {
         return Ok(pythonize(py, patch)?);
     }

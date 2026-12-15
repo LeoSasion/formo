@@ -619,3 +619,208 @@ fn search_never_confuses_page_end_with_a_unique_hit() {
     );
     assert_eq!(rejected.error.unwrap().code, "ambiguous");
 }
+
+fn instance_recipe() -> Value {
+    json!([
+        {"op":"rectangle","name":"A","as":"a","size":[2000,2000]},
+        {"op":"extrude","target":{"ref":"a"},"height":3000},
+        {"op":"make_component","target":{"ref":"a"}},
+        {"op":"define_material","name":"砖","rgb":[144,80,30]},
+        {"op":"paint","target":{"ref":"a"},"material":"砖"},
+        {"op":"instance","as":"b","name":"B","target":{"ref":"a"},"origin":[4000,0,0]},
+        {"op":"box","as":"independent","size":[2000,2000,3000]},
+        {"op":"instance","as":"c","target":{"ref":"b"},"origin":[9000,0,0]},
+        {"op":"translate","target":{"ref":"b"},"delta":[500,0,0]},
+        {"op":"clearance","a":{"ref":"a"},"b":{"ref":"b"}},
+        {"op":"measure","target":{"ref":"c"}},
+        {"op":"find_objects","filter":{"instances_of":{"ref":"b"}},"limit":2},
+        {"op":"inspect","target":{"ref":"c"}}
+    ])
+}
+
+#[test]
+fn shared_instances_have_distinct_placements_and_a_single_definition_on_disk() {
+    let mut doc = Document::default();
+    let empty = doc.export_fm();
+    let preview = run(&mut doc, "preview", instance_recipe());
+    assert!(preview.ok, "{:?}", preview.error);
+    assert_eq!(
+        json!(preview.results)[7]["object"]["prototype_id"],
+        "preview:0"
+    );
+    assert_eq!(doc.export_fm(), empty);
+    let reply = run(&mut doc, "apply", instance_recipe());
+    assert!(reply.ok, "{:?}", reply.error);
+    let ids = &reply.events[0].changes.created;
+    assert_eq!(ids.len(), 4);
+    let rows = json!(reply.results);
+    assert_eq!(rows[2]["object"]["prototype_id"], ids[0]);
+    assert_eq!(rows[5]["object"]["prototype_id"], ids[0]);
+    assert_eq!(rows[7]["object"]["prototype_id"], ids[0]);
+    assert!(rows[6]["object"].get("prototype_id").is_none());
+    assert_eq!(rows[9]["a"], ids[0]);
+    assert_eq!(rows[9]["b"], ids[1]);
+    assert_eq!(rows[9]["gap_m"], 2.5);
+    assert_eq!(rows[10]["id"], ids[3]);
+    assert_eq!(
+        rows[10]["geometry"]["bounds"],
+        json!([[9., 0., 0.], [11., 2., 3.]])
+    );
+    assert_eq!(rows[11]["total"], 3);
+    assert_eq!(rows[11]["items"][0]["material"], "砖");
+    assert_eq!(rows[11]["items"][1]["material"], Value::Null);
+    assert_eq!(rows[11]["items"][1]["translation"][0], 4.5);
+    assert_eq!(rows[12]["id"], ids[3]);
+    assert_eq!(rows[12]["topology"]["volume_m3"], 12.0);
+
+    let file = doc.export_fm();
+    let json: Value = serde_json::from_slice(&file).unwrap();
+    let groups = &json["scene"]["groups"];
+    assert_eq!(json["scene"]["protos"].as_array().unwrap().len(), 2);
+    for (i, proto) in [0, 0, 1, 0].iter().enumerate() {
+        assert_eq!(groups[i]["proto"], *proto);
+        assert_eq!(groups[i]["component"], i != 2);
+    }
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), empty);
+    assert_eq!(
+        &run(&mut doc, "redo", json!([])).events[0].changes.created,
+        ids
+    );
+    assert_eq!(doc.export_fm(), file);
+
+    let mut reopened = Document::from_fm(&file).unwrap();
+    let more = run(
+        &mut reopened,
+        "apply",
+        json!([
+            {"op":"instance","as":"d","name":"D","target":{"id":ids[3]},"origin":[0,0,6000]},
+            {"op":"find_objects","filter":{"instances_of":{"ref":"d"},"name":"D"},"as":"exact"},
+            {"op":"inspect","target":{"ref":"exact"}},
+            {"op":"measure","target":{"ref":"d"}}
+        ]),
+    );
+    assert!(more.ok, "{:?}", more.error);
+    let out = json!(more.results);
+    assert_eq!(out[0]["object"]["prototype_id"], ids[0]);
+    assert_eq!(out[1]["total"], 1);
+    assert_eq!(out[2]["id"], more.events[0].changes.created[0]);
+    assert_eq!(out[3]["geometry"]["bounds"][0][2], 6.0);
+    assert!(run(&mut reopened, "undo", json!([])).ok);
+    assert_eq!(reopened.export_fm(), file);
+    let stale = run(
+        &mut reopened,
+        "apply",
+        json!([
+            {"op":"rename","target":{"id":ids[0]},"name":"changed"},
+            {"op":"instance","target":{"id":ids[2]},"origin":[0,0,0]}
+        ]),
+    );
+    assert_eq!(stale.error.unwrap().code, "not_component");
+    assert_eq!(reopened.export_fm(), file);
+    assert_eq!(
+        run(&mut reopened, "redo", json!([])).events,
+        vec![formo_api::Event {
+            action: Action::Redo,
+            revision: reopened.status().revision,
+            changes: more.events[0].changes.clone()
+        }]
+    );
+}
+
+#[test]
+fn invalid_sharing_and_geometry_mutation_abort_the_whole_batch() {
+    let mut doc = Document::default();
+    let start = doc.export_fm();
+    let base = json!([
+        {"op":"rectangle","as":"p","size":[100,100]},
+        {"op":"make_component","target":{"ref":"p"}},
+        {"op":"instance","as":"q","target":{"ref":"p"},"origin":[500,0,0]}
+    ]);
+    for (extra, code) in [
+        (
+            json!({"op":"extrude","target":{"ref":"p"},"height":100}),
+            "shared_geometry",
+        ),
+        (
+            json!({"op":"extrude","target":{"ref":"q"},"height":100}),
+            "shared_geometry",
+        ),
+        (
+            json!({"op":"make_component","target":{"ref":"q"}}),
+            "already_component",
+        ),
+        (
+            json!({"op":"instance","as":"p","target":{"ref":"q"},"origin":[0,0,0]}),
+            "duplicate_ref",
+        ),
+        (
+            json!({"op":"instance","target":{"ref":"q"},"origin":[1e11,0,0]}),
+            "precision",
+        ),
+        (
+            json!({"op":"find_objects","filter":{"instances_of":{"ref":"p"}},"as":"only","limit":1}),
+            "ambiguous",
+        ),
+    ] {
+        let mut steps = base.clone();
+        steps.as_array_mut().unwrap().push(extra);
+        let r = run(&mut doc, "apply", steps);
+        let e = r.error.unwrap();
+        assert_eq!(e.step, Some(3));
+        assert_eq!(e.code, code);
+        assert!(r.events.is_empty());
+        assert_eq!(doc.export_fm(), start);
+    }
+    assert!(run(&mut doc, "apply", base).ok);
+    let scene: Value = serde_json::from_slice(&doc.export_fm()).unwrap();
+    for (idx, key, bad) in [
+        (0, "component", json!(false)),
+        (1, "component", json!(false)),
+        (0, "proto", json!(1)),
+        (1, "proto", json!(1000000000)),
+    ] {
+        let mut file = scene.clone();
+        file["scene"]["groups"][idx][key] = bad;
+        assert!(Document::from_fm(&serde_json::to_vec(&file).unwrap()).is_err());
+    }
+}
+
+#[test]
+fn dense_instances_preserve_source_and_share_one_tessellation() {
+    let mut doc = Document::default();
+    let src = json!({"ref":"root"});
+    let mut steps = vec![
+        json!({"op":"cylinder","as":"root","segments":768,"radius":1000,"height":3000}),
+        json!({"op":"make_component","target":src}),
+    ];
+    for i in 1..=200 {
+        steps
+            .push(json!({"op":"instance","target":src,"as":format!("c{i}"),"origin":[i*3000,0,0]}));
+    }
+    steps.push(
+        json!({"op":"export_step","target":{"ref":"c200"},"representation":"analytic_cylinder"}),
+    );
+    let r = run(&mut doc, "apply", Value::Array(steps));
+    assert!(r.ok, "{:?}", r.error);
+    let file = doc.export_fm();
+    let scene: Value = serde_json::from_slice(&file).unwrap();
+    assert_eq!(scene["scene"]["protos"].as_array().unwrap().len(), 1);
+    assert_eq!(scene["scene"]["groups"].as_array().unwrap().len(), 201);
+    assert_eq!(json!(r.results)[202]["faces"], 3);
+    let mut other = Document::from_fm(&file).unwrap();
+    let id = &r.events[0].changes.created[200];
+    let copy = run(
+        &mut other,
+        "query",
+        json!([
+            {"op":"export_step","target":{"id":id},"representation":"analytic_cylinder"},
+            {"op":"inspect","target":{"id":id}}
+        ]),
+    );
+    assert_eq!(json!(copy.results)[0], json!(r.results)[202]);
+    assert_eq!(json!(copy.results)[1]["id"], *id);
+    let mut corrupt = scene.clone();
+    corrupt["scene"]["groups"][200]["ext"]["formo.cylinder.v1"]["segments"] = json!(384);
+    assert!(Document::from_fm(&serde_json::to_vec(&corrupt).unwrap()).is_err());
+}

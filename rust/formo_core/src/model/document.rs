@@ -107,6 +107,13 @@ impl Document {
         Ok(doc)
     }
 
+    fn local_mesh(&self, owner: &str) -> Result<&super::Mesh> {
+        self.index
+            .get(owner)
+            .and_then(|&i| self.objects[i].mesh.as_ref())
+            .ok_or_else(|| Failure::new("document", "Missing local mesh definition."))
+    }
+
     /// Native documents use FORMO's existing attachment-free IGZ format.
     pub fn export_fm(&self) -> Vec<u8> {
         super::fm::encode(&self.ifc_namespace, &self.objects, &self.materials)
@@ -151,19 +158,11 @@ impl Host for Document {
     }
 
     fn local_measurement(&self, id: &str) -> Result<Measurement> {
-        let &i = self
-            .index
-            .get(id)
-            .ok_or_else(|| Failure::new("not_found", "No such object."))?;
-        Ok(self.objects[i].mesh.local())
+        Ok(self.local_mesh(id)?.local())
     }
 
     fn surface(&self, id: &str) -> Result<super::analysis::Surface> {
-        let &i = self
-            .index
-            .get(id)
-            .ok_or_else(|| Failure::new("not_found", "No such object."))?;
-        Ok(super::analysis::Surface::primitive(&self.objects[i].mesh))
+        Ok(super::analysis::Surface::primitive(self.local_mesh(id)?))
     }
 
     fn commit(&mut self, patch: Patch) -> Result<()> {

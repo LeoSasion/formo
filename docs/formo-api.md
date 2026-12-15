@@ -12,12 +12,13 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- schema
 cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/wall.json --output wall.fm
 cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/check-wall.json --open wall.fm
 cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/cylinder.json --output cylinder.step
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/shared-columns.json --output columns.fm
 cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- --licenses
 ```
 
 `formo run` 也接受标准输入。单次 `run` 在自己的空文档或 `--open` 私有副本中可以省略 `apply` 的 `base`。返回结果始终包括 `document_id`、`revision` 和 `ok`。以进程退出码识别执行失败，读取结构化错误定位命令。输出路径错误走标准错误。原生文件导出支持新建的无附件 `.fm`、`.igz` 及单实体 `.step`、`.stp`。
 
-`run`、`stdio`、`mcp` 的 `--open` 只接收当前原生编码器生成的规范快照。文件最大 64 MiB，记录顶层独立矩形、长方体、带参数圆柱、平移和纯色材质。读取后重建并逐字节核对，不能无损重现即拒绝。手工改过 JSON 排版、含未知字段、嵌套组、共享定义、纹理、归档或其他一般工作台模型请用 `--workbench` 绑定已打开的工程。两种模式互斥。
+`run`、`stdio`、`mcp` 的 `--open` 只接收当前原生编码器生成的规范快照。文件最大 64 MiB，记录顶层矩形、长方体、带参数圆柱、共享原型、平移和纯色材质。读取后重建并逐字节核对，不能无损重现即拒绝。手工改过 JSON 排版、含未知字段、嵌套组、旋转或镜像放置、纹理、归档或其他一般工作台模型请用 `--workbench` 绑定已打开的工程。两种模式互斥。
 
 重新打开保留对象 ID 和 IFC 命名空间，生成新会话与版本，撤销历史从空栈开始。`--open` 不写回输入。单次运行用 `--output` 指定新路径保存提交结果。只读 `query` 也可对打开的快照导出最后一步返回的 STEP。持久会话的修改留在内存，MCP 参数中不能传入服务端路径。
 
@@ -67,10 +68,12 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- --licen
 | `rectangle`、`box` | 以 `origin` 为最小角点，按 `size` 新建独立 XY 面或正向实体。原点默认 [0,0,0] |
 | `cylinder` | [圆柱示例](../examples/model/cylinder.json)以底圆心为原点，沿 +Z，半径 `radius`、高度 `height`、分段 `segments`。上下圈保留曲线，侧壁接缝平滑。每个圆柱 3 至 2048 段，每批累计不超过 8192 段 |
 | `extrude` | 只拉伸本批新建的矩形，沿 +Z，保留原对象 ID。任意面推拉继续由现有工作台命令负责 |
+| `make_component` | 将本批早前新建的独立几何设为组件，保留 ID、材质和位置。拉伸须在这一步前完成 |
+| `instance` | 引用已有的可编辑组件 `target`，按绝对 `origin` 新建共享相同几何的实例。可给 `name` 和批内别名 `as`。外层材质初始为空，使用当前活动层 |
 | `translate`、`rename` | 分别指定 `delta` 或 `name`。平移限可编辑、仅含平移变换的叶级对象。保留共享原型和其他实例。锁定状态和当前新建图层由宿主判定 |
 | `define_material`、`paint` | 以唯一名称和 0 至 255 的 RGB 新建材质。使用 `material` 名称给组着色，保留各面的独立用料。不会覆盖已有材质 |
 | `list`、`get`、`materials` | 分页读顶层对象和文档材质，或按 ID 读单个对象。分页参数 `offset`、`limit` 默认 0、50，每页 1 至 100 行，全批累计请求最多 1024 行 |
-| `find_objects` | [按条件查找](../examples/model/check-wall.json)。`filter` 至少一个精确条件，`name`、`layer`、`material`、`editable` 同时满足。共享分页预算，每批扫描上限 65,536 条顶层对象记录。指定 `as` 要求 `offset` 为 0，所有页面中恰好一项匹配。无匹配返回 `not_found`，重名返回 `ambiguous` 并整批回滚。去掉 `as` 可分页取得候选 ID |
+| `find_objects` | [按条件查找](../examples/model/check-wall.json)。`filter` 至少一个精确条件，`name`、`layer`、`material`、`editable`、`instances_of` 中指定的条件须同时满足。共享分页预算，每批扫描上限 65,536 条顶层对象记录。指定 `as` 要求 `offset` 为 0，所有页面中恰好一项匹配。无匹配返回 `not_found`，重名返回 `ambiguous` 并整批回滚。去掉 `as` 可分页取得候选 ID |
 | `measure`、`inspect` | 量测返回顶点、边、面数量及世界坐标包围盒。检查返回边界、孤边、非流形、退化、壳数量、绕向和面积。单一闭合正向实体才给体积。允许报告开放几何，不自动修补 |
 | `select_faces` | 通过 `by` 指定方向或极值，如 `top`、`sides`、`max_x`。返回中心、法线、面积、孔数。命中孔洞面的部分三角形会拒绝。结果用于本次定位，面序号未承诺跨拆面、合面持久 |
 | `features` | 平面区数量、拟合圆柱总数和前 32 个候选。实体另给可用的采样厚度估计。拟合结果不用于反写几何或认定精确曲面 |
@@ -78,6 +81,14 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- --licen
 | `clearance` | 以 `a`、`b` 选两个对象。返回间距和接触估计。薄重叠可能归入 `contact_or_thin_overlap`，回复给出尺度相关阈值。精确干涉审查还需实体布尔 |
 | `render` | 按需渲染单个对象的 CPU 四视图 PNG，`size` 取 128 至 512，默认 256，每批一幅。仅显示形状。MCP 通过独立图像块返回，结构化字段中的图片字符串置空 |
 | `export_step` | 每批一个单实体，返回 AP214 文本、表示方式、面数和体积。文件以 mm 计量，最大 2 MiB。只交付几何，不携带材质库、图层、历史或 IFC 属性。MCP 不接受服务端文件路径 |
+
+### 重复摆放一个组件
+
+[三根柱子的配方](../examples/model/shared-columns.json)只生成一份圆柱网格，第二根从第一根创建，第三根引用第二根。三根有独立的 `id`，同一个 `prototype_id` 指向首个可用的顶层摆放。实例可以独立平移、改名和着色。原型中的面属性随几何共享，例子只有第二根设置了组材质。定义通过现有 IGZ 的 `proto` 索引保存，独立组即使形状相同也不会合并。
+
+跨批次用需要操作的摆放 ID。查询同一份几何的所有摆放时，以任一可用实例为条件，如 `{"op":"find_objects","filter":{"instances_of":{"id":"替换为实例ID"}}}`，结果包括第一个摆放。批内也可用 `{"ref":"c"}`。工作台的 `prototype_id` 取当前文档顺序中第一个可用的同网格组件，其他编辑改变定义或删除首件后应重新查询。不要把首件 ID 当作独立定义的永久 ID。
+
+版本 1 只共享平移放置的顶层叶级组件。工作台保留普通组、嵌套、受管理的构件、外部来源、带自定义轴或其他扩展的对象，但不允许用此命令复制它们。没有可共享原型时返回 `not_component`。实例不会重新占用圆柱分段生成额度，仍须遵守步骤和查询预算。
 
 ### 两种 STEP 输出
 

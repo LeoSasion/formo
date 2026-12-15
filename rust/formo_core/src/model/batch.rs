@@ -169,7 +169,12 @@ impl<'a, H: Host> Batch<'a, H> {
         limit: usize,
     ) -> Result<Outcome> {
         self.page(offset, limit)?;
-        if (filter.name.is_none()
+        let prototype = filter
+            .instances_of
+            .map(|target| self.component(target))
+            .transpose()?;
+        if (prototype.is_none()
+            && filter.name.is_none()
             && filter.layer.is_none()
             && filter.material.is_none()
             && filter.editable.is_none())
@@ -189,7 +194,10 @@ impl<'a, H: Host> Batch<'a, H> {
         let mut items = Vec::new();
         let mut total = 0;
         let mut visit = |item: &Object| {
-            if filter.name.as_ref().is_some_and(|x| x != &item.name)
+            if prototype
+                .as_ref()
+                .is_some_and(|p| item.prototype_id != p.prototype_id)
+                || filter.name.as_ref().is_some_and(|x| x != &item.name)
                 || filter
                     .layer
                     .as_ref()
@@ -241,13 +249,25 @@ impl<'a, H: Host> Batch<'a, H> {
         Ok(Outcome::Objects { total, items })
     }
 
+    fn component(&self, target: Target) -> Result<Object> {
+        let object = self.read(target)?;
+        if object.prototype_id.is_none() {
+            return fail(
+                "not_component",
+                "Use a reusable translation-only component placement.",
+            );
+        }
+        Ok(object)
+    }
+
     fn create(
         &mut self,
         alias: Option<String>,
         label: Option<String>,
         origin: Point,
-        mesh: Mesh,
+        mesh: Option<Mesh>,
         default: &str,
+        prototype_id: Option<String>,
     ) -> Result<Outcome> {
         if !self.host.context().can_draw {
             return fail("layer", "The active layer must be visible and unlocked.");
@@ -261,9 +281,15 @@ impl<'a, H: Host> Batch<'a, H> {
             self.bind(alias, &id)?;
         }
         let translation = point(origin.map(|x| x * self.scale))?;
-        placed(mesh.local(), translation)?;
+        let local = match (&mesh, &prototype_id) {
+            (Some(mesh), None) => mesh.local(),
+            (None, Some(owner)) => self.local(owner)?,
+            _ => return fail("document", "A placement must have one definition."),
+        };
+        placed(local, translation)?;
         let object = Object {
             id,
+            prototype_id,
             name: name(label.unwrap_or_else(|| default.into()))?,
             layer: self.host.context().active_layer.clone(),
             material: None,
@@ -284,17 +310,25 @@ impl<'a, H: Host> Batch<'a, H> {
         self.host.material(name)
     }
 
-    fn measure(&mut self, object: &Object) -> Result<Measurement> {
-        let id = &object.id;
-        let local = if let Some(record) = self.creation(id) {
-            record.mesh.local()
-        } else if let Some(value) = self.measurements.get(id) {
-            value.clone()
-        } else {
-            let value = self.host.local_measurement(id)?;
-            self.measurements.insert(id.clone(), value.clone());
+    fn local(&mut self, owner: &str) -> Result<Measurement> {
+        if let Some(value) = self.measurements.get(owner) {
+            return Ok(value.clone());
+        }
+        let value = if let Some(mesh) = self.creation(owner).and_then(|c| c.mesh.as_ref()) {
+            let value = mesh.local();
+            if mesh.source().is_none() {
+                return Ok(value);
+            }
             value
+        } else {
+            self.host.local_measurement(owner)?
         };
+        self.measurements.insert(owner.to_owned(), value.clone());
+        Ok(value)
+    }
+
+    fn measure(&mut self, object: &Object) -> Result<Measurement> {
+        let local = self.local(object.prototype_id.as_ref().unwrap_or(&object.id))?;
         placed(local, object.translation.unwrap_or_default())
     }
 
@@ -314,7 +348,8 @@ impl<'a, H: Host> Batch<'a, H> {
 
     fn locate(&mut self, target: Target) -> Result<super::analysis::Located> {
         let object = self.read(target)?;
-        let created = self.creation(&object.id).map(|c| c.mesh.clone());
+        let owner = object.prototype_id.as_ref().unwrap_or(&object.id);
+        let created = self.creation(owner).and_then(|c| c.mesh.clone());
         self.analysis.locate(self.host, object, created)
     }
 
@@ -330,8 +365,9 @@ impl<'a, H: Host> Batch<'a, H> {
                 alias,
                 name,
                 origin,
-                Mesh::rectangle(x * scale, y * scale)?,
+                Some(Mesh::rectangle(x * scale, y * scale)?),
                 "Rectangle",
+                None,
             ),
             Step::Box {
                 alias,
@@ -340,7 +376,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 size: [x, y, z],
             } => {
                 let mesh = Mesh::cuboid(x * scale, y * scale, z * scale)?;
-                self.create(alias, name, origin, mesh, "Box")
+                self.create(alias, name, origin, Some(mesh), "Box", None)
             }
             Step::Cylinder {
                 alias,
@@ -355,7 +391,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 }
                 let mesh = Mesh::cylinder(radius * scale, height * scale, segments)?;
                 self.segments_left -= segments;
-                self.create(alias, name, origin, mesh, "Cylinder")
+                self.create(alias, name, origin, Some(mesh), "Cylinder", None)
             }
             Step::Extrude { target, height } => {
                 let id = self.id(target)?;
@@ -370,15 +406,58 @@ impl<'a, H: Host> Batch<'a, H> {
                             "Extrude a rectangle created earlier in this recipe.",
                         )
                     })?;
-                record.mesh.extrude(height * scale)?;
+                if record.object.prototype_id.is_some() {
+                    return fail(
+                        "shared_geometry",
+                        "Extrude the primitive before make_component.",
+                    );
+                }
+                let mesh = record
+                    .mesh
+                    .as_mut()
+                    .ok_or_else(|| Failure::new("document", "Missing primitive."))?;
+                mesh.extrude(height * scale)?;
                 self.analysis.invalidate(&id);
-                placed(
-                    record.mesh.local(),
-                    record.object.translation.unwrap_or_default(),
-                )?;
+                placed(mesh.local(), record.object.translation.unwrap_or_default())?;
                 Ok(Outcome::Object {
                     object: record.object.clone(),
                 })
+            }
+            Step::MakeComponent { target } => {
+                let id = self.id(target)?;
+                let record = self
+                    .patch
+                    .created
+                    .iter_mut()
+                    .find(|c| c.object.id == id)
+                    .ok_or_else(|| {
+                        Failure::new(
+                            "not_primitive",
+                            "Make a component from a primitive created earlier in this recipe.",
+                        )
+                    })?;
+                if record.object.prototype_id.is_some() {
+                    return fail(
+                        "already_component",
+                        "This placement is already a component.",
+                    );
+                }
+                record.object.prototype_id = Some(id);
+                Ok(Outcome::Object {
+                    object: record.object.clone(),
+                })
+            }
+            Step::Instance {
+                target,
+                alias,
+                name,
+                origin,
+            } => {
+                let item = self.component(target)?;
+                if !item.editable {
+                    return fail("locked", "The source component or its layer is protected.");
+                }
+                self.create(alias, name, origin, None, &item.name, item.prototype_id)
             }
             Step::Translate { target, delta } => {
                 let before = self.writable(target)?;

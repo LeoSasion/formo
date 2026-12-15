@@ -168,6 +168,21 @@ pub enum Step {
         target: Target,
         height: f64,
     },
+    /// Promote a primitive created in this recipe to a reusable definition.
+    /// Finish geometry edits before sharing. The placement keeps its ID.
+    MakeComponent {
+        target: Target,
+    },
+    /// Place a component at an absolute origin. Share local geometry only.
+    /// Each placement has its own name, active layer and optional paint.
+    Instance {
+        target: Target,
+        #[serde(rename = "as", default)]
+        alias: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+        origin: [f64; 3],
+    },
     /// Update a translation-only placement. Never edit a shared prototype.
     Translate {
         target: Target,
@@ -287,6 +302,9 @@ impl Step {
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectFilter {
+    /// Match the definition of this component, including its first placement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instances_of: Option<Target>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -300,6 +318,10 @@ pub struct ObjectFilter {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Object {
     pub id: String,
+    /// ID of the first supported top-level placement sharing this definition.
+    /// Omitted for independent groups. Address an individual placement by id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prototype_id: Option<String>,
     pub name: String,
     pub layer: Option<String>,
     pub material: Option<String>,

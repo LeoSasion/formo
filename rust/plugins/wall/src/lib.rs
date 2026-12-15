@@ -92,4 +92,47 @@ impl Command for InspectNamed {
     }
 }
 
-formo_plugin_api::export_plugin!("formo.example", Wall, InspectNamed);
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Placements {
+    /// ID of any supported placement of the component, never an implicit selection.
+    pub source_id: String,
+    #[schemars(length(min = 1, max = 256))]
+    pub origins_mm: Vec<[f64; 3]>,
+}
+
+pub struct PlaceInstances;
+
+impl Command for PlaceInstances {
+    type Arguments = Placements;
+    const NAME: &'static str = "place_instances";
+    const DESCRIPTION: &'static str =
+        "Place an existing component at the given millimetre origins in one transaction.";
+    const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
+    const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
+
+    fn plan(args: Placements) -> Result<Recipe, Failure> {
+        if !(1..=256).contains(&args.origins_mm.len()) || args.source_id.len() > 256 {
+            return Err(Failure::new(
+                "limit",
+                "Use one source ID and 1 to 256 origins.",
+            ));
+        }
+        let target = Target::Id { id: args.source_id };
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: args
+                .origins_mm
+                .into_iter()
+                .map(|origin| Step::Instance {
+                    target: target.clone(),
+                    name: None,
+                    alias: None,
+                    origin,
+                })
+                .collect(),
+        })
+    }
+}
+
+formo_plugin_api::export_plugin!("formo.example", Wall, InspectNamed, PlaceInstances);

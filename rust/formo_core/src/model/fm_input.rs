@@ -61,6 +61,7 @@ struct Reference {
 #[derive(Deserialize)]
 struct Group {
     uid: String,
+    component: bool,
     name: String,
     xform: [f64; 16],
     material: Option<Reference>,
@@ -110,8 +111,13 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     let (text, blocks) = mesh_blocks(bytes).map_err(|_| unsupported())?;
     let File { scene } = serde_json::from_slice(&text).map_err(|_| unsupported())?;
     if !identity(&scene.ifc_namespace)
-        || scene.groups.len() != blocks.len()
+        || scene.groups.len() < blocks.len()
         || scene.protos.len() != blocks.len()
+        || scene
+            .protos
+            .iter()
+            .enumerate()
+            .any(|(i, proto)| proto.block != i)
     {
         return Err(unsupported());
     }
@@ -129,18 +135,9 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         });
     }
     let mut objects = Vec::with_capacity(scene.groups.len());
-    for (index, ((group, proto), block)) in scene
-        .groups
-        .into_iter()
-        .zip(scene.protos)
-        .zip(blocks)
-        .enumerate()
-    {
-        if !identity(&group.uid)
-            || group.uid == scene.ifc_namespace
-            || group.proto != index
-            || proto.block != index
-        {
+    let mut owners = Vec::with_capacity(blocks.len());
+    for group in scene.groups {
+        if !identity(&group.uid) || group.uid == scene.ifc_namespace {
             return Err(unsupported());
         }
         let material = group.material.map(|r| r.mat);
@@ -149,11 +146,29 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         }
         let x = group.xform;
         let translation = geometry::point([x[12], x[13], x[14]])?;
-        let mesh = primitive(&block, group.ext)?;
-        geometry::placed(mesh.local(), translation)?;
+        // A first use must declare the next definition. Subsequent uses
+        // may only refer to a component already validated in this file.
+        let (mesh, prototype_id) = if group.proto == owners.len() {
+            let block = blocks.get(group.proto).ok_or_else(unsupported)?;
+            let mesh = primitive(block, group.ext)?;
+            let local = mesh.local();
+            let id = group.component.then(|| group.uid.clone());
+            owners.push(id.clone().map(|uid| (uid, local.clone())));
+            geometry::placed(local, translation)?;
+            (Some(mesh), id)
+        } else {
+            let (owner, local) = owners
+                .get(group.proto)
+                .and_then(Option::as_ref)
+                .filter(|_| group.component)
+                .ok_or_else(unsupported)?;
+            geometry::placed(local.clone(), translation)?;
+            (None, Some(owner.clone()))
+        };
         objects.push(Creation {
             object: Object {
                 id: group.uid,
+                prototype_id,
                 name: name(group.name)?,
                 layer: None,
                 material,
@@ -162,6 +177,9 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
             },
             mesh,
         });
+    }
+    if owners.len() != blocks.len() {
+        return Err(unsupported());
     }
     Ok(Loaded {
         namespace: scene.ifc_namespace,

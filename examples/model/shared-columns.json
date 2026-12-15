@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    { "op": "cylinder", "as": "a", "name": "柱 A", "radius": 200, "height": 3000, "segments": 96 },
+    { "op": "make_component", "target": { "ref": "a" } },
+    { "op": "instance", "target": { "ref": "a" }, "as": "b", "name": "柱 B", "origin": [4000, 0, 0] },
+    { "op": "instance", "target": { "ref": "b" }, "as": "c", "name": "柱 C", "origin": [0, 0, 3000] },
+    { "op": "define_material", "name": "砖红", "rgb": [188, 73, 52] },
+    { "op": "paint", "target": { "ref": "b" }, "material": "砖红" },
+    { "op": "find_objects", "filter": { "instances_of": { "ref": "c" } } },
+    { "op": "measure", "target": { "ref": "c" } }
+  ]
+}
