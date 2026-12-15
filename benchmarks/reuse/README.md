@@ -140,3 +140,14 @@ python -B benchmarks/reuse/live_cases.py --label large2 --adapter "$lab/large2/s
 ```
 
 对 live0 与 live1、live0 与 large1、large1 与 large2、large2 与 large3 分别重复两边。按[现有目录](../results/reuse)将每轮数据各自保存，依次在根目录、`large-scope`、`large1-large2`、`large2-large3`。每轮重新测基准。切换扩展后在新进程确认模块路径。给 `fm.py`、`read_cases.py` 或 `live_cases.py` 加 `--verify-only` 可先核对输出。汇总时不使用 Python 的 `-O` 选项，以保留断言。
+
+## 共享组件
+
+从 `345b5b44` 的接口构建与解包同版 CLI、示例插件和 Python 扩展，使用本目录随附的测量驱动。示例程序[measure_instances.rs](../../rust/formo_cli/examples/measure_instances.rs)与后续提交中的 `instances.py` 需一并放在对应位置。沿用上面的路径设置，运行以下命令。原始对照核对了 5,000 个摆放和一个原型。五入口各自使用新会话，不连接已有编辑器。
+
+```powershell
+New-Item -ItemType Directory -Path "$out/shared-1" | Out-Null
+& "$lab/model-target/release/examples/measure_instances.exe" > "$out/shared-1/native.jsonl"
+python -B benchmarks/reuse/instances.py > "$out/shared-1/agents.jsonl"
+python -B benchmarks/reuse/summary.py $out --only index shared
+```

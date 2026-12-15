@@ -239,11 +239,10 @@ def exercise(name, call, guest=False, report_child=None):
         report(report_child, "native", name)
 
 
-def main():
+def routes(exercise):
     from scripts import workbench_model_api
     from scripts.formo_workbench import Document
-    sample("cli.cold", lambda _: cold(False), normalize)
-    sample("cli.wasm.cold", lambda _: cold(True), normalize)
+
     for rpc in (False, True):
         with pipe(rpc) as (call, proc):
             exercise("mcp" if rpc else "stdio", call, rpc, proc)
@@ -258,6 +257,12 @@ def main():
         with pipe(True, env) as (remote, proc):
             exercise("bound", remote, True, proc)
         report(backend, "server", "bound")
+
+
+def main():
+    sample("cli.cold", lambda _: cold(False), normalize)
+    sample("cli.wasm.cold", lambda _: cold(True), normalize)
+    routes(exercise)
 
 
 if __name__ == "__main__":

@@ -248,6 +248,27 @@ def api(folder):
     print("FORMO cross-entry checks passed")
 
 
+def shared(folder, dest):
+    folder = folder / "shared-1"
+    agents = read(folder / "agents.jsonl")
+    native = read(folder / "native.jsonl")
+    assert len(agents) == 27 and len(native) == 7
+    for row in (*agents.values(), *native.values()):
+        assert fastest(row)[2] == 9 and "error" not in row["values"]
+    for op in ("create", "inspect", "move", "place", "abort"):
+        expected = agents[f"stdio.{op}"]["values"]
+        for entry in ("live", "http", "mcp", "bound"):
+            assert agents[f"{entry}.{op}"]["values"] == expected, (entry, op)
+    for entry in ("mcp", "bound"):
+        assert agents[f"{entry}.guest"]["values"] == agents["stdio.place"]["values"]
+    assert agents["stdio.abort"]["values"] == {"step": 33, "intact": True}
+    created = native["shared.create"]["values"]
+    assert created == native["shared.encode"]["values"]
+    assert created["prototypes"] == 1 and created["placements"] == 5000 and created["faces"] == 770
+    assert native["shared.reopen"]["values"] == {"exact": True, "bytes": created["bytes"]}
+    print("Shared definitions and placements verified")
+
+
 def optimization(folder, dest):
     """Verify the raw evidence and compute a matched comparison for each round."""
     rows = []
@@ -318,12 +339,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)
