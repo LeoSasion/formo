@@ -226,6 +226,32 @@ class _PlanEdges(list):
             self._graph = None      # built again at the next question
 
 
+def _outer_rows(item):
+    # A row can be a proxy for its point. Keep the points alive until the
+    # comparison ends, and read both endpoints before calling either reader.
+    if hasattr(item, "vertices"):
+        pts = item.vertices
+        return (pts, tuple(p.toTuple() for p in pts)) if pts else None
+    a, b = item.a, item.b
+    try:
+        return (a, b), (a.toTuple(), b.toTuple())
+    except StopIteration as exc:
+        # Match a reader raising StopIteration inside the original generator.
+        raise RuntimeError("generator raised StopIteration") from exc
+
+
+def _coordinate_bounds(rows):
+    # Preserve the winning objects, including repeated references to a NaN.
+    xs, ys, zs = zip(*rows)
+    return (min(xs), min(ys), min(zs), max(xs), max(ys), max(zs))
+
+
+def _item_box(item):
+    # A piece inserted after the initial batch needs its public Python tuple.
+    outer = _outer_rows(item)
+    return _coordinate_bounds(outer[1]) if outer is not None else (0.0,) * 6
+
+
 class _Nearby:
     """A plan-local cache of object bounds. Keep only items whose boxes
     reach the search window, in their current order. The margin is much
@@ -233,16 +259,10 @@ class _Nearby:
 
     def __init__(self, edges, faces) -> None:
         from core._native import native
-        items = [*edges, *faces]
-        self._index = native.PlanBoxes(items, [self._box(it) for it in items])
+        self._index = native.PlanBoxes.capture(
+            [*edges, *faces], self, _item_box, _outer_rows, _coordinate_bounds)
 
-    @staticmethod
-    def _box(item):
-        pts = item.vertices if hasattr(item, "vertices") else (item.a, item.b)
-        if not pts:
-            return (0.0,) * 6
-        xs, ys, zs = zip(*(p.toTuple() for p in pts))
-        return (min(xs), min(ys), min(zs), max(xs), max(ys), max(zs))
+    _box = staticmethod(_item_box)
 
     @staticmethod
     def _window(pts):

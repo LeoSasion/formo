@@ -4,10 +4,32 @@
 use pyo3::class::{PyTraverseError, PyVisit};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyList;
+use pyo3::types::{PyFloat, PyList, PyTuple};
 use std::collections::hash_map::{Entry, HashMap};
 
 type Bounds = [f64; 6];
+
+/// Only exact float triples are numeric input. Do not coerce a subclass or
+/// custom sequence before the host has performed its comparisons.
+fn outer_bounds(rows: &Bound<'_, PyTuple>) -> Option<Bounds> {
+    let point = |row: Bound<'_, PyAny>| -> Option<[f64; 3]> {
+        let row = row.cast_exact::<PyTuple>().ok()?;
+        if row.len() != 3 {
+            return None;
+        }
+        let mut xyz = [0.; 3];
+        for (c, value) in xyz.iter_mut().zip(row.iter()) {
+            *c = value.cast_exact::<PyFloat>().ok()?.value();
+        }
+        Some(xyz)
+    };
+    let mut points = rows.iter();
+    let mut span = [point(points.next()?)?; 2];
+    for p in points {
+        crate::include_position(&mut span, point(p)?);
+    }
+    span.as_flattened().try_into().ok()
+}
 
 fn intersects(b: &Bounds, w: &Bounds) -> bool {
     b[3] >= w[0] && b[0] <= w[3] && b[4] >= w[1] && b[1] <= w[4] && b[5] >= w[2] && b[2] <= w[5]
@@ -39,6 +61,58 @@ impl PlanBoxes {
             table,
             ordered: Vec::new(),
         })
+    }
+
+    /// Fill the index directly. Read the same outer coordinates in the same
+    /// order as the editing host. Later insertions still go through pick.
+    #[staticmethod]
+    fn capture(
+        items: Vec<Py<PyAny>>,
+        owner: &Bound<'_, PyAny>,
+        standard: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        custom: &Bound<'_, PyAny>,
+    ) -> PyResult<Py<Self>> {
+        let py = owner.py();
+        let name = pyo3::intern!(py, "_box");
+        let mut boxes = Vec::with_capacity(items.len());
+        let mut pending = Vec::new();
+        for item in &items {
+            // A descriptor or a point reader can replace the next lookup.
+            let compute = owner.getattr(name)?;
+            let other = if compute.is(standard) {
+                let outer = read.call1((item,))?;
+                if outer.is_none() {
+                    boxes.push([0.; 6]);
+                    continue;
+                }
+                let rows = outer.get_item(1)?;
+                if let Some(bounds) = outer_bounds(rows.cast::<PyTuple>()?) {
+                    boxes.push(bounds);
+                    continue;
+                }
+                custom.call1((rows,))?
+            } else {
+                compute.call1((item,))?
+            };
+            // Originally all _box calls preceded any Python scalar conversion.
+            pending.push((boxes.len(), other));
+            boxes.push([0.; 6]);
+        }
+        if pending.is_empty() {
+            return Py::new(py, Self::new(items, boxes)?);
+        }
+        // Custom bounds can own the data used by a later conversion. Keep
+        // all of them alive and let the constructor annotate its own errors.
+        let rows = PyList::new(py, boxes)?;
+        for (i, row) in pending {
+            rows.set_item(i, row)?;
+        }
+        Ok(py
+            .get_type::<Self>()
+            .call1((items, rows))?
+            .cast_into::<Self>()?
+            .unbind())
     }
 
     /// Return the occurrences in the current list, in that order. New
