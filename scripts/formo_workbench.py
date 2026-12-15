@@ -60,7 +60,7 @@ from core.history import (
 )
 from core import layers, outliner, scene_folders, select_ops
 from core.make_faces_extrude import MIN_HEIGHT, extrude_faces_to_groups
-from core.mesh import DeferredMesh, Edge, Face, Mesh, face_count
+from core.mesh import DeferredMesh, Edge, Face, Mesh, Vertex, face_count, standard_edge_reads
 from core.materials import back_is_default, effective_attrs
 from core.outliner import editing_inside_component
 from core.profile_edges import edge_normal_sign
@@ -283,9 +283,9 @@ def _plain_placement(mesh, *, calibrate, plan=None):
 class _DrawingRows(list):
     """Private reply buffer with logical offsets for group splices.
 
-    The native encoder consumes whole placements. The stdlib encoder, used
-    e.g. for a nested revision conflict, needs ordinary rows. Expand only
-    on Python access. Public Document.snapshot always returns plain lists.
+    The native encoder consumes active lines and whole placements. Nested
+    revision conflicts go through the standard encoder, which needs plain
+    rows. Expand only on Python access. Public snapshots return plain lists.
     """
     __slots__ = ("lines", "extra")
 
@@ -312,6 +312,8 @@ class _DrawingRows(list):
                 points = drawing.points()[self.lines]
                 style = styles[self.lines]
                 rows.extend({"points": row, **style, "object": owner} for row in points)
+            elif self.lines and type(entry) is _native.native.ActiveEdges:
+                rows.extend(entry.rows())
             else:
                 rows.append(entry)
         self[:] = rows
@@ -600,6 +602,7 @@ def _plain_groups():
             and all(vars(Group).get(key) is field for key, field in _GROUP_FIELDS.items()))
 
 
+_POSITION_ID = id
 _EDITABLE_EDGE = editable_edge
 _NEW_ID = uuid4
 _EDGE_SLOTS = {key: vars(Edge)[key] for key in ("hidden", "soft", "layer")}
@@ -1253,8 +1256,12 @@ class Document(GroupEditMixin):
         layer_fills = workbench_annotations.uses_layer_fills(scene)
         plain_styles = by_layer is None and not layer_fills and not edge_effects
         indexed = _wire and full and bool(scene.groups) and not placement_only and plain_styles
+        batch_edges = (_wire and full and edge_flags is not None
+                       and len(active_edges) >= 1024 and not edge_effects)
         if indexed:
             triangles, edges = _DrawingRows(False), _DrawingRows(True)
+        elif batch_edges:
+            edges = _DrawingRows(True)
         edit_mode = self.edit_preferences["mode"]
         edit_fade = self.edit_preferences["fade_strength"] / 100.0 if edit_mode == "fade" else 0.0
 
@@ -1463,7 +1470,26 @@ class Document(GroupEditMixin):
         clipped_loose = bool(cuts)
         circle_centers, chains, seeds = [], {}, {}
         restore_edges, restore_ids = [], {}
-        for edge in scene.mesh.edges if full else ():
+        # Ordinary lines need only immutable points, the first editable
+        # radial owner and the edge ID. Keep custom reads in visit order.
+        wire_edges = scene.mesh.edges if full else ()
+        packed = None
+        if (batch_edges and face_flags is not None and not clipped_loose and not unoutlined_faces
+                and wire_edges is active_edges and type(self) is Document
+                and not any({"__getattribute__", "__getattr__", "edge_ids", "restore_edge_ids"}
+                            .intersection(vars(cls)) for cls in Document.__mro__[:-1])
+                and type(self.restore_edge_ids) is dict and not self.restore_edge_ids
+                and type(self.edge_ids) is dict and len(self.edge_ids) == len(active_edges)
+                and id is _POSITION_ID and standard_edge_reads()):
+            try:
+                packed = _native.native.ActiveEdges.capture(
+                    active_edges, self.edge_ids, editable_faces, coordinates, (Edge, Vertex, Face))
+            except AttributeError:
+                # Missing slots must fail at their original position.
+                pass
+            if packed is not None:
+                edges.placement(packed, len(active_edges))
+        for edge in wire_edges if packed is None else ():
             # Fit the full chain, starting at its first visible edge in mesh order.
             if edge.curve is not None:
                 chains.setdefault(edge.curve, []).append(edge)

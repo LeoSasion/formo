@@ -49,6 +49,7 @@ mod curve_tag;
 mod fillet;
 mod orphan_edges;
 mod plan_boxes;
+mod active_edges;
 mod placement_snapshot;
 mod solid_mesh;
 mod membership;
@@ -280,6 +281,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(workbench_geometry_json::workbench_placement_points, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::placed_triangle_positions, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::placement_triangles, m)?)?;
+    m.add_class::<active_edges::ActiveEdges>()?;
     m.add_class::<placement_snapshot::PlacementSnapshot>()?;
     m.add_class::<placement_snapshot::TranslatedDrawing>()?;
     m.add_function(wrap_pyfunction!(placement_snapshot::placement_snapshot, m)?)?;

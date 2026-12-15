@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 
+use crate::active_edges::ActiveEdges;
 use crate::placement_snapshot::drawing_data;
 use crate::weld::CellHasher;
 
@@ -413,26 +414,7 @@ impl<'py> GeometryJson<'_, 'py> {
         } else if let Ok(items) = value.cast_exact::<PyList>() {
             self.array(items.iter(), depth)?;
         } else if let Ok(items) = value.cast_exact::<PyTuple>() {
-            // The editable mesh shares the same immutable position tuple in
-            // triangles, edges and outlines. All remain alive for this call.
-            let key = items.as_ptr() as u64;
-            if let Some(range) = self.points.as_ref().and_then(|cache| cache.get(&key)) {
-                self.bytes
-                    .extend_from_slice(&self.point_bytes[range.clone()]);
-            } else {
-                let start = self.bytes.len();
-                self.array(items.iter(), depth)?;
-                if let Some(cache) = &mut self.points {
-                    if cache.len() < CACHE_LIMIT
-                        && items.len() == 3
-                        && items.iter().all(|v| v.cast_exact::<PyFloat>().is_ok())
-                    {
-                        let offset = self.point_bytes.len();
-                        self.point_bytes.extend_from_slice(&self.bytes[start..]);
-                        cache.insert(key, offset..self.point_bytes.len());
-                    }
-                }
-            }
+            self.tuple(items, depth)?;
         } else if let Ok(fields) = value.cast_exact::<PyDict>() {
             // A script can choose non-string IDs. Let the standard encoder
             // handle their key conversion or error for a top-level table.
@@ -458,7 +440,53 @@ impl<'py> GeometryJson<'_, 'py> {
         Ok(())
     }
 
-    /// A private reply list holds ordinary dictionaries interleaved with
+    fn tuple(&mut self, items: &Bound<'py, PyTuple>, depth: usize) -> PyResult<()> {
+        // The editable mesh shares the same immutable position tuple in
+        // triangles, edges and outlines. All remain alive for this call.
+        let key = items.as_ptr() as u64;
+        if let Some(range) = self.points.as_ref().and_then(|cache| cache.get(&key)) {
+            self.bytes
+                .extend_from_slice(&self.point_bytes[range.clone()]);
+        } else {
+            let start = self.bytes.len();
+            self.array(items.iter(), depth)?;
+            if let Some(cache) = &mut self.points {
+                if cache.len() < CACHE_LIMIT
+                    && items.len() == 3
+                    && items.iter().all(|v| v.cast_exact::<PyFloat>().is_ok())
+                {
+                    let offset = self.point_bytes.len();
+                    self.point_bytes.extend_from_slice(&self.bytes[start..]);
+                    cache.insert(key, offset..self.point_bytes.len());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn active_edges(&mut self, py: Python<'py>, lines: &ActiveEdges) -> PyResult<()> {
+        for (i, line) in lines.0.iter().enumerate() {
+            if i != 0 {
+                self.bytes.push(b',');
+            }
+            self.bytes.extend_from_slice(b"{\"points\":[");
+            self.tuple(line.points[0].bind(py), 3)?;
+            self.bytes.push(b',');
+            self.tuple(line.points[1].bind(py), 3)?;
+            self.bytes.extend_from_slice(b"],\"object\":");
+            if let Some(ref id) = line.owner {
+                self.string(id.bind(py))?;
+            } else {
+                self.bytes.extend_from_slice(b"null");
+            }
+            self.bytes.extend_from_slice(b",\"id\":");
+            self.string(line.id.bind(py))?;
+            self.bytes.push(b'}');
+        }
+        Ok(())
+    }
+
+    /// The private reply list interleaves dictionaries, active lines and
     /// (drawing, owner, styles) tuples. Group offsets count expanded rows.
     fn drawing_rows(&mut self, rows: &Bound<'py, PyList>, edges: bool) -> PyResult<()> {
         let mut paint = PlacementPaint::default();
@@ -467,6 +495,12 @@ impl<'py> GeometryJson<'_, 'py> {
         for (i, value) in rows.iter().enumerate() {
             if i != 0 {
                 self.bytes.push(b',');
+            }
+            if edges {
+                if let Ok(lines) = value.cast::<ActiveEdges>() {
+                    self.active_edges(rows.py(), lines.get())?;
+                    continue;
+                }
             }
             let Some(run) = value.cast_exact::<PyTuple>().ok().filter(|v| v.len() == 3) else {
                 self.value(&value, 1)?;

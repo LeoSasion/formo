@@ -391,6 +391,7 @@ _FACE_FIELDS = vars(Face)
 _POSITION = Vertex.position
 _FACE_LOOP = Face.loop
 _FACE_HOLES = Face.hole_loops
+_EDGE_READS = {k: vars(Edge)[k] for k in ("a", "b", "v0", "v1", "faces", "soft", "hidden", "curve")}
 
 
 def standard_point_reads():
@@ -404,6 +405,15 @@ def standard_point_reads():
             and _FACE_FIELDS.get("loop") is _FACE_LOOP
             and _FACE_FIELDS.get("hole_loops") is _FACE_HOLES
             and Face.__hash__ is object.__hash__ and Face.__eq__ is object.__eq__)
+
+
+def standard_edge_reads():
+    """Batch only plain slots with the original endpoint properties."""
+    fields = vars(Edge)
+    dynamic = {"__getattr__", "__getattribute__", "__eq__", "__hash__"}
+    return (_VERTEX_FIELDS.get("position") is _POSITION
+            and not any(dynamic.intersection(d) for d in (fields, _VERTEX_FIELDS, _FACE_FIELDS))
+            and all(fields.get(k) is ref for k, ref in _EDGE_READS.items()))
 
 
 _SOLID_READS = (Face.normal, Face._newell, Face.triangulate, Face.vertices, Face.holes,
