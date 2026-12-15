@@ -1033,7 +1033,7 @@ fn qt_world_box(local: &[f32; 6], m: &[f32; 16]) -> Option<[f32; 6]> {
     Some(bounds)
 }
 
-fn include_position([lo, hi]: &mut [[f64; 3]; 2], p: [f64; 3]) {
+fn include_position<T: Copy + PartialOrd>([lo, hi]: &mut [[T; 3]; 2], p: [T; 3]) {
     for k in 0..3 {
         if p[k] < lo[k] {
             lo[k] = p[k];
@@ -1585,7 +1585,9 @@ fn export_quad_positions<'py>(
 
 /// Ordered triangles for the orientation pass. Each face owns a span of
 /// rings; each ring owns a span of consecutive corner positions.
-#[pyfunction(signature = (pos, ring_starts, face_starts, compensated_sum, hypot=None, projection=None, *, probes=true, min_area=None, offsets=false, planarity=None, normals=None))]
+/// A drawing can request [low, high] for each nonempty outer ring. Use
+/// the original order, before area filtering and without any hole points.
+#[pyfunction(signature = (pos, ring_starts, face_starts, compensated_sum, hypot=None, projection=None, *, probes=true, min_area=None, offsets=false, planarity=None, normals=None, outer_bounds=None))]
 fn triangulate_faces<'py>(
     py: Python<'py>,
     pos: PyReadonlyArray2<'_, f32>,
@@ -1599,6 +1601,7 @@ fn triangulate_faces<'py>(
     offsets: bool,
     planarity: Option<&Bound<'py, PyArray1<i8>>>,
     normals: Option<&Bound<'py, PyArray2<f32>>>,
+    outer_bounds: Option<&Bound<'py, numpy::PyArray3<f32>>>,
 ) -> PyResult<(Bound<'py, PyArray2<u32>>, Bound<'py, PyArray1<usize>>, Vec<Option<FaceProbe>>)> {
     use numpy::{PyArrayMethods, PyUntypedArrayMethods};
     use rayon::prelude::*;
@@ -1632,9 +1635,29 @@ fn triangulate_faces<'py>(
     {
         return Err(pyo3::exceptions::PyValueError::new_err("invalid face rings or projection"));
     }
+    if outer_bounds.is_some_and(|a| !a.is_c_contiguous() || !a.is_aligned()
+        || a.shape() != [face_starts.len() - 1, 2, 3]
+        || face_starts.windows(2).any(|p| ring_starts[p[0]] == ring_starts[p[0] + 1]))
+    {
+        return Err(pyo3::exceptions::PyValueError::new_err("invalid outer bounds or empty ring"));
+    }
+    let mut boxes_out = outer_bounds.map(|a| a.try_readwrite()).transpose()
+        .map_err(|_| pyo3::exceptions::PyValueError::new_err("outer bounds must be writable"))?;
+    let boxes = boxes_out.as_mut().map(|a| a.as_slice_mut()).transpose()?;
     let (triangles, counts, probes) = py.detach(|| {
         let pts: Vec<_> = pos.rows().into_iter()
             .map(|row| facegeom::V3(row[0], row[1], row[2])).collect();
+        if let Some(boxes) = boxes {
+            for (row, &r) in boxes.as_chunks_mut::<6>().0.iter_mut().zip(&face_starts) {
+                let outer = &pts[ring_starts[r]..ring_starts[r + 1]];
+                let facegeom::V3(x, y, z) = outer[0];
+                let mut extent = [[x, y, z]; 2];
+                for &facegeom::V3(x, y, z) in &outer[1..] {
+                    include_position(&mut extent, [x, y, z]);
+                }
+                row.copy_from_slice(extent.as_flattened());
+            }
+        }
         if let Some(flags) = flags {
             for (flag, face) in flags.iter_mut().zip(face_starts.windows(2)) {
                 let corners = &pts[ring_starts[face[0]]..ring_starts[face[1]]];

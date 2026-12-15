@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from json.encoder import encode_basestring_ascii
 from pathlib import Path
 from time import monotonic
-from types import SimpleNamespace
+from types import BuiltinFunctionType, SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 from uuid import uuid4
 from zipfile import BadZipFile
@@ -77,7 +77,7 @@ from core.triangulate import plane_axes
 from formats import DOCUMENT_SUFFIX, DOCUMENT_SUFFIXES, gltf, igz
 from formats.meshexport import export_triangles
 from formats.meshexport import _MIN_TRI_AREA, triangles_by_face
-from core.orient import _face_shape, triangulate_face_indices
+from core.orient import _TRIANGULATE, _face_shape, triangulate_face_indices
 from scripts import workbench_annotations, workbench_components, workbench_materials
 from scripts import workbench_appearance, workbench_imports
 from scripts import workbench_bim
@@ -175,6 +175,7 @@ def bounds(points):
 
 _VECTOR_PLANE = (QVector3D.crossProduct, QVector3D.__sub__, QVector3D.__mul__)
 _QT_HYPOT = _native.qt_hypot
+_BOUNDS = bounds
 
 
 def _edit_calibration(faces, flags):
@@ -194,13 +195,15 @@ def _edit_calibration(faces, flags):
     return False
 
 
-def _placement_indices(shapes, *, calibrate, planarity=None, projection_cache=None):
+def _placement_indices(shapes, *, calibrate, planarity=None, projection_cache=None,
+                       outer_bounds=None):
     """Ordered export triangles after applying the mesh exporter's area threshold."""
     import numpy as np
 
     _, indices, offsets, _ = triangulate_face_indices(
         shapes, calibrate=calibrate, min_area=_MIN_TRI_AREA, offsets=True, planarity=planarity,
-        projection_cache=projection_cache)
+        projection_cache=projection_cache,
+        **({"outer_bounds": outer_bounds} if outer_bounds is not None else {}))
     # Native usize offsets index a live array and fit in Py_ssize_t.
     return indices, offsets.view(np.intp)
 
@@ -212,14 +215,24 @@ def placement_triangles(faces, *, calibrate=True, nonplanar=None):
 
 
 def _triangles_from_shapes(shapes, *, calibrate, nonplanar, projection_cache=None,
-                           coordinates=False):
+                           coordinates=False, face_bounds=None):
     import numpy as np
 
     if not shapes:
         return {}
     flags = np.empty(len(shapes), dtype=np.int8) if nonplanar is not None else None
+    boxes = (np.empty((len(shapes), 2, 3), dtype=np.float32)
+             if face_bounds is not None else None)
+    if boxes is not None and (
+            _placement_indices is not _PLACEMENT_INDICES
+            or triangulate_face_indices is not _TRIANGULATE
+            or type(_native.native.triangulate_faces) is not BuiltinFunctionType):
+        boxes = None
     indices, ends = _placement_indices(shapes, calibrate=calibrate, planarity=flags,
-                                       projection_cache=projection_cache)
+                                       projection_cache=projection_cache,
+                                       **({"outer_bounds": boxes} if boxes is not None else {}))
+    if boxes is not None:
+        face_bounds.update(zip(shapes, boxes.tolist(), strict=True))
     if flags is not None and not (flags == 1).all():
         for face, flag in zip(shapes, flags.tolist(), strict=True):
             if flag < 0:
@@ -229,6 +242,10 @@ def _triangles_from_shapes(shapes, *, calibrate, nonplanar, projection_cache=Non
             if not flag:
                 nonplanar.add(face)
     return triangles_by_face(shapes, indices, ends, coordinates=coordinates)
+
+
+_TRIANGLE_ROWS = _triangles_from_shapes
+_PLACEMENT_INDICES = _placement_indices
 
 
 def _prepare_placement_mesh(mesh):
@@ -687,6 +704,22 @@ def _active_edge_flags(scene, edges, ids):
             return None
         rows.append((name or "", False, edge.soft or edge.hidden))
     return _mesh_flags(scene, edges, rows, inherited)
+
+
+def _plain_snapshot_tables(doc):
+    fields = {"__getattribute__", "__getattr__", "__setattr__",
+              "face_ids", "edge_ids", "restore_edge_ids"}
+    return type(doc) is Document and not any(
+        fields.intersection(vars(cls)) for cls in Document.__mro__[:-1])
+
+
+def _can_bound_faces(doc, shapes):
+    # A custom ID lookup can replace a point reader between two faces.
+    # Its double-precision values must not be rounded via the draw buffer.
+    return (len(shapes) >= 512 and _plain_snapshot_tables(doc)
+            and type(doc.face_ids) is dict and all(type(f) is Face for f in doc.face_ids)
+            and standard_edge_reads() and id is _POSITION_ID and bounds is _BOUNDS
+            and _triangles_from_shapes is _TRIANGLE_ROWS)
 
 
 class WorkbenchHistory(History):
@@ -1439,9 +1472,14 @@ class Document(GroupEditMixin):
         # points for live readers and for dot products on other builds.
         captured = (face_flags is not None and _native.qt_hypot is _QT_HYPOT
                     and _native.qt_hypot(calibrate=False) is not None)
+        # Ordinary QVector3D positions are already float32. For the private
+        # reply, reuse the outer rings that triangulation has just packed.
+        face_bounds = ({} if _wire and face_flags is not None and _can_bound_faces(self, loose_shapes)
+                       else None)
         loose_triangles = _triangles_from_shapes(
             loose_shapes, calibrate=_edit_calibration(loose_faces, face_flags), nonplanar=nonplanar,
-            projection_cache=self._loose_projection, coordinates=captured)
+            projection_cache=self._loose_projection, coordinates=captured,
+            **({"face_bounds": face_bounds} if face_bounds is not None else {}))
         for i, face in enumerate(loose_faces, 1):
             if face.interior:
                 continue
@@ -1456,7 +1494,8 @@ class Document(GroupEditMixin):
                             "material": face.attrs.get("mat"),
                             **({"texture_sides": texture_sides}
                                if any(texture_sides := workbench_texture_position.sides(face)) else {}),
-                            "bounds": bounds(outer), **state})
+                            "bounds": (face_bounds[face] if face_bounds and tris is not None
+                                       and bounds is _BOUNDS else bounds(outer)), **state})
             if tris is None:
                 continue
             add_face(face, ident if state["editable"] else None, active_paint, tris=tris,
@@ -1475,9 +1514,7 @@ class Document(GroupEditMixin):
         wire_edges = scene.mesh.edges if full else ()
         packed = None
         if (batch_edges and face_flags is not None and not clipped_loose and not unoutlined_faces
-                and wire_edges is active_edges and type(self) is Document
-                and not any({"__getattribute__", "__getattr__", "edge_ids", "restore_edge_ids"}
-                            .intersection(vars(cls)) for cls in Document.__mro__[:-1])
+                and wire_edges is active_edges and _plain_snapshot_tables(self)
                 and type(self.restore_edge_ids) is dict and not self.restore_edge_ids
                 and type(self.edge_ids) is dict and len(self.edge_ids) == len(active_edges)
                 and id is _POSITION_ID and standard_edge_reads()):

@@ -116,13 +116,15 @@ def _face_shape(face, outer=None) -> tuple:
 
 def triangulate_face_indices(shapes, *, probes=False, calibrate=True, min_area=None, offsets=False,
                              planarity=None, normal_cache=None, projection_cache=None,
-                             corner_rows=None):
+                             corner_rows=None, outer_bounds=None):
     """Return coordinates, ordered indices, counts and optional probes.
 
     Drawing callers request a minimum area and cumulative offsets (including
     zero) instead of counts. Editing keeps thin triangles for face ownership.
     An optional int8 output per face classifies its outline as planar (1),
     nonplanar (0), or requiring a Qt plane test before calibration (-1).
+    An optional float32 array shaped (faces, 2, 3) receives the low and
+    high coordinates of each nonempty outer ring in original point order.
     Exporters can pass the packed corners and ring offsets of this exact
     face order, and retain the projection normals for shading.
     With calibrate=None, a workbench edit may trigger calibration only
@@ -175,12 +177,17 @@ def triangulate_face_indices(shapes, *, probes=False, calibrate=True, min_area=N
         projection = _project_faces(shapes, normal_cache) if hypot is None else None
     indices, counts, probes = native.triangulate_faces(
         coords, ring_starts, face_starts, sys.version_info >= (3, 12), hypot, projection,
-        probes=probes, min_area=min_area, offsets=offsets, planarity=planarity, normals=normals)
+        probes=probes, min_area=min_area, offsets=offsets, planarity=planarity, normals=normals,
+        **({"outer_bounds": outer_bounds} if outer_bounds is not None else {}))
     if normals is not None:
         for face, xyz in zip(shapes, normals.tolist(), strict=True):
             if face not in normal_cache:
                 normal_cache[face] = QVector3D(*xyz)
     return coords, indices, counts, probes
+
+
+# Capture the original before a plugin can wrap it for an older signature.
+_TRIANGULATE = triangulate_face_indices
 
 
 def _project_faces(faces, normal_cache=None):
