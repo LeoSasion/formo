@@ -123,6 +123,19 @@ def drawing_plan(mesh, *, simple_rings=False) -> Plan | None:
     return plan_of(mesh)
 
 
+def placement_snapshot(plan, hypot, min_area):
+    """Reuse the exact positions and triangles behind the workbench reply."""
+    # Keep geometry only. The binding compares every input array, including
+    # the sign of zero, before it reuses the immutable snapshot.
+    previous = plan.extra.get("workbench_drawing")
+    drawing = _native.native.placement_snapshot(
+        plan.pos, plan.edges, plan.corners, plan.ring_sizes, plan.ring_counts,
+        hypot, min_area, previous)
+    if drawing is not None and previous is not drawing:
+        plan.extra["workbench_drawing"] = drawing
+    return drawing
+
+
 def drawing_source(mesh):
     """A deferred mesh's exact drawable topology and face attribute rows."""
     topology = drawing_plan(mesh)

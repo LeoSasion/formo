@@ -24,14 +24,28 @@ _MAX_FLOAT32 = 3.4028234663852886e38
 _BATCH_SIZE = 4096
 
 
-def _sources(scene, group_visible=None):
-    """Run of loose faces or a placement, in render order."""
+def _sources(scene, group_visible=None, *, local=None):
+    """Run of loose faces or a placement, in render order.
+
+    With no root matrices render_faces exposes every local mesh separately.
+    A preflight can choose that walk without building the deferred groups.
+    """
     if not hasattr(scene, "render_faces"):
         yield (scene.mesh.faces if hasattr(scene, "mesh") else scene.faces), None
         return
     groups = getattr(scene, "groups", [])
-    if not any(getattr(g, "xform", None) is not None for g in groups):
-        yield scene.render_faces(), None
+    if local is None:
+        if not any(getattr(g, "xform", None) is not None for g in groups):
+            yield scene.render_faces(), None
+            return
+    elif local:
+        from core.mesh import DeferredMesh
+        yield (f for f in scene.loose_mesh.faces if scene.entity_visible(f)), None
+        for g, _ in scene.placements():
+            if type(g.mesh) is DeferredMesh:
+                yield None, g
+            else:
+                yield g.mesh.faces, None
         return
     yield (f for f in scene.loose_mesh.faces if scene.entity_visible(f)), None
     if group_visible is None:
@@ -61,7 +75,7 @@ def _faces(scene):
         yield from faces if group is None else world_mesh(group).faces
 
 
-def _placed_runs(scene, hypot, min_area):
+def _placed_runs(scene, hypot, min_area, drawings, local):
     import sys
     from core import mesh
     from core._native import native
@@ -82,7 +96,7 @@ def _placed_runs(scene, hypot, min_area):
         return xyz[indices]
 
     group_visible = None if scene._edit_stack else scene._visible_mesh_layer()
-    for faces, g in _sources(scene, group_visible):
+    for faces, g in _sources(scene, group_visible, local=local):
         if g is not None and g.xform is not None:
             part = templates.get(g.mesh)
             if part is None:
@@ -97,6 +111,8 @@ def _placed_runs(scene, hypot, min_area):
             batch = None
         if g is None:
             yield False, faces
+        elif type(g.mesh) is mesh.DeferredMesh:
+            yield native.PlacementSnapshot, drawings[g.mesh]
         else:
             packed = (bulk_export_triangles(g, hypot, min_area, bulk)
                       if g.xform is not None else None)
@@ -108,35 +124,68 @@ def _placed_runs(scene, hypot, min_area):
         yield True, finish()
 
 
-def _stable_placements(scene):
-    """Could a later placement call back into a pending source?
+def _placement_order(scene, hypot, min_area, drawings):
+    """True for a nested local walk, False for roots, None for a live read.
 
-    A plugin matrix, container or coordinate can edit even an unrelated
-    earlier face. Keep the original 4096-face blocks for those scenes.
-    Check types before touching containers, even on a hidden component.
+    A later plugin can edit an earlier face while it is pending. Keep
+    the original 4096-face blocks in that case. Check types before
+    touching containers, even on a hidden component.
     """
     from PySide6.QtGui import QMatrix4x4
     from core.group import Group
-    from core.mesh import Mesh, plain_mesh_rows
+    from core.mesh import DeferredMesh, Mesh, plain_mesh_rows
 
     groups = scene.groups
-    if type(groups) is not list or any(type(g) is not Group for g in groups):
-        return False
-    if not any(g.xform is not None for g in groups):
-        return True
+    if type(groups) is not list:
+        return None
+    placed = False
+    for g in groups:
+        if type(g) is not Group:
+            return None
+        if g.xform is not None:
+            placed = True
+    if not placed and ("render_faces" in vars(scene) or "placements" in vars(scene)
+                       or not any(type(g.mesh) is DeferredMesh for g in groups)):
+        return None
     loose = scene.loose_mesh
     if type(loose) is not Mesh:
-        return False
+        return None
     sources = {loose}
-    for g in groups:
-        if (type(g.children) is not list or g.children or type(g.mesh) is not Mesh
-                or type(g.hidden) is not bool or type(g.billboard) is not bool
-                or (g.layer is not None and type(g.layer) is not str)):
-            return False
-        if g.xform is not None and (type(g.xform) is not QMatrix4x4 or g.xform.__dict__):
-            return False
-        sources.add(g.mesh)
-    return all(plain_mesh_rows(m, placement=True) for m in sources)
+    drawing_for = None
+    branches = set()
+    pending = [groups]
+    while pending:
+        for g in pending.pop():
+            if (type(g) is not Group or type(g.children) is not list
+                    or type(g.hidden) is not bool or type(g.billboard) is not bool
+                    or (g.layer is not None and type(g.layer) is not str)):
+                return None
+            if g.hidden or g.billboard:
+                continue
+            if g.children:
+                if placed or id(g.children) in branches:
+                    return None
+                branches.add(id(g.children))
+                pending.append(g.children)
+            if g.xform is not None and (type(g.xform) is not QMatrix4x4 or g.xform.__dict__):
+                return None
+            if type(g.mesh) is Mesh:
+                sources.add(g.mesh)
+            elif type(g.mesh) is DeferredMesh and g.xform is None:
+                if g.mesh not in drawings:
+                    if drawing_for is None:
+                        from formats.igz import _drawing_check
+                        drawing_for = _drawing_check(hypot, min_area)
+                    drawing = drawing_for(g.mesh)
+                    if drawing is not None:
+                        drawings[g.mesh] = drawing
+                    elif scene.entity_visible(g):
+                        return None
+            elif scene.entity_visible(g):
+                return None
+    if not all(plain_mesh_rows(m, placement=True) for m in sources):
+        return None
+    return not placed and bool(branches or scene._edit_stack)
 
 
 def _triangle_batches(scene, hypot):
@@ -145,17 +194,25 @@ def _triangle_batches(scene, hypot):
     from .meshexport import _MIN_TRI_AREA, export_triangle_batches
 
     from core.scene import default_visibility
+    from core._native import native
 
     # A later visibility callback can still edit an earlier loose face
     # while it is pending in a 4096-face block.
-    if hypot is None or not default_visibility(scene) or not _stable_placements(scene):
+    drawings = {}
+    local = None
+    if hypot is not None and default_visibility(scene):
+        local = _placement_order(scene, hypot, _MIN_TRI_AREA, drawings)
+    if local is None:
         yield from export_triangle_batches(_faces(scene))
         return
     # Keep small adjacent meshes together. A packed instance must not move
     # ahead of the loose or ordinary faces that preceded it.
-    for packed, parts in groupby(_placed_runs(scene, hypot, _MIN_TRI_AREA), itemgetter(0)):
+    runs = _placed_runs(scene, hypot, _MIN_TRI_AREA, drawings, local)
+    for packed, parts in groupby(runs, itemgetter(0)):
         rows = map(itemgetter(1), parts)
-        if packed:
+        if packed is native.PlacementSnapshot:
+            yield native.PlacementSnapshot.triangle_positions(list(rows))
+        elif packed:
             yield from rows
         else:
             yield from export_triangle_batches(chain.from_iterable(rows))

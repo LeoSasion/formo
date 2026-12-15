@@ -2700,6 +2700,95 @@ def _document_geometry_arrays(meta, geom: dict) -> dict:
     return _geometry_arrays(meta, blob)
 
 
+class _PlannedPlacement:
+    """The identical plan-to-mesh walk for closed JSON and binary groups."""
+
+    __slots__ = ("source", "fallback")
+
+    def __init__(self, source, fallback=None):
+        # The binary callback originally captured the array references at
+        # load time. Keep them even if the source dict later changes.
+        self.source = source if fallback is None else source.copy()
+        self.fallback = fallback
+
+    def __call__(self, mesh, plan):
+        source = self.source
+        if self.fallback is not None:
+            import numpy as np
+            from core import mesh as _mesh_mod
+
+            # Rust and NumPy may quantize points outside this range differently.
+            if np.abs(source["pos"]).max() >= 2**63 / _mesh_mod._KEY_SCALE:
+                self.fallback(mesh)
+                return
+        _build_planned_geometry(mesh, source["meta"], plan, source["face_attr"])
+        mesh._chunk_dirty = True
+        # The bulk builder mutates once for each nonempty entity array.
+        mesh._mut_serial += (1 if self.fallback is None and source["sequential"] else
+                             bool(len(source["edges"])) + bool(len(source["counts"])))
+
+
+def _drawing_check(hypot, min_area):
+    """Preflight a deferred read without invoking the builder's callbacks."""
+    from numpy import ndarray
+    from core import _native, lazy_mesh, mesh as _mesh_mod
+
+    limit = float(lazy_mesh._weld_limit(_mesh_mod._KEY_SCALE))
+    snapshot_type = _native.native.PlacementSnapshot
+
+    def drawing_for(mesh):
+        data = mesh.__dict__
+        builder = data.get("_deferred_build_from_plan")
+        plan = data.get("_deferred_plan")
+        if (type(builder) is not _PlannedPlacement or type(plan) is not lazy_mesh.Plan
+                or type(plan.extra) is not dict):
+            return None
+        drawing = plan.extra.get("workbench_drawing")
+        if type(drawing) is not snapshot_type:
+            return None
+        # Even an empty custom list can change another group on extend.
+        for name in ("vertices", "edges", "faces"):
+            items = data.get(name)
+            if type(items) is not list or items:
+                return None
+        if (type(data.get("_registry")) is not dict or data["_registry"]
+                or type(data.get("_mut_serial")) is not int):
+            return None
+        src = builder.source
+        if type(src) is not dict:
+            return None
+        meta = src.get("meta")
+        if type(meta) is not dict:
+            return None
+        for key in meta:
+            if type(key) is not str:
+                return None
+            if key == "face_attrs" or key == "edge_materials":
+                items = meta[key]
+                if items is not None and (type(items) is not list or items):
+                    return None
+        binary = builder.fallback is not None
+        if binary:
+            pos = src.get("pos")
+            if type(pos) is not ndarray or not pos.size:
+                return None
+            extent = _native.native.drawing_extent(src, False)
+            if extent is None or extent >= limit:
+                return None
+        elif type(src.get("sequential")) is not bool:
+            return None
+        if binary or not src["sequential"]:
+            for name in ("edges", "counts"):
+                array = src.get(name)
+                if type(array) is not ndarray or array.ndim == 0:
+                    return None
+        if drawing.fits_mesh(plan.__dict__, src.get("face_attr"), hypot, min_area, limit):
+            return drawing
+        return None
+
+    return drawing_for
+
+
 def _load_geometry(mesh, meta, geom: dict) -> None:
     """Rebuild a mesh from its format-3 block — the same weld and the same
     bulk edge/face creation as the JSON path, fed from arrays."""
@@ -2755,23 +2844,13 @@ def _load_geometry(mesh, meta, geom: dict) -> None:
         _build_geometry(mesh, meta, pos, edges, flags, curves, layers,
                         rings, sizes, counts, face_attr)
 
-    def build_from_plan(mesh, plan):
-        # Out-of-range coordinates can quantize differently in the Rust
-        # preview and NumPy builder. Leave their handling to the old path.
-        if np.abs(pos).max() >= 2**63 / _mesh_mod._KEY_SCALE:
-            build(mesh)
-            return
-        _build_planned_geometry(mesh, meta, plan, face_attr)
-        mesh._chunk_dirty = True
-        mesh._mut_serial += bool(len(edges)) + bool(len(counts))
-
+    source = dict(meta=meta, pos=pos, edges=edges, flags=flags,
+                  curves=curves, layers=layers, rings=rings, sizes=sizes,
+                  counts=counts, face_attr=face_attr)
+    planned = None if has_bad_points else _PlannedPlacement(source, build)
     if not (_native.wanted()
-            and _mesh_mod.DeferredMesh.defer(
-                mesh, build, len(counts),
-                dict(meta=meta, pos=pos, edges=edges, flags=flags,
-                     curves=curves, layers=layers, rings=rings, sizes=sizes,
-                     counts=counts, face_attr=face_attr),
-                build_from_plan=None if has_bad_points else build_from_plan)):
+            and _mesh_mod.DeferredMesh.defer(mesh, build, len(counts), source,
+                                             build_from_plan=planned)):
         build(mesh)
 
 

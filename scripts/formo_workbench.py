@@ -209,22 +209,6 @@ def _triangles_from_shapes(shapes, *, calibrate, nonplanar, projection_cache=Non
     return triangles_by_face(shapes, indices, ends)
 
 
-class _PlannedPlacement:
-    """Keep the source alive until the first edit. A read never reinstalls it."""
-    __slots__ = ("source",)
-
-    def __init__(self, source):
-        self.source = source
-
-    def __call__(self, mesh, plan):
-        source = self.source
-        igz._build_planned_geometry(mesh, source["meta"], plan, source["face_attr"])
-        mesh._chunk_dirty = True
-        # The bulk builder mutates once for each nonempty entity array.
-        mesh._mut_serial += (1 if source["sequential"] else
-                             bool(len(source["edges"])) + bool(len(source["counts"])))
-
-
 def _prepare_placement_mesh(mesh):
     if type(mesh) is not DeferredMesh:
         return
@@ -246,8 +230,8 @@ def _prepare_placement_mesh(mesh):
         return
 
     builder = data.get("_deferred_build_from_plan")
-    if type(builder) is not _PlannedPlacement or builder.source is not source:
-        data["_deferred_build_from_plan"] = _PlannedPlacement(source)
+    if type(builder) is not igz._PlannedPlacement or builder.source is not source:
+        data["_deferred_build_from_plan"] = igz._PlannedPlacement(source)
     return plan
 
 
@@ -271,15 +255,7 @@ def _plain_placement(mesh, *, calibrate, plan=None):
     hypot = _native.qt_hypot(calibrate=calibrate)
     if hypot is None:
         return None
-    # Keep geometry only. The binding compares every input array, including
-    # the sign of zero, before it reuses the immutable snapshot.
-    previous = plan.extra.get("workbench_drawing")
-    drawing = _native.native.placement_snapshot(
-        plan.pos, plan.edges, plan.corners, plan.ring_sizes, plan.ring_counts,
-        hypot, _MIN_TRI_AREA, previous)
-    if previous is not drawing:
-        plan.extra["workbench_drawing"] = drawing
-    return drawing
+    return lazy_mesh.placement_snapshot(plan, hypot, _MIN_TRI_AREA)
 
 
 class _DrawingRows(list):

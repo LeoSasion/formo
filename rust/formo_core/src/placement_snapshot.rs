@@ -10,7 +10,7 @@ use crate::workbench_geometry_json::gather_points;
 use numpy::{PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyList;
+use pyo3::types::{PyDict, PyList};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -136,6 +136,96 @@ impl PlacementSnapshot {
     }
 }
 
+/// A drawing can replace the IGZ walk only if that walk would still
+/// produce the same faces. Refuse changed geometry, custom arrays and
+/// invalid incidence/attribute rows so the builder reports its own errors.
+fn editable_rows(
+    snapshot: &PlacementSnapshot,
+    plan: &Bound<'_, PyDict>,
+    face_attr: &Bound<'_, PyAny>,
+    hypot: Hypot,
+    min_area: f64,
+    limit: f64,
+) -> Option<bool> {
+    use numpy::{PyArray1, PyArray2, PyArrayMethods};
+    use pyo3::intern;
+
+    let py = plan.py();
+    macro_rules! column {
+        ($name:literal) => {
+            plan.get_item(intern!(py, $name)).ok()??
+        };
+        ($name:literal, $array:ty) => {{
+            let value = column!($name);
+            let array = value.cast_exact::<$array>().ok()?;
+            if !array.is_c_contiguous() || !array.is_aligned() {
+                return None;
+            }
+            array.try_readonly().ok()?
+        }};
+    }
+    let pos = column!("pos", PyArray2<f64>);
+    let edges = column!("edges", PyArray2<i64>);
+    if pos.shape()[1] != 3 || edges.shape()[1] != 2 {
+        return None;
+    }
+    let corners = column!("corners", PyArray1<i64>);
+    let sizes = column!("ring_sizes", PyArray1<i64>);
+    let counts = column!("ring_counts", PyArray1<i64>);
+    let input = Input {
+        xyz: pos.as_slice().ok()?.as_chunks::<3>().0,
+        pairs: edges.as_slice().ok()?.as_chunks::<2>().0,
+        corners: corners.as_slice().ok()?,
+        sizes: sizes.as_slice().ok()?,
+        counts: counts.as_slice().ok()?,
+        hypot,
+        min_area,
+    };
+    if !snapshot.matches(&input)
+        || !input
+            .xyz
+            .iter()
+            .flatten()
+            .all(|&x| stored(x) && x.abs() < limit)
+    {
+        return None;
+    }
+    let n = input.pairs.len();
+    let faces = input.counts.len();
+    let incidents = column!("ef_face", PyArray1<i64>);
+    if column!("ef_start")
+        .cast_exact::<PyArray1<i64>>()
+        .ok()?
+        .len()
+        != n + 1
+        || incidents
+            .as_slice()
+            .ok()?
+            .iter()
+            .any(|&i| i < 0 || i as usize >= faces)
+        || column!("soft").cast_exact::<PyArray1<bool>>().ok()?.len() != n
+        || column!("hidden").cast_exact::<PyArray1<bool>>().ok()?.len() != n
+        || column!("curve").cast_exact::<PyList>().ok()?.len() != n
+        || column!("layer").cast_exact::<PyList>().ok()?.len() != n
+    {
+        return None;
+    }
+    // Editable faces zip the counts with the attribute vector. Even an
+    // empty table is not enough if the vector is short or contains an id.
+    let plain = |a: &[i64]| a.len() == faces && a.iter().all(|&i| i < 0);
+    if let Ok(ids) = face_attr.cast_exact::<PyArray1<i64>>() {
+        Some(plain(ids.try_readonly().ok()?.as_slice().ok()?))
+    } else {
+        let ids = face_attr
+            .cast_exact::<PyArray1<i32>>()
+            .ok()?
+            .try_readonly()
+            .ok()?;
+        let rows = ids.as_slice().ok()?;
+        Some(rows.len() == faces && rows.iter().all(|&i| i < 0))
+    }
+}
+
 #[pymethods]
 impl PlacementSnapshot {
     fn bounds(&self) -> Option<[[f64; 3]; 2]> {
@@ -150,6 +240,46 @@ impl PlacementSnapshot {
     #[getter]
     fn edge_count(&self) -> usize {
         self.drawing.edges.len()
+    }
+
+    /// Check the actual buffers again immediately before an export.
+    fn fits_mesh(
+        &self,
+        plan: &Bound<'_, PyDict>,
+        face_attr: &Bound<'_, PyAny>,
+        hypot: &str,
+        min_area: f64,
+        limit: f64,
+    ) -> PyResult<bool> {
+        let h = crate::hypot_of(hypot)?;
+        Ok(editable_rows(self, plan, face_attr, h, min_area, limit) == Some(true))
+    }
+
+    /// Copy only retained face coordinates, in placement order. No edge
+    /// objects or mutable views of the current workbench reply are needed.
+    #[staticmethod]
+    fn triangle_positions<'py>(
+        py: Python<'py>,
+        drawings: Vec<Py<PlacementSnapshot>>,
+    ) -> PyResult<Bound<'py, numpy::PyArray3<f32>>> {
+        use numpy::{PyArray1, PyArrayMethods};
+        let rows = py.detach(|| {
+            let n = drawings
+                .iter()
+                .map(|item| item.get().triangle_count())
+                .sum();
+            let mut positions = Vec::with_capacity(n);
+            for snapshot in &drawings {
+                let drawing = &snapshot.get().drawing;
+                for tri in &drawing.triangles {
+                    positions.push(tri.map(|i| drawing.xyz[i as usize].map(|c| c as f32)));
+                }
+            }
+            positions
+        });
+        let count = rows.len();
+        let flat = rows.into_flattened().into_flattened();
+        PyArray1::from_vec(py, flat).reshape([count, 3, 3])
     }
 
     /// Public document snapshots need ordinary, independently editable lists.
@@ -275,7 +405,7 @@ pub(crate) fn placement_snapshot(
     hypot: &str,
     min_area: f64,
     previous: Option<Py<PlacementSnapshot>>,
-) -> PyResult<Py<PlacementSnapshot>> {
+) -> PyResult<Option<Py<PlacementSnapshot>>> {
     let hypot = crate::hypot_of(hypot)?;
     check_placement_arrays(&pos, &corners, &ring_sizes, &ring_counts)?;
     if edges.shape()[1] != 2 || !edges.is_c_contiguous() || !edges.is_aligned() {
@@ -294,7 +424,7 @@ pub(crate) fn placement_snapshot(
     };
     if let Some(snapshot) = previous {
         if snapshot.get().matches(&input) {
-            return Ok(snapshot);
+            return Ok(Some(snapshot));
         }
     }
     let build = || PlacementSnapshot::build(&input);
@@ -303,7 +433,7 @@ pub(crate) fn placement_snapshot(
     } else {
         py.detach(build)?
     };
-    Py::new(py, snapshot)
+    Py::new(py, snapshot).map(Some)
 }
 
 #[cfg(test)]
