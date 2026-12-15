@@ -449,6 +449,33 @@ large2-large3/large3	large3	cylinder96.editable	1	9	7	6661000	109600768	11897651
 large2-large3/large3	large3	cylinder2048.apply	1	9	5	1071600	119304192	121872384	-
 large2-large3/large3	large3	cylinder2048.draw	1	9	8	70934500	133742592	140029952	-
 large2-large3/large3	large3	cylinder2048.editable	1	9	5	14204700	123699200	140029952	-
+layers-1/agents		stdio.preview	1	9	6	238300	99614720	99618816	-
+layers-1/agents		stdio.create	1	9	8	273400	99614720	99618816	-
+layers-1/agents		stdio.edit	1	9	9	181700	99618816	99622912	-
+layers-1/agents		stdio.abort	1	9	4	170500	99618816	99622912	-
+layers-1/agents		stdio.wall	1	9	4	175000	99618816	99622912	-
+layers-1/agents		mcp.preview	1	9	8	337600	99639296	99713024	-
+layers-1/agents		mcp.create	1	9	9	369600	99639296	99713024	-
+layers-1/agents		mcp.edit	1	9	5	249600	99639296	99713024	-
+layers-1/agents		mcp.abort	1	9	8	174500	99639296	99713024	-
+layers-1/agents		mcp.wall	1	9	8	206300	99639296	99713024	-
+layers-1/agents		mcp.guest	1	9	3	854100	99639296	99713024	-
+layers-1/agents		live.preview	1	9	4	145400	100659200	100663296	-
+layers-1/agents		live.create	1	9	8	402400	100827136	100831232	-
+layers-1/agents		live.edit	1	9	6	223000	100855808	100859904	-
+layers-1/agents		live.abort	1	9	3	155000	100855808	100859904	-
+layers-1/agents		live.wall	1	9	6	251700	100864000	100868096	-
+layers-1/agents		http.preview	1	9	7	17958800	103325696	103383040	-
+layers-1/agents		http.create	1	9	2	14535300	103342080	103383040	-
+layers-1/agents		http.edit	1	9	2	1123600	103358464	103383040	-
+layers-1/agents		http.abort	1	9	9	18158400	103358464	103383040	-
+layers-1/agents		http.wall	1	9	3	18077200	103362560	103383040	-
+layers-1/agents		bound.preview	1	9	2	1190800	103505920	103510016	-
+layers-1/agents		bound.create	1	9	6	1516200	103505920	103510016	-
+layers-1/agents		bound.edit	1	9	6	1201000	103505920	103510016	-
+layers-1/agents		bound.abort	1	9	9	973900	103505920	103510016	-
+layers-1/agents		bound.wall	1	9	8	1136400	103505920	103510016	-
+layers-1/agents		bound.guest	1	9	3	1930600	103505920	103510016	-
 live0	live0	cylinder768.apply	1	9	9	13309600	109731840	109740032	-
 live0	live0	cylinder768.draw	1	9	9	34973600	116301824	119009280	-
 live0	live0	cylinder768.editable	1	9	8	13182200	112275456	119009280	-

@@ -179,3 +179,16 @@ python -B benchmarks/reuse/summary.py $out --only index optimization
 ```
 
 主项 `rooms-26` 是 26×26 个房间的一次 `workbench_delivery.snapshot`，含收集、工程量、字段检查、几何、文档指纹、交付清单和依赖状态。使用固定文档 ID、IFC 命名空间及对象标识，核对版本号不变，校验日期和一次性标识的存在后将这两项排除在报告摘要之外。计时不含准备场景、摘要校验、网络、导出 IFC 和外部 EXPRESS 合规验证。每轮 10 个模型，另有相接、重叠、完全重合、开放面、带洞、平移旋转、混合类别、无房间和旧版项目字段。
+
+## 图层事务
+
+构建 `cd5ef587` 的 CLI、示例插件和 release 扩展。与共享组件使用相同的路径、单线程和客户端设置。计时覆盖一次请求和返回内容解析，验证及恢复初始状态另行执行。各入口在空文档上执行[分层示例](../../examples/model/layers.json)。工作台 HTTP 在完成测试并撤销所有修改后交给绑定 MCP 入口。两个入口共用同一个工作台进程。
+
+```powershell
+New-Item -ItemType Directory -Path "$out/layers-1" | Out-Null
+$env:FORMO_AUDIT_RUNS="9"
+python -B benchmarks/reuse/layer_batches.py > "$out/layers-1/agents.jsonl"
+python -B benchmarks/reuse/summary.py $out --only index layers
+```
+
+对比预览与提交的全部步骤结果、事件变化、既有实例改层、未知层整批失败、单步撤销重做及后续新墙的活动层。预览与跨进程 ID 按创建顺序归一化，保留每处组件引用。用示例 WASM 再创建同一堵墙，和直接调用比对。

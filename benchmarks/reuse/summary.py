@@ -269,6 +269,21 @@ def shared(folder, dest):
     print("Shared definitions and placements verified")
 
 
+def layers(folder, dest):
+    agents = read(folder / "layers-1" / "agents.jsonl")
+    assert len(agents) == 27
+    for row in agents.values():
+        assert fastest(row)[2] == 9 and "error" not in row["values"]
+    for op in ("preview", "create", "edit", "abort", "wall"):
+        expected = agents[f"stdio.{op}"]["values"]
+        for entry in ("live", "http", "mcp", "bound"):
+            assert agents[f"{entry}.{op}"]["values"] == expected, (entry, op)
+    for entry in ("mcp", "bound"):
+        assert agents[f"{entry}.guest"]["values"] == agents["stdio.wall"]["values"]
+    assert agents["stdio.abort"]["values"] == {"step": 4, "intact": True, "code": "missing_layer"}
+    print("Layer transactions verified")
+
+
 def optimization(folder, dest):
     """Verify the raw evidence and compute a matched comparison for each round."""
     rows = []
@@ -380,12 +395,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)
