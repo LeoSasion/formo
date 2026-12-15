@@ -6,13 +6,15 @@
 
 ## 当前结论
 
-当前代码 `64b5fd49` 让[活动面的范围](../benchmarks/results/formo-core-snapshots/bounds.md)复用原生三角化输入，扩展指纹为 `3eda25e8009d814e`。四个触发场景的最快完整耗时降低 3.38% 至 7.98%。15 × 15 未触发，最快值慢 1.26%。
+当前代码 `e2e9ca0e` 在 [formo_core 内串联平面拆边与闭环](../benchmarks/results/formo-core-snapshots/arrangement.md)，扩展指纹为 `d7cc412e09eb83c9`。对起点和采用版各取 24 次中的最快完整样本，64 × 64 求面节省 4.21%，同规模画线、撤销和重做含回复节省 4.19%。第二轮附加角度缓存未采用。
 
-上一版 `5e3ff490` 让 `formo_core` 直接装配[活动边](../benchmarks/results/formo-core-snapshots/wire.md)，扩展指纹为 `84194b210b8c8ee9`。同一批 12 组完整请求的最快耗时从 1,089.58 降至 970.40 毫秒，节省 10.94%。
+`64b5fd49` 让[活动面的范围](../benchmarks/results/formo-core-snapshots/bounds.md)复用原生三角化输入，扩展指纹为 `3eda25e8009d814e`。四个触发场景的最快完整耗时降低 3.38% 至 7.98%。15 × 15 未触发，最快值慢 1.26%。
+
+`5e3ff490` 让 `formo_core` 直接装配[活动边](../benchmarks/results/formo-core-snapshots/wire.md)，扩展指纹为 `84194b210b8c8ee9`。同一批 12 组完整请求的最快耗时从 1,089.58 降至 970.40 毫秒，节省 10.94%。
 
 以下调用审计以 `2b90a90e` 为起点，必需扩展 `formo_core` 的指纹为 `2988fb7fe53e6eb5`。本阶段新增 33 个公开函数或类，专项测试已逐一观测到实际调用。62 个功能组中，54 组已有部分计算进入 Rust，4 组主要职责仍在 Python，4 组保留宿主适配。按完整职责统计，尚无一组脱离工作台的文档或服务层独立运行。
 
-[后续优先级](../benchmarks/results/formo-core-snapshots/features.tsv)按剩余收益与实施风险排序。首项已复用同一回复的端点、选择身份、编码缓存和外环坐标。角点再复用的额外实验在材质场景略慢，保留前一版。其次是大模型局部绘制、删除、推拉和变换，需要同时保证编辑身份、材质、历史和失败恢复。[原始帧核对](../benchmarks/results/formo-core-snapshots/coverage.md#没有输出指纹的输入如何核对)单列了三角划分与选择顺序的差异。
+[后续优先级](../benchmarks/results/formo-core-snapshots/features.tsv)按剩余收益与实施风险排序。首项已复用同一回复的端点、选择身份、编码缓存和外环坐标。角点再复用的额外实验在材质场景略慢，保留前一版。局部绘制已经减少邻接表的重复传递。接下来是删除、推拉和变换，需要同时保证编辑身份、材质、历史和失败恢复。[原始帧核对](../benchmarks/results/formo-core-snapshots/coverage.md#没有输出指纹的输入如何核对)单列了三角划分与选择顺序的差异。
 
 ## 迁移的边界
 
