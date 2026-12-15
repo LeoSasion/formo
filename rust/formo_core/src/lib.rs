@@ -4,5 +4,12 @@
 
 pub mod model;
 
+/// Redistributable notices for this kernel and the native modeling tools.
+pub const OPEN_SOURCE_NOTICES: &str = concat!(
+    include_str!("../../THIRD_PARTY.txt"),
+    "\n",
+    include_str!("../../../LICENSE")
+);
+
 #[cfg(feature = "python")]
 include!("python.rs");

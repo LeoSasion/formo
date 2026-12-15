@@ -20,6 +20,8 @@ fn main() {
         "Cargo.toml".to_string(),
         "Cargo.lock".to_string(),
         "../formo_api/Cargo.toml".to_string(),
+        "../THIRD_PARTY.txt".to_string(),
+        "../../LICENSE".to_string(),
     ];
     sources("src", &mut files);
     sources("../formo_api/src", &mut files);

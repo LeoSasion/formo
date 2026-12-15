@@ -17,6 +17,7 @@ const HELP: &str = "formo run [recipe.json|-] [--output new.fm|new.step] [--work
 formo stdio [--workbench]                  one model request per line
 formo mcp [--allow-modeling] [--workbench]  JSON-RPC over stdio, read-only by default
 formo schema                               list typed model commands
+formo --licenses                           display bundled license notices
 Add --plugin path.wasm to load one Rust plugin, and --command id.name to run it.
 A new .step or .stp file requires a final export_step operation.
 The default document is new and in memory. Use --workbench for the explicitly
@@ -74,6 +75,10 @@ fn stream(session: &mut Session, rpc: bool) -> Result<(), &'static str> {
 fn run() -> Result<bool, &'static str> {
     let mut args = std::env::args().skip(1);
     let mode = args.next().unwrap_or_default();
+    if mode == "--licenses" {
+        print!("{}", formo_core::OPEN_SOURCE_NOTICES);
+        return Ok(true);
+    }
     if matches!(mode.as_str(), "" | "-h" | "--help" | "help") {
         println!("{HELP}");
         return Ok(true);

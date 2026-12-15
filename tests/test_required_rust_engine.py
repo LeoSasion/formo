@@ -20,7 +20,7 @@ def test_missing_rust_reports_how_to_rebuild(monkeypatch):
 
 def _source_hash(src):
     """build.rs's fingerprint of the sources (FNV-1a 64, CR dropped)."""
-    files = ["Cargo.toml", "Cargo.lock", "../formo_api/Cargo.toml"]
+    files = ["Cargo.toml", "Cargo.lock", "../formo_api/Cargo.toml", "../THIRD_PARTY.txt", "../../LICENSE"]
     for directory in ("src", "../formo_api/src"):
         base = src / directory
         files.extend(f"{directory}/{p.relative_to(base).as_posix()}" for p in base.rglob("*.rs"))
@@ -46,3 +46,21 @@ def test_the_installed_module_matches_its_sources():
     assert built == _source_hash(src), (
         "formo_core was built from other sources than rust/: "
         "run scripts/build_native.sh")
+
+
+def test_modeling_notices_are_in_the_python_and_native_hosts():
+    import os
+    from pathlib import Path
+    import subprocess
+
+    root = Path(__file__).resolve().parents[1]
+    notice = (root / "rust" / "THIRD_PARTY.txt").read_text(encoding="utf8")
+    expected = notice + "\n" + (root / "LICENSE").read_text(encoding="utf8")
+    assert _native.require().OPEN_SOURCE_NOTICES.replace("\r\n", "\n") == expected
+    for line in ("sculta-core-0.4.8-dev", "meshbrep-0.4.0",
+                 "Copyright (c) The NeoSCAD contributors", "GNU GENERAL PUBLIC LICENSE"):
+        assert line in expected
+    cli = os.environ.get("FORMO_CLI")
+    if cli:
+        raw = subprocess.check_output([cli, "--licenses"], timeout=10)
+        assert raw.decode("utf8").replace("\r\n", "\n") == expected
