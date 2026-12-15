@@ -1,0 +1,4 @@
+{"case":"oda_r13.dxf","values":{"graphics":2,"output_proxies":2,"proxies":2,"retained_unknown_bytes":0,"same_graphics":true,"same_proxy_classes_and_data":false,"same_unknown_dwg":true,"unknown_bytes":0}}
+{"case":"oda_r13.dwg","values":{"graphics":2,"output_proxies":2,"proxies":2,"retained_unknown_bytes":0,"same_graphics":true,"same_proxy_classes_and_data":true,"same_unknown_dwg":true,"unknown_bytes":0}}
+{"case":"oda_r14.dxf","values":{"graphics":2,"output_proxies":2,"proxies":1,"retained_unknown_bytes":0,"same_graphics":true,"same_proxy_classes_and_data":false,"same_unknown_dwg":false,"unknown_bytes":32}}
+{"case":"oda_r14.dwg","values":{"graphics":2,"output_proxies":1,"proxies":1,"retained_unknown_bytes":32,"same_graphics":true,"same_proxy_classes_and_data":true,"same_unknown_dwg":true,"unknown_bytes":32}}

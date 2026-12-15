@@ -1,0 +1,41 @@
+case	order	engine	same_as_formo	same_as_reversed	solid	holes	volume_m3	lineage_mismatch	missing_source	error	ns
+coincident	forward	formo	True	False	True	2	5.6000000834465045				343300
+coincident	forward	mr16	False	False	True	2	5.600000083446503		0		328900
+coincident	forward	mr19	False	False	True	2	5.600000083446503		0		341600
+coincident	forward	sculta	False	False	True	2	5.600000083446502	0	0		260600
+coincident	reverse	formo	True	False	True	2	5.6000000834465045				388900
+coincident	reverse	mr16	False	False	True	2	5.600000083446503		0		347400
+coincident	reverse	mr19	False	False	True	2	5.600000083446503		0		337100
+coincident	reverse	sculta	False	False	True	2	5.600000083446502	0	0		272600
+nested	forward	formo	True	True	True	2	5.4000000804662704				296900
+nested	forward	mr16	False	False	True	2	5.4000000804662704		0		319600
+nested	forward	mr19	False	False	True	2	5.4000000804662704		0		319200
+nested	forward	sculta	True	True	True	2	5.4000000804662704	0	0		315700
+nested	reverse	formo	True	True	True	2	5.4000000804662704				332300
+nested	reverse	mr16	True	False	True	2	5.4000000804662704		0		354000
+nested	reverse	mr19	True	False	True	2	5.4000000804662704		0		362300
+nested	reverse	sculta	True	True	True	2	5.40000008046627	0	0		345500
+overlap	forward	formo	True	False	True	2	5.4000000804662704				393500
+overlap	forward	mr16	True	False	True	2	5.4000000804662704		0		334900
+overlap	forward	mr19	True	False	True	2	5.4000000804662704		0		338700
+overlap	forward	sculta	False	True	True	2	5.40000008046627	0	0		276500
+overlap	reverse	formo	True	False	True	2	5.4000000804662704				405200
+overlap	reverse	mr16	False	False	True	2	5.4000000804662704		0		336400
+overlap	reverse	mr19	False	False	True	2	5.4000000804662704		0		336200
+overlap	reverse	sculta	False	True	True	2	5.40000008046627	0	0		306600
+separate	forward	formo	True	True	True	16	5.2000000774860435				624900
+separate	forward	mr16	True	True	True	16	5.2000000774860435		0		1064000
+separate	forward	mr19	True	True	True	16	5.2000000774860435		0		1093400
+separate	forward	sculta	True	True	True	16	5.200000077486047	48	0		709600
+separate	reverse	formo	True	True	True	16	5.2000000774860435				621200
+separate	reverse	mr16	True	True	True	16	5.2000000774860435		0		1139100
+separate	reverse	mr19	True	True	True	16	5.2000000774860435		0		1158800
+separate	reverse	sculta	True	True	True	16	5.20000007748604	47	0		696300
+touch	forward	formo	True	True	True	2	5.600000083446506				356800
+touch	forward	mr16	True	True	True	2	5.600000083446506		0		295000
+touch	forward	mr19	True	True	True	2	5.600000083446506		0		288100
+touch	forward	sculta	False	True	True	2	5.600000083446502	0	0		298900
+touch	reverse	formo	True	True	True	2	5.600000083446506				381000
+touch	reverse	mr16	True	True	True	2	5.600000083446506		0		322800
+touch	reverse	mr19	True	True	True	2	5.600000083446506		0		328500
+touch	reverse	sculta	False	True	True	2	5.600000083446502	0	0		262100

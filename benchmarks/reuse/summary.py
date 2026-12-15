@@ -1,0 +1,335 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Summarize the checked-in run without rerunning any CAD software.
+
+Only positive stable whole observations are eligible for a minimum. A stable
+diagnostic such as a rejected file is still a rejection. Classification of
+geometry and behavior is kept separate from the timing index.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+import csv
+import json
+import math
+from pathlib import Path
+
+ENGINES = ("formo", "sculta", "mr16", "mr19")
+STAGES = ("project", "convert", "difference", "checked_kernel", "rebuild", "command", "wire")
+
+
+def jsonl(path):
+    for row in path.read_text("utf8").splitlines():
+        if row.strip():
+            yield json.loads(row)
+
+
+def read(path):
+    return {r["case"]: r for r in jsonl(path) if "case" in r}
+
+
+def tsv(dest, headers, rows):
+    with dest.open("w", newline="", encoding="utf8") as stream:
+        writer = csv.writer(stream, dialect="excel-tab", lineterminator="\n")
+        writer.writerow(headers.split())
+        for row in rows:
+            assert len(row) == len(headers.split())
+            writer.writerow([*row[:-1], row[-1] if row[-1] not in ("", None) else "-"])
+
+
+def fastest(row):
+    samples = row["samples"]
+    assert len(samples) == 9, row["case"]
+    valid = [(v["ns"], i + 1) for i, v in enumerate(samples)
+             if v["stable"] and isinstance(v["ns"], int) and v["ns"] > 0]
+    return (*min(valid, default=(None, None)), len(valid))
+
+
+def index(folder, dest):
+    table = []
+    for path in sorted(folder.rglob("*.jsonl")):
+        if "excluded" in path.relative_to(folder).parts:
+            continue
+        for r in jsonl(path):
+            if "samples" not in r:
+                continue
+            ns, at, valid = fastest(r)
+            rss = r.get("after") or {}
+            value = r["values"]
+            error = (value.get("error") or value.get("failure")) if isinstance(value, dict) else None
+            series = path.relative_to(folder).with_suffix("").as_posix()
+            table.append([series, r.get("version"), r["case"], r["calls"], valid, at, ns,
+                          rss.get("rss"), rss.get("peak_rss"), error])
+    tsv(dest / "series.tsv", "series version case calls stable_positive sample_1_based ns rss_B peak_rss_B explicit_error", table)
+    print("Series", len(table), "with exclusions", sum(r[4] != 9 for r in table))
+
+
+def equal_shape(value, ref):
+    return (value and ref and value["geometry_and_attrs"] == ref["geometry_and_attrs"]
+            and all(value[k] == ref[k] for k in ("solid", "closed", "faces", "edges", "vertices", "holes"))
+            and math.isclose(value["volume"], ref["volume"], rel_tol=1e-12, abs_tol=1e-12))
+
+
+def model(row, ref):
+    """Require every reconstruction, history and wire result to retain the baseline."""
+    if "wire_error" in ref:
+        return ("rejected_same" if all(row.get(k) == ref[k] for k in ("wire_error", "command_error", "error"))
+                else "rejected_different")
+    if any(key in row for key in ("error", "wire_error", "command_error")):
+        return "unexpected_error"
+    if not all(equal_shape(row[k], ref["wire_shape"]) for k in ("shape", "command_shape", "wire_shape")):
+        return "geometry_or_attributes"
+    if not row["wire_shape"]["solid"] or not row["wire_shape"]["closed"]:
+        return "invalid_solid"
+    for src in (row.get("source_checked", {}), row.get("source", {})):
+        if any(n["approximate"] for n in src.get("nudges", [])):
+            return "approximate"
+        if src.get("missing_source") or src.get("lineage_mismatch"):
+            return "provenance"
+    if "roundtrip" in row["wire_shape"]:
+        saved = row["wire_shape"]["roundtrip"]
+        if not (saved["uid"] and saved["resources"] and saved["sibling"]
+                and equal_shape(saved["shape"], row["wire_shape"])):
+            return "file_roundtrip"
+    return "exact"
+
+
+def booleans(folder, dest):
+    files = sorted((folder / "boolean-v2").glob("*.json"))
+    if not files:
+        files = sorted((folder / "boolean").glob("*.json"))
+    records = {}
+    for file in files:
+        r = json.loads(file.read_text("utf8"))
+        key = r["case"], r["engine"]
+        assert len(r["samples"]) == 9 and key not in records, key
+        records[key] = r
+    assert len(records) == 68
+    table = []
+    flags = {e: Counter() for e in ENGINES}
+    for name, engine in sorted(records):
+        r = records[name, engine]
+        ref = records[name, "formo"]["warm"]
+        reference = ref.get("wire_shape", {})
+        statuses = [model(row, ref) for row in [r["warm"], *r["samples"]]]
+        status = statuses[0] if len(set(statuses)) == 1 else "unstable"
+        flags[engine][status] += 1
+        target = r["warm"]
+        shape = target.get("wire_shape", {})
+        error = target.get("wire_error", target.get("error"))
+        delta = abs(shape["volume"] - reference["volume"]) if shape and reference else None
+        if reference:
+            assert all(equal_shape(ref[k], reference) for k in ("shape", "command_shape"))
+        # Retain diagnostic times for non-equivalent results but never assign
+        # them a speedup. Each column refers to an independent measurement.
+        times = []
+        for stage in STAGES:
+            whole = [v[stage] for v in r["samples"] if v.get(stage, 0) > 0]
+            times.append(min(whole) if len(whole) == 9 else None)
+        table.append([name, engine, status, error, statuses.count("exact") - int(statuses[0] == "exact"),
+                      sum("wire_error" in row for row in r["samples"]),
+                      shape.get("faces"), shape.get("holes"), shape.get("volume"), delta,
+                      r["after"]["peak_rss"], *times])
+    tsv(dest / "boolean.tsv", "case engine status error exact_samples command_failures faces holes volume_m3 "
+        "abs_delta_from_formo_m3 peak_rss_B " + " ".join(k + "_ns" for k in STAGES), table)
+    for eng, values in flags.items():
+        print(eng, dict(values))
+
+
+def file_diff(folder, dest):
+    legacy = read(folder / "skp-python.jsonl")
+    native = read(folder / "openskp.jsonl")
+    table = []
+    def compare(a, b):
+        if "error" in a or "error" in b:
+            return f"{a.get('error','ok')} / {b.get('error','ok')}"
+        return ", ".join(k for k in sorted(a.keys() | b.keys()) if k != "unread_root" and a.get(k) != b.get(k))
+    for key in sorted(legacy):
+        if not key.endswith(".read"):
+            continue
+        base = key.removesuffix(".read")
+        a, b = legacy[key]["values"], native[key]["values"]
+        w = native.get(base + ".roundtrip", {}).get("values", {})
+        fields = compare(a, b)
+        change = compare(b, w["readback"]) if "readback" in w else w.get("error", "skipped")
+        table.append([base, fields, change, w.get("warnings"), fastest(legacy[key])[0], fastest(native[key])[0]])
+    tsv(dest / "skp.tsv", "case read_differences reencode_differences warnings python_read_ns rust_read_ns", table)
+    print("SKP", len(table), "read matches", sum(not r[1] for r in table),
+          "reencode matches", sum(not r[2] for r in table))
+
+    native = read(folder / "acadrust.jsonl")
+    legacy = read(folder / "drawing-python.jsonl")
+    external = read(folder / "drawing-verify.jsonl")
+    layers = read(folder / "drawing-layers.jsonl")
+    table = []
+    def common(doc):
+        out = dict(doc)
+        # ezdxf reports a common entity class for all subtypes.
+        model = Counter()
+        for k, count in doc.get("model", {}).items():
+            model["DIMENSION" if k.startswith("DIMENSION_") else k] += count
+        out["model"] = dict(model)
+        for k in ("escaped", "unknown", "proxy_graphics"):
+            out.pop(k, None)
+        return out
+
+    for key in sorted(legacy):
+        if not key.endswith(".read"):
+            continue
+        base = key.removesuffix(".read")
+        a = legacy[key]["values"]
+        b = native[key]["values"]
+        b = b.get("document", b)
+        fields = compare(common(a), common(b))
+        adjusted = common(b)
+        if base in layers and "error" not in b:
+            check = layers[base]
+            assert check["same_names_after_read"]
+            seen = check["rust_dxf"]
+            assert a["layers"] == seen["parsed_count"] == check["input_dxf"]["parsed_count"]
+            # Permit the one standard layer added by ezdxf only when
+            # independently observed in the underlying DXF group codes.
+            if (seen["source_count"] == b["layers"] and not seen["source_defpoints"]
+                    and seen["parsed_defpoints"] and a["layers"] == b["layers"] + 1):
+                adjusted["layers"] += 1
+        normalized = compare(common(a), adjusted)
+        results = []
+        for fmt in ("dxf", "dwg"):
+            decoded = native.get(base + ".roundtrip_" + fmt, {}).get("values")
+            check = external.get(base + "." + fmt, {}).get("values")
+            results.extend([compare(b, decoded.get("document", decoded)) if decoded else "skipped",
+                            compare(common(b), common(check)) if check else "skipped"])
+        table.append([base, fields, normalized, *results, fastest(legacy[key])[0], fastest(native[key])[0]])
+    tsv(dest / "drawing.tsv", "case read_differences after_defpoints dxf_self dxf_independent dwg_self dwg_independent "
+        "python_path_ns rust_read_ns", table)
+    print("Drawing", len(table), "shared-field matches", sum(not r[1] for r in table),
+          "after Defpoints", sum(not r[2] for r in table))
+
+
+def batch(folder, dest):
+    records = read(folder / "batch.jsonl")
+    assert len(records) == 40
+    table = []
+    for name, row in sorted(records.items()):
+        case, order, engine = name.split(".")
+        data = row["values"]
+        ref = records[f"{case}.{order}.formo"]["values"]
+        rev = records[f"{case}.{'reverse' if order == 'forward' else 'forward'}.{engine}"]["values"]
+        geom = data.get("shape", {})
+        src = data.get("source", {})
+        digest = geom.get("geometry_and_attrs")
+        def matches(other):
+            return bool(digest and digest == other.get("shape", {}).get("geometry_and_attrs"))
+        table.append([case, order, engine, matches(ref), matches(rev),
+                      geom.get("solid"), geom.get("holes"), geom.get("volume"),
+                      src.get("lineage_mismatch"), src.get("missing_source"), geom.get("error") or data.get("error"),
+                      fastest(row)[0]])
+    tsv(dest / "cutters.tsv", "case order engine same_as_formo same_as_reversed solid holes volume_m3 "
+        "lineage_mismatch missing_source error ns", table)
+
+
+def api(folder):
+    agents = read(folder / "agent.jsonl")
+    scopes = ("stdio", "live", "mcp", "http", "bound")
+    for kind in ("walls.1", "walls.8", "walls.32", "inspection", "render", "step", "named", "preview.32", "rollback.32"):
+        rows = [agents[f"{s}.{kind}"] for s in scopes]
+        assert all(fastest(r)[2] == 9 and r["values"] == rows[0]["values"] for r in rows), kind
+        if "32" in kind and not kind.startswith("walls"):
+            assert rows[0]["values"]["intact"]
+    for key in ("mcp.wasm.wall", "bound.wasm.wall", "cli.cold", "cli.wasm.cold"):
+        assert agents[key]["values"] == agents["live.walls.1"]["values"], key
+    for key in ("mcp.wasm.named", "bound.wasm.named"):
+        assert agents[key]["values"] == agents["live.named"]["values"], key
+    checks = read(folder / "occt.jsonl")
+    assert len(checks) == 17 and sum(k.startswith("api_") for k in checks) == 7
+    for row in checks.values():
+        assert row["values"]["valid"] and row["values"]["solids"] == 1, row["case"]
+        assert row["relative_error"] <= 1e-7, row["case"]
+    print("FORMO cross-entry checks passed")
+
+
+def optimization(folder, dest):
+    """Verify the raw evidence and compute a matched comparison for each round."""
+    rows = []
+
+    def compare(a, b, primary):
+        # Release decisions are determined by the whole matched workload,
+        # including time until editable, not by a single internal stage.
+        decisions = {
+            "fm1": "accepted",
+            "fm2": "accepted_stop",
+            "live1": "pilot_not_deployed",
+            "large1": "accepted",
+            "large2": "accepted",
+            "large3": "rejected_stop",
+        }
+        decision = decisions[b[primary]["version"]]
+        assert a.keys() == b.keys() and primary in a
+        for key in sorted(a):
+            baseline, candidate = a[key], b[key]
+            assert baseline["values"] == candidate["values"], key
+            assert baseline["calls"] == candidate["calls"], key
+            ns0, _, valid0 = fastest(baseline)
+            ns1, _, valid1 = fastest(candidate)
+            assert valid0 == valid1 == 9, (key, valid0, valid1)
+            rows.append([baseline["version"], candidate["version"], key, int(key == primary),
+                         ns0, ns1, f"{100*(ns0-ns1)/ns0:.3f}",
+                         baseline["after"]["peak_rss"], candidate["after"]["peak_rss"],
+                         decision,
+                         (f"{100*(ns0-ns1)/ns0:.3f}" if decision.startswith("accepted") else
+                          "0.000" if decision == "rejected_stop" else "-") if key == primary else "-"])
+            if key == primary:
+                print(key, *rows[-1][:2], ns0, ns1, rows[-1][6])
+
+    for file in sorted(folder.glob("check-fm*-fm*.jsonl")):
+        _, v0, v1 = file.stem.split("-")
+        data = list(jsonl(file))
+        versions = {}
+        for v in (v0, v1):
+            records = [r for r in data if r["version"] == v]
+            proof = {r["fixture"]: {k: value for k, value in r.items() if k != "version"}
+                     for r in records if "fixture" in r}
+            timed = {r["case"]: r for r in records if "case" in r}
+            assert len(records) == 12 and len(proof) == len(timed) == 6, file
+            for f, fixture in proof.items():
+                assert fixture["bytes"] == timed["save." + f]["values"]["bytes"]
+            versions[v] = proof, timed
+        assert versions[v0][0] == versions[v1][0]
+        compare(versions[v0][1], versions[v1][1], "save.regular")
+
+    live = sorted(folder.glob("live[0-9].jsonl"))
+    for before, after in zip(live, live[1:]):
+        a, b = read(before), read(after)
+        assert len(a) == len(b) == 21
+        compare(a, b, "cylinder768.apply")
+    for sub in sorted(folder.iterdir()):
+        if not sub.is_dir() or not sub.name.startswith("large"):
+            continue
+        old, new = ("live0", "large1") if sub.name == "large-scope" else sub.name.split("-")
+        a, b = read(sub / f"{old}.jsonl"), read(sub / f"{new}.jsonl")
+        assert len(a) == len(b) == 21
+        compare(a, b, "cylinder768.apply")
+    assert rows, "Missing optimization data"
+    tsv(dest / "optimization.tsv", "baseline candidate case primary before_ns after_ns "
+        "observed_delta_pct baseline_peak_rss_B candidate_peak_rss_B decision accepted_primary_savings_pct", rows)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("folder", type=Path)
+    p.add_argument("--dest", type=Path)
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization"])
+    args = p.parse_args()
+    folder = args.folder
+    dest = args.dest or folder
+    dest.mkdir(exist_ok=True, parents=True)
+    for f in (index, booleans, file_diff, batch, api, optimization):
+        if not args.only or f.__name__ in args.only:
+            if f is api:
+                api(folder)
+            else:
+                f(folder, dest)
+
+
+if __name__ == "__main__":
+    main()

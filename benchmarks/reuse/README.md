@@ -1,0 +1,142 @@
+# 在隔离目录复测 Rust 候选与正式建模接口
+
+[版本和包范围](projects.json) · [源码审计](../../docs/rust-source-audit.md) · [采纳决定](../../docs/rust-open-source-reuse.md) · [测量结果](../results/reuse/README.md)
+
+## 输入和口径
+
+在仓库根目录从 PowerShell 7 执行，使用空的本地实验目录。下例中 `$lab` 只用于实验。已有的主程序、用户文档和其他开发线程的服务都不要关闭。开始前确认没有 FORMO 测试客户端，按[交互规则](../../AGENTS.md#interactive-testing)在一个会话结束后再测下一个。本文各入口均无界面，未对硬件显示性能作出结论。不要与自己的构建、其他测试或测速进程并行。
+
+- Windows 10 19045 x64，Core Ultra 9 285K，20 个逻辑处理器，可见内存约 44.6 GiB。Rust/Cargo 1.100.1，`x86_64-pc-windows-gnu`，LLVM 23.1.5。Node 24.22.3，Python 3.14.3，maturin 1.16.0，PySide6 6.11.3，NumPy 2.5.5，manifold3d 3.5.5，ezdxf 1.4.5，pytest 9.2.0，rust-anything 5.3.1。
+- 固定同一项目的版本、构建参数、输入、完整计时边界和次数。一次预热，九次正式样本。只取通过验证的最快完整样本。超短查询在同一次计时内执行固定次数，`calls` 是次数，保留的是整块时间。没有把各个阶段的最低值相加。错误、拒绝、输出变化和无效读数保留在原始记录。用户机器上有其他负载，单个最快值不能消除系统波动。
+- Rust 的 `Instant`、Python 的 `perf_counter_ns` 和 Node 的 `hrtime.bigint` 统一记纳秒。Windows 工作集、进程峰值为字节，包含解释器、库、样本和同一进程此前阶段。不同进程分别记录，未将各自峰值相加。跨进程冷启动由父进程计时。不能从父进程内存推断子进程开销。
+- 上游测试运行时间仅用于诊断，性能表来自独立探针。上游代码按原仓库固定，不修改产品依赖来测候选。原生参考程序与 FORMO 上下文分开，`sculta_probe` 只在隔离目录加载。图纸、模型、字体、品牌资源、工具二进制和编译缓存均不随证据分发。
+- 复测前准备项目 Python 依赖、带 GNU 链接器和 dlltool 的 Rust 工具链。Zig 0.15.2 用于部分上游 C/C++ 构建依赖。本文记录的是本机配置，其他平台的构建和行为需单列。命令出现意外失败时先检查日志。不要用旧文件或缺失的样本补齐。
+
+## 固定源码、依赖和上游测试
+
+```powershell
+$repo = (Get-Location).Path
+$lab = Join-Path $env:TEMP ("formo-audit-" + [guid]::NewGuid().ToString('N'))
+$env:PYTHONUTF8 = '1'
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:QT_QPA_PLATFORM = 'offscreen'
+$env:RAYON_NUM_THREADS = '1'
+$env:OMP_NUM_THREADS = '1'
+$env:FORMO_AUDIT_RUNS = '9'
+$env:CARGO_BUILD_JOBS = '2'
+$env:PYTHONPATH = $repo
+python -B benchmarks/reuse/audit.py --lab $lab fetch
+python -B benchmarks/reuse/audit.py --lab $lab inventory
+$env:TEMP = $env:TMP = "$lab/scratch"
+New-Item -ItemType Directory -Path "$lab/tools","$lab/probe" | Out-Null
+rustc --edition 2024 benchmarks/reuse/zig_win_gnu.rs -o "$lab/tools/zig-win-cc.exe"
+$env:CC = "$lab/tools/zig-win-cc.exe"
+$env:CXX = "$env:CC c++"
+$env:AR = 'zig ar'
+python -B benchmarks/reuse/audit.py --lab $lab tests
+python -B benchmarks/reuse/suites.py $lab
+$env:FORMO_AUDIT_TARGET = "$lab/bench-target"
+python -B benchmarks/reuse/audit.py --lab $lab build
+```
+
+[audit.py](audit.py) 只从固定提交检出，检查跟踪文件无修改。为 manifold-rust 补齐同级 clipper2-rust 及 gitlink 固定的测试模型。原仓库未跟踪的两个锁文件和七个独立探针的锁文件由[证据目录](../results/reuse/locks)提供。`inventory` 用 Cargo 元数据和 git 跟踪清单核对来源。`tests` 使用 `cargo test --release --locked --no-fail-fast` 加 [各包范围](projects.json) 和 `-- --test-threads=1`。部分上游会自己派发并行任务。已知失败会使该命令返回非零值，须核对各组结果。Windows 的 MinGW 与 Zig 需在 PATH，只有需要 C 编译器的构建才需要设置 CC、CXX 和 AR。
+
+主组的上游和探针用 opt-level 3、16 个代码生成单元、关闭 LTO、无调试信息。Sculta 保留自己的 thin LTO 和单代码生成单元，独立的 Sculta 与两版 Rust Manifold 布尔适配器同用这套 release 配置。FORMO 工作区与扩展沿各自锁文件及 release 配置。不同构建方式和数据表示的绝对成本仅作定位。
+
+本机 Sculta 最初单独检出。工作区命令跳过 `test_10000_fuzzed_modeling_operations_zero_crashes_zero_nans`，另在 `-p sculta-core --test fuzz_invariants` 中以 `--nocapture` 运行该项，复测可以直接跑完整工作区。额外诊断包括只在副本中改动 Windows 不存在的四个 `/tmp` 测试路径，以及以 `RUSTFLAGS=-Ctarget-feature=+fma` 单跑 Sawhorse 的 inference 和 tessellate 两个库。诊断计数独立，未覆盖初始失败。原机使用 `suites.py $lab --sculta-logs <独立日志目录> --diagnostics` 归档这些分开的记录。
+
+## 实验用程序与样本
+
+[项目依赖](../../requirements.txt)中的 Python OpenSKP 另有固定提交，不能用候选 Rust 版本替代。将 [LibreDWG 0.15 的 Win64 包](https://github.com/LibreDWG/libredwg/releases/download/0.15/libredwg-0.15-win64.zip) 的 `dwg2dxf.exe`、`dxf2dwg.exe`、`libredwg-0.dll`、`libiconv-2.dll` 置于 `$lab/tools/libredwg-0.15`。该 zip 的 SHA-256 为 `d1470a554df855d6adc6423e6e6dc564ff1ac64506d552c34816ce6b454e23da`。本机未取得旧版 CI 工具，结果只对这次验证的转换器有效。独立 STEP 检查依赖 `cadquery-ocp-novtk==8.0.1.1.0`，在隔离目录使用，不加入产品运行依赖。
+
+```powershell
+git init -q "$lab/src/openskp_py14"
+git -C "$lab/src/openskp_py14" fetch --depth=1 --no-tags https://github.com/iamahsanmehmood/openskp.git c0bbeaa62191d776ea25e979555c5d6c464d54fa
+git -C "$lab/src/openskp_py14" -c core.autocrlf=false checkout -q --detach FETCH_HEAD
+python -m pip install --no-deps --target "$lab/deps" "$lab/src/openskp_py14/packages/python"
+python -m pip install --no-deps --target "$lab/occt" cadquery-ocp-novtk==8.0.1.1.0 cadquery-ocp-proxy==8.0.1.1.0
+$env:CARGO_TARGET_DIR = "$lab/upstream"
+$man = "$lab/src/sculta/Cargo.toml"
+cargo build --locked --release --manifest-path $man -p sculta-cli -p sculta-mcp -p sculta-print -p sculta-cad -p sculta-server
+cargo build --locked --release --manifest-path $man -p sculta-wasm --target wasm32-unknown-unknown
+$env:CARGO_TARGET_DIR = "$lab/probe-target"
+cargo build --release --locked --manifest-path benchmarks/sculta/native/Cargo.toml
+Copy-Item -LiteralPath "$lab/probe-target/release/sculta_probe.dll" -Destination "$lab/probe/sculta_probe.pyd"
+$env:CARGO_TARGET_DIR = "$lab/model-target"
+cargo build --release --locked --manifest-path rust/Cargo.toml -p formo
+cargo build --release --locked --manifest-path rust/Cargo.toml -p formo --examples
+cargo build --release --locked --manifest-path rust/Cargo.toml -p formo_wall --target wasm32-unknown-unknown
+python -m maturin build --locked --release --manifest-path rust/formo_core/Cargo.toml -o "$lab/wheels"
+$wheel = Get-ChildItem -LiteralPath "$lab/wheels" -Filter '*.whl' | Select-Object -First 1
+python -m zipfile -e $wheel.FullName "$lab/expanded"
+$env:FORMO_CLI = "$lab/model-target/release/formo.exe"
+$env:FORMO_WALL_WASM = "$lab/model-target/wasm32-unknown-unknown/release/formo_wall.wasm"
+$env:PYTHONPATH = "$lab/expanded;$lab/probe;$repo;$lab/deps"
+python -B benchmarks/reuse/fixtures.py --lab $lab
+python -B benchmarks/reuse/skp_cases.py $lab prepare
+python -B benchmarks/reuse/drawing_cases.py $lab prepare
+python -B benchmarks/reuse/provenance.py $lab
+```
+
+`fixtures.py` 从真实工作台推拉与实体测试生成 17 对环和边属性。`skp_cases.py` 与 `drawing_cases.py` 读取上游和仓库样本，再生成带有已知内容的文档及截断样例。新生成文档可能包含本机时间、布局、随机 ID 或顺序信息。复测时两组必须共用同一批字节。核对当次 [SKP](../results/reuse/inputs/skp.json)、[图纸](../results/reuse/inputs/drawings.json) 和 [来源](../results/reuse/provenance.json)的文件大小、摘要和业务属性。
+
+## 顺序测量
+
+```powershell
+$out = "$lab/results"
+$sc = "$lab/upstream/release"
+python -B benchmarks/reuse/audit.py --lab $lab run sawhorse meshbrep cadr BIMCraft openskp acadrust solidcraft
+python -B benchmarks/sculta/compare.py --out "$out/boolean-v2"
+python -B benchmarks/sculta/batch.py > "$out/batch.jsonl"
+$env:FORMO_AUDIT_STEP = "$out/step"
+& "$lab/probe-target/release/formo-sculta-audit.exe" > "$out/sculta.jsonl"
+python -B benchmarks/reuse/model_step.py $env:FORMO_CLI "$out/step"
+python -B benchmarks/sculta/clients.py $sc "$lab/scratch" > "$out/sculta-clients.jsonl"
+node benchmarks/sculta/wasm.mjs "$lab/upstream/wasm32-unknown-unknown/release/sculta_wasm.wasm" > "$out/sculta-wasm.jsonl"
+python -B benchmarks/sculta/extensions.py $sc "$out/step" > "$out/sculta-extensions.jsonl"
+python -B benchmarks/reuse/skp_cases.py $lab run > "$out/skp-python.jsonl"
+python -B benchmarks/reuse/skp_cases.py $lab generated > "$out/skp-generated.jsonl"
+python -B benchmarks/reuse/drawing_cases.py $lab run > "$out/drawing-python.jsonl"
+python -B benchmarks/reuse/drawing_cases.py $lab verify > "$out/drawing-verify.jsonl"
+python -B benchmarks/reuse/drawing_cases.py $lab layers > "$out/drawing-layers.jsonl"
+Push-Location $lab
+try {
+    & "$lab/bench-target/release/audit-acadrust.exe" --audit-proxies > "$out/drawing-proxies.jsonl"
+} finally { Pop-Location }
+python -B benchmarks/reuse/agent.py > "$out/agent.jsonl"
+& "$lab/model-target/release/examples/measure_recipe.exe" > "$out/core.jsonl"
+$env:PYTHONPATH = "$lab/occt;$env:PYTHONPATH"
+python -B benchmarks/reuse/step_readback.py "$out/step" > "$out/occt.jsonl"
+python -B benchmarks/reuse/summary.py $out --only index booleans file_diff batch api
+```
+
+各脚本必须在成功退出后再读取结果。PowerShell 中使用 `$LASTEXITCODE` 检查外部程序。`summary.py` 可对已有结果重算时间索引、布尔、切具次序和格式差异表。用 `--dest` 指定新的输出目录。时间索引中的 `stable_positive` 表示输出与同组预热一致且计时为正，错误也会稳定复现。最终放行另看错误类别、属性和几何。首行读取、完整命令、保存回读、跨进程往返和包含服务器的测试各有独立边界。
+
+[命令测量](../sculta/compare.py)的四条路径轮换执行顺序，每个输入和引擎用独立子进程。先确认投影、转换、计算、重建，再分别计完整工作台命令和含绘图快照编码的完整命令。几何摘要归一化环起点，保留方向、孔、面属性、边标志和轮廓分组。另查实体、引用、资源、撤销重做及首轮落盘回读。批量切具测试固定来源编号后只翻转切具顺序。[Agent 测量](agent.py)覆盖真实 Rust 进程、MCP、WASM、本机 HTTP 和工作台桥。版本和凭据不进入记录，运行结束关闭自建的服务。
+
+## 重现原生文件和大网格优化
+
+直接从仓库中的[原始数据](../results/reuse)复算，无需准备上游或启动 FORMO。命令只在目标目录写入六个表格。
+
+```powershell
+python -B benchmarks/reuse/summary.py benchmarks/results/reuse --dest "$lab/summary"
+```
+
+复测时每版用单独的空目录，按表中提交用 `git archive` 导出源码。使用同版本的工具链和相同 release 参数，分开设置 Cargo 目标目录。基准驱动取自当前仓库。等所有待比版本编译完成再串行测量。
+
+| 名称 | 代码及准备 |
+|---|---|
+| fm0、fm1、fm2 | 分别取 `18d98890`、`b4ce6702`、`78c8bb60`。分别以 `cargo build --locked --release --manifest-path rust/Cargo.toml -p formo --example measure_fm` 构建，复制到实验目录并按版本命名 |
+| live0、large1、large2 | 分别取 `9315a859`、`858b721f`、`59972d4c`。构建、解包各自的 wheel，取同版本的 `scripts/workbench_model_api.py`。每次只加载对应扩展 |
+| live1、large3 | 两个未发布实验。从 live0 和 large2 分别应用 [live1](../results/reuse/live1.json) 和 [large3](../results/reuse/large2-large3/candidate.json) 的 `diff` 到各自隔离副本。large3 同时改动 `core/lazy_mesh.py`，从该副本运行驱动 |
+
+```powershell
+python -B benchmarks/reuse/fm.py "$out/cases" "$lab/fm0.exe" "$lab/fm1.exe" > "$out/check-fm0-fm1.jsonl"
+python -B benchmarks/reuse/fm.py "$out/cases" "$lab/fm1.exe" "$lab/fm2.exe" > "$out/check-fm1-fm2.jsonl"
+python -B benchmarks/reuse/read_cases.py "$out/cases" $env:FORMO_CLI "$lab/model-target/release/examples/measure_open.exe" > "$out/read.jsonl"
+# 下面举例测量 large2，按表切换 wheel 和适配器后再测配对版本
+$env:PYTHONPATH = "$lab/large2/expanded;$repo;$lab/deps"
+python -B benchmarks/reuse/live_cases.py --label large2 --adapter "$lab/large2/scripts/workbench_model_api.py" > "$out/large2.jsonl"
+```
+
+对 live0 与 live1、live0 与 large1、large1 与 large2、large2 与 large3 分别重复两边。按[现有目录](../results/reuse)将每轮数据各自保存，依次在根目录、`large-scope`、`large1-large2`、`large2-large3`。每轮重新测基准。切换扩展后在新进程确认模块路径。给 `fm.py`、`read_cases.py` 或 `live_cases.py` 加 `--verify-only` 可先核对输出。汇总时不使用 Python 的 `-O` 选项，以保留断言。

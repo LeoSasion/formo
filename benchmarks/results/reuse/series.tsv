@@ -1,0 +1,939 @@
+series	version	case	calls	stable_positive	sample_1_based	ns	rss_B	peak_rss_B	explicit_error
+acadrust		short_header.read	1	9	9	27600	4067328	4071424	IO error: failed to fill whole buffer
+acadrust		short_header.decode	1	9	4	800	4157440	4161536	IO error: failed to fill whole buffer
+acadrust		reference-angle-units.read	1	9	7	209800	5562368	5758976	-
+acadrust		reference-angle-units.decode	1	9	3	161400	5611520	5758976	-
+acadrust		reference-angle-units.write_dxf	1	9	5	146900	6889472	7360512	-
+acadrust		reference-angle-units.roundtrip_dxf	1	9	7	1227300	6914048	7467008	-
+acadrust		reference-angle-units.write_dwg	1	9	5	1140700	9408512	9846784	-
+acadrust		reference-angle-units.roundtrip_dwg	1	9	7	2182000	9355264	9924608	-
+acadrust		ac1015_ansi_936_cif.read	1	9	7	432000	9265152	9924608	-
+acadrust		ac1015_ansi_936_cif.decode	1	9	9	319700	9437184	9924608	-
+acadrust		ac1015_ansi_936_cif.write_dxf	1	9	5	84300	9396224	9924608	-
+acadrust		ac1015_ansi_936_cif.roundtrip_dxf	1	9	7	907600	9506816	9924608	-
+acadrust		ac1015_ansi_936_cif.write_dwg	1	9	5	152300	9609216	9924608	-
+acadrust		ac1015_ansi_936_cif.roundtrip_dwg	1	9	9	921600	9871360	9924608	-
+acadrust		ac1015_ansi_936_mif.read	1	9	8	424800	9854976	9924608	-
+acadrust		ac1015_ansi_936_mif.decode	1	9	1	340800	9830400	9924608	-
+acadrust		ac1015_ansi_936_mif.write_dxf	1	9	9	82200	9789440	9928704	-
+acadrust		ac1015_ansi_936_mif.roundtrip_dxf	1	9	8	922200	9793536	9977856	-
+acadrust		ac1015_ansi_936_mif.write_dwg	1	9	5	146600	9908224	10035200	-
+acadrust		ac1015_ansi_936_mif.roundtrip_dwg	1	9	5	932000	9920512	10035200	-
+acadrust		native-geometry.read	1	9	9	365700	9891840	10080256	-
+acadrust		native-geometry.decode	1	9	9	268300	10035200	10080256	-
+acadrust		native-geometry.write_dxf	1	9	7	236200	10039296	10412032	-
+acadrust		native-geometry.roundtrip_dxf	1	9	2	1417600	10088448	10530816	-
+acadrust		native-geometry.write_dwg	1	9	6	820700	10674176	10838016	-
+acadrust		native-geometry.roundtrip_dwg	1	9	2	1664100	10829824	11046912	-
+acadrust		oda_r13.read	1	9	6	840700	10653696	11046912	-
+acadrust		oda_r13.decode	1	9	2	767200	10600448	11046912	-
+acadrust		oda_r13.write_dxf	1	9	6	401000	11239424	11640832	-
+acadrust		oda_r13.roundtrip_dxf	1	9	5	2289000	11378688	11898880	-
+acadrust		oda_r13.write_dwg	1	9	6	628600	11833344	11943936	-
+acadrust		oda_r13.roundtrip_dwg	1	9	1	2102700	11522048	12214272	-
+acadrust		oda_r14.read	1	9	8	728900	11100160	12214272	-
+acadrust		oda_r14.decode	1	9	3	642400	11075584	12214272	-
+acadrust		oda_r14.write_dxf	1	9	6	373800	11964416	12214272	-
+acadrust		oda_r14.roundtrip_dxf	1	9	4	2246300	12132352	12349440	-
+acadrust		oda_r14.write_dwg	1	9	3	536300	11980800	12349440	-
+acadrust		oda_r14.roundtrip_dwg	1	9	8	1916900	12304384	12349440	-
+acadrust		libre_legacy.read	1	9	9	648300	11632640	12349440	-
+acadrust		libre_legacy.decode	1	9	6	551200	11825152	12349440	-
+acadrust		libre_legacy.write_dxf	1	9	4	251500	12386304	12390400	-
+acadrust		libre_legacy.roundtrip_dxf	1	9	4	1875100	12288000	12591104	-
+acadrust		libre_legacy.write_dwg	1	9	6	384000	14610432	14798848	-
+acadrust		libre_legacy.roundtrip_dwg	1	9	3	1704100	23552000	24010752	-
+acadrust		viewport-status-flags.read	1	9	3	912600	23498752	24010752	-
+acadrust		viewport-status-flags.decode	1	9	5	836500	23678976	24010752	-
+acadrust		viewport-status-flags.write_dxf	1	9	3	181900	23060480	24010752	-
+acadrust		viewport-status-flags.roundtrip_dxf	1	9	9	1901400	23818240	24047616	-
+acadrust		viewport-status-flags.write_dwg	1	9	7	653100	24285184	24289280	-
+acadrust		viewport-status-flags.roundtrip_dwg	1	9	4	2358000	23801856	24551424	-
+acadrust		dimassoc-perpendicular.read	1	9	6	922000	23760896	24551424	-
+acadrust		dimassoc-perpendicular.decode	1	9	9	782300	23810048	24551424	-
+acadrust		dimassoc-perpendicular.write_dxf	1	9	3	395700	24391680	24551424	-
+acadrust		dimassoc-perpendicular.roundtrip_dxf	1	9	6	2814400	24494080	24592384	-
+acadrust		dimassoc-perpendicular.write_dwg	1	9	7	832800	24453120	24678400	-
+acadrust		dimassoc-perpendicular.roundtrip_dwg	1	9	6	2835700	24551424	24678400	-
+acadrust		annotative_2018.read	1	9	2	949900	23715840	24678400	-
+acadrust		annotative_2018.decode	1	9	9	854900	23851008	24678400	-
+acadrust		annotative_2018.write_dxf	1	9	5	400600	24403968	24735744	-
+acadrust		annotative_2018.roundtrip_dxf	1	9	5	3097200	24010752	24805376	-
+acadrust		annotative_2018.write_dwg	1	9	3	830000	24293376	24805376	-
+acadrust		annotative_2018.roundtrip_dwg	1	9	7	2792500	24317952	24981504	-
+acadrust		lookup.read	1	9	4	1296800	23982080	24981504	-
+acadrust		lookup.decode	1	9	2	1174200	23400448	24981504	-
+acadrust		lookup.write_dxf	1	9	5	573000	25239552	25243648	-
+acadrust		lookup.roundtrip_dxf	1	9	6	3996700	25391104	25522176	-
+acadrust		lookup.write_dwg	1	9	8	1024300	25141248	25522176	-
+acadrust		lookup.roundtrip_dwg	1	9	4	3345700	24489984	25583616	-
+acadrust		escaped_ac1015.read	1	9	8	663100	23916544	25583616	-
+acadrust		escaped_ac1015.decode	1	9	9	617000	23805952	25583616	-
+acadrust		escaped_ac1015.write_dxf	1	9	7	185200	23986176	25583616	-
+acadrust		escaped_ac1015.roundtrip_dxf	1	9	5	1515600	24064000	25583616	-
+acadrust		escaped_ac1015.write_dwg	1	9	6	206500	23584768	25583616	-
+acadrust		escaped_ac1015.roundtrip_dwg	1	9	6	1287300	24121344	25583616	-
+acadrust		cn_legacy.read	1	9	9	871300	23801856	25583616	-
+acadrust		cn_legacy.decode	1	9	8	806600	23818240	25583616	-
+acadrust		cn_legacy.write_dxf	1	9	7	351800	24326144	25583616	-
+acadrust		cn_legacy.roundtrip_dxf	1	9	8	2381700	24506368	25583616	-
+acadrust		cn_legacy.write_dwg	1	9	4	469200	24809472	25583616	-
+acadrust		cn_legacy.roundtrip_dwg	1	9	7	1895600	24289280	25583616	-
+acadrust		cn_layout.read	1	9	7	1264700	23986176	25583616	-
+acadrust		cn_layout.decode	1	9	4	1127300	23560192	25583616	-
+acadrust		cn_layout.write_dxf	1	9	1	328100	24600576	25583616	-
+acadrust		cn_layout.roundtrip_dxf	1	9	8	3125100	24674304	25583616	-
+acadrust		cn_layout.write_dwg	1	9	5	985900	24895488	25583616	-
+acadrust		cn_layout.roundtrip_dwg	1	9	1	3590600	24858624	25583616	-
+acadrust		r2004_short_header_trailer.read	1	9	1	867000	25153536	25583616	-
+acadrust		r2004_short_header_trailer.decode	1	9	5	817400	25329664	26902528	-
+acadrust		r2004_short_header_trailer.write_dxf	1	9	6	214800	25681920	26902528	-
+acadrust		r2004_short_header_trailer.roundtrip_dxf	1	9	8	1843100	25968640	26902528	-
+acadrust		r2004_short_header_trailer.write_dwg	1	9	4	663800	26120192	26902528	-
+acadrust		r2004_short_header_trailer.roundtrip_dwg	1	9	8	2035400	26304512	26902528	-
+agent		cli.cold	1	9	7	5870500	101281792	101376000	-
+agent		cli.wasm.cold	1	9	9	12275800	101281792	101376000	-
+agent		stdio.walls.1	1	9	1	199300	101285888	101380096	-
+agent		stdio.walls.8	1	9	4	297700	101314560	101380096	-
+agent		stdio.walls.32	1	9	8	736000	101494784	101498880	-
+agent		stdio.rollback.32	1	9	3	346200	101494784	101498880	-
+agent		stdio.preview.32	1	9	1	630700	101502976	101507072	-
+agent		stdio.inspection	1	9	8	13865300	101502976	101507072	-
+agent		stdio.step	1	9	8	6648200	101502976	101507072	-
+agent		stdio.render	1	9	3	551400	101502976	101507072	-
+agent		stdio.named	1	9	9	180600	101502976	101507072	-
+agent		mcp.walls.1	1	9	2	248900	101502976	101597184	-
+agent		mcp.walls.8	1	9	5	529800	101502976	101597184	-
+agent		mcp.walls.32	1	9	7	1278700	101535744	101597184	-
+agent		mcp.wasm.wall	1	9	5	860400	101535744	101597184	-
+agent		mcp.rollback.32	1	9	7	517600	101535744	101597184	-
+agent		mcp.preview.32	1	9	7	1093400	101535744	101597184	-
+agent		mcp.inspection	1	9	5	13856700	101535744	101597184	-
+agent		mcp.step	1	9	8	6649400	101535744	101597184	-
+agent		mcp.render	1	9	8	652900	101535744	101597184	-
+agent		mcp.named	1	9	9	247800	101535744	101597184	-
+agent		mcp.wasm.named	1	9	6	821200	101535744	101597184	-
+agent		live.walls.1	1	9	4	263500	102535168	102539264	-
+agent		live.walls.8	1	9	2	671000	102629376	102633472	-
+agent		live.walls.32	1	9	1	7110900	103276544	103280640	-
+agent		live.rollback.32	1	9	5	226900	103297024	103301120	-
+agent		live.preview.32	1	9	7	250600	103305216	103309312	-
+agent		live.inspection	1	9	6	13315400	105746432	105750528	-
+agent		live.step	1	9	3	6338800	106311680	106315776	-
+agent		live.render	1	9	5	618300	106405888	106409984	-
+agent		live.named	1	9	8	281000	106479616	106483712	-
+agent		http.walls.1	1	9	3	13844200	108322816	108326912	-
+agent		http.walls.8	1	9	8	10813200	108322816	108326912	-
+agent		http.walls.32	1	9	1	14372800	108335104	108339200	-
+agent		http.rollback.32	1	9	4	1243600	108335104	108339200	-
+agent		http.preview.32	1	9	1	14865300	108335104	108339200	-
+agent		http.inspection	1	9	9	25369400	108335104	108339200	-
+agent		http.step	1	9	8	18466600	108335104	108339200	-
+agent		http.render	1	9	1	12910800	108335104	108339200	-
+agent		http.named	1	9	1	15506700	108335104	108339200	-
+agent		bound.walls.1	1	9	2	1280800	108335104	108429312	-
+agent		bound.walls.8	1	9	6	2102400	108335104	108429312	-
+agent		bound.walls.32	1	9	8	4720600	108335104	108429312	-
+agent		bound.wasm.wall	1	9	7	1927500	108335104	108429312	-
+agent		bound.rollback.32	1	9	5	1680900	108335104	108429312	-
+agent		bound.preview.32	1	9	3	2708300	108335104	108429312	-
+agent		bound.inspection	1	9	4	14464600	108335104	108429312	-
+agent		bound.step	1	9	7	7164200	108335104	108429312	-
+agent		bound.render	1	9	4	1811200	108335104	108429312	-
+agent		bound.named	1	9	3	1289000	108335104	108429312	-
+agent		bound.wasm.named	1	9	8	1994600	108335104	108429312	-
+batch		separate.forward.formo	1	9	8	624900	79392768	79396864	-
+batch		separate.forward.sculta	1	9	4	709600	80556032	80560128	-
+batch		separate.forward.mr16	1	9	1	1064000	81002496	81006592	-
+batch		separate.forward.mr19	1	9	2	1093400	81408000	81412096	-
+batch		separate.reverse.formo	1	9	9	621200	81444864	81448960	-
+batch		separate.reverse.sculta	1	9	9	696300	81461248	81465344	-
+batch		separate.reverse.mr16	1	9	1	1139100	81494016	81498112	-
+batch		separate.reverse.mr19	1	9	9	1158800	81498112	81502208	-
+batch		overlap.forward.formo	1	9	5	393500	81563648	81567744	-
+batch		overlap.forward.sculta	1	9	6	276500	81633280	81637376	-
+batch		overlap.forward.mr16	1	9	8	334900	81633280	81637376	-
+batch		overlap.forward.mr19	1	9	4	338700	81633280	81637376	-
+batch		overlap.reverse.formo	1	9	7	405200	81743872	81747968	-
+batch		overlap.reverse.sculta	1	9	9	306600	81854464	81858560	-
+batch		overlap.reverse.mr16	1	9	7	336400	81854464	81858560	-
+batch		overlap.reverse.mr19	1	9	9	336200	81854464	81858560	-
+batch		coincident.forward.formo	1	9	5	343300	81854464	81858560	-
+batch		coincident.forward.sculta	1	9	2	260600	81858560	81862656	-
+batch		coincident.forward.mr16	1	9	9	328900	81858560	81862656	-
+batch		coincident.forward.mr19	1	9	3	341600	81862656	81866752	-
+batch		coincident.reverse.formo	1	9	2	388900	81862656	81866752	-
+batch		coincident.reverse.sculta	1	9	8	272600	81862656	81866752	-
+batch		coincident.reverse.mr16	1	9	3	347400	81862656	81866752	-
+batch		coincident.reverse.mr19	1	9	6	337100	81862656	81866752	-
+batch		nested.forward.formo	1	9	8	296900	81862656	81866752	-
+batch		nested.forward.sculta	1	9	5	315700	81862656	81866752	-
+batch		nested.forward.mr16	1	9	4	319600	81866752	81870848	-
+batch		nested.forward.mr19	1	9	4	319200	81866752	81870848	-
+batch		nested.reverse.formo	1	9	2	332300	81879040	81883136	-
+batch		nested.reverse.sculta	1	9	9	345500	81936384	81940480	-
+batch		nested.reverse.mr16	1	9	3	354000	81936384	81940480	-
+batch		nested.reverse.mr19	1	9	5	362300	81936384	81940480	-
+batch		touch.forward.formo	1	9	9	356800	81960960	81965056	-
+batch		touch.forward.sculta	1	9	1	298900	82018304	82022400	-
+batch		touch.forward.mr16	1	9	1	295000	82018304	82022400	-
+batch		touch.forward.mr19	1	9	9	288100	82018304	82022400	-
+batch		touch.reverse.formo	1	9	6	381000	82026496	82030592	-
+batch		touch.reverse.sculta	1	9	1	262100	82038784	82042880	-
+batch		touch.reverse.mr16	1	9	1	322800	82042880	82046976	-
+batch		touch.reverse.mr19	1	9	3	328500	82042880	82046976	-
+BIMCraft		commands.2x6x6	1	9	2	47498300	35905536	65093632	-
+BIMCraft		2x6x6.Centre.cold.shared_true	1	9	8	385400	65679360	65683456	-
+BIMCraft		2x6x6.Centre.cold.shared_false	1	9	7	685900	65683456	65687552	-
+BIMCraft		2x6x6.Centre.warm	1	9	9	21100	65683456	65687552	-
+BIMCraft		2x6x6.Finish.cold.shared_true	1	9	9	903000	65982464	65986560	-
+BIMCraft		2x6x6.Finish.cold.shared_false	1	9	3	1141200	65990656	65994752	-
+BIMCraft		2x6x6.Finish.warm	1	9	8	37500	65990656	65994752	-
+BIMCraft		2x6x6.move_and_recompute	1	9	6	6887400	68153344	68161536	-
+BIMCraft		2x6x6.move_undo_redo	1	9	7	7985800	68395008	68399104	-
+BIMCraft		dimension.command_plan_undo	1	9	6	8473600	71622656	71626752	-
+BIMCraft		ifc.hosted	1	9	4	1904000	72130560	72134656	-
+BIMCraft		1x26x26.Centre.cold.shared_true	1	9	6	2906800	187363328	187367424	-
+BIMCraft		1x26x26.Centre.cold.shared_false	1	9	6	29122600	187363328	187367424	-
+BIMCraft		1x26x26.Centre.warm	1	9	1	1197500	187363328	187367424	-
+BIMCraft		1x26x26.Finish.cold.shared_true	1	9	1	8675400	189059072	189063168	-
+BIMCraft		1x26x26.Finish.cold.shared_false	1	9	7	34903900	189059072	189063168	-
+BIMCraft		1x26x26.Finish.warm	1	9	7	3677900	189059072	189063168	-
+BIMCraft		1x26x26.move_and_recompute	1	9	9	9696000	190316544	190324736	-
+BIMCraft		1x26x26.move_undo_redo	1	9	4	16065500	190492672	190496768	-
+cadr		convert.two_axis_boxes	1	9	9	39100	5644288	5648384	-
+cadr		opening.difference	1	9	7	2400300	6561792	6737920	-
+cadr		imprint.top	1	9	8	43500	6901760	6905856	-
+cadr		resolve.split.no_hint	128	9	5	40200	7053312	7057408	-
+cadr		resolve.split.geometry	1	9	5	14800	7073792	7077888	-
+cadr		resolve.split.semantic	128	9	8	50400	7147520	7151616	-
+cadr		resolve.split.then_recorded_merge	128	9	9	119500	7180288	7184384	-
+cadr		resolve.deleted	128	9	2	77900	7192576	7196672	-
+cadr		resolve.missing	128	9	3	900	7196672	7200768	-
+cadr		resolve.stale_id	1	9	3	200	7196672	7200768	-
+cadr		radial.0	1	9	5	300	7217152	7221248	-
+cadr		radial.1	1	9	6	600	7217152	7221248	-
+cadr		radial.3	1	9	8	1400	7217152	7221248	-
+cadr		hlr.wall	1	9	8	12000	7495680	7499776	-
+cadr		hlr.split	1	9	9	15600	7520256	7524352	-
+cadr		hlr.cylinder	1	9	4	71400	7606272	7610368	-
+cadr		constraints.conflict_false	1	9	9	23900	8036352	8040448	-
+cadr		constraints.conflict_true	1	9	8	86100	8327168	8331264	-
+check-fm0-fm1	fm0	save.regular	1	9	9	242408800	15716352	234102784	-
+check-fm0-fm1	fm1	save.regular	1	9	6	12792200	7573504	16027648	-
+check-fm0-fm1	fm1	save.mixed	1	9	8	11100	4239360	4243456	-
+check-fm0-fm1	fm0	save.mixed	1	9	2	176000	4276224	4444160	-
+check-fm0-fm1	fm0	save.one	1	9	3	23600	4116480	4120576	-
+check-fm0-fm1	fm1	save.one	1	9	9	2500	4067328	4071424	-
+check-fm0-fm1	fm1	save.round	1	9	6	13551100	8200192	25042944	-
+check-fm0-fm1	fm0	save.round	1	9	7	166545000	9854976	162004992	-
+check-fm0-fm1	fm0	save.unique	1	9	4	255856800	9748480	236187648	-
+check-fm0-fm1	fm1	save.unique	1	9	3	15993700	8232960	25014272	-
+check-fm0-fm1	fm1	save.empty	1	9	2	200	3780608	3784704	-
+check-fm0-fm1	fm0	save.empty	1	9	9	1500	3796992	3801088	-
+check-fm1-fm2	fm1	save.regular	1	9	6	12963800	8286208	16678912	-
+check-fm1-fm2	fm2	save.regular	1	9	7	11256100	7688192	16756736	-
+check-fm1-fm2	fm2	save.mixed	1	9	8	8100	4194304	4198400	-
+check-fm1-fm2	fm1	save.mixed	1	9	8	12800	4268032	4272128	-
+check-fm1-fm2	fm1	save.one	1	9	7	3200	4038656	4042752	-
+check-fm1-fm2	fm2	save.one	1	9	7	2000	4014080	4018176	-
+check-fm1-fm2	fm2	save.round	1	9	5	13071200	8806400	25645056	-
+check-fm1-fm2	fm1	save.round	1	9	8	13098900	8495104	25325568	-
+check-fm1-fm2	fm1	save.unique	1	9	3	15393900	8499200	25317376	-
+check-fm1-fm2	fm2	save.unique	1	9	7	14238200	7696384	25206784	-
+check-fm1-fm2	fm2	save.empty	1	9	3	200	3768320	3772416	-
+check-fm1-fm2	fm1	save.empty	1	9	4	200	3768320	3772416	-
+core		decode.walls.1	1	9	8	1600	4108288	4112384	-
+core		apply_typed.walls.1	1	9	4	1300	4395008	4399104	-
+core		json_roundtrip.walls.1	1	9	8	3800	4505600	4509696	-
+core		decode.walls.8	1	9	8	9700	4550656	4554752	-
+core		apply_typed.walls.8	1	9	8	9700	4698112	4702208	-
+core		json_roundtrip.walls.8	1	9	4	24700	4956160	4960256	-
+core		decode.walls.32	1	9	2	39000	5091328	5095424	-
+core		apply_typed.walls.32	1	9	4	43700	5320704	5373952	-
+core		json_roundtrip.walls.32	1	9	7	127500	5488640	5554176	-
+core		decode.rollback.32	1	9	7	37300	5177344	5554176	-
+core		apply_typed.rollback.32	1	9	2	36500	5373952	5554176	{'code': 'unknown_ref', 'message': 'Reference must name an earlier creation or unique lookup in this recipe.', 'step': 96}
+core		json_roundtrip.rollback.32	1	9	3	79600	5484544	5595136	{'code': 'unknown_ref', 'message': 'Reference must name an earlier creation or unique lookup in this recipe.', 'step': 96}
+core		decode.preview.32	1	9	5	37000	5279744	5595136	-
+core		apply_typed.preview.32	1	9	8	26900	5550080	5627904	-
+core		json_roundtrip.preview.32	1	9	8	90600	5390336	5672960	-
+core		decode.inspection	1	9	8	2200	5111808	5672960	-
+core		apply_typed.inspection	1	9	5	13556600	6062080	7041024	-
+core		json_roundtrip.inspection	1	9	7	13535900	5943296	7163904	-
+core		decode.step	1	9	7	1000	5951488	7163904	-
+core		apply_typed.step	1	9	1	6369300	6832128	7958528	-
+core		json_roundtrip.step	1	9	6	6687400	6746112	8105984	-
+core		decode.render	1	9	7	1700	6758400	8105984	-
+core		apply_typed.render	1	9	6	239800	7417856	8105984	-
+core		json_roundtrip.render	1	9	9	247800	7438336	8105984	-
+core		document.5000	1	9	9	9468000	12816384	16273408	-
+core		edit_undo.5000	1	9	5	1900	15577088	16273408	-
+core		rollback.5000	1	9	4	1100	15577088	16273408	{'code': 'unknown_ref', 'message': 'Reference must name an earlier creation or unique lookup in this recipe.', 'step': 1}
+core		save.5000	1	9	9	10797700	16261120	24719360	-
+drawing-python		short_header.convert	1	9	9	7356500	73990144	80506880	DwgBridgeError
+drawing-python		short_header.read	1	9	9	7124000	73994240	80506880	DwgBridgeError
+drawing-python		reference-angle-units.read	1	9	3	1061000	74002432	80506880	-
+drawing-python		reference-angle-units.formo_load	1	9	2	1112900	76754944	82276352	NothingToImport
+drawing-python		ac1015_ansi_936_cif.convert	1	9	2	14064700	76779520	82276352	-
+drawing-python		ac1015_ansi_936_cif.read	1	9	8	15968600	76779520	82276352	-
+drawing-python		ac1015_ansi_936_cif.dxf_only	1	9	3	2770300	76779520	82276352	-
+drawing-python		ac1015_ansi_936_cif.formo_load	1	9	7	16616300	76779520	82276352	NothingToImport
+drawing-python		ac1015_ansi_936_mif.convert	1	9	4	13002900	76783616	82276352	-
+drawing-python		ac1015_ansi_936_mif.read	1	9	2	16420400	76906496	82276352	-
+drawing-python		ac1015_ansi_936_mif.dxf_only	1	9	4	2764700	76910592	82276352	-
+drawing-python		ac1015_ansi_936_mif.formo_load	1	9	5	16222100	76914688	82276352	NothingToImport
+drawing-python		native-geometry.read	1	9	1	2439600	76914688	82276352	-
+drawing-python		native-geometry.formo_load	1	9	9	3889300	85704704	101961728	-
+drawing-python		oda_r13.convert	1	9	3	15067300	85950464	101961728	-
+drawing-python		oda_r13.read	1	9	4	29146900	86167552	101961728	-
+drawing-python		oda_r13.dxf_only	1	9	6	13410700	86233088	101961728	-
+drawing-python		oda_r13.formo_load	1	9	1	24044000	86298624	101961728	NothingToImport
+drawing-python		oda_r14.convert	1	9	4	15904400	86298624	101961728	-
+drawing-python		oda_r14.read	1	9	6	30099800	86302720	101961728	-
+drawing-python		oda_r14.dxf_only	1	9	2	13140700	86315008	101961728	-
+drawing-python		oda_r14.formo_load	1	9	2	23969100	86323200	101961728	NothingToImport
+drawing-python		libre_legacy.convert	1	9	7	15131600	86323200	101961728	-
+drawing-python		libre_legacy.read	1	9	1	27727200	86331392	101961728	-
+drawing-python		libre_legacy.dxf_only	1	9	4	12300300	86331392	101961728	-
+drawing-python		libre_legacy.formo_load	1	9	5	24010900	86503424	101961728	-
+drawing-python		viewport-status-flags.convert	1	9	4	15610800	86528000	101961728	-
+drawing-python		viewport-status-flags.read	1	9	7	26705900	86528000	101961728	-
+drawing-python		viewport-status-flags.dxf_only	1	9	1	10096700	86528000	101961728	-
+drawing-python		viewport-status-flags.formo_load	1	9	2	21342500	86528000	101961728	NothingToImport
+drawing-python		dimassoc-perpendicular.convert	1	9	5	18794100	86544384	101961728	-
+drawing-python		dimassoc-perpendicular.read	1	9	5	32079100	86544384	101961728	-
+drawing-python		dimassoc-perpendicular.dxf_only	1	9	4	12257700	86544384	101961728	-
+drawing-python		dimassoc-perpendicular.formo_load	1	9	8	26923000	86544384	101961728	-
+drawing-python		annotative_2018.convert	1	9	8	19268400	86700032	101961728	-
+drawing-python		annotative_2018.read	1	9	8	34745100	86704128	101961728	-
+drawing-python		annotative_2018.dxf_only	1	9	7	13460500	86728704	101961728	-
+drawing-python		annotative_2018.formo_load	1	9	2	29726300	86740992	101961728	-
+drawing-python		lookup.convert	1	9	9	21248900	86740992	101961728	-
+drawing-python		lookup.read	1	9	1	39518700	86839296	101961728	-
+drawing-python		lookup.dxf_only	1	9	5	16324500	87199744	101961728	-
+drawing-python		lookup.formo_load	1	9	2	33865800	87207936	101961728	-
+drawing-python		escaped_ac1015.read	1	9	7	9193200	87212032	101961728	-
+drawing-python		escaped_ac1015.formo_load	1	9	3	5566500	87212032	101961728	NothingToImport
+drawing-python		cn_legacy.read	1	9	3	10550700	87212032	101961728	-
+drawing-python		cn_legacy.formo_load	1	9	2	7036400	87212032	101961728	-
+drawing-python		cn_layout.read	1	9	6	12905800	87224320	101961728	-
+drawing-python		cn_layout.formo_load	1	9	8	8697900	87228416	101961728	-
+drawing-python		r2004_short_header_trailer.convert	1	9	2	13910000	87224320	101961728	-
+drawing-python		r2004_short_header_trailer.read	1	9	8	27101700	87224320	101961728	-
+drawing-python		r2004_short_header_trailer.dxf_only	1	9	6	10211400	87224320	101961728	-
+drawing-python		r2004_short_header_trailer.formo_load	1	9	2	21133300	87220224	101961728	-
+large-scope/large1	large1	cylinder768.apply	1	9	5	6770100	109768704	109801472	-
+large-scope/large1	large1	cylinder768.draw	1	9	7	30626100	116350976	118763520	-
+large-scope/large1	large1	cylinder768.editable	1	9	8	8055500	113852416	118763520	-
+large-scope/large1	large1	boxes1.apply	1	9	7	159200	112857088	118763520	-
+large-scope/large1	large1	boxes1.draw	1	9	2	798200	112877568	118763520	-
+large-scope/large1	large1	boxes1.editable	1	9	8	171200	112877568	118763520	-
+large-scope/large1	large1	boxes32.apply	1	9	7	6902800	112877568	118763520	-
+large-scope/large1	large1	boxes32.draw	1	9	8	13633500	111828992	118763520	-
+large-scope/large1	large1	boxes32.editable	1	9	3	6353800	111828992	118763520	-
+large-scope/large1	large1	mixed.apply	1	9	9	1021000	111927296	118763520	-
+large-scope/large1	large1	mixed.draw	1	9	2	9281800	111943680	118763520	-
+large-scope/large1	large1	mixed.editable	1	9	1	1036000	111943680	118763520	-
+large-scope/large1	large1	cylinder3.apply	1	9	6	177800	111943680	118763520	-
+large-scope/large1	large1	cylinder3.draw	1	9	2	753300	111943680	118763520	-
+large-scope/large1	large1	cylinder3.editable	1	9	7	176400	111943680	118763520	-
+large-scope/large1	large1	cylinder96.apply	1	9	8	6411800	111943680	118763520	-
+large-scope/large1	large1	cylinder96.draw	1	9	9	9281700	111943680	118763520	-
+large-scope/large1	large1	cylinder96.editable	1	9	1	5987500	111943680	118763520	-
+large-scope/large1	large1	cylinder2048.apply	1	9	5	9554600	118390784	121655296	-
+large-scope/large1	large1	cylinder2048.draw	1	9	5	84057500	134926336	140599296	-
+large-scope/large1	large1	cylinder2048.editable	1	9	1	15608900	124059648	140599296	-
+large-scope/live0	live0	cylinder768.apply	1	9	4	12915400	110931968	110936064	-
+large-scope/live0	live0	cylinder768.draw	1	9	6	35102000	116076544	119156736	-
+large-scope/live0	live0	cylinder768.editable	1	9	8	13141900	112758784	119156736	-
+large-scope/live0	live0	boxes1.apply	1	9	9	168900	111759360	119156736	-
+large-scope/live0	live0	boxes1.draw	1	9	5	782500	110731264	119156736	-
+large-scope/live0	live0	boxes1.editable	1	9	1	174000	110731264	119156736	-
+large-scope/live0	live0	boxes32.apply	1	9	4	6734900	110755840	119156736	-
+large-scope/live0	live0	boxes32.draw	1	9	8	12739800	110755840	119156736	-
+large-scope/live0	live0	boxes32.editable	1	9	3	6179000	109707264	119156736	-
+large-scope/live0	live0	mixed.apply	1	9	8	1028700	109805568	119156736	-
+large-scope/live0	live0	mixed.draw	1	9	8	9019400	109821952	119156736	-
+large-scope/live0	live0	mixed.editable	1	9	8	1006900	109821952	119156736	-
+large-scope/live0	live0	cylinder3.apply	1	9	1	160100	109821952	119156736	-
+large-scope/live0	live0	cylinder3.draw	1	9	9	728100	109821952	119156736	-
+large-scope/live0	live0	cylinder3.editable	1	9	5	167800	109821952	119156736	-
+large-scope/live0	live0	cylinder96.apply	1	9	6	5778700	109821952	119156736	-
+large-scope/live0	live0	cylinder96.draw	1	9	6	9097500	108744704	119156736	-
+large-scope/live0	live0	cylinder96.editable	1	9	2	6325000	108744704	119156736	-
+large-scope/live0	live0	cylinder2048.apply	1	9	4	28120100	121331712	122925056	-
+large-scope/live0	live0	cylinder2048.draw	1	9	5	99142600	132673536	140017664	-
+large-scope/live0	live0	cylinder2048.editable	1	9	2	28965900	121556992	140017664	-
+large1-large2/large1	large1	cylinder768.apply	1	9	1	7528600	110096384	110100480	-
+large1-large2/large1	large1	cylinder768.draw	1	9	6	30881400	115982336	120156160	-
+large1-large2/large1	large1	cylinder768.editable	1	9	2	9789700	115990528	120156160	-
+large1-large2/large1	large1	boxes1.apply	1	9	8	193700	113946624	120156160	-
+large1-large2/large1	large1	boxes1.draw	1	9	8	800800	112918528	120156160	-
+large1-large2/large1	large1	boxes1.editable	1	9	2	183700	112918528	120156160	-
+large1-large2/large1	large1	boxes32.apply	1	9	5	7448300	112918528	120156160	-
+large1-large2/large1	large1	boxes32.draw	1	9	1	14698600	112918528	120156160	-
+large1-large2/large1	large1	boxes32.editable	1	9	9	7918600	112918528	120156160	-
+large1-large2/large1	large1	mixed.apply	1	9	6	1051500	113016832	120156160	-
+large1-large2/large1	large1	mixed.draw	1	9	9	9614400	113033216	120156160	-
+large1-large2/large1	large1	mixed.editable	1	9	5	1031000	113033216	120156160	-
+large1-large2/large1	large1	cylinder3.apply	1	9	5	173800	113033216	120156160	-
+large1-large2/large1	large1	cylinder3.draw	1	9	2	765400	113033216	120156160	-
+large1-large2/large1	large1	cylinder3.editable	1	9	8	176600	113033216	120156160	-
+large1-large2/large1	large1	cylinder96.apply	1	9	5	6608400	113033216	120156160	-
+large1-large2/large1	large1	cylinder96.draw	1	9	8	9911800	113033216	120156160	-
+large1-large2/large1	large1	cylinder96.editable	1	9	6	7236600	113033216	120156160	-
+large1-large2/large1	large1	cylinder2048.apply	1	9	9	9398600	121356288	122384384	-
+large1-large2/large1	large1	cylinder2048.draw	1	9	7	81388600	133902336	140349440	-
+large1-large2/large1	large1	cylinder2048.editable	1	9	8	15763200	121704448	140349440	-
+large1-large2/large2	large2	cylinder768.apply	1	9	7	505500	110112768	110116864	-
+large1-large2/large2	large2	cylinder768.draw	1	9	9	30428600	120483840	120537088	-
+large1-large2/large2	large2	cylinder768.editable	1	9	7	8666900	114601984	120537088	-
+large1-large2/large2	large2	boxes1.apply	1	9	9	176900	112574464	120537088	-
+large1-large2/large2	large2	boxes1.draw	1	9	1	789300	112594944	120537088	-
+large1-large2/large2	large2	boxes1.editable	1	9	9	192400	112594944	120537088	-
+large1-large2/large2	large2	boxes32.apply	1	9	4	7105700	112594944	120537088	-
+large1-large2/large2	large2	boxes32.draw	1	9	7	15092600	112594944	120537088	-
+large1-large2/large2	large2	boxes32.editable	1	9	9	7290600	112594944	120537088	-
+large1-large2/large2	large2	mixed.apply	1	9	2	1042000	112693248	120537088	-
+large1-large2/large2	large2	mixed.draw	1	9	8	9310000	112709632	120537088	-
+large1-large2/large2	large2	mixed.editable	1	9	7	1028500	112709632	120537088	-
+large1-large2/large2	large2	cylinder3.apply	1	9	7	175700	112709632	120537088	-
+large1-large2/large2	large2	cylinder3.draw	1	9	8	760100	112709632	120537088	-
+large1-large2/large2	large2	cylinder3.editable	1	9	7	170300	112709632	120537088	-
+large1-large2/large2	large2	cylinder96.apply	1	9	3	6344700	112709632	120537088	-
+large1-large2/large2	large2	cylinder96.draw	1	9	8	9567000	112709632	120537088	-
+large1-large2/large2	large2	cylinder96.editable	1	9	5	6095900	112709632	120537088	-
+large1-large2/large2	large2	cylinder2048.apply	1	9	1	1228200	120246272	121569280	-
+large1-large2/large2	large2	cylinder2048.draw	1	9	2	72418300	136126464	141361152	-
+large1-large2/large2	large2	cylinder2048.editable	1	9	6	13682800	125730816	141361152	-
+large2-large3/large2	large2	cylinder768.apply	1	9	4	523700	109461504	109465600	-
+large2-large3/large2	large2	cylinder768.draw	1	9	3	30020700	116445184	119504896	-
+large2-large3/large2	large2	cylinder768.editable	1	9	7	8408300	114008064	119504896	-
+large2-large3/large2	large2	boxes1.apply	1	9	4	174700	111980544	119504896	-
+large2-large3/large2	large2	boxes1.draw	1	9	5	790500	112001024	119504896	-
+large2-large3/large2	large2	boxes1.editable	1	9	8	175600	112001024	119504896	-
+large2-large3/large2	large2	boxes32.apply	1	9	1	7347000	112001024	119504896	-
+large2-large3/large2	large2	boxes32.draw	1	9	3	13848600	112001024	119504896	-
+large2-large3/large2	large2	boxes32.editable	1	9	3	7623500	112001024	119504896	-
+large2-large3/large2	large2	mixed.apply	1	9	7	1007500	112095232	119504896	-
+large2-large3/large2	large2	mixed.draw	1	9	1	9654200	112111616	119504896	-
+large2-large3/large2	large2	mixed.editable	1	9	8	1070800	112111616	119504896	-
+large2-large3/large2	large2	cylinder3.apply	1	9	5	180300	112111616	119504896	-
+large2-large3/large2	large2	cylinder3.draw	1	9	5	766900	112111616	119504896	-
+large2-large3/large2	large2	cylinder3.editable	1	9	1	178900	112111616	119504896	-
+large2-large3/large2	large2	cylinder96.apply	1	9	8	6936400	112111616	119504896	-
+large2-large3/large2	large2	cylinder96.draw	1	9	3	9798500	112111616	119504896	-
+large2-large3/large2	large2	cylinder96.editable	1	9	1	6875000	112111616	119504896	-
+large2-large3/large2	large2	cylinder2048.apply	1	9	3	1241200	120348672	121491456	-
+large2-large3/large2	large2	cylinder2048.draw	1	9	9	76769700	136105984	141475840	-
+large2-large3/large2	large2	cylinder2048.editable	1	9	4	14145800	124624896	141475840	-
+large2-large3/large3	large3	cylinder768.apply	1	9	2	404700	109117440	109121536	-
+large2-large3/large3	large3	cylinder768.draw	1	9	3	29919700	118968320	118976512	-
+large2-large3/large3	large3	cylinder768.editable	1	9	4	8465300	112533504	118976512	-
+large2-large3/large3	large3	boxes1.apply	1	9	3	179000	111554560	118976512	-
+large2-large3/large3	large3	boxes1.draw	1	9	4	790000	110526464	118976512	-
+large2-large3/large3	large3	boxes1.editable	1	9	1	186300	110526464	118976512	-
+large2-large3/large3	large3	boxes32.apply	1	9	2	6762400	110526464	118976512	-
+large2-large3/large3	large3	boxes32.draw	1	9	2	14526600	109490176	118976512	-
+large2-large3/large3	large3	boxes32.editable	1	9	6	6940100	109490176	118976512	-
+large2-large3/large3	large3	mixed.apply	1	9	7	1050100	109584384	118976512	-
+large2-large3/large3	large3	mixed.draw	1	9	2	9350300	109600768	118976512	-
+large2-large3/large3	large3	mixed.editable	1	9	3	1080400	109600768	118976512	-
+large2-large3/large3	large3	cylinder3.apply	1	9	3	183000	109600768	118976512	-
+large2-large3/large3	large3	cylinder3.draw	1	9	8	761800	109600768	118976512	-
+large2-large3/large3	large3	cylinder3.editable	1	9	6	172900	109600768	118976512	-
+large2-large3/large3	large3	cylinder96.apply	1	9	9	6015600	109600768	118976512	-
+large2-large3/large3	large3	cylinder96.draw	1	9	2	9579800	109600768	118976512	-
+large2-large3/large3	large3	cylinder96.editable	1	9	7	6661000	109600768	118976512	-
+large2-large3/large3	large3	cylinder2048.apply	1	9	5	1071600	119304192	121872384	-
+large2-large3/large3	large3	cylinder2048.draw	1	9	8	70934500	133742592	140029952	-
+large2-large3/large3	large3	cylinder2048.editable	1	9	5	14204700	123699200	140029952	-
+live0	live0	cylinder768.apply	1	9	9	13309600	109731840	109740032	-
+live0	live0	cylinder768.draw	1	9	9	34973600	116301824	119009280	-
+live0	live0	cylinder768.editable	1	9	8	13182200	112275456	119009280	-
+live0	live0	boxes1.apply	1	9	5	170400	110231552	119009280	-
+live0	live0	boxes1.draw	1	9	7	767800	109203456	119009280	-
+live0	live0	boxes1.editable	1	9	4	163800	109203456	119009280	-
+live0	live0	boxes32.apply	1	9	9	6433900	109203456	119009280	-
+live0	live0	boxes32.draw	1	9	2	12830900	109203456	119009280	-
+live0	live0	boxes32.editable	1	9	6	6363300	109203456	119009280	-
+live0	live0	mixed.apply	1	9	4	1018000	109289472	119009280	-
+live0	live0	mixed.draw	1	9	9	9361700	109305856	119009280	-
+live0	live0	mixed.editable	1	9	7	991100	109305856	119009280	-
+live0	live0	cylinder3.apply	1	9	6	166600	109305856	119009280	-
+live0	live0	cylinder3.draw	1	9	9	760700	109305856	119009280	-
+live0	live0	cylinder3.editable	1	9	8	166800	109305856	119009280	-
+live0	live0	cylinder96.apply	1	9	1	6093200	109305856	119009280	-
+live0	live0	cylinder96.draw	1	9	8	9567400	109309952	119009280	-
+live0	live0	cylinder96.editable	1	9	7	5944900	109309952	119009280	-
+live0	live0	cylinder2048.apply	1	9	1	27662200	122032128	123207680	-
+live0	live0	cylinder2048.draw	1	9	3	97039100	132612096	140726272	-
+live0	live0	cylinder2048.editable	1	9	8	27085400	122130432	140726272	-
+live1	live1	cylinder768.apply	1	9	8	6160900	110432256	110436352	-
+live1	live1	cylinder768.draw	1	9	2	29367900	119123968	119742464	-
+live1	live1	cylinder768.editable	1	9	8	8763500	114376704	119742464	-
+live1	live1	boxes1.apply	1	9	7	220700	112357376	119742464	-
+live1	live1	boxes1.draw	1	9	9	882800	112369664	119742464	-
+live1	live1	boxes1.editable	1	9	5	291500	112369664	119742464	-
+live1	live1	boxes32.apply	1	9	8	1121500	112373760	119742464	-
+live1	live1	boxes32.draw	1	9	9	14665100	112373760	119742464	-
+live1	live1	boxes32.editable	1	9	2	7375000	112373760	119742464	-
+live1	live1	mixed.apply	1	9	9	528100	112476160	119742464	-
+live1	live1	mixed.draw	1	9	3	9892000	112484352	119742464	-
+live1	live1	mixed.editable	1	9	3	850800	112484352	119742464	-
+live1	live1	cylinder3.apply	1	9	8	277500	112484352	119742464	-
+live1	live1	cylinder3.draw	1	9	8	853000	112484352	119742464	-
+live1	live1	cylinder3.editable	1	9	9	299000	112484352	119742464	-
+live1	live1	cylinder96.apply	1	9	2	376600	112488448	119742464	-
+live1	live1	cylinder96.draw	1	9	4	9480900	112488448	119742464	-
+live1	live1	cylinder96.editable	1	9	5	6001300	112488448	119742464	-
+live1	live1	cylinder2048.apply	1	9	9	9455900	118984704	121786368	-
+live1	live1	cylinder2048.draw	1	9	7	82314800	135303168	141606912	-
+live1	live1	cylinder2048.editable	1	9	6	15552400	123260928	141606912	-
+meshbrep		rebuild_cylinder96	1	9	2	485700	4935680	5001216	-
+meshbrep		write_cylinder96	1	9	6	7400	5148672	5152768	-
+meshbrep		checked_step_cylinder96	1	9	5	603000	5144576	5234688	-
+meshbrep		rebuild_facets96	1	9	1	549900	5472256	5820416	-
+meshbrep		write_facets96	1	9	6	208100	5611520	5832704	-
+meshbrep		checked_step_facets96	1	9	5	856000	5718016	6094848	-
+meshbrep		rebuild_formo768	1	9	8	3493900	5967872	6987776	-
+meshbrep		write_formo768	1	9	4	7600	5984256	6987776	-
+meshbrep		checked_step_formo768	1	9	9	3712300	6057984	6987776	-
+meshbrep		rebuild_cylinder768	1	9	1	4115700	6062080	6987776	-
+meshbrep		write_cylinder768	1	9	7	7400	6086656	6987776	-
+meshbrep		checked_step_cylinder768	1	9	2	4204400	6086656	6987776	-
+meshbrep		mesh64_cut_tagged	1	9	8	66300	6610944	6987776	-
+meshbrep		rebuild_window	1	9	8	34400	6672384	6987776	-
+meshbrep		write_window	1	9	9	6900	6672384	6987776	-
+meshbrep		checked_step_window	1	9	8	48300	6672384	6987776	-
+meshbrep		rebuild_bore	1	9	7	238200	6770688	7000064	-
+meshbrep		write_bore	1	9	5	9600	6778880	7000064	-
+meshbrep		checked_step_bore	1	9	8	344700	6791168	7000064	-
+meshbrep		rebuild_sphere_cap	1	9	9	122800	6836224	7168000	-
+meshbrep		write_sphere_cap	1	9	9	8700	6836224	7168000	-
+meshbrep		checked_step_sphere_cap	1	9	3	179500	6733824	7168000	-
+meshbrep		rebuild_mixed	1	9	6	689500	6791168	7168000	-
+meshbrep		write_mixed	1	9	9	192800	6852608	7168000	-
+meshbrep		checked_step_mixed	1	9	4	983700	6914048	7286784	-
+meshbrep		rebuild_missing_tags	1	8	2	100	6778880	7286784	-
+meshbrep		rebuild_open	1	9	3	7900	6823936	7286784	-
+occt		api_analytic_cylinder2048	1	9	6	1451900			-
+occt		api_analytic_cylinder3	1	9	9	1449100			-
+occt		api_analytic_cylinder768	1	9	8	1434200			-
+occt		api_analytic_cylinder96	1	9	8	1474500			-
+occt		api_planar3	1	9	9	2308800			-
+occt		api_planar96	1	9	5	54770800			-
+occt		api_window	1	9	6	5214300			-
+occt		bore	1	9	6	3780400			-
+occt		cylinder768	1	9	2	1387900			-
+occt		cylinder96	1	9	7	1456300			-
+occt		facets96	1	9	1	54445300			-
+occt		formo768	1	9	2	1492300			-
+occt		mixed	1	9	7	59243200			-
+occt		sculta_step_analytic	1	9	9	1282100			-
+occt		sculta_step_planar	1	9	3	54670500			-
+occt		sphere_cap	1	9	7	3972700			-
+occt		window	1	9	5	5560900			-
+openskp		new_classic_3.write_new	1	9	9	8500	5083136	5087232	-
+openskp		new_vff_3.write_new	1	9	2	2186100	6504448	6905856	-
+openskp		new_classic_4096.write_new	1	9	6	1755400	6844416	18186240	-
+openskp		new_vff_4096.write_new	1	9	4	18132500	7589888	18186240	-
+openskp		truncated.read	1	9	9	34400	7405568	18186240	SkpParseError
+openskp		truncated.decode	1	9	4	1000	7409664	18186240	SkpParseError
+openskp		nesting_2021.read	1	9	9	188700	7446528	18186240	-
+openskp		nesting_2021.decode	1	9	9	129300	7434240	18186240	-
+openskp		nesting_2021.instanced	1	9	9	145500	7606272	18186240	-
+openskp		nesting_2021.write	1	2	1	100	7622656	18186240	open_existing
+openskp		nesting_2021.roundtrip	1	9	2	17500	7622656	18186240	open_existing
+openskp		scene_without_camera_2021.read	1	9	6	150500	7688192	18186240	-
+openskp		scene_without_camera_2021.decode	1	9	9	129300	7688192	18186240	-
+openskp		scene_without_camera_2021.instanced	1	9	8	112300	7688192	18186240	-
+openskp		scene_without_camera_2021.write	1	2	4	100	7688192	18186240	open_existing
+openskp		scene_without_camera_2021.roundtrip	1	9	5	15800	7688192	18186240	open_existing
+openskp		instance_scale_term_2021.read	1	9	5	204800	7712768	18186240	-
+openskp		instance_scale_term_2021.decode	1	9	9	160500	7712768	18186240	-
+openskp		instance_scale_term_2021.instanced	1	9	5	161100	7712768	18186240	-
+openskp		instance_scale_term_2021.write	1	1	7	100	7712768	18186240	open_existing
+openskp		instance_scale_term_2021.roundtrip	1	9	1	17800	7712768	18186240	open_existing
+openskp		groups_only.read	1	9	5	95200	7712768	18186240	-
+openskp		groups_only.decode	1	9	6	59400	7712768	18186240	-
+openskp		groups_only.instanced	1	9	5	65300	7712768	18186240	-
+openskp		groups_only.write	1	9	5	900	7917568	18186240	-
+openskp		groups_only.roundtrip	1	9	3	257400	7938048	18186240	-
+openskp		formo_mirror_3.read	1	9	8	109600	7938048	18186240	-
+openskp		formo_mirror_3.decode	1	9	3	69100	7954432	18186240	-
+openskp		formo_mirror_3.instanced	1	9	8	83400	7966720	18186240	-
+openskp		formo_mirror_3.write	1	9	5	1100	7798784	18186240	-
+openskp		formo_mirror_3.roundtrip	1	9	9	292500	7925760	18186240	-
+openskp		annotation_layers_vff.read	1	9	8	188500	7933952	18186240	-
+openskp		annotation_layers_vff.decode	1	9	8	148500	7933952	18186240	-
+openskp		annotation_layers_vff.instanced	1	9	9	163600	7933952	18186240	-
+openskp		annotation_layers_vff.write	1	1	5	100	7933952	18186240	open_existing
+openskp		annotation_layers_vff.roundtrip	1	9	3	19000	7933952	18186240	open_existing
+openskp		vff_face_text_anchors_2025.read	1	9	9	238600	7962624	18186240	-
+openskp		vff_face_text_anchors_2025.decode	1	9	7	199300	7905280	18186240	-
+openskp		vff_face_text_anchors_2025.instanced	1	9	6	217000	7929856	18186240	-
+openskp		vff_face_text_anchors_2025.write	1	3	4	100	7929856	18186240	open_existing
+openskp		vff_face_text_anchors_2025.roundtrip	1	9	9	18000	7929856	18186240	open_existing
+openskp		instance_scale_term_v6.read	1	9	6	116100	7999488	18186240	-
+openskp		instance_scale_term_v6.decode	1	9	9	81300	7999488	18186240	-
+openskp		instance_scale_term_v6.instanced	1	9	3	93900	7999488	18186240	-
+openskp		instance_scale_term_v6.write	1	9	8	800	7991296	18186240	-
+openskp		instance_scale_term_v6.roundtrip	1	9	2	331100	7905280	18186240	-
+openskp		textures.read	1	9	8	106400	7913472	18186240	-
+openskp		textures.decode	1	9	5	70500	7913472	18186240	-
+openskp		textures.instanced	1	9	3	80500	7913472	18186240	-
+openskp		textures.write	1	9	8	700	7884800	18186240	-
+openskp		textures.roundtrip	1	9	2	297400	7884800	18186240	-
+openskp		sdk_scene_hidden_back_uv_2021.read	1	9	4	305200	7499776	18186240	-
+openskp		sdk_scene_hidden_back_uv_2021.decode	1	9	8	260600	7643136	18186240	-
+openskp		sdk_scene_hidden_back_uv_2021.instanced	1	9	9	320300	7671808	18186240	-
+openskp		sdk_scene_hidden_back_uv_2021.write	1	2	4	100	7671808	18186240	open_existing
+openskp		sdk_scene_hidden_back_uv_2021.roundtrip	1	9	9	17200	7671808	18186240	open_existing
+openskp		components.read	1	9	6	120000	7630848	18186240	-
+openskp		components.decode	1	9	8	80900	7643136	18186240	-
+openskp		components.instanced	1	9	9	101000	7651328	18186240	-
+openskp		components.write	1	9	9	1900	7565312	18186240	-
+openskp		components.roundtrip	1	9	4	342100	7589888	18186240	-
+openskp		edge_flags.read	1	9	7	133800	7598080	18186240	-
+openskp		edge_flags.decode	1	9	5	91500	7614464	18186240	-
+openskp		edge_flags.instanced	1	9	3	106900	7614464	18186240	-
+openskp		edge_flags.write	1	9	6	700	7520256	18186240	-
+openskp		edge_flags.roundtrip	1	9	8	334100	7618560	18186240	-
+openskp		zero_material_custom_layer_v18.read	1	9	6	108700	7618560	18186240	-
+openskp		zero_material_custom_layer_v18.decode	1	9	6	73600	7618560	18186240	-
+openskp		zero_material_custom_layer_v18.instanced	1	9	8	76100	7618560	18186240	-
+openskp		zero_material_custom_layer_v18.write	1	9	8	900	7655424	18186240	-
+openskp		zero_material_custom_layer_v18.roundtrip	1	9	2	355800	7671808	18186240	-
+openskp		dimension_vectors.read	1	9	6	111400	7671808	18186240	-
+openskp		dimension_vectors.decode	1	9	8	78700	7671808	18186240	-
+openskp		dimension_vectors.instanced	1	9	3	83700	7671808	18186240	-
+openskp		dimension_vectors.write	1	9	4	1500	7659520	18186240	-
+openskp		dimension_vectors.roundtrip	1	9	8	302200	7720960	18186240	-
+openskp		nesting_2017.read	1	9	8	125700	7720960	18186240	-
+openskp		nesting_2017.decode	1	9	9	87000	7725056	18186240	-
+openskp		nesting_2017.instanced	1	9	3	100500	7725056	18186240	-
+openskp		nesting_2017.write	1	9	5	1000	7741440	18186240	-
+openskp		nesting_2017.roundtrip	1	9	6	337000	7741440	18186240	-
+openskp		sdk_saved_leaderless_text_edges_2020.read	1	9	5	114100	7741440	18186240	-
+openskp		sdk_saved_leaderless_text_edges_2020.decode	1	9	9	77500	7741440	18186240	-
+openskp		sdk_saved_leaderless_text_edges_2020.instanced	1	9	8	83600	7741440	18186240	-
+openskp		sdk_saved_leaderless_text_edges_2020.write	1	9	8	1000	7741440	18186240	-
+openskp		sdk_saved_leaderless_text_edges_2020.roundtrip	1	9	1	313600	7741440	18186240	-
+openskp		sdk_colorized_textures_2018.read	1	9	6	137600	7774208	18186240	-
+openskp		sdk_colorized_textures_2018.decode	1	9	2	98900	7774208	18186240	-
+openskp		sdk_colorized_textures_2018.instanced	1	9	4	238600	8015872	18186240	-
+openskp		sdk_colorized_textures_2018.write	1	9	1	1600	7892992	18186240	-
+openskp		sdk_colorized_textures_2018.roundtrip	1	9	4	382000	7897088	18186240	-
+openskp		sdk_colorized_textures_2021.read	1	9	7	232200	7835648	18186240	-
+openskp		sdk_colorized_textures_2021.decode	1	9	7	186300	7835648	18186240	-
+openskp		sdk_colorized_textures_2021.instanced	1	9	7	300100	8036352	18186240	-
+openskp		sdk_colorized_textures_2021.write	1	1	7	100	8040448	18186240	open_existing
+openskp		sdk_colorized_textures_2021.roundtrip	1	9	9	18100	8040448	18186240	open_existing
+openskp		sdk_saved_tag_line_styles_2019.read	1	9	6	137900	8110080	18186240	-
+openskp		sdk_saved_tag_line_styles_2019.decode	1	9	5	103500	8110080	18186240	-
+openskp		sdk_saved_tag_line_styles_2019.instanced	1	9	6	111300	8110080	18186240	-
+openskp		sdk_saved_tag_line_styles_2019.write	1	9	6	1300	7946240	18186240	-
+openskp		sdk_saved_tag_line_styles_2019.roundtrip	1	9	8	356600	7942144	18186240	-
+openskp		annotation_layers_legacy.read	1	9	4	129900	7962624	18186240	-
+openskp		annotation_layers_legacy.decode	1	9	9	86200	7966720	18186240	-
+openskp		annotation_layers_legacy.instanced	1	9	8	92600	7966720	18186240	-
+openskp		annotation_layers_legacy.write	1	9	5	1100	7966720	18186240	-
+openskp		annotation_layers_legacy.roundtrip	1	9	4	337400	7966720	18186240	-
+openskp		classic_face_text_anchors_2017.read	1	9	5	147800	7991296	18186240	-
+openskp		classic_face_text_anchors_2017.decode	1	9	7	108200	7991296	18186240	-
+openskp		classic_face_text_anchors_2017.instanced	1	9	8	142200	7995392	18186240	-
+openskp		classic_face_text_anchors_2017.write	1	9	6	1200	8040448	18186240	-
+openskp		classic_face_text_anchors_2017.roundtrip	1	9	5	425500	8060928	18186240	-
+openskp		nested.read	1	9	5	214600	7970816	18186240	-
+openskp		nested.decode	1	9	4	163900	8081408	18186240	-
+openskp		nested.instanced	1	9	7	247000	8155136	18186240	-
+openskp		nested.write	1	9	8	1800	8081408	18186240	-
+openskp		nested.roundtrip	1	9	7	545400	8142848	18186240	-
+openskp		sdk_scene_hidden_back_uv_2017.read	1	9	4	179900	8130560	18186240	-
+openskp		sdk_scene_hidden_back_uv_2017.decode	1	9	8	135200	8126464	18186240	-
+openskp		sdk_scene_hidden_back_uv_2017.instanced	1	9	9	173000	8097792	18186240	-
+openskp		sdk_scene_hidden_back_uv_2017.write	1	9	6	1500	8237056	18186240	-
+openskp		sdk_scene_hidden_back_uv_2017.roundtrip	1	9	7	488200	8216576	18186240	-
+openskp		text_labels_2018.read	1	9	5	200700	8232960	18186240	-
+openskp		text_labels_2018.decode	1	9	7	149000	8073216	18186240	-
+openskp		text_labels_2018.instanced	1	9	9	161400	8101888	18186240	-
+openskp		text_labels_2018.write	1	9	7	2100	8081408	18186240	-
+openskp		text_labels_2018.roundtrip	1	9	5	533800	7995392	18186240	-
+openskp		text_labels_2027.read	1	9	5	387100	8015872	18186240	-
+openskp		text_labels_2027.decode	1	9	6	329500	8056832	18186240	-
+openskp		text_labels_2027.instanced	1	9	2	328000	8077312	18186240	-
+openskp		text_labels_2027.write	1	2	1	100	8077312	18186240	open_existing
+openskp		text_labels_2027.roundtrip	1	9	2	20000	8077312	18186240	open_existing
+openskp		formo_export.read	1	9	7	2934200	8257536	18186240	-
+openskp		formo_export.decode	1	9	2	2793300	8179712	18186240	-
+openskp		formo_export.instanced	1	9	3	2027400	8167424	18186240	-
+openskp		formo_export.write	1	9	9	4200	8634368	18186240	-
+openskp		formo_export.roundtrip	1	9	7	4650600	8859648	18186240	-
+openskp		classic_scenes_2018.read	1	9	1	10511000	9068544	22085632	-
+openskp		classic_scenes_2018.decode	1	9	1	6859400	9498624	23089152	-
+openskp		classic_scenes_2018.instanced	1	9	5	8900900	8998912	23089152	-
+openskp		classic_scenes_2018.write	1	9	4	22100	22687744	23212032	-
+openskp		classic_scenes_2018.roundtrip	1	9	3	12805100	22364160	23425024	-
+openskp		formo_mirror_4096.read	1	9	7	4631000	19951616	23425024	-
+openskp		formo_mirror_4096.decode	1	9	3	4442200	20086784	23425024	-
+openskp		formo_mirror_4096.instanced	1	9	5	9446100	20570112	23425024	-
+openskp		formo_mirror_4096.write	1	9	2	204700	21114880	23425024	-
+openskp		formo_mirror_4096.roundtrip	1	9	1	12846800	22200320	23949312	-
+openskp		coedge_orientation_regression.read	1	9	5	260867400	59248640	146014208	-
+openskp		coedge_orientation_regression.decode	1	9	1	260912800	59314176	146014208	-
+openskp		coedge_orientation_regression.instanced	1	9	9	338556300	70299648	146014208	-
+openskp		coedge_orientation_regression.write	1	4	2	100	69214208	146014208	open_existing
+openskp		coedge_orientation_regression.roundtrip	1	9	2	1371000	69214208	146014208	open_existing
+read		regular.cli	1	9	2	50672200	177590272	184406016	-
+read		regular.live	1	9	4	138516000	226816000	227274752	-
+read		fm0-regular.open	1	9	6	40588600	19271680	37572608	-
+read		fm0-regular.file_query	1	9	3	43820600	19734528	45723648	-
+read		mixed.cli	1	9	3	5976600	123531264	234192896	-
+read		mixed.live	1	9	7	1116800	123703296	234192896	-
+read		fm0-mixed.open	1	9	9	33900	4612096	4616192	-
+read		fm0-mixed.file_query	1	9	8	63200	4833280	4837376	-
+read		one.cli	1	9	1	5738800	120066048	234192896	-
+read		one.live	1	9	3	907800	120070144	234192896	-
+read		fm0-one.open	1	9	9	9600	4186112	4190208	-
+read		fm0-one.file_query	1	9	9	29400	4382720	4386816	-
+read		round.cli	1	9	1	46155500	165408768	234192896	-
+read		round.live	1	9	4	33214500	173146112	234192896	-
+read		fm0-round.open	1	9	8	36626300	16363520	36818944	-
+read		fm0-round.file_query	1	9	7	39415100	16723968	47767552	-
+read		unique.cli	1	9	2	56752000	201842688	252198912	-
+read		unique.live	1	9	9	142945900	228917248	252198912	-
+read		fm0-unique.open	1	9	9	45941300	14483456	33107968	-
+read		fm0-unique.file_query	1	9	7	48242000	15409152	43646976	-
+read		empty.cli	1	9	1	5916200	123637760	252198912	-
+read		empty.live	1	9	4	771100	123764736	252198912	-
+read		fm0-empty.open	1	9	4	800	3952640	3956736	-
+read		fm0-empty.file_query	1	9	8	20100	4190208	4194304	-
+sawhorse		command_wall	1	9	8	43700	5484544	5488640	-
+sawhorse		split_face_push_undo_redo	1	9	5	111500	6135808	6193152	-
+sawhorse		failed_second_edit	1	9	8	92100	6238208	6242304	-
+sawhorse		preserve_user_split_cut	1	9	5	320200	7311360	7335936	-
+sawhorse		inference_scene	1	9	3	18000	7487488	7491584	-
+sawhorse		point_snap	128	9	3	175200	7561216	7565312	-
+sawhorse		point_pick	128	9	8	54600	7569408	7573504	-
+sawhorse		triangulate_holed_wall	128	9	8	110700	7569408	7577600	-
+sawhorse		bvh_5000	1	9	9	490900	8044544	8404992	-
+sawhorse		bvh_window	128	9	2	47800	8294400	8404992	-
+sawhorse		import_bim_instance	1	9	7	44600	8720384	8732672	-
+sawhorse		mesh64_boolean_bim_instance	1	9	9	75900	8732672	8736768	-
+sawhorse		polygon_boolean_bim_instance	1	9	8	248300	8761344	8794112	-
+sawhorse		import_coplanar	1	9	8	49800	8761344	8794112	-
+sawhorse		mesh64_boolean_coplanar	1	9	7	88300	8761344	8794112	-
+sawhorse		polygon_boolean_coplanar	1	9	9	240300	8802304	8806400	-
+sawhorse		import_dense_768	1	9	9	17821400	10620928	13615104	-
+sawhorse		mesh64_boolean_dense_768	1	9	2	5732100	11292672	13709312	-
+sawhorse		polygon_boolean_dense_768	1	9	3	29769900	19947520	22933504	-
+sawhorse		import_eight_openings	1	9	7	44400	19251200	22933504	-
+sawhorse		polygon_boolean_eight_openings	1	9	7	5296100	19382272	22933504	-
+sawhorse		reverse_order_eight_openings	1	9	3	5555300	19259392	22933504	-
+sawhorse		import_existing_holes	1	9	8	142900	19062784	22933504	-
+sawhorse		mesh64_boolean_existing_holes	1	9	9	93900	19087360	22933504	-
+sawhorse		polygon_boolean_existing_holes	1	9	4	466500	19243008	22933504	-
+sawhorse		import_free_edge	1	9	5	40200	19247104	22933504	-
+sawhorse		import_identical	1	9	9	38300	19247104	22933504	-
+sawhorse		mesh64_boolean_identical	1	9	9	40000	19247104	22933504	-
+sawhorse		polygon_boolean_identical	1	9	4	58500	19247104	22933504	-
+sawhorse		import_large_origin	1	9	4	100	19247104	22933504	-
+sawhorse		import_non_manifold	1	9	5	9600	19247104	22933504	-
+sawhorse		import_open_input	1	9	5	8700	18927616	22933504	-
+sawhorse		import_opening	1	9	9	38600	18944000	22933504	-
+sawhorse		mesh64_boolean_opening	1	9	9	91800	19001344	22933504	-
+sawhorse		polygon_boolean_opening	1	9	8	223400	19013632	22933504	-
+sawhorse		import_painted	1	9	9	41200	19013632	22933504	-
+sawhorse		mesh64_boolean_painted	1	9	6	80400	19013632	22933504	-
+sawhorse		polygon_boolean_painted	1	9	9	214800	19046400	22933504	-
+sawhorse		import_same_depth	1	9	9	39200	19046400	22933504	-
+sawhorse		mesh64_boolean_same_depth	1	9	8	65100	19050496	22933504	-
+sawhorse		polygon_boolean_same_depth	1	9	4	209900	19083264	22933504	-
+sawhorse		import_shared_instance	1	9	7	40400	19083264	22933504	-
+sawhorse		mesh64_boolean_shared_instance	1	9	9	69400	19099648	22933504	-
+sawhorse		polygon_boolean_shared_instance	1	9	8	241000	19132416	22933504	-
+sawhorse		import_sliver	1	9	4	39100	19132416	22933504	-
+sawhorse		mesh64_boolean_sliver	1	9	9	49700	19132416	22933504	-
+sawhorse		polygon_boolean_sliver	1	9	6	192700	19132416	22933504	-
+sawhorse		import_thin	1	9	7	54100	19132416	22933504	-
+sawhorse		mesh64_boolean_thin	1	9	9	63200	19132416	22933504	-
+sawhorse		polygon_boolean_thin	1	9	9	243800	19132416	22933504	-
+sawhorse		import_touch	1	9	6	38500	19132416	22933504	-
+sawhorse		mesh64_boolean_touch	1	9	8	21800	19132416	22933504	-
+sawhorse		polygon_boolean_touch	1	9	8	98000	19132416	22933504	-
+sculta-clients		cli.cold.1	1	9	6	4095400	19283968	19398656	-
+sculta-clients		cli.cold.32	1	9	3	4843600	19382272	19501056	-
+sculta-clients		cli.cold.128	1	9	5	6709600	19648512	19869696	-
+sculta-clients		cli.rejected	1	9	7	5073200	19521536	19869696	-
+sculta-clients		mcp.eval.1	1	9	9	68300	19689472	19869696	-
+sculta-clients		mcp.eval.32	1	9	7	3171500	19992576	19996672	-
+sculta-clients		mcp.eval.128	1	9	4	24408500	20553728	21848064	-
+sculta-clients		mcp.inspect.last	1	9	7	88300	20049920	21848064	-
+sculta-clients		mcp.reject	1	9	3	991600	20090880	21848064	-
+sculta-clients		mcp.eval_undo_inspect.32	1	9	5	3193900	20267008	21848064	-
+sculta-clients		mcp.checkpoint_eval_rollback_inspect.32	1	9	8	3178100	20267008	21848064	-
+sculta-extensions		http.eval.1	1	9	1	11772200	24154112	24158208	-
+sculta-extensions		http.eval.32	1	9	7	1366600	24207360	24211456	-
+sculta-extensions		http.eval.128	1	9	1	13590500	24391680	24395776	-
+sculta-extensions		http.reject	1	9	1	11796900	24391680	24395776	line 129: box(): box requires finite dimensions > 1e-9 (sx=-1, sy=1, sz=1)
+sculta-extensions		print.wall_0.002	1	9	4	4560800	24133632	24576000	-
+sculta-extensions		print.wall_0.00005	1	9	9	4663500	24133632	24576000	-
+sculta-extensions		inspect-step.api_analytic_cylinder2048	1	9	7	4342300	24174592	24576000	-
+sculta-extensions		import-step.api_analytic_cylinder2048	1	9	7	4196800	24174592	24576000	-
+sculta-extensions		inspect-step.api_analytic_cylinder3	1	9	4	4233100	24174592	24576000	-
+sculta-extensions		import-step.api_analytic_cylinder3	1	9	2	4334700	24174592	24576000	-
+sculta-extensions		inspect-step.api_analytic_cylinder768	1	9	1	3999600	24174592	24576000	-
+sculta-extensions		import-step.api_analytic_cylinder768	1	9	2	4216200	24174592	24576000	-
+sculta-extensions		inspect-step.api_analytic_cylinder96	1	9	7	4448200	24174592	24576000	-
+sculta-extensions		import-step.api_analytic_cylinder96	1	9	8	4167900	24174592	24576000	-
+sculta-extensions		inspect-step.api_planar3	1	9	3	4142700	24178688	24576000	-
+sculta-extensions		import-step.api_planar3	1	9	7	4370400	24178688	24576000	-
+sculta-extensions		inspect-step.api_planar96	1	9	4	5719600	24326144	24576000	-
+sculta-extensions		import-step.api_planar96	1	9	7	6696200	24326144	24576000	-
+sculta-extensions		inspect-step.api_window	1	9	8	4230500	24326144	24576000	-
+sculta-extensions		import-step.api_window	1	9	1	4264600	24326144	24576000	-
+sculta-extensions		inspect-step.bore	1	9	2	4157400	24326144	24576000	-
+sculta-extensions		import-step.bore	1	9	8	4324700	24330240	24576000	-
+sculta-extensions		inspect-step.cylinder768	1	9	6	4187800	24330240	24576000	-
+sculta-extensions		import-step.cylinder768	1	9	3	4060800	24330240	24576000	-
+sculta-extensions		inspect-step.cylinder96	1	9	5	4098200	24330240	24576000	-
+sculta-extensions		import-step.cylinder96	1	9	4	4334700	24330240	24576000	-
+sculta-extensions		inspect-step.facets96	1	9	3	5771000	24330240	24576000	-
+sculta-extensions		import-step.facets96	1	9	1	7067100	24330240	24576000	-
+sculta-extensions		inspect-step.formo768	1	9	8	4100700	24330240	24576000	-
+sculta-extensions		import-step.formo768	1	9	3	4024800	24330240	24576000	-
+sculta-extensions		inspect-step.mixed	1	9	2	5631500	24334336	24576000	-
+sculta-extensions		import-step.mixed	1	9	3	6895800	24334336	24576000	-
+sculta-extensions		inspect-step.sculta_step_analytic	1	9	1	3957000	24334336	24576000	-
+sculta-extensions		import-step.sculta_step_analytic	1	9	8	4333400	24334336	24576000	-
+sculta-extensions		inspect-step.sculta_step_planar	1	9	3	5479200	24453120	24576000	-
+sculta-extensions		import-step.sculta_step_planar	1	9	4	6506300	24453120	24576000	-
+sculta-extensions		inspect-step.sphere_cap	1	9	6	4014200	24453120	24576000	-
+sculta-extensions		import-step.sphere_cap	1	9	1	4457900	24453120	24576000	-
+sculta-extensions		inspect-step.window	1	9	5	4453400	24453120	24576000	-
+sculta-extensions		import-step.window	1	9	9	4625600	24453120	24576000	-
+sculta-wasm		wasm.eval.1	1	9	7	31300	58314752	58318848	-
+sculta-wasm		wasm.eval.32	1	9	9	535700	70696960	70709248	-
+sculta-wasm		wasm.eval.128	1	9	7	1410600	64983040	81584128	-
+sculta-wasm		wasm.reject	1	9	7	613500	64839680	81584128	line 129: box(): box requires finite dimensions > 1e-9 (sx=-1, sy=1, sz=1)
+sculta		make_box	128	9	9	59100	3391488	3395584	-
+sculta		make_extrude	128	9	8	107100	3514368	3518464	-
+sculta		make_cylinder_768	1	9	7	31300	3579904	3633152	-
+sculta		wall_invariants	128	9	9	165300	3645440	3649536	-
+sculta		wall_features	128	9	3	1249000	3809280	3813376	-
+sculta		wall_selector	128	9	3	10500	3821568	3825664	-
+sculta		wall_section	128	9	4	59900	3842048	3846144	-
+sculta		open_invariants	128	9	8	145600	3858432	3862528	-
+sculta		open_features	128	9	8	1044900	3899392	3903488	-
+sculta		open_selector	128	9	3	9700	3899392	3903488	-
+sculta		open_section	128	9	8	44400	3899392	3903488	-
+sculta		cylinder_invariants	1	9	3	28500	3899392	3903488	-
+sculta		cylinder_features	1	9	8	417100	4296704	4382720	-
+sculta		cylinder_selector	128	9	2	155100	4296704	4382720	-
+sculta		cylinder_section	1	9	7	49100	4313088	4382720	-
+sculta		clearance_gap	128	9	3	70800	4341760	4382720	-
+sculta		contact_gap	128	9	1	3600	4349952	4382720	-
+sculta		clearance_touch	128	9	5	68900	4354048	4382720	-
+sculta		contact_touch	128	9	3	69300	4354048	4382720	-
+sculta		clearance_thin_overlap	128	9	5	69500	4354048	4382720	-
+sculta		contact_thin_overlap	128	9	3	70100	4354048	4382720	-
+sculta		clearance_overlap	128	9	9	565000	4395008	4399104	-
+sculta		contact_overlap	128	9	3	470200	4395008	4399104	-
+sculta		clearance_coincident	128	9	7	680800	4395008	4399104	-
+sculta		contact_coincident	128	9	4	526600	4395008	4399104	-
+sculta		bvh_build_5000	1	9	2	709500	4661248	4898816	-
+sculta		bvh_query_5000	128	9	8	31200	4911104	4915200	-
+sculta		5000_instances_10_levels	1	9	6	651900	5750784	6279168	-
+sculta		5000_instances_checkpoint_local_edit_abort	1	9	6	481400	6221824	6987776	-
+sculta		pipe_128_boxes	1	9	4	1079500	9932800	10301440	-
+sculta		pipe_128_boxes_reject_last	1	9	4	626900	9900032	10342400	-
+sculta		step_analytic	1	9	3	323500	6123520	10342400	-
+sculta		step_planar	1	9	7	481800	6168576	10342400	-
+sculta		glb_roundtrip	1	9	2	280700	6254592	10342400	-
+sculta		obj_roundtrip	1	9	8	109200	6369280	10342400	-
+sculta		stl_roundtrip	1	9	9	186900	6369280	10342400	-
+sculta		unwrap_lscm	1	9	9	722200	6905856	10342400	-
+sculta		quad_preview_256	1	9	7	1941000	7663616	10342400	-
+skp-generated		new_classic_3.read	1	9	3	550900	52338688	55783424	-
+skp-generated		new_classic_3.formo_load	1	9	2	1130600	58040320	63434752	-
+skp-generated		new_classic_4096.read	1	9	6	23006600	65462272	66809856	-
+skp-generated		new_classic_4096.formo_load	1	9	2	56143500	68558848	68698112	-
+skp-generated		new_vff_3.read	1	9	9	1548500	67248128	68698112	-
+skp-generated		new_vff_3.formo_load	1	9	5	2011400	66244608	86036480	-
+skp-generated		new_vff_4096.read	1	9	7	42927100	84078592	86036480	-
+skp-generated		new_vff_4096.formo_load	1	9	1	92796600	83668992	86036480	-
+skp-python		nested.read	1	9	8	988300	52039680	55742464	-
+skp-python		nested.formo_load	1	9	9	1628100	57679872	64131072	-
+skp-python		components.read	1	9	5	663400	57692160	64131072	-
+skp-python		components.formo_load	1	9	9	1235100	57696256	64131072	-
+skp-python		groups_only.read	1	9	6	582800	57704448	64131072	-
+skp-python		groups_only.formo_load	1	9	5	846600	57704448	64131072	-
+skp-python		edge_flags.read	1	9	4	647600	57708544	64131072	-
+skp-python		edge_flags.formo_load	1	9	7	1110800	57757696	64131072	-
+skp-python		dimension_vectors.read	1	9	4	581700	57757696	64131072	-
+skp-python		dimension_vectors.formo_load	1	9	4	1100100	57790464	64131072	-
+skp-python		textures.read	1	9	2	636000	57790464	64131072	-
+skp-python		textures.formo_load	1	9	6	1637900	61812736	64131072	-
+skp-python		nesting_2017.read	1	9	6	643900	61870080	64131072	-
+skp-python		nesting_2017.formo_load	1	9	1	1103400	61870080	64131072	-
+skp-python		nesting_2021.read	1	9	5	1341800	65388544	65392640	-
+skp-python		nesting_2021.formo_load	1	9	7	1790700	65388544	65392640	-
+skp-python		instance_scale_term_v6.read	1	9	7	698600	65388544	65392640	-
+skp-python		instance_scale_term_v6.formo_load	1	9	7	1078000	65388544	65392640	-
+skp-python		instance_scale_term_2021.read	1	9	9	1363000	65396736	65400832	-
+skp-python		instance_scale_term_2021.formo_load	1	9	8	1567400	65462272	65466368	-
+skp-python		annotation_layers_legacy.read	1	9	2	691700	65478656	65482752	-
+skp-python		annotation_layers_legacy.formo_load	1	9	9	1234500	65478656	65482752	-
+skp-python		annotation_layers_vff.read	1	9	1	1608600	65482752	65486848	-
+skp-python		annotation_layers_vff.formo_load	1	9	5	2291200	65482752	65486848	-
+skp-python		text_labels_2018.read	1	9	8	785300	65499136	65503232	-
+skp-python		text_labels_2018.formo_load	1	9	9	1267800	65499136	65503232	-
+skp-python		text_labels_2027.read	1	9	4	3061900	65503232	65507328	-
+skp-python		text_labels_2027.formo_load	1	9	2	3426200	65503232	65507328	-
+skp-python		classic_face_text_anchors_2017.read	1	9	4	964400	65507328	65511424	-
+skp-python		classic_face_text_anchors_2017.formo_load	1	9	4	2033800	66129920	66134016	-
+skp-python		vff_face_text_anchors_2025.read	1	9	7	1676300	66129920	66134016	-
+skp-python		vff_face_text_anchors_2025.formo_load	1	9	6	2637900	66138112	66142208	-
+skp-python		classic_scenes_2018.read	1	9	9	28411300	72904704	73564160	-
+skp-python		classic_scenes_2018.formo_load	1	9	3	32073800	74506240	91516928	-
+skp-python		scene_without_camera_2021.read	1	9	6	1243600	74862592	91516928	-
+skp-python		scene_without_camera_2021.formo_load	1	9	8	1608500	74862592	91516928	-
+skp-python		sdk_saved_tag_line_styles_2019.read	1	9	8	434200	74899456	91516928	SkpParseError
+skp-python		sdk_saved_tag_line_styles_2019.formo_load	1	9	3	1733100	74952704	91516928	NeedsConverter
+skp-python		sdk_scene_hidden_back_uv_2017.read	1	9	9	1076900	74960896	91516928	-
+skp-python		sdk_scene_hidden_back_uv_2017.formo_load	1	9	6	2184100	74964992	91516928	-
+skp-python		sdk_scene_hidden_back_uv_2021.read	1	9	2	1783300	74964992	91516928	-
+skp-python		sdk_scene_hidden_back_uv_2021.formo_load	1	9	9	2810700	74964992	91516928	-
+skp-python		sdk_colorized_textures_2018.read	1	9	1	722800	74964992	91516928	-
+skp-python		sdk_colorized_textures_2018.formo_load	1	9	7	1801600	75386880	91516928	-
+skp-python		sdk_colorized_textures_2021.read	1	9	9	1712700	75386880	91516928	-
+skp-python		sdk_colorized_textures_2021.formo_load	1	9	8	2852400	75386880	91516928	-
+skp-python		sdk_saved_leaderless_text_edges_2020.read	1	9	7	694100	75386880	91516928	-
+skp-python		sdk_saved_leaderless_text_edges_2020.formo_load	1	9	1	1086100	75386880	91516928	-
+skp-python		zero_material_custom_layer_v18.read	1	9	7	462900	75386880	91516928	-
+skp-python		zero_material_custom_layer_v18.formo_load	1	9	3	714900	75386880	91516928	NeedsConverter
+skp-python		coedge_orientation_regression.read	1	9	5	456125500	201560064	220401664	-
+skp-python		coedge_orientation_regression.formo_load	1	9	2	810875200	228802560	255987712	-
+skp-python		formo_export.read	1	9	1	6543300	191639552	255987712	-
+skp-python		formo_export.formo_load	1	9	3	7254300	190615552	255987712	-
+skp-python		formo_mirror_3.read	1	9	4	610200	190783488	255987712	-
+skp-python		formo_mirror_3.formo_load	1	9	9	1026700	190783488	255987712	-
+skp-python		formo_mirror_4096.read	1	9	5	24157100	192000000	255987712	-
+skp-python		formo_mirror_4096.formo_load	1	9	8	49346400	192090112	255987712	-
+skp-python		truncated.read	1	9	2	372800	192090112	255987712	SkpParseError
+solidcraft		engine.1	1	9	8	3693500	26456064	26845184	-
+solidcraft		mcp.headless.1	1	9	2	4594400	29425664	29949952	-
+solidcraft		mcp.remote.1	1	9	9	9073200	29949952	30269440	-
+solidcraft		engine.8	1	9	5	21945500	33792000	35475456	-
+solidcraft		mcp.headless.8	1	9	9	24811000	34271232	36253696	-
+solidcraft		mcp.remote.8	1	9	9	37355800	34197504	36253696	-
+solidcraft		engine.32	1	9	4	87783500	46620672	47570944	-
+solidcraft		mcp.headless.32	1	9	8	89845300	48861184	49819648	-
+solidcraft		mcp.remote.32	1	9	9	128762300	48840704	49819648	-
+solidcraft		mcp.failure	1	9	9	3685900	49700864	49819648	-
+solidcraft		mcp.preview	1	9	5	6147000	49700864	49819648	-
+solidcraft		mcp.undo	1	9	3	7924600	49762304	49856512	-
+solidcraft		wasm.host.commit	1	9	2	4993500	58179584	58318848	-
+solidcraft		wasm.host.trap	1	9	6	2708800	58281984	58580992	-
