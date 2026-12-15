@@ -4880,12 +4880,22 @@ def run_stitch(mesh, seedkeys: set, new_faces: Optional[set] = None,
     sweep_tjunctions(mesh, seedkeys)
     # Phase 2 — collapse redundant valence-2 collinear vertices (global).
     collapse_collinear(mesh)
-    if not coplanar_merge:
-        return
     protected = ()
     if pushpull_sweep is not None:
         from core._native import native
-        protected = native.pushpull_protected_risers(mesh, new_faces, *pushpull_sweep)
+        if coplanar_merge:
+            protected = native.pushpull_protected_risers(mesh, new_faces, *pushpull_sweep)
+        if not protected and len(new_faces) >= 142:
+            # A complete tagged cylinder may fall inside the coplanar and
+            # sharp-edge tolerances. All of its side seams belong to this
+            # sweep. Ctrl also needs them softened when merging is disabled.
+            risers = native.pushpull_cylinder_risers(mesh, new_faces, *pushpull_sweep)
+            if risers:
+                for edge in risers:
+                    edge.soft = True
+                return
+    if not coplanar_merge:
+        return
     # Phase 3 — coplanar-merge, seeded to the operation. Fuses the whole coplanar
     # component (every shared edge, any number of faces) at once, but only when it
     # includes a face this operation created (so user diagonals survive).

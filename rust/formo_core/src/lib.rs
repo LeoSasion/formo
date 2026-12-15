@@ -46,6 +46,7 @@ mod sweep;
 mod outline;
 mod curve_parts;
 mod curve_tag;
+mod cylinder;
 mod fillet;
 mod orphan_edges;
 mod plan_boxes;
@@ -125,6 +126,8 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(pushpull_folds::pushpull_protected_risers, m)?)?;
     m.add_function(wrap_pyfunction!(pushpull_folds::pushpull_region_crosses_fold, m)?)?;
     m.add_function(wrap_pyfunction!(pushpull_folds::pushpull_isolated_prism_levels, m)?)?;
+    m.add_function(wrap_pyfunction!(cylinder::pushpull_cylinder_risers, m)?)?;
+    m.add_function(wrap_pyfunction!(cylinder::pushpull_cylinder_levels, m)?)?;
     m.add_class::<HlrOccluders>()?;
     m.add_function(wrap_pyfunction!(hlr_merge::merge_collinear, m)?)?;
     m.add_function(wrap_pyfunction!(hlr_hidden::hidden_line_runs, m)?)?;

@@ -3212,9 +3212,18 @@ class PushPullTool(Tool):
         if (self._prism_cap and not self._keep_base
                 and not self._cap_passes_a_wall_vertex(scene, face, d)):
             prism = None
-            if normal.x() == normal.y() == 0 and len(scene.mesh.faces) == len(face.loop) + 2:
+            if len(scene.mesh.faces) == len(face.loop) + 2:
                 from core._native import native
-                prism = native.pushpull_isolated_prism_levels(scene.mesh, face)
+                if normal.x() == normal.y() == 0:
+                    levels = native.pushpull_isolated_prism_levels
+                    level_args = ()
+                    prism = levels(scene.mesh, face)
+                if prism is None and len(face.loop) >= 141:
+                    # Use the same signed axis for both checks. The two
+                    # tagged rims can be on any working plane.
+                    levels = native.pushpull_cylinder_levels
+                    level_args = (normal.toTuple(),)
+                    prism = levels(scene.mesh, face, *level_args)
             translate_points(scene, {_key(p) for p in self._cap_positions},
                              shift)
             seed = list(self._cap_positions) + [p + normal * d
@@ -3231,12 +3240,12 @@ class PushPullTool(Tool):
             if not _mesh_is_flat(scene.mesh):
                 isolated_stretch = False
                 if prism is not None:
-                    after = native.pushpull_isolated_prism_levels(scene.mesh, face)
+                    after = levels(scene.mesh, face, *level_args)
                     if after is not None:
-                        old_z, base_z = prism
-                        new_z, after_base_z = after
-                        isolated_stretch = (after_base_z == base_z
-                                            and (new_z - base_z) * (old_z - base_z) > 0)
+                        old, base = prism
+                        new, after_base = after
+                        isolated_stretch = (after_base == base
+                                            and (new - base) * (old - base) > 0)
                 # A verified isolated prism stretched without crossing its
                 # other cap needs no plane rebuild. That rebuild would treat
                 # shallow, genuine folds as seams on a common plane.
