@@ -1,10 +1,8 @@
 # FORMO · 方墨 runtime + dev dependencies.
 #
-# Deliberately minimal: the engine runs on PySide6 alone (Qt's bundled OpenGL
-# for rendering, QtGui's QMatrix4x4/QVector3D for math, the stdlib `array` for
-# vertex packing). NumPy joined in the georef DEM work (Track G, G2) for
-# heightfield decode/sampling. No native mesh/BIM libraries yet — those are
-# added only when the feature that needs them actually lands.
+# Python host dependencies. Also build and install the required formo_core
+# extension from rust/formo_core with maturin (see README.md). The native
+# Rust CLI links the same kernel directly and has its own Cargo lockfile.
 
 # --- Runtime ---
 # The native Cocoa ownership workaround validates this exact Qt runtime.
@@ -35,9 +33,8 @@ truststore>=0.10.5; sys_platform == "win32"
 # --- Development ---
 pytest>=8.0
 
-# --- Planned (NOT yet required; do not install on Python 3.14 — no wheels) ---
-# ifcopenshell   # IFC import/export (BIM bridge with IngePresupuestos)
-# pyassimp       # COLLADA/glTF import
+# Optional independent IFC/PDF delivery checks use requirements-delivery.txt.
+# Ordinary IFC export uses the built-in writer.
 # Note: georef tiles + DEM need NO extra pip — QNetworkAccessManager/QImage (Qt)
 # fetch tiles, NumPy decodes the DEM. pyproj/mercantile/rasterio intentionally
 # avoided (UTM ported by hand, slippy math + Terrain-RGB decoded in-project).
