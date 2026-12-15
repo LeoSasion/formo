@@ -248,6 +248,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(solid_mesh::solid_ring_edits, m)?)?;
     m.add_function(wrap_pyfunction!(solid_mesh::solid_shell, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::planned_topology, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_plan::planned_i32_topology, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::welded_boundaries, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::ordered_region_plan, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::drawing_part, m)?)?;

@@ -66,15 +66,22 @@ def plan(pos, edges, flags, curves, layers, layer_names, rings, sizes,
     def i64(rows):
         return np.ascontiguousarray(rows, dtype=np.int64)
 
-    sizes, counts = i64(sizes), i64(counts)
-    all_edges, soft, hidden, curve, layer_ids, corners, ef_start, ef_face = (
-        _native.native.planned_topology(
+    packed = None
+    if curves is None and layers is None:
+        packed = _native.native.planned_i32_topology(
+            inverse, edges, rings, sizes, counts, flags)
+    if packed is not None:
+        sizes, counts, topology = packed
+    else:
+        # Keep NumPy's conversion and aliasing rules for other layouts.
+        sizes, counts = i64(sizes), i64(counts)
+        topology = _native.native.planned_topology(
             inverse, i64(edges), i64(rings), sizes, counts,
             np.ascontiguousarray(flags, dtype=np.uint8) if flags is not None else None,
             i64(curves) if curves is not None else None,
             i64(layers) if layers is not None else None,
         )
-    )
+    all_edges, soft, hidden, curve, layer_ids, corners, ef_start, ef_face = topology
     if curve is None:
         curve = [None] * len(all_edges)
     layer = ([None] * len(all_edges) if layer_ids is None else

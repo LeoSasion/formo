@@ -472,6 +472,66 @@ pub fn planned_topology<'py>(
     let flags = flags.as_ref().map(|a| a.as_slice()).transpose()?;
     let curves = curves.as_ref().map(|a| a.as_slice()).transpose()?;
     let layers = layers.as_ref().map(|a| a.as_slice()).transpose()?;
+    topology(py, inverse, edges, rings, sizes, counts, flags, curves, layers)
+}
+
+type PackedTopology<'py> = (
+    Bound<'py, PyArray1<i64>>, Bound<'py, PyArray1<i64>>, Topology<'py>,
+);
+
+/// Standard IGZ blocks store edge and ring references as packed signed
+/// 32-bit rows. Widen only the two columns the returned Plan retains.
+/// A non-standard array is left to the host's NumPy input conversions.
+#[pyfunction]
+pub(crate) fn planned_i32_topology<'py>(
+    py: Python<'py>,
+    inverse: &Bound<'py, PyAny>,
+    edges: &Bound<'py, PyAny>,
+    rings: &Bound<'py, PyAny>,
+    sizes: &Bound<'py, PyAny>,
+    counts: &Bound<'py, PyAny>,
+    flags: Option<&Bound<'py, PyAny>>,
+) -> PyResult<Option<PackedTopology<'py>>> {
+    use numpy::PyUntypedArrayMethods;
+    macro_rules! packed {
+        ($column:expr, $array:ty) => {{
+            let Ok(a) = $column.cast_exact::<$array>() else { return Ok(None); };
+            if !a.is_c_contiguous() || !a.is_aligned() { return Ok(None); }
+            let Ok(r) = a.try_readonly() else { return Ok(None); };
+            r
+        }};
+    }
+    let inverse = packed!(inverse, PyArray1<i64>);
+    let edges = packed!(edges, PyArray2<i32>);
+    let rings = packed!(rings, PyArray1<i32>);
+    let sizes = packed!(sizes, PyArray1<i32>);
+    let counts = packed!(counts, PyArray1<i32>);
+    let flags = match flags {
+        Some(f) => Some(packed!(f, PyArray1<u8>)),
+        None => None,
+    };
+    let sizes = sizes.cast_array::<i64>(false)?;
+    let counts = counts.cast_array::<i64>(false)?;
+    let plan = topology(
+        py, inverse.as_slice()?, edges.as_array(), rings.as_slice()?,
+        sizes.readonly().as_slice()?, counts.readonly().as_slice()?,
+        flags.as_ref().map(|f| f.as_slice()).transpose()?, None, None,
+    )?;
+    Ok(Some((sizes, counts, plan)))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn topology<'py, I: Into<i64> + Copy + Send + Sync>(
+    py: Python<'py>,
+    inverse: &[i64],
+    edges: numpy::ndarray::ArrayView2<'_, I>,
+    rings: &[I],
+    sizes: &[i64],
+    counts: &[i64],
+    flags: Option<&[u8]>,
+    curves: Option<&[i64]>,
+    layers: Option<&[i64]>,
+) -> PyResult<Topology<'py>> {
     let n = edges.nrows();
     if edges.ncols() != 2 || flags.is_some_and(|a| a.len() != n)
         || curves.is_some_and(|a| a.len() != n) || layers.is_some_and(|a| a.len() != n)
@@ -480,15 +540,18 @@ pub fn planned_topology<'py>(
     }
 
     let (ends, soft, hidden, curve, layer, corners, offsets, incidents) = py.detach(|| {
-        let vertex = |row: i64| inverse.get(row as usize).copied().ok_or("Invalid vertex index");
+        let vertex = |row: I| inverse.get(row.into() as usize).copied().ok_or("Invalid vertex index");
         let mut rows = Vec::with_capacity(n);
-        let mut edge_of = HashMap::with_capacity(n);
+        // Use the same undirected pair table as ordered_regions. Output
+        // order is given by the first visit, never by map iteration.
+        let mut edge_of = EdgeRows::with_capacity_and_hasher(n, Default::default());
+        let key = |edge| <(i64, i64)>::from(edge_key(edge));
         for (i, e) in edges.rows().into_iter().enumerate() {
             let pair = [vertex(e[0])?, vertex(e[1])?];
             if pair[0] == pair[1] {
                 continue;
             }
-            let slot = *edge_of.entry(edge_key(pair)).or_insert_with(|| {
+            let slot = *edge_of.entry(key(pair)).or_insert_with(|| {
                 let slot = rows.len();
                 rows.push(Edge::new(pair));
                 slot
@@ -509,7 +572,7 @@ pub fn planned_topology<'py>(
             return Err("Invalid deferred mesh ring size");
         }
         let (offsets, incidents) =
-            add_boundaries(&mut rows, &mut edge_of, edge_key, &corners, sizes, counts)?;
+            add_boundaries(&mut rows, &mut edge_of, key, &corners, sizes, counts)?;
         drop(edge_of);
         let ends: Vec<_> = rows.iter().flat_map(|e| e.ends).collect();
         let soft = rows.iter().map(|e| e.flags & 1 != 0).collect();
