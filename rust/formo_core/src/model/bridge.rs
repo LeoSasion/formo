@@ -25,6 +25,81 @@ fn read<T: DeserializeOwned>(value: PyResult<Bound<'_, PyAny>>) -> Result<T> {
     depythonize(&data).map_err(|_| invalid_scene())
 }
 
+/// Package large wires in the indexed array layout already consumed by
+/// the workbench. The document remains the owner of its geometry. These
+/// buffers belong to the new live mesh, including after undo and redo.
+fn planned_creation<'py>(py: Python<'py>, item: &super::Creation) -> PyResult<Bound<'py, PyAny>> {
+    use crate::mesh_plan::first_rows;
+    use numpy::{PyArray1, PyArrayMethods};
+    use pyo3::types::PyDict;
+
+    let wire = item.mesh.wire();
+    let n = wire.points.len();
+    let ne = wire.edges.len();
+    let nf = wire.faces.len();
+    let uses: Vec<_> = wire
+        .edges
+        .iter()
+        .flatten()
+        .chain(wire.faces.iter().flatten())
+        .map(|&i| i as i64)
+        .collect();
+    let (first, refs) =
+        first_rows(&uses, Some(n)).map_err(pyo3::exceptions::PyValueError::new_err)?;
+    if first.len() != n || wire.edge_roles.len() != ne {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "Invalid primitive topology.",
+        ));
+    }
+    let positions: Vec<_> = first
+        .into_iter()
+        .map(|i| wire.points[uses[i as usize] as usize].map(|v| v as f32))
+        .collect();
+    let sizes: Vec<_> = wire.faces.iter().map(|f| f.len() as i32).collect();
+    let mesh = PyDict::new(py);
+    mesh.set_item(
+        "pos",
+        PyArray1::from_vec(py, positions.into_flattened()).reshape([n, 3])?,
+    )?;
+    mesh.set_item("refs", PyArray1::from_vec(py, refs))?;
+    mesh.set_item("sizes", PyArray1::from_vec(py, sizes))?;
+    mesh.set_item("counts", PyArray1::from_vec(py, vec![1_i32; nf]))?;
+    mesh.set_item("face_attr", PyArray1::from_vec(py, vec![-1_i32; nf]))?;
+    mesh.set_item(
+        "edge_roles",
+        PyArray1::from_vec(py, wire.edge_roles.clone()),
+    )?;
+    mesh.set_item("cylinder", pythonize(py, &wire.cylinder)?)?;
+    let row = PyDict::new(py);
+    row.set_item("object", pythonize(py, &item.object)?)?;
+    row.set_item("mesh", mesh)?;
+    Ok(row.into_any())
+}
+
+fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>> {
+    use pyo3::types::{PyDict, PyList};
+
+    // Small groups cost less as editable records. This is a choice of
+    // transport, not a second implementation of the modeling operation.
+    let planned = |c: &super::Creation| c.mesh.source().is_some_and(|s| s.segments >= 256);
+    if !patch.created.iter().any(planned) {
+        return Ok(pythonize(py, patch)?);
+    }
+    let data = PyDict::new(py);
+    let created = PyList::empty(py);
+    for c in &patch.created {
+        created.append(if planned(c) {
+            planned_creation(py, c)?
+        } else {
+            pythonize(py, c)?
+        })?;
+    }
+    data.set_item("created", created)?;
+    data.set_item("edited", pythonize(py, &patch.edited)?)?;
+    data.set_item("materials", pythonize(py, &patch.materials)?)?;
+    Ok(data.into_any())
+}
+
 impl Host for Live<'_> {
     fn context(&self) -> &Context {
         &self.ctx
@@ -79,7 +154,7 @@ impl Host for Live<'_> {
 
     fn commit(&mut self, patch: Patch) -> Result<()> {
         let py = self.scene.py();
-        let data = pythonize(py, &patch).map_err(|_| invalid_scene())?;
+        let data = live_patch(py, &patch).map_err(|_| invalid_scene())?;
         let changes = pythonize(py, &patch.changes()).map_err(|_| invalid_scene())?;
         self.scene
             .call_method1("commit", (data, changes))

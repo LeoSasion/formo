@@ -45,7 +45,7 @@ def _new_group(creation, paint):
     group.material = paint(item)
     # The live graph is cheaper for small primitives. Use a planned mesh
     # for large wires, with the same topology, drawing, and edit history.
-    if len(mesh["faces"]) >= 258:
+    if "refs" in mesh:
         return _planned_group(group, mesh)
     points = [QVector3D(*p) for p in mesh["points"]]
     roles = mesh.get("edge_roles")
@@ -71,39 +71,27 @@ def _new_group(creation, paint):
 
 
 def _planned_group(group, mesh):
-    # The core supplies indexed geometry. Resolve the drawing and first
-    # edit through the same topology plan the workbench uses for loaded meshes.
-    from itertools import chain
+    """Use the same topology plan as indexed geometry loaded from disk."""
     import numpy as np
     from core.mesh import DeferredMesh
-    from formats.igz import _plan_vertex_indices, _PlannedPlacement
+    from formats.igz import _PlannedPlacement
 
-    points = np.asarray(mesh["points"], dtype=np.float32)
-    faces, edges = mesh["faces"], mesh["edges"]
-    nf, ne = len(faces), len(edges)
-    uses = np.fromiter(chain.from_iterable(chain(edges, faces)), dtype=np.int64)
-    order, refs = _plan_vertex_indices(uses, len(points))
-    sizes = np.fromiter(map(len, faces), np.int32, nf)
-    counts = np.ones(nf, np.int32)
-    flags = np.zeros(ne, np.uint8)
-    curves = None
-    if roles := mesh.get("edge_roles"):
-        group.ext = {"formo.cylinder.v1": mesh["cylinder"]}
-        role = np.asarray(roles, dtype=np.uint8)
-        flags[role == 0] = 1
-        curves = np.array([-1, group.mesh.next_curve_id(), group.mesh.next_curve_id()], np.int64)[role]
-    src = dict(meta={}, pos=points[order], edges=refs[:2 * ne].reshape(ne, 2),
-               rings=refs[2 * ne:], counts=counts, sizes=sizes, face_attr=np.full(nf, -1, np.int32),
-               curves=curves, layers=None, flags=flags, sequential=True)
-    build = _PlannedPlacement(src)
+    group.ext = {"formo.cylinder.v1": mesh.pop("cylinder")}
+    roles = mesh.pop("edge_roles")
+    refs = mesh.pop("refs")
+    ne, nf = len(roles), len(mesh["sizes"])
+    curves = np.array([-1, group.mesh.next_curve_id(), group.mesh.next_curve_id()], np.int64)
+    mesh.update(meta={}, edges=refs[:2 * ne].reshape(ne, 2), rings=refs[2 * ne:],
+                curves=curves[roles], layers=None, flags=(roles == 0).view(np.uint8), sequential=True)
+    build = _PlannedPlacement(mesh)
 
     def materialize(m):
         build(m, plan)
 
-    if not DeferredMesh.defer(group.mesh, materialize, nf, src, build_from_plan=build):
+    if not DeferredMesh.defer(group.mesh, materialize, nf, mesh, build_from_plan=build):
         raise ValueError("The new group must own an empty mesh.")
     plan = lazy_mesh.plan_of(group.mesh)
-    if len(plan.pos) != len(points) or len(plan.edges) != ne or plan.nfaces != nf:
+    if len(plan.pos) != len(mesh["pos"]) or len(plan.edges) != ne or plan.nfaces != nf:
         raise ValueError("The mesh did not retain the planned topology.")
     return group
 
