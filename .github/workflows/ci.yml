@@ -133,6 +133,20 @@ jobs:
           maturin build --release -m rust/formo_core/Cargo.toml -o "$RUNNER_TEMP/wheels"
           python -m pip install "$RUNNER_TEMP"/wheels/formo_core-*.whl
 
+      - name: Native model API, CLI, MCP and WASM guest
+        if: matrix.shard == 0
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo test --locked --manifest-path rust/formo_core/Cargo.toml --no-default-features -- --test-threads=1
+          cargo test --locked --manifest-path rust/Cargo.toml --workspace -- --test-threads=1
+          cargo build --locked --manifest-path rust/Cargo.toml --release -p formo
+          cargo build --locked --manifest-path rust/Cargo.toml --release -p formo_wall --target wasm32-unknown-unknown
+          export FORMO_CLI="$PWD/rust/target/release/formo"
+          export FORMO_WALL_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_wall.wasm"
+          python -m pytest -q tests/test_formo_model_api.py tests/test_required_rust_engine.py
+
       - name: Test-only dependencies
         # ifcopenshell is the independent IFC reader the export is validated
         # against (tests/test_ifc_validation.py). Test-only, never in

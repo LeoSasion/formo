@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+mod guest;
+mod session;
+
+use formo_api::{Failure, MAX_REQUEST_BYTES};
+use formo_core::model::{Access, Document};
+use formo_plugin_api::Entry;
+use guest::Guest;
+use serde_json::{json, Value};
+use session::Session;
+use std::fs::{File, OpenOptions};
+use std::io::{self, BufRead, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+const HELP: &str = "formo run [recipe.json|-] [--output new.fm] [--workbench]
+formo stdio [--workbench]                  one model request per line
+formo mcp [--allow-modeling] [--workbench]  JSON-RPC over stdio, read-only by default
+formo schema                               list typed model commands
+Add --plugin path.wasm to load one Rust plugin, and --command id.name to run it.
+The default document is new and in memory. Use --workbench for the explicitly
+enabled local workbench connection. No Python runtime is needed for local files.";
+
+fn write_new(path: &Path, bytes: &[u8]) -> Result<(), &'static str> {
+    if !path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("fm") || s.eq_ignore_ascii_case("igz"))
+    {
+        return Err("Choose a new .fm or .igz file.");
+    }
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|_| "Cannot create output. Existing files are never overwritten.")?;
+    file.write_all(bytes)
+        .and_then(|_| file.sync_all())
+        .map_err(|_| "Failed to write the new document.")
+}
+
+fn print_json(value: &Value) -> Result<(), &'static str> {
+    let mut stdout = io::stdout().lock();
+    writeln!(stdout, "{value}")
+        .and_then(|_| stdout.flush())
+        .map_err(|_| "Cannot write stdout.")
+}
+
+fn stream(session: &mut Session, rpc: bool) -> Result<(), &'static str> {
+    let mut stdin = io::stdin().lock();
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let n = (&mut stdin)
+            .take((MAX_REQUEST_BYTES + 2) as u64)
+            .read_until(b'\n', &mut line)
+            .map_err(|_| "Cannot read input.")?;
+        if n == 0 {
+            return Ok(());
+        }
+        if n > MAX_REQUEST_BYTES && !line.ends_with(b"\n") {
+            stdin.skip_until(b'\n').map_err(|_| "Cannot read input.")?;
+        }
+        while matches!(line.last(), Some(b'\n' | b'\r')) {
+            line.pop();
+        }
+        if line.is_empty() {
+            continue;
+        }
+        if rpc {
+            if let Some(message) = session.rpc(&line) {
+                print_json(&message)?;
+            }
+        } else {
+            print_json(&json!(session.call("formo_model", &line)))?;
+        }
+    }
+}
+
+fn run() -> Result<bool, &'static str> {
+    let mut args = std::env::args().skip(1);
+    let mode = args.next().unwrap_or_default();
+    if matches!(mode.as_str(), "" | "-h" | "--help" | "help") {
+        println!("{HELP}");
+        return Ok(true);
+    }
+    if !matches!(mode.as_str(), "stdio" | "run" | "mcp" | "schema") {
+        return Err("Expected run, stdio, mcp or schema. See formo --help.");
+    }
+    let rpc = mode == "mcp";
+    let mut input = None;
+    let mut output = None;
+    let mut plugin = None;
+    let mut command = None;
+    let mut remote = false;
+    let mut edit = !rpc;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--workbench" if mode != "schema" => remote = true,
+            "--allow-modeling" if rpc => edit = true,
+            "--plugin" if plugin.is_none() => {
+                plugin = Some(PathBuf::from(args.next().ok_or("Missing plugin file.")?))
+            }
+            "--command" if command.is_none() && mode == "run" => {
+                command = Some(args.next().ok_or("Missing command.")?)
+            }
+            "--output" if output.is_none() && mode == "run" => {
+                output = Some(PathBuf::from(args.next().ok_or("Missing output path.")?))
+            }
+            file if mode == "run" && input.is_none() && (file == "-" || !file.starts_with('-')) => {
+                input = Some(arg)
+            }
+            _ => return Err("Unsupported argument. See formo --help."),
+        }
+    }
+    if output.is_some() && remote {
+        return Err("Use workbench save for live documents.");
+    }
+    let guest = plugin
+        .as_deref()
+        .map(Guest::load)
+        .transpose()
+        .map_err(|_| "Cannot load this WASM plugin.")?;
+    let mut session = Session {
+        guest,
+        entry: if rpc { Entry::Mcp } else { Entry::Cli },
+        fresh_run: mode == "run" && !remote,
+        local: (!remote).then(Document::default),
+        access: if edit { Access::OWNER } else { Access::READ },
+    };
+    match mode.as_str() {
+        "schema" => print_json(&json!({"tools":session.tools()}))?,
+        "run" => {
+            let reader: Box<dyn Read> = match input.as_deref() {
+                Some("-") | None => Box::new(io::stdin()),
+                Some(path) => Box::new(File::open(path).map_err(|_| "Cannot open recipe.")?),
+            };
+            let mut bytes = Vec::new();
+            reader
+                .take((MAX_REQUEST_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|_| "Cannot read recipe.")?;
+            let reply = if bytes.len() > MAX_REQUEST_BYTES {
+                session.failure(Failure::new("limit", "Recipe exceeds 1 MiB."))
+            } else {
+                session.call(command.as_deref().unwrap_or("formo_model"), &bytes)
+            };
+            if reply.ok {
+                if let Some(path) = output.as_deref() {
+                    if reply.events.is_empty() {
+                        return Err("Only an applied batch produces a file.");
+                    }
+                    write_new(
+                        path,
+                        &session
+                            .local
+                            .as_ref()
+                            .ok_or("No local document.")?
+                            .export_fm(),
+                    )?;
+                }
+            }
+            print_json(&json!(reply))?;
+            return Ok(reply.ok);
+        }
+        _ => stream(&mut session, rpc)?,
+    }
+    Ok(true)
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(message) => {
+            eprintln!("formo: {message}");
+            ExitCode::from(2)
+        }
+    }
+}

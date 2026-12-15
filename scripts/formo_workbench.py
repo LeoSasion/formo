@@ -94,7 +94,7 @@ from scripts import workbench_mcp, workbench_solids, workbench_vector
 from scripts import workbench_mesh
 from scripts import workbench_texture_position
 from scripts import workbench_solid_text
-from scripts import workbench_model_info
+from scripts import workbench_model_info, workbench_model_api
 from scripts import workbench_about
 from scripts import workbench_exchange
 from scripts import workbench_blender
@@ -795,6 +795,10 @@ class WorkbenchHistory(History):
 
     def _display_only(self, cmd):
         """Only the workbench's built-ins are known to leave geometry alone."""
+        # The Rust plan owns its layer assignments and transaction snapshot.
+        # It cannot change the loose mesh.
+        if isinstance(cmd, workbench_model_api.ModelBatch):
+            return True
         if type(cmd) is RenameGroupCommand or type(cmd) is CompoundCommand:
             return self._renames_only(cmd)
         if type(cmd) not in self._display_controls or getattr(cmd, "_followers", None):
@@ -4388,6 +4392,12 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             data = workbench_vector.export(doc, args, camera_home)
             mime = "image/svg+xml" if args["format"] == "svg" else "application/dxf"
             self._bytes(HTTPStatus.OK, mime, data)
+        elif self.command == "POST" and action == "model":
+            result = workbench_model_api.execute(
+                doc, self._body("application/json", MAX_COMMAND), allow_edit=True)
+            self._json(result)
+        elif self.command == "GET" and action == "model-schema":
+            self._json(_native.require().model_schema())
         elif self.command == "POST" and action == "workbench-bridge":
             if (web_session or self.headers.get("X-Formo-Client") != "desktop"
                     or self.headers.get("Origin") is not None or self.headers.get("Sec-Fetch-Mode") is not None):

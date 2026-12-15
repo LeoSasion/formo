@@ -1,0 +1,225 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Live adapter for formo_core.model. No command dispatch or modeling math here."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from itertools import islice
+import json
+
+from PySide6.QtGui import QMatrix4x4, QVector3D
+
+from core import _native, layers, lazy_mesh, openings
+from core.group import Group, _local_points
+from core.history import Command
+from core.materials import Material
+from scripts import workbench_terrain
+
+
+def _matrix(offset):
+    result = QMatrix4x4()
+    result.translate(*offset)
+    return result
+
+
+def _placement(group):
+    if (group.xform is None or group.children or group.images or group.billboard
+            or group.exploded or group.explode_offset or openings.wants_opening(group)
+            or openings.made(group) or workbench_terrain._entry(group) is not None):
+        return None
+    data = group.xform.data()
+    if tuple(data[:12]) == (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0) and data[15] == 1:
+        return list(data[12:15])
+    return None
+
+
+def _new_group(creation, paint):
+    item, mesh = creation["object"], creation["mesh"]
+    group = Group(name=item["name"], uid=item["id"])
+    group.layer = item["layer"]
+    group.xform = _matrix(item["translation"])
+    group.component = False
+    group.material = paint(item)
+    points = [QVector3D(*p) for p in mesh["points"]]
+    for a, b in mesh["edges"]:
+        group.mesh.add_edge(points[a], points[b])
+    for face in mesh["faces"]:
+        group.mesh.add_face([points[i] for i in face])
+    if (len(group.mesh.vertices) != len(points) or len(group.mesh.edges) != len(mesh["edges"])
+            or len(group.mesh.faces) != len(mesh["faces"])):
+        raise ValueError("The mesh did not retain the planned topology.")
+    return group
+
+
+def _fields(group):
+    return group.name, group.xform, group.material
+
+
+class ModelBatch(Command):
+    """Keep real object references on the workbench's one existing history stack."""
+
+    def __init__(self, view, patch, changes):
+        self.changes = changes
+        self.owner = view.owner
+        self.added = {m["name"]: Material(m["name"], tuple(c / 255 for c in m["rgb"]))
+                      for m in patch["materials"]}
+
+        def paint(item):
+            key = item["material"]
+            if key is None:
+                return None
+            return (self.added.get(key) or view.scene.materials[key]).face_attrs()
+
+        # Finish allocation and all lookups before exposing anything in the document.
+        self.created = [_new_group(c, paint) for c in patch["created"]]
+        self.before, self.after = {}, {}
+        for edit in patch["edited"]:
+            item = edit["after"]
+            group = view.index[item["id"]]
+            self.before[group] = _fields(group)
+            pose = (group.xform if item["translation"] == edit["before"]["translation"]
+                    else _matrix(item["translation"]))
+            self.after[group] = (item["name"], pose, paint(item) if edit["repaint"] else group.material)
+
+    def do(self, scene):
+        if self.added.keys() & scene.materials.keys():
+            raise ValueError("A material with this name already exists.")
+        scene.materials.update(self.added)
+        for group, state in self.after.items():
+            group.name, group.xform, group.material = state
+        scene.groups.extend(self.created)
+        scene.version += 1
+
+    def undo(self, scene):
+        if self.created:
+            if scene.groups[-len(self.created):] != self.created:
+                raise ValueError("The group history is out of order.")
+            del scene.groups[-len(self.created):]
+            scene.selection.difference_update(self.created)
+        for group, state in self.before.items():
+            group.name, group.xform, group.material = state
+        for name in self.added:
+            del scene.materials[name]
+        scene.version += 1
+
+    @contextmanager
+    def atomic(self, history):
+        """Protect the write set through history callbacks, including redo failures."""
+        scene = history.scene
+        count = len(scene.groups)
+        version = scene.version
+        selection = scene.selection.copy()
+        states = {g: _fields(g) for g in self.before}
+        old = {key: scene.materials[key] for key in self.added if key in scene.materials}
+        undo, redo = history.undo_stack[:], history.redo_stack[:]
+        base, last = history._base_state, history._last_state
+        try:
+            yield
+        except Exception:
+            if len(scene.groups) < count:
+                scene.groups.extend(self.created)
+            else:
+                del scene.groups[count:]
+            for group, state in states.items():
+                group.name, group.xform, group.material = state
+            for key in self.added:
+                scene.materials.pop(key, None)
+            scene.materials.update(old)
+            scene.selection.clear()
+            scene.selection.update(selection)
+            scene.version = version
+            history.undo_stack[:], history.redo_stack[:] = undo, redo
+            history._base_state, history._last_state = base, last
+            raise
+
+
+class _LiveScene:
+    def __init__(self, doc, owner):
+        self.doc, self.scene, self.owner = doc, doc.scene, owner
+        self._index = None
+
+    @property
+    def index(self):
+        if self._index is None:
+            self._index = {group.uid: group for group in self.scene.groups}
+            if len(self._index) != len(self.scene.groups):
+                raise ValueError("The document contains ambiguous top-level group IDs.")
+        return self._index
+
+    def context(self):
+        layer = layers.active_layer(self.scene)
+        state = self.scene.layer(layer)
+        return {"document_id": self.scene.document_id, "generation": self.doc.api_generation,
+                "active_layer": None if layer == layers.DEFAULT_LAYER else layer,
+                "can_draw": state is None or (state.visible and not state.locked),
+                "editing_group": self.scene.edit_group is not None}
+
+    def _row(self, group):
+        return {"id": group.uid, "name": group.name, "layer": group.layer,
+                "editable": bool(not group.hidden and self.scene.entity_display_state(group)[1]),
+                "material": (group.material or {}).get("mat"), "translation": _placement(group)}
+
+    def object(self, uid):
+        group = self.index.get(uid)
+        return self._row(group) if group is not None else None
+
+    def objects(self, offset, limit):
+        groups = self.scene.groups
+        return len(groups), [self._row(group) for group in groups[offset:offset + limit]]
+
+    @staticmethod
+    def _resource(material):
+        rgb = [round(v * 255) for v in material.color[:3]] if material.color is not None else None
+        return {"name": material.name, "rgb": rgb}
+
+    def material(self, name):
+        item = self.scene.materials.get(name)
+        return self._resource(item) if item is not None else None
+
+    def materials(self, offset, limit):
+        items = self.scene.materials
+        return len(items), [self._resource(m) for m in islice(items.values(), offset, offset + limit)]
+
+    def local_measurement(self, uid):
+        group = self.index[uid]
+        if (group.children or group.images or group.billboard
+                or (group.xform is not None and _placement(group) is None)):
+            return None
+        mesh = group.mesh
+        plan = lazy_mesh.plan_of(mesh)
+        if plan is None:
+            points, edges, faces = _local_points(mesh), len(mesh.edges), len(mesh.faces)
+        else:
+            points, edges, faces = plan.pos, len(plan.edges), plan.nfaces
+        if points is None or not len(points):
+            return None
+        return {"vertices": len(points), "edges": edges, "faces": faces,
+                "bounds": [points.min(axis=0).tolist(), points.max(axis=0).tolist()]}
+
+    def commit(self, patch, changes):
+        if any(item["object"]["id"] in self.index for item in patch["created"]):
+            raise ValueError("A group with this ID already exists.")
+        cmd = ModelBatch(self, patch, changes)
+        with cmd.atomic(self.doc.history):
+            self.doc._execute(cmd)
+        self.doc.api_generation += 1
+
+    def history(self, undo):
+        history = self.doc.history
+        stack = history.undo_stack if undo else history.redo_stack
+        if not stack or not isinstance(stack[-1], ModelBatch):
+            return None
+        cmd = stack[-1]
+        if self.owner is not None and cmd.owner != self.owner:
+            return None
+        with cmd.atomic(history):
+            if not (history.undo() if undo else history.redo()):
+                raise ValueError("The model batch could not be replayed.")
+        self.doc.api_generation += 1
+        return cmd.changes
+
+
+def execute(doc, request, *, allow_edit, owner=None):
+    """The caller supplies host access. It must never come from recipe fields."""
+    if not isinstance(request, bytes):
+        request = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode()
+    return _native.require().model_request(_LiveScene(doc, owner), request, allow_edit)

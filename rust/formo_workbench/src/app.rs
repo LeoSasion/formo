@@ -760,6 +760,10 @@ impl Workbench {
         self.cancel_transform();
         self.pending_gesture = None;
         self.error = Some(error);
+        self.resync_model(ctx);
+    }
+
+    fn resync_model(&mut self, ctx: &Context) {
         if let Some(session) = &self.session {
             self.busy = true;
             self.modeling.snapshot(

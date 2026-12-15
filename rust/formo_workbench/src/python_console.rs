@@ -15,13 +15,20 @@ struct Reply {
     rolled_back: bool,
 }
 
-pub(super) struct PythonConsole {
-    open: bool,
-    token: Option<String>,
+#[derive(Default)]
+struct Buffer {
     input: String,
     lines: Vec<String>,
     history: Vec<String>,
     cursor: usize,
+}
+
+pub(super) struct PythonConsole {
+    open: bool,
+    token: Option<String>,
+    recipe: bool,
+    current: Buffer,
+    other: Buffer,
     waiting: bool,
     replies: (Sender<Result<Reply, String>>, Receiver<Result<Reply, String>>),
 }
@@ -31,13 +38,47 @@ impl Default for PythonConsole {
         Self {
             open: false,
             token: std::env::var("FORMO_WORKBENCH_DESKTOP_TOKEN").ok().filter(|token| token.len() >= 32),
-            input: String::new(),
-            lines: Vec::new(),
-            history: Vec::new(),
-            cursor: 0,
+            recipe: false,
+            current: Buffer::default(),
+            other: Buffer {
+                input: r#"{"version":1,"action":"query","steps":[{"op":"list","limit":10}]}"#.into(),
+                ..Buffer::default()
+            },
             waiting: false,
             replies: mpsc::channel(),
         }
+    }
+}
+
+fn model_input(source: &str, revision: Option<&str>) -> Result<serde_json::Value, String> {
+    let mut value: serde_json::Value = serde_json::from_str(source).map_err(|e| e.to_string())?;
+    if let Some(object) = value.as_object_mut()
+        && !object.contains_key("base")
+        && let Some(base) = revision
+    {
+        object.insert("base".into(), json!(base));
+    }
+    Ok(value)
+}
+
+fn model_reply(bytes: Vec<u8>) -> Result<Reply, String> {
+    let response: serde_json::Value = super::delivery::decode(bytes)?;
+    let refresh = response["events"].as_array().is_some_and(|v| !v.is_empty())
+        || response["error"]["code"] == "conflict";
+    Ok(Reply {
+        output: serde_json::to_string_pretty(&response).map_err(|e| e.to_string())?,
+        refresh, error: String::new(), rolled_back: false,
+    })
+}
+
+impl PythonConsole {
+    fn show(&mut self, recipe: bool) {
+        if self.waiting { return; }
+        if self.recipe != recipe {
+            std::mem::swap(&mut self.current, &mut self.other);
+            self.recipe = recipe;
+        }
+        self.open = true;
     }
 }
 
@@ -52,7 +93,13 @@ impl Workbench {
     }
 
     pub(super) fn open_python_console(&mut self) {
-        self.python_console.open = self.private_desktop_token().is_some();
+        if self.private_desktop_token().is_some() {
+            self.python_console.show(false);
+        }
+    }
+
+    pub(super) fn open_model_recipe(&mut self) {
+        self.python_console.show(true);
     }
 
     pub(super) fn python_console_dialog(&mut self, ctx: &Context) {
@@ -61,14 +108,14 @@ impl Workbench {
             match reply {
                 Ok(reply) => {
                     if !reply.output.is_empty() {
-                        self.python_console.lines.push(reply.output);
+                        self.python_console.current.lines.push(reply.output);
                     }
                     if !reply.error.is_empty() {
-                        self.python_console.lines.push(reply.error);
+                        self.python_console.current.lines.push(reply.error);
                     }
                     if reply.rolled_back {
                         let label = self.t("The modeling transaction was rolled back.", "建模事务已回滚。");
-                        self.python_console.lines.push(label.into());
+                        self.python_console.current.lines.push(label.into());
                     }
                     if reply.refresh && let Some(url) = self.session_url("") {
                         self.modeling.snapshot(Request::get(url), Update::Edited { select_result: false, line: false },
@@ -78,7 +125,7 @@ impl Workbench {
                     }
                 }
                 Err(error) => {
-                    self.python_console.lines.push(error);
+                    self.python_console.current.lines.push(error);
                     if let Some(url) = self.session_url("") {
                         self.modeling.snapshot(Request::get(url), Update::Resynced, self.client.0.clone(), ctx.clone());
                     } else {
@@ -90,9 +137,16 @@ impl Workbench {
         if !self.python_console.open {
             return;
         }
-        let title = self.t("Python Console", "Python 控制台");
-        let hint = self.t("Use scene, mesh, selection, groups and layers in the current document.",
-                          "可使用当前文档的 scene、mesh、selection、groups 和 layers。");
+        let recipe = self.python_console.recipe;
+        let (title, hint) = if recipe {
+            (self.t("Model Recipe", "建模配方"),
+             self.t("Paste formo_api v1 JSON. Preview before applying. A missing base uses the displayed revision.",
+                    "粘贴 formo_api v1 JSON。建议先预览。省略 base 时使用当前显示的版本。"))
+        } else {
+            (self.t("Python Console", "Python 控制台"),
+             self.t("Use scene, mesh, selection, groups and layers in the current document.",
+                    "可使用当前文档的 scene、mesh、selection、groups 和 layers。"))
+        };
         let clear = self.t("Clear output", "清空输出");
         let run_label = self.t("Run", "运行");
         let close_label = self.t("Close", "关闭");
@@ -106,23 +160,28 @@ impl Workbench {
             ui.label(hint);
             egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 220.0).clamp(90.0, 330.0))
                 .stick_to_bottom(true).show(ui, |ui| {
-                    for line in &console.lines {
+                    for line in &console.current.lines {
                         ui.monospace(line);
                     }
                 });
             ui.horizontal(|ui| {
-                ui.monospace(">>>");
+                ui.monospace(if recipe { "JSON" } else { ">>>" });
+                let editor = if recipe {
+                    egui::TextEdit::multiline(&mut console.current.input).desired_rows(4)
+                } else {
+                    egui::TextEdit::singleline(&mut console.current.input)
+                };
                 let entry = ui.add_enabled(!self.busy,
-                    egui::TextEdit::singleline(&mut console.input).font(egui::TextStyle::Monospace)
+                    editor.font(egui::TextStyle::Monospace)
                         .desired_width((width - 52.0).max(80.0)));
-                if entry.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
+                if !recipe && entry.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
                     run = true;
                     entry.request_focus();
                 }
                 for (key, step) in [(Key::ArrowUp, -1), (Key::ArrowDown, 1)] {
-                    if entry.has_focus() && ui.input(|input| input.key_pressed(key)) {
-                        console.cursor = console.cursor.saturating_add_signed(step).min(console.history.len());
-                        console.input = console.history.get(console.cursor).cloned().unwrap_or_default();
+                    if !recipe && entry.has_focus() && ui.input(|input| input.key_pressed(key)) {
+                        console.current.cursor = console.current.cursor.saturating_add_signed(step).min(console.current.history.len());
+                        console.current.input = console.current.history.get(console.current.cursor).cloned().unwrap_or_default();
                     }
                 }
             });
@@ -130,10 +189,10 @@ impl Workbench {
                 ui.spinner();
             }
             chrome::dialog_actions(ui, |ui| {
-                run |= ui.add_enabled(!self.busy && !console.input.trim().is_empty(),
+                run |= ui.add_enabled(!self.busy && !console.current.input.trim().is_empty(),
                     chrome::dialog_primary(run_label)).clicked();
                 if ui.button(clear).clicked() {
-                    console.lines.clear();
+                    console.current.lines.clear();
                 }
                 close = ui.add(chrome::dialog_secondary(close_label)).clicked();
             });
@@ -141,27 +200,67 @@ impl Workbench {
         if close || response.should_close() {
             console.open = false;
         }
-        if run && !self.busy && !console.input.trim().is_empty() {
-            let source = std::mem::take(&mut console.input);
-            console.history.push(source.clone());
-            console.cursor = console.history.len();
-            console.lines.push(format!(">>> {source}"));
-            if console.lines.len() > 250 {
-                console.lines.drain(..console.lines.len() - 220);
+        if run && !self.busy && !console.current.input.trim().is_empty() {
+            let (route, body, source) = if recipe {
+                let source = console.current.input.clone();
+                match model_input(&source, self.modeling.revision()) {
+                    Ok(body) => ("model", body, source),
+                    Err(error) => {
+                        console.current.lines.push(error);
+                        return;
+                    }
+                }
+            } else {
+                let source = std::mem::take(&mut console.current.input);
+                console.current.history.push(source.clone());
+                console.current.cursor = console.current.history.len();
+                let body = json!({"source":source,"token":console.token,"ids":self.selected});
+                ("python-console", body, source)
+            };
+            console.current.lines.push(format!(">>> {source}"));
+            if console.current.lines.len() > 250 {
+                console.current.lines.drain(..console.current.lines.len() - 220);
             }
-            let token = console.token.clone();
             let tx = console.replies.0.clone();
-            if let Some(url) = self.session_url("python-console") {
+            if let Some(url) = self.session_url(route) {
                 self.begin();
                 self.python_console.waiting = true;
                 let ctx = ctx.clone();
-                let request = api::json_request(url, json!({"source":source,"token":token,"ids":self.selected}));
+                let request = api::json_request(url, body);
                 api::fetch(request, move |result| {
-                    if tx.send(result.and_then(super::delivery::decode)).is_ok() {
+                    let reply = if recipe { result.and_then(model_reply) } else { result.and_then(super::delivery::decode) };
+                    if tx.send(reply).is_ok() {
                         ctx.request_repaint();
                     }
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recipes_bind_the_displayed_revision_and_keep_explicit_stale_bases() {
+        assert_eq!(model_input(r#"{"version":1}"#, Some("doc-7")).unwrap()["base"], "doc-7");
+        assert_eq!(model_input(r#"{"base":"doc-6"}"#, Some("doc-7")).unwrap()["base"], "doc-6");
+        assert!(model_input("print(42)", Some("doc-7")).is_err());
+        assert!(!model_reply(br#"{"ok":true,"events":[]}"#.to_vec()).unwrap().refresh);
+        assert!(model_reply(br#"{"ok":true,"events":[{}]}"#.to_vec()).unwrap().refresh);
+        assert!(model_reply(br#"{"error":{"code":"conflict"}}"#.to_vec()).unwrap().refresh);
+    }
+
+    #[test]
+    fn recipe_text_and_output_do_not_cross_into_the_legacy_console() {
+        let mut console = PythonConsole::default();
+        console.current.input = "draft".into();
+        console.show(true);
+        assert!(console.current.input.starts_with('{'));
+        console.current.lines.push("result".into());
+        console.show(false);
+        assert_eq!(console.current.input, "draft");
+        assert!(console.current.lines.is_empty());
     }
 }

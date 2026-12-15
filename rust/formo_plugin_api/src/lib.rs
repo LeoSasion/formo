@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Rust plugin SDK. Guests receive only typed arguments and return a recipe.
+//! A plugin cannot choose the action, revision, document, file or host grant.
+pub use formo_api::{Failure, Step, Target, Unit};
+use schemars::JsonSchema;
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::Value;
+
+pub const ABI_VERSION: u32 = 1;
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Entry {
+    Workbench,
+    Cli,
+    Mcp,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Capability {
+    ModelRead,
+    ModelWrite,
+    ResourceWrite,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct CommandSpec {
+    pub name: String,
+    pub description: String,
+    pub entries: Vec<Entry>,
+    pub permissions: Vec<Capability>,
+    pub input_schema: Value,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    pub version: u32,
+    pub id: String,
+    pub commands: Vec<CommandSpec>,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Recipe {
+    pub unit: Unit,
+    pub steps: Vec<Step>,
+}
+
+impl CommandSpec {
+    /// Enforce the declared upper bound on every returned step. The host
+    /// checks its own independent grant when it executes the recipe.
+    pub fn permits(&self, entry: Entry, recipe: &Recipe) -> bool {
+        self.entries.contains(&entry)
+            && self.permissions.contains(&Capability::ModelRead)
+            && recipe.steps.iter().all(|s| {
+                (!s.writes() || self.permissions.contains(&Capability::ModelWrite))
+                    && (!matches!(s, Step::DefineMaterial { .. })
+                        || self.permissions.contains(&Capability::ResourceWrite))
+            })
+    }
+}
+
+/// Serialized guest boundary. No private Rust layout, document pointers or native ABI.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Call {
+    Describe,
+    Plan { command: String, arguments: Value },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Response {
+    Manifest { manifest: Manifest },
+    Recipe { recipe: Recipe },
+    Error { error: Failure },
+}
+
+/// A typed command. One guest may expose multiple named commands using
+/// `export_plugin!(id, CommandA, CommandB)`.
+pub trait Command {
+    type Arguments: DeserializeOwned + JsonSchema;
+    const NAME: &'static str;
+    const DESCRIPTION: &'static str;
+    const ENTRIES: &'static [Entry];
+    const PERMISSIONS: &'static [Capability];
+
+    fn plan(args: Self::Arguments) -> Result<Recipe, Failure>;
+
+    fn spec() -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME.to_owned(),
+            description: Self::DESCRIPTION.to_owned(),
+            entries: Self::ENTRIES.to_vec(),
+            permissions: Self::PERMISSIONS.to_vec(),
+            input_schema: serde_json::to_value(schemars::schema_for!(Self::Arguments))
+                .expect("static input schema"),
+        }
+    }
+
+    fn handle(arguments: Value) -> Response {
+        let args = serde_json::from_value(arguments)
+            .map_err(|_| Failure::new("plugin_arguments", "Check the command input schema."));
+        match args.and_then(Self::plan) {
+            Ok(recipe) => Response::Recipe { recipe },
+            Err(error) => Response::Error { error },
+        }
+    }
+}
+
+#[doc(hidden)]
+pub fn dispatch(bytes: &[u8], handler: impl FnOnce(Call) -> Response) -> Vec<u8> {
+    let answer = match serde_json::from_slice(bytes) {
+        Ok(call) => handler(call),
+        Err(_) => Response::Error {
+            error: Failure::new("plugin_call", "Invalid plugin call."),
+        },
+    };
+    serde_json::to_vec(&answer).expect("plugin response")
+}
+
+/// The host bounds memory, execution fuel and JSON sizes. A fresh guest instance
+/// handles each call. The returned u64 contains (pointer << 32) | byte_length.
+#[macro_export]
+macro_rules! export_plugin {
+    ($id:literal, $($cmd:ty),+ $(,)?) => {
+        pub fn handle(call: $crate::Call) -> $crate::Response {
+            match call {
+                $crate::Call::Describe => $crate::Response::Manifest {
+                    manifest: $crate::Manifest {
+                        version: $crate::ABI_VERSION, id: $id.into(),
+                        commands: vec![$(<$cmd as $crate::Command>::spec()),+],
+                    }
+                },
+                $crate::Call::Plan { command, arguments } => match command.as_str() {
+                    $(<$cmd as $crate::Command>::NAME => <$cmd as $crate::Command>::handle(arguments),)+
+                    _ => $crate::Response::Error {
+                        error: $crate::Failure::new("plugin_command", "No such plugin command.")
+                    },
+                }
+            }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        mod abi_v1 {
+            thread_local! {
+                static DATA: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+            }
+
+            #[no_mangle]
+            pub extern "C" fn formo_input_v1(len: u32) -> u32 {
+                DATA.with_borrow_mut(|data| {
+                    data.resize(len as usize, 0);
+                    data.as_mut_ptr() as u32
+                })
+            }
+
+            #[no_mangle]
+            pub extern "C" fn formo_call_v1() -> u64 {
+                DATA.with_borrow_mut(|data| {
+                    *data = $crate::dispatch(data, super::handle);
+                    ((data.as_ptr() as u64) << 32) | data.len() as u64
+                })
+            }
+        }
+    };
+}

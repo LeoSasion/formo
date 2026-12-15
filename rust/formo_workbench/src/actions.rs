@@ -185,6 +185,8 @@ pub(super) enum Action {
     #[cfg(not(target_arch = "wasm32"))]
     LocalMcp,
     #[cfg(not(target_arch = "wasm32"))]
+    ModelRecipe,
+    #[cfg(not(target_arch = "wasm32"))]
     PythonConsole,
     TexturePosition,
     StyleLibrary,
@@ -453,6 +455,8 @@ const WINDOW: &[Action] = &[
     #[cfg(not(target_arch = "wasm32"))]
     LocalMcp,
     #[cfg(not(target_arch = "wasm32"))]
+    ModelRecipe,
+    #[cfg(not(target_arch = "wasm32"))]
     PythonConsole,
     StyleLibrary,
     SheetComposer,
@@ -511,6 +515,8 @@ impl Action {
             ModelInfo => ("Model Info…", "模型信息…"),
             #[cfg(not(target_arch = "wasm32"))]
             LocalMcp => ("Local MCP Connection…", "MCP 本机连接…"),
+            #[cfg(not(target_arch = "wasm32"))]
+            ModelRecipe => ("Model Recipe…", "建模配方…"),
             #[cfg(not(target_arch = "wasm32"))]
             PythonConsole => ("Python Console…", "Python 控制台…"),
             TexturePosition => ("Position Texture…", "纹理定位…"),
@@ -910,6 +916,8 @@ impl Workbench {
             ModelInfo => self.open_model_info(),
             #[cfg(not(target_arch = "wasm32"))]
             LocalMcp => self.open_local_mcp(),
+            #[cfg(not(target_arch = "wasm32"))]
+            ModelRecipe => self.open_model_recipe(),
             #[cfg(not(target_arch = "wasm32"))]
             PythonConsole => self.open_python_console(),
             TexturePosition => self.open_texture_position(ctx),

@@ -996,7 +996,7 @@ def test_native_workbench_mcp_binds_document_and_completes_current_file_save(req
                                 "FORMO_WORKBENCH_MCP_TOKEN": token})
     tools, scenes = [json.loads(line)["result"] for line in stdio.stdout.splitlines()]
     assert {entry["name"] for entry in tools["tools"]} == {
-        "document_info", "query_model", "list_scenes", "save_document"}
+        "document_info", "query_model", "list_scenes", "save_document", "formo_model"}
     assert json.loads(scenes["content"][0]["text"]) == call("list_scenes")
 
     assert not request(route, {"action": "stop"}, **desktop)["active"]

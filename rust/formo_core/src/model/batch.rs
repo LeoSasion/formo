@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use super::geometry::{placed, point, translate, Point};
+use super::{fail, Creation, Edit, Host, Mesh, Patch, Result};
+use formo_api::{Failure, Material, Measurement, Object, Outcome, Step, Target, MAX_PAGE};
+use std::collections::HashMap;
+use uuid::Uuid;
+
+/// Only touched records live in the overlay. Creation order is preserved
+/// through pagination, file export, rollback and history replay.
+pub(super) struct Batch<'a, H> {
+    host: &'a H,
+    scale: f64,
+    dry_run: bool,
+    aliases: HashMap<String, String>,
+    patch: Patch,
+    measurements: HashMap<String, Measurement>,
+    page_budget: usize,
+}
+
+fn name(value: String) -> Result<String> {
+    if value.trim().is_empty() || value.chars().count() > 120 || value.chars().any(char::is_control)
+    {
+        return fail(
+            "name",
+            "Use a nonempty name of at most 120 printable characters.",
+        );
+    }
+    Ok(value)
+}
+
+fn merge_page<T>(
+    offset: usize,
+    limit: usize,
+    (total, mut items): (usize, Vec<T>),
+    added: usize,
+    records: impl Iterator<Item = T>,
+) -> (usize, Vec<T>) {
+    items.extend(
+        records
+            .skip(offset.saturating_sub(total))
+            .take(limit - items.len()),
+    );
+    (total + added, items)
+}
+
+impl<'a, H: Host> Batch<'a, H> {
+    pub fn new(host: &'a H, scale: f64, dry_run: bool) -> Self {
+        Self {
+            host,
+            scale,
+            dry_run,
+            aliases: HashMap::new(),
+            patch: Patch::default(),
+            measurements: HashMap::new(),
+            page_budget: 1024,
+        }
+    }
+
+    pub fn finish(self) -> Patch {
+        self.patch
+    }
+
+    fn id(&self, target: Target) -> Result<String> {
+        match target {
+            Target::Id { id }
+                if !id.is_empty() && id.len() <= 256 && !id.starts_with("preview:") =>
+            {
+                Ok(id)
+            }
+            Target::Id { .. } => fail("id", "Use an object ID from the current document."),
+            Target::Ref { alias } => self.aliases.get(&alias).cloned().ok_or_else(|| {
+                Failure::new(
+                    "unknown_ref",
+                    "Reference must name an earlier creation in this recipe.",
+                )
+            }),
+        }
+    }
+
+    fn creation(&self, id: &str) -> Option<&Creation> {
+        self.patch.created.iter().find(|c| c.object.id == id)
+    }
+
+    fn edited(&self, id: &str) -> Option<&Object> {
+        self.patch
+            .edited
+            .iter()
+            .find(|e| e.after.id == id)
+            .map(|e| &e.after)
+    }
+
+    fn read(&self, target: Target) -> Result<Object> {
+        let id = self.id(target)?;
+        if let Some(record) = self.creation(&id) {
+            return Ok(record.object.clone());
+        }
+        if let Some(object) = self.edited(&id) {
+            return Ok(object.clone());
+        }
+        self.host
+            .object(&id)?
+            .ok_or_else(|| Failure::new("not_found", "No such top-level group."))
+    }
+
+    fn writable(&self, target: Target) -> Result<Object> {
+        let object = self.read(target)?;
+        if !object.editable {
+            return fail(
+                "locked",
+                "The group or its layer is hidden, locked or protected.",
+            );
+        }
+        Ok(object)
+    }
+
+    fn update(&mut self, before: Object, after: Object, repaint: bool) -> Outcome {
+        if let Some(record) = self
+            .patch
+            .created
+            .iter_mut()
+            .find(|c| c.object.id == after.id)
+        {
+            record.object = after.clone();
+        } else if let Some(edit) = self
+            .patch
+            .edited
+            .iter_mut()
+            .find(|e| e.after.id == after.id)
+        {
+            edit.after = after.clone();
+            edit.repaint |= repaint;
+        } else {
+            self.patch.edited.push(Edit {
+                before,
+                after: after.clone(),
+                repaint,
+            });
+        }
+        Outcome::Object { object: after }
+    }
+
+    fn create(
+        &mut self,
+        alias: Option<String>,
+        label: Option<String>,
+        origin: Point,
+        mesh: Mesh,
+        default: &str,
+    ) -> Result<Outcome> {
+        if !self.host.context().can_draw {
+            return fail("layer", "The active layer must be visible and unlocked.");
+        }
+        let id = if self.dry_run {
+            format!("preview:{}", self.patch.created.len())
+        } else {
+            Uuid::new_v4().simple().to_string()
+        };
+        if let Some(alias) = alias {
+            let key = name(alias)?;
+            if self.aliases.insert(key, id.clone()).is_some() {
+                return fail(
+                    "duplicate_ref",
+                    "Each creation alias must be unique within the recipe.",
+                );
+            }
+        }
+        let translation = point(origin.map(|x| x * self.scale))?;
+        placed(mesh.local(), translation)?;
+        let object = Object {
+            id,
+            name: name(label.unwrap_or_else(|| default.into()))?,
+            layer: self.host.context().active_layer.clone(),
+            material: None,
+            translation: Some(translation),
+            editable: true,
+        };
+        self.patch.created.push(Creation {
+            object: object.clone(),
+            mesh,
+        });
+        Ok(Outcome::Object { object })
+    }
+
+    fn material(&self, name: &str) -> Result<Option<Material>> {
+        if let Some(m) = self.patch.materials.iter().find(|m| m.name == name) {
+            return Ok(Some(m.clone()));
+        }
+        self.host.material(name)
+    }
+
+    fn measure(&mut self, object: &Object) -> Result<Measurement> {
+        let id = &object.id;
+        let local = if let Some(record) = self.creation(id) {
+            record.mesh.local()
+        } else if let Some(value) = self.measurements.get(id) {
+            value.clone()
+        } else {
+            let value = self.host.local_measurement(id)?;
+            self.measurements.insert(id.clone(), value.clone());
+            value
+        };
+        placed(local, object.translation.unwrap_or_default())
+    }
+
+    fn page(&mut self, offset: usize, limit: usize) -> Result<()> {
+        if !(1..=MAX_PAGE).contains(&limit)
+            || offset > i32::MAX as usize
+            || limit > self.page_budget
+        {
+            return fail(
+                "limit",
+                "Use 1 to 100 rows per page and at most 1024 requested rows per recipe.",
+            );
+        }
+        self.page_budget -= limit;
+        Ok(())
+    }
+
+    pub fn step(&mut self, step: Step) -> Result<Outcome> {
+        let scale = self.scale;
+        match step {
+            Step::Rectangle {
+                alias,
+                name,
+                origin,
+                size: [x, y],
+            } => self.create(
+                alias,
+                name,
+                origin,
+                Mesh::rectangle(x * scale, y * scale)?,
+                "Rectangle",
+            ),
+            Step::Box {
+                alias,
+                name,
+                origin,
+                size: [x, y, z],
+            } => {
+                let mut mesh = Mesh::rectangle(x * scale, y * scale)?;
+                mesh.extrude(z * scale)?;
+                self.create(alias, name, origin, mesh, "Box")
+            }
+            Step::Extrude { target, height } => {
+                let id = self.id(target)?;
+                let record = self
+                    .patch
+                    .created
+                    .iter_mut()
+                    .find(|c| c.object.id == id)
+                    .ok_or_else(|| {
+                        Failure::new(
+                            "not_rectangle",
+                            "Extrude a rectangle created earlier in this recipe.",
+                        )
+                    })?;
+                record.mesh.extrude(height * scale)?;
+                placed(
+                    record.mesh.local(),
+                    record.object.translation.unwrap_or_default(),
+                )?;
+                Ok(Outcome::Object {
+                    object: record.object.clone(),
+                })
+            }
+            Step::Translate { target, delta } => {
+                let before = self.writable(target)?;
+                let old = before.translation.ok_or_else(|| {
+                    Failure::new(
+                        "placement",
+                        "Only translation-only leaf placements can be moved in version 1.",
+                    )
+                })?;
+                let mut after = before.clone();
+                after.translation = Some(translate(old, delta.map(|v| v * scale))?);
+                self.measure(&after)?;
+                Ok(self.update(before, after, false))
+            }
+            Step::Rename {
+                target,
+                name: label,
+            } => {
+                let before = self.writable(target)?;
+                let mut after = before.clone();
+                after.name = name(label)?;
+                Ok(self.update(before, after, false))
+            }
+            Step::DefineMaterial { name: label, rgb } => {
+                let name = name(label)?;
+                if self.material(&name)?.is_some() {
+                    return fail(
+                        "material_exists",
+                        "This document already has a material with that name.",
+                    );
+                }
+                let material = Material {
+                    name,
+                    rgb: Some(rgb),
+                };
+                self.patch.materials.push(material.clone());
+                Ok(Outcome::Material { material })
+            }
+            Step::Paint { target, material } => {
+                let before = self.writable(target)?;
+                if self.material(&material)?.is_none() {
+                    return fail("missing_material", "Use an existing document material.");
+                }
+                let mut after = before.clone();
+                after.material = Some(material);
+                Ok(self.update(before, after, true))
+            }
+            Step::Get { target } => Ok(Outcome::Object {
+                object: self.read(target)?,
+            }),
+            Step::Measure { target } => {
+                let object = self.read(target)?;
+                let geometry = self.measure(&object)?;
+                Ok(Outcome::Measurement {
+                    id: object.id,
+                    geometry,
+                })
+            }
+            Step::List { offset, limit } => {
+                self.page(offset, limit)?;
+                let (count, mut rows) = self.host.objects(offset, limit)?;
+                for item in &mut rows {
+                    if let Some(edited) = self.edited(&item.id) {
+                        *item = edited.clone();
+                    }
+                }
+                let added = &self.patch.created;
+                let (total, items) = merge_page(
+                    offset,
+                    limit,
+                    (count, rows),
+                    added.len(),
+                    added.iter().map(|c| c.object.clone()),
+                );
+                Ok(Outcome::Objects { total, items })
+            }
+            Step::Materials { offset, limit } => {
+                self.page(offset, limit)?;
+                let added = &self.patch.materials;
+                let (total, items) = merge_page(
+                    offset,
+                    limit,
+                    self.host.materials(offset, limit)?,
+                    added.len(),
+                    added.iter().cloned(),
+                );
+                Ok(Outcome::Materials { total, items })
+            }
+        }
+    }
+}

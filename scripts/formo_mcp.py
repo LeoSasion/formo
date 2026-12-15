@@ -67,10 +67,13 @@ WORKBENCH_TOOLS = {
     "query_model": "Read the bound document's geometry counts, materials, layers and BIM data.",
     "list_scenes": "List saved scene names in the bound document.",
     "save_document": "Save the bound document to its current local IGZ, if enabled in FORMO.",
+    "formo_model": ("Versioned FORMO modeling. Query with version 1 and action query for the revision. "
+                    "Validate or preview ordered steps, then apply with base set to the revision. "
+                    "Undo and redo one batch. Writes require explicit modeling access."),
 }
 
 
-def _workbench_call(url, token, tool):
+def _workbench_call(url, token, tool, arguments=None, *, schema=False):
     from urllib.error import HTTPError, URLError
     from urllib.parse import urlsplit
     from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -97,6 +100,14 @@ def _workbench_call(url, token, tool):
     try:
         if tool not in WORKBENCH_TOOLS:
             raise ValueError("This tool is unavailable for the bound workbench document.")
+        if tool == "formo_model":
+            if schema:
+                return request(tool="model_schema")
+            result = request(tool=tool, arguments=arguments)
+            return {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}],
+                    "structuredContent": result, "isError": not result["ok"]}
+        if arguments is not None and arguments != {}:
+            raise ValueError("This tool takes no arguments.")
         result = request(tool=tool)
         if tool == "save_document":
             deadline = time.monotonic() + 30
@@ -669,12 +680,22 @@ def handle(msg: dict) -> dict | None:
                              if workbench else INSTRUCTIONS),
         }}
     if method == "tools/list":
-        tools = [{"name": name, "description": description, "inputSchema": {"type": "object", "properties": {}}}
-                 for name, description in WORKBENCH_TOOLS.items()] if workbench else TOOLS
+        tools = TOOLS
+        if workbench:
+            schema = _workbench_call(workbench, os.environ.get("FORMO_WORKBENCH_MCP_TOKEN", ""),
+                                     "formo_model", schema=True)
+            tools = []
+            for name, description in WORKBENCH_TOOLS.items():
+                if name == "formo_model" and schema.get("type") != "object":
+                    continue
+                inputs = (schema if name == "formo_model" else
+                          {"type": "object", "properties": {}, "additionalProperties": False})
+                tools.append({"name": name, "description": description, "inputSchema": inputs})
         return {"jsonrpc": "2.0", "id": msg_id, "result": {"tools": tools}}
     if method == "tools/call":
         params = msg.get("params") or {}
-        result = (_workbench_call(workbench, os.environ.get("FORMO_WORKBENCH_MCP_TOKEN", ""), params.get("name", ""))
+        result = (_workbench_call(workbench, os.environ.get("FORMO_WORKBENCH_MCP_TOKEN", ""),
+                                  params.get("name", ""), params.get("arguments"))
                   if workbench else _call(params.get("name", ""), params.get("arguments") or {}))
         return {"jsonrpc": "2.0", "id": msg_id, "result": result}
     if method == "ping":

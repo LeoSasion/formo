@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Single command path for native documents, the workbench, MCP and plugins.
+//! Hosts supply the current document and one atomic history slot. No work is
+//! published until the entire ordered recipe has been planned successfully.
+
+mod batch;
+#[cfg(feature = "python")]
+pub(crate) mod bridge;
+mod document;
+mod geometry;
+
+pub use document::Document;
+use geometry::Mesh;
+
+use formo_api::{
+    Action, Changes, Event, Failure, Material, Measurement, Object, Reply, Request, Step,
+    MAX_REQUEST_BYTES, MAX_STEPS, VERSION,
+};
+use serde::{Deserialize, Serialize};
+
+pub type Result<T> = std::result::Result<T, Failure>;
+
+fn fail<T>(code: &str, message: &str) -> Result<T> {
+    Err(Failure::new(code, message))
+}
+
+/// Trusted host grant. It is deliberately not deserializable from a request.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Access {
+    pub read: bool,
+    pub write: bool,
+    pub resources: bool,
+    pub history: bool,
+}
+
+impl Access {
+    pub const READ: Self = Self {
+        read: true,
+        write: false,
+        resources: false,
+        history: false,
+    };
+    pub const OWNER: Self = Self {
+        read: true,
+        write: true,
+        resources: true,
+        history: true,
+    };
+
+    pub fn intersect(self, other: Self) -> Self {
+        Self {
+            read: self.read && other.read,
+            write: self.write && other.write,
+            resources: self.resources && other.resources,
+            history: self.history && other.history,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct Context {
+    pub document_id: String,
+    pub generation: u64,
+    pub active_layer: Option<String>,
+    pub can_draw: bool,
+    pub editing_group: bool,
+}
+
+impl Context {
+    pub fn revision(&self) -> String {
+        format!("{}-{}", self.document_id, self.generation)
+    }
+
+    pub fn reply(&self) -> Reply {
+        Reply::empty(&self.document_id, &self.revision())
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct Creation {
+    pub object: Object,
+    pub mesh: Mesh,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct Edit {
+    pub before: Object,
+    pub after: Object,
+    // Reapplying a named resource refreshes its paint even if its name is unchanged.
+    pub repaint: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct Patch {
+    pub created: Vec<Creation>,
+    pub edited: Vec<Edit>,
+    pub materials: Vec<Material>,
+}
+
+impl Patch {
+    pub fn changes(&self) -> Changes {
+        Changes {
+            created: self.created.iter().map(|c| c.object.id.clone()).collect(),
+            updated: self.edited.iter().map(|e| e.after.id.clone()).collect(),
+            materials_added: self.materials.iter().map(|m| m.name.clone()).collect(),
+            ..Changes::default()
+        }
+    }
+}
+
+/// Fetch only the requested pages and geometry. No whole model JSON export
+/// and no second document mirroring live workbench edits.
+trait Host {
+    fn context(&self) -> &Context;
+    fn object(&self, id: &str) -> Result<Option<Object>>;
+    fn objects(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Object>)>;
+    fn material(&self, name: &str) -> Result<Option<Material>>;
+    fn materials(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Material>)>;
+    fn local_measurement(&self, id: &str) -> Result<Measurement>;
+    /// On success the host advances generation once. On failure it must
+    /// leave the model, the generation and both history stacks untouched.
+    fn commit(&mut self, patch: Patch) -> Result<()>;
+    fn history(&mut self, action: Action) -> Result<Changes>;
+}
+
+pub fn decode(bytes: &[u8]) -> Result<Request> {
+    if bytes.len() > MAX_REQUEST_BYTES {
+        return fail("limit", "The model request exceeds 1 MiB.");
+    }
+    serde_json::from_slice(bytes).map_err(|_| {
+        Failure::new(
+            "invalid_request",
+            "Expected a valid formo_api request with known fields and step types.",
+        )
+    })
+}
+
+fn execute_json(host: &mut impl Host, access: Access, bytes: &[u8]) -> Reply {
+    match decode(bytes) {
+        Ok(request) => execute(host, access, request),
+        Err(error) => host.context().reply().failed(error),
+    }
+}
+
+fn execute(host: &mut impl Host, access: Access, request: Request) -> Reply {
+    match dispatch(host, access, request) {
+        Ok(reply) => reply,
+        Err(error) => host.context().reply().failed(error),
+    }
+}
+
+fn dispatch(host: &mut impl Host, access: Access, request: Request) -> Result<Reply> {
+    use Action::*;
+    let Request {
+        version,
+        base,
+        unit,
+        action,
+        steps,
+    } = request;
+    if version != VERSION {
+        return fail("version", "Use formo_api version 1.");
+    }
+    let write = matches!(action, Apply | Undo | Redo);
+    let history = matches!(action, Undo | Redo);
+    if !access.read
+        || (write && !access.write)
+        || (history && !access.history)
+        || (write
+            && !access.resources
+            && steps
+                .iter()
+                .any(|s| matches!(s, Step::DefineMaterial { .. })))
+    {
+        return fail("permission", "The host has not granted this operation.");
+    }
+    if steps.len() > MAX_STEPS {
+        return fail("limit", "At most 256 steps are allowed per recipe.");
+    }
+    if history && !steps.is_empty() {
+        return fail(
+            "invalid_request",
+            "Undo and redo are standalone operations.",
+        );
+    }
+    if action == Query && steps.iter().any(Step::writes) {
+        return fail("read_only", "Query accepts read operations only.");
+    }
+    if action == Apply && !steps.iter().any(Step::writes) {
+        return fail("empty_recipe", "Apply requires at least one write.");
+    }
+    let ctx = host.context();
+    if write && base.is_none() {
+        return fail(
+            "base_required",
+            "Query the current revision and supply it in base.",
+        );
+    }
+    if base.is_some_and(|b| b != ctx.revision()) {
+        return fail("conflict", "Document changed. Query again before retrying.");
+    }
+    if write && ctx.generation == u64::MAX {
+        return fail("limit", "The document revision limit was reached.");
+    }
+    if ctx.editing_group {
+        return fail(
+            "edit_context",
+            "Close the current group before using the top-level model API.",
+        );
+    }
+    let mut results = vec![];
+    let changes = if history {
+        Some(host.history(action)?)
+    } else {
+        let mut batch = batch::Batch::new(host, unit.metres(), action != Apply);
+        for (index, step) in steps.into_iter().enumerate() {
+            let value = batch.step(step).map_err(|mut error| {
+                error.step = Some(index);
+                error
+            })?;
+            if action != Validate {
+                results.push(value);
+            }
+        }
+        if action == Apply {
+            let patch = batch.finish();
+            let changes = patch.changes();
+            host.commit(patch)?;
+            Some(changes)
+        } else {
+            None
+        }
+    };
+    let mut reply = host.context().reply();
+    reply.results = results;
+    if let Some(changes) = changes {
+        reply.events.push(Event {
+            action,
+            revision: reply.revision.clone(),
+            changes,
+        });
+    }
+    Ok(reply)
+}
