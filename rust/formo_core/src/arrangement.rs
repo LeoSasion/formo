@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::{PyFloat, PyInt, PyList, PySet, PyTuple};
 
 type Point = (f64, f64);
 type Piece = (Point, Point);
@@ -272,6 +273,94 @@ fn walk(rows: &[Fan]) -> Result<Vec<Vec<usize>>, &'static str> {
 #[pyfunction]
 pub(crate) fn arrangement_cycles(py: Python<'_>, rows: Vec<Fan>) -> PyResult<Vec<Vec<usize>>> {
     py.detach(|| walk(&rows)).map_err(PyValueError::new_err)
+}
+
+// The integer tuple, including its Python hash, decides set iteration order.
+// A rounded coordinate need not fit in i64 on a large imported drawing.
+fn weld_tuple(py: Python<'_>, (x, y): Point) -> PyResult<Bound<'_, PyTuple>> {
+    const LIMIT: f64 = 9223372036854775808.0;
+    if x.abs() < LIMIT && y.abs() < LIMIT {
+        (x as i64, y as i64).into_pyobject(py)
+    } else {
+        let integer = py.get_type::<PyInt>();
+        (integer.call1((x,))?, integer.call1((y,))?).into_pyobject(py)
+    }
+}
+
+type Trace<'py> = (Bound<'py, PyList>, Vec<Bound<'py, PyTuple>>, Vec<Vec<usize>>);
+
+/// Connect the native split graph to the cycle walk without exporting its
+/// integer adjacency lists or re-importing the same indices with angles.
+/// The returned edges refer to the same coordinate tuples as the point table.
+#[pyfunction]
+pub(crate) fn arrangement_trace<'py>(
+    py: Python<'py>, segments: Vec<Piece>, grid: f64, on_seg: f64, eps: f64,
+    with_edges: bool, trig: &Bound<'py, PyAny>,
+) -> PyResult<Trace<'py>> {
+    let graph = arrangement_graph_rows(py, segments, grid, on_seg, eps)?;
+    let mut keys = Vec::with_capacity(graph.len());
+    let mut points = Vec::with_capacity(graph.len());
+    let mut ids = HashMap::with_capacity(graph.len());
+    for &(key, xy, _) in &graph {
+        let pair = weld_tuple(py, key)?;
+        // Keys remain alive and unique for the whole walk over both sets.
+        ids.insert(pair.as_ptr(), keys.len());
+        keys.push(pair);
+        points.push(xy.into_pyobject(py)?);
+    }
+    let index = |k: &Bound<'py, PyAny>| {
+        ids.get(&k.as_ptr()).copied().ok_or_else(|| PyValueError::new_err("Invalid vertex key"))
+    };
+    let edges = PyList::empty(py);
+    let mut rows = Vec::with_capacity(graph.len());
+    let mut deferred = Vec::new();
+    let set = py.get_type::<PySet>();
+    for (i, &(_, (x, y), ref neighbours)) in graph.iter().enumerate() {
+        let original = PySet::empty(py)?;
+        for &j in neighbours {
+            original.add(&keys[j])?;
+        }
+        // A rebuild also needs the dangling edges, before leaf removal.
+        if with_edges {
+            for k in original.iter() {
+                let j = index(&k)?;
+                if i < j {
+                    edges.append((&points[i], &points[j]))?;
+                }
+            }
+        }
+        // A copy can iterate differently. Its order decides both cycle seeds
+        // and ties between equal atan2 values, even at a two-edge corner.
+        let copied = set.call1((&original,))?.cast_into::<PySet>()?;
+        let mut fan = Vec::with_capacity(neighbours.len());
+        for k in copied.iter() {
+            let j = index(&k)?;
+            let angle = if neighbours.len() > 2 {
+                let (a, b) = graph[j].1;
+                let value = trig.call_method1(pyo3::intern!(py, "atan2"), (b - y, a - x))?;
+                if let Ok(number) = value.cast_exact::<PyFloat>() {
+                    number.value()
+                } else {
+                    // A host hook can return an object with __float__. The
+                    // old rows were converted only after all angle calls.
+                    deferred.push((i, fan.len(), value));
+                    0.
+                }
+            } else {
+                0.
+            };
+            fan.push((j, angle));
+        }
+        rows.push(fan);
+    }
+    for (i, j, value) in &deferred {
+        rows[*i][*j].1 = value.extract()?;
+    }
+    drop(keys);
+    drop(ids);
+    drop(graph);
+    let loops = py.detach(|| walk(&rows)).map_err(PyValueError::new_err)?;
+    Ok((edges, points, loops))
 }
 
 #[cfg(test)]

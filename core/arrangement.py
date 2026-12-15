@@ -129,28 +129,10 @@ def _arrange(segments_3d, origin, normal, *, with_edges=False):
     if not segs:
         return [], [], to3d
 
-    keys, points, rings = _split_graph(segs)
-    ids = {k: i for i, k in enumerate(keys)}
-    edges = []
-    rows = []
-    for i, neighbours in enumerate(rings):
-        x, y = points[i]
-        if with_edges:
-            # Visit each edge at its first endpoint, before pruning, in the
-            # iteration order of the original (uncopied) neighbour set.
-            for key in neighbours:
-                j = ids[key]
-                if i < j:
-                    edges.append((points[i], points[j]))
-        # Copying a set can change its order. Keep the copied seed order
-        # and Python atan2 keys to break ties between rays as before.
-        if len(neighbours) <= 2:
-            # Two surviving rays always lead to each other.
-            rows.append([(ids[k], 0.) for k in set(neighbours)])
-        else:
-            rows.append([(j, math.atan2(points[j][1] - y, points[j][0] - x))
-                         for j in map(ids.__getitem__, set(neighbours))])
-    loops = _native.require().arrangement_cycles(rows)
+    # Preserve the current interpreter's set order and atan2, while keeping
+    # the adjacency and cycle walk in one native call.
+    edges, points, loops = _native.require().arrangement_trace(
+        segs, _TOL, _ON_SEG, _EPS, with_edges, math)
     return edges, _classify(loops, points), to3d
 
 

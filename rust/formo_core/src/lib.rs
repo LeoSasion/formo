@@ -114,6 +114,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(datum::utm_constants, m)?)?;
     m.add_function(wrap_pyfunction!(datum::utm_factors, m)?)?;
     m.add_function(wrap_pyfunction!(arrangement::arrangement_cycles, m)?)?;
+    m.add_function(wrap_pyfunction!(arrangement::arrangement_trace, m)?)?;
     m.add_function(wrap_pyfunction!(cap_rebuild::plane_crease_mask, m)?)?;
     m.add_function(wrap_pyfunction!(cap_rebuild::coplanar_face_rows, m)?)?;
     m.add_class::<cap_rebuild::PlaneFaces>()?;
