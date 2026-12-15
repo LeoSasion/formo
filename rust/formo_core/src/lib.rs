@@ -119,6 +119,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(cap_rebuild::coplanar_face_rows, m)?)?;
     m.add_class::<cap_rebuild::PlaneFaces>()?;
     m.add_class::<cap_rebuild::PlaneEdges>()?;
+    m.add_class::<pushpull::RimPoints>()?;
     m.add_class::<pushpull::PushEdgeBoxes>()?;
     m.add_function(wrap_pyfunction!(pushpull::push_lateral_limit, m)?)?;
     m.add_function(wrap_pyfunction!(pushpull_folds::pushpull_protected_risers, m)?)?;

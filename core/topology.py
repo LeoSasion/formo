@@ -743,6 +743,19 @@ def _segment_on_face_boundary(a: QVector3D, b: QVector3D, face: Face) -> bool:
     return False
 
 
+def _rim_bound(x, y, z, pad, upper):
+    # Ordinary Qt coordinates are Python floats. Avoid allocating two
+    # three-value arrays per bound. Preserve NumPy promotion and error
+    # handling for custom scalar types, overflow and non-finite inputs.
+    if type(x) is type(y) is type(z) is type(pad) is float:
+        p = (x + pad, y + pad, z + pad) if upper else (x - pad, y - pad, z - pad)
+        if math.isfinite(p[0]) and math.isfinite(p[1]) and math.isfinite(p[2]):
+            return p
+    import numpy as np
+    p = np.array([x, y, z])
+    return p + pad if upper else p - pad
+
+
 def refine_loop_with_points(
     loop: list[QVector3D], points: Iterable[QVector3D], tol: float = _SPLIT_TOLERANCE
 ) -> list[QVector3D]:
@@ -764,6 +777,9 @@ def refine_loop_with_points(
     # ~80 000 same_position calls per push (09-10).
     xyz = (np.array([(p.x(), p.y(), p.z()) for p in pts], dtype=np.float64)
            if pts else np.zeros((0, 3)))
+    # Query one vertex snapshot in input order. The weld and Qt projection
+    # tests below still see the original point objects, including duplicates.
+    index = require().RimPoints(xyz, n)
     for i in range(n):
         a = loop[i]
         b = loop[(i + 1) % n]
@@ -774,11 +790,9 @@ def refine_loop_with_points(
             continue
         g = 2.0 * tol + 1e-6 * max(abs(a.x()), abs(a.y()), abs(a.z()),
                                    abs(b.x()), abs(b.y()), abs(b.z()))
-        lo = np.array([min(a.x(), b.x()), min(a.y(), b.y()),
-                       min(a.z(), b.z())]) - g
-        hi = np.array([max(a.x(), b.x()), max(a.y(), b.y()),
-                       max(a.z(), b.z())]) + g
-        near = np.flatnonzero(((xyz >= lo) & (xyz <= hi)).all(axis=1))
+        lo = _rim_bound(min(a.x(), b.x()), min(a.y(), b.y()), min(a.z(), b.z()), g, False)
+        hi = _rim_bound(max(a.x(), b.x()), max(a.y(), b.y()), max(a.z(), b.z()), g, True)
+        near = index.inside(lo, hi)
         on: list[tuple[float, QVector3D]] = []
         for j in near:
             p = pts[j]

@@ -9,6 +9,58 @@ use pyo3::prelude::*;
 
 type Point = [f64; 3];
 
+/// Immutable vertex snapshot for a single call to refine_loop_with_points.
+/// Keep duplicate coordinates and row order. Equal projections on an edge
+/// keep this order when the host inserts their independent vector copies.
+#[pyclass(frozen)]
+pub(crate) struct RimPoints {
+    points: Vec<Point>,
+    tree: Option<PlaceBvh>,
+}
+
+impl RimPoints {
+    fn from_points(points: Vec<Point>, questions: usize) -> Self {
+        let tree = (questions >= 16 && points.len() >= 64 && points.len() <= u32::MAX as usize)
+            .then(|| PlaceBvh::from_boxes(points.iter().enumerate().map(|(i, &p)| (i, p, p))));
+        Self { points, tree }
+    }
+}
+
+#[pymethods]
+impl RimPoints {
+    #[new]
+    fn new(py: Python<'_>, rows: PyReadonlyArray2<'_, f64>, questions: usize) -> PyResult<Self> {
+        if rows.shape()[1] != 3 || !rows.is_aligned() {
+            return Err(PyValueError::new_err("expected aligned 3D rim points"));
+        }
+        let points = crate::rows3(&rows.as_array());
+        Ok(py.detach(|| Self::from_points(points, questions)))
+    }
+
+    /// Inclusive bounds, including comparisons with non-finite coordinates.
+    fn inside(&self, lo: Point, hi: Point) -> Vec<usize> {
+        let overlaps = |a: Point, b: Point| (0..3).all(|k| b[k] >= lo[k] && a[k] <= hi[k]);
+        if let Some(tree) = &self.tree {
+            let mut hits = Vec::new();
+            tree.visit(overlaps, |i| {
+                let p = self.points[i];
+                if overlaps(p, p) {
+                    hits.push(i);
+                }
+                true
+            });
+            hits.sort_unstable();
+            hits
+        } else {
+            self.points
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &p)| overlaps(p, p).then_some(i))
+                .collect()
+        }
+    }
+}
+
 struct FaceBox {
     lo: Point,
     hi: Point,
@@ -202,6 +254,26 @@ pub(crate) fn push_lateral_limit(
 mod tests {
     use super::{lateral, vector};
     use crate::facegeom::Hypot;
+
+    #[test]
+    fn closed_boxes_keep_nonfinite_and_duplicate_point_order() {
+        let mut points = vec![[2., 3., 4.]; 80];
+        points[0] = [f64::INFINITY; 3];
+        points[17] = [f64::NAN; 3];
+        points[3] = [-1., -0., 0.];
+        points[75] = [1., 0., 0.];
+        points[79] = points[3];
+        for n in [4, 80] {
+            let index = super::RimPoints::from_points(points.clone(), n);
+            assert_eq!(index.inside([-1., 0., 0.], [1., 0., 0.]), vec![3, 75, 79]);
+            assert!(index.inside([f64::NAN; 3], [1.; 3]).is_empty());
+            assert_eq!(index.inside([2.; 3], [f64::INFINITY; 3]).len(), 76);
+            assert_eq!(
+                index.inside([f64::INFINITY; 3], [f64::INFINITY; 3]),
+                vec![0]
+            );
+        }
+    }
 
     #[test]
     fn lateral_does_not_clamp_parallel_or_near_contacts() {
