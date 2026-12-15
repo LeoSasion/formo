@@ -411,34 +411,37 @@ def geometry_checks(scene, objects):
     return results
 
 
+def _review_bytes(scene, data):
+    # The direct path may share nested dictionaries with the scene.
+    payload = data["scene"].copy()
+    # Standard and saved-view sheets do not reference the live camera.
+    if not any(f.view_key == "__current__" for c in scene.compositions for f in c.frames):
+        payload.pop("camera", None)
+    if "ifc_project" in payload:
+        project = payload["ifc_project"].copy()
+        for key in ("review", "documents", "validator"):
+            project.pop(key, None)
+        payload["ifc_project"] = project
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+
+
 def model_fingerprint(scene):
     """Hash document content without review/receipts/camera (no scene mutation)."""
     from formats import igz
     with tempfile.TemporaryDirectory(prefix="formo-fingerprint-") as folder:
         path = Path(folder) / "model.igz"
-        igz.save_scene(scene, path)
-        # Hash saved values, including the original mesh metadata. The
-        # reader's NumPy arrays are internal to loading a document.
-        data, archive = igz._read_document(path, mesh_blocks=False)
-        try:
-            payload = data["scene"]
-            # A sheet referencing the live camera changes when that camera
-            # moves. Standard/saved-view sheets are independent of it.
-            if not any(f.view_key == "__current__" for c in scene.compositions for f in c.frames):
-                payload.pop("camera", None)
-            project = payload.get("ifc_project", {})
-            for key in ("review", "documents", "validator"):
-                project.pop(key, None)
-            digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
-                                                ensure_ascii=True).encode())
-            if archive:
+
+        def encode(data):
+            return _review_bytes(scene, data)
+
+        with igz._review_document(scene, path, encode=encode) as (encoded, archive):
+            digest = hashlib.sha256(encoded)
+            if archive is not None:
                 for name in sorted(archive.namelist()):
-                    if name != "document.json":
-                        digest.update(name.encode()); digest.update(archive.read(name))
+                    if name != igz._DOC_ENTRY:
+                        digest.update(name.encode())
+                        digest.update(archive.read(name))
             return digest.hexdigest()
-        finally:
-            if archive:
-                archive.close()
 
 
 def evaluate(scene, base_report, *, file_size=None, pdfs=None, schema_evidence=None):

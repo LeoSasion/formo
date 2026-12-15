@@ -94,6 +94,47 @@ fn cached(
     Ok(())
 }
 
+// Eligibility applies to the actual Python types in the IGZ save tree.
+// In particular, subclasses can run code during iteration or conversion.
+fn ordinary_json(value: &Bound<'_, PyAny>, depth: u8) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    if value.is_none()
+        || value.is_exact_instance_of::<PyBool>()
+        || value.is_exact_instance_of::<PyString>()
+    {
+        return true;
+    }
+    if let Ok(number) = value.cast_exact::<PyFloat>() {
+        return number.value().is_finite();
+    }
+    if let Ok(number) = value.cast_exact::<PyInt>() {
+        return number.extract::<i64>().is_ok();
+    }
+    if let Ok(items) = value.cast_exact::<PyList>() {
+        return items.iter().all(|item| ordinary_json(&item, depth + 1));
+    }
+    if let Ok(items) = value.cast_exact::<PyTuple>() {
+        return items.iter().all(|item| ordinary_json(&item, depth + 1));
+    }
+    if let Ok(fields) = value.cast_exact::<PyDict>() {
+        return fields.iter().all(|(key, item)| {
+            key.cast_exact::<PyString>()
+                .is_ok_and(|name| name.to_str().is_ok())
+                && ordinary_json(&item, depth + 1)
+        });
+    }
+    false
+}
+
+/// The save tree has only finite values and keys that keep the same
+/// ordering and identity after Python JSON encoding and decoding.
+#[pyfunction]
+pub(crate) fn igz_review_ready(data: &Bound<'_, PyAny>) -> bool {
+    ordinary_json(data, 0)
+}
+
 /// Compact JSON arrays for a small IGZ plan without material or layer
 /// records. Spelling each referenced point once preserves Python's float
 /// bytes. The two members can be spliced into a streamed group separately.

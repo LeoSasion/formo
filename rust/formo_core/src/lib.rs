@@ -282,6 +282,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<placement_snapshot::TranslatedDrawing>()?;
     m.add_function(wrap_pyfunction!(placement_snapshot::placement_snapshot, m)?)?;
     m.add_class::<workbench_geometry_json::IgzPlanEncoder>()?;
+    m.add_function(wrap_pyfunction!(workbench_geometry_json::igz_review_ready, m)?)?;
     m.add_function(wrap_pyfunction!(boxes_near_px, m)?)?;
     m.add_function(wrap_pyfunction!(points_near_px, m)?)?;
     m.add_function(wrap_pyfunction!(segment_distances, m)?)?;

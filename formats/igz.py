@@ -68,6 +68,7 @@ show the faces untextured.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 from types import SimpleNamespace
 import math
@@ -787,7 +788,10 @@ def save_scene(scene, path: Path, thumbnail: bytes | None = None,
     if fmt not in SAVE_FORMATS:
         raise ValueError(f"unknown save format {fmt!r}; "
                          f"one of {', '.join(SAVE_FORMATS)}")
-    plain = fmt == "json"
+    return _serialize_scene(scene, path, thumbnail, progress, fmt == "json")
+
+
+def _serialize_scene(scene, path, thumbnail, progress, plain, *, review=None):
     import gc
 
     # Mass object construction ahead, as in load_into and
@@ -799,13 +803,13 @@ def save_scene(scene, path: Path, thumbnail: bytes | None = None,
     _gc_was_enabled = gc.isenabled()
     gc.disable()
     try:
-        return _save_scene_inner(scene, path, thumbnail, progress, plain)
+        return _save_scene_inner(scene, path, thumbnail, progress, plain, review=review)
     finally:
         if _gc_was_enabled:
             gc.enable()
 
 
-def _save_scene_inner(scene, path: Path, thumbnail, progress, plain) -> dict:
+def _save_scene_inner(scene, path: Path, thumbnail, progress, plain, *, review=None):
     if progress:
         progress(0.1, "Serializing geometry…")
     # Decided BEFORE anything is serialized: a large document writes its
@@ -818,7 +822,7 @@ def _save_scene_inner(scene, path: Path, thumbnail, progress, plain) -> dict:
             return _save_document(scene, path, large=True, stream=stream,
                                   thumbnail=thumbnail, progress=progress)
     return _save_document(scene, path, large=False, thumbnail=thumbnail,
-                          progress=progress, plain=plain)
+                          progress=progress, plain=plain, review=review)
 
 
 def _unpainted_plan(mesh, plan):
@@ -836,7 +840,7 @@ def _unpainted_plan(mesh, plan):
 
 
 def _save_document(scene, path, *, large, stream=None, thumbnail=None,
-                   progress=None, plain=False):
+                   progress=None, plain=False, review=None):
     from core.lazy_mesh import plan_of
 
     # Accept a Scene or a bare Mesh (the M1 read-compat path feeds a Mesh).
@@ -1189,6 +1193,15 @@ def _save_document(scene, path, *, large, stream=None, thumbnail=None,
     try:
         if large:
             doc = stream.document(data)
+        elif review is not None and not blobs:
+            from core._native import native
+            if _plain_review(scene) and native.igz_review_ready(data):
+                # The save tree is still live. Encode it now, with collection
+                # deferred and before any reader or observer can run.
+                return review(data)
+            # The review hashes parsed JSON values. Preserve JSON key
+            # coercion, duplicate keys and validation without a file round trip.
+            return json.dumps(data, separators=(",", ":"), allow_nan=False)
         else:
             doc = json.dumps(data, indent=2, allow_nan=False)
     except ValueError:
@@ -1668,6 +1681,42 @@ def _read_document(path: Path, pump=None, *, mesh_blocks=True):
         archive.close()
         raise
     return data, archive
+
+
+_SAVE_REVIEW = save_scene, _read_document, _write_atomic
+
+
+def _plain_review(scene):
+    """Reading an ordinary empty sheet list cannot mutate the save tree."""
+    from core.scene import Scene
+    if (type(scene) is not Scene or Scene.__getattribute__ is not object.__getattribute__
+            or "compositions" in vars(Scene)):
+        return False
+    sheets = vars(scene).get("compositions")
+    return type(sheets) is list and not sheets
+
+
+@contextmanager
+def _review_document(scene, path, *, encode):
+    """Yield canonical review bytes with any checked archive open for hashing."""
+    save, read, write = _SAVE_REVIEW
+    if save_scene is save and _read_document is read and _write_atomic is write:
+        result = _serialize_scene(scene, path, None, None, False, review=encode)
+        if isinstance(result, bytes):
+            yield result, None
+            return
+        if isinstance(result, str):
+            yield encode(json.loads(result, parse_constant=_note_constant)), None
+            return
+    else:
+        # A custom writer or reader can observe or change the on-disk file.
+        save_scene(scene, path)
+    data, archive = _read_document(path, mesh_blocks=False)
+    try:
+        yield encode(data), archive
+    finally:
+        if archive is not None:
+            archive.close()
 
 
 def _read_members(archive, names: list) -> dict:
