@@ -1,0 +1,10 @@
+输入	每版样本	D220d 批次	D220d 最快毫秒	V222p 批次	V222p 最快毫秒	V222c 批次	V222c 最快毫秒	V222d 批次	V222d 最快毫秒	D220d 至 V222c 差值%	D220d 至 V222d 差值%	V222c 至 V222d 差值%	若择优从 V222p 节省%
+view-128	96	viewTopup	38.4027	viewTopup	32.7345	viewThirds	31.4441	viewTopup	31.5659	18.12	17.8	-0.39	3.94
+flipview-64	96	viewTopup	24.6916	viewTopup	19.2857	viewDirect	19.903	viewTopup	19.2439	19.39	22.06	3.31	0.22
+layerview-96	96	viewTopup	21.6675	viewTopup	20.188	viewDirect	19.5103	viewTopup	19.1494	9.96	11.62	1.85	5.14
+editview-24	96	viewTopup	11.3674	viewTopup	10.4266	viewDirect	11.0344	viewFour	10.0639	2.93	11.47	8.8	3.48
+looseview-32	96	viewTopup	41.7412	viewTopup	33.1486	viewDirect	35.125	viewTopup	33.8377	15.85	18.93	3.66	-2.08
+bareview-64	96	viewTopup	25.276	viewTopup	12.1012	viewDirect	13.6166	viewTopup	13.126	46.13	48.07	3.6	-8.47
+shape-32	96	viewTopup	21.47	viewTopup	19.1401	viewThirds	19.3846	viewTopup	18.4443	9.71	14.09	4.85	3.64
+view-1	144	viewTopup	0.8627	viewTopup	0.8962	viewThirds	0.9104	viewTopup	0.9016	-5.53	-4.51	0.97	-0.6
+shape-4	144	viewTopup	0.946	viewTopup	0.9366	viewThirds	0.9605	viewTopup	0.9273	-1.53	1.98	3.46	0.99
