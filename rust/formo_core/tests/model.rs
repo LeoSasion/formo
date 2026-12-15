@@ -191,3 +191,205 @@ fn stale_bases_permissions_and_malformed_wire_cannot_publish() {
     }
     assert_eq!(doc.status(), state);
 }
+
+#[test]
+fn analysis_uses_current_overlay_and_is_side_effect_free() {
+    let mut doc = Document::default();
+    let empty = doc.export_fm();
+    let steps = json!([
+        {"op":"rectangle","as":"p","size":[4000,250]},
+        {"op":"inspect","target":{"ref":"p"}},
+        {"op":"extrude","target":{"ref":"p"},"height":3000},
+        {"op":"inspect","target":{"ref":"p"}},
+        {"op":"translate","target":{"ref":"p"},"delta":[500,0,2000]},
+        {"op":"section","target":{"ref":"p"},"z":3000},
+        {"op":"select_faces","target":{"ref":"p"},"by":"top"},
+        {"op":"features","target":{"ref":"p"}},
+        {"op":"box","as":"q","origin":[5000,0,2000],"size":[1000,250,3000]},
+        {"op":"clearance","a":{"ref":"p"},"b":{"ref":"q"}},
+        {"op":"translate","target":{"ref":"q"},"delta":[-500,0,0]},
+        {"op":"clearance","a":{"ref":"p"},"b":{"ref":"q"}},
+        {"op":"translate","target":{"ref":"q"},"delta":[-500,0,0]},
+        {"op":"clearance","a":{"ref":"p"},"b":{"ref":"q"}},
+        {"op":"render","target":{"ref":"p"},"size":128}
+    ]);
+    let reply = run(&mut doc, "preview", steps.clone());
+    assert!(reply.ok, "{:?}", reply.error);
+    let rows = json!(reply.results);
+    assert_eq!(rows[1]["topology"]["boundary_edges"], 4);
+    assert_eq!(rows[1]["topology"]["volume_m3"], Value::Null);
+    assert_eq!(rows[3]["topology"]["volume_m3"], 3.0);
+    assert_eq!(rows[5]["loops"], 1);
+    assert!((rows[5]["area_m2"].as_f64().unwrap() - 1.).abs() <= f64::EPSILON);
+    assert!((rows[5]["perimeter_m"].as_f64().unwrap() - 8.5).abs() <= 8.5 * f64::EPSILON);
+    assert_eq!(rows[6]["total"], 1);
+    assert_eq!(rows[6]["items"][0]["center"], json!([2.5, 0.125, 5.0]));
+    assert_eq!(rows[7]["planar_regions"], 6);
+    assert_eq!(rows[9]["gap_m"], 0.5);
+    assert_eq!(rows[9]["contact"], "separated");
+    assert_eq!(rows[11]["contact"], "contact_or_thin_overlap");
+    assert_eq!(rows[13]["contact"], "likely_overlap");
+    assert!(rows[14]["png_base64"]
+        .as_str()
+        .unwrap()
+        .starts_with("iVBOR"));
+    assert_eq!(doc.export_fm(), empty);
+    let applied = run(&mut doc, "apply", steps);
+    assert!(applied.ok && applied.events.len() == 1);
+    let saved = doc.export_fm();
+    let ids = &applied.events[0].changes.created;
+    let checks = run(
+        &mut doc,
+        "query",
+        json!([
+            {"op":"select_faces","target":{"id":ids[0]},"by":"max_x"},
+            {"op":"clearance","a":{"id":ids[0]},"b":{"id":ids[1]}}
+        ]),
+    );
+    assert_eq!(
+        json!(checks.results)[0]["items"][0]["center"],
+        json!([4.5, 0.125, 3.5])
+    );
+    assert_eq!(json!(checks.results)[1], json!(applied.results)[13]);
+    assert_eq!(doc.export_fm(), saved);
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), empty);
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    assert_eq!(doc.export_fm(), saved);
+}
+
+#[test]
+fn invalid_inspection_never_publishes_partial_edits() {
+    let mut doc = Document::default();
+    let before = doc.export_fm();
+    for (steps, code) in [
+        (
+            json!([{"op":"rectangle","as":"p","size":[5,9]},
+            {"op":"section","target":{"ref":"p"},"z":1}]),
+            "solid_required",
+        ),
+        (
+            json!([{"op":"box","as":"p","size":[10,20,30]},
+            {"op":"section","target":{"ref":"p"},"z":0}]),
+            "section_plane",
+        ),
+        (
+            json!([{"op":"box","as":"p","size":[10,20,30]},
+            {"op":"clearance","a":{"ref":"p"},"b":{"ref":"p"}}]),
+            "same_object",
+        ),
+        (
+            json!([{"op":"rectangle","as":"p","size":[5,9]},
+            {"op":"render","target":{"ref":"p"},"size":513}]),
+            "limit",
+        ),
+        (
+            json!([{"op":"rectangle","as":"p","size":[5,9]},
+            {"op":"render","target":{"ref":"p"},"size":128},
+            {"op":"render","target":{"ref":"p"},"size":128}]),
+            "limit",
+        ),
+    ] {
+        let response = run(&mut doc, "apply", steps);
+        assert_eq!(response.error.unwrap().code, code);
+        assert!(response.results.is_empty() && response.events.is_empty());
+        assert_eq!(doc.export_fm(), before);
+    }
+}
+
+#[test]
+fn analytic_export_is_explicit_and_keeps_the_segmented_model() {
+    let mut doc = Document::default();
+    let old = doc.export_fm();
+    let steps = json!([
+        {"op":"cylinder","as":"c","radius":1000,"height":2000,"segments":768,"origin":[2000,0,0]},
+        {"op":"translate","target":{"ref":"c"},"delta":[0,3000,0]},
+        {"op":"measure","target":{"ref":"c"}},
+        {"op":"inspect","target":{"ref":"c"}},
+        {"op":"export_step","target":{"ref":"c"},"representation":"analytic_cylinder"}
+    ]);
+    let preview = run(&mut doc, "preview", steps.clone());
+    assert!(preview.ok, "{:?}", preview.error);
+    assert_eq!(doc.export_fm(), old);
+    let applied = run(&mut doc, "apply", steps);
+    assert!(applied.ok, "{:?}", applied.error);
+    let result = json!(applied.results);
+    assert_eq!(
+        result[2]["geometry"],
+        json!({"vertices":1536,"edges":2304,"faces":770,"bounds":[[1.,2.,0.],[3.,4.,2.]]})
+    );
+    let volume = result[3]["topology"]["volume_m3"].as_f64().unwrap();
+    let polygon = 768. * (std::f64::consts::TAU / 768.).sin();
+    assert!((volume - polygon).abs() < 1e-7);
+    assert!(volume < std::f64::consts::TAU);
+    assert!((result[4]["volume_m3"].as_f64().unwrap() - std::f64::consts::TAU).abs() < 1e-10);
+    assert_eq!(result[4]["faces"], 3);
+    assert_eq!(result[4]["geometry_only"], true);
+    let text = result[4]["text"].as_str().unwrap();
+    assert_eq!(text.matches("CYLINDRICAL_SURFACE(").count(), 1);
+    assert!(text.contains("SI_UNIT(.MILLI.,.METRE.)"));
+    assert_eq!(text, json!(preview.results)[4]["text"]);
+    let saved = doc.export_fm();
+    let body: Value = serde_json::from_slice(&saved).unwrap();
+    let edges = body["scene"]["protos"][0]["edges"].as_array().unwrap();
+    assert_eq!(edges.iter().filter(|e| e["soft"] == true).count(), 768);
+    assert_eq!(
+        edges.iter().filter(|e| e["curve"].is_number()).count(),
+        1536
+    );
+    let target = json!({"id":applied.events[0].changes.created[0]});
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), old);
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    assert_eq!(doc.export_fm(), saved);
+    let q = run(
+        &mut doc,
+        "query",
+        json!([{"op":"export_step","target":target,"representation":"analytic_cylinder"}]),
+    );
+    assert!(q.ok);
+    assert_eq!(json!(q.results)[0], result[4]);
+}
+
+#[test]
+fn step_export_rejects_open_geometry_and_does_not_guess_curves() {
+    let mut d = Document::default();
+    let before = d.export_fm();
+    for (spec, error) in [
+        (
+            json!([{"op":"cylinder","height":1,"radius":1,"segments":2}]),
+            "segments",
+        ),
+        (
+            json!([{"op":"cylinder","height":1,"radius":1,"segments":2049}]),
+            "segments",
+        ),
+        (
+            json!([{"op":"cylinder","height":1,"radius":1,"segments":768}]),
+            "size",
+        ),
+        (
+            json!([{"op":"rectangle","size":[500,500],"as":"r"},{"op":"export_step","target":{"ref":"r"}}]),
+            "solid_required",
+        ),
+        (
+            json!([{"op":"box","size":[500,500,500],"as":"r"},{"op":"export_step","representation":"analytic_cylinder","target":{"ref":"r"}}]),
+            "surface_source",
+        ),
+        (
+            json!([{"op":"box","size":[500,500,500],"as":"r"},{"op":"export_step","target":{"ref":"r"}},{"op":"export_step","target":{"ref":"r"}}]),
+            "limit",
+        ),
+    ] {
+        let reply = run(&mut d, "apply", spec);
+        assert_eq!(reply.error.unwrap().code, error);
+        assert_eq!(d.export_fm(), before);
+    }
+    let q = run(
+        &mut d,
+        "apply",
+        json!([{"op":"box","size":[500,700,800],"as":"r"},{"op":"export_step","target":{"ref":"r"}}]),
+    );
+    assert!(q.ok, "{:?}", q.error);
+    assert_eq!(json!(q.results)[1]["faces"], 6);
+}

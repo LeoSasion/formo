@@ -3,15 +3,123 @@
 //! as in a FORMO document. Quantize only at the model's float32 storage boundary.
 use super::{fail, Result};
 use formo_api::Measurement;
-use serde::Serialize;
+use sculta_core::{math::Vec3, primitives, PolyMesh};
+use serde::{Deserialize, Serialize, Serializer};
+use std::{
+    borrow::Cow,
+    sync::{Arc, OnceLock},
+};
 
 pub type Point = [f64; 3];
 
-#[derive(Clone, Debug, Serialize)]
+/// Small immutable parametric primitives keep snapshots and history cheap.
+/// The only tessellation is the one used by diagnostics and the file/host boundary.
+#[derive(Clone, Debug)]
 pub struct Mesh {
+    size: Point,
+    round: Option<Arc<WireMesh>>,
+}
+
+/// Saved as an advisory source in the existing group extension dictionary.
+/// Always compare the actual mesh before requesting analytic reconstruction.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Cylinder {
+    pub radius: f64,
+    pub height: f64,
+    pub segments: u32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub(super) struct WireMesh {
     pub points: Vec<Point>,
-    pub edges: Vec<[usize; 2]>,
-    pub faces: Vec<Vec<usize>>,
+    pub edges: Cow<'static, [[usize; 2]]>,
+    pub faces: Cow<'static, [Vec<usize>]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cylinder: Option<Cylinder>,
+    /// A local curve number for a rim, zero for a smooth wall joint.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub edge_roles: Vec<u8>,
+}
+
+impl Cylinder {
+    pub fn tagged(self, offset: Point, scale: f64) -> meshbrep::TaggedMesh {
+        use meshbrep::primitives::{frustum, Transform};
+        let transform = Transform::translate(offset.map(|x| x * scale));
+        frustum(
+            self.height * scale,
+            self.radius * scale,
+            self.radius * scale,
+            self.segments,
+            &transform,
+        )
+    }
+
+    fn wire(self) -> WireMesh {
+        let n = self.segments as usize;
+        let tagged = self.tagged([0.; 3], 1.);
+        // meshbrep 0.4.0 emits bottom then top. Store each quad and cap
+        // intact. Construction diagonals must never become editable edges.
+        let points = tagged
+            .positions
+            .into_iter()
+            .map(|p| p.map(|x| f64::from(x as f32)))
+            .collect();
+        let mut faces = Vec::with_capacity(n + 2);
+        let mut edges = Vec::with_capacity(n * 3);
+        let mut roles = Vec::with_capacity(n * 3);
+        faces.push((0..n).rev().collect());
+        faces.push((n..2 * n).collect());
+        for i in 0..n {
+            let j = (i + 1) % n;
+            faces.push(vec![i, j, j + n, i + n]);
+            edges.extend([[i, j], [i + n, j + n], [i, i + n]]);
+            roles.extend([1, 2, 0]);
+        }
+        WireMesh {
+            points,
+            edges: Cow::Owned(edges),
+            faces: Cow::Owned(faces),
+            cylinder: Some(self),
+            edge_roles: roles,
+        }
+    }
+}
+
+struct Template {
+    points: Vec<Point>,
+    edges: Vec<[usize; 2]>,
+    faces: Vec<Vec<usize>>,
+}
+
+impl Template {
+    fn from_surface(surface: PolyMesh) -> Self {
+        let mut edges = vec![];
+        let faces = surface
+            .faces
+            .iter()
+            .map(|face| {
+                let vertices = &face.verts;
+                for (&a, &b) in vertices.iter().zip(vertices.iter().cycle().skip(1)) {
+                    if !edges.contains(&[b, a]) {
+                        edges.push([a, b]);
+                    }
+                }
+                vertices.to_vec()
+            })
+            .collect();
+        Self {
+            points: surface.verts.iter().map(|p| p.to_array()).collect(),
+            edges,
+            faces,
+        }
+    }
+}
+
+impl Serialize for Mesh {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        self.wire().serialize(serializer)
+    }
 }
 
 pub fn coordinate(value: f64) -> Result<f64> {
@@ -40,47 +148,146 @@ fn length(value: f64) -> Result<f64> {
 
 impl Mesh {
     pub fn rectangle(x: f64, y: f64) -> Result<Self> {
-        let (x, y) = (length(x)?, length(y)?);
         Ok(Self {
-            points: vec![[0., 0., 0.], [x, 0., 0.], [x, y, 0.], [0., y, 0.]],
-            edges: vec![[0, 1], [1, 2], [2, 3], [3, 0]],
-            faces: vec![vec![0, 1, 2, 3]],
+            size: [length(x)?, length(y)?, 0.],
+            round: None,
         })
     }
 
+    pub fn cuboid(x: f64, y: f64, z: f64) -> Result<Self> {
+        Ok(Self {
+            size: [length(x)?, length(y)?, length(z)?],
+            round: None,
+        })
+    }
+
+    pub fn cylinder(radius: f64, height: f64, segments: u32) -> Result<Self> {
+        if !(3..=2048).contains(&segments) {
+            return fail("segments", "Use 3 to 2048 sides for a cylinder.");
+        }
+        let radius = length(radius)?;
+        let height = length(height)?;
+        let c = Cylinder {
+            radius,
+            height,
+            segments,
+        };
+        // Two points within one welding cell can share a vertex. Use the
+        // diagonal as a conservative lower bound, including f32 rounding.
+        let chord = 2. * radius * (std::f64::consts::PI / f64::from(segments)).sin();
+        if chord <= 1e-4 * std::f64::consts::SQRT_2 + radius * f64::from(f32::EPSILON) * 2. {
+            return fail(
+                "size",
+                "Use fewer segments or a larger radius to retain each rim vertex.",
+            );
+        }
+        Ok(Self {
+            size: [radius, radius, height],
+            round: Some(Arc::new(c.wire())),
+        })
+    }
+
+    pub fn source(&self) -> Option<Cylinder> {
+        self.round.as_ref().and_then(|w| w.cylinder)
+    }
+
     pub fn extrude(&mut self, height: f64) -> Result<()> {
-        if self.faces.len() != 1 || self.points.len() != 4 {
+        if self.size[2] != 0. {
             return fail(
                 "not_rectangle",
                 "Extrude a rectangle created earlier in this recipe.",
             );
         }
-        let height = length(height)?;
-        self.faces[0].reverse();
-        self.faces.push(vec![4, 5, 6, 7]);
-        for i in 0..4 {
-            let j = (i + 1) % 4;
-            let [x, y, _] = self.points[i];
-            self.points.push([x, y, height]);
-            self.edges.extend([[4 + i, 4 + j], [i, 4 + i]]);
-            self.faces.push(vec![i, j, 4 + j, 4 + i]);
-        }
+        self.size[2] = length(height)?;
         Ok(())
     }
 
-    pub fn local(&self) -> Measurement {
-        let mut bounds = [self.points[0]; 2];
-        for p in &self.points {
-            for (axis, &v) in p.iter().enumerate() {
-                bounds[0][axis] = bounds[0][axis].min(v);
-                bounds[1][axis] = bounds[1][axis].max(v);
+    pub fn surface(&self) -> PolyMesh {
+        if let Some(wire) = &self.round {
+            let mut mesh = PolyMesh::new();
+            for p in &wire.points {
+                mesh.add_vert(Vec3::from_array(*p));
             }
+            for (index, face) in wire.faces.iter().enumerate() {
+                mesh.add_face(face.clone(), (index + 1) as u32, None);
+            }
+            return mesh;
         }
+        let [x, y, z] = self.size;
+        if z > 0. {
+            let mut mesh = primitives::make_box(x, y, z, 1);
+            mesh.translate(Vec3::new(x * 0.5, y * 0.5, z * 0.5));
+            return mesh;
+        }
+        let mut mesh = PolyMesh::new();
+        for point in [[0., 0., 0.], [x, 0., 0.], [x, y, 0.], [0., y, 0.]] {
+            mesh.add_vert(Vec3::from_array(point));
+        }
+        mesh.add_face(vec![0, 1, 2, 3], 1, Some("top"));
+        mesh
+    }
+
+    // The incidence of each unit primitive is invariant under positive scaling.
+    // Never allocate the upstream mesh per object just to emit the same indices.
+    fn template(&self) -> &'static Template {
+        static RECTANGLE: OnceLock<Template> = OnceLock::new();
+        static CUBOID: OnceLock<Template> = OnceLock::new();
+        let (cache, z) = if self.size[2] == 0. {
+            (&RECTANGLE, 0.)
+        } else {
+            (&CUBOID, 1.)
+        };
+        cache.get_or_init(|| {
+            Template::from_surface(
+                Self {
+                    size: [1., 1., z],
+                    round: None,
+                }
+                .surface(),
+            )
+        })
+    }
+
+    pub(super) fn wire(&self) -> Cow<'_, WireMesh> {
+        if let Some(wire) = &self.round {
+            return Cow::Borrowed(wire);
+        }
+        let t = self.template();
+        Cow::Owned(WireMesh {
+            points: t
+                .points
+                .iter()
+                .map(|p| std::array::from_fn(|i| p[i] * self.size[i]))
+                .collect(),
+            edges: Cow::Borrowed(&t.edges),
+            faces: Cow::Borrowed(&t.faces),
+            cylinder: None,
+            edge_roles: Vec::new(),
+        })
+    }
+
+    pub fn local(&self) -> Measurement {
+        if let Some(w) = &self.round {
+            let mut bounds = [w.points[0]; 2];
+            for &point in &w.points {
+                for (i, x) in point.into_iter().enumerate() {
+                    bounds[0][i] = bounds[0][i].min(x);
+                    bounds[1][i] = bounds[1][i].max(x);
+                }
+            }
+            return Measurement {
+                vertices: w.points.len(),
+                edges: w.edges.len(),
+                faces: w.faces.len(),
+                bounds,
+            };
+        }
+        let t = self.template();
         Measurement {
-            vertices: self.points.len(),
-            edges: self.edges.len(),
-            faces: self.faces.len(),
-            bounds,
+            vertices: t.points.len(),
+            edges: t.edges.len(),
+            faces: t.faces.len(),
+            bounds: [[0.; 3], self.size],
         }
     }
 }

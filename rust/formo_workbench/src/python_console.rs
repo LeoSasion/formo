@@ -13,6 +13,8 @@ struct Reply {
     error: String,
     refresh: bool,
     rolled_back: bool,
+    #[serde(skip)]
+    preview: Option<egui::ColorImage>,
 }
 
 #[derive(Default)]
@@ -21,6 +23,7 @@ struct Buffer {
     lines: Vec<String>,
     history: Vec<String>,
     cursor: usize,
+    preview: Option<egui::TextureHandle>,
 }
 
 pub(super) struct PythonConsole {
@@ -62,12 +65,24 @@ fn model_input(source: &str, revision: Option<&str>) -> Result<serde_json::Value
 }
 
 fn model_reply(bytes: Vec<u8>) -> Result<Reply, String> {
-    let response: serde_json::Value = super::delivery::decode(bytes)?;
+    use base64::Engine;
+    let mut response: serde_json::Value = super::delivery::decode(bytes)?;
+    let mut preview = None;
+    if let Some(rows) = response["results"].as_array_mut() {
+        for row in rows {
+            if row["kind"] == "render"
+                && let Some(serde_json::Value::String(data)) = row.as_object_mut().and_then(|o| o.remove("png_base64"))
+            {
+                let png = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
+                preview = Some(super::components::png_thumbnail(png)?);
+            }
+        }
+    }
     let refresh = response["events"].as_array().is_some_and(|v| !v.is_empty())
         || response["error"]["code"] == "conflict";
     Ok(Reply {
         output: serde_json::to_string_pretty(&response).map_err(|e| e.to_string())?,
-        refresh, error: String::new(), rolled_back: false,
+        refresh, error: String::new(), rolled_back: false, preview,
     })
 }
 
@@ -107,6 +122,8 @@ impl Workbench {
             self.python_console.waiting = false;
             match reply {
                 Ok(reply) => {
+                    self.python_console.current.preview = reply.preview.map(|image|
+                        ctx.load_texture("model-preview", image, egui::TextureOptions::LINEAR));
                     if !reply.output.is_empty() {
                         self.python_console.current.lines.push(reply.output);
                     }
@@ -163,6 +180,9 @@ impl Workbench {
                     for line in &console.current.lines {
                         ui.monospace(line);
                     }
+                    if let Some(image) = &console.current.preview {
+                        ui.add(egui::Image::new(image).max_width(width).max_height(300.0));
+                    }
                 });
             ui.horizontal(|ui| {
                 ui.monospace(if recipe { "JSON" } else { ">>>" });
@@ -193,6 +213,7 @@ impl Workbench {
                     chrome::dialog_primary(run_label)).clicked();
                 if ui.button(clear).clicked() {
                     console.current.lines.clear();
+                    console.current.preview = None;
                 }
                 close = ui.add(chrome::dialog_secondary(close_label)).clicked();
             });
@@ -217,6 +238,7 @@ impl Workbench {
                 let body = json!({"source":source,"token":console.token,"ids":self.selected});
                 ("python-console", body, source)
             };
+            console.current.preview = None;
             console.current.lines.push(format!(">>> {source}"));
             if console.current.lines.len() > 250 {
                 console.current.lines.drain(..console.current.lines.len() - 220);

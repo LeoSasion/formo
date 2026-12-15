@@ -94,7 +94,7 @@ def _workbench_call(url, token, tool, arguments=None, *, schema=False):
         req = Request(url, data=json.dumps(body).encode(), headers={
             "Content-Type": "application/json", "Authorization": f"Bearer {token}",
         })
-        with opener.open(req, timeout=6) as reply:
+        with opener.open(req, timeout=30 if tool == "formo_model" else 6) as reply:
             return json.load(reply)
 
     try:
@@ -104,7 +104,12 @@ def _workbench_call(url, token, tool, arguments=None, *, schema=False):
             if schema:
                 return request(tool="model_schema")
             result = request(tool=tool, arguments=arguments)
-            return {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}],
+            images = []
+            for item in result.get("results", []):
+                if item.get("kind") == "render":
+                    images.append({"type": "image", "mimeType": "image/png", "data": item["png_base64"]})
+                    item["png_base64"] = ""
+            return {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}, *images],
                     "structuredContent": result, "isError": not result["ok"]}
         if arguments is not None and arguments != {}:
             raise ValueError("This tool takes no arguments.")

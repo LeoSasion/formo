@@ -1,0 +1,350 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Bounded, read-only projections. The host retains its topology and resources.
+//! A translated instance reuses a local projection for every query in a batch.
+use super::{fail, geometry::Cylinder, Host, Mesh, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use formo_api::{
+    Contact, CylinderEstimate, FaceFilter, FaceHit, Failure, Object, Outcome, ThicknessEstimate,
+    Topology,
+};
+use sculta_core::{features, math::Vec3, render, spatial, FaceSelector, MeshInvariants, PolyMesh};
+use std::{cell::OnceCell, collections::HashMap, rc::Rc};
+
+/// A FORMO face with inner rings may need many triangles in the spatial index.
+/// Keep its source and outer-loop center so a selector returns one face.
+pub(super) struct HoledFace {
+    pub center: Vec3,
+    pub pieces: usize,
+    pub holes: usize,
+}
+
+pub(super) struct Surface {
+    mesh: PolyMesh,
+    origin: Vec3,
+    loose: usize,
+    holed: HashMap<u32, HoledFace>,
+    topology: OnceCell<Topology>,
+    cylinder: Option<Cylinder>,
+}
+
+impl Surface {
+    pub fn primitive(mesh: &Mesh) -> Self {
+        Self::new(mesh.surface(), Vec3::ZERO, 0, HashMap::new(), mesh.source())
+    }
+
+    pub fn new(
+        mesh: PolyMesh,
+        origin: Vec3,
+        loose: usize,
+        holed: HashMap<u32, HoledFace>,
+        cylinder: Option<Cylinder>,
+    ) -> Self {
+        Self {
+            mesh,
+            origin,
+            loose,
+            holed,
+            topology: OnceCell::new(),
+            cylinder,
+        }
+    }
+
+    fn topology(&self) -> &Topology {
+        self.topology.get_or_init(|| {
+            let inv = MeshInvariants::compute(&self.mesh);
+            let closed = inv.watertight && self.loose == 0 && !self.mesh.faces.is_empty();
+            let solid =
+                closed && inv.components == 1 && inv.degenerate_faces == 0 && inv.is_valid_solid();
+            Topology {
+                boundary_edges: inv.boundary_edges,
+                loose_edges: self.loose,
+                non_manifold_edges: inv.non_manifold_edges,
+                non_manifold_vertices: inv.non_manifold_verts,
+                degenerate_faces: inv.degenerate_faces,
+                shells: inv.components,
+                watertight: closed,
+                consistent_winding: inv.consistent_winding,
+                area_m2: inv.surface_area,
+                volume_m3: solid.then_some(inv.volume),
+            }
+        })
+    }
+
+    fn solid(&self) -> Result<()> {
+        if self.topology().volume_m3.is_none() {
+            return fail(
+                "solid_required",
+                "Use one closed, outward-oriented shell without loose edges.",
+            );
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Cache {
+    surfaces: HashMap<String, Rc<Surface>>,
+    analyses: usize,
+    work: usize,
+    rendered: bool,
+}
+
+impl Cache {
+    pub fn invalidate(&mut self, id: &str) {
+        self.surfaces.remove(id);
+    }
+
+    pub fn reserve_render(&mut self, size: usize) -> Result<()> {
+        if self.rendered || !(128..=512).contains(&size) {
+            return fail(
+                "limit",
+                "Request one image per batch, between 128 and 512 pixels.",
+            );
+        }
+        self.rendered = true;
+        Ok(())
+    }
+
+    pub fn locate(
+        &mut self,
+        host: &impl Host,
+        object: Object,
+        created: Option<Mesh>,
+    ) -> Result<Located> {
+        // A live group without a placement stores its vertices in world space.
+        // The host rejects rotations, assemblies and managed openings before projection.
+        let offset = object.translation.unwrap_or_default();
+        if self.analyses >= 64 {
+            return fail(
+                "limit",
+                "Inspect at most 64 objects per batch, counting repeated queries.",
+            );
+        }
+        let id = object.id;
+        if !self.surfaces.contains_key(&id) {
+            let data = match created {
+                Some(primitive) => Surface::primitive(&primitive),
+                None => host.surface(&id)?,
+            };
+            self.surfaces.insert(id.clone(), Rc::new(data));
+        }
+        let data = self.surfaces[&id].clone();
+        self.analyses += 1;
+        self.work +=
+            data.mesh.verts.len() + data.mesh.faces.iter().map(|f| f.verts.len()).sum::<usize>();
+        if self.work > 131_072 {
+            return fail("limit", "Split the analysis into smaller batches.");
+        }
+        let offset = Vec3::from_array(offset) + data.origin;
+        if !offset.is_finite() {
+            return fail("range", "Invalid placement.");
+        }
+        Ok(Located { id, offset, data })
+    }
+}
+
+pub(super) struct Located {
+    id: String,
+    offset: Vec3,
+    data: Rc<Surface>,
+}
+
+impl Located {
+    pub fn export_step(self, representation: formo_api::StepRepresentation) -> Result<Outcome> {
+        self.data.solid()?;
+        super::step::export(
+            self.id,
+            &self.data.mesh,
+            self.offset,
+            self.data.origin,
+            &self.data.holed,
+            self.data.cylinder,
+            representation,
+        )
+    }
+
+    pub fn inspect(self) -> Outcome {
+        Outcome::Inspection {
+            id: self.id,
+            topology: self.data.topology().clone(),
+        }
+    }
+
+    pub fn section(self, z: f64) -> Result<Outcome> {
+        self.data.solid()?;
+        let mesh = &self.data.mesh;
+        let local = z - self.offset.z;
+        let bb = mesh.aabb();
+        if !local.is_finite() || local <= bb.min.z || local >= bb.max.z {
+            return fail(
+                "section_plane",
+                "Choose a world Z strictly inside the shell bounds.",
+            );
+        }
+        let result = spatial::section_z(mesh, local);
+        Ok(Outcome::Section {
+            id: self.id,
+            z,
+            area_m2: result.area,
+            perimeter_m: result.perimeter,
+            loops: result.loops,
+        })
+    }
+
+    pub fn clearance(self, other: Self) -> Result<Outcome> {
+        if self.id == other.id {
+            return fail("same_object", "Choose two different objects.");
+        }
+        self.data.solid()?;
+        other.data.solid()?;
+        // Relative coordinates avoid adding a large shared world origin twice.
+        let a = &self.data.mesh;
+        let b = &other.data.mesh;
+        let delta = other.offset - self.offset;
+        let shifted;
+        let relative = if delta == Vec3::ZERO {
+            b
+        } else {
+            shifted = {
+                let mut mesh = b.clone();
+                mesh.translate(delta);
+                mesh
+            };
+            &shifted
+        };
+        let scale = a.aabb().size().len().max(b.aabb().size().len());
+        let report = spatial::clearance(a, relative);
+        if !report.min_distance.is_finite() {
+            return fail("geometry", "No finite gap for these surfaces.");
+        }
+        let contact = if report.intersecting {
+            Contact::LikelyOverlap
+        } else if report.flush_contact {
+            Contact::ContactOrThinOverlap
+        } else {
+            Contact::Separated
+        };
+        Ok(Outcome::Clearance {
+            a: self.id,
+            b: other.id,
+            gap_m: report.min_distance,
+            contact,
+            flush_tolerance_m: scale * 1e-4,
+        })
+    }
+
+    fn face_mesh(&self) -> Result<&PolyMesh> {
+        if self.data.mesh.faces.is_empty() || self.data.loose != 0 {
+            return fail(
+                "faces_required",
+                "Use a mesh with faces and no loose edges.",
+            );
+        }
+        Ok(&self.data.mesh)
+    }
+
+    pub fn features(self) -> Result<Outcome> {
+        let report = features::extract_features(self.face_mesh()?);
+        let cylinder_count = report.cylinders.len();
+        let cylinders = report
+            .cylinders
+            .into_iter()
+            .take(32)
+            .map(|item| CylinderEstimate {
+                kind: item.kind,
+                axis: item.axis,
+                center: (Vec3::from_array(item.center) + self.offset).to_array(),
+                radius_m: item.radius,
+                height_m: item.height,
+                arc_degrees: item.arc_deg,
+                faces: item.face_count,
+            })
+            .collect();
+        let sampled_thickness = if self.data.topology().volume_m3.is_some() {
+            report.wall_thickness.map(|v| ThicknessEstimate {
+                min_m: v.min,
+                samples: v.samples,
+            })
+        } else {
+            None
+        };
+        Ok(Outcome::Features {
+            id: self.id,
+            planar_regions: report.planes.len(),
+            cylinder_count,
+            cylinders,
+            sampled_thickness,
+        })
+    }
+
+    pub fn faces(self, by: FaceFilter, offset: usize, limit: usize) -> Result<Outcome> {
+        let mesh = self.face_mesh()?;
+        let indices = selector(by).select(mesh);
+        let mut items = Vec::new();
+        let mut total = 0;
+        let mut remaining = indices.as_slice();
+        while let Some(&i) = remaining.first() {
+            let source = mesh.faces[i].op_id;
+            let hole = self.data.holed.get(&source);
+            let n = hole.map_or(1, |h| h.pieces);
+            // Source triangles are contiguous. A selector hitting only a
+            // subset cannot be reported as a successful full-face match.
+            if hole.is_some()
+                && (remaining.len() < n
+                    || remaining[n - 1] != i + n - 1
+                    || mesh.faces[i + n - 1].op_id != source)
+            {
+                return fail(
+                    "face_mapping",
+                    "The selection covers only part of a holed face.",
+                );
+            }
+            if total >= offset && items.len() < limit {
+                let center = hole.map_or_else(|| mesh.face_centroid(i), |h| h.center);
+                items.push(FaceHit {
+                    center: (center + self.offset).to_array(),
+                    normal: mesh.face_normal(i).to_array(),
+                    area_m2: (i..i + n).map(|j| mesh.face_area(j)).sum(),
+                    holes: hole.map_or(0, |h| h.holes),
+                });
+            }
+            total += 1;
+            remaining = &remaining[n..];
+        }
+        Ok(Outcome::Faces {
+            id: self.id,
+            by,
+            total,
+            items,
+        })
+    }
+
+    pub fn render(self, size: usize) -> Result<Outcome> {
+        let bytes = render::render_quad_png_bytes(self.face_mesh()?, size)
+            .map_err(|_| Failure::new("render", "Could not render this geometry."))?;
+        Ok(Outcome::Render {
+            id: self.id,
+            size,
+            png_base64: STANDARD.encode(bytes),
+        })
+    }
+}
+
+fn selector(by: FaceFilter) -> FaceSelector {
+    use FaceFilter::*;
+    match by {
+        Top => FaceSelector::Top,
+        Bottom => FaceSelector::Bottom,
+        Front => FaceSelector::Front,
+        Back => FaceSelector::Back,
+        Left => FaceSelector::Left,
+        Right => FaceSelector::Right,
+        Sides => FaceSelector::Sides,
+        MaxX => FaceSelector::MaxX,
+        MinX => FaceSelector::MinX,
+        MaxY => FaceSelector::MaxY,
+        MinY => FaceSelector::MinY,
+        MaxZ => FaceSelector::MaxZ,
+        MinZ => FaceSelector::MinZ,
+    }
+}

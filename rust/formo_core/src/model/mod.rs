@@ -3,11 +3,13 @@
 //! Hosts supply the current document and one atomic history slot. No work is
 //! published until the entire ordered recipe has been planned successfully.
 
+mod analysis;
 mod batch;
 #[cfg(feature = "python")]
 pub(crate) mod bridge;
 mod document;
 mod geometry;
+mod step;
 
 pub use document::Document;
 use geometry::Mesh;
@@ -117,6 +119,7 @@ trait Host {
     fn material(&self, name: &str) -> Result<Option<Material>>;
     fn materials(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Material>)>;
     fn local_measurement(&self, id: &str) -> Result<Measurement>;
+    fn surface(&self, id: &str) -> Result<analysis::Surface>;
     /// On success the host advances generation once. On failure it must
     /// leave the model, the generation and both history stacks untouched.
     fn commit(&mut self, patch: Patch) -> Result<()>;

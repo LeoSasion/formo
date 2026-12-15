@@ -301,3 +301,271 @@ def test_live_cli_plugin_and_legacy_stdio_transport_share_one_model(request_work
     assert undo["events"][0]["changes"]["removed"] == [uid]
     assert not request(route + "?sync=1", **desktop)["objects"]
     request(control, {"action": "stop"}, **desktop)
+
+
+def test_inspection_projects_each_live_object_once_and_never_replaces_it(document, monkeypatch):
+    from PySide6.QtGui import QMatrix4x4
+    from core.group import Group
+    from tests.test_dense_cylinder import _circle, _push
+
+    source = Document()
+    try:
+        _push(source, _circle(source, 768), 2.)
+        group = Group(source.scene.mesh, name="Dense")
+    finally:
+        source.close()
+    document.scene.groups.append(group)
+    group.locked = True
+    group.layer = "Existing"
+    group.mesh.faces[0].attrs["mat"] = "Bronze"
+    group.ifc = {"class": "IfcColumn"}
+    before = group.mesh.capture_state()
+    revision = document.revision
+    called = []
+    original = model._LiveScene.surface
+
+    def counted(self, uid):
+        called.append(uid)
+        return original(self, uid)
+
+    monkeypatch.setattr(model._LiveScene, "surface", counted)
+    target = {"id": group.uid}
+    steps = [{"op": "inspect", "target": target}, {"op": "features", "target": target},
+             {"op": "section", "target": target, "z": 1000},
+             {"op": "select_faces", "target": target, "by": "top"},
+             {"op": "select_faces", "target": target, "by": "sides", "offset": 750, "limit": 20}]
+    reply = apply(document, steps, action="query", access=False)
+    assert reply["ok"] and not reply["events"] and reply["revision"] == revision
+    topo, features, section, top, sides = reply["results"]
+    assert called == [group.uid]
+    assert topo["topology"]["volume_m3"] == pytest.approx(signed_volume(group.mesh))
+    cyl, = features["cylinders"]
+    assert cyl["faces"] == 768 and cyl["radius_m"] == pytest.approx(1)
+    assert cyl["height_m"] == 2 and features["planar_regions"] == 2
+    assert section["area_m2"] * 2 == pytest.approx(signed_volume(group.mesh))
+    assert section["loops"] == top["total"] == 1
+    assert sides["total"] == 768 and len(sides["items"]) == 18
+    assert group.mesh.capture_state() == before and group.ifc == {"class": "IfcColumn"}
+    assert group.layer == "Existing" and group.mesh.faces[0].attrs == {"mat": "Bronze"}
+    assert not document.history.undo_stack
+    group.xform = QMatrix4x4()
+    group.xform.rotate(30, 1, 0, 0)
+    assert apply(document, steps, action="query")["error"]["code"] == "placement"
+    group.xform = None
+    group.children.append(Group(name="Child"))
+    assert apply(document, steps, action="query")["error"]["code"] == "placement"
+
+
+def test_free_geometry_is_legal_and_failed_solid_query_is_atomic(document):
+    from core.group import Group
+    from PySide6.QtGui import QVector3D as V
+
+    group = Group(name="Edges")
+    m = group.mesh
+    a, b, c = V(0, 0, 0), V(1, 0, 0), V(0, 1, 0)
+    m.add_edge(a, b)
+    document.scene.groups.append(group)
+    target = {"id": group.uid}
+    inspect = [{"op": "inspect", "target": target}]
+
+    def topology():
+        result, = apply(document, inspect, action="query", access=False)["results"]
+        assert result["topology"]["volume_m3"] is None
+        return result["topology"]
+
+    assert topology()["loose_edges"] == 1
+    m.add_face([a, b, c])
+    assert topology()["boundary_edges"] == 3
+    m.add_face([b, a, V(0, -1, 0)])
+    m.add_face([a, b, V(0, 0, 1)])
+    assert topology()["non_manifold_edges"] == 1
+    state = m.capture_state(), document.revision
+    failed = apply(document, WALL + COLOR + [{"op": "section", "target": target, "z": 1}])
+    assert failed["error"] == {"code": "solid_required", "step": 5,
+                               "message": failed["error"]["message"]}
+    assert not failed["results"] and not failed["events"]
+    assert not document.history.undo_stack and not document.scene.materials
+    assert document.scene.groups == [group] and (m.capture_state(), document.revision) == state
+
+
+def test_inspect_window_preserves_original_holes_and_deferred_geometry(document, monkeypatch, tmp_path):
+    from core import solids
+    from core.mesh import DeferredMesh
+    from tests.test_solid_tools import _box, BLUE, RED
+
+    wall = _box(0, 0, 0, 10, .2, 3, RED, "wall")
+    opening = _box(3, -1, 1, 5, 1, 2, BLUE, "opening")
+    cut, = solids.run(solids.SUBTRACT, [opening, wall])[1]
+    document.scene.groups.append(cut)
+    before = cut.mesh.capture_state()
+    target = {"id": cut.uid}
+    steps = [{"op": "inspect", "target": target}, {"op": "section", "z": 1500, "target": target},
+             {"op": "select_faces", "target": target, "by": "front"}]
+    result = apply(document, steps, action="query")["results"]
+    topo, section, front = result
+    assert topo["topology"]["volume_m3"] == pytest.approx(5.6)
+    assert section["loops"] == 2 and section["area_m2"] == pytest.approx(1.6)
+    assert front["total"] == 1
+    face, = front["items"]
+    assert face["holes"] == 1 and face["area_m2"] == pytest.approx(28)
+    assert cut.mesh.capture_state() == before
+    monkeypatch.setattr(igz, "_LARGE_DOCUMENT", 0)
+    monkeypatch.setattr(igz, "_BULK_MIN", 1)
+    dest = tmp_path / "window.fm"
+    igz.save_scene(document.scene, dest)
+    from core.scene import Scene
+    scene = Scene()
+    igz.load_into(scene, dest)
+    restored = scene.groups[0]
+    assert type(restored.mesh) is DeferredMesh
+    document.scene.groups[:] = [restored]
+    assert apply(document, steps, action="query")["results"] == result
+    assert type(restored.mesh) is DeferredMesh
+
+
+def test_multiview_and_analytics_match_native_mcp_and_live(document):
+    import base64
+    import struct
+    cli, _ = binaries()
+    t = {"ref": "wall"}
+    steps = WALL + [{"op": "inspect", "target": t}, {"op": "features", "target": t},
+                    {"op": "section", "target": t, "z": 1500},
+                    {"op": "select_faces", "target": t, "by": "top"},
+                    {"op": "box", "as": "q", "size": [1000, 100, 3000], "origin": [4250, 0, 0]},
+                    {"op": "clearance", "a": t, "b": {"ref": "q"}},
+                    {"op": "render", "target": t, "size": 256}]
+    params = recipe("preview", steps)
+    result = execute_cli([cli, "run"], params)
+    live = apply(document, steps, action="preview", access=False)
+    assert result["ok"] and not result["events"] and not document.scene.groups
+    assert json.loads(json.dumps(live["results"])) == result["results"]
+    content = result["results"][-1]["png_base64"]
+    png = base64.b64decode(content, validate=True)
+    assert png.startswith(b"\x89PNG\r\n\x1a\n") and struct.unpack(">II", png[16:24]) == (256, 256)
+    assert result["results"][-2]["gap_m"] == pytest.approx(.25)
+    msg = {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+           "params": {"name": "formo_model", "arguments": params}}
+    rpc = execute_cli([cli, "mcp"], msg)["result"]
+    text, image = rpc["content"]
+    assert image == {"type": "image", "mimeType": "image/png", "data": content}
+    result["results"][-1]["png_base64"] = ""
+    assert content not in text["text"]
+    assert json.loads(text["text"]) == rpc["structuredContent"]
+    assert rpc["structuredContent"]["results"] == result["results"]
+
+
+def _step(target, representation="planar"):
+    return {"op": "export_step", "target": target, "representation": representation}
+
+
+def _cylinder(segments=768):
+    return {"op": "cylinder", "as": "round", "radius": 1000, "height": 2000,
+            "origin": [2000, 3000, -1000], "segments": segments, "name": "圆柱"}
+
+
+def _check_cylinder(group, segments):
+    from collections import Counter
+    mesh = group.mesh
+    assert group.ext["formo.cylinder.v1"]["segments"] == segments
+    assert len(mesh.vertices) == segments * 2 and len(mesh.edges) == segments * 3
+    assert len(mesh.faces) == segments + 2
+    assert is_closed(mesh)
+    assert sorted(Counter(e.curve for e in mesh.edges if e.curve is not None).values()) == [segments] * 2
+    assert sum(e.soft for e in mesh.edges) == segments
+    assert all(e.soft == (e.curve is None) for e in mesh.edges)
+
+
+def test_cylinder_is_a_single_edit_with_verified_source_and_preserved_rims(document, tmp_path):
+    doc = document
+    target = {"ref": "round"}
+    steps = [_cylinder(), {"op": "measure", "target": target},
+             _step(target, "analytic_cylinder")]
+    preview = apply(doc, steps, action="preview", access=False)
+    assert preview["ok"] and not doc.scene.groups
+    reply = apply(doc, steps)
+    assert reply["ok"], reply.get("error")
+    group, = doc.scene.groups
+    uid = group.uid
+    _check_cylinder(group, 768)
+    assert reply["results"][1]["geometry"]["faces"] == 770
+    exported = reply["results"][-1]
+    assert exported["id"] == uid and exported["faces"] == 3
+    assert exported["text"] == preview["results"][-1]["text"]
+    assert exported["volume_m3"] == pytest.approx(2 * 3.141592653589793)
+    assert apply(doc, [], action="undo")["ok"] and not doc.scene.groups
+    assert apply(doc, [], action="redo")["ok"] and doc.scene.groups[0] is group
+    _check_cylinder(group, 768)
+    query = [_step({"id": uid}, "analytic_cylinder")]
+    assert apply(doc, query, action="query", access=False)["results"] == [exported]
+    saved = tmp_path / "圆柱.fm"
+    igz.save_scene(doc.scene, saved)
+    reloaded = Document(saved)
+    try:
+        assert apply(reloaded, query, action="query", access=False)["results"] == [exported]
+        _check_cylinder(reloaded.scene.groups[0], 768)
+    finally:
+        reloaded.close()
+    before = doc.revision
+    group.ext["formo.cylinder.v1"]["radius"] = .875
+    failed = apply(doc, [{"op": "rename", "target": {"id": uid}, "name": "changed"}] + query)
+    assert not failed["ok"] and failed["error"]["code"] == "surface_source"
+    assert doc.revision == before and group.name == "圆柱" and len(doc.history.undo_stack) == 1
+    group.ext = None
+    assert apply(doc, query, action="query")["error"]["code"] == "surface_source"
+
+
+def test_geometry_only_step_respects_holes_and_never_writes_a_host_path(document):
+    from core import solids
+    from tests.test_solid_tools import _box, BLUE, RED
+
+    wall = _box(0, 0, 0, 10, .2, 3, RED, "wall")
+    opening = _box(3, -1, 1, 5, 1, 2, BLUE, "opening")
+    cut, = solids.run(solids.SUBTRACT, [opening, wall])[1]
+    document.scene.groups.append(cut)
+    before = cut.mesh.capture_state()
+    query = _step({"id": cut.uid})
+    result = apply(document, [query], action="query", access=False)
+    assert result["ok"], result.get("error")
+    step, = result["results"]
+    assert step["geometry_only"] and step["faces"] == 10
+    assert step["volume_m3"] == pytest.approx(5.6)
+    assert step["text"].count("ADVANCED_FACE(") == 10
+    assert apply(document, [dict(query, path="bad.step")], action="query")["error"]["code"] == "invalid_request"
+    assert cut.mesh.capture_state() == before and not document.history.undo_stack
+
+
+def test_cli_mcp_and_workbench_share_analytic_step_without_replacing_polygonal_mesh(document, tmp_path):
+    cli, _ = binaries()
+    dest = tmp_path / "single.step"
+    project = tmp_path / "single.fm"
+    target = {"ref": "round"}
+    steps = [_cylinder(96), _step(target, "analytic_cylinder")]
+    cmd = [cli, "run", "--output", str(dest)]
+    native = execute_cli(cmd, recipe("apply", steps))
+    step = native["results"][-1]["text"]
+    assert step == dest.read_bytes().decode("utf8")
+    blocked = subprocess.run(cmd, input=json.dumps(recipe("apply", WALL + [_step({"ref": "wall"})])).encode(),
+                             capture_output=True, timeout=30)
+    assert blocked.returncode != 0 and dest.read_bytes().decode("utf8") == step
+    params = recipe("preview", steps)
+    message = {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+               "params": {"name": "formo_model", "arguments": params}}
+    reply = execute_cli([cli, "mcp"], message)["result"]["structuredContent"]
+    assert reply["ok"] and not reply["events"] and reply["results"][-1]["text"] == step
+    assert apply(document, steps)["results"][-1]["text"] == step
+    saved = execute_cli([cli, "run", "--output", str(project)], recipe("apply", steps))
+    restored = Document(project)
+    try:
+        uid = saved["results"][0]["object"]["id"]
+        _check_cylinder(restored.scene.groups[0], 96)
+        for mode, faces in [("analytic_cylinder", 3), ("planar", 98)]:
+            r = apply(restored, [_step({"id": uid}, mode)], action="query", access=False)
+            assert r["ok"], r.get("error")
+            f, = r["results"]
+            assert f["faces"] == faces
+            if mode == "analytic_cylinder":
+                assert f["text"] == step
+            else:
+                assert "CYLINDRICAL_SURFACE(" not in f["text"] and f["volume_m3"] < 2 * 3.141592653589793
+    finally:
+        restored.close()

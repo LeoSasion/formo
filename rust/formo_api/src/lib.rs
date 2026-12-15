@@ -84,6 +84,45 @@ pub enum Target {
     },
 }
 
+fn render_size() -> usize {
+    256
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FaceFilter {
+    Top,
+    Bottom,
+    Front,
+    Back,
+    Left,
+    Right,
+    Sides,
+    MaxX,
+    MinX,
+    MaxY,
+    MinY,
+    MaxZ,
+    MinZ,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Contact {
+    Separated,
+    ContactOrThinOverlap,
+    LikelyOverlap,
+}
+
+/// Export only verified face geometry. No automatic promotion to a curved surface.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StepRepresentation {
+    #[default]
+    Planar,
+    AnalyticCylinder,
+}
+
 fn page_size() -> usize {
     50
 }
@@ -110,6 +149,19 @@ pub enum Step {
         #[serde(default)]
         origin: [f64; 3],
         size: [f64; 3],
+    },
+    /// A segmented +Z cylinder. Origin is the centre of its bottom circle.
+    Cylinder {
+        #[serde(rename = "as", default)]
+        alias: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        origin: [f64; 3],
+        radius: f64,
+        height: f64,
+        #[schemars(range(min = 3, max = 2048))]
+        segments: u32,
     },
     /// Extrude an earlier rectangle in this batch along +Z without changing its ID.
     Extrude {
@@ -141,6 +193,47 @@ pub enum Step {
     Measure {
         target: Target,
     },
+    /// Read the boundary topology. Open geometry is legal.
+    Inspect {
+        target: Target,
+    },
+    /// Estimate planar and cylindrical regions and sampled wall thickness.
+    Features {
+        target: Target,
+    },
+    /// Measure a horizontal section through a closed shell at a world Z.
+    Section {
+        target: Target,
+        z: f64,
+    },
+    /// Minimum surface gap and approximate contact classification.
+    Clearance {
+        a: Target,
+        b: Target,
+    },
+    /// Find oriented or extreme faces without persisting face ordinals.
+    SelectFaces {
+        target: Target,
+        by: FaceFilter,
+        #[serde(default)]
+        offset: usize,
+        #[serde(default = "page_size")]
+        #[schemars(range(min = 1, max = 100))]
+        limit: usize,
+    },
+    /// One STEP AP214 solid in millimetres. Returns text, never a server-side file.
+    ExportStep {
+        target: Target,
+        #[serde(default)]
+        representation: StepRepresentation,
+    },
+    /// Four neutral geometry views on a single CPU-rendered PNG.
+    Render {
+        target: Target,
+        #[serde(default = "render_size")]
+        #[schemars(range(min = 128, max = 512))]
+        size: usize,
+    },
     List {
         #[serde(default)]
         offset: usize,
@@ -161,7 +254,17 @@ impl Step {
     pub fn writes(&self) -> bool {
         !matches!(
             self,
-            Self::Get { .. } | Self::List { .. } | Self::Measure { .. } | Self::Materials { .. }
+            Self::Get { .. }
+                | Self::List { .. }
+                | Self::Measure { .. }
+                | Self::Materials { .. }
+                | Self::Inspect { .. }
+                | Self::Features { .. }
+                | Self::Section { .. }
+                | Self::Clearance { .. }
+                | Self::SelectFaces { .. }
+                | Self::Render { .. }
+                | Self::ExportStep { .. }
         )
     }
 }
@@ -193,13 +296,114 @@ pub struct Measurement {
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Topology {
+    pub boundary_edges: usize,
+    pub loose_edges: usize,
+    pub non_manifold_edges: usize,
+    pub non_manifold_vertices: usize,
+    pub degenerate_faces: usize,
+    pub shells: usize,
+    pub watertight: bool,
+    pub consistent_winding: bool,
+    pub area_m2: f64,
+    /// Only for a single closed, outward, consistently wound surface.
+    /// This diagnostic does not certify absence of self-intersections.
+    pub volume_m3: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct FaceHit {
+    pub holes: usize,
+    /// Mean of the outer ring vertices in world coordinates.
+    pub center: [f64; 3],
+    pub normal: [f64; 3],
+    pub area_m2: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct CylinderEstimate {
+    pub kind: String,
+    pub axis: [f64; 3],
+    pub center: [f64; 3],
+    pub radius_m: f64,
+    pub height_m: f64,
+    pub arc_degrees: f64,
+    pub faces: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct ThicknessEstimate {
+    pub min_m: f64,
+    pub samples: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Outcome {
-    Object { object: Object },
-    Objects { total: usize, items: Vec<Object> },
-    Measurement { id: String, geometry: Measurement },
-    Material { material: Material },
-    Materials { total: usize, items: Vec<Material> },
+    Object {
+        object: Object,
+    },
+    Objects {
+        total: usize,
+        items: Vec<Object>,
+    },
+    Measurement {
+        id: String,
+        geometry: Measurement,
+    },
+    Material {
+        material: Material,
+    },
+    Materials {
+        total: usize,
+        items: Vec<Material>,
+    },
+    Inspection {
+        id: String,
+        topology: Topology,
+    },
+    Features {
+        id: String,
+        planar_regions: usize,
+        cylinder_count: usize,
+        /// At most 32 fitted regions.
+        cylinders: Vec<CylinderEstimate>,
+        sampled_thickness: Option<ThicknessEstimate>,
+    },
+    Section {
+        id: String,
+        z: f64,
+        area_m2: f64,
+        perimeter_m: f64,
+        loops: usize,
+    },
+    Clearance {
+        a: String,
+        b: String,
+        gap_m: f64,
+        contact: Contact,
+        /// Scale-dependent tolerance used to separate thin contacts from deep overlap.
+        flush_tolerance_m: f64,
+    },
+    Faces {
+        id: String,
+        by: FaceFilter,
+        total: usize,
+        items: Vec<FaceHit>,
+    },
+    StepFile {
+        id: String,
+        representation: StepRepresentation,
+        geometry_only: bool,
+        faces: usize,
+        volume_m3: f64,
+        text: String,
+    },
+    Render {
+        id: String,
+        size: usize,
+        png_base64: String,
+    },
 }
 
 /// One event per accepted transaction, never emitted for a dry run.

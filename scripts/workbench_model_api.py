@@ -21,10 +21,14 @@ def _matrix(offset):
     return result
 
 
+def _managed(group):
+    return (group.children or group.images or group.billboard or group.exploded
+            or group.explode_offset or openings.wants_opening(group)
+            or openings.made(group) or workbench_terrain._entry(group) is not None)
+
+
 def _placement(group):
-    if (group.xform is None or group.children or group.images or group.billboard
-            or group.exploded or group.explode_offset or openings.wants_opening(group)
-            or openings.made(group) or workbench_terrain._entry(group) is not None):
+    if group.xform is None or _managed(group):
         return None
     data = group.xform.data()
     if tuple(data[:12]) == (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0) and data[15] == 1:
@@ -40,8 +44,20 @@ def _new_group(creation, paint):
     group.component = False
     group.material = paint(item)
     points = [QVector3D(*p) for p in mesh["points"]]
-    for a, b in mesh["edges"]:
-        group.mesh.add_edge(points[a], points[b])
+    roles = mesh.get("edge_roles")
+    if roles:
+        group.ext = {"formo.cylinder.v1": mesh["cylinder"]}
+        curves = {}
+    for index, (a, b) in enumerate(mesh["edges"]):
+        edge = group.mesh.add_edge(points[a], points[b])
+        if roles:
+            role = roles[index]
+            if role:
+                if role not in curves:
+                    curves[role] = group.mesh.next_curve_id()
+                edge.curve = curves[role]
+            else:
+                edge.soft = True
     for face in mesh["faces"]:
         group.mesh.add_face([points[i] for i in face])
     if (len(group.mesh.vertices) != len(points) or len(group.mesh.edges) != len(mesh["edges"])
@@ -194,6 +210,44 @@ class _LiveScene:
             return None
         return {"vertices": len(points), "edges": edges, "faces": faces,
                 "bounds": [points.min(axis=0).tolist(), points.max(axis=0).tolist()]}
+
+    def surface(self, uid):
+        """Borrow indexed rings when deferred. Never materialize an assembly."""
+        import numpy as np
+        from core.mesh import DeferredMesh
+
+        group = self.index[uid]
+        if _managed(group) or (group.xform is not None and _placement(group) is None):
+            return "placement"
+        mesh = group.mesh
+        if type(mesh) is DeferredMesh:
+            data = mesh.__dict__["_deferred_source"]
+            if len(data["pos"]) > 32768 or len(data["rings"]) > 32768 or len(data["edges"]) > 32768:
+                return None
+        plan = lazy_mesh.plan_of(mesh)
+        if plan is None:
+            if not mesh.vertices or len(mesh.vertices) > 8192 or len(mesh.faces) > 8192 or len(mesh.edges) > 32768:
+                return None
+            ids = {vertex: i for i, vertex in enumerate(mesh.vertices)}
+            corners, sizes, counts = [], [], []
+            for face in mesh.faces:
+                counts.append(1 + len(face.hole_loops))
+                for ring in (face.loop, *face.hole_loops):
+                    if len(corners) + len(ring) > 32768:
+                        return None
+                    sizes.append(len(ring))
+                    corners.extend(ids[v] for v in ring)
+            points = _local_points(mesh)
+            loose = sum(not edge.faces for edge in mesh.edges)
+        else:
+            if not len(plan.pos) or len(plan.pos) > 8192 or plan.nfaces > 8192:
+                return None
+            points, corners, sizes, counts = plan.pos, plan.corners, plan.ring_sizes, plan.ring_counts
+            loose = int(np.count_nonzero(plan.ef_start[1:] == plan.ef_start[:-1]))
+        return (points, np.ascontiguousarray(corners, dtype=np.int64),
+                np.ascontiguousarray(sizes, dtype=np.int64), np.ascontiguousarray(counts, dtype=np.int64),
+                loose, _native.qt_hypot() if len(sizes) > len(counts) else None,
+                group.ext.get("formo.cylinder.v1") if isinstance(group.ext, dict) else None)
 
     def commit(self, patch, changes):
         if any(item["object"]["id"] in self.index for item in patch["created"]):

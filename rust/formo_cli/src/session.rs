@@ -136,9 +136,18 @@ impl Session {
                 let Some(name) = params["name"].as_str() else {
                     return Some(rpc_error(id, -32602, "Expected tool name."));
                 };
-                let result = self.call(name, params["arguments"].to_string().as_bytes());
-                json!({"content":[{"type":"text","text":json!(result).to_string()}],
-                       "isError":!result.ok, "structuredContent":result})
+                let mut result = self.call(name, params["arguments"].to_string().as_bytes());
+                let mut content = vec![Value::Null];
+                for item in &mut result.results {
+                    if let formo_api::Outcome::Render { png_base64, .. } = item {
+                        // Keep image bytes in the image block only. Structured
+                        // results still link it to the requested object and size.
+                        content.push(json!({"type":"image","mimeType":"image/png",
+                            "data": std::mem::take(png_base64)}));
+                    }
+                }
+                content[0] = json!({"type":"text", "text": json!(result).to_string()});
+                json!({"content":content, "isError":!result.ok, "structuredContent":result})
             }
             _ => return Some(rpc_error(id, -32601, "Unknown method.")),
         };

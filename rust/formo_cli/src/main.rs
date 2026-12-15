@@ -2,7 +2,7 @@
 mod guest;
 mod session;
 
-use formo_api::{Failure, MAX_REQUEST_BYTES};
+use formo_api::{Failure, Outcome, MAX_REQUEST_BYTES};
 use formo_core::model::{Access, Document};
 use formo_plugin_api::Entry;
 use guest::Guest;
@@ -13,21 +13,16 @@ use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const HELP: &str = "formo run [recipe.json|-] [--output new.fm] [--workbench]
+const HELP: &str = "formo run [recipe.json|-] [--output new.fm|new.step] [--workbench]
 formo stdio [--workbench]                  one model request per line
 formo mcp [--allow-modeling] [--workbench]  JSON-RPC over stdio, read-only by default
 formo schema                               list typed model commands
 Add --plugin path.wasm to load one Rust plugin, and --command id.name to run it.
+A new .step or .stp file requires a final export_step operation.
 The default document is new and in memory. Use --workbench for the explicitly
 enabled local workbench connection. No Python runtime is needed for local files.";
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<(), &'static str> {
-    if !path
-        .extension()
-        .is_some_and(|s| s.eq_ignore_ascii_case("fm") || s.eq_ignore_ascii_case("igz"))
-    {
-        return Err("Choose a new .fm or .igz file.");
-    }
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -149,14 +144,30 @@ fn run() -> Result<bool, &'static str> {
                     if reply.events.is_empty() {
                         return Err("Only an applied batch produces a file.");
                     }
-                    write_new(
-                        path,
-                        &session
-                            .local
-                            .as_ref()
-                            .ok_or("No local document.")?
-                            .export_fm(),
-                    )?;
+                    let ext = path
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    match ext.as_str() {
+                        "fm" | "igz" => write_new(
+                            path,
+                            &session
+                                .local
+                                .as_ref()
+                                .ok_or("No local document.")?
+                                .export_fm(),
+                        )?,
+                        "step" | "stp" => {
+                            let Some(Outcome::StepFile { text, .. }) = reply.results.last() else {
+                                return Err(
+                                    "End the recipe with export_step to write a STEP file.",
+                                );
+                            };
+                            write_new(path, text.as_bytes())?;
+                        }
+                        _ => return Err("Choose a new .fm, .igz, .step or .stp file."),
+                    }
                 }
             }
             print_json(&json!(reply))?;

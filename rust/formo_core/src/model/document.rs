@@ -99,14 +99,23 @@ impl Document {
                 }
                 group["material"] = attrs;
             }
+            let mesh = mesh.wire();
+            if let Some(params) = mesh.cylinder {
+                group["ext"] = json!({"formo.cylinder.v1":params});
+            }
             groups.push(group);
             let edges: Vec<_> = mesh
                 .edges
                 .iter()
-                .map(|&[a, b]| {
-                    json!({
-                        "a": mesh.points[a], "b": mesh.points[b]
-                    })
+                .enumerate()
+                .map(|(index, &[a, b])| {
+                    let mut edge = json!({"a":mesh.points[a],"b":mesh.points[b]});
+                    match mesh.edge_roles.get(index) {
+                        Some(0) => edge["soft"] = json!(true),
+                        Some(&role) => edge["curve"] = json!(2 * protos.len() + role as usize),
+                        None => {}
+                    }
+                    edge
                 })
                 .collect();
             let faces: Vec<_> = mesh
@@ -188,6 +197,14 @@ impl Host for Document {
             .get(id)
             .ok_or_else(|| Failure::new("not_found", "No such object."))?;
         Ok(self.objects[i].mesh.local())
+    }
+
+    fn surface(&self, id: &str) -> Result<super::analysis::Surface> {
+        let &i = self
+            .index
+            .get(id)
+            .ok_or_else(|| Failure::new("not_found", "No such object."))?;
+        Ok(super::analysis::Surface::primitive(&self.objects[i].mesh))
     }
 
     fn commit(&mut self, patch: Patch) -> Result<()> {

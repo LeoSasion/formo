@@ -15,6 +15,9 @@ pub(super) struct Batch<'a, H> {
     patch: Patch,
     measurements: HashMap<String, Measurement>,
     page_budget: usize,
+    segments_left: u32,
+    exported: bool,
+    analysis: super::analysis::Cache,
 }
 
 fn name(value: String) -> Result<String> {
@@ -53,6 +56,9 @@ impl<'a, H: Host> Batch<'a, H> {
             patch: Patch::default(),
             measurements: HashMap::new(),
             page_budget: 1024,
+            segments_left: 8192,
+            exported: false,
+            analysis: Default::default(),
         }
     }
 
@@ -216,6 +222,12 @@ impl<'a, H: Host> Batch<'a, H> {
         Ok(())
     }
 
+    fn locate(&mut self, target: Target) -> Result<super::analysis::Located> {
+        let object = self.read(target)?;
+        let created = self.creation(&object.id).map(|c| c.mesh.clone());
+        self.analysis.locate(self.host, object, created)
+    }
+
     pub fn step(&mut self, step: Step) -> Result<Outcome> {
         let scale = self.scale;
         match step {
@@ -237,9 +249,23 @@ impl<'a, H: Host> Batch<'a, H> {
                 origin,
                 size: [x, y, z],
             } => {
-                let mut mesh = Mesh::rectangle(x * scale, y * scale)?;
-                mesh.extrude(z * scale)?;
+                let mesh = Mesh::cuboid(x * scale, y * scale, z * scale)?;
                 self.create(alias, name, origin, mesh, "Box")
+            }
+            Step::Cylinder {
+                alias,
+                name,
+                origin,
+                radius,
+                height,
+                segments,
+            } => {
+                if segments > self.segments_left {
+                    return fail("limit", "Create at most 8192 cylinder segments per batch.");
+                }
+                let mesh = Mesh::cylinder(radius * scale, height * scale, segments)?;
+                self.segments_left -= segments;
+                self.create(alias, name, origin, mesh, "Cylinder")
             }
             Step::Extrude { target, height } => {
                 let id = self.id(target)?;
@@ -255,6 +281,7 @@ impl<'a, H: Host> Batch<'a, H> {
                         )
                     })?;
                 record.mesh.extrude(height * scale)?;
+                self.analysis.invalidate(&id);
                 placed(
                     record.mesh.local(),
                     record.object.translation.unwrap_or_default(),
@@ -319,6 +346,33 @@ impl<'a, H: Host> Batch<'a, H> {
                     id: object.id,
                     geometry,
                 })
+            }
+            Step::Inspect { target } => Ok(self.locate(target)?.inspect()),
+            Step::Features { target } => self.locate(target)?.features(),
+            Step::Section { target, z } => self.locate(target)?.section(z * scale),
+            Step::Clearance { a, b } => self.locate(a)?.clearance(self.locate(b)?),
+            Step::SelectFaces {
+                target,
+                by,
+                offset,
+                limit,
+            } => {
+                self.page(offset, limit)?;
+                self.locate(target)?.faces(by, offset, limit)
+            }
+            Step::ExportStep {
+                target,
+                representation,
+            } => {
+                if self.exported {
+                    return fail("limit", "Export one STEP solid per batch.");
+                }
+                self.exported = true;
+                self.locate(target)?.export_step(representation)
+            }
+            Step::Render { target, size } => {
+                self.analysis.reserve_render(size)?;
+                self.locate(target)?.render(size)
             }
             Step::List { offset, limit } => {
                 self.page(offset, limit)?;
