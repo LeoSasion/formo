@@ -42,6 +42,7 @@ from core import bevel_profiles
 from core.camera import (LENS_DEFAULTS, MAX_SHIFT, SENSOR_RANGE_MM,
                          read_composition_guide, read_composition_turn)
 from core.fillet import CORNERS, MEASURES, apply_fillet, plan_fillet
+from core.group import iter_placements as _PLACEMENT_WALK
 from core.group import (Group, _local_points, frame_axes, group_frame, iter_painted_placements,
                         placement_points, visible_placements)
 from core.group_scale import group_scale, scale_command
@@ -58,7 +59,7 @@ from core.history import (
     SetLayersVisibleCommand, SnapshotImport, SnapshotMutation,
     UpdateSceneCommand,
 )
-from core import layers, outliner, scene_folders, select_ops
+from core import layers, materials, outliner, scene_folders, select_ops
 from core.make_faces_extrude import MIN_HEIGHT, extrude_faces_to_groups
 from core.mesh import DeferredMesh, Edge, Face, Mesh, Vertex, face_count, standard_edge_reads
 from core.materials import back_is_default, effective_attrs
@@ -1687,8 +1688,15 @@ class Document(GroupEditMixin):
                 return
             paints = {part: paint for part, _, paint in
                       iter_painted_placements(group, paint=None if outside else active_paint)}
-            for part, matrix, layer in visible_placements(scene, group, with_layer=True):
+            siblings = None
+            candidate = None
+            pending = None
+            walk = visible_placements
+            for part, matrix, layer in walk(scene, group, with_layer=True):
                 if part not in skip:
+                    if siblings is not None and (drawing := siblings.at(matrix.data())) is not None:
+                        write_drawing(drawing, ident, False)
+                        continue
                     if full and part.images:
                         self.reference_image_groups.add(group.uid)
                         for image in part.images:
@@ -1698,6 +1706,29 @@ class Document(GroupEditMixin):
                     add_mesh(part.mesh, ident, paints[part], matrix, outside=outside, layer=layer,
                              locked_owner=locked_owner, prepared=plan, plain=plain,
                              shared=part.xform is not None)
+                    if (part is group and indexed and not outside and walk is _CHILD_WALK
+                            and type(ident) is str and locked_owner is None):
+                        # Never scan an unrelated child tree after a callback
+                        # has replaced the one the iterator is walking.
+                        try:
+                            candidate = _sibling_mesh(scene, group, paints, matrix)
+                            if type(candidate) is DeferredMesh:
+                                pending = group.children, matrix
+                        except AttributeError:
+                            # Incomplete hidden children need not be visited.
+                            candidate = None
+                    elif candidate is not None:
+                        # The first visible sibling used the ordinary path.
+                        # The remaining rows have the same style and owner.
+                        if pending is None or _loaded_siblings(scene, group, paints, part, candidate, pending):
+                            faces = shared_triangles.get(candidate)
+                            # A deferred reader can remove a face while its
+                            # first triangles are being collected. Reuse only
+                            # faces covered by the post-load slot checks.
+                            if (faces is not None and (pending is None or
+                                    set(map(_POSITION_ID, faces)).issubset(map(_POSITION_ID, candidate.faces)))):
+                                siblings = visible_template(candidate, faces)
+                        candidate = None
 
         def bounds_at(mesh, pose):
             # The first old placement asks while DeferredMesh is still lazy. A later
@@ -1775,7 +1806,9 @@ class Document(GroupEditMixin):
                 points = prepared.pos if prepared is not None else _local_points(group.mesh)
                 group_bounds = _native.native.placement_bounds(points) if points is not None else None
             else:
-                group_bounds = _native.native.placement_bounds(placement_points(group))
+                group_bounds = _sibling_bounds(group) if indexed and not flat else None
+                if group_bounds is None:
+                    group_bounds = _native.native.placement_bounds(placement_points(group))
             # The prototype test already proved the placement is a translation.
             # Component-local axes can still carry a rotation or a scale.
             frame = (None if prototype_pose is not None and group.axes is None
@@ -3299,6 +3332,132 @@ def _plain_request_layers(scene):
             and all(type(layer) is layers.Layer
                     and {"name", "visible", "locked"}.issubset(vars(layer))
                     for layer in scene.layers))
+
+
+_CHILD_SLOTS = {key: vars(Group)[key] for key in ("mesh", "images", "xform", "material")}
+_POSE_METHODS = {key: vars(QMatrix4x4).get(key) for key in ("map", "data", "determinant", "__mul__")}
+_POSE_READ = QMatrix4x4.__getattribute__
+_CHILD_WALK = visible_placements
+_PAINTED_WALK = iter_painted_placements
+_FACE_PAINT = face_paint
+_PAINT_ATTRS = effective_attrs
+_BACK_DEFAULT = back_is_default
+_TRANSLUCENT = materials.is_translucent
+_PLACEMENT_TRIANGLES = placement_triangles
+
+
+_PLACEMENT_POINTS = placement_points
+_LOCAL_POINTS = _local_points
+_VERTEX_XYZ = {key: vars(QVector3D)[key] for key in ("x", "y", "z")}
+
+
+def _repeated_mesh(group, *, allow_deferred=False):
+    """One parent with plain placements of the same mesh."""
+    if (type(group) is not Group or Group.__getattribute__ is not object.__getattribute__
+            or vars(Group).get("children") is not _GROUP_FIELDS["children"]
+            or "__getattr__" in vars(Group) or type(group.children) is not list or len(group.children) < 8
+            or not _plain_groups() or QMatrix4x4.__getattribute__ is not _POSE_READ
+            or any(vars(Group).get(k) is not d for k, d in _CHILD_SLOTS.items())
+            or any(vars(QMatrix4x4).get(k) is not d for k, d in _POSE_METHODS.items())
+            or (group.xform is not None and (type(group.xform) is not QMatrix4x4 or vars(group.xform)))
+            or Mesh.__getattribute__ is not object.__getattribute__ or "__getattr__" in vars(Mesh)
+            or {"faces", "edges", "vertices"}.intersection(vars(Mesh))):
+        return None
+    first = group.children[0]
+    if type(first) is not Group:
+        return None
+    mesh = first.mesh
+    if type(mesh) is not Mesh and not (allow_deferred and type(mesh) is DeferredMesh):
+        return None
+    for part in group.children:
+        if (type(part) is not Group or part.mesh is not mesh
+                or type(part.children) is not list or part.children
+                or type(part.images) is not list or part.images
+                or type(part.xform) is not QMatrix4x4 or vars(part.xform)):
+            return None
+    return mesh
+
+
+def _sibling_bounds(group):
+    """Selection uses all children, including ones hidden from the drawing."""
+    from core import group as groups
+    from core.mesh import standard_point_reads
+
+    if (placement_points is not _PLACEMENT_POINTS or _local_points is not _LOCAL_POINTS
+            or groups._local_points is not _LOCAL_POINTS or groups.iter_placements is not _PLACEMENT_WALK):
+        return None
+    try:
+        mesh = _repeated_mesh(group)
+        if (mesh is None or type(group.mesh) is not Mesh
+                or type(group.mesh.vertices) is not list or group.mesh.vertices
+                or type(group.images) is not list or group.images
+                or type(mesh.vertices) is not list or not mesh.vertices
+                or not standard_point_reads() or "__getattr__" in vars(Vertex)
+                or any(vars(QVector3D).get(k) is not d for k, d in _VERTEX_XYZ.items())
+                or any(type(v) is not Vertex or type(v.position) is not QVector3D
+                       or vars(v.position) for v in mesh.vertices)):
+            return None
+    except AttributeError:
+        return None
+    # Compose parent and child in Qt, in the same order as placement_points.
+    points = _local_points(mesh)
+    poses = (matrix.data() for part, matrix in groups.iter_placements(group) if part is not group)
+    return _native.native.repeated_bounds(points, poses)
+
+
+def _sibling_mesh(scene, group, paints, parent_pose):
+    """Only reuse a drawing within one ordinary run of identical child meshes.
+
+    Inspect the siblings before the layer walk binds a child iterator.
+    A plugin reader, a painted face or a child with its own subtree can change
+    the visibility or positions seen by a later sibling.
+    """
+    from core.mesh import plain_mesh_rows
+
+    mesh = _repeated_mesh(group, allow_deferred=True)
+    if (mesh is None or materials.is_translucent is not _TRANSLUCENT or placement_triangles is not _PLACEMENT_TRIANGLES
+            or visible_placements is not _CHILD_WALK or iter_painted_placements is not _PAINTED_WALK
+            or face_paint is not _FACE_PAINT or effective_attrs is not _PAINT_ATTRS
+            or back_is_default is not _BACK_DEFAULT
+            or {"__hash__", "__eq__"}.intersection(vars(Group))
+            or group.xform is not parent_pose or group.material is not None
+            or (group.layer is not None and type(group.layer) is not str)
+            or type(group.hidden) is not bool or not _plain_request_layers(scene)
+            or _active_default(scene) != "" or scene._edit_stack
+            or vars(Scene).get("show_hidden_geometry") is not False
+            or scene.show_hidden_geometry is not False
+            or {"__hash__", "__eq__"}.intersection(vars(Mesh))
+            or not standard_edge_reads()
+            or {"__hash__", "__eq__"}.intersection(vars(Vertex))
+            or any(vars(Face).get(k) is not d for k, d in _FACE_SLOTS.items())
+            or {"hidden", "owner", "children", "locked"}.intersection(vars(Face))
+            or {"attrs", "owner", "children"}.intersection(vars(Edge))
+            or any(vars(Edge).get(k) is not d for k, d in _EDGE_SLOTS.items())):
+        return None
+    if any(type(node) is not Group for node in paints):
+        return None
+    for part in group.children:
+        if (part.material is not None or paints.get(part, False) is not None
+                or type(part.hidden) is not bool or (part.layer is not None and type(part.layer) is not str)):
+            return None
+    if type(mesh) is not DeferredMesh:
+        if not plain_mesh_rows(mesh) or any(f.attrs or type(f.interior) is not bool for f in mesh.faces):
+            return None
+    return mesh
+
+
+def _loaded_siblings(scene, group, paints, part, mesh, pending):
+    """Loading the first mesh can call arbitrary code. Only use a template
+    if the iterator still walks the checked list of ordinary children.
+    """
+    children, pose = pending
+    try:
+        return (type(mesh) is Mesh and type(group) is Group and _plain_groups()
+                and id is _POSITION_ID and group.children is children
+                and any(child is part for child in children)
+                and _sibling_mesh(scene, group, paints, pose) is mesh)
+    except AttributeError:
+        return False
 
 
 def _editable_mesh_targets(doc, scene, requested):

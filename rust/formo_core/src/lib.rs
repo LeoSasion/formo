@@ -316,6 +316,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(marquee_box_sides, m)?)?;
     m.add_function(wrap_pyfunction!(qt_world_boxes, m)?)?;
     m.add_function(wrap_pyfunction!(placement_bounds, m)?)?;
+    m.add_function(wrap_pyfunction!(placement_snapshot::repeated_bounds, m)?)?;
     m.add_function(wrap_pyfunction!(edge_grid_bins, m)?)?;
     // Bloque 6a: the hover's picks under the cursor (pick.rs).
     m.add_function(wrap_pyfunction!(pick::ray_boxes_meet, m)?)?;

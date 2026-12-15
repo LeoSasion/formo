@@ -316,6 +316,51 @@ pub(crate) fn translation(pose: &[f64]) -> Option<[f32; 3]> {
     Some([pose[12] as f32, pose[13] as f32, pose[14] as f32])
 }
 
+/// Bounds for sibling placements that only translate one vertex table.
+/// The drawing path uses single precision. Selection bounds instead keep the
+/// local doubles and add the exact stored offset in double precision.
+#[pyfunction]
+pub(crate) fn repeated_bounds(
+    py: Python<'_>,
+    points: PyReadonlyArray2<'_, f64>,
+    matrices: &Bound<'_, PyAny>,
+) -> PyResult<Option<[[f64; 3]; 2]>> {
+    if points.shape()[1] != 3 || !points.is_c_contiguous() || !points.is_aligned() {
+        return Ok(None);
+    }
+    let xyz = points.as_slice()?.as_chunks::<3>().0;
+    let Some(local) = py.detach(|| {
+        let first = *xyz.first()?;
+        let mut local = [first; 2];
+        for &point in xyz {
+            // A negative zero in the local table may change sign when
+            // multiplied by a full matrix. Leave that to the caller.
+            local_point(point)?;
+            crate::include_position(&mut local, point);
+        }
+        Some(local)
+    }) else {
+        return Ok(None);
+    };
+    drop(points);
+    // Stop consuming Qt matrices at the first rotation, scale or mirror.
+    // No bounds are published if the general transform is needed.
+    let mut bounds = None;
+    for pose in matrices.try_iter()? {
+        let entries: Vec<f64> = pose?.extract()?;
+        let Some(delta) = translation(&entries) else {
+            return Ok(None);
+        };
+        // A pure translation preserves the order in each coordinate.
+        // Include hidden siblings too, just like placement_points.
+        for p in local {
+            let moved = std::array::from_fn(|k| p[k] + f64::from(delta[k]));
+            crate::include_position(bounds.get_or_insert([moved; 2]), moved);
+        }
+    }
+    Ok(bounds)
+}
+
 /// Visible, already triangulated geometry of a shared mesh, local to one
 /// reply. Each placement holds a reference to it and its own exact delta.
 #[pyclass(frozen, module = "formo_core")]
