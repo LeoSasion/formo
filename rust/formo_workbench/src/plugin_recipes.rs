@@ -125,7 +125,12 @@ mod tests {
             panic!()
         };
         let tools = list["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 20);
+        assert_eq!(tools.len(), 21);
+        assert!(
+            tools
+                .iter()
+                .any(|t| t["name"] == "formo.example.object_state")
+        );
         assert!(
             tools
                 .iter()
@@ -320,7 +325,12 @@ mod live_tests {
         let (revision, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
         let tools = commands["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 20);
+        assert_eq!(tools.len(), 21);
+        assert!(
+            tools
+                .iter()
+                .any(|t| t["name"] == "formo.example.object_state")
+        );
         assert!(
             tools
                 .iter()
@@ -492,11 +502,27 @@ mod live_tests {
             undone["revision"].as_str().unwrap(),
         );
         assert_eq!(copies["ok"], true);
+        let lock = call(
+            json!({"plugin":"formo.example.object_state","action":"apply",
+                "arguments":{"targets":[{"id":id}],"operation":"lock"}}),
+            copies["revision"].as_str().unwrap(),
+        );
+        assert_eq!(lock["events"][0]["changes"]["updated"], json!([id]));
+        let state = call(
+            json!({"version":1,"action":"query","steps":[{"op":"find_objects","filter":{"locked":true}}]}),
+            lock["revision"].as_str().unwrap(),
+        );
+        assert_eq!(state["results"][0]["items"][0]["id"], id);
+        assert_eq!(state["results"][0]["items"][0]["editable"], false);
+        let unlocked = call(
+            json!({"version":1,"action":"undo"}),
+            lock["revision"].as_str().unwrap(),
+        );
         let shift = call(
             json!({"plugin":"formo.example.shift_instances","action":"apply",
             "arguments":{"source_id":id,"min_mm":[0,0,3000],"max_mm":[6000,0,3000],
                          "delta_mm":[0,0,250],"expected":2}}),
-            copies["revision"].as_str().unwrap(),
+            unlocked["revision"].as_str().unwrap(),
         );
         assert_eq!(shift["ok"], true);
         assert_eq!(

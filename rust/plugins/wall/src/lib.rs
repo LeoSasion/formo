@@ -533,6 +533,50 @@ impl Command for Recolor {
     }
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StateAction {
+    Hide,
+    Show,
+    Lock,
+    Unlock,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectStateArgs {
+    /// Distinct placements or an exact filter with coordinates in mm.
+    targets: EditTargets,
+    operation: StateAction,
+}
+
+pub struct ObjectState;
+
+impl Command for ObjectState {
+    type Arguments = ObjectStateArgs;
+    const NAME: &'static str = "object_state";
+    const DESCRIPTION: &'static str =
+        "Hide, show, lock or unlock selected objects. Each placement keeps its layer and shared geometry.";
+    const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
+    const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
+
+    fn plan(args: ObjectStateArgs) -> Result<Recipe, Failure> {
+        let edit = match args.operation {
+            StateAction::Hide => ObjectEdit::SetHidden { hidden: true },
+            StateAction::Show => ObjectEdit::SetHidden { hidden: false },
+            StateAction::Lock => ObjectEdit::SetLocked { locked: true },
+            StateAction::Unlock => ObjectEdit::SetLocked { locked: false },
+        };
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::EditObjects {
+                targets: args.targets,
+                edit,
+            }],
+        })
+    }
+}
+
 formo_plugin_api::export_plugin!(
     "formo.example",
     Recolor,
@@ -544,5 +588,6 @@ formo_plugin_api::export_plugin!(
     RotateInstances,
     ExtrudeProfiles,
     SetHeights,
-    SetComponentHeight
+    SetComponentHeight,
+    ObjectState
 );

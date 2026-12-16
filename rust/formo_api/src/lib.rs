@@ -268,6 +268,14 @@ pub enum ObjectEdit {
     Paint {
         material: String,
     },
+    /// Toggle the placement's own visibility flag. The layer is unchanged.
+    SetHidden {
+        hidden: bool,
+    },
+    /// Toggle the placement's own lock. The layer is unchanged.
+    SetLocked {
+        locked: bool,
+    },
     /// One value per target, in target order.
     Rename {
         #[schemars(length(min = 1, max = 8192))]
@@ -804,6 +812,12 @@ pub struct ObjectFilter {
     pub material: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub editable: Option<bool>,
+    /// Exact per-object flag, independent of layer visibility.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
+    /// Exact per-object flag, independent of layer locks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -828,6 +842,12 @@ pub struct Object {
     /// Negative determinant. In the upright encoding negate Y before rotation_z.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mirrored: bool,
+    /// Per-placement flags. Omitted values are false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    /// Includes layer, placement and ownership restrictions in query replies.
     pub editable: bool,
 }
 

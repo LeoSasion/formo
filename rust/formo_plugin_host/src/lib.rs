@@ -320,7 +320,19 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 20);
+            assert_eq!(registry.tools(entry, true).count(), 21);
+            let body = json!({"action":"apply","base":"r-7","arguments":{
+                "targets":{"filter":{"hidden":true},"expected":1},"operation":"show"}});
+            let op = "formo.example.object_state";
+            assert!(registry.plan(entry, false, op, body.clone()).is_err());
+            let state = registry.plan(entry, true, op, body).unwrap();
+            assert!(matches!(
+                state.steps.as_slice(),
+                [formo_api::Step::EditObjects {
+                    edit: formo_api::ObjectEdit::SetHidden { hidden: false },
+                    ..
+                }]
+            ));
             let resize = json!({"action":"apply","base":"r-7","arguments":{
                 "source_id":"one","expected":3,"height_mm":2750}});
             let tool = "formo.example.set_component_height";

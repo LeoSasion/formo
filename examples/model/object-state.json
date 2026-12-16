@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op":"box","as":"unit","size":[4000,250,3000]},
+    {"op":"make_component","target":{"ref":"unit"}},
+    {"op":"define_layer","name":"审核"},
+    {"op":"activate_layer","name":"审核"},
+    {"op":"place_instances","target":{"ref":"unit"},
+     "origins":[[0,4000,0],[0,8000,0]],"first_as":"left","last_as":"right"},
+    {"op":"edit_objects","targets":[{"ref":"left"}],"edit":{"op":"set_hidden","hidden":true}},
+    {"op":"edit_objects","targets":[{"ref":"right"}],"edit":{"op":"set_locked","locked":true}},
+    {"op":"find_objects","filter":{"layer":"审核","hidden":true}},
+    {"op":"find_objects","filter":{"locked":true}},
+    {"op":"find_objects","filter":{"editable":true}}
+  ]
+}

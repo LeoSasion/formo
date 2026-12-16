@@ -3702,3 +3702,57 @@ fn shared_height_resolves_preview_aliases_without_accepting_external_preview_ids
     assert!(run(&mut doc, "redo", json!([])).ok);
     assert_eq!(doc.export_fm(), after);
 }
+
+#[test]
+fn placement_flags_survive_io_and_replay_without_weakening_layers() {
+    let mut doc = Document::default();
+    let plan: Value =
+        serde_json::from_str(include_str!("../../../examples/model/object-state.json")).unwrap();
+    let steps = plan["steps"].clone();
+    let dry = run(&mut doc, "preview", steps.clone());
+    assert!(dry.ok, "{:?}", dry.error);
+    assert!(dry.events.is_empty());
+    let made = run(&mut doc, "apply", steps);
+    let ids = &made.events[0].changes.created;
+    let rows = json!(made.results);
+    for i in 0..3 {
+        assert_eq!(rows[7 + i]["total"], 1);
+    }
+    assert_eq!(rows[7]["items"][0]["id"], ids[1]);
+    assert_eq!(rows[7]["items"][0]["hidden"], true);
+    assert_eq!(rows[8]["items"][0]["id"], ids[2]);
+    assert_eq!(rows[8]["items"][0]["locked"], true);
+    assert_eq!(rows[9]["items"][0]["id"], ids[0]);
+    let saved = doc.export_fm();
+    let mut other = Document::from_fm(&saved).unwrap();
+    assert_eq!(other.export_fm(), saved);
+    let unhide = json!({"op":"edit_objects","targets":{"filter":{"hidden":true},"expected":1},
+        "edit":{"op":"set_hidden","hidden":false}});
+    let unlock = json!({"op":"edit_objects","targets":[{"id":ids[2]}],
+        "edit":{"op":"set_locked","locked":false}});
+    let layer = json!({"op":"set_layer_state","name":"审核","locked":true});
+    let rejected = run(
+        &mut other,
+        "apply",
+        json!([layer,unhide,unlock,
+        {"op":"translate","target":{"id":ids[2]},"delta":[1,2,3]}]),
+    );
+    assert_eq!(rejected.error.unwrap().code, "locked");
+    assert_eq!(other.export_fm(), saved);
+    let ok = run(
+        &mut other,
+        "apply",
+        json!([layer,unhide,unlock,
+        {"op":"find_objects","filter":{"editable":true}},
+        {"op":"set_layer_state","name":"审核","locked":false},
+        {"op":"find_objects","filter":{"hidden":false,"locked":false,"editable":true}}]),
+    );
+    assert!(ok.ok, "{:?}", ok.error);
+    assert_eq!(json!(ok.results)[3]["total"], 1);
+    assert_eq!(json!(ok.results)[5]["total"], 3);
+    let clear = other.export_fm();
+    assert!(run(&mut other, "undo", json!([])).ok);
+    assert_eq!(other.export_fm(), saved);
+    assert!(run(&mut other, "redo", json!([])).ok);
+    assert_eq!(other.export_fm(), clear);
+}

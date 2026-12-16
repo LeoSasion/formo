@@ -31,6 +31,8 @@ pub(super) struct Candidate<'a> {
     pub layer: Option<&'a str>,
     pub material: Option<&'a str>,
     pub editable: bool,
+    pub hidden: bool,
+    pub locked: bool,
     pub origin: Option<Point>,
     pub orientation: Orientation,
     pub prototype_id: Option<&'a str>,
@@ -45,6 +47,8 @@ impl<'a> From<&'a Object> for Candidate<'a> {
             layer: o.layer.as_deref(),
             material: o.material.as_deref(),
             editable: o.editable,
+            hidden: o.hidden,
+            locked: o.locked,
             origin: o.translation,
             orientation: o.into(),
             prototype_id: o.prototype_id.as_deref(),
@@ -286,8 +290,12 @@ impl<'a, H: Host> Batch<'a, H> {
         !self.host.context().blocked_layers.contains(key)
     }
 
+    fn allowed(&self, item: &Candidate<'_>) -> bool {
+        item.editable && !item.hidden && !item.locked && self.can_edit_layer(item.layer)
+    }
+
     fn effective_object(&self, mut item: Object) -> Object {
-        item.editable &= self.can_edit_layer(item.layer.as_deref());
+        item.editable = self.allowed(&(&item).into());
         item
     }
 
@@ -393,6 +401,8 @@ impl<'a, H: Host> Batch<'a, H> {
             && filter.layer.is_none()
             && filter.material.is_none()
             && filter.editable.is_none()
+            && filter.hidden.is_none()
+            && filter.locked.is_none()
         {
             return fail(
                 "invalid_filter",
@@ -427,9 +437,9 @@ impl<'a, H: Host> Batch<'a, H> {
                     .material
                     .as_deref()
                     .is_some_and(|x| Some(x) != item.material)
-                || filter
-                    .editable
-                    .is_some_and(|x| x != (item.editable && self.can_edit_layer(item.layer)))
+                || filter.editable.is_some_and(|x| x != self.allowed(&item))
+                || filter.hidden.is_some_and(|x| x != item.hidden)
+                || filter.locked.is_some_and(|x| x != item.locked)
                 || bounds.is_some_and(|(min, max)| {
                     item.origin
                         .is_none_or(|p| !(0..3).all(|i| (min[i]..=max[i]).contains(&p[i])))
@@ -715,6 +725,8 @@ impl<'a, H: Host> Batch<'a, H> {
             rotation_z: orientation.degrees,
             frame: orientation.frame,
             mirrored: orientation.mirrored,
+            hidden: false,
+            locked: false,
             editable: true,
         };
         if let Some(slots) = &mut self.slots {
@@ -1381,7 +1393,7 @@ impl<'a, H: Host> Batch<'a, H> {
                     added.iter().map(|c| c.object.clone()),
                 );
                 for item in &mut items {
-                    item.editable &= self.can_edit_layer(item.layer.as_deref());
+                    item.editable = self.allowed(&(&*item).into());
                 }
                 Ok(Outcome::Objects { total, items })
             }

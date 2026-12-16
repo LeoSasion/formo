@@ -109,6 +109,8 @@ impl<H: Host> Batch<'_, H> {
                 }
                 after.material = Some(material.clone());
             }
+            ObjectEdit::SetHidden { hidden } => after.hidden = *hidden,
+            ObjectEdit::SetLocked { locked } => after.locked = *locked,
             ObjectEdit::Rename { names } => after.name = name(names[index].clone())?,
         }
         Ok(self.update(before, after, matches!(edit, ObjectEdit::Paint { .. })))
@@ -282,6 +284,25 @@ impl<H: Host> Batch<'_, H> {
         Ok(parts)
     }
 
+    fn for_edit(&self, id: &str, edit: &ObjectEdit) -> Result<Object> {
+        let object = self.raw_object(id)?;
+        // Like the workbench, allow clearing the corresponding flag even
+        // under a protected layer. Never clear another flag or the layer.
+        let clearing = match edit {
+            ObjectEdit::SetHidden { hidden: false } => {
+                object.hidden || !self.can_edit_layer(object.layer.as_deref())
+            }
+            ObjectEdit::SetLocked { locked: false } => {
+                object.locked || !self.can_edit_layer(object.layer.as_deref())
+            }
+            _ => false,
+        };
+        if clearing {
+            return Ok(object);
+        }
+        Self::ensure_writable(self.effective_object(object))
+    }
+
     pub(super) fn edit_objects(
         &mut self,
         targets: EditTargets,
@@ -311,8 +332,7 @@ impl<H: Host> Batch<'_, H> {
                     ),
                 ));
             }
-            self.by_id(id)
-                .and_then(Self::ensure_writable)
+            self.for_edit(id, &edit)
                 .and_then(|before| self.edit_one(before, &edit, index))
                 .map_err(|bad| at(index, bad))?;
         }

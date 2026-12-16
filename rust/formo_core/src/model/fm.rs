@@ -63,8 +63,12 @@ pub(super) fn snapshot<'a>(
         component: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         ext: Option<Extension>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        hidden: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         layer: Option<&'a str>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        locked: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         material: Option<Paint<'a>>,
         name: &'a str,
@@ -120,7 +124,9 @@ pub(super) fn snapshot<'a>(
                     segments: c.segments,
                 },
             }),
+            hidden: object.hidden,
             layer: object.layer.as_deref(),
+            locked: object.locked,
             material: object.material.as_deref().map(|mat| Paint {
                 color: color(materials[mat]),
                 mat,

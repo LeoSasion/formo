@@ -72,6 +72,7 @@ def _new_group(creation, paint, prototype=None):
     group = _placed_group(item["id"], item["name"], item["layer"], item["translation"],
                           item.get("rotation_z", 0), item.get("mirrored", False), item.get("frame"), prototype)
     group.material = paint(item["material"])
+    group.hidden, group.locked = item.get("hidden", False), item.get("locked", False)
     if prototype is not None:
         return group
     group.component = item.get("prototype_id") is not None
@@ -197,11 +198,13 @@ def _private_mesh(mesh):
 
 
 def _fields(group):
-    return group.name, group.xform, group.material, group.layer, group.mesh, group.component, group.ext
+    return (group.name, group.xform, group.material, group.layer, group.mesh, group.component,
+            group.ext, group.hidden, group.locked)
 
 
 def _restore(group, state):
-    group.name, group.xform, group.material, group.layer, group.mesh, group.component, group.ext = state
+    (group.name, group.xform, group.material, group.layer, group.mesh, group.component,
+     group.ext, group.hidden, group.locked) = state
 
 
 class ModelBatch(Command):
@@ -305,7 +308,7 @@ class ModelBatch(Command):
                 group = view.index[uid]
                 self.before[group] = group.xform
                 self.after[group] = _matrix(xyz, degrees, reflected, frame)
-        for uid, name, layer, moved, repaint, material, owner in patch.get("edited", ()):
+        for uid, name, layer, moved, repaint, material, owner, hidden, locked in patch.get("edited", ()):
             group = view.index[uid]
             if self.attribute is not None:
                 self.before[group] = getattr(group, self.attribute)
@@ -325,7 +328,7 @@ class ModelBatch(Command):
                 if tag is not None:
                     ext = {"formo.cylinder.v1": dict(tag)}
             self.after[group] = (name, pose, paint(material) if repaint else group.material,
-                                 layer, mesh, owner is not None or group.component, ext)
+                                 layer, mesh, owner is not None or group.component, ext, hidden, locked)
         # Only pure placement commands can use the menu's partial mesh reply.
         # A general recipe can move existing groups and create others together.
         self.moved = self.after.keys() if view.menu and self.attribute == "xform" else ()
@@ -346,8 +349,17 @@ class ModelBatch(Command):
 
     def _publish(self, scene, rows, *, rollback=False):
         if self.attribute is None:
+            visibility_changed = False
             for group, state in rows.items():
+                was_hidden, was_locked = group.hidden, group.locked
                 _restore(group, state)
+                if group.hidden != was_hidden:
+                    visibility_changed = True
+                if (group.hidden and not was_hidden) or (group.locked and not was_locked):
+                    scene.selection.discard(group)
+            if visibility_changed and not rollback:
+                from core.history import _dirty_group_chunks
+                _dirty_group_chunks(scene)
         else:
             for group, value in rows.items():
                 setattr(group, self.attribute, value)
@@ -540,19 +552,22 @@ class _LiveScene:
         # Called only after the Rust planner scanned all supported placements.
         return uid not in self._mixed_sources
 
+    def _placement_state(self, group):
+        # Keep ownership independent of the two reversible placement flags.
+        # The planner applies the current layer after earlier recipe steps.
+        return (group.owner is None or not self.scene.entity_locked(group.owner),
+                group.hidden, group.locked)
+
     def _editable(self, group):
-        # The top-level planner rejects open edits. Hide-similar is inactive,
-        # section cuts affect annotations, and groups have no face flags.
-        # Pass only object restrictions here. Rust resolves the staged layer.
-        return not group.hidden and not group.locked and (
-            group.owner is None or not self.scene.entity_locked(group))
+        allowed, hidden, locked = self._placement_state(group)
+        return allowed and not hidden and not locked
 
     def group_count(self):
         return len(self.scene.groups)
 
     def layer_candidates(self, start, end):
-        editable = self._editable
-        return [(g.uid, g.layer, editable(g)) for g in self.scene.groups[start:end]]
+        state = self._placement_state
+        return [(g.uid, g.layer, state(g)) for g in self.scene.groups[start:end]]
 
     def candidates(self, start, end, fields):
         """Project the requested fields. Rust owns matching and edit overlays."""
@@ -562,7 +577,7 @@ class _LiveScene:
             pose = _placement(g) if prototype or origin else None
             records.append((g.uid, g.name if name else "", g.layer if layer else None,
                             (g.material or {}).get("mat") if material else None,
-                            self._editable(g) if editable else False,
+                            self._placement_state(g) if editable else (False, False, False),
                             self._prototype_id(g) if prototype and pose is not None else None,
                             pose if origin else None))
         return records
@@ -570,7 +585,7 @@ class _LiveScene:
     def _row(self, group):
         pose = _placement(group)
         return (group.uid, group.name, group.layer, (group.material or {}).get("mat"),
-                self._editable(group), self._prototype_id(group) if pose is not None else None, pose)
+                self._placement_state(group), self._prototype_id(group) if pose is not None else None, pose)
 
     def object(self, uid):
         group = self.index.get(uid)

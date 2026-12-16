@@ -136,6 +136,10 @@ struct Reference {
 struct Group {
     uid: String,
     component: bool,
+    #[serde(default)]
+    hidden: bool,
+    #[serde(default)]
+    locked: bool,
     name: String,
     xform: [f64; 16],
     material: Option<Reference>,
@@ -378,6 +382,8 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
                 rotation_z: orientation.degrees,
                 frame: orientation.frame,
                 mirrored: orientation.mirrored,
+                hidden: group.hidden,
+                locked: group.locked,
                 editable: true,
             },
             mesh,

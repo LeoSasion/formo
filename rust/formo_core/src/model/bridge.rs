@@ -32,17 +32,22 @@ impl ModelJournal {
 /// just the first requested fields, never any mesh or staged changes.
 type Fields = [bool; 6];
 type Pose = ([f64; 3], u16, bool, Option<formo_api::Frame>);
+// Ownership, explicit hidden flag, explicit lock. Do not fold in the
+// current layer: its state can change while this recipe is being planned.
+type PlacementState = (bool, bool, bool);
 type Row = (
     String,
     String,
     Option<String>,
     Option<String>,
-    bool,
+    PlacementState,
     Option<String>,
     Option<Pose>,
 );
 
-fn full_object((id, name, layer, material, editable, prototype_id, pose): Row) -> Object {
+fn full_object(
+    (id, name, layer, material, (editable, hidden, locked), prototype_id, pose): Row,
+) -> Object {
     let (translation, rotation_z, mirrored, frame) = pose
         .map_or((None, 0, false, None), |(p, angle, mirror, frame)| {
             (Some(p), angle, mirror, frame)
@@ -53,6 +58,8 @@ fn full_object((id, name, layer, material, editable, prototype_id, pose): Row) -
         layer,
         material,
         editable,
+        hidden,
+        locked,
         prototype_id,
         translation,
         rotation_z,
@@ -79,13 +86,15 @@ fn visit_rows(
     rows: &[Row],
     visit: &mut impl FnMut(super::batch::Candidate<'_>) -> Result<()>,
 ) -> Result<()> {
-    for (id, name, layer, material, editable, prototype, origin) in rows {
+    for (id, name, layer, material, (editable, hidden, locked), prototype, origin) in rows {
         visit(super::batch::Candidate {
             id,
             name,
             layer: layer.as_deref(),
             material: material.as_deref(),
             editable: *editable,
+            hidden: *hidden,
+            locked: *locked,
             prototype_id: prototype.as_deref(),
             origin: origin.map(|(p, _, _, _)| p),
             orientation: origin
@@ -268,6 +277,8 @@ fn repeated_placement(patch: &Patch) -> Option<&Object> {
             row.mesh.is_none()
                 && item.translation.is_some()
                 && item.material.is_none()
+                && !item.hidden
+                && !item.locked
                 && item.prototype_id == first.prototype_id
                 && item.name == first.name
                 && item.layer == first.layer
@@ -299,6 +310,8 @@ fn only_poses(patch: &Patch) -> bool {
                 && a.name == b.name
                 && a.layer == b.layer
                 && a.prototype_id == b.prototype_id
+                && a.hidden == b.hidden
+                && a.locked == b.locked
                 && a.material == b.material
         })
 }
@@ -444,6 +457,8 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
                     change.repaint,
                     &item.material,
                     item.prototype_id.as_deref(),
+                    item.hidden,
+                    item.locked,
                 )
             }),
         )?;
@@ -580,7 +595,7 @@ impl Host for Live<'_> {
             filter.name.is_some(),
             filter.layer.is_some() || filter.editable.is_some(),
             filter.material.is_some(),
-            filter.editable.is_some(),
+            filter.editable.is_some() || filter.hidden.is_some() || filter.locked.is_some(),
             filter.instances_of.is_some() || filter.bounds.is_some(),
             filter.origin.is_some() || filter.bounds.is_some(),
         ];
@@ -604,7 +619,7 @@ impl Host for Live<'_> {
             let rows: Vec<Row> = if fields == [false, true, false, true, false, false] {
                 // The source editability mask is independent of staged
                 // state. Only ID, layer and intrinsic restrictions cross.
-                let compact: Vec<(String, Option<String>, bool)> = self
+                let compact: Vec<(String, Option<String>, PlacementState)> = self
                     .scene
                     .call_method1("layer_candidates", (start, end))
                     .and_then(|v| v.extract())
@@ -984,7 +999,7 @@ pub(crate) fn model_edit_groups(
     let mut live = Live::new(scene)?;
     let targets = live.select(
         rows.into_iter()
-            .map(|(id, name, layer)| (id, name, layer, None, true, None, None)),
+            .map(|(id, name, layer)| (id, name, layer, None, (true, false, false), None, None)),
     );
     menu(
         live,
@@ -1061,10 +1076,17 @@ fn transform_groups(
     }
     let mut live = Live::new(scene)?;
     live.menu_turn = turn;
-    let targets =
-        live.select(rows.into_iter().map(|(id, layer, owner, pose)| {
-            (id, String::new(), layer, None, true, owner, Some(pose))
-        }));
+    let targets = live.select(rows.into_iter().map(|(id, layer, owner, pose)| {
+        (
+            id,
+            String::new(),
+            layer,
+            None,
+            (true, false, false),
+            owner,
+            Some(pose),
+        )
+    }));
     let steps = vec![Step::EditObjects { targets, edit }];
     match dispatch_menu(live, Action::Apply, steps) {
         Ok(_) => Ok(true),
