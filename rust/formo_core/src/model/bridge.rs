@@ -435,6 +435,24 @@ fn one_flag(patch: &Patch) -> Option<FlagEdit> {
         .then_some(flag)
 }
 
+/// Only the definition and its extension data change. A fork, repaint
+/// or any changed placement field must use the complete edit records.
+fn topology_members(patch: &Patch) -> bool {
+    if patch.edited.len() < 32
+        || patch.definitions.len() != 1
+        || !patch.geometry.is_empty()
+        || !patch.forks.is_empty()
+        || !patch.created.is_empty()
+    {
+        return false;
+    }
+    let (owner, mesh) = patch.definitions.first_key_value().expect("one definition");
+    mesh.history().is_some_and(|trail| !trail.is_empty())
+        && patch.edited.iter().all(|c| {
+            !c.repaint && c.before == c.after && c.after.prototype_id.as_ref() == Some(owner)
+        })
+}
+
 fn only_poses(patch: &Patch) -> bool {
     !patch.edited.is_empty()
         && patch.geometry.is_empty()
@@ -560,6 +578,9 @@ fn live_patch<'py>(
     if let Some((field, value)) = flag.or_else(|| one_flag(patch)) {
         let ids = PyList::new(py, patch.edited.iter().map(|c| &c.after.id))?;
         data.set_item("object_state", (field, value, ids))?;
+    } else if topology_members(patch) {
+        let ids = PyList::new(py, patch.edited.iter().map(|c| &c.after.id))?;
+        data.set_item("topology_members", ids)?;
     } else if only_poses(patch) {
         // At most 40 non-upright frames, even for thousands of placements.
         // The host only reads each matrix to construct an independent pose.

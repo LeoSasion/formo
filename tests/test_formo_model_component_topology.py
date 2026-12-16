@@ -321,3 +321,59 @@ def test_existing_independent_history_can_be_promoted_and_detached(document, tmp
     check(document, separate, "promoted")
     assert separate.read_bytes().count(b'"formo.topology.v1"') == 2
     assert b.mesh is not a.mesh
+
+
+@pytest.mark.parametrize("count,mixed", [(31, False), (32, False), (65, True)])
+def test_large_family_unmodified_fields_mixed_edits_and_late_rollback(document, tmp_path, monkeypatch, count, mixed):
+    doc = document
+    seed = family([WALL])
+    seed += [{"op": "place_instances", "target": {"ref": "wall"},
+              "grid": {"origin": [0, 0, 4000], "counts": [1, 1, count - 3], "spacing": [0, 0, 4000]}}]
+    results(doc, seed)
+    groups = doc.scene.groups
+    assert len(groups) == count
+    old = groups[0].mesh
+    before = [(g.name, g.material, g.layer, g.xform, g.ext) for g in groups]
+    source = tmp_path / "batch-source.fm"
+    igz.save_scene(doc.scene, source)
+    target = {"id": groups[1].uid}
+    handle, _ = graph(doc, target)
+    steps = [change(target, DIAGONAL, handle, definition(count))]
+    if mixed:
+        steps += [{"op": "translate", "target": target, "delta": [0, 0, 3100]},
+                  {"op": "rename", "target": target, "name": "错层"}]
+    revisions = doc.history.state, doc.revision, doc.scene.version
+
+    def original():
+        for g, (name, paint, layer, xform, ext) in zip(groups, before, strict=True):
+            assert g.name == name and g.material is paint and g.layer == layer
+            assert g.xform is xform and g.ext is ext and g.mesh is old
+
+    saw = []
+
+    def stop():
+        saw.append(len({id(g.ext["formo.topology.v1"]) for g in groups}))
+        raise ValueError("stop after publishing the mesh")
+
+    with monkeypatch.context() as m:
+        m.setattr(doc.history, "_rebind_dimensions", stop)
+        fail = apply(doc, steps)
+        assert not fail["events"] and fail["error"]["code"] == "commit"
+    assert saw == [1]
+    assert (doc.history.state, doc.revision, doc.scene.version) == revisions
+    original()
+    reply = apply(doc, steps)
+    assert reply["ok"] and reply["events"][0]["changes"]["updated"] == [g.uid for g in groups]
+    assert len({id(g.mesh) for g in groups}) == 1 and groups[0].mesh is not old
+    assert len({id(g.ext) for g in groups}) == count
+    assert len({id(g.ext["formo.topology.v1"]) for g in groups}) == 1
+    assert groups[1].material is before[1][1] and groups[1].layer == before[1][2]
+    assert (groups[1].xform is before[1][3]) != mixed
+    assert groups[1].name == ("错层" if mixed else before[1][0])
+    edited = tmp_path / "batch-modified.fm"
+    assert native(source, edited, steps)["results"] == as_json(reply["results"])
+    check(doc, edited, "large")
+    assert doc.history.undo()
+    original()
+    assert doc.history.redo()
+    check(doc, edited, "large-redone")

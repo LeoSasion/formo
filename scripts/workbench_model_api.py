@@ -380,6 +380,16 @@ class ModelBatch(Command):
             groups = (index[uid] for uid in ids)
             self.before = {g: getattr(g, self.attribute) for g in groups}
             self.after = dict.fromkeys(self.before, value)
+        elif "topology_members" in patch:
+            # The kernel checked every placement field and sent a single
+            # replacement. Keep mutable extension dictionaries independent.
+            (mesh, tag), = replacements.values()
+            index = view.index
+            for uid in patch["topology_members"]:
+                group = index[uid]
+                self.before[group] = _fields(group)
+                self.after[group] = (group.name, group.xform, group.material, group.layer,
+                                     mesh, group.component, tag.copy(), group.hidden, group.locked)
         elif "poses" in patch:
             self.attribute = "xform"
             for uid, xyz, degrees, reflected, frame in patch["poses"]:
