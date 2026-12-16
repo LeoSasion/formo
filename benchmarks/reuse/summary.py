@@ -410,6 +410,14 @@ def promote(folder, dest):
     print("Promotion, stable placements, staged splits and rollback verified")
 
 
+def events(folder, dest):
+    check_edits(folder / "events-1", dest / "events.tsv", ("read",),
+                {"idle": 0, "latest": 1, "page": 16, "bulk": 1, "all": 20,
+                 "refresh": 1, "list": 5001, "gap": 0},
+                ("idle", "latest", "page", "bulk", "all"), "count")
+    print("Event continuity, plugin pages, gaps and object refreshes verified")
+
+
 PLACEMENT_VERSIONS = ("agents", "publish1", "publish2")
 
 
@@ -675,12 +683,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

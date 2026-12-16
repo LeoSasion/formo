@@ -97,6 +97,24 @@ formo run examples/model/raise-slab.json --open profile.fm --output slab.fm
 
 只读请求可以携带 `base` 检查版本。在工作台一组物体内部编辑时，先退出该上下文再使用顶层接口。批量操作按请求顺序执行，同批内后续查询可以看到尚未提交的变化。客户端只应在成功事件后更新持久对象引用。
 
+### 按版本读取已提交的变更
+
+在同一份打开的文档里，以 `formo stdio`、MCP 或工作台 `/model` 持续读取。首次连接没有游标时，先读当前 `revision`，用它作 `base` 分页取得需要的对象和资源。多页读取遇到 `conflict` 就重新建立同一版本的初始清单。保存最后已处理的版本，后续发下面的请求。
+
+```json
+{
+  "version": 1,
+  "action": "query",
+  "steps": [{"op": "changes_since", "since": "已处理的版本", "limit": 16}]
+}
+```
+
+- `since` 是上次已处理的版本，不解析字符串内容。可选的 `base` 用于锁定本次读取时文档的当前版本。两者用途不同，不能用过期的 `base` 拉取新变更。
+- 这一步单独查询。每页 1 至 64 个完整事务，默认 16 个。`results[0].items` 按提交顺序列出 `apply`、`undo` 和 `redo` 的原始事件，每个事件携带自己的 `revision` 和 `changes`。读取不会产生新事件，回复最外层的 `events` 为空。`preview`、`validate` 和失败的写入不会进入记录。
+- 更新本地 ID 和资源清单时按事件先后顺序处理。用 `next` 继续取下一页，`more` 为真时还有后续页。回复外层 `revision` 是当前版本，翻页中途不要把它当作已处理的游标。无变化时 `items` 为空，`next` 保持原值。
+- 事件提供变更 ID 和图层、材质等资源的增减，不携带模型副本。要读取最新对象属性，可在读到末页后使用该版本作为 `base` 调用 `get`。遇到版本冲突时，保留已处理的 ID，继续获取新变更再读取。
+- 窗口只保留最近 64 个事务，最多 16,384 条对象及资源引用，超出时整笔淘汰。更换文件、重新打开、游标过期或旧工作台操作跳过统一事件时，返回 `resync_required`，此时重新读当前清单。记录不会写入 FM 文件，不改变撤销栈。一条一条启动 `formo run` 会开启不同会话。
+
 ## 命令边界
 
 | 步骤 | 输入和结果 |
@@ -115,6 +133,7 @@ formo run examples/model/raise-slab.json --open profile.fm --output slab.fm
 | `define_layer`、`activate_layer` | 提供 `name`，分别创建可见且未锁定的层，或把已有层设为后续创建的目标。两项写入均需资源写权限。不会改变已有对象的分层 |
 | `assign_layer` | 提供 `target` 和已有的 `layer` 名称，只给这一次摆放分层。共享原型、其他实例与面上的标记保持原样 |
 | `list`、`get`、`materials`、`layers` | 分页读顶层对象、材质或图层，或按 ID 读单个对象。分页参数 `offset`、`limit` 默认 0、50，每页 1 至 100 行，全批累计请求最多 1024 行 |
+| `changes_since` | [按已处理的版本获取后续事件](#按版本读取已提交的变更)。仅在持续会话中使用，分页、失败和过期规则见上文 |
 | `find_objects` | [按条件查找](../examples/model/check-wall.json)。`filter` 至少一个精确条件，`name`、`layer`、`material`、`editable`、`instances_of` 中指定的条件须同时满足。共享分页预算，每批扫描上限 65,536 条顶层对象记录。指定 `as` 要求 `offset` 为 0，所有页面中恰好一项匹配。无匹配返回 `not_found`，重名返回 `ambiguous` 并整批回滚。去掉 `as` 可分页取得候选 ID |
 | `measure`、`inspect` | 量测返回顶点、边、面数量及世界坐标包围盒。检查返回边界、孤边、非流形、退化、壳数量、绕向和面积。单一闭合正向实体才给体积。允许报告开放几何，不自动修补 |
 | `select_faces` | 通过 `by` 指定方向或极值，如 `top`、`sides`、`max_x`。返回中心、法线、面积、孔数。命中孔洞面的部分三角形会拒绝。结果用于本次定位，面序号未承诺跨拆面、合面持久 |

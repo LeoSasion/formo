@@ -353,3 +353,16 @@ python -B benchmarks/reuse/placement_capacity.py "$lab/probe-column.fm" > "$c/ap
 - 原生探针只测后两版，逐阶段独立取 9 次。`command` 直接计时从解析请求到返回 JSON 字节，包含 Rust 事务。使用中文示例的名称和图层。预先建原型、JSON 输入构造、保存校验和每件 ID、图层、坐标检查不计入。
 - 五入口按 `agents`、`publish1`、`replay-publish1`、`replay-agents`、`publish2`、`replay-publish2` 顺序运行。每个标签 29 组，心跳仅发生在计时外。复测使用上一版相符的 `scripts/workbench_model_api.py`。第一次比较发现 HTTP 波动后增加对称复测，三版同为 18 次，以对应场景最快有效整次为准。主指标为 `live.grid`。桌面 HTTP 和绑定 MCP 共用同一次服务端启动，前一个入口已撤回所有编辑才切换。
 - [插件容量](placement_capacity.py)只需在正式版运行一次。使用上述 3 个版本的输出和这一份容量记录即可执行 `python -B benchmarks/reuse/summary.py $out --only index placements optimization`。两份早期燃料诊断是开发阶段的原始试验记录，不参与发布判定。
+
+## 按版本读取变更
+
+用 `9d1f05c1` 的内核、Python 适配器、CLI 和两个 WASM 文件，按[多插件会话](#多插件会话)配置。驱动取自当前目录，使用新文档。原生宿主、工作台内部和工作台服务依次运行。先前的单样本试跑位于 [excluded](../results/reuse/events-1/excluded/)。
+
+```powershell
+New-Item -ItemType Directory -Force -Path "$out/events-1" | Out-Null
+$env:FORMO_AUDIT_RUNS = '9'
+python -B benchmarks/reuse/events.py > "$out/events-1/read.jsonl"
+python -B benchmarks/reuse/summary.py $out --only index events
+```
+
+`idle`、`latest`、`page`、`bulk`、`all` 分别读取零笔、最后一笔、从第三笔起的 16 笔、含 5,000 件的单笔、全部 20 笔。每次与原事务的事件核对，两个 MCP 入口另在 WASM 命令下复核。`refresh` 一次计时覆盖末笔变化和按 ID 读取对象的两个请求。`list` 一次计时覆盖 51 个分页请求，`gap` 核对另一文档的游标。`samples` 中保存原始值，`count` 按场景表示事件数或对象数。
