@@ -71,7 +71,7 @@ pub(super) const SCHEMA_SUFFIX: &str = ":schema";
 pub(super) fn count(records: &Records) -> usize {
     records
         .keys()
-        .filter(|key| !key.ends_with(SCHEMA_SUFFIX))
+        .filter(|key| key.starts_with(PREFIX) && !key.ends_with(SCHEMA_SUFFIX))
         .count()
 }
 
@@ -104,20 +104,23 @@ pub(super) fn check_link_counts(schema: &RecordSchema) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn supported(records: &Records) -> bool {
+pub(super) fn supported(records: &Records, workbench: bool) -> bool {
     count(records) <= MAX_DOCUMENT_DATA_PLUGINS
         && records.iter().all(|(key, value)| {
+            let Some(name) = key.strip_prefix(PREFIX) else {
+                // A pre-SDK workbench may have its own private fields. Only
+                // retain inert portable JSON, under the whole document limit.
+                // Its bytes never enter the public lookup or write namespace.
+                return workbench && portable(value, 0);
+            };
             size(value).is_ok()
-                && key.strip_prefix(PREFIX).is_some_and(|name| {
-                    if let Some(owner) = name.strip_suffix(super::resources::SUFFIX) {
-                        super::resources::supported(owner, value)
-                    } else if let Some(owner) = name.strip_suffix(SCHEMA_SUFFIX) {
-                        valid_plugin_name(owner)
-                            && records.contains_key(&format!("{PREFIX}{owner}"))
-                    } else {
-                        valid_plugin_name(name)
-                    }
-                })
+                && if let Some(owner) = name.strip_suffix(super::resources::SUFFIX) {
+                    super::resources::supported(owner, value)
+                } else if let Some(owner) = name.strip_suffix(SCHEMA_SUFFIX) {
+                    valid_plugin_name(owner) && records.contains_key(&format!("{PREFIX}{owner}"))
+                } else {
+                    valid_plugin_name(name)
+                }
         })
 }
 

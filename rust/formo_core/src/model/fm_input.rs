@@ -526,7 +526,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         None
     };
     if !identity(&scene.ifc_namespace, false)
-        || !super::data::supported(&scene.plugin_data)
+        || !super::data::supported(&scene.plugin_data, workbench.is_some())
         || scene
             .protos
             .iter()

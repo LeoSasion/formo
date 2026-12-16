@@ -2434,7 +2434,40 @@ fn workbench_reads_reject_partial_proofs_duplicate_keys_and_changed_geometry() {
     reject(|v| v["scene"]["protos"][0]["faces"][0]["holes"] = json!([]));
     reject(|v| v["scene"]["protos"][0]["faces"][0]["material"] = json!({"mat":"砂岩"}));
     reject(|v| v["scene"]["groups"][0]["material"]["color"][2] = json!(0.1));
-    reject(|v| v["scene"]["plugin_data"]["private"] = json!([{"s":"test"}]));
+    reject(|v| {
+        v["scene"]["plugin_data"]["formo.plugin.v1/private:unknown"] = json!([{"s":"test"}])
+    });
+    reject(|v| v["scene"]["plugin_data"]["private"] = json!([9007199254740992_i64]));
+    let mut legacy = base;
+    legacy["scene"]["plugin_data"]["private"] = json!([{"s":"test","p":false,"n":null}]);
+    let mut doc = Document::from_fm(&serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
+    let before: Value = serde_json::from_slice(&doc.export_fm()).unwrap();
+    assert_eq!(
+        before["scene"]["plugin_data"],
+        legacy["scene"]["plugin_data"]
+    );
+    let read = run(
+        &mut doc,
+        "query",
+        json!([{"op":"get_document_data","plugin":"private"}]),
+    );
+    assert!(read.ok);
+    assert_eq!(json!(read.results[0])["value"], Value::Null);
+    assert!(
+        run(
+            &mut doc,
+            "apply",
+            json!([{"op":"set_document_data","plugin":"private","value":42}])
+        )
+        .ok
+    );
+    let after = Document::from_fm(&doc.export_fm()).unwrap();
+    let saved: Value = serde_json::from_slice(&after.export_fm()).unwrap();
+    assert_eq!(
+        saved["scene"]["plugin_data"]["private"],
+        legacy["scene"]["plugin_data"]["private"]
+    );
+    assert_eq!(saved["scene"]["plugin_data"]["formo.plugin.v1/private"], 42);
 }
 
 #[test]

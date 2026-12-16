@@ -300,3 +300,40 @@ def test_recovery_after_interruption_restores_only_a_completed_snapshot(tmp_path
         assert ("schema" in row) == (path == latest)
         assert resources["total"] == int(path == latest)
         assert groups["total"] == 1 + int(path == latest)
+
+
+@pytest.mark.parametrize("n", [8, 2 * 1024 * 1024 + 1])
+def test_old_private_fields_survive_native_edits_but_remain_outside_the_sdk(document, tmp_path, n):
+    cli, _ = binaries()
+    uid, = apply(document, SEED)["events"][0]["changes"]["created"]
+    private = {PLUGIN: {"edges": [[1.25, True, None]], "_njb": 3, "caption": "楼板"},
+               "formo.plugin.v3/future": ["v3", {"match": False}],
+               "legacy:resources": {"unknown": "R" * n}}
+    document.scene.plugin_data.update(copy.deepcopy(private))
+    path = tmp_path / "legacy.fm"
+    edited = tmp_path / "edited.fm"
+    igz.save_scene(document.scene, path)
+    before = path.read_bytes()
+    check = execute_cli([cli, "run", "--open", path, "--plugin", guest(),
+                         "--command", "formo.levels.read"], READ)
+    assert check["results"][0] == {"kind": "document_data", "plugin": PLUGIN, "value": None}
+    edits = [{"op": "rename", "target": {"id": uid}, "name": "新楼板"},
+             *[put(i, f"other{i}") for i in range(31)],
+             schema(schedule(uid), None, 1, objects=[{"id": uid}])]
+    result = execute_cli([cli, "run", "--open", path, "--output", edited], recipe("apply", edits))
+    assert len(result["events"][0]["changes"]["document_data"]) == 32
+    assert before == path.read_bytes()
+    body = json.loads(edited.read_bytes())["scene"]["plugin_data"]
+    assert {k: body[k] for k in private} == private
+    assert body[KEY] == schedule(uid) and body[KEY + ":schema"] == header(1, uid)
+    snapshot = Document(edited)
+    try:
+        assert snapshot.scene.groups[0].uid == uid and snapshot.scene.groups[0].name == "新楼板"
+        assert snapshot.scene.plugin_data == body
+        assert apply(snapshot, [put("overflow", "extra")])["error"]["code"] == "limit"
+        assert apply(snapshot, [GET], action="query")["results"][0]["value"] == schedule(uid)
+    finally:
+        snapshot.close()
+    with connect("--open", edited, "--plugin", guest()) as call:
+        assert call(UPGRADE, READ)["plugin"]["data"]["from"] == 1
+        assert call(body=recipe("query", [GET]))["results"][0]["value"] == schedule(uid)
