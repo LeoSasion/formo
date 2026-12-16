@@ -62,6 +62,24 @@ pub(super) fn uniform_series(rows: &[Creation]) -> Option<&formo_api::Object> {
         .then_some(first)
 }
 
+/// Borrow the checked positions directly instead of building another
+/// list of IDs and coordinates for each floor.
+struct LocalPlacements<'a>(&'a [Creation]);
+
+impl serde::Serialize for LocalPlacements<'_> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().map(|c| {
+            (
+                &c.object.id,
+                c.object.translation.expect("checked placement"),
+            )
+        }))
+    }
+}
+
 // This internal patch goes to the existing live group constructor only.
 // FM and the public API have independent, unchanged representations.
 impl serde::Serialize for Container {
@@ -72,16 +90,7 @@ impl serde::Serialize for Container {
         use serde::ser::SerializeMap;
         let mut result = serializer.serialize_map(Some(1))?;
         if let Some(first) = uniform_series(&self.children).filter(|_| self.children.len() >= 8) {
-            let positions: Vec<_> = self
-                .children
-                .iter()
-                .map(|c| {
-                    (
-                        &c.object.id,
-                        c.object.translation.expect("checked placement"),
-                    )
-                })
-                .collect();
+            let positions = LocalPlacements(&self.children);
             result.serialize_entry(
                 "placements",
                 &(
