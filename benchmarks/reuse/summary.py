@@ -434,6 +434,45 @@ def bounds(folder, dest):
     print("Closed bounds with rotated prototypes, paged floors and edit overlays verified")
 
 
+OPEN_VERSIONS = ("checked", "borrowed")
+
+
+def workbench_open(folder, dest):
+    path = folder / "workbench-open-1"
+    if not path.exists():
+        return
+    fixtures = {row["fixture"]: row for row in jsonl(path / "fixtures.jsonl")}
+    counts = {"wall": 1, "courtyard": 1, "shared-columns": 3, "cylinder": 1,
+              "column-grid": 5001, "column-grid-plain": 5001}
+    assert fixtures.keys() == counts.keys()
+    table = []
+    for version in OPEN_VERSIONS:
+        data = read(path / (version + ".jsonl"))
+        assert len(data) == len(fixtures) * 4
+        for name, proof in fixtures.items():
+            assert proof["verified"] and proof["previous"] == "unsupported_document" and proof["exit"]
+            times = []
+            for stage in ("open", "file_query", "cli", "live"):
+                series = data[f"{name}.{stage}"]
+                assert series["file_sha256"] == proof["sha256"]
+                assert series["reference_sha256"] == proof["encoded"]
+                ns, _, valid = fastest(series)
+                assert series["calls"] == 1 and valid == 9
+                times.append(ns)
+            query = data[name + ".file_query"]["values"]
+            pure = data[name + ".open"]["values"]
+            assert pure["exact_reference"] and pure["bytes"] == proof["bytes"]
+            assert {key: query[key] for key in pure} == pure
+            cli = data[name + ".cli"]["values"]
+            assert cli == data[name + ".live"]["values"]
+            assert cli["objects"] == query["objects"] == counts[name] and cli["materials"] == query["materials"]
+            assert cli["first"] == f"{2:032x}"
+            table.append([version, name, proof["bytes"], pure["encoded"], counts[name], *times])
+    tsv(dest / "workbench-open.tsv", "version file bytes checked_bytes placements open_ns "
+        "file_query_ns cli_ns live_ns", table)
+    print("Verified workbench files", len(table))
+
+
 MIRRORS_VERSIONS = ("whole", "transforms")
 
 
@@ -621,6 +660,7 @@ def optimization(folder, dest):
             "edits-rows": "accepted_stop",
             "bounds-pose": "accepted",
             "bounds-tags": "accepted_stop",
+            "open-borrowed": "accepted_stop",
             "mirror-transforms": "accepted_stop",
             "records-owned": "accepted",
             "records-snapshot": "accepted_stop",
@@ -790,6 +830,7 @@ def optimization(folder, dest):
         ("origins-1", "origin-", ORIGIN_VERSIONS, "live.shift"),
         ("edits-1", "edits-", EDIT_VERSIONS, "live.all"),
         ("bounds-1", "bounds-", BOUNDS_VERSIONS, "live.shift"),
+        ("workbench-open-1", "open-", OPEN_VERSIONS, "column-grid.file_query"),
         ("mirror-1", "mirror-", MIRRORS_VERSIONS, "live.all"),
         ("document-data-1", "records-", DATA_VERSIONS, "live.large"),
     ]:
@@ -818,12 +859,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "records"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "records"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, records):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, records):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

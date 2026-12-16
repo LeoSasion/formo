@@ -496,3 +496,23 @@ python -B benchmarks/reuse/mirror.py > "$out/mirror-1/$label.jsonl"
 # 备齐两版后
 python -B benchmarks/reuse/summary.py $out --only index mirrors optimization
 ```
+
+## 原生打开工作台文件
+
+用 `8eb3a704` 和 `3974f8ef` 的 release 构建，分别保留 `formo` 和 `examples/measure_open`。对照旧版可用 `688e8abd` 的 CLI。三者共用同一份工作台输入。Python 宿主和对应扩展固定在首个能正确读取工作台文件的版本。新建独立输出目录，保留全部记录。
+
+```powershell
+cargo build --release --locked --manifest-path rust/Cargo.toml -p formo --bins --example measure_open
+# $previous 是仅支持规范快照的旧版 CLI。$checked 和 $borrowed 指向各自的 release 目录。
+$env:FORMO_AUDIT_RUNS = '9'
+$env:RAYON_NUM_THREADS = '1'
+$cases = "$lab/checked-inputs"
+$folder = "$out/workbench-open-1"
+New-Item -ItemType Directory -Force -Path $folder | Out-Null
+python -B benchmarks/reuse/workbench_files.py $cases "$checked/formo.exe" "$checked/examples/measure_open.exe" --prepare --previous $previous > "$folder/fixtures.jsonl"
+python -B benchmarks/reuse/workbench_files.py $cases "$checked/formo.exe" "$checked/examples/measure_open.exe" > "$folder/checked.jsonl"
+python -B benchmarks/reuse/workbench_files.py $cases "$borrowed/formo.exe" "$borrowed/examples/measure_open.exe" > "$folder/borrowed.jsonl"
+python -B benchmarks/reuse/summary.py $out --only index workbench_open optimization
+```
+
+主指标是自动格式 5,001 件阵列的 `column-grid.file_query`。每次对比输入和参考文件 SHA-256、重建后完整编码、查询数量、首个 ID 和材质数。内存打开、含读盘的查询、CLI 端到端、工作台会话打开单计。[业务测试](../../tests/test_formo_model_files.py)另查非默认单位、插件字段、镜像、失败回滚、真实 WASM、MCP 和撤销重做。
