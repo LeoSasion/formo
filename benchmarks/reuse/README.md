@@ -658,3 +658,9 @@ python -B "$env:LAB/units/outlinecycles_shadow_test.py"
 在 `b8d16aa0` 运行 `python -B benchmarks/reuse/group_menu.py prior --rotate`，在 `0a9a3a81` 和[另一种矩阵传输试验](../results/reuse/rotate-menu-1/columns.patch)分别运行 `python -B benchmarks/reuse/group_menu.py shared --rotate --events` 和 `python -B benchmarks/reuse/group_menu.py columns --rotate --events`。保留原始输出至 `rotate-menu-1` 下对应标签的 JSONL 文件。使用对应 release 扩展，设置项目根为 PYTHONPATH、`QT_QPA_PLATFORM=offscreen`、`FORMO_AUDIT_RUNS=9` 和 `RAYON_NUM_THREADS=1`。
 
 一致性检查另跑 `python -B benchmarks/reuse/check_turns.py`，为后两版各保存一份 `check-<标签>.jsonl`。不计时，固定种子 4061145，逐个检查旋转、逆向和重放矩阵，保持共享网格及对象身份。首版未提供对应修订事件，只对两版同等事件能力的 `array.rotate` 使用停止规则。
+
+## 自由边和轴网
+
+使用 `db525a95`（checked）、`c298d198`（ordered）、`dc08222c`（compact）的配套 release CLI、扩展、示例插件和[测量脚本](linework.py)。设置 `FORMO_CLI`、`FORMO_WALL_WASM`、`FORMO_LEVELS_WASM`、`QT_QPA_PLATFORM=offscreen`、`RAYON_NUM_THREADS=1` 和 `FORMO_AUDIT_RUNS=9`。每版独占客户端运行 `python -B benchmarks/reuse/linework.py`，把标准输出保存到 `linework-1/<版本>.jsonl`。三份齐备后执行 `python -B benchmarks/reuse/summary.py <目录> --only linework`。
+
+工作台 `live.grid` 为主指标，包含提交和一次量测。沿两轴各布置 128 个间距 3 m 的站点，形成 508 个顶点和 256 条边。比较五个直接入口与两条真实 WASM 链路。另测单条斜线、4,095 段空间折线、创建盒子后遇到反向重复边的整批回滚。每组 1 次预热，再测 9 次。计时外检查已提交网格、孤边数、版本及原 ID 的撤销、重做和再次撤销。摘要只归一化新分配的对象 ID。

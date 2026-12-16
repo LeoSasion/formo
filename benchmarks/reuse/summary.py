@@ -573,6 +573,16 @@ def clearances(folder, dest):
     print("Batched gap checks, ordered pages, scalar geometry, budgets and read-only guests verified")
 
 
+LINEWORK_VERSIONS = ("checked", "ordered", "compact")
+
+
+def linework(folder, dest):
+    check_edits(folder / "linework-1", dest / "linework.tsv", LINEWORK_VERSIONS,
+                {"single": 1, "grid": 256, "dense": 4095, "abort": 0},
+                ("grid",), "edges")
+    print("Ordered free edges, station grids, history and rollback verified")
+
+
 DATA_VERSIONS = ("json", "owned", "snapshot")
 
 
@@ -812,6 +822,8 @@ def optimization(folder, dest):
             "gap-repeated": "accepted",
             "gap-rows": "accepted",
             "gap-cost": "accepted_stop",
+            "wire-ordered": "accepted",
+            "wire-compact": "accepted_stop",
             "records-owned": "accepted",
             "records-snapshot": "accepted_stop",
             "menu-layer-resources": "accepted",
@@ -993,6 +1005,7 @@ def optimization(folder, dest):
         ("rotate-menu-1", "rotate-menu-", ("shared", "columns"), "array.rotate"),
         ("previews-1", "preview-", PREVIEWS_VERSIONS, "live.iso"),
         ("clearances-1", "gap-", CLEARANCES_VERSIONS, "live.grid"),
+        ("linework-1", "wire-", LINEWORK_VERSIONS, "live.grid"),
         ("document-data-1", "records-", DATA_VERSIONS, "live.large"),
     ]:
         if not (path := folder / sub).exists():
@@ -1023,12 +1036,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "previews", "records", "clearances", "contours"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "previews", "records", "clearances", "linework", "contours"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, previews, records, clearances, contours):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, previews, records, clearances, linework, contours):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

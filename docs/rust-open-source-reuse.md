@@ -32,6 +32,8 @@
 | 曲面重建和 STEP | [neoscad/meshbrep](https://github.com/neoscad/meshbrep) 0.4.0 [`27cfbf86`](https://github.com/neoscad/meshbrep/tree/27cfbf86d9b1b862ec5ca0f88438f7bbd2e06208) | MIT 或 Apache-2.0 | [上游](https://github.com/neoscad/meshbrep/blob/27cfbf86d9b1b862ec5ca0f88438f7bbd2e06208/src/lib.rs) · [FORMO](../rust/formo_core/src/solid_mesh.rs) | 已接入。Rust 加 libm。用 [STEP 适配](../rust/formo_core/src/model/step.rs) 交付平面和可核实的解析圆柱。保留分割边，拒绝猜测。OCCT 仅作外部回读 |
 | DWG 与 DXF | [hakanaktt/acadrust](https://github.com/hakanaktt/acadrust) 0.6.9 [`c8a735f9`](https://github.com/hakanaktt/acadrust/tree/c8a735f96c6e27c13cb0a7860d3364f8298fa100) | MPL-2.0，含 ACadSharp 的 MIT 通知 | [上游](https://github.com/hakanaktt/acadrust/blob/c8a735f96c6e27c13cb0a7860d3364f8298fa100/src/io/dwg) · [FORMO](../formats/dwg_bridge.py) | 已实测。Rust 读写。未知对象与回读差异阻止替换。后续可评估诊断入口，保留 LibreDWG、ezdxf 与现有几何映射，复核 ACadSharp 通知 |
 
+[自由边与三维折线](formo-api.md#自由边与三维折线)已接入。复用 FORMO 的 [WireMesh](../rust/formo_core/src/model/geometry.rs)、[焊点网格](../rust/formo_core/src/weld_cell.rs)和 FM 端点编码。轮廓与线组共用存储精度检查。Sculta 的面投影不能单独表达孤边及其顺序，故将索引保留在原网格，检查时直接提供孤边数。无需引入第二份场景或按交点重建拓扑。见[构造与验证](../rust/formo_core/src/model/linework.rs)和[跨入口对照](../benchmarks/results/reuse/README.md#自由边和轴网)。
+
 ## 共同的验收边界
 
 - 自由几何允许孤边、开口、非流形及用户分割线。封闭实体另查方向、孔洞、体积、薄体、大坐标和共面。BIM 构件另查宿主、楼层、分类和交付数据。

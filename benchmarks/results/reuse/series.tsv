@@ -1670,6 +1670,72 @@ lift-1/plans	plans	one.draw	1	9	9	1237500	106254336	112291840	-
 lift-1/plans	plans	many.apply	1	9	5	1925800	106299392	112291840	-
 lift-1/plans	plans	many.editable	1	9	5	3825800	106299392	112291840	-
 lift-1/plans	plans	many.draw	1	9	3	19754500	109445120	112291840	-
+linework-1/checked		stdio.single	1	9	8	228200	100888576	100892672	-
+linework-1/checked		stdio.grid	1	9	7	567900	100929536	100933632	-
+linework-1/checked		stdio.dense	1	9	7	1875600	101699584	101703680	-
+linework-1/checked		stdio.abort	1	9	8	178800	101691392	101703680	-
+linework-1/checked		mcp.single	1	9	7	215200	101687296	101785600	-
+linework-1/checked		mcp.grid	1	9	9	642000	101687296	101785600	-
+linework-1/checked		mcp.plugin-grid	1	9	8	1381400	101687296	101785600	-
+linework-1/checked		mcp.dense	1	9	8	2785300	101695488	101785600	-
+linework-1/checked		mcp.abort	1	9	1	231100	101695488	101785600	-
+linework-1/checked		live.single	1	9	8	261100	102850560	102854656	-
+linework-1/checked		live.grid	1	9	4	626700	103333888	103337984	-
+linework-1/checked		live.dense	1	9	4	1775300	104767488	104771584	-
+linework-1/checked		live.abort	1	9	6	119400	104845312	104849408	-
+linework-1/checked		http.single	1	9	7	10761400	106573824	106672128	-
+linework-1/checked		http.grid	1	9	1	10840000	106573824	106672128	-
+linework-1/checked		http.dense	1	9	8	12503000	106835968	106840064	-
+linework-1/checked		http.abort	1	9	4	11246400	106835968	106840064	-
+linework-1/checked		bound.single	1	9	9	1197800	106835968	106930176	-
+linework-1/checked		bound.grid	1	9	4	2204800	106835968	106930176	-
+linework-1/checked		bound.plugin-grid	1	9	2	3085800	106835968	106930176	-
+linework-1/checked		bound.dense	1	9	1	7339700	106852352	106930176	-
+linework-1/checked		bound.abort	1	9	9	912500	106852352	106930176	-
+linework-1/compact		stdio.single	1	9	9	221100	101019648	101023744	-
+linework-1/compact		stdio.grid	1	9	6	532300	101060608	101064704	-
+linework-1/compact		stdio.dense	1	9	9	1631800	101830656	101834752	-
+linework-1/compact		stdio.abort	1	9	9	152100	101830656	101834752	-
+linework-1/compact		mcp.single	1	9	3	234400	101830656	101924864	-
+linework-1/compact		mcp.grid	1	9	3	647900	101830656	101924864	-
+linework-1/compact		mcp.plugin-grid	1	9	2	1241300	101830656	101924864	-
+linework-1/compact		mcp.dense	1	9	3	2437100	101842944	101924864	-
+linework-1/compact		mcp.abort	1	9	9	186500	101842944	101924864	-
+linework-1/compact		live.single	1	9	6	210600	103002112	103006208	-
+linework-1/compact		live.grid	1	9	5	512400	103112704	103116800	-
+linework-1/compact		live.dense	1	9	1	1403100	104452096	104456192	-
+linework-1/compact		live.abort	1	9	1	98500	104521728	104525824	-
+linework-1/compact		http.single	1	9	1	1244900	106344448	106348544	-
+linework-1/compact		http.grid	1	9	1	16218800	106344448	106348544	-
+linework-1/compact		http.dense	1	9	9	11978700	106606592	106610688	-
+linework-1/compact		http.abort	1	9	2	12578300	106606592	106610688	-
+linework-1/compact		bound.single	1	9	4	1325200	106606592	106700800	-
+linework-1/compact		bound.grid	1	9	9	2364800	106708992	106713088	-
+linework-1/compact		bound.plugin-grid	1	9	1	3179800	106708992	106713088	-
+linework-1/compact		bound.dense	1	9	3	7304100	107069440	107073536	-
+linework-1/compact		bound.abort	1	9	6	1059600	107073536	107077632	-
+linework-1/ordered		stdio.single	1	9	3	200600	100827136	100835328	-
+linework-1/ordered		stdio.grid	1	9	9	481700	100868096	100872192	-
+linework-1/ordered		stdio.dense	1	9	7	1768900	101593088	101597184	-
+linework-1/ordered		stdio.abort	1	9	6	172400	101593088	101597184	-
+linework-1/ordered		mcp.single	1	9	2	239600	101593088	101687296	-
+linework-1/ordered		mcp.grid	1	9	2	623000	101593088	101687296	-
+linework-1/ordered		mcp.plugin-grid	1	9	5	1320200	101593088	101687296	-
+linework-1/ordered		mcp.dense	1	9	2	2536000	101613568	101687296	-
+linework-1/ordered		mcp.abort	1	9	5	208400	101613568	101687296	-
+linework-1/ordered		live.single	1	9	9	229600	102731776	102735872	-
+linework-1/ordered		live.grid	1	9	2	527800	102879232	102883328	-
+linework-1/ordered		live.dense	1	9	9	1412200	104464384	104468480	-
+linework-1/ordered		live.abort	1	9	4	102300	104534016	104538112	-
+linework-1/ordered		http.single	1	9	6	11839100	106360832	106364928	-
+linework-1/ordered		http.grid	1	9	7	15142700	106360832	106364928	-
+linework-1/ordered		http.dense	1	9	1	2592800	106622976	106627072	-
+linework-1/ordered		http.abort	1	9	6	1044800	106622976	106627072	-
+linework-1/ordered		bound.single	1	9	8	1128000	106635264	106717184	-
+linework-1/ordered		bound.grid	1	9	9	2106000	106635264	106717184	-
+linework-1/ordered		bound.plugin-grid	1	9	8	2768400	106635264	106717184	-
+linework-1/ordered		bound.dense	1	9	5	7027600	106786816	106790912	-
+linework-1/ordered		bound.abort	1	9	8	1087000	106786816	106790912	-
 live0	live0	cylinder768.apply	1	9	9	13309600	109731840	109740032	-
 live0	live0	cylinder768.draw	1	9	9	34973600	116301824	119009280	-
 live0	live0	cylinder768.editable	1	9	8	13182200	112275456	119009280	-

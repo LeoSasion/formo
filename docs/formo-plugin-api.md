@@ -164,6 +164,14 @@ $plan | ConvertTo-Json -Depth 8 -Compress | & $cli @flags --output levels.fm
 
 预览不落盘。提交事件包含两个新 ID 和一个 `document_data` 名称。只读命令 `formo.levels.read` 将表返回给调用者，源楼板和两层摆放共享同一份网格。没有记录时返回空值。多插件加载时再增加一个 `--plugin $levels`。
 
+### 绘制楼层轴线
+
+`formo.levels.grid_lines` 接受以毫米表示的 `x_mm` 和 `y_mm`。每个方向给出 2 至 512 个严格递增的局部轴线位置。可选 `name` 和 `origin_mm`。插件只需模型读写权限，将整组轴线交给 [`linework`](formo-api.md#自由边与三维折线) 后量测。四个角共用端点，中间交叉处不拆线。返回一个可编辑组和一次量测，整个轴网可单步撤销。示例有 7 条边、10 个顶点。预览时将 `action` 改成 `preview` 并省略输出路径。
+
+```powershell
+& $cli run examples/model/grid-lines.json --plugin $levels --command formo.levels.grid_lines --output axes.fm
+```
+
 ### 锁定已审核的楼层
 
 `formo.levels.lock_layers` 读取 1 至 64 个图层名，逐个提交给同一份 [Rust 图层事务](formo-api.md#保护图层和批量复核)。插件请求模型读写及资源写权限。它不设置可见性，不解锁，不读取或修改楼层表。最后返回前 64 个图层和总数，另可用 `layers` 翻页。任一图层缺失时没有部分修改。
