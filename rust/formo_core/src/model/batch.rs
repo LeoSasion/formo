@@ -64,6 +64,12 @@ pub(super) fn check_count(count: usize, budget: usize) -> Result<usize> {
     Ok(count)
 }
 
+#[derive(Clone, Copy)]
+enum Slot {
+    Creation(usize),
+    Edit(usize),
+}
+
 /// Only touched records live in the overlay. Creation order is preserved
 /// through pagination, file export, rollback and history replay.
 pub(super) struct Batch<'a, H> {
@@ -72,6 +78,7 @@ pub(super) struct Batch<'a, H> {
     dry_run: bool,
     aliases: HashMap<String, String>,
     patch: Patch,
+    slots: Option<HashMap<String, Slot>>,
     measurements: HashMap<String, Measurement>,
     page_budget: usize,
     scan_budget: usize,
@@ -134,6 +141,7 @@ impl<'a, H: Host> Batch<'a, H> {
             dry_run,
             aliases: HashMap::new(),
             patch: Patch::default(),
+            slots: None,
             measurements: HashMap::new(),
             page_budget: 1024,
             scan_budget: 65536,
@@ -162,11 +170,58 @@ impl<'a, H: Host> Batch<'a, H> {
         }
     }
 
+    /// Retain only touched IDs and vector positions. Both vectors are
+    /// append-only while a recipe is being planned.
+    fn index_batch(&mut self, count: usize) {
+        if count < 32 || self.slots.is_some() {
+            return;
+        }
+        let mut slots =
+            HashMap::with_capacity(self.patch.created.len() + self.patch.edited.len() + count);
+        for (idx, row) in self.patch.created.iter().enumerate() {
+            slots.insert(row.object.id.clone(), Slot::Creation(idx));
+        }
+        for (idx, row) in self.patch.edited.iter().enumerate() {
+            slots.insert(row.after.id.clone(), Slot::Edit(idx));
+        }
+        self.slots = Some(slots);
+    }
+
+    fn slot(&self, id: &str) -> Option<Slot> {
+        if let Some(slots) = &self.slots {
+            return slots.get(id).copied();
+        }
+        self.patch
+            .created
+            .iter()
+            .position(|c| c.object.id == id)
+            .map(Slot::Creation)
+            .or_else(|| {
+                self.patch
+                    .edited
+                    .iter()
+                    .position(|e| e.after.id == id)
+                    .map(Slot::Edit)
+            })
+    }
+
     fn creation(&self, id: &str) -> Option<&Creation> {
+        if let Some(slots) = &self.slots {
+            return match slots.get(id) {
+                Some(Slot::Creation(i)) => Some(&self.patch.created[*i]),
+                _ => None,
+            };
+        }
         self.patch.created.iter().find(|c| c.object.id == id)
     }
 
     fn edited(&self, id: &str) -> Option<&Object> {
+        if let Some(slots) = &self.slots {
+            return match slots.get(id) {
+                Some(Slot::Edit(i)) => Some(&self.patch.edited[*i].after),
+                _ => None,
+            };
+        }
         self.patch
             .edited
             .iter()
@@ -179,11 +234,10 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     fn by_id(&self, id: &str) -> Result<Object> {
-        if let Some(record) = self.creation(id) {
-            return Ok(record.object.clone());
-        }
-        if let Some(object) = self.edited(id) {
-            return Ok(object.clone());
+        match self.slot(id) {
+            Some(Slot::Creation(i)) => return Ok(self.patch.created[i].object.clone()),
+            Some(Slot::Edit(i)) => return Ok(self.patch.edited[i].after.clone()),
+            None => {}
         }
         let mut record = self
             .host
@@ -210,27 +264,23 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     fn update(&mut self, before: Object, after: Object, repaint: bool) -> Outcome {
-        if let Some(record) = self
-            .patch
-            .created
-            .iter_mut()
-            .find(|c| c.object.id == after.id)
-        {
-            record.object = after.clone();
-        } else if let Some(edit) = self
-            .patch
-            .edited
-            .iter_mut()
-            .find(|e| e.after.id == after.id)
-        {
-            edit.after = after.clone();
-            edit.repaint |= repaint;
-        } else {
-            self.patch.edited.push(Edit {
-                before,
-                after: after.clone(),
-                repaint,
-            });
+        match self.slot(&after.id) {
+            Some(Slot::Creation(i)) => self.patch.created[i].object = after.clone(),
+            Some(Slot::Edit(i)) => {
+                let edit = &mut self.patch.edited[i];
+                edit.after = after.clone();
+                edit.repaint |= repaint;
+            }
+            None => {
+                if let Some(slots) = &mut self.slots {
+                    slots.insert(after.id.clone(), Slot::Edit(self.patch.edited.len()));
+                }
+                self.patch.edited.push(Edit {
+                    before,
+                    after: after.clone(),
+                    repaint,
+                });
+            }
         }
         Outcome::Object { object: after }
     }
@@ -580,6 +630,9 @@ impl<'a, H: Host> Batch<'a, H> {
             rotation_z,
             editable: true,
         };
+        if let Some(slots) = &mut self.slots {
+            slots.insert(object.id.clone(), Slot::Creation(index));
+        }
         self.patch.created.push(Creation { object, mesh });
         Ok(&self.patch.created[index])
     }

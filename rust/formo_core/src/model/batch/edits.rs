@@ -108,6 +108,7 @@ impl<H: Host> Batch<'_, H> {
             }
         }
 
+        self.index_batch(count);
         let mut seen = HashSet::with_capacity(count);
         for (index, id) in ids.iter().enumerate() {
             if !seen.insert(id.as_str()) {

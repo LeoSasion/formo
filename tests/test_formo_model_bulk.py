@@ -133,3 +133,33 @@ def test_direct_and_rust_plugin_produce_the_same_native_document(tmp_path):
                          capture_output=True, timeout=30)
     assert bad.returncode == 1 and json.loads(bad.stdout)["error"]["code"] == "count_mismatch"
     assert raw.read_bytes() == before
+
+
+def test_all_positions_after_edit_match_the_original_grid_and_still_share_one_mesh(document):
+    from tests.test_formo_model_grid import positions
+
+    doc = document
+    keys = apply(doc, example("column-grid"))["events"][0]["changes"]["created"]
+    groups = doc.scene.groups[:]
+    expected = positions()
+    shape = groups[0].mesh
+    fields = {"layer": "东区", "instances_of": {"id": keys[0]}}
+    targets = {"filter": fields, "expected": 5000}
+
+    def verify(z_offset):
+        assert doc.scene.groups == groups and len(groups) == 5001
+        assert groups[0].xform.data()[12:15] == (0., 0., 0.)
+        for uid, g, xyz in zip(keys[1:], groups[1:], expected, strict=True):
+            x, y, z = xyz
+            assert g.xform.data()[12:15] == (x / 1000, y / 1000, z / 1000 + z_offset)
+            assert g.name == "圆柱" and g.layer == "东区" and g.mesh is shape and g.uid == uid
+
+    verify(0)
+    answer = apply(doc, [bulk(targets, TRANSLATE)])
+    assert answer["events"][0]["changes"]["updated"] == keys[1:]
+    verify(.25)
+    assert apply(doc, [], action="undo")["ok"]
+    verify(0)
+    assert apply(doc, [], action="redo")["ok"]
+    verify(.25)
+    assert lazy_mesh.plan_of(shape) is not None

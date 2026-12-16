@@ -273,3 +273,90 @@ fn refuse_over_budget_duplicate_or_ill_formed_bulk_edits() {
         assert_eq!(r.error.unwrap().code, "invalid_request");
     }
 }
+
+#[test]
+fn indexed_and_short_batches_resolve_early_and_late_creations_in_the_same_order() {
+    for count in [1, 31, 32, 33, 512] {
+        let mut doc = Document::default();
+        let seed = run(
+            &mut doc,
+            "mm",
+            "apply",
+            json!([
+                {"op":"box","as":"s","size":[100,100,100]},
+                {"op":"make_component","target":{"ref":"s"}}
+            ]),
+        );
+        let original = doc.export_fm();
+        let source = &seed.events[0].changes.created[0];
+        let steps = json!([
+            {"op":"rename","target":{"id":source},"name":"base"},
+            {"op":"place_instances","target":{"id":source},"grid":{
+                "origin":[0,0,1000],"counts":[count,1,1],"spacing":[1000,0,0]},"last_as":"tail"},
+            {"op":"edit_objects","targets":{"filter":{"name":"base"},"expected":count+1},
+                "edit":{"op":"translate","delta":[0,1500,0]}},
+            {"op":"instance","target":{"ref":"tail"},"as":"after","origin":[0,0,3000]},
+            {"op":"edit_objects","targets":[{"ref":"tail"},{"id":source},{"ref":"after"}],
+                "edit":{"op":"rename","names":["end","origin","new"]}},
+            {"op":"make_unique","target":{"id":source}},
+            {"op":"find_objects","filter":{"instances_of":{"ref":"tail"}},"offset":count,"limit":1},
+            {"op":"get","target":{"id":source}},
+            {"op":"find_objects","filter":{"name":"end"},"as":"end"},
+            {"op":"get","target":{"ref":"after"}}
+        ]);
+        let preview = run(&mut doc, "mm", "preview", steps.clone());
+        assert_eq!(doc.export_fm(), original);
+        let applied = run(&mut doc, "mm", "apply", steps);
+        for response in [&preview, &applied] {
+            let rows = json!(response.results);
+            assert_eq!(rows[6]["total"], count + 1);
+            assert_eq!(rows[6]["items"][0], rows[9]["object"]);
+            assert_eq!(rows[7]["object"]["name"], "origin");
+            assert_eq!(rows[7]["object"]["translation"], json!([0., 1.5, 0.]));
+            assert_eq!(rows[8]["items"][0]["name"], "end");
+            assert_eq!(
+                rows[8]["items"][0]["translation"],
+                json!([f64::from(count - 1), 1.5, 1.])
+            );
+            assert_eq!(rows[9]["object"]["name"], "new");
+        }
+        assert_eq!(
+            applied.events[0].changes.updated,
+            std::slice::from_ref(source)
+        );
+        let final_bytes = doc.export_fm();
+        assert_eq!(
+            Document::from_fm(&final_bytes).unwrap().export_fm(),
+            final_bytes
+        );
+        run(&mut doc, "mm", "undo", json!([]));
+        assert_eq!(doc.export_fm(), original);
+        run(&mut doc, "mm", "redo", json!([]));
+        assert_eq!(doc.export_fm(), final_bytes);
+    }
+}
+
+#[test]
+fn cumulative_bulk_budget_aborts_even_when_each_edit_is_small_enough() {
+    let mut doc = Document::default();
+    let original = doc.export_fm();
+    let operation = json!({"op":"edit_objects","targets":{"filter":{"name":"part"},"expected":4096},
+        "edit":{"op":"translate","delta":[0,500,0]}});
+    let mut steps = vec![
+        json!({"op":"box","name":"part","as":"s","size":[100,100,100]}),
+        json!({"op":"make_component","target":{"ref":"s"}}),
+        json!({"op":"place_instances","target":{"ref":"s"},"grid":{"origin":[300,0,0],"counts":[4095,1,1],"spacing":[300,0,0]}}),
+        operation.clone(),
+        operation,
+    ];
+    assert!(run(&mut doc, "mm", "validate", json!(steps))
+        .events
+        .is_empty());
+    steps.push(
+        json!({"op":"edit_objects","targets":[{"ref":"s"}],"edit":{"op":"rotate_z","degrees":90}}),
+    );
+    let bad = request(&mut doc, "mm", "apply", json!(steps));
+    assert_eq!(bad.error.unwrap().code, "limit");
+    assert_eq!(doc.export_fm(), original);
+    assert!(!request(&mut doc, "mm", "undo", json!([])).ok);
+}
