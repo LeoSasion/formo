@@ -711,3 +711,9 @@ python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only native_sav
 ```
 
 每次均启动新进程，先预热一次。成功场景从发起保存请求到取得解码后的回执计时，同时用外层计时覆盖进程启动、插件加载、查询、实际建模和保存。保存后检查文件长度、稳定 ID、原型数量、摆放顺序与规范化摘要，退出后以另一个原生进程重开并复查末件和图层。仅把每次新建的 IFC 命名空间与对象 ID 替换成位置占位符。超限场景先按 48 批创建 192 根 2,048 段圆柱，再单独测保存拒绝，检查版本、文件和撤销重做。该场景不参与正常保存加速比。
+
+## 已有构件改高
+
+在相同 Windows 环境使用本目录的 `python -B benchmarks/reuse/lift.py --resize`，把输出分别保存在 `height-1/<版本>.jsonl`。依次使用 `160a7be6`（checked）、`2a5c67f6`（shape）、`9467a4c1`（adjacency）、`dbae2812`（reference）的工作台、对应 release 扩展、原生程序与示例 WASM。设置 `PYTHONPATH` 包含仓库根和对应扩展，`FORMO_CLI`、`FORMO_WALL_WASM` 指向构建物，`QT_QPA_PLATFORM=offscreen`、`RAYON_NUM_THREADS=1`、`FORMO_AUDIT_RUNS=9`。保持单一测试客户端。用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only heights optimization` 复核。
+
+先创建带材质和图层的构件。第二个事务逐件执行 `set_height`、`measure` 和 `inspect`，把原高 2 m 改到 250 mm。计时为收到完整响应的单次调用。另核验预览、校验、体积、闭合性、对象身份、版本冲突、撤销与重做。两种 MCP 都另跑等价的 `formo.example.set_heights`。失败样本在 32 件编辑之后追加一次零高度修改，核验所有原有构件和版本。主场景是工作台直连的 8 根独立 768 段圆柱。

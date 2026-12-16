@@ -698,6 +698,16 @@ def axes(folder, dest):
     print("Three-axis rotation and shared placement edits verified")
 
 
+HEIGHTS_VERSIONS = ("checked", "shape", "adjacency", "reference")
+
+
+def heights(folder, dest):
+    check_edits(folder / "height-1", dest / "heights.tsv", HEIGHTS_VERSIONS,
+                {"slab": 1, "grid": 1, "dense": 1, "many": 32, "boxes": 64, "columns": 8, "abort": 0},
+                ("slab", "grid", "dense", "many", "boxes", "columns"), "edits")
+    print("Verified independent height edits, repeated inspections, rollback and replay")
+
+
 DATA_VERSIONS = ("json", "owned", "snapshot")
 
 
@@ -955,6 +965,9 @@ def optimization(folder, dest):
             "axes-shared": "accepted_stop",
             "save-streamed": "accepted",
             "save-blocks": "rejected_stop",
+            "heights-shape": "accepted",
+            "heights-adjacency": "accepted",
+            "heights-reference": "accepted_stop",
             "records-owned": "accepted",
             "records-snapshot": "accepted_stop",
             "menu-layer-resources": "accepted",
@@ -1150,6 +1163,7 @@ def optimization(folder, dest):
         ("bundles-1", "bundles-", BUNDLES_VERSIONS, "live.import"),
         ("rays-1", "rays-", RAYS_VERSIONS, "live.dense"),
         ("axes-1", "axes-", AXES_VERSIONS, "live.all"),
+        ("height-1", "heights-", HEIGHTS_VERSIONS, "live.columns"),
         ("document-data-1", "records-", DATA_VERSIONS, "live.large"),
     ]:
         if not (path := folder / sub).exists():
@@ -1180,12 +1194,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "native_save", "contours"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "native_save", "heights", "contours"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, native_save, contours):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, native_save, heights, contours):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

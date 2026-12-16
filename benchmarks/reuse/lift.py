@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A second transaction lifts the first one's profiles. Verify original and redo by ID."""
+"""A second transaction lifts a profile or changes a prism. Check original and redo by ID."""
 from __future__ import annotations
 
-from math import isclose
+from math import isclose, sin, tau
 from agent import recipe, report, routes
 from instances import digest
 from profiles import courtyard, grid, outline
@@ -26,15 +26,15 @@ def wire(shape):
     return {"op": "linework", "points": points, "edges": edges, "name": shape["name"]}
 
 
-def lift(ids, fill=False):
-    ops = ("extrude", "measure", "inspect")
+def lift(ids, fill=False, resize=False):
+    ops = ("set_height" if resize else "extrude", "measure", "inspect")
     if fill:
         ops = ("fill_profile", *ops)
-    return [{"op": op, "target": {"id": uid}, **({"height": 250} if op == "extrude" else {})}
+    return [{"op": op, "target": {"id": uid}, **({"height": 250} if op in ("extrude", "set_height") else {})}
             for uid in ids for op in ops]
 
 
-def exercise(name, call, guest=False, report_child=None, *, fill=False, refresh=None):
+def exercise(name, call, guest=False, report_child=None, *, fill=False, resize=False, refresh=None):
     rev = call(recipe())["revision"]
 
     def bench(label, invoke, verify):
@@ -44,14 +44,24 @@ def exercise(name, call, guest=False, report_child=None, *, fill=False, refresh=
         assert "digest" in result, label
         return result
 
-    for label, shape, count, volume in [
+    cases = [
             ("slab", courtyard()[0], 1, 9.25), ("grid", grid(8, 4)[0], 1, 37.),
             ("dense", outline(512)[0], 1, 78.53784464995145),
-            ("many", courtyard()[0], 32, 9.25)]:
+            ("many", courtyard()[0], 32, 9.25)]
+    if resize:
+        cases += [
+            ("boxes", {"op": "box", "size": [2000, 1000, 2000]}, 64, .5),
+            ("columns", {"op": "cylinder", "radius": 1000, "height": 2000, "segments": 768},
+             8, 768 * sin(tau / 768) / 8),
+        ]
+    for label, shape, count, volume in cases:
         if fill:
             shape = wire(shape)
         stride = 4 if fill else 3
         shapes = [dict(shape, **{"as": f"slab{i}"}, origin=[0, 0, i*1000]) for i in range(count)]
+        if resize and shape["op"] == "polygon":
+            shapes.extend({"op": "extrude", "target": {"ref": f"slab{i}"}, "height": 2000}
+                          for i in range(count))
         steps = [{"op": "define_layer", "name": "Floor"}, {"op": "activate_layer", "name": "Floor"},
                  {"op": "define_material", "name": "Clay", "rgb": [160, 70, 40]}, *shapes,
                  {"op": "paint", "material": "Clay", "target": {"ref": "slab0"}}]
@@ -62,8 +72,11 @@ def exercise(name, call, guest=False, report_child=None, *, fill=False, refresh=
         assert len(set(ids)) == count
         measures = [{"op": "measure", "target": {"id": uid}} for uid in ids]
         flat = call(recipe(measures))["results"]
-        assert all(row["geometry"]["faces"] == (0 if fill else 1) for row in flat)
-        commands = lift(ids, fill)
+        if resize:
+            assert all(row["geometry"]["bounds"][1][2] == i + 2 for i, row in enumerate(flat))
+        else:
+            assert all(row["geometry"]["faces"] == (0 if fill else 1) for row in flat)
+        commands = lift(ids, fill, resize)
         control = call(recipe(commands, "preview", rev))
         assert control["ok"] and not control["events"] and control["revision"] == rev
         assert call(recipe(commands, "validate", rev))["ok"]
@@ -84,7 +97,8 @@ def exercise(name, call, guest=False, report_child=None, *, fill=False, refresh=
                 assert obj["object"]["id"] == m["id"] == topo["id"] == uid
                 assert obj["object"]["layer"] == "Floor"
                 assert obj["object"]["material"] == (None if index else "Clay")
-                assert topo["topology"]["watertight"] and isclose(topo["topology"]["volume_m3"], volume)
+                assert topo["topology"]["watertight"] and isclose(
+                    topo["topology"]["volume_m3"], volume, rel_tol=2e-7 if label == "columns" else 1e-9)
                 assert m["geometry"]["bounds"][1][2] == index + .25
             solid = expected[stride-2::stride]
             assert call(recipe(measures))["results"] == solid
@@ -105,14 +119,15 @@ def exercise(name, call, guest=False, report_child=None, *, fill=False, refresh=
             if fill:
                 args["fill_first"] = True
             wrapped = bench("plugin-" + label, lambda base: call(
-                {"action": "apply", "base": base, "arguments": args}, GUEST), verify)
+                {"action": "apply", "base": base, "arguments": args}, "formo.example.set_heights" if resize else GUEST), verify)
             assert direct == wrapped
         if label == "many":
-            invalid = [*commands, commands[0]]
+            invalid = [*commands, dict(commands[0], height=0) if resize else commands[0]]
 
             def aborted(r):
                 assert not r["ok"] and not r["results"] and not r["events"] and r["revision"] == rev
-                assert r["error"]["step"] == len(commands) and r["error"]["code"] == ("not_wire" if fill else "not_rectangle")
+                assert r["error"]["step"] == len(commands) and r["error"]["code"] == (
+                    "size" if resize else "not_wire" if fill else "not_rectangle")
                 restored = call(recipe(measures))["results"]
                 assert restored == flat
                 return {"digest": digest(restored, ids), "edits": 0}
@@ -130,6 +145,8 @@ if __name__ == "__main__":
     from functools import partial
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--fill", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--fill", action="store_true")
+    mode.add_argument("--resize", action="store_true")
     args = parser.parse_args()
-    routes(partial(exercise, fill=args.fill), heartbeat=args.fill)
+    routes(partial(exercise, fill=args.fill, resize=args.resize), heartbeat=args.fill or args.resize)

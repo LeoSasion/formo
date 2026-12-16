@@ -3437,7 +3437,7 @@ fn set_height_reuses_current_profile_topology_and_history() {
         let applied = run(&mut doc, "apply", steps);
         assert_eq!(applied.results, preview.results);
         assert_eq!(applied.events.len(), 1);
-        assert_eq!(applied.events[0].changes.updated, [uid.clone()]);
+        assert_eq!(applied.events[0].changes.updated, std::slice::from_ref(uid));
         let saved = doc.export_fm();
         assert_eq!(Document::from_fm(&saved).unwrap().export_fm(), saved);
         assert!(run(&mut doc, "undo", json!([])).ok);

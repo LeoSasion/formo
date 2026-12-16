@@ -155,6 +155,20 @@ MCP 使用当前会话的 `base`。桌面使用相同的命令名和参数并携
 
 若所有目标都是[普通闭合线组](formo-api.md#线框成面)，在 `arguments` 中加 `"fill_first": true`。插件先对每组调用 `fill_profile`，再拉伸、量测和检查。即使只有最后一组未闭合，整批也会回滚。成功后只需撤销一次。省略该选项时目标应已成面。
 
+### 批量调整已有构件的高度
+
+`formo.example.set_heights` 需要 `model_read` 和 `model_write`。传 1 至 64 个互不重复的对象 ID 与以毫米表示的绝对高度。宿主对每个对象依次执行 [`set_height`](formo-api.md#改变已有构件的高度)、`measure` 和 `inspect`，遵守同一批次的几何和分析预算。任何一件不合格都不会改动模型。
+
+```powershell
+$slab = & $cli run examples/model/resize-height.json --output slab-before.fm | ConvertFrom-Json
+$ids = @($slab.events[0].changes.created[0])
+@{ action = "apply"; arguments = @{ ids = $ids; height_mm = 450 } } |
+    ConvertTo-Json -Depth 6 -Compress |
+    & $cli run --open slab-before.fm --output slab-after.fm --plugin $guest --command formo.example.set_heights
+```
+
+原生 MCP 和绑定工作台使用同一个插件名与参数，提交时须带当前 `base`。可先使用 `action` 为 `preview` 的请求比较体积和包围盒。保存副本时使用提交后的版本。
+
 ### 保存楼层表和楼板
 
 [楼层插件](../rust/plugins/levels/src/lib.rs)的 `formo.levels.place` 在一个事务里按绝对标高摆放同一个组件，并保存本次楼层表。需要 1 至 128 个按标高严格递增的楼层。`anchor_mm` 省略时为 [0, 0]。重复执行会新增摆放并替换上一次楼层表。以下 PowerShell 示例使用仓库根目录和前面的 `$cli`，请使用空闲的输出文件名。
