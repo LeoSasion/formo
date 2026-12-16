@@ -92,6 +92,16 @@ fn merge_page<T>(
     (total + added, items)
 }
 
+impl Creation {
+    // Single-item operations return a snapshot of the object at this step.
+    // A range only needs the IDs already stored in the patch.
+    fn outcome(&self) -> Outcome {
+        Outcome::Object {
+            object: self.object.clone(),
+        }
+    }
+}
+
 impl<'a, H: Host> Batch<'a, H> {
     pub fn new(host: &'a H, scale: f64, dry_run: bool) -> Self {
         Self {
@@ -448,6 +458,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 &source.name,
                 Some(&source),
             )
+            .map(|_| ())
             .and_then(|_| origins.check_spacing(&self.patch.created[start..]))
             .map_err(|mut bad| {
                 bad.item = Some(index);
@@ -479,8 +490,9 @@ impl<'a, H: Host> Batch<'a, H> {
         mesh: Option<Mesh>,
         default: &str,
         prototype: Option<&Object>,
-    ) -> Result<Outcome> {
-        if self.patch.created.len() >= MAX_CREATED {
+    ) -> Result<&Creation> {
+        let index = self.patch.created.len();
+        if index >= MAX_CREATED {
             return fail("limit", "Create at most 8192 groups per batch.");
         }
         if self.patch.active_layer.is_none() && !self.host.context().can_draw {
@@ -513,11 +525,8 @@ impl<'a, H: Host> Batch<'a, H> {
             rotation_z,
             editable: true,
         };
-        self.patch.created.push(Creation {
-            object: object.clone(),
-            mesh,
-        });
-        Ok(Outcome::Object { object })
+        self.patch.created.push(Creation { object, mesh });
+        Ok(&self.patch.created[index])
     }
 
     fn active_layer(&self) -> &str {
@@ -683,14 +692,16 @@ impl<'a, H: Host> Batch<'a, H> {
                 name,
                 origin,
                 size: [x, y],
-            } => self.create(
-                alias,
-                name,
-                origin,
-                Some(Mesh::rectangle(x * scale, y * scale)?),
-                "Rectangle",
-                None,
-            ),
+            } => self
+                .create(
+                    alias,
+                    name,
+                    origin,
+                    Some(Mesh::rectangle(x * scale, y * scale)?),
+                    "Rectangle",
+                    None,
+                )
+                .map(Creation::outcome),
             Step::Box {
                 alias,
                 name,
@@ -699,6 +710,7 @@ impl<'a, H: Host> Batch<'a, H> {
             } => {
                 let mesh = Mesh::cuboid(x * scale, y * scale, z * scale)?;
                 self.create(alias, name, origin, Some(mesh), "Box", None)
+                    .map(Creation::outcome)
             }
             Step::Polygon {
                 alias,
@@ -717,6 +729,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 let mesh = Mesh::polygon(vertices, holes, scale)?;
                 self.segments_left -= count as u32;
                 self.create(alias, name, origin, Some(mesh), "Polygon", None)
+                    .map(Creation::outcome)
             }
             Step::Cylinder {
                 alias,
@@ -735,6 +748,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 let mesh = Mesh::cylinder(radius * scale, height * scale, segments)?;
                 self.segments_left -= segments;
                 self.create(alias, name, origin, Some(mesh), "Cylinder", None)
+                    .map(Creation::outcome)
             }
             Step::Extrude { target, height } => self.extrude(target, height * scale),
             Step::MakeUnique { target } => self.make_unique(target),
@@ -766,6 +780,7 @@ impl<'a, H: Host> Batch<'a, H> {
             } => {
                 let item = self.placement_source(target)?;
                 self.create(alias, name, origin, None, &item.name, Some(&item))
+                    .map(Creation::outcome)
             }
             Step::PlaceInstances {
                 target,
