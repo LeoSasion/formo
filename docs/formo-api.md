@@ -156,6 +156,7 @@ cargo run --release --manifest-path rust/Cargo.toml -p formo -- run examples/mod
 - `layers` 返回 `active`、`total` 和分页的 `items`，每项有 `name`、`visible`、`locked`。默认层的正式名称是 `Layer 0`。用它筛选、激活或取消对象的自定义分层。对象上的 `layer: null` 表示未单独标记。
 - 新建对象使用该步骤执行时的活动层。建层不会自动激活。未知层返回 `missing_layer`，重名返回 `layer_exists`，隐藏或锁定的目标层返回 `layer`，源对象受到保护返回 `locked`。不自动解锁、不补建缺失的目标层。
 - 同一批可多次切换，事件的 `active_layer` 只记录初始和最终名称 `before`、`after`。无净变化时省略。新增和撤销建层分别使用 `layers_added` 和 `layers_removed`。整批失败不留新层、改动或历史。
+- 工作台菜单 `layer_add` 和 `layer_active` 在顶层、符合协议的普通图层上共用上述事务。新增、切换、撤销和重做各前进一个版本，绑定的只读 MCP 也可续读。菜单中自动显示或解锁目标层、处理失效的活动层、超长名称、组内编辑等额外行为仍由工作台处理。这些操作可能需要重新同步。`activate_layer` 的权限未放宽。
 - 原生文件支持普通可见、未锁定的图层。带颜色、线型、隐藏、锁定和文件夹等附加设置的既有工作台文件继续在工作台打开。图层显示和锁定控制留在原工具中。
 
 ### 重复摆放一个组件

@@ -491,6 +491,32 @@ def placements(folder, dest):
     print("Ordered placements, compact responses, undo, rollback and plugin limits verified")
 
 
+def menus(folder, dest):
+    """The earlier menu did not emit events. Compare the common effects separately."""
+    rows = []
+    for path, size, versions in [
+        ("layer-menu-1", 9, ("prior", "shared")),
+    ]:
+        source = folder / path
+        if not source.exists():
+            continue
+        baseline = read(source / "prior.jsonl")
+        assert len(baseline) == size
+        for version in versions:
+            observed = read(source / f"{version}.jsonl")
+            assert baseline.keys() == observed.keys()
+            for key, row in sorted(observed.items()):
+                assert row["journal"] is (version != "prior") and row["version"] == version
+                assert row["calls"] == 1 and row["values"] == baseline[key]["values"]
+                assert row["values"]["undo"] and row["values"]["redo"]
+                ns, at, valid = fastest(row)
+                assert valid == 9
+                rows.append([path, version, key, row["journal"], at, ns, row["after"]["peak_rss"]])
+    assert rows
+    tsv(dest / "menus.tsv", "source version case events_checked sample_1_based ns peak_rss_B", rows)
+    print("Menu effects, history and per-version event coverage", len(rows))
+
+
 def matched_replays(path, version, size):
     """Two complete, equally sized series. Keep the fastest observed whole row."""
     a, b = (read(path / f"{prefix}{version}.jsonl") for prefix in ("", "replay-"))
@@ -736,12 +762,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

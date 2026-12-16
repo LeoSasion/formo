@@ -413,3 +413,19 @@ python -B benchmarks/reuse/summary.py $out --only index edits optimization
 - 五入口测同一配方内 128 步平移、128 件显式清单、同层 500 件、全部 5,000 个摆放、500 件跨层及材质的复合写入、后续数量不符而取消的整批。两种 MCP 会话还分别通过真实 WASM 测量 500 和 5,000 件。主指标为 `live.all`。逐步返回和一次返回的内容不同，只对照最终状态和历史。
 - [工作台专项测试](../../tests/test_formo_model_bulk.py)另核对 5,000 件每一件的坐标、名称、图层、ID 和原网格，插件与直接命令保存内容逐字节相同。初次[试跑](../results/reuse/edits-1/excluded/initial.jsonl)单列。
 - 标签 `ordered`、`slots`、`transfer`、`rows` 分别使用 `d06a7ee5`、`3c1fd53e`、`a6e9f3e9`、`e7ece023` 的扩展与相应脚本。工作台较早版本不能加载不同传输格式的扩展。基准脚本和摘要用当前目录版本。
+
+## 工作台图层菜单
+
+[脚本](layer_menu.py)逐一在空文档、含 32 个独立面组及 5,000 条散边、含 1,026 个图层的文档里激活 East，切回默认层，或新增 North。单次计时包含一次 `Document.command` 和工作台端点的版本递增，止于返回版本。不含网络和画面刷新。用各自版本的 release 扩展和对应工作台，预热一次后各取 9 次。使用当前基准脚本。
+
+```powershell
+New-Item -ItemType Directory -Force -Path "$out/layer-menu-1" | Out-Null
+$env:FORMO_AUDIT_RUNS = '9'
+# 146a67f3
+python -B benchmarks/reuse/layer_menu.py prior > "$out/layer-menu-1/prior.jsonl"
+# db6e91b9
+python -B benchmarks/reuse/layer_menu.py shared --events > "$out/layer-menu-1/shared.jsonl"
+python -B benchmarks/reuse/summary.py $out --only index menus
+```
+
+计时外核对历史、激活状态、图层序列、全部面与边的引用和标记。接入版额外核对一次提交、一次撤销、一次重做、再次撤销产生的四条有序事件。旧菜单在此位置产生事件缺口，单列其成本，不将差值当成等功能优化。

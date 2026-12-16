@@ -797,6 +797,24 @@ large2-large3/large3	large3	cylinder96.editable	1	9	7	6661000	109600768	11897651
 large2-large3/large3	large3	cylinder2048.apply	1	9	5	1071600	119304192	121872384	-
 large2-large3/large3	large3	cylinder2048.draw	1	9	8	70934500	133742592	140029952	-
 large2-large3/large3	large3	cylinder2048.editable	1	9	5	14204700	123699200	140029952	-
+layer-menu-1/prior	prior	mixed.activate	1	9	8	83100	115007488	116056064	-
+layer-menu-1/prior	prior	mixed.reset	1	9	3	74500	115011584	116056064	-
+layer-menu-1/prior	prior	mixed.add	1	9	8	106800	115011584	116056064	-
+layer-menu-1/prior	prior	many.activate	1	9	9	216300	110424064	116056064	-
+layer-menu-1/prior	prior	many.reset	1	9	5	184100	110424064	116056064	-
+layer-menu-1/prior	prior	many.add	1	9	6	183400	110424064	116056064	-
+layer-menu-1/prior	prior	empty.activate	1	9	8	75100	108326912	116056064	-
+layer-menu-1/prior	prior	empty.reset	1	9	5	75500	108326912	116056064	-
+layer-menu-1/prior	prior	empty.add	1	9	8	95700	108326912	116056064	-
+layer-menu-1/shared	shared	mixed.activate	1	9	7	136400	116568064	117260288	-
+layer-menu-1/shared	shared	mixed.reset	1	9	4	136300	116580352	117260288	-
+layer-menu-1/shared	shared	mixed.add	1	9	2	159100	116592640	117260288	-
+layer-menu-1/shared	shared	many.activate	1	9	5	159400	111185920	117260288	-
+layer-menu-1/shared	shared	many.reset	1	9	5	170200	111185920	117260288	-
+layer-menu-1/shared	shared	many.add	1	9	5	195100	111185920	117260288	-
+layer-menu-1/shared	shared	empty.activate	1	9	1	120800	109088768	117260288	-
+layer-menu-1/shared	shared	empty.reset	1	9	2	129600	109088768	117260288	-
+layer-menu-1/shared	shared	empty.add	1	9	3	131000	109088768	117260288	-
 layers-1/agents		stdio.preview	1	9	6	238300	99614720	99618816	-
 layers-1/agents		stdio.create	1	9	8	273400	99614720	99618816	-
 layers-1/agents		stdio.edit	1	9	9	181700	99618816	99622912	-
