@@ -38,6 +38,11 @@ def comparable(result, uid):
     graph, summary = result["results"]
     item, = graph["instances"]
     assert item["object"].pop("id") == uid
+    # The other entries create independent documents. Normalize occurrence
+    # identity only, after checking it. The ordered graph stamp must match.
+    handle = item["handle"]
+    assert handle.pop("path") == [uid]
+    assert len(handle.pop("owner")) == len(handle["stamp"]) == 32
     assert summary.pop("id") == uid
     assert summary["geometry"]["faces"] == 6
     return graph, summary
@@ -78,12 +83,16 @@ def test_diagonal_wall_via_cli_and_mcp_is_atomic_and_survives_reopen(tmp_path):
         result = call(NAME, command("apply", base, **dims))
         assert result["ok"] and len(result["events"]) == 1
         key, = result["events"][0]["changes"]["created"]
-        assert comparable(call(body=query(key)), key) == expected
+        actual = call(body=query(key))
+        owner = actual["results"][0]["instances"][0]["handle"]["owner"]
+        assert comparable(actual, key) == expected
         assert call(NAME, command("apply", base, **dims))["error"]["code"] == "conflict"
         back = call(body=recipe("undo", base=result["revision"]))
         assert not call(body=recipe("query", [{"op": "list"}]))["results"][0]["items"]
         assert call(body=recipe("redo", base=back["revision"]))["ok"]
-        assert comparable(call(body=query(key)), key) == expected
+        again = call(body=query(key))
+        assert again["results"][0]["instances"][0]["handle"]["owner"] == owner
+        assert comparable(again, key) == expected
 
 
 def test_egui_input_and_confirmation_match_the_headless_command(request_workbench, tmp_path):
