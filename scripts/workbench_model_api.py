@@ -227,14 +227,30 @@ class ModelBatch(Command):
                 definitions[owner] = group
             self.created.append(group)
         self.before, self.after = {}, {}
+        self.attribute = view.attribute
         for uid, name, layer, moved, repaint, material, component in patch["edited"]:
             group = view.index[uid]
+            if self.attribute is not None:
+                self.before[group] = getattr(group, self.attribute)
+                self.after[group] = name if self.attribute == "name" else layer
+                continue
             self.before[group] = _fields(group)
             pose = _matrix(*moved) if moved is not None else group.xform
             self.after[group] = (name, pose, paint(material) if repaint else group.material,
                                  layer, private.get(uid, group.mesh), component or group.component)
         # Changes to the layer controls alone keep cached paint, rows and tags valid.
         self.keeps_paint = not (self.added or self.created or self.before)
+
+    def _publish(self, scene, rows, *, rollback=False):
+        if self.attribute is None:
+            for group, state in rows.items():
+                _restore(group, state)
+        else:
+            for group, value in rows.items():
+                setattr(group, self.attribute, value)
+            if self.attribute == "layer" and not rollback:
+                from core.history import _dirty_group_chunks
+                _dirty_group_chunks(scene)
 
     def do(self, scene):
         if self.added.keys() & scene.materials.keys():
@@ -246,8 +262,7 @@ class ModelBatch(Command):
             name = self.activation["after"]
             scene.active_layer = None if name == layers.DEFAULT_LAYER else name
         scene.materials.update(self.added)
-        for group, state in self.after.items():
-            _restore(group, state)
+        self._publish(scene, self.after)
         scene.groups.extend(self.created)
         scene.version += 1
 
@@ -261,8 +276,7 @@ class ModelBatch(Command):
             del scene.groups[-len(self.created):]
             if scene.selection:
                 scene.selection.difference_update(self.created)
-        for group, state in self.before.items():
-            _restore(group, state)
+        self._publish(scene, self.before)
         if self.activation is not None:
             scene.active_layer = self.previous_layer
         if self.new_layers:
@@ -280,7 +294,8 @@ class ModelBatch(Command):
         active = scene.active_layer
         version = scene.version
         selection = scene.selection.copy()
-        states = {g: _fields(g) for g in self.before}
+        states = ({g: _fields(g) for g in self.before} if self.attribute is None else
+                  {g: getattr(g, self.attribute) for g in self.before})
         old = {key: scene.materials[key] for key in self.added if key in scene.materials}
         undo, redo = history.undo_stack[:], history.redo_stack[:]
         base, last = history._base_state, history._last_state
@@ -296,8 +311,7 @@ class ModelBatch(Command):
             if previous_layers is not None:
                 scene.layers[:] = previous_layers
             scene.active_layer = active
-            for group, state in states.items():
-                _restore(group, state)
+            self._publish(scene, states, rollback=True)
             for key in self.added:
                 scene.materials.pop(key, None)
             scene.materials.update(old)
@@ -319,6 +333,7 @@ class _LiveScene:
         self.journal = doc.model_journal
         self.menu = menu
         self.rejection = None
+        self.attribute = None
         self._index = None
         self._definitions = {}
         self._mixed_sources = set()
@@ -409,6 +424,9 @@ class _LiveScene:
 
     def object(self, uid):
         group = self.index.get(uid)
+        if group is not None and self.attribute is not None:
+            # A menu attribute edit cannot depend on placement or paint.
+            return (uid, group.name, group.layer, None, self._editable(group), None, None), 0
         return self._row(group) if group is not None else None
 
     def objects(self, offset, limit):
@@ -599,6 +617,32 @@ class _LiveScene:
 def replay(doc, redo):
     """The workbench command endpoint advances the revision once after dispatch."""
     _native.require().model_replay(_LiveScene(doc, None, menu=True), redo)
+
+
+def edit_groups(doc, groups, *, layer=None, names=None, index=None):
+    """Keep the broader menu for nested, hidden or ambiguously identified groups."""
+    scene = doc.scene
+    if scene.edit_group is not None:
+        return False
+    if layer is not None and (not layer.visible or layer.locked or not layer.name.isprintable()):
+        return False
+    if names is not None and not all(name.isprintable() for name in names):
+        return False
+    if index is None:
+        index = {g.uid: g for g in scene.groups}
+    if len(index) != len(scene.groups):
+        return False
+    ids = []
+    for group in groups:
+        if (group.hidden or not group.uid.isprintable() or not group.name.isprintable()
+                or (group.layer is not None and not group.layer.isprintable())):
+            return False
+        ids.append(group.uid)
+    view = _LiveScene(doc, None, menu=True)
+    view._index = index
+    view.attribute = "name" if names is not None else "layer"
+    return view.menu_edit(_native.require().model_edit_groups, ids,
+                          layer.name if layer is not None else None, names)
 
 
 def edit_layer(doc, name, target=None):

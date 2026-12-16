@@ -64,10 +64,12 @@ def test_ordinary_rename_does_not_rebuild_the_grid(doc, batch):
 
 
 @pytest.mark.parametrize("change", ["part", "compound", "follower", "replaced", "class"])
-def test_recheck_on_redo_tags_only_fresh_geometry(doc, monkeypatch, change):
+def test_legacy_compound_recheck_on_redo_tags_only_fresh_geometry(doc, monkeypatch, change):
     s = doc.scene
     a, b, _ = s.groups
-    doc.command(dict(op="object_batch_rename", names={a.uid: "门", b.uid: "窗"}))
+    # These probes mutate Python command internals. Build that specific
+    # command, independently of how the menu now dispatches ordinary names.
+    doc._execute(CompoundCommand([RenameGroupCommand(a, "门"), RenameGroupCommand(b, "窗")]))
     cmd = doc.history.undo_stack[-1]
     doc.command(dict(op="undo"))
     drawn = []
@@ -137,7 +139,7 @@ def test_override_gets_full_rollback(doc, monkeypatch, mode):
     assert a.name == "A" and b.name == "B"
 
 
-def test_geometry_reader_callbacks_still_use_the_normal_layer_check(doc):
+def test_legacy_compound_geometry_reader_callbacks_use_the_normal_layer_check(doc):
     scene = doc.scene
     a, b, _ = scene.groups
     v = scene.mesh.vertices[0].position
@@ -150,7 +152,7 @@ def test_geometry_reader_callbacks_still_use_the_normal_layer_check(doc):
 
     v.toTuple = read
     try:
-        doc.command(dict(op="object_batch_rename", names={a.uid: "门", b.uid: "窗"}))
+        doc._execute(CompoundCommand([RenameGroupCommand(a, "门"), RenameGroupCommand(b, "窗")]))
         assert "A" in calls
         calls.clear()
         doc.command(dict(op="undo"))

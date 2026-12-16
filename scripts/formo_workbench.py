@@ -2599,12 +2599,16 @@ class Document(GroupEditMixin):
             group = self._entity(args.get("id"))
             if not isinstance(group, Group):
                 raise ValueError("Choose a group to rename.")
-            self._execute(RenameGroupCommand(group, document_name(args.get("name"))))
+            name = document_name(args.get("name"))
+            if not workbench_model_api.edit_groups(self, [group], names=[name]):
+                self._execute(RenameGroupCommand(group, name))
         else:
-            targets, _ = self._targets(args)
+            targets, groups = self._targets(args)
             layer = self.scene.layer(args.get("layer"))
             if layer is None:
                 raise ValueError("Choose a layer to assign.")
+            if len(groups) == len(targets) and workbench_model_api.edit_groups(self, groups, layer=layer):
+                return
             self._execute(AssignLayerCommand(targets, layer.name))
 
     def _rename_permissions(self, groups, names):
@@ -2649,7 +2653,7 @@ class Document(GroupEditMixin):
         # and building the complete layer table.
         permissions = (self._rename_permissions(groups, names)
                        if type(names) is dict and len(names) >= 16 else None)
-        commands = []
+        changed, labels = [], []
         for i, (uid, value) in enumerate(names.items()):
             group = groups.get(uid)
             # Interleave errors with name validation in request order.
@@ -2666,9 +2670,11 @@ class Document(GroupEditMixin):
                 continue
             new_name = document_name(value)
             if new_name != group.name:
-                commands.append(RenameGroupCommand(group, new_name))
-        if commands:
-            self._execute(CompoundCommand(commands))
+                changed.append(group)
+                labels.append(new_name)
+        if changed and not workbench_model_api.edit_groups(self, changed, names=labels, index=groups):
+            self._execute(CompoundCommand([RenameGroupCommand(group, name)
+                                           for group, name in zip(changed, labels, strict=True)]))
 
     def _expand_selection(self, args):
         seeds, _ = self._targets(args)

@@ -628,6 +628,48 @@ pub(crate) fn model_layer(scene: Bound<'_, PyAny>, name: String, activate: bool)
     Ok(true)
 }
 
+/// The desktop resolves the selection and document context. Define exactly
+/// one attribute operation, with the same limits as all recipe clients.
+#[pyfunction]
+#[pyo3(signature = (scene, ids, layer=None, names=None))]
+pub(crate) fn model_edit_groups(
+    scene: Bound<'_, PyAny>,
+    ids: Vec<String>,
+    layer: Option<String>,
+    names: Option<Vec<String>>,
+) -> PyResult<bool> {
+    use formo_api::{EditTargets, ObjectEdit, Step, Target, MAX_OBJECT_EDITS};
+
+    if ids.len() > MAX_OBJECT_EDITS || ids.iter().any(|id| !super::batch::valid_id(id)) {
+        return Ok(false);
+    }
+    let edit = match (layer, names) {
+        (Some(layer), None) => ObjectEdit::AssignLayer { layer },
+        (None, Some(names)) => {
+            let Ok(names) = names
+                .into_iter()
+                .map(super::batch::name)
+                .collect::<Result<Vec<_>>>()
+            else {
+                return Ok(false);
+            };
+            ObjectEdit::Rename { names }
+        }
+        _ => {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "Choose one group attribute.",
+            ))
+        }
+    };
+    let targets = EditTargets::Items(ids.into_iter().map(|id| Target::Id { id }).collect());
+    menu(
+        scene,
+        Action::Apply,
+        vec![Step::EditObjects { targets, edit }],
+    )?;
+    Ok(true)
+}
+
 /// The workbench menu already resolved a single editable selection.
 #[pyfunction]
 pub(crate) fn model_promote_group(
