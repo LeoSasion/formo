@@ -268,6 +268,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fusion::delivery_live_corners, m)?)?;
     m.add_function(wrap_pyfunction!(fusion::fusion_area, m)?)?;
     m.add_function(wrap_pyfunction!(fusion::fusion_shapes, m)?)?;
+    m.add_function(wrap_pyfunction!(fusion::fusion_contours, m)?)?;
     m.add_function(wrap_pyfunction!(fusion::fusion_edge_sources, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::first_use_indices, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::ordered_chain, m)?)?;

@@ -342,3 +342,59 @@ def test_fused_progress_can_cancel_before_the_next_batch():
     assert calls == [(.6, 0), (.6 + .3 * 8192 / 8193, 8192)]
     assert len(mesh.faces) == 8192
     assert all(e.faces == mesh.faces for e in mesh.edges)
+
+
+def test_boundary_uses_the_first_real_edge_even_if_two_source_points_round_together():
+    from formats.fuse import _key
+
+    skipped, used = V(0, 0), V(.000024, 0)
+    b, c, d = V(2, 0), V(2, 2), V(0, 2)
+    assert _key(skipped) == _key(used) and skipped != used
+    left, right = [skipped, used, b, c], [skipped, c, d]
+    merged, = fuse_coplanar_loops([(left, None), (right, None)])
+    outer, holes, _, originals = merged
+    assert used in outer and skipped not in outer and not holes
+    assert len(outer) == 4 and originals[0] is left and originals[1] is right
+
+
+def test_equal_holes_keep_the_host_seed_order_and_winding():
+    from formats.fuse import _key, _newell
+
+    def inside(face, x):
+        return all(x <= p.x() <= x + 1 and 1 <= p.y() <= 2 for p in face)
+
+    loops = [t for t in _grid_triangles(5, 3) if not any(inside(t[0], x) for x in (1, 3))]
+    (outer, holes, _, sources), = fuse_coplanar_loops(loops)
+    assert len(sources) == 26 and len(outer) == 16 and len(holes) == 2
+    assert _newell(outer).z() > 0 and all(_newell(h).z() < 0 for h in holes)
+    # Order in the old boundary set, independently of the Rust walk.
+    counts = {}
+    for pts, _ in loops:
+        keys = [_key(p) for p in pts]
+        for a, b in zip(keys, keys[1:] + keys[:1], strict=True):
+            edge = frozenset((a, b))
+            counts[edge] = counts.get(edge, 0) + 1
+    seeds = set([e for e, n in counts.items() if n == 1])
+    rings = [[_key(p) for p in row] for row in (outer, *holes)]
+    order = []
+    for edge in seeds:
+        a, b = edge
+        slot, = [i for i, row in enumerate(rings) if a in row and b in row]
+        if slot not in order:
+            ring = rings[slot]
+            assert ring[:2] == [a, b] or ring[-2:] == [b, a]
+            order.append(slot)
+    assert [i for i in order if i] == [1, 2]
+
+
+def test_invalid_boundary_graph_returns_no_partial_cycles():
+    trace = _native.require().fusion_contours
+
+    def walk(rings):
+        return trace(rings, [(i, 0, 0) for ring in rings for i in ring])
+
+    assert not walk([[0, 1, 2], [0, 1, 3], [0, 1, 4]])
+    assert not walk([[0, 1, 2], [2, 3, 4]])
+    assert not walk([[0, 1, 2], [2, 1, 0]])
+    with pytest.raises(ValueError, match="fusion key"):
+        trace([[0, 1, 2]], [])

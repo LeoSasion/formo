@@ -164,6 +164,58 @@ pub fn fusion_shapes(py: Python<'_>, loops: Vec<Vec<[f32; 3]>>) -> Vec<([f32; 3]
     })
 }
 
+/// Preserve existing file and mesh order. The first edge of each ring used
+/// to be selected by iterating a Python set of rounded, undirected keys.
+/// Only seed ordering depends on the host. Numeric input, topology checks
+/// and the walk itself stay in the kernel. Each key indexes an original
+/// corner, including when several distinct positions round to that key.
+#[pyfunction]
+pub(crate) fn fusion_contours(
+    py: Python<'_>,
+    rings: Vec<Vec<i64>>,
+    keys: &Bound<'_, pyo3::types::PyList>,
+) -> PyResult<Vec<Vec<i64>>> {
+    use crate::contours::{boundary_plan, trace_plan};
+    use pyo3::types::{PyDict, PyFrozenSet, PySet};
+    if keys.len() != rings.iter().map(Vec::len).sum::<usize>() {
+        return Err(PyValueError::new_err("Expected one fusion key per corner."));
+    }
+    let edges = boundary_plan(&rings);
+    if edges.is_empty() {
+        return Ok(vec![]);
+    }
+    let seeds = PySet::empty(py)?;
+    let positions = PyDict::new(py);
+    for [i, j] in &edges {
+        let left = keys.get_item(*i as usize)?;
+        let right = keys.get_item(*j as usize)?;
+        let edge = PyFrozenSet::new(py, [&left, &right])?;
+        seeds.add(edge)?;
+        positions.set_item(left, i)?;
+        positions.set_item(right, j)?;
+    }
+    if seeds.len() != edges.len() {
+        return Err(PyValueError::new_err(
+            "Inconsistent fusion corner identities.",
+        ));
+    }
+    let mut ordered = Vec::with_capacity(edges.len());
+    for seed in seeds.iter() {
+        let mut pair = seed.cast::<PyFrozenSet>()?.iter();
+        let mut endpoint = || -> PyResult<i64> {
+            let key = pair
+                .next()
+                .ok_or_else(|| PyValueError::new_err("Collapsed fusion edge."))?;
+            positions
+                .get_item(key)?
+                .ok_or_else(|| PyValueError::new_err("Missing fusion position."))?
+                .extract()
+        };
+        ordered.push([endpoint()?, endpoint()?]);
+    }
+    Ok(trace_plan(&ordered))
+}
+
 type Rounded = [u64; 3];
 
 fn rounded(point: [f32; 3]) -> Option<Rounded> {

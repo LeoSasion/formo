@@ -120,9 +120,8 @@ def _adjacent_faces(faces):
     participate in region growth, even if traversed twice."""
     if len(faces) < 2:
         return ()
-    ids = {}
-    corners = [ids.setdefault(key, len(ids)) for face in faces for key in face[4]]
-    return _native.require().fusion_neighbours(corners, [len(face[4]) for face in faces])
+    corners = [i for face in faces for i in face[5]]
+    return _native.require().fusion_neighbours(corners, [len(face[5]) for face in faces])
 
 
 def fuse_coplanar_loops(loops, cos_tol: float = 0.99999,
@@ -146,11 +145,14 @@ def fuse_coplanar_loops(loops, cos_tol: float = 0.99999,
     # in the render (the mottled front/back patchwork) and their 4-faces
     # edges block every merge. The copy carrying a material wins.
     seen_tris: dict = {}
+    ids = {}
     for pts, attrs, n, keys in _shape_rows(loops):
         ln = n.length()
         if ln < 1e-10:
             continue                      # degenerate sliver
-        entry = (pts, attrs, n / ln, _attrs_sig(attrs), keys)
+        # Use the same rounded corner IDs for adjacency and region boundaries.
+        ring = [ids.setdefault(key, len(ids)) for key in keys]
+        entry = (pts, attrs, n / ln, _attrs_sig(attrs), keys, ring)
         if len(pts) == 3:
             tkey = frozenset(keys)
             prev = seen_tris.get(tkey)
@@ -315,53 +317,12 @@ def _trace_region(loops):
     if len(loops) == 1:
         pts, attrs = loops[0][:2]
         return (pts, [], attrs, [pts])
-    # Boundary edges appear exactly once across the region's loops.
-    count: dict = {}
-    pos: dict = {}
-    for pts, _a, _n, _s, keys in loops:
-        m = len(pts)
-        for k in range(m):
-            ka, kb = keys[k], keys[(k + 1) % m]
-            if ka == kb:
-                continue
-            e = frozenset((ka, kb))
-            count[e] = count.get(e, 0) + 1
-            pos.setdefault(ka, pts[k])
-            pos.setdefault(kb, pts[(k + 1) % m])
-    boundary = [e for e, c in count.items() if c == 1]
-    if not boundary or any(c > 2 for c in count.values()):
-        return None                       # non-manifold inside the plane
-    adj: dict = {}
-    for e in boundary:
-        a, b = tuple(e)
-        adj.setdefault(a, []).append(b)
-        adj.setdefault(b, []).append(a)
-    if any(len(v) != 2 for v in adj.values()):
-        return None                       # touching contours — keep triangles
-    # Walk the boundary into closed loops.
-    unvisited = set(boundary)
-    traced: list = []
-    while unvisited:
-        e0 = next(iter(unvisited))
-        start, cur = tuple(e0)
-        unvisited.discard(e0)
-        walk = [start, cur]
-        while True:
-            a, b = adj[cur]
-            nxt = b if a == walk[-2] else a
-            edge = frozenset((cur, nxt))
-            if edge not in unvisited:
-                break
-            unvisited.discard(edge)
-            if nxt == start:
-                break
-            walk.append(nxt)
-            cur = nxt
-        if walk[-1] == start:
-            walk.pop()
-        if len(walk) < 3:
-            return None
-        traced.append([QVector3D(pos[k]) for k in walk])
+    indices = _native.require().fusion_contours(
+        [row[5] for row in loops], [key for row in loops for key in row[4]])
+    if not indices:
+        return None                       # retain irregular source polygons
+    points = [p for row in loops for p in row[0]]
+    traced = [[QVector3D(points[i]) for i in cycle] for cycle in indices]
     # Largest loop is the outer contour; orient it with the region's normal,
     # holes against it (the triangulator's convention for nested loops).
     n_ref = loops[0][2]
