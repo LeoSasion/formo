@@ -9,6 +9,8 @@ pub mod stream;
 pub mod view;
 pub use observer::{Cancellation, EventQuery, Notice, Subscription};
 mod provider;
+#[cfg(test)]
+mod manifest_cost;
 mod schema;
 mod tool;
 pub use formo_plugin_api::provider::{Feature, Suggestion};
@@ -110,6 +112,8 @@ struct Exchange {
     fuel: u64,
     #[cfg(test)]
     memory: usize,
+    #[cfg(test)]
+    raw: Vec<u8>,
 }
 
 /// A store and its typed exports always belong to one activation. Instantiation
@@ -180,6 +184,8 @@ impl GuestInstance {
             fuel: fuel - self.store.get_fuel().map_err(|_| invalid())?,
             #[cfg(test)]
             memory: self.memory.data_size(&self.store),
+            #[cfg(test)]
+            raw: bytes,
         })
     }
 }
@@ -661,7 +667,7 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 24);
+            assert_eq!(registry.tools(entry, true).count(), 26);
             let part=registry.plan(entry,false,"formo.inspect.solids",
                 json!({"action":"query","arguments":{"ids":[{"root_id":"block","path":["floor","column"]}],"include_bounds":true}})).unwrap();
             assert!(matches!(part.steps.as_slice(),[

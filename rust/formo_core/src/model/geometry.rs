@@ -11,6 +11,14 @@ use std::{
 };
 
 pub type Point = [f64; 3];
+
+/// Scale before normalizing so tiny and very large finite directions work.
+pub(super) fn direction(value: Point) -> Option<Vec3> {
+    let largest = value.iter().map(|v| v.abs()).fold(0., f64::max);
+    (largest > 0. && value.iter().all(|v| v.is_finite()))
+        .then(|| Vec3::from_array(value.map(|v| v / largest)).normalized())
+}
+
 mod orientation;
 pub(super) use orientation::Orientation;
 

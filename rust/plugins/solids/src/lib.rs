@@ -6,7 +6,6 @@ use formo_plugin_api::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 mod align;
 use align::Align;
@@ -68,28 +67,7 @@ fn walks(
     mesh: &MeshTopology,
     mut visit: impl FnMut(usize, usize, bool),
 ) -> Result<Vec<u32>, Failure> {
-    let key = |a: usize, b: usize| [a.min(b), a.max(b)];
-    let mut edges = HashMap::with_capacity(mesh.edges.len());
-    let mut degree = vec![0_u32; mesh.points.len()];
-    for (i, &[a, b]) in mesh.edges.iter().enumerate() {
-        if a == b || edges.insert(key(a, b), i).is_some() {
-            return Err(malformed());
-        }
-        for v in [a, b] {
-            *degree.get_mut(v).ok_or_else(malformed)? += 1;
-        }
-    }
-    for (f, face) in mesh.faces.iter().enumerate() {
-        for ring in face {
-            let mut a = *ring.last().ok_or_else(malformed)?;
-            for &b in ring {
-                let &edge = edges.get(&key(a, b)).ok_or_else(malformed)?;
-                visit(f, edge, a > b);
-                a = b;
-            }
-        }
-    }
-    Ok(degree)
+    mesh.visit_edges(|u| visit(u.face, u.edge, u.reversed))
 }
 
 fn diagnose(mesh: &MeshTopology) -> Result<Diagnosis, Failure> {

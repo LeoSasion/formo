@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::{fail, Batch, Host, Object, Orientation, Outcome, Result, Target};
 use crate::model::topology;
-use formo_api::{Element, MeshHandle, MeshInstance, PreviewTargets, MAX_ANALYSES};
+use formo_api::{
+    CutPlane, Element, MeshHandle, MeshInstance, MeshTopology, PreviewTargets, MAX_ANALYSES,
+};
 use std::collections::HashMap;
 
 impl<H: Host> Batch<'_, H> {
@@ -44,6 +46,35 @@ impl<H: Host> Batch<'_, H> {
         Ok(mesh)
     }
 
+    fn read_leaf(&mut self, target: Target) -> Result<(MeshHandle, topology::Snapshot)> {
+        let path = Self::path(&target);
+        let object = self.query_leaf(target)?;
+        let owner = self.reserve_leaf(&object)?;
+        let mesh = self.read_definition(owner)?;
+        let handle = topology::handle(&self.host.context().namespace, &object, path, mesh.stamp());
+        Ok((handle, mesh))
+    }
+
+    pub(super) fn adjacency(
+        &mut self,
+        target: Target,
+        expected: Option<MeshHandle>,
+        elements: Vec<Element>,
+    ) -> Result<Outcome> {
+        if !(1..=256).contains(&elements.len()) {
+            return fail("limit", "Request neighborhoods of 1 to 256 elements.");
+        }
+        let (handle, mesh) = self.read_leaf(target)?;
+        if expected.as_ref().is_some_and(|h| h != &handle) {
+            return fail(
+                "stale",
+                "Resolve elements on this occurrence before reading its current neighborhood.",
+            );
+        }
+        let items = topology::neighborhoods(&mesh.graph, elements, &mut self.adjacency_left)?;
+        Ok(Outcome::Adjacency { handle, items })
+    }
+
     pub(super) fn resolve_elements(
         &mut self,
         target: Target,
@@ -53,11 +84,7 @@ impl<H: Host> Batch<'_, H> {
         if !(1..=256).contains(&elements.len()) {
             return fail("limit", "Resolve 1 to 256 elements.");
         }
-        let path = Self::path(&target);
-        let object = self.query_leaf(target)?;
-        let owner = self.reserve_leaf(&object)?;
-        let mesh = self.read_definition(owner)?;
-        let handle = topology::handle(&self.host.context().namespace, &object, path, mesh.stamp());
+        let (handle, mesh) = self.read_leaf(target)?;
         let matches = topology::resolve(&handle, &mesh, &from, elements)?;
         Ok(Outcome::Elements { handle, matches })
     }
@@ -80,7 +107,38 @@ impl<H: Host> Batch<'_, H> {
         })
     }
 
+    pub(super) fn intersect_planes(
+        &mut self,
+        targets: PreviewTargets,
+        planes: Vec<CutPlane>,
+        tolerance: Option<f64>,
+    ) -> Result<Outcome> {
+        let tolerance_m = tolerance.map_or(1e-9, |v| v * self.scale);
+        self.sections
+            .reserve(targets.requested_count(), planes.len(), tolerance_m)?;
+        let (instances, definitions) = self.read_graphs(targets)?;
+        let items = self
+            .sections
+            .cut(&instances, &definitions, planes, self.scale, tolerance_m)?;
+        Ok(Outcome::PlaneSections {
+            targets: instances.into_iter().map(|i| i.handle).collect(),
+            tolerance_m,
+            items,
+        })
+    }
+
     pub(super) fn read_meshes(&mut self, targets: PreviewTargets) -> Result<Outcome> {
+        let (instances, definitions) = self.read_graphs(targets)?;
+        Ok(Outcome::Meshes {
+            instances,
+            definitions,
+        })
+    }
+
+    fn read_graphs(
+        &mut self,
+        targets: PreviewTargets,
+    ) -> Result<(Vec<MeshInstance>, Vec<MeshTopology>)> {
         if !(1..=MAX_ANALYSES).contains(&targets.requested_count()) {
             return fail("limit", "Read 1 to 64 leaf placements.");
         }
@@ -116,9 +174,6 @@ impl<H: Host> Batch<'_, H> {
                 })
             },
         )?;
-        Ok(Outcome::Meshes {
-            instances,
-            definitions,
-        })
+        Ok((instances, definitions))
     }
 }

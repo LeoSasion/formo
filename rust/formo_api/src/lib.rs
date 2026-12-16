@@ -6,10 +6,12 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub mod discovery;
-pub mod viewport;
 mod events;
+pub mod viewport;
 pub use events::*;
 mod resources;
+mod sections;
+pub use sections::*;
 mod spatial;
 pub use spatial::*;
 mod topology;
@@ -603,6 +605,15 @@ pub enum Step {
     ReadMeshes {
         targets: PreviewTargets,
     },
+    /// Read a bounded neighborhood of original elements on one leaf.
+    /// Supply the previous handle when using saved element indices.
+    Adjacency {
+        target: Target,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected: Option<MeshHandle>,
+        #[schemars(length(min = 1, max = 256))]
+        elements: Vec<Element>,
+    },
     /// Edit a leaf. Components require an explicit scope. Existing groups
     /// require the observed handle and base. A new group may use its alias.
     EditTopology {
@@ -660,6 +671,15 @@ pub enum Step {
         #[serde(default = "page_size")]
         #[schemars(range(min = 1, max = 100))]
         limit: usize,
+    },
+    /// Cut the original graph by world planes. Default tolerance is 1e-9 m.
+    IntersectPlanes {
+        targets: PreviewTargets,
+        #[schemars(length(min = 1, max = 16))]
+        planes: Vec<CutPlane>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(range(min = 0))]
+        tolerance: Option<f64>,
     },
     /// All intersected original faces, front to back. Return the first
     /// limit per ray and an untruncated count. Request handles for editing.
@@ -894,6 +914,8 @@ impl Step {
                 | Self::SummarizeAssembly { .. }
                 | Self::ListEdges { .. }
                 | Self::ReadMeshes { .. }
+                | Self::Adjacency { .. }
+                | Self::IntersectPlanes { .. }
                 | Self::ResolveElements { .. }
                 | Self::ListChildren { .. }
                 | Self::Materials { .. }
@@ -1395,6 +1417,15 @@ pub enum Outcome {
         /// Number of matching pairs across all pages.
         total: usize,
         items: Vec<ClearanceHit>,
+    },
+    Adjacency {
+        handle: MeshHandle,
+        items: Vec<Neighborhood>,
+    },
+    PlaneSections {
+        targets: Vec<MeshHandle>,
+        tolerance_m: f64,
+        items: Vec<PlaneSection>,
     },
     RayStacks {
         targets: Vec<SurfaceTarget>,

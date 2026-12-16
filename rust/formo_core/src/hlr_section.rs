@@ -14,6 +14,7 @@ use pyo3::prelude::*;
 use rayon::prelude::*;
 
 use crate::hlr_merge::{cell_key, neighbours};
+use crate::segment::crossing;
 use crate::weld::CellHasher;
 
 type Point = [f64; 3];
@@ -23,11 +24,6 @@ const CLIP_CHUNK: usize = 4096;
 
 fn distance([x, y, z]: Point, [nx, ny, nz, offset]: [f64; 4]) -> f64 {
     x * nx + y * ny + z * nz - offset
-}
-
-fn crossing(a: Point, b: Point, da: f64, db: f64) -> Point {
-    let t = da / (da - db);
-    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
 }
 
 #[derive(Default)]

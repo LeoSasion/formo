@@ -14,16 +14,16 @@ pub use extension::{Context, Extension, ExtensionResult, Next, Snapshot};
 pub use formo_api::viewport;
 pub use formo_api::{
     event_page_size, hits_per_ray, page_size, render_size, Action, AssemblyPart, Axis,
-    BoundsFilter, BoundsRelation, ClearanceTargets, ComponentScope, EditTargets, Element,
-    ElementKind, ElementMatch, Event, EventAction, EventFilter, EventOrigin, EventTopic,
-    FaceFilter, Failure, Frame, MeshHandle, MeshInstance, MeshTopology, MirrorAxis, ModelRay,
-    NearestSurface, Object, ObjectEdit, ObjectFilter, OriginFilter, Outcome, PlacementGrid,
-    PreviewTargets, PreviewView, RayHit, RayStack, RecordSchema, RecordUpdate, Relation,
-    Resolution, Resource, ResourceConflict, ResourceDependency, ResourceInfo, ResourceRef,
-    SnapFeature, SnapHit, Step, StepRepresentation, SurfaceHit, SurfaceTarget, Target,
-    TopologyChange, TopologyEdit, Unit, VertexPosition, MAX_BUNDLE_BYTES, MAX_CREATED,
-    MAX_OBJECT_EDITS, MAX_RAYS, MAX_RESOURCES, MAX_SNAP_EDGES, MAX_SNAP_POINTS, MAX_STEPS,
-    MAX_SURFACE_HITS,
+    BoundsFilter, BoundsRelation, ClearanceTargets, ComponentScope, CutContour, CutPlane, CutPoint,
+    CutSegment, EdgeUse, EditTargets, Element, ElementKind, ElementMatch, Event, EventAction,
+    EventFilter, EventOrigin, EventTopic, FaceFilter, Failure, Frame, MeshHandle, MeshInstance,
+    MeshTopology, MirrorAxis, ModelRay, NearestSurface, Neighborhood, Object, ObjectEdit,
+    ObjectFilter, OriginFilter, Outcome, PlacementGrid, PlaneCut, PlaneSection, PreviewTargets,
+    PreviewView, RayHit, RayStack, RecordSchema, RecordUpdate, Relation, Resolution, Resource,
+    ResourceConflict, ResourceDependency, ResourceInfo, ResourceRef, SnapFeature, SnapHit, Step,
+    StepRepresentation, SurfaceHit, SurfaceTarget, Target, TopologyChange, TopologyEdit, Unit,
+    VertexPosition, MAX_BUNDLE_BYTES, MAX_CREATED, MAX_OBJECT_EDITS, MAX_RAYS, MAX_RESOURCES,
+    MAX_SNAP_EDGES, MAX_SNAP_POINTS, MAX_STEPS, MAX_SURFACE_HITS,
 };
 #[doc(hidden)]
 pub use mesh_packet::write_call;
@@ -231,6 +231,53 @@ pub fn dispatch(bytes: &[u8], handler: impl FnOnce(Call) -> Response) -> Vec<u8>
 
 #[doc(hidden)]
 pub fn dispatch_recipe(bytes: &[u8], handler: impl FnOnce(Call) -> Response) -> Vec<u8> {
+    encode_response(recipe_call(bytes), handler)
+}
+
+/// In a recipe plugin's build.rs, generate the exact response from the same
+/// command definitions. Only use for target-independent declarations.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn build_recipe_manifest(handler: fn(Call) -> Response) -> std::io::Result<()> {
+    let response = handler(Call::Describe);
+    let Response::Manifest { manifest } = &response else {
+        return Err(std::io::Error::other("Expected a recipe plugin manifest."));
+    };
+    if !manifest.providers.is_empty()
+        || manifest.commands.is_empty()
+        || manifest
+            .commands
+            .iter()
+            .any(|s| s.execution != ExecutionKind::Recipe)
+    {
+        return Err(std::io::Error::other(
+            "Only recipe commands can use prebuilt_recipes.",
+        ));
+    }
+    let output = std::env::var_os("OUT_DIR")
+        .ok_or_else(|| std::io::Error::other("Use this helper from a Cargo build script."))?;
+    let data = serde_json::to_vec(&response)?;
+    if data.len() > formo_api::MAX_REQUEST_BYTES {
+        return Err(std::io::Error::other("Manifest response exceeds one MiB."));
+    }
+    std::fs::write(
+        std::path::PathBuf::from(output).join("formo-manifest-v2.json"),
+        data,
+    )
+}
+
+#[doc(hidden)]
+pub fn dispatch_prebuilt_recipe(
+    bytes: &[u8],
+    handler: impl FnOnce(Call) -> Response,
+    manifest: &[u8],
+) -> Vec<u8> {
+    match recipe_call(bytes) {
+        Some(Call::Describe) => manifest.to_vec(),
+        other => encode_response(other, handler),
+    }
+}
+
+fn recipe_call(bytes: &[u8]) -> Option<Call> {
     // A recipe-only guest has no reason to decode arbitrary query results.
     #[derive(Deserialize)]
     #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -238,12 +285,11 @@ pub fn dispatch_recipe(bytes: &[u8], handler: impl FnOnce(Call) -> Response) -> 
         Describe,
         Plan { command: String, arguments: Value },
     }
-    let call = match serde_json::from_slice::<RecipeCall>(bytes) {
+    match serde_json::from_slice::<RecipeCall>(bytes) {
         Ok(RecipeCall::Describe) => Some(Call::Describe),
         Ok(RecipeCall::Plan { command, arguments }) => Some(Call::Plan { command, arguments }),
         _ => None,
-    };
-    encode_response(call, handler)
+    }
 }
 
 #[doc(hidden)]
@@ -310,6 +356,16 @@ fn encode_response(call: Option<Call>, handler: impl FnOnce(Call) -> Response) -
 /// The returned u64 contains (pointer << 32) | byte_length.
 #[macro_export]
 macro_rules! export_plugin {
+    ($id:literal, prebuilt_recipes = [$($cmd:ty),+ $(,)?] $(,)?) => {
+        $crate::export_plugin!(@export dispatch_prebuilt_recipe, $id, [$($cmd),+], [], []);
+    };
+    (@dispatch $data:ident, dispatch_prebuilt_recipe) => {
+        $crate::dispatch_prebuilt_recipe($data, super::__formo_action,
+            include_bytes!(concat!(env!("OUT_DIR"), "/formo-manifest-v2.json")))
+    };
+    (@dispatch $data:ident, $dispatch:ident) => {
+        $crate::$dispatch($data, super::handle)
+    };
     ($id:literal, $($cmd:ty),+ $(,)?) => {
         $crate::export_plugin!(@export dispatch_recipe, $id, [$($cmd),+], [], []);
     };
@@ -353,11 +409,7 @@ macro_rules! export_plugin {
         $crate::export_plugin!(@export $dispatch, $id, [$($cmd),*], [$($ext),*], [$($tool),*], [$($provider),*], [$($observer),*], []);
     };
     (@export $dispatch:ident, $id:literal, [$($cmd:ty),*], [$($ext:ty),*], [$($tool:ty),*], [$($provider:ty),*], [$($observer:ty),*], [$($view:ty),*]) => {
-        #[allow(unused_variables)] // A module can expose either or both protocols.
         pub fn handle(call: $crate::Call) -> $crate::Response {
-            let unknown = || $crate::Response::Error {
-                error: $crate::Failure::new("plugin_command", "No such command for this protocol.")
-            };
             match call {
                 $crate::Call::Describe => $crate::Response::Manifest {
                     manifest: $crate::Manifest {
@@ -368,6 +420,18 @@ macro_rules! export_plugin {
                         commands: vec![$(<$cmd as $crate::Command>::spec(),)* $(<$ext as $crate::Extension>::spec(),)* $(<$tool as $crate::tool::Tool>::tool_spec(),)* $(<$observer as $crate::observer::Observer>::spec(),)* $(<$view as $crate::view::ViewObserver>::spec(),)*],
                     }
                 },
+                other => __formo_action(other),
+            }
+        }
+
+        // A prebuilt WASM module can omit the schema generator entirely.
+        #[allow(unused_variables)]
+        fn __formo_action(call: $crate::Call) -> $crate::Response {
+            let unknown = || $crate::Response::Error {
+                error: $crate::Failure::new("plugin_command", "No such command for this protocol.")
+            };
+            match call {
+                $crate::Call::Describe => unknown(),
                 $crate::Call::Plan { command, arguments } => match command.as_str() {
                     $(<$cmd as $crate::Command>::NAME => <$cmd as $crate::Command>::handle(arguments),)*
                     $(<$tool as $crate::Command>::NAME => <$tool as $crate::Command>::handle(arguments),)*
@@ -429,10 +493,46 @@ macro_rules! export_plugin {
             #[no_mangle]
             pub extern "C" fn formo_call_v2() -> u64 {
                 DATA.with_borrow_mut(|data| {
-                    *data = $crate::$dispatch(data, super::handle);
+                    *data = $crate::export_plugin!(@dispatch data, $dispatch);
                     ((data.as_ptr() as u64) << 32) | data.len() as u64
                 })
             }
         }
     };
+}
+
+#[cfg(test)]
+mod manifest_tests {
+    use super::*;
+
+    #[test]
+    fn prebuilt_response_only_handles_a_valid_describe() {
+        let data = br#"{"kind":"manifest"}"#;
+        let dispatch = |input| {
+            dispatch_prebuilt_recipe(
+                input,
+                |call| {
+                    assert!(matches!(call, Call::Plan { .. }));
+                    Response::Error {
+                        error: Failure::new("plan", "planned"),
+                    }
+                },
+                data,
+            )
+        };
+        assert_eq!(dispatch(br#"{ "kind": "describe" }"#), data);
+        for input in [
+            br#"{"kind":"start"}"#.as_slice(),
+            br#"{"kind":"other"}"#,
+            b"null",
+        ] {
+            let value: Value = serde_json::from_slice(&dispatch(input)).unwrap();
+            assert_eq!(value["error"]["code"], "plugin_call");
+        }
+        let planned: Value = serde_json::from_slice(&dispatch(
+            br#"{"kind":"plan","command":"report","arguments":{}}"#,
+        ))
+        .unwrap();
+        assert_eq!(planned["error"]["code"], "plan");
+    }
 }

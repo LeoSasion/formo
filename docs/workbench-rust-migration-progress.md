@@ -10,6 +10,8 @@
 
 [持续视口](viewport-presentation.md#持续视口会话)已交付 Rust 接口及离线宿主校验。96 次请求仅首次要求场景快照，其余 95 次使用复用指令。480 个标记每轴最大显示误差 0.499878 物理像素。真实工作台模型在切换模拟来源前后命中、撤销及重做一致。[离线记录](../benchmarks/results/reuse/sdk-stream-1/README.md)不代表实时帧率。真实采集、场景传输、渲染和合成仍未接入。
 
+[任意平面剖切与邻接](formo-api.md#任意平面剖切与局部邻接)支持孔环、原边、开放面、非流形和分离的摆放引用。绑定工作台 MCP 读取两个 768 段圆柱的竖切结果需 1.6760 ms，同批 12 个平面需 3.1032 ms，返回全部水平轮廓与来源需 20.9358 ms。Inspector 的 15 条命令在构建时从 Rust 声明生成清单，冷启动不再超出原预算。见[整次、分段和清单校准共 468 次样本](../benchmarks/results/reuse/sdk-sections-1/README.md)。
+
 [多命中射线与最近表面](formo-api.md#多命中射线与最近表面)已通过工作台、原生 CLI、MCP、Rust SDK 及文件重开用例。命中表返回完整路径与定义，按需取得拓扑印记。针对同一公共边，批内和已提交网格使用一致的局部坐标与投影方向。共享定义按实际形状和方向复用，平移和改色不重建三角形。绑定 MCP 两根共享圆柱的 16 点最近面查询从 2.3321 降到 2.1574 ms，节省 7.49%，停止本项调优。HTTP 请求和部分规模的绑定查询变慢。详见 [1,152 次正式样本](../benchmarks/results/reuse/sdk-spatial-1/README.md)。
 
 [正式协议](formo-api.md) · [插件契约](formo-plugin-api.md) · [复用目录](rust-open-source-reuse.md) · [九项源码审计](rust-source-audit.md) · [完整实测](../benchmarks/results/reuse/README.md)

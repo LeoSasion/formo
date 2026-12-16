@@ -289,6 +289,7 @@ fn transfer_events() {
                     response: Response::Notification { output },
                     fuel,
                     memory,
+                    ..
                 }) => {
                     assert_eq!(output["objects"], n);
                     assert_eq!(output["net_objects"], n);

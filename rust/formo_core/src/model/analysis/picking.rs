@@ -22,19 +22,17 @@ impl Ray {
     fn new(ray: ModelRay, scale: f64) -> Result<Self> {
         let origin = ray.origin.map(|v| v * scale);
         let limit = ray.max_distance.map(|v| v * scale);
-        let largest = ray.direction.iter().map(|v| v.abs()).fold(0., f64::max);
-        if origin.iter().any(|v| !v.is_finite() || v.abs() > 1e9)
-            || !ray.direction.iter().all(|v| v.is_finite())
-            || largest == 0.
-            || limit.is_some_and(|t| !t.is_finite() || t <= 0.)
-        {
-            return fail(
-                "ray",
-                "Use a finite model origin, nonzero direction and positive maximum distance.",
-            );
-        }
-        // Component-wise scaling also handles extremely small or large directions.
-        let direction = Vec3::from_array(ray.direction.map(|v| v / largest)).normalized();
+        let direction = crate::model::geometry::direction(ray.direction)
+            .filter(|_| {
+                origin.iter().all(|v| v.is_finite() && v.abs() <= 1e9)
+                    && !limit.is_some_and(|t| !t.is_finite() || t <= 0.)
+            })
+            .ok_or_else(|| {
+                Failure::new(
+                    "ray",
+                    "Use a finite model origin, nonzero direction and positive maximum distance.",
+                )
+            })?;
         Ok(Self {
             origin: Vec3::from_array(origin),
             direction,

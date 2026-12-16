@@ -257,7 +257,7 @@ mod tests {
             panic!()
         };
         let tools = list["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 24);
+        assert_eq!(tools.len(), 26);
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.children"));
         assert!(
             tools
@@ -280,6 +280,8 @@ mod tests {
             "formo.inspect.rays",
             "formo.inspect.trace",
             "formo.inspect.nearest",
+            "formo.inspect.sections",
+            "formo.inspect.adjacency",
         ] {
             assert!(tools.iter().any(|t| t["name"] == command));
         }
@@ -629,7 +631,7 @@ pub(super) mod live_tests {
         let (revision, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
         let tools = commands["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 24);
+        assert_eq!(tools.len(), 26);
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.children"));
         assert!(
             tools
@@ -652,6 +654,8 @@ pub(super) mod live_tests {
             "formo.inspect.rays",
             "formo.inspect.trace",
             "formo.inspect.nearest",
+            "formo.inspect.sections",
+            "formo.inspect.adjacency",
         ] {
             assert!(tools.iter().any(|t| t["name"] == command));
         }
@@ -753,6 +757,38 @@ pub(super) mod live_tests {
             assert_eq!(point["face"], hits[0]["face"]);
             assert!((point["distance_m"].as_f64().unwrap() - 1.).abs() < 1e-9);
         }
+        let read = |op: &str, cmd: &str, mut arguments: Value| {
+            let guest = call(
+                json!({"plugin":cmd,"action":"query","arguments":arguments}),
+                current,
+            );
+            arguments["op"] = json!(op);
+            let direct = call(
+                json!({"version":1,"unit":"mm","action":"query","steps":[arguments]}),
+                current,
+            );
+            assert_eq!(direct, guest);
+            assert_eq!(direct["revision"], current);
+            assert_eq!(direct["events"], json!([]));
+            direct["results"][0].clone()
+        };
+        let section = read(
+            "intersect_planes",
+            "formo.inspect.sections",
+            json!({"targets":[{"id":id}],"planes":[{"origin":[0,0,1500],"normal":[0,0,7]}]}),
+        );
+        let cut = &section["items"][0]["cuts"][0];
+        assert_eq!(cut["segments"].as_array().unwrap().len(), 4);
+        assert!((cut["contours"][0]["signed_area_m2"].as_f64().unwrap() - 0.8).abs() < 1e-6);
+        let near = read(
+            "adjacency",
+            "formo.inspect.adjacency",
+            json!({"target":{"id":id},"expected":section["targets"][0],
+                "elements":[cut["points"][0]["source"],cut["segments"][0]["source"]]}),
+        );
+        assert_eq!(near["handle"], section["targets"][0]);
+        assert_eq!(near["items"][0]["uses"].as_array().unwrap().len(), 2);
+        assert_eq!(near["items"][1]["edges"].as_array().unwrap().len(), 4);
         let snaps = call(
             json!({"plugin":"formo.inspect.snap","action":"query",
               "arguments":{"targets":[{"id":id}],"points":[[0,0,-1],[2000,0,3000],[0,600,0],[0,0,1]],"tolerance":2}}),

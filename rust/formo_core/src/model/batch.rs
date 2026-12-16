@@ -135,6 +135,8 @@ pub(super) struct Batch<'a, H> {
     snap_points_left: usize,
     snap_edges_left: usize,
     topology_left: usize,
+    adjacency_left: usize,
+    sections: super::topology::SectionBudget,
     scan_budget: usize,
     tree_budget: std::cell::Cell<usize>,
     edit_budget: usize,
@@ -210,6 +212,8 @@ impl<'a, H: Host> Batch<'a, H> {
             snap_points_left: formo_api::MAX_SNAP_POINTS,
             snap_edges_left: formo_api::MAX_SNAP_EDGES,
             topology_left: 131_072,
+            adjacency_left: 8192,
+            sections: Default::default(),
             scan_budget: 65536,
             tree_budget: std::cell::Cell::new(65536),
             edit_budget: formo_api::MAX_OBJECT_EDITS,
@@ -1510,6 +1514,16 @@ impl<'a, H: Host> Batch<'a, H> {
                 })
             }
             Step::ReadMeshes { targets } => self.read_meshes(targets),
+            Step::Adjacency {
+                target,
+                expected,
+                elements,
+            } => self.adjacency(target, expected, elements),
+            Step::IntersectPlanes {
+                targets,
+                planes,
+                tolerance,
+            } => self.intersect_planes(targets, planes, tolerance),
             Step::ResolveElements {
                 target,
                 from,

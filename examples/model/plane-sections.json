@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "action": "preview",
+  "unit": "mm",
+  "steps": [
+    {"op": "polygon", "name": "中庭楼板", "as": "slab",
+     "origin": [0, 0, 3000],
+     "vertices": [[0,0],[6000,0],[6000,4000],[0,4000]],
+     "holes": [[[2000,1000],[2000,3000],[4000,3000],[4000,1000]]]},
+    {"op": "extrude", "target": {"ref": "slab"}, "height": 250},
+    {"op": "intersect_planes", "targets": [{"ref": "slab"}],
+     "planes": [
+       {"origin": [0,0,3125], "normal": [0,0,1]},
+       {"origin": [3000,0,0], "normal": [1,0,0]},
+       {"origin": [3000,2000,3125], "normal": [1,1,0]},
+       {"origin": [0,0,3250], "normal": [0,0,1]},
+       {"origin": [3500,2000,3125], "normal": [1,1,0]}
+     ]},
+    {"op": "adjacency", "target": {"ref": "slab"},
+     "elements": [{"kind":"face","index":1},{"kind":"edge","index":0},{"kind":"vertex","index":0}]}
+  ]
+}

@@ -3,6 +3,12 @@
 //! edge provenance, which compares squared offsets at the original scale.
 type Point = [f64; 3];
 
+/// Interpolate a strict crossing from the two signed plane distances.
+pub(crate) fn crossing(a: Point, b: Point, da: f64, db: f64) -> Point {
+    let t = da / (da - db);
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
 pub(crate) struct Projection {
     a: Point,
     d: Point,

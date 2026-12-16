@@ -114,3 +114,73 @@ pub enum TopologyEdit {
         positions: Vec<VertexPosition>,
     },
 }
+
+/// One original oriented edge of a face. Ring zero is the exterior.
+/// Corner is the start index, reversed is relative to the stored edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+pub struct EdgeUse {
+    pub face: usize,
+    pub ring: usize,
+    pub corner: usize,
+    pub edge: usize,
+    pub reversed: bool,
+}
+
+impl super::MeshTopology {
+    /// Visit original uses in face, ring and corner order. Return vertex
+    /// degrees including free edges. Reject ambiguous or absent references.
+    pub fn visit_edges(&self, mut visit: impl FnMut(EdgeUse)) -> Result<Vec<u32>, super::Failure> {
+        let malformed = || {
+            super::Failure::new(
+                "topology",
+                "The requested graph contains missing or ambiguous edge references.",
+            )
+        };
+        let key = |a: usize, b: usize| [a.min(b), a.max(b)];
+        let mut edges = std::collections::HashMap::with_capacity(self.edges.len());
+        let mut degree = vec![0_u32; self.points.len()];
+        for (i, &[a, b]) in self.edges.iter().enumerate() {
+            if a == b || edges.insert(key(a, b), i).is_some() {
+                return Err(malformed());
+            }
+            for v in [a, b] {
+                *degree.get_mut(v).ok_or_else(malformed)? += 1;
+            }
+        }
+        for (face, rings) in self.faces.iter().enumerate() {
+            if rings.is_empty() {
+                return Err(malformed());
+            }
+            for (ring, ids) in rings.iter().enumerate() {
+                if ids.len() < 3 {
+                    return Err(malformed());
+                }
+                for (corner, &a) in ids.iter().enumerate() {
+                    let b = ids[(corner + 1) % ids.len()];
+                    let &edge = edges.get(&key(a, b)).ok_or_else(malformed)?;
+                    visit(EdgeUse {
+                        face,
+                        ring,
+                        corner,
+                        edge,
+                        reversed: self.edges[edge][0] != a,
+                    });
+                }
+            }
+        }
+        Ok(degree)
+    }
+}
+
+/// One-hop original graph incidence. Sorted unique lists omit the seed.
+/// Edge neighbors meet at a vertex. Face neighbors share an original edge.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+pub struct Neighborhood {
+    pub source: Element,
+    pub vertices: Vec<usize>,
+    pub edges: Vec<usize>,
+    pub faces: Vec<usize>,
+    /// For a vertex, outgoing corners. For an edge, all face uses.
+    /// For a face, all directed edges of all its loops.
+    pub uses: Vec<EdgeUse>,
+}

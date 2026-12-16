@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A scoped read of the original editable graph. Do not use the tessellated
 //! analysis surface or infer incidence from a closed-solid assumption.
+mod connectivity;
+mod sections;
+pub(super) use connectivity::neighborhoods;
+pub(super) use sections::SectionBudget;
 mod edit;
 mod lineage;
 use super::{fail, geometry::Mesh, Result};

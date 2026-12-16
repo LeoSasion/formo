@@ -14,6 +14,8 @@
 
 **状态按具体功能记录。** 候选表示尚待核查。已审计表示已追踪源码、许可和失败边界。已实测须能复现本地运行并指出未通过项。已接入须有正式调用入口及对应验收。某项通过不代表整个库可替代 FORMO。
 
+[任意平面剖切与局部邻接](formo-api.md#任意平面剖切与局部邻接)已接入。[Sculta 的水平截面](https://github.com/wrong-nebula/sculta/blob/bdf85539a2b458ba50e2acd92ec8a15d3bbc048b/crates/sculta-core/src/spatial.rs#L798)继续用于封闭实体水平量测，返回的量值缺少原边和面引用。针对开放面、孤边与孔环，复用 [FORMO 原始拓扑](../rust/formo_core/src/model/topology.rs)、[面平面与环](../rust/formo_core/src/model/explicit.rs)、[既有裁剪交点](../rust/formo_core/src/segment.rs)和从 Solid Inspector 提取的[有向遍历](../rust/formo_api/src/topology.rs)。按原始边求交，保留切点和共面来源，避免从剖分三角形拼回边界或另建场景。无新增外部依赖。
+
 [组件拓扑编辑](formo-api.md#编辑单个实例或整份定义)直接复用 [`formo_core` 既有的组件计数与替换](../rust/formo_core/src/model/batch/definition.rs)、单件分离、[来源追踪](../rust/formo_core/src/model/topology/lineage.rs)和现有 FM 网格原型。Sculta 共享几何可供对照，无法单独表达本项目在摆放重新归属、混合嵌套和撤销后的来源约束。保留当前模型和一次提交。见[实测](../benchmarks/results/reuse/sdk-components-1/README.md)。
 
 独立拾取与捕捉提供器沿用 [wasmi 工具会话](../rust/formo_plugin_host/src/tool.rs)、[相机投影](../rust/formo_workbench/src/viewport.rs)与既有命中距离规则。`formo_core` 的射线和边点查询用于实际模型。已通过 [PointerProvider](../rust/formo_plugin_api/src/provider.rs) 接入[测量网格示例](../rust/plugins/survey/src/lib.rs)。当前限桌面工具显式授权的指针采样，支持范围见[提供器契约](formo-plugin-api.md#独立拾取与捕捉提供器)。外部提供器只产生候选，宿主负责裁剪、选取和授权。避免向插件复制显示几何或内核的模型索引。

@@ -870,6 +870,13 @@ impl<'py> Host for Live<'py> {
                             targets: formo_api::ClearanceTargets::Matching { .. },
                             ..
                         }
+                        | formo_api::Step::ReadMeshes {
+                            targets: formo_api::PreviewTargets::Matching { .. },
+                        }
+                        | formo_api::Step::IntersectPlanes {
+                            targets: formo_api::PreviewTargets::Matching { .. },
+                            ..
+                        }
                         | formo_api::Step::TraceRays {
                             targets: formo_api::PreviewTargets::Matching { .. },
                             ..

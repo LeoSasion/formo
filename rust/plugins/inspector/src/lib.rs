@@ -472,6 +472,63 @@ impl Command for Nearest {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct SectionArgs {
+    targets: PreviewTargets,
+    #[schemars(length(min = 1, max = 16))]
+    planes: Vec<formo_plugin_api::CutPlane>,
+    #[schemars(range(min = 0))]
+    tolerance: Option<f64>,
+}
+
+pub struct Sections;
+impl Command for Sections {
+    type Arguments = SectionArgs;
+    const NAME: &'static str = "sections";
+    const DESCRIPTION: &'static str = "Intersect original geometry with world planes. Origins and tolerance in mm. Preserve edge and face references, holes and open sections.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = READ;
+    fn plan(args: SectionArgs) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::IntersectPlanes {
+                targets: args.targets,
+                planes: args.planes,
+                tolerance: args.tolerance,
+            }],
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AdjacencyArgs {
+    target: Target,
+    expected: Option<formo_plugin_api::MeshHandle>,
+    #[schemars(length(min = 1, max = 256))]
+    elements: Vec<formo_plugin_api::Element>,
+}
+
+pub struct Adjacency;
+impl Command for Adjacency {
+    type Arguments = AdjacencyArgs;
+    const NAME: &'static str = "adjacency";
+    const DESCRIPTION:&'static str="Read original vertex, edge and face neighbors with directed loop uses. Pass the observed handle to reject stale references.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = READ;
+    fn plan(args: AdjacencyArgs) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::Adjacency {
+                target: args.target,
+                expected: args.expected,
+                elements: args.elements,
+            }],
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SnapArgs {
     /// One to 64 distinct placements or an exact filtered selection.
     targets: PreviewTargets,
@@ -547,19 +604,10 @@ impl Command for Totals {
 
 formo_plugin_api::export_plugin!(
     "formo.inspect",
-    Solids,
-    Gaps,
-    Changes,
-    Preview,
-    Clearances,
-    Children,
-    Edges,
-    Bundle,
-    Rays,
-    Trace,
-    Nearest,
-    Snap,
-    Totals
+    prebuilt_recipes = [
+        Solids, Gaps, Changes, Preview, Clearances, Children, Edges, Bundle, Rays, Trace, Nearest,
+        Sections, Adjacency, Snap, Totals
+    ]
 );
 
 #[cfg(test)]

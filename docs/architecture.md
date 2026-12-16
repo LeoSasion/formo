@@ -31,7 +31,9 @@ a new authorized transaction.
 
 The kernel owns [spatial queries](formo-api.md#空间查询的身份与边界).
 Definitions may share geometry indexes. Each hit still belongs to a specific
-occurrence. The workbench owns screen-space ranking and clipping of pointer
+occurrence. [Plane sections and adjacency](formo-api.md#任意平面剖切与局部邻接)
+use original edges and loop order. Both return handles for later checks.
+The workbench owns screen-space ranking and clipping of pointer
 candidates. A bounding box overlap alone cannot establish a geometric hit.
 
 The desktop coalesces [six transient topics](formo-plugin-api.md#桌面瞬时观察器)

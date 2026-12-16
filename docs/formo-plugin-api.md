@@ -13,7 +13,7 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 | 顺序 | 对照能力 | FORMO 验收样本与要求 |
 |---|---|---|
 | P0 优先 | [模型观察器](https://ruby.sketchup.com/Sketchup/ModelObserver.html)及撤销重做 | 以 [Model Info](../plugins/model_info.py) 为例。按[事件投递约定](formo-api.md#观察器投递与恢复)验证过滤、断线续读、去重、取消、换文档失效和按原型更新。观察器失败不得改变原提交结果 |
-| P0 优先 | [几何与空间查询](formo-api.md#空间查询的身份与边界) | 共用[射线](formo-api.md#用射线拾取面)、[捕捉](formo-api.md#捕捉原始边和顶点)、截面、净距及已有空间索引。已支持[多命中与最近表面](formo-api.md#多命中射线与最近表面)。按需增加交线、包含与邻接，核对共享实例和事务内失效 |
+| P0 优先 | [几何与空间查询](formo-api.md#空间查询的身份与边界) | 共用[射线](formo-api.md#用射线拾取面)、[捕捉](formo-api.md#捕捉原始边和顶点)、截面、净距及已有空间索引。已支持[多命中与最近表面](formo-api.md#多命中射线与最近表面)。[任意平面剖切与局部邻接](formo-api.md#任意平面剖切与局部邻接)保留原图来源。继续补交线、点包含及相关失效验证 |
 | P0 基础 | [SketchUp 实体集合](https://ruby.sketchup.com/Sketchup/Entities.html)和[模型事务](https://ruby.sketchup.com/Sketchup/Model.html) | 结合 [Blender BMesh](https://docs.blender.org/api/5.4/bmesh.types.html) 和 [批量构建](https://ruby.sketchup.com/Sketchup/EntitiesBuilder.html)，以 [Solid Inspector](../plugins/solid_inspector.py) 为首例。批读真实顶点、原始边、面环及实例上下文，插件自行诊断、给出结构化结果和可预览的修复。写入校验读取版本，失败整批回滚，成功一步撤销和重做。保留自由孤边、开放面、非流形编辑和共享定义 |
 | P0 基础 | [交互工具](https://ruby.sketchup.com/Sketchup/Tool.html)、[输入点](https://ruby.sketchup.com/Sketchup/InputPoint.html)和[对话框](https://ruby.sketchup.com/UI/HtmlDialog.html) | 结合 [Operator](https://docs.blender.org/api/5.3/bpy.types.Operator.html) 和 [GizmoGroup](https://docs.blender.org/api/5.3/bpy.types.GizmoGroup.html) 的墙体工具。对照 [现有扩展入口](../views/extension_api.py)。工具激活、输入、拾取和捕捉、预览叠加、菜单面板与工作空间先有可离线校验的数据契约，再联调实际客户端 |
 | P1 预留 | [原位图像](viewport-presentation.md) | `formo_plugin_api::viewport` 已提供[类型](../rust/formo_api/src/viewport.rs)。视图版本、像素对齐和受控图像引用通过[离线检查](../benchmarks/results/reuse/sdk-viewport-1/README.md)。[持续会话](viewport-presentation.md#持续视口会话)通过离线回放。实际展示命令后置，暂不开发渲染器、AI 服务或具体界面 |
@@ -33,6 +33,8 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 ## 协议版本与执行类型
 
 建模请求仍使用 `version: 1`，文件和插件记录按各自格式读取。新插件通过 SDK 宏导出 ABI v2。在 `Describe` 阶段校验清单的 `abi_version = 2` 和 `model_version = 1`，版本必须准确匹配。旧 ABI 模块须以公开 SDK 重编译。缺失导出、版本不符、未知能力、缺少入口或重复声明会使整组加载失败，宿主不猜测兼容版本。
+
+命令较多、仅使用配方、且所有参数声明与编译目标无关时，可用 `export_plugin!("模块编号", prebuilt_recipes = [命令类型列表])`。参考 [Inspector](../rust/plugins/inspector/src/lib.rs) 和它的 [build.rs](../rust/plugins/inspector/build.rs)。在构建依赖中复用同一个 SDK、serde 和 schemars，将同一份声明传给 `build_recipe_manifest`，构建时生成 `Describe` 的响应并编入 WASM。发布前核对编译主机与客体的声明完全一致，避免依赖平台的整数或条件编译字段。宿主仍执行清单、模式、权限和资源上限检查。此选项不会预运行用户配方。见[冷启动校准](../rust/formo_plugin_host/src/manifest_cost.rs)。
 
 | 清单的 `execution` | 宿主调用 | 结果契约 |
 |---|---|---|
@@ -510,6 +512,8 @@ $wallId = $objects.results[0].items[0].id
 | `formo.inspect.totals` | 传 `targets` [汇总选中构件](formo-api.md#汇总选中构件)，可按含 ID 或[叶件地址](formo-api.md#按路径检查楼层和子件)的列表、或带 `expected` 的顶层筛选条件选择 1 至 8,192 件，筛选坐标用毫米。也可改传 `assembly` 指定一座楼或一个楼层，例如 `{"assembly":{"id":"0100000000000001"}}`。[整组汇总](formo-api.md#汇总整栋或单层)会计入容器自有网格。两种参数互斥。体积不完整时返回 `null`。仅需 `model_read` |
 | `formo.inspect.snap` | 以 `targets`、毫米制 `points` 和 `tolerance` [批量捕捉](formo-api.md#捕捉原始边和顶点)。可选 `feature` 和 `include_hidden`。返回米制位置、距离、边与可选顶点编号。仅需 `model_read` |
 | `formo.inspect.trace` | 提供 `targets`、`rays`、可选 `limit` 和 `with_handles`，按距离列出[所有原面命中](formo-api.md#多命中射线与最近表面)的总数及前若干项。毫米输入，米制返回，仅需 `model_read` |
+| `formo.inspect.sections` | 给出 `targets`、`planes` 和可选 `tolerance`，按[原图剖切](formo-api.md#任意平面剖切与局部邻接)。毫米输入，返回世界米制交点、原边、面弦和可确定的环，仅需 `model_read` |
+| `formo.inspect.adjacency` | 给出 `target`、`elements` 和可选 `expected`，读取当前顶点、边、面邻接和环方向，跨版本需重新核对引用，仅需 `model_read` |
 | `formo.inspect.nearest` | 提供 `targets`、`points`、可选 `max_distance` 和 `with_handles`，取得最近表面位置、原面和等距面数，忽略自由孤边。毫米输入，米制返回，仅需 `model_read` |
 | `formo.inspect.rays` | 以 `targets` 和 `rays` [拾取最近的面](formo-api.md#用射线拾取面)。原点和限距按毫米输入，命中位置与距离以米返回。仅需 `model_read` |
 | `formo.inspect.bundle` | 传 `data_base64` 检查[资源包](formo-api.md#插件资源库与资源包)及包外依赖，只有 `model_read` 权限 |
