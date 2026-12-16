@@ -318,6 +318,8 @@ formo mcp --open wall.fm --allow-save --output copy.fm
 | `summarize_objects`、`summarize_assembly` | [汇总选中构件](#汇总选中构件)或[整栋与单层](#汇总整栋或单层)。返回件数、几何来源数、点边面数量、世界包围盒、表面积和可用体积 |
 | `snap_points` | [捕捉原始边和顶点](#捕捉原始边和顶点)。按世界坐标匹配顶点、中点或最近线段，保留孔边和独立交叉 |
 | `trace_rays`、`nearest_surfaces` | [多命中射线与最近表面](#多命中射线与最近表面)。给出原面、摆放路径、距离及可选拓扑印记 |
+| `classify_points` | 按摆放判定[点与实体的关系](#点与实体的关系)，返回内外、边界及最近面或无法判定的原因 |
+| `intersect_planes`、`adjacency` | [任意平面剖切与局部邻接](#任意平面剖切与局部邻接)。支持原边、孔洞、开放面及紧凑量测输出 |
 | `cast_rays` | [用射线拾取面](#用射线拾取面)。按输入顺序返回最近命中或空值，支持带孔面与共享实例 |
 | `select_faces` | 通过 `by` 指定方向或极值，如 `top`、`sides`、`max_x`。返回中心、法线、面积、孔数。命中孔洞面的部分三角形会拒绝。结果用于本次定位，面序号未承诺跨拆面、合面持久 |
 | `features` | 平面区数量、拟合圆柱总数和前 32 个候选。实体另给可用的采样厚度估计。拟合结果不用于反写几何或认定精确曲面 |
@@ -378,7 +380,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 
 - 地址从已有顶层组开始，必须给出 1 至 32 个直接子级 ID。请保存完整路径并用 `base` 约束读到的版本。叶件 ID 不能脱离父级使用。同一批内重复查找按每层兄弟节点数计入 65,536 条扫描额度。换错楼层返回 `not_found`，同层有多个符合该 ID 的对象返回 `ambiguous`。
 - `get` 给出该摆放的世界位置、朝向和自身属性。子件始终只读，`editable` 为 `false`，不提供可编辑的顶层原型引用。需要局部坐标和组件标记可用 `list_children`。`measure` 可以量测单件或从这个节点向下的整组。两者都会使用本批前面步骤暂存的根变换。
-- `inspect`、`features`、`section`、`select_faces`、`list_edges`、`export_step` 和 `render` 接受可分析的叶件。双对象净距、`check_clearances`、`cast_rays`、`trace_rays`、`nearest_surfaces`、`snap_points`、`render_selection` 和 `summarize_objects` 可在显式列表中混用顶层对象和子件。筛选条件仍只查顶层，分析额度、几何和来源校验仍然生效。
+- `inspect`、`features`、`section`、`select_faces`、`list_edges`、`export_step` 和 `render` 接受可分析的叶件。双对象净距、`check_clearances`、`cast_rays`、`trace_rays`、`nearest_surfaces`、`classify_points`、`intersect_planes`、`snap_points`、`render_selection` 和 `summarize_objects` 可在显式列表中混用顶层对象和子件。筛选条件仍只查顶层，分析额度、几何和来源校验仍然生效。
 - 写入子件、通过子件复制或修改定义会被拒绝。路径失效时撤回整批，保留版本、选择与历史。参见[原生测试](../rust/formo_core/tests/members.rs)、[工作台和插件测试](../tests/test_formo_model_members.py)、[五入口计时](../benchmarks/results/reuse/README.md#按路径检查楼层和子件)。
 
 ### 量测和移动整栋
@@ -547,7 +549,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 
 需要复核时传 `with_handles: true`，成功时每个目标都带与 [read_meshes](#读取原始网格)一致的 `stamp`。Rust 侧用 `SurfaceTarget::mesh_handle()` 取回句柄。必须同时保存文档、版本与步骤上下文，跨版本再用 [resolve_elements](#局部拓扑编辑与引用) 核实。默认省略印记，目标表索引不跨步骤复用。开启句柄额外消耗拓扑预算，每步按不同定义读取，缺少有效拓扑时整批拒绝。
 
-`targets` 可提供 1 到 64 件的显式列表或带 `expected` 的筛选，规则同[射线拾取](#用射线拾取面)。三种面查询每批共享 256 个探针。多命中和最近面另共用 1,024 个请求名额，按射线数乘每条上限，加最近点数预扣。无命中也计入。每件仍计入原分析预算。输入不合法、超额或几何不可可靠投影时整批失败，见[跨入口用例](../tests/test_formo_model_spatial.py)。
+`targets` 可提供 1 到 64 件的显式列表或带 `expected` 的筛选，规则同[射线拾取](#用射线拾取面)。三种面查询和[点分类](#点与实体的关系)每批共享 256 个探针。多命中、最近面和点分类另共用 1,024 个请求名额，分别按射线数乘每条上限、最近点数、分类点数乘摆放数预扣。无命中也计入。每件仍计入原分析预算。输入不合法、超额或几何不可可靠投影时整批失败，见[跨入口用例](../tests/test_formo_model_spatial.py)。
 
 ### 任意平面剖切与局部邻接
 
@@ -564,11 +566,31 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 | `coplanar_faces` 与 `ambiguous_faces` | 前者列出所有顶点在带内的面。后者包含无法可靠求得面内弦的面，例如明显翘曲或交点次序不确定。保留可确定的点和原边，不补猜测线段 |
 | 可选 `contours` | 仅当每个点都有一条入弦和一条出弦、全部可组成至少三条弦的有向环，且没有共面或歧义时提供。按段索引追踪环，`length_m` 为原三维长度，`signed_area_m2` 为朝给定法向的投影代数面积。保留孔洞符号。图闭合本身不能证明实体或无自交 |
 
+`output` 默认 `graph`，返回上述完整的 `plane_sections`。只需量测时传 `"output":"measures"`，`plane_measures` 以数量替换每个切面的点、段、共面及歧义面列表，也以数量替换每个环的段列表。目标句柄、环的顺序、有向面积、长度和缺省条件不变。两种输出共用计算和限额。
+
 `adjacency` 接受一个 `target` 和 1 到 256 个不重复的 `elements`，每项可直接用上一步的 `source`。再次使用旧编号时传入对应句柄 `expected` 和当前文档修订 `base`，句柄不符返回 `stale`。新句柄不保证模型没有移动，跨版本仍需[复核来源](#局部拓扑编辑与引用)。结果的 `vertices`、`edges`、`faces` 升序去重，不包含种子本身。点邻接沿边，边邻接按共端点，面邻接按共边。自由边的面列表为空，三面以上共边完整返回。
 
 有向 `uses` 按面、环、角点顺序返回。顶点给出从该点出发的角，边给出所有使用该边的角，面给出完整的内外环。每项的 `ring` 为 0 表示外环，`corner` 指向起点，`reversed` 表示与原边存储方向相反。已取得原网格时，Rust 插件可直接用 [MeshTopology::visit_edges](../rust/formo_api/src/topology.rs) 一次遍历全部有向边。
 
 两项均使用[原始网格预算](#读取原始网格)。单步每个共享定义只读一次。每批剖切最多 256 个摆放与平面组合，每个组合按顶点数加两倍边数再加角数计，总计至多 1,048,576。交点、线段、共面和歧义面共限 4,096 项。邻接编号和有向使用共限 8,192 项。超限整批失败，不截断或保留前面的写入。见[原生用例](../rust/formo_core/tests/sections.rs)和[跨入口对照](../tests/test_formo_model_sections.py)。
+
+### 点与实体的关系
+
+运行 `formo run examples/model/containment.json`。[预览](../examples/model/containment.json)分别检查带洞平台和独立开放面。平台内、洞内、洞壁及高出顶面 0.005 毫米的四个点，在 0.01 毫米容差下依次返回 `inside`、`outside`、`boundary`、`boundary`。开放面各项均返回 `indeterminate`，原因为 `open_shell`。
+
+`classify_points` 接受 1 到 256 个世界坐标 `points` 和 1 到 64 个叶件 `targets`，也可传带 `expected` 的筛选。坐标与可选的非负 `tolerance` 使用请求单位，换算后每轴绝对值和容差均不超过十亿米。默认容差 10⁻⁹ 米，取 0 时只有计算距离为零才算边界。
+
+结果 `point_classes.items` 按点的顺序排列。每项的 `relations` 与结果 `targets` 同序，按摆放分别计算，不取并集。按[表面命中规则](#多命中射线与最近表面)解释完整路径、定义、可选的 `with_handles` 和命中的原面。
+
+| `state` | 含义 |
+|---|---|
+| `boundary` | 到该摆放最近表面的距离不大于 `tolerance_m`。返回 `nearest.hit` 和该摆放内的等距面数 `nearest.ties` |
+| `inside`、`outside` | 离开边界带后，按模型的实际分段和孔洞区分内外。包围盒只能排除外部点 |
+| `indeterminate` | 本次无法建立内外关系。检查 `reason`，可取 `loose_edges`、`non_manifold`、`degenerate`、`open_shell`、`multiple_shells`、`winding`、`no_usable_volume` 或 `uncertain`。前七种针对整体几何，即使点落在某个面上也不给实体结论。对开放面的距离可改用 `nearest_surfaces` |
+
+[实体判据](../rust/formo_core/src/model/analysis/picking/containment.rs)要求与 `inspect` 一致的单壳正向可用体积。通用计算使用补偿求和的立体角，归一化绕数的绝对值与 0 或 1 相差不超过 10⁻⁷ 才给结论，其他情况返回 `uncertain`。这些检查不证明几何无自交。对输入不合法、超额或无法建立可靠面映射的请求，整个批次失败。
+
+每个点占一个共享探针名额，按点数乘摆放数预扣命中名额。每批另限 4,194,304 对点与可判定实体的三角片组合。命中缓存也按原规模计。见[原生用例](../rust/formo_core/tests/containment.rs)与[工作台、CLI、MCP 和插件对照](../tests/test_formo_model_containment.py)。
 
 ### 空间查询的身份与边界
 

@@ -21,7 +21,8 @@ and one transaction history per session.
    snapping, sections and indexes. [Ordered hits and nearest surfaces](docs/formo-api.md#多命中射线与最近表面)
    now return occurrence paths and optional mesh handles. [Plane sections
    and adjacency](docs/formo-api.md#任意平面剖切与局部邻接) expose original graph references.
-   Add intersections and containment. Check
+   [Point classification](docs/formo-api.md#点与实体的关系) reports the relation to each solid.
+   Extend intersections. Check
    precision and invalidation across edits, rollbacks and history replay.
 
 ### P0 foundations

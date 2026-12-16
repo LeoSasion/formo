@@ -512,7 +512,8 @@ $wallId = $objects.results[0].items[0].id
 | `formo.inspect.totals` | 传 `targets` [汇总选中构件](formo-api.md#汇总选中构件)，可按含 ID 或[叶件地址](formo-api.md#按路径检查楼层和子件)的列表、或带 `expected` 的顶层筛选条件选择 1 至 8,192 件，筛选坐标用毫米。也可改传 `assembly` 指定一座楼或一个楼层，例如 `{"assembly":{"id":"0100000000000001"}}`。[整组汇总](formo-api.md#汇总整栋或单层)会计入容器自有网格。两种参数互斥。体积不完整时返回 `null`。仅需 `model_read` |
 | `formo.inspect.snap` | 以 `targets`、毫米制 `points` 和 `tolerance` [批量捕捉](formo-api.md#捕捉原始边和顶点)。可选 `feature` 和 `include_hidden`。返回米制位置、距离、边与可选顶点编号。仅需 `model_read` |
 | `formo.inspect.trace` | 提供 `targets`、`rays`、可选 `limit` 和 `with_handles`，按距离列出[所有原面命中](formo-api.md#多命中射线与最近表面)的总数及前若干项。毫米输入，米制返回，仅需 `model_read` |
-| `formo.inspect.sections` | 给出 `targets`、`planes` 和可选 `tolerance`，按[原图剖切](formo-api.md#任意平面剖切与局部邻接)。毫米输入，返回世界米制交点、原边、面弦和可确定的环，仅需 `model_read` |
+| `formo.inspect.sections` | 给出 `targets`、`planes` 和可选 `tolerance`，按[原图剖切](formo-api.md#任意平面剖切与局部邻接)。毫米输入，返回世界米制交点、原边、面弦和可确定的环。仅需数量、长度和面积时可选 `output: "measures"`。仅需 `model_read` |
+| `formo.inspect.classify` | 给出 `targets`、`points`、可选 `tolerance` 和 `with_handles`，按摆放[判定点与实体的关系](formo-api.md#点与实体的关系)。边界返回等距面数及最近面，非实体返回无法判定的原因。毫米输入，米制返回，仅需 `model_read` |
 | `formo.inspect.adjacency` | 给出 `target`、`elements` 和可选 `expected`，读取当前顶点、边、面邻接和环方向，跨版本需重新核对引用，仅需 `model_read` |
 | `formo.inspect.nearest` | 提供 `targets`、`points`、可选 `max_distance` 和 `with_handles`，取得最近表面位置、原面和等距面数，忽略自由孤边。毫米输入，米制返回，仅需 `model_read` |
 | `formo.inspect.rays` | 以 `targets` 和 `rays` [拾取最近的面](formo-api.md#用射线拾取面)。原点和限距按毫米输入，命中位置与距离以米返回。仅需 `model_read` |
