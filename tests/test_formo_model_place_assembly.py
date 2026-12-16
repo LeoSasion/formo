@@ -230,3 +230,66 @@ def test_large_local_grid_uses_final_mesh_and_exact_per_child_placement(document
     assert apply(document, [], action="undo")["ok"]
     assert apply(document, [], action="redo")["ok"]
     assert document.scene.groups == [owner, root] and floor.children[-1].mesh is owner.mesh
+
+
+def test_recursive_schema_agrees_with_guest_and_rejects_unrecognized_nested_fields(document):
+    cli, _ = binaries()
+    tools = execute_cli([cli, "schema", "--plugin", guest()], None)["tools"]
+    schemas = {tool["name"]: tool["inputSchema"] for tool in tools}
+    definitions = schemas["formo_model"]["$defs"]
+    spec = schemas["formo.levels.assembly"]
+    assert definitions["PlacementGrid"] == spec["$defs"]["PlacementGrid"]
+    assert spec["properties"]["arguments"]["properties"]["grid"]["$ref"] == "#/$defs/PlacementGrid"
+    kinds = {s["properties"]["op"]["const"]: s for s in definitions["AssemblyPart"]["oneOf"]}
+    assert set(kinds) == {"group", "instance", "place_instances"}
+    assert all(x["additionalProperties"] is False for x in kinds.values())
+    assert kinds["group"]["properties"]["children"]["items"]["$ref"] == "#/$defs/AssemblyPart"
+    branch = single(COLUMN)
+    branch["children"][0]["as"] = "not_top_level"
+    denied = apply(document, [*STEPS[:2], branch])
+    assert denied["error"]["code"] == "invalid_request" and not document.scene.groups
+
+
+@pytest.mark.parametrize("mode", ["private", "peer", "private-peer", "new"])
+def test_new_assembly_tracks_final_owner_after_rekey(document, tmp_path, mode):
+    doc = document
+    steps = [*STEPS[:2], {"op": "instance", "target": COLUMN, "origin": [5000, 0, 0]}]
+    made = apply(doc, steps)
+    a, b = [{"id": uid} for uid in made["events"][0]["changes"]["created"]]
+    source = tmp_path / "seed.fm"
+    igz.save_scene(doc.scene, source)
+    top, peer = doc.scene.groups
+    old = top.mesh
+    target = {"private": a, "peer": b, "private-peer": b, "new": {"ref": "extra"}}[mode]
+    split = {"op": "make_unique", "target": b if mode == "private-peer" else a}
+    recipe_steps = [split]
+    if mode == "new":
+        recipe_steps.extend([{"op": "instance", "target": a, "origin": [0, 0, 0], "as": "extra"},
+                             {"op": "make_unique", "target": target}])
+    recipe_steps.append(single(target))
+    result = apply(doc, recipe_steps)
+    assert result["ok"], result.get("error")
+    chosen = {"private": top, "peer": peer, "private-peer": peer, "new": doc.scene.groups[-2]}[mode]
+    root = doc.scene.groups[-1]
+    assert top.mesh is not peer.mesh
+    assert all(g.mesh is chosen.mesh for g, _ in iter_placements(root) if not g.children)
+    assert apply(doc, [], action="undo")["ok"] and top.mesh is peer.mesh is old
+    assert apply(doc, [], action="redo")["ok"] and doc.scene.groups[-1] is root
+    live, native = tmp_path / "live.fm", tmp_path / "native.fm"
+    igz.save_scene(doc.scene, live)
+    cli, _ = binaries()
+    execute_cli([cli, "run", "--open", source, "--output", native], recipe("apply", recipe_steps))
+
+    def identities(path):
+        data = json.loads(path.read_bytes())
+        # These parallel commands allocate new IDs in separate documents.
+        # Compare every property after renaming new IDs by document order.
+        def label(node, path):
+            if node["uid"] not in (top.uid, peer.uid):
+                node["uid"] = path
+            for i, nested in enumerate(node.get("children", [])):
+                label(nested, path + "." + str(i))
+        for i, group in enumerate(data["scene"]["groups"]):
+            label(group, str(i))
+        return data
+    assert identities(live) == identities(native)

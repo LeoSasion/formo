@@ -30,13 +30,75 @@ impl Pose {
     }
 }
 
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug)]
 pub(super) struct Container {
     // Unlike a leaf's public prototype_id, this reference describes only
     // the mesh held directly by this container. It may be an empty mesh.
-    #[serde(skip)]
     pub source: Option<String>,
     pub children: Vec<Creation>,
+}
+
+/// A homogeneous group of siblings may travel as one placement record
+/// and a sequence of IDs and local positions. Check all independent flags.
+pub(super) fn uniform_series(rows: &[Creation]) -> Option<&formo_api::Object> {
+    let first = &rows.first()?.object;
+    first.prototype_id.as_ref()?;
+    rows.iter()
+        .all(|row| {
+            let item = &row.object;
+            row.mesh.is_none()
+                && row.container.is_none()
+                && item.translation.is_some()
+                && item.material.is_none()
+                && !item.hidden
+                && !item.locked
+                && item.prototype_id == first.prototype_id
+                && item.name == first.name
+                && item.layer == first.layer
+                && item.rotation_z == first.rotation_z
+                && item.mirrored == first.mirrored
+                && item.frame == first.frame
+        })
+        .then_some(first)
+}
+
+// This internal patch goes to the existing live group constructor only.
+// FM and the public API have independent, unchanged representations.
+impl serde::Serialize for Container {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut result = serializer.serialize_map(Some(1))?;
+        if let Some(first) = uniform_series(&self.children).filter(|_| self.children.len() >= 8) {
+            let positions: Vec<_> = self
+                .children
+                .iter()
+                .map(|c| {
+                    (
+                        &c.object.id,
+                        c.object.translation.expect("checked placement"),
+                    )
+                })
+                .collect();
+            result.serialize_entry(
+                "placements",
+                &(
+                    &first.prototype_id,
+                    &first.name,
+                    &first.layer,
+                    first.rotation_z,
+                    first.mirrored,
+                    first.frame,
+                    positions,
+                ),
+            )?;
+        } else {
+            result.serialize_entry("children", &self.children)?;
+        }
+        result.end()
+    }
 }
 
 impl Creation {

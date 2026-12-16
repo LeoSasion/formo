@@ -364,33 +364,12 @@ fn planned_mesh<'py>(py: Python<'py>, item: &super::Mesh) -> PyResult<Bound<'py,
 /// A homogeneous series can use the existing ordered IDs from Changes.
 /// Mixed edits, shape changes and private definitions retain complete records.
 fn repeated_placement(patch: &Patch) -> Option<&Object> {
-    if patch.created.len() < 128
-        || !patch.geometry.is_empty()
-        || !patch.definitions.is_empty()
-        || !patch.forks.is_empty()
-    {
-        return None;
-    }
-    let first = &patch.created[0].object;
-    first.prototype_id.as_ref()?;
-    patch
-        .created
-        .iter()
-        .all(|row| {
-            let item = &row.object;
-            row.mesh.is_none()
-                && item.translation.is_some()
-                && item.material.is_none()
-                && !item.hidden
-                && !item.locked
-                && item.prototype_id == first.prototype_id
-                && item.name == first.name
-                && item.layer == first.layer
-                && item.rotation_z == first.rotation_z
-                && item.mirrored == first.mirrored
-                && item.frame == first.frame
-        })
-        .then_some(first)
+    (patch.created.len() >= 128
+        && patch.geometry.is_empty()
+        && patch.definitions.is_empty()
+        && patch.forks.is_empty())
+    .then(|| super::hierarchy::uniform_series(&patch.created))
+    .flatten()
 }
 
 fn pose_changed(change: &super::Edit) -> bool {

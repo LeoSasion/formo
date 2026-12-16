@@ -272,7 +272,7 @@ class ModelBatch(Command):
         for c in patch["created"]:
             if "container" in c:
                 root = _new_group(c, paint)
-                assemblies.append((root, c["container"]["children"]))
+                assemblies.append((root, c["container"]))
                 self.created.append(root)
                 continue
             owner = c["object"].get("prototype_id")
@@ -310,26 +310,35 @@ class ModelBatch(Command):
         if assemblies:
             # Rust resolved the source at the creation step. Adopt the same
             # final mesh as the top-level owner after staged edits and splits.
+            from types import SimpleNamespace
+
+            def prototype_for(key):
+                source = definitions.get(key) or view.index[key]
+                if key in replacements:
+                    mesh, tag = replacements[key]
+                    return SimpleNamespace(mesh=mesh, ext={"formo.cylinder.v1": tag} if tag else None)
+                if key in private:
+                    return SimpleNamespace(mesh=private[key], ext=sources_after.get(key, source.ext))
+                return source
+
+            def adopt(node, branch):
+                if "placements" in branch:
+                    key, name, layer, degrees, mirrored, frame, positions = branch["placements"]
+                    source = prototype_for(key)
+                    node.adopt(_placed_group(uid, name, layer, xyz, degrees, mirrored, frame, source)
+                               for uid, xyz in positions)
+                else:
+                    node.adopt(child(item) for item in branch["children"])
+
             def child(record):
                 if "container" in record:
                     node = _new_group(record, paint)
-                    node.adopt(child(item) for item in record["container"]["children"])
+                    adopt(node, record["container"])
                     return node
-                key = record["object"]["prototype_id"]
-                source = definitions.get(key) or view.index[key]
-                node = _new_group(record, paint, source)
-                if key in replacements:
-                    node.mesh, tag = replacements[key]
-                    if tag is not None:
-                        node.ext = {"formo.cylinder.v1": dict(tag)}
-                elif key in private:
-                    node.mesh = private[key]
-                    if key in sources_after:
-                        node.ext = {"formo.cylinder.v1": dict(sources_after[key]["formo.cylinder.v1"])}
-                return node
+                return _new_group(record, paint, prototype_for(record["object"]["prototype_id"]))
 
-            for root, records in assemblies:
-                root.adopt(child(item) for item in records)
+            for root, branch in assemblies:
+                adopt(root, branch)
         self.before, self.after = {}, {}
         self.attribute = view.attribute
         if "object_state" in patch:
