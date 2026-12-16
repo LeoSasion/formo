@@ -4,6 +4,7 @@
 //! completion or invalidation. No filesystem, networking or scene callbacks.
 mod extension;
 mod observer;
+pub mod presentation;
 pub use observer::{Cancellation, EventQuery, Notice, Subscription};
 mod provider;
 mod schema;

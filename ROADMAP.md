@@ -47,8 +47,8 @@ There is no separate modeling language on the roadmap.
 
 ### Next work
 
-- Reserve a [viewport presentation contract](docs/viewport-presentation.md)
-   and [verify framing and resource lifetimes offline](docs/viewport-presentation.md#离线验收). Defer renderer development,
+- [Viewport image types](docs/viewport-presentation.md) now have [offline framing and resource tests](benchmarks/results/reuse/sdk-viewport-1/README.md).
+   Keep actual capture and compositing separate from this milestone. Defer renderer development,
   external AI services, UI work and specialist solar analysis.
 - Leave advanced curves and surfaces until the main project is complete.
   Protect existing curve identities, arcs, paths and analytic data throughout.

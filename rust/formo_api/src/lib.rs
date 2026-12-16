@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub mod discovery;
+pub mod viewport;
 mod events;
 pub use events::*;
 mod resources;

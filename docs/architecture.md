@@ -36,11 +36,12 @@ candidates. A bounding box overlap alone cannot establish a geometric hit.
 
 The workbench coalesces navigation, pointer and selection updates per view.
 Saved scenes and undoable appearance changes retain their document history.
-The planned [viewport presentation protocol](viewport-presentation.md)
-binds a capture to an exact frame. The host manages temporary buffers,
+The [viewport presentation protocol](viewport-presentation.md) now binds images
+to the desktop frame in [offline tests](../benchmarks/results/reuse/sdk-viewport-1/README.md).
+The future host will manage temporary buffers,
 reusable results and display textures separately. Presenting an image
 leaves the camera, document, picking and history unchanged.
-Offline validation comes first. Renderer and AI service work is deferred.
+Actual presentation, renderer and AI service work is deferred.
 Advanced curves and surfaces come last. Preserve current curve identities
 and existing analytic data while migrating the main application.
 

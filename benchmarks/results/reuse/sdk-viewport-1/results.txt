@@ -1,0 +1,21 @@
+[vp1w]
+test viewport::snapshot::tests::actual_panes_keep_projection_and_markers_at_all_pixel_scales ... markers=80 max_before_round_px=0.00011565261957002804 max_after_round_px=0.533245468139512
+[0.00011565261957002804, 0.533245468139512]
+FAILED
+test viewport::snapshot::tests::same_slot_replacement_and_new_view_are_distinct ... ok
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 166 filtered out; finished in 0.10s
+[vp5p]
+test capture_authority_cannot_present_images_and_output_cannot_feed_capture ... ok
+test malformed_buffers_and_ambiguous_mappings_are_rejected_before_presentation ... ok
+test navigating_replacing_a_pane_or_revoking_access_is_terminal ... ok
+test padded_and_partial_output_retain_the_original_composition ... ok
+test stale_progress_wrong_requests_and_hidden_results_do_not_steal_the_view ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+[vp5w]
+test viewport::snapshot::tests::actual_panes_keep_projection_and_markers_at_all_pixel_scales ... markers=100 continuous_px=0.00011565261957002804 display_px=0.5 prequantized_px=0.4449999773944455 prequantized_low_resolution_px=0.533245468139512
+ok
+test viewport::snapshot::tests::same_slot_replacement_and_new_view_are_distinct ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 166 filtered out; finished in 0.14s
+[vp6]
+test app::view_grid::tests::split_snapshots_use_the_actual_pane_and_never_bleed_across_dividers ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 168 filtered out; finished in 0.01s

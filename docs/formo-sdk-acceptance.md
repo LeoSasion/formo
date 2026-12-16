@@ -8,7 +8,7 @@
 |---|---|---|---|
 | 事件与订阅 | 事务过滤、桌面只读订阅和按页查询可用 | [菜单来源、撤销重做、续读与缺口](../tests/test_formo_model_events.py)、[Model Info 回放](../tests/test_formo_model_observers.py)和[取消、撤权、错配及超额拒绝](../rust/formo_plugin_host/tests/observers.rs) | 瞬时视图更新、跨进程通知、按定义维护依赖及关闭事件。后续写入须在独立授权下防止循环 |
 | 空间查询 | 部分可用 | [射线](formo-api.md#用射线拾取面)、[捕捉](formo-api.md#捕捉原始边和顶点)、[多命中与最近面](formo-api.md#多命中射线与最近表面)、截面与净距 | 按[身份与边界](formo-api.md#空间查询的身份与边界)验证任意截面、求交、包含与邻接 |
-| 原位显示 | 规划 | [视口图像契约](viewport-presentation.md) | [离线验收](viewport-presentation.md#离线验收)覆盖投影、像素、回看、授权和资源释放。暂不接渲染器与 AI 服务 |
+| 原位显示 | 接口可用，离线通过 | [视口图像契约](viewport-presentation.md)和[离线验收记录](../benchmarks/results/reuse/sdk-viewport-1/README.md)覆盖投影、像素、授权和资源释放 | 实际捕获、回看及合成后置。暂不接渲染器与 AI 服务 |
 | 原始几何和拓扑读取 | 可用 | [read_meshes](formo-api.md#读取原始网格) 保留原始环、边序、软边、隐藏边、变换与共享来源。[实例和延迟计划测试](../tests/test_formo_model_topology.py) | 补角点 UV、解析参数、面属性和环级引用 |
 | 显式构建 | 可用 | [build_mesh](formo-api.md#显式批量构建) 支持倾斜面、孔洞、共线分割点、曲面分片、非流形邻接和自由边。[FM 双向往返](../tests/test_formo_model_build_mesh.py) | 不丢失与局部编辑无关的数据。交互自动相交和成面分别设定语义 |
 | 独立算法 | 可用，范围有限 | [检查插件](../rust/plugins/solids/src/lib.rs) 自行统计边的使用和方向，用独立 XY 闭合线框完成成面修复。[跨入口验收](../tests/test_formo_rust_sdk.py) | [相邻面方向修复](formo-plugin-api.md#基于相邻关系的局部修复)已接入。补内面、整体朝向和体积等原有检查范围 |

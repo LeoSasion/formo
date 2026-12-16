@@ -8,6 +8,7 @@ pub mod observer;
 pub use observer::dispatch_observer;
 pub mod provider;
 pub mod tool;
+pub use formo_api::viewport;
 pub use extension::{Context, Extension, ExtensionResult, Next, Snapshot};
 pub use formo_api::{
     event_page_size, hits_per_ray, page_size, render_size, Action, AssemblyPart, Axis,

@@ -1236,6 +1236,54 @@ mod tests {
         assert!(pane.camera.same_framing(&saved.camera));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn split_snapshots_use_the_actual_pane_and_never_bleed_across_dividers() {
+        let ctx = egui::Context::default();
+        let window = Rect::from_min_size(Pos2::new(10., 20.), Vec2::new(1300., 900.));
+        let canvas = Rect::from_min_size(Pos2::new(140., 173.), Vec2::new(1000., 660.));
+        let lines = Lines {
+            columns: 0.61,
+            rows: [0.40, 0.58],
+        };
+        let (four, _) = arrange(ViewLayout::Four, lines, None, canvas);
+        let mut panes: Vec<_> = (0..4).map(Viewport::empty).collect();
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(window),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new())
+                    .show(ctx, |ui| {
+                        for (slot, pane) in panes.iter_mut().enumerate() {
+                            let bounds = four[slot].unwrap();
+                            let mut child = ui.new_child(UiBuilder::new().max_rect(bounds));
+                            child.set_clip_rect(bounds);
+                            pane.show_pane(
+                                &mut child, &[], ViewportTool::Select, false, false, &mut None, false,
+                            );
+                        }
+                    });
+            },
+        );
+        let mut ids = std::collections::HashSet::new();
+        let mut occupied = Vec::new();
+        for (slot, pane) in panes.iter().enumerate() {
+            let frame = pane.observed_frame().unwrap();
+            assert!(ids.insert(frame.viewport));
+            let layout = frame.camera.layout;
+            let visible = layout.visible().unwrap();
+            let origin = four[slot].unwrap().min - window.min;
+            assert_eq!(visible.origin, [f64::from(origin.x), f64::from(origin.y)]);
+            for &other in &occupied {
+                assert!(visible.intersection(other).is_none());
+            }
+            occupied.push(visible);
+        }
+    }
+
     #[test]
     fn layout_preserves_slot_geometry_and_restores_hidden_panes() {
         let canvas = Rect::from_min_size(Pos2::new(140., 173.), Vec2::new(1000., 660.));
