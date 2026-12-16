@@ -61,7 +61,7 @@
 
 [整栋与楼层汇总](formo-api.md#汇总整栋或单层)沿用 [整组量测遍历](../rust/formo_core/src/model/hierarchy.rs)、[按来源与朝向分析](../rust/formo_core/src/model/analysis.rs)和[工程量归并](../rust/formo_core/src/model/batch/summary.rs)。每件沿用当前世界坐标，不把几何复制成一个新网格。相同来源和朝向只算一次拓扑，逐件用一个字节记录加法顺序。容器自身的网格独立计入。已有的工作台 BIM 分项、涂装和 CSV 继续由完整报告提供。[性能与对照](../benchmarks/results/reuse/README.md#汇总整栋或单层)。
 
-[嵌套变换和空间选择](formo-api.md#量测和移动整栋)共用 [`geometry::placed` 与计数归并](../rust/formo_core/src/model/geometry.rs)，按层合成摆放。对照工作台 [`placement_points`](../core/group.py) 的逐点极值，逐个验证隐藏或锁定的子件。轴置换与镜像可用局部范围直接得出极值，无须构造合并网格。非轴向的摆放仍按原精度拒绝，未加入第二套几何库。
+[嵌套变换和空间选择](formo-api.md#量测和移动整栋)共用 [`geometry::placed` 与计数归并](../rust/formo_core/src/model/geometry.rs)，按层合成摆放。对照工作台 [`placement_points`](../core/group.py) 的逐点极值，逐个验证隐藏或锁定的子件。轴置换与镜像可用局部范围直接得出极值，无须构造合并网格。非轴向的摆放仍按原精度拒绝，未加入第二套几何库。[工作台整栋移动与旋转](../benchmarks/results/reuse/README.md#工作台移动与旋转整栋)也通过 `edit_objects` 更新顶层矩阵，省去图层命令前后的两次全树扫描。
 
 ## 共同的验收边界
 

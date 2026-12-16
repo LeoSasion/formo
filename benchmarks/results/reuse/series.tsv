@@ -199,6 +199,14 @@ assembly-create-1/tree		bound.plugin-small	1	9	8	2092000	119918592	119922688	-
 assembly-create-1/tree		bound.create	1	9	1	14496300	120033280	120037376	-
 assembly-create-1/tree		bound.plugin-create	1	9	9	15431200	120197120	120201216	-
 assembly-create-1/tree		bound.abort	1	9	3	3376300	120209408	120213504	-
+assembly-menu-1/checked		small.move	1	9	9	276600	103907328	103911424	-
+assembly-menu-1/checked		small.turn	1	9	9	271600	103956480	103960576	-
+assembly-menu-1/checked		large.move	1	9	9	2634100	119500800	126754816	-
+assembly-menu-1/checked		large.turn	1	9	9	2708800	119500800	126754816	-
+assembly-menu-1/prior		small.move	1	9	7	211000	103313408	103317504	-
+assembly-menu-1/prior		small.turn	1	9	4	242300	103325696	103329792	-
+assembly-menu-1/prior		large.move	1	9	5	3051200	120147968	126554112	-
+assembly-menu-1/prior		large.turn	1	9	6	3262700	120147968	126554112	-
 assembly-move-1/group		stdio.small-turn	1	9	8	159100	103514112	103526400	-
 assembly-move-1/group		mcp.small-turn	1	9	2	194100	103514112	103608320	-
 assembly-move-1/group		mcp.plugin-small-turn	1	9	2	783900	103514112	103608320	-

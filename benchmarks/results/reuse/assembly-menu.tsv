@@ -1,0 +1,9 @@
+version	case	events_checked	sample_1_based	ns	peak_rss_B
+prior	small.move	False	7	211000	103317504
+prior	small.turn	False	4	242300	103329792
+prior	large.move	False	5	3051200	126554112
+prior	large.turn	False	6	3262700	126554112
+checked	small.move	True	9	276600	103911424
+checked	small.turn	True	9	271600	103960576
+checked	large.move	True	9	2634100	126754816
+checked	large.turn	True	9	2708800	126754816

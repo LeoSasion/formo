@@ -873,6 +873,32 @@ def assembly_totals(folder, dest):
 DATA_VERSIONS = ("json", "owned", "snapshot")
 
 
+def assembly_menu(folder, dest):
+    """Match the actual trees, effects and history on either side of menu adoption."""
+    path = folder / "assembly-menu-1"
+    cases = {"small.move": 6, "small.turn": 6, "large.move": 5000, "large.turn": 5000}
+    rows = []
+    for version in ("prior", "checked"):
+        source = path / f"{version}.jsonl"
+        metadata = [r for r in jsonl(source) if "case" not in r]
+        data = read(source)
+        assert [r["columns"] for r in metadata] == [6, 5000] and data.keys() == cases.keys()
+        assert all(len(r["sha256"]) == len(r["path_ids"]) == 64 for r in metadata)
+        if version == "prior":
+            files = metadata
+            baseline = data
+        assert files == metadata
+        for case, count in cases.items():
+            row = data[case]
+            assert row["calls"] == 1 and row["values"]["count"] == count
+            assert row["values"] == baseline[case]["values"] and len(row["values"]["digest"]) == 64
+            ns, at, valid = fastest(row)
+            assert valid == 9
+            rows.append([version, case, version == "checked", at, ns, row["after"]["peak_rss"]])
+    tsv(dest / "assembly-menu.tsv", "version case events_checked sample_1_based ns peak_rss_B", rows)
+    print("Assembly menu transforms, matched files and history", len(rows))
+
+
 def records(folder, dest):
     check_edits(folder / "document-data-1", dest / "document-data.tsv", DATA_VERSIONS,
                 {"place": 128, "read": 128, "large": 60627, "abort": 0},
@@ -1156,6 +1182,7 @@ def optimization(folder, dest):
             "member-validated": "accepted_stop",
             "sumtree-source": "accepted",
             "sumtree-tuple": "accepted_stop",
+            "tree-menu-checked": "accepted_stop",
             "records-owned": "accepted",
             "records-snapshot": "accepted_stop",
             "menu-layer-resources": "accepted",
@@ -1365,6 +1392,7 @@ def optimization(folder, dest):
         ("assembly-create-1", "build-", ASSEMBLY_CREATE_VERSIONS, "live.create"),
         ("member-path-1", "member-", MEMBER_PATHS_VERSIONS, "live.batch"),
         ("assembly-totals-1", "sumtree-", ASSEMBLY_TOTALS_VERSIONS, "live.tower"),
+        ("assembly-menu-1", "tree-menu-", ("prior", "checked"), "large.move"),
         ("document-data-1", "records-", DATA_VERSIONS, "live.large"),
     ]:
         if not (path := folder / sub).exists():
@@ -1395,12 +1423,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "mixed_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "native_save", "heights", "snaps", "takeoff", "totals", "definitions", "object_flags", "hierarchy", "assembly_moves", "assembly_create", "member_paths", "assembly_totals", "contours"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "mixed_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "native_save", "heights", "snaps", "takeoff", "totals", "definitions", "object_flags", "hierarchy", "assembly_moves", "assembly_create", "member_paths", "assembly_totals", "assembly_menu", "contours"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, mixed_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, native_save, heights, snaps, takeoff, totals, definitions, object_flags, hierarchy, assembly_moves, assembly_create, member_paths, assembly_totals, contours):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, mixed_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, native_save, heights, snaps, takeoff, totals, definitions, object_flags, hierarchy, assembly_moves, assembly_create, member_paths, assembly_totals, assembly_menu, contours):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

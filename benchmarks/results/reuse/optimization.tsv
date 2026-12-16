@@ -2186,6 +2186,10 @@ sumtree-source	sumtree-tuple	stdio.abort	0	1551800	1544500	0.470	120295424	12042
 sumtree-source	sumtree-tuple	stdio.explicit	0	437000	481500	-10.183	120295424	120422400	accepted_stop	-
 sumtree-source	sumtree-tuple	stdio.floor	0	215300	197700	8.175	120295424	120422400	accepted_stop	-
 sumtree-source	sumtree-tuple	stdio.tower	0	1030100	1035800	-0.553	120295424	120422400	accepted_stop	-
+tree-menu-prior	tree-menu-checked	large.move	1	3051200	2634100	13.670	126554112	126754816	accepted_stop	13.670
+tree-menu-prior	tree-menu-checked	large.turn	0	3262700	2708800	16.977	126554112	126754816	accepted_stop	-
+tree-menu-prior	tree-menu-checked	small.move	0	211000	276600	-31.090	103317504	103911424	accepted_stop	-
+tree-menu-prior	tree-menu-checked	small.turn	0	242300	271600	-12.092	103329792	103960576	accepted_stop	-
 records-json	records-owned	bound.abort	0	1763600	1923700	-9.078	107307008	106991616	accepted	-
 records-json	records-owned	bound.large	0	3310200	3401700	-2.764	107307008	106991616	accepted	-
 records-json	records-owned	bound.place	0	2605100	2662100	-2.188	107220992	106627072	accepted	-

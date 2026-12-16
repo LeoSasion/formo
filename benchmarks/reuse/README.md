@@ -831,3 +831,9 @@ python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only mixed_file
 用 `da781e41`（tree）、`2f70a63c`（source）、`157d9bfb`（tuple）分别构建对应的 release CLI、工作台扩展、wall 与 inspector 插件和工作台代码。沿用[子件查询](#按路径检查楼层和子件)的环境变量、输入文件和地址，`FORMO_AUDIT_RUNS=9`。运行 `python -B benchmarks/reuse/assembly_totals.py`，标准输出存为 `assembly-totals-1/<版本>.jsonl`，再用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only assembly_totals optimization` 复核。
 
 主指标 `live.tower` 为同进程工作台调用一次 `summarize_assembly` 汇总 50 层、5,000 根柱的完整时间。对照组 `floor` 直接统计最后一层，`explicit` 逐件传入同层 100 个地址，两者结果必须完全一致。每个入口另测先改名、再连续汇总整栋两次在第三步超出件数上限的整批失败。MCP 还要核验只读 WASM 调用。每组预热一次，九次测量均从发出请求到取得完整回复。打开文件、心跳、独立的逐顶点坐标计算、件数、表面积与体积校验以及错误后复查在计时外。
+
+## 工作台移动与旋转整栋
+
+分别使用 `bf02dda2`（prior）和 `49034664`（checked）的工作台和 release 扩展。同一份 [assembly_menu.py](assembly_menu.py) 从后者取得。沿用[层级查询](#按层读取嵌套摆放)的文件、环境变量与真实工作台文档，设 `FORMO_AUDIT_RUNS=9`。旧版运行 `python -B benchmarks/reuse/assembly_menu.py`，新版追加 `--unified`。分别保存为 `assembly-menu-1/prior.jsonl` 和 `assembly-menu-1/checked.jsonl`，运行 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only assembly_menu optimization`。
+
+主指标 `large.move` 从向工作台发出移动命令到读到新版本。小样本和 X 轴直角旋转另列。每组先预热一次，在计时外对照输入文件、逐件 ID、矩阵、材质、共享网格和逐点计算的世界范围，撤销、重做再撤销。另检查新版通过统一历史发布的事件。本组不含 HTTP 编解码、界面和重绘。
