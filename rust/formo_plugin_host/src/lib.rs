@@ -860,7 +860,7 @@ mod tests {
                 )
                 .unwrap();
             assert!(
-                matches!(page.steps.as_slice(), [formo_api::Step::ChangesSince{since, limit:16}] if since=="doc-3")
+                matches!(page.steps.as_slice(), [formo_api::Step::ChangesSince{since, limit:16, filter:None}] if since=="doc-3")
             );
             let extrude = "formo.example.extrude_profiles";
             let profiles = json!({"action":"apply","base":"r-7","arguments":{"ids":["x","y"],"height_mm":250}});

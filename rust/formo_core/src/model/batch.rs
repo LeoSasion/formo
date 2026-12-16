@@ -1479,11 +1479,16 @@ impl<'a, H: Host> Batch<'a, H> {
             Step::Paint { target, material } => {
                 self.edit_one(self.writable(target)?, &ObjectEdit::Paint { material }, 0)
             }
-            Step::ChangesSince { since, limit } => {
-                self.host
-                    .journal()
-                    .since(since, self.host.context().revision(), limit)
-            }
+            Step::ChangesSince {
+                since,
+                limit,
+                filter,
+            } => self.host.journal().since(
+                since,
+                self.host.context().revision(),
+                limit,
+                filter.as_deref(),
+            ),
             Step::Get {
                 target: Target::Member { root_id, path },
             } => self.member_info(root_id, path),

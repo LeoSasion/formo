@@ -136,6 +136,8 @@ impl Command for Gaps {
 pub struct Cursor {
     /// Last revision applied by this reader. This is not the optional current base.
     since: String,
+    #[serde(default)]
+    filter: Option<Box<formo_plugin_api::EventFilter>>,
     #[serde(default = "formo_plugin_api::event_page_size")]
     #[schemars(range(min = 1, max = 64))]
     limit: usize,
@@ -156,6 +158,7 @@ impl Command for Changes {
             unit: Unit::M,
             steps: vec![Step::ChangesSince {
                 since: args.since,
+                filter: args.filter,
                 limit: args.limit,
             }],
         })

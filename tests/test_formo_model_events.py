@@ -285,3 +285,91 @@ def test_layer_menu_keeps_richer_host_settings_and_long_names(document):
     doc.command({"op": "undo"})
     assert doc.scene.layer(name) is None
     assert not doc.history.undo_stack
+
+
+def test_filtered_menu_events_do_not_replay_model_edits_and_advance_across_exclusions(document):
+    doc = document
+    base = doc.revision
+    birth = apply(doc, WALL)
+    uid, = birth["events"][0]["changes"]["created"]
+    assert birth["events"][0]["origin"] == "model"
+    assert "geometry" in birth["events"][0]["changes"]["topics"]
+    def menu(command):
+        doc.command(command)
+        doc.api_generation += 1  # advanced by the real command endpoint after dispatch
+
+    menu({"op": "layer_add", "name": "确认"})
+    layer = doc.revision
+    menu({"op": "undo"})
+    menu({"op": "redo"})
+    current = doc.revision
+    state = doc.history.state
+
+    def selected(since, n=16, **fields):
+        q = query(since, limit=n)
+        q["steps"][0]["filter"] = fields
+        result = execute(doc, q, allow_edit=False, owner="reader")
+        assert result["ok"] and not result["events"] and result["revision"] == current
+        return result["results"][0]
+
+    first = selected(base, 1, origins=["menu"])
+    assert first == {"kind": "changes", "items": [], "next": birth["revision"], "more": True}
+    rest = selected(first["next"], origins=["menu"], topics=["layers"])
+    assert rest["next"] == current and not rest["more"]
+    assert [e["action"] for e in rest["items"]] == ["apply", "undo", "redo"]
+    assert rest["items"][0]["revision"] == layer
+    assert all(e["origin"] == "menu" and e["changes"]["topics"] == ["layers"] for e in rest["items"])
+    assert selected(base, origins=["menu"], ids=[uid])["items"] == []
+    assert selected(base, topics=["geometry"], ids=[uid])["items"] == birth["events"]
+    assert selected(base, actions=["undo"])["items"] == rest["items"][1:2]
+    assert state == doc.history.state
+
+
+@pytest.mark.parametrize("bound", [True, False])
+def test_filtered_events_agree_through_direct_mcp_and_query_only_wasm(request, bound):
+    import os
+    from tests.test_formo_native_save import connect
+    from tests.test_formo_rust_sdk import bound_flags
+
+    plugin = os.environ.get("FORMO_INSPECTOR_WASM")
+    if not plugin:
+        pytest.skip("Build formo_inspector and set FORMO_INSPECTOR_WASM")
+    flags, env = bound_flags(request, bound)
+    with connect(*flags, "--plugin", plugin, env=env) as call:
+        start = call(body=recipe("query"))["revision"]
+        box = call(body=recipe("apply", [{"op": "box", "size": [200, 300, 400]}], start))
+        uid, = box["events"][0]["changes"]["created"]
+        moves = [{"op": "translate", "target": {"id": uid}, "delta": [1000, 0, 0]},
+                 {"op": "define_material", "name": "红", "rgb": [121, 0, 0]},
+                 {"op": "paint", "target": {"id": uid}, "material": "红"}]
+        assert not call(body=recipe("preview", moves, box["revision"]))["events"]
+        failed = call(body=recipe("apply", moves + [{"op": "get", "target": {"id": "absent"}}], box["revision"]))
+        assert not failed["ok"] and failed["revision"] == box["revision"]
+        edit = call(body=recipe("apply", moves, box["revision"]))
+        assert edit["events"][0]["changes"]["topics"] == ["objects", "placements", "materials"]
+        undo = call(body=recipe("undo", base=edit["revision"]))
+        redo = call(body=recipe("redo", base=undo["revision"]))
+        for since, limit, chosen, items, cursor in [
+            (start, 1, {"topics": ["materials"]}, [], box["revision"]),
+            (start, 2, {"topics": ["materials"]}, edit["events"], edit["revision"]),
+            (start, 16, {"actions": ["undo", "redo"], "ids": [uid], "origins": ["model"]},
+             undo["events"] + redo["events"], redo["revision"]),
+            (edit["revision"], 1, {"ids": ["missing"]}, [], undo["revision"]),
+            (undo["revision"], 1, {"topics": ["geometry", "layers"]}, [], redo["revision"]),
+        ]:
+            args = {"since": since, "limit": limit, "filter": chosen}
+            direct = call(body=recipe("query", [{"op": "changes_since", **args}]))
+            result = call("formo.inspect.changes", {"action": "query", "arguments": args})
+            assert direct == result and not result["events"]
+            assert result["results"] == [{"kind": "changes", "items": items,
+                                         "next": cursor, "more": cursor != redo["revision"]}]
+        for filt, code in [({"ids": ["a", "a"]}, "invalid_filter"), ({"topics": ["unknown"]}, "invalid_request"),
+                           ({"ids": ["uid"]*257}, "limit"), ({"owner": "writer"}, "invalid_request")]:
+            bad = call(body=recipe("query", [{"op": "changes_since", "since": start, "filter": filt}]))
+            assert not bad["ok"] and bad["error"]["code"] == code
+            # Bound MCP rejects malformed input before accessing the document.
+            expected = "" if bound and code == "invalid_request" else redo["revision"]
+            assert bad["revision"] == expected
+            assert call(body=recipe("query"))["revision"] == redo["revision"]
+        forgery = call(body=dict(recipe("apply", moves, redo["revision"]), origin="menu"))
+        assert not forgery["ok"] and forgery["error"]["code"] == "invalid_request"

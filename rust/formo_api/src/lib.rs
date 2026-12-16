@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub mod discovery;
+mod events;
+pub use events::*;
 mod resources;
 mod topology;
 pub use resources::*;
@@ -723,6 +725,8 @@ pub enum Step {
     /// Use this step alone. Resume with the returned next revision.
     ChangesSince {
         since: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        filter: Option<Box<EventFilter>>,
         #[serde(default = "event_page_size")]
         #[schemars(range(min = 1, max = 64))]
         limit: usize,
@@ -1405,6 +1409,9 @@ pub struct ActiveLayerChange {
 /// One event per accepted transaction, never emitted for a dry run.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Changes {
+    /// Conservative invalidations for the complete committed transaction.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub topics: Vec<EventTopic>,
     pub created: Vec<String>,
     pub updated: Vec<String>,
     pub removed: Vec<String>,
@@ -1433,6 +1440,7 @@ pub struct Changes {
 impl Changes {
     pub fn inverse(&self) -> Self {
         Self {
+            topics: self.topics.clone(),
             created: self.removed.clone(),
             updated: self.updated.clone(),
             removed: self.created.clone(),
@@ -1454,6 +1462,7 @@ impl Changes {
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Event {
+    pub origin: EventOrigin,
     pub action: Action,
     pub revision: String,
     /// Shared with the document history and event journal. Wire format is a plain object.

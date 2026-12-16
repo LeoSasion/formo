@@ -1072,8 +1072,7 @@ impl<'py> Host for Live<'py> {
             return super::Mesh::linework(points, Some(edges), 1.).map(Some);
         }
         let n = points.len();
-        if n < 3
-            || n > super::profile::MAX_CORNERS
+        if !(3..=super::profile::MAX_CORNERS).contains(&n)
             || edges.len() != n
             || rings.is_empty()
             || rings.len() > super::profile::MAX_HOLES + 1
@@ -1311,7 +1310,13 @@ fn dispatch_menu(mut live: Live<'_>, action: Action, steps: Vec<formo_api::Step>
     let mut request = formo_api::Request::new(action);
     request.base = Some(live.ctx.revision());
     request.steps = steps;
-    super::dispatch(&mut live, Access::OWNER, request).map(|_| ())
+    super::dispatch(
+        &mut live,
+        Access::OWNER,
+        request,
+        formo_api::EventOrigin::Menu,
+    )
+    .map(|_| ())
 }
 
 fn menu(live: Live<'_>, action: Action, steps: Vec<formo_api::Step>) -> PyResult<()> {

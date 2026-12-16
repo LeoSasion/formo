@@ -219,7 +219,7 @@ struct Patch {
 }
 
 impl Patch {
-    pub fn changes(&self) -> Changes {
+    pub fn changes(&self, topology: bool) -> Changes {
         let mut updated: Vec<_> = self.edited.iter().map(|e| e.after.id.clone()).collect();
         if !self.forks.links.is_empty() {
             let explicit: std::collections::HashSet<_> =
@@ -232,7 +232,7 @@ impl Patch {
                     .cloned(),
             );
         }
-        Changes {
+        let mut changes = Changes {
             created: self.created.iter().map(|c| c.object.id.clone()).collect(),
             updated,
             materials_added: self.materials.iter().map(|m| m.name.clone()).collect(),
@@ -263,7 +263,9 @@ impl Patch {
                 })
                 .collect(),
             ..Changes::default()
-        }
+        };
+        changes.topics = self.topics(&changes, topology);
+        changes
     }
 }
 
@@ -366,13 +368,18 @@ fn execute_json(host: &mut impl Host, access: Access, bytes: &[u8]) -> Reply {
 }
 
 fn execute(host: &mut impl Host, access: Access, request: Request) -> Reply {
-    match dispatch(host, access, request) {
+    match dispatch(host, access, request, formo_api::EventOrigin::Model) {
         Ok(reply) => reply,
         Err(error) => host.context().reply().failed(error),
     }
 }
 
-fn dispatch(host: &mut impl Host, access: Access, request: Request) -> Result<Reply> {
+fn dispatch(
+    host: &mut impl Host,
+    access: Access,
+    request: Request,
+    origin: formo_api::EventOrigin,
+) -> Result<Reply> {
     use Action::*;
     let Request {
         version,
@@ -454,9 +461,14 @@ fn dispatch(host: &mut impl Host, access: Access, request: Request) -> Result<Re
         host.prepare_search(&steps);
         let mut batch = batch::Batch::new(host, unit.metres(), action != Apply);
         let mut record_writes = std::collections::BTreeMap::new();
+        let mut topology = false;
         let mut steps = steps.into_iter();
         for index in 0..steps.len() {
             let step = steps.next().expect("remaining recipe step");
+            topology |= matches!(
+                &step,
+                Step::EditTopology { .. } | Step::Extrude { .. } | Step::FillProfile { .. }
+            );
             if let Some(owner) = step.data_owner().filter(|_| step.writes()) {
                 record_writes.insert(owner.to_owned(), index);
             }
@@ -481,7 +493,7 @@ fn dispatch(host: &mut impl Host, access: Access, request: Request) -> Result<Re
             if only_imports && patch.plugin_data.is_empty() {
                 None
             } else {
-                let changes = Arc::new(patch.changes());
+                let changes = Arc::new(patch.changes(topology));
                 host.commit(patch, &changes)?;
                 Some(changes)
             }
@@ -493,6 +505,7 @@ fn dispatch(host: &mut impl Host, access: Access, request: Request) -> Result<Re
     reply.results = results;
     if let Some(changes) = changes {
         let event = Event {
+            origin,
             action,
             revision: reply.revision.clone(),
             changes,

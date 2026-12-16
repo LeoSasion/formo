@@ -721,6 +721,7 @@ fn shared_instances_have_distinct_placements_and_a_single_definition_on_disk() {
     assert_eq!(
         run(&mut reopened, "redo", json!([])).events,
         vec![formo_api::Event {
+            origin: formo_api::EventOrigin::Model,
             action: Action::Redo,
             revision: reopened.status().revision,
             changes: more.events[0].changes.clone()
