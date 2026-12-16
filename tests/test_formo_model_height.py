@@ -350,3 +350,33 @@ def test_equal_height_edit_budget_counts_every_check(document):
     assert refused["error"]["step"] == 12
     assert not refused["events"] and not refused["results"] and document.revision == rev
     assert not document.scene.groups
+
+
+@pytest.mark.parametrize("kind", ["gallery", "256", "768", "2048"])
+def test_height_deferred_arrays_are_private_and_match_reconstruction(document, kind):
+    import numpy as np
+
+    uid, = apply(document, fixture(kind))["events"][0]["changes"]["created"]
+    group, = document.scene.groups
+    first = lazy_mesh.plan_of(group.mesh)
+    assert first is not None
+    first.extra["old"] = object()
+    assert apply(document, [change({"id": uid}, 2731.5)])["ok"]
+    result = lazy_mesh.plan_of(group.mesh)
+    assert result is not None and "old" not in result.extra
+    # Independently replay the published source through the normal weld
+    # and topology loader. No derived cache is considered a source of truth.
+    src = group.mesh.__dict__["_deferred_source"]
+    rebuilt = lazy_mesh.plan(src["pos"], src["edges"], src["flags"], src["curves"],
+                             src["layers"], [], src["rings"], src["sizes"], src["counts"],
+                             sequential=src["sequential"])
+    for key in ("pos", "edges", "soft", "hidden", "corners", "ring_sizes", "ring_counts",
+                "ef_start", "ef_face"):
+        current = getattr(result, key)
+        assert not np.shares_memory(getattr(first, key), current)
+        np.testing.assert_array_equal(current, getattr(rebuilt, key))
+    for key in ("layer", "curve"):
+        assert getattr(first, key) is not getattr(result, key)
+        assert getattr(first, key) == getattr(result, key) == getattr(rebuilt, key)
+    assert document.history.undo() and lazy_mesh.plan_of(group.mesh) is first
+    assert document.history.redo() and lazy_mesh.plan_of(group.mesh) is result

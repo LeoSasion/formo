@@ -81,11 +81,11 @@ def _new_group(creation, paint, prototype=None):
     return group
 
 
-def _populate(target, mesh, rims=None):
+def _populate(target, mesh, rims=None, topology=None):
     # The live graph is cheaper for small primitives. Use a planned mesh
     # for large wires, with the same topology, drawing, and edit history.
     if "refs" in mesh:
-        return _planned_mesh(target, mesh, rims)
+        return _planned_mesh(target, mesh, rims, topology)
     points = [QVector3D(*p) for p in mesh["points"]]
     roles = mesh.get("edge_roles")
     if roles:
@@ -113,7 +113,7 @@ def _populate(target, mesh, rims=None):
     return target
 
 
-def _planned_mesh(target, mesh, rims=None):
+def _planned_mesh(target, mesh, rims=None, topology=None):
     """Use the same topology plan as indexed geometry loaded from disk."""
     import numpy as np
     from core.mesh import DeferredMesh
@@ -138,7 +138,17 @@ def _planned_mesh(target, mesh, rims=None):
 
     if not DeferredMesh.defer(target, materialize, nf, mesh, build_from_plan=build):
         raise ValueError("The new group must own an empty mesh.")
-    if mesh.pop("checked_wire", False):
+    if topology is not None:
+        # Rust proved every original edge, corner, rim and vertex ordinal.
+        # A height edit replaces positions only. Keep private arrays and no
+        # derived caches across the two sides of the history entry.
+        plan = lazy_mesh.Plan(
+            mesh["pos"].astype(np.float64), topology.edges.copy(),
+            topology.soft.copy(), topology.hidden.copy(), topology.curve.copy(),
+            topology.layer.copy(), topology.corners.copy(), topology.ring_sizes.copy(),
+            topology.ring_counts.copy(), topology.ef_start.copy(), topology.ef_face.copy())
+        target.__dict__["_deferred_plan"] = plan
+    elif mesh.pop("checked_wire", False):
         # Rust already validated this new, undecorated wire. Keep the usual
         # source and cached editable plan without welding the same points twice.
         plan = lazy_mesh.Plan(
@@ -245,7 +255,7 @@ class ModelBatch(Command):
             for uid, data in patch["geometry"].items():
                 if "cylinder" in data:
                     sources_after[uid] = {"formo.cylinder.v1": data.pop("cylinder")}
-                private[uid] = _populate(Mesh(), data, view.rims.get(uid))
+                private[uid] = _populate(Mesh(), data, view.rims.get(uid), view.prism_plans.get(uid))
         if "placements" in patch:
             owner, name, layer, degrees, mirrored, frame, positions = patch["placements"]
             prototype = view.index[owner]
@@ -448,6 +458,7 @@ class _LiveScene:
         self._mixed_sources = set()
         self._edge_indices = {}
         self.rims = {}
+        self.prism_plans = {}
         self._unseen = None
         self._shared = None
 
@@ -663,6 +674,7 @@ class _LiveScene:
             if (plan is None or plan.hidden.any() or any(v is not None for v in plan.layer)
                     or not ((plan.ef_start[1:] - plan.ef_start[:-1]) == 2).all()):
                 return None
+            self.prism_plans[uid] = plan
             pos, edges, soft, curves = plan.pos, plan.edges, plan.soft, plan.curve
             corners, sizes, counts = plan.corners, plan.ring_sizes, plan.ring_counts
         else:
