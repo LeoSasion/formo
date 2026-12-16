@@ -488,11 +488,26 @@ impl Host for Live<'_> {
             .map(|_| Vec::with_capacity(count));
         for start in (0..count).step_by(BLOCK) {
             let end = count.min(start + BLOCK);
-            let rows: Vec<Row> = self
-                .scene
-                .call_method1("candidates", (start, end, fields))
-                .and_then(|v| v.extract())
-                .map_err(|_| invalid_scene())?;
+            let rows: Vec<Row> = if fields == [false, true, false, true, false, false] {
+                // The source editability mask is independent of staged
+                // state. Only ID, layer and intrinsic restrictions cross.
+                let compact: Vec<(String, Option<String>, bool)> = self
+                    .scene
+                    .call_method1("layer_candidates", (start, end))
+                    .and_then(|v| v.extract())
+                    .map_err(|_| invalid_scene())?;
+                compact
+                    .into_iter()
+                    .map(|(id, layer, allowed)| {
+                        (id, String::new(), layer, None, allowed, None, None)
+                    })
+                    .collect()
+            } else {
+                self.scene
+                    .call_method1("candidates", (start, end, fields))
+                    .and_then(|v| v.extract())
+                    .map_err(|_| invalid_scene())?
+            };
             if rows.len() != end - start {
                 return Err(invalid_scene());
             }

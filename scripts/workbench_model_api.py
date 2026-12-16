@@ -449,6 +449,10 @@ class _LiveScene:
     def group_count(self):
         return len(self.scene.groups)
 
+    def layer_candidates(self, start, end):
+        editable = self._editable
+        return [(g.uid, g.layer, editable(g)) for g in self.scene.groups[start:end]]
+
     def candidates(self, start, end, fields):
         """Project the requested fields. Rust owns matching and edit overlays."""
         name, layer, material, editable, prototype, origin = fields
