@@ -412,6 +412,8 @@ impl Handoff {
 /// addressable leaf, independently of that order.
 pub(super) struct FileTree<'a> {
     pub roots: &'a [Creation],
+    /// Only for the input proof of older files with repeated, identical histories.
+    pub repeated_history: bool,
     aliases: std::collections::HashMap<&'a str, &'a str>,
     curves: std::collections::HashMap<&'a str, &'a str>,
 }
@@ -435,6 +437,7 @@ impl<'a> FileTree<'a> {
         }
         Self {
             roots,
+            repeated_history: false,
             aliases,
             curves,
         }

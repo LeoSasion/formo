@@ -74,6 +74,7 @@ pub(super) struct Workbench {
 
 pub(super) struct Loaded {
     pub workbench: Option<Workbench>,
+    pub repeated_history: bool,
     pub namespace: String,
     pub materials: super::Palette,
     pub layers: Vec<Layer>,
@@ -159,6 +160,12 @@ enum Extension {
     Cylinder {
         #[serde(rename = "formo.cylinder.v1")]
         cylinder: Cylinder,
+    },
+    MeshRef {
+        #[serde(rename = "formo.mesh.v1")]
+        mesh: u8,
+        #[serde(rename = "formo.topology.ref.v1")]
+        reference: usize,
     },
     Mesh {
         #[serde(rename = "formo.mesh.v1")]
@@ -287,7 +294,7 @@ fn primitive(block: &Block, ext: Option<Extension>) -> Result<Mesh> {
         Some(Extension::Mesh { mesh: 1, history }) => {
             return super::topology::restore(explicit(block)?, history)
         }
-        Some(Extension::Mesh { .. }) => return Err(unsupported()),
+        Some(Extension::Mesh { .. } | Extension::MeshRef { .. }) => return Err(unsupported()),
         Some(Extension::Cylinder { cylinder }) => Some(cylinder),
         None => None,
     };
@@ -340,6 +347,8 @@ struct Reader<'a> {
     palette: &'a super::Palette,
     workbench: &'a mut Option<Workbench>,
     owners: Vec<Option<Owner>>,
+    repeated_history: bool,
+    history_refs: bool,
     root_index: usize,
     shared: super::hierarchy::Shared,
 }
@@ -415,6 +424,27 @@ impl Reader<'_> {
                 .and_then(Option::as_mut)
                 .filter(|_| group.component)
                 .ok_or_else(unsupported)?;
+            // A history reference can only point to this very prototype,
+            // whose original ordered mesh and transition chain were verified.
+            let trail = owner
+                .mesh
+                .as_ref()
+                .and_then(Mesh::history)
+                .filter(|v| !v.is_empty());
+            match (&group.ext, trail) {
+                (Some(Extension::MeshRef { mesh: 1, reference }), Some(_))
+                    if *reference == group.proto && !self.repeated_history =>
+                {
+                    self.history_refs = true
+                }
+                (Some(Extension::Mesh { mesh: 1, history }), Some(expected))
+                    if history == expected.as_ref() && !self.history_refs =>
+                {
+                    self.repeated_history = true
+                }
+                (Some(Extension::MeshRef { .. }), _) | (_, Some(_)) => return Err(unsupported()),
+                _ => {}
+            }
             if let Some(measurement) = &owner.local {
                 geometry::placed(measurement.clone(), world.origin, world.orientation)?;
             } else if leaf {
@@ -572,6 +602,8 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         palette: &materials,
         workbench: &mut workbench,
         owners: Vec::with_capacity(scene.protos.len()),
+        repeated_history: false,
+        history_refs: false,
         root_index: 0,
         shared: Default::default(),
     };
@@ -611,6 +643,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     Ok(Loaded {
         nested,
         shared: reader.shared,
+        repeated_history: reader.repeated_history,
         workbench,
         namespace: scene.ifc_namespace,
         layers,

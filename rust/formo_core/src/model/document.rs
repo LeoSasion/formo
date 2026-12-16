@@ -253,7 +253,9 @@ impl Document {
         }
         // This proof covers the entire input, including the ordered oriented
         // rings, flags, colors, curve IDs and any fields this version ignores.
-        let encoded = doc.export_fm();
+        let mut encoded = Vec::with_capacity(bytes.len());
+        doc.write_snapshot(&mut encoded, scene.repeated_history)
+            .map_err(|_| super::fm_input::unsupported())?;
         if encoded != bytes
             && (doc.workbench.is_none() || !crate::jsondoc::proof::equivalent(bytes, &encoded))
         {
@@ -288,7 +290,16 @@ impl Document {
     /// Write the same ordered snapshot to a caller-supplied buffered sink.
     /// A write failure leaves document state, revision and history untouched.
     pub fn write_fm(&self, writer: impl std::io::Write) -> std::io::Result<()> {
-        let tree = super::hierarchy::FileTree::new(&self.objects, &self.index, &self.shared);
+        self.write_snapshot(writer, false)
+    }
+
+    fn write_snapshot(
+        &self,
+        writer: impl std::io::Write,
+        repeated_history: bool,
+    ) -> std::io::Result<()> {
+        let mut tree = super::hierarchy::FileTree::new(&self.objects, &self.index, &self.shared);
+        tree.repeated_history = repeated_history;
         let snapshot = super::fm::snapshot(
             &self.ctx.namespace,
             &tree,

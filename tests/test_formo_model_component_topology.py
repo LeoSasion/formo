@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Explicit component edit scope, private forks and occurrence-bound provenance."""
+import json
+import subprocess
+
 import pytest
 
 from formats import igz
@@ -75,14 +78,16 @@ def test_each_placement_can_choose_definition_or_private_copy(document, tmp_path
         if whole or selected == i:
             assert g.mesh is groups[selected].mesh and g.mesh is not root
             assert matches(remaps[i]) == [("ambiguous", [0, 1])]
-            assert as_json(g.ext["formo.topology.v1"]) == [changed["change"]]
+            assert json.loads(g.ext["formo.topology.v1"]) == [changed["change"]]
         else:
             assert g.mesh is root and not g.ext
             # When the first owner is detached its peers change definition
             # key. Never assume a new key is the same solely by coordinates.
             assert matches(remaps[i]) == ([("stale", [])] if selected == 0 else [("unique", [0])])
     if whole:
-        assert len({id(g.ext["formo.topology.v1"]) for g in groups}) == 3
+        assert len({id(g.ext) for g in groups}) == 3
+        assert len({id(g.ext["formo.topology.v1"]) for g in groups}) == 1
+        assert isinstance(groups[0].ext["formo.topology.v1"], str)
     assert results(doc, checks, "query") == actual[1:]
     assert apply(doc, [op])["error"]["code"] == "conflict"
     assert native(source, edited, steps)["results"] == actual
@@ -185,7 +190,7 @@ def test_changes_before_and_after_splits_in_one_transaction(document, tmp_path, 
     assert b.ext == d.ext and b.ext is not d.ext and a.ext == c.ext and a.ext is not c.ext
     assert len(got[-1]["definitions"]) == 2
     assert [x["definition"] for x in got[-1]["instances"]] == [0, 1, 0, 1]
-    assert len(b.ext["formo.topology.v1"]) == (1 if private_first else 2)
+    assert len(json.loads(b.ext["formo.topology.v1"])) == (1 if private_first else 2)
     path = tmp_path / "batch.fm"
     igz.save_scene(document.scene, path)
     cli, _ = binaries()
@@ -230,3 +235,89 @@ def test_plugin_repairs_only_the_selected_scope_and_replays_history(request, bou
         assert undo["ok"] and call(body=query)["results"] == before
         assert call(body=recipe("redo", base=undo["revision"]))["ok"]
         assert call(body=query)["results"] == after
+
+
+def test_shared_provenance_encoding_reorder_older_inline_copies_and_corruption(document, tmp_path):
+    cli, _ = binaries()
+    refs, _, handles = setup(document)
+    op = change(refs[2], DIAGONAL, handles[2], definition(3))
+    results(document, [op])
+    ids = [r["id"] for r in refs]
+    tracks = [resolve(t, h, ("face", 0)) for t, h in zip(refs, handles)]
+    query = [meshes(*refs), *tracks]
+    before = results(document, query, "query")
+    original = tmp_path / "shared.fm"
+    igz.save_scene(document.scene, original)
+    shared = json.loads(original.read_bytes())
+    groups = shared["scene"]["groups"]
+    ref = {"formo.mesh.v1": 1, "formo.topology.ref.v1": 0}
+    assert groups[1]["ext"] == groups[2]["ext"] == ref
+    assert "formo.topology.v1" in groups[0]["ext"]
+    assert original.read_bytes().count(b'"formo.topology.v1"') == 1
+    assert execute_cli([cli, "run", "--open", original], recipe("query", query))["results"] == before
+    old = tmp_path / "inline.fm"
+    for row in groups[1:]:
+        row["ext"] = groups[0]["ext"]
+    old.write_text(json.dumps(shared, ensure_ascii=False), "utf8")
+    new = tmp_path / "compact.fm"
+    revised = native(old, new, [{"op": "rename", "target": refs[1], "name": "renamed"}, *tracks])
+    assert revised["results"][1:] == before[1:]
+    assert new.read_bytes().count(b'"formo.topology.v1"') == 1
+    for path in (original, old):
+        doc = Document(path)
+        try:
+            assert results(doc, query, "query") == before
+            a, b, c = doc.scene.groups
+            assert a.ext is not c.ext
+            assert a.ext["formo.topology.v1"] is b.ext["formo.topology.v1"] is c.ext["formo.topology.v1"]
+            assert [g.uid for g in doc.scene.groups] == ids
+            doc.scene.groups[:] = [b, c, a]
+            moved = tmp_path / ("reordered-" + path.name)
+            igz.save_scene(doc.scene, moved)
+            entries = json.loads(moved.read_bytes())["scene"]["groups"]
+            assert entries[0]["uid"] == b.uid and entries[1]["ext"] == ref
+            assert "formo.topology.v1" in entries[0]["ext"]
+            snap = execute_cli([cli, "run", "--open", moved], recipe("query", query[:1]))
+            assert snap["results"] == results(doc, query[:1], "query")
+        finally:
+            doc.close()
+    def reject_input(path):
+        result = subprocess.run([cli, "stdio", "--open", path], input=b"", capture_output=True, timeout=20)
+        assert result.returncode != 0 and b"Unsupported" in result.stderr
+
+    for i, value in enumerate((1, -1, False, "0")):
+        bad = json.loads(original.read_bytes())
+        bad["scene"]["groups"][2]["ext"]["formo.topology.ref.v1"] = value
+        path = tmp_path / f"invalid-{i}.fm"
+        path.write_text(json.dumps(bad), "utf8")
+        reject_input(path)
+        with pytest.raises(ValueError, match="topology reference"):
+            Document(path)
+    wrong = json.loads(old.read_bytes())
+    wrong["scene"]["groups"][1]["ext"]["formo.topology.v1"][0]["input"][2] = 8
+    path = tmp_path / "mismatch.fm"
+    path.write_text(json.dumps(wrong), "utf8")
+    reject_input(path)
+
+
+def test_existing_independent_history_can_be_promoted_and_detached(document, tmp_path):
+    initial = results(document, [WALL, edit({"ref": "wall"}, DIAGONAL)])
+    target = {"id": initial[0]["object"]["id"]}
+    original = document.scene.groups[0].ext
+    assert isinstance(original["formo.topology.v1"], list)
+    results(document, [{"op": "make_component", "target": target},
+                       {"op": "instance", "target": target, "origin": [5000, 0, 0]}])
+    a, b = document.scene.groups
+    assert a.ext == b.ext and a.ext is not b.ext
+    assert document.history.undo() and a.ext is original
+    assert document.history.redo()
+    handle, _ = graph(document, {"id": b.uid})
+    assert handle["stamp"] == initial[1]["handle"]["stamp"]
+    original = tmp_path / "shared.fm"
+    igz.save_scene(document.scene, original)
+    separate = tmp_path / "separate.fm"
+    steps = [{"op": "make_unique", "target": target}, meshes(target, {"id": b.uid})]
+    assert native(original, separate, steps)["results"] == results(document, steps)
+    check(document, separate, "promoted")
+    assert separate.read_bytes().count(b'"formo.topology.v1"') == 2
+    assert b.mesh is not a.mesh

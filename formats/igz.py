@@ -87,6 +87,58 @@ from georef.datum import SceneDatum
 from georef.geopath import GeoPath
 
 
+class _SharedTopology(str):
+    """One immutable copy of an ordered component history in the live host."""
+
+    __slots__ = ()
+
+    @classmethod
+    def freeze(cls, rows):
+        if isinstance(rows, cls):
+            return rows
+        return cls(json.dumps(rows, ensure_ascii=False, separators=(",", ":"), sort_keys=True))
+
+
+def _stored_ext(ext, proto, shared):
+    # Never let an unrelated extension, or a non-component, become an alias.
+    history = ext.get("formo.topology.v1") if isinstance(ext, dict) else None
+    if isinstance(history, _SharedTopology):
+        ext = dict(ext)
+        if (proto is not None and "formo.topology.ref.v1" not in ext
+                and shared.get(proto) == history):
+            ext.pop("formo.topology.v1")
+            ext["formo.topology.ref.v1"] = proto
+        else:
+            if proto is not None:
+                shared.setdefault(proto, history)
+            ext["formo.topology.v1"] = json.loads(history)
+    return json.loads(json.dumps(ext, default=str))
+
+
+def _loaded_ext(raw, shared):
+    ext = raw["ext"]
+    if (not raw.get("component") or raw.get("xform") is None or "proto" not in raw
+            or type(ext.get("formo.mesh.v1")) is not int or ext["formo.mesh.v1"] != 1):
+        return ext
+    proto = int(raw["proto"])
+    if "formo.topology.ref.v1" in ext:
+        key = ext["formo.topology.ref.v1"]
+        if (type(key) is not int or key != proto or key not in shared
+                or "formo.topology.v1" in ext):
+            raise ValueError("The topology reference does not belong to this component.")
+        ext = dict(ext)
+        ext.pop("formo.topology.ref.v1")
+        ext["formo.topology.v1"] = shared[key]
+    elif isinstance(ext.get("formo.topology.v1"), list) and ext["formo.topology.v1"]:
+        history = _SharedTopology.freeze(ext["formo.topology.v1"])
+        first = shared.setdefault(proto, history)
+        # Preserve an inconsistent inline record for validation. Never
+        # silently replace it with the first placement's history.
+        ext = dict(ext)
+        ext["formo.topology.v1"] = first if first == history else history
+    return ext
+
+
 PLAIN_FORMAT = 1        # bare JSON document (no images to carry)
 CONTAINER_FORMAT = 2    # ZIP container: document.json + textures/
 GEOMETRY_FORMAT = 3     # + big meshes as binary blocks under geom/
@@ -932,6 +984,7 @@ def _save_document(scene, path, *, large, stream=None, thumbnail=None,
         # placed 48 times) from being written out 48 times over.
         proto_index: dict = {}
         protos: list = []
+        histories = {}
 
         def _entry(g):
             xf = getattr(g, "xform", None)
@@ -979,7 +1032,8 @@ def _save_document(scene, path, *, large, stream=None, thumbnail=None,
             if getattr(g, "ext", None):
                 # Extensions' parameters for this container (JSON-safe by
                 # contract); older readers ignore the key.
-                entry["ext"] = json.loads(json.dumps(g.ext, default=str))
+                entry["ext"] = _stored_ext(g.ext, entry.get("proto") if entry.get("component") else None,
+                                          histories)
             if getattr(g, "uid", None):
                 # The identity a scene's hidden-object list names.
                 entry["uid"] = g.uid
@@ -2137,6 +2191,7 @@ def _load_into_inner(scene, path: Path, progress=None, *, embedded_only=False) -
                  "Building geometry…")
             last = _time.monotonic()
     legacy_group_index = 0
+    histories = {}
     namespace = UUID(scene.ifc_namespace)
     from core.image_plane import ImagePlane
 
@@ -2164,7 +2219,7 @@ def _load_into_inner(scene, path: Path, progress=None, *, embedded_only=False) -
         if isinstance(raw.get("text3d"), dict):
             group.text3d = dict(raw["text3d"])
         if isinstance(raw.get("ext"), dict):
-            group.ext = raw["ext"]
+            group.ext = _loaded_ext(raw, histories)
         if raw.get("hidden"):
             group.hidden = True
         if raw.get("locked"):

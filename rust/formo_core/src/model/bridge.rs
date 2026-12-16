@@ -1195,8 +1195,15 @@ impl<'py> Host for Live<'py> {
             record.extract().map_err(|_| invalid_scene())?;
         let data = graph(&buffers)
             .ok_or_else(|| Failure::new("geometry", "Cannot read this mesh's indexed topology."))?;
-        let history = depythonize(&history)
-            .map_err(|_| Failure::new("topology_history", "Invalid topology record."))?;
+        let invalid_history = || Failure::new("topology_history", "Invalid topology record.");
+        let history = if history.is_instance_of::<pyo3::types::PyString>() {
+            let text = history
+                .extract::<std::borrow::Cow<'_, str>>()
+                .map_err(|_| invalid_history())?;
+            serde_json::from_str(&text).map_err(|_| invalid_history())?
+        } else {
+            depythonize(&history).map_err(|_| invalid_history())?
+        };
         super::topology::Snapshot::live(data, history)
     }
 

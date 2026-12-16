@@ -15,6 +15,7 @@ from core.history import (
     Command, CompoundCommand, RestampMaterialCommand, SetPluginDataCommand, _MaterialState,
 )
 from core.materials import Material
+from formats.igz import _SharedTopology
 from scripts import workbench_terrain
 
 
@@ -58,21 +59,26 @@ def _placement(group, *, assembly=False):
 def _explicit(ext):
     return (isinstance(ext, dict) and ext.keys() <= {"formo.mesh.v1", "formo.topology.v1"}
             and type(ext.get("formo.mesh.v1")) is int and ext["formo.mesh.v1"] == 1
-            and isinstance(ext.get("formo.topology.v1", []), list))
+            and isinstance(ext.get("formo.topology.v1", []), (list, _SharedTopology)))
 
 
 def _copy_source(ext):
     if _explicit(ext):
-        from copy import deepcopy
-        return deepcopy(ext)
+        history = ext.get("formo.topology.v1")
+        if isinstance(history, list) and history:
+            return dict(ext, **{"formo.topology.v1": _SharedTopology.freeze(history)})
+        if history == []:
+            return {"formo.mesh.v1": 1, "formo.topology.v1": []}
+        return ext.copy()
     return {"formo.cylinder.v1": dict(ext["formo.cylinder.v1"])}
 
 
-def _source_tag(mesh):
+def _source_tag(mesh, *, shared=False):
     if "explicit" in mesh:
         tag = {"formo.mesh.v1": 1}
         if "history" in mesh:
-            tag["formo.topology.v1"] = mesh.pop("history")
+            rows = mesh.pop("history")
+            tag["formo.topology.v1"] = _SharedTopology.freeze(rows) if shared else rows
         return tag
     if "cylinder" in mesh:
         return {"formo.cylinder.v1": mesh.pop("cylinder")}
@@ -102,7 +108,7 @@ def _new_group(creation, paint, prototype=None):
     group.component = item.get("prototype_id") is not None
     if "container" in creation:
         return group
-    if tag := _source_tag(mesh):
+    if tag := _source_tag(mesh, shared=group.component):
         group.ext = tag
     _populate(group.mesh, mesh)
     return group
@@ -324,7 +330,7 @@ class ModelBatch(Command):
         replacements = {}
         for key, (source, data) in patch.get("definitions", {}).items():
             from core.mesh import Mesh
-            tag = _source_tag(data)
+            tag = _source_tag(data, shared=True)
             mesh = _populate(Mesh(), data, view.rims.get(source), view.prism_plans.get(source))
             replacements[key] = mesh, tag
         if replacements:
@@ -399,6 +405,8 @@ class ModelBatch(Command):
                 mesh, tag = replacements[owner]
                 if tag is not None:
                     ext = _copy_source(tag)
+            elif owner is not None and not group.is_component() and _explicit(ext):
+                ext = _copy_source(ext)
             self.after[group] = (name, pose, paint(material) if repaint else group.material,
                                  layer, mesh, owner is not None or group.component, ext, hidden, locked)
         # Only pure placement commands can use the menu's partial mesh reply.

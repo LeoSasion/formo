@@ -114,6 +114,12 @@ pub(super) fn snapshot<'a>(
             #[serde(rename = "formo.cylinder.v1")]
             cylinder: Source,
         },
+        MeshRef {
+            #[serde(rename = "formo.mesh.v1")]
+            mesh: u8,
+            #[serde(rename = "formo.topology.ref.v1")]
+            reference: usize,
+        },
         Mesh {
             #[serde(rename = "formo.mesh.v1")]
             mesh: u8,
@@ -140,7 +146,8 @@ pub(super) fn snapshot<'a>(
         fn group(&mut self, entry: &'a Creation) -> Group<'a> {
             let object = &entry.object;
             let source = entry.source_id();
-            let (proto, mesh) = if self.tree.defines(entry) {
+            let first = self.tree.defines(entry);
+            let (proto, mesh) = if first {
                 let proto = self.next;
                 self.next += 1;
                 let mesh = entry.mesh.as_ref();
@@ -173,10 +180,17 @@ pub(super) fn snapshot<'a>(
                 component: source.is_some(),
                 ext: mesh.and_then(|m| {
                     if m.is_explicit() {
-                        return Some(Extension::Mesh {
-                            mesh: 1,
-                            history: m.history().expect("explicit graph"),
-                        });
+                        let history = m.history().expect("explicit graph");
+                        return Some(
+                            if !first && !history.is_empty() && !self.tree.repeated_history {
+                                Extension::MeshRef {
+                                    mesh: 1,
+                                    reference: proto,
+                                }
+                            } else {
+                                Extension::Mesh { mesh: 1, history }
+                            },
+                        );
                     }
                     m.source().map(|c| Extension::Cylinder {
                         cylinder: Source {

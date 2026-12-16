@@ -283,3 +283,50 @@ fn private_and_shared_changes_in_a_single_creation_batch_survive_native_redo() {
         assert_eq!(doc.export_fm(), saved);
     }
 }
+
+#[test]
+fn shared_history_is_stored_once_and_only_identical_inline_copies_are_accepted() {
+    let mut doc = Document::default();
+    apply(
+        &mut doc,
+        json!([
+            {"op":"rectangle","size":[2400,3200],"as":"p"},
+            {"op":"make_component","target":{"ref":"p"}},
+            {"op":"place_instances","target":{"ref":"p"},"origins":[[3000,0,0],[6000,0,0]]},
+            {"op":"edit_topology","target":{"ref":"p"},"scope":{"kind":"definition","expected":3},
+             "edit":{"kind":"split_edge","edge":0,"parameter":0.25}}
+        ]),
+    );
+    let saved = doc.export_fm();
+    let data: Value = serde_json::from_slice(&saved).unwrap();
+    let groups = &data["scene"]["groups"];
+    assert_eq!(
+        groups[1]["ext"],
+        json!({"formo.mesh.v1":1,"formo.topology.ref.v1":0})
+    );
+    assert_eq!(groups[2]["ext"], groups[1]["ext"]);
+    // The native file proof is byte-exact, including the declaration
+    // order of history keys. Only replace the actual reference field.
+    let raw = std::str::from_utf8(&saved).unwrap();
+    let trail: Vec<formo_api::TopologyChange> =
+        serde_json::from_value(groups[0]["ext"]["formo.topology.v1"].clone()).unwrap();
+    let inline = format!(
+        r#""formo.topology.v1":{}"#,
+        serde_json::to_string(&trail).unwrap()
+    );
+    let key = r#""formo.topology.ref.v1":0"#;
+    let old = raw.replace(key, &inline);
+    assert!(old.len() > saved.len());
+    assert_eq!(old.matches(&inline).count(), 3);
+    assert_eq!(
+        Document::from_fm(old.as_bytes()).unwrap().export_fm(),
+        saved
+    );
+    let mixed = raw.replacen(key, &inline, 1);
+    let broken = raw.replacen(key, r#""formo.topology.ref.v1":2"#, 1);
+    let missing = raw.replacen(&inline, key, 1);
+    let wrong = old.replacen(&inline, &inline.replace(&trail[0].graph, "mismatch"), 1);
+    for corrupt in [mixed, broken, missing, wrong] {
+        assert!(Document::from_fm(corrupt.as_bytes()).is_err());
+    }
+}
