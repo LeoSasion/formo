@@ -493,15 +493,10 @@ impl<'a, H: Host> Batch<'a, H> {
         if let Some(value) = self.measurements.get(owner) {
             return Ok(value.clone());
         }
-        let value = if let Some(mesh) = self.creation(owner).and_then(|c| c.mesh.as_ref()) {
-            let value = mesh.local();
-            if mesh.source().is_none() {
-                return Ok(value);
-            }
-            value
-        } else {
-            self.host.local_measurement(owner)?
-        };
+        if let Some(mesh) = self.creation(owner).and_then(|c| c.mesh.as_ref()) {
+            return Ok(mesh.local());
+        }
+        let value = self.host.local_measurement(owner)?;
         self.measurements.insert(owner.to_owned(), value.clone());
         Ok(value)
     }

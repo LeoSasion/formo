@@ -199,6 +199,7 @@ pub(super) fn build(
     }
     let outer = rings.remove(0);
     Ok(WireMesh {
+        bounds: WireMesh::bounds_of(&points),
         points,
         edges: Cow::Owned(edges),
         faces: Cow::Owned(vec![outer]),

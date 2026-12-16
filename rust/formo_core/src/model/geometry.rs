@@ -33,6 +33,8 @@ pub(super) struct Cylinder {
 #[derive(Clone, Debug, Serialize)]
 pub(super) struct WireMesh {
     pub points: Vec<Point>,
+    #[serde(skip)]
+    pub bounds: [Point; 2],
     pub edges: Cow<'static, [[usize; 2]]>,
     pub faces: Cow<'static, [Vec<usize>]>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -67,16 +69,28 @@ impl Cylinder {
         let tagged = self.tagged([0.; 3], 1.);
         // meshbrep 0.4.0 emits bottom then top. Store each quad and cap
         // intact. Construction diagonals must never become editable edges.
-        let points = tagged
+        let points: Vec<_> = tagged
             .positions
             .into_iter()
             .map(|p| p.map(|x| f64::from(x as f32)))
             .collect();
-        WireMesh::prism(points, (0..n).collect(), vec![], vec![], Some(self))
+        let bounds = WireMesh::bounds_of(&points);
+        WireMesh::prism(points, bounds, (0..n).collect(), vec![], vec![], Some(self))
     }
 }
 
 impl WireMesh {
+    pub(super) fn bounds_of(points: &[Point]) -> [Point; 2] {
+        let mut bounds = [points[0]; 2];
+        for &point in &points[1..] {
+            for (i, x) in point.into_iter().enumerate() {
+                bounds[0][i] = bounds[0][i].min(x);
+                bounds[1][i] = bounds[1][i].max(x);
+            }
+        }
+        bounds
+    }
+
     pub(super) fn holes_at(&self, index: usize) -> &[Vec<usize>] {
         self.holes.get(index).map_or(&[], Vec::as_slice)
     }
@@ -85,6 +99,7 @@ impl WireMesh {
     // native cylinder rims have curve IDs and soft wall seams.
     fn prism(
         points: Vec<Point>,
+        bounds: [Point; 2],
         outer: Vec<usize>,
         inner: Vec<Vec<usize>>,
         pieces: Vec<[u32; 3]>,
@@ -117,6 +132,7 @@ impl WireMesh {
         };
         Self {
             points,
+            bounds,
             edges: Cow::Owned(edges),
             faces: Cow::Owned(faces),
             cylinder,
@@ -271,8 +287,11 @@ impl Mesh {
             for p in &mut wire.points[n..] {
                 p[2] = height;
             }
+            // Extrusion only raises the top. The local XY extrema are unchanged.
+            wire.bounds[1][2] = height;
             self.wire_mesh = Some(Arc::new(WireMesh::prism(
                 wire.points,
+                wire.bounds,
                 wire.faces.into_owned().pop().expect("profile"),
                 wire.holes.pop().unwrap_or_default(),
                 wire.pieces,
@@ -363,6 +382,7 @@ impl Mesh {
         }
         let t = self.template();
         Cow::Owned(WireMesh {
+            bounds: [[0.; 3], self.size],
             points: t
                 .points
                 .iter()
@@ -379,18 +399,11 @@ impl Mesh {
 
     pub fn local(&self) -> Measurement {
         if let Some(w) = &self.wire_mesh {
-            let mut bounds = [w.points[0]; 2];
-            for &point in &w.points {
-                for (i, x) in point.into_iter().enumerate() {
-                    bounds[0][i] = bounds[0][i].min(x);
-                    bounds[1][i] = bounds[1][i].max(x);
-                }
-            }
             return Measurement {
                 vertices: w.points.len(),
                 edges: w.edges.len(),
                 faces: w.faces.len(),
-                bounds,
+                bounds: w.bounds,
             };
         }
         let t = self.template();
