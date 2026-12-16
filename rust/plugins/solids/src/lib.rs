@@ -8,6 +8,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+mod align;
+use align::Align;
+
 const ENTRIES: &[Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
 
 #[derive(Deserialize, JsonSchema)]
@@ -59,7 +62,12 @@ fn malformed() -> Failure {
     )
 }
 
-fn diagnose(mesh: &MeshTopology) -> Result<Diagnosis, Failure> {
+/// Visit the directed incidences of original edges, including holes. Share
+/// this indexing pass between statistics and local orientation proposals.
+fn walks(
+    mesh: &MeshTopology,
+    mut visit: impl FnMut(usize, usize, bool),
+) -> Result<Vec<u32>, Failure> {
     let key = |a: usize, b: usize| [a.min(b), a.max(b)];
     let mut edges = HashMap::with_capacity(mesh.edges.len());
     let mut degree = vec![0_u32; mesh.points.len()];
@@ -71,23 +79,27 @@ fn diagnose(mesh: &MeshTopology) -> Result<Diagnosis, Failure> {
             *degree.get_mut(v).ok_or_else(malformed)? += 1;
         }
     }
-    // Keep the two directions separate. Include every hole boundary.
-    let mut uses = vec![[0_u32; 2]; edges.len()];
-    for face in &mesh.faces {
+    for (f, face) in mesh.faces.iter().enumerate() {
         for ring in face {
             let mut a = *ring.last().ok_or_else(malformed)?;
             for &b in ring {
                 let &edge = edges.get(&key(a, b)).ok_or_else(malformed)?;
-                uses[edge][usize::from(a > b)] += 1;
+                visit(f, edge, a > b);
                 a = b;
             }
         }
     }
+    Ok(degree)
+}
+
+fn diagnose(mesh: &MeshTopology) -> Result<Diagnosis, Failure> {
+    let mut uses = vec![[0_u32; 2]; mesh.edges.len()];
+    let degree = walks(mesh, |_, edge, dir| uses[edge][usize::from(dir)] += 1)?;
     let mut out = Diagnosis {
         faces: mesh.faces.len(),
-        edges: edges.len(),
+        edges: mesh.edges.len(),
         xy_cycles: mesh.faces.is_empty()
-            && !edges.is_empty()
+            && !mesh.edges.is_empty()
             && mesh.points.len() <= 512
             && degree.iter().all(|&n| n == 2)
             && mesh.points.iter().all(|p| p[2] == 0.)
@@ -206,4 +218,8 @@ impl Extension for Fill {
     }
 }
 
-formo_plugin_api::export_plugin!("formo.solid", recipes = [], extensions = [Inspect, Fill]);
+formo_plugin_api::export_plugin!(
+    "formo.solid",
+    recipes = [],
+    extensions = [Inspect, Fill, Align]
+);

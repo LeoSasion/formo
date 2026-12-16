@@ -321,6 +321,38 @@ pub(super) mod live_tests {
     }
 
     #[test]
+    #[ignore = "started by test_formo_rust_align with a temporary document"]
+    fn live_desktop_align() {
+        let (revision, call) = desktop_session();
+        let steps = json!({"version":1,"action":"query","steps":[{"op":"list"}]});
+        let list = call(steps, &revision);
+        let id = list["results"][0]["items"][0]["id"].as_str().unwrap();
+        let read = json!({"version":1,"action":"query","steps":[{"op":"read_meshes","targets":[{"id":id}]}]});
+        let before = call(read.clone(), &revision);
+        let handle = &before["results"][0]["instances"][0]["handle"];
+        let mut args = json!({"plugin":"formo.solid.align","action":"preview",
+            "arguments":{"seeds":[{"handle":handle,"face":0}]}});
+        let preview = call(args.clone(), &revision);
+        assert_eq!(
+            preview["plugin"]["data"]["patches"][0]["reverse"],
+            json!([1])
+        );
+        assert_eq!(call(read.clone(), &revision), before);
+        args["action"] = json!("apply");
+        let done = call(args, &revision);
+        assert_eq!(done["results"], preview["results"]);
+        assert_eq!(done["events"][0]["changes"]["updated"], json!([id]));
+        let undo = call(
+            json!({"version":1,"action":"undo"}),
+            done["revision"].as_str().unwrap(),
+        );
+        let back = undo["revision"].as_str().unwrap();
+        assert_eq!(call(read, back)["results"], before["results"]);
+        let redo = call(json!({"version":1,"action":"redo"}), back);
+        assert_eq!(redo["ok"], true);
+    }
+
+    #[test]
     #[ignore = "started by test_formo_model_data with a temporary document"]
     fn live_desktop_levels() {
         let (revision, call) = desktop_session();
