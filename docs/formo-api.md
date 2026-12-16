@@ -143,6 +143,7 @@ formo run examples/model/raise-slab.json --open profile.fm --output slab.fm
 | `rotate_z` | 使用整数 `degrees` 绕竖轴旋转，支持 90° 的正负整数倍，可选世界坐标 `pivot: [x, y]`。省略时绕本次摆放的原点转动。得到原对象的新位置与朝向 |
 | `define_material`、`paint` | 以唯一名称和 0 至 255 的 RGB 新建材质。使用 `material` 名称给组着色，保留各面的独立用料。不会覆盖已有材质 |
 | `define_layer`、`activate_layer` | 提供 `name`，分别创建可见且未锁定的层，或把已有层设为后续创建的目标。两项写入均需资源写权限。不会改变已有对象的分层 |
+| `set_layer_state` | [图层保护](#保护图层和批量复核)。写入需资源写权限，提供 `name` 以及 `visible` 或 `locked`。可在同一批次用 `editable` 检查结果 |
 | `assign_layer` | 提供 `target` 和已有的 `layer` 名称，只给这一次摆放分层。共享原型、其他实例与面上的标记保持原样 |
 | `list`、`get`、`materials`、`layers` | 分页读顶层对象、材质或图层，或按 ID 读单个对象。分页参数 `offset`、`limit` 默认 0、50，每页 1 至 100 行，全批累计请求最多 1024 行 |
 | `get_document_data`、`set_document_data` | [随文档保存插件数据](#随文档保存插件数据)，按 `plugin` 名读取或整项替换 `value`。与建模步骤共用预览、权限和历史 |
@@ -183,8 +184,22 @@ cargo run --release --manifest-path rust/Cargo.toml -p formo -- run examples/mod
 - `layers` 返回 `active`、`total` 和分页的 `items`，每项有 `name`、`visible`、`locked`。默认层的正式名称是 `Layer 0`。用它筛选、激活或取消对象的自定义分层。对象上的 `layer: null` 表示未单独标记。
 - 新建对象使用该步骤执行时的活动层。建层不会自动激活。未知层返回 `missing_layer`，重名返回 `layer_exists`，隐藏或锁定的目标层返回 `layer`，源对象受到保护返回 `locked`。不自动解锁、不补建缺失的目标层。
 - 同一批可多次切换，事件的 `active_layer` 只记录初始和最终名称 `before`、`after`。无净变化时省略。新增和撤销建层分别使用 `layers_added` 和 `layers_removed`。整批失败不留新层、改动或历史。
-- 工作台菜单 `layer_add` 和 `layer_active` 在顶层、符合协议的普通图层上共用上述事务。新增、切换、撤销和重做各前进一个版本，绑定的只读 MCP 也可续读。菜单中自动显示或解锁目标层、处理失效的活动层、超长名称、组内编辑等额外行为仍由工作台处理。这些操作可能需要重新同步。`activate_layer` 的权限未放宽。
-- 原生文件支持普通可见、未锁定的图层。带颜色、线型、隐藏、锁定和文件夹等附加设置的既有工作台文件继续在工作台打开。图层显示和锁定控制留在原工具中。
+- 工作台菜单 `layer_add`、`layer_active`、`layer_visible`、`layer_lock` 在顶层普通图层上共用上述事务。用户点选非默认层作为活动层时，菜单可在激活前明确请求显示并解锁。配方的 `activate_layer` 仍只接受可写图层。失效的活动层、不可用的默认层激活、超长名称和组内编辑由工作台处理，可能需要重新同步。
+- 原生文件支持图层名称、可见性、锁定和活动层。文件中仍标为活动的非默认层必须可写。带颜色、线型、文件夹等附加设置时，继续在工作台打开。
+
+### 保护图层和批量复核
+
+`set_layer_state` 按名称设置 `visible`、`locked`，至少传一个布尔值。省略的项保持原值。把当前活动层隐藏或锁定会将后续绘制目标切回默认层。默认层也不可写时，创建失败。显示或解锁一层后仍需显式激活。组本身或父级受到保护时，解锁图层不会使它可编辑。
+
+[批量锁定示例](../examples/model/lock-layers.json)把“一层”和“待复核”一起锁定，查询同批次的最终图层表。配合上一节的 `layers.fm` 使用。
+
+```powershell
+formo run examples/model/lock-layers.json --open layers.fm --output reviewed.fm
+```
+
+- 预览、`get`、`list`、按 `editable` 筛选和后续写入都读取该步骤之前的图层状态。前一步已移层的对象按目标层判断。批内失败不会发布部分更改。
+- 现有图层的净变更按名称列在 `changes.layers_updated`。订阅者须刷新这些图层和成员的可编辑性。仅改显示或锁定状态时不会在 `updated` 中重复列出成员。建层、修改、撤销和重做均遵循同一事件规则。
+- 工作台隐藏图层后会从选择集中移出不可选择对象。只改图层不会重建网格，也不会给旧的默认层几何重新分层。
 
 ### 重复摆放一个组件
 

@@ -195,9 +195,17 @@ mod live_tests {
     fn live_desktop_levels() {
         let (revision, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
-        assert_eq!(commands["tools"].as_array().unwrap().len(), 2);
+        let tools = commands["tools"].as_array().unwrap();
+        for name in [
+            "formo.levels.place",
+            "formo.levels.read",
+            "formo.levels.lock_layers",
+        ] {
+            assert!(tools.iter().any(|tool| tool["name"] == name));
+        }
         let seed = call(
             json!({"version":1,"action":"apply","unit":"mm","steps":[
+                {"op":"define_layer","name":"楼板"},
                 {"op":"box","size":[6000,4000,250],"as":"slab"},
                 {"op":"make_component","target":{"ref":"slab"}}
             ]}),
@@ -235,6 +243,15 @@ mod live_tests {
             call(read, redo["revision"].as_str().unwrap())["results"],
             schedule["results"]
         );
+        let locked = call(
+            json!({"plugin":"formo.levels.lock_layers","action":"apply","arguments":{"names":["楼板"]}}),
+            redo["revision"].as_str().unwrap(),
+        );
+        assert_eq!(
+            locked["events"][0]["changes"]["layers_updated"],
+            json!(["楼板"])
+        );
+        assert_eq!(locked["results"][1]["items"][1]["locked"], true);
     }
 
     #[test]

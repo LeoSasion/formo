@@ -486,6 +486,16 @@ def mirrors(folder, dest):
     print("Mirrored placement history, metadata, permissions, rollback and readback verified")
 
 
+LAYER_STATE_VERSIONS = ("controls", "flags", "compact", "block")
+
+
+def layer_state(folder, dest):
+    check_edits(folder / "layer-state-1", dest / "layer-state.tsv", LAYER_STATE_VERSIONS,
+                {"hide": 1, "select": 1, "lock": 64, "abort": 0},
+                ("lock", "abort"), "count")
+    print("Checked staged layers, editability filters, rollbacks and guest calls")
+
+
 DATA_VERSIONS = ("json", "owned", "snapshot")
 
 
@@ -662,6 +672,9 @@ def optimization(folder, dest):
             "bounds-tags": "accepted_stop",
             "open-borrowed": "accepted_stop",
             "mirror-transforms": "accepted_stop",
+            "state-flags": "accepted",
+            "state-compact": "accepted",
+            "state-block": "rejected_stop",
             "records-owned": "accepted",
             "records-snapshot": "accepted_stop",
             "menu-layer-resources": "accepted",
@@ -832,6 +845,7 @@ def optimization(folder, dest):
         ("bounds-1", "bounds-", BOUNDS_VERSIONS, "live.shift"),
         ("workbench-open-1", "open-", OPEN_VERSIONS, "column-grid.file_query"),
         ("mirror-1", "mirror-", MIRRORS_VERSIONS, "live.all"),
+        ("layer-state-1", "state-", LAYER_STATE_VERSIONS, "live.select"),
         ("document-data-1", "records-", DATA_VERSIONS, "live.large"),
     ]:
         if not (path := folder / sub).exists():
@@ -859,12 +873,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "records"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "records"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, records):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, records):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

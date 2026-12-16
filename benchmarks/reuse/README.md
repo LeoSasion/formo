@@ -516,3 +516,19 @@ python -B benchmarks/reuse/summary.py $out --only index workbench_open optimizat
 ```
 
 主指标是自动格式 5,001 件阵列的 `column-grid.file_query`。每次对比输入和参考文件 SHA-256、重建后完整编码、查询数量、首个 ID 和材质数。内存打开、含读盘的查询、CLI 端到端、工作台会话打开单计。[业务测试](../../tests/test_formo_model_files.py)另查非默认单位、插件字段、镜像、失败回滚、真实 WASM、MCP 和撤销重做。
+
+## 图层保护和批内筛选
+
+[测量脚本](layer_state.py)共用 [Agent 会话](agent.py) 与 [5,000 件阵列](placements.py)。按顺序在 `8fdd0086`、`3d6e46d1`、`088ef85f` 和最后一版应用[较大分批补丁](../results/reuse/layer-state-1/block.patch)的隔离验证副本上实测。对应文件名为 `controls`、`flags`、`compact`、`block`。使用对应 release 的 CLI、工作台扩展和 WASM，设置 `FORMO_CLI`、`FORMO_WALL_WASM`、`FORMO_LEVELS_WASM`。新建输出目录。
+
+```powershell
+New-Item -ItemType Directory -Force -Path "$out/layer-state-1" | Out-Null
+$env:FORMO_AUDIT_RUNS = '9'
+$env:RAYON_NUM_THREADS = '1'
+$label = 'compact'
+python -B benchmarks/reuse/layer_state.py > "$out/layer-state-1/$label.jsonl"
+# 四份记录备齐后
+python -B benchmarks/reuse/summary.py $out --only index layer_state optimization
+```
+
+`live.select` 的时间包含两次查询和两次状态切换。共用主指标、相同文档、相同指令和次数，结果中只归一化新建 ID。确认层表、成员、原型、选中组、事件、预览、权限和撤销的[专项测试](../../tests/test_formo_model_layer_state.py)与完整命令计时分开。

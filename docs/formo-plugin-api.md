@@ -154,6 +154,18 @@ $plan | ConvertTo-Json -Depth 8 -Compress | & $cli @flags --output levels.fm
 
 预览不落盘。提交事件包含两个新 ID 和一个 `document_data` 名称。只读命令 `formo.levels.read` 将表返回给调用者，源楼板和两层摆放共享同一份网格。没有记录时返回空值。多插件加载时再增加一个 `--plugin $levels`。
 
+### 锁定已审核的楼层
+
+`formo.levels.lock_layers` 读取 1 至 64 个图层名，逐个提交给同一份 [Rust 图层事务](formo-api.md#保护图层和批量复核)。插件请求模型读写及资源写权限。它不设置可见性，不解锁，不读取或修改楼层表。最后返回前 64 个图层和总数，另可用 `layers` 翻页。任一图层缺失时没有部分修改。
+
+```powershell
+& $cli run examples/model/layers.json --output review-input.fm
+'{"action":"apply","arguments":{"names":["\u4e00\u5c42","\u5f85\u590d\u6838"]}}' |
+    & $cli run --open review-input.fm --plugin $levels --command formo.levels.lock_layers --output review-locked.fm
+```
+
+这个输出和[直接配方](../examples/model/lock-layers.json)作用在同一输入文件上的输出逐字节一致。MCP 中需提供当前文档的 `base` 并获得该入口写权限。用同一授权会话的 `formo_model` 执行一次 `undo` 可还原涉及的所有图层。
+
 ## 多插件会话
 
 CLI、MCP 和桌面端复用 [formo_plugin_host](../rust/formo_plugin_host/src/lib.rs)。每个模块返回一份清单与命令配方，无法持有活动文档。编辑、检查和撤销重做都由原来的文档执行器处理。下例从已有的 `wall-plugin.fm` 读取墙体 ID，并在同一进程注册建模与检查两个插件。
