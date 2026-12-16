@@ -16,7 +16,15 @@ def run(doc, scenario, operation, version, events):
     groups = scene.groups[:]
     targets = list(reversed(groups[1:]))
     ids = [g.uid for g in targets]
-    if operation == "one":
+    painting = operation == "paint"
+    if painting:
+        from core.materials import Material
+
+        mat = Material("Dark red", (.7, .3, .1), opacity=.8)
+        scene.materials[mat.name] = mat
+        stamp = mat.face_attrs()
+        request = {"op": "apply_material", "material": mat.name, "ids": [*ids, ids[0]]}
+    elif operation == "one":
         ids = ids[:1]
         request = {"op": "object_rename", "id": ids[0], "name": "  楼面  "}
     elif operation == "many":
@@ -29,7 +37,7 @@ def run(doc, scenario, operation, version, events):
     for i, uid in enumerate(ids):
         if operation == "layer":
             expected[uid] = original[uid][0], "Plan"
-        else:
+        elif not painting:
             expected[uid] = ("楼面" if operation == "one" else f"板 {i}"), original[uid][1]
     references = [(g, g.uid, g.mesh, g.xform, g.material, g.mesh.faces[0]) for g in groups]
     loose = scene.mesh.edges[:]
@@ -41,9 +49,18 @@ def run(doc, scenario, operation, version, events):
         return doc.revision
 
     def check(applied):
-        assert doc.scene.groups == groups and scene.selection == {groups[0]}
+        assert doc.scene.groups == groups
+        if painting:
+            assert scene.selection == set(targets)
+            if applied:
+                assert len({id(g.material) for g in targets}) == len(targets)
+                assert all(g.material == stamp for g in targets)
+                assert groups[0].material is None and groups[0].mesh.faces[0].attrs.get("mat") is None
+        else:
+            assert scene.selection == {groups[0]}
         assert scene.mesh.edges == loose and all(edge.layer is None for edge in loose)
-        assert all(g.uid == uid and g.mesh is mesh and g.xform is pose and g.material is material
+        assert all(g.uid == uid and g.mesh is mesh and g.xform is pose
+                   and ((painting and applied) or g.material is material)
                    and mesh.faces == [face] for g, uid, mesh, pose, material, face in references)
         assert {g.uid: (g.name, g.layer) for g in groups} == (expected if applied else original)
         assert len(doc.history.undo_stack) == int(applied)
@@ -76,6 +93,8 @@ def run(doc, scenario, operation, version, events):
 
     def prepare():
         nonlocal start
+        if painting:
+            scene.select([groups[0]])
         start = doc.revision
         return request
 
@@ -105,7 +124,7 @@ def bench(args, scenario, edges, count):
             scene.groups.append(group)
         doc.snapshot("check")
         scene.select([source])
-        for op in ("layer", "one", "many"):
+        for op in ("paint",) if args.paint else ("layer", "one", "many"):
             run(doc, scenario, op, args.version, args.events)
     finally:
         doc.close()
@@ -115,6 +134,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("version")
     parser.add_argument("--events", action="store_true")
+    parser.add_argument("--paint", action="store_true")
     options = parser.parse_args()
     for spec in [("mixed", 5000, 32), ("array", 0, 1000), ("small", 0, 2)]:
         bench(options, *spec)
