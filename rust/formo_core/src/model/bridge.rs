@@ -126,6 +126,9 @@ impl MenuTurn {
 
 struct Live<'py> {
     projection: Option<OnceCell<Projection>>,
+    // One immutable reference tessellation per live request. Each incoming
+    // mesh still has to prove every edge, ring, point and display flag.
+    last_cylinder: std::cell::Cell<Option<super::Mesh>>,
     menu_turn: Option<MenuTurn>,
     // One projection of exactly the authorized groups for a single menu step.
     // A general recipe still reads the live objects with all their fields.
@@ -144,6 +147,7 @@ impl<'py> Live<'py> {
             ctx,
             journal,
             projection: None,
+            last_cylinder: Default::default(),
             menu_turn: None,
             selected: None,
         })
@@ -722,7 +726,11 @@ impl Host for Live<'_> {
             .scene
             .call_method1("prism", (id,))
             .map_err(|_| invalid_scene())?;
-        Ok(ordered_prism(&record))
+        let mesh = ordered_prism(&record, self.last_cylinder.take());
+        if let Some(item) = mesh.as_ref().filter(|m| m.source().is_some()) {
+            self.last_cylinder.set(Some(item.clone()));
+        }
+        Ok(mesh)
     }
 
     fn local_measurement(&self, id: &str) -> Result<Measurement> {
@@ -1214,7 +1222,7 @@ fn indexed_edges(
 
 /// The FM reader proves an entire re-encoding. For a live edit compare the
 /// affected mesh directly, without serializing the scene or realizing a plan.
-fn ordered_prism(record: &Bound<'_, PyAny>) -> Option<super::Mesh> {
+fn ordered_prism(record: &Bound<'_, PyAny>, previous: Option<super::Mesh>) -> Option<super::Mesh> {
     use numpy::{PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
     type Source<'py> = (
         PyReadonlyArray2<'py, f64>,
@@ -1247,12 +1255,15 @@ fn ordered_prism(record: &Bound<'_, PyAny>) -> Option<super::Mesh> {
     if soft.len() != edges.len() || curves.len() != edges.len() {
         return None;
     }
-    let cylinder = depythonize(&tag).ok()?;
-    let mesh = super::prism::candidate(edges.len(), counts, sizes, cylinder, |i| {
-        let &[a, b] = edges.get(i)?;
-        Some([*points.get(a as usize)?, *points.get(b as usize)?])
-    })
-    .ok()?;
+    let cylinder: Option<super::geometry::Cylinder> = depythonize(&tag).ok()?;
+    let mesh = match previous {
+        Some(last) if cylinder.is_some() && last.source() == cylinder => last,
+        _ => super::prism::candidate(edges.len(), counts, sizes, cylinder, |i| {
+            let &[a, b] = edges.get(i)?;
+            Some([*points.get(a as usize)?, *points.get(b as usize)?])
+        })
+        .ok()?,
+    };
     let wire = mesh.wire();
     if points.len() != wire.points.len()
         || edges.len() != wire.edges.len()

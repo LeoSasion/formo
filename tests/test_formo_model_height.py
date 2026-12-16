@@ -380,3 +380,37 @@ def test_height_deferred_arrays_are_private_and_match_reconstruction(document, k
         assert getattr(first, key) == getattr(result, key) == getattr(rebuilt, key)
     assert document.history.undo() and lazy_mesh.plan_of(group.mesh) is first
     assert document.history.redo() and lazy_mesh.plan_of(group.mesh) is result
+
+
+@pytest.mark.parametrize("segments", [12, 768])
+@pytest.mark.parametrize("damaged", ["top", "soft", "rim", "corner"])
+def test_second_equal_source_revalidates_the_actual_mesh(document, segments, damaged):
+    spec = _cylinder(segments)
+    created = apply(document, [spec, dict(spec, **{"as": "second"}, origin=[5000, 0, 0])])
+    ids = created["events"][0]["changes"]["created"]
+    a, b = document.scene.groups
+    assert a.ext == b.ext and a.mesh is not b.mesh
+    plan = lazy_mesh.plan_of(b.mesh)
+    if plan is None:
+        if damaged == "top":
+            b.mesh.vertices[-1].position.setZ(2.25)
+        elif damaged == "soft":
+            b.mesh.edges[-1].soft = False
+        elif damaged == "rim":
+            b.mesh.edges[4].curve = b.mesh.edges[3].curve
+        else:
+            b.mesh.faces[-1].loop.reverse()
+    else:
+        if damaged == "top":
+            plan.pos[-1, 2] = 2.25
+        elif damaged == "soft":
+            plan.soft[-1] = False
+        elif damaged == "rim":
+            plan.curve[4] = plan.curve[3]
+        else:
+            plan.corners[-1] = plan.corners[-2]
+    before = a.mesh, a.ext, b.mesh, b.ext, document.history.state, document.revision
+    failure = apply(document, [change({"id": uid}) for uid in ids])
+    assert not failure["ok"] and not failure["events"] and not failure["results"]
+    assert (failure["error"]["code"], failure["error"]["step"]) == ("not_prism", 1)
+    assert before == (a.mesh, a.ext, b.mesh, b.ext, document.history.state, document.revision)
