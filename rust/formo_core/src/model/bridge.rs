@@ -363,6 +363,9 @@ fn planned_mesh<'py>(py: Python<'py>, item: &super::Mesh) -> PyResult<Bound<'py,
     mesh.set_item("face_attr", PyArray1::from_vec(py, vec![-1_i32; nf]))?;
     if let Some(graph) = &wire.explicit {
         mesh.set_item("explicit", PyArray1::from_vec(py, graph.flags.clone()))?;
+        if !graph.history.is_empty() {
+            mesh.set_item("history", pythonize(py, graph.history.as_ref())?)?;
+        }
     }
     if let Some(cylinder) = wire.cylinder {
         mesh.set_item(
@@ -1147,7 +1150,19 @@ impl<'py> Host for Live<'py> {
         }
     }
 
-    fn topology(&self, id: &str) -> Result<formo_api::MeshTopology> {
+    fn editable_mesh(&self, id: &str) -> Result<Option<super::Mesh>> {
+        let editable = self
+            .scene
+            .call_method1("editable_mesh", (id,))
+            .and_then(|v| v.extract::<bool>())
+            .map_err(|_| invalid_scene())?;
+        if !editable {
+            return Ok(None);
+        }
+        self.topology(id)?.editable().map(Some)
+    }
+
+    fn topology(&self, id: &str) -> Result<super::topology::Snapshot> {
         let record = self
             .scene
             .call_method1("surface", (id, true))
@@ -1164,8 +1179,13 @@ impl<'py> Host for Live<'py> {
                 "Select a nonempty mesh within the topology budget.",
             );
         }
-        graph(&record)
-            .ok_or_else(|| Failure::new("geometry", "Cannot read this mesh's indexed topology."))
+        let (buffers, history): (Bound<'_, PyAny>, Bound<'_, PyAny>) =
+            record.extract().map_err(|_| invalid_scene())?;
+        let data = graph(&buffers)
+            .ok_or_else(|| Failure::new("geometry", "Cannot read this mesh's indexed topology."))?;
+        let history = depythonize(&history)
+            .map_err(|_| Failure::new("topology_history", "Invalid topology record."))?;
+        super::topology::Snapshot::live(data, history)
     }
 
     fn surface(&self, id: &str) -> Result<Surface> {

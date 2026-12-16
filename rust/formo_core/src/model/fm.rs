@@ -82,7 +82,7 @@ pub(super) fn snapshot<'a>(
         children: Vec<Group<'a>>,
         component: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
-        ext: Option<Extension>,
+        ext: Option<Extension<'a>>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         hidden: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -108,11 +108,18 @@ pub(super) fn snapshot<'a>(
         name: &'a str,
     }
     #[derive(Serialize)]
-    enum Extension {
-        #[serde(rename = "formo.cylinder.v1")]
-        Cylinder(Source),
-        #[serde(rename = "formo.mesh.v1")]
-        Mesh(u8),
+    #[serde(untagged)]
+    enum Extension<'a> {
+        Cylinder {
+            #[serde(rename = "formo.cylinder.v1")]
+            cylinder: Source,
+        },
+        Mesh {
+            #[serde(rename = "formo.mesh.v1")]
+            mesh: u8,
+            #[serde(rename = "formo.topology.v1", skip_serializing_if = "<[_]>::is_empty")]
+            history: &'a [formo_api::TopologyChange],
+        },
     }
     #[derive(Serialize)]
     struct Source {
@@ -166,14 +173,17 @@ pub(super) fn snapshot<'a>(
                 component: source.is_some(),
                 ext: mesh.and_then(|m| {
                     if m.is_explicit() {
-                        return Some(Extension::Mesh(1));
+                        return Some(Extension::Mesh {
+                            mesh: 1,
+                            history: m.history().expect("explicit graph"),
+                        });
                     }
-                    m.source().map(|c| {
-                        Extension::Cylinder(Source {
+                    m.source().map(|c| Extension::Cylinder {
+                        cylinder: Source {
                             height: c.height,
                             radius: c.radius,
                             segments: c.segments,
-                        })
+                        },
                     })
                 }),
                 hidden: object.hidden,

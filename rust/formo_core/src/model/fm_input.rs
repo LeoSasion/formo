@@ -154,11 +154,18 @@ struct Group {
 }
 
 #[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
 enum Extension {
-    #[serde(rename = "formo.cylinder.v1")]
-    Cylinder(Cylinder),
-    #[serde(rename = "formo.mesh.v1")]
-    Mesh(u8),
+    Cylinder {
+        #[serde(rename = "formo.cylinder.v1")]
+        cylinder: Cylinder,
+    },
+    Mesh {
+        #[serde(rename = "formo.mesh.v1")]
+        mesh: u8,
+        #[serde(rename = "formo.topology.v1", default)]
+        history: Vec<formo_api::TopologyChange>,
+    },
 }
 
 fn identity(text: &str, workbench_group: bool) -> bool {
@@ -277,9 +284,11 @@ fn explicit(block: &Block) -> Result<Mesh> {
 
 fn primitive(block: &Block, ext: Option<Extension>) -> Result<Mesh> {
     let cylinder = match ext {
-        Some(Extension::Mesh(1)) => return explicit(block),
-        Some(Extension::Mesh(_)) => return Err(unsupported()),
-        Some(Extension::Cylinder(c)) => Some(c),
+        Some(Extension::Mesh { mesh: 1, history }) => {
+            return super::topology::restore(explicit(block)?, history)
+        }
+        Some(Extension::Mesh { .. }) => return Err(unsupported()),
+        Some(Extension::Cylinder { cylinder }) => Some(cylinder),
         None => None,
     };
     if block.counts.len() > 1 || cylinder.is_some() {

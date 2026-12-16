@@ -20,8 +20,6 @@ struct HistoryEntry {
 pub struct Document {
     ctx: Context,
     journal: super::Journal,
-    // Files retain their IFC identity. Each open gets a fresh revision scope.
-    ifc_namespace: String,
     workbench: Option<super::fm_input::Workbench>,
     objects: Vec<Creation>,
     shared: super::hierarchy::Shared,
@@ -38,10 +36,10 @@ impl Default for Document {
     fn default() -> Self {
         let id = Uuid::new_v4().simple().to_string();
         Self {
-            ifc_namespace: id.clone(),
             workbench: None,
             journal: super::Journal::default(),
             ctx: Context {
+                namespace: id.clone(),
                 document_id: id,
                 generation: 0,
                 active_layer: None,
@@ -209,7 +207,6 @@ impl Document {
     pub fn from_fm(bytes: &[u8]) -> Result<Self> {
         let scene = super::fm_input::read(bytes)?;
         let mut doc = Self {
-            ifc_namespace: scene.namespace,
             workbench: scene.workbench,
             materials: scene.materials,
             layers: scene.layers,
@@ -219,6 +216,7 @@ impl Document {
             nested: scene.nested,
             ..Self::default()
         };
+        doc.ctx.namespace = scene.namespace;
         doc.ctx.active_layer = scene.active_layer;
         doc.ctx.blocked_layers.extend(
             doc.layers
@@ -286,7 +284,7 @@ impl Document {
     pub fn write_fm(&self, writer: impl std::io::Write) -> std::io::Result<()> {
         let tree = super::hierarchy::FileTree::new(&self.objects, &self.index, &self.shared);
         let snapshot = super::fm::snapshot(
-            &self.ifc_namespace,
+            &self.ctx.namespace,
             &tree,
             &self.materials,
             &self.layers,
@@ -484,8 +482,15 @@ impl Host for Document {
         super::edges::local(self.local_mesh(id)?, offset, limit)
     }
 
-    fn topology(&self, id: &str) -> Result<formo_api::MeshTopology> {
-        super::topology::local(self.local_mesh(id)?)
+    fn topology(&self, id: &str) -> Result<super::topology::Snapshot> {
+        super::topology::Snapshot::new(self.local_mesh(id)?)
+    }
+
+    fn editable_mesh(&self, id: &str) -> Result<Option<super::Mesh>> {
+        if self.is_container(id) || self.shared.contains_key(id) {
+            return Ok(None);
+        }
+        Ok(Some(self.local_mesh(id)?.clone()))
     }
 
     fn surface(&self, id: &str) -> Result<super::analysis::Surface> {

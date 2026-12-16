@@ -25,6 +25,7 @@ enum GeometryEdit {
     Fill,
     Extrude(f64),
     Height(f64),
+    Topology(Option<formo_api::MeshHandle>, formo_api::TopologyEdit),
 }
 
 /// Borrowed filter inputs. Fields outside the filter may be absent.
@@ -1114,6 +1115,9 @@ impl<'a, H: Host> Batch<'a, H> {
                 GeometryEdit::Fill => fail("not_wire", "Use an independent wire group."),
                 GeometryEdit::Extrude(_) => fail("not_rectangle", "Use an independent XY profile."),
                 GeometryEdit::Height(_) => fail("not_prism", "Use an independent solid."),
+                GeometryEdit::Topology(..) => {
+                    fail("placement", "Choose an independent leaf group.")
+                }
             };
         }
         let id = &object.id;
@@ -1124,8 +1128,22 @@ impl<'a, H: Host> Batch<'a, H> {
                 .as_mut()
                 .ok_or_else(|| Failure::new("document", "Missing primitive."))?
         } else {
+            if matches!(edit, GeometryEdit::Topology(None, _)) {
+                return fail(
+                    "conflict",
+                    "Pass the observed mesh handle for an existing object.",
+                );
+            }
             if !self.patch.geometry.contains_key(id) {
                 let before = match edit {
+                    GeometryEdit::Topology(..) => {
+                        self.host.editable_mesh(id)?.ok_or_else(|| {
+                            Failure::new(
+                                "protected_mesh",
+                                "Select a group without unsupported data or anchors.",
+                            )
+                        })?
+                    }
                     GeometryEdit::Fill => self.host.profile(id, true)?.ok_or_else(|| {
                         Failure::new(
                             "not_wire",
@@ -1171,10 +1189,21 @@ impl<'a, H: Host> Batch<'a, H> {
                 .expect("staged geometry")
                 .after
         };
+        let mut topology = None;
         match edit {
             GeometryEdit::Fill => mesh.fill_profile()?,
             GeometryEdit::Extrude(height) => mesh.extrude(height)?,
             GeometryEdit::Height(height) => mesh.set_height(height)?,
+            GeometryEdit::Topology(expected, edit) => {
+                topology = Some(super::topology::apply(
+                    mesh,
+                    (&self.host.context().namespace, &object),
+                    expected,
+                    edit,
+                    self.scale,
+                    &mut self.topology_left,
+                )?);
+            }
         }
         placed(
             mesh.local(),
@@ -1183,6 +1212,13 @@ impl<'a, H: Host> Batch<'a, H> {
         )?;
         self.analysis.invalidate(id);
         self.measurements.get_mut().remove(id);
+        if let Some((handle, change)) = topology {
+            return Ok(Outcome::TopologyChanged {
+                object,
+                handle,
+                change: Box::new(change),
+            });
+        }
         Ok(Outcome::Object { object })
     }
 
@@ -1460,6 +1496,16 @@ impl<'a, H: Host> Batch<'a, H> {
                 })
             }
             Step::ReadMeshes { targets } => self.read_meshes(targets),
+            Step::ResolveElements {
+                target,
+                from,
+                elements,
+            } => self.resolve_elements(target, from, elements),
+            Step::EditTopology {
+                target,
+                expected,
+                edit,
+            } => self.edit_geometry(target, GeometryEdit::Topology(expected, edit)),
             Step::ListChildren {
                 target,
                 path,

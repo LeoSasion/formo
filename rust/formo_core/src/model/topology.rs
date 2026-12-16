@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A scoped read of the original editable graph. Do not use the tessellated
 //! analysis surface or infer incidence from a closed-solid assumption.
+mod edit;
+mod lineage;
 use super::{fail, geometry::Mesh, Result};
 use formo_api::{Failure, MeshTopology};
+pub(super) use lineage::{apply, handle, resolve, restore, Snapshot};
 
 fn invalid() -> Failure {
     Failure::new("geometry", "Cannot read a consistent indexed mesh.")

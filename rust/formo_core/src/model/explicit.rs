@@ -16,6 +16,8 @@ use std::{borrow::Cow, collections::HashMap};
 pub(super) struct Graph {
     pub flags: Vec<u8>,
     #[serde(skip)]
+    pub history: std::sync::Arc<Vec<formo_api::TopologyChange>>,
+    #[serde(skip)]
     pub incidence: Vec<usize>,
     #[serde(skip)]
     pub loose: usize,

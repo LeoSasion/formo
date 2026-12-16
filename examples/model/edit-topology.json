@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op": "rectangle", "as": "wall", "name": "分割示例", "size": [4000, 2000]},
+    {
+      "op": "edit_topology", "target": {"ref": "wall"},
+      "edit": {"kind": "split_face", "face": 0, "vertices": [0, 2]}
+    },
+    {
+      "op": "edit_topology", "target": {"ref": "wall"},
+      "edit": {"kind": "split_edge", "edge": 4, "parameter": 0.5}
+    },
+    {"op": "read_meshes", "targets": [{"ref": "wall"}]},
+    {"op": "inspect", "target": {"ref": "wall"}}
+  ]
+}

@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 pub mod discovery;
 mod resources;
+mod topology;
 pub use resources::*;
+pub use topology::*;
 
 pub const VERSION: u32 = 1;
 pub const MAX_STEPS: usize = 256;
@@ -596,6 +598,21 @@ pub enum Step {
     ReadMeshes {
         targets: PreviewTargets,
     },
+    /// Edit a single independent leaf. Existing groups require the observed
+    /// mesh handle as well as the request base. A new group may use its alias.
+    EditTopology {
+        target: Target,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected: Option<MeshHandle>,
+        edit: TopologyEdit,
+    },
+    /// Follow vertex, edge or face provenance on this exact occurrence.
+    ResolveElements {
+        target: Target,
+        from: MeshHandle,
+        #[schemars(length(min = 1, max = 256))]
+        elements: Vec<Element>,
+    },
     /// Read the boundary topology. Open geometry is legal.
     Inspect {
         target: Target,
@@ -841,6 +858,7 @@ impl Step {
                 | Self::SummarizeAssembly { .. }
                 | Self::ListEdges { .. }
                 | Self::ReadMeshes { .. }
+                | Self::ResolveElements { .. }
                 | Self::ListChildren { .. }
                 | Self::Materials { .. }
                 | Self::Layers { .. }
@@ -1162,6 +1180,7 @@ pub struct MeshTopology {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct MeshInstance {
     pub object: Object,
+    pub handle: MeshHandle,
     /// Index into this response's definitions, never a persistent object ID.
     pub definition: usize,
     /// Complete local-to-world direction matrix, including any reflection.
@@ -1181,6 +1200,15 @@ impl MeshInstance {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Outcome {
+    TopologyChanged {
+        object: Object,
+        handle: MeshHandle,
+        change: Box<TopologyChange>,
+    },
+    Elements {
+        handle: MeshHandle,
+        matches: Vec<ElementMatch>,
+    },
     Meshes {
         instances: Vec<MeshInstance>,
         definitions: Vec<MeshTopology>,

@@ -56,19 +56,24 @@ def _placement(group, *, assembly=False):
 
 
 def _explicit(ext):
-    return (isinstance(ext, dict) and len(ext) == 1
-            and type(ext.get("formo.mesh.v1")) is int and ext["formo.mesh.v1"] == 1)
+    return (isinstance(ext, dict) and ext.keys() <= {"formo.mesh.v1", "formo.topology.v1"}
+            and type(ext.get("formo.mesh.v1")) is int and ext["formo.mesh.v1"] == 1
+            and isinstance(ext.get("formo.topology.v1", []), list))
 
 
 def _copy_source(ext):
     if _explicit(ext):
-        return dict(ext)
+        from copy import deepcopy
+        return deepcopy(ext)
     return {"formo.cylinder.v1": dict(ext["formo.cylinder.v1"])}
 
 
 def _source_tag(mesh):
     if "explicit" in mesh:
-        return {"formo.mesh.v1": 1}
+        tag = {"formo.mesh.v1": 1}
+        if "history" in mesh:
+            tag["formo.topology.v1"] = mesh.pop("history")
+        return tag
     if "cylinder" in mesh:
         return {"formo.cylinder.v1": mesh.pop("cylinder")}
     return None
@@ -146,6 +151,7 @@ def _planned_mesh(target, mesh, rims=None, topology=None):
     ne, nf = mesh.pop("edge_count"), len(mesh["counts"])
     if "explicit" in mesh:
         curves, flags = None, mesh.pop("explicit")
+        topology = None  # A staged height edit cannot supply the new connectivity.
     elif roles is None:
         curves, flags = None, np.zeros(ne, dtype=np.uint8)
     else:
@@ -576,6 +582,7 @@ class _LiveScene:
         layer = layers.active_layer(self.scene)
         self.active = None if layer == layers.DEFAULT_LAYER else layer
         return {"document_id": self.scene.document_id, "generation": self.doc.api_generation,
+                "namespace": self.scene.ifc_namespace,
                 "active_layer": self.active,
                 "blocked_layers": [item.name for item in self.scene.layers if not item.visible or item.locked],
                 "editing_group": self.scene.edit_group is not None}
@@ -918,6 +925,30 @@ class _LiveScene:
              len(e.faces), bool(e.soft), bool(e.hidden), e.curve is not None)
             for e in mesh.edges[page]]
 
+    def editable_mesh(self, uid):
+        """Permit a replacement only when every per-element field can round-trip."""
+        from core.mesh import DeferredMesh
+
+        group = self.index[uid]
+        if ((group.ext and not _explicit(group.ext)) or _placement(group) is None
+                or not self._independent(group)):
+            return False
+        mesh = group.mesh
+        for d in self.scene.dimensions:
+            if any(anchor is not None and anchor.mesh is mesh
+                   for anchor in (getattr(d, "anchor_a", None), getattr(d, "anchor_b", None))):
+                return False
+        if type(mesh) is DeferredMesh:
+            src = mesh.__dict__["_deferred_source"]
+            if (src["meta"].get("edge_materials") or any(i >= 0 for i in src["face_attr"])
+                    or len(src["edges"]) > 8192 or len(src["rings"]) > 24576):
+                return False
+            plan = lazy_mesh.plan_of(mesh)
+            return all(v is None for v in plan.layer)
+        return (len(mesh.edges) <= 8192 and len(mesh.faces) <= 8192
+                and all(e.layer is None and e.material is None for e in mesh.edges)
+                and all(not f.attrs and not f.interior for f in mesh.faces))
+
     def surface(self, uid, topology=False):
         """Borrow the same original ring buffers for projections and exact graph reads."""
         import numpy as np
@@ -962,7 +993,8 @@ class _LiveScene:
         rings = (points, np.ascontiguousarray(corners, dtype=np.int64),
                  np.ascontiguousarray(sizes, dtype=np.int64), np.ascontiguousarray(counts, dtype=np.int64))
         if topology:
-            return (*rings, edges, soft, hidden, curves)
+            history = group.ext.get("formo.topology.v1", []) if _explicit(group.ext) else []
+            return (*rings, edges, soft, hidden, curves), history
         return (*rings, loose, _native.qt_hypot() if len(sizes) > len(counts) else None,
                 group.ext.get("formo.cylinder.v1") if isinstance(group.ext, dict) else None)
 

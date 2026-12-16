@@ -113,6 +113,8 @@ impl Access {
 #[derive(Debug, Deserialize)]
 struct Context {
     pub document_id: String,
+    /// Persistent document identity, distinct from the revision scope of an open session.
+    pub namespace: String,
     pub generation: u64,
     pub active_layer: Option<String>,
     /// Names only. Never copy or invalidate every object on a layer toggle.
@@ -328,7 +330,8 @@ trait Host {
     fn prism(&self, id: &str, shared: bool) -> Result<Option<Mesh>>;
     fn local_measurement(&self, id: &str) -> Result<Measurement>;
     fn edges(&self, id: &str, offset: usize, limit: usize) -> Result<edges::Page>;
-    fn topology(&self, id: &str) -> Result<formo_api::MeshTopology>;
+    fn topology(&self, id: &str) -> Result<topology::Snapshot>;
+    fn editable_mesh(&self, id: &str) -> Result<Option<Mesh>>;
     fn surface(&self, id: &str) -> Result<analysis::Surface>;
     /// On success the host advances generation once. On failure it must
     /// leave the model, the generation and both history stacks untouched.

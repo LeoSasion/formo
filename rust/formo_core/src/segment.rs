@@ -30,7 +30,6 @@ impl Projection {
         (dot(sub(p, self.a), self.d) / self.len2).clamp(0., 1.)
     }
 
-    #[cfg(feature = "python")]
     pub(crate) fn off2(&self, p: Point) -> f64 {
         let s = self.parameter(p);
         let q: Point = std::array::from_fn(|i| self.a[i] + s * self.d[i] - p[i]);

@@ -269,6 +269,15 @@ impl Mesh {
             .is_some_and(|w| w.explicit.is_some())
     }
 
+    pub(super) fn history(&self) -> Option<&Arc<Vec<formo_api::TopologyChange>>> {
+        Some(&self.wire_mesh.as_ref()?.explicit.as_ref()?.history)
+    }
+
+    pub(super) fn attach_history(&mut self, history: Arc<Vec<formo_api::TopologyChange>>) {
+        let wire = Arc::make_mut(self.wire_mesh.as_mut().expect("explicit mesh"));
+        wire.explicit.as_mut().expect("explicit graph").history = history;
+    }
+
     /// Mixed graphs keep a count of edges outside all face loops.
     pub(super) fn loose_edges(&self) -> usize {
         self.wire_mesh.as_ref().map_or(0, |mesh| {
