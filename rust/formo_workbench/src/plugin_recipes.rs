@@ -125,7 +125,8 @@ mod tests {
             panic!()
         };
         let tools = list["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 21);
+        assert_eq!(tools.len(), 22);
+        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.children"));
         assert!(
             tools
                 .iter()
@@ -325,7 +326,8 @@ mod live_tests {
         let (revision, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
         let tools = commands["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 21);
+        assert_eq!(tools.len(), 22);
+        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.children"));
         assert!(
             tools
                 .iter()
@@ -370,6 +372,13 @@ mod live_tests {
         assert_eq!(inspected["results"][0], created["results"][2]);
         assert_eq!(inspected["results"][1]["topology"]["watertight"], true);
         assert_eq!(inspected["revision"], current);
+        let leaf = call(
+            json!({"plugin":"formo.inspect.children","action":"query",
+            "arguments":{"id":id}}),
+            current,
+        );
+        assert_eq!(leaf["results"][0]["total"], 0);
+        assert_eq!(leaf["revision"], current);
         let totals = call(
             json!({"plugin":"formo.inspect.totals","action":"query",
                 "arguments":{"targets":[{"id":id}]}}),

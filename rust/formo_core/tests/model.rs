@@ -3889,3 +3889,46 @@ fn nested_workbench_invalid_references_cannot_drop_or_redirect_geometry() {
         s["groups"][0]["children"] = json!([item]);
     });
 }
+
+#[test]
+fn nested_workbench_query_composes_each_parent_and_checks_the_exact_path() {
+    let source = nested_workbench_file();
+    let root = &source["scene"]["groups"][0];
+    let floor = &root["children"][0];
+    let mut doc = Document::from_fm(&serde_json::to_vec(&source).unwrap()).unwrap();
+    let start = doc.status();
+    let branch = json!({"op":"list_children","target":{"id":root["uid"]},"path":[floor["uid"]],"offset":1,"limit":1});
+    let page = run(&mut doc, "query", json!([branch]));
+    assert!(page.ok && page.events.is_empty());
+    let rows = json!(page.results);
+    assert_eq!(rows[0]["total"], 2);
+    assert_eq!(rows[0]["parent_id"], floor["uid"]);
+    let child = &rows[0]["items"][0];
+    assert_eq!(child["id"], floor["children"][1]["uid"]);
+    assert_eq!(child["locked"], true);
+    assert_eq!(child["local"]["origin"], json!([0., 4., 0.]));
+    assert_eq!(child["world"]["origin"], json!([14., 0., 6.]));
+    assert_eq!(
+        child["world"]["frame"],
+        json!([[0, 1, 0], [1, 0, 0], [0, 0, 1]])
+    );
+    let mut bad = branch.clone();
+    bad["path"] = json!([child["id"]]);
+    let rejected = run(
+        &mut doc,
+        "apply",
+        json!([
+        {"op":"rename","target":{"id":root["uid"]},"name":"A"},bad]),
+    );
+    assert_eq!(rejected.error.unwrap().code, "not_found");
+    assert!(rejected.events.is_empty() && rejected.results.is_empty());
+    assert_eq!(doc.status(), start);
+    let alias = run(
+        &mut doc,
+        "query",
+        json!([
+        {"op":"find_objects","filter":{"name":"单元"},"as":"base"},
+        {"op":"list_children","target":{"ref":"base"},"path":[floor["uid"]],"offset":1,"limit":1}]),
+    );
+    assert_eq!(alias.results[1], page.results[0]);
+}

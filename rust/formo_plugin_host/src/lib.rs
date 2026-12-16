@@ -320,7 +320,11 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 21);
+            assert_eq!(registry.tools(entry, true).count(), 22);
+            let branch = registry.plan(entry,false,"formo.inspect.children",
+                json!({"action":"query","arguments":{"id":"tower","path":["floor"],"offset":2,"limit":4}})).unwrap();
+            assert!(matches!(branch.steps.as_slice(),
+                [formo_api::Step::ListChildren { path, offset:2, limit:4, .. }] if path == &["floor"]));
             let body = json!({"action":"apply","base":"r-7","arguments":{
                 "targets":{"filter":{"hidden":true},"expected":1},"operation":"show"}});
             let op = "formo.example.object_state";

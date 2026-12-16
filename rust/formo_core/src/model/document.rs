@@ -312,6 +312,18 @@ impl Host for Document {
         ))
     }
 
+    fn children(
+        &self,
+        root: &str,
+        path: &[String],
+        offset: usize,
+        limit: usize,
+        budget: &mut usize,
+    ) -> Result<(usize, Vec<formo_api::Child>)> {
+        let index = self.index.get(root).ok_or_else(super::hierarchy::missing)?;
+        super::hierarchy::page(&self.objects[*index], path, offset, limit, budget)
+    }
+
     fn scan(
         &self,
         budget: usize,

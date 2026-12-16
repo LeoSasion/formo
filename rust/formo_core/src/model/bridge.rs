@@ -135,6 +135,78 @@ impl MenuTurn {
     }
 }
 
+/// A handle into the open workbench. The planner reads only the path
+/// and requested records; no child mesh is converted or retained.
+struct LiveGroup<'py>(Bound<'py, PyAny>);
+
+impl super::hierarchy::Node for LiveGroup<'_> {
+    fn uid(&self) -> Result<std::borrow::Cow<'_, str>> {
+        self.0
+            .getattr("uid")
+            .and_then(|v| v.extract::<String>())
+            .map(std::borrow::Cow::Owned)
+            .map_err(|_| invalid_scene())
+    }
+
+    fn transform(&self) -> Result<super::hierarchy::Pose> {
+        let pose = self.0.getattr("xform").map_err(|_| invalid_scene())?;
+        if pose.is_none() {
+            return Ok(Default::default());
+        }
+        let matrix = pose
+            .call_method0("data")
+            .and_then(|v| v.extract())
+            .map_err(|_| invalid_scene())?;
+        super::hierarchy::Pose::read(&matrix).map_err(|_| {
+            Failure::new(
+                "placement",
+                "Use axis-aligned parent and child placements with supported origins.",
+            )
+        })
+    }
+
+    fn count(&self) -> Result<usize> {
+        self.0
+            .getattr("children")
+            .and_then(|kids| kids.len())
+            .map_err(|_| invalid_scene())
+    }
+
+    fn at(&self, index: usize) -> Result<Self> {
+        self.0
+            .getattr("children")
+            .and_then(|kids| kids.get_item(index))
+            .map(Self)
+            .map_err(|_| invalid_scene())
+    }
+
+    fn describe(
+        &self,
+        local: super::hierarchy::Pose,
+        world: super::hierarchy::Pose,
+    ) -> Result<formo_api::Child> {
+        let group = &self.0;
+        let paint = group.getattr("material").map_err(|_| invalid_scene())?;
+        let material = if paint.is_none() {
+            None
+        } else {
+            read(paint.call_method1("get", ("mat",)))?
+        };
+        Ok(formo_api::Child {
+            id: self.uid()?.into_owned(),
+            name: read(group.getattr("name"))?,
+            component: read(group.call_method0("is_component"))?,
+            child_count: self.count()?,
+            layer: read(group.getattr("layer"))?,
+            material,
+            hidden: read(group.getattr("hidden"))?,
+            locked: read(group.getattr("locked"))?,
+            local: local.into(),
+            world: world.into(),
+        })
+    }
+}
+
 struct Live<'py> {
     projection: Option<OnceCell<Projection>>,
     // One immutable reference tessellation per live request. Each incoming
@@ -586,6 +658,22 @@ impl Host for Live<'_> {
             .and_then(|v| v.extract())
             .map_err(|_| invalid_scene())?;
         Ok((total, rows.into_iter().map(full_object).collect()))
+    }
+
+    fn children(
+        &self,
+        root: &str,
+        path: &[String],
+        offset: usize,
+        limit: usize,
+        budget: &mut usize,
+    ) -> Result<(usize, Vec<formo_api::Child>)> {
+        let group = self
+            .scene
+            .getattr("index")
+            .and_then(|index| index.get_item(root))
+            .map_err(|_| invalid_scene())?;
+        super::hierarchy::page(LiveGroup(group), path, offset, limit, budget)
     }
 
     fn prepare_search(&mut self, steps: &[formo_api::Step]) {

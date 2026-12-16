@@ -505,6 +505,19 @@ pub enum Step {
     Measure {
         target: Target,
     },
+    /// Read direct children in saved order. Each path segment names a
+    /// direct child of the preceding node, starting at the top-level target.
+    ListChildren {
+        target: Target,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[schemars(length(max = 32))]
+        path: Vec<String>,
+        #[serde(default)]
+        offset: usize,
+        #[serde(default = "page_size")]
+        #[schemars(range(min = 1, max = 100))]
+        limit: usize,
+    },
     /// Read an ordered page of original edges, including loose,
     /// hidden and non-manifold edges. Use a common base across pages.
     ListEdges {
@@ -743,6 +756,7 @@ impl Step {
                 | Self::Measure { .. }
                 | Self::SummarizeObjects { .. }
                 | Self::ListEdges { .. }
+                | Self::ListChildren { .. }
                 | Self::Materials { .. }
                 | Self::Layers { .. }
                 | Self::Inspect { .. }
@@ -880,6 +894,29 @@ impl Layer {
 pub struct Material {
     pub name: String,
     pub rgb: Option<[u8; 3]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Placement {
+    /// Translation in metres. Frame rows map column vectors to the parent or world axes.
+    pub origin: [f64; 3],
+    pub frame: Frame,
+}
+
+/// One direct child. Flags, material and layer describe the child itself.
+/// A child ID identifies a path segment, not a writable top-level target.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Child {
+    pub id: String,
+    pub name: String,
+    pub component: bool,
+    pub child_count: usize,
+    pub layer: Option<String>,
+    pub material: Option<String>,
+    pub hidden: bool,
+    pub locked: bool,
+    pub local: Placement,
+    pub world: Placement,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -1092,6 +1129,13 @@ pub enum Outcome {
     Materials {
         total: usize,
         items: Vec<Material>,
+    },
+    Children {
+        root_id: String,
+        parent_id: String,
+        total: usize,
+        offset: usize,
+        items: Vec<Child>,
     },
     Edges {
         id: String,

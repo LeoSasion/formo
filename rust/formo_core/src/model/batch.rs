@@ -1316,6 +1316,37 @@ impl<'a, H: Host> Batch<'a, H> {
                     geometry,
                 })
             }
+            Step::ListChildren {
+                target,
+                path,
+                offset,
+                limit,
+            } => {
+                self.page(offset, limit)?;
+                let root_id = self.read(target)?.id;
+                if path.len() > super::hierarchy::MAX_DEPTH {
+                    return fail("limit", "A group path may contain up to 32 child IDs.");
+                }
+                if path.iter().any(|id| !valid_id(id)) {
+                    return fail("id", "Use child IDs from this document.");
+                }
+                let (total, items) = if self.creation(&root_id).is_some() {
+                    if !path.is_empty() {
+                        return Err(super::hierarchy::missing());
+                    }
+                    (0, Vec::new())
+                } else {
+                    self.host
+                        .children(&root_id, &path, offset, limit, &mut self.scan_budget)?
+                };
+                Ok(Outcome::Children {
+                    parent_id: path.last().unwrap_or(&root_id).clone(),
+                    root_id,
+                    total,
+                    offset,
+                    items,
+                })
+            }
             Step::ListEdges {
                 target,
                 offset,

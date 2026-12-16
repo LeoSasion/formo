@@ -265,6 +265,14 @@ trait Host {
     fn journal_mut(&mut self) -> &mut Journal;
     fn object(&self, id: &str) -> Result<Option<Object>>;
     fn objects(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Object>)>;
+    fn children(
+        &self,
+        root: &str,
+        path: &[String],
+        offset: usize,
+        limit: usize,
+        budget: &mut usize,
+    ) -> Result<(usize, Vec<formo_api::Child>)>;
     /// A live host may reuse source fields during one plan, before commit.
     fn prepare_search(&mut self, _steps: &[Step]) {}
     /// Visit only metadata needed by the predicate. Resolve full records

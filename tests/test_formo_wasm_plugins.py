@@ -30,7 +30,8 @@ def test_both_modules_registered_once_and_only_when_explicit(tmp_path):
     tools = execute_cli([cli, "schema", *flags], None)["tools"]
     reversed_tools = execute_cli([cli, "schema", "--plugin", checker, "--plugin", wall], None)["tools"]
     assert tools == reversed_tools
-    assert len(tools) == 22
+    assert len(tools) == 23
+    assert "formo.inspect.children" in {tool["name"] for tool in tools}
     assert "formo.example.object_state" in {tool["name"] for tool in tools}
     assert "formo.example.set_component_height" in {tool["name"] for tool in tools}
     assert "formo.inspect.totals" in {tool["name"] for tool in tools}
@@ -121,7 +122,7 @@ def test_plugins_see_one_transaction_and_undo_without_capturing_a_document(bound
 
         try:
             tools = rpc("tools/list", {})["tools"]
-            assert len(tools) == (26 if bound else 22)
+            assert len(tools) == (27 if bound else 23)
             assert "formo.example.rotate_instances" in {t["name"] for t in tools}
             palette = "formo.example.recolor"
             spec = next(t for t in tools if t["name"] == palette)
@@ -138,6 +139,9 @@ def test_plugins_see_one_transaction_and_undo_without_capturing_a_document(bound
             totals = call("formo.inspect.totals", {"action": "query", "arguments": selection})
             assert totals == direct(steps=[{"op": "summarize_objects", **selection}])
             assert totals["results"][0]["volume_m3"] == pytest.approx(2.4)
+            children = call("formo.inspect.children", {"action": "query", "arguments": {"id": uid}})
+            assert children == direct(steps=[{"op": "list_children", "target": {"id": uid}}])
+            assert children["results"][0]["total"] == 0
             edge_args = {"id": uid, "offset": 3, "limit": 4}
             edge_read = {"action": "query", "arguments": edge_args, "base": original["revision"]}
             rows = call("formo.inspect.edges", edge_read)

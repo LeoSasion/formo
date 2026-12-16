@@ -215,6 +215,44 @@ impl Command for Clearances {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ChildArgs {
+    /// Top-level object ID, followed by direct child IDs in path order.
+    id: String,
+    #[serde(default)]
+    #[schemars(length(max = 32))]
+    path: Vec<String>,
+    #[serde(default)]
+    offset: usize,
+    #[serde(default = "formo_plugin_api::page_size")]
+    #[schemars(range(min = 1, max = 100))]
+    limit: usize,
+}
+
+pub struct Children;
+
+impl Command for Children {
+    type Arguments = ChildArgs;
+    const NAME: &'static str = "children";
+    const DESCRIPTION: &'static str =
+        "List direct child placements under a group path, including local and world frames in metres.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = READ;
+
+    fn plan(args: ChildArgs) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::ListChildren {
+                target: Target::Id { id: args.id },
+                path: args.path,
+                offset: args.offset,
+                limit: args.limit,
+            }],
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct EdgeArgs {
     /// Stable top-level object ID. Row numbers are local to this revision.
     id: String,
@@ -381,6 +419,7 @@ formo_plugin_api::export_plugin!(
     Changes,
     Preview,
     Clearances,
+    Children,
     Edges,
     Bundle,
     Rays,

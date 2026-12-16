@@ -82,3 +82,105 @@ pub(super) fn walk(roots: &[Creation]) -> impl Iterator<Item = &Creation> + Clon
         level = parents.pop()?;
     })
 }
+
+impl From<Pose> for formo_api::Placement {
+    fn from(pose: Pose) -> Self {
+        Self {
+            origin: pose.origin,
+            frame: pose.orientation.rows(),
+        }
+    }
+}
+
+/// Borrow one level at a time. Navigating a path only needs sibling IDs.
+/// Full metadata and transformation are read for the returned page alone.
+pub(super) trait Node: Sized {
+    fn uid(&self) -> Result<std::borrow::Cow<'_, str>>;
+    fn transform(&self) -> Result<Pose>;
+    fn count(&self) -> Result<usize>;
+    fn at(&self, index: usize) -> Result<Self>;
+    fn describe(&self, local: Pose, world: Pose) -> Result<formo_api::Child>;
+}
+
+impl Node for &Creation {
+    fn uid(&self) -> Result<std::borrow::Cow<'_, str>> {
+        Ok(self.object.id.as_str().into())
+    }
+
+    fn transform(&self) -> Result<Pose> {
+        Ok(self.pose())
+    }
+
+    fn count(&self) -> Result<usize> {
+        Ok(self.children().len())
+    }
+
+    fn at(&self, index: usize) -> Result<Self> {
+        (*self).children().get(index).ok_or_else(missing)
+    }
+
+    fn describe(&self, local: Pose, world: Pose) -> Result<formo_api::Child> {
+        let item = &self.object;
+        Ok(formo_api::Child {
+            id: item.id.clone(),
+            name: item.name.clone(),
+            component: self.source_id().is_some(),
+            child_count: self.children().len(),
+            layer: item.layer.clone(),
+            material: item.material.clone(),
+            hidden: item.hidden,
+            locked: item.locked,
+            local: local.into(),
+            world: world.into(),
+        })
+    }
+}
+
+pub(super) fn missing() -> formo_api::Failure {
+    formo_api::Failure::new("not_found", "No child with this ID at the requested level.")
+}
+
+pub(super) fn page<N: Node>(
+    mut parent: N,
+    path: &[String],
+    offset: usize,
+    limit: usize,
+    budget: &mut usize,
+) -> Result<(usize, Vec<formo_api::Child>)> {
+    let mut world = parent.transform()?;
+    for key in path {
+        let count = super::batch::check_count(parent.count()?, *budget)?;
+        *budget -= count;
+        let mut found = None;
+        for index in 0..count {
+            let child = parent.at(index)?;
+            if child.uid()? == key.as_str() {
+                if found.is_some() {
+                    return super::fail(
+                        "ambiguous",
+                        "A child ID occurs more than once at this level.",
+                    );
+                }
+                found = Some(child);
+            }
+        }
+        parent = found.ok_or_else(missing)?;
+        world = world.child(parent.transform()?)?;
+    }
+    let total = parent.count()?;
+    if path.len() == MAX_DEPTH && total != 0 {
+        return super::fail("limit", "This group exceeds the supported nesting depth.");
+    }
+    let end = total.min(offset + limit);
+    let mut items = Vec::with_capacity(end.saturating_sub(offset));
+    for index in offset..end {
+        let child = parent.at(index)?;
+        let local = child.transform()?;
+        let item = child.describe(local, world.child(local)?)?;
+        if !super::batch::valid_id(&item.id) {
+            return super::fail("id", "A child has an unsupported object ID.");
+        }
+        items.push(item);
+    }
+    Ok((total, items))
+}
