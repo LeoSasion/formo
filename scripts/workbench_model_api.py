@@ -62,7 +62,7 @@ def _new_group(creation, paint, prototype=None):
     item, mesh = creation["object"], creation.get("mesh")
     group = _placed_group(item["id"], item["name"], item["layer"], item["translation"],
                           item.get("rotation_z", 0), prototype)
-    group.material = paint(item)
+    group.material = paint(item["material"])
     if prototype is not None:
         return group
     group.component = item.get("prototype_id") is not None
@@ -189,8 +189,7 @@ class ModelBatch(Command):
         self.added = {m["name"]: Material(m["name"], tuple(c / 255 for c in m["rgb"]))
                       for m in patch["materials"]}
 
-        def paint(item):
-            key = item["material"]
+        def paint(key):
             if key is None:
                 return None
             return (self.added.get(key) or view.scene.materials[key]).face_attrs()
@@ -228,17 +227,12 @@ class ModelBatch(Command):
                 definitions[owner] = group
             self.created.append(group)
         self.before, self.after = {}, {}
-        for edit in patch["edited"]:
-            item = edit["after"]
-            group = view.index[item["id"]]
+        for uid, name, layer, moved, repaint, material, component in patch["edited"]:
+            group = view.index[uid]
             self.before[group] = _fields(group)
-            old = edit["before"]
-            moved = (item["translation"] != old["translation"]
-                     or item.get("rotation_z", 0) != old.get("rotation_z", 0))
-            pose = _matrix(item["translation"], item.get("rotation_z", 0)) if moved else group.xform
-            self.after[group] = (item["name"], pose, paint(item) if edit["repaint"] else group.material,
-                                 item["layer"], private.get(group.uid, group.mesh),
-                                 True if item.get("prototype_id") is not None else group.component)
+            pose = _matrix(*moved) if moved is not None else group.xform
+            self.after[group] = (name, pose, paint(material) if repaint else group.material,
+                                 layer, private.get(uid, group.mesh), component or group.component)
 
     def do(self, scene):
         if self.added.keys() & scene.materials.keys():

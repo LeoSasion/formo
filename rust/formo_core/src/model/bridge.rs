@@ -191,7 +191,11 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
     // transport, not a second implementation of the modeling operation.
     let planned = |c: &super::Creation| c.mesh.as_ref().is_some_and(super::Mesh::indexed_transfer);
     let series = repeated_placement(patch);
-    if series.is_none() && patch.geometry.is_empty() && !patch.created.iter().any(planned) {
+    if series.is_none()
+        && patch.edited.is_empty()
+        && patch.geometry.is_empty()
+        && !patch.created.iter().any(planned)
+    {
         return Ok(pythonize(py, patch)?);
     }
     let data = PyDict::new(py);
@@ -257,7 +261,31 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
     if !patch.forks.is_empty() {
         data.set_item("forks", pythonize(py, &patch.forks)?)?;
     }
-    data.set_item("edited", pythonize(py, &patch.edited)?)?;
+    // The workbench already holds the original objects. Only pass the
+    // fields needed to publish the planned edit. It retains the exact
+    // original transform/paint objects for rollback and for unchanged fields.
+    let edited = PyList::new(
+        py,
+        patch.edited.iter().map(|change| {
+            let old = &change.before;
+            let item = &change.after;
+            let moved = item.translation != old.translation || item.rotation_z != old.rotation_z;
+            let pose = item
+                .translation
+                .filter(|_| moved)
+                .map(|[x, y, z]| ((x, y, z), item.rotation_z));
+            (
+                &item.id,
+                &item.name,
+                &item.layer,
+                pose,
+                change.repaint,
+                &item.material,
+                item.prototype_id.is_some(),
+            )
+        }),
+    )?;
+    data.set_item("edited", edited)?;
     data.set_item("materials", pythonize(py, &patch.materials)?)?;
     data.set_item("layers", pythonize(py, &patch.layers)?)?;
     data.set_item("active_layer", pythonize(py, &patch.active_layer)?)?;
