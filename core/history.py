@@ -59,7 +59,7 @@ from PySide6.QtGui import QVector3D
 
 from core.group import Group
 from core.materials import has_own_material
-from core.mesh import (PAINT_KEYS, Edge, Face, Mesh, Vertex, edge_flags,
+from core.mesh import (PAINT_KEYS, DeferredMesh, Edge, Face, Mesh, Vertex, edge_flags,
                        edge_is_plain, stamp_edge_flags)
 from core.topology import (
     _key,
@@ -2427,6 +2427,16 @@ class RestampMaterialCommand(Command):
         return self._capture_targets(scene, {self._name: self})
 
     @staticmethod
+    def _unpainted(mesh, table):
+        # Both FM loaders and the native primitive builder keep paint
+        # tables separate from the indexed topology. No table means there
+        # can be no matching stamp. Unknown builders still need inspection.
+        if type(mesh) is not DeferredMesh:
+            return False
+        src = mesh.__dict__.get("_deferred_source")
+        return src is not None and "meta" in src and not src["meta"].get(table)
+
+    @staticmethod
     def _capture_targets(scene, targets):
         """Collect each equipped container, face and edge for a set of paint names.
 
@@ -2457,7 +2467,7 @@ class RestampMaterialCommand(Command):
         if loose is not None:
             meshes.pop(id(loose), None)
         for mesh in (loose, *meshes.values()):
-            if mesh is None:
+            if mesh is None or RestampMaterialCommand._unpainted(mesh, "face_attrs"):
                 continue
             found = set()
             for f in mesh.faces:
@@ -2472,7 +2482,7 @@ class RestampMaterialCommand(Command):
             if g.mesh is not loose:
                 meshes[id(g.mesh)] = g.mesh
         for mesh in (loose, *meshes.values()):
-            if mesh is None:
+            if mesh is None or RestampMaterialCommand._unpainted(mesh, "edge_materials"):
                 continue
             for edge in mesh.edges:
                 if edge.material:
@@ -2542,12 +2552,13 @@ class RestampMaterialCommand(Command):
                     f.attrs[k] = stamp[k]
                 else:
                     f.attrs.pop(k, None)
-        for g, old in self._old_groups or []:
-            g.material = dict(stamp)
-            if self._preserve_texture:
-                g.material.pop("texture", None)
-                if old and old.get("texture"):
-                    g.material["texture"] = old["texture"]
+        if self._preserve_texture:
+            stamp.pop("texture", None)
+        for g, old in self._old_groups or ():
+            material = stamp.copy()
+            if self._preserve_texture and old and old.get("texture"):
+                material["texture"] = old["texture"]
+            g.material = material
 
     def undo(self, scene) -> None:
         self._restore_paint(scene)

@@ -256,3 +256,45 @@ def test_many_colors_visit_placements_once_with_two_paints_on_one_mesh(document,
     assert apply(doc, [], action="undo")["ok"]
     assert front.attrs["color"] == first.color and side.attrs["color"] == second.color
     assert mesh.edges[2].material == second.face_attrs()
+
+
+@pytest.mark.parametrize("painted", ["face", "edge", "group"])
+def test_recolor_reads_real_fm_stamp_tables_without_expanding_unpainted_geometry(document, tmp_path, painted):
+    from core.lazy_mesh import plan_of
+
+    steps = [{"op": "cylinder", "radius": 200, "height": 2800, "segments": 768, "as": "wall"},
+             *COLOR, {"op": "make_component", "target": {"ref": "wall"}},
+             {"op": "instance", "target": {"ref": "wall"}, "origin": [3000, 0, 0]}]
+    assert apply(document, steps)["ok"]
+    group, sibling = document.scene.groups
+    assert group.mesh is sibling.mesh
+    plan = plan_of(group.mesh)
+    assert plan is not None
+    if painted == "face":
+        group.mesh.faces[0].attrs.update(group.material)
+    elif painted == "edge":
+        group.mesh.edges[0].material = group.material.copy()
+    else:
+        assert apply(document, [edit()])["ok"] and plan_of(group.mesh) is plan
+        assert apply(document, [], action="undo")["ok"] and plan_of(group.mesh) is plan
+    path = tmp_path / "shared.fm"
+    igz.save_scene(document.scene, path)
+    back = Document(path)
+    try:
+        a, b = back.scene.groups
+        mesh = a.mesh
+        deferred = plan_of(mesh)
+        assert deferred is not None and mesh is b.mesh
+        original = a.material
+        for action in ("apply", "undo", "redo"):
+            assert apply(back, [edit()] if action == "apply" else [], action=action)["ok"]
+            color = tuple(original["color"]) if action == "undo" else RGB
+            assert tuple(a.material["color"]) == color
+            if painted == "face":
+                assert [tuple(f.attrs["color"]) for f in mesh.faces if f.attrs.get("mat")] == [color]
+            elif painted == "edge":
+                assert [tuple(e.material["color"]) for e in mesh.edges if e.material] == [color]
+            else:
+                assert plan_of(mesh) is deferred
+    finally:
+        back.close()
