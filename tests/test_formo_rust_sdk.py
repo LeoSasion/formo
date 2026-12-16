@@ -186,3 +186,25 @@ def test_desktop_extension_uses_one_real_document(request_workbench):
     top = web(route, recipe("query", [meshes({"id": item["id"]})]), **headers)
     mesh, = top["results"][0]["definitions"]
     assert len(mesh["faces"]) == 1 and len(mesh["edges"]) == 4
+
+
+@pytest.mark.parametrize("segments", [768, 1024, 2048])
+def test_first_and_repeated_wasm_inspection_of_full_resolution_geometry(segments):
+    with connect("--allow-modeling", "--plugin", guest()) as call:
+        initial = call(body=recipe("query"))
+        made = call(body=recipe("apply", [dict(CYLINDER, segments=segments)], initial["revision"]))
+        assert made["ok"], made.get("error")
+        uid, = made["events"][0]["changes"]["created"]
+        state = inspect([uid])
+        first = call(INSPECT, state)
+        assert first["ok"] and first["revision"] == made["revision"], first.get("error")
+        assert first == call(INSPECT, state)
+        assert not first["events"] and not first["results"]
+        d, = first["plugin"]["data"]["definitions"]
+        assert d == {"faces": segments + 2, "edges": segments * 3, "loose": [], "boundary": [],
+                     "same_direction": [], "non_manifold": [], "xy_cycles": False}
+        # Neither the high-resolution query nor the refused repair may affect history.
+        denied = call(FILL, fill([uid], "apply", made["revision"]))
+        assert denied["error"]["code"] == "wire_cycles" and not denied["events"]
+        assert call(body=recipe("undo", base=made["revision"]))["ok"]
+        assert not call(body=recipe("query", [{"op": "list"}]))["results"][0]["items"]

@@ -2,6 +2,8 @@
 //! Explicitly loaded, import-free WASM recipe providers. Every invocation
 //! starts with a fresh store. No filesystem, networking or scene callbacks.
 mod extension;
+#[cfg(test)]
+mod transfer;
 pub use extension::{Execution, Plan, MAX_READS};
 use formo_api::{Action, Failure, Request, MAX_REQUEST_BYTES, VERSION};
 pub use formo_plugin_api::Entry;
@@ -46,11 +48,47 @@ fn call_failed(error: wasmi::Error) -> Failure {
     }
 }
 
-fn invoke(module: &Module, call: Call) -> Result<Response, Failure> {
-    let data = serde_json::to_vec(&call).map_err(|_| invalid())?;
-    if data.len() > MAX_REQUEST_BYTES {
-        return Err(invalid());
+const CALL_FUEL: u64 = 20_000_000;
+
+struct Packet(Vec<u8>);
+
+impl std::io::Write for Packet {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() > MAX_REQUEST_BYTES - self.0.len() {
+            return Err(std::io::ErrorKind::FileTooLarge.into());
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
     }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn encode_call(call: Call) -> Result<Vec<u8>, Failure> {
+    let mut packet = Packet(Vec::with_capacity(256));
+    formo_plugin_api::write_call(call, &mut packet).map_err(|_| {
+        Failure::new(
+            "limit",
+            "Plugin input exceeds 1 MiB. Reduce the selected data.",
+        )
+    })?;
+    Ok(packet.0)
+}
+
+fn invoke(module: &Module, call: Call) -> Result<Response, Failure> {
+    Ok(exchange(module, &encode_call(call)?, CALL_FUEL)?.response)
+}
+
+struct Exchange {
+    response: Response,
+    fuel: u64,
+    #[cfg(test)]
+    memory: usize,
+}
+
+fn exchange(module: &Module, data: &[u8], fuel: u64) -> Result<Exchange, Failure> {
     let limits = StoreLimitsBuilder::new()
         .memory_size(16 * 1024 * 1024)
         .table_elements(16_384)
@@ -60,7 +98,7 @@ fn invoke(module: &Module, call: Call) -> Result<Response, Failure> {
         .build();
     let mut store = Store::new(module.engine(), limits);
     store.limiter(|limits| limits);
-    store.set_fuel(20_000_000).map_err(|_| invalid())?;
+    store.set_fuel(fuel).map_err(|_| invalid())?;
     let instance = Linker::new(module.engine())
         .instantiate_and_start(&mut store, module)
         .map_err(call_failed)?;
@@ -75,7 +113,7 @@ fn invoke(module: &Module, call: Call) -> Result<Response, Failure> {
         .call(&mut store, data.len() as u32)
         .map_err(call_failed)?;
     memory
-        .write(&mut store, address as usize, &data)
+        .write(&mut store, address as usize, data)
         .map_err(|_| invalid())?;
     let output = run.call(&mut store, ()).map_err(call_failed)?;
     let len = output as u32 as usize;
@@ -86,7 +124,12 @@ fn invoke(module: &Module, call: Call) -> Result<Response, Failure> {
     memory
         .read(&store, (output >> 32) as usize, &mut bytes)
         .map_err(|_| invalid())?;
-    serde_json::from_slice(&bytes).map_err(|_| invalid())
+    Ok(Exchange {
+        response: serde_json::from_slice(&bytes).map_err(|_| invalid())?,
+        fuel: fuel - store.get_fuel().map_err(|_| invalid())?,
+        #[cfg(test)]
+        memory: memory.data_size(&store),
+    })
 }
 
 impl Guest {

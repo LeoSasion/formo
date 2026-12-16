@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The only plugin path to the model is a bounded sequence of authorized queries
 //! followed by a single checked request. No callback can run after that request.
-use super::{invalid, invoke, Entry, Guest, Invocation};
+use super::{encode_call, exchange, invalid, invoke, Entry, Guest, Invocation, CALL_FUEL};
 use formo_api::{Action, Failure, PluginResult, Reply, Request, MAX_STEPS, VERSION};
 use formo_plugin_api::{Call, CommandSpec, Context, Recipe, Response, Snapshot};
 
@@ -37,6 +37,9 @@ impl Execution<'_> {
             entry,
             invocation,
         } = self;
+        // The four callbacks share the original total budget. Only a
+        // host-provided mesh can borrow fuel from later callbacks.
+        let mut remaining = MAX_READS as u64 * CALL_FUEL;
         run_protocol(
             &guest.manifest.id,
             spec,
@@ -44,9 +47,38 @@ impl Execution<'_> {
             invocation,
             initial,
             execute,
-            |call| invoke(&guest.module, call),
+            |call| {
+                let Call::Resume { ref snapshot, .. } = call else {
+                    return invoke(&guest.module, call);
+                };
+                let points = snapshot
+                    .results
+                    .iter()
+                    .map(|result| match result {
+                        formo_api::Outcome::Meshes { definitions, .. } => definitions
+                            .iter()
+                            .map(|mesh| mesh.points.len())
+                            .sum::<usize>(),
+                        _ => 0,
+                    })
+                    .sum::<usize>();
+                let packet = exchange(
+                    &guest.module,
+                    &encode_call(call)?,
+                    read_fuel(points, remaining),
+                )?;
+                remaining -= packet.fuel;
+                Ok(packet.response)
+            },
         )
     }
+}
+
+// Scale with unique source geometry, never with guest-controlled state.
+// The high-resolution cylinder fixture has 4096 vertices at 2048 segments.
+fn read_fuel(points: usize, remaining: u64) -> u64 {
+    let extra = (points as u64).saturating_mul(8192).min(CALL_FUEL * 2);
+    (CALL_FUEL + extra).min(remaining)
 }
 
 fn run_protocol(
@@ -213,6 +245,16 @@ mod tests {
     use formo_api::{Step, Unit};
     use formo_plugin_api::Capability;
     use serde_json::{json, Value};
+
+    #[test]
+    fn reading_more_geometry_cannot_increase_the_total_budget() {
+        let cap = MAX_READS as u64 * CALL_FUEL;
+        assert_eq!(read_fuel(0, cap), CALL_FUEL);
+        assert_eq!(read_fuel(4096, cap), CALL_FUEL + 4096 * 8192);
+        assert_eq!(read_fuel(usize::MAX, cap), 3 * CALL_FUEL);
+        assert_eq!(read_fuel(4096, 12), 12);
+        assert_eq!(read_fuel(1, 0), 0);
+    }
 
     fn spec() -> CommandSpec {
         CommandSpec {

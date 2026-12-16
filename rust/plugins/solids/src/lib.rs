@@ -6,7 +6,7 @@ use formo_plugin_api::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 const ENTRIES: &[Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
 
@@ -61,7 +61,7 @@ fn malformed() -> Failure {
 
 fn diagnose(mesh: &MeshTopology) -> Result<Diagnosis, Failure> {
     let key = |a: usize, b: usize| [a.min(b), a.max(b)];
-    let mut edges = BTreeMap::new();
+    let mut edges = HashMap::with_capacity(mesh.edges.len());
     let mut degree = vec![0_u32; mesh.points.len()];
     for (i, &[a, b]) in mesh.edges.iter().enumerate() {
         if a == b || edges.insert(key(a, b), i).is_some() {

@@ -2,6 +2,7 @@
 //! Rust plugin SDK for recipes and query-driven extensions.
 //! A plugin cannot choose the action, revision, document, file or host grant.
 mod extension;
+mod mesh_packet;
 pub use extension::{Context, Extension, ExtensionResult, Next, Snapshot};
 pub use formo_api::{
     event_page_size, page_size, render_size, Action, AssemblyPart, Axis, BoundsFilter,
@@ -12,6 +13,8 @@ pub use formo_api::{
     Target, Unit, MAX_BUNDLE_BYTES, MAX_CREATED, MAX_OBJECT_EDITS, MAX_RAYS, MAX_RESOURCES,
     MAX_SNAP_EDGES, MAX_SNAP_POINTS, MAX_STEPS,
 };
+#[doc(hidden)]
+pub use mesh_packet::write_call;
 use schemars::JsonSchema;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
@@ -157,7 +160,7 @@ pub trait Command {
 
 #[doc(hidden)]
 pub fn dispatch(bytes: &[u8], handler: impl FnOnce(Call) -> Response) -> Vec<u8> {
-    encode_response(serde_json::from_slice(bytes).ok(), handler)
+    encode_response(mesh_packet::read_call(bytes), handler)
 }
 
 #[doc(hidden)]
