@@ -20,7 +20,7 @@ pub use document::Document;
 pub use fm_input::MAX_NATIVE_FILE_BYTES;
 use geometry::Mesh;
 use journal::Journal;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use formo_api::{
     Action, ActiveLayerChange, Changes, Event, Failure, Layer, Material, Measurement, Object,
@@ -32,6 +32,35 @@ pub type Result<T> = std::result::Result<T, Failure>;
 
 fn fail<T>(code: &str, message: &str) -> Result<T> {
     Err(Failure::new(code, message))
+}
+
+/// Share a replayed change list only while the journal or a reply still
+/// owns it. The history limit must not pin a second copy of all the IDs.
+struct Receipt {
+    forward: Arc<Changes>,
+    reverse: Weak<Changes>,
+}
+
+impl Receipt {
+    fn new(changes: &Arc<Changes>) -> Self {
+        Self {
+            forward: Arc::clone(changes),
+            reverse: Weak::new(),
+        }
+    }
+
+    fn undo(&mut self) -> Arc<Changes> {
+        if let Some(reverse) = self.reverse.upgrade() {
+            return reverse;
+        }
+        let reverse = Arc::new(self.forward.inverse());
+        self.reverse = Arc::downgrade(&reverse);
+        reverse
+    }
+
+    fn redo(&self) -> Arc<Changes> {
+        Arc::clone(&self.forward)
+    }
 }
 
 /// Trusted host grant. It is deliberately not deserializable from a request.

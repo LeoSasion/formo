@@ -2082,4 +2082,7 @@ fn event_references_are_shared_and_evicted_in_whole_transactions() {
     );
     assert!(Arc::ptr_eq(&tail[1].changes, &items[0].changes));
     assert_eq!(tail[1].changes.created, items[0].changes.created);
+    let again = run(&mut doc, "undo", json!([]));
+    assert!(Arc::ptr_eq(&again.events[0].changes, &items[1].changes));
+    assert_ne!(again.revision, undo.revision);
 }

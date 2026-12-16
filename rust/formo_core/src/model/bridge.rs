@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 /// An opaque handle owned by the existing workbench history slot. No
 /// round trip through Python collections when that batch is replayed.
-#[pyclass(frozen, module = "formo_core")]
-struct ModelChanges(Arc<Changes>);
+#[pyclass(module = "formo_core")]
+struct ModelChanges(super::Receipt);
 
 /// This is state of the open workbench document, never the client or plugin.
 #[pyclass(module = "formo_core")]
@@ -421,7 +421,7 @@ impl Host for Live<'_> {
         let py = self.scene.py();
         let data = live_patch(py, &patch).map_err(|_| invalid_scene())?;
         let changes =
-            Py::new(py, ModelChanges(Arc::clone(changes))).map_err(|_| invalid_scene())?;
+            Py::new(py, ModelChanges(super::Receipt::new(changes))).map_err(|_| invalid_scene())?;
         self.scene
             .call_method1("commit", (data, changes))
             .map_err(|_| {
@@ -433,14 +433,14 @@ impl Host for Live<'_> {
 
     fn history(&mut self, action: Action) -> Result<Arc<Changes>> {
         let undo = action == Action::Undo;
-        let changes: Option<PyRef<'_, ModelChanges>> = self
+        let changes: Option<PyRefMut<'_, ModelChanges>> = self
             .scene
             .call_method1("history", (undo,))
             .and_then(|value| value.extract().map_err(PyErr::from))
             .map_err(|_| {
                 Failure::new("history", "The workbench could not replay the model batch.")
             })?;
-        let changes = changes.ok_or_else(|| {
+        let mut changes = changes.ok_or_else(|| {
             Failure::new(
                 "history",
                 "The next history entry is not an available model batch.",
@@ -448,9 +448,9 @@ impl Host for Live<'_> {
         })?;
         self.ctx.generation += 1;
         Ok(if undo {
-            Arc::new(changes.0.inverse())
+            changes.0.undo()
         } else {
-            Arc::clone(&changes.0)
+            changes.0.redo()
         })
     }
 }

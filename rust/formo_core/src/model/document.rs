@@ -13,7 +13,7 @@ const HISTORY_LIMIT: usize = 200;
 /// holds removed objects. The same immutable change list serves readers.
 struct HistoryEntry {
     patch: Patch,
-    changes: Arc<Changes>,
+    receipt: super::Receipt,
 }
 
 pub struct Document {
@@ -107,7 +107,7 @@ impl Document {
     fn backward(&mut self, entry: &mut HistoryEntry) {
         // Inserts always append, and only the top transaction can be undone.
         let patch = &mut entry.patch;
-        let count = entry.changes.created.len();
+        let count = entry.receipt.forward.created.len();
         if count != 0 {
             patch.created = self.objects.split_off(self.objects.len() - count);
             for c in &patch.created {
@@ -303,7 +303,7 @@ impl Host for Document {
         self.forward(&mut patch);
         self.undo.push_back(HistoryEntry {
             patch,
-            changes: Arc::clone(changes),
+            receipt: super::Receipt::new(changes),
         });
         if self.undo.len() > HISTORY_LIMIT {
             self.undo.pop_front();
@@ -320,7 +320,7 @@ impl Host for Document {
                     .pop_back()
                     .ok_or_else(|| Failure::new("history", "No model batch to undo."))?;
                 self.backward(&mut entry);
-                let changes = Arc::new(entry.changes.inverse());
+                let changes = entry.receipt.undo();
                 self.redo.push(entry);
                 Ok(changes)
             }
@@ -330,7 +330,7 @@ impl Host for Document {
                     .pop()
                     .ok_or_else(|| Failure::new("history", "No model batch to redo."))?;
                 self.forward(&mut entry.patch);
-                let changes = Arc::clone(&entry.changes);
+                let changes = entry.receipt.redo();
                 self.undo.push_back(entry);
                 Ok(changes)
             }
