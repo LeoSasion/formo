@@ -27,7 +27,7 @@ $guest = 'rust/target/wasm32-unknown-unknown/release/formo_wall.wasm'
 
 第二个插件命令 `formo.example.inspect_named` 只需 `model_read`。它用同一配方查找名称唯一的组、量测和检查几何。无匹配或重名时拒绝选择。即使宿主允许写入，这个命令仍然只读。
 
-另一个写命令 `formo.example.place_instances` 接收一件已有组件的 `source_id` 和 1 至 256 个绝对坐标 `origins_mm`。下面的命令创建[三根柱子](../examples/model/shared-columns.json)，再用第三根的 ID 通过插件放置两根。后一次写入只生成一个历史项，任一新位置无效时整批不落地。
+写命令 `formo.example.place_instances` 以一件已有组件的 `source_id` 为起点，默认接收 1 至 256 个绝对坐标 `origins_mm`，也支持[紧凑清单与规则阵列](#紧凑清单与规则阵列)。下面的命令创建[三根柱子](../examples/model/shared-columns.json)，再用第三根的 ID 通过插件放置两根。后一次写入只生成一个历史项，任一新位置无效时整批不落地。
 
 ```powershell
 $created = & $cli run examples/model/shared-columns.json --output columns.fm | ConvertFrom-Json
@@ -44,9 +44,27 @@ $body | ConvertTo-Json -Depth 6 -Compress |
 
 在 `arguments` 中增加 `"independent": true` 时，插件为每个新摆放生成一次 `instance` 和一次 `make_unique`，共用同一次提交。每批最多 128 个独立摆放，还需满足[复制预算](formo-api.md#从共享组件分离一件)。默认继续共享定义，最多 256 个摆放。只有 `model_read` 的命令不能返回这些写步骤。
 
-已有独立组可在 `arguments` 中指定 `"promote": true`。插件先输出同一条 [`make_component`](formo-api.md#将现有楼板重复摆放到其他楼层)，然后摆放，任一步失败都保留独立组。转换占一个步骤，按每批 256 步计算，最多再摆放 255 个共享实例，或 127 个独立实例。默认不转换，误传普通组会得到 `not_component`。已是组件时无需转换。
+已有独立组可在 `arguments` 中指定 `"promote": true`。插件先输出同一条 [`make_component`](formo-api.md#将现有楼板重复摆放到其他楼层)，然后摆放，任一步失败都保留独立组。转换占一个步骤，逐件返回时按每批 256 步计算，最多再摆放 255 个共享实例，或 127 个独立实例。默认不转换，误传普通组会得到 `not_component`。已是组件时无需转换。
 
 第一个示例最后一条命令以已有快照启动持续的 MCP 服务。通过 `tools/list` 查看该入口已登记的工具。调用 `formo_model` 查询版本，再以 `base`、`action`、`arguments` 调用 `formo.example.wall`。默认 MCP 只读，允许验证和预览。只有明确要写入时才启用建模。若连接工作台，将 `--open wall-plugin.fm` 改为 `--workbench` 并从已授权的本机桥取得会话配置。绑定工作台的 CLI 和 MCP 仍按各自入口校验权限。桌面界面内直接安装和打开插件面板尚未交付。
+
+### 紧凑清单与规则阵列
+
+`formo.example.place_instances` 还可直接输出一条 [`place_instances`](formo-api.md#在一次事务中摆放阵列) 步骤。使用 `origins_mm` 加 `"compact":true` 时，示例插件允许 1 至 512 件。使用 `grid_mm` 时自动启用紧凑结果，最多 8,192 件。两种模式都允许 `promote`，都不接受 `independent`。使用前面生成的 `columns.fm` 和同一件源组件可这样调用。
+
+```powershell
+$grid = @{
+    action = 'apply'
+    arguments = @{
+        source_id = $created.events[0].changes.created[2]
+        grid_mm = @{ origin = @(8000,0,0); counts = @(25,20,10); spacing = @(4000,-4000,3000) }
+    }
+}
+$grid | ConvertTo-Json -Depth 6 -Compress |
+    & $cli run --open columns.fm --plugin $guest --command formo.example.place_instances --output east.fm
+```
+
+插件在 WASM 内解析和生成配方。超长坐标清单可能在检查件数前耗尽燃料，此时返回 `plugin_budget`。业务上限超出时返回 `limit`。两种情况都不会写入文档。非规则大批量坐标可以通过 `formo_model` 的 `origins` 直接传给内核，仍须满足每批 1 MiB 和 8,192 件上限。
 
 ### 一次拉伸多个轮廓
 

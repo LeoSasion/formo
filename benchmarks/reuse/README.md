@@ -331,3 +331,25 @@ python -B benchmarks/reuse/summary.py $out --only promote
 `component_menu.py` 调用工作台原有的 `Document.command`，请求 `component_make`。输入都是实际组与散边。主指标 `mixed` 使用 32 个独立面组、5,000 条散边和一个活动层。对照有默认图层、单个面组、256 个面组的场景。每次检查选择、原面与网格对象、名称、变换、历史、原型 ID 和散边图层，随后撤销、重做、再次撤销。
 
 在 `26c97999` 和 `e631ebb0` 下分别重建扩展，使用同一个 `component_menu.py`，把上方最后一组菜单命令的标签和文件名依次换成 `menu1` 和 `menu2`。每版的四种场景各 9 次。运行 `python -B benchmarks/reuse/summary.py $out --only index promote optimization` 复核 24 组跨入口结果和 12 组菜单成本。目录包含其他对照时，优化检查也会核对其原始记录。
+
+## 单批重复摆放
+
+[示例输入](../../examples/model/column-grid.json) · [原始结果](../results/reuse/placements-1/) · [性能和停止依据](../results/reuse/README.md#单批重复摆放)
+
+用 `c1a6f2a7`、`dc5780f3`、`051190fe` 的内核、工作台适配器、CLI 和 WASM 模块分别复现 `agents`、`publish1`、`publish2`，按上文设置每一版的扩展、`FORMO_CLI` 和 `FORMO_WALL_WASM`。测试驱动取自当前目录，放入对应版本的源码树，原生探针放入 [CLI examples](../../rust/formo_cli/examples/measure_placements.rs)。设置 `FORMO_AUDIT_RUNS=9`，`RAYON_NUM_THREADS` 与 `OMP_NUM_THREADS` 为 1。先单独编译好再测量。每次都用新输出路径。
+
+```powershell
+$c = "$out/placements-1"
+New-Item -ItemType Directory -Force -Path $c | Out-Null
+$env:FORMO_AUDIT_RUNS = '9'
+$version = 'publish2'
+cargo build --release --locked --manifest-path rust/Cargo.toml -p formo --example measure_placements
+& "$env:CARGO_TARGET_DIR/release/examples/measure_placements.exe" > "$c/native-$version.jsonl"
+python -B benchmarks/reuse/placements.py > "$c/$version.jsonl"
+python -B benchmarks/reuse/placements.py > "$c/replay-$version.jsonl"
+python -B benchmarks/reuse/placement_capacity.py "$lab/probe-column.fm" > "$c/api37.json"
+```
+
+- 原生探针只测后两版，逐阶段独立取 9 次。`command` 直接计时从解析请求到返回 JSON 字节，包含 Rust 事务。使用中文示例的名称和图层。预先建原型、JSON 输入构造、保存校验和每件 ID、图层、坐标检查不计入。
+- 五入口按 `agents`、`publish1`、`replay-publish1`、`replay-agents`、`publish2`、`replay-publish2` 顺序运行。每个标签 29 组，心跳仅发生在计时外。复测使用上一版相符的 `scripts/workbench_model_api.py`。第一次比较发现 HTTP 波动后增加对称复测，三版同为 18 次，以对应场景最快有效整次为准。主指标为 `live.grid`。桌面 HTTP 和绑定 MCP 共用同一次服务端启动，前一个入口已撤回所有编辑才切换。
+- [插件容量](placement_capacity.py)只需在正式版运行一次。使用上述 3 个版本的输出和这一份容量记录即可执行 `python -B benchmarks/reuse/summary.py $out --only index placements optimization`。两份早期燃料诊断是开发阶段的原始试验记录，不参与发布判定。

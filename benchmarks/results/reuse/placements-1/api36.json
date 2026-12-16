@@ -1,0 +1,140 @@
+[
+  {
+    "n": 1,
+    "fractional": false,
+    "ok": true,
+    "error": null
+  },
+  {
+    "n": 1,
+    "fractional": true,
+    "ok": true,
+    "error": null
+  },
+  {
+    "n": 128,
+    "fractional": false,
+    "ok": true,
+    "error": null
+  },
+  {
+    "n": 128,
+    "fractional": true,
+    "ok": true,
+    "error": null
+  },
+  {
+    "n": 256,
+    "fractional": false,
+    "ok": true,
+    "error": null
+  },
+  {
+    "n": 256,
+    "fractional": true,
+    "ok": true,
+    "error": null
+  },
+  {
+    "n": 512,
+    "fractional": false,
+    "ok": true,
+    "error": null
+  },
+  {
+    "n": 512,
+    "fractional": true,
+    "ok": true,
+    "error": null
+  },
+  {
+    "n": 1024,
+    "fractional": false,
+    "ok": false,
+    "error": {
+      "code": "plugin",
+      "message": "The plugin could not complete a valid ABI v1 call."
+    }
+  },
+  {
+    "n": 1024,
+    "fractional": true,
+    "ok": false,
+    "error": {
+      "code": "plugin",
+      "message": "The plugin could not complete a valid ABI v1 call."
+    }
+  },
+  {
+    "n": 2048,
+    "fractional": false,
+    "ok": false,
+    "error": {
+      "code": "plugin",
+      "message": "The plugin could not complete a valid ABI v1 call."
+    }
+  },
+  {
+    "n": 2048,
+    "fractional": true,
+    "ok": false,
+    "error": {
+      "code": "plugin",
+      "message": "The plugin could not complete a valid ABI v1 call."
+    }
+  },
+  {
+    "n": 4096,
+    "fractional": false,
+    "ok": false,
+    "error": {
+      "code": "plugin",
+      "message": "The plugin could not complete a valid ABI v1 call."
+    }
+  },
+  {
+    "n": 4096,
+    "fractional": true,
+    "ok": false,
+    "error": {
+      "code": "plugin",
+      "message": "The plugin could not complete a valid ABI v1 call."
+    }
+  },
+  {
+    "n": 5000,
+    "fractional": false,
+    "ok": false,
+    "error": {
+      "code": "plugin",
+      "message": "The plugin could not complete a valid ABI v1 call."
+    }
+  },
+  {
+    "n": 5000,
+    "fractional": true,
+    "ok": false,
+    "error": {
+      "code": "plugin",
+      "message": "The plugin could not complete a valid ABI v1 call."
+    }
+  },
+  {
+    "n": 8192,
+    "fractional": false,
+    "ok": false,
+    "error": {
+      "code": "plugin",
+      "message": "The plugin could not complete a valid ABI v1 call."
+    }
+  },
+  {
+    "n": 8192,
+    "fractional": true,
+    "ok": false,
+    "error": {
+      "code": "plugin",
+      "message": "The plugin could not complete a valid ABI v1 call."
+    }
+  }
+]

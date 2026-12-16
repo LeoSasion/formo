@@ -1,0 +1,194 @@
+[
+  {
+    "n": 1,
+    "fractional": false,
+    "ok": true,
+    "error": null
+  },
+  {
+    "n": 1,
+    "fractional": true,
+    "ok": true,
+    "error": null
+  },
+  {
+    "n": 128,
+    "fractional": false,
+    "ok": true,
+    "error": null
+  },
+  {
+    "n": 128,
+    "fractional": true,
+    "ok": true,
+    "error": null
+  },
+  {
+    "n": 256,
+    "fractional": false,
+    "ok": true,
+    "error": null
+  },
+  {
+    "n": 256,
+    "fractional": true,
+    "ok": true,
+    "error": null
+  },
+  {
+    "n": 512,
+    "fractional": false,
+    "ok": true,
+    "error": null
+  },
+  {
+    "n": 512,
+    "fractional": true,
+    "ok": true,
+    "error": null
+  },
+  {
+    "n": 1024,
+    "fractional": false,
+    "ok": false,
+    "error": {
+      "code": "limit",
+      "message": "Use one source ID and 1 to 512 placements with these options."
+    }
+  },
+  {
+    "n": 1024,
+    "fractional": true,
+    "ok": false,
+    "error": {
+      "code": "limit",
+      "message": "Use one source ID and 1 to 512 placements with these options."
+    }
+  },
+  {
+    "n": 2048,
+    "fractional": false,
+    "ok": false,
+    "error": {
+      "code": "plugin_budget",
+      "message": "The plugin exhausted its execution budget. Reduce the input or use a compact recipe."
+    }
+  },
+  {
+    "n": 2048,
+    "fractional": true,
+    "ok": false,
+    "error": {
+      "code": "plugin_budget",
+      "message": "The plugin exhausted its execution budget. Reduce the input or use a compact recipe."
+    }
+  },
+  {
+    "n": 4096,
+    "fractional": false,
+    "ok": false,
+    "error": {
+      "code": "plugin_budget",
+      "message": "The plugin exhausted its execution budget. Reduce the input or use a compact recipe."
+    }
+  },
+  {
+    "n": 4096,
+    "fractional": true,
+    "ok": false,
+    "error": {
+      "code": "plugin_budget",
+      "message": "The plugin exhausted its execution budget. Reduce the input or use a compact recipe."
+    }
+  },
+  {
+    "n": 5000,
+    "fractional": false,
+    "ok": false,
+    "error": {
+      "code": "plugin_budget",
+      "message": "The plugin exhausted its execution budget. Reduce the input or use a compact recipe."
+    }
+  },
+  {
+    "n": 5000,
+    "fractional": true,
+    "ok": false,
+    "error": {
+      "code": "plugin_budget",
+      "message": "The plugin exhausted its execution budget. Reduce the input or use a compact recipe."
+    }
+  },
+  {
+    "n": 8192,
+    "fractional": false,
+    "ok": false,
+    "error": {
+      "code": "plugin_budget",
+      "message": "The plugin exhausted its execution budget. Reduce the input or use a compact recipe."
+    }
+  },
+  {
+    "n": 8192,
+    "fractional": true,
+    "ok": false,
+    "error": {
+      "code": "plugin_budget",
+      "message": "The plugin exhausted its execution budget. Reduce the input or use a compact recipe."
+    }
+  },
+  {
+    "n": 1,
+    "grid": [
+      1,
+      1,
+      1
+    ],
+    "ok": true,
+    "error": null
+  },
+  {
+    "n": 512,
+    "grid": [
+      8,
+      8,
+      8
+    ],
+    "ok": true,
+    "error": null
+  },
+  {
+    "n": 5000,
+    "grid": [
+      25,
+      20,
+      10
+    ],
+    "ok": true,
+    "error": null
+  },
+  {
+    "n": 8192,
+    "grid": [
+      32,
+      32,
+      8
+    ],
+    "ok": true,
+    "error": null
+  },
+  {
+    "n": 8193,
+    "grid": [
+      8193,
+      1,
+      1
+    ],
+    "ok": false,
+    "error": {
+      "code": "limit",
+      "message": "Create at most 8192 groups per batch.",
+      "step": 0
+    }
+  }
+]

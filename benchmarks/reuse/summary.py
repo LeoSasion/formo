@@ -410,6 +410,57 @@ def promote(folder, dest):
     print("Promotion, stable placements, staged splits and rollback verified")
 
 
+PLACEMENT_VERSIONS = ("agents", "publish1", "publish2")
+
+
+def placements(folder, dest):
+    path = folder / "placements-1"
+    files = [prefix + file for file in PLACEMENT_VERSIONS for prefix in ("", "replay-")]
+    check_edits(path, dest / "placements.tsv", files,
+                {"individual": 128, "compact": 128, "grid": 5000, "explicit": 5000, "abort": 0},
+                ("compact", "grid"), "copies")
+    # The 128- and 5000-item pairs are distinct request and response shapes.
+    # Check final ordered state, without comparing their protocol costs as an optimization.
+    for file in files:
+        data = read(path / (file + ".jsonl"))
+        for left, right in [("individual", "compact"), ("grid", "explicit")]:
+            assert data[f"stdio.{left}"]["values"] == data[f"stdio.{right}"]["values"]
+    expected = {f"{kind}.{stage}" for kind in ("grid", "explicit")
+                for stage in ("decode", "encode", "typed", "command")}
+    reference = None
+    for file in PLACEMENT_VERSIONS[1:]:
+        data = read(path / ("native-" + file + ".jsonl"))
+        assert data.keys() == expected
+        assert all(fastest(row)[2] == 9 and row["calls"] == 1 for row in data.values())
+        values = {k: v["values"] for k, v in data.items()}
+        assert all(values[key] == values["grid.command"] for key in expected if key.endswith((".command", ".typed")))
+        assert values["grid.command"]["prototypes"] == 1 and values["grid.command"]["faces"] == 770
+        assert values["grid.encode"] == values["explicit.encode"]
+        if reference is None:
+            reference = values
+        assert values == reference
+    cases = json.loads((path / "api37.json").read_text("utf8"))
+    assert len(cases) == 23
+    for case in cases:
+        n = case["n"]
+        allowed = 8192 if "grid" in case else 512
+        assert case["ok"] == (n <= allowed)
+        if not case["ok"]:
+            assert case["error"]["code"] in ("limit", "plugin_budget")
+    print("Ordered placements, compact responses, undo, rollback and plugin limits verified")
+
+
+def matched_replays(path, version, size):
+    """Two complete, equally sized series. Keep the fastest observed whole row."""
+    a, b = (read(path / f"{prefix}{version}.jsonl") for prefix in ("", "replay-"))
+    assert len(a) == size and a.keys() == b.keys()
+    for key, row in a.items():
+        assert row["values"] == b[key]["values"] and row["calls"] == b[key]["calls"]
+        assert fastest(row)[2] == fastest(b[key])[2] == 9
+    return {key: dict(min((row, b[key]), key=lambda r: fastest(r)[0]), version=version)
+            for key, row in a.items()}
+
+
 def latest_decision(before, candidate, accepted):
     """Apply AGENTS.md to one primary whole observation pair, before rounding."""
     if before <= 0 or candidate <= 0:
@@ -456,6 +507,8 @@ def optimization(folder, dest):
             "borrow": "rejected_stop",
             "menu1": "accepted",
             "menu2": "accepted_stop",
+            "publish1": "accepted",
+            "publish2": "accepted_stop",
         }
         decision = decisions[b[primary]["version"]]
         assert a.keys() == b.keys() and primary in a
@@ -609,6 +662,10 @@ def optimization(folder, dest):
         assert len(old) == len(shared) == len(typed) == 4
         compare(old, shared, "mixed")
         compare(shared, typed, "mixed")
+    if (path := folder / "placements-1").exists():
+        versions = [matched_replays(path, v, 29) for v in PLACEMENT_VERSIONS]
+        for old, new in zip(versions, versions[1:]):
+            compare(old, new, "live.grid")
     assert rows, "Missing optimization data"
     tsv(dest / "optimization.tsv", "baseline candidate case primary before_ns after_ns "
         "observed_delta_pct baseline_peak_rss_B candidate_peak_rss_B decision accepted_primary_savings_pct", rows)
@@ -618,12 +675,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

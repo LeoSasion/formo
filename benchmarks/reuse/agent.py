@@ -248,7 +248,7 @@ def exercise(name, call, guest=False, report_child=None):
         report(report_child, "native", name)
 
 
-def routes(exercise, *, extra_plugins=()):
+def routes(exercise, *, extra_plugins=(), heartbeat=False):
     from scripts import workbench_model_api
     from scripts.formo_workbench import Document
 
@@ -260,11 +260,12 @@ def routes(exercise, *, extra_plugins=()):
         exercise("live", lambda body: workbench_model_api.execute(doc, body, allow_edit=True))
     finally:
         doc.close()
-    with server() as (http, backend, env):
-        exercise("http", http)
+    with server(heartbeat=heartbeat) as (http, backend, env, *ping):
+        options = {"refresh": ping[0]} if ping else {}
+        exercise("http", http, **options)
         report(backend, "server", "http")
         with pipe(True, env, extra_plugins=extra_plugins) as (remote, proc):
-            exercise("bound", remote, True, proc)
+            exercise("bound", remote, True, proc, **options)
         report(backend, "server", "bound")
 
 
