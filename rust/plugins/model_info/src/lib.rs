@@ -30,7 +30,18 @@ impl Observer for Activity {
     const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
 
     fn observe(_: Entry, page: EventPage) -> Result<Summary, Failure> {
-        let mut ids = HashSet::new();
+        // Reserve for the largest transaction. Repeated edits to the same
+        // objects across a page should not multiply the size of this set.
+        let capacity = page
+            .items
+            .iter()
+            .map(|item| {
+                let c = &item.changes;
+                c.created.len() + c.updated.len() + c.removed.len()
+            })
+            .max()
+            .unwrap_or_default();
+        let mut ids = HashSet::with_capacity(capacity);
         let mut net = 0;
         let (mut undos, mut redos) = (0, 0);
         let mut topics = Vec::new();

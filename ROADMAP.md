@@ -11,11 +11,12 @@ and one transaction history per session.
 
 ### Immediate priorities
 
-1. **Committed events and subscriptions.** Extend the [revision journal](docs/formo-api.md#按版本读取已提交的变更)
-   with scoped observers, bounded replay, cancellation and gap recovery.
-   Deliver committed records outside the transaction. Keep high-frequency
-   input and view changes separate from undo history.
-2. **Geometry and spatial queries.** Reuse the kernel's shared definitions,
+1. **[Committed events and subscriptions](docs/formo-api.md#观察器投递与恢复).** The [revision journal](docs/formo-api.md#按版本读取已提交的变更)
+   supports scoped reads, bounded replay and explicit gaps. The desktop
+   runs [read-only Rust observers](docs/formo-plugin-api.md#只读模型观察器) off the
+   transaction path. CLI and MCP clients can query the same pages. Extend
+   notifications to view, input and document lifetime changes separately.
+2. **[Geometry and spatial queries](docs/formo-api.md#空间查询的身份与边界).** Reuse the kernel's shared definitions,
    ray tests, snapping, sections and indexes. Extend batch queries to multiple
    hits, nearest surfaces, intersections, adjacency and containment. Check
    precision and invalidation across edits, rollbacks and history replay.
@@ -46,7 +47,7 @@ There is no separate modeling language on the roadmap.
 ### Next work
 
 - Reserve a [viewport presentation contract](docs/viewport-presentation.md)
-  and verify framing and resource lifetimes offline. Defer renderer development,
+   and [verify framing and resource lifetimes offline](docs/viewport-presentation.md#离线验收). Defer renderer development,
   external AI services, UI work and specialist solar analysis.
 - Leave advanced curves and surfaces until the main project is complete.
   Protect existing curve identities, arcs, paths and analytic data throughout.

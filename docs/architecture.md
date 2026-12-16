@@ -19,16 +19,27 @@ to check which operations are available.
 ## Events, spatial queries and view state
 
 The next two priorities are committed events and geometry queries.
-The [journal](../rust/formo_core/src/model/journal.rs) retains transaction
-records for versioned replay. Observers must run after commit and cannot
-roll back the originating transaction. On a gap, read a fresh snapshot
-before following the new cursor. Keep view updates, tool motion and
-selection transient, coalesced and scoped to their window and session.
-Spatial queries reuse shared definitions, occurrence transforms and
-model indexes. A broad-phase overlap alone cannot establish a geometric hit.
+The host validates a write or history replay before publishing its revision.
+The [journal](../rust/formo_core/src/model/journal.rs) retains one record
+per committed revision. The [observer host](../rust/formo_plugin_host/src/observer.rs)
+delivers filtered pages outside that transaction. The desktop coalesces
+wakeups and advances only after successful processing. CLI and MCP consumers
+save their own cursors. A failed delivery leaves the original reply and
+history intact. Resume at the last accepted cursor or take a fresh snapshot
+after a [journal gap](formo-api.md#观察器投递与恢复). Any follow-up edit requires
+a new authorized transaction.
 
-Reserve the [viewport presentation protocol](viewport-presentation.md)
-for exact frame capture, controlled image resources and transient overlays.
+The kernel owns [spatial queries](formo-api.md#空间查询的身份与边界).
+Definitions may share geometry indexes. Each hit still belongs to a specific
+occurrence. The workbench owns screen-space ranking and clipping of pointer
+candidates. A bounding box overlap alone cannot establish a geometric hit.
+
+The workbench coalesces navigation, pointer and selection updates per view.
+Saved scenes and undoable appearance changes retain their document history.
+The planned [viewport presentation protocol](viewport-presentation.md)
+binds a capture to an exact frame. The host manages temporary buffers,
+reusable results and display textures separately. Presenting an image
+leaves the camera, document, picking and history unchanged.
 Offline validation comes first. Renderer and AI service work is deferred.
 Advanced curves and surfaces come last. Preserve current curve identities
 and existing analytic data while migrating the main application.
