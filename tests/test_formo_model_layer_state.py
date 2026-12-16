@@ -240,3 +240,29 @@ def test_real_desktop_menu_and_agent_lock_the_same_layers(request_workbench):
                 assert proc.wait(10) == 0
     finally:
         web(control, {"action": "stop"}, **desktop)
+
+@pytest.mark.parametrize("lock", ["object", "owner", "hidden", "layer", "off", "none"])
+def test_root_group_editability_matches_real_scene_with_a_staged_layer(document, lock):
+    from core.group import Group
+
+    doc = document
+    assert apply(doc, example("layers"))["ok"]
+    scene = doc.scene
+    g = scene.groups[1]
+    if lock == "owner":
+        g.owner = Group(name="Parent")
+        g.owner.locked = True
+    g.hidden, g.locked = lock == "hidden", lock == "object"
+    layer = scene.layer("一层")
+    layer.visible, layer.locked = lock != "off", lock == "layer"
+    scene.show_hidden_objects = True
+    old = scene.entity_display_state(g)[1]
+    get = {"op": "get", "target": {"id": g.uid}}
+    check = apply(doc, [get, state(visible=True, locked=False), get, find(True)], action="preview")
+    assert check["ok"]
+    before, _, released, page = check["results"]
+    assert before["object"]["editable"] == old
+    free = lock not in ("object", "owner", "hidden")
+    assert released["object"]["editable"] == free
+    assert (g.uid in {r["id"] for r in page["items"]}) == free
+    assert scene.entity_display_state(g)[1] == old

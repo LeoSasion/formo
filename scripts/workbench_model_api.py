@@ -440,10 +440,11 @@ class _LiveScene:
         return uid not in self._mixed_sources
 
     def _editable(self, group):
-        # Return only intrinsic restrictions. Rust applies the effective
-        # layer using the latest state and assignment in this recipe.
-        return bool(not group.hidden and self.scene._visible_layer_state(group, ignore_layer=True)[0]
-                    and not self.scene.entity_locked(group))
+        # The top-level planner rejects open edits. Hide-similar is inactive,
+        # section cuts affect annotations, and groups have no face flags.
+        # Pass only object restrictions here. Rust resolves the staged layer.
+        return not group.hidden and not group.locked and (
+            group.owner is None or not self.scene.entity_locked(group))
 
     def group_count(self):
         return len(self.scene.groups)

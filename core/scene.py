@@ -398,8 +398,8 @@ class Scene:
         whether the hidden-things view is on."""
         return self._object_hidden(entity) or self._face_hidden(entity)
 
-    def _visible_layer_state(self, entity, *, ignore_layer=False) -> tuple[bool, bool]:
-        """For a staged layer edit, leave just the layer check to the planner."""
+    def _visible_layer_state(self, entity) -> tuple[bool, bool]:
+        """Layer visibility and lock, after excluding undrawn entities."""
         # A hidden thing is gone from every consumer that asks this —
         # render, pick, snap, bounds, export — whatever its layer says.
         # The hidden-things view does NOT change that: it draws them as a
@@ -412,7 +412,7 @@ class Scene:
             return False, False
         if self.outside_section_box(entity):
             return False, False
-        return (True, False) if ignore_layer else self._layer_state(entity)
+        return self._layer_state(entity)
 
     def entity_visible(self, entity) -> bool:
         return self._visible_layer_state(entity)[0]
