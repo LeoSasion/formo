@@ -426,7 +426,10 @@ impl Host for Live<'_> {
 
     fn history(&mut self, action: Action) -> Result<Changes> {
         let undo = action == Action::Undo;
-        let changes: Option<Changes> = read(self.scene.call_method1("history", (undo,)))?;
+        let changes: Option<Changes> =
+            read(self.scene.call_method1("history", (undo,))).map_err(|_| {
+                Failure::new("history", "The workbench could not replay the model batch.")
+            })?;
         let changes = changes.ok_or_else(|| {
             Failure::new(
                 "history",
@@ -471,6 +474,19 @@ pub(crate) fn model_promote_group(
     super::dispatch(&mut live, Access::OWNER, request)
         .map_err(|failure| PyValueError::new_err(failure.message))?;
     Ok(true)
+}
+
+/// Trusted workbench history action. The menu has selected a model batch
+/// at the top of the real document stack. Publish through the same dispatcher
+/// without sending a second copy of its event through the menu response.
+#[pyfunction]
+pub(crate) fn model_replay(scene: Bound<'_, PyAny>, redo: bool) -> PyResult<()> {
+    let mut live = Live::new(scene)?;
+    let mut request = formo_api::Request::new(if redo { Action::Redo } else { Action::Undo });
+    request.base = Some(live.ctx.revision());
+    super::dispatch(&mut live, Access::OWNER, request)
+        .map_err(|failure| pyo3::exceptions::PyValueError::new_err(failure.message))?;
+    Ok(())
 }
 
 /// Recognize the same proper quarter turns in a live QMatrix4x4 and in FM.

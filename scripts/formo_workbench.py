@@ -2742,6 +2742,9 @@ class Document(GroupEditMixin):
             # children's placement matrices. Replay in the saved model frame.
             self.end_group_edit()
         command = stack[-1] if stack else None
+        if isinstance(command, workbench_model_api.ModelBatch) and self.scene.edit_group is None:
+            workbench_model_api.replay(self, redo)
+            return
         if step():
             if isinstance(command, ReparentGroupsCommand):
                 self._focus_reparent(command)

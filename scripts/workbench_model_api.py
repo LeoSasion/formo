@@ -557,8 +557,14 @@ class _LiveScene:
         with cmd.atomic(history):
             if not (history.undo() if undo else history.redo()):
                 raise ValueError("The model batch could not be replayed.")
-        self.doc.api_generation += 1
+        if not self.menu:
+            self.doc.api_generation += 1
         return cmd.changes
+
+
+def replay(doc, redo):
+    """The workbench command endpoint advances the revision once after dispatch."""
+    _native.require().model_replay(_LiveScene(doc, None, menu=True), redo)
 
 
 def promote_group(doc, group, name):
