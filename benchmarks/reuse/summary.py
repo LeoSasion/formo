@@ -658,12 +658,18 @@ def menus(folder, dest):
         ("group-menu-1", 9, ("prior", "shared", "resources", "rows")),
         ("paint-menu-1", 3, ("prior", "shared", "layers")),
         ("move-menu-1", 3, ("prior", "shared", "rows")),
+        ("rotate-menu-1", 3, ("prior", "shared", "columns")),
     ]:
         source = folder / path
         if not source.exists():
             continue
         baseline = read(source / "prior.jsonl")
         assert len(baseline) == size
+        if path == "rotate-menu-1":
+            for tag in versions[1:]:
+                proof, = jsonl(source / f"check-{tag}.jsonl")
+                assert proof == {"seed": 4061145, "turns": {
+                    "exact_transaction": 134, "general_transform": 250}}
         for version in versions:
             observed = read(source / f"{version}.jsonl")
             assert baseline.keys() == observed.keys()
@@ -814,6 +820,7 @@ def optimization(folder, dest):
             "menu-many-rows": "accepted_stop",
             "paint-menu-layers": "accepted_stop",
             "move-menu-rows": "accepted_stop",
+            "rotate-menu-columns": "rejected_stop",
         }
         decision = decisions[b[primary]["version"]]
         assert a.keys() == b.keys() and primary in a
@@ -983,6 +990,7 @@ def optimization(folder, dest):
         ("palette-files-1", "fm-paints-", PALETTE_FILES_VERSIONS, "catalog.save"),
         ("paint-menu-1", "paint-menu-", ("shared", "layers"), "array.paint"),
         ("move-menu-1", "move-menu-", ("shared", "rows"), "array.move"),
+        ("rotate-menu-1", "rotate-menu-", ("shared", "columns"), "array.rotate"),
         ("previews-1", "preview-", PREVIEWS_VERSIONS, "live.iso"),
         ("clearances-1", "gap-", CLEARANCES_VERSIONS, "live.grid"),
         ("document-data-1", "records-", DATA_VERSIONS, "live.large"),

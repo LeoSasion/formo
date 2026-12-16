@@ -71,3 +71,12 @@ move-menu-1	shared	small.move	True	3	240700	121004032
 move-menu-1	rows	array.move	True	7	7141300	121880576
 move-menu-1	rows	mixed.move	True	5	375100	118149120
 move-menu-1	rows	small.move	True	1	245000	121880576
+rotate-menu-1	prior	array.rotate	False	7	12982800	120414208
+rotate-menu-1	prior	mixed.rotate	False	5	11577000	119734272
+rotate-menu-1	prior	small.rotate	False	3	234100	120414208
+rotate-menu-1	shared	array.rotate	True	8	7716700	122503168
+rotate-menu-1	shared	mixed.rotate	True	8	428100	118341632
+rotate-menu-1	shared	small.rotate	True	5	288400	122503168
+rotate-menu-1	columns	array.rotate	True	8	11520000	121901056
+rotate-menu-1	columns	mixed.rotate	True	9	428100	118120448
+rotate-menu-1	columns	small.rotate	True	2	375400	121905152

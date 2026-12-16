@@ -652,3 +652,9 @@ python -B "$env:LAB/units/outlinecycles_shadow_test.py"
 使用该版配套的 release 扩展、CLI 和 WASM，设置 `FORMO_CLI`、`FORMO_WALL_WASM`、`FORMO_INSPECTOR_WASM`，使用 `RAYON_NUM_THREADS=1`、`FORMO_AUDIT_RUNS=9`、`QT_QPA_PLATFORM=offscreen`。独占测试客户端运行 `python -B benchmarks/reuse/clearances.py`。保留每版标准输出到 `clearances-1/<版本>.jsonl`，主指标为 `live.grid`。首次运行预热，每组再取 9 个完整请求。请求外准备模型并校验结果。用 `python -B benchmarks/reuse/profile_clearances.py` 在独立进程跟踪 `repeated` 与 `rows` 两版的实际宿主调用，另存 `calls-<版本>.jsonl`，不计入速度。运行 `python -B benchmarks/reuse/summary.py <目录> --only clearances` 校验。
 
 版本依次为 `scan`（`6c1b6128`，每对调用一次 Sculta），`bounds`（`350ceb4a`，相对包围盒），`repeated`（`c0cf9a4e`，重复摆放），`rows`（`f98cfea0`，复用筛选结果），`cost`（`edc74e27`，方向相关的量测缓存）。调用跟踪使用 `f98cfea0` 的脚本和对应版本的扩展，均为真实工作台对象。
+
+## 工作台整组旋转
+
+在 `b8d16aa0` 运行 `python -B benchmarks/reuse/group_menu.py prior --rotate`，在 `0a9a3a81` 和[另一种矩阵传输试验](../results/reuse/rotate-menu-1/columns.patch)分别运行 `python -B benchmarks/reuse/group_menu.py shared --rotate --events` 和 `python -B benchmarks/reuse/group_menu.py columns --rotate --events`。保留原始输出至 `rotate-menu-1` 下对应标签的 JSONL 文件。使用对应 release 扩展，设置项目根为 PYTHONPATH、`QT_QPA_PLATFORM=offscreen`、`FORMO_AUDIT_RUNS=9` 和 `RAYON_NUM_THREADS=1`。
+
+一致性检查另跑 `python -B benchmarks/reuse/check_turns.py`，为后两版各保存一份 `check-<标签>.jsonl`。不计时，固定种子 4061145，逐个检查旋转、逆向和重放矩阵，保持共享网格及对象身份。首版未提供对应修订事件，只对两版同等事件能力的 `array.rotate` 使用停止规则。
