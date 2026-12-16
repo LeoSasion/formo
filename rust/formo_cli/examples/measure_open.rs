@@ -26,6 +26,20 @@ fn main() {
         None => None,
         _ => panic!("Use --emit or --reference <checked .fm>"),
     };
+    if args.next().as_deref().and_then(|s| s.to_str()) == Some("--save") {
+        let loaded = Document::from_fm(&bytes).unwrap();
+        let reference = expected.as_deref().unwrap_or(&bytes);
+        common::sample(
+            &format!("{name}.save"),
+            1,
+            || loaded.export_fm(),
+            |file| {
+                assert_eq!(file.len(), reference.len());
+                assert!(file == reference);
+                json!({"bytes":bytes.len(),"encoded":file.len(),"exact_reference":true})
+            },
+        );
+    }
     let list = || {
         let mut r = Request::new(Action::Query);
         r.steps =

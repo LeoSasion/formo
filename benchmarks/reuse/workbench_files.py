@@ -17,7 +17,25 @@ sys.path.insert(0, str(ROOT))
 CASES = ("wall", "courtyard", "shared-columns", "cylinder", "column-grid", "column-grid-plain")
 
 
-def produce(tag, folder):
+def paint_grid(doc, count):
+    from scripts.workbench_model_api import execute
+
+    names = [f"立面 {i:04d}" for i in range(count)]
+    placements = doc.scene.groups[1:]
+    assert len(placements) == 5000 and len(placements) % count == 0
+    for first in range(0, count, 100):
+        steps = []
+        for i in range(first, min(count, first + 100)):
+            steps.append({"op": "define_material", "name": names[i], "rgb": [i % 251, 39, i // 251]})
+            steps.append({"op": "edit_objects", "targets": [{"id": g.uid} for g in placements[i::count]],
+                          "edit": {"op": "paint", "material": names[i]}})
+        result = execute(doc, {"version": 1, "action": "apply", "base": doc.revision, "steps": steps},
+                         allow_edit=True)
+        assert result["ok"], result.get("error")
+    assert [g.material["mat"] for g in placements] == names * (len(placements) // count)
+
+
+def produce(tag, folder, paints=0):
     from formats import igz
     from scripts.formo_workbench import Document, checked_views_home
     from scripts.workbench_model_api import execute
@@ -29,9 +47,12 @@ def produce(tag, folder):
         {"locked": True, "camera": {**camera, "perspective": False}}, {"camera": camera}, None, None]})
     doc = Document()
     try:
-        path = ROOT / "examples" / "model" / (tag.removesuffix("-plain") + ".json")
+        source = "column-grid" if paints else tag.removesuffix("-plain")
+        path = ROOT / "examples" / "model" / (source + ".json")
         made = execute(doc, {**json.loads(path.read_bytes()), "base": doc.revision}, allow_edit=True)
         assert made["ok"], made.get("error")
+        if paints:
+            paint_grid(doc, paints)
         if tag.endswith("-plain"):
             dst = folder / "original-plain.fm"
             if dst.exists():
@@ -52,10 +73,18 @@ def produce(tag, folder):
         doc.close()
 
 
-def prepare(folder, example, old):
+def prepare(folder, example, old, cases=CASES, palette=False):
     folder.mkdir(exist_ok=True, parents=True)
-    for tag in CASES:
-        data = produce(tag, folder)
+    for tag in cases:
+        data = produce(tag, folder, cases[tag] if palette else 0)
+        if palette:
+            scene = json.loads(data)["scene"]
+            paints = scene["materials"]
+            assert len(paints) == cases[tag]
+            assert [m["name"] for m in paints] == [f"立面 {i:04d}" for i in range(len(paints))]
+            for i, g in enumerate(scene["groups"][1:]):
+                material = paints[i % len(paints)]
+                assert g["material"] == {"mat": material["name"], "color": material["color"]}
         file, reference = folder / (tag + ".fm"), folder / (tag + ".checked.fm")
         if file.exists():
             assert file.read_bytes() == data
@@ -80,8 +109,8 @@ def prepare(folder, example, old):
         print(json.dumps(result), flush=True)
 
 
-def measure(folder, cli, example):
-    for tag in CASES:
+def measure(folder, cli, example, cases=CASES, palette=False):
+    for tag in cases:
         path, reference = folder / (tag + ".fm"), folder / (tag + ".checked.fm")
         data, checked = path.read_bytes(), reference.read_bytes()
         decoded = json.loads(data)
@@ -90,10 +119,11 @@ def measure(folder, cli, example):
         expected = dict(objects=len(scene["groups"]), materials=len(scene.get("materials", [])),
                         first=scene["groups"][0]["uid"])
         stamps = dict(file_sha256=sha256(data).hexdigest(), reference_sha256=sha256(checked).hexdigest())
-        out = subprocess.run([example, path, "--reference", reference], capture_output=True,
+        extra = ["--save"] if palette else []
+        out = subprocess.run([example, path, "--reference", reference, *extra], capture_output=True,
                              timeout=180, check=True)
         timings = list(map(json.loads, out.stdout.splitlines()))
-        assert len(timings) == 2
+        assert len(timings) == (3 if palette else 2)
         for row in timings:
             values = row["values"]
             assert values["exact_reference"] and values["bytes"] == len(data)
@@ -113,11 +143,13 @@ def main():
     parser.add_argument("example", type=Path)
     parser.add_argument("--prepare", action="store_true")
     parser.add_argument("--previous", type=Path)
+    parser.add_argument("--palette", action="store_true")
     args = parser.parse_args()
+    cases = {"single": 1, "facade": 20, "catalog": 1000} if args.palette else CASES
     if args.prepare:
-        prepare(args.lab, args.example, args.previous)
+        prepare(args.lab, args.example, args.previous, cases, args.palette)
     else:
-        measure(args.lab, args.cli, args.example)
+        measure(args.lab, args.cli, args.example, cases, args.palette)
 
 
 if __name__ == "__main__":
