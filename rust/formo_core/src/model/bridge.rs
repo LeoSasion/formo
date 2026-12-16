@@ -1397,25 +1397,93 @@ pub(crate) fn model_request<'py>(
         Access::READ
     };
     let mut reply = super::execute_json(&mut live, access, request);
-    // Leave envelope, errors, events, and all other outcomes to serde.
-    // Edge pages repeat the same field names up to 1024 times.
+    // The two large paged results can each repeat their field names up to
+    // 1024 times. Leave envelope, errors and all other outcomes to serde.
+    enum Rows {
+        Edges(Vec<formo_api::EdgeInfo>),
+        Children(Vec<formo_api::Child>),
+    }
     let mut pages = Vec::new();
     for (i, result) in reply.results.iter_mut().enumerate() {
-        if let formo_api::Outcome::Edges { items, .. } = result {
-            if !items.is_empty() {
-                pages.push((i, std::mem::take(items)));
+        let rows = match result {
+            formo_api::Outcome::Edges { items, .. } if !items.is_empty() => {
+                Rows::Edges(std::mem::take(items))
             }
-        }
+            formo_api::Outcome::Children { items, .. } if !items.is_empty() => {
+                Rows::Children(std::mem::take(items))
+            }
+            _ => continue,
+        };
+        pages.push((i, rows));
     }
     let answer = pythonize(py, &reply)?;
     if !pages.is_empty() {
         let results = answer.get_item("results")?;
-        for (i, edges) in pages {
+        for (i, rows) in pages {
             let list = results.get_item(i)?.get_item("items")?;
-            append_edges(py, list.cast::<pyo3::types::PyList>()?, edges)?;
+            let output = list.cast::<pyo3::types::PyList>()?;
+            match rows {
+                Rows::Edges(edges) => append_edges(py, output, edges)?,
+                Rows::Children(children) => append_children(py, output, children)?,
+            }
         }
     }
     Ok(answer)
+}
+
+fn append_children<'py>(
+    py: Python<'py>,
+    output: &Bound<'py, pyo3::types::PyList>,
+    children: Vec<formo_api::Child>,
+) -> PyResult<()> {
+    use pyo3::types::{PyDict, PyListMethods, PyTuple};
+    // Only the 48 signed axis frames can recur. They contain nothing but
+    // immutable integers and tuples. Each placement and row gets its own dict.
+    let mut frames = std::collections::HashMap::new();
+    let mut pose = |formo_api::Placement {
+                        origin: [x, y, z],
+                        frame,
+                    }|
+     -> PyResult<Bound<'py, PyDict>> {
+        let result = PyDict::new(py);
+        result.set_item(pyo3::intern!(py, "origin"), (x, y, z))?;
+        let axes: &Bound<'py, PyTuple> = match frames.entry(frame) {
+            std::collections::hash_map::Entry::Occupied(saved) => saved.into_mut(),
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                let [[a, b, c], [d, e, f], [g, h, i]] = frame;
+                slot.insert(((a, b, c), (d, e, f), (g, h, i)).into_pyobject(py)?)
+            }
+        };
+        result.set_item(pyo3::intern!(py, "frame"), axes)?;
+        Ok(result)
+    };
+    for formo_api::Child {
+        id,
+        name,
+        component,
+        child_count,
+        layer,
+        material,
+        hidden,
+        locked,
+        local,
+        world,
+    } in children
+    {
+        let row = PyDict::new(py);
+        row.set_item(pyo3::intern!(py, "id"), id)?;
+        row.set_item(pyo3::intern!(py, "name"), name)?;
+        row.set_item(pyo3::intern!(py, "component"), component)?;
+        row.set_item(pyo3::intern!(py, "child_count"), child_count)?;
+        row.set_item(pyo3::intern!(py, "layer"), layer)?;
+        row.set_item(pyo3::intern!(py, "material"), material)?;
+        row.set_item(pyo3::intern!(py, "hidden"), hidden)?;
+        row.set_item(pyo3::intern!(py, "locked"), locked)?;
+        row.set_item(pyo3::intern!(py, "local"), pose(local)?)?;
+        row.set_item(pyo3::intern!(py, "world"), pose(world)?)?;
+        output.append(row)?;
+    }
+    Ok(())
 }
 
 fn append_edges<'py>(
