@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Reopen native, attachment-free snapshots. One parser for mesh blocks across
-//! hosts. Metadata below only proposes a model. The complete canonical encoding
-//! must still match before Document::from_fm returns it to any caller.
+//! Reopen attachment-free snapshots using one parser for geometry across
+//! hosts. The reconstructed model must also pass a complete encoding check.
+mod display;
 use super::{
     batch::name,
     fail,
@@ -9,20 +9,70 @@ use super::{
     Creation, Mesh, Result,
 };
 use crate::jsondoc::{mesh_blocks, Block};
+pub(super) use display::{Camera, Views};
 use formo_api::{Failure, Layer, Material, Object, DEFAULT_LAYER};
-use serde::Deserialize;
-use std::collections::HashSet;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 
 pub const MAX_NATIVE_FILE_BYTES: usize = 64 * 1024 * 1024;
 
 pub(super) fn unsupported() -> Failure {
     Failure::new(
         "unsupported_document",
-        "Expected an unchanged native FORMO snapshot. Open general documents in the workbench.",
+        "Cannot preserve this file in the native model. Open it in the workbench.",
     )
 }
 
+/// Presentation settings from the workbench are retained with the document.
+/// These never change the recipe's length unit or the metre geometry in FM.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DimensionStyle {
+    decimals: u8,
+    units: String,
+    font_size: u8,
+    color: [u8; 3],
+    norma: String,
+    base_step_mm: f64,
+    ends: String,
+    show_unit: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Units {
+    length: String,
+    precision: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    area: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    volume: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    angle: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    area_precision: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    volume_precision: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    angle_precision: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decimal: Option<String>,
+}
+
+pub(super) struct Workbench {
+    pub version: String,
+    pub plain: bool,
+    pub style: DimensionStyle,
+    pub camera: Option<Box<Camera>>,
+    pub views: Option<Box<Views>>,
+    pub units: Option<Units>,
+    pub omit_empty_materials: bool,
+    // Workbench curves are assigned at creation, independently of file order.
+    pub rims: HashMap<String, [u64; 2]>,
+}
+
 pub(super) struct Loaded {
+    pub workbench: Option<Workbench>,
     pub namespace: String,
     pub materials: Vec<Material>,
     pub layers: Vec<Layer>,
@@ -33,19 +83,28 @@ pub(super) struct Loaded {
 
 #[derive(Deserialize)]
 struct File {
+    app_version: String,
+    igz_format: u8,
+    layout: Option<String>,
     scene: Scene,
 }
 
 #[derive(Deserialize)]
 struct Scene {
     ifc_namespace: String,
+    #[serde(default)]
     groups: Vec<Group>,
     #[serde(default)]
     layers: Vec<LayerName>,
     active_layer: Option<String>,
-    materials: Vec<Paint>,
+    materials: Option<Vec<Paint>>,
+    dimension_style: Option<DimensionStyle>,
+    camera: Option<Box<Camera>>,
+    views: Option<Box<Views>>,
+    units: Option<Units>,
     #[serde(default)]
     plugin_data: super::data::Records,
+    #[serde(default)]
     protos: Vec<Proto>,
 }
 
@@ -153,7 +212,7 @@ fn primitive(block: &Block, ext: Option<Extension>) -> Result<Mesh> {
         return Mesh::cylinder(c.radius, c.height, c.segments);
     }
     // The existing box template starts at its top. Profile prisms
-    // start at their base. A mismatch anywhere else fails the byte check.
+    // start at their base. A mismatch anywhere else fails the encoding check.
     if !regular_rectangle(block)
         && !(block.counts.len() == 6 && block.pos.get(2).is_some_and(|&z| z > 0.))
     {
@@ -178,7 +237,42 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         return fail("limit", "Open files larger than 64 MiB in the workbench.");
     }
     let (text, blocks) = mesh_blocks(bytes).map_err(|_| unsupported())?;
-    let File { scene } = serde_json::from_slice(&text).map_err(|_| unsupported())?;
+    let File {
+        app_version,
+        igz_format,
+        layout,
+        scene,
+    } = serde_json::from_slice(&text).map_err(|_| unsupported())?;
+    if igz_format != 1 {
+        return Err(unsupported());
+    }
+    let mut workbench = if let Some(style) = scene.dimension_style {
+        // Current workbench saves carry a numeric four-part version and
+        // explicit drafting preferences. Never relax a native snapshot.
+        if app_version.len() > 32
+            || app_version.split('.').count() != 4
+            || !app_version
+                .split('.')
+                .all(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+            || !matches!(layout.as_deref(), None | Some("plain-json"))
+            || scene.camera.as_ref().is_some_and(|c| !c.supported())
+            || scene.views.as_ref().is_some_and(|v| !v.supported())
+        {
+            return Err(unsupported());
+        }
+        Some(Workbench {
+            version: app_version,
+            plain: layout.is_some(),
+            style,
+            camera: scene.camera,
+            views: scene.views,
+            units: scene.units,
+            omit_empty_materials: scene.materials.is_none(),
+            rims: HashMap::new(),
+        })
+    } else {
+        None
+    };
     if !identity(&scene.ifc_namespace)
         || !super::data::supported(&scene.plugin_data)
         || scene.groups.len() < blocks.len()
@@ -207,8 +301,9 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         return Err(unsupported());
     }
     let mut palette = HashSet::new();
-    let mut materials = Vec::with_capacity(scene.materials.len());
-    for paint in scene.materials {
+    let palette_rows = scene.materials.unwrap_or_default();
+    let mut materials = Vec::with_capacity(palette_rows.len());
+    for paint in palette_rows {
         let key = name(paint.name)?;
         if !palette.insert(key.clone()) {
             return Err(unsupported());
@@ -240,6 +335,19 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         let (mesh, prototype_id) = if group.proto == owners.len() {
             let block = blocks.get(group.proto).ok_or_else(unsupported)?;
             let mesh = primitive(block, group.ext)?;
+            if let Some(meta) = &mut workbench {
+                if mesh.source().is_some() {
+                    // Bottom and top are the first two edges. The complete
+                    // proof checks all remaining edges, flags and rim IDs.
+                    let [a, b, ..] = block.curves.as_slice() else {
+                        return Err(unsupported());
+                    };
+                    if *a < 1 || *b < 1 || a == b {
+                        return Err(unsupported());
+                    }
+                    meta.rims.insert(group.uid.clone(), [*a as u64, *b as u64]);
+                }
+            }
             let local = mesh.local();
             let id = group.component.then(|| group.uid.clone());
             owners.push(id.clone().map(|uid| (uid, local.clone())));
@@ -273,6 +381,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         return Err(unsupported());
     }
     Ok(Loaded {
+        workbench,
         namespace: scene.ifc_namespace,
         layers,
         active_layer: scene.active_layer,

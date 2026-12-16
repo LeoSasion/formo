@@ -23,7 +23,8 @@ formo --licenses                           display bundled license notices
 Repeat --plugin path.wasm for up to 16 Rust plugins (8 MiB each, 32 MiB total,
 1 MiB of manifests). Use --command id.name with run or stdio.
 A new .step or .stp file requires a final export_step operation.
---open reads native FORMO snapshots only. It never overwrites the input.
+--open reads native snapshots or losslessly supported workbench JSON (64 MiB).
+It never overwrites the input.
 The default document is new and in memory. Use --workbench for the explicitly
 enabled local workbench connection. No Python runtime is needed for local files.";
 
@@ -33,15 +34,14 @@ fn read_snapshot(path: &Path) -> Result<Document, &'static str> {
         .metadata()
         .map_err(|_| "Cannot inspect the document.")?;
     if !meta.is_file() || meta.len() > MAX_NATIVE_FILE_BYTES as u64 {
-        return Err("Use a native FORMO file up to 64 MiB.");
+        return Err("Use a supported FORMO file up to 64 MiB.");
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
     file.take(MAX_NATIVE_FILE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "Cannot read the document.")?;
-    Document::from_fm(&bytes).map_err(|_| {
-        "Unsupported or damaged native snapshot. Open general documents in the workbench."
-    })
+    Document::from_fm(&bytes)
+        .map_err(|_| "Unsupported or damaged FORMO file. Open general documents in the workbench.")
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<(), &'static str> {

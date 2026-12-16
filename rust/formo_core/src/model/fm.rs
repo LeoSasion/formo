@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Serialize a fresh, attachment-free scene directly into the IGZ byte buffer.
+//! Serialize an attachment-free scene directly into the IGZ byte buffer.
 //! Keep the previous field order and JSON number types, including integral
 //! matrix entries and floating-point translations.
 use super::{geometry::Point, Creation, Material, Mesh};
@@ -14,27 +14,41 @@ pub(super) fn encode(
     layers: &[Layer],
     active: Option<&str>,
     plugin_data: &super::data::Records,
+    workbench: Option<&super::fm_input::Workbench>,
 ) -> Vec<u8> {
     #[derive(Serialize)]
     struct File<'a, G, M, P> {
-        app_version: &'static str,
+        app_version: &'a str,
         igz_format: u8,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        layout: Option<&'static str>,
         scene: Scene<'a, G, M, P>,
     }
     #[derive(Serialize)]
     struct Scene<'a, G, M, P> {
         #[serde(skip_serializing_if = "Option::is_none")]
         active_layer: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        camera: Option<&'a super::fm_input::Camera>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        dimension_style: Option<&'a super::fm_input::DimensionStyle>,
         edges: [(); 0],
         faces: [(); 0],
-        groups: G,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        groups: Option<G>,
         ifc_namespace: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
         layers: Option<Vec<LayerName<'a>>>,
-        materials: M,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        materials: Option<M>,
         #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         plugin_data: &'a super::data::Records,
-        protos: P,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        protos: Option<P>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        units: Option<&'a super::fm_input::Units>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        views: Option<&'a super::fm_input::Views>,
     }
     #[derive(Serialize)]
     struct LayerName<'a> {
@@ -113,33 +127,73 @@ pub(super) fn encode(
             xform: (c, s, 0, 0, u, v, 0, 0, 0, 0, 1, 0, x, y, z, 1),
         }
     });
+    let plain = workbench.is_some_and(|m| m.plain);
+    let include_groups = workbench.is_none() || !objects.is_empty();
+    // Preserve workbench rim IDs by definition. For newly forked or added
+    // cylinders allocate unused numbers, including when the source IDs are
+    // sparse or very large. Native files retain their original numbering.
+    let mut fresh = 1_u64..;
+    let mut reserved = None;
+    let protos = objects
+        .iter()
+        .filter(|c| c.mesh.is_some())
+        .enumerate()
+        .map(move |(i, c)| {
+            let mesh = c.mesh.as_ref().expect("mesh owner");
+            let mut rims = [2 * i as u64 + 1, 2 * i as u64 + 2];
+            if let Some(meta) = workbench.filter(|_| mesh.source().is_some()) {
+                rims = meta.rims.get(&c.object.id).copied().unwrap_or_else(|| {
+                    let used = reserved.get_or_insert_with(|| {
+                        meta.rims
+                            .values()
+                            .flatten()
+                            .copied()
+                            .collect::<std::collections::HashSet<_>>()
+                    });
+                    std::array::from_fn(|_| {
+                        fresh
+                            .find(|n| !used.contains(n))
+                            .expect("available curve ID")
+                    })
+                });
+            }
+            Proto(rims, mesh)
+        });
     let doc = File {
-        app_version: env!("CARGO_PKG_VERSION"),
+        app_version: workbench.map_or(env!("CARGO_PKG_VERSION"), |m| &m.version),
         igz_format: 1,
+        layout: plain.then_some("plain-json"),
         scene: Scene {
             active_layer: active,
+            dimension_style: workbench.map(|m| &m.style),
+            camera: workbench.and_then(|m| m.camera.as_deref()),
+            views: workbench.and_then(|m| m.views.as_deref()),
+            units: workbench.and_then(|m| m.units.as_ref()),
             edges: [],
             faces: [],
-            groups: Rows(groups),
+            groups: include_groups.then_some(Rows(groups)),
             ifc_namespace: id,
             // Omit the implicit Layer 0 for byte-identical legacy snapshots.
             layers: (layers.len() > 1)
                 .then(|| layers.iter().map(|l| LayerName { name: &l.name }).collect()),
-            materials: Rows(materials.iter().map(|m| PaletteEntry {
-                color: color(m),
-                name: &m.name,
-            })),
+            materials: (!materials.is_empty()
+                || !workbench.is_some_and(|m| m.omit_empty_materials))
+            .then(|| {
+                Rows(materials.iter().map(|m| PaletteEntry {
+                    color: color(m),
+                    name: &m.name,
+                }))
+            }),
             plugin_data,
-            protos: Rows(
-                objects
-                    .iter()
-                    .filter_map(|c| c.mesh.as_ref())
-                    .enumerate()
-                    .map(|(i, mesh)| Proto(i, mesh)),
-            ),
+            protos: include_groups.then_some(Rows(protos)),
         },
     };
-    serde_json::to_vec(&doc).expect("finite native geometry")
+    if plain {
+        serde_json::to_vec_pretty(&doc)
+    } else {
+        serde_json::to_vec(&doc)
+    }
+    .expect("finite native geometry")
 }
 
 fn color(m: &Material) -> Option<Point> {
@@ -159,14 +213,14 @@ where
     }
 }
 
-struct Proto<'a>(usize, &'a Mesh);
+struct Proto<'a>([u64; 2], &'a Mesh);
 
 #[derive(Serialize)]
 struct Edge {
     a: Point,
     b: Point,
     #[serde(skip_serializing_if = "Option::is_none")]
-    curve: Option<usize>,
+    curve: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     soft: Option<bool>,
 }
@@ -189,7 +243,7 @@ impl Serialize for Proto<'_> {
                 b: mesh.points[b],
                 curve: role
                     .filter(|&&r| r != 0)
-                    .map(|&r| 2 * self.0 + usize::from(r)),
+                    .map(|&r| self.0[usize::from(r - 1)]),
                 soft: (role == Some(&0)).then_some(true),
             }
         });

@@ -21,6 +21,35 @@ def describe(result):
                 first=objects["items"][0]["id"] if objects["items"] else None)
 
 
+def query_routes(name, path, cli, expected, **metadata):
+    from scripts.formo_workbench import Document
+    from scripts import workbench_model_api
+
+    def cold(_):
+        proc = subprocess.run([cli, "run", "--open", path],
+                              input=json.dumps(QUERY).encode(), capture_output=True, timeout=120, check=True)
+        return json.loads(proc.stdout)
+
+    def workbench(_):
+        doc = Document(path)
+        try:
+            return doc, workbench_model_api.execute(doc, QUERY, allow_edit=False)
+        except Exception:
+            doc.close()
+            raise
+
+    def verify_live(pair):
+        doc, reply = pair
+        try:
+            return describe(reply)
+        finally:
+            doc.close()
+
+    for route, run, check in [("cli", cold, describe), ("live", workbench, verify_live)]:
+        result = sample(f"{name}.{route}", run, check, **metadata)
+        assert result == expected, (name, route, result, expected)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("cases", type=Path)
@@ -29,8 +58,6 @@ def main():
     parser.add_argument("--prefix", default="fm0")
     parser.add_argument("--verify-only", action="store_true")
     args = parser.parse_args()
-    from scripts.formo_workbench import Document
-    from scripts import workbench_model_api
 
     for name in CASES:
         path = args.cases / f"{args.prefix}-{name}.fm"
@@ -39,30 +66,8 @@ def main():
         expected = dict(objects=len(scene["groups"]), materials=len(scene["materials"]),
                         first=scene["groups"][0]["uid"] if scene["groups"] else None)
 
-        def cold(_):
-            proc = subprocess.run([args.cli, "run", "--open", path],
-                                  input=json.dumps(QUERY).encode(), capture_output=True, timeout=120, check=True)
-            return json.loads(proc.stdout)
-
-        def workbench(_):
-            doc = Document(path)
-            try:
-                return doc, workbench_model_api.execute(doc, QUERY, allow_edit=False)
-            except Exception:
-                doc.close()
-                raise
-
-        def verify_live(pair):
-            doc, reply = pair
-            try:
-                return describe(reply)
-            finally:
-                doc.close()
-
         kw = {"count": 1} if args.verify_only else {}
-        for route, run, check in [("cli", cold, describe), ("live", workbench, verify_live)]:
-            result = sample(f"{name}.{route}", run, check, **kw, file_sha256=sha256(data).hexdigest())
-            assert result == expected, (name, route, result, expected)
+        query_routes(name, path, args.cli, expected, **kw, file_sha256=sha256(data).hexdigest())
         if not args.verify_only:
             out = subprocess.run([args.example, path], capture_output=True, timeout=180, check=True)
             for line in out.stdout.splitlines():

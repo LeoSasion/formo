@@ -18,6 +18,8 @@
 use rayon::prelude::*;
 use std::collections::HashMap;
 
+pub(crate) mod proof;
+
 /// Something this reader does not take; the old parser decides.
 #[derive(Debug)]
 pub struct Bail;

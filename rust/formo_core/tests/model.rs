@@ -2278,3 +2278,161 @@ fn mirror_batch_is_an_involution_and_a_bad_plane_writes_nothing() {
     assert_eq!(bad.revision, v);
     assert_eq!(doc.export_fm(), before);
 }
+
+fn workbench_scene(doc: &Document) -> Value {
+    let mut file: Value = serde_json::from_slice(&doc.export_fm()).unwrap();
+    file["app_version"] = json!("0.6.3.2");
+    file["layout"] = json!("plain-json");
+    let scene = file["scene"].as_object_mut().unwrap();
+    scene.insert(
+        "dimension_style".into(),
+        json!({"decimals":2,"units":"m","font_size":9,
+        "color":[45,55,75],"norma":"iso","base_step_mm":8.0,"ends":"tick","show_unit":true}),
+    );
+    scene.insert(
+        "units".into(),
+        json!({"length":"ft","precision":4,"decimal":","}),
+    );
+    if scene["materials"] == json!([]) {
+        scene.remove("materials");
+    }
+    if scene["groups"] == json!([]) {
+        scene.remove("groups");
+        scene.remove("protos");
+    }
+    file
+}
+
+#[test]
+fn empty_workbench_saves_gain_and_lose_their_first_object_in_one_edit() {
+    let source = Document::default();
+    let file = workbench_scene(&source);
+    let mut doc = Document::from_fm(&serde_json::to_vec(&file).unwrap()).unwrap();
+    let empty = doc.export_fm();
+    assert_eq!(serde_json::from_slice::<Value>(&empty).unwrap(), file);
+    assert!(run(&mut doc, "apply", recipe()).ok);
+    let painted = doc.export_fm();
+    let grown: Value = serde_json::from_slice(&painted).unwrap();
+    assert_eq!(grown["scene"]["materials"][0]["name"], "砂岩");
+    assert_eq!(grown["scene"]["units"], file["scene"]["units"]);
+    assert_eq!(Document::from_fm(&painted).unwrap().export_fm(), painted);
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), empty);
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    assert_eq!(doc.export_fm(), painted);
+}
+
+#[test]
+fn workbench_rim_ids_survive_forks_and_never_merge_two_circles() {
+    let mut doc = Document::default();
+    let r = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"cylinder","segments":7,"radius":500,"height":3000,"as":"c"},
+            {"op":"make_component","target":{"ref":"c"}},
+            {"op":"instance","target":{"ref":"c"},"origin":[4000,0,0]}
+        ]),
+    );
+    assert!(r.ok, "{:?}", r.error);
+    let id = &r.events[0].changes.created[1];
+    let mut file = workbench_scene(&doc);
+    let first = &mut file["scene"]["protos"][0]["edges"];
+    for row in first.as_array_mut().unwrap().chunks_mut(3) {
+        row[0]["curve"] = json!(4);
+        row[1]["curve"] = json!(999_999_999_999_999_u64);
+    }
+    let mut doc = Document::from_fm(&serde_json::to_vec(&file).unwrap()).unwrap();
+    let original = doc.export_fm();
+    assert_eq!(serde_json::from_slice::<Value>(&original).unwrap(), file);
+    let edit = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"make_unique","target":{"id":id}},
+            {"op":"cylinder","segments":5,"radius":100,"height":800}
+        ]),
+    );
+    assert!(edit.ok, "{:?}", edit.error);
+    let changed = doc.export_fm();
+    let added: Value = serde_json::from_slice(&changed).unwrap();
+    let defs = added["scene"]["protos"].as_array().unwrap();
+    assert_eq!(defs[0], file["scene"]["protos"][0]);
+    let mut ids = std::collections::HashSet::new();
+    for item in defs {
+        let edges = item["edges"].as_array().unwrap();
+        for j in 0..2 {
+            assert!(ids.insert(edges[j]["curve"].as_u64().unwrap()));
+            assert!(edges
+                .chunks(3)
+                .all(|e| e[j]["curve"] == edges[j]["curve"] && e[2]["soft"] == true));
+        }
+    }
+    assert_eq!(ids.len(), 6);
+    assert_eq!(Document::from_fm(&changed).unwrap().export_fm(), changed);
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), original);
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    assert_eq!(doc.export_fm(), changed);
+}
+
+#[test]
+fn workbench_reads_reject_partial_proofs_duplicate_keys_and_changed_geometry() {
+    let mut doc = Document::default();
+    assert!(run(&mut doc, "apply", recipe()).ok);
+    assert!(run(&mut doc,"apply",json!([
+        {"op":"cylinder","segments":8,"radius":125,"height":350},
+        {"op":"set_document_data","plugin":"test.read","value":{"a":true,"text":"x\"y\\z","d":[1,null]}}
+    ])).ok);
+    let native: Value = serde_json::from_slice(&doc.export_fm()).unwrap();
+    assert!(Document::from_fm(&serde_json::to_vec_pretty(&native).unwrap()).is_err());
+    let base = workbench_scene(&doc);
+    let encoded = base.to_string();
+    let ok = encoded
+        .replace("\"a\":true", "\"\\u0061\":true")
+        .replace("\"xform\":[1,", "\"xform\":[1.0,");
+    assert_ne!(ok, encoded);
+    assert!(Document::from_fm(ok.as_bytes()).is_ok());
+    for (a, b) in [
+        ("\"a\":true", "\"a\":true,\"\\u0061\":true"),
+        ("\"curve\":3", "\"curve\":3,\"curve\":3"),
+        ("\"mat\":", "\"mat\":\"砖\",\"mat\":"),
+        (
+            "\"show_unit\":true",
+            "\"show_unit\":true,\"show_unit\":true",
+        ),
+        ("\"igz_format\":1", "\"igz_format\":1,\"igz_format\":1"),
+        ("\"xform\":[1,", "\"xform\":[1.0000000000000002,"),
+    ] {
+        let broken = encoded.replacen(a, b, 1);
+        assert_ne!(broken, encoded, "{a}");
+        assert!(Document::from_fm(broken.as_bytes()).is_err(), "{a}");
+    }
+    let reject = |edit: fn(&mut Value)| {
+        let mut tree = base.clone();
+        edit(&mut tree);
+        assert_ne!(tree, base);
+        assert!(Document::from_fm(&serde_json::to_vec_pretty(&tree).unwrap()).is_err());
+    };
+    reject(|v| v["app_version"] = json!("0.1.0"));
+    reject(|v| v["layout"] = json!("archive"));
+    reject(|v| v["assets"] = json!([]));
+    reject(|v| v["scene"]["layers"] = json!(null));
+    reject(|v| v["scene"]["dimension_style"]["future"] = json!(false));
+    reject(|v| v["scene"]["units"]["future"] = json!(false));
+    reject(|v| v["scene"]["groups"][1]["children"] = json!([]));
+    reject(|v| v["scene"]["protos"][1]["edges"][0]["curve"] = json!(4));
+    reject(|v| v["scene"]["protos"][1]["edges"][3]["curve"] = json!(5));
+    reject(|v| v["scene"]["protos"][1]["edges"][2]["soft"] = json!(false));
+    reject(|v| v["scene"]["protos"][1]["edges"][0]["a"][0] = json!(0.12500000000000003));
+    reject(|v| {
+        v["scene"]["protos"][0]["faces"][0]["vertices"]
+            .as_array_mut()
+            .unwrap()
+            .reverse()
+    });
+    reject(|v| v["scene"]["protos"][0]["faces"][0]["holes"] = json!([]));
+    reject(|v| v["scene"]["protos"][0]["faces"][0]["material"] = json!({"mat":"砂岩"}));
+    reject(|v| v["scene"]["groups"][0]["material"]["color"][2] = json!(0.1));
+    reject(|v| v["scene"]["plugin_data"]["private"] = json!([{"s":"test"}]));
+}

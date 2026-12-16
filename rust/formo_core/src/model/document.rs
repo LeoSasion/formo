@@ -21,6 +21,7 @@ pub struct Document {
     journal: super::Journal,
     // Files retain their IFC identity. Each open gets a fresh revision scope.
     ifc_namespace: String,
+    workbench: Option<super::fm_input::Workbench>,
     objects: Vec<Creation>,
     index: HashMap<String, usize>,
     materials: Vec<Material>,
@@ -35,6 +36,7 @@ impl Default for Document {
         let id = Uuid::new_v4().simple().to_string();
         Self {
             ifc_namespace: id.clone(),
+            workbench: None,
             journal: super::Journal::default(),
             ctx: Context {
                 document_id: id,
@@ -138,12 +140,13 @@ impl Document {
         self.ctx.generation += 1;
     }
 
-    /// Read the exact subset produced by this native host. A general FORMO
-    /// file must be opened through the workbench so no data is lost.
+    /// Native snapshots must round-trip byte for byte. A supported workbench
+    /// save can reorder keys and spell matrix numbers differently.
     pub fn from_fm(bytes: &[u8]) -> Result<Self> {
         let scene = super::fm_input::read(bytes)?;
         let mut doc = Self {
             ifc_namespace: scene.namespace,
+            workbench: scene.workbench,
             materials: scene.materials,
             layers: scene.layers,
             plugin_data: scene.plugin_data,
@@ -158,7 +161,10 @@ impl Document {
         }
         // This proof covers the entire input, including the ordered oriented
         // rings, flags, colors, curve IDs and any fields this version ignores.
-        if doc.export_fm() != bytes {
+        let encoded = doc.export_fm();
+        if encoded != bytes
+            && (doc.workbench.is_none() || !crate::jsondoc::proof::equivalent(bytes, &encoded))
+        {
             return Err(super::fm_input::unsupported());
         }
         Ok(doc)
@@ -180,6 +186,7 @@ impl Document {
             &self.layers,
             self.ctx.active_layer.as_deref(),
             &self.plugin_data,
+            self.workbench.as_ref(),
         )
     }
 }

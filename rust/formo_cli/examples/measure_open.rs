@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Native read, including all canonical validation. The file is read again
+//! Native read with complete input validation. For workbench JSON the
+//! harness supplies an independently checked re-encoding. The file is read again
 //! for each run of the second series. No file cache flush is implied.
 #[path = "../../../benchmarks/reuse/common.rs"]
 mod common;
@@ -13,6 +14,18 @@ fn main() {
     let path = PathBuf::from(args.next().expect("a native .fm snapshot"));
     let name = path.file_stem().unwrap().to_str().unwrap();
     let bytes = std::fs::read(&path).unwrap();
+    let expected = match args.next().as_deref().and_then(|s| s.to_str()) {
+        Some("--emit") => {
+            use std::io::Write;
+            std::io::stdout()
+                .write_all(&Document::from_fm(&bytes).unwrap().export_fm())
+                .unwrap();
+            return;
+        }
+        Some("--reference") => Some(std::fs::read(args.next().expect("checked .fm")).unwrap()),
+        None => None,
+        _ => panic!("Use --emit or --reference <checked .fm>"),
+    };
     let list = || {
         let mut r = Request::new(Action::Query);
         r.steps =
@@ -21,9 +34,14 @@ fn main() {
     };
     let verify = |doc: &Document| {
         let recovered = doc.export_fm();
-        assert_eq!(bytes.len(), recovered.len());
-        assert!(bytes == recovered);
-        json!({"bytes":bytes.len(),"exact":true})
+        let reference = expected.as_deref().unwrap_or(&bytes);
+        assert_eq!(reference.len(), recovered.len());
+        assert!(reference == recovered);
+        if expected.is_some() {
+            json!({"bytes":bytes.len(),"encoded":recovered.len(),"exact_reference":true})
+        } else {
+            json!({"bytes":bytes.len(),"exact":true})
+        }
     };
     common::sample(
         &format!("{name}.open"),
