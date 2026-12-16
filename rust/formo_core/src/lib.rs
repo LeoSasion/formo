@@ -7,6 +7,8 @@ mod earcut;
 mod index_order;
 mod jsondoc;
 mod planar;
+mod ray_triangle;
+mod triangulation;
 mod weld_cell;
 pub mod model;
 

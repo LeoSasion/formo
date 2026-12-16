@@ -276,6 +276,35 @@ impl Command for Bundle {
     }
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RaysArgs {
+    /// One to 64 different placements, or an exact filtered selection.
+    targets: PreviewTargets,
+    /// World origins and optional upper distances in millimetres.
+    #[schemars(length(min = 1, max = 256))]
+    rays: Vec<formo_plugin_api::ModelRay>,
+}
+
+pub struct Rays;
+impl Command for Rays {
+    type Arguments = RaysArgs;
+    const NAME: &'static str = "rays";
+    const DESCRIPTION:&'static str="Find the first face hit by each world ray over the selected placements. Supply origins and maximum distances in mm.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = READ;
+
+    fn plan(args: RaysArgs) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::CastRays {
+                targets: args.targets,
+                rays: args.rays,
+            }],
+        })
+    }
+}
+
 formo_plugin_api::export_plugin!(
     "formo.inspect",
     Solids,
@@ -284,7 +313,8 @@ formo_plugin_api::export_plugin!(
     Preview,
     Clearances,
     Edges,
-    Bundle
+    Bundle,
+    Rays
 );
 
 #[cfg(test)]

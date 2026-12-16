@@ -131,6 +131,25 @@ impl<H: Host> Batch<'_, H> {
         Ok(rows)
     }
 
+    pub(super) fn cast_rays(
+        &mut self,
+        targets: PreviewTargets,
+        rays: Vec<formo_api::ModelRay>,
+    ) -> Result<Outcome> {
+        if !(1..=formo_api::MAX_ANALYSES).contains(&targets.requested_count())
+            || rays.is_empty()
+            || rays.len() > self.ray_budget
+        {
+            return fail(
+                "limit",
+                "Select 1 to 64 placements and cast up to 256 rays per batch.",
+            );
+        }
+        self.ray_budget -= rays.len();
+        let parts = self.selection(targets, "Each placement may occur only once per ray query.")?;
+        analysis::cast(parts, rays, self.scale)
+    }
+
     pub(super) fn render_selection(
         &mut self,
         targets: PreviewTargets,

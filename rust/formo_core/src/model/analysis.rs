@@ -18,6 +18,9 @@ use sculta_core::{
 };
 use std::{cell::OnceCell, collections::HashMap, rc::Rc};
 
+mod picking;
+pub(super) use picking::cast;
+
 /// A FORMO face with inner rings may need many triangles in the spatial index.
 /// Keep its source and outer-loop center so a selector returns one face.
 #[derive(Clone)]
@@ -35,6 +38,7 @@ pub(super) struct Surface {
     loose: usize,
     holed: HashMap<u32, HoledFace>,
     topology: OnceCell<Topology>,
+    picking: OnceCell<Rc<picking::Index>>,
     bounds: OnceCell<Aabb>,
     work: usize,
     cylinder: Option<Cylinder>,
@@ -74,6 +78,7 @@ impl Surface {
             loose,
             holed,
             topology: OnceCell::new(),
+            picking: OnceCell::new(),
             cylinder,
         }
     }
@@ -88,6 +93,7 @@ impl Surface {
         }
         // A new orientation may have been cloned from a previously queried one.
         self.bounds.take();
+        self.picking.take();
         let delta = orientation.relative_to(self.orientation);
         if delta.mirrored {
             // Sculta reflects analytic surfaces and reverses the face rings

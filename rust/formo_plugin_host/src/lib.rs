@@ -320,7 +320,18 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 14);
+            assert_eq!(registry.tools(entry, true).count(), 15);
+            let pick = json!({"action":"query","arguments":{
+                "targets":[{"id":"one"}],"rays":[{"origin":[0,0,10],"direction":[0,0,-1]}]
+            }});
+            let rays = registry
+                .plan(entry, false, "formo.inspect.rays", pick)
+                .unwrap();
+            assert!(matches!(
+                rays.steps.as_slice(),
+                [formo_api::Step::CastRays { .. }]
+            ));
+            assert_eq!(rays.unit, formo_api::Unit::Mm);
             let bundle = registry
                 .plan(
                     entry,

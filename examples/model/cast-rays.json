@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op": "polygon", "name": "中庭楼板", "as": "slab",
+     "origin": [0, 0, 3000],
+     "vertices": [[0,0],[6000,0],[6000,4000],[0,4000]],
+     "holes": [[[2000,1000],[2000,3000],[4000,3000],[4000,1000]]]},
+    {"op": "extrude", "target": {"ref": "slab"}, "height": 250},
+    {"op": "rectangle", "name": "首层地面", "as": "ground", "size": [6000, 4000]},
+    {"op": "cast_rays",
+     "targets": [{"ref": "ground"}, {"ref": "slab"}],
+     "rays": [
+       {"origin": [1000, 2000, 5000], "direction": [0, 0, -1]},
+       {"origin": [3000, 2000, 5000], "direction": [0, 0, -1]},
+       {"origin": [3000, 2000, 5000], "direction": [0, 0, -1], "max_distance": 2000},
+       {"origin": [3000, 2000, 3125], "direction": [1, 0, 0]}
+     ]}
+  ]
+}

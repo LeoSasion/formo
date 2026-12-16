@@ -3263,3 +3263,78 @@ fn fill_profile_rejects_open_nonplanar_branched_disjoint_and_crossing_wires_atom
         }
     }
 }
+
+#[test]
+fn ray_batch_reopens_with_stable_face_order_and_respects_model_units() {
+    let mut doc = Document::default();
+    let mut input: Value =
+        serde_json::from_str(include_str!("../../../examples/model/cast-rays.json")).unwrap();
+    let dry = run(&mut doc, "preview", input["steps"].clone());
+    assert!(dry.ok && dry.events.is_empty());
+    let reply = run(&mut doc, "apply", input["steps"].clone());
+    assert!(reply.ok, "{:?}", reply.error);
+    let ids = &reply.events[0].changes.created;
+    let actual = json!(reply.results)[3].clone();
+    let hits = &actual["items"];
+    assert_eq!(
+        hits[0],
+        json!({"id":ids[0],"face":1,"normal":[0.,0.,1.],
+        "point":[1.,2.,3.25],"front":true,"distance_m":1.75})
+    );
+    assert_eq!(hits[1]["id"], ids[1]);
+    assert_eq!(hits[1]["distance_m"], 5.);
+    assert!(hits[2].is_null());
+    assert_eq!(hits[3]["face"], 8);
+    assert_eq!(hits[3]["normal"], json!([-1., 0., 0.]));
+    let saved = doc.export_fm();
+    let mut reopened = Document::from_fm(&saved).unwrap();
+    let mut step = input["steps"][3].take();
+    step["targets"] = json!([{"id":ids[0]},{"id":ids[1]}]);
+    let q = run(&mut reopened, "query", json!([step]));
+    assert!(q.ok && q.events.is_empty());
+    assert_eq!(json!(q.results)[0], actual);
+    for r in step["rays"].as_array_mut().unwrap() {
+        for x in r["origin"].as_array_mut().unwrap() {
+            *x = json!(x.as_f64().unwrap() / 1000.);
+        }
+        if let Some(v) = r["max_distance"].as_f64() {
+            r["max_distance"] = json!(v / 1000.);
+        }
+    }
+    input["steps"] = json!([step]);
+    input["unit"] = json!("m");
+    input["action"] = json!("query");
+    let metres = reopened.execute_json(Access::OWNER, &serde_json::to_vec(&input).unwrap());
+    assert_eq!(json!(metres.results)[0], actual);
+    assert_eq!(saved, reopened.export_fm());
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    assert_eq!(doc.export_fm(), saved);
+}
+
+#[test]
+fn ray_batch_rolls_back_earlier_steps_without_consuming_redo() {
+    let mut doc = Document::default();
+    assert!(run(&mut doc, "apply", recipe()).ok);
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    let saved = doc.export_fm();
+    let state = doc.status();
+    let good = json!({"origin":[10,20,5000],"direction":[0.,0.,-1.]});
+    let bad = json!({"origin":[10,20,5000],"direction":[0.,0.,0.]});
+    for (rays, code, index) in [
+        (vec![good.clone(), bad], "ray", Some(1)),
+        (vec![], "limit", None),
+        (vec![good; 257], "limit", None),
+    ] {
+        let mut batch = recipe();
+        batch.as_array_mut().unwrap().push(json!({"op":"cast_rays",
+            "targets":[{"ref":"p"}],"rays":rays}));
+        let rejected = run(&mut doc, "apply", batch);
+        assert!(!rejected.ok && rejected.events.is_empty() && rejected.results.is_empty());
+        let e = rejected.error.unwrap();
+        assert_eq!((e.code.as_str(), e.step, e.item), (code, Some(6), index));
+        assert_eq!(doc.export_fm(), saved);
+        assert_eq!(doc.status(), state);
+    }
+    assert!(run(&mut doc, "redo", json!([])).ok);
+}

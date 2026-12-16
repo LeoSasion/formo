@@ -3,10 +3,10 @@
 //! A plugin cannot choose the action, revision, document, file or host grant.
 pub use formo_api::{
     event_page_size, page_size, render_size, BoundsFilter, BoundsRelation, ClearanceTargets,
-    EditTargets, Event, FaceFilter, Failure, MirrorAxis, ObjectEdit, ObjectFilter, OriginFilter,
-    PlacementGrid, PreviewTargets, PreviewView, Resource, ResourceConflict, ResourceDependency,
-    ResourceInfo, ResourceRef, Step, StepRepresentation, Target, Unit, MAX_BUNDLE_BYTES,
-    MAX_CREATED, MAX_OBJECT_EDITS, MAX_RESOURCES, MAX_STEPS,
+    EditTargets, Event, FaceFilter, Failure, MirrorAxis, ModelRay, ObjectEdit, ObjectFilter,
+    OriginFilter, PlacementGrid, PreviewTargets, PreviewView, RayHit, Resource, ResourceConflict,
+    ResourceDependency, ResourceInfo, ResourceRef, Step, StepRepresentation, Target, Unit,
+    MAX_BUNDLE_BYTES, MAX_CREATED, MAX_OBJECT_EDITS, MAX_RAYS, MAX_RESOURCES, MAX_STEPS,
 };
 use schemars::JsonSchema;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};

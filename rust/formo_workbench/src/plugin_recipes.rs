@@ -125,7 +125,8 @@ mod tests {
             panic!()
         };
         let tools = list["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 14);
+        assert_eq!(tools.len(), 15);
+        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.rays"));
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.bundle"));
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.edges"));
         assert!(
@@ -307,7 +308,8 @@ mod live_tests {
         let (revision, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
         let tools = commands["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 14);
+        assert_eq!(tools.len(), 15);
+        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.rays"));
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.bundle"));
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.edges"));
         assert!(
@@ -334,6 +336,19 @@ mod live_tests {
         assert_eq!(inspected["results"][0], created["results"][2]);
         assert_eq!(inspected["results"][1]["topology"]["watertight"], true);
         assert_eq!(inspected["revision"], current);
+        let rays = call(
+            json!({"plugin":"formo.inspect.rays","action":"query",
+            "arguments":{"targets":[{"id":id}],"rays":[
+                {"origin":[1500,50,4000],"direction":[0,0,-2]},
+                {"origin":[6000,50,4000],"direction":[0,0,-1]}
+            ]}}),
+            current,
+        );
+        assert_eq!(rays["revision"], current);
+        let hits = &rays["results"][0]["items"];
+        assert_eq!(hits[0]["id"], id);
+        assert!((hits[0]["distance_m"].as_f64().unwrap() - 1.).abs() < 1e-9);
+        assert_eq!(hits[1], Value::Null);
         let edges = call(
             json!({"plugin":"formo.inspect.edges","action":"query",
             "arguments":{"id":id,"offset":11,"limit":3}}),

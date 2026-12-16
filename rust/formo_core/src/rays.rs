@@ -19,42 +19,13 @@ use numpy::{PyArray1, PyReadonlyArray1, PyReadonlyArray2, PyReadwriteArray1};
 use pyo3::prelude::*;
 use rayon::prelude::*;
 
-const DET_MIN: f64 = 1e-6;
-const T_MIN: f64 = 1e-6;
+use crate::ray_triangle::{dot3, intersect};
+
 /// From this many rows a pass is split over the thread pool. Each row's
 /// answer is its own, so the split cannot change it.
 const PAR_MIN: usize = 16384;
 /// How many ways `dot3` knows to sum three products.
 const MODES: u8 = 48;
-
-/// The orders of the three products, as `(i, j, k)`: `i` and `j` are summed
-/// first, `k` last.
-const PERMS: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
-
-/// The dot product of `a` and `b` summed as `mode` says: `mode % 24 / 4`
-/// picks the order (`PERMS`), `mode % 4` the fusing — 0: `(pi + pj) + pk`;
-/// 1: `fma(ak, bk, pi + pj)`; 2: `fma(aj, bj, pi) + pk`;
-/// 3: `fma(ak, bk, fma(aj, bj, pi))`, with `pi = ai * bi` rounded — and
-/// from 24 on the sum starts from +0 as a SIMD or BLAS accumulator does,
-/// which only turns a -0 result into +0 (NumPy's einsum here, 19-11).
-#[inline(always)]
-fn dot3(a: [f64; 3], b: [f64; 3], mode: u8) -> f64 {
-    let [i, j, k] = PERMS[(mode % 24 / 4) as usize];
-    let s = match mode % 4 {
-        0 => (a[i] * b[i] + a[j] * b[j]) + a[k] * b[k],
-        1 => a[k].mul_add(b[k], a[i] * b[i] + a[j] * b[j]),
-        2 => a[j].mul_add(b[j], a[i] * b[i]) + a[k] * b[k],
-        _ => a[k].mul_add(b[k], a[j].mul_add(b[j], a[i] * b[i])),
-    };
-    if mode >= 24 { s + 0.0 } else { s }
-}
-
-/// `np.cross` of two 3-vectors, as NumPy computes it (one multiply each,
-/// then the subtraction: never fused).
-#[inline(always)]
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
 
 /// How NumPy sums each kind of dot product on this machine (see the module
 /// note): `es` einsum, `mm` the gemv of `q @ d` over two rows or more,
@@ -92,23 +63,7 @@ fn mt_one<const ES: u8, const MM: u8>(o: [f64; 3], d: [f64; 3], v0: [f64; 3], e1
                                       e2: [f64; 3], m: &Modes, mm: u8, dnorm: f64) -> (f64, bool) {
     let es = if ES == DYNAMIC { m.es } else { ES };
     let mm = if MM == DYNAMIC { mm } else { MM };
-    let p = cross(d, e2);
-    let det = dot3(e1, p, es);
-    let mut ok = det.abs() > DET_MIN;
-    if !ok && det != 0.0 {
-        // The small-det reading of #1294: against the triangle's size.
-        let c = cross(e1, e2);
-        let scale = dot3(c, c, m.sq).sqrt() * dnorm;
-        ok = det.abs() > DET_MIN * scale;
-    }
-    let inv = if ok { 1.0 / det } else { 0.0 };
-    let s = [o[0] - v0[0], o[1] - v0[1], o[2] - v0[2]];
-    let u = dot3(s, p, es) * inv;
-    let q = cross(s, e1);
-    let v = dot3(q, d, mm) * inv;
-    let t = dot3(e2, q, es) * inv;
-    let hit = ok && u >= 0.0 && u <= 1.0 && v >= 0.0 && u + v <= 1.0 && t > T_MIN;
-    (t, hit)
+    intersect(o, d, v0, e1, e2, [es, mm, m.sq], dnorm)
 }
 
 /// A mode read at run time (any of them, a little slower: the order of

@@ -112,6 +112,7 @@ pub(super) struct Batch<'a, H> {
     measurements: RefCell<HashMap<String, Measurement>>,
     data: super::data::Budget,
     page_budget: usize,
+    ray_budget: usize,
     scan_budget: usize,
     edit_budget: usize,
     fork_budget: usize,
@@ -176,6 +177,7 @@ impl<'a, H: Host> Batch<'a, H> {
             measurements: RefCell::default(),
             data: Default::default(),
             page_budget: 1024,
+            ray_budget: formo_api::MAX_RAYS,
             scan_budget: 65536,
             edit_budget: formo_api::MAX_OBJECT_EDITS,
             fork_budget: 131_072,
@@ -1240,6 +1242,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 self.page(offset, limit)?;
                 self.check_clearances(targets, max_gap, offset, limit)
             }
+            Step::CastRays { targets, rays } => self.cast_rays(targets, rays),
             Step::SelectFaces {
                 target,
                 by,

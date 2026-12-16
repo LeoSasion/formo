@@ -16,6 +16,7 @@ pub const MAX_CREATED: usize = 8192;
 pub const MAX_OBJECT_EDITS: usize = 8192;
 /// Repeated surface inspections count towards the same per-batch limit.
 pub const MAX_ANALYSES: usize = 64;
+pub const MAX_RAYS: usize = 256;
 pub const MAX_REQUEST_BYTES: usize = 1_048_576;
 pub const MAX_PAGE: usize = 100;
 /// The same identity is used in plugin manifests and document storage.
@@ -490,6 +491,13 @@ pub enum Step {
         #[schemars(range(min = 1, max = 100))]
         limit: usize,
     },
+    /// First geometric face intersection of each ray. Equal distances
+    /// prefer the earlier target, then its first matching face.
+    CastRays {
+        targets: PreviewTargets,
+        #[schemars(length(min = 1, max = 256))]
+        rays: Vec<ModelRay>,
+    },
     /// Find oriented or extreme faces without persisting face ordinals.
     SelectFaces {
         target: Target,
@@ -668,6 +676,7 @@ impl Step {
                 | Self::Section { .. }
                 | Self::Clearance { .. }
                 | Self::CheckClearances { .. }
+                | Self::CastRays { .. }
                 | Self::SelectFaces { .. }
                 | Self::Render { .. }
                 | Self::RenderSelection { .. }
@@ -822,6 +831,28 @@ pub struct Topology {
     /// Only for a single closed, outward, consistently wound surface.
     /// This diagnostic does not certify absence of self-intersections.
     pub volume_m3: Option<f64>,
+}
+
+/// World origin and optional maximum distance are in request units. Supply
+/// any finite nonzero direction. The engine normalizes it before testing faces.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ModelRay {
+    pub origin: [f64; 3],
+    pub direction: [f64; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_distance: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct RayHit {
+    /// Stable placement ID. The face index is local to its current geometry.
+    pub id: String,
+    pub face: usize,
+    pub point: [f64; 3],
+    pub normal: [f64; 3],
+    pub distance_m: f64,
+    pub front: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -984,6 +1015,9 @@ pub enum Outcome {
         /// Number of matching pairs across all pages.
         total: usize,
         items: Vec<ClearanceHit>,
+    },
+    RayHits {
+        items: Vec<Option<RayHit>>,
     },
     Faces {
         id: String,
