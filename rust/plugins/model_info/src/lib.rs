@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Summarize one subscribed page without reading the model or retaining IDs.
 use formo_plugin_api::{
+    lifecycle::{DocumentEvent, DocumentObserver, Phase},
     observer::{EventPage, Observer},
     view::{Topic, ViewEvent, ViewObserver},
     viewport::Projection,
@@ -113,4 +114,31 @@ impl ViewObserver for Monitor {
     }
 }
 
-formo_plugin_api::export_plugin!("formo.info", observers = [Activity], views = [Monitor]);
+/// A detached binding cannot inspect its successor or write to any model.
+pub struct Lifetime;
+
+#[derive(Serialize, JsonSchema)]
+pub struct BindingState {
+    pub phase: Phase,
+    pub active: bool,
+}
+
+impl DocumentObserver for Lifetime {
+    type Output = BindingState;
+    const NAME: &'static str = "document";
+    const DESCRIPTION: &'static str =
+        "Track attachment and termination of the authorized document binding.";
+    fn observe(event: DocumentEvent) -> Result<Self::Output, Failure> {
+        Ok(BindingState {
+            phase: event.phase,
+            active: event.phase == Phase::Attached,
+        })
+    }
+}
+
+formo_plugin_api::export_plugin!(
+    "formo.info",
+    observers = [Activity],
+    views = [Monitor],
+    documents = [Lifetime]
+);

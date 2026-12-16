@@ -13,7 +13,7 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 | 顺序 | 对照能力 | FORMO 验收样本与要求 |
 |---|---|---|
 | P0 优先 | [模型观察器](https://ruby.sketchup.com/Sketchup/ModelObserver.html)及撤销重做 | 以 [Model Info](../plugins/model_info.py) 为例。按[事件投递约定](formo-api.md#观察器投递与恢复)验证过滤、断线续读、去重、取消、换文档失效和按原型更新。观察器失败不得改变原提交结果 |
-| P0 优先 | [几何与空间查询](formo-api.md#空间查询的身份与边界) | 共用[射线](formo-api.md#用射线拾取面)、[捕捉](formo-api.md#捕捉原始边和顶点)、截面、净距及已有空间索引。已支持[多命中与最近表面](formo-api.md#多命中射线与最近表面)。[任意平面剖切与局部邻接](formo-api.md#任意平面剖切与局部邻接)保留原图来源。继续补交线、点包含及相关失效验证 |
+| P0 优先 | [几何与空间查询](formo-api.md#空间查询的身份与边界) | 共用[射线](formo-api.md#用射线拾取面)、[捕捉](formo-api.md#捕捉原始边和顶点)、截面、净距及已有空间索引。已支持[多命中与最近表面](formo-api.md#多命中射线与最近表面)。[任意平面剖切与局部邻接](formo-api.md#任意平面剖切与局部邻接)保留原图来源。[点分类](formo-api.md#点与实体的关系)按摆放返回边界与无法判定原因。继续补交线及相关失效验证 |
 | P0 基础 | [SketchUp 实体集合](https://ruby.sketchup.com/Sketchup/Entities.html)和[模型事务](https://ruby.sketchup.com/Sketchup/Model.html) | 结合 [Blender BMesh](https://docs.blender.org/api/5.4/bmesh.types.html) 和 [批量构建](https://ruby.sketchup.com/Sketchup/EntitiesBuilder.html)，以 [Solid Inspector](../plugins/solid_inspector.py) 为首例。批读真实顶点、原始边、面环及实例上下文，插件自行诊断、给出结构化结果和可预览的修复。写入校验读取版本，失败整批回滚，成功一步撤销和重做。保留自由孤边、开放面、非流形编辑和共享定义 |
 | P0 基础 | [交互工具](https://ruby.sketchup.com/Sketchup/Tool.html)、[输入点](https://ruby.sketchup.com/Sketchup/InputPoint.html)和[对话框](https://ruby.sketchup.com/UI/HtmlDialog.html) | 结合 [Operator](https://docs.blender.org/api/5.3/bpy.types.Operator.html) 和 [GizmoGroup](https://docs.blender.org/api/5.3/bpy.types.GizmoGroup.html) 的墙体工具。对照 [现有扩展入口](../views/extension_api.py)。工具激活、输入、拾取和捕捉、预览叠加、菜单面板与工作空间先有可离线校验的数据契约，再联调实际客户端 |
 | P1 预留 | [原位图像](viewport-presentation.md) | `formo_plugin_api::viewport` 已提供[类型](../rust/formo_api/src/viewport.rs)。视图版本、像素对齐和受控图像引用通过[离线检查](../benchmarks/results/reuse/sdk-viewport-1/README.md)。[持续会话](viewport-presentation.md#持续视口会话)通过离线回放。实际展示命令后置，暂不开发渲染器、AI 服务或具体界面 |
@@ -40,17 +40,18 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 |---|---|---|
 | `recipe` | `Plan` 接收显式参数 | 经授权的单批模型请求，返回标准建模回执 |
 | `extension` | `Start` 发起查询，`Read` 和 `Resume` 可重复，`Finish` 提供结果和可选变更 | 必填 `output_schema` 描述回执的 `plugin.data`。宿主在写入前检查结果。失败时不发布局部步骤 |
+| `document_observer` | 工作台按 `DocumentFilter` 选择绑定阶段，调用 `Document` | 仅限 `document_lifecycle` 和 `workbench`，通过独立的[生命周期通知](#桌面文档生命周期)结束旧绑定 |
 | `view_observer` | 工作台按 `ViewFilter` 选择字段，调用 `View` | 仅限 `view_read` 和 `workbench`。返回符合输出模式的只读通知，不接受建模调用 |
 | `observer` | 宿主按 `EventQuery` 查询，非空页调用 `Observe` | 仅限 `model_read` 和 `query`。由 `Notification` 返回符合 `output_schema` 的对象，不能提交配方 |
 | `tool` | `Tool` 采集输入，确认后或无界面时调用同一个 `Plan` | 必填 `tool.session_version = 2` 和 `tool.options` 激活参数模式，必须声明工作台入口。第 1 版工具须重编译。临时反馈不进入模型历史，确认后返回标准建模回执 |
 
-所有命令须声明对象型 `input_schema`。宿主按 [Draft 2020-12 离线校验](../rust/formo_plugin_host/src/schema.rs)检查参数、激活设置与自定义输出。引用使用 `#/$defs/名称`，不解析外部资源或动态锚点。日期等 `format` 标注不替代 Rust 类型和业务校验。模式通过后仍须执行版本、权限、几何与事务检查。
+所有命令须声明对象型 `input_schema`。内置观察器的参数模式须与相应 SDK 声明完全相同，包含自动生成的说明。宿主与插件应使用同一份 SDK 构建。宿主按 [Draft 2020-12 离线校验](../rust/formo_plugin_host/src/schema.rs)检查参数、激活设置与自定义输出。引用使用 `#/$defs/名称`，不解析外部资源或动态锚点。日期等 `format` 标注不替代 Rust 类型和业务校验。模式通过后仍须执行版本、权限、几何与事务检查。
 
 在 CLI 模式或 MCP 完整发现中，`_meta` 下的 `formo/abi`、`formo/model`、`formo/execution`、`formo/permissions` 与 `formo/entries` 分别标识版本、执行类型和授权范围。完整的 `outputSchema` 描述共同回执及可选的插件结果。精简发现只返回摘要，调用 `formo_describe` 取得完整模式。详情见[宿主测试](../rust/formo_plugin_host/src/lib.rs)与[提交前校验](../rust/formo_plugin_host/src/extension.rs)。
 
 ## 只读模型观察器
 
-[Model Info 示例](../rust/plugins/model_info/src/lib.rs)实现 [Observer](../rust/formo_plugin_api/src/observer.rs)，用 `export_plugin!("formo.info", observers = [Activity], views = [Monitor]);` 注册。它按一页事务统计涉及的不同对象数、对象净增减、撤销与重做次数、变化主题。累计统计由调用方按游标维护。原插件的体积、分类和面板等功能仍须单独验收。
+[Model Info 示例](../rust/plugins/model_info/src/lib.rs)实现 [Observer](../rust/formo_plugin_api/src/observer.rs)，用 `export_plugin!("formo.info", observers = [Activity], views = [Monitor], documents = [Lifetime]);` 注册。它按一页事务统计涉及的不同对象数、对象净增减、撤销与重做次数、变化主题。累计统计由调用方按游标维护。原插件的体积、分类和面板等功能仍须单独验收。
 
 1. 用下方构建命令生成 `formo_model_info.wasm`。本机在 `FORMO_WASM_PLUGINS` 中声明绝对路径，或启动 `formo mcp --plugin rust/target/wasm32-unknown-unknown/release/formo_model_info.wasm`。读取无需授予建模写权限。
 2. 先取文档修订。CLI 和 MCP 调用 `formo.info.activity` 时传 `{"action":"query","arguments":{"since":"上一修订","filter":{"topics":["geometry"]}}}`。只能在同一打开会话中续读。单独启动 CLI 时可通过已授权的 `--workbench` 绑定同一文档。
@@ -98,9 +99,31 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 
 [桌面采样](../rust/formo_workbench/src/plugin_views.rs)只读取本轮正在绘制的活动建模窗格。每条消息带文档、非凭证的会话编号、模型修订、窗格、视图版本、订阅内递增的 `sequence`、变化主题和全部已选字段。不传会话地址。首次、换窗格、重新可见和丢弃过期响应后用 `snapshot=true` 重发当前值。相同字段跳过通知。高频输入允许合并，不保存逐帧记录或续读游标。
 
-[宿主](../rust/formo_plugin_host/src/view.rs)每次检查授权与版本。一次订阅复用一个 WASM 实例，和模型观察器共享四个工作线程名额。每条订阅只允许一个未完成投递，启动间隔至少 50 ms。单次预算 2,000 万燃料。返回值必须符合输出模式且不超过 16 KiB。回调、授权或版本检查失败即结束该订阅。插件卸载、关闭、换文档和进入子层级会释放旧绑定。此处只通知，不能写入或申请更多字段。文档关闭事件、跨进程主动推送及独立视口后台订阅仍待验收。
+[宿主](../rust/formo_plugin_host/src/view.rs)每次检查授权与版本。一次订阅复用一个 WASM 实例，和模型观察器共享四个工作线程名额。每条订阅只允许一个未完成投递，启动间隔至少 50 ms。单次预算 2,000 万燃料。返回值必须符合输出模式且不超过 16 KiB。回调、授权或版本检查失败即结束该订阅。插件卸载、关闭、换文档和进入子层级会释放旧绑定。此处只通知，不能写入或申请更多字段。[桌面文档生命周期](#桌面文档生命周期)独立授权。跨进程主动推送及独立视口后台订阅仍待验收。
 
 [真实插件测试](../rust/formo_plugin_host/tests/views.rs)和[工作台回放](../tests/test_formo_model_observers.py)覆盖主题授权、选择上限、过期回包和历史隔离。见[原始测量](../benchmarks/results/reuse/sdk-view-events-1/README.md)。显示帧的实时同步使用独立的[原位视图契约](viewport-presentation.md)，不受控制台通知间隔驱动。
+
+## 桌面文档生命周期
+
+[DocumentObserver](../rust/formo_plugin_api/src/lifecycle.rs) 只观察本次授权的顶层文档。模块注册 `documents = [Lifetime]` 即可使用。在原生工作台「建模配方」执行 `{"plugin":"list"}` 查看 `document_observers` 与 `formo/lifecycle` 版本。以下订阅由本机用户发起，无需模型写权限。
+
+```json
+{"observer":"formo.info.document","document":{"version":1,"phases":["attached","switched","replaced","closed","left_root"]}}
+```
+
+在 `phases` 中只选需要的项目，至少一项，不能重复。不能混用模型游标、模型过滤或视图主题。与其他观察器共享四个工作线程名额。通过 `{"observer":"list"}` 核对 `pending`，通过 `{"observer":"cancel","name":"formo.info.document"}` 取消。CLI 和 MCP 只读已授权的模型事件，不能代发本地生命周期事件。
+
+| 阶段 | 触发和范围 |
+|---|---|
+| `attached` | 插件加载成功，工作台再次核对绑定，订阅首次激活。当前文档可以已经打开很久 |
+| `switched` | 已接受另一项目的快照，原项目仍打开。仅结束当前活动绑定 |
+| `closed` | 确定关闭活动项目或窗口。只打开保存提示、取消关闭和加载接替项目失败均不触发 |
+| `replaced` | 同一工作台会话内替换当前文档或其内容 |
+| `left_root` | 从文档顶层进入子层级编辑 |
+
+[回调](../rust/formo_plugin_host/src/lifecycle.rs)只带版本、阶段以及原绑定的 `key.document`、`key.session` 和最后显示的 `key.revision`。会话编号在本进程中分配。没有文件路径、工作台地址、下一个文档的身份或任何建模能力。每次订阅复用一个独立的 WASM 实例。每次调用最多 2,000 万燃料，通知内容必须符合模式且不超过 16 KiB。重新进入原文档也须重新订阅。
+
+[桌面投递](../rust/formo_workbench/src/plugin_lifecycle.rs)仅对已确认的订阅发送至多一次结束通知。过滤掉结束阶段仍会结束绑定。取消、撤权、卸载、身份不符及尚未确认的订阅直接释放。结束通知不能否决关闭、发起保存或写入模型。工作台不等待回调，也不在新文档中显示旧回复。进程退出时不保证后台来得及执行，关键数据须在此前经授权事务持久化。非活动项目的后台监听和跨进程主动推送仍属后续工作。见[真实插件测试](../rust/formo_plugin_host/tests/lifecycle.rs)、[工作台回放](../tests/test_formo_model_observers.py)及[原始数据](../benchmarks/results/reuse/sdk-lifecycle-1/README.md)。
 
 ## 让插件读取拓扑并返回诊断
 
@@ -572,6 +595,6 @@ ABI v2 使用 UTF-8 JSON 与可选的原始网格数据块。WASM 导出 `memory
 | 捕捉、拾取、选择 | 支持按对象 ID、摆放原点、世界包围盒和几何方向查询。[嵌套组](formo-api.md#量测和移动整栋)可按完整包围盒选取整组，也能[按路径检查叶件](formo-api.md#按路径检查楼层和子件)。可批量发送世界射线拾取面，或按世界坐标捕捉原始端点、中点和线段。活动工具能给出临时手柄，其他模块可按显式授权提供[独立候选](#独立拾取与捕捉提供器) | 对照 [434 至 475 行](../views/extension_api.py#L434)，按帧缓存候选、优先级、撤销和失效。删除仍需用户对具体动作确认 |
 | 文件格式、导入导出 | 原生 CLI 可新建 FM，按请求导出 STEP | 对照 [add_file_opener](../views/extension_api.py#L476)。仅传宿主授权的数据流。格式转换先校验再提交，报告缺失字段和损失 |
 | 文档数据、资源类型与资源包 | [插件公开记录](#保存楼层表和楼板)已按模块授权，支持[升级和依赖验证](#升级旧楼层表)，与摆放一起预览、提交、撤销和重做。已有材质与图层的查询、创建和引用，支持[纯色改色](#更新一批纯色材质)与[批量锁层](#锁定已审核的楼层) | 对照 [119 至 217 行](../views/extension_api.py#L119)。已支持[资源包和冲突策略](#导入和导出标准层资源)。待接入面向业务的提供器与跨模块协作 |
-| 文档变更与关闭 | 写入和撤销重做返回批次事件，插件、CLI、MCP、桌面可按版本读取连续记录。断线可续读，重开、记录淘汰或版本有缺口时需重新同步 | 对照 [147 至 170 行](../views/extension_api.py#L147)。桌面[异步订阅](#只读模型观察器)已接入，跨进程推送和关闭回调按[订阅验收条件](formo-sdk-acceptance.md#事件与空间查询验收)单独核验 |
+| 文档变更与关闭 | 写入和撤销重做返回批次事件，插件、CLI、MCP、桌面可按版本读取连续记录。断线可续读，重开、记录淘汰或版本有缺口时需重新同步 | 对照 [147 至 170 行](../views/extension_api.py#L147)。桌面[异步订阅](#只读模型观察器)已接入，[原文档结束通知](#桌面文档生命周期)已验收，跨进程主动推送按[订阅验收条件](formo-sdk-acceptance.md#事件与空间查询验收)单独核验 |
 
 优先扩展共享的命令、资源和事件协议。若后续需要更丰富的跨组件调用，再按实测评估 WIT。当前没有引入第二个插件宿主、外部 CAD 会话或动态原生第三方插件。

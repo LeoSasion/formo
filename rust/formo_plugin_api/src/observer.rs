@@ -88,6 +88,10 @@ pub fn dispatch_observer(bytes: &[u8], handler: impl FnOnce(Call) -> Response) -
     #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
     enum Callback {
         Describe,
+        Document {
+            command: String,
+            event: lifecycle::DocumentEvent,
+        },
         View {
             command: String,
             event: Box<view::ViewEvent>,
@@ -100,6 +104,7 @@ pub fn dispatch_observer(bytes: &[u8], handler: impl FnOnce(Call) -> Response) -
     }
     let call = match serde_json::from_slice::<Callback>(bytes) {
         Ok(Callback::Describe) => Some(Call::Describe),
+        Ok(Callback::Document { command, event }) => Some(Call::Document { command, event }),
         Ok(Callback::View { command, event }) => Some(Call::View { command, event }),
         Ok(Callback::Observe {
             command,

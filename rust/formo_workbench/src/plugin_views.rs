@@ -27,6 +27,13 @@ impl Binding {
             session: NEXT.fetch_add(1, Ordering::Relaxed),
         }
     }
+    pub(super) fn key(&self, head: &str) -> formo_plugin_host::lifecycle::DocumentKey {
+        formo_plugin_host::lifecycle::DocumentKey {
+            document: self.document.clone(),
+            session: self.session,
+            revision: head.into(),
+        }
+    }
     pub(super) fn matches(&self, document: &str, url: &str) -> bool {
         self.document == document && self.url == url
     }

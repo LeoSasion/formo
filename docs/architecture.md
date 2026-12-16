@@ -33,12 +33,18 @@ The kernel owns [spatial queries](formo-api.md#空间查询的身份与边界).
 Definitions may share geometry indexes. Each hit still belongs to a specific
 occurrence. [Plane sections and adjacency](formo-api.md#任意平面剖切与局部邻接)
 use original edges and loop order. Both return handles for later checks.
+[Point classification](formo-api.md#点与实体的关系) distinguishes solid boundaries,
+interior, exterior and indeterminate cases per occurrence.
 The workbench owns screen-space ranking and clipping of pointer
 candidates. A bounding box overlap alone cannot establish a geometric hit.
 
 The desktop coalesces [six transient topics](formo-plugin-api.md#桌面瞬时观察器)
 from the active pane. Each read-only subscription admits one in-flight
 call and rechecks the current pane and grants before publishing output.
+[Document observers](formo-plugin-api.md#桌面文档生命周期) run in a separate authorized
+scope. A switch ends the old binding without exposing the next project.
+Shutdown never waits for a guest. Save critical data in an authorized
+transaction while its document is active.
 Saved scenes and undoable appearance changes retain their document history.
 The [viewport presentation protocol](viewport-presentation.md) now binds images
 to the desktop frame in [offline tests](../benchmarks/results/reuse/sdk-viewport-1/README.md).

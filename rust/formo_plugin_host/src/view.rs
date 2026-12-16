@@ -2,31 +2,22 @@
 //! A transient feed is local to a live viewport host. It never takes a
 //! model executor or a model cursor and cannot return a command to run.
 use super::{
-    encode_call, invalid, Call, Cancellation, Entry, ExecutionKind, Failure, Guest, GuestInstance,
-    Registry, Response, ABI_VERSION, CALL_FUEL,
+    invalid,
+    live::{denied, Callback},
+    Call, Cancellation, Entry, ExecutionKind, Failure, Registry,
 };
 pub use formo_api::viewport::ViewKey;
 pub use formo_plugin_api::view::{
     ActiveTool, Cursor, Environment, Fields, Scene, Selection, Topic, ViewEvent, ViewFilter,
     MAX_SELECTION, VERSION,
 };
-use serde_json::{json, Value};
-
-fn denied() -> Failure {
-    Failure::new(
-        "permission",
-        "The live view or requested topics are not authorized.",
-    )
-}
+use serde_json::Value;
 
 pub struct ViewSubscription<'a> {
-    guest: &'a Guest,
-    command: usize,
-    instance: GuestInstance,
+    callback: Callback<'a>,
     document: String,
     session: u64,
     filter: ViewFilter,
-    stop: Cancellation,
     last: Option<(ViewKey, Fields)>,
     sequence: u64,
 }
@@ -43,16 +34,7 @@ pub struct ViewNotice {
 impl Registry {
     /// Kept out of the model tool list. The console owns the subscription.
     pub fn view_observers(&self, entry: Entry) -> impl Iterator<Item = Value> + '_ {
-        self.commands(entry)
-            .filter(|(_, spec)| spec.execution == ExecutionKind::ViewObserver)
-            .map(|(name, spec)| {
-                json!({
-                    "name":name,"description":spec.description,"inputSchema":spec.input_schema,
-                    "outputSchema":spec.output_schema,
-                    "_meta":{"formo/execution":spec.execution,"formo/permissions":spec.permissions,
-                    "formo/abi":ABI_VERSION,"formo/view":VERSION,"formo/entries":spec.entries}
-                })
-            })
+        self.desktop_observers(entry, ExecutionKind::ViewObserver, "formo/view", VERSION)
     }
 
     /// Instantiate once per subscription, after validating the filter and
@@ -66,13 +48,7 @@ impl Registry {
         filter: ViewFilter,
         granted: &[Topic],
     ) -> Result<ViewSubscription<'_>, Failure> {
-        let &(i, j) = self.names.get(name).ok_or_else(denied)?;
-        let guest = &self.guests[i];
-        let spec = &guest.manifest.commands[j];
-        if spec.execution != ExecutionKind::ViewObserver
-            || !spec.entries.contains(&entry)
-            || !filter.topics.iter().all(|t| granted.contains(t))
-        {
+        if !filter.topics.iter().all(|t| granted.contains(t)) {
             return Err(denied());
         }
         if document.is_empty() || document.len() > 256 || session == 0 || !filter.valid() {
@@ -81,16 +57,11 @@ impl Registry {
                 "Supply a live document and non-repeating view topics.",
             ));
         }
-        let instance = GuestInstance::new(&guest.module()?, CALL_FUEL)?;
-        drop(guest.require_loaded()?);
         Ok(ViewSubscription {
-            guest,
-            command: j,
-            instance,
+            callback: self.callback(entry, name, ExecutionKind::ViewObserver)?,
             document: document.into(),
             session,
             filter,
-            stop: Cancellation::default(),
             last: None,
             sequence: 0,
         })
@@ -99,7 +70,7 @@ impl Registry {
 
 impl ViewSubscription<'_> {
     pub fn cancellation(&self) -> Cancellation {
-        self.stop.clone()
+        self.callback.cancellation()
     }
 
     /// Each delivery must be accompanied by the current live grant. The
@@ -113,7 +84,7 @@ impl ViewSubscription<'_> {
     ) -> Result<Option<ViewNotice>, Failure> {
         let result = self.deliver(key, current, granted, resync);
         if result.is_err() {
-            self.stop.cancel();
+            self.cancellation().cancel();
         }
         result
     }
@@ -125,8 +96,7 @@ impl ViewSubscription<'_> {
         granted: &[Topic],
         resync: bool,
     ) -> Result<Option<ViewNotice>, Failure> {
-        self.stop.check()?;
-        drop(self.guest.require_loaded()?);
+        self.callback.check()?;
         if key.document != self.document
             || key.session != self.session
             || !self.filter.topics.iter().all(|t| granted.contains(t))
@@ -170,34 +140,10 @@ impl ViewSubscription<'_> {
             changed: changed.clone(),
             current: current.clone(),
         };
-        let bytes = encode_call(Call::View {
-            command: self.guest.manifest.commands[self.command].name.clone(),
+        let output = self.callback.notify(|command| Call::View {
+            command,
             event: Box::new(event),
         })?;
-        self.stop.check()?;
-        let response = self.instance.exchange(&bytes, CALL_FUEL)?.response;
-        self.stop.check()?;
-        drop(self.guest.require_loaded()?);
-        let schema = self.guest.contracts[self.command]
-            .output
-            .as_ref()
-            .ok_or_else(invalid)?;
-        let output = match response {
-            Response::Notification { output }
-                if output.to_string().len() <= 16 * 1024 && schema.is_valid(&output) =>
-            {
-                output
-            }
-            Response::Notification { .. } => {
-                return Err(Failure::new(
-                    "plugin_output",
-                    "Invalid or oversized view notification.",
-                ))
-            }
-            Response::Error { error } => return Err(error),
-            _ => return Err(denied()),
-        };
-        self.stop.check()?;
         self.last = Some((key.clone(), current));
         self.sequence = sequence;
         Ok(Some(ViewNotice {
@@ -207,11 +153,5 @@ impl ViewSubscription<'_> {
             changed,
             output,
         }))
-    }
-}
-
-impl Drop for ViewSubscription<'_> {
-    fn drop(&mut self) {
-        self.stop.cancel()
     }
 }

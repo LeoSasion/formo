@@ -3,6 +3,8 @@
 //! starts with a fresh store. Each tool or view subscription keeps one until
 //! completion or invalidation. No filesystem, networking or scene callbacks.
 mod extension;
+pub mod lifecycle;
+mod live;
 mod observer;
 pub mod presentation;
 pub mod stream;
@@ -328,7 +330,10 @@ fn register(
             || duplicate(&spec.entries)
             || matches!(
                 spec.execution,
-                ExecutionKind::Extension | ExecutionKind::Observer | ExecutionKind::ViewObserver
+                ExecutionKind::Extension
+                    | ExecutionKind::Observer
+                    | ExecutionKind::ViewObserver
+                    | ExecutionKind::DocumentObserver
             ) != spec.output_schema.is_some()
             || (spec.execution == ExecutionKind::Observer
                 && (spec.permissions != [Capability::ModelRead]
@@ -349,8 +354,14 @@ fn register(
                         || spec.entries != [Entry::Workbench]
                         || spec.input_schema != view::ViewFilter::schema()
                 }
+                ExecutionKind::DocumentObserver => {
+                    spec.permissions != [Capability::DocumentLifecycle]
+                        || spec.entries != [Entry::Workbench]
+                        || spec.input_schema != lifecycle::DocumentFilter::schema()
+                }
                 _ => {
                     !spec.permissions.contains(&Capability::ModelRead)
+                        || spec.permissions.contains(&Capability::DocumentLifecycle)
                         || spec.permissions.contains(&Capability::ViewRead)
                 }
             }
@@ -482,7 +493,7 @@ impl Registry {
         let &(i, j) = self.names.get(name).ok_or_else(unavailable)?;
         let guest = &self.guests[i];
         let spec = &guest.manifest.commands[j];
-        if !spec.entries.contains(&entry) || spec.execution == ExecutionKind::ViewObserver {
+        if !spec.entries.contains(&entry) || spec.execution.is_desktop_observer() {
             return Err(unavailable());
         }
         drop(guest.require_loaded()?);
@@ -567,7 +578,7 @@ impl Registry {
     /// Use the entry-filtered registry for both listings and exact lookups.
     pub fn tool(&self, entry: Entry, writable: bool, name: &str) -> Option<Value> {
         self.commands(entry)
-            .find(|(id, spec)| *id == name && spec.execution != ExecutionKind::ViewObserver)
+            .find(|(id, spec)| *id == name && !spec.execution.is_desktop_observer())
             .map(|(_, spec)| Self::definition(name, spec, writable, false))
     }
 
@@ -578,7 +589,7 @@ impl Registry {
         compact: bool,
     ) -> impl Iterator<Item = Value> + '_ {
         self.commands(entry)
-            .filter(|(_, spec)| spec.execution != ExecutionKind::ViewObserver)
+            .filter(|(_, spec)| !spec.execution.is_desktop_observer())
             .map(move |(name, spec)| Self::definition(name, spec, writable, compact))
     }
 
@@ -1192,9 +1203,34 @@ mod tests {
         v.commands[0].entries.pop();
         v.commands[0].output_schema = None;
         assert!(check(&v).is_err());
-        let mut wrong = make();
-        wrong.commands[0].permissions.push(Capability::ViewRead);
-        assert!(check(&wrong).is_err());
+        let mut d = m.clone();
+        let spec = &mut d.commands[0];
+        spec.execution = ExecutionKind::DocumentObserver;
+        spec.entries = vec![Entry::Workbench];
+        spec.permissions = vec![Capability::DocumentLifecycle];
+        spec.input_schema = lifecycle::DocumentFilter::schema();
+        assert!(check(&d).is_ok());
+        for cap in [
+            Capability::ViewRead,
+            Capability::ModelRead,
+            Capability::ModelWrite,
+            Capability::ResourceWrite,
+            Capability::DocumentData,
+        ] {
+            d.commands[0].permissions.push(cap);
+            assert!(check(&d).is_err());
+            d.commands[0].permissions.pop();
+        }
+        d.commands[0].entries.push(Entry::Mcp);
+        assert!(check(&d).is_err());
+        d.commands[0].entries.pop();
+        d.commands[0].input_schema = view::ViewFilter::schema();
+        assert!(check(&d).is_err());
+        for cap in [Capability::DocumentLifecycle, Capability::ViewRead] {
+            let mut wrong = make();
+            wrong.commands[0].permissions.push(cap);
+            assert!(check(&wrong).is_err());
+        }
         m.commands[0].execution = ExecutionKind::Tool;
         m.commands[0].tool = Some(formo_plugin_api::tool::ToolContract {
             session_version: formo_plugin_api::tool::SESSION_VERSION,

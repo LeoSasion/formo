@@ -22,6 +22,8 @@
 
 独立拾取与捕捉提供器沿用 [wasmi 工具会话](../rust/formo_plugin_host/src/tool.rs)、[相机投影](../rust/formo_workbench/src/viewport.rs)与既有命中距离规则。`formo_core` 的射线和边点查询用于实际模型。已通过 [PointerProvider](../rust/formo_plugin_api/src/provider.rs) 接入[测量网格示例](../rust/plugins/survey/src/lib.rs)。当前限桌面工具显式授权的指针采样，支持范围见[提供器契约](formo-plugin-api.md#独立拾取与捕捉提供器)。外部提供器只产生候选，宿主负责裁剪、选取和授权。避免向插件复制显示几何或内核的模型索引。
 
+文档生命周期沿用[工作台的项目切换与确认关闭](../rust/formo_workbench/src/projects.rs)、现有 wasmi 通知协议、订阅数量限制和取消机制。旧模型日志没有窗格绑定，视图帧也不能确认文档关闭。用[独立授权的桌面订阅](../rust/formo_plugin_host/src/lifecycle.rs)传递文档绑定的开始和结束，只携带当前文档的身份与修订。[真实插件及回放](../benchmarks/results/reuse/sdk-lifecycle-1/README.md)核对旧插件收不到新文档数据，关闭也不加入建模历史。
+
 模型观察沿用 [formo_core 事务记录](../rust/formo_core/src/model/journal.rs)、共享的 `Arc<Changes>` 与撤销重做回执。沿用修订游标检测缺口，在同一份记录上实现[过滤与异步通知](formo-api.md#观察器投递与恢复)。[Model Info 模块](../rust/plugins/model_info/src/lib.rs)使用原有 wasmi、serde 和 schemars，后台队列由 Rust 标准库限长。各阶段按 [SDK 验收清单](formo-sdk-acceptance.md)确认，不另设事件数据库、消息代理或第二套撤销栈。高频视图事件独立于正式事务。
 
 多命中与最近表面继续用 [FORMO 面来源与局部剖分](../rust/formo_core/src/model/analysis/picking.rs)和已有 [Sculta Bvh4](https://github.com/wrong-nebula/sculta/blob/bdf85539a2b458ba50e2acd92ec8a15d3bbc048b/crates/sculta-core/src/bvh4.rs#L450)。公开的最近距离遍历可以直连。上游 [Ericson 点到三角形函数](https://github.com/wrong-nebula/sculta/blob/bdf85539a2b458ba50e2acd92ec8a15d3bbc048b/crates/sculta-core/src/spatial.rs#L106)仅限库内调用，`clearance` 需要两份曲面，不能代替点查询。选用 GPL-3.0-or-later 下的局部适配，保留出处、稳定决胜和原面索引。复用 [射线谓词](../rust/formo_core/src/ray_triangle.rs)、[拓扑来源](../rust/formo_core/src/model/topology/lineage.rs)与共享摆放缓存，无需第二份空间树。按[对照实测](../benchmarks/results/reuse/sdk-spatial-1/README.md)采用[按文档限量复用](../rust/formo_core/src/model/analysis/reuse.rs)。保留初次投影成本、工作台逐项校验和较慢场景的记录。

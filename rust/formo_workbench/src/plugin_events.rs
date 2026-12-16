@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Desktop observers consume committed model pages on a worker. The frame
 //! loop supplies only the latest displayed head. It never queues each edit.
+#[path = "plugin_lifecycle.rs"]
+mod lifecycle;
 #[path = "plugin_views.rs"]
 mod views;
 use super::{Context, Workbench, plugins};
 use formo_api::{Failure, event_page_size};
+use formo_plugin_host::lifecycle::{DocumentFilter, Phase};
 use formo_plugin_host::view::ViewFilter;
 use formo_plugin_host::{Cancellation, Entry, EventQuery, Notice};
 use serde::Deserialize;
@@ -30,6 +33,7 @@ struct Control {
     limit: Option<usize>,
     filter: Option<Box<formo_api::EventFilter>>,
     view: Option<ViewFilter>,
+    document: Option<DocumentFilter>,
 }
 
 fn invalid() -> Failure {
@@ -208,6 +212,7 @@ impl Watch {
 pub(super) struct Watches {
     entries: Vec<Watch>,
     views: Vec<views::Watch>,
+    documents: Vec<lifecycle::Watch>,
     binding: Option<views::Binding>,
     // A cancelled worker may still be awaiting a read. Reserve its slot
     // until it exits, so repeated cancel/start cannot spawn without bound.
@@ -216,6 +221,7 @@ pub(super) struct Watches {
 
 impl Watches {
     pub(super) fn release(&mut self) {
+        self.documents.clear();
         self.entries.clear();
         self.views.clear();
         self.binding = None;
@@ -237,6 +243,7 @@ impl Watches {
             limit,
             filter,
             view,
+            document,
         } = serde_json::from_value(body).map_err(|_| invalid())?;
         if base != head {
             return Err(Failure::new(
@@ -249,6 +256,10 @@ impl Watches {
             return Err(invalid());
         }
         let settings = settings || view.is_some();
+        if document.as_ref().is_some_and(|f| !f.valid() || settings) {
+            return Err(invalid());
+        }
+        let settings = settings || document.is_some();
         match observer.as_str() {
             "list" if name.is_none() && !settings => {
                 let entries: Vec<_> = self
@@ -259,11 +270,16 @@ impl Watches {
                     "next":w.next,"pending":w.initial||w.requested.is_some()})
                     })
                     .chain(self.views.iter().map(views::Watch::status))
+                    .chain(self.documents.iter().map(lifecycle::Watch::status))
                     .collect();
                 Ok(json!({"observers":entries}))
             }
             "cancel" if !settings => {
                 let key = name.ok_or_else(invalid)?;
+                if let Some(i) = self.documents.iter().position(|w| w.name == key) {
+                    self.documents.remove(i);
+                    return Ok(json!({"cancelled":key}));
+                }
                 if let Some(i) = self.views.iter().position(|w| w.name == key) {
                     self.views.remove(i);
                     return Ok(json!({"cancelled":key}));
@@ -283,6 +299,7 @@ impl Watches {
                     || observer.len() > 256
                     || self.entries.iter().any(|w| w.name == observer)
                     || self.views.iter().any(|w| w.name == observer)
+                    || self.documents.iter().any(|w| w.name == observer)
                 {
                     return Err(invalid());
                 }
@@ -292,20 +309,30 @@ impl Watches {
                         "At most four concurrent observer workers.",
                     ));
                 }
-                if let Some(filter) = view {
+                if view.is_some() || document.is_some() {
                     let binding = self
                         .binding
                         .get_or_insert_with(|| views::Binding::new(doc, url));
                     if !binding.matches(doc, url) {
                         return Err(stopped());
                     }
-                    self.views.push(views::Watch::spawn(
-                        ctx,
-                        observer.clone(),
-                        binding,
-                        filter,
-                        self.workers.clone(),
-                    )?);
+                    if let Some(filter) = view {
+                        self.views.push(views::Watch::spawn(
+                            ctx,
+                            observer.clone(),
+                            binding,
+                            filter,
+                            self.workers.clone(),
+                        )?);
+                    } else if let Some(filter) = document {
+                        self.documents.push(lifecycle::Watch::spawn(
+                            ctx,
+                            observer.clone(),
+                            binding.key(head),
+                            filter,
+                            self.workers.clone(),
+                        )?);
+                    }
                     return Ok(json!({"starting":observer}));
                 }
                 let query = EventQuery {
@@ -326,6 +353,28 @@ impl Watches {
         }
     }
 
+    // Disconnect the old owner before any successor sees an update. The
+    // returned receivers belong only to it. The frame loop never awaits them.
+    fn finish(
+        &mut self,
+        doc: &str,
+        url: &str,
+        head: &str,
+        phase: Phase,
+    ) -> Vec<lifecycle::Receipt> {
+        let mut receipts = Vec::new();
+        if let Some(binding) = self.binding.as_ref().filter(|b| b.matches(doc, url)) {
+            let key = binding.key(head);
+            for watch in self.documents.drain(..) {
+                if let Some(end) = watch.finish(&key, phase) {
+                    receipts.push(end);
+                }
+            }
+        }
+        self.release();
+        receipts
+    }
+
     fn tick_views(
         &mut self,
         ctx: &Context,
@@ -337,8 +386,7 @@ impl Watches {
     ) {
         let Some(binding) = &self.binding else { return };
         if !binding.matches(doc, url) {
-            self.views.clear();
-            self.binding = None;
+            self.release();
             return;
         }
         self.views.retain_mut(|watch| {
@@ -355,6 +403,24 @@ impl Watches {
     }
 
     fn tick(&mut self, ctx: &Context, doc: &str, url: &str, head: &str, lines: &mut Vec<String>) {
+        if !self.documents.is_empty() {
+            let Some(binding) = self.binding.as_ref().filter(|b| b.matches(doc, url)) else {
+                self.release();
+                return;
+            };
+            let key = binding.key(head);
+            self.documents.retain_mut(|watch| {
+                match watch.tick(&key) {
+                    Ok(Some(data)) => lines.push(data.to_string()),
+                    Ok(None) => {}
+                    Err(e) => {
+                        lines.push(json!({"observer":watch.name,"error":e.code}).to_string());
+                        return false;
+                    }
+                }
+                true
+            });
+        }
         self.entries.retain_mut(|watch| {
             match watch.tick(ctx, doc, url, head) {
                 Ok(Some(data)) => lines.push(data.to_string()),
@@ -375,6 +441,19 @@ impl Watches {
 }
 
 impl Workbench {
+    pub(in crate::app) fn finish_plugin_observers(&mut self, phase: Phase) {
+        let scope = self
+            .session_url("model")
+            .zip(self.modeling.document_id())
+            .zip(self.modeling.revision());
+        let watches = &mut self.python_console.watches;
+        if let Some(((url, doc), head)) = scope {
+            drop(watches.finish(doc, &url, head, phase));
+        } else {
+            watches.release();
+        }
+    }
+
     pub(super) fn control_observer(&mut self, ctx: &Context, body: Value) {
         let run = || {
             if self.closing || !self.edit_path.is_empty() {
@@ -394,6 +473,7 @@ impl Workbench {
     pub(in crate::app) fn poll_plugin_observers(&mut self, ctx: &Context) {
         if self.python_console.watches.entries.is_empty()
             && self.python_console.watches.views.is_empty()
+            && self.python_console.watches.documents.is_empty()
         {
             return;
         }
@@ -454,6 +534,12 @@ mod tests {
             json!({"observer":"v","base":"r","view":{"version":1,"topics":["tool","tool"]}}),
             json!({"observer":"v","base":"r","view":{"version":1,"topics":["tool"]},"since":"r"}),
             json!({"observer":"v","base":"r","view":{"version":1,"topics":["camera"],"write":true}}),
+            json!({"observer":"d","base":"r","document":{"version":1,"phases":[]}}),
+            json!({"observer":"d","base":"r","document":{"version":1,"phases":["closed","closed"]}}),
+            json!({"observer":"d","base":"r","document":{"version":1,"phases":["closed"],"url":"invalid"}}),
+            json!({"observer":"d","base":"r","document":{"version":1,"phases":["attached"]},"limit":1}),
+            json!({"observer":"d","base":"r","document":{"version":1,"phases":["closed"]},"view":{"version":1,"topics":["tool"]}}),
+            json!({"observer":"list","base":"r","document":{"version":1,"phases":["closed"]}}),
             json!({"observer":OBSERVER,"base":"r","action":"apply"}),
             json!({"observer":OBSERVER,"base":"r","plugin":"list"}),
         ] {

@@ -835,7 +835,7 @@ impl Workbench {
                                 continue;
                             }
                             #[cfg(not(target_arch = "wasm32"))]
-                            self.before_project_snapshot(&snapshot);
+                            self.before_project_snapshot(&snapshot, &update);
                             #[cfg(target_arch = "wasm32")]
                             self.heading_fonts.request(ctx, &snapshot);
                             self.apply_snapshot(snapshot, update, render);

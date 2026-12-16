@@ -91,6 +91,9 @@ def test_desktop_model_info_observer(request_workbench):
     env = {**os.environ, "FORMO_WASM_PLUGINS": info(), "FORMO_WASM_ALLOW_MODELING": "1",
            "FORMO_TEST_SESSION": state["session"], "FORMO_TEST_LOOPBACK_PORT": str(urlsplit(web.base).port),
            "FORMO_TEST_REVISION": state["revision"]}
+    lifecycle = "app::python_console::events::lifecycle::tests::live_document_observer"
+    run = subprocess.run([binary, "--ignored", "--exact", lifecycle], env=env, capture_output=True, timeout=60)
+    assert run.returncode == 0 and b"1 passed" in run.stdout, "Desktop document lifetime replay failed"
     view = "app::python_console::events::views::tests::live_view_observer"
     run = subprocess.run([binary, "--ignored", "--exact", view], env=env, capture_output=True, timeout=60)
     assert run.returncode == 0 and b"1 passed" in run.stdout, "Desktop transient view replay failed"

@@ -6,7 +6,7 @@
 
 ## 统一接口和复用审计
 
-[已提交事件](formo-api.md#观察器投递与恢复)已接入主题、操作、来源和对象过滤。[公开观察器](formo-plugin-api.md#只读模型观察器)可在桌面按需订阅，CLI 和 MCP 按页读取。绑定工作台统计 5,001 个摆放的 20 笔事件，最快整次从 9.2447 降到 8.5185 ms，节省 7.86%，该项停止调优。其他样本有变慢，见[原始记录及差异](../benchmarks/results/reuse/sdk-events-1/README.md)。[桌面瞬时观察器](formo-plugin-api.md#桌面瞬时观察器)已完成六主题授权、合并、过期响应丢弃及[工作台历史隔离验证](../benchmarks/results/reuse/sdk-view-events-1/README.md)。关闭事件待补。
+[已提交事件](formo-api.md#观察器投递与恢复)已接入主题、操作、来源和对象过滤。[公开观察器](formo-plugin-api.md#只读模型观察器)可在桌面按需订阅，CLI 和 MCP 按页读取。绑定工作台统计 5,001 个摆放的 20 笔事件，最快整次从 9.2447 降到 8.5185 ms，节省 7.86%，该项停止调优。其他样本有变慢，见[原始记录及差异](../benchmarks/results/reuse/sdk-events-1/README.md)。[桌面瞬时观察器](formo-plugin-api.md#桌面瞬时观察器)已完成六主题授权、合并、过期响应丢弃及[工作台历史隔离验证](../benchmarks/results/reuse/sdk-view-events-1/README.md)。[桌面文档生命周期](formo-plugin-api.md#桌面文档生命周期)已按活动绑定区分切换、替换、关闭和进入子层级，真实 WASM 单次订阅含两次通知的最快整次为 0.5027 至 1.0139 毫秒。[原始数据](../benchmarks/results/reuse/sdk-lifecycle-1/README.md)未包含窗口调度。跨进程主动通知与非活动项目监听仍待补。
 
 [持续视口](viewport-presentation.md#持续视口会话)已交付 Rust 接口及离线宿主校验。96 次请求仅首次要求场景快照，其余 95 次使用复用指令。480 个标记每轴最大显示误差 0.499878 物理像素。真实工作台模型在切换模拟来源前后命中、撤销及重做一致。[离线记录](../benchmarks/results/reuse/sdk-stream-1/README.md)不代表实时帧率。真实采集、场景传输、渲染和合成仍未接入。
 

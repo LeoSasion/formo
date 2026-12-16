@@ -2,6 +2,7 @@
 //! Rust plugin SDK for recipes and query-driven extensions.
 //! A plugin cannot choose the action, revision, document, file or host grant.
 mod extension;
+pub mod lifecycle;
 mod mesh_packet;
 pub mod observer;
 pub mod stream;
@@ -47,8 +48,16 @@ pub enum ExecutionKind {
     Observer,
     /// Only the workbench may supply authorized transient fields.
     ViewObserver,
+    /// Workbench document attachment and terminal notifications only.
+    DocumentObserver,
     /// Tool events collect the arguments of the same headless Plan.
     Tool,
+}
+
+impl ExecutionKind {
+    pub fn is_desktop_observer(self) -> bool {
+        matches!(self, Self::ViewObserver | Self::DocumentObserver)
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +74,8 @@ pub enum Capability {
     ModelRead,
     /// View observers require separate explicit authorization per topic.
     ViewRead,
+    /// Independent of document data, geometry queries and live view fields.
+    DocumentLifecycle,
     ModelWrite,
     ResourceWrite,
     /// Read or write the declaring module's public document record only.
@@ -81,7 +92,7 @@ pub struct CommandSpec {
     pub permissions: Vec<Capability>,
     pub input_schema: Value,
     /// Additional plugin data inside the shared model reply. Required only
-    /// for Extension and Observer. Recipe and Tool return the standard model reply.
+    /// for Extension and observers. Recipe and Tool return the standard model reply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_schema: Option<Value>,
     /// Interactive protocol and activation settings, required only for Tool.
@@ -119,7 +130,7 @@ impl CommandSpec {
     pub fn permits_for(&self, owner: &str, entry: Entry, recipe: &Recipe) -> bool {
         !matches!(
             self.execution,
-            ExecutionKind::Observer | ExecutionKind::ViewObserver
+            ExecutionKind::Observer | ExecutionKind::ViewObserver | ExecutionKind::DocumentObserver
         ) && self.entries.contains(&entry)
             && self.permissions.contains(&Capability::ModelRead)
             && recipe.steps.iter().all(|s| {
@@ -163,6 +174,10 @@ pub enum Call {
         command: String,
         entry: Entry,
         page: observer::EventPage,
+    },
+    Document {
+        command: String,
+        event: lifecycle::DocumentEvent,
     },
     View {
         command: String,
@@ -352,8 +367,8 @@ fn encode_response(call: Option<Call>, handler: impl FnOnce(Call) -> Response) -
     serde_json::to_vec(&answer).expect("plugin response")
 }
 
-/// The host bounds memory, fuel and packet sizes. Only tool events within
-/// one activation reuse the same instance. The final Plan always starts fresh.
+/// The host bounds memory, fuel and packet sizes. Tools, providers and desktop
+/// observers reuse an instance within their own lifetime. Plan starts fresh.
 /// The returned u64 contains (pointer << 32) | byte_length.
 #[macro_export]
 macro_rules! export_plugin {
@@ -409,7 +424,19 @@ macro_rules! export_plugin {
     (@export $dispatch:ident, $id:literal, [$($cmd:ty),*], [$($ext:ty),*], [$($tool:ty),*], [$($provider:ty),*], [$($observer:ty),*]) => {
         $crate::export_plugin!(@export $dispatch, $id, [$($cmd),*], [$($ext),*], [$($tool),*], [$($provider),*], [$($observer),*], []);
     };
+    ($id:literal, documents = [$($doc:ty),+ $(,)?] $(,)?) => {
+        $crate::export_plugin!($id, observers = [], views = [], documents = [$($doc),+]);
+    };
+    ($id:literal, observers = [$($observer:ty),* $(,)?], views = [$($view:ty),* $(,)?], documents = [$($doc:ty),+ $(,)?] $(,)?) => {
+        $crate::export_plugin!(@export dispatch_observer, $id, [], [], [], [], [$($observer),*], [$($view),*], [$($doc),+]);
+    };
+    ($id:literal, recipes = [$($cmd:ty),* $(,)?], extensions = [$($ext:ty),* $(,)?], tools = [$($tool:ty),* $(,)?], providers = [$($provider:ty),* $(,)?], observers = [$($observer:ty),* $(,)?], views = [$($view:ty),* $(,)?], documents = [$($doc:ty),+ $(,)?] $(,)?) => {
+        $crate::export_plugin!(@export dispatch, $id, [$($cmd),*], [$($ext),*], [$($tool),*], [$($provider),*], [$($observer),*], [$($view),*], [$($doc),+]);
+    };
     (@export $dispatch:ident, $id:literal, [$($cmd:ty),*], [$($ext:ty),*], [$($tool:ty),*], [$($provider:ty),*], [$($observer:ty),*], [$($view:ty),*]) => {
+        $crate::export_plugin!(@export $dispatch, $id, [$($cmd),*], [$($ext),*], [$($tool),*], [$($provider),*], [$($observer),*], [$($view),*], []);
+    };
+    (@export $dispatch:ident, $id:literal, [$($cmd:ty),*], [$($ext:ty),*], [$($tool:ty),*], [$($provider:ty),*], [$($observer:ty),*], [$($view:ty),*], [$($doc:ty),*]) => {
         pub fn handle(call: $crate::Call) -> $crate::Response {
             match call {
                 $crate::Call::Describe => $crate::Response::Manifest {
@@ -418,7 +445,7 @@ macro_rules! export_plugin {
                         model_version: $crate::MODEL_VERSION,
                         id: $id.into(),
                         providers: vec![$(<$provider as $crate::provider::PointerProvider>::spec(),)*],
-                        commands: vec![$(<$cmd as $crate::Command>::spec(),)* $(<$ext as $crate::Extension>::spec(),)* $(<$tool as $crate::tool::Tool>::tool_spec(),)* $(<$observer as $crate::observer::Observer>::spec(),)* $(<$view as $crate::view::ViewObserver>::spec(),)*],
+                        commands: vec![$(<$cmd as $crate::Command>::spec(),)* $(<$ext as $crate::Extension>::spec(),)* $(<$tool as $crate::tool::Tool>::tool_spec(),)* $(<$observer as $crate::observer::Observer>::spec(),)* $(<$view as $crate::view::ViewObserver>::spec(),)* $(<$doc as $crate::lifecycle::DocumentObserver>::spec(),)*],
                     }
                 },
                 other => __formo_action(other),
@@ -440,6 +467,10 @@ macro_rules! export_plugin {
                 },
                 $crate::Call::Observe { command, entry, page } => match command.as_str() {
                     $(<$observer as $crate::observer::Observer>::NAME => <$observer as $crate::observer::Observer>::handle(entry,page),)*
+                    _ => unknown(),
+                },
+                $crate::Call::Document { command, event } => match command.as_str() {
+                    $(<$doc as $crate::lifecycle::DocumentObserver>::NAME => <$doc as $crate::lifecycle::DocumentObserver>::handle(event),)*
                     _ => unknown(),
                 },
                 $crate::Call::View { command, event } => match command.as_str() {
