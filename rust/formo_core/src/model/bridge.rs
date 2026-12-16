@@ -107,11 +107,20 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
     data.set_item("created", created)?;
     if !patch.geometry.is_empty() {
         let meshes = PyDict::new(py);
+        // An edit transaction may publish many small slabs in one call.
+        // Count their original corners once, not each generated wall.
+        let bulk = patch.geometry.len() > 1
+            && patch
+                .geometry
+                .values()
+                .map(|change| change.before.local().vertices)
+                .sum::<usize>()
+                >= 128;
         for (id, change) in &patch.geometry {
             let mesh = &change.after;
             meshes.set_item(
                 id,
-                if mesh.indexed_transfer() {
+                if bulk || mesh.indexed_transfer() {
                     planned_mesh(py, mesh)?
                 } else {
                     pythonize(py, mesh)?
