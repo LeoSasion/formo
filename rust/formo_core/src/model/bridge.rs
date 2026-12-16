@@ -154,12 +154,15 @@ impl super::hierarchy::Node for LiveGroup<'_> {
     }
 
     fn transform(&self) -> Result<super::hierarchy::Pose> {
-        let pose = self.0.getattr("xform").map_err(|_| invalid_scene())?;
+        let pose = self
+            .0
+            .getattr(pyo3::intern!(self.0.py(), "xform"))
+            .map_err(|_| invalid_scene())?;
         if pose.is_none() {
             return Ok(Default::default());
         }
         let matrix = pose
-            .call_method0("data")
+            .call_method0(pyo3::intern!(self.0.py(), "data"))
             .and_then(|v| v.extract())
             .map_err(|_| invalid_scene())?;
         super::hierarchy::Pose::read(&matrix).map_err(|_| {
@@ -172,14 +175,14 @@ impl super::hierarchy::Node for LiveGroup<'_> {
 
     fn count(&self) -> Result<usize> {
         self.0
-            .getattr("children")
+            .getattr(pyo3::intern!(self.0.py(), "children"))
             .and_then(|kids| kids.len())
             .map_err(|_| invalid_scene())
     }
 
     fn at(&self, index: usize) -> Result<Self> {
         self.0
-            .getattr("children")
+            .getattr(pyo3::intern!(self.0.py(), "children"))
             .and_then(|kids| kids.get_item(index))
             .map(Self)
             .map_err(|_| invalid_scene())
