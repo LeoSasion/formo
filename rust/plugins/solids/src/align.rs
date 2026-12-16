@@ -45,22 +45,39 @@ fn plan(mesh: &MeshTopology, seed: usize) -> Result<(usize, Vec<usize>), Failure
     if seed >= mesh.faces.len() {
         return Err(Failure::new("face", "Select a face in this definition."));
     }
-    let mut edges = vec![Vec::new(); mesh.edges.len()];
-    let mut faces = vec![Vec::new(); mesh.faces.len()];
+    // One compact table instead of two heap vectors per edge and face.
+    // An edge with a third incidence is marked as a branch. Only reject
+    // branches reached from the selected seed.
+    #[derive(Clone, Copy)]
+    enum Uses {
+        Free,
+        One((usize, bool)),
+        Two((usize, bool), (usize, bool)),
+        Branch,
+    }
+    let mut edges = vec![Uses::Free; mesh.edges.len()];
+    let mut offsets = vec![0; mesh.faces.len() + 1];
+    let mut links = Vec::with_capacity(2 * mesh.edges.len());
     walks(mesh, |face, edge, direction| {
-        edges[edge].push((face, direction));
-        faces[face].push(edge);
+        let record = (face, direction);
+        edges[edge] = match edges[edge] {
+            Uses::Free => Uses::One(record),
+            Uses::One(first) if first.0 != face => Uses::Two(first, record),
+            _ => Uses::Branch,
+        };
+        links.push(edge);
+        offsets[face + 1] = links.len();
     })?;
-    let mut flips = vec![None; faces.len()];
+    let mut flips = vec![None; mesh.faces.len()];
     flips[seed] = Some(false);
     let mut stack = vec![(seed, false)];
     let mut connected = 0;
     while let Some((f, flip)) = stack.pop() {
         connected += 1;
-        for &e in &faces[f] {
-            let ((a, ad), (b, bd)) = match edges[e].as_slice() {
-                [_] => continue,
-                &[a, b] if a.0 != b.0 => (a, b),
+        for &e in &links[offsets[f]..offsets[f + 1]] {
+            let ((a, ad), (b, bd)) = match edges[e] {
+                Uses::One(_) => continue,
+                Uses::Two(a, b) => (a, b),
                 _ => {
                     return Err(Failure::new(
                         "non_manifold",

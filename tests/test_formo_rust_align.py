@@ -128,3 +128,33 @@ def test_desktop_public_plugin_uses_the_displayed_session(request_workbench):
     report = web(route, recipe("query", [meshes({"id": uid})]), **headers)
     mesh, = report["results"][0]["definitions"]
     assert mesh["faces"] == [[[0, 1, 2]], [[0, 2, 3]]]
+
+
+def test_dense_authored_sheet_uses_bounded_loop_work():
+    # More than twelve thousand corners, fewer than four thousand vertices.
+    # Vertex-only budgeting used to refuse this valid local repair.
+    n = 56
+    points = [[250*x, 250*y, 0] for y in range(n+1) for x in range(n+1)]
+    faces = []
+    for i in range(n*n):
+        y, x = divmod(i, n)
+        a = y*(n+1)+x
+        ring = [a, a+1, a+n+2, a+n+1]
+        if (x+y) % 2:
+            ring[1:] = reversed(ring[1:])
+        faces.append([ring])
+    with connect("--allow-modeling", "--plugin", guest()) as call:
+        base = call(body=recipe("query"))["revision"]
+        shape = {"op": "build_mesh", "mesh": {"points": points, "faces": faces}}
+        created = call(body=recipe("apply", [shape], base))
+        uid, = created["events"][0]["changes"]["created"]
+        read = recipe("query", [meshes({"id": uid})])
+        source = call(body=read)
+        handle = source["results"][0]["instances"][0]["handle"]
+        reply = call(ALIGN, align([handle], "apply", created["revision"]))
+        assert reply["ok"], reply.get("error")
+        patch, = reply["plugin"]["data"]["patches"]
+        assert patch["connected"] == n*n
+        assert patch["reverse"] == [i for i in range(n*n) if sum(divmod(i, n)) % 2]
+        assert call(body=recipe("undo", base=reply["revision"]))["ok"]
+        assert call(body=read)["results"] == source["results"]

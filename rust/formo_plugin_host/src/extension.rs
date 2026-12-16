@@ -53,21 +53,20 @@ impl Execution<'_> {
                 let Call::Resume { ref snapshot, .. } = call else {
                     return invoke(&guest.module, call);
                 };
-                let points = snapshot
+                let work = snapshot
                     .results
                     .iter()
                     .map(|result| match result {
-                        formo_api::Outcome::Meshes { definitions, .. } => definitions
-                            .iter()
-                            .map(|mesh| mesh.points.len())
-                            .sum::<usize>(),
+                        formo_api::Outcome::Meshes { definitions, .. } => {
+                            definitions.iter().map(graph_work).sum::<usize>()
+                        }
                         _ => 0,
                     })
                     .sum::<usize>();
                 let packet = exchange(
                     &guest.module,
                     &encode_call(call)?,
-                    read_fuel(points, remaining),
+                    read_fuel(work, remaining),
                 )?;
                 remaining -= packet.fuel;
                 Ok(packet.response)
@@ -76,10 +75,16 @@ impl Execution<'_> {
     }
 }
 
-// Scale with unique source geometry, never with guest-controlled state.
-// The high-resolution cylinder fixture has 4096 vertices at 2048 segments.
-fn read_fuel(points: usize, remaining: u64) -> u64 {
-    let extra = (points as u64).saturating_mul(8192).min(CALL_FUEL * 2);
+// Share a fixed total budget. A dense sheet can contain far more loop
+// work than point rows suggest. Only host-produced definitions count,
+// never the number of occurrences, plugin arguments or private state.
+fn graph_work(mesh: &formo_api::MeshTopology) -> usize {
+    let corners = mesh.faces.iter().flatten().map(Vec::len).sum::<usize>();
+    mesh.points.len().max(corners.div_ceil(3))
+}
+
+fn read_fuel(work: usize, remaining: u64) -> u64 {
+    let extra = (work as u64).saturating_mul(8192).min(CALL_FUEL * 2);
     (CALL_FUEL + extra).min(remaining)
 }
 
@@ -256,6 +261,15 @@ mod tests {
         assert_eq!(read_fuel(usize::MAX, cap), 3 * CALL_FUEL);
         assert_eq!(read_fuel(4096, 12), 12);
         assert_eq!(read_fuel(1, 0), 0);
+        let mut sheet = formo_api::MeshTopology {
+            points: vec![[0.; 3]; 57 * 57],
+            faces: vec![vec![vec![0, 1, 2, 3]]; 56 * 56],
+            ..Default::default()
+        };
+        assert_eq!(graph_work(&sheet), 4182);
+        assert_eq!(read_fuel(graph_work(&sheet), cap), 54258944);
+        sheet.faces.clear();
+        assert_eq!(graph_work(&sheet), 3249);
     }
 
     fn spec() -> CommandSpec {

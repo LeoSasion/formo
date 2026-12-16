@@ -24,6 +24,10 @@ fn fixture(segments: usize) -> Snapshot {
         {"op":"cylinder","as":"part","radius":800,"height":2500,"segments":segments},
         {"op":"read_meshes","targets":[{"ref":"part"}]}
     ]});
+    preview(body)
+}
+
+fn preview(body: Value) -> Snapshot {
     let mut proc = Command::new(std::env::var_os("FORMO_CLI").unwrap())
         .arg("run")
         .stdin(Stdio::piped())
@@ -136,6 +140,100 @@ fn transfer_cylinders() {
             )
             .unwrap();
             assert!(metrics.get("error").is_none(), "{metrics}");
+        }
+    }
+}
+
+fn sheet(n: usize) -> (Snapshot, Vec<usize>) {
+    let points: Vec<_> = (0..=n)
+        .flat_map(|y| (0..=n).map(move |x| [250 * x, 250 * y, 0]))
+        .collect();
+    let mut faces = Vec::new();
+    let mut flip = Vec::new();
+    for y in 0..n {
+        for x in 0..n {
+            let a = y * (n + 1) + x;
+            let mut ring = [a, a + 1, a + n + 2, a + n + 1];
+            if (x + y) % 2 == 1 {
+                ring[1..].reverse();
+                flip.push(faces.len());
+            }
+            faces.push([ring]);
+        }
+    }
+    let sample = preview(json!({"action":"preview","version":1,"unit":"mm","steps":[
+        {"op":"build_mesh","as":"panel","mesh":{"points":points,"faces":faces}},
+        {"op":"read_meshes","targets":[{"ref":"panel"}]}
+    ]}));
+    (sample, flip)
+}
+
+/// Measure one real Resume round separately from production MCP timings.
+/// The lab ceiling lets us observe how far a refused operation exceeded fuel.
+#[test]
+#[ignore = "release lab with FORMO_CLI, FORMO_SOLIDS_WASM and FORMO_TRANSFER_LOG"]
+fn transfer_alignment() {
+    assert!(!std::hint::black_box(cfg!(debug_assertions)));
+    let plugin = PathBuf::from(std::env::var_os("FORMO_SOLIDS_WASM").unwrap());
+    let registry = Registry::load(&[plugin]).unwrap();
+    let module = &registry.guests[0].module;
+    let mut out =
+        std::fs::File::create_new(std::env::var_os("FORMO_TRANSFER_LOG").unwrap()).unwrap();
+    let version = std::env::var("FORMO_AUDIT_LABEL").unwrap();
+    for n in [8, 32, 56] {
+        let (sample, flip) = sheet(n);
+        let formo_api::Outcome::Meshes { instances, .. } = &sample.results[0] else {
+            panic!()
+        };
+        let state = json!({"seeds":[{"face":0,"handle":instances[0].handle}]});
+        for cmd in ["unknown", "align"] {
+            let mut rows = Vec::new();
+            for i in 0..=9 {
+                let call = Call::Resume {
+                    command: cmd.into(),
+                    context: Context {
+                        entry: Entry::Mcp,
+                        action: Action::Apply,
+                    },
+                    state: state.clone(),
+                    snapshot: Snapshot {
+                        document_id: sample.document_id.clone(),
+                        revision: sample.revision.clone(),
+                        results: sample.results.clone(),
+                    },
+                };
+                let start = Instant::now();
+                let bytes = encode_call(call).unwrap();
+                let encode = start.elapsed().as_nanos();
+                let run = Instant::now();
+                let packet = exchange(module, &bytes, 300_000_000).unwrap();
+                let guest = run.elapsed().as_nanos();
+                let ns = start.elapsed().as_nanos();
+                match packet.response {
+                    Response::Error { error } if cmd == "unknown" => {
+                        assert_eq!(error.code, "plugin_command")
+                    }
+                    Response::Finish { recipe, output } if cmd == "align" => {
+                        assert_eq!(output["patches"][0]["connected"], n * n);
+                        assert_eq!(output["patches"][0]["reverse"], json!(flip));
+                        assert!(
+                            matches!(recipe.steps.as_slice(),[formo_api::Step::EditTopology{
+                            target:formo_api::Target::Id{id},
+                            expected:Some(handle),edit:formo_api::TopologyEdit::ReverseFaces{faces}}
+                            ] if faces==&flip && handle==&instances[0].handle && id==&instances[0].object.id)
+                        );
+                    }
+                    _ => panic!("Unexpected alignment response"),
+                }
+                if i != 0 {
+                    rows.push(
+                        json!({"ns":ns,"encode_ns":encode,"exchange_ns":guest,"stable":true,
+                        "fuel":packet.fuel,"memory":packet.memory,"bytes":bytes.len()}),
+                    );
+                }
+            }
+            writeln!(out,"{}",json!({"case":format!("sheet.{cmd}.{n}"),"calls":1,
+                "samples":rows,"values":{"checked":cmd,"faces":n*n,"flips":flip.len()},"version":version})).unwrap();
         }
     }
 }
