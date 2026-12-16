@@ -256,7 +256,8 @@ class ModelBatch(Command):
             if scene.groups[-len(self.created):] != self.created:
                 raise ValueError("The group history is out of order.")
             del scene.groups[-len(self.created):]
-            scene.selection.difference_update(self.created)
+            if scene.selection:
+                scene.selection.difference_update(self.created)
         for group, state in self.before.items():
             _restore(group, state)
         if self.activation is not None:

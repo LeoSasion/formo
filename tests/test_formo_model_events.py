@@ -199,3 +199,16 @@ def test_redo_error_returns_an_intact_cursor_and_the_same_pending_batch(document
     restored = apply(doc, [], action="redo")
     assert restored["events"][0]["changes"] == created["events"][0]["changes"]
     assert doc.scene.groups == [item]
+
+
+def test_undo_of_batch_with_selection_preserves_unrelated_objects(document):
+    doc = document
+    assert apply(doc, WALL)["ok"]
+    wall, = doc.scene.groups
+    assert apply(doc, [{"op": "box", "size": [300, 300, 300], "origin": [n * 500, 0, 0]}
+                       for n in range(64)])["ok"]
+    doc.scene.selection.update((wall, doc.scene.groups[2], doc.scene.groups[-1]))
+    assert apply(doc, [], action="undo")["ok"]
+    assert doc.scene.groups == [wall] and doc.scene.selection == {wall}
+    assert apply(doc, [], action="redo")["ok"]
+    assert len(doc.scene.groups) == 65 and doc.scene.selection == {wall}
