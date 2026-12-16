@@ -115,6 +115,6 @@
 
 ## 分发边界
 
-- [内核及原生工具通知](../rust/THIRD_PARTY.txt)覆盖两个锁文件中 116 个 registry 包和固定的 sculta-core，包含构建与特定平台依赖。生成时按 Cargo 校验和读取包内许可，对缺漏项按上游提交及 Git blob 校验。[复核脚本](../scripts/rust_notices.py)发现未知项会拒绝生成。原生工具通过 `formo --licenses` 输出，Python 宿主可读取 `formo_core.OPEN_SOURCE_NOTICES`。独立桌面客户端还有单独的依赖树，发版时分别检查。
+- [内核及原生工具通知](../rust/THIRD_PARTY.txt)覆盖两个锁文件中 116 个 registry 包和固定的 sculta-core，包含构建与特定平台依赖。另列仓库内改写的 [Mapbox Earcut](https://github.com/mapbox/earcut/blob/5fe0c616e296afd6bf31709fef5ecaf02328a701/LICENSE)，固定的是许可证文本，未追溯到当初移植时的源码版本。生成时按 Cargo 校验和读取包内许可，对缺漏项按上游提交及 Git blob 校验。[复核脚本](../scripts/rust_notices.py)发现未知项会拒绝生成。原生工具通过 `formo --licenses` 输出，Python 宿主可读取 `formo_core.OPEN_SOURCE_NOTICES`。独立桌面客户端还有单独的依赖树，发版时分别检查。
 - FORMO 与所选 Sculta 代码均按 GPL-3.0-or-later 处理。对外提供二进制前按 [GPL 第 4 至 6 条](https://opensource.org/license/gpl-3-0)核对版权和许可文本、改动说明、对应源码及控制构建和安装的脚本，不能用依赖名录代替源码交付。MIT 代码保留[版权及许可声明](https://opensource.org/license/mit)。选用 [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0.html) 时检查第 4 条的许可副本、变更标注、通知与 NOTICE。若采用 [MPL-2.0](https://www.mozilla.org/en-US/MPL/2.0/) 包，复查受覆盖文件、源码可得性和通知。
 - 上游测试、探针依赖与正式产品依赖分开。仓库只保存本项目的脚本、输入摘要、测量与判定，复测者按固定来源取得图纸、SKP、参考内核和独立读取器。未对外发布二进制、模型或上游素材。新增外部库、打包方式或再分发计划变化时重新核对实际交付物。

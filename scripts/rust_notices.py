@@ -20,6 +20,11 @@ OUTPUT = ROOT / "rust/THIRD_PARTY.txt"
 # Packages omitting the permission text from the published archive.
 # Verify repository revision from the crate and the exact Git blob.
 REFERENCES = {
+    "mapbox/earcut": [
+        "5fe0c616e296afd6bf31709fef5ecaf02328a701",
+        "LICENSE",
+        "e8c743021ce8b1d66e518740be16ec6647589192"
+    ],
     "iShape-Rust/iKeySort": [
         "688424e09b7758d04e62e350160d164c7384f54b",
         "LICENSE",
@@ -107,6 +112,10 @@ def generate(directory):
             else:
                 raise ValueError("Review external package " + name)
     groups = defaultdict(list)
+    # The existing in-tree Earcut port is outside Cargo's package graph.
+    repo = "mapbox/earcut"
+    source, words = extra({"repository": "https://github.com/" + repo}, REFERENCES[repo][0], directory)
+    groups[words].append("Mapbox Earcut (adapted in rust/formo_core/src/earcut.rs) | ISC | " + source)
     for name, checksum in sorted(registry.items()):
         spdx, source, words = notice(cargo, name, checksum, directory)
         groups[words].append(f"{name} | {spdx} | {source}".rstrip(" |"))
