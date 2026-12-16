@@ -624,3 +624,23 @@ python -B benchmarks/reuse/group_menu.py shared --move --events > "$dir/shared.j
 python -B benchmarks/reuse/group_menu.py rows --move --events > "$dir/rows.jsonl"
 python -B benchmarks/reuse/summary.py $out --only index menus optimization
 ```
+
+## 布尔后的有序轮廓恢复
+
+在 `78713030` 和 `64c3a898` 分别使用配套 release 扩展和 Python 源码，Windows x64、Python 3.14.3、`RAYON_NUM_THREADS=1`、`QT_QPA_PLATFORM=offscreen`、`FORMO_AUDIT_RUNS=9`。按原版、迁移版、迁移版、原版顺序各运行一次 `python -B benchmarks/reuse/contours.py`，标准输出分别保存到全新目录的 `contours-1/{prior,walk,replay-walk,replay-prior}.jsonl`。每组保留预热之后 9 个样本。按 `python -B benchmarks/reuse/summary.py <目录> --only contours` 校验 48 项、5 个拒绝案例并生成 `contours.tsv`。主指标为 `dense_768.command`。响应编码与重建为独立的完整样本。
+
+[隔离验证包](../results/reuse/gates/outlinecycles.zip)含 rust-anything 脚手架所需的输入和已复核的算法。新建验证工作区，令 `LAB` 指向该目录，`REPO` 指向项目，`u=$LAB/units/outlinecycles`、`c=$u/rust/outlinecycles-rs`。把 `outlinecycles.py`、`RULES.md` 分别放在 `$u` 和 `$u/rust`，输入和三个辅助脚本放在 `$LAB/units`，将项目根与 `$u` 加入 PYTHONPATH。额外输入可直接用包中的 `outlinecycles-inputs.jsonl`，也可在原版用 `outlinecycles_cases.py` 提取。在新目录依次执行以下命令，record 完成后再将包中的 `src/port.rs` 放入脚手架的同名位置。
+
+```powershell
+rust-anything bridge "$u" outlinecycles.py --end-state scaffold --allocator rusty_alloc
+rust-anything record "$c" --count 350 --messages --inputs "$env:LAB/units/outlinecycles-inputs.jsonl"
+# 在此放入经过复核的 src/port.rs
+rust-anything build "$c"
+rust-anything diff "$c"
+rust-anything gate "$c"
+rust-anything fuzz "$c" --cases 650 --seed 614616
+rust-anything shadow "$c"
+python -B "$env:LAB/units/outlinecycles_shadow_test.py"
+```
+
+原始录制保留在独立验证目录，`recording.sha256` 记录其校验值。包中 `observations.jsonl` 只供复查，省去本机输入路径，不用它替代原始录制。正式扩展另验，将原版的 `formats/fuse.py` 原样放到 `$LAB/units/fuse_78713030.py`，用迁移版运行 `python -B "$env:LAB/units/outlinecycles_direct.py"` 和 `python -B -m pytest tests/test_fuse.py`。

@@ -668,6 +668,48 @@ def matched_replays(path, version, size):
             for key, row in a.items()}
 
 
+def contour_runs(path):
+    reports = {}
+    rejections = None
+    for label in ("prior", "walk"):
+        for prefix in ("", "replay-"):
+            lines = list(jsonl(path / (prefix + label + ".jsonl")))
+            failures = [r for r in lines if "rejected" in r]
+            assert len(lines) == 53 and len(failures) == 5
+            assert {r["rejected"] for r in failures} == {
+                "touch", "identical", "non_manifold", "free_edge", "open_input"}
+            if rejections is not None:
+                assert failures == rejections
+            rejections = failures
+        rows = matched_replays(path, label, 48)
+        reports[label] = {k: dict(r, version="contour-" + label) for k, r in rows.items()}
+    return reports
+
+
+def contours(folder, dest):
+    path = folder / "contours-1"
+    if not path.exists():
+        return
+    runs = contour_runs(path)
+    stages = ("fuse", "rebuild", "command", "wire")
+    table = []
+    for case in sorted({key.split(".")[0] for key in runs["prior"]}):
+        keys = [case + "." + stage for stage in stages]
+        for k in keys:
+            assert runs["prior"][k]["values"] == runs["walk"][k]["values"]
+        regions, shape, command, wire = (runs["walk"][k]["values"] for k in keys)
+        assert len(shape["order"]) == len(regions["order"]) == 64
+        assert command == wire == {k: v for k, v in shape.items() if k != "order"}
+        assert shape["solid"] and shape["closed"]
+        times = [fastest(runs[version][k])[0] for k in keys for version in runs]
+        table.append([case, regions["regions"], shape["faces"], shape["holes"],
+                      *times, regions["order"], shape["order"], shape["geometry_and_attrs"]])
+    assert len(table) == 12
+    cols = " ".join(f"{stage}_{version}_ns" for stage in stages for version in runs)
+    tsv(dest / "contours.tsv", "case regions faces holes " + cols +
+        " ordered_loops ordered_mesh geometry_and_attrs", table)
+
+
 def latest_decision(before, candidate, accepted):
     """Apply AGENTS.md to one primary whole observation pair, before rounding."""
     if before <= 0 or candidate <= 0:
@@ -736,6 +778,7 @@ def optimization(folder, dest):
             "palette-lazy": "accepted_stop",
             "fm-paints-ordered": "accepted",
             "fm-paints-channel": "rejected_stop",
+            "contour-walk": "accepted_stop",
             "preview-reserved": "accepted_stop",
             "records-owned": "accepted",
             "records-snapshot": "accepted_stop",
@@ -923,6 +966,9 @@ def optimization(folder, dest):
                      for name, row in read(path / f"{version}.jsonl").items()} for version in files]
         for old, new in zip(versions, versions[1:]):
             compare(old, new, case)
+    if (path := folder / "contours-1").exists():
+        runs = contour_runs(path)
+        compare(runs["prior"], runs["walk"], "dense_768.command")
     if (path := folder / "group-menu-1").exists():
         for op in ("layer", "many"):
             versions = [
@@ -942,12 +988,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "previews", "records"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "previews", "records", "contours"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, previews, records):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, previews, records, contours):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)
