@@ -21,6 +21,7 @@ pub(super) struct Candidate<'a> {
     pub material: Option<&'a str>,
     pub editable: bool,
     pub origin: Option<Point>,
+    pub rotation_z: u16,
     pub prototype_id: Option<&'a str>,
     pub complete: Option<&'a Object>,
 }
@@ -34,6 +35,7 @@ impl<'a> From<&'a Object> for Candidate<'a> {
             material: o.material.as_deref(),
             editable: o.editable,
             origin: o.translation,
+            rotation_z: o.rotation_z,
             prototype_id: o.prototype_id.as_deref(),
             complete: Some(o),
         }
@@ -396,15 +398,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 return Ok(());
             }
             if let Some(region) = extents {
-                let owned;
-                let object = match item.complete {
-                    Some(object) => object,
-                    None => {
-                        owned = self.by_id(item.id)?;
-                        &owned
-                    }
-                };
-                if !matches_bounds(self.measure(object)?.bounds, region) {
+                if !matches_bounds(self.measure_row(&item)?.bounds, region) {
                     return Ok(());
                 }
             }
@@ -748,12 +742,12 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     fn measure(&self, object: &Object) -> Result<Measurement> {
-        let local = self.local(object.prototype_id.as_ref().unwrap_or(&object.id))?;
-        placed(
-            local,
-            object.translation.unwrap_or_default(),
-            object.rotation_z,
-        )
+        self.measure_row(&object.into())
+    }
+
+    fn measure_row(&self, row: &Candidate<'_>) -> Result<Measurement> {
+        let local = self.local(row.prototype_id.unwrap_or(row.id))?;
+        placed(local, row.origin.unwrap_or_default(), row.rotation_z)
     }
 
     fn page(&mut self, offset: usize, limit: usize) -> Result<()> {

@@ -37,16 +37,11 @@ type Row = (
     Option<String>,
     bool,
     Option<String>,
-    Option<[f64; 3]>,
+    Option<([f64; 3], u16)>,
 );
 
-// The first seven fields use the same ordering as a projected search row.
-// The full record also carries its supported placement's heading.
-type FullRow = (Row, u16);
-
-fn full_object(
-    ((id, name, layer, material, editable, prototype_id, translation), rotation_z): FullRow,
-) -> Object {
+fn full_object((id, name, layer, material, editable, prototype_id, pose): Row) -> Object {
+    let (translation, rotation_z) = pose.map_or((None, 0), |(p, angle)| (Some(p), angle));
     Object {
         id,
         name,
@@ -85,7 +80,8 @@ fn visit_rows(
             material: material.as_deref(),
             editable: *editable,
             prototype_id: prototype.as_deref(),
-            origin: *origin,
+            origin: origin.map(|(p, _)| p),
+            rotation_z: origin.map_or(0, |(_, angle)| angle),
             complete: None,
         })?;
     }
@@ -356,7 +352,7 @@ impl Host for Live<'_> {
                 rotation_z: 0,
             }));
         }
-        let row: Option<FullRow> = self
+        let row: Option<Row> = self
             .scene
             .call_method1("object", (id,))
             .and_then(|v| v.extract())
@@ -365,7 +361,7 @@ impl Host for Live<'_> {
     }
 
     fn objects(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Object>)> {
-        let (total, rows): (usize, Vec<FullRow>) = self
+        let (total, rows): (usize, Vec<Row>) = self
             .scene
             .call_method1("objects", (offset, limit))
             .and_then(|v| v.extract())
@@ -406,8 +402,7 @@ impl Host for Live<'_> {
         super::batch::check_count(count, budget)?;
         // A small scene or a request for most of its rows costs less in
         // the original complete pages than in a projection plus N lookups.
-        // Bounds additionally need each placement's heading and definition.
-        if count <= formo_api::MAX_PAGE || count <= 2 * limit || filter.bounds.is_some() {
+        if count <= formo_api::MAX_PAGE || count <= 2 * limit {
             for start in (0..count).step_by(formo_api::MAX_PAGE) {
                 let (total, page) = self.objects(start, formo_api::MAX_PAGE)?;
                 if total != count || page.len() != (count - start).min(formo_api::MAX_PAGE) {
@@ -426,8 +421,8 @@ impl Host for Live<'_> {
             filter.layer.is_some(),
             filter.material.is_some(),
             filter.editable.is_some(),
-            filter.instances_of.is_some(),
-            filter.origin.is_some(),
+            filter.instances_of.is_some() || filter.bounds.is_some(),
+            filter.origin.is_some() || filter.bounds.is_some(),
         ];
         if let Some(rows) = self.projection.as_ref().and_then(OnceCell::get) {
             if rows.covers(fields) && rows.rows.len() == count {

@@ -421,16 +421,13 @@ class _LiveScene:
                             (g.material or {}).get("mat") if material else None,
                             self._editable(g) if editable else False,
                             self._prototype_id(g) if prototype and pose is not None else None,
-                            pose[0] if origin and pose is not None else None))
+                            pose if origin else None))
         return records
 
     def _row(self, group):
-        translation, degrees = _placement(group) or (None, 0)
-        # Same field order as candidates(), followed by the full heading.
-        fields = (group.uid, group.name, group.layer, (group.material or {}).get("mat"),
-                  self._editable(group), self._prototype_id(group) if translation is not None else None,
-                  translation)
-        return fields, degrees
+        pose = _placement(group)
+        return (group.uid, group.name, group.layer, (group.material or {}).get("mat"),
+                self._editable(group), self._prototype_id(group) if pose is not None else None, pose)
 
     def object(self, uid):
         group = self.index.get(uid)

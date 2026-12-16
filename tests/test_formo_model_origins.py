@@ -353,3 +353,45 @@ def test_column_bounds_example_measures_the_same_object_in_three_queries(tmp_pat
         assert all(g.mesh is mesh for g in doc.scene.groups)
     finally:
         doc.close()
+
+
+def test_repeated_bounds_read_one_projection_and_one_shared_mesh_even_after_turn(document):
+    from core import _native
+    from scripts.workbench_model_api import _LiveScene
+
+    doc = document
+    target = {"ref": "leaf"}
+    created = apply(doc, [
+        {"op": "box", "as": "leaf", "size": [250, 500, 2800], "name": "unit"},
+        {"op": "make_component", "target": target},
+        {"op": "place_instances", "target": target, "grid": GRID},
+    ])
+    ids = created["events"][0]["changes"]["created"]
+
+    class Counted(_LiveScene):
+        projections = measured = full = 0
+
+        def candidates(self, start, end, fields):
+            self.projections += end - start
+            return super().candidates(start, end, fields)
+
+        def local_measurement(self, uid):
+            self.measured += 1
+            return super().local_measurement(uid)
+
+        def _row(self, group):
+            self.full += 1
+            return super()._row(group)
+
+    live = Counted(doc, None)
+    point = [56250, -19500, 7000]
+    check = {"op": "find_objects", "filter": bbox(point, name="unit"), "limit": 1}
+    turned = {"op": "find_objects", "filter": bbox([55500, -19750, 7000]), "limit": 1}
+    body = recipe("preview", [dict(check, **{"as": "one"}), _turn({"ref": "one"}, 90),
+                              check, turned], doc.revision)
+    r = _native.require().model_request(live, json.dumps(body).encode(), True)
+    assert r["ok"], r.get("error")
+    before, after, missing, result = r["results"]
+    assert before["items"][0]["id"] == result["items"][0]["id"] == ids[1139]
+    assert missing["total"] == 0 and after["object"] == result["items"][0]
+    assert live.projections == len(ids) and live.measured == 1 and live.full <= 3
