@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+mod discovery;
+
 use crate::workbench;
 use formo_api::{Action, Failure, Reply, Request, MAX_REQUEST_BYTES};
 use formo_core::model::{self, Access, Document};
@@ -18,6 +20,7 @@ pub struct Session {
     pub plugins: Registry,
     pub entry: Entry,
     pub fresh_run: bool,
+    pub compact: bool,
     pub save: Save,
 }
 
@@ -135,27 +138,6 @@ impl Session {
         )
     }
 
-    pub fn tools(&self) -> Vec<Value> {
-        let mut tools = vec![json!({
-            "name":"formo_model",
-            "description":"Query with version 1 and action query to obtain revision. Validate or preview ordered steps, apply with base set to revision, undo or redo one batch. Lengths in replies are metres.",
-            "inputSchema":formo_api::request_schema(),
-            "outputSchema":formo_api::reply_schema()
-        })];
-        if self.local.is_none() {
-            tools.extend(workbench::tools());
-        } else if matches!(self.save, Save::New(_) | Save::Published) {
-            tools.push(json!({
-                "name":"save_document",
-                "description":"Save the current revision once to the new .fm file configured by the host. Get base from formo_model first. No path argument.",
-                "inputSchema":{"type":"object","properties":{"base":{"type":"string","minLength":1}},
-                    "required":["base"],"additionalProperties":false}
-            }));
-        }
-        tools.extend(self.plugins.tools(self.entry, self.access.write));
-        tools
-    }
-
     /// Stdio JSON-RPC. Notifications never execute tools or emit a reply.
     pub fn rpc(&mut self, bytes: &[u8]) -> Option<Value> {
         let message: Value = match serde_json::from_slice(bytes) {
@@ -189,6 +171,12 @@ impl Session {
                 let Some(name) = params["name"].as_str() else {
                     return Some(rpc_error(id, -32602, "Expected tool name."));
                 };
+                if self.compact && name == discovery::DESCRIBE {
+                    return Some(rpc_response(
+                        id,
+                        service_result(self.describe(&params["arguments"])),
+                    ));
+                }
                 if self.local.is_none() {
                     if let Some(result) = workbench::call(
                         name,

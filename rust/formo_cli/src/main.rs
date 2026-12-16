@@ -22,10 +22,13 @@ formo mcp [--allow-modeling] [--open input.fm] [--allow-save --output new.fm]
 formo mcp --workbench [--allow-modeling] [--allow-save]
   JSON-RPC over stdio, read-only by default. Local save creates one new .fm
   at the specified path. A bound save requests the workbench's current file.
-formo schema                               list typed model commands
+formo schema [--compact | --op step | --command id.name]
+  List typed model commands, or show one complete operation or tool.
+  With --compact, mcp and schema show a short directory. In MCP call
+  formo_describe with op or command for the full definition.
 formo --licenses                           display bundled license notices
 Repeat --plugin path.wasm for up to 16 Rust plugins (8 MiB each, 32 MiB total,
-1 MiB of manifests). Use --command id.name with run or stdio.
+1 MiB of manifests). Use --command id.name with run, stdio or schema.
 A new .step or .stp file requires a final export_step operation.
 A new .png file requires a final render or render_selection operation.
 A .iglib input runs a read-only inspection. To write a new .iglib,
@@ -109,6 +112,8 @@ fn run() -> Result<bool, &'static str> {
     let mut output = None;
     let mut plugins = Vec::new();
     let mut command = None;
+    let mut op = None;
+    let mut compact = false;
     let mut remote = false;
     let mut edit = !rpc;
     let mut allow_save = false;
@@ -121,7 +126,11 @@ fn run() -> Result<bool, &'static str> {
                 open = Some(PathBuf::from(args.next().ok_or("Missing input document.")?))
             }
             "--plugin" => plugins.push(PathBuf::from(args.next().ok_or("Missing plugin file.")?)),
-            "--command" if command.is_none() && matches!(mode.as_str(), "run" | "stdio") => {
+            "--compact" if !compact && (mode == "schema" || rpc) => compact = true,
+            "--op" if op.is_none() && mode == "schema" => {
+                op = Some(args.next().ok_or("Missing operation.")?)
+            }
+            "--command" if command.is_none() && !rpc => {
                 command = Some(args.next().ok_or("Missing command.")?)
             }
             "--output" if output.is_none() && (mode == "run" || rpc) => {
@@ -155,9 +164,18 @@ fn run() -> Result<bool, &'static str> {
     } else {
         Save::Disabled
     };
-    let command = command.as_deref().unwrap_or("formo_model");
+    if mode == "schema"
+        && [compact, op.is_some(), command.is_some()]
+            .into_iter()
+            .filter(|v| *v)
+            .count()
+            > 1
+    {
+        return Err("Choose one of --compact, --op or --command.");
+    }
     let mut session = Session {
         plugins: guest::load(&plugins)?,
+        compact,
         entry: if rpc { Entry::Mcp } else { Entry::Cli },
         fresh_run: mode == "run" && !remote,
         save,
@@ -168,8 +186,21 @@ fn run() -> Result<bool, &'static str> {
         },
         access: if edit { Access::OWNER } else { Access::READ },
     };
+    if mode == "schema" {
+        let selector = op
+            .map(|op| json!({"op":op}))
+            .or_else(|| command.map(|cmd| json!({"command":cmd})));
+        let schema = match selector {
+            Some(selector) => session
+                .describe(&selector)
+                .map_err(|_| "Unknown or unavailable operation or command.")?,
+            None => json!({"tools":session.tools()}),
+        };
+        print_json(&schema)?;
+        return Ok(true);
+    }
+    let command = command.as_deref().unwrap_or("formo_model");
     match mode.as_str() {
-        "schema" => print_json(&json!({"tools":session.tools()}))?,
         "run" => {
             let reader: Box<dyn Read> = match input.as_deref() {
                 Some("-") | None => Box::new(io::stdin()),

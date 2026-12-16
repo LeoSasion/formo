@@ -282,27 +282,50 @@ impl Registry {
     }
 
     pub fn tools(&self, entry: Entry, writable: bool) -> impl Iterator<Item = Value> + '_ {
-        self.commands(entry).map(move |(name, spec)| {
-            let mut actions = vec!["query", "validate", "preview"];
-            if writable && spec.permissions.contains(&Capability::ModelWrite) {
-                actions.push("apply");
+        self.tool_schemas(entry, writable, false)
+    }
+
+    /// Use the entry-filtered registry for both listings and exact lookups.
+    pub fn tool(&self, entry: Entry, writable: bool, name: &str) -> Option<Value> {
+        self.commands(entry)
+            .find(|(id, _)| *id == name)
+            .map(|(_, spec)| Self::definition(name, spec, writable, false))
+    }
+
+    pub fn tool_schemas(
+        &self,
+        entry: Entry,
+        writable: bool,
+        compact: bool,
+    ) -> impl Iterator<Item = Value> + '_ {
+        self.commands(entry)
+            .map(move |(name, spec)| Self::definition(name, spec, writable, compact))
+    }
+
+    fn definition(name: &str, spec: &CommandSpec, writable: bool, compact: bool) -> Value {
+        let mut actions = vec!["query", "validate", "preview"];
+        if writable && spec.permissions.contains(&Capability::ModelWrite) {
+            actions.push("apply");
+        }
+        let mut args = if compact {
+            json!({"type":"object", "description":"Call formo_describe with this command name for the argument schema."})
+        } else {
+            spec.input_schema.clone()
+        };
+        let defs = args.as_object_mut().and_then(|o| o.remove("$defs"));
+        let mut schema = json!({
+            "type": "object", "additionalProperties": false,
+            "required": ["action", "arguments"],
+            "properties": {
+                "action": {"enum":actions},
+                "base": {"type":"string"}, "arguments":args
             }
-            let mut args = spec.input_schema.clone();
-            let defs = args.as_object_mut().and_then(|o| o.remove("$defs"));
-            let mut schema = json!({
-                "type": "object", "additionalProperties": false,
-                "required": ["action", "arguments"],
-                "properties": {
-                    "action": {"enum":actions},
-                    "base": {"type":"string"}, "arguments":args
-                }
-            });
-            if let Some(defs) = defs {
-                schema["$defs"] = defs;
-            }
-            json!({"name":name, "description":spec.description, "inputSchema":schema,
+        });
+        if let Some(defs) = defs {
+            schema["$defs"] = defs;
+        }
+        json!({"name":name, "description":spec.description, "inputSchema":schema,
                    "_meta":{"formo/permissions":spec.permissions,"formo/entries":spec.entries,"formo/abi":ABI_VERSION}})
-        })
     }
 }
 
