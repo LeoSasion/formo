@@ -17,7 +17,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- --licenses
 ```
 
-`formo run` 也接受标准输入。单次 `run` 在自己的空文档或 `--open` 私有副本中可以省略 `apply` 的 `base`。返回结果始终包括 `document_id`、`revision` 和 `ok`。以进程退出码识别执行失败，读取结构化错误定位命令。输出路径错误走标准错误。原生文件导出支持新建的无附件 `.fm`、`.igz` 及单实体 `.step`、`.stp`。
+`formo run` 也接受标准输入。单次 `run` 在自己的空文档或 `--open` 私有副本中可以省略 `apply` 的 `base`。返回结果始终包括 `document_id`、`revision` 和 `ok`。以进程退出码识别执行失败，读取结构化错误定位命令。输出路径错误走标准错误。原生文件导出支持新建的无附件 `.fm`、`.igz`、单实体 `.step`、`.stp` 以及[几何预览 `.png`](#多构件预览)。
 
 ### 用原生 Rust 打开工作台文件
 
@@ -156,7 +156,21 @@ formo run examples/model/raise-slab.json --open profile.fm --output slab.fm
 | `section` | 单实体内部世界高度 `z` 的截面积、周长和环数。避开端面，按实际分段面计算 |
 | `clearance` | 以 `a`、`b` 选两个对象。返回间距和接触估计。薄重叠可能归入 `contact_or_thin_overlap`，回复给出尺度相关阈值。精确干涉审查还需实体布尔 |
 | `render` | 按需渲染单个对象的 CPU 四视图 PNG，`size` 取 128 至 512，默认 256，每批一幅。仅显示形状。MCP 通过独立图像块返回，结构化字段中的图片字符串置空 |
+| `render_selection` | [将选中的构件画在一张图上](#多构件预览)。按 ID、批内引用或精确筛选传入 `targets`，支持 1 至 64 件，返回有序 `ids`、`view`、`size` 和 `png_base64` |
 | `export_step` | 每批一个单实体，返回 AP214 文本、表示方式、面数和体积。文件以 mm 计量，最大 2 MiB。只交付几何，不携带材质库、图层、历史或 IFC 属性。MCP 不接受服务端文件路径 |
+
+### 多构件预览
+
+把[共享柱](../examples/model/shared-columns.json)保存为新文档，再用[预览配方](../examples/model/preview-selection.json)查出柱 A 所属的全部摆放。命令行的 `--output` 只创建新文件。输出 PNG 时最后一步须为 `render_selection` 或 `render`，支持将建模和预览放在同一份 `action: preview` 配方里。完整 JSON 仍写入标准输出。
+
+```sh
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/preview-selection.json --open columns.fm --output columns.png
+```
+
+- `targets` 复用 [`edit_objects` 的选择规则](#编辑一组构件)。显式列表按输入顺序，筛选按文档顺序且必须给出准确的 `expected`。支持批内刚建立的引用和即将提交的位置、旋转与镜像。若选择依据会变，提交时带上预览所依据的文档 `base`。
+- `view` 可取 `quad`（默认四视图）、`front`、`back`、`left`、`right`、`top`、`iso`。图像为正方形，边长 128 至 512 像素，默认 256。调用 Sculta 的 CPU 几何预览，保留相对位置，不反映视口材质或光照。只组装选中对象的临时投影，不焊接或改写原网格。
+- 显式读取可包含锁定对象。无面、含孤边、不支持的几何、引用重复和数量不符都会使整批失败。两种渲染共用每批一幅图及[分析预算](#精度和预算)。MCP 用独立 PNG 图像块，结构化结果中的图像字符串为空，桌面配方窗口直接显示图片。
+- [跨入口测试](../tests/test_formo_model_preview.py)核对真实工作台文件、只读 WASM、预览不写入、图像字节和文件保护。
 
 ### 随文档保存插件数据
 

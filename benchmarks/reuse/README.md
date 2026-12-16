@@ -588,3 +588,23 @@ python -B benchmarks/reuse/summary.py $out --only index menus optimization
 ```
 
 `array.paint` 给 1,000 个顶层实例逆序上色，请求故意重复第一个 ID。每次核对成员、坐标变换、独立材质字典、活动层和共享面，再撤销、重做和再次撤销。两版统一事务还须按顺序返回四个事件。
+
+## 多构件预览
+
+[`previews.py`](previews.py) 逐次比较 ID 顺序、视角、尺寸和完整 PNG 的摘要。使用 `be518fce` 的 `first` 和 `8c7f5d9d` 的 `reserved`，分别编译并配置同版 release 扩展、CLI、建模及检查插件。两个 MCP 会话都额外执行检查插件。脚本结束会将创建的对象撤销，检查期间版本保持不变。
+
+```powershell
+$dir = "$out/previews-1"
+New-Item -ItemType Directory -Force $dir | Out-Null
+$env:FORMO_AUDIT_RUNS = '9'
+$env:RAYON_NUM_THREADS = '1'
+$env:FORMO_CLI = 'rust/target/release/formo.exe'
+$env:FORMO_WALL_WASM = 'rust/target/wasm32-unknown-unknown/release/formo_wall.wasm'
+$env:FORMO_INSPECTOR_WASM = 'rust/target/wasm32-unknown-unknown/release/formo_inspector.wasm'
+$label = 'first'
+python -B benchmarks/reuse/previews.py > "$dir/$label.jsonl"
+# 两版文件齐备后
+python -B benchmarks/reuse/summary.py $out --only index previews optimization
+```
+
+每组创建一根 48 段柱与 8 × 8 阵列，图像均为 256 像素。主指标 `live.iso` 是工作台按共享定义和原点范围选取 64 根柱并返回轴测 PNG 的完整调用。显式两件的四视图、64 件顶视图和预期数量少一件的拒绝路径分开记录。运行时要使用绝对路径或确保工作目录为仓库根目录。
