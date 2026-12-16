@@ -2600,14 +2600,14 @@ class Document(GroupEditMixin):
             if not isinstance(group, Group):
                 raise ValueError("Choose a group to rename.")
             name = document_name(args.get("name"))
-            if not workbench_model_api.edit_groups(self, [group], names=[name]):
+            if not workbench_model_api.edit_selected_groups(self, [group], names=[name]):
                 self._execute(RenameGroupCommand(group, name))
         else:
             targets, groups = self._targets(args)
             layer = self.scene.layer(args.get("layer"))
             if layer is None:
                 raise ValueError("Choose a layer to assign.")
-            if len(groups) == len(targets) and workbench_model_api.edit_groups(self, groups, layer=layer):
+            if len(groups) == len(targets) and workbench_model_api.edit_selected_groups(self, groups, layer=layer):
                 return
             self._execute(AssignLayerCommand(targets, layer.name))
 
@@ -2672,7 +2672,7 @@ class Document(GroupEditMixin):
             if new_name != group.name:
                 changed.append(group)
                 labels.append(new_name)
-        if changed and not workbench_model_api.edit_groups(self, changed, names=labels, index=groups):
+        if changed and not workbench_model_api.edit_selected_groups(self, changed, names=labels, index=groups):
             self._execute(CompoundCommand([RenameGroupCommand(group, name)
                                            for group, name in zip(changed, labels, strict=True)]))
 

@@ -48,12 +48,18 @@ impl<H: Host> Batch<'_, H> {
                 }
                 self.measure(&after)?;
             }
+            // Single-object calls always start at zero. In an edit_objects
+            // step, the resource is identical for every target and its
+            // registry cannot change until the next step. Keep the first
+            // lookup after checking the first object, preserving error order.
             ObjectEdit::AssignLayer { layer } => {
-                self.writable_layer(layer)?;
+                if index == 0 {
+                    self.writable_layer(layer)?;
+                }
                 after.layer = layer_label(layer);
             }
             ObjectEdit::Paint { material } => {
-                if self.material(material)?.is_none() {
+                if index == 0 && self.material(material)?.is_none() {
                     return fail("missing_material", "Use an existing document material.");
                 }
                 after.material = Some(material.clone());

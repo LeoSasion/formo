@@ -172,3 +172,63 @@ def test_group_menu_does_not_change_hidden_names_or_existing_model_fields_by_acc
     assert first.hidden and first.uid == a.uid and last.name == label
     assert second.uid == b.uid and second.layer == "Plan" and second.ifc == b.ifc
     assert second.children[0].name == "Nested" and second.children[0].layer == "Plan"
+
+
+@pytest.mark.parametrize("op", ["object_rename", "object_batch_rename", "object_layer"])
+@pytest.mark.parametrize("lock", ["object", "layer", "owner"])
+def test_locked_group_in_a_menu_selection_rejects_every_write(document, op, lock):
+    doc = document
+    made = apply(doc, create())
+    a, b, c = doc.scene.groups
+    if lock == "object":
+        c.locked = True
+    elif lock == "layer":
+        doc.scene.layers.append(layers.Layer("Private", locked=True))
+        c.layer = "Private"
+    else:
+        c.owner = Group()
+        c.owner.locked = True
+    state = doc.history.state
+    original = [(g.name, g.layer) for g in (a, b, c)]
+    data = {"object_rename": {"id": c.uid, "name": "East"},
+            "object_batch_rename": {"names": {b.uid: "West", c.uid: "East"}},
+            "object_layer": {"ids": [a.uid, b.uid, c.uid], "layer": "Plan"}}[op]
+    with pytest.raises(ValueError, match="Choose"):
+        doc.command({"op": op, **data})
+    assert [(g.name, g.layer) for g in (a, b, c)] == original
+    assert doc.history.state == state and made["revision"] == doc.revision
+    assert not poll(doc, doc.revision)["results"][0]["items"]
+
+
+def test_shared_resource_is_resolved_once_per_step_after_checking_source_access(document, monkeypatch):
+    from scripts.workbench_model_api import _LiveScene
+
+    doc = document
+    made = apply(doc, [*create(), {"op": "define_material", "name": "Red", "rgb": [255, 0, 0]}])
+    targets = [{"id": key} for key in made["events"][0]["changes"]["created"]]
+    calls = []
+    original_layer, original_material = _LiveScene.layer, _LiveScene.material
+
+    def layer(view, name):
+        calls.append(("layer", name))
+        return original_layer(view, name)
+
+    def material(view, name):
+        calls.append(("material", name))
+        return original_material(view, name)
+
+    monkeypatch.setattr(_LiveScene, "layer", layer)
+    monkeypatch.setattr(_LiveScene, "material", material)
+    new_layer = {"op": "edit_objects", "targets": targets,
+                 "edit": {"op": "assign_layer", "layer": "Plan"}}
+    paint = {"op": "edit_objects", "targets": targets, "edit": {"op": "paint", "material": "Red"}}
+    doc.scene.groups[0].locked = True
+    err = apply(doc, [new_layer, paint])["error"]
+    assert (err["code"], err["step"], err["item"]) == ("locked", 0, 0) and not calls
+    doc.scene.groups[0].locked = False
+    assert apply(doc, [new_layer, paint, new_layer])["ok"]
+    assert calls == [("layer", "Plan"), ("material", "Red"), ("layer", "Plan")]
+    assert all(g.layer == "Plan" and g.material["mat"] == "Red" for g in doc.scene.groups)
+    doc.scene.layer("Plan").locked = True
+    assert apply(doc, [paint])["error"]["code"] == "locked"
+    assert len(calls) == 3

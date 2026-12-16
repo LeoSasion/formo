@@ -425,8 +425,9 @@ class _LiveScene:
     def object(self, uid):
         group = self.index.get(uid)
         if group is not None and self.attribute is not None:
-            # A menu attribute edit cannot depend on placement or paint.
-            return (uid, group.name, group.layer, None, self._editable(group), None, None), 0
+            # Only the menu selection that passed the host's permission
+            # checks is in this view. Other IDs cannot be resolved.
+            return (uid, group.name, group.layer, None, True, None, None), 0
         return self._row(group) if group is not None else None
 
     def objects(self, offset, limit):
@@ -619,8 +620,8 @@ def replay(doc, redo):
     _native.require().model_replay(_LiveScene(doc, None, menu=True), redo)
 
 
-def edit_groups(doc, groups, *, layer=None, names=None, index=None):
-    """Keep the broader menu for nested, hidden or ambiguously identified groups."""
+def edit_selected_groups(doc, groups, *, layer=None, names=None, index=None):
+    """Publish the groups authorized by _targets, _entity or _rename_selection only."""
     scene = doc.scene
     if scene.edit_group is not None:
         return False
@@ -632,16 +633,16 @@ def edit_groups(doc, groups, *, layer=None, names=None, index=None):
         index = {g.uid: g for g in scene.groups}
     if len(index) != len(scene.groups):
         return False
-    ids = []
+    selected = {}
     for group in groups:
         if (group.hidden or not group.uid.isprintable() or not group.name.isprintable()
                 or (group.layer is not None and not group.layer.isprintable())):
             return False
-        ids.append(group.uid)
+        selected[group.uid] = group
     view = _LiveScene(doc, None, menu=True)
-    view._index = index
+    view._index = selected
     view.attribute = "name" if names is not None else "layer"
-    return view.menu_edit(_native.require().model_edit_groups, ids,
+    return view.menu_edit(_native.require().model_edit_groups, list(selected),
                           layer.name if layer is not None else None, names)
 
 
