@@ -813,3 +813,9 @@ python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only mixed_file
 分别构建 `ed2e4df3`（group）、`5a460ec4`（mesh）、`75450d8c`（keys）的 release CLI、示例插件和扩展。沿用[按层读取](#按层读取嵌套摆放)的环境变量与同一对输入文件，运行本版 `python -B benchmarks/reuse/assemblies.py`，输出到 `assembly-move-1/<版本>.jsonl`。用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only assembly_moves optimization` 核对。
 
 在工作台按真实矩阵逐顶点求六根柱和五千根柱的范围，记录父组及末件姿态。每条计时是热会话送入到收到完整回包。计时外检查预览、每次撤销、末次重做、原始文件、更新列表和点边面数。失败配方在有效平移后把整个组移到单精度无法保留现有细节的位置，检查报错步号、未发布事件、未改变的版本和仍可用的重做历史。主场景是工作台同进程整栋绕 X 轴转 90°，其余通路按同条件记录。
+
+## 创建嵌套组
+
+按 `1dbdbd48`（tree）、`c705cc44`（series）、`355b2030`（borrowed）分别编译原生 CLI、工作台扩展、示例 wall 和 levels 插件，均使用 release。设置对应的 `FORMO_CLI`、`FORMO_WALL_WASM`、`FORMO_LEVELS_WASM`、`PYTHONPATH`（扩展及仓库根）、`RAYON_NUM_THREADS=1`、`QT_QPA_PLATFORM=offscreen` 与 `FORMO_AUDIT_RUNS=9`。运行 `python -B benchmarks/reuse/create_assembly.py` 输出至 `assembly-create-1/<版本>.jsonl`，用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only assembly_create optimization` 复核。
+
+先从空白文档创建 0.5 × 0.5 × 3 米的共享柱。计时包含新建整栋、量测、读取楼层首屏和返回结果。两层每层三根，或 50 层每层 10 × 10 根，层高 3.5 米。主指标为工作台同进程的 5,000 根柱。按版本在同一机器顺序执行。每组预热一次，计时之外核对每层世界坐标、末层每件的局部及世界摆放、重做 ID、历史与提交事件。失败批次在建完整栋后尝试改变已共用的定义，核对冲突后仍能重做。只对每轮新分配的对象编号做一致替换，然后比较摘要。

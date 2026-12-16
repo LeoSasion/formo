@@ -219,6 +219,29 @@ $plan | ConvertTo-Json -Depth 8 -Compress | & $cli @flags --output levels.fm
 
 预览不落盘。提交事件包含两个新 ID 和一个 `document_data` 名称。只读命令 `formo.levels.read` 将表返回给调用者，源楼板和两层摆放共享同一份网格。没有记录时返回空值。多插件加载时再增加一个 `--plugin $levels`。
 
+### 按标高生成整栋
+
+`formo.levels.assembly` 接收组件 `source_id`、楼栋 `name`、可选的世界原点 `origin_mm`、1 至 128 个标高递增的 `levels` 和一份重复使用的 `grid`。标高相对楼栋，阵列原点相对楼层，输入长度均为毫米。插件请求模型读写权限，生成 [`place_assembly`](formo-api.md#从组件创建嵌套组)、`measure` 和 `list_children` 三步。返回根、整栋量测和前 50 层，原楼层表保持原样。
+
+沿用上例中的源楼板和插件，一层三块楼板，两层共六块，另保留顶层源件。
+
+```powershell
+$building = @{
+    action = 'apply'
+    arguments = @{
+        name = '乙座'
+        source_id = $seed.events[0].changes.created[0]
+        levels = $plan.arguments.levels
+        grid = @{
+            counts = @(3, 1, 1)
+            spacing = @(6000, 0, 0)
+        }
+    }
+}
+$building | ConvertTo-Json -Depth 10 -Compress |
+    & $cli run --open level-source.fm --plugin $levels --command formo.levels.assembly --output building-levels.fm
+```
+
 ### 绘制楼层轴线
 
 `formo.levels.grid_lines` 接受以毫米表示的 `x_mm` 和 `y_mm`。每个方向给出 2 至 512 个严格递增的局部轴线位置。可选 `name` 和 `origin_mm`。插件只需模型读写权限，将整组轴线交给 [`linework`](formo-api.md#自由边与三维折线) 后量测。四个角共用端点，中间交叉处不拆线。返回一个可编辑组和一次量测，整个轴网可单步撤销。示例有 7 条边、10 个顶点。预览时将 `action` 改成 `preview` 并省略输出路径。

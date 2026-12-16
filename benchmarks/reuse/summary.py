@@ -832,6 +832,16 @@ def assembly_moves(folder, dest):
     print("Assembly movement and nested measurements verified")
 
 
+ASSEMBLY_CREATE_VERSIONS = ("tree", "series", "borrowed")
+
+
+def assembly_create(folder, dest):
+    check_edits(folder / "assembly-create-1", dest / "assembly-create.tsv", ASSEMBLY_CREATE_VERSIONS,
+                {"small": 6, "create": 5000, "abort": 0},
+                ("small", "create"), "count")
+    print("Construction of nested assemblies verified")
+
+
 DATA_VERSIONS = ("json", "owned", "snapshot")
 
 
@@ -1111,6 +1121,8 @@ def optimization(folder, dest):
             "nested-packed": "accepted_stop",
             "assembly-mesh": "accepted",
             "assembly-keys": "accepted_stop",
+            "build-series": "accepted",
+            "build-borrowed": "accepted_stop",
             "records-owned": "accepted",
             "records-snapshot": "accepted_stop",
             "menu-layer-resources": "accepted",
@@ -1317,6 +1329,7 @@ def optimization(folder, dest):
         ("object-state-1", "object-flags-", OBJECT_FLAGS_VERSIONS, "live.lock"),
         ("hierarchy-1", "nested-", HIERARCHY_VERSIONS, "live.level"),
         ("assembly-move-1", "assembly-", ASSEMBLY_MOVES_VERSIONS, "live.turn"),
+        ("assembly-create-1", "build-", ASSEMBLY_CREATE_VERSIONS, "live.create"),
         ("document-data-1", "records-", DATA_VERSIONS, "live.large"),
     ]:
         if not (path := folder / sub).exists():
@@ -1347,12 +1360,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "mixed_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "native_save", "heights", "snaps", "takeoff", "totals", "definitions", "object_flags", "hierarchy", "assembly_moves", "contours"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "mixed_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "native_save", "heights", "snaps", "takeoff", "totals", "definitions", "object_flags", "hierarchy", "assembly_moves", "assembly_create", "contours"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, mixed_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, native_save, heights, snaps, takeoff, totals, definitions, object_flags, hierarchy, assembly_moves, contours):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, mixed_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, native_save, heights, snaps, takeoff, totals, definitions, object_flags, hierarchy, assembly_moves, assembly_create, contours):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)
