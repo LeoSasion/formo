@@ -195,3 +195,31 @@ def test_spacing_is_never_shared_across_orientations_definitions_or_queries(docu
     assert [[q["gap_m"] for q in row["items"]] for row in rows] == [
         [.5, .5, 1.5], [.5, 1.5, 1.5], [1., 1.5, 1.5]]
     assert not document.scene.groups and not dry["events"]
+
+
+@pytest.mark.parametrize("columns", [6, 128])
+def test_current_pose_after_filtering_across_an_uncommitted_split(document, columns):
+    # A small workbench scene returns complete records, a large scene streams
+    # selected columns only. Both must honor the same uncommitted edits.
+    start = [box("seed", [-3000, 0, 0]), {"op": "make_component", "target": ref("seed")},
+             {"op": "place_instances", "target": ref("seed"),
+              "grid": {"counts": [columns, 1, 1], "spacing": [2000, 0, 0]}}]
+    ids = apply(document, start)["events"][0]["changes"]["created"]
+    targets = {"filter": {"origin": {"min": [0, 0, 0], "max": [5100, 0, 0]}}, "expected": 3}
+    placed = [{"id": uid} for uid in ids[1:4]]
+    moved = [{"op": "make_unique", "target": {"id": ids[0]}},
+             {"op": "translate", "target": placed[1], "delta": [1000, 0, 0]}]
+    check = scan(targets, 1500)
+    assert apply(document, [check], action="query", access=False)["results"][0]["total"] == 2
+    dry = apply(document, moved + [check, scan(placed, 1500)], action="preview", access=False)
+    assert dry["ok"], dry.get("error")
+    filtered, explicit = dry["results"][-2:]
+    assert filtered == explicit and filtered["ids"] == ids[1:4] and filtered["total"] == 1
+    hit, = filtered["items"]
+    assert (hit["a"], hit["b"], hit["gap_m"]) == (ids[2], ids[3], 0.)
+    assert apply(document, [check], action="query", access=False)["results"][0]["total"] == 2
+    published = apply(document, moved + [check])
+    assert published["results"][-1] == filtered
+    assert apply(document, [], action="undo")["ok"]
+    assert apply(document, [], action="redo")["ok"]
+    assert apply(document, [check], action="query", access=False)["results"] == [filtered]

@@ -95,22 +95,24 @@ impl<H: Host> Batch<'_, H> {
 
     /// Resolve one ordered selection against the current recipe, including
     /// newly created aliases and staged edits. Callers bound the count first.
-    fn target_ids<const MAX: usize, const MIN: usize>(
+    fn selected<T, const MAX: usize, const MIN: usize>(
         &mut self,
         targets: SelectionTargets<MAX, MIN>,
-    ) -> Result<Vec<String>> {
+        mut collect: impl FnMut(String, Option<&Object>) -> T,
+    ) -> Result<Vec<T>> {
         let count = targets.requested_count();
-        let mut ids = Vec::with_capacity(count);
+        let mut rows = Vec::with_capacity(count);
         match targets {
             SelectionTargets::Items(items) => {
                 for (index, target) in items.into_iter().enumerate() {
-                    ids.push(self.id(target).map_err(|bad| at(index, bad))?);
+                    let id = self.id(target).map_err(|bad| at(index, bad))?;
+                    rows.push(collect(id, None));
                 }
             }
             SelectionTargets::Matching { filter, expected } => {
                 let total = self.matching(&filter, 0, |_, row, i| {
                     if i < expected {
-                        ids.push(row.id.to_owned());
+                        rows.push(collect(row.id.to_owned(), row.complete));
                     }
                     Ok(())
                 })?;
@@ -126,7 +128,7 @@ impl<H: Host> Batch<'_, H> {
         }
 
         self.index_batch(count);
-        Ok(ids)
+        Ok(rows)
     }
 
     pub(super) fn render_selection(
@@ -169,14 +171,20 @@ impl<H: Host> Batch<'_, H> {
         targets: SelectionTargets<{ formo_api::MAX_ANALYSES }, MIN>,
         duplicate: &str,
     ) -> Result<Vec<analysis::Located>> {
-        let ids = self.target_ids(targets)?;
-        let mut seen = HashSet::with_capacity(ids.len());
-        let mut parts = Vec::with_capacity(ids.len());
-        for (index, id) in ids.iter().enumerate() {
+        // Small live scenes and native documents already supplied the
+        // complete object during matching. Retain only those bounded rows.
+        // A projected row or a changed definition still needs by_id.
+        let mut rows = self.selected(targets, |id, object| (id, object.cloned()))?;
+        let mut seen = HashSet::with_capacity(rows.len());
+        let mut parts = Vec::with_capacity(rows.len());
+        for (index, (id, record)) in rows.iter_mut().enumerate() {
             if !seen.insert(id.as_str()) {
                 return Err(at(index, Failure::new("duplicate_target", duplicate)));
             }
-            let object = self.by_id(id).map_err(|bad| at(index, bad))?;
+            let object = match record.take() {
+                Some(item) => self.effective_object(item),
+                None => self.by_id(id).map_err(|bad| at(index, bad))?,
+            };
             parts.push(self.locate_object(object).map_err(|bad| at(index, bad))?);
         }
         Ok(parts)
@@ -199,7 +207,7 @@ impl<H: Host> Batch<'_, H> {
             return fail("names", "Supply one name per selected object.");
         }
 
-        let ids = self.target_ids(targets)?;
+        let ids = self.selected(targets, |id, _| id)?;
         let mut seen = HashSet::with_capacity(count);
         for (index, id) in ids.iter().enumerate() {
             if !seen.insert(id.as_str()) {
