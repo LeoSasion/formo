@@ -24,7 +24,7 @@ pub(super) fn swap(records: &mut Records, patch: &mut Pending) {
     }
 }
 
-fn key(plugin: &str) -> Result<String> {
+pub(super) fn key(plugin: &str) -> Result<String> {
     if !valid_plugin_name(plugin) {
         return fail(
             "plugin_id",
@@ -67,7 +67,13 @@ fn size(value: &Value) -> Result<usize> {
 pub(super) fn supported(records: &Records) -> bool {
     records.len() <= MAX_DOCUMENT_DATA_PLUGINS
         && records.iter().all(|(key, value)| {
-            key.strip_prefix(PREFIX).is_some_and(valid_plugin_name) && size(value).is_ok()
+            size(value).is_ok()
+                && key.strip_prefix(PREFIX).is_some_and(|name| {
+                    match name.strip_suffix(super::resources::SUFFIX) {
+                        Some(owner) => super::resources::supported(owner, value),
+                        None => valid_plugin_name(name),
+                    }
+                })
         })
 }
 
@@ -77,9 +83,18 @@ pub(super) fn supported(records: &Records) -> bool {
 pub(super) struct Budget {
     bytes: usize,
     slots: Option<usize>,
+    archive_bytes: usize,
 }
 
 impl Budget {
+    pub(super) fn archive(&mut self, bytes: usize) -> Result<()> {
+        self.archive_bytes += bytes;
+        if self.archive_bytes > MAX_REQUEST_BYTES {
+            return fail("limit", "Limit expanded bundles to 1 MiB per recipe.");
+        }
+        Ok(())
+    }
+
     fn charge(&mut self, value: &Value) -> Result<usize> {
         let bytes = size(value)?;
         self.bytes += bytes;
@@ -94,14 +109,24 @@ impl Budget {
 
     pub fn get(&mut self, host: &impl Host, patch: &Pending, plugin: String) -> Result<Outcome> {
         let key = key(&plugin)?;
-        let value = match patch.get(&key) {
+        let value = self.read(host, patch, &key)?;
+        Ok(Outcome::DocumentData { plugin, value })
+    }
+
+    pub(super) fn read(
+        &mut self,
+        host: &impl Host,
+        patch: &Pending,
+        key: &str,
+    ) -> Result<Option<Value>> {
+        let value = match patch.get(key) {
             Some(staged) => staged.clone(),
-            None => host.document_data(&key)?,
+            None => host.document_data(key)?,
         };
         if let Some(v) = &value {
             self.charge(v)?;
         }
-        Ok(Outcome::DocumentData { plugin, value })
+        Ok(value)
     }
 
     pub fn put(
@@ -112,26 +137,42 @@ impl Budget {
         value: Value,
     ) -> Result<Outcome> {
         let key = key(&plugin)?;
+        let present = if patch.contains_key(&key) {
+            true
+        } else if let Some(previous) = host.document_data(&key)? {
+            // Never silently replace a corrupt or unsupported record.
+            size(&previous)?;
+            true
+        } else {
+            false
+        };
+        let bytes = self.stage(host, patch, key, present, value)?;
+        Ok(Outcome::DataStored { plugin, bytes })
+    }
+
+    pub(super) fn stage(
+        &mut self,
+        host: &impl Host,
+        patch: &mut Pending,
+        key: String,
+        present: bool,
+        value: Value,
+    ) -> Result<usize> {
         let bytes = self.charge(&value)?;
-        if !patch.contains_key(&key) {
-            if let Some(previous) = host.document_data(&key)? {
-                // Never silently replace a corrupt or unsupported record.
-                size(&previous)?;
-            } else {
-                let count = match self.slots {
-                    Some(n) => n,
-                    None => host.document_data_count()?,
-                };
-                if count >= MAX_DOCUMENT_DATA_PLUGINS {
-                    return fail(
-                        "limit",
-                        "A document can store at most 32 public plugin records.",
-                    );
-                }
-                self.slots = Some(count + 1);
+        if !present {
+            let count = match self.slots {
+                Some(n) => n,
+                None => host.document_data_count()?,
+            };
+            if count >= MAX_DOCUMENT_DATA_PLUGINS {
+                return fail(
+                    "limit",
+                    "A document can store at most 32 public plugin records.",
+                );
             }
+            self.slots = Some(count + 1);
         }
         patch.insert(key, Some(value));
-        Ok(Outcome::DataStored { plugin, bytes })
+        Ok(bytes)
     }
 }

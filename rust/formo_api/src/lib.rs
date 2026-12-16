@@ -5,6 +5,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+mod resources;
+pub use resources::*;
+
 pub const VERSION: u32 = 1;
 pub const MAX_STEPS: usize = 256;
 /// New groups across all steps of one transaction, including compact placements.
@@ -547,6 +550,47 @@ pub enum Step {
         #[schemars(range(min = 1, max = 100))]
         limit: usize,
     },
+    /// Inspect a portable version 1 .iglib supplied as bytes, without installation.
+    InspectResourceBundle {
+        data_base64: String,
+    },
+    /// Install opaque resources into one plugin library in the model transaction.
+    PutResources {
+        plugin: String,
+        #[schemars(length(min = 1, max = 128))]
+        items: Vec<Resource>,
+        #[serde(default)]
+        conflict: ResourceConflict,
+    },
+    /// Import an .iglib whose entries belong to this plugin.
+    ImportResourceBundle {
+        plugin: String,
+        data_base64: String,
+        #[serde(default)]
+        conflict: ResourceConflict,
+    },
+    /// Select a page of metadata in insertion order. Omit the local type filter for all.
+    ListResources {
+        plugin: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        type_key: Option<String>,
+        #[serde(default)]
+        offset: usize,
+        #[serde(default = "page_size")]
+        #[schemars(range(min = 1, max = 100))]
+        limit: usize,
+    },
+    /// Read one payload by key and optional exact version.
+    GetResource {
+        plugin: String,
+        #[serde(rename = "ref")]
+        reference: ResourceRef,
+    },
+    /// Export a root and its dependency closure, without writing to the filesystem.
+    ExportResourceBundle {
+        plugin: String,
+        root: ResourceRef,
+    },
     /// Read the named public plugin record. A missing record returns null.
     GetDocumentData {
         plugin: String,
@@ -577,7 +621,13 @@ impl Step {
     /// Plugins can name only their own document record.
     pub fn data_owner(&self) -> Option<&str> {
         match self {
-            Self::GetDocumentData { plugin } | Self::SetDocumentData { plugin, .. } => Some(plugin),
+            Self::GetDocumentData { plugin }
+            | Self::SetDocumentData { plugin, .. }
+            | Self::PutResources { plugin, .. }
+            | Self::ImportResourceBundle { plugin, .. }
+            | Self::ListResources { plugin, .. }
+            | Self::GetResource { plugin, .. }
+            | Self::ExportResourceBundle { plugin, .. } => Some(plugin),
             _ => None,
         }
     }
@@ -592,6 +642,8 @@ impl Step {
                 | Self::SetLayerState { .. }
                 | Self::ActivateLayer { .. }
                 | Self::SetDocumentData { .. }
+                | Self::PutResources { .. }
+                | Self::ImportResourceBundle { .. }
         )
     }
 
@@ -600,6 +652,10 @@ impl Step {
             self,
             Self::Get { .. }
                 | Self::GetDocumentData { .. }
+                | Self::InspectResourceBundle { .. }
+                | Self::GetResource { .. }
+                | Self::ListResources { .. }
+                | Self::ExportResourceBundle { .. }
                 | Self::List { .. }
                 | Self::FindObjects { .. }
                 | Self::ChangesSince { .. }
@@ -814,6 +870,29 @@ pub enum Outcome {
         total: usize,
         items: Vec<Object>,
     },
+    ResourceBundleInfo {
+        root: ResourceRef,
+        items: Vec<ResourceInfo>,
+        /// Dependencies declared by the entries but not included in the archive.
+        external: Vec<ResourceDependency>,
+    },
+    ResourcesStored {
+        plugin: String,
+        imported: Vec<ResourceRef>,
+        skipped: Vec<ResourceRef>,
+    },
+    Resources {
+        total: usize,
+        items: Vec<ResourceInfo>,
+    },
+    Resource {
+        item: Resource,
+    },
+    ResourceBundle {
+        root: ResourceRef,
+        entries: usize,
+        data_base64: String,
+    },
     DocumentData {
         plugin: String,
         value: Option<serde_json::Value>,
@@ -962,6 +1041,9 @@ pub struct Changes {
     /// Invalidate these records. Events never carry their contents.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub document_data: Vec<String>,
+    /// The named libraries changed. Do not publish payloads in events.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resource_libraries: Vec<String>,
 }
 
 impl Changes {
@@ -976,6 +1058,7 @@ impl Changes {
             layers_added: self.layers_removed.clone(),
             layers_updated: self.layers_updated.clone(),
             document_data: self.document_data.clone(),
+            resource_libraries: self.resource_libraries.clone(),
             layers_removed: self.layers_added.clone(),
             active_layer: self.active_layer.as_ref().map(|c| ActiveLayerChange {
                 before: c.after.clone(),

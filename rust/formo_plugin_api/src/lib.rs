@@ -4,8 +4,9 @@
 pub use formo_api::{
     event_page_size, page_size, render_size, BoundsFilter, BoundsRelation, ClearanceTargets,
     EditTargets, Event, FaceFilter, Failure, MirrorAxis, ObjectEdit, ObjectFilter, OriginFilter,
-    PlacementGrid, PreviewTargets, PreviewView, Step, StepRepresentation, Target, Unit,
-    MAX_CREATED, MAX_OBJECT_EDITS, MAX_STEPS,
+    PlacementGrid, PreviewTargets, PreviewView, Resource, ResourceConflict, ResourceDependency,
+    ResourceInfo, ResourceRef, Step, StepRepresentation, Target, Unit, MAX_BUNDLE_BYTES,
+    MAX_CREATED, MAX_OBJECT_EDITS, MAX_RESOURCES, MAX_STEPS,
 };
 use schemars::JsonSchema;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};

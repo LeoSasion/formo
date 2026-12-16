@@ -988,6 +988,10 @@ impl<'a, H: Host> Batch<'a, H> {
         Ok(Outcome::Object { object })
     }
 
+    fn library(&mut self, plugin: String) -> Result<super::resources::Library> {
+        super::resources::Library::load(self.host, &self.patch.plugin_data, &mut self.data, plugin)
+    }
+
     pub fn step(&mut self, step: Step) -> Result<Outcome> {
         let scale = self.scale;
         match step {
@@ -1292,6 +1296,49 @@ impl<'a, H: Host> Batch<'a, H> {
                     item.editable &= self.can_edit_layer(item.layer.as_deref());
                 }
                 Ok(Outcome::Objects { total, items })
+            }
+            Step::InspectResourceBundle { data_base64 } => {
+                super::resources::inspect(&data_base64, &mut self.data)
+            }
+            Step::PutResources {
+                plugin,
+                items,
+                conflict,
+            } => self.library(plugin)?.install(
+                self.host,
+                &mut self.patch.plugin_data,
+                &mut self.data,
+                None,
+                items,
+                conflict,
+            ),
+            Step::ImportResourceBundle {
+                plugin,
+                data_base64,
+                conflict,
+            } => {
+                let (root, items) = super::resource_zip::unpack(&data_base64, &mut self.data)?;
+                self.library(plugin)?.install(
+                    self.host,
+                    &mut self.patch.plugin_data,
+                    &mut self.data,
+                    Some(root),
+                    items,
+                    conflict,
+                )
+            }
+            Step::ListResources {
+                plugin,
+                type_key,
+                offset,
+                limit,
+            } => {
+                self.page(offset, limit)?;
+                self.library(plugin)?.list(type_key, offset, limit)
+            }
+            Step::GetResource { plugin, reference } => self.library(plugin)?.get(reference),
+            Step::ExportResourceBundle { plugin, root } => {
+                self.library(plugin)?.export(root, &mut self.data)
             }
             Step::GetDocumentData { plugin } => {
                 self.data.get(self.host, &self.patch.plugin_data, plugin)

@@ -248,6 +248,34 @@ impl Command for Edges {
     }
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BundleArgs {
+    /// Complete .iglib bytes as standard padded base64. Never send a file path.
+    #[schemars(length(max = 174764))]
+    data_base64: String,
+}
+
+pub struct Bundle;
+
+impl Command for Bundle {
+    type Arguments = BundleArgs;
+    const NAME: &'static str = "bundle";
+    const DESCRIPTION: &'static str =
+        "Inspect a portable FORMO resource bundle. Report dependency order and external references without installing it.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = READ;
+
+    fn plan(args: BundleArgs) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::M,
+            steps: vec![Step::InspectResourceBundle {
+                data_base64: args.data_base64,
+            }],
+        })
+    }
+}
+
 formo_plugin_api::export_plugin!(
     "formo.inspect",
     Solids,
@@ -255,7 +283,8 @@ formo_plugin_api::export_plugin!(
     Changes,
     Preview,
     Clearances,
-    Edges
+    Edges,
+    Bundle
 );
 
 #[cfg(test)]

@@ -206,3 +206,168 @@ fn native_open_never_absorbs_unversioned_or_invalid_records() {
         assert!(Document::from_fm(bad.as_bytes()).is_err());
     }
 }
+
+#[test]
+fn bundle_shares_geometry_history_without_sharing_the_document_record() {
+    let mut doc = Document::default();
+    let empty = doc.export_fm();
+    let owner = "org.levels";
+    let root = json!({"type_key":"org.levels:plan","resource_id":"甲"});
+    let mat = json!({"type_key":"org.levels:mat","resource_id":"stone","version":"1"});
+    let layer = json!({"type_key":"org.levels:layer","resource_id":"A","version":"2026"});
+    let wall = json!({"type_key":"org.levels:plan","resource_id":"甲","version":"原版"});
+    let install = json!({"op":"put_resources","plugin":owner,"items":[
+        {"ref":wall,"data_base64":"AP9h","dependencies":[layer,mat]},
+        {"ref":mat,"data_base64":"YQ=="},
+        {"ref":{"type_key":"org.levels:other","resource_id":"unrelated"},"data_base64":""},
+        {"ref":layer,"data_base64":"AAE=","dependencies":[mat]}
+    ]});
+    let export = json!({"op":"export_resource_bundle","plugin":owner,"root":root});
+    let page = json!({"op":"list_resources","plugin":owner,"type_key":"org.levels:plan","limit":1});
+    let read = json!({"op":"get_resource","plugin":owner,"ref":root});
+    let steps = json!([put(owner,json!("retained")), install,page,read,get(owner),export,
+        {"op":"box","size":[1,1,1]}]);
+    let limited = Access {
+        resources: false,
+        ..Access::OWNER
+    };
+    let reply = request(&mut doc, limited, "apply", json!([install]));
+    assert_eq!(reply.error.unwrap().code, "permission");
+    let preview = request(&mut doc, Access::READ, "preview", steps.clone());
+    assert!(preview.ok, "{:?}", preview.error);
+    assert!(run(&mut doc, "validate", steps.clone()).results.is_empty());
+    assert_eq!(doc.export_fm(), empty);
+    let applied = run(&mut doc, "apply", steps);
+    assert_eq!(preview.results[..6], applied.results[..6]);
+    let change = &applied.events[0].changes;
+    assert_eq!(change.created.len(), 1);
+    assert_eq!(change.resource_libraries, [owner]);
+    assert_eq!(change.document_data, [owner]);
+    let data = json!(applied.results);
+    assert_eq!(data[2]["total"], 1);
+    assert_eq!(data[2]["items"][0]["bytes"], 3);
+    assert!(data[2]["items"][0].get("data_base64").is_none());
+    assert_eq!(data[3]["item"]["data_base64"], "AP9h");
+    assert_eq!(data[4]["value"], "retained");
+    assert_eq!(data[5]["entries"], 3);
+    let b64 = &data[5]["data_base64"];
+    let inspect = json!({"op":"inspect_resource_bundle","data_base64":b64});
+    let load = json!({"op":"import_resource_bundle","data_base64":b64,"plugin":owner});
+    let saved = doc.export_fm();
+    let mut other = Document::from_fm(&saved).unwrap();
+    assert_eq!(other.export_fm(), saved);
+    let read_back = run(
+        &mut other,
+        "query",
+        json!([page, read, get(owner), export, inspect]),
+    );
+    assert_eq!(read_back.results[..4], applied.results[2..6]);
+    let meta = json!(read_back.results[4]);
+    assert_eq!(meta["root"], root);
+    assert_eq!(meta["items"][0]["ref"], mat);
+    assert_eq!(meta["items"][1]["ref"], layer);
+    assert_eq!(meta["items"][2]["ref"], wall);
+    assert_eq!(meta["external"], json!([]));
+    assert_eq!(
+        *run(&mut doc, "undo", json!([])).events[0].changes,
+        change.inverse()
+    );
+    assert_eq!(doc.export_fm(), empty);
+    let staged = json!([load,read,export,{"op":"get","target":{"id":"missing"}}]);
+    let rejected = request(&mut doc, Access::OWNER, "apply", staged);
+    assert!(rejected.results.is_empty() && rejected.events.is_empty());
+    assert_eq!(rejected.error.unwrap().step, Some(3));
+    assert_eq!(doc.export_fm(), empty);
+    assert_eq!(&run(&mut doc, "redo", json!([])).events[0].changes, change);
+    assert_eq!(doc.export_fm(), saved);
+    let mut target = Document::default();
+    let imported = run(&mut target, "apply", json!([load, read, export]));
+    assert_eq!(
+        json!(imported.results[0])["imported"],
+        json!([mat, layer, wall])
+    );
+    assert_eq!(imported.results[1], applied.results[3]);
+    assert_eq!(imported.results[2], applied.results[5]);
+    run(&mut target, "apply", json!([put(owner, json!(42))]));
+    run(&mut target, "undo", json!([]));
+    let before = target.status();
+    let again = run(&mut target, "apply", json!([load]));
+    assert_eq!(
+        json!(again.results[0])["skipped"],
+        json!([mat, layer, wall])
+    );
+    assert_eq!(again.revision, before.revision);
+    assert!(again.events.is_empty());
+    assert_eq!(target.status(), before);
+    run(&mut target, "redo", json!([]));
+    assert_eq!(
+        json!(run(&mut target, "query", json!([get(owner)])).results[0])["value"],
+        42
+    );
+}
+
+#[test]
+fn bundle_merge_rechecks_reverse_dependencies_and_rejects_damaged_records() {
+    let mut doc = Document::default();
+    let new = |items: Value| json!({"op":"put_resources","plugin":"demo","items":items,"conflict":"replace"});
+    let a = json!({"type_key":"demo:t","resource_id":"a","version":"1"});
+    let b = json!({"type_key":"demo:t","resource_id":"b","version":"1"});
+    let b2 = json!({"type_key":"demo:t","resource_id":"b","version":"2"});
+    let first = json!({"ref":a,"dependencies":[b],"data_base64":"AQ=="});
+    let second = json!({"ref":b,"data_base64":"Ag=="});
+    let replaced = json!({"ref":b2,"data_base64":"Aw=="});
+    run(&mut doc, "apply", json!([new(json!([first, second]))]));
+    let original = doc.export_fm();
+    let rev = doc.status();
+    for (step, code) in [
+        (new(json!([replaced])), "resource_version"),
+        (new(json!([first, first])), "resource_duplicate"),
+        (
+            new(json!([{"ref":a,"dependencies":[a],"data_base64":"YQ=="}])),
+            "resource_cycle",
+        ),
+        (
+            new(json!([{"ref":b,"data_base64":"not encoded"}])),
+            "resource_payload",
+        ),
+        (
+            new(json!([{"ref":{"type_key":"demo:t","resource_id":" "},"data_base64":""}])),
+            "resource_key",
+        ),
+        (
+            new(json!([{"ref":{"type_key":"other:t","resource_id":"x"},"data_base64":""}])),
+            "resource_owner",
+        ),
+        (get("demo:resources"), "plugin_id"),
+        (put("demo:resources", json!(1)), "plugin_id"),
+        (
+            json!({"op":"get_resource","plugin":"demo","ref":b2}),
+            "resource_version",
+        ),
+        (
+            json!({"op":"inspect_resource_bundle","data_base64":"AA=="}),
+            "bundle",
+        ),
+    ] {
+        let r = request(
+            &mut doc,
+            Access::OWNER,
+            "apply",
+            json!([put("demo", json!("never")), step]),
+        );
+        assert_eq!(r.error.unwrap().code, code);
+        assert_eq!(doc.status(), rev);
+        assert_eq!(doc.export_fm(), original);
+    }
+    let mut corrupt: Value = serde_json::from_slice(&original).unwrap();
+    corrupt["scene"]["plugin_data"]["formo.plugin.v1/demo:resources"][1]["data_base64"] =
+        json!("?");
+    assert!(Document::from_fm(&serde_json::to_vec(&corrupt).unwrap()).is_err());
+    let mut updated = first;
+    updated["ref"]["version"] = json!("2");
+    updated["dependencies"] = json!([b2]);
+    run(&mut doc, "apply", json!([new(json!([updated, replaced]))]));
+    assert_ne!(doc.export_fm(), original);
+    run(&mut doc, "undo", json!([]));
+    assert_eq!(doc.export_fm(), original);
+}

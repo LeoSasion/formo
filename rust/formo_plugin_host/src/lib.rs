@@ -320,7 +320,19 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 13);
+            assert_eq!(registry.tools(entry, true).count(), 14);
+            let bundle = registry
+                .plan(
+                    entry,
+                    false,
+                    "formo.inspect.bundle",
+                    json!({"action":"query","arguments":{"data_base64":"AA=="}}),
+                )
+                .unwrap();
+            assert!(matches!(
+                bundle.steps.as_slice(),
+                [formo_api::Step::InspectResourceBundle { .. }]
+            ));
             let edges = registry
                 .plan(
                     entry,
@@ -494,6 +506,18 @@ mod tests {
         let place = "formo.levels.place";
         let read = "formo.levels.read";
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
+            let input = json!({"action":"apply","base":"rev","arguments":{"data_base64":"AA=="}});
+            let load = "formo.levels.import_bundle";
+            assert_eq!(
+                registry
+                    .plan(entry, false, load, input.clone())
+                    .unwrap_err()
+                    .code,
+                "permission"
+            );
+            let import = registry.plan(entry, true, load, input.clone()).unwrap();
+            assert!(import.steps[0].writes_resources());
+            assert_eq!(import.steps[0].data_owner(), Some("formo.levels"));
             let lock = json!({"action":"apply","base":"rev","arguments":{"names":["L2","L3"]}});
             let key = "formo.levels.lock_layers";
             assert_eq!(
@@ -526,6 +550,10 @@ mod tests {
             // Even when the loaded module returns a well-formed recipe, the
             // host must check its target against the currently mounted ID.
             registry.guests[0].manifest.id = "formo.levels.other".into();
+            assert_eq!(
+                registry.plan(entry, true, load, input).unwrap_err().code,
+                "permission"
+            );
             assert_eq!(
                 registry
                     .plan(entry, true, place, args.clone())

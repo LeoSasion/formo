@@ -125,7 +125,8 @@ mod tests {
             panic!()
         };
         let tools = list["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 13);
+        assert_eq!(tools.len(), 14);
+        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.bundle"));
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.edges"));
         assert!(
             tools
@@ -210,9 +211,38 @@ mod live_tests {
             "formo.levels.read",
             "formo.levels.lock_layers",
             "formo.levels.grid_lines",
+            "formo.levels.import_bundle",
+            "formo.levels.export_bundle",
         ] {
             assert!(tools.iter().any(|tool| tool["name"] == name));
         }
+        let root = json!({"type_key":"formo.levels:template","resource_id":"标准层","version":"1"});
+        let source = call(
+            json!({"version":1,"action":"preview","steps":[
+                {"op":"put_resources","plugin":"formo.levels","items":[{"ref":root,"data_base64":"AQID"}]},
+                {"op":"export_resource_bundle","plugin":"formo.levels","root":root}
+            ]}),
+            &revision,
+        );
+        let data = source["results"][1]["data_base64"].as_str().unwrap();
+        let installed = call(
+            json!({"plugin":"formo.levels.import_bundle","action":"apply",
+            "arguments":{"data_base64":data}}),
+            &revision,
+        );
+        assert_eq!(
+            installed["events"][0]["changes"]["resource_libraries"],
+            json!(["formo.levels"])
+        );
+        let current = installed["revision"].as_str().unwrap();
+        let exported = call(
+            json!({"plugin":"formo.levels.export_bundle","action":"query",
+            "arguments":{"root":root}}),
+            current,
+        );
+        assert_eq!(exported["results"][0], source["results"][1]);
+        let undone = call(json!({"version":1,"action":"undo"}), current);
+        let revision = undone["revision"].as_str().unwrap().to_owned();
         let grid = call(
             json!({"plugin":"formo.levels.grid_lines","action":"preview",
                 "arguments":{"x_mm":[0,2000,3000],"y_mm":[0,4000]}}),
@@ -277,7 +307,8 @@ mod live_tests {
         let (revision, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
         let tools = commands["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 13);
+        assert_eq!(tools.len(), 14);
+        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.bundle"));
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.edges"));
         assert!(
             tools

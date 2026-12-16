@@ -88,7 +88,7 @@ def notice(cargo, name, checksum, directory):
         spdx = pkg["license"]
         names = {p.removeprefix(prefix) for p in archive.getnames()}
         labels = [p for p in ("COPYRIGHT", "COPYING", "LICENSE-UNICODE") if p in names]
-        primary = next((f for f in ("LICENSE-MIT", "LICENSE", "LICENSE.txt") if f in names), None)
+        primary = next((f for f in ("LICENSE-MIT", "license-mit", "LICENSE-MIT0", "LICENSE", "LICENSE.txt") if f in names), None)
         if primary:
             return spdx, pkg.get("repository", ""), "\n\n".join(
                 text(raw(rel)) for rel in [*labels, primary])

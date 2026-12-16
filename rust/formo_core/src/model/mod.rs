@@ -17,6 +17,8 @@ mod journal;
 mod linework;
 mod placements;
 mod profile;
+mod resource_zip;
+mod resources;
 mod step;
 
 pub use document::Document;
@@ -229,7 +231,17 @@ impl Patch {
             document_data: self
                 .plugin_data
                 .keys()
+                .filter(|key| !key.ends_with(resources::SUFFIX))
                 .map(|key| key[data::PREFIX.len()..].to_owned())
+                .collect(),
+            resource_libraries: self
+                .plugin_data
+                .keys()
+                .filter_map(|key| {
+                    key[data::PREFIX.len()..]
+                        .strip_suffix(resources::SUFFIX)
+                        .map(str::to_owned)
+                })
                 .collect(),
             ..Changes::default()
         }
@@ -378,6 +390,16 @@ fn dispatch(host: &mut impl Host, access: Access, request: Request) -> Result<Re
     let changes = if history {
         Some(host.history(action)?)
     } else {
+        // A fully skipped import is a successful no-op. It must not clear redo
+        // or publish a synthetic document revision. Other writes keep their contract.
+        let only_imports = action == Apply
+            && steps.iter().all(|step| {
+                !step.writes()
+                    || matches!(
+                        step,
+                        Step::PutResources { .. } | Step::ImportResourceBundle { .. }
+                    )
+            });
         host.prepare_search(&steps);
         let mut batch = batch::Batch::new(host, unit.metres(), action != Apply);
         for (index, step) in steps.into_iter().enumerate() {
@@ -391,9 +413,13 @@ fn dispatch(host: &mut impl Host, access: Access, request: Request) -> Result<Re
         }
         if action == Apply {
             let patch = batch.finish();
-            let changes = Arc::new(patch.changes());
-            host.commit(patch, &changes)?;
-            Some(changes)
+            if only_imports && patch.plugin_data.is_empty() {
+                None
+            } else {
+                let changes = Arc::new(patch.changes());
+                host.commit(patch, &changes)?;
+                Some(changes)
+            }
         } else {
             None
         }

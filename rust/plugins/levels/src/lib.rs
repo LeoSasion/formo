@@ -221,4 +221,69 @@ impl Command for GridLines {
     }
 }
 
-formo_plugin_api::export_plugin!("formo.levels", Place, Read, LockLayers, GridLines);
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct BundleInput {
+    /// Complete .iglib content encoded as standard padded base64.
+    #[schemars(length(max = 174764))]
+    data_base64: String,
+    #[serde(default)]
+    conflict: formo_plugin_api::ResourceConflict,
+}
+
+struct Install;
+impl Command for Install {
+    type Arguments = BundleInput;
+    const NAME: &'static str = "import_bundle";
+    const DESCRIPTION: &'static str =
+        "Import a portable library of formo.levels resources. Resolve conflicts and dependencies before publication.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = Place::PERMISSIONS;
+
+    fn plan(args: BundleInput) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::ImportResourceBundle {
+                plugin: PLUGIN.into(),
+                data_base64: args.data_base64,
+                conflict: args.conflict,
+            }],
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct BundleOutput {
+    root: formo_plugin_api::ResourceRef,
+}
+
+struct Export;
+impl Command for Export {
+    type Arguments = BundleOutput;
+    const NAME: &'static str = "export_bundle";
+    const DESCRIPTION: &'static str =
+        "Return one formo.levels resource with its dependencies in a portable .iglib.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = Read::PERMISSIONS;
+
+    fn plan(args: BundleOutput) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::ExportResourceBundle {
+                plugin: PLUGIN.into(),
+                root: args.root,
+            }],
+        })
+    }
+}
+
+formo_plugin_api::export_plugin!(
+    "formo.levels",
+    Place,
+    Read,
+    LockLayers,
+    GridLines,
+    Install,
+    Export
+);
