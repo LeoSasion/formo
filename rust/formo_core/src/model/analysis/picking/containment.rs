@@ -6,7 +6,7 @@
 //! FORMO changes 2026-12-17: cached triangle edges, relative coordinates,
 //! compensated sum and an explicit uncertain state away from unit winding.
 mod prism;
-use super::{index, indexed, nearest, Failure, Index, Located, Result, Triangle, Vec3};
+use super::{index, indexed, nearest, Aabb, Failure, Index, Located, Result, Triangle, Vec3};
 use formo_api::{PointLocations, PointRelation, SolidIssue, Topology};
 pub(super) use prism::Prism;
 
@@ -112,6 +112,7 @@ pub(in crate::model) fn classify(
             relations: Vec::with_capacity(parts.len()),
         })
         .collect();
+    let mut candidates = Vec::with_capacity(probes.len());
     for (target, part) in parts.iter().enumerate() {
         if let Some(reason) = issue(part.data.topology()) {
             for row in &mut rows {
@@ -131,17 +132,44 @@ pub(in crate::model) fn classify(
                     ),
                 )
             })?;
+        // Reject only points outside a conservative expansion of the original
+        // bounds. Keep the pair/work budget and the exact inclusive nearest
+        // test unchanged. Rebase identically to the triangle predicate.
+        let anchor = part.data.mesh.verts[0];
+        let origin = part.offset + anchor;
+        let bounds = part.data.bounds();
+        let local = Aabb {
+            min: bounds.min - anchor,
+            max: bounds.max - anchor,
+        };
+        let guard = (anchor.len() + table.extent + tolerance_m) * 32. * f64::EPSILON;
+        candidates.clear();
+        for (i, &probe) in probes.iter().enumerate() {
+            let p = probe - origin;
+            if local.overlaps(&Aabb { min: p, max: p }, tolerance_m + guard) {
+                candidates.push(i);
+            } else {
+                rows[i].relations.push(PointRelation::Outside);
+            }
+        }
+        if candidates.is_empty() {
+            continue;
+        }
         let adjacent = nearest::project(
             std::slice::from_ref(part),
-            probes.iter().copied().map(Ok),
+            candidates.iter().map(|&i| Ok(probes[i])),
             tolerance_m,
-        )?;
-        for ((&p, row), near) in probes.iter().zip(&mut rows).zip(adjacent) {
-            row.relations.push(if let Some(mut nearest) = near {
+        )
+        .map_err(|mut error| {
+            error.item = error.item.map(|i| candidates[i]);
+            error
+        })?;
+        for (&i, near) in candidates.iter().zip(adjacent) {
+            rows[i].relations.push(if let Some(mut nearest) = near {
                 nearest.hit.target = target;
                 PointRelation::Boundary { nearest }
             } else {
-                relation(part, table, p, tolerance_m)
+                relation(part, table, probes[i], tolerance_m)
             });
         }
     }

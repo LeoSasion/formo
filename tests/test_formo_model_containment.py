@@ -357,3 +357,22 @@ def test_regular_prisms_keep_facets_and_nearest_boundary_data(document, sides):
     _, data, closest = reply["results"]
     assert states(data) == ["inside", "outside", "boundary"]*24
     assert [row["nearest"] for row in relations(data)[2::3]] == list(closest["items"])
+
+
+@pytest.mark.parametrize("offset", [0, 4_000_000_000])
+def test_partial_and_all_rejected_probe_lists_keep_band_and_input_order(document, offset):
+    points = [[-1e5, 0, 0], [1000, 1000.999, 500], [999999, 1000, 500],
+              [1000, 1001.001, 500], [1000, 999, 500], [1000, 998.9, 500], [-1., 0, 500]]
+    points = [[x+offset, y, z] for x, y, z in points]
+    asc = classify([P], *points, tolerance=1)
+    desc = classify([P], *reversed(points), tolerance=1)
+    far = classify([P], points[0], points[2], tolerance=1)
+    result = apply(document, [dict(BOX, origin=[offset, 0, 0]), far, desc, asc,
+                              nearest([P], *points, max_distance=1)], action="preview")
+    assert result["ok"], result.get("error")
+    _, none, reverse, forward, closest = as_json(result["results"])
+    assert states(none) == ["outside", "outside"]
+    assert relations(reverse) == relations(forward)[::-1]
+    assert states(forward)[:4] == ["outside", "boundary", "outside", "outside"]
+    assert [r.get("nearest") for r in relations(forward)] == closest["items"]
+    assert not result["events"] and not document.scene.groups
