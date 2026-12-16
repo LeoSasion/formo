@@ -15,7 +15,7 @@ fn orient([x, y, z]: Point, degrees: u16) -> Point {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(in crate::model) struct Orientation {
     pub degrees: u16,
     pub mirrored: bool,

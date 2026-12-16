@@ -156,6 +156,9 @@ impl Surface {
 #[derive(Default)]
 pub(super) struct Cache {
     surfaces: HashMap<String, Vec<Rc<Surface>>>,
+    // Independent groups retain their own geometry and history. Only a
+    // verified, immutable projection is reusable for this one request.
+    primitives: HashMap<([u64; 3], u32, Orientation), Rc<Surface>>,
     analyses: usize,
     work: usize,
     rendered: bool,
@@ -201,15 +204,33 @@ impl Cache {
         let data = if let Some(found) = variants.iter().find(|s| s.orientation == orientation) {
             Rc::clone(found)
         } else {
-            let mut surface = if let Some(first) = variants.first() {
-                first.as_ref().clone()
-            } else if let Some(primitive) = created {
-                Surface::primitive(&primitive)
+            // The key is available only for generated or proven primitives.
+            // A live cylinder tag alone is never a proof of the actual mesh.
+            let key = if variants.is_empty() {
+                created
+                    .as_ref()
+                    .and_then(Mesh::primitive_key)
+                    .map(|(size, segments)| (size, segments, orientation))
             } else {
-                host.surface(owner)?
+                None
             };
-            surface.set_orientation(orientation);
-            let data = Rc::new(surface);
+            let data = if let Some(found) = key.and_then(|k| self.primitives.get(&k)) {
+                Rc::clone(found)
+            } else {
+                let mut surface = if let Some(first) = variants.first() {
+                    first.as_ref().clone()
+                } else if let Some(primitive) = created {
+                    Surface::primitive(&primitive)
+                } else {
+                    host.surface(owner)?
+                };
+                surface.set_orientation(orientation);
+                let data = Rc::new(surface);
+                if let Some(key) = key {
+                    self.primitives.insert(key, Rc::clone(&data));
+                }
+                data
+            };
             variants.push(Rc::clone(&data));
             data
         };

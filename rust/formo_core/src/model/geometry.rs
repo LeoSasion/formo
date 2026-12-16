@@ -302,6 +302,16 @@ impl Mesh {
         })
     }
 
+    // A boxed template and a tagged cylinder are completely determined by
+    // these stored dimensions. Never key an arbitrary wire by its bounds.
+    pub(super) fn primitive_key(&self) -> Option<([u64; 3], u32)> {
+        let segments = match &self.wire_mesh {
+            Some(wire) => wire.cylinder?.segments,
+            None => 0,
+        };
+        Some((self.size.map(f64::to_bits), segments))
+    }
+
     pub fn source(&self) -> Option<Cylinder> {
         self.wire_mesh.as_ref().and_then(|w| w.cylinder)
     }

@@ -288,3 +288,65 @@ def test_height_same_batch_with_filled_wire_and_queries(document):
     item = apply(document, [*wire, change(target, 750), *inspect(target)])
     assert item["ok"] and item["results"][-1]["topology"]["volume_m3"] == pytest.approx(15)
     assert len(item["events"]) == 1 and document.history.undo() and not document.scene.groups
+
+
+def test_equal_primitives_keep_private_geometry_and_projection_identity(document, tmp_path):
+    cli, _ = binaries()
+    doc = document
+    cases = [dict(_cylinder(n), radius=r) for n, r in [(32, 500), (32, 500), (32, 600), (33, 500)]]
+    cases.extend([dict(BOX), dict(BOX), dict(BOX, size=[500, 1200, 2000])])
+    create = []
+    for i, item in enumerate(cases):
+        create.append(dict(item, **{"as": f"x{i}"}, origin=[i * 2000, 0, 0]))
+    make = apply(doc, create)
+    ids = make["events"][0]["changes"]["created"]
+    targets = [{"id": uid} for uid in ids]
+    before = [g.mesh for g in doc.scene.groups]
+    source = tmp_path / "start.fm"
+    igz.save_scene(doc.scene, source)
+    steps = [s for t in targets for s in (change(t, 1500), *inspect(t))]
+    steps += [rotate(targets[0], "y", 90), *inspect(targets[0]),
+              change(targets[1], 3000), *inspect(targets[1]), *inspect(targets[0]),
+              change(targets[4], 1000), *inspect(targets[4]), *inspect(targets[5])]
+    preview = apply(doc, steps, action="preview")
+    assert preview["ok"] and [g.mesh for g in doc.scene.groups] == before
+    response = apply(doc, steps)
+    results = as_json(response["results"])
+    assert results == as_json(preview["results"])
+    assert results == execute_cli([cli, "run", "--open", source], recipe("apply", steps))["results"]
+    assert response["events"][0]["changes"]["updated"] == ids
+    assert len({id(g.mesh) for g in doc.scene.groups}) == len(ids)
+    assert all(not g.is_component() for g in doc.scene.groups)
+    assert results[2]["topology"] == results[5]["topology"]
+    assert results[2]["topology"] != results[8]["topology"]
+    assert results[2]["topology"] != results[11]["topology"]
+    assert results[1]["geometry"]["bounds"][0][0] == -.5
+    assert results[4]["geometry"]["bounds"][0][0] == 1.5
+    assert results[22]["geometry"]["bounds"][1][0] == 1.5
+    assert results[26]["topology"]["volume_m3"] == pytest.approx(2 * results[28]["topology"]["volume_m3"])
+    expected = [*results[27:29], *results[25:27], *results[7:9], *results[10:12],
+                *results[30:32], *results[32:34], *results[19:21]]
+    query = [step for t in targets for step in inspect(t)]
+    actual = as_json(apply(doc, query, action="query")["results"])
+    for independent, checked in zip(actual, expected, strict=True):
+        assert checked["id"] == independent["id"]
+        if "topology" in checked:
+            assert checked["topology"] == pytest.approx(independent["topology"], rel=1e-12)
+        else:
+            assert checked == independent
+    dest = tmp_path / "independent.fm"
+    igz.save_scene(doc.scene, dest)
+    assert len(json.loads(dest.read_bytes())["scene"]["protos"]) == len(ids)
+    assert doc.history.undo() and [g.mesh for g in doc.scene.groups] == before
+
+
+def test_equal_height_edit_budget_counts_every_check(document):
+    targets = [{"ref": f"c{i}"} for i in range(4)]
+    steps = [dict(_cylinder(2048), **{"as": t["ref"]}) for t in targets]
+    steps += [{"op": "inspect", "target": targets[i % 4]} for i in range(9)]
+    rev = document.revision
+    refused = apply(document, steps)
+    assert not refused["ok"] and refused["error"]["code"] == "limit"
+    assert refused["error"]["step"] == 12
+    assert not refused["events"] and not refused["results"] and document.revision == rev
+    assert not document.scene.groups
