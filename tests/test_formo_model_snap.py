@@ -274,3 +274,39 @@ def test_snap_matches_every_original_edge_with_or_without_deferred_plan(document
     assert len(mesh.edges) == len(edges)
     for step, initial in calls:
         assert query(document, step) == initial
+
+
+def test_tied_targets_tight_inclusive_limit_and_long_coordinates(document):
+    # Force a hierarchy even though all its boxes coincide. Its visitation
+    # order must never affect the stable preference for target, edge and end.
+    shape = {"op": "box", "size": [16000, 16000, 16000], "as": "p", "origin": [1e11, 0, 0]}
+    copies = [{"op": "instance", "target": P, "origin": shape["origin"]}
+              for _ in range(31)]
+    reply = apply(document, [shape, {"op": "make_component", "target": P}, *copies])
+    assert reply["ok"], reply.get("error")
+    ids = [{"id": uid} for uid in reply["events"][0]["changes"]["created"]]
+    cases = [([1e11, 0, 0], 0), ([1e11, -3, -4], 5), ([0, 0, 0], 1e11),
+             ([1e11-1, 0, 0], .99), ([1e11 + 12345, 1, 0], 5)]
+    for point, radius in cases:
+        for targets in (ids, ids[::-1]):
+            single = query(document, snap(point, targets=targets[:1], tolerance=radius))
+            bulk = query(document, snap(*([point]*32), targets=targets, tolerance=radius))
+            assert single * 32 == bulk
+            if radius == .99:
+                assert single == [None]
+            else:
+                assert single[0]["id"] == targets[0]["id"]
+
+
+def test_snap_nearest_uses_actual_stored_coordinates_at_crossings(document):
+    # Horizontal and vertical lines through nominal grid positions are
+    # independent. At the first crossing the vertical is slightly closer,
+    # at the second both computed 3D distances round to the same value.
+    points = [[-3000, -2560, 0], [3000, -2560, 0], [-3000, -2300, 0],
+              [3000, -2300, 0], [1200, -3000, 0], [1200, 3000, 0]]
+    line = {"op": "linework", "points": points, "edges": [[0, 1], [2, 3], [4, 5]]}
+    uid, = apply(document, [line])["events"][0]["changes"]["created"]
+    a, b = query(document, snap([1200, -2560, 2], [1200, -2300, 2], targets=[{"id": uid}],
+                                tolerance=3, feature="edge"))
+    assert (a["edge"], b["edge"]) == (2, 1)
+    assert a["vertex"] is b["vertex"] is None

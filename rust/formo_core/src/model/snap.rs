@@ -52,17 +52,68 @@ impl Probes {
                 best: None,
             })
             .collect();
-        for (owner, (_, rows)) in parts.iter().enumerate() {
-            for row in rows {
-                let line = Line::new(owner, row);
-                for probe in &mut probes {
-                    probe.test(&line, self.feature);
+        let count: usize = parts.iter().map(|(_, edges)| edges.len()).sum();
+        if count >= 96 && probes.len() >= 32 {
+            let mut lines = Vec::with_capacity(count);
+            for (owner, (_, rows)) in parts.iter().enumerate() {
+                lines.extend(rows.iter().map(|row| Line::new(owner, row)));
+            }
+            indexed(&lines, &mut probes, self.feature);
+        } else {
+            for (owner, (_, rows)) in parts.iter().enumerate() {
+                for row in rows {
+                    let line = Line::new(owner, row);
+                    for probe in &mut probes {
+                        probe.test(&line, self.feature);
+                    }
                 }
             }
         }
         Outcome::Snaps {
             items: probes.into_iter().map(|p| p.finish(parts)).collect(),
         }
+    }
+}
+
+/// Query conservative bounds, then use the same f64 test and total order
+/// as the short linear scan. No hierarchy survives the request.
+fn indexed<'a>(lines: &[Line<'a>], probes: &mut [Probe<'a>], feature: Option<SnapFeature>) {
+    use sculta_core::{
+        bvh4::Bvh4,
+        math::{Aabb, Vec3},
+    };
+    const BLOCK: usize = 4;
+    let boxes: Vec<_> = lines
+        .chunks(BLOCK)
+        .map(|chunk| {
+            let mut bb = Aabb::empty();
+            for line in chunk {
+                bb.include(Vec3::from_array(line.edge.start));
+                bb.include(Vec3::from_array(line.edge.end));
+            }
+            bb
+        })
+        .collect();
+    let tree = Bvh4::build(boxes.len(), |i| boxes[i], |i| boxes[i].center());
+    for probe in probes {
+        let mut query = Aabb::empty();
+        query.include(Vec3::from_array(probe.point));
+        // All points are in [-1e9, 1e9] m. Cover the rounding of both
+        // the inclusive distance and the subtraction near cancellation.
+        let radius = probe.radius.min(4e9);
+        let size = probe
+            .point
+            .iter()
+            .fold(radius.max(1.), |m, x| m.max(x.abs()));
+        let pad = radius + size * (16. * f64::EPSILON);
+        tree.for_each_aabb_overlap(&query, pad, |leaf| {
+            for &slot in leaf {
+                let first = BLOCK * slot as usize;
+                for line in &lines[first..(first + BLOCK).min(lines.len())] {
+                    probe.test(line, feature);
+                }
+            }
+        });
     }
 }
 
