@@ -333,26 +333,31 @@ impl<'a, H: Host> Batch<'a, H> {
         Ok(object)
     }
 
-    fn update(&mut self, before: Object, after: Object, repaint: bool) -> Outcome {
-        match self.slot(&after.id) {
-            Some(Slot::Creation(i)) => self.patch.created[i].object = after.clone(),
+    /// The patch owns the new state. Only a single-item reply needs a
+    /// separate copy at this step, like creation of an individual group.
+    fn update(&mut self, before: Object, after: Object, repaint: bool) -> &Object {
+        let target = match self.slot(&after.id) {
+            Some(Slot::Creation(i)) => &mut self.patch.created[i].object,
             Some(Slot::Edit(i)) => {
                 let edit = &mut self.patch.edited[i];
-                edit.after = after.clone();
                 edit.repaint |= repaint;
+                &mut edit.after
             }
             None => {
+                let index = self.patch.edited.len();
                 if let Some(slots) = &mut self.slots {
-                    slots.insert(after.id.clone(), Slot::Edit(self.patch.edited.len()));
+                    slots.insert(after.id.clone(), Slot::Edit(index));
                 }
                 self.patch.edited.push(Edit {
                     before,
-                    after: after.clone(),
+                    after,
                     repaint,
                 });
+                return &self.patch.edited[index].after;
             }
-        }
-        Outcome::Object { object: after }
+        };
+        *target = after;
+        target
     }
 
     fn bind(&mut self, alias: String, id: &str) -> Result<()> {
@@ -616,7 +621,9 @@ impl<'a, H: Host> Batch<'a, H> {
         }
         let mut after = before.clone();
         after.prototype_id = Some(id.clone());
-        Ok(self.update(before, after, false))
+        Ok(Outcome::Object {
+            object: self.update(before, after, false).clone(),
+        })
     }
 
     fn placement_source(&self, target: Target) -> Result<Object> {
@@ -1174,7 +1181,9 @@ impl<'a, H: Host> Batch<'a, H> {
                 // A classic group stores its vertices in the world frame.
                 after.translation.get_or_insert([0.; 3]);
                 after.prototype_id = Some(after.id.clone());
-                Ok(self.update(before, after, false))
+                Ok(Outcome::Object {
+                    object: self.update(before, after, false).clone(),
+                })
             }
             Step::Instance {
                 target,

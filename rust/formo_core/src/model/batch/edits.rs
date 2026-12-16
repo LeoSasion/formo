@@ -45,6 +45,11 @@ impl<H: Host> Batch<'_, H> {
         edit: &ObjectEdit,
         index: usize,
     ) -> Result<Outcome> {
+        let object = self.stage_edit(before, edit, index)?.clone();
+        Ok(Outcome::Object { object })
+    }
+
+    fn stage_edit(&mut self, before: Object, edit: &ObjectEdit, index: usize) -> Result<&Object> {
         let mut after = before.clone();
         let scale = self.scale;
         match edit {
@@ -342,8 +347,8 @@ impl<H: Host> Batch<'_, H> {
                 Some(item) => item,
                 None => self.raw_object(id).map_err(|bad| at(index, bad))?,
             };
-            self.for_edit(object, &edit)
-                .and_then(|before| self.edit_one(before, &edit, index))
+            let before = self.for_edit(object, &edit).map_err(|bad| at(index, bad))?;
+            self.stage_edit(before, &edit, index)
                 .map_err(|bad| at(index, bad))?;
         }
         Ok(Outcome::Edited {
