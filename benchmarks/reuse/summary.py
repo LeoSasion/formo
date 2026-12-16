@@ -313,6 +313,25 @@ def verify_routes(folder, operations, reference, failure):
     return agents
 
 
+def providers(folder, dest):
+    path = folder / "providers-1"
+    before, after, both = (read(path / f"{name}.jsonl") for name in ("previous", "single", "pair"))
+    assert len(before) == len(after) == 3 and len(both) == 11
+    assert before.keys() == after.keys()
+    for rows in (before, after, both):
+        for item in rows.values():
+            assert fastest(item)[2] == 9 and "digest" in item["values"]
+        for key in before:
+            assert rows[key]["values"] == before["cold.wall"]["values"]
+    for op, expected in (("solids", 64), ("gaps", 31)):
+        ref = both[f"mcp.{op}.direct"]["values"]
+        assert ref["results"] == expected
+        for entry in ("mcp", "bound"):
+            for path in ("guest", "direct"):
+                assert both[f"{entry}.{op}.{path}"]["values"] == ref
+    print("Both guests, both hosts and single-plugin control verified")
+
+
 def optimization(folder, dest):
     """Verify the raw evidence and compute a matched comparison for each round."""
     rows = []
@@ -339,6 +358,7 @@ def optimization(folder, dest):
             "rpc2": "accepted_stop",
             "graph1": "accepted",
             "graph2": "accepted_stop",
+            "registry": "accepted_stop",
         }
         decision = decisions[b[primary]["version"]]
         assert a.keys() == b.keys() and primary in a
@@ -462,6 +482,10 @@ def optimization(folder, dest):
         left, right = read(sub / f"{a}.jsonl"), read(sub / f"{b}.jsonl")
         assert len(left) == len(right) == 9
         compare(left, right, "cylinder96.sibling")
+    if (path := folder / "providers-1").exists():
+        def versioned(source, version):
+            return {name: dict(item, version=version) for name, item in read(path / source).items()}
+        compare(versioned("previous.jsonl", "standalone"), versioned("single.jsonl", "registry"), "mcp.wall")
     assert rows, "Missing optimization data"
     tsv(dest / "optimization.tsv", "baseline candidate case primary before_ns after_ns "
         "observed_delta_pct baseline_peak_rss_B candidate_peak_rss_B decision accepted_primary_savings_pct", rows)
@@ -471,12 +495,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

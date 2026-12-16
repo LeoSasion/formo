@@ -45,11 +45,11 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- --licen
 | 入口 | 会话与授权 |
 |---|---|
 | Rust 宿主 | 通过 [Document](../rust/formo_core/src/model/document.rs) 的 `execute` 或 `execute_json` 调用。宿主传 `Access`，请求不能赋予自己权限 |
-| `formo stdio` | 每行一个 v1 请求和回复。单进程持有一份原生文档。可附加 `--workbench` 绑定本机已授权的工作台 |
+| `formo stdio` | 默认每行一个 v1 请求和回复。指定 `--command` 后每行传该插件命令的调用参数。单进程持有一份原生文档。可附加 `--workbench` 绑定本机已授权的工作台 |
 | `formo mcp` | 标准输入输出 JSON-RPC。通过 `tools/list` 发现 `formo_model` 和显式加载的插件命令。默认只读，启动参数 `--allow-modeling` 放开本机写入。绑定模式还要工作台允许建模 |
 | 工作台 | “建模配方”接受 JSON，省略 `base` 时使用当前显示的版本。保留显式传入的旧版本以检测冲突。工作台服务的会话路由为 `/api/session/{session}/model` 和 `/model-schema` |
 | 绑定现有文档 | 显式启用本机桥，按工作台提供的会话配置运行 `formo mcp --workbench`。仅连接已启用的本机回环地址。建模与保存分开授权，保存排队或执行期间禁止桥写入。凭据只在受信宿主内传递。禁止写到配方、日志和版本库 |
-| Rust 插件 | 由宿主显式载入 WASM，按入口、命令声明和宿主授权共同限制。返回有类型的步骤，全部交给同一个事务执行器 |
+| Rust 插件 | 由宿主显式[注册多个 WASM 插件](formo-plugin-api.md#多插件会话)，按入口、命令声明和宿主授权共同限制。返回有类型的步骤，全部交给同一个事务执行器 |
 
 ### 连接正在编辑的文档
 

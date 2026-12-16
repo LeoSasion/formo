@@ -243,3 +243,6 @@ graph1	graph2	cylinder768.sibling	0	610600	606500	0.671	107397120	108068864	acce
 graph1	graph2	cylinder768.sibling.eager	0	7601400	7932000	-4.349	108621824	109146112	accepted_stop	-
 graph1	graph2	cylinder96.first	0	672500	639800	4.862	102060032	103251968	accepted_stop	-
 graph1	graph2	cylinder96.sibling	1	660900	612200	7.369	101949440	103149568	accepted_stop	7.369
+standalone	registry	bound.wall	0	1162700	1161000	0.146	27791360	28053504	accepted_stop	-
+standalone	registry	cold.wall	0	11554900	11416600	1.197	24875008	25088000	accepted_stop	-
+standalone	registry	mcp.wall	1	679000	628400	7.452	24915968	25141248	accepted_stop	7.452

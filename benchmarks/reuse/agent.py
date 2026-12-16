@@ -82,8 +82,11 @@ def cold(guest):
 
 
 @contextmanager
-def pipe(rpc, remote_env=None):
+def pipe(rpc, remote_env=None, *, extra_plugins=()):
     args = ([CLI, "mcp", "--allow-modeling", "--plugin", WASM] if rpc else [CLI, "stdio"])
+    for plugin in extra_plugins:
+        assert rpc
+        args.extend(["--plugin", plugin])
     if remote_env:
         args.append("--workbench")
     env = {**ENV, **(remote_env or {})}

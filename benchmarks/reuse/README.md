@@ -251,3 +251,23 @@ python -B benchmarks/reuse/summary.py $out --only index optimization forks
 ```
 
 每次先放置三个共享组件。主指标是分离中间一根 96 段圆柱的工作台完整命令。计时后核对更新名单、拓扑摘要、软边、曲线、嵌套材质隔离和撤销。另查首件、16 与 248 段、延迟加载的 768 段，以及强制展开后再分离的 768 段。初次单样本试跑保存在 `graph0-graph1/excluded`。
+
+## 多插件会话
+
+使用[双插件脚本](providers.py)。`previous` 取 `708842d3` 上的 CLI，`single` 和 `pair` 均取 `b8d367f2`。三组使用相同建墙插件、相同工作台宿主、相同模型和单线程设置。前两组各只加载建墙插件，后者另加载检查插件。以下命令使用当前 release 主机环境，构建步骤见[插件文档](../../docs/formo-plugin-api.md#编译和执行示例)。
+
+```powershell
+$env:FORMO_AUDIT_RUNS = "9"
+$env:FORMO_WALL_WASM = (Resolve-Path $guest).Path
+$env:FORMO_INSPECTOR_WASM = (Resolve-Path $check).Path
+$env:FORMO_CLI = $previousCli
+python -B benchmarks/reuse/providers.py > "$out/providers-1/previous.jsonl"
+$env:FORMO_CLI = $cli
+python -B benchmarks/reuse/providers.py > "$out/providers-1/single.jsonl"
+python -B benchmarks/reuse/providers.py --both > "$out/providers-1/pair.jsonl"
+python -B benchmarks/reuse/summary.py $out --only index optimization providers
+```
+
+`cold.wall` 含每次新进程启动、注册、命令和退出。常驻进程的 `mcp.wall` 和 `bound.wall` 只测请求与响应，恢复文档在计时外。同一文档一次生成 32 个墙体实例，直接配方和插件分别测 32 件检查和 31 对间距，同一会话内比较完整回复，跨会话对比替换稳定 ID 后的结果摘要。预热、检查、读回与关闭均不计入常驻调用。
+
+端到端桌面回归先运行 `cargo test --locked --manifest-path rust/formo_workbench/Cargo.toml --lib --no-run --message-format=json`。将输出里 `compiler-artifact` 对应的库测试程序绝对路径设为 `FORMO_WORKBENCH_TESTS`。在已构建并安装扩展的环境执行 `python -m pytest -q tests/test_formo_wasm_plugins.py tests/test_formo_model_api.py`。配套测试自行启用独立本机服务并在结束后关闭。执行 `cargo test --locked --manifest-path rust/Cargo.toml -p formo_plugin_host --lib registered_plans -- --ignored` 独立检查入口和授权。
