@@ -97,9 +97,9 @@ fn visit_rows(
 
 struct Live<'py> {
     projection: Option<OnceCell<Projection>>,
-    // The menu has authorized exactly these groups. One immutable projection
-    // serves its one metadata operation, never general recipes or geometry.
-    labels: Option<std::collections::HashMap<String, (String, Option<String>)>>,
+    // One projection of exactly the authorized groups for a single menu step.
+    // A general recipe still reads the live objects with all their fields.
+    selected: Option<std::collections::HashMap<String, Object>>,
     scene: Bound<'py, PyAny>,
     ctx: Context,
     journal: PyRefMut<'py, ModelJournal>,
@@ -114,8 +114,22 @@ impl<'py> Live<'py> {
             ctx,
             journal,
             projection: None,
-            labels: None,
+            selected: None,
         })
+    }
+
+    fn select(&mut self, rows: impl ExactSizeIterator<Item = Row>) -> formo_api::EditTargets {
+        let mut selected = std::collections::HashMap::with_capacity(rows.len());
+        let targets = rows
+            .map(|row| {
+                let item = full_object(row);
+                let id = item.id.clone();
+                selected.insert(id.clone(), item);
+                formo_api::Target::Id { id }
+            })
+            .collect();
+        self.selected = Some(selected);
+        formo_api::EditTargets::Items(targets)
     }
 }
 
@@ -389,18 +403,8 @@ impl Host for Live<'_> {
     }
 
     fn object(&self, id: &str) -> Result<Option<Object>> {
-        if let Some(labels) = &self.labels {
-            return Ok(labels.get(id).map(|(name, layer)| Object {
-                id: id.to_owned(),
-                name: name.clone(),
-                layer: layer.clone(),
-                material: None,
-                editable: true,
-                prototype_id: None,
-                translation: None,
-                rotation_z: 0,
-                mirrored: false,
-            }));
+        if let Some(rows) = &self.selected {
+            return Ok(rows.get(id).cloned());
         }
         let row: Option<Row> = self
             .scene
@@ -792,7 +796,7 @@ pub(crate) fn model_edit_groups(
     names: Option<Vec<String>>,
     material: Option<String>,
 ) -> PyResult<bool> {
-    use formo_api::{EditTargets, ObjectEdit, Step, Target, MAX_OBJECT_EDITS};
+    use formo_api::{ObjectEdit, Step, MAX_OBJECT_EDITS};
 
     if rows.len() > MAX_OBJECT_EDITS || rows.iter().any(|(id, _, _)| !super::batch::valid_id(id)) {
         return Ok(false);
@@ -817,16 +821,10 @@ pub(crate) fn model_edit_groups(
         }
     };
     let mut live = Live::new(scene)?;
-    let mut labels = std::collections::HashMap::with_capacity(rows.len());
-    let targets = EditTargets::Items(
+    let targets = live.select(
         rows.into_iter()
-            .map(|(id, name, layer)| {
-                labels.insert(id.clone(), (name, layer));
-                Target::Id { id }
-            })
-            .collect(),
+            .map(|(id, name, layer)| (id, name, layer, None, true, None, None)),
     );
-    live.labels = Some(labels);
     menu(
         live,
         Action::Apply,
@@ -835,25 +833,36 @@ pub(crate) fn model_edit_groups(
     Ok(true)
 }
 
+type MenuPlacement = (
+    String,
+    Option<String>,
+    Option<String>,
+    ([f64; 3], u16, bool),
+);
+
 /// Keep general workbench transforms (tilted/scaled matrices, world-space
 /// vertices and managed groups) in their existing command. Only a planning
 /// refusal can return control to it. A commit error is always final.
 #[pyfunction]
 pub(crate) fn model_move_groups(
     scene: Bound<'_, PyAny>,
-    ids: Vec<String>,
+    rows: Vec<MenuPlacement>,
     delta: [f64; 3],
 ) -> PyResult<bool> {
-    use formo_api::{EditTargets, ObjectEdit, Step, Target, MAX_OBJECT_EDITS};
-    if ids.len() > MAX_OBJECT_EDITS || ids.iter().any(|id| !super::batch::valid_id(id)) {
+    use formo_api::{ObjectEdit, Step, MAX_OBJECT_EDITS};
+    if rows.len() > MAX_OBJECT_EDITS || rows.iter().any(|r| !super::batch::valid_id(&r.0)) {
         return Ok(false);
     }
-    let targets = EditTargets::Items(ids.into_iter().map(|id| Target::Id { id }).collect());
+    let mut live = Live::new(scene)?;
+    let targets =
+        live.select(rows.into_iter().map(|(id, layer, owner, pose)| {
+            (id, String::new(), layer, None, true, owner, Some(pose))
+        }));
     let steps = vec![Step::EditObjects {
         targets,
         edit: ObjectEdit::Translate { delta },
     }];
-    match dispatch_menu(Live::new(scene)?, Action::Apply, steps) {
+    match dispatch_menu(live, Action::Apply, steps) {
         Ok(_) => Ok(true),
         Err(failure)
             if matches!(

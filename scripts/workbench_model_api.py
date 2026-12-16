@@ -758,13 +758,17 @@ def move_selected_groups(doc, groups, delta, index):
     """The workbench supplies metres already rounded by the transform tool."""
     # A moved wall may have a separate cutting object. The general command
     # owns the resulting host mesh and opening records in that history step.
-    if (index is None or len(index) != len(doc.scene.groups)
-            or any(g.xform is None or not g.uid.isprintable() for g in groups)
-            or openings._marked(doc.scene)):
+    if index is None or len(index) != len(doc.scene.groups) or openings._marked(doc.scene):
         return False
     view = _LiveScene(doc, None, menu=True)
     view._index = index
-    return view.menu_edit(_native.require().model_move_groups, [g.uid for g in groups], delta.toTuple())
+    rows = []
+    for group in groups:
+        pose = _placement(group)
+        if pose is None or not group.uid.isprintable():
+            return False
+        rows.append((group.uid, group.layer, view._prototype_id(group), pose))
+    return view.menu_edit(_native.require().model_move_groups, rows, delta.toTuple())
 
 
 def edit_material_color(doc, name, rgb):
