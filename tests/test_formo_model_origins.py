@@ -224,3 +224,132 @@ def test_origin_projection_respects_openings_terrain_and_unrelated_extensions(do
     doc.scene.groups[-1].ext = ["corrupt"]
     bad = apply(doc, query, action="query", access=False)
     assert bad["error"]["code"] == "document" and not bad["results"]
+
+
+def bbox(low, high=None, relation="intersects", **fields):
+    return {"bounds": {"min": low, "max": high if high is not None else low,
+                       "relation": relation}, **fields}
+
+
+@pytest.mark.parametrize("count", [10, 150, 513, 5000])
+def test_bounds_read_and_shift_match_rotated_shared_instances_at_exact_corners(document, count):
+    doc = document
+    target = {"ref": "leaf"}
+    create = [{"op": "box", "as": "leaf", "name": "柱", "size": [250, 500, 2800]},
+              {"op": "make_component", "target": target}, _turn(target, 90),
+              {"op": "place_instances", "target": target, "origins": positions()[:count]}]
+    assert apply(doc, create)["ok"]
+    mesh = doc.scene.groups[0].mesh
+    key = count // 2
+    located = doc.scene.groups[key+1]
+    x, y, z = positions()[key]
+    point = [x-500, y+250, z+2800]
+    corner = bbox(point, relation="contains", name="柱", editable=True)
+    find = {"op": "find_objects", "filter": corner, "limit": 1}
+    translated = bbox([x-500, y+500, z], [x, y+750, z+2800], "inside")
+    update = {"op": "edit_objects", "targets": {"filter": corner, "expected": 1},
+              "edit": {"op": "translate", "delta": [0, 500, 0]}}
+    steps = [find, update, find, {"op": "find_objects", "filter": translated, "as": "new"},
+             {"op": "measure", "target": {"ref": "new"}}]
+    before = located.xform
+    state = doc.history.state, doc.revision
+    plan = apply(doc, steps, action="preview")
+    assert plan["ok"], plan.get("error")
+    assert located.xform is before and (doc.history.state, doc.revision) == state
+    done = apply(doc, steps)
+    assert done["ok"] and done["results"] == plan["results"]
+    assert done["events"][0]["changes"]["updated"] == [located.uid]
+    hit, change, old, new, measured = done["results"]
+    assert hit["total"] == new["total"] == change["count"] == 1 and old["total"] == 0
+    assert hit["items"][0]["id"] == new["items"][0]["id"] == measured["id"] == located.uid
+    assert measured["geometry"]["bounds"][0] == pytest.approx([(x-500)/1000, (y+500)/1000, z/1000])
+    assert all(g.mesh is mesh for g in doc.scene.groups)
+    assert apply(doc, [], action="undo")["ok"] and located.xform is before
+    assert apply(doc, [], action="redo")["ok"]
+    assert apply(doc, [find], action="query", access=False)["results"][0]["total"] == 0
+
+
+@pytest.mark.parametrize("extra", [0, 211])
+def test_unmeasurable_bounds_fail_before_publishing_and_unrelated_rows_can_be_excluded(document, extra):
+    doc = document
+    assert apply(doc, [{"op": "box", "size": [500, 600, 700], "name": "unit"}])["ok"]
+    unit, = doc.scene.groups
+    # An older independent group already has its vertices in world space.
+    unit.xform = None
+    bad = Group(name="assembly")
+    bad.children.append(Group(name="child"))
+    doc.scene.groups.append(bad)
+    doc.scene.groups.extend(Group(name="other") for _ in range(extra))
+    find = {"op": "find_objects", "filter": bbox([500, 600, 700], name="unit")}
+    read = apply(doc, [find], action="query", access=False)
+    assert read["results"][0]["items"][0]["id"] == unit.uid
+    state = doc.history.state, doc.revision, doc.scene.version
+    for action in ("preview", "validate", "apply"):
+        failed = apply(doc, [{"op": "define_layer", "name": "staged"},
+                             {"op": "rename", "target": {"id": unit.uid}, "name": "changed"},
+                             {"op": "find_objects", "filter": bbox([100, 0, 300])}], action=action)
+        assert failed["error"]["code"] == "geometry" and failed["error"]["step"] == 2
+        assert not failed["events"] and not failed["results"]
+        assert not doc.scene.layer("staged") and unit.name == "unit"
+        assert (doc.history.state, doc.revision, doc.scene.version) == state
+
+
+def test_bounds_across_real_wasm_inspection_shift_and_workbench_document(tmp_path):
+    cli, guest = binaries()
+    base, shifted = tmp_path / "source.fm", tmp_path / "raised.fm"
+    create = [{"op": "box", "name": "柱", "as": "post", "size": [250, 500, 2800]},
+              {"op": "make_component", "target": {"ref": "post"}},
+              {"op": "place_instances", "target": {"ref": "post"}, "grid": GRID}]
+    made = execute_cli([cli, "run", "--output", base], recipe("apply", create))
+    source, *created = made["events"][0]["changes"]["created"]
+    args = [cli, "run", "--open", base, "--plugin", guest, "--command"]
+    corner = bbox([56250, -19500, 8800], relation="contains", name="柱")
+    find = {"op": "find_objects", "as": "col", "filter": corner}
+    direct = execute_cli([cli, "run", "--open", base], recipe("query", [
+        find, {"op": "measure", "target": {"ref": "col"}}, {"op": "inspect", "target": {"ref": "col"}}]))
+    read = execute_cli([*args, "formo.example.inspect_named"],
+                       {"action": "query", "arguments": {"name": "柱", "bounds_mm": corner["bounds"]}})
+    assert direct["results"] == read["results"] and read["results"][1]["id"] == created[1138]
+    floor = {"source_id": source, "min_mm": [2000, -90000, 7400], "max_mm": [101000, 1000, 7400],
+             "bounds_relation": "intersects", "expected": 500, "delta_mm": [0, 0, -100]}
+    call = [*args, "formo.example.shift_instances"]
+    active = execute_cli([*call, "--output", shifted], {"action": "apply", "arguments": floor})
+    assert active["events"][0]["changes"]["updated"] == created[1000:1500]
+    doc = Document(shifted)
+    try:
+        again = {"op": "find_objects", "filter": corner}
+        assert apply(doc, [again], action="query")["results"][0]["total"] == 0
+        assert doc.scene.groups[1139].uid == created[1138]
+        mesh = doc.scene.groups[0].mesh
+        assert all(g.mesh is mesh for g in doc.scene.groups)
+    finally:
+        doc.close()
+
+
+def test_column_bounds_example_measures_the_same_object_in_three_queries(tmp_path):
+    from pathlib import Path
+
+    path = Path("examples/model")
+    cli, _ = binaries()
+    base = tmp_path / "columns.fm"
+    grid = json.loads((path / "column-grid.json").read_text(encoding="utf8"))
+    check = json.loads((path / "check-column-bounds.json").read_text(encoding="utf8"))
+    made = execute_cli([cli, "run", "--output", base], grid)
+    refs = made["events"][0]["changes"]["created"]
+    native = execute_cli([cli, "run", "--open", base], check)
+    floor, unique, measure, inside = native["results"]
+    assert floor["total"] == 500 and [x["id"] for x in floor["items"]] == refs[1138:1141]
+    assert unique["items"] == inside["items"] == [floor["items"][1]]
+    assert measure["id"] == refs[1139] and measure["geometry"]["faces"] == 770
+    doc = Document(base)
+    try:
+        mesh = doc.scene.groups[0].mesh
+        plan = lazy_mesh.plan_of(mesh)
+        assert plan is not None
+        live = apply(doc, check["steps"], action="query", access=False)
+        # PyO3 returns fixed arrays as tuples. Compare the complete JSON wire data.
+        assert json.loads(json.dumps(live["results"], allow_nan=False)) == native["results"]
+        assert lazy_mesh.plan_of(mesh) is plan
+        assert all(g.mesh is mesh for g in doc.scene.groups)
+    finally:
+        doc.close()

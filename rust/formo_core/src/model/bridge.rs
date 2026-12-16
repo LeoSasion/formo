@@ -406,7 +406,8 @@ impl Host for Live<'_> {
         super::batch::check_count(count, budget)?;
         // A small scene or a request for most of its rows costs less in
         // the original complete pages than in a projection plus N lookups.
-        if count <= formo_api::MAX_PAGE || count <= 2 * limit {
+        // Bounds additionally need each placement's heading and definition.
+        if count <= formo_api::MAX_PAGE || count <= 2 * limit || filter.bounds.is_some() {
             for start in (0..count).step_by(formo_api::MAX_PAGE) {
                 let (total, page) = self.objects(start, formo_api::MAX_PAGE)?;
                 if total != count || page.len() != (count - start).min(formo_api::MAX_PAGE) {

@@ -158,3 +158,125 @@ fn point_is_exact_in_model_units_and_ambiguity_aborts_the_batch() {
         );
     }
 }
+
+#[test]
+fn closed_world_bounds_filter_uses_current_measurement_not_origin_or_solid_membership() {
+    let mut doc = Document::default();
+    let seed = run(
+        &mut doc,
+        "mm",
+        "apply",
+        json!([
+            {"op":"box","as":"column","size":[250,500,6400],"origin":[2000,0,0]},
+            {"op":"make_component","target":{"ref":"column"}},
+            {"op":"instance","target":{"ref":"column"},"origin":[7000,0,0],"as":"peer"},
+            {"op":"rotate_z","target":{"ref":"peer"},"degrees":90},
+            {"op":"polygon","as":"slab","vertices":[[0,0],[10000,0],[10000,8000],[0,8000]],
+             "holes":[[[4000,2000],[4000,4000],[6000,4000],[6000,2000]]]}
+        ]),
+    );
+    let ids0 = &seed.events[0].changes.created;
+    let world = json!([
+        {"op":"find_objects","filter":{"bounds":{"relation":"intersects",
+           "min":[0,-1,320],"max":[1000,200,320]}},"limit":1,"offset":1},
+        {"op":"find_objects","filter":{"bounds":{"relation":"inside",
+           "min":[650,0,0],"max":[700,25,640]}},"as":"rotated"},
+        {"op":"find_objects","filter":{"bounds":{"relation":"contains",
+           "min":[650,0,640],"max":[650,0,640]},"instances_of":{"ref":"rotated"}}},
+        {"op":"find_objects","filter":{"bounds":{"relation":"contains",
+           "min":[450,225,0],"max":[550,375,0]}}},
+        {"op":"find_objects","filter":{"origin":[700,0,0],"bounds":{"relation":"intersects",
+           "min":[650,0,0],"max":[650,0,1]}}},
+        {"op":"find_objects","filter":{"origin":[200,0,0],"bounds":{"relation":"intersects",
+           "min":[650,0,0],"max":[650,0,1]}}}
+    ]);
+    let q = run(&mut doc, "cm", "query", world.clone());
+    for (i, hit) in [1, 1, 1, 2, 1].into_iter().enumerate() {
+        assert_eq!(ids(&q.results[i], if i == 0 { 2 } else { 1 }), [&ids0[hit]]);
+    }
+    assert!(ids(&q.results[5], 0).is_empty());
+    let mut opened = Document::from_fm(&doc.export_fm()).unwrap();
+    assert_eq!(q.results, run(&mut opened, "cm", "query", world).results);
+}
+
+#[test]
+fn extents_follow_staged_promotion_extrusion_forks_and_edits() {
+    let mut doc = Document::default();
+    let seed = run(
+        &mut doc,
+        "m",
+        "apply",
+        json!([
+            {"op":"rectangle","size":[1,2],"origin":[3,0,0]}
+        ]),
+    );
+    let old = doc.export_fm();
+    let first = &seed.events[0].changes.created[0];
+    let floor = json!({"bounds":{"relation":"intersects","min":[0,-1,2],"max":[10,10,2]}});
+    let steps = json!([
+        {"op":"find_objects","filter":floor},
+        {"op":"extrude","target":{"id":first},"height":4},
+        {"op":"find_objects","filter":floor,"as":"main"},
+        {"op":"make_component","target":{"ref":"main"}},
+        {"op":"place_instances","target":{"ref":"main"},"origins":[[6,1,0],[9,1,0]]},
+        {"op":"make_unique","target":{"ref":"main"}},
+        {"op":"find_objects","filter":floor},
+        {"op":"edit_objects","targets":{"filter":floor,"expected":3},
+         "edit":{"op":"translate","delta":[0,0,3]}},
+        {"op":"find_objects","filter":floor},
+        {"op":"find_objects","filter":{"bounds":{"relation":"contains","min":[6,1,4],"max":[7,3,6]}}}
+    ]);
+    let p = run(&mut doc, "m", "preview", steps.clone());
+    assert!(ids(&p.results[0], 0).is_empty());
+    assert_eq!(doc.export_fm(), old);
+    let made = run(&mut doc, "m", "apply", steps);
+    let added = &made.events[0].changes.created;
+    assert_eq!(ids(&made.results[2], 1), [first]);
+    assert_eq!(ids(&made.results[6], 3), [first, &added[0], &added[1]]);
+    assert!(ids(&made.results[8], 0).is_empty());
+    assert_eq!(ids(&made.results[9], 1), [&added[0]]);
+    let now = doc.export_fm();
+    run(&mut doc, "m", "undo", json!([]));
+    assert_eq!(doc.export_fm(), old);
+    run(&mut doc, "m", "redo", json!([]));
+    assert_eq!(doc.export_fm(), now);
+}
+
+#[test]
+fn invalid_bounds_and_count_mismatches_preserve_document_and_redo() {
+    let mut doc = Document::default();
+    let added = run(&mut doc, "m", "apply", json!([{"op":"box","size":[1,2,3]}]));
+    let id = &added.events[0].changes.created[0];
+    run(
+        &mut doc,
+        "m",
+        "apply",
+        json!([{"op":"translate","target":{"id":id},"delta":[0,0,1]}]),
+    );
+    let saved = doc.export_fm();
+    run(&mut doc, "m", "undo", json!([]));
+    let rev = doc.status().revision;
+    let before = doc.export_fm();
+    for (min, max, code) in [
+        (1.000000001, 1.0, "invalid_filter"),
+        (-1e13, 1.0, "range"),
+        (1., 2., "count_mismatch"),
+    ] {
+        let bad = request(
+            &mut doc,
+            "m",
+            "apply",
+            json!([
+                {"op":"rename","target":{"id":id},"name":"changed"},
+                {"op":"edit_objects","targets":{"expected":2,"filter":{"bounds":{"relation":"intersects",
+                    "min":[min,0,0],"max":[max,0,0]}}},"edit":{"op":"translate","delta":[1,0,0]}}
+            ]),
+        );
+        assert_eq!(bad.error.unwrap().code, code);
+        assert!(bad.events.is_empty() && bad.results.is_empty());
+        assert_eq!(bad.revision, rev);
+        assert_eq!(doc.export_fm(), before);
+    }
+    run(&mut doc, "m", "redo", json!([]));
+    assert_eq!(doc.export_fm(), saved);
+}

@@ -84,8 +84,18 @@ $argsMove = @{
     & $cli run --open columns-grid.fm --output columns-by-plugin.fm --plugin $guest --command formo.example.shift_instances
 ```
 
-`source_id` 可取同一组件定义下的任一受支持摆放，包含范围内或范围外的摆放。世界坐标上下界均包含在内。只比较摆放原点。预期数量不符返回 `count_mismatch`，锁定件命中时整批失败。原生结果与[直接配方](../examples/model/raise-columns.json)在相同输入下生成逐字节一致的文档。
+`source_id` 可取同一组件定义下的任一受支持摆放，包含范围内或范围外的摆放。世界坐标上下界均包含在内。默认按摆放原点比较。预期数量不符返回 `count_mismatch`，锁定件命中时整批失败。原生结果与[直接配方](../examples/model/raise-columns.json)在相同输入下生成逐字节一致的文档。
 
+
+需要按构件占用范围选取时，给上面的 `$argsMove` 加入 `bounds_relation`，可取 [`intersects`、`inside` 或 `contains`](formo-api.md#按世界包围盒选择)。以下预览选取经过 7,400 毫米水平面的 500 根柱。只读的 `formo.example.inspect_named` 也支持用 `bounds_mm` 指定相同条件。
+
+```powershell
+$argsMove.bounds_relation = 'intersects'
+$argsMove.min_mm = @(3000, -77000, 7400)
+$argsMove.max_mm = @(101000, 1000, 7400)
+@{action='preview'; arguments=$argsMove} | ConvertTo-Json -Depth 6 -Compress |
+    & $cli run --open columns-grid.fm --plugin $guest --command formo.example.shift_instances
+```
 
 ### 一次拉伸多个轮廓
 
@@ -206,7 +216,7 @@ ABI v1 使用 UTF-8 JSON，WASM 导出 `memory`、`formo_input_v1` 和 `formo_ca
 | 菜单、工具栏、面板、上下文菜单、对象树 | 尚未接入。原入口见 [218 至 385 行](../views/extension_api.py#L218) | 声明命令、可见条件和面板字段。宿主管理布局、快捷键冲突和可访问性 |
 | 工作空间和多文档 | 原生一进程一文档，桥按已启用文档隔离 | 对照 [enter_workspace](../views/extension_api.py#L503) 和关闭事件。切换后旧回调不能写入新文档 |
 | 视口绘制、图纸、世界转屏幕 | 已有 CPU 几何四视图。叠加层和标注另见 [386 至 433 行](../views/extension_api.py#L386) | 受限的绘制指令与投影批次。核对相机、单位、图纸比例和后端 |
-| 捕捉、拾取、选择 | 支持按对象 ID、摆放原点、范围和几何方向查询。实时提供器未接入 | 对照 [434 至 475 行](../views/extension_api.py#L434)，按帧缓存候选、优先级、撤销和失效。删除仍需用户对具体动作确认 |
+| 捕捉、拾取、选择 | 支持按对象 ID、摆放原点、世界包围盒和几何方向查询。实时提供器未接入 | 对照 [434 至 475 行](../views/extension_api.py#L434)，按帧缓存候选、优先级、撤销和失效。删除仍需用户对具体动作确认 |
 | 文件格式、导入导出 | 原生 CLI 可新建 FM，按请求导出 STEP | 对照 [add_file_opener](../views/extension_api.py#L476)。仅传宿主授权的数据流。格式转换先校验再提交，报告缺失字段和损失 |
 | 文档数据、资源类型与资源包 | [插件公开记录](#保存楼层表和楼板)已按模块授权，与摆放一起预览、提交、撤销和重做。已有材质与图层的查询、创建和引用 | 对照 [119 至 217 行](../views/extension_api.py#L119)。待补资源包、去重和资源冲突策略 |
 | 文档变更与关闭 | 写入和撤销重做返回批次事件，插件、CLI、MCP、桌面可按版本读取连续记录。断线可续读，重开、记录淘汰或版本有缺口时需重新同步 | 对照 [147 至 170 行](../views/extension_api.py#L147)。主动推送和关闭回调仍待接入 |

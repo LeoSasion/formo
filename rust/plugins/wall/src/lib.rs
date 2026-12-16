@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Example guest. The host owns the geometry, identities, permissions and history.
 use formo_plugin_api::{
-    Capability, Command, EditTargets, Entry, Failure, ObjectEdit, ObjectFilter, OriginFilter,
-    Recipe, Step, Target, Unit,
+    BoundsFilter, BoundsRelation, Capability, Command, EditTargets, Entry, Failure, ObjectEdit,
+    ObjectFilter, OriginFilter, Recipe, Step, Target, Unit,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -58,6 +58,9 @@ pub struct Named {
     /// Optional world placement origin in millimetres to disambiguate repeated names.
     #[serde(default)]
     pub origin_mm: Option<[f64; 3]>,
+    /// Optional world bounds in millimetres. Uses the same closed intervals as the host.
+    #[serde(default)]
+    pub bounds_mm: Option<BoundsFilter>,
 }
 
 /// A read-only guest can inspect the current document without receiving it
@@ -68,7 +71,7 @@ impl Command for InspectNamed {
     type Arguments = Named;
     const NAME: &'static str = "inspect_named";
     const DESCRIPTION: &'static str =
-        "Measure and check one top-level group by name and optional world origin.";
+        "Check one named group with optional world origin and bounds conditions.";
     const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
     const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead];
 
@@ -83,6 +86,7 @@ impl Command for InspectNamed {
                     filter: ObjectFilter {
                         name: Some(args.name),
                         origin: args.origin_mm.map(OriginFilter::At),
+                        bounds: args.bounds_mm.map(Box::new),
                         ..Default::default()
                     },
                     alias: Some("item".into()),
@@ -267,6 +271,9 @@ impl Command for ExtrudeProfiles {
 pub struct ShiftArea {
     /// A supported member of the component family, inside or outside the area.
     pub source_id: String,
+    /// When omitted, select by placement origins. Otherwise test the full bounds.
+    #[serde(default)]
+    pub bounds_relation: Option<BoundsRelation>,
     pub min_mm: [f64; 3],
     pub max_mm: [f64; 3],
     pub delta_mm: [f64; 3],
@@ -282,16 +289,26 @@ impl Command for ShiftInstances {
     type Arguments = ShiftArea;
     const NAME: &'static str = "shift_instances";
     const DESCRIPTION: &'static str =
-        "Move the expected number of instances with origins in an inclusive world-space box.";
+        "Move an expected count by placement origin or measured bounds in a world-space box.";
     const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
     const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
 
     fn plan(args: ShiftArea) -> Result<Recipe, Failure> {
         let filter = ObjectFilter {
             instances_of: Some(Target::Id { id: args.source_id }),
-            origin: Some(OriginFilter::Within {
-                min: args.min_mm,
-                max: args.max_mm,
+            origin: args
+                .bounds_relation
+                .is_none()
+                .then_some(OriginFilter::Within {
+                    min: args.min_mm,
+                    max: args.max_mm,
+                }),
+            bounds: args.bounds_relation.map(|relation| {
+                Box::new(BoundsFilter {
+                    min: args.min_mm,
+                    max: args.max_mm,
+                    relation,
+                })
             }),
             ..Default::default()
         };

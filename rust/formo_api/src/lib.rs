@@ -491,6 +491,27 @@ pub enum OriginFilter {
     Within { min: [f64; 3], max: [f64; 3] },
 }
 
+/// Test closed world-space boxes at model precision. This is a broad-phase
+/// selection of extents, not a solid intersection or contact calculation.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BoundsRelation {
+    /// Object and query bounds share at least one point.
+    Intersects,
+    /// The complete object bounds lie inside the query box.
+    Inside,
+    /// The object bounds contain the entire query box.
+    Contains,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BoundsFilter {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+    pub relation: BoundsRelation,
+}
+
 /// Exact conditions on top-level groups. All supplied predicates must match.
 /// No substring, case folding, or implied selection of a similarly named item.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
@@ -502,6 +523,9 @@ pub struct ObjectFilter {
     /// Only groups with a supported world placement participate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<OriginFilter>,
+    /// Use the measured world bounds of the leaf mesh in the request unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<Box<BoundsFilter>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -5,9 +5,11 @@ use super::geometry::{placed, point, Point};
 use super::placements::Positions;
 use super::{fail, Creation, Edit, Host, Mesh, Patch, Result};
 use formo_api::{
-    ActiveLayerChange, Failure, Layer, Material, Measurement, Object, ObjectEdit, ObjectFilter,
-    OriginFilter, Outcome, Step, Target, DEFAULT_LAYER, MAX_CREATED, MAX_PAGE,
+    ActiveLayerChange, BoundsFilter, BoundsRelation, Failure, Layer, Material, Measurement, Object,
+    ObjectEdit, ObjectFilter, OriginFilter, Outcome, Step, Target, DEFAULT_LAYER, MAX_CREATED,
+    MAX_PAGE,
 };
+use std::cell::RefCell;
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -45,16 +47,33 @@ fn origin_bounds(filter: OriginFilter, scale: f64) -> Result<(Point, Point)> {
         OriginFilter::At(p) => (p, p),
         OriginFilter::Within { min, max } => (min, max),
     };
+    world_bounds(
+        min,
+        max,
+        scale,
+        "Each origin minimum must be at most its maximum.",
+    )
+}
+
+fn world_bounds(min: Point, max: Point, scale: f64, message: &str) -> Result<(Point, Point)> {
     if (0..3).any(|i| min[i] > max[i]) {
-        return fail(
-            "invalid_filter",
-            "Each origin minimum must be at most its maximum.",
-        );
+        return fail("invalid_filter", message);
     }
     Ok((
         point(min.map(|x| x * scale))?,
         point(max.map(|x| x * scale))?,
     ))
+}
+
+/// Reuse the exact placement calculation used by Measure, including
+/// geometry staged earlier in this recipe and the current component owner.
+fn matches_bounds([low, high]: [Point; 2], filter: BoundsFilter) -> bool {
+    let BoundsFilter { min, max, relation } = filter;
+    (0..3).all(|i| match relation {
+        BoundsRelation::Intersects => low[i] <= max[i] && high[i] >= min[i],
+        BoundsRelation::Inside => low[i] >= min[i] && high[i] <= max[i],
+        BoundsRelation::Contains => low[i] <= min[i] && high[i] >= max[i],
+    })
 }
 
 pub(super) fn check_count(count: usize, budget: usize) -> Result<usize> {
@@ -79,7 +98,8 @@ pub(super) struct Batch<'a, H> {
     aliases: HashMap<String, String>,
     patch: Patch,
     slots: Option<HashMap<String, Slot>>,
-    measurements: HashMap<String, Measurement>,
+    // Mutable only to memoize reads during a borrowed document scan.
+    measurements: RefCell<HashMap<String, Measurement>>,
     data: super::data::Budget,
     page_budget: usize,
     scan_budget: usize,
@@ -143,7 +163,7 @@ impl<'a, H: Host> Batch<'a, H> {
             aliases: HashMap::new(),
             patch: Patch::default(),
             slots: None,
-            measurements: HashMap::new(),
+            measurements: RefCell::default(),
             data: Default::default(),
             page_budget: 1024,
             scan_budget: 65536,
@@ -314,8 +334,21 @@ impl<'a, H: Host> Batch<'a, H> {
             .origin
             .map(|origin| origin_bounds(origin, self.scale))
             .transpose()?;
+        let extents = if let Some(&filter) = filter.bounds.as_deref() {
+            let (min, max) = world_bounds(
+                filter.min,
+                filter.max,
+                self.scale,
+                "Each bounds minimum must be at most its maximum.",
+            )?;
+            self.index_batch(self.patch.created.len());
+            Some(BoundsFilter { min, max, ..filter })
+        } else {
+            None
+        };
         if prototype.is_none()
             && bounds.is_none()
+            && extents.is_none()
             && filter.name.is_none()
             && filter.layer.is_none()
             && filter.material.is_none()
@@ -361,6 +394,19 @@ impl<'a, H: Host> Batch<'a, H> {
                 })
             {
                 return Ok(());
+            }
+            if let Some(region) = extents {
+                let owned;
+                let object = match item.complete {
+                    Some(object) => object,
+                    None => {
+                        owned = self.by_id(item.id)?;
+                        &owned
+                    }
+                };
+                if !matches_bounds(self.measure(object)?.bounds, region) {
+                    return Ok(());
+                }
             }
             accept(self, item, total)?;
             total += 1;
@@ -681,25 +727,27 @@ impl<'a, H: Host> Batch<'a, H> {
             .or_else(|| self.patch.geometry.get(id).map(|change| &change.after))
     }
 
-    fn local(&mut self, owner: &str) -> Result<Measurement> {
+    fn local(&self, owner: &str) -> Result<Measurement> {
         let owner = self
             .patch
             .forks
             .sources
             .get(owner)
             .map_or(owner, String::as_str);
-        if let Some(value) = self.measurements.get(owner) {
+        if let Some(value) = self.measurements.borrow().get(owner) {
             return Ok(value.clone());
         }
         if let Some(mesh) = self.staged_mesh(owner) {
             return Ok(mesh.local());
         }
         let value = self.host.local_measurement(owner)?;
-        self.measurements.insert(owner.to_owned(), value.clone());
+        self.measurements
+            .borrow_mut()
+            .insert(owner.to_owned(), value.clone());
         Ok(value)
     }
 
-    fn measure(&mut self, object: &Object) -> Result<Measurement> {
+    fn measure(&self, object: &Object) -> Result<Measurement> {
         let local = self.local(object.prototype_id.as_ref().unwrap_or(&object.id))?;
         placed(
             local,
@@ -790,7 +838,7 @@ impl<'a, H: Host> Batch<'a, H> {
             object.rotation_z,
         )?;
         self.analysis.invalidate(id);
-        self.measurements.remove(id);
+        self.measurements.get_mut().remove(id);
         Ok(Outcome::Object { object })
     }
 

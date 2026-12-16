@@ -137,7 +137,7 @@ formo run examples/model/raise-slab.json --open profile.fm --output slab.fm
 | `list`、`get`、`materials`、`layers` | 分页读顶层对象、材质或图层，或按 ID 读单个对象。分页参数 `offset`、`limit` 默认 0、50，每页 1 至 100 行，全批累计请求最多 1024 行 |
 | `get_document_data`、`set_document_data` | [随文档保存插件数据](#随文档保存插件数据)，按 `plugin` 名读取或整项替换 `value`。与建模步骤共用预览、权限和历史 |
 | `changes_since` | [按已处理的版本获取后续事件](#按版本读取已提交的变更)。仅在持续会话中使用，分页、失败和过期规则见上文 |
-| `find_objects` | [按条件查找](../examples/model/check-wall.json)。`filter` 至少一个精确条件，`name`、`layer`、`material`、`editable`、`instances_of`、[`origin`](#按世界坐标查找构件) 中指定的条件须同时满足。共享分页预算，每批扫描上限 65,536 条顶层对象记录。指定 `as` 要求 `offset` 为 0，所有页面中恰好一项匹配。绑定时无匹配返回 `not_found`，匹配多件返回 `ambiguous` 并整批回滚。去掉 `as` 可分页取得候选 ID |
+| `find_objects` | [按条件查找](../examples/model/check-wall.json)。`filter` 至少一个精确条件，`name`、`layer`、`material`、`editable`、`instances_of`、[`origin`](#按世界坐标查找构件)、[`bounds`](#按世界包围盒选择) 中指定的条件须同时满足。共享分页预算，每批扫描上限 65,536 条顶层对象记录。指定 `as` 要求 `offset` 为 0，所有页面中恰好一项匹配。绑定时无匹配返回 `not_found`，匹配多件返回 `ambiguous` 并整批回滚。去掉 `as` 可分页取得候选 ID |
 | `measure`、`inspect` | 量测返回顶点、边、面数量及世界坐标包围盒。检查返回边界、孤边、非流形、退化、壳数量、绕向和面积。单一闭合正向实体才给体积。允许报告开放几何，不自动修补 |
 | `select_faces` | 通过 `by` 指定方向或极值，如 `top`、`sides`、`max_x`。返回中心、法线、面积、孔数。命中孔洞面的部分三角形会拒绝。结果用于本次定位，面序号未承诺跨拆面、合面持久 |
 | `features` | 平面区数量、拟合圆柱总数和前 32 个候选。实体另给可用的采样厚度估计。拟合结果不用于反写几何或认定精确曲面 |
@@ -208,6 +208,26 @@ formo run examples/model/move-column.json --open columns-grid.fm --output column
 - `filter.origin` 接受单个点 `[x,y,z]` 或闭区间 `{"min":[x0,y0,z0],"max":[x1,y1,z1]}`。每轴最小值可以等于最大值，反向范围报 `invalid_filter`。输入沿用本次请求的 `unit`。
 - 条件匹配对象的世界摆放原点 `translation`。按 FORMO 模型存储精度比较，不计算形心、外包框相交或最近距离。坐标相近到存储后重合时，`as` 仍要求结果唯一。缺少受支持变换的组不参与此条件。
 - 同批新建、平移、转动和改名的结果都立即可查。多件命中时省略 `as` 分页，或补充筛选条件。若通过 `as` 指定单件且遇到 `ambiguous`，已计划的编辑全部取消。
+
+### 按世界包围盒选择
+
+[十层柱网](#在一次事务中摆放阵列)的第三层柱底在 6,000 毫米处。要找经过 7,400 毫米水平面的柱子，用[按构件范围查找](../examples/model/check-column-bounds.json)。第一步命中 500 件，页内第二件与后面两次查询、量测指向同一个 ID。
+
+```sh
+formo run examples/model/check-column-bounds.json --open columns-grid.fm
+```
+
+`filter.bounds` 使用本次请求单位的 `min` 和 `max` 三维坐标，关系 `relation` 必填。两端都包含在内，允许点、线或平面。先检查每轴上下界，再按存储精度与 `measure` 给出的世界坐标包围盒比较。
+
+| 关系 | 成立条件 |
+|---|---|
+| `intersects` | 对象包围盒与查询范围有公共点，贴边也算 |
+| `inside` | 整个对象包围盒落在查询范围内 |
+| `contains` | 对象包围盒包含整个查询范围 |
+
+筛选时先检查名称、层、材质、原点、共享来源和可编辑状态。同批刚拉伸、改动、转动或分离过的几何按新状态判断。余下候选中有空网格、组装件或不支持的变换时，量测失败并取消整批操作。应先通过其他条件限定可量测对象。没有变换的普通独立组沿用世界坐标。
+
+包围盒包含孔洞和曲面外侧的空白区域。需要验证实体接触或剖面时继续用 `clearance` 或 `section`。通过 `edit_objects` 修改前给出 `expected`。跨多次调用应传入原始版本，避免另一笔操作改变命中对象。
 
 ### 编辑一组构件
 
