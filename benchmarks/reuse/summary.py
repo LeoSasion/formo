@@ -1244,6 +1244,8 @@ def optimization(folder, dest):
             "discovery-owned": "accepted",
             "discovery-registry": "rejected_stop",
             "preview-tree-pair": "accepted_stop",
+            "ifc-ids-native": "accepted",
+            "ifc-ids-encoder": "rejected_stop",
             "records-owned": "accepted",
             "records-snapshot": "accepted_stop",
             "menu-layer-resources": "accepted",
@@ -1345,6 +1347,23 @@ def optimization(folder, dest):
                 if case == "rooms-26":
                     assert item["calls"]["_measure_shell"] == (1352 if version == "report0" else 676)
                     assert item["calls"]["bounds"] == (0 if version == "report2" else 676)
+    if (sub := folder / "ifc-ids-1").exists():
+        previous = None
+        for version in ("prior", "native", "encoder"):
+            timed = {k: dict(row, version="ifc-ids-" + version)
+                     for k, row in read(sub / f"{version}.jsonl").items()}
+            profile = read(sub / f"{version}.profile.jsonl")
+            assert len(timed) == 12 and len(profile) == 4
+            for case, item in profile.items():
+                assert item["values"] == timed["snapshot." + case]["values"]
+                n = item["values"]["items"]
+                if case.startswith(("rooms-", "placed-")):
+                    calls = item["calls"]
+                    assert calls["object_key"] == calls["object_identity"] == n * 2
+                    assert calls["stable_guid"] == n * (2 if version == "prior" else 1)
+            if previous:
+                compare(previous, timed, "write.rooms-26")
+            previous = timed
     for sub in sorted(folder.glob("transport-?")):
         version = int(sub.name.split("-")[-1])
         left = "python" if version == 1 else "previous"

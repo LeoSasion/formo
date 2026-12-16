@@ -1,0 +1,13 @@
+--- a/core/ifc_identity.py
++++ b/core/ifc_identity.py
+@@ -36,8 +36,9 @@
+ def document_guids(namespace: str):
+     """Parse a document's namespace once for a complete IFC write."""
+     raw = uuid.UUID(namespace).bytes
++    encode = json.JSONEncoder(ensure_ascii=True, separators=(",", ":")).encode
+
+     def guid(*parts):
+-        return native.ifc_stable_guid(raw, _key(parts))
++        return native.ifc_stable_guid(raw, encode(parts))
+
+     return guid

@@ -849,3 +849,37 @@ python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only mixed_file
 以 `4ceb7dcd`（views）和 `0b379662`（pair）各自的 release 内核、CLI 和插件复测。沿用[层级查询](#按层读取嵌套摆放)的环境和相同的 50 层文件，固定 `FORMO_HIERARCHY_FILE`、`FORMO_AUDIT_RUNS=9` 与 `RAYON_NUM_THREADS=1`。运行 `python -B benchmarks/reuse/assembly_preview.py`，保存为 `assembly-preview-1/<版本>.jsonl`。计数单独运行后者提交内的同一脚本，添加 `--check-walk`，保存为 `walk-<版本>.jsonl`。用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only assembly_preview optimization` 核验文件摘要、遍历次数和 48 组计时。
 
 主场景 `live.pair` 在工作台对整栋连续调用 `summarize_assembly`、`render_assembly`，同批返回汇总和 256 像素的等轴测 PNG。对照单独预览整栋和最后一层，另有改名后重复请求两张图片的失败批次。每项预热一次。计时包含请求发出至完整回复，含 CPU 渲染与编码。计时外校验输入文件、逐点世界坐标、件数、图像解码、像素差异、PNG 摘要、事件和失败后的原名。两种 MCP 的插件另行计时。
+
+## IFC 稳定对象标识
+
+使用 [ifc_identity.py](ifc_identity.py) 与 [既有交付样本](delivery.py)。在 Windows 以各自的 release 扩展、项目根和相同业务依赖设置 `PYTHONPATH`。设置 `FORMO_AUDIT_RUNS=9`、`QT_QPA_PLATFORM=offscreen`、`RAYON_NUM_THREADS=1`、`OMP_NUM_THREADS=1`。每次单独运行。prior 为 `f0a48fcb`，native 为 `a5c0a0da`，encoder 为同版在隔离副本上应用 [候选差异](../results/reuse/ifc-ids-1/encoder.patch)。采用同一份当前测试脚本。使用历史源码目录时加 `--source <目录>` 并指定对应扩展。
+
+```powershell
+$label = "native"
+$dir = Join-Path $env:TEMP ([guid]::NewGuid().ToString("N"))
+python -B benchmarks/reuse/ifc_identity.py --output $dir --label $label > "$label.jsonl"
+python -B benchmarks/reuse/ifc_identity.py --output $dir --label $label --profile > "$label.profile.jsonl"
+python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only index optimization
+```
+
+`keys` 单独测已收集对象的标识，`snapshot` 包含完整提交审核报告与对象列表，`write` 测普通 IFC4 文件从收集对象到写完。三者独立，主项 `write.rooms-26`。验证时读取全部文件并检查所有根对象标识、唯一性和输入对象覆盖，只归一化两项时钟。快照只排除当天日期与随机数，保留审核指纹。每次文件输出在独立目录。
+
+[隔离验证包](../results/reuse/gates/ifcids.zip)保存 UTF-8 语义键、16 字节 UUID 到压缩字符串这两项的原函数、生成器、门禁与独立双跑材料。用 rust-anything 5.3.1 在新实验目录 `$env:LAB` 下把 `ifcids.py` 放到 `units/ifcids`、规则放入其 `rust`，辅助脚本与 JSONL 放在 `units`。不复制正式模块到桥。
+
+```powershell
+$u = "$env:LAB/units/ifcids"
+$c = "$u/rust/ifcids-rs"
+rust-anything analyze "$u" --json
+rust-anything bridge "$u" ifcids.py --end-state scaffold --allocator rusty_alloc
+rust-anything record "$c" --count 350 --messages --inputs "$env:LAB/units/ifcids-inputs.jsonl"
+# 将验证包中的 Cargo.toml、Cargo.lock 和 src/port.rs 放入生成的 crate
+rust-anything build "$c"
+rust-anything diff "$c"
+rust-anything fuzz "$c" --cases 700 --seed 161226
+rust-anything shadow "$c"
+rust-anything gate "$c"
+$env:RUST_ANYTHING_MODE = "shadow"
+python -B "$env:LAB/units/ifcids_shadow_test.py"
+```
+
+正式产品只复用通过独立复核的 `compressed` 与 `stable`，在 [formo_core](../../rust/formo_core/src/ifc_ids.rs) 中直接调用。名称解析、语义 JSON、损坏输入、IGZ 往返、重新标注和跨对象引用另见 [应用测试](../../tests/test_ifc_identity.py)。

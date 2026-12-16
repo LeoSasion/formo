@@ -2278,6 +2278,42 @@ history-1/shared		http.resources	1	9	1	31998200	115195904	115200000	-
 history-1/shared		bound.one	1	9	8	1733600	115195904	115294208	-
 history-1/shared		bound.array	1	9	1	9037600	116002816	117035008	-
 history-1/shared		bound.resources	1	9	5	1736300	113553408	117035008	-
+ifc-ids-1/encoder	encoder	keys.rooms-26	1	9	6	2750100	113950720	113954816	-
+ifc-ids-1/encoder	encoder	snapshot.rooms-26	1	9	4	82031600	121159680	142569472	-
+ifc-ids-1/encoder	encoder	write.rooms-26	1	9	5	64459400	119431168	142569472	-
+ifc-ids-1/encoder	encoder	keys.placed-21	1	9	7	1691800	120336384	142569472	-
+ifc-ids-1/encoder	encoder	snapshot.placed-21	1	9	5	79430200	127594496	142569472	-
+ifc-ids-1/encoder	encoder	write.placed-21	1	9	8	66872800	123359232	142569472	-
+ifc-ids-1/encoder	encoder	keys.mixed-10	1	9	9	500400	119717888	142569472	-
+ifc-ids-1/encoder	encoder	snapshot.mixed-10	1	9	1	9532100	122437632	142569472	-
+ifc-ids-1/encoder	encoder	write.mixed-10	1	9	6	8481300	122441728	142569472	-
+ifc-ids-1/encoder	encoder	keys.rooms-1	1	9	7	74100	117198848	142569472	-
+ifc-ids-1/encoder	encoder	snapshot.rooms-1	1	9	9	1762600	117235712	142569472	-
+ifc-ids-1/encoder	encoder	write.rooms-1	1	9	5	767800	117235712	142569472	-
+ifc-ids-1/native	native	keys.rooms-26	1	9	8	2854300	114208768	114212864	-
+ifc-ids-1/native	native	snapshot.rooms-26	1	9	8	78607800	122482688	143896576	-
+ifc-ids-1/native	native	write.rooms-26	1	9	4	61825800	120733696	143896576	-
+ifc-ids-1/native	native	keys.placed-21	1	9	2	1676000	123068416	143896576	-
+ifc-ids-1/native	native	snapshot.placed-21	1	9	5	70841200	128962560	143896576	-
+ifc-ids-1/native	native	write.placed-21	1	9	6	63395700	123641856	143896576	-
+ifc-ids-1/native	native	keys.mixed-10	1	9	4	478100	121602048	143896576	-
+ifc-ids-1/native	native	snapshot.mixed-10	1	9	8	9352300	123707392	143896576	-
+ifc-ids-1/native	native	write.mixed-10	1	9	7	8232600	123723776	143896576	-
+ifc-ids-1/native	native	keys.rooms-1	1	9	6	70000	118480896	143896576	-
+ifc-ids-1/native	native	snapshot.rooms-1	1	9	6	1606400	118480896	143896576	-
+ifc-ids-1/native	native	write.rooms-1	1	9	9	721700	118480896	143896576	-
+ifc-ids-1/prior	prior	keys.rooms-26	1	9	3	5826600	113942528	113946624	-
+ifc-ids-1/prior	prior	snapshot.rooms-26	1	9	2	86673700	120680448	142094336	-
+ifc-ids-1/prior	prior	write.rooms-26	1	9	6	73325100	119025664	142094336	-
+ifc-ids-1/prior	prior	keys.placed-21	1	9	9	3317900	121384960	142094336	-
+ifc-ids-1/prior	prior	snapshot.placed-21	1	9	4	89196900	127750144	142094336	-
+ifc-ids-1/prior	prior	write.placed-21	1	9	4	78699900	122220544	142094336	-
+ifc-ids-1/prior	prior	keys.mixed-10	1	9	1	848700	122281984	142094336	-
+ifc-ids-1/prior	prior	snapshot.mixed-10	1	9	2	9919100	124399616	142094336	-
+ifc-ids-1/prior	prior	write.mixed-10	1	9	9	12631300	124465152	142094336	-
+ifc-ids-1/prior	prior	keys.rooms-1	1	9	7	72400	119222272	142094336	-
+ifc-ids-1/prior	prior	snapshot.rooms-1	1	9	6	1636200	119222272	142094336	-
+ifc-ids-1/prior	prior	write.rooms-1	1	9	1	908700	119222272	142094336	-
 large-scope/large1	large1	cylinder768.apply	1	9	5	6770100	109768704	109801472	-
 large-scope/large1	large1	cylinder768.draw	1	9	7	30626100	116350976	118763520	-
 large-scope/large1	large1	cylinder768.editable	1	9	8	8055500	113852416	118763520	-
