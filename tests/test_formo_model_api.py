@@ -1725,3 +1725,55 @@ def test_polygon_layer_paint_sharing_and_private_history(document, tmp_path):
         assert topo["results"][0]["topology"]["volume_m3"] == pytest.approx(9.25)
     finally:
         other.close()
+
+
+@pytest.mark.parametrize("flat", [True, False])
+def test_aligned_slabs_keep_deferred_rings_and_an_editable_private_copy(document, tmp_path, flat):
+    from core import lazy_mesh
+
+    doc = document
+    steps = _openings(8, 4)[:1 if flat else 2]
+    target = {"ref": "floor"}
+    result = apply(doc, [*steps, {"op": "make_component", "target": target},
+                         {"op": "instance", "target": target, "origin": [0, 0, 0]}])
+    assert result["ok"], result.get("error")
+    a, b = doc.scene.groups
+    assert a.mesh is b.mesh and not a.ext and not b.ext
+    plan = lazy_mesh.plan_of(a.mesh)
+    assert plan is not None
+    assert plan.ring_counts.tolist() == ([33] if flat else [33, 33] + [1] * 132)
+    assert len(plan.edges) == (132 if flat else 396)
+    assert not plan.soft.any() and not plan.hidden.any() and set(plan.curve) == {None}
+    t = {"id": a.uid}
+    query = [{"op": "measure", "target": t}, {"op": "inspect", "target": t},
+             {"op": "select_faces", "by": "top", "target": t}]
+    expected = apply(doc, query, action="query")
+    assert expected["ok"], expected.get("error")
+    measurement, inspection, top = expected["results"]
+    assert measurement["geometry"]["faces"] == (1 if flat else 134)
+    assert inspection["topology"]["watertight"] is (not flat)
+    assert inspection["topology"]["volume_m3"] == (None if flat else pytest.approx(37))
+    assert top["total"] == 1 and top["items"][0]["area_m2"] == pytest.approx(148)
+    assert top["items"][0]["holes"] == 32
+    assert lazy_mesh.plan_of(a.mesh) is plan
+    assert apply(doc, [_separate(b)])["ok"] and a.mesh is not b.mesh
+    other = lazy_mesh.plan_of(b.mesh)
+    assert other is not None and other is not plan
+    assert apply(doc, [], action="undo")["ok"] and a.mesh is b.mesh
+    assert apply(doc, [], action="redo")["ok"] and lazy_mesh.plan_of(b.mesh) is other
+    dest = tmp_path / "openings.fm"
+    igz.save_scene(doc.scene, dest)
+    assert lazy_mesh.plan_of(a.mesh) is plan
+    assert len(b.mesh.faces[0].hole_loops) == 32
+    assert lazy_mesh.plan_of(b.mesh) is None and lazy_mesh.plan_of(a.mesh) is plan
+    assert all(e.curve is None and not e.soft and not e.hidden for e in b.mesh.edges)
+    assert all(len(e.faces) == (1 if flat else 2) for e in b.mesh.edges)
+    assert len(a.mesh.faces[0].hole_loops) == 32
+    assert apply(doc, query, action="query")["results"] == expected["results"]
+    loaded = Document(dest)
+    try:
+        left, right = loaded.scene.groups
+        assert left.mesh is not right.mesh
+        assert apply(loaded, query, action="query")["results"] == expected["results"]
+    finally:
+        loaded.close()

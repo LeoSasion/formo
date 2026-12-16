@@ -90,13 +90,17 @@ def _planned_group(group, mesh):
     from core.mesh import DeferredMesh
     from formats.igz import _PlannedPlacement
 
-    group.ext = {"formo.cylinder.v1": mesh.pop("cylinder")}
-    roles = mesh.pop("edge_roles")
+    roles = mesh.pop("edge_roles", None)
     refs = mesh.pop("refs")
-    ne, nf = len(roles), len(mesh["sizes"])
-    curves = np.array([-1, group.mesh.next_curve_id(), group.mesh.next_curve_id()], np.int64)
+    ne, nf = mesh.pop("edge_count"), len(mesh["counts"])
+    if roles is None:
+        curves, flags = None, np.zeros(ne, dtype=np.uint8)
+    else:
+        group.ext = {"formo.cylinder.v1": mesh.pop("cylinder")}
+        curves = np.array([-1, group.mesh.next_curve_id(), group.mesh.next_curve_id()], np.int64)[roles]
+        flags = (roles == 0).view(np.uint8)
     mesh.update(meta={}, edges=refs[:2 * ne].reshape(ne, 2), rings=refs[2 * ne:],
-                curves=curves[roles], layers=None, flags=(roles == 0).view(np.uint8), sequential=True)
+                curves=curves, layers=None, flags=flags, sequential=True)
     build = _PlannedPlacement(mesh)
 
     def materialize(m):

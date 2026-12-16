@@ -236,6 +236,22 @@ impl Mesh {
         })
     }
 
+    #[cfg(feature = "python")]
+    pub(super) fn indexed_transfer(&self) -> bool {
+        self.wire_mesh.as_ref().is_some_and(|wire| {
+            if let Some(cylinder) = wire.cylinder {
+                cylinder.segments >= 256
+            } else {
+                let base = if self.size[2] > 0. {
+                    wire.points.len() / 2
+                } else {
+                    wire.points.len()
+                };
+                base >= 128
+            }
+        })
+    }
+
     pub fn source(&self) -> Option<Cylinder> {
         self.wire_mesh.as_ref().and_then(|w| w.cylinder)
     }

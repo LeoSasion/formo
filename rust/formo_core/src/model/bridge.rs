@@ -37,16 +37,21 @@ fn planned_creation<'py>(py: Python<'py>, item: &super::Creation) -> PyResult<Bo
     let n = wire.points.len();
     let ne = wire.edges.len();
     let nf = wire.faces.len();
-    let uses: Vec<_> = wire
-        .edges
-        .iter()
-        .flatten()
-        .chain(wire.faces.iter().flatten())
-        .map(|&i| i as i64)
-        .collect();
+    let mut sizes = Vec::<i32>::with_capacity(nf);
+    let mut counts = Vec::<i32>::with_capacity(nf);
+    let mut uses = Vec::<i64>::with_capacity(ne * 4);
+    uses.extend(wire.edges.iter().flatten().map(|&i| i as i64));
+    for (index, face) in wire.faces.iter().enumerate() {
+        let inner = wire.holes_at(index);
+        counts.push(1 + inner.len() as i32);
+        for ring in std::iter::once(face).chain(inner) {
+            sizes.push(ring.len() as i32);
+            uses.extend(ring.iter().map(|&i| i as i64));
+        }
+    }
     let (first, refs) =
         first_rows(&uses, Some(n)).map_err(pyo3::exceptions::PyValueError::new_err)?;
-    if first.len() != n || wire.edge_roles.len() != ne {
+    if first.len() != n || (wire.cylinder.is_some() && wire.edge_roles.len() != ne) {
         return Err(pyo3::exceptions::PyValueError::new_err(
             "Invalid primitive topology.",
         ));
@@ -55,7 +60,6 @@ fn planned_creation<'py>(py: Python<'py>, item: &super::Creation) -> PyResult<Bo
         .into_iter()
         .map(|i| wire.points[uses[i as usize] as usize].map(|v| v as f32))
         .collect();
-    let sizes: Vec<_> = wire.faces.iter().map(|f| f.len() as i32).collect();
     let mesh = PyDict::new(py);
     mesh.set_item(
         "pos",
@@ -63,13 +67,16 @@ fn planned_creation<'py>(py: Python<'py>, item: &super::Creation) -> PyResult<Bo
     )?;
     mesh.set_item("refs", PyArray1::from_vec(py, refs))?;
     mesh.set_item("sizes", PyArray1::from_vec(py, sizes))?;
-    mesh.set_item("counts", PyArray1::from_vec(py, vec![1_i32; nf]))?;
+    mesh.set_item("counts", PyArray1::from_vec(py, counts))?;
+    mesh.set_item("edge_count", ne)?;
     mesh.set_item("face_attr", PyArray1::from_vec(py, vec![-1_i32; nf]))?;
-    mesh.set_item(
-        "edge_roles",
-        PyArray1::from_vec(py, wire.edge_roles.clone()),
-    )?;
-    mesh.set_item("cylinder", pythonize(py, &wire.cylinder)?)?;
+    if let Some(cylinder) = wire.cylinder {
+        mesh.set_item(
+            "edge_roles",
+            PyArray1::from_vec(py, wire.edge_roles.clone()),
+        )?;
+        mesh.set_item("cylinder", pythonize(py, &cylinder)?)?;
+    }
     let row = PyDict::new(py);
     row.set_item("object", pythonize(py, &item.object)?)?;
     row.set_item("mesh", mesh)?;
@@ -81,12 +88,7 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
 
     // Small groups cost less as editable records. This is a choice of
     // transport, not a second implementation of the modeling operation.
-    let planned = |c: &super::Creation| {
-        c.mesh
-            .as_ref()
-            .and_then(super::Mesh::source)
-            .is_some_and(|s| s.segments >= 256)
-    };
+    let planned = |c: &super::Creation| c.mesh.as_ref().is_some_and(super::Mesh::indexed_transfer);
     if !patch.created.iter().any(planned) {
         return Ok(pythonize(py, patch)?);
     }
