@@ -527,7 +527,7 @@ pub enum Outcome {
     },
     /// Previously committed events. Reading them never emits a new event.
     Changes {
-        items: Vec<Arc<Event>>,
+        items: Vec<Event>,
         next: String,
         more: bool,
     },
@@ -652,7 +652,8 @@ impl Changes {
 pub struct Event {
     pub action: Action,
     pub revision: String,
-    pub changes: Changes,
+    /// Shared with the document history and event journal. Wire format is a plain object.
+    pub changes: Arc<Changes>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -686,7 +687,7 @@ pub struct Reply {
     pub revision: String,
     pub unit: Unit,
     pub results: Vec<Outcome>,
-    pub events: Vec<Arc<Event>>,
+    pub events: Vec<Event>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<Failure>,
 }

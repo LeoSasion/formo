@@ -200,7 +200,7 @@ class ModelBatch(Command):
             owner, name, layer, degrees, positions = patch["placements"]
             prototype = view.index[owner]
             self.created = [_placed_group(uid, name, layer, xyz, degrees, prototype)
-                            for uid, xyz in zip(changes["created"], positions, strict=True)]
+                            for uid, xyz in positions]
         else:
             self.created = []
         definitions = {}
@@ -537,9 +537,9 @@ class _LiveScene:
                 group.ext.get("formo.cylinder.v1") if isinstance(group.ext, dict) else None)
 
     def commit(self, patch, changes):
-        if any(uid in self.index for uid in changes["created"]):
-            raise ValueError("A group with this ID already exists.")
         cmd = ModelBatch(self, patch, changes)
+        if any(group.uid in self.index for group in cmd.created):
+            raise ValueError("A group with this ID already exists.")
         with cmd.atomic(self.doc.history):
             self.doc._execute(cmd)
         if not self.menu:

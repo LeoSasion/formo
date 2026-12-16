@@ -66,7 +66,7 @@ fn query_preview_validate_commit_and_history_use_one_plan() {
         json!([235, 198, 162])
     );
     let undo = run(&mut doc, "undo", json!([]));
-    assert_eq!(undo.events[0].changes, changes.inverse());
+    assert_eq!(*undo.events[0].changes, changes.inverse());
     assert_eq!(doc.export_fm(), empty);
     assert_ne!(undo.revision, start.revision);
     let mut bad = recipe();
@@ -720,11 +720,11 @@ fn shared_instances_have_distinct_placements_and_a_single_definition_on_disk() {
     assert_eq!(reopened.export_fm(), file);
     assert_eq!(
         run(&mut reopened, "redo", json!([])).events,
-        vec![std::sync::Arc::new(formo_api::Event {
+        vec![formo_api::Event {
             action: Action::Redo,
             revision: reopened.status().revision,
             changes: more.events[0].changes.clone()
-        })]
+        }]
     );
 }
 
@@ -875,7 +875,7 @@ fn layer_order_and_placement_ownership_survive_history_and_reopen() {
     );
     assert_eq!(json!(next.results)[0]["object"]["layer"], "外墙");
     let undo = run(&mut doc, "undo", json!([]));
-    assert_eq!(undo.events[0].changes, changes.inverse());
+    assert_eq!(*undo.events[0].changes, changes.inverse());
     assert_eq!(doc.export_fm(), empty);
     assert_eq!(run(&mut doc, "redo", json!([])).events[0].changes, *changes);
     assert_eq!(doc.export_fm(), saved);
@@ -2061,7 +2061,10 @@ fn event_references_are_shared_and_evicted_in_whole_transactions() {
         panic!()
     };
     assert!(!more && next == &undo.revision);
-    assert!(Arc::ptr_eq(&items[0], &created.events[0]) && Arc::ptr_eq(&items[1], &undo.events[0]));
+    assert!(
+        Arc::ptr_eq(&items[0].changes, &created.events[0].changes)
+            && Arc::ptr_eq(&items[1].changes, &undo.events[0].changes)
+    );
     assert_eq!(items[0].changes.created.len(), 8192);
     assert_eq!(items[0].changes.created, items[1].changes.removed);
     let redo = run(&mut doc, "redo", json!([]));
@@ -2073,6 +2076,10 @@ fn event_references_are_shared_and_evicted_in_whole_transactions() {
     let Outcome::Changes { items: tail, .. } = &recent.results[0] else {
         panic!()
     };
-    assert!(Arc::ptr_eq(&items[1], &tail[0]) && Arc::ptr_eq(&redo.events[0], &tail[1]));
+    assert!(
+        Arc::ptr_eq(&items[1].changes, &tail[0].changes)
+            && Arc::ptr_eq(&redo.events[0].changes, &tail[1].changes)
+    );
+    assert!(Arc::ptr_eq(&tail[1].changes, &items[0].changes));
     assert_eq!(tail[1].changes.created, items[0].changes.created);
 }

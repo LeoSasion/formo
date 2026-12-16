@@ -3,7 +3,7 @@
 //! revision if another host advanced the document outside this dispatcher.
 use super::{fail, Result};
 use formo_api::{Event, Failure, Outcome};
-use std::{collections::VecDeque, sync::Arc};
+use std::collections::VecDeque;
 
 const MAX_EVENTS: usize = 64;
 const MAX_REFERENCES: usize = 16_384;
@@ -16,12 +16,12 @@ pub(super) struct Journal {
 
 struct Record {
     base: String,
-    event: Arc<Event>,
+    event: Event,
     references: usize,
 }
 
 impl Journal {
-    pub fn record(&mut self, base: String, event: Arc<Event>) {
+    pub fn record(&mut self, base: String, event: Event) {
         if self
             .records
             .back()
@@ -87,7 +87,7 @@ impl Journal {
             .iter()
             .skip(start)
             .take(limit)
-            .map(|r| Arc::clone(&r.event))
+            .map(|r| r.event.clone())
             .collect();
         let next = items.last().expect("nonempty page").revision.clone();
         Ok(Outcome::Changes {

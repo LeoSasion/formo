@@ -204,8 +204,8 @@ trait Host {
     fn surface(&self, id: &str) -> Result<analysis::Surface>;
     /// On success the host advances generation once. On failure it must
     /// leave the model, the generation and both history stacks untouched.
-    fn commit(&mut self, patch: Patch, changes: &Changes) -> Result<()>;
-    fn history(&mut self, action: Action) -> Result<Changes>;
+    fn commit(&mut self, patch: Patch, changes: &Arc<Changes>) -> Result<()>;
+    fn history(&mut self, action: Action) -> Result<Arc<Changes>>;
 }
 
 pub fn decode(bytes: &[u8]) -> Result<Request> {
@@ -315,7 +315,7 @@ fn dispatch(host: &mut impl Host, access: Access, request: Request) -> Result<Re
         }
         if action == Apply {
             let patch = batch.finish();
-            let changes = patch.changes();
+            let changes = Arc::new(patch.changes());
             host.commit(patch, &changes)?;
             Some(changes)
         } else {
@@ -325,13 +325,13 @@ fn dispatch(host: &mut impl Host, access: Access, request: Request) -> Result<Re
     let mut reply = host.context().reply();
     reply.results = results;
     if let Some(changes) = changes {
-        let event = Arc::new(Event {
+        let event = Event {
             action,
             revision: reply.revision.clone(),
             changes,
-        });
+        };
         host.journal_mut()
-            .record(base.expect("checked write revision"), Arc::clone(&event));
+            .record(base.expect("checked write revision"), event.clone());
         reply.events.push(event);
     }
     Ok(reply)

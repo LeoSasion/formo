@@ -4,9 +4,17 @@
 use super::{batch::layer_label, fail, Context, Creation, Host, Patch, Result};
 use formo_api::{Action, Changes, Failure, Layer, Material, Measurement, Object, DEFAULT_LAYER};
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use uuid::Uuid;
 
 const HISTORY_LIMIT: usize = 200;
+
+/// The active document owns all published creations. Only a redo entry
+/// holds removed objects. The same immutable change list serves readers.
+struct HistoryEntry {
+    patch: Patch,
+    changes: Arc<Changes>,
+}
 
 pub struct Document {
     ctx: Context,
@@ -17,8 +25,8 @@ pub struct Document {
     index: HashMap<String, usize>,
     materials: Vec<Material>,
     layers: Vec<Layer>,
-    undo: VecDeque<Patch>,
-    redo: Vec<Patch>,
+    undo: VecDeque<HistoryEntry>,
+    redo: Vec<HistoryEntry>,
 }
 
 impl Default for Document {
@@ -61,7 +69,7 @@ impl Document {
         super::execute_json(self, access, request)
     }
 
-    fn forward(&mut self, patch: &Patch) {
+    fn forward(&mut self, patch: &mut Patch) {
         self.materials.extend_from_slice(&patch.materials);
         self.layers.extend_from_slice(&patch.layers);
         if let Some(change) = &patch.active_layer {
@@ -86,20 +94,26 @@ impl Document {
             record.object.prototype_id = Some(new.clone());
             record.mesh = mesh;
         }
-        for c in &patch.created {
-            self.index.insert(c.object.id.clone(), self.objects.len());
-            self.objects.push(c.clone());
+        let created = std::mem::take(&mut patch.created);
+        self.index.reserve(created.len());
+        for (index, c) in created.iter().enumerate() {
+            self.index
+                .insert(c.object.id.clone(), self.objects.len() + index);
         }
+        self.objects.extend(created);
         self.ctx.generation += 1;
     }
 
-    fn backward(&mut self, patch: &Patch) {
+    fn backward(&mut self, entry: &mut HistoryEntry) {
         // Inserts always append, and only the top transaction can be undone.
-        for c in &patch.created {
-            self.index.remove(&c.object.id);
+        let patch = &mut entry.patch;
+        let count = entry.changes.created.len();
+        if count != 0 {
+            patch.created = self.objects.split_off(self.objects.len() - count);
+            for c in &patch.created {
+                self.index.remove(&c.object.id);
+            }
         }
-        self.objects
-            .truncate(self.objects.len() - patch.created.len());
         for edit in &patch.edited {
             self.objects[self.index[&edit.before.id]].object = edit.before.clone();
         }
@@ -252,7 +266,7 @@ impl Host for Document {
         Ok(super::analysis::Surface::primitive(self.local_mesh(id)?))
     }
 
-    fn commit(&mut self, mut patch: Patch, _changes: &Changes) -> Result<()> {
+    fn commit(&mut self, mut patch: Patch, changes: &Arc<Changes>) -> Result<()> {
         if patch
             .created
             .iter()
@@ -286,8 +300,11 @@ impl Host for Document {
                 }
             }
         }
-        self.forward(&patch);
-        self.undo.push_back(patch);
+        self.forward(&mut patch);
+        self.undo.push_back(HistoryEntry {
+            patch,
+            changes: Arc::clone(changes),
+        });
         if self.undo.len() > HISTORY_LIMIT {
             self.undo.pop_front();
         }
@@ -295,26 +312,26 @@ impl Host for Document {
         Ok(())
     }
 
-    fn history(&mut self, action: Action) -> Result<Changes> {
+    fn history(&mut self, action: Action) -> Result<Arc<Changes>> {
         match action {
             Action::Undo => {
-                let patch = self
+                let mut entry = self
                     .undo
                     .pop_back()
                     .ok_or_else(|| Failure::new("history", "No model batch to undo."))?;
-                self.backward(&patch);
-                let changes = patch.changes().inverse();
-                self.redo.push(patch);
+                self.backward(&mut entry);
+                let changes = Arc::new(entry.changes.inverse());
+                self.redo.push(entry);
                 Ok(changes)
             }
             Action::Redo => {
-                let patch = self
+                let mut entry = self
                     .redo
                     .pop()
                     .ok_or_else(|| Failure::new("history", "No model batch to redo."))?;
-                self.forward(&patch);
-                let changes = patch.changes();
-                self.undo.push_back(patch);
+                self.forward(&mut entry.patch);
+                let changes = Arc::clone(&entry.changes);
+                self.undo.push_back(entry);
                 Ok(changes)
             }
             _ => fail("invalid_request", "Use undo or redo."),

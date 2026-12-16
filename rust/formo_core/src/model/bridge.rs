@@ -7,6 +7,12 @@ use formo_api::{Action, Changes, Failure, Layer, Material, Measurement, Object};
 use pyo3::prelude::*;
 use pythonize::{depythonize, pythonize};
 use serde::de::DeserializeOwned;
+use std::sync::Arc;
+
+/// An opaque handle owned by the existing workbench history slot. No
+/// round trip through Python collections when that batch is replayed.
+#[pyclass(frozen, module = "formo_core")]
+struct ModelChanges(Arc<Changes>);
 
 /// This is state of the open workbench document, never the client or plugin.
 #[pyclass(module = "formo_core")]
@@ -146,7 +152,7 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
             py,
             patch.created.iter().map(|row| {
                 let [x, y, z] = row.object.translation.expect("checked placement");
-                (x, y, z)
+                (&row.object.id, (x, y, z))
             }),
         )?;
         data.set_item(
@@ -411,10 +417,11 @@ impl Host for Live<'_> {
         })
     }
 
-    fn commit(&mut self, patch: Patch, changes: &Changes) -> Result<()> {
+    fn commit(&mut self, patch: Patch, changes: &Arc<Changes>) -> Result<()> {
         let py = self.scene.py();
         let data = live_patch(py, &patch).map_err(|_| invalid_scene())?;
-        let changes = pythonize(py, changes).map_err(|_| invalid_scene())?;
+        let changes =
+            Py::new(py, ModelChanges(Arc::clone(changes))).map_err(|_| invalid_scene())?;
         self.scene
             .call_method1("commit", (data, changes))
             .map_err(|_| {
@@ -424,10 +431,13 @@ impl Host for Live<'_> {
         Ok(())
     }
 
-    fn history(&mut self, action: Action) -> Result<Changes> {
+    fn history(&mut self, action: Action) -> Result<Arc<Changes>> {
         let undo = action == Action::Undo;
-        let changes: Option<Changes> =
-            read(self.scene.call_method1("history", (undo,))).map_err(|_| {
+        let changes: Option<PyRef<'_, ModelChanges>> = self
+            .scene
+            .call_method1("history", (undo,))
+            .and_then(|value| value.extract().map_err(PyErr::from))
+            .map_err(|_| {
                 Failure::new("history", "The workbench could not replay the model batch.")
             })?;
         let changes = changes.ok_or_else(|| {
@@ -437,7 +447,11 @@ impl Host for Live<'_> {
             )
         })?;
         self.ctx.generation += 1;
-        Ok(if undo { changes.inverse() } else { changes })
+        Ok(if undo {
+            Arc::new(changes.0.inverse())
+        } else {
+            Arc::clone(&changes.0)
+        })
     }
 }
 
