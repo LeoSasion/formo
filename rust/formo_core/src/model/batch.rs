@@ -51,6 +51,7 @@ pub(super) struct Batch<'a, H> {
     measurements: HashMap<String, Measurement>,
     page_budget: usize,
     scan_budget: usize,
+    fork_budget: usize,
     segments_left: u32,
     exported: bool,
     analysis: super::analysis::Cache,
@@ -97,6 +98,7 @@ impl<'a, H: Host> Batch<'a, H> {
             measurements: HashMap::new(),
             page_budget: 1024,
             scan_budget: 65536,
+            fork_budget: 131_072,
             segments_left: 8192,
             exported: false,
             analysis: Default::default(),
@@ -147,9 +149,14 @@ impl<'a, H: Host> Batch<'a, H> {
         if let Some(object) = self.edited(id) {
             return Ok(object.clone());
         }
-        self.host
+        let mut record = self
+            .host
             .object(id)?
-            .ok_or_else(|| Failure::new("not_found", "No such top-level group."))
+            .ok_or_else(|| Failure::new("not_found", "No such top-level group."))?;
+        if let Some((_, owner)) = self.patch.forks.links.get(id) {
+            record.prototype_id = Some(owner.clone());
+        }
+        Ok(record)
     }
 
     fn writable(&self, target: Target) -> Result<Object> {
@@ -235,10 +242,14 @@ impl<'a, H: Host> Batch<'a, H> {
         let mut items = Vec::new();
         let mut total = 0;
         let mut visit = |row: Candidate<'_>| {
-            let item = match edited.get(row.id) {
+            let mut item = match edited.get(row.id) {
                 Some(&after) => Candidate::from(after),
                 None => row,
             };
+            if let Some((_, new)) = self.patch.forks.links.get(item.id) {
+                item.prototype_id = Some(new);
+                item.complete = None;
+            }
             if prototype
                 .as_ref()
                 .is_some_and(|p| item.prototype_id != p.prototype_id.as_deref())
@@ -294,6 +305,100 @@ impl<'a, H: Host> Batch<'a, H> {
             );
         }
         Ok(object)
+    }
+
+    /// Split a shared component by placement. Only the first placement
+    /// requires a family scan. Later placements are already addressable
+    /// through their definition and can detach in constant document time.
+    fn make_unique(&mut self, target: Target) -> Result<Outcome> {
+        let before = self.component(target)?;
+        if !before.editable {
+            return fail("locked", "The component or its layer is protected.");
+        }
+        let id = &before.id;
+        let owner = before.prototype_id.as_ref().expect("checked component");
+        let source = self.patch.forks.sources.get(owner).unwrap_or(owner).clone();
+        let existing = self.creation(id).is_none();
+        let mut peers = Vec::new();
+        let existing_peers;
+        if id == owner {
+            if existing {
+                let filter = ObjectFilter {
+                    instances_of: Some(Target::Id { id: id.clone() }),
+                    ..Default::default()
+                };
+                let count = self.host.scan(self.scan_budget, &filter, 0, |row| {
+                    let root = self
+                        .patch
+                        .forks
+                        .links
+                        .get(row.id)
+                        .map(|(_, new)| new.as_str())
+                        .or(row.prototype_id);
+                    if row.id != id && root == Some(id) {
+                        peers.push(row.id.to_owned());
+                    }
+                    Ok(())
+                })?;
+                self.scan_budget -= count;
+                if !self.host.consistent_definition(&source)? {
+                    return fail(
+                        "definition_conflict",
+                        "Shared placements disagree on the geometry source.",
+                    );
+                }
+            }
+            existing_peers = peers.len();
+            // A new placement always follows all existing placements.
+            for c in &self.patch.created {
+                if c.object.id != *id && c.object.prototype_id.as_ref() == Some(owner) {
+                    peers.push(c.object.id.clone());
+                }
+            }
+        } else {
+            peers.push(id.clone());
+            existing_peers = usize::from(existing);
+        }
+        let copies = usize::from(existing && !self.patch.forks.private.contains(id))
+            + usize::from(existing_peers == 0 && !peers.is_empty());
+        if copies > 0 {
+            let m = self.local(&source)?;
+            let cost = m.vertices.saturating_add(m.edges).saturating_add(m.faces);
+            self.fork_budget = self
+                .fork_budget
+                .checked_sub(cost.saturating_mul(copies))
+                .ok_or_else(|| {
+                    Failure::new("limit", "Split fewer component definitions per batch.")
+                })?;
+        }
+        if existing {
+            self.patch.forks.private.insert(id.clone());
+        }
+        if let Some(root) = peers.first() {
+            self.patch.forks.sources.insert(root.clone(), source);
+            let members: std::collections::HashSet<_> = peers.iter().map(String::as_str).collect();
+            for c in &mut self.patch.created {
+                if members.contains(c.object.id.as_str()) {
+                    c.object.prototype_id = Some(root.clone());
+                }
+            }
+            for edit in &mut self.patch.edited {
+                if members.contains(edit.after.id.as_str()) {
+                    edit.after.prototype_id = Some(root.clone());
+                }
+            }
+            for member in &peers[..existing_peers] {
+                self.patch
+                    .forks
+                    .links
+                    .entry(member.clone())
+                    .and_modify(|(_, new)| new.clone_from(root))
+                    .or_insert_with(|| (owner.clone(), root.clone()));
+            }
+        }
+        let mut after = before.clone();
+        after.prototype_id = Some(id.clone());
+        Ok(self.update(before, after, false))
     }
 
     fn create(
@@ -379,6 +484,12 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     fn local(&mut self, owner: &str) -> Result<Measurement> {
+        let owner = self
+            .patch
+            .forks
+            .sources
+            .get(owner)
+            .map_or(owner, String::as_str);
         if let Some(value) = self.measurements.get(owner) {
             return Ok(value.clone());
         }
@@ -419,7 +530,16 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     fn locate(&mut self, target: Target) -> Result<super::analysis::Located> {
-        let object = self.read(target)?;
+        let mut object = self.read(target)?;
+        // Splitting changes ownership, not geometry. Keep a single source
+        // for this batch's projection cache and preserve the placement ID.
+        if let Some(source) = object
+            .prototype_id
+            .as_ref()
+            .and_then(|id| self.patch.forks.sources.get(id))
+        {
+            object.prototype_id = Some(source.clone());
+        }
         let owner = object.prototype_id.as_ref().unwrap_or(&object.id);
         let created = self.creation(owner).and_then(|c| c.mesh.clone());
         self.analysis.locate(self.host, object, created)
@@ -499,6 +619,7 @@ impl<'a, H: Host> Batch<'a, H> {
                     object: record.object.clone(),
                 })
             }
+            Step::MakeUnique { target } => self.make_unique(target),
             Step::MakeComponent { target } => {
                 let id = self.id(target)?;
                 let record = self
@@ -694,6 +815,8 @@ impl<'a, H: Host> Batch<'a, H> {
                 for item in &mut rows {
                     if let Some(edited) = self.edited(&item.id) {
                         *item = edited.clone();
+                    } else if let Some((_, owner)) = self.patch.forks.links.get(&item.id) {
+                        item.prototype_id = Some(owner.clone());
                     }
                 }
                 let added = &self.patch.created;

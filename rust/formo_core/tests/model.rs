@@ -1068,3 +1068,125 @@ fn rotated_irregular_rims_use_actual_extrema_and_validate_analytic_source() {
         doc.export_fm()
     );
 }
+
+#[test]
+fn split_first_placement_rekeys_the_remaining_family_atomically() {
+    let mut doc = Document::default();
+    let start = run(&mut doc, "apply", instance_recipe());
+    let ids = &start.events[0].changes.created;
+    let old = doc.export_fm();
+    let steps = json!([
+        {"op":"rename","target":{"id":ids[3]},"name":"Sibling"},
+        {"op":"make_unique","target":{"id":ids[0]}},
+        {"op":"get","target":{"id":ids[1]}},
+        {"op":"find_objects","filter":{"instances_of":{"id":ids[3]}}},
+        {"op":"find_objects","filter":{"instances_of":{"id":ids[0]}}},
+        {"op":"instance","target":{"id":ids[0]},"origin":[0,0,7000]},
+        {"op":"instance","target":{"id":ids[3]},"origin":[6000,0,7000]},
+        {"op":"inspect","target":{"id":ids[3]}},
+        {"op":"measure","target":{"id":ids[1]}},
+        {"op":"list"}
+    ]);
+    assert_eq!(
+        run(&mut doc, "query", steps.clone()).error.unwrap().code,
+        "read_only"
+    );
+    for action in ["validate", "preview"] {
+        let reply = run(&mut doc, action, steps.clone());
+        assert!(reply.ok, "{:?}", reply.error);
+        assert!(reply.events.is_empty());
+        assert_eq!(old, doc.export_fm());
+    }
+    let mut invalid = steps.clone();
+    invalid
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"op":"make_unique","target":{"id":ids[2]}}));
+    let error = run(&mut doc, "apply", invalid);
+    assert_eq!(error.error.unwrap().code, "not_component");
+    assert_eq!(error.revision, start.revision);
+    assert!(error.results.is_empty() && error.events.is_empty());
+    assert_eq!(doc.export_fm(), old);
+    let reply = run(&mut doc, "apply", steps);
+    assert!(reply.ok, "{:?}", reply.error);
+    let changes = &reply.events[0].changes;
+    assert_eq!(changes.updated.len(), 3);
+    for i in [0, 1, 3] {
+        assert!(changes.updated.contains(&ids[i]));
+    }
+    let out = json!(&reply.results);
+    assert_eq!(out[1]["object"]["material"], "砖");
+    assert_eq!(out[2]["object"]["prototype_id"], ids[1]);
+    assert_eq!(out[3]["total"], 2);
+    assert_eq!(out[3]["items"][1]["name"], "Sibling");
+    assert_eq!(out[4]["total"], 1);
+    assert_eq!(out[5]["object"]["prototype_id"], ids[0]);
+    assert_eq!(out[6]["object"]["prototype_id"], ids[1]);
+    assert_eq!(out[7]["topology"]["volume_m3"], 12.0);
+    assert_eq!(out[8]["geometry"]["faces"], 6);
+    let new = doc.export_fm();
+    let saved: Value = serde_json::from_slice(&new).unwrap();
+    assert_eq!(saved["scene"]["protos"].as_array().unwrap().len(), 3);
+    for (i, proto) in [0, 1, 2, 1, 0, 1].iter().enumerate() {
+        assert_eq!(saved["scene"]["groups"][i]["proto"], *proto);
+    }
+    let mut opened = Document::from_fm(&new).unwrap();
+    let listing = run(&mut opened, "query", json!([{"op":"list"}]));
+    assert_eq!(json!(listing.results)[0], out[9]);
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), old);
+    assert_eq!(&run(&mut doc, "redo", json!([])).events[0].changes, changes);
+    assert_eq!(doc.export_fm(), new);
+}
+
+#[test]
+fn fork_promotes_new_placements_and_keeps_dense_sources() {
+    let mut doc = Document::default();
+    let reply = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"cylinder","as":"a","radius":400,"height":5000,"segments":768},
+            {"op":"make_component","target":{"ref":"a"}},
+            {"op":"instance","target":{"ref":"a"},"as":"b","origin":[2000,0,0]},
+            {"op":"instance","target":{"ref":"a"},"as":"c","origin":[4000,0,0]},
+            {"op":"make_unique","target":{"ref":"b"}},
+            {"op":"make_unique","target":{"ref":"a"}},
+            {"op":"instance","target":{"ref":"c"},"as":"d","origin":[6000,0,0]},
+            {"op":"inspect","target":{"ref":"b"}},
+            {"op":"measure","target":{"ref":"d"}},
+            {"op":"list"}
+        ]),
+    );
+    assert!(reply.ok, "{:?}", reply.error);
+    let ids = &reply.events[0].changes.created;
+    let out = json!(reply.results);
+    assert_eq!(out[7]["id"], ids[1]);
+    assert_eq!(out[8]["geometry"]["faces"], 770);
+    for (i, owner) in [0, 1, 2, 2].iter().enumerate() {
+        assert_eq!(out[9]["items"][i]["prototype_id"], ids[*owner]);
+    }
+    let original = doc.export_fm();
+    let mut reopened = Document::from_fm(&original).unwrap();
+    let split = run(
+        &mut reopened,
+        "apply",
+        json!([
+            {"op":"instance","target":{"id":ids[2]},"as":"e","origin":[8000,0,0]},
+            {"op":"make_unique","target":{"id":ids[2]}},
+            {"op":"make_unique","target":{"id":ids[3]}},
+            {"op":"instance","target":{"ref":"e"},"origin":[10000,0,0]},
+            {"op":"find_objects","filter":{"instances_of":{"ref":"e"}}},
+            {"op":"measure","target":{"ref":"e"}}
+        ]),
+    );
+    assert!(split.ok, "{:?}", split.error);
+    assert_eq!(json!(split.results)[4]["total"], 2);
+    assert_eq!(json!(split.results)[5]["geometry"]["faces"], 770);
+    let after = reopened.export_fm();
+    assert_eq!(Document::from_fm(&after).unwrap().export_fm(), after);
+    assert!(run(&mut reopened, "undo", json!([])).ok);
+    assert_eq!(reopened.export_fm(), original);
+    assert!(run(&mut reopened, "redo", json!([])).ok);
+    assert_eq!(reopened.export_fm(), after);
+}

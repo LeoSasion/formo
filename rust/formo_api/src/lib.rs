@@ -175,6 +175,11 @@ pub enum Step {
     MakeComponent {
         target: Target,
     },
+    /// Give a placement its own definition without changing its ID, name,
+    /// appearance or pose. Existing siblings retain their shared geometry.
+    MakeUnique {
+        target: Target,
+    },
     /// Place a component at an absolute origin, inheriting the source heading.
     /// Each placement has its own name, active layer and optional paint.
     Instance {

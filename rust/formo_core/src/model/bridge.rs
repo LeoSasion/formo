@@ -100,6 +100,9 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
         })?;
     }
     data.set_item("created", created)?;
+    if !patch.forks.is_empty() {
+        data.set_item("forks", pythonize(py, &patch.forks)?)?;
+    }
     data.set_item("edited", pythonize(py, &patch.edited)?)?;
     data.set_item("materials", pythonize(py, &patch.materials)?)?;
     data.set_item("layers", pythonize(py, &patch.layers)?)?;
@@ -186,6 +189,10 @@ impl Host for Live<'_> {
             }
         }
         Ok(count)
+    }
+
+    fn consistent_definition(&self, id: &str) -> Result<bool> {
+        read(self.scene.call_method1("consistent_definition", (id,)))
     }
 
     fn layer(&self, name: &str) -> Result<Option<Layer>> {

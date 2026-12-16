@@ -99,6 +99,9 @@ pub struct Placements {
     pub source_id: String,
     #[schemars(length(min = 1, max = 256))]
     pub origins_mm: Vec<[f64; 3]>,
+    /// Give each new placement its own component definition (up to 128 origins).
+    #[serde(default)]
+    pub independent: bool,
 }
 
 pub struct PlaceInstances;
@@ -112,25 +115,32 @@ impl Command for PlaceInstances {
     const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
 
     fn plan(args: Placements) -> Result<Recipe, Failure> {
-        if !(1..=256).contains(&args.origins_mm.len()) || args.source_id.len() > 256 {
+        let limit = if args.independent { 128 } else { 256 };
+        if !(1..=limit).contains(&args.origins_mm.len()) || args.source_id.len() > 256 {
             return Err(Failure::new(
                 "limit",
-                "Use one source ID and 1 to 256 origins.",
+                "Use one source ID and 1 to 256 shared or 1 to 128 independent placements.",
             ));
         }
         let target = Target::Id { id: args.source_id };
+        let mut steps = Vec::new();
+        for (index, origin) in args.origins_mm.into_iter().enumerate() {
+            let alias = args.independent.then(|| format!("copy{index}"));
+            steps.push(Step::Instance {
+                target: target.clone(),
+                name: None,
+                alias: alias.clone(),
+                origin,
+            });
+            if let Some(alias) = alias {
+                steps.push(Step::MakeUnique {
+                    target: Target::Ref { alias },
+                });
+            }
+        }
         Ok(Recipe {
             unit: Unit::Mm,
-            steps: args
-                .origins_mm
-                .into_iter()
-                .map(|origin| Step::Instance {
-                    target: target.clone(),
-                    name: None,
-                    alias: None,
-                    origin,
-                })
-                .collect(),
+            steps,
         })
     }
 }

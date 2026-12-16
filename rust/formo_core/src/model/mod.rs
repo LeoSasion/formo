@@ -98,8 +98,30 @@ struct Edit {
     pub repaint: bool,
 }
 
+/// Split definitions without copying every sibling into the write set.
+/// Sources always point at the original mesh, even after repeated splits.
+#[derive(Clone, Debug, Default, Serialize)]
+struct Forks {
+    /// Existing placements that need a private mesh in the mutable host.
+    private: std::collections::BTreeSet<String>,
+    /// Each new first placement and its original source.
+    sources: std::collections::BTreeMap<String, String>,
+    /// Old/new owner for existing siblings. Python derives these from
+    /// mesh identity. The native host needs both for exact undo and redo.
+    #[serde(skip)]
+    links: std::collections::BTreeMap<String, (String, String)>,
+}
+
+impl Forks {
+    fn is_empty(&self) -> bool {
+        self.private.is_empty() && self.sources.is_empty()
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 struct Patch {
+    #[serde(skip_serializing_if = "Forks::is_empty")]
+    forks: Forks,
     pub created: Vec<Creation>,
     pub edited: Vec<Edit>,
     pub materials: Vec<Material>,
@@ -109,9 +131,21 @@ struct Patch {
 
 impl Patch {
     pub fn changes(&self) -> Changes {
+        let mut updated: Vec<_> = self.edited.iter().map(|e| e.after.id.clone()).collect();
+        if !self.forks.links.is_empty() {
+            let explicit: std::collections::HashSet<_> =
+                self.edited.iter().map(|e| &e.after.id).collect();
+            updated.extend(
+                self.forks
+                    .links
+                    .keys()
+                    .filter(|id| !explicit.contains(id))
+                    .cloned(),
+            );
+        }
         Changes {
             created: self.created.iter().map(|c| c.object.id.clone()).collect(),
-            updated: self.edited.iter().map(|e| e.after.id.clone()).collect(),
+            updated,
             materials_added: self.materials.iter().map(|m| m.name.clone()).collect(),
             layers_added: self.layers.iter().map(|layer| layer.name.clone()).collect(),
             active_layer: self.active_layer.clone(),
@@ -135,6 +169,10 @@ trait Host {
         limit: usize,
         visit: impl FnMut(batch::Candidate<'_>) -> Result<()>,
     ) -> Result<usize>;
+    // Native definitions have exactly one source by construction.
+    fn consistent_definition(&self, _id: &str) -> Result<bool> {
+        Ok(true)
+    }
     fn layer(&self, name: &str) -> Result<Option<Layer>>;
     fn layers(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Layer>)>;
     fn material(&self, name: &str) -> Result<Option<Material>>;

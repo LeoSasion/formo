@@ -105,8 +105,47 @@ def _planned_group(group, mesh):
     return group
 
 
+def _private_mesh(mesh):
+    """Prepare an independent editable graph without baking or rewelding a placement."""
+    from copy import deepcopy
+    from core.mesh import DeferredMesh, Edge, Face, Mesh, Vertex
+
+    result = Mesh()
+    if type(mesh) is DeferredMesh:
+        from formats import igz
+        # Retain the original file loader's choice of topology and keep
+        # mutable attributes, including nested paint, private to each mesh.
+        src = deepcopy(mesh.__dict__["_deferred_source"])
+        original = mesh.__dict__.get("_deferred_build_from_plan")
+
+        def build(target):
+            if "sequential" in src:
+                igz._load_mesh_json(target, igz._payload_from_arrays(src))
+            else:
+                igz._build_geometry(target, src["meta"], src["pos"], src["edges"], src["flags"],
+                                    src["curves"], src["layers"], src["rings"], src["sizes"],
+                                    src["counts"], src["face_attr"])
+
+        planned = None
+        if isinstance(original, igz._PlannedPlacement):
+            planned = igz._PlannedPlacement(src, build if original.fallback is not None else None)
+        if not DeferredMesh.defer(result, build, len(src["counts"]), src, build_from_plan=planned):
+            raise ValueError("Could not prepare a private mesh.")
+        lazy_mesh.plan_of(result)
+    else:
+        # Seed all graph identities before copying the history snapshot.
+        # This avoids recursively walking vertex/edge cycles and preserves
+        # radial ordering, holes, displaced vertices and independent flags.
+        memo = {id(v): Vertex(v.position) for v in mesh.vertices}
+        memo.update((id(e), Edge(memo[id(e.v0)], memo[id(e.v1)])) for e in mesh.edges)
+        memo.update((id(f), Face([])) for f in mesh.faces)
+        result.restore_state(deepcopy(mesh.capture_state(), memo))
+        result._displaced = deepcopy(mesh._displaced, memo)
+    return result
+
+
 def _fields(group):
-    return group.name, group.xform, group.material, group.layer
+    return group.name, group.xform, group.material, group.layer, group.mesh
 
 
 class ModelBatch(Command):
@@ -132,14 +171,23 @@ class ModelBatch(Command):
             return (self.added.get(key) or view.scene.materials[key]).face_attrs()
 
         # Finish allocation and all lookups before exposing anything in the document.
+        forks = patch.get("forks", {})
+        sources = forks.get("sources", {})
+        private = {uid: _private_mesh(view.index[uid].mesh) for uid in forks.get("private", ())}
         self.created = []
         definitions = {}
         for c in patch["created"]:
             owner = c["object"].get("prototype_id")
             prototype = None
+            promoted = owner == c["object"]["id"] and owner in sources
             if "mesh" not in c:
-                prototype = definitions.get(owner) or view.index[owner]
+                source = sources[owner] if promoted else owner
+                prototype = definitions.get(source) or view.index[source]
             group = _new_group(c, paint, prototype)
+            if promoted:
+                group.mesh = _private_mesh(group.mesh)
+            elif owner in private:
+                group.mesh = private[owner]
             if owner == group.uid:
                 definitions[owner] = group
             self.created.append(group)
@@ -153,7 +201,7 @@ class ModelBatch(Command):
                      or item.get("rotation_z", 0) != old.get("rotation_z", 0))
             pose = _matrix(item) if moved else group.xform
             self.after[group] = (item["name"], pose, paint(item) if edit["repaint"] else group.material,
-                                 item["layer"])
+                                 item["layer"], private.get(group.uid, group.mesh))
 
     def do(self, scene):
         if self.added.keys() & scene.materials.keys():
@@ -166,7 +214,7 @@ class ModelBatch(Command):
             scene.active_layer = None if name == layers.DEFAULT_LAYER else name
         scene.materials.update(self.added)
         for group, state in self.after.items():
-            group.name, group.xform, group.material, group.layer = state
+            group.name, group.xform, group.material, group.layer, group.mesh = state
         scene.groups.extend(self.created)
         scene.version += 1
 
@@ -180,7 +228,7 @@ class ModelBatch(Command):
             del scene.groups[-len(self.created):]
             scene.selection.difference_update(self.created)
         for group, state in self.before.items():
-            group.name, group.xform, group.material, group.layer = state
+            group.name, group.xform, group.material, group.layer, group.mesh = state
         if self.activation is not None:
             scene.active_layer = self.previous_layer
         if self.new_layers:
@@ -213,7 +261,7 @@ class ModelBatch(Command):
                 scene.layers[:] = previous_layers
             scene.active_layer = active
             for group, state in states.items():
-                group.name, group.xform, group.material, group.layer = state
+                group.name, group.xform, group.material, group.layer, group.mesh = state
             for key in self.added:
                 scene.materials.pop(key, None)
             scene.materials.update(old)
@@ -230,6 +278,7 @@ class _LiveScene:
         self.doc, self.scene, self.owner = doc, doc.scene, owner
         self._index = None
         self._definitions = {}
+        self._mixed_sources = set()
         self._unseen = None
 
     @property
@@ -273,7 +322,16 @@ class _LiveScene:
                     if item.mesh is group.mesh:
                         owner = item
                         break
-        return owner.uid if owner is not None and owner.ext == group.ext else None
+        if owner is None:
+            return None
+        if owner.ext != group.ext:
+            self._mixed_sources.add(owner.uid)
+            return None
+        return owner.uid
+
+    def consistent_definition(self, uid):
+        # Called only after the Rust planner scanned all supported placements.
+        return uid not in self._mixed_sources
 
     def _editable(self, group):
         return bool(not group.hidden and self.scene.entity_display_state(group)[1])

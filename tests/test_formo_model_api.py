@@ -1354,3 +1354,222 @@ def test_bound_rust_mcp_services_scope_and_save_handshake(request_workbench):
         finally:
             proc.stdin.close()
             assert proc.wait(10) == 0
+
+
+def _separate(g):
+    return {"op": "make_unique", "target": {"id": g.uid}}
+
+
+@pytest.mark.parametrize("segments", [16, 768])
+@pytest.mark.parametrize("index", [0, 1])
+def test_private_definition_keeps_ids_paint_geometry_and_history(document, tmp_path, segments, index):
+    from core import lazy_mesh
+
+    doc = document
+    steps = _shared_columns()["steps"]
+    steps[0]["segments"] = segments
+    assert apply(doc, steps)["ok"]
+    a, b, c = doc.scene.groups
+    ids = [a.uid, b.uid, c.uid]
+    mesh = a.mesh
+    old_plan = lazy_mesh.plan_of(mesh)
+    selected, sibling = (a, b) if index == 0 else (b, a)
+    layer = layers.Layer("首层")
+    doc.scene.layers.append(layer)
+    b.layer = layer.name
+    rev = doc.revision
+    edit = [_separate(selected),
+            {"op": "rotate_z", "target": {"id": selected.uid}, "degrees": 90},
+            {"op": "instance", "target": {"id": selected.uid}, "origin": [0, 6000, 0]},
+            {"op": "instance", "target": {"id": c.uid}, "origin": [0, 9000, 0]},
+            _instances(selected.uid), _instances(c.uid), {"op": "list"}]
+    selected.locked = True
+    assert apply(doc, edit)["error"]["code"] == "locked"
+    selected.locked = False
+    assert apply(doc, edit, access=False)["error"]["code"] == "permission"
+    assert apply(doc, edit, action="preview", access=False)["ok"]
+    assert apply(doc, edit + [{"op": "rename", "target": {"ref": "missing"}, "name": "X"}])["error"]["step"] == 7
+    assert a.mesh is b.mesh is c.mesh is mesh and doc.revision == rev
+    assert lazy_mesh.plan_of(mesh) is old_plan
+    done = apply(doc, edit)
+    assert done["ok"], done.get("error")
+    assert set(done["events"][0]["changes"]["updated"]) == (set(ids) if index == 0 else {b.uid})
+    d, e = doc.scene.groups[3:]
+    private = selected.mesh
+    assert private is not mesh and d.mesh is private and e.mesh is mesh
+    assert sibling.mesh is c.mesh is mesh and lazy_mesh.plan_of(mesh) is old_plan
+    assert selected.is_component() and selected.uid == ids[index] and b.layer == "首层"
+    assert b.material["mat"] == "砖红" and d.material is e.material is None
+    assert [r["total"] for r in done["results"][4:]] == [2, 3, 5]
+    assert done["results"][6] == apply(doc, [{"op": "list"}], action="query")["results"][0]
+    if old_plan:
+        assert lazy_mesh.plan_of(private) is not old_plan
+        assert lazy_mesh.plan_of(private).nfaces == segments + 2
+    assert apply(doc, [], action="undo")["ok"]
+    assert doc.scene.groups == [a, b, c] and a.mesh is b.mesh is c.mesh is mesh
+    assert apply(doc, [], action="redo")["ok"]
+    assert selected.mesh is d.mesh is private and sibling.mesh is e.mesh is mesh
+    path = tmp_path / "独立定义.fm"
+    igz.save_scene(doc.scene, path)
+    reopened = Document(path)
+    try:
+        aa, bb, cc, dd, ee = reopened.scene.groups
+        assert [g.uid for g in reopened.scene.groups] == ids + [d.uid, e.uid]
+        assert [aa, bb][index].mesh is dd.mesh and [aa, bb][1-index].mesh is cc.mesh is ee.mesh
+        assert aa.mesh is not bb.mesh and bb.material["mat"] == "砖红" and bb.layer == "首层"
+        for group in (aa, bb):
+            _check_cylinder(group, segments)
+    finally:
+        reopened.close()
+    assert len(private.faces) == segments + 2
+    private.faces[0].attrs["private"] = True
+    assert "private" not in mesh.faces[0].attrs
+
+
+def test_private_component_preserves_holes_radial_order_loose_edges_and_attributes(document):
+    from PySide6.QtGui import QVector3D
+
+    doc = document
+    assert apply(doc, _shared_columns()["steps"])["ok"]
+    a, b, c = doc.scene.groups
+    m = a.mesh
+    m.clear()
+    v = lambda x, y, z=0: QVector3D(x, y, z)
+    hole = [v(1, 1), v(1, 2), v(2, 2), v(2, 1)]
+    face = m.add_face([v(0, 0), v(5, 0), v(5, 5), v(0, 5)], [hole])
+    face.interior = True
+    face.attrs = {"layer": "roof", "extra": {"axes": [1, 2]}}
+    for z in (-1, 1):
+        m.add_face([v(0, 0), v(5, 0), v(0, 0, z)])
+    wire = m.add_edge(v(-5, 0), v(-3, 0))
+    wire.hidden, wire.soft, wire.curve, wire.layer = True, True, 5, "线"
+    wire.material = {"mat": "砖红", "attr": [7]}
+    assert apply(doc, [_separate(b)])["ok"]
+    clone = b.mesh
+    assert clone is not m and c.mesh is m
+    assert len(clone.faces) == 3 and clone.faces[0].interior
+    assert clone.faces[0].holes == face.holes and clone.faces[0].attrs == face.attrs
+    assert any(len(e.faces) == 3 for e in clone.edges)
+    assert len(clone.edges) == len(m.edges)
+    for old, new in zip(m.edges, clone.edges, strict=True):
+        assert old is not new and old.a == new.a and old.b == new.b
+        assert [m.faces.index(f) for f in old.faces] == [clone.faces.index(f) for f in new.faces]
+        assert new in new.v0.edges and new in new.v1.edges
+        assert clone.vertex_at(new.a) is new.v0
+    other = clone.edges[-1]
+    assert not other.faces and other.hidden and other.soft and other.curve == 5 and other.layer == "线"
+    other.material["attr"][0] = 0
+    clone.faces[0].attrs["extra"]["axes"].append(3)
+    assert wire.material["attr"] == [7] and face.attrs["extra"]["axes"] == [1, 2]
+
+
+def test_fork_and_replay_restore_the_mesh_on_late_failure(document, monkeypatch):
+    doc = document
+    assert apply(doc, _shared_columns()["steps"])["ok"]
+    a, b, c = doc.scene.groups
+    old = a.mesh
+    assert apply(doc, [_separate(a)])["ok"]
+    private = a.mesh
+    assert apply(doc, [], action="undo")["ok"]
+    stacks = doc.history.undo_stack[:], doc.history.redo_stack[:]
+    state = doc.revision, doc.history.state, doc.scene.version
+    with monkeypatch.context() as patch:
+        def fail():
+            assert a.mesh is not b.mesh and b.mesh is c.mesh
+            raise ValueError("late history failure")
+        patch.setattr(doc.history, "_rebind_dimensions", fail)
+        for action in ("apply", "redo"):
+            error = apply(doc, [_separate(a)] if action == "apply" else [], action=action)["error"]
+            assert error["code"] == ("commit" if action == "apply" else "document")
+            assert a.mesh is b.mesh is c.mesh is old
+            assert (doc.revision, doc.history.state, doc.scene.version) == state
+            assert stacks == (doc.history.undo_stack, doc.history.redo_stack)
+    assert apply(doc, [], action="redo")["ok"]
+    assert a.mesh is private and c.mesh is old
+
+
+def test_wasm_private_instances_match_direct_batches_and_reopen(document, tmp_path):
+    cli, guest = binaries()
+    path, result = tmp_path / "shared.fm", tmp_path / "separate.fm"
+    source = execute_cli([cli, "run", "--output", path], _shared_columns())
+    uid = source["events"][0]["changes"]["created"][1]
+    args = [cli, "run", "--open", path, "--plugin", guest, "--command", "formo.example.place_instances"]
+    origins = [[6000, 6000, 0], [12000, 6000, 0]]
+    invoke = {"action": "apply", "arguments": {"source_id": uid, "origins_mm": origins, "independent": True}}
+    created = execute_cli([*args, "--output", result], invoke)
+    ids = created["events"][0]["changes"]["created"]
+    assert len(ids) == 2 and len(created["results"]) == 4
+    for index, key in enumerate(ids):
+        assert created["results"][2*index+1]["object"]["prototype_id"] == key
+    other = Document(result)
+    try:
+        a, b, c, d, e = other.scene.groups
+        assert [d.uid, e.uid] == ids and a.mesh is b.mesh is c.mesh
+        assert len({g.mesh for g in (a, d, e)}) == 3
+        assert all(g.is_component() for g in (a, b, c, d, e))
+        for group in (d, e):
+            _check_cylinder(group, 96)
+    finally:
+        other.close()
+    invoke["arguments"]["origins_mm"] = [[0, 0, 0]] * 129
+    out = subprocess.run(args, input=json.dumps(invoke).encode(), capture_output=True, timeout=10)
+    assert out.returncode == 1 and json.loads(out.stdout)["error"]["code"] == "limit"
+
+
+def test_shared_placement_partitions_survive_repeated_forks(document):
+    """An independent integer partition checks both committed and intermediate references."""
+    from random import Random
+
+    doc = document
+    rng = Random(6512026)
+    assert apply(doc, [{"op": "box", "size": [120, 240, 360], "as": "start"},
+                       {"op": "make_component", "target": {"ref": "start"}}])["ok"]
+    family = [0]
+    unique = 1
+    for _ in range(12):
+        previous = [(g, g.mesh) for g in doc.scene.groups]
+        refs = [{"id": g.uid} for g, _ in previous]
+        steps, expected = [], []
+        for _ in range(12):
+            i = rng.randrange(len(refs))
+            if len(refs) < 4 or rng.random() < .5:
+                alias = f"copy{len(refs)}"
+                steps.append({"op": "instance", "target": refs[i], "origin": [500*len(refs), 0, 0], "as": alias})
+                refs.append({"ref": alias})
+                family.append(family[i])
+            else:
+                steps.append({"op": "make_unique", "target": refs[i]})
+                family[i] = unique
+                unique += 1
+            check = rng.randrange(len(refs))
+            steps.append({"op": "get", "target": refs[check]})
+            expected.append((check, family.index(family[check])))
+        steps.append({"op": "list", "limit": 100})
+        outcome = apply(doc, steps)
+        assert outcome["ok"], outcome.get("error")
+        groups = doc.scene.groups
+        for i, (member, root) in enumerate(expected):
+            row = outcome["results"][i*2+1]["object"]
+            assert row["id"] == groups[member].uid and row["prototype_id"] == groups[root].uid
+        assert [x["prototype_id"] for x in outcome["results"][-1]["items"]] == [
+            groups[family.index(k)].uid for k in family]
+        assert [next(i for i, g in enumerate(groups) if g.mesh is current.mesh) for current in groups] == [
+            family.index(k) for k in family]
+        current = [(g, g.mesh) for g in groups]
+        assert apply(doc, [], action="undo")["ok"]
+        assert [(g, g.mesh) for g in doc.scene.groups] == previous
+        assert apply(doc, [], action="redo")["ok"]
+        assert [(g, g.mesh) for g in doc.scene.groups] == current
+
+
+def test_private_owner_rejects_ambiguous_analytic_source(document):
+    doc = document
+    assert apply(doc, _shared_columns()["steps"])["ok"]
+    a, b, c = doc.scene.groups
+    b.ext = {}
+    before = apply(doc, [{"op": "list"}], action="query")
+    for action in ("validate", "preview", "apply"):
+        result = apply(doc, [_separate(a)], action=action)
+        assert result["error"]["code"] == "definition_conflict"
+        assert not result["events"] and not result["results"] and a.mesh is b.mesh is c.mesh
+        assert apply(doc, [{"op": "list"}], action="query") == before

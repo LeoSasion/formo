@@ -68,6 +68,19 @@ impl Document {
         for edit in &patch.edited {
             self.objects[self.index[&edit.before.id]].object = edit.after.clone();
         }
+        for (id, (old, new)) in &patch.forks.links {
+            // The original first placement remains an owner. Mesh clones
+            // share immutable tessellation until a real geometry edit.
+            let mesh = (id == new).then(|| {
+                self.objects[self.index[old]]
+                    .mesh
+                    .clone()
+                    .expect("definition")
+            });
+            let record = &mut self.objects[self.index[id]];
+            record.object.prototype_id = Some(new.clone());
+            record.mesh = mesh;
+        }
         for c in &patch.created {
             self.index.insert(c.object.id.clone(), self.objects.len());
             self.objects.push(c.clone());
@@ -84,6 +97,11 @@ impl Document {
             .truncate(self.objects.len() - patch.created.len());
         for edit in &patch.edited {
             self.objects[self.index[&edit.before.id]].object = edit.before.clone();
+        }
+        for (id, (old, _)) in &patch.forks.links {
+            let record = &mut self.objects[self.index[id]];
+            record.object.prototype_id = Some(old.clone());
+            record.mesh = None;
         }
         self.materials
             .truncate(self.materials.len() - patch.materials.len());
@@ -213,13 +231,33 @@ impl Host for Document {
         Ok(super::analysis::Surface::primitive(self.local_mesh(id)?))
     }
 
-    fn commit(&mut self, patch: Patch) -> Result<()> {
+    fn commit(&mut self, mut patch: Patch) -> Result<()> {
         if patch
             .created
             .iter()
             .any(|c| self.index.contains_key(&c.object.id))
         {
             return fail("duplicate_id", "A group with this ID already exists.");
+        }
+        if !patch.forks.sources.is_empty() {
+            // Resolve every new definition before publishing any change.
+            let origins: HashMap<_, _> = patch
+                .created
+                .iter()
+                .filter_map(|c| {
+                    c.mesh
+                        .as_ref()
+                        .map(|mesh| (c.object.id.clone(), mesh.clone()))
+                })
+                .collect();
+            for c in &mut patch.created {
+                if let Some(source) = patch.forks.sources.get(&c.object.id) {
+                    c.mesh = Some(match origins.get(source) {
+                        Some(mesh) => mesh.clone(),
+                        None => self.local_mesh(source)?.clone(),
+                    });
+                }
+            }
         }
         self.forward(&patch);
         self.undo.push_back(patch);

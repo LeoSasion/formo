@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op":"cylinder","as":"a","name":"柱 A","radius":200,"height":3000,"segments":96},
+    {"op":"make_component","target":{"ref":"a"}},
+    {"op":"instance","as":"b","name":"柱 B","target":{"ref":"a"},"origin":[4000,0,0]},
+    {"op":"instance","as":"c","name":"柱 C","target":{"ref":"a"},"origin":[8000,0,0]},
+    {"op":"make_unique","target":{"ref":"a"}},
+    {"op":"instance","name":"柱 A2","target":{"ref":"a"},"origin":[0,4000,0]},
+    {"op":"find_objects","filter":{"instances_of":{"ref":"b"}}},
+    {"op":"find_objects","filter":{"instances_of":{"ref":"a"}}}
+  ]
+}
