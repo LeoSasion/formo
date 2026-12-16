@@ -233,3 +233,38 @@ def test_both_flags_loaded_from_file_require_explicit_release(document, tmp_path
     assert [(q.get("hidden", False), q.get("locked", False), q["editable"]) for q in rows] == [
         (True, True, False), (False, True, False), (False, False, True)]
     assert group.hidden and group.locked
+
+
+@pytest.mark.parametrize("flag", ["hidden", "locked"])
+def test_state_projection_keeps_names_and_geometry_on_partial_releases(document, flag):
+    doc = document
+    assert apply(doc, EXAMPLE[:5])["ok"]
+    source, left, right = doc.scene.groups
+    left.name, right.name = "Left", "Right"
+    right.material = {"mat": "Interior", "opacity": 0.35}
+    setattr(right, flag, True)
+    # Both are on the protected layer. Left is already clear.
+    assert apply(doc, [state("审核", locked=True)])["ok"]
+    before = [(g.name, g.layer, g.mesh, g.material, g.xform) for g in doc.scene.groups]
+    release = edit(select(2, layer="审核", editable=False), flag, False)
+    rev = doc.revision
+    result = apply(doc, [release])
+    assert result["ok"] and doc.revision != rev
+    assert result["events"][0]["changes"]["updated"] == [left.uid, right.uid]
+    assert not any(getattr(g, flag) for g in doc.scene.groups)
+    assert [q["total"] for q in read(doc, [find(editable=True), find(**{flag: False})])] == [1, 3]
+    assert doc.history.undo() and getattr(right, flag) and not getattr(left, flag)
+    assert doc.history.redo() and not getattr(right, flag)
+    for g, (name, layer, mesh, paint, pose) in zip(doc.scene.groups, before):
+        assert (g.name, g.layer) == (name, layer)
+        assert g.mesh is mesh is source.mesh and g.material is paint and g.xform is pose
+    assert apply(doc, [state("审核", locked=False)])["ok"]
+    one = edit(select(1, name="Right", instances_of=member(source), material="Interior"), flag)
+    result = apply(doc, [one])
+    assert result["ok"] and result["events"][0]["changes"]["updated"] == [right.uid]
+    assert getattr(right, flag) and not getattr(left, flag) and doc.history.undo()
+    both = [edit(select(2, layer="审核"), flag),
+            {"op": "get", "target": member(right)}, find(instances_of=member(source))]
+    result = apply(doc, both)["results"]
+    assert result[1]["object"]["name"] == "Right" and result[1]["object"]["material"] == "Interior"
+    assert result[2]["total"] == 3 and result[2]["items"][2]["prototype_id"] == source.uid

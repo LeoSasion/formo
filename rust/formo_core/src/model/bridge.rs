@@ -35,6 +35,8 @@ type Pose = ([f64; 3], u16, bool, Option<formo_api::Frame>);
 // Ownership, explicit hidden flag, explicit lock. Do not fold in the
 // current layer: its state can change while this recipe is being planned.
 type PlacementState = (bool, bool, bool);
+type LayerRow = (String, Option<String>, PlacementState);
+type FlagEdit = (&'static str, bool);
 type Row = (
     String,
     String,
@@ -139,6 +141,9 @@ struct Live<'py> {
     // mesh still has to prove every edge, ring, point and display flag.
     last_cylinder: std::cell::Cell<Option<super::Mesh>>,
     menu_turn: Option<MenuTurn>,
+    // The sole step returns IDs and a count. With no other consumer,
+    // the host only needs to supply the selected fields and permissions.
+    flag_edit: Option<FlagEdit>,
     // One projection of exactly the authorized groups for a single menu step.
     // A general recipe still reads the live objects with all their fields.
     selected: Option<std::collections::HashMap<String, Object>>,
@@ -158,8 +163,21 @@ impl<'py> Live<'py> {
             projection: None,
             last_cylinder: Default::default(),
             menu_turn: None,
+            flag_edit: None,
             selected: None,
         })
+    }
+
+    fn layer_rows(&self, start: usize, end: usize) -> Result<Vec<LayerRow>> {
+        let rows: Vec<LayerRow> = self
+            .scene
+            .call_method1("layer_candidates", (start, end))
+            .and_then(|v| v.extract())
+            .map_err(|_| invalid_scene())?;
+        if rows.len() != end - start {
+            return Err(invalid_scene());
+        }
+        Ok(rows)
     }
 
     fn select(&mut self, rows: impl ExactSizeIterator<Item = Row>) -> formo_api::EditTargets {
@@ -299,7 +317,7 @@ fn pose_changed(change: &super::Edit) -> bool {
 
 /// Send a single flag and ordered IDs only when every edited placement
 /// changed that flag alone. A mixed recipe must keep its other fields.
-fn one_flag(patch: &Patch) -> Option<(&'static str, bool)> {
+fn one_flag(patch: &Patch) -> Option<FlagEdit> {
     let first = patch.edited.first()?;
     let hidden = first.before.hidden != first.after.hidden;
     if (!hidden && first.before.locked == first.after.locked)
@@ -355,7 +373,11 @@ fn only_poses(patch: &Patch) -> bool {
         })
 }
 
-fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>> {
+fn live_patch<'py>(
+    py: Python<'py>,
+    patch: &Patch,
+    flag: Option<FlagEdit>,
+) -> PyResult<Bound<'py, PyAny>> {
     use pyo3::types::{PyDict, PyList};
 
     // Small groups cost less as editable records. This is a choice of
@@ -454,7 +476,7 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
     // The workbench already holds the original objects. Only pass the
     // fields needed to publish the planned edit. It retains the exact
     // original transform/paint objects for rollback and for unchanged fields.
-    if let Some((field, value)) = one_flag(patch) {
+    if let Some((field, value)) = flag.or_else(|| one_flag(patch)) {
         let ids = PyList::new(py, patch.edited.iter().map(|c| &c.after.id))?;
         data.set_item("object_state", (field, value, ids))?;
     } else if only_poses(patch) {
@@ -567,6 +589,19 @@ impl Host for Live<'_> {
     }
 
     fn prepare_search(&mut self, steps: &[formo_api::Step]) {
+        use formo_api::{ObjectEdit, Step};
+
+        self.flag_edit = match steps {
+            [Step::EditObjects {
+                edit: ObjectEdit::SetHidden { hidden },
+                ..
+            }] => Some(("hidden", *hidden)),
+            [Step::EditObjects {
+                edit: ObjectEdit::SetLocked { locked },
+                ..
+            }] => Some(("locked", *locked)),
+            _ => None,
+        };
         self.projection = steps
             .iter()
             .filter(|s| {
@@ -617,6 +652,32 @@ impl Host for Live<'_> {
             .and_then(|v| v.extract())
             .map_err(|_| invalid_scene())?;
         super::batch::check_count(count, budget)?;
+        if self.flag_edit.is_some()
+            && matches!(
+                filter,
+                formo_api::ObjectFilter {
+                    instances_of: None,
+                    origin: None,
+                    bounds: None,
+                    name: None,
+                    material: None,
+                    layer: _,
+                    editable: _,
+                    hidden: _,
+                    locked: _,
+                }
+            )
+        {
+            // The single flag response is always projected back to that
+            // attribute, including clears which were already false.
+            for start in (0..count).step_by(BLOCK) {
+                for (id, layer, state) in self.layer_rows(start, count.min(start + BLOCK))? {
+                    let item = full_object((id, String::new(), layer, None, state, None, None));
+                    visit((&item).into())?;
+                }
+            }
+            return Ok(count);
+        }
         // A small scene or a request for most of its rows costs less in
         // the original complete pages than in a projection plus N lookups.
         if count <= formo_api::MAX_PAGE || count <= 2 * limit {
@@ -661,12 +722,7 @@ impl Host for Live<'_> {
             let rows: Vec<Row> = if fields == [false, true, false, true, false, false] {
                 // The source editability mask is independent of staged
                 // state. Only ID, layer and intrinsic restrictions cross.
-                let compact: Vec<(String, Option<String>, PlacementState)> = self
-                    .scene
-                    .call_method1("layer_candidates", (start, end))
-                    .and_then(|v| v.extract())
-                    .map_err(|_| invalid_scene())?;
-                compact
+                self.layer_rows(start, end)?
                     .into_iter()
                     .map(|(id, layer, allowed)| {
                         (id, String::new(), layer, None, allowed, None, None)
@@ -902,7 +958,7 @@ impl Host for Live<'_> {
             ));
         }
         let py = self.scene.py();
-        let data = live_patch(py, &patch).map_err(|_| invalid_scene())?;
+        let data = live_patch(py, &patch, self.flag_edit).map_err(|_| invalid_scene())?;
         let changes =
             Py::new(py, ModelChanges(super::Receipt::new(changes))).map_err(|_| invalid_scene())?;
         self.scene
