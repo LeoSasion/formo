@@ -223,3 +223,16 @@ def test_current_pose_after_filtering_across_an_uncommitted_split(document, colu
     assert apply(document, [], action="undo")["ok"]
     assert apply(document, [], action="redo")["ok"]
     assert apply(document, [check], action="query", access=False)["results"] == [filtered]
+
+
+def test_a_new_orientation_uses_its_own_extent_in_the_same_recipe(document):
+    pair = [ref("p"), ref("q")]
+    steps = [{"op": "box", "as": "p", "size": [2000, 1000, 1000]},
+             {"op": "make_component", "target": ref("p")},
+             {"op": "instance", "target": ref("p"), "origin": [-1000, 2000, 0], "as": "q"},
+             scan(pair), {"op": "rotate_z", "target": ref("p"), "degrees": 90}, scan(pair),
+             {"op": "mirror", "target": ref("p"), "axis": "y"}, scan(pair)]
+    dry = apply(document, steps, action="preview", access=False)
+    assert dry["ok"], dry.get("error")
+    assert [row["total"] for row in dry["results"][3::2]] == [0, 1, 0]
+    assert not document.scene.groups and not dry["events"]

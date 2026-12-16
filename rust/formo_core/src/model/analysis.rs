@@ -11,7 +11,11 @@ use formo_api::{
     Contact, CylinderEstimate, FaceFilter, FaceHit, Failure, Object, Outcome, PreviewView,
     ThicknessEstimate, Topology,
 };
-use sculta_core::{features, math::Vec3, render, spatial, FaceSelector, MeshInvariants, PolyMesh};
+use sculta_core::{
+    features,
+    math::{Aabb, Vec3},
+    render, spatial, FaceSelector, MeshInvariants, PolyMesh,
+};
 use std::{cell::OnceCell, collections::HashMap, rc::Rc};
 
 /// A FORMO face with inner rings may need many triangles in the spatial index.
@@ -31,6 +35,8 @@ pub(super) struct Surface {
     loose: usize,
     holed: HashMap<u32, HoledFace>,
     topology: OnceCell<Topology>,
+    bounds: OnceCell<Aabb>,
+    work: usize,
     cylinder: Option<Cylinder>,
 }
 
@@ -53,8 +59,16 @@ impl Surface {
         holed: HashMap<u32, HoledFace>,
         cylinder: Option<Cylinder>,
     ) -> Self {
+        let work = mesh.verts.len()
+            + mesh
+                .faces
+                .iter()
+                .map(|face| face.verts.len())
+                .sum::<usize>();
         Self {
             mesh,
+            work,
+            bounds: OnceCell::new(),
             orientation: Orientation::default(),
             origin,
             loose,
@@ -64,10 +78,16 @@ impl Surface {
         }
     }
 
+    fn bounds(&self) -> Aabb {
+        *self.bounds.get_or_init(|| self.mesh.aabb())
+    }
+
     fn set_orientation(&mut self, orientation: Orientation) {
         if orientation == self.orientation {
             return;
         }
+        // A new orientation may have been cloned from a previously queried one.
+        self.bounds.take();
         let delta = orientation.relative_to(self.orientation);
         if delta.mirrored {
             // Sculta reflects analytic surfaces and reverses the face rings
@@ -189,8 +209,8 @@ impl Cache {
             data
         };
         self.analyses += 1;
-        self.work +=
-            data.mesh.verts.len() + data.mesh.faces.iter().map(|f| f.verts.len()).sum::<usize>();
+        // Each placement still consumes the full logical budget.
+        self.work += data.work;
         if self.work > 131_072 {
             return fail("limit", "Split the analysis into smaller batches.");
         }
@@ -233,7 +253,7 @@ impl Located {
         self.data.solid()?;
         let mesh = &self.data.mesh;
         let local = z - self.offset.z;
-        let bb = mesh.aabb();
+        let bb = self.data.bounds();
         if !local.is_finite() || local <= bb.min.z || local >= bb.max.z {
             return fail(
                 "section_plane",
@@ -283,7 +303,12 @@ impl Located {
             };
             &shifted
         };
-        let scale = a.aabb().size().len().max(b.aabb().size().len());
+        let scale = self
+            .data
+            .bounds()
+            .size()
+            .len()
+            .max(other.data.bounds().size().len());
         let report = spatial::clearance(a, relative);
         if !report.min_distance.is_finite() {
             return fail("geometry", "No finite gap for these surfaces.");
@@ -415,7 +440,7 @@ pub(super) fn check_clearances(
     let bounds: Vec<_> = parts
         .iter()
         .map(|part| {
-            let bounds = part.data.mesh.aabb();
+            let bounds = part.data.bounds();
             let scale = bounds.min.len().max(bounds.max.len()).max(1e-12);
             (bounds, 4e-12 * scale)
         })
@@ -431,7 +456,7 @@ pub(super) fn check_clearances(
         let (a, pad) = bounds[i];
         for (right, &(b, other_pad)) in parts[i + 1..].iter().zip(&bounds[i + 1..]) {
             let delta = right.offset - left.offset;
-            let relative = sculta_core::math::Aabb {
+            let relative = Aabb {
                 min: b.min + delta,
                 max: b.max + delta,
             };
