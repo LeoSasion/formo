@@ -159,6 +159,8 @@ struct Forks {
     /// mesh identity. The native host needs both for exact undo and redo.
     #[serde(skip)]
     links: std::collections::BTreeMap<String, (String, String)>,
+    #[serde(skip)]
+    handoffs: Vec<hierarchy::Handoff>,
 }
 
 impl Forks {

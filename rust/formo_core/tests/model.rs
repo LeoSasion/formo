@@ -3877,6 +3877,7 @@ fn nested_workbench_invalid_references_cannot_drop_or_redirect_geometry() {
     reject(|s| {
         let mut alias = s["groups"][0]["children"][0]["children"][1].clone();
         alias["uid"] = json!("0123456789abcded");
+        alias["component"] = json!(false);
         s["groups"].as_array_mut().unwrap().push(alias);
     });
     reject(|s| {
@@ -3931,4 +3932,94 @@ fn nested_workbench_query_composes_each_parent_and_checks_the_exact_path() {
         {"op":"list_children","target":{"ref":"base"},"path":[floor["uid"]],"offset":1,"limit":1}]),
     );
     assert_eq!(alias.results[1], page.results[0]);
+}
+
+fn mixed_family(top_first: bool) -> Value {
+    let mut file = nested_workbench_file();
+    let scene = &mut file["scene"];
+    let mut tower = scene["groups"][0].take();
+    if top_first {
+        scene["protos"].as_array_mut().unwrap().rotate_right(1);
+        tower["proto"] = json!(1);
+        let floor = &mut tower["children"][0];
+        floor["proto"] = json!(2);
+        for member in floor["children"].as_array_mut().unwrap() {
+            member["proto"] = json!(0);
+        }
+    }
+    let mut members = Vec::new();
+    for i in 1..=3 {
+        let mut item = tower["children"][0]["children"][0].clone();
+        item["uid"] = json!(format!("{i:016x}"));
+        item["xform"][12] = json!(i as f64);
+        members.push(item);
+    }
+    members.insert(usize::from(top_first), tower);
+    scene["groups"] = json!(members);
+    file
+}
+
+#[test]
+fn mixed_family_protects_nested_uses_and_replays_successive_owner_splits() {
+    for top_first in [false, true] {
+        let file = mixed_family(top_first);
+        let mut doc = Document::from_fm(&serde_json::to_vec(&file).unwrap()).unwrap();
+        let old = doc.export_fm();
+        assert_eq!(serde_json::from_slice::<Value>(&old).unwrap(), file);
+        let target = |i: i32| json!({"id":format!("{i:016x}")});
+        let resize = |i, expected: usize| json!({"op":"set_component_height","target":target(i),"height":2000,"expected":expected});
+        let separate = |i| json!({"op":"make_unique","target":target(i)});
+        let measure = |i| json!({"op":"measure","target":target(i)});
+        let try_resize = |doc: &mut Document, i, count| {
+            let revision = doc.status().revision;
+            let data = doc.export_fm();
+            let result = run(
+                doc,
+                "apply",
+                json!([
+                    {"op":"rename","target":target(i),"name":"unpublished"},resize(i,count)
+                ]),
+            );
+            assert_eq!(result.error.unwrap().code, "definition_conflict");
+            assert!(result.results.is_empty() && result.events.is_empty());
+            assert_eq!(revision, doc.status().revision);
+            assert_eq!(data, doc.export_fm());
+        };
+        try_resize(&mut doc, 2, 3);
+        let read = run(
+            &mut doc,
+            "query",
+            json!([{"op":"get","target":target(3)}, measure(1)]),
+        );
+        let rows = json!(read.results);
+        assert_eq!(rows[0]["object"]["prototype_id"], target(1)["id"]);
+        assert_eq!(rows[1]["geometry"]["vertices"], 8);
+        let split = run(&mut doc, "apply", json!([separate(1), separate(2)]));
+        assert!(split.ok, "{:?}", split.error);
+        let partial = doc.export_fm();
+        let paused: Value = serde_json::from_slice(&partial).unwrap();
+        let groups = paused["scene"]["groups"].as_array().unwrap();
+        let panel = &groups[usize::from(top_first)]["children"][0]["children"][0];
+        assert_eq!(paused["scene"]["protos"].as_array().unwrap().len(), 5);
+        assert_eq!(groups[3]["proto"], panel["proto"]);
+        assert_ne!(groups[2]["proto"], panel["proto"]);
+        let mut reopened = Document::from_fm(&partial).unwrap();
+        assert_eq!(reopened.export_fm(), partial);
+        try_resize(&mut reopened, 3, 1);
+        try_resize(&mut doc, 3, 1);
+        assert!(run(&mut doc, "apply", json!([separate(3)])).ok);
+        let private = doc.export_fm();
+        assert!(run(&mut doc, "apply", json!([resize(3, 1), measure(3)])).ok);
+        let resized = doc.export_fm();
+        assert_eq!(Document::from_fm(&resized).unwrap().export_fm(), resized);
+        for expected in [&private, &partial, &old] {
+            assert!(run(&mut doc, "undo", json!([])).ok);
+            assert_eq!(&doc.export_fm(), expected);
+        }
+        try_resize(&mut doc, 1, 3);
+        for expected in [&partial, &private, &resized] {
+            assert!(run(&mut doc, "redo", json!([])).ok);
+            assert_eq!(&doc.export_fm(), expected);
+        }
+    }
 }

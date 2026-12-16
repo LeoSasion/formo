@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 pub(super) fn snapshot<'a>(
     id: &'a str,
-    objects: &'a [Creation],
+    tree: &'a super::hierarchy::FileTree<'a>,
     materials: &'a Palette,
     layers: &'a [Layer],
     active: Option<&'a str>,
@@ -122,6 +122,7 @@ pub(super) fn snapshot<'a>(
     // An empty container definition consumes an index just like any other.
     #[derive(Clone)]
     struct Groups<'a> {
+        tree: &'a super::hierarchy::FileTree<'a>,
         shared: HashMap<&'a str, (usize, Option<&'a Mesh>)>,
         materials: &'a Palette,
         next: usize,
@@ -130,7 +131,7 @@ pub(super) fn snapshot<'a>(
         fn group(&mut self, entry: &'a Creation) -> Group<'a> {
             let object = &entry.object;
             let source = entry.source_id();
-            let (proto, mesh) = if entry.defines_mesh() {
+            let (proto, mesh) = if self.tree.defines(entry) {
                 let proto = self.next;
                 self.next += 1;
                 let mesh = entry.mesh.as_ref();
@@ -139,7 +140,7 @@ pub(super) fn snapshot<'a>(
                 }
                 (proto, mesh)
             } else {
-                self.shared[source.expect("instance owner")]
+                self.shared[self.tree.owner(source.expect("instance owner"))]
             };
             let pose = entry.pose();
             let [x, y, z] = pose.origin;
@@ -172,7 +173,9 @@ pub(super) fn snapshot<'a>(
             }
         }
     }
+    let objects = tree.roots;
     let mut writer = Groups {
+        tree,
         materials,
         shared: HashMap::new(),
         next: 0,
@@ -186,26 +189,30 @@ pub(super) fn snapshot<'a>(
     let mut fresh = 1_u64..;
     let mut reserved = None;
     let protos = super::hierarchy::walk(objects)
-        .filter(|c| c.defines_mesh())
+        .filter(|c| tree.defines(c))
         .enumerate()
         .map(move |(i, c)| {
             let mesh = c.mesh.as_ref();
             let mut rims = [2 * i as u64 + 1, 2 * i as u64 + 2];
             if let Some(meta) = workbench.filter(|_| mesh.and_then(Mesh::source).is_some()) {
-                rims = meta.rims.get(&c.object.id).copied().unwrap_or_else(|| {
-                    let used = reserved.get_or_insert_with(|| {
-                        meta.rims
-                            .values()
-                            .flatten()
-                            .copied()
-                            .collect::<std::collections::HashSet<_>>()
+                rims = meta
+                    .rims
+                    .get(tree.curve_source(&c.object.id))
+                    .copied()
+                    .unwrap_or_else(|| {
+                        let used = reserved.get_or_insert_with(|| {
+                            meta.rims
+                                .values()
+                                .flatten()
+                                .copied()
+                                .collect::<std::collections::HashSet<_>>()
+                        });
+                        std::array::from_fn(|_| {
+                            fresh
+                                .find(|n| !used.contains(n))
+                                .expect("available curve ID")
+                        })
                     });
-                    std::array::from_fn(|_| {
-                        fresh
-                            .find(|n| !used.contains(n))
-                            .expect("available curve ID")
-                    })
-                });
             }
             Proto(rims, mesh)
         });

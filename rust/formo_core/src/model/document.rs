@@ -23,6 +23,7 @@ pub struct Document {
     ifc_namespace: String,
     workbench: Option<super::fm_input::Workbench>,
     objects: Vec<Creation>,
+    shared: super::hierarchy::Shared,
     index: HashMap<String, usize>,
     materials: super::Palette,
     layers: Vec<Layer>,
@@ -46,6 +47,7 @@ impl Default for Document {
                 editing_group: false,
             },
             objects: Vec::new(),
+            shared: Default::default(),
             index: HashMap::new(),
             materials: super::Palette::new(),
             layers: vec![Layer::new(DEFAULT_LAYER.into())],
@@ -149,6 +151,9 @@ impl Document {
                 .insert(c.object.id.clone(), self.objects.len() + index);
         }
         self.objects.extend(created);
+        for handoff in &mut patch.forks.handoffs {
+            handoff.apply(&mut self.shared);
+        }
         self.swap_definitions(patch);
         self.ctx.generation += 1;
     }
@@ -157,6 +162,9 @@ impl Document {
         // Inserts always append, and only the top transaction can be undone.
         let patch = &mut entry.patch;
         self.swap_definitions(patch);
+        for handoff in patch.forks.handoffs.iter_mut().rev() {
+            handoff.undo(&mut self.shared);
+        }
         super::data::swap(&mut self.plugin_data, &mut patch.plugin_data);
         let count = entry.receipt.forward.created.len();
         if count != 0 {
@@ -198,6 +206,7 @@ impl Document {
             layers: scene.layers,
             plugin_data: scene.plugin_data,
             objects: scene.objects,
+            shared: scene.shared,
             ..Self::default()
         };
         doc.ctx.active_layer = scene.active_layer;
@@ -265,9 +274,10 @@ impl Document {
     /// Write the same ordered snapshot to a caller-supplied buffered sink.
     /// A write failure leaves document state, revision and history untouched.
     pub fn write_fm(&self, writer: impl std::io::Write) -> std::io::Result<()> {
+        let tree = super::hierarchy::FileTree::new(&self.objects, &self.index, &self.shared);
         let snapshot = super::fm::snapshot(
             &self.ifc_namespace,
-            &self.objects,
+            &tree,
             &self.materials,
             &self.layers,
             self.ctx.active_layer.as_deref(),
@@ -402,7 +412,13 @@ impl Host for Document {
         Ok(supported.then(|| mesh.clone()))
     }
 
-    fn prism(&self, id: &str, _shared: bool) -> Result<Option<super::Mesh>> {
+    fn prism(&self, id: &str, shared: bool) -> Result<Option<super::Mesh>> {
+        if shared && self.shared.contains_key(id) {
+            return fail(
+                "definition_conflict",
+                "The mesh is also used outside this editable definition.",
+            );
+        }
         if self.is_container(id) {
             return Ok(None);
         }

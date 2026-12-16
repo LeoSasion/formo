@@ -184,3 +184,99 @@ pub(super) fn page<N: Node>(
     }
     Ok((total, items))
 }
+
+/// A definition can have both a top-level editing handle and an embedded
+/// use. The latter stays in the tree when the former is made unique.
+#[derive(Clone, Debug)]
+pub(super) struct Embedded {
+    pub id: String,
+    pub root_index: usize,
+    pub original: String,
+}
+
+pub(super) type Shared = std::collections::HashMap<String, Embedded>;
+
+/// Splitting the first top-level user transfers any link to the first
+/// remaining peer, even if that peer is also split later in this batch.
+#[derive(Clone, Debug)]
+pub(super) struct Handoff {
+    previous: String,
+    next: Option<String>,
+    detached: Option<Embedded>,
+}
+
+impl Handoff {
+    pub fn new(previous: String, next: Option<String>) -> Self {
+        Self {
+            previous,
+            next,
+            detached: None,
+        }
+    }
+
+    pub fn apply(&mut self, shared: &mut Shared) {
+        if let Some(link) = shared.remove(&self.previous) {
+            if let Some(next) = &self.next {
+                shared.insert(next.clone(), link);
+            } else {
+                self.detached = Some(link);
+            }
+        }
+    }
+
+    pub fn undo(&mut self, shared: &mut Shared) {
+        let link = match &self.next {
+            Some(next) => shared.remove(next),
+            None => self.detached.take(),
+        };
+        if let Some(link) = link {
+            shared.insert(self.previous.clone(), link);
+        }
+    }
+}
+
+/// FM declares the prototype at whichever handle is encountered first
+/// in saved order. The regular placement API always uses the first
+/// addressable leaf, independently of that order.
+pub(super) struct FileTree<'a> {
+    pub roots: &'a [Creation],
+    aliases: std::collections::HashMap<&'a str, &'a str>,
+    curves: std::collections::HashMap<&'a str, &'a str>,
+}
+
+impl<'a> FileTree<'a> {
+    pub fn new(
+        roots: &'a [Creation],
+        index: &std::collections::HashMap<String, usize>,
+        shared: &'a Shared,
+    ) -> Self {
+        let mut aliases = std::collections::HashMap::with_capacity(shared.len());
+        let mut curves = std::collections::HashMap::with_capacity(shared.len());
+        for (visible, child) in shared {
+            let (first, later) = if index[visible] < child.root_index {
+                (visible, &child.id)
+            } else {
+                (&child.id, visible)
+            };
+            aliases.insert(later.as_str(), first.as_str());
+            curves.insert(first.as_str(), child.original.as_str());
+        }
+        Self {
+            roots,
+            aliases,
+            curves,
+        }
+    }
+
+    pub fn owner(&self, id: &'a str) -> &'a str {
+        self.aliases.get(id).copied().unwrap_or(id)
+    }
+
+    pub fn defines(&self, c: &Creation) -> bool {
+        c.defines_mesh() && !self.aliases.contains_key(c.object.id.as_str())
+    }
+
+    pub fn curve_source(&self, id: &'a str) -> &'a str {
+        self.curves.get(id).copied().unwrap_or(id)
+    }
+}

@@ -594,6 +594,17 @@ impl<'a, H: Host> Batch<'a, H> {
         if existing {
             self.patch.forks.private.insert(id.clone());
         }
+        if existing && id == owner {
+            // A newly staged successor is already a private copy. Only an
+            // existing sibling can keep the original nested mesh attached.
+            self.patch
+                .forks
+                .handoffs
+                .push(super::hierarchy::Handoff::new(
+                    id.clone(),
+                    peers[..existing_peers].first().cloned(),
+                ));
+        }
         if let Some(root) = peers.first() {
             if let Some(current) = self.patch.definitions.get(owner).cloned() {
                 self.patch.definitions.insert(root.clone(), current);

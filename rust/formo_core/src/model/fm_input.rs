@@ -80,6 +80,7 @@ pub(super) struct Loaded {
     pub plugin_data: super::data::Records,
     pub active_layer: Option<String>,
     pub objects: Vec<Creation>,
+    pub shared: super::hierarchy::Shared,
 }
 
 #[derive(Deserialize)]
@@ -246,9 +247,10 @@ fn primitive(block: &Block, ext: Option<Extension>) -> Result<Mesh> {
 struct Owner {
     id: String,
     local: Option<formo_api::Measurement>,
-    // A regular top-level component may be edited as a complete definition.
-    // Until those edits can cover nested users, refuse cross-scope sharing.
+    mesh: Option<Mesh>,
     root_leaf: bool,
+    root_index: usize,
+    opposite: Option<String>,
 }
 
 struct Reader<'a> {
@@ -259,6 +261,8 @@ struct Reader<'a> {
     palette: &'a super::Palette,
     workbench: &'a mut Option<Workbench>,
     owners: Vec<Option<Owner>>,
+    root_index: usize,
+    shared: super::hierarchy::Shared,
 }
 
 impl Reader<'_> {
@@ -320,21 +324,53 @@ impl Reader<'_> {
                 id: id.clone(),
                 local,
                 root_leaf,
+                mesh: mesh.clone(),
+                opposite: None,
+                root_index: self.root_index,
             }));
             (mesh, source)
         } else {
             let owner = self
                 .owners
-                .get(group.proto)
-                .and_then(Option::as_ref)
-                .filter(|o| group.component && o.root_leaf == root_leaf)
+                .get_mut(group.proto)
+                .and_then(Option::as_mut)
+                .filter(|_| group.component)
                 .ok_or_else(unsupported)?;
             if let Some(measurement) = &owner.local {
                 geometry::placed(measurement.clone(), world.origin, world.orientation)?;
             } else if leaf {
                 return Err(unsupported());
             }
-            (None, Some(owner.id.clone()))
+            if owner.root_leaf == root_leaf {
+                (None, Some(owner.id.clone()))
+            } else if let Some(id) = &owner.opposite {
+                (None, Some(id.clone()))
+            } else {
+                // A real mesh is required for any top-level leaf. Keep an
+                // immutable handle at the first use in each scope. Cloning
+                // Mesh does not copy its tessellation or analysis caches.
+                let mesh = owner.mesh.clone().ok_or_else(unsupported)?;
+                let (top, nested, index) = if root_leaf {
+                    (&group.uid, &owner.id, owner.root_index)
+                } else {
+                    (&owner.id, &group.uid, self.root_index)
+                };
+                self.shared.insert(
+                    top.clone(),
+                    super::hierarchy::Embedded {
+                        id: nested.clone(),
+                        root_index: index,
+                        original: owner.id.clone(),
+                    },
+                );
+                if let Some(meta) = self.workbench.as_mut() {
+                    if let Some(&rims) = meta.rims.get(&owner.id) {
+                        meta.rims.insert(group.uid.clone(), rims);
+                    }
+                }
+                owner.opposite = Some(group.uid.clone());
+                (Some(mesh), Some(group.uid.clone()))
+            }
         };
         let (container, prototype_id, translation, orientation) = if leaf {
             (None, source, Some(pose.origin), pose.orientation)
@@ -464,16 +500,23 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         palette: &materials,
         workbench: &mut workbench,
         owners: Vec::with_capacity(scene.protos.len()),
+        root_index: 0,
+        shared: Default::default(),
     };
     let objects = scene
         .groups
         .into_iter()
-        .map(|g| reader.group(g, None, 0))
+        .enumerate()
+        .map(|(i, g)| {
+            reader.root_index = i;
+            reader.group(g, None, 0)
+        })
         .collect::<Result<Vec<_>>>()?;
     if reader.owners.len() != scene.protos.len() {
         return Err(unsupported());
     }
     Ok(Loaded {
+        shared: reader.shared,
         workbench,
         namespace: scene.ifc_namespace,
         layers,
