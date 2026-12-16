@@ -46,6 +46,7 @@ def _bounds(native, placements):
     from core.group import _local_points
 
     cache = {}
+    separable = {}
     pieces = []
     pending = []
     for mesh, transform, entries, _ in placements:
@@ -62,8 +63,11 @@ def _bounds(native, placements):
             continue
         if transform is None:
             pieces.append(local)
-        elif (not isinstance(local, np.ndarray) and
-              all(sum(c != 0 for c in entries[k:12:4]) <= 1 for k in range(3))):
+            continue
+        basis = entries[:12]
+        if basis not in separable:
+            separable[basis] = all(sum(c != 0 for c in basis[k::4]) <= 1 for k in range(3))
+        if separable[basis] and not isinstance(local, np.ndarray):
             pending.append((len(pieces), local, entries, mesh, transform))
             pieces.append(None)
         else:
@@ -72,15 +76,21 @@ def _bounds(native, placements):
         boxes, valid = native.qt_world_boxes(
             np.asarray([p[1] for p in pending], dtype=np.float32).reshape(-1, 6),
             np.asarray([p[2] for p in pending], dtype=np.float32))
-        for (index, _, _, mesh, transform), row, ok in zip(pending, boxes, valid, strict=True):
-            if ok:
-                pieces[index] = row.reshape(2, 3)
-            else:
-                pieces[index] = [transform.map(v.position).toTuple() for v in mesh.vertices]
-    if pieces:
-        lo, hi = native.placement_bounds(np.concatenate(pieces, dtype=np.float64))
-    else:
+        if len(pending) == len(pieces) and valid.all():
+            # All placements already occupy adjacent rows in traversal order.
+            pieces = [boxes.reshape(-1, 3).astype(np.float64)]
+        else:
+            for (index, _, _, mesh, transform), row, ok in zip(pending, boxes, valid, strict=True):
+                if ok:
+                    pieces[index] = row.reshape(2, 3)
+                else:
+                    pieces[index] = [transform.map(v.position).toTuple() for v in mesh.vertices]
+    if not pieces:
         lo = hi = (0., 0., 0.)
+    elif len(pieces) == 1:
+        lo, hi = native.placement_bounds(np.asarray(pieces[0], dtype=np.float64))
+    else:
+        lo, hi = native.placement_bounds(np.concatenate(pieces, dtype=np.float64))
     return {"min_x": lo[0], "max_x": hi[0], "min_y": lo[1], "max_y": hi[1],
             "min_z": lo[2], "max_z": hi[2], "width": hi[0]-lo[0],
             "depth": hi[1]-lo[1], "height": hi[2]-lo[2]}
