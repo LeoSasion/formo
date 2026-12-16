@@ -2,7 +2,7 @@
 //! Serialize an attachment-free scene directly into the IGZ byte buffer.
 //! Keep the previous field order and JSON number types, including integral
 //! matrix entries and floating-point translations.
-use super::{geometry::Point, Creation, Material, Mesh};
+use super::{geometry::Point, Creation, Mesh, Palette};
 use formo_api::Layer;
 use serde::{Serialize, Serializer};
 use std::collections::HashMap;
@@ -10,7 +10,7 @@ use std::collections::HashMap;
 pub(super) fn encode(
     id: &str,
     objects: &[Creation],
-    materials: &[Material],
+    materials: &Palette,
     layers: &[Layer],
     active: Option<&str>,
     plugin_data: &super::data::Records,
@@ -122,7 +122,7 @@ pub(super) fn encode(
             }),
             layer: object.layer.as_deref(),
             material: object.material.as_deref().map(|mat| Paint {
-                color: materials.iter().find(|m| m.name == mat).and_then(color),
+                color: color(materials[mat]),
                 mat,
             }),
             name: &object.name,
@@ -193,9 +193,9 @@ pub(super) fn encode(
             materials: (!materials.is_empty()
                 || !workbench.is_some_and(|m| m.omit_empty_materials))
             .then(|| {
-                Rows(materials.iter().map(|m| PaletteEntry {
-                    color: color(m),
-                    name: &m.name,
+                Rows(materials.iter().map(|(name, &rgb)| PaletteEntry {
+                    color: color(rgb),
+                    name,
                 }))
             }),
             plugin_data,
@@ -210,8 +210,8 @@ pub(super) fn encode(
     .expect("finite native geometry")
 }
 
-fn color(m: &Material) -> Option<Point> {
-    m.rgb.map(|rgb| rgb.map(|v| f64::from(v) / 255.))
+fn color(rgb: Option<[u8; 3]>) -> Option<Point> {
+    rgb.map(|rgb| rgb.map(|v| f64::from(v) / 255.))
 }
 
 /// The iterators hold slices, never a cloned scene. Serde borrows the

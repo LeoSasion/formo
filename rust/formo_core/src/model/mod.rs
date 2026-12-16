@@ -31,6 +31,10 @@ use serde::{Deserialize, Serialize};
 
 pub type Result<T> = std::result::Result<T, Failure>;
 
+/// One ordered palette. Page positions and FM entries retain insertion
+/// order while placement stamps and resource edits resolve names directly.
+type Palette = indexmap::IndexMap<String, Option<[u8; 3]>>;
+
 fn fail<T>(code: &str, message: &str) -> Result<T> {
     Err(Failure::new(code, message))
 }

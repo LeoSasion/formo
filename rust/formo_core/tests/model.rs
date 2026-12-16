@@ -2701,3 +2701,61 @@ fn palette_edits_are_staged_once_and_work_on_reopened_objects() {
     assert!(cancel.events[0].changes.materials_updated.is_empty());
     assert_eq!(reopened.export_fm(), updated);
 }
+
+#[test]
+fn palette_insertion_order_survives_paging_undo_rebranch_and_duplicate_rejection() {
+    let mut doc = Document::default();
+    let initial = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"define_material","name":"Z","rgb":[128,0,0]},
+            {"op":"define_material","name":"A","rgb":[0,128,0]},
+            {"op":"define_material","name":"墙","rgb":[0,0,128]},
+            {"op":"box","as":"wall","size":[1000,300,3000]},
+            {"op":"paint","target":{"ref":"wall"},"material":"墙"}
+        ]),
+    );
+    assert!(initial.ok);
+    let bytes = doc.export_fm();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(value["scene"]["materials"][0]["name"], "Z");
+    let mut other = Document::from_fm(&bytes).unwrap();
+    let changes = json!([
+        {"op":"define_material","name":"B","rgb":[128,10,20]},
+        {"op":"set_material_color","name":"A","rgb":[133,144,155]},
+        {"op":"materials","offset":1,"limit":2},
+        {"op":"materials","offset":2,"limit":2}
+    ]);
+    let result = run(&mut other, "apply", changes.clone());
+    let check = json!(result.results);
+    assert_eq!(
+        check[2]["items"],
+        json!([{"name":"A","rgb":[133,144,155]},{"name":"墙","rgb":[0,0,128]}])
+    );
+    assert_eq!(check[3]["items"][1]["name"], "B");
+    let added = other.export_fm();
+    assert!(run(&mut other, "undo", json!([])).ok);
+    assert_eq!(other.export_fm(), bytes);
+    assert!(run(&mut other, "redo", json!([])).ok);
+    assert_eq!(other.export_fm(), added);
+    assert!(run(&mut other, "undo", json!([])).ok);
+    let bad = run(
+        &mut other,
+        "apply",
+        json!([
+            {"op":"set_material_color","name":"墙","rgb":[0,0,255]},
+            {"op":"define_material","name":"Z","rgb":[100,0,0]}
+        ]),
+    );
+    assert_eq!(bad.error.unwrap().code, "material_exists");
+    assert_eq!(other.export_fm(), bytes);
+    assert!(run(&mut other, "apply", changes).ok);
+    assert_eq!(other.export_fm(), added);
+    assert!(!run(&mut other, "redo", json!([])).ok);
+    for name in ["", "Z"] {
+        let mut invalid = value.clone();
+        invalid["scene"]["materials"][2]["name"] = json!(name);
+        assert!(Document::from_fm(&serde_json::to_vec(&invalid).unwrap()).is_err());
+    }
+}

@@ -18,6 +18,7 @@ python = ["dep:numpy", "dep:pyo3", "dep:pythonize", "dep:rayon", "dep:i_overlay"
 formo_api = { path = "../formo_api" }
 sculta-core = { git = "https://github.com/wrong-nebula/sculta.git", rev = "bdf85539a2b458ba50e2acd92ec8a15d3bbc048b" }
 meshbrep = "=0.4.0"
+indexmap = "2.15"
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

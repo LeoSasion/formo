@@ -24,7 +24,7 @@ pub struct Document {
     workbench: Option<super::fm_input::Workbench>,
     objects: Vec<Creation>,
     index: HashMap<String, usize>,
-    materials: Vec<Material>,
+    materials: super::Palette,
     layers: Vec<Layer>,
     plugin_data: super::data::Records,
     undo: VecDeque<HistoryEntry>,
@@ -47,7 +47,7 @@ impl Default for Document {
             },
             objects: Vec::new(),
             index: HashMap::new(),
-            materials: Vec::new(),
+            materials: super::Palette::new(),
             layers: vec![Layer::new(DEFAULT_LAYER.into())],
             plugin_data: Default::default(),
             undo: VecDeque::new(),
@@ -98,19 +98,15 @@ impl Document {
     // Native objects reference palette entries by name. Only the file
     // boundary expands these references to the IGZ container stamps.
     fn publish_colors(&mut self, patch: &Patch, forward: bool) {
-        if patch.colors.is_empty() {
-            return;
-        }
-        for material in &mut self.materials {
-            if let Some(change) = patch.colors.get(&material.name) {
-                material.rgb = Some(if forward { change.after } else { change.before });
-            }
+        for (name, change) in &patch.colors {
+            self.materials[name] = Some(if forward { change.after } else { change.before });
         }
     }
 
     fn forward(&mut self, patch: &mut Patch) {
         super::data::swap(&mut self.plugin_data, &mut patch.plugin_data);
-        self.materials.extend_from_slice(&patch.materials);
+        self.materials
+            .extend(patch.materials.iter().map(|m| (m.name.clone(), m.rgb)));
         self.layers.extend_from_slice(&patch.layers);
         self.publish_layers(patch, true);
         self.publish_colors(patch, true);
@@ -312,7 +308,10 @@ impl Host for Document {
     }
 
     fn material(&self, name: &str) -> Result<Option<Material>> {
-        Ok(self.materials.iter().find(|m| m.name == name).cloned())
+        Ok(self.materials.get(name).map(|&rgb| Material {
+            name: name.to_owned(),
+            rgb,
+        }))
     }
 
     fn materials(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Material>)> {
@@ -322,7 +321,10 @@ impl Host for Document {
                 .iter()
                 .skip(offset)
                 .take(limit)
-                .cloned()
+                .map(|(name, &rgb)| Material {
+                    name: name.clone(),
+                    rgb,
+                })
                 .collect(),
         ))
     }

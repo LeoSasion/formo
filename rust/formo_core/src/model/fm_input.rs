@@ -10,7 +10,7 @@ use super::{
 };
 use crate::jsondoc::{mesh_blocks, Block};
 pub(super) use display::{Camera, Views};
-use formo_api::{Failure, Layer, Material, Object, DEFAULT_LAYER};
+use formo_api::{Failure, Layer, Object, DEFAULT_LAYER};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -74,7 +74,7 @@ pub(super) struct Workbench {
 pub(super) struct Loaded {
     pub workbench: Option<Workbench>,
     pub namespace: String,
-    pub materials: Vec<Material>,
+    pub materials: super::Palette,
     pub layers: Vec<Layer>,
     pub plugin_data: super::data::Records,
     pub active_layer: Option<String>,
@@ -306,19 +306,15 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     {
         return Err(unsupported());
     }
-    let mut palette = HashSet::new();
     let palette_rows = scene.materials.unwrap_or_default();
-    let mut materials = Vec::with_capacity(palette_rows.len());
+    let mut materials = super::Palette::with_capacity(palette_rows.len());
     for paint in palette_rows {
         let key = name(paint.name)?;
-        if !palette.insert(key.clone()) {
+        // export_fm equality also checks the unrounded channel values.
+        let rgb = paint.color.map(|v| (v * 255.).round() as u8);
+        if materials.insert(key, Some(rgb)).is_some() {
             return Err(unsupported());
         }
-        // export_fm equality also checks the unrounded channel values.
-        materials.push(Material {
-            name: key,
-            rgb: Some(paint.color.map(|v| (v * 255.).round() as u8)),
-        });
     }
     let mut objects = Vec::with_capacity(scene.groups.len());
     let mut owners = Vec::with_capacity(blocks.len());
@@ -330,7 +326,10 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
             return Err(unsupported());
         }
         let material = group.material.map(|r| r.mat);
-        if material.as_ref().is_some_and(|key| !palette.contains(key)) {
+        if material
+            .as_ref()
+            .is_some_and(|key| !materials.contains_key(key))
+        {
             return Err(unsupported());
         }
         let x = group.xform;
