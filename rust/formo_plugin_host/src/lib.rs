@@ -320,7 +320,26 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 17);
+            assert_eq!(registry.tools(entry, true).count(), 18);
+            let snaps = registry
+                .plan(
+                    entry,
+                    false,
+                    "formo.inspect.snap",
+                    json!({"action":"query","arguments":{
+                        "targets":[{"id":"one"}],"points":[[0,1,0]],"tolerance":1,"feature":"vertex"
+                    }}),
+                )
+                .unwrap();
+            assert!(matches!(
+                snaps.steps.as_slice(),
+                [formo_api::Step::SnapPoints {
+                    feature: Some(formo_api::SnapFeature::Vertex),
+                    include_hidden: false,
+                    ..
+                }]
+            ));
+            assert_eq!(snaps.unit, formo_api::Unit::Mm);
             let pick = json!({"action":"query","arguments":{
                 "targets":[{"id":"one"}],"rays":[{"origin":[0,0,10],"direction":[0,0,-1]}]
             }});

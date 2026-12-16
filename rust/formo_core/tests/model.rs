@@ -3494,3 +3494,68 @@ fn resizing_requires_independence_and_obeys_the_batch_budget() {
     );
     assert_eq!(doc.export_fm(), initial);
 }
+
+#[test]
+fn snap_points_respect_edge_order_and_shared_analysis_limits() {
+    let mut doc = Document::default();
+    let steps = json!([
+        {"op":"linework","as":"wire","points":[[0,0,0],[1000,0,0],[0,0,-1000],[0,0,1000]],"edges":[[1,0],[2,3]]},
+        {"op":"snap_points","targets":[{"ref":"wire"}],"tolerance":3,
+         "points":[[0,0,0],[500,0,0],[750,3,0],[750,4,0]]},
+        {"op":"snap_points","targets":[{"ref":"wire"}],"feature":"midpoint","tolerance":0,"points":[[0,0,0]]},
+        {"op":"snap_points","targets":[{"ref":"wire"}],"feature":"edge","tolerance":10,"points":[[1002,0,0]]}
+    ]);
+    let created = run(&mut doc, "apply", steps);
+    assert!(created.ok, "{:?}", created.error);
+    let rows = json!(created.results);
+    let out = &rows[1]["items"];
+    assert_eq!(out[0]["feature"], "vertex");
+    assert_eq!(out[0]["vertex"], 1);
+    assert_eq!(out[1]["feature"], "midpoint");
+    assert_eq!(out[2]["feature"], "edge");
+    assert_eq!(out[2]["parameter"], 0.25);
+    assert_eq!(out[2]["distance_m"], 0.003);
+    assert_eq!(out[3], Value::Null);
+    assert_eq!(rows[2]["items"][0]["edge"], 1);
+    assert_eq!(rows[3]["items"][0]["parameter"], 0.);
+    let saved = doc.export_fm();
+    let mut reopened = Document::from_fm(&saved).unwrap();
+    let uid = &rows[0]["object"]["id"];
+    let pick = json!({"op":"snap_points","targets":[{"id":uid}],"points":[[0,0,0]],"tolerance":0});
+    let reply = run(&mut reopened, "query", json!([pick]));
+    assert_eq!(json!(reply.results)[0]["items"][0], out[0]);
+    let mut over = vec![pick; 64];
+    over.push(json!({"op":"inspect","target":{"id":uid}}));
+    let error = run(&mut doc, "query", json!(over)).error.unwrap();
+    assert_eq!(error.step, Some(64));
+    assert_eq!(error.code, "limit");
+    assert_eq!(doc.export_fm(), saved);
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    assert_eq!(doc.export_fm(), saved);
+}
+
+#[test]
+fn snap_point_failure_reverts_prior_edits_and_preserves_redo() {
+    let mut doc = Document::default();
+    let original = doc.export_fm();
+    assert!(run(&mut doc, "apply", recipe()).ok);
+    let redo = doc.export_fm();
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    let mut steps = recipe();
+    steps
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"op":"snap_points","targets":[{"ref":"p"}],
+        "points":[[0,0,0],[0,0,1e14]],"tolerance":0.5}));
+    let failed = run(&mut doc, "apply", steps);
+    assert!(failed.results.is_empty() && failed.events.is_empty());
+    let error = failed.error.unwrap();
+    assert_eq!(
+        (error.code.as_str(), error.step, error.item),
+        ("range", Some(6), Some(1))
+    );
+    assert_eq!(doc.export_fm(), original);
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    assert_eq!(doc.export_fm(), redo);
+}

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op": "polygon", "name": "中庭楼板", "as": "slab", "origin": [0,0,3000],
+     "vertices": [[0,0],[6000,0],[6000,4000],[0,4000]],
+     "holes": [[[2000,1000],[2000,3000],[4000,3000],[4000,1000]]]},
+    {"op": "extrude", "target": {"ref":"slab"}, "height": 250},
+    {"op": "linework", "name": "测量轴线", "as": "axes",
+     "points": [[0,2000,0],[6000,2000,0],[3000,0,0],[3000,4000,0]],
+     "edges": [[0,1],[2,3]]},
+    {"op": "snap_points", "targets": [{"ref":"slab"},{"ref":"axes"}],
+     "tolerance": 5,
+     "points": [[2000,1000,3254],[3000,1000,3250],[3997,1350,3250],[3000,2000,3250],[3000,2000,0]]},
+    {"op": "snap_points", "targets": [{"ref":"axes"}],
+     "feature": "vertex", "tolerance": 5, "points": [[3000,2000,0]]}
+  ]
+}

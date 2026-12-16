@@ -7,33 +7,17 @@ type Point = [f64; 3];
 type Segment = [Point; 2];
 
 struct Source {
-    a: Point,
-    d: Point,
-    len2: f64,
+    projection: crate::segment::Projection,
     lo: Point,
     hi: Point,
 }
-fn dot(a: Point, b: Point) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-fn sub(a: Point, b: Point) -> Point {
-    std::array::from_fn(|i| a[i] - b[i])
-}
 impl Source {
     fn new([a, b]: Segment) -> Self {
-        let d = sub(b, a);
         Self {
-            a,
-            d,
-            len2: dot(d, d).max(1e-300),
+            projection: crate::segment::Projection::new(a, b),
             lo: std::array::from_fn(|i| a[i].min(b[i])),
             hi: std::array::from_fn(|i| a[i].max(b[i])),
         }
-    }
-    fn off2(&self, p: Point) -> f64 {
-        let s = (dot(sub(p, self.a), self.d) / self.len2).clamp(0., 1.);
-        let q: Point = std::array::from_fn(|i| self.a[i] + s * self.d[i] - p[i]);
-        dot(q, q)
     }
 }
 
@@ -57,7 +41,7 @@ impl Query {
         (0..3).all(|i| lo[i] <= self.lo[i] && hi[i] >= self.hi[i])
     }
     fn hits(&self, s: &Source) -> bool {
-        self.covers(s.lo, s.hi) && self.row.iter().all(|&p| s.off2(p) <= self.tol2)
+        self.covers(s.lo, s.hi) && self.row.iter().all(|&p| s.projection.off2(p) <= self.tol2)
     }
 }
 

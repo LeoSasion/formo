@@ -499,6 +499,14 @@ impl Host for Live<'_> {
                             targets: formo_api::ClearanceTargets::Matching { .. },
                             ..
                         }
+                        | formo_api::Step::CastRays {
+                            targets: formo_api::PreviewTargets::Matching { .. },
+                            ..
+                        }
+                        | formo_api::Step::SnapPoints {
+                            targets: formo_api::PreviewTargets::Matching { .. },
+                            ..
+                        }
                         | formo_api::Step::RenderSelection {
                             targets: formo_api::PreviewTargets::Matching { .. },
                             ..

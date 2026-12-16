@@ -152,6 +152,47 @@ impl<H: Host> Batch<'_, H> {
         Ok(rows)
     }
 
+    pub(super) fn snap_points(
+        &mut self,
+        targets: PreviewTargets,
+        points: Vec<[f64; 3]>,
+        tolerance: f64,
+        feature: Option<formo_api::SnapFeature>,
+        include_hidden: bool,
+    ) -> Result<Outcome> {
+        if !(1..=formo_api::MAX_ANALYSES).contains(&targets.requested_count())
+            || points.is_empty()
+            || points.len() > self.snap_points_left
+        {
+            return fail(
+                "limit",
+                "Select 1 to 64 placements and snap up to 256 points per batch.",
+            );
+        }
+        self.snap_points_left -= points.len();
+        let probes = super::super::snap::Probes::new(points, tolerance, feature, self.scale)?;
+        let parts = self.map_selection(
+            targets,
+            "Each placement may occur only once per snap query.",
+            |batch, object| {
+                batch.analysis.reserve_object()?;
+                let (total, mut edges) = batch.edge_page(&object, 0, batch.snap_edges_left)?;
+                if total > batch.snap_edges_left {
+                    return fail(
+                        "limit",
+                        "Snap to at most 32768 edges per batch, including hidden edges.",
+                    );
+                }
+                batch.snap_edges_left -= total;
+                if !include_hidden {
+                    edges.retain(|edge| !edge.hidden);
+                }
+                Ok((object.id, edges))
+            },
+        )?;
+        Ok(probes.snap(&parts))
+    }
+
     pub(super) fn cast_rays(
         &mut self,
         targets: PreviewTargets,
@@ -211,6 +252,15 @@ impl<H: Host> Batch<'_, H> {
         targets: SelectionTargets<{ formo_api::MAX_ANALYSES }, MIN>,
         duplicate: &str,
     ) -> Result<Vec<analysis::Located>> {
+        self.map_selection(targets, duplicate, Self::locate_object)
+    }
+
+    fn map_selection<const MIN: usize, T>(
+        &mut self,
+        targets: SelectionTargets<{ formo_api::MAX_ANALYSES }, MIN>,
+        duplicate: &str,
+        mut project: impl FnMut(&mut Self, Object) -> Result<T>,
+    ) -> Result<Vec<T>> {
         // Small live scenes and native documents already supplied the
         // complete object during matching. Retain only those bounded rows.
         // A projected row or a changed definition still needs by_id.
@@ -225,7 +275,7 @@ impl<H: Host> Batch<'_, H> {
                 Some(item) => self.effective_object(item),
                 None => self.by_id(id).map_err(|bad| at(index, bad))?,
             };
-            parts.push(self.locate_object(object).map_err(|bad| at(index, bad))?);
+            parts.push(project(self, object).map_err(|bad| at(index, bad))?);
         }
         Ok(parts)
     }

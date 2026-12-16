@@ -180,6 +180,17 @@ impl Cache {
         Ok(())
     }
 
+    pub fn reserve_object(&mut self) -> Result<()> {
+        if self.analyses >= formo_api::MAX_ANALYSES {
+            return fail(
+                "limit",
+                "Inspect at most 64 objects per batch, counting repeated queries.",
+            );
+        }
+        self.analyses += 1;
+        Ok(())
+    }
+
     pub fn locate(
         &mut self,
         host: &impl Host,
@@ -189,12 +200,7 @@ impl Cache {
         // A live group without a placement stores its vertices in world space.
         // The host rejects unsupported matrices, assemblies and managed openings.
         let offset = object.translation.unwrap_or_default();
-        if self.analyses >= formo_api::MAX_ANALYSES {
-            return fail(
-                "limit",
-                "Inspect at most 64 objects per batch, counting repeated queries.",
-            );
-        }
+        self.reserve_object()?;
         let orientation = Orientation::from(&object);
         let id = object.id;
         let owner = object.prototype_id.as_ref().unwrap_or(&id);
@@ -234,7 +240,6 @@ impl Cache {
             variants.push(Rc::clone(&data));
             data
         };
-        self.analyses += 1;
         // Each placement still consumes the full logical budget.
         self.work += data.work;
         if self.work > 131_072 {

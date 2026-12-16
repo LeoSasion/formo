@@ -20,6 +20,7 @@ mod prism;
 mod profile;
 mod resource_zip;
 mod resources;
+mod snap;
 mod step;
 
 pub use document::Document;

@@ -6,7 +6,7 @@ use super::{
     geometry::{Mesh, Orientation, Point},
     Result,
 };
-use formo_api::{EdgeInfo, Failure, Object, Outcome};
+use formo_api::{EdgeInfo, Failure, Object};
 
 // Vertex ordinals, local endpoints, incident faces and display attributes.
 // Hosts only supply the requested rows, with no placement baked into them.
@@ -62,16 +62,16 @@ fn invalid() -> Failure {
 }
 
 pub(super) fn world(
-    object: Object,
+    object: &Object,
     offset: usize,
     limit: usize,
     (total, rows): Page,
-) -> Result<Outcome> {
+) -> Result<(usize, Vec<EdgeInfo>)> {
     if rows.len() != total.saturating_sub(offset).min(limit) {
         return Err(invalid());
     }
     let delta = object.translation.unwrap_or_default();
-    let orientation = Orientation::from(&object);
+    let orientation = Orientation::from(object);
     let place = |p: Point| {
         let v = orientation.apply(p);
         std::array::from_fn(|i| v[i] + delta[i])
@@ -109,10 +109,5 @@ pub(super) fn world(
             curved,
         });
     }
-    Ok(Outcome::Edges {
-        id: object.id,
-        total,
-        offset,
-        items,
-    })
+    Ok((total, items))
 }

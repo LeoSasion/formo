@@ -305,6 +305,48 @@ impl Command for Rays {
     }
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SnapArgs {
+    /// One to 64 distinct placements or an exact filtered selection.
+    targets: PreviewTargets,
+    /// Probe positions in world millimetres.
+    #[schemars(length(min = 1, max = 256))]
+    points: Vec<[f64; 3]>,
+    /// Inclusive maximum distance in millimetres.
+    #[schemars(range(min = 0))]
+    tolerance: f64,
+    /// Omit to choose the closest feature of any kind.
+    #[serde(default)]
+    feature: Option<formo_plugin_api::SnapFeature>,
+    #[serde(default)]
+    include_hidden: bool,
+}
+
+pub struct Snap;
+
+impl Command for Snap {
+    type Arguments = SnapArgs;
+    const NAME: &'static str = "snap";
+    const DESCRIPTION: &'static str =
+        "Snap each world point in mm to the nearest vertex, midpoint or original segment within tolerance. Replies use metres.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = READ;
+
+    fn plan(args: SnapArgs) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::SnapPoints {
+                targets: args.targets,
+                points: args.points,
+                tolerance: args.tolerance,
+                feature: args.feature,
+                include_hidden: args.include_hidden,
+            }],
+        })
+    }
+}
+
 formo_plugin_api::export_plugin!(
     "formo.inspect",
     Solids,
@@ -314,7 +356,8 @@ formo_plugin_api::export_plugin!(
     Clearances,
     Edges,
     Bundle,
-    Rays
+    Rays,
+    Snap
 );
 
 #[cfg(test)]

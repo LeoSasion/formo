@@ -125,7 +125,8 @@ mod tests {
             panic!()
         };
         let tools = list["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 17);
+        assert_eq!(tools.len(), 18);
+        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.snap"));
         assert!(
             tools
                 .iter()
@@ -313,7 +314,8 @@ mod live_tests {
         let (revision, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
         let tools = commands["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 17);
+        assert_eq!(tools.len(), 18);
+        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.snap"));
         assert!(
             tools
                 .iter()
@@ -359,6 +361,18 @@ mod live_tests {
         assert_eq!(hits[0]["id"], id);
         assert!((hits[0]["distance_m"].as_f64().unwrap() - 1.).abs() < 1e-9);
         assert_eq!(hits[1], Value::Null);
+        let snaps = call(
+            json!({"plugin":"formo.inspect.snap","action":"query",
+              "arguments":{"targets":[{"id":id}],"points":[[0,0,1],[2000,0,3000],[0,600,0]],"tolerance":2}}),
+            current,
+        );
+        assert_eq!(snaps["revision"], current);
+        assert_eq!(snaps["events"], json!([]));
+        let snapped = &snaps["results"][0]["items"];
+        assert_eq!(snapped[0]["id"], id);
+        assert_eq!(snapped[0]["feature"], "vertex");
+        assert_eq!(snapped[1]["feature"], "midpoint");
+        assert_eq!(snapped[2], Value::Null);
         let edges = call(
             json!({"plugin":"formo.inspect.edges","action":"query",
             "arguments":{"id":id,"offset":11,"limit":3}}),

@@ -17,6 +17,8 @@ pub const MAX_OBJECT_EDITS: usize = 8192;
 /// Repeated surface inspections count towards the same per-batch limit.
 pub const MAX_ANALYSES: usize = 64;
 pub const MAX_RAYS: usize = 256;
+pub const MAX_SNAP_POINTS: usize = 256;
+pub const MAX_SNAP_EDGES: usize = 32_768;
 pub const MAX_REQUEST_BYTES: usize = 1_048_576;
 pub const MAX_PAGE: usize = 100;
 /// The same identity is used in plugin manifests and document storage.
@@ -534,6 +536,19 @@ pub enum Step {
         #[schemars(length(min = 1, max = 256))]
         rays: Vec<ModelRay>,
     },
+    /// Closest feature on the original edges, in world space. Without a
+    /// feature restriction equal distances prefer vertices, then midpoints.
+    SnapPoints {
+        targets: PreviewTargets,
+        #[schemars(length(min = 1, max = 256))]
+        points: Vec<[f64; 3]>,
+        #[schemars(range(min = 0))]
+        tolerance: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        feature: Option<SnapFeature>,
+        #[serde(default)]
+        include_hidden: bool,
+    },
     /// Find oriented or extreme faces without persisting face ordinals.
     SelectFaces {
         target: Target,
@@ -713,6 +728,7 @@ impl Step {
                 | Self::Clearance { .. }
                 | Self::CheckClearances { .. }
                 | Self::CastRays { .. }
+                | Self::SnapPoints { .. }
                 | Self::SelectFaces { .. }
                 | Self::Render { .. }
                 | Self::RenderSelection { .. }
@@ -871,6 +887,34 @@ pub struct Topology {
     /// Only for a single closed, outward, consistently wound surface.
     /// This diagnostic does not certify absence of self-intersections.
     pub volume_m3: Option<f64>,
+}
+
+/// Declaration order is the tie break before target and edge order.
+#[derive(
+    Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SnapFeature {
+    Vertex,
+    Midpoint,
+    Edge,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct SnapHit {
+    /// Stable placement. Edge and optional vertex ordinals refer to list_edges
+    /// at the same revision and at the same position within a recipe.
+    pub id: String,
+    pub edge: usize,
+    pub vertex: Option<usize>,
+    pub feature: SnapFeature,
+    /// Fraction from the edge's directed start to end, in [0, 1].
+    pub parameter: f64,
+    pub point: [f64; 3],
+    pub distance_m: f64,
+    pub soft: bool,
+    pub hidden: bool,
+    pub curved: bool,
 }
 
 /// World origin and optional maximum distance are in request units. Supply
@@ -1058,6 +1102,9 @@ pub enum Outcome {
     },
     RayHits {
         items: Vec<Option<RayHit>>,
+    },
+    Snaps {
+        items: Vec<Option<SnapHit>>,
     },
     Faces {
         id: String,

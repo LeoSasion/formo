@@ -8,6 +8,7 @@ mod index_order;
 mod jsondoc;
 mod planar;
 mod ray_triangle;
+mod segment;
 mod triangulation;
 mod weld_cell;
 pub mod model;

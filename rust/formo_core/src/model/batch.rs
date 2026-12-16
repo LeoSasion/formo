@@ -114,6 +114,8 @@ pub(super) struct Batch<'a, H> {
     data: super::data::Budget,
     page_budget: usize,
     ray_budget: usize,
+    snap_points_left: usize,
+    snap_edges_left: usize,
     scan_budget: usize,
     edit_budget: usize,
     fork_budget: usize,
@@ -179,6 +181,8 @@ impl<'a, H: Host> Batch<'a, H> {
             data: Default::default(),
             page_budget: 1024,
             ray_budget: formo_api::MAX_RAYS,
+            snap_points_left: formo_api::MAX_SNAP_POINTS,
+            snap_edges_left: formo_api::MAX_SNAP_EDGES,
             scan_budget: 65536,
             edit_budget: formo_api::MAX_OBJECT_EDITS,
             fork_budget: 131_072,
@@ -904,6 +908,27 @@ impl<'a, H: Host> Batch<'a, H> {
         Ok(())
     }
 
+    fn edge_page(
+        &self,
+        object: &Object,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(usize, Vec<formo_api::EdgeInfo>)> {
+        let owner = object.prototype_id.as_deref().unwrap_or(&object.id);
+        let source = self
+            .patch
+            .forks
+            .sources
+            .get(owner)
+            .map_or(owner, String::as_str);
+        let rows = if let Some(mesh) = self.staged_mesh(source) {
+            super::edges::local(mesh, offset, limit)?
+        } else {
+            self.host.edges(source, offset, limit)?
+        };
+        super::edges::world(object, offset, limit, rows)
+    }
+
     fn locate(&mut self, target: Target) -> Result<super::analysis::Located> {
         let object = self.read(target)?;
         self.locate_object(object)
@@ -1244,19 +1269,13 @@ impl<'a, H: Host> Batch<'a, H> {
             } => {
                 self.page(offset, limit)?;
                 let object = self.read(target)?;
-                let owner = object.prototype_id.as_deref().unwrap_or(&object.id);
-                let source = self
-                    .patch
-                    .forks
-                    .sources
-                    .get(owner)
-                    .map_or(owner, String::as_str);
-                let rows = if let Some(mesh) = self.staged_mesh(source) {
-                    super::edges::local(mesh, offset, limit)?
-                } else {
-                    self.host.edges(source, offset, limit)?
-                };
-                super::edges::world(object, offset, limit, rows)
+                let (total, items) = self.edge_page(&object, offset, limit)?;
+                Ok(Outcome::Edges {
+                    id: object.id,
+                    total,
+                    offset,
+                    items,
+                })
             }
             Step::Inspect { target } => Ok(self.locate(target)?.inspect()),
             Step::Features { target } => self.locate(target)?.features(),
@@ -1272,6 +1291,13 @@ impl<'a, H: Host> Batch<'a, H> {
                 self.check_clearances(targets, max_gap, offset, limit)
             }
             Step::CastRays { targets, rays } => self.cast_rays(targets, rays),
+            Step::SnapPoints {
+                targets,
+                points,
+                tolerance,
+                feature,
+                include_hidden,
+            } => self.snap_points(targets, points, tolerance, feature, include_hidden),
             Step::SelectFaces {
                 target,
                 by,

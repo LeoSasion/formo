@@ -5,8 +5,9 @@ pub use formo_api::{
     event_page_size, page_size, render_size, Axis, BoundsFilter, BoundsRelation, ClearanceTargets,
     EditTargets, Event, FaceFilter, Failure, Frame, MirrorAxis, ModelRay, ObjectEdit, ObjectFilter,
     OriginFilter, PlacementGrid, PreviewTargets, PreviewView, RayHit, Resource, ResourceConflict,
-    ResourceDependency, ResourceInfo, ResourceRef, Step, StepRepresentation, Target, Unit,
-    MAX_BUNDLE_BYTES, MAX_CREATED, MAX_OBJECT_EDITS, MAX_RAYS, MAX_RESOURCES, MAX_STEPS,
+    ResourceDependency, ResourceInfo, ResourceRef, SnapFeature, SnapHit, Step, StepRepresentation,
+    Target, Unit, MAX_BUNDLE_BYTES, MAX_CREATED, MAX_OBJECT_EDITS, MAX_RAYS, MAX_RESOURCES,
+    MAX_SNAP_EDGES, MAX_SNAP_POINTS, MAX_STEPS,
 };
 use schemars::JsonSchema;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
