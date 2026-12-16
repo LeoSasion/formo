@@ -9,6 +9,7 @@
 | [桌面瞬时观察器](formo-plugin-api.md#桌面瞬时观察器) | 活动建模窗格的六个主题可独立授权，合并高频更新 | [回放与过期响应](../rust/formo_workbench/src/plugin_views.rs)、[真实 WASM 权限和快照](../rust/formo_plugin_host/tests/views.rs)、[原始数据](../benchmarks/results/reuse/sdk-view-events-1/README.md) | 非活动窗格后台分发、原生关闭事件 |
 | 事件与订阅 | 事务过滤、桌面只读订阅和按页查询可用 | [菜单来源、撤销重做、续读与缺口](../tests/test_formo_model_events.py)、[Model Info 回放](../tests/test_formo_model_observers.py)和[取消、撤权、错配及超额拒绝](../rust/formo_plugin_host/tests/observers.rs) | 跨进程通知、按定义维护依赖及关闭事件。后续写入须在独立授权下防止循环 |
 | 空间查询 | 部分可用 | [射线](formo-api.md#用射线拾取面)、[捕捉](formo-api.md#捕捉原始边和顶点)、[多命中与最近面](formo-api.md#多命中射线与最近表面)、截面与净距 | 按[身份与边界](formo-api.md#空间查询的身份与边界)验证任意截面、求交、包含与邻接 |
+| [持续会话](viewport-presentation.md#持续视口会话) | 已交付 Rust 类型和离线宿主逻辑 | [480 个投影标记、1,024 次快速改机位和工作台历史](../benchmarks/results/reuse/sdk-stream-1/README.md)覆盖画质转换、同视图帧序、合并、任务取消、授权与内存限额 | 实际场景依赖解析、任务运行时、传输和合成后置。实机单独测输入与画面延迟、交互流畅度和吞吐 |
 | 原位显示 | 接口可用，离线通过 | [视口图像契约](viewport-presentation.md)和[离线验收记录](../benchmarks/results/reuse/sdk-viewport-1/README.md)覆盖投影、像素、授权和资源释放 | 实际捕获、回看及合成后置。暂不接渲染器与 AI 服务 |
 | 原始几何和拓扑读取 | 可用 | [read_meshes](formo-api.md#读取原始网格) 保留原始环、边序、软边、隐藏边、变换与共享来源。[实例和延迟计划测试](../tests/test_formo_model_topology.py) | 补角点 UV、解析参数、面属性和环级引用 |
 | 显式构建 | 可用 | [build_mesh](formo-api.md#显式批量构建) 支持倾斜面、孔洞、共线分割点、曲面分片、非流形邻接和自由边。[FM 双向往返](../tests/test_formo_model_build_mesh.py) | 不丢失与局部编辑无关的数据。交互自动相交和成面分别设定语义 |

@@ -240,13 +240,7 @@ impl Watch {
             return Ok(None);
         }
         let current = Sample {
-            key: ViewKey {
-                document: binding.document.clone(),
-                session: binding.session,
-                viewport: src.frame.viewport,
-                view_version: src.frame.version,
-                revision: head.to_owned(),
-            },
+            key: src.frame.key(&binding.document, binding.session, head),
             fields: src.sample(ctx, &self.filter),
         };
         if let Some((sent, notice)) = done {
@@ -284,7 +278,7 @@ impl Watch {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::Watches;
     use super::*;
     use crate::viewport::{Viewport, ViewportTool};
@@ -332,6 +326,101 @@ mod tests {
         });
         assert!(view.current_frame(ctx.cumulative_pass_nr()).is_none());
         result.unwrap()
+    }
+
+    /// Keep a real model query outside the image path while two offline
+    /// producers successively occupy the same viewport.
+    pub(in crate::app::python_console::events) fn with_images(
+        ctx: &Context,
+        document: &str,
+        head: &str,
+        check: impl Fn(),
+    ) {
+        use formo_api::viewport::*;
+        use formo_plugin_host::{
+            presentation::{ImageLease, ImageRole, Reason},
+            stream::{self, Current, Quality, StreamFrame, ViewStream, offline_capabilities},
+        };
+        let mut pane = Viewport::empty_in(0, canvas());
+        let frame = draw(ctx, &mut pane, true);
+        let view = ViewState {
+            key: frame.key(document, 91, head),
+            scene: SceneVersions::default(),
+            camera: frame.camera,
+        };
+        let mut late: Option<StreamFrame> = None;
+        let mut previous = None;
+        for (i, producer) in ["offline.a", "offline.b"].into_iter().enumerate() {
+            let current = Current {
+                view: &view,
+                producer,
+                variant: 0,
+                grant: i as u64 + 1,
+                read_scene: true,
+                present: true,
+                max_dimension: 4096,
+                max_bytes: 1 << 20,
+                quality: Quality::Progressive,
+            };
+            let mut live =
+                ViewStream::begin(&offline_capabilities(4096, 1 << 20), &current).unwrap();
+            let work = live.take_latest(&current, None).unwrap().unwrap();
+            let plan = work.plan();
+            let image = ImageBuffer {
+                handle: ImageHandle {
+                    slot: 1,
+                    generation: current.grant,
+                },
+                dimensions: [64, 48],
+                stride_bytes: 192,
+                format: PixelFormat::Rgb8,
+                color_space: ColorSpace::Srgb,
+                alpha: Alpha::Opaque,
+            };
+            let result = StreamFrame {
+                version: stream::VERSION,
+                stream: plan.stream,
+                image: ImageResult {
+                    version: VERSION,
+                    id: plan.snapshot.id.clone(),
+                    key: view.key.clone(),
+                    sequence: plan.first_sequence,
+                    progress: 0.2,
+                    complete: false,
+                    image,
+                    region: ImageRegion {
+                        origin: [0; 2],
+                        size: image.dimensions,
+                        source: Rect::UNIT,
+                    },
+                },
+            };
+            let pixels = Arc::new(vec![i as u8; image.required_bytes().unwrap() as usize]);
+            let allocate = || ImageLease {
+                key: view.key.clone(),
+                request: plan.snapshot.id.clone(),
+                role: ImageRole::Output,
+                image,
+                allocation_bytes: pixels.len() as u64,
+                resource: pixels.clone(),
+            };
+            if let Some(old) = late.take() {
+                assert_eq!(live.receive(&current, old, allocate()), Err(Reason::Stale));
+                assert!(live.visible(&current).unwrap().is_none());
+            }
+            live.receive(&current, result.clone(), allocate()).unwrap();
+            let shown = live.visible(&current).unwrap().unwrap();
+            assert_eq!(shown.resource[0], i as u8);
+            check();
+            live.close();
+            assert!(work.cancelled());
+            assert_eq!(Arc::strong_count(&pixels), 1);
+            late = Some(result);
+            if let Some(old) = previous {
+                assert_ne!(old, live.id())
+            }
+            previous = Some(live.id());
+        }
     }
 
     #[test]

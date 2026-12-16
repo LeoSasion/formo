@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The frame submitted for this pane. No recentering or off-screen camera.
 use super::{Camera, DisplayOptions, Frame, Mat4, Rect};
-use formo_api::viewport::{CameraFrame, Layout, Projection, Rect as Area};
+use formo_api::viewport::{CameraFrame, Layout, Projection, Rect as Area, ViewKey};
 use formo_plugin_host::view::Environment;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -21,6 +21,18 @@ pub(crate) struct ObservedFrame {
     pub version: u64,
     pub camera: CameraFrame,
     pub environment: Environment,
+}
+
+impl ObservedFrame {
+    pub(crate) fn key(&self, document: &str, session: u64, revision: &str) -> ViewKey {
+        ViewKey {
+            document: document.into(),
+            session,
+            revision: revision.into(),
+            viewport: self.viewport,
+            view_version: self.version,
+        }
+    }
 }
 
 /// A pane can move between grid slots without changing its identity.
@@ -131,6 +143,10 @@ impl super::Viewport {
 }
 
 #[cfg(test)]
+#[path = "viewport_stream_tests.rs"]
+mod stream_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::viewport::{Bounds, PhotoBackdrop, Viewport, ViewportTool};
@@ -140,7 +156,12 @@ mod tests {
     };
     use std::sync::Arc;
 
-    fn draw(ctx: &egui::Context, view: &mut Viewport, canvas: Rect, dpi: f32) -> ObservedFrame {
+    pub(super) fn draw(
+        ctx: &egui::Context,
+        view: &mut Viewport,
+        canvas: Rect,
+        dpi: f32,
+    ) -> ObservedFrame {
         let mut input = egui::RawInput {
             screen_rect: Some(canvas),
             ..Default::default()

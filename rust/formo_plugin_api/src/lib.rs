@@ -4,6 +4,7 @@
 mod extension;
 mod mesh_packet;
 pub mod observer;
+pub mod stream;
 pub mod view;
 #[doc(hidden)]
 pub use observer::dispatch_observer;

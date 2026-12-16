@@ -4,6 +4,9 @@ use formo_api::viewport::*;
 use formo_plugin_host::presentation::*;
 use std::sync::Arc;
 
+#[path = "presentation/stream.rs"]
+mod continuous;
+
 fn rect([x, y, w, h]: [f64; 4]) -> Rect {
     Rect {
         origin: [x, y],

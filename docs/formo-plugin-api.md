@@ -16,7 +16,7 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 | P0 优先 | [几何与空间查询](formo-api.md#空间查询的身份与边界) | 共用[射线](formo-api.md#用射线拾取面)、[捕捉](formo-api.md#捕捉原始边和顶点)、截面、净距及已有空间索引。已支持[多命中与最近表面](formo-api.md#多命中射线与最近表面)。按需增加交线、包含与邻接，核对共享实例和事务内失效 |
 | P0 基础 | [SketchUp 实体集合](https://ruby.sketchup.com/Sketchup/Entities.html)和[模型事务](https://ruby.sketchup.com/Sketchup/Model.html) | 结合 [Blender BMesh](https://docs.blender.org/api/5.4/bmesh.types.html) 和 [批量构建](https://ruby.sketchup.com/Sketchup/EntitiesBuilder.html)，以 [Solid Inspector](../plugins/solid_inspector.py) 为首例。批读真实顶点、原始边、面环及实例上下文，插件自行诊断、给出结构化结果和可预览的修复。写入校验读取版本，失败整批回滚，成功一步撤销和重做。保留自由孤边、开放面、非流形编辑和共享定义 |
 | P0 基础 | [交互工具](https://ruby.sketchup.com/Sketchup/Tool.html)、[输入点](https://ruby.sketchup.com/Sketchup/InputPoint.html)和[对话框](https://ruby.sketchup.com/UI/HtmlDialog.html) | 结合 [Operator](https://docs.blender.org/api/5.3/bpy.types.Operator.html) 和 [GizmoGroup](https://docs.blender.org/api/5.3/bpy.types.GizmoGroup.html) 的墙体工具。对照 [现有扩展入口](../views/extension_api.py)。工具激活、输入、拾取和捕捉、预览叠加、菜单面板与工作空间先有可离线校验的数据契约，再联调实际客户端 |
-| P1 预留 | [原位图像](viewport-presentation.md) | `formo_plugin_api::viewport` 已提供[类型](../rust/formo_api/src/viewport.rs)。视图版本、像素对齐和受控图像引用通过[离线检查](../benchmarks/results/reuse/sdk-viewport-1/README.md)。实际展示命令后置，暂不开发渲染器、AI 服务或具体界面 |
+| P1 预留 | [原位图像](viewport-presentation.md) | `formo_plugin_api::viewport` 已提供[类型](../rust/formo_api/src/viewport.rs)。视图版本、像素对齐和受控图像引用通过[离线检查](../benchmarks/results/reuse/sdk-viewport-1/README.md)。[持续会话](viewport-presentation.md#持续视口会话)通过离线回放。实际展示命令后置，暂不开发渲染器、AI 服务或具体界面 |
 | P2 | [导入器](https://ruby.sketchup.com/Sketchup/Importer.html)、资源与外部服务 | 对照 [Blender 渲染](../plugins/render_blender.py)、[AI 助手](../plugins/ai_assistant.py)和[连接服务](../plugins/ai_bridge.py)。格式处理只接收授权的数据流。宿主控制进程、文件、网络、敏感配置、资源额度、取消与失败清理 |
 
 以上对照衡量扩展能力，不要求加载其他产品的插件。每项按已有功能和新增缺口分别记录。优先复用现有 WASM 沙箱。只有实测表明需要时才评估受信独立进程或带稳定版本边界的原生动态模块。
@@ -70,6 +70,10 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 [桌面分发](../rust/formo_workbench/src/plugin_events.rs)最多保留 4 个后台工作线程，已取消但还在等待响应的线程也占名额。每个订阅相邻两次读取的启动间隔至少 50 ms。空闲时不会反复查询。收到的第一条回执报告游标，之后只显示有匹配项的通知。自定义数据超过 16 KiB 时控制台标记 `output_omitted`，可用同一游标单独查询。取消、撤权、卸载、关闭或切换文档时丢弃未交付结果。退出模型顶层时须重新订阅。当前不持久化订阅，MCP 没有后台推送通道。
 
 [宿主](../rust/formo_plugin_host/src/observer.rs)在事务外读取。插件不能指定另一种查询或伪造文档和权限。每个非空页独立执行一次，预算为 2,000 万燃料加每个已提交引用 6,144，上限 120,663,296。只计宿主返回的引用，沿用日志上限 16,384。请求与响应各限 1 MiB。失败时不推进订阅游标。可缩小每页事务数后重试，单笔过大时改读授权快照。见[宿主测试](../rust/formo_plugin_host/tests/observers.rs)、[跨入口测试](../tests/test_formo_model_observers.py)及[大事务实测](../benchmarks/results/reuse/sdk-events-1/README.md)。
+
+## 持续视口协议
+
+[formo_plugin_api::stream](../rust/formo_plugin_api/src/stream.rs) 版本 1 公开 `Capabilities`、`FramePlan`、`SceneSync`、`Quality` 和 `StreamFrame`，与单帧共用 `ViewSnapshot` 和 `ImageResult`。宿主的[持续会话](viewport-presentation.md#持续视口会话)持有工作票据与授权。观察器的 `view_read` 不授予场景读取、图像捕获、呈现、文件或网络权限。当前可对照[离线回放](../benchmarks/results/reuse/sdk-stream-1/README.md)实现模拟生产者。未提供实际渲染入口或 GPU 资源。
 
 ## 桌面瞬时观察器
 

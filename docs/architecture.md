@@ -40,6 +40,10 @@ call and rechecks the current pane and grants before publishing output.
 Saved scenes and undoable appearance changes retain their document history.
 The [viewport presentation protocol](viewport-presentation.md) now binds images
 to the desktop frame in [offline tests](../benchmarks/results/reuse/sdk-viewport-1/README.md).
+The [continuous session contract](viewport-presentation.md#持续视口会话)
+keeps one active task and the latest desired view per stream. It discards
+stale pixels immediately. Verified scene dependencies can be reused across
+camera changes. An unverified revision gap requires a scoped refresh.
 The future host will manage temporary buffers,
 reusable results and display textures separately. Presenting an image
 leaves the camera, document, picking and history unchanged.

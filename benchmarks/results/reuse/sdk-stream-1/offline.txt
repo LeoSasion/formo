@@ -1,0 +1,40 @@
+[plugin-host]
+test capture_authority_cannot_present_images_and_output_cannot_feed_capture ... ok
+test continuous::deltas_require_evidence_for_the_exact_acknowledged_interval ... ok
+test continuous::isolate_streams_and_apply_a_total_lease_budget ... ok
+test continuous::latest_of_slow_producer_reuses_scene_without_reusing_pixels ... ok
+test continuous::negotiation_is_explicit_and_does_not_grant_gpu_access ... ok
+test continuous::renewed_grants_and_worker_lifetime_prevent_restart_or_cross_view_output ... ok
+test malformed_buffers_and_ambiguous_mappings_are_rejected_before_presentation ... ok
+test navigating_replacing_a_pane_or_revoking_access_is_terminal ... ok
+test padded_and_partial_output_retain_the_original_composition ... ok
+test stale_progress_wrong_requests_and_hidden_results_do_not_steal_the_view ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+[desktop-frames]
+test viewport::snapshot::stream_tests::navigation_reuses_one_stream_and_aligns_each_marker ... continuous_requests=96 markers=480 scene_snapshots=1 reused=95 continuous_px=0.00012373583717817382 display_px=0.4998779296875
+ok
+test viewport::snapshot::tests::actual_panes_keep_projection_and_markers_at_all_pixel_scales ... markers=100 continuous_px=0.00011565261957002804 display_px=0.5 prequantized_px=0.4449999773944455 prequantized_low_resolution_px=0.533245468139512
+ok
+test viewport::snapshot::tests::same_slot_replacement_and_new_view_are_distinct ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 169 filtered out; finished in 0.16s
+
+[desktop-split]
+test app::view_grid::tests::split_snapshots_use_the_actual_pane_and_never_bleed_across_dividers ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 171 filtered out; finished in 0.00s
+
+[desktop-observers]
+test app::python_console::events::tests::controls_fail_closed_before_loading_guest ... ok
+test app::python_console::events::tests::live_desktop_observer ... ignored, started by test_formo_model_observers with a temporary document
+test app::python_console::events::views::tests::live_view_observer ... ignored, test_formo_model_observers supplies a temporary loopback document
+test app::python_console::events::views::tests::sampled_fields_use_actual_dpi_clip_and_display ... ok
+test result: ok. 2 passed; 0 failed; 2 ignored; 0 measured; 168 filtered out; finished in 0.01s
+
+[desktop-loopback + rays]
+..................                                                       [100%]
+18 passed in 4.56s
+
+[early diagnostic]
+  left: Err(Resource)
+ right: Err(Sequence)
+test continuous::isolate_streams_and_apply_a_total_lease_budget ... FAILED

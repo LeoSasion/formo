@@ -43,6 +43,8 @@ pub enum Reason {
     Resource,
     Mapping,
     Sequence,
+    Unsupported,
+    Interrupted,
     Closed,
 }
 
@@ -158,6 +160,16 @@ impl<T> ViewPresentation<T> {
         result: ImageResult,
         lease: ImageLease<T>,
     ) -> Result<(), Reason> {
+        self.admit(active, result, lease, None)
+    }
+
+    pub(super) fn admit(
+        &mut self,
+        active: &ActiveView<'_>,
+        result: ImageResult,
+        lease: ImageLease<T>,
+        stream: Option<(&formo_plugin_api::stream::Capabilities, u64)>,
+    ) -> Result<(), Reason> {
         self.check(active)?;
         if result.version != VERSION
             || result.id != self.snapshot.id
@@ -166,6 +178,9 @@ impl<T> ViewPresentation<T> {
             return Err(Reason::Stale);
         }
         if result.sequence == 0
+            || stream.is_some_and(|(_, previous)| {
+                result.sequence <= previous || result.sequence == u64::MAX
+            })
             || !(0.0..=1.0).contains(&result.progress)
             || result.complete != (result.progress == 1.)
             || self.current.as_ref().is_some_and(|i| {
@@ -175,6 +190,19 @@ impl<T> ViewPresentation<T> {
             })
         {
             return Err(Reason::Sequence);
+        }
+        // A rejected duplicate must not affect or consume the current lease.
+        // A stream swaps distinct buffers and budgets both during the swap.
+        if let Some((caps, _)) = stream {
+            if !caps.formats.contains(&result.image.format) {
+                return Err(Reason::Unsupported);
+            }
+            if self.current.as_ref().is_some_and(|held| {
+                held.result.image.handle == lease.image.handle
+                    || lease.allocation_bytes > active.max_bytes.saturating_sub(held.bytes)
+            }) {
+                return Err(Reason::Resource);
+            }
         }
         let mapping = active.check_image(ImageRole::Output, &lease, result.image, result.region)?;
         self.current = Some(PresentedImage {

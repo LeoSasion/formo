@@ -528,6 +528,19 @@ mod tests {
         let one = wait(&mut watches, applied);
         assert_eq!(one.len(), 1);
         assert_eq!(one[0]["plugin"]["data"]["net_objects"], 2);
+        let objects = created["events"][0]["changes"]["created"]
+            .as_array()
+            .unwrap();
+        let cast = json!({"version":1,"action":"query","steps":[{"op":"cast_rays",
+            "targets":[{"id":objects[0]},{"id":objects[1]}],
+            "rays":[{"origin":[50,100,900],"direction":[0,0,-1]}]}]});
+        let hit = call(cast.clone(), applied);
+        assert!(hit["results"][0]["items"][0]["id"].is_string());
+        views::tests::with_images(&ctx, doc, applied, || {
+            assert_eq!(call(cast.clone(), applied), hit)
+        });
+        assert!(wait(&mut watches, applied).is_empty());
+
         // Coalesce edits while retaining both committed transactions.
         let undo = call(json!({"version":1,"action":"undo","steps":[]}), applied);
         let redo = call(
@@ -535,6 +548,7 @@ mod tests {
             undo["revision"].as_str().unwrap(),
         );
         let head = redo["revision"].as_str().unwrap();
+        assert_eq!(call(cast, head)["results"], hit["results"]);
         let both = wait(&mut watches, head);
         assert_eq!(both.len(), 2);
         assert_eq!(both[0]["next"], undo["revision"]);

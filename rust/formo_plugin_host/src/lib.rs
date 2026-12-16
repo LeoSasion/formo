@@ -5,6 +5,7 @@
 mod extension;
 mod observer;
 pub mod presentation;
+pub mod stream;
 pub mod view;
 pub use observer::{Cancellation, EventQuery, Notice, Subscription};
 mod provider;
