@@ -214,13 +214,28 @@ impl<const MAX: usize, const MIN: usize> SelectionTargets<MAX, MIN> {
     }
 }
 
-/// World coordinate negated by the reflection about a vertical plane.
+/// World axis used by quarter turns and coordinate-plane reflections.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum MirrorAxis {
+pub enum Axis {
     X,
     Y,
+    Z,
 }
+impl Axis {
+    pub fn index(self) -> usize {
+        match self {
+            Self::X => 0,
+            Self::Y => 1,
+            Self::Z => 2,
+        }
+    }
+}
+
+/// Existing SDK name for reflection commands.
+pub type MirrorAxis = Axis;
+/// Signed permutation matrix in row order. Maps local to world directions.
+pub type Frame = [[i8; 3]; 3];
 
 /// Per-placement edits. These never modify a prototype's local geometry.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -228,6 +243,12 @@ pub enum MirrorAxis {
 pub enum ObjectEdit {
     Translate {
         delta: [f64; 3],
+    },
+    Rotate {
+        axis: Axis,
+        degrees: i32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pivot: Option<[f64; 3]>,
     },
     RotateZ {
         degrees: i32,
@@ -387,7 +408,16 @@ pub enum Step {
         target: Target,
         delta: [f64; 3],
     },
-    /// Reflect this placement about x=at or y=at in request units.
+    /// Rotate about a world axis through a pivot in request units.
+    /// Use multiples of 90 degrees. The default pivot is the placement origin.
+    Rotate {
+        target: Target,
+        axis: Axis,
+        degrees: i32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pivot: Option<[f64; 3]>,
+    },
+    /// Reflect this placement about x=at, y=at or z=at in request units.
     /// If omitted, the plane passes through the placement origin.
     Mirror {
         target: Target,
@@ -751,10 +781,14 @@ pub struct Object {
     pub material: Option<String>,
     /// Metres, present on supported placements.
     pub translation: Option<[f64; 3]>,
-    /// Counterclockwise degrees about +Z (0, 90, 180, 270). Zero is omitted.
+    /// Complete local-to-world direction transform for non-upright placements.
+    /// When present this includes the reflection and supersedes rotation_z.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<Frame>,
+    /// Upright counterclockwise degrees about +Z. Zero is omitted.
     #[serde(default, skip_serializing_if = "unrotated")]
     pub rotation_z: u16,
-    /// When true, negate local Y before applying rotation_z. Never bake into a shared mesh.
+    /// Negative determinant. In the upright encoding negate Y before rotation_z.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mirrored: bool,
     pub editable: bool,

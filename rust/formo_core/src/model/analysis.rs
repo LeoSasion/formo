@@ -3,7 +3,7 @@
 //! Instances with the same orientation reuse one local projection per batch.
 use super::{
     fail,
-    geometry::{orient, Cylinder, Orientation},
+    geometry::{Cylinder, Orientation},
     Host, Mesh, Result,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -106,16 +106,15 @@ impl Surface {
             face.center = transform(face.center);
         }
         self.orientation = orientation;
-        let turn = delta.degrees;
-        if turn == 0 {
+        if delta.frame.is_none() && delta.degrees == 0 {
             return;
         }
-        let [c, s, _] = orient([1., 0., 0.], turn);
-        // Sculta's rotate_deg uses sin_cos. Preserve exact axis ties for the
-        // semantic selectors and reuse its analytic surface transformation.
-        let rotation = [[c, -s, 0.], [s, c, 0.], [0., 0., 1.]];
+        // Scale above took care of winding. Rotate both the projected
+        // vertices and their analytic tags using the remaining exact frame.
+        let rotation = delta.proper();
         for v in &mut self.mesh.verts {
-            *v = Vec3::from_array(orient(v.to_array(), turn));
+            let [x, y, z] = v.to_array();
+            *v = Vec3::from_array(rotation.map(|[a, b, c]| a * x + b * y + c * z));
         }
         for surface in &mut self.mesh.surfaces {
             *surface = surface.rotated_mat3(&rotation);
@@ -196,7 +195,7 @@ impl Cache {
         let orientation = Orientation::from(&object);
         let id = object.id;
         let owner = object.prototype_id.as_ref().unwrap_or(&id);
-        // At most eight upright orientations. Project a definition only once and
+        // At most 48 axis-aligned orientations. Project a definition once and
         // allocate the next orientation only when a query actually uses it.
         let variants = self.surfaces.entry(owner.clone()).or_default();
         let data = if let Some(found) = variants.iter().find(|s| s.orientation == orientation) {

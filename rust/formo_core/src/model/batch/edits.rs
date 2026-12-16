@@ -2,16 +2,40 @@
 //! A set is resolved against the current recipe state before changing any
 //! members. The normal single-placement path owns validation and writes.
 use super::super::analysis;
-use super::super::geometry::{coordinate, pivoted, translate, Orientation};
+use super::super::geometry::{coordinate, translate, Orientation};
 use super::{fail, layer_label, name, Batch, Failure, Host, Object, ObjectEdit, Outcome, Result};
 use formo_api::{
-    ClearanceTargets, EditTargets, MirrorAxis, PreviewTargets, PreviewView, SelectionTargets,
+    Axis, ClearanceTargets, EditTargets, PreviewTargets, PreviewView, SelectionTargets,
 };
 use std::collections::HashSet;
 
 fn at(index: usize, mut failure: Failure) -> Failure {
     failure.item = Some(index);
     failure
+}
+
+fn rotate(
+    item: &mut Object,
+    axis: Axis,
+    degrees: i32,
+    pivot: Option<[f64; 3]>,
+    scale: f64,
+) -> Result<()> {
+    let old = item.translation.ok_or_else(|| {
+        Failure::new(
+            "placement",
+            "Only supported axis-aligned leaf placements can be rotated.",
+        )
+    })?;
+    if degrees % 90 != 0 {
+        return fail("rotation", "Use an integral multiple of 90 degrees.");
+    }
+    let turn = Orientation::turn(axis, degrees.rem_euclid(360) as u16);
+    turn.after(Orientation::from(&*item)).write(item);
+    if let Some(center) = pivot {
+        item.translation = Some(turn.pivoted(old, center.map(|v| v * scale))?);
+    }
+    Ok(())
 }
 
 impl<H: Host> Batch<'_, H> {
@@ -28,7 +52,7 @@ impl<H: Host> Batch<'_, H> {
                 let old = before.translation.ok_or_else(|| {
                     Failure::new(
                         "placement",
-                        "Only supported upright leaf placements can be moved.",
+                        "Only supported axis-aligned leaf placements can be moved.",
                     )
                 })?;
                 after.translation = Some(translate(old, delta.map(|v| v * scale))?);
@@ -38,38 +62,35 @@ impl<H: Host> Batch<'_, H> {
                 let old = before.translation.ok_or_else(|| {
                     Failure::new(
                         "placement",
-                        "Only supported upright leaf placements can be mirrored.",
+                        "Only supported axis-aligned leaf placements can be mirrored.",
                     )
                 })?;
                 if let Some(at) = at {
-                    let dim = match axis {
-                        MirrorAxis::X => 0,
-                        MirrorAxis::Y => 1,
-                    };
+                    let dim = axis.index();
                     let mut delta = [0.; 3];
                     delta[dim] = 2. * (coordinate(at * scale)? - old[dim]);
                     after.translation = Some(translate(old, delta)?);
                 }
                 let orientation = Orientation::from(&before).reflected(*axis);
-                after.rotation_z = orientation.degrees;
-                after.mirrored = orientation.mirrored;
+                orientation.write(&mut after);
                 self.measure(&after)?;
             }
             ObjectEdit::RotateZ { degrees, pivot } => {
-                let old = before.translation.ok_or_else(|| {
-                    Failure::new(
-                        "placement",
-                        "Only supported upright leaf placements can be rotated.",
-                    )
-                })?;
-                if degrees % 90 != 0 {
-                    return fail("rotation", "Use an integral multiple of 90 degrees.");
-                }
-                let turn = degrees.rem_euclid(360) as u16;
-                after.rotation_z = (before.rotation_z + turn) % 360;
-                if let Some(center) = pivot {
-                    after.translation = Some(pivoted(old, turn, center.map(|v| v * scale))?);
-                }
+                rotate(
+                    &mut after,
+                    Axis::Z,
+                    *degrees,
+                    pivot.map(|[x, y]| [x, y, 0.]),
+                    scale,
+                )?;
+                self.measure(&after)?;
+            }
+            ObjectEdit::Rotate {
+                axis,
+                degrees,
+                pivot,
+            } => {
+                rotate(&mut after, *axis, *degrees, *pivot, scale)?;
                 self.measure(&after)?;
             }
             // Single-object calls always start at zero. In an edit_objects

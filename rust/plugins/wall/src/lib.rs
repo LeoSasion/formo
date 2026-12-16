@@ -349,11 +349,48 @@ pub struct MirrorSelection {
 
 pub struct MirrorInstances;
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TurnSelection {
+    pub targets: EditTargets,
+    pub axis: formo_plugin_api::Axis,
+    /// A signed multiple of 90 degrees.
+    pub degrees: i32,
+    /// World pivot in mm. Omit to turn each placement about its own origin.
+    #[serde(default)]
+    pub pivot_mm: Option<[f64; 3]>,
+}
+
+pub struct RotateInstances;
+
+impl Command for RotateInstances {
+    type Arguments = TurnSelection;
+    const NAME: &'static str = "rotate_instances";
+    const DESCRIPTION: &'static str =
+        "Turn selected placements about a world axis in 90 degree steps, keeping shared definitions.";
+    const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
+    const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
+
+    fn plan(args: TurnSelection) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::EditObjects {
+                targets: args.targets,
+                edit: ObjectEdit::Rotate {
+                    axis: args.axis,
+                    degrees: args.degrees,
+                    pivot: args.pivot_mm,
+                },
+            }],
+        })
+    }
+}
+
 impl Command for MirrorInstances {
     type Arguments = MirrorSelection;
     const NAME: &'static str = "mirror_instances";
     const DESCRIPTION: &'static str =
-        "Reflect selected placements across x=at_mm or y=at_mm without changing the shared mesh.";
+        "Reflect selected placements across x, y or z = at_mm without changing the shared mesh.";
     const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
     const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
 
@@ -422,5 +459,6 @@ formo_plugin_api::export_plugin!(
     PlaceInstances,
     ShiftInstances,
     MirrorInstances,
+    RotateInstances,
     ExtrudeProfiles
 );

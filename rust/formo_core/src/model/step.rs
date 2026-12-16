@@ -79,9 +79,12 @@ fn cylinder(
         }
     }
     let volume = std::f64::consts::PI * c.radius * c.radius * c.height;
-    // A complete analytic cylinder about Z is invariant to its radial
+    // A complete analytic cylinder is invariant to the angle of its radial
     // seam. The faceted source above must still match the actual orientation.
-    Ok((c.tagged((offset - origin).to_array(), MM), volume))
+    Ok((
+        c.tagged((offset - origin).to_array(), MM, orientation),
+        volume,
+    ))
 }
 
 fn planar(

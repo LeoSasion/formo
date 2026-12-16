@@ -320,7 +320,7 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 15);
+            assert_eq!(registry.tools(entry, true).count(), 16);
             let pick = json!({"action":"query","arguments":{
                 "targets":[{"id":"one"}],"rays":[{"origin":[0,0,10],"direction":[0,0,-1]}]
             }});
@@ -406,6 +406,21 @@ mod tests {
             assert_eq!(
                 json!(recolor.steps),
                 json!([{"op":"set_material_color","name":"墙","rgb":[231,207,143]}])
+            );
+            let turn = "formo.example.rotate_instances";
+            let mut rotate = json!({"action":"preview","arguments":{
+                "targets":[{"id":"a"}],"axis":"y","degrees":-90,"pivot_mm":[100,200,300]}});
+            let tilted = registry.plan(entry, false, turn, rotate.clone()).unwrap();
+            assert_eq!(
+                json!(tilted.steps),
+                json!([{"op":"edit_objects",
+                "targets":[{"id":"a"}],"edit":{"op":"rotate","axis":"y",
+                "degrees":-90,"pivot":[100.,200.,300.]}}])
+            );
+            rotate["action"] = json!("apply");
+            assert_eq!(
+                registry.plan(entry, false, turn, rotate).unwrap_err().code,
+                "permission"
             );
             let mirror = "formo.example.mirror_instances";
             let selection = json!({"action":"preview","arguments":{

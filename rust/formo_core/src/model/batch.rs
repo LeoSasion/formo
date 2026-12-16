@@ -490,7 +490,7 @@ impl<'a, H: Host> Batch<'a, H> {
         if object.prototype_id.is_none() {
             return fail(
                 "not_component",
-                "Use a reusable component with a supported upright placement.",
+                "Use a reusable component with a supported axis-aligned placement.",
             );
         }
         Ok(object)
@@ -701,6 +701,7 @@ impl<'a, H: Host> Batch<'a, H> {
             material: None,
             translation: Some(translation),
             rotation_z: orientation.degrees,
+            frame: orientation.frame,
             mirrored: orientation.mirrored,
             editable: true,
         };
@@ -1126,6 +1127,20 @@ impl<'a, H: Host> Batch<'a, H> {
             Step::Mirror { target, axis, at } => {
                 self.edit_one(self.writable(target)?, &ObjectEdit::Mirror { axis, at }, 0)
             }
+            Step::Rotate {
+                target,
+                axis,
+                degrees,
+                pivot,
+            } => self.edit_one(
+                self.writable(target)?,
+                &ObjectEdit::Rotate {
+                    axis,
+                    degrees,
+                    pivot,
+                },
+                0,
+            ),
             Step::RotateZ {
                 target,
                 degrees,

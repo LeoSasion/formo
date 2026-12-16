@@ -3338,3 +3338,52 @@ fn ray_batch_rolls_back_earlier_steps_without_consuming_redo() {
     }
     assert!(run(&mut doc, "redo", json!([])).ok);
 }
+
+#[test]
+fn axes_panel_preserves_placement_face_order_history_and_native_reopen() {
+    let mut doc = Document::default();
+    let file: Value =
+        serde_json::from_str(include_str!("../../../examples/model/turn-axes.json")).unwrap();
+    let before = doc.export_fm();
+    let dry = run(&mut doc, "preview", file["steps"].clone());
+    assert!(dry.ok, "{:?}", dry.error);
+    assert_eq!(before, doc.export_fm());
+    let applied = run(&mut doc, "apply", file["steps"].clone());
+    assert!(applied.ok, "{:?}", applied.error);
+    let ids = &applied.events[0].changes.created;
+    assert_eq!(ids.len(), 3);
+    let rows = json!(applied.results);
+    assert_eq!(
+        rows[2]["object"]["frame"],
+        json!([[1, 0, 0], [0, 0, -1], [0, 1, 0]])
+    );
+    assert_eq!(
+        rows[5]["object"]["frame"],
+        json!([[1, 0, 0], [0, 0, -1], [0, -1, 0]])
+    );
+    assert_eq!(rows[5]["object"]["mirrored"], true);
+    assert_eq!(rows[5]["object"]["prototype_id"], ids[0]);
+    assert_eq!(
+        rows[8]["geometry"]["bounds"],
+        json!([[0., -0.25, 0.], [4., 0., 3.]])
+    );
+    assert_eq!(rows[9]["topology"]["volume_m3"], 2.5);
+    let hits = &rows[10]["items"];
+    assert_eq!(hits[0]["id"], ids[0]);
+    assert_eq!(hits[0]["normal"], json!([0., -1., 0.]));
+    assert!(hits[1].is_null());
+    assert_eq!(hits[2]["id"], ids[1]);
+    assert_eq!(hits[2]["normal"], hits[0]["normal"]);
+    let after = doc.export_fm();
+    let mut back = Document::from_fm(&after).unwrap();
+    let mut query = file["steps"][10].clone();
+    query["targets"] = json!([{"id":ids[0]},{"id":ids[1]}]);
+    let reread = run(&mut back, "query", json!([query]));
+    assert!(reread.ok);
+    assert_eq!(json!(reread.results)[0], rows[10]);
+    assert_eq!(after, back.export_fm());
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(before, doc.export_fm());
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    assert_eq!(after, doc.export_fm());
+}

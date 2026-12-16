@@ -11,6 +11,10 @@ use std::{
 };
 
 pub type Point = [f64; 3];
+mod orientation;
+#[cfg(feature = "python")]
+pub(super) use orientation::orient;
+pub(super) use orientation::Orientation;
 
 /// Small immutable parametric primitives keep snapshots and history cheap.
 /// The only tessellation is the one used by diagnostics and the file/host boundary.
@@ -52,9 +56,21 @@ pub(super) struct WireMesh {
 }
 
 impl Cylinder {
-    pub fn tagged(self, offset: Point, scale: f64) -> meshbrep::TaggedMesh {
+    pub(super) fn tagged(
+        self,
+        offset: Point,
+        scale: f64,
+        orientation: Orientation,
+    ) -> meshbrep::TaggedMesh {
         use meshbrep::primitives::{frustum, Transform};
-        let transform = Transform::translate(offset.map(|x| x * scale));
+        let mut transform = Transform::translate(offset.map(|x| x * scale));
+        // Keep the canonical seam for all upright cylinders. An inclined
+        // axis needs the proper rotation, never a reflected analytic frame.
+        if orientation.frame.is_some() {
+            for (row, basis) in transform.0.iter_mut().zip(orientation.proper()) {
+                row[..3].copy_from_slice(&basis);
+            }
+        }
         frustum(
             self.height * scale,
             self.radius * scale,
@@ -66,7 +82,7 @@ impl Cylinder {
 
     fn wire(self) -> WireMesh {
         let n = self.segments as usize;
-        let tagged = self.tagged([0.; 3], 1.);
+        let tagged = self.tagged([0.; 3], 1., Orientation::default());
         // meshbrep 0.4.0 emits bottom then top. Store each quad and cap
         // intact. Construction diagonals must never become editable edges.
         let points: Vec<_> = tagged
@@ -467,98 +483,6 @@ impl Mesh {
     }
 }
 
-/// Proper signed permutations keep snapped axes exact, including at large
-/// coordinates. Never approximate a general matrix as a supported placement.
-pub(super) fn orient([x, y, z]: Point, degrees: u16) -> Point {
-    match degrees {
-        90 => [-y, x, z],
-        180 => [-x, -y, z],
-        270 => [y, -x, z],
-        _ => [x, y, z],
-    }
-}
-
-/// A supported placement applies F (negate local Y) when reflected,
-/// then R (turn about world Z). The local +X ray always gives the heading.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Orientation {
-    pub degrees: u16,
-    pub mirrored: bool,
-}
-
-impl From<&formo_api::Object> for Orientation {
-    fn from(item: &formo_api::Object) -> Self {
-        Self {
-            degrees: item.rotation_z,
-            mirrored: item.mirrored,
-        }
-    }
-}
-
-impl Orientation {
-    pub fn apply(self, [x, y, z]: Point) -> Point {
-        orient([x, if self.mirrored { -y } else { y }, z], self.degrees)
-    }
-
-    /// The 2D block of the column-major FM / Qt matrix.
-    pub fn columns(self) -> [i8; 4] {
-        let [c, s, _] = orient([1., 0., 0.], self.degrees).map(|v| v as i8);
-        if self.mirrored {
-            [c, s, s, -c]
-        } else {
-            [c, s, -s, c]
-        }
-    }
-
-    pub fn read(m: &[f64; 16]) -> Option<Self> {
-        if m[2..4] != [0., 0.] || m[6..12] != [0., 0., 0., 0., 1., 0.] || m[15] != 1. {
-            return None;
-        }
-        let mirrored = m[4] == m[1] && m[5] == -m[0];
-        if !mirrored && (m[4] != -m[1] || m[5] != m[0]) {
-            return None;
-        }
-        let degrees = [0, 90, 180, 270]
-            .into_iter()
-            .find(|&a| orient([1., 0., 0.], a) == [m[0], m[1], 0.])?;
-        Some(Self { degrees, mirrored })
-    }
-
-    /// Compose a world-space reflection with the existing placement.
-    pub fn reflected(self, axis: formo_api::MirrorAxis) -> Self {
-        let turn = match axis {
-            formo_api::MirrorAxis::X => 180,
-            formo_api::MirrorAxis::Y => 0,
-        };
-        Self {
-            degrees: (360 + turn - self.degrees) % 360,
-            mirrored: !self.mirrored,
-        }
-    }
-
-    /// Transform an already projected definition to another placement.
-    /// F R(a) = R(-a) F, so heading differences alone are insufficient.
-    pub fn relative_to(self, from: Self) -> Self {
-        let mirrored = self.mirrored != from.mirrored;
-        let degrees = if mirrored {
-            self.degrees + from.degrees
-        } else {
-            360 + self.degrees - from.degrees
-        };
-        Self {
-            degrees: degrees % 360,
-            mirrored,
-        }
-    }
-}
-
-pub(super) fn pivoted(old: Point, degrees: u16, pivot: [f64; 2]) -> Result<Point> {
-    let [x, y, _] = point([pivot[0], pivot[1], 0.])?;
-    let rel = [old[0] - x, old[1] - y, 0.];
-    let rotated = orient(rel, degrees);
-    translate(old, [rotated[0] - rel[0], rotated[1] - rel[1], 0.])
-}
-
 pub(super) fn placed(
     mut geometry: Measurement,
     translation: Point,
@@ -572,7 +496,7 @@ pub(super) fn placed(
         let [mut min, mut max] = geometry.bounds.map(|p| orientation.apply(p));
         // For a signed permutation the two opposite corners are still
         // extrema even for a non-rectangular leaf.
-        for i in 0..2 {
+        for i in 0..3 {
             if min[i] > max[i] {
                 std::mem::swap(&mut min[i], &mut max[i]);
             }

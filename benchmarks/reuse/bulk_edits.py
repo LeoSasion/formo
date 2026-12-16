@@ -15,9 +15,13 @@ def edit(targets, change=MOVE):
     return {"op": "edit_objects", "targets": targets, "edit": change}
 
 
-def exercise(name, call, guest=False, report_child=None, refresh=None, *, reflected=False):
+def exercise(name, call, guest=False, report_child=None, refresh=None, *, reflected=False, turned=False):
     move = {"op": "mirror", "axis": "x", "at": 1000} if reflected else MOVE
     tool = "formo.example.mirror_instances" if reflected else TOOL
+    if turned:
+        assert not reflected
+        move = {"op": "rotate", "axis": "x", "degrees": 90, "pivot": [1000, -2000, 3000]}
+        tool = "formo.example.rotate_instances"
     tick = 0.
 
     def begin():
@@ -51,6 +55,9 @@ def exercise(name, call, guest=False, report_child=None, refresh=None, *, reflec
                   "expected": count, "delta_mm": MOVE["delta"]}
         if reflected:
             params = {"targets": subset, "axis": move["axis"], "at_mm": move["at"]}
+        if turned:
+            params = {"targets": subset, "axis": move["axis"], "degrees": move["degrees"],
+                      "pivot_mm": move["pivot"]}
         return subset, params
 
     floor, floor_args = select(6000, 6000, 500)
@@ -99,7 +106,11 @@ def exercise(name, call, guest=False, report_child=None, refresh=None, *, reflec
             assert after[0] == before[0] and (len(check) == 4 or after[-1] == before[-1])
             for i in (1, 2, 3):
                 p = before[i]["translation"]
-                if reflected:
+                if turned:
+                    assert list(after[i]["translation"]) == [p[0], 1-p[2], 5+p[1]]
+                    assert [list(row) for row in after[i]["frame"]] == [[1, 0, 0], [0, 0, -1], [0, 1, 0]]
+                    assert "mirrored" not in after[i] and "rotation_z" not in after[i]
+                elif reflected:
                     assert list(after[i]["translation"]) == [2.-p[0], p[1], p[2]]
                     assert after[i]["rotation_z"] == 180 and after[i]["mirrored"] is True
                 else:

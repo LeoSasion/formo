@@ -125,7 +125,12 @@ mod tests {
             panic!()
         };
         let tools = list["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 15);
+        assert_eq!(tools.len(), 16);
+        assert!(
+            tools
+                .iter()
+                .any(|t| t["name"] == "formo.example.rotate_instances")
+        );
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.rays"));
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.bundle"));
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.edges"));
@@ -308,7 +313,12 @@ mod live_tests {
         let (revision, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
         let tools = commands["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 15);
+        assert_eq!(tools.len(), 16);
+        assert!(
+            tools
+                .iter()
+                .any(|t| t["name"] == "formo.example.rotate_instances")
+        );
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.rays"));
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.bundle"));
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.edges"));
@@ -358,6 +368,15 @@ mod live_tests {
         assert_eq!(edges["results"][0]["total"], 12);
         assert_eq!(edges["results"][0]["items"][0]["index"], 11);
         assert_eq!(edges["results"][0]["items"][0]["faces"], 2);
+        let turn = call(
+            json!({"plugin":"formo.example.rotate_instances","action":"preview",
+            "arguments":{"targets":[{"id":id}],"axis":"x","degrees":90}}),
+            current,
+        );
+        assert_eq!(turn["ok"], true);
+        assert_eq!(turn["revision"], current);
+        assert_eq!(turn["events"], json!([]));
+        assert_eq!(turn["results"][0]["first_id"], id);
         let stale = call(wall, &revision);
         assert_eq!(stale["error"]["code"], "conflict");
         assert_eq!(stale["revision"], current);

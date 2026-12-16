@@ -18,7 +18,11 @@ from core.materials import Material
 from scripts import workbench_terrain
 
 
-def _matrix(translation, degrees, mirrored):
+def _matrix(translation, degrees, mirrored, frame):
+    if frame is not None:
+        # Rust already composed the full signed frame, including reflection.
+        x, y, z = translation
+        return QMatrix4x4(*frame[0], x, *frame[1], y, *frame[2], z, 0., 0., 0., 1.)
     result = QMatrix4x4()
     result.translate(*translation)
     if degrees:
@@ -46,15 +50,15 @@ def _placement(group):
         return None
     data = group.xform.data()
     if tuple(data[:12]) == (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0) and data[15] == 1:
-        return data[12:15], 0, False
+        return data[12:15], 0, False, None
     orientation = _native.require().model_orientation(data)
     return (data[12:15], *orientation) if orientation is not None else None
 
 
-def _placed_group(uid, name, layer, translation, degrees, mirrored, prototype):
+def _placed_group(uid, name, layer, translation, degrees, mirrored, frame, prototype):
     group = Group(mesh=prototype.mesh if prototype is not None else None, name=name, uid=uid)
     group.layer = layer
-    group.xform = _matrix(translation, degrees, mirrored)
+    group.xform = _matrix(translation, degrees, mirrored, frame)
     if prototype is not None:
         # The new placement owns its paint and metadata. Only geometry is shared.
         group.component = True
@@ -66,7 +70,7 @@ def _placed_group(uid, name, layer, translation, degrees, mirrored, prototype):
 def _new_group(creation, paint, prototype=None):
     item, mesh = creation["object"], creation.get("mesh")
     group = _placed_group(item["id"], item["name"], item["layer"], item["translation"],
-                          item.get("rotation_z", 0), item.get("mirrored", False), prototype)
+                          item.get("rotation_z", 0), item.get("mirrored", False), item.get("frame"), prototype)
     group.material = paint(item["material"])
     if prototype is not None:
         return group
@@ -238,9 +242,9 @@ class ModelBatch(Command):
             for uid, data in patch["geometry"].items():
                 private[uid] = _populate(Mesh(), data)
         if "placements" in patch:
-            owner, name, layer, degrees, mirrored, positions = patch["placements"]
+            owner, name, layer, degrees, mirrored, frame, positions = patch["placements"]
             prototype = view.index[owner]
-            self.created = [_placed_group(uid, name, layer, xyz, degrees, mirrored, prototype)
+            self.created = [_placed_group(uid, name, layer, xyz, degrees, mirrored, frame, prototype)
                             for uid, xyz in positions]
         else:
             self.created = []
@@ -265,10 +269,10 @@ class ModelBatch(Command):
         self.attribute = view.attribute
         if "poses" in patch:
             self.attribute = "xform"
-            for uid, xyz, degrees, reflected in patch["poses"]:
+            for uid, xyz, degrees, reflected, frame in patch["poses"]:
                 group = view.index[uid]
                 self.before[group] = group.xform
-                self.after[group] = _matrix(xyz, degrees, reflected)
+                self.after[group] = _matrix(xyz, degrees, reflected, frame)
         for uid, name, layer, moved, repaint, material, component in patch.get("edited", ()):
             group = view.index[uid]
             if self.attribute is not None:

@@ -415,6 +415,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
                 material,
                 translation: Some(translation),
                 rotation_z: orientation.degrees,
+                frame: orientation.frame,
                 mirrored: orientation.mirrored,
                 editable: true,
             },

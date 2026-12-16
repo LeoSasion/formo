@@ -31,6 +31,7 @@ impl ModelJournal {
 /// A recipe may ask several questions about the same source rows. Keep
 /// just the first requested fields, never any mesh or staged changes.
 type Fields = [bool; 6];
+type Pose = ([f64; 3], u16, bool, Option<formo_api::Frame>);
 type Row = (
     String,
     String,
@@ -38,13 +39,13 @@ type Row = (
     Option<String>,
     bool,
     Option<String>,
-    Option<([f64; 3], u16, bool)>,
+    Option<Pose>,
 );
 
 fn full_object((id, name, layer, material, editable, prototype_id, pose): Row) -> Object {
-    let (translation, rotation_z, mirrored) = pose
-        .map_or((None, 0, false), |(p, angle, mirror)| {
-            (Some(p), angle, mirror)
+    let (translation, rotation_z, mirrored, frame) = pose
+        .map_or((None, 0, false, None), |(p, angle, mirror, frame)| {
+            (Some(p), angle, mirror, frame)
         });
     Object {
         id,
@@ -56,6 +57,7 @@ fn full_object((id, name, layer, material, editable, prototype_id, pose): Row) -
         translation,
         rotation_z,
         mirrored,
+        frame,
     }
 }
 
@@ -85,9 +87,13 @@ fn visit_rows(
             material: material.as_deref(),
             editable: *editable,
             prototype_id: prototype.as_deref(),
-            origin: origin.map(|(p, _, _)| p),
+            origin: origin.map(|(p, _, _, _)| p),
             orientation: origin
-                .map(|(_, degrees, mirrored)| Orientation { degrees, mirrored })
+                .map(|(_, degrees, mirrored, frame)| Orientation {
+                    degrees,
+                    mirrored,
+                    frame,
+                })
                 .unwrap_or_default(),
             complete: None,
         })?;
@@ -259,6 +265,7 @@ fn repeated_placement(patch: &Patch) -> Option<&Object> {
                 && item.layer == first.layer
                 && item.rotation_z == first.rotation_z
                 && item.mirrored == first.mirrored
+                && item.frame == first.frame
         })
         .then_some(first)
 }
@@ -268,6 +275,7 @@ fn pose_changed(change: &super::Edit) -> bool {
     item.translation != old.translation
         || item.rotation_z != old.rotation_z
         || item.mirrored != old.mirrored
+        || item.frame != old.frame
 }
 
 fn only_poses(patch: &Patch) -> bool {
@@ -319,6 +327,7 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
                 &first.layer,
                 first.rotation_z,
                 first.mirrored,
+                first.frame,
                 origins,
             ),
         )?;
@@ -374,7 +383,13 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
             patch.edited.iter().map(|change| {
                 let item = &change.after;
                 let [x, y, z] = item.translation.expect("checked pose");
-                (&item.id, (x, y, z), item.rotation_z, item.mirrored)
+                (
+                    &item.id,
+                    (x, y, z),
+                    item.rotation_z,
+                    item.mirrored,
+                    item.frame,
+                )
             }),
         )?;
         data.set_item("poses", poses)?;
@@ -387,7 +402,7 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
                 let pose = item
                     .translation
                     .filter(|_| moved)
-                    .map(|[x, y, z]| ((x, y, z), item.rotation_z, item.mirrored));
+                    .map(|[x, y, z]| ((x, y, z), item.rotation_z, item.mirrored, item.frame));
                 (
                     &item.id,
                     &item.name,
@@ -700,7 +715,7 @@ impl Host for Live<'_> {
         summary.ok_or_else(|| {
             Failure::new(
                 "geometry",
-                "Measure a nonempty leaf mesh with a supported upright placement.",
+                "Measure a nonempty leaf mesh with a supported axis-aligned placement.",
             )
         })
     }
@@ -713,7 +728,7 @@ impl Host for Live<'_> {
         if record.is_none() {
             return super::fail(
                 "placement",
-                "Read an upright leaf without child objects or managed geometry.",
+                "Read an axis-aligned leaf without child objects or managed geometry.",
             );
         }
         if record.is_instance_of::<pyo3::types::PyString>() {
@@ -737,7 +752,7 @@ impl Host for Live<'_> {
         if record.is_instance_of::<pyo3::types::PyString>() {
             return Err(Failure::new(
                 "placement",
-                "Inspect an upright mesh without children, images or managed openings.",
+                "Inspect an axis-aligned mesh without children, images or managed openings.",
             ));
         }
         if record.is_none() {
@@ -916,14 +931,9 @@ pub(crate) fn model_edit_groups(
     Ok(true)
 }
 
-type MenuPlacement = (
-    String,
-    Option<String>,
-    Option<String>,
-    ([f64; 3], u16, bool),
-);
+type MenuPlacement = (String, Option<String>, Option<String>, Pose);
 
-/// Keep general workbench transforms (tilted/scaled matrices, world-space
+/// Keep general workbench transforms (off-axis or scaled matrices, world-space
 /// vertices and managed groups) in their existing command. Only a planning
 /// refusal can return control to it. A commit error is always final.
 #[pyfunction]
@@ -1040,10 +1050,12 @@ pub(crate) fn model_replay(scene: Bound<'_, PyAny>, redo: bool) -> PyResult<()> 
     )
 }
 
-/// Recognize exactly the same upright orientations as FM import.
+/// Recognize exactly the same axis-aligned orientations as FM import.
 #[pyfunction]
-pub(crate) fn model_orientation(matrix: [f64; 16]) -> Option<(u16, bool)> {
-    Orientation::read(&matrix).map(|o| (o.degrees, o.mirrored))
+pub(crate) fn model_orientation(
+    matrix: [f64; 16],
+) -> Option<(u16, bool, Option<formo_api::Frame>)> {
+    Orientation::read(&matrix).map(|o| (o.degrees, o.mirrored, o.frame))
 }
 
 #[pyfunction]

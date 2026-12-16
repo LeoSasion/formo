@@ -27,7 +27,7 @@ def parts(shape, kind):
         cursor.Next()
 
 
-def examine(path):
+def examine(path, *, bounds=False):
     reader = STEPControl_Reader()
     if reader.ReadFile(str(path)) != IFSelect_RetDone or not reader.TransferRoots():
         return {"valid": False, "failure": "read"}
@@ -39,9 +39,17 @@ def examine(path):
     BRepGProp.VolumeProperties_s(shape, props)
     surfaces = Counter(BRepAdaptor_Surface(TopoDS.Face(f)).GetType().name
                        for f in parts(shape, TopAbs_FACE))
-    return {"valid": valid, "solids": sum(1 for _ in parts(shape, TopAbs_SOLID)),
-            "surfaces": dict(surfaces), "volume_mm3": props.Mass(),
-            "center_mm": list(props.CentreOfMass().Coord())}
+    result = {"valid": valid, "solids": sum(1 for _ in parts(shape, TopAbs_SOLID)),
+              "surfaces": dict(surfaces), "volume_mm3": props.Mass(),
+              "center_mm": list(props.CentreOfMass().Coord())}
+    if bounds:
+        from OCP.Bnd import Bnd_Box
+        from OCP.BRepBndLib import BRepBndLib
+
+        box = Bnd_Box()
+        BRepBndLib.AddOptimal_s(shape, box, False, False)
+        result["bounds_mm"] = [*box.CornerMin().Coord(), *box.CornerMax().Coord()]
+    return result
 
 
 def main():
