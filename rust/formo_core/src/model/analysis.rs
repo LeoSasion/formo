@@ -399,11 +399,15 @@ pub(super) fn render_selection(
     view: PreviewView,
     size: usize,
 ) -> Result<Outcome> {
+    let (mut vertices, mut faces, mut surfaces) = (0, 0, 0);
     for (index, part) in parts.iter().enumerate() {
-        part.face_mesh().map_err(|mut failure| {
+        let mesh = part.face_mesh().map_err(|mut failure| {
             failure.item = Some(index);
             failure
         })?;
+        vertices += mesh.verts.len();
+        faces += mesh.faces.len();
+        surfaces += mesh.surfaces.len();
     }
     let first = parts
         .first()
@@ -414,11 +418,17 @@ pub(super) fn render_selection(
         // Assemble only this selection, in coordinates relative to its first
         // placement. Appending preserves separate faces and analytic surfaces.
         let mut scene = PolyMesh::new();
+        scene.verts.reserve_exact(vertices);
+        scene.faces.reserve_exact(faces);
+        scene.surfaces.reserve_exact(surfaces);
         for part in &parts {
             let vertices = scene.verts.len();
             let surfaces = scene.surfaces.len();
             scene.append_mesh(&part.data.mesh);
             let shift = part.offset - first.offset;
+            if shift == Vec3::ZERO {
+                continue;
+            }
             for v in &mut scene.verts[vertices..] {
                 *v += shift;
             }
