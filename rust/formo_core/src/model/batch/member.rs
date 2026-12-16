@@ -34,6 +34,7 @@ impl<'a, H: Host> Batch<'a, H> {
                     Ok(())
                 }
             },
+            |parent, key, count| host.member_child(parent, key, count),
         )?;
         if path.len() == hierarchy::MAX_DEPTH && resolved.node.count()? > 0 {
             return fail("limit", "This group exceeds the supported nesting depth.");

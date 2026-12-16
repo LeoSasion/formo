@@ -208,6 +208,27 @@ pub(super) fn missing() -> formo_api::Failure {
     formo_api::Failure::new("not_found", "No child with this ID at the requested level.")
 }
 
+pub(super) fn ambiguous() -> formo_api::Failure {
+    formo_api::Failure::new(
+        "ambiguous",
+        "A child ID occurs more than once at this level.",
+    )
+}
+
+pub(super) fn child<N: Node>(parent: &N, key: &str, count: usize) -> Result<N> {
+    let mut found = None;
+    for index in 0..count {
+        let candidate = parent.at(index)?;
+        if candidate.uid()? == key {
+            if found.is_some() {
+                return Err(ambiguous());
+            }
+            found = Some(candidate);
+        }
+    }
+    found.ok_or_else(missing)
+}
+
 /// A resolved address borrows one host node. Every operation uses the
 /// current root pose, even after an earlier edit in this recipe.
 pub(super) struct Resolved<N> {
@@ -222,6 +243,7 @@ pub(super) fn resolve<N: Node>(
     path: &[String],
     budget: &mut usize,
     check: impl Fn(&N) -> Result<()>,
+    find: impl Fn(&N, &str, usize) -> Result<N>,
 ) -> Result<Resolved<N>> {
     let mut local = Pose::default();
     check(&parent)?;
@@ -235,20 +257,7 @@ pub(super) fn resolve<N: Node>(
     for key in path {
         let count = super::batch::check_count(parent.count()?, *budget)?;
         *budget -= count;
-        let mut found = None;
-        for index in 0..count {
-            let child = parent.at(index)?;
-            if child.uid()? == key.as_str() {
-                if found.is_some() {
-                    return super::fail(
-                        "ambiguous",
-                        "A child ID occurs more than once at this level.",
-                    );
-                }
-                found = Some(child);
-            }
-        }
-        parent = found.ok_or_else(missing)?;
+        parent = find(&parent, key, count)?;
         check(&parent)?;
         local = parent.transform()?;
         world = world.child(local)?;
@@ -272,7 +281,7 @@ pub(super) fn page<N: Node>(
         node: parent,
         world,
         ..
-    } = resolve(parent, root, path, budget, |_| Ok(()))?;
+    } = resolve(parent, root, path, budget, |_| Ok(()), child)?;
     let total = parent.count()?;
     if path.len() == MAX_DEPTH && total != 0 {
         return super::fail("limit", "This group exceeds the supported nesting depth.");

@@ -219,7 +219,10 @@ impl super::hierarchy::Node for LiveGroup<'_> {
 // for the lifetime of its identity key, even when a deferred plan is read.
 type LocalMeshes<'py> = std::collections::HashMap<usize, (Bound<'py, PyAny>, Option<Measurement>)>;
 
+type SiblingIds = std::collections::HashMap<String, Option<usize>>;
+
 struct Live<'py> {
+    member_children: std::cell::RefCell<std::collections::HashMap<usize, SiblingIds>>,
     assembly_meshes: std::cell::RefCell<LocalMeshes<'py>>,
     projection: Option<OnceCell<Projection>>,
     // One immutable reference tessellation per live request. Each incoming
@@ -247,6 +250,7 @@ impl<'py> Live<'py> {
             journal,
             projection: None,
             last_cylinder: Default::default(),
+            member_children: Default::default(),
             assembly_meshes: Default::default(),
             menu_turn: None,
             flag_edit: None,
@@ -665,6 +669,35 @@ impl<'py> Host for Live<'py> {
             .and_then(|index| index.get_item(id))
             .map_err(|_| invalid_scene())?;
         Ok(LiveGroup(group))
+    }
+
+    fn member_child<'a>(
+        &'a self,
+        parent: &LiveGroup<'py>,
+        key: &str,
+        count: usize,
+    ) -> Result<LiveGroup<'py>> {
+        use super::hierarchy::{self, Node};
+        use std::collections::hash_map::Entry;
+        // The live tree owns the parent for the lifetime of this plan.
+        // Edits are staged separately. Cache only sibling positions, never
+        // world transforms, permissions, definitions or objects across plans.
+        let mut cache = self.member_children.borrow_mut();
+        let siblings = match cache.entry(parent.0.as_ptr() as usize) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let mut names = SiblingIds::with_capacity(count);
+                for i in 0..count {
+                    names
+                        .entry(parent.at(i)?.uid()?.into_owned())
+                        .and_modify(|pos| *pos = None)
+                        .or_insert(Some(i));
+                }
+                entry.insert(names)
+            }
+        };
+        let pos = siblings.get(key).ok_or_else(hierarchy::missing)?;
+        parent.at(pos.ok_or_else(hierarchy::ambiguous)?)
     }
 
     fn check_member(&self, group: &LiveGroup<'py>) -> Result<()> {

@@ -231,3 +231,29 @@ def test_nested_address_keeps_saved_source_after_owner_split_and_resize(document
     assert document.history.undo() and read(document, checks) == start
     assert document.history.redo() and read(document, checks) == separate
     assert document.history.redo() and read(document, checks) == after
+
+
+def test_path_index_is_request_local_and_disambiguates_only_the_requested_id(tower):
+    root, = tower.scene.groups
+    level = root.children[-1]
+    first, middle, last = level.children
+    expected = read(tower, [STEPS[1]])[0]
+    first.uid = middle.uid
+    assert read(tower, [STEPS[1]] * 2) == [expected, expected]
+    ambiguous = {"op": "get", "target": {"root_id": root.uid, "path": [level.uid, middle.uid]}}
+    failed = apply(tower, [STEPS[1], ambiguous], action="query")
+    assert not failed["results"] and failed["error"]["code"] == "ambiguous"
+    assert failed["error"]["step"] == 1
+    level.children.reverse()
+    assert level.children[0] is last and read(tower, [STEPS[1]]) == [expected]
+
+
+def test_repeated_path_keeps_original_logical_scan_limit(tower):
+    from core.group import Group
+    root, = tower.scene.groups
+    root.adopt([*root.children, *(Group() for _ in range(512 - len(root.children)))])
+    step = {"op": "get", "target": SECOND}
+    assert len(read(tower, [step] * 128)) == 128
+    failed = apply(tower, [step] * 129, action="query")
+    assert not failed["results"] and not failed["events"]
+    assert (failed["error"]["code"], failed["error"]["step"]) == ("limit", 128)

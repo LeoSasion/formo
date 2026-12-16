@@ -273,6 +273,14 @@ trait Host {
     where
         Self: 'a;
     fn root_group(&self, id: &str) -> Result<Self::Group<'_>>;
+    fn member_child<'a>(
+        &'a self,
+        parent: &Self::Group<'a>,
+        key: &str,
+        count: usize,
+    ) -> Result<Self::Group<'a>> {
+        hierarchy::child(parent, key, count)
+    }
     fn check_member(&self, _group: &Self::Group<'_>) -> Result<()> {
         Ok(())
     }
