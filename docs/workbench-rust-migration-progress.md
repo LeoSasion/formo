@@ -87,6 +87,9 @@
 - `0be9f7ee` 给 [`edit_topology` 和 `formo.solid.align`](formo-api.md#编辑单个实例或整份定义)增加单个实例或按预期数量检查整份定义的范围。新增[原生与绑定回归](../tests/test_formo_model_component_topology.py)，核对分离首件时的引用、嵌套使用、拒绝写入、跨修订、撤销重做和 FM 双向重开。
 - `ae2c8659`、`a73171ff`、`1ffbf8b7` 依次共享不可变的来源记录、对未改变摆放的成员仅传 ID、只快照两项变化字段。[5,000 个共享组件的方向修复](../benchmarks/results/reuse/sdk-components-1/README.md)绑定 MCP 插件为 51.9742 → 26.4850 → 22.1467 → 21.5328 毫秒。末轮节省 2.772%，换项。四版共 1,728 次正式计时，含 432 次预期计数拒绝。保留单件波动和同版原生对照。184 项定向回归与 110 项纯 Rust 内核测试通过。
 
+- 共享组件版扩展到 170 个无界面测试文件，通过 2,382 项，跳过 6 项，预期失败 1 项，警告 1 项。跳过涉及缩略图程序、外部 PDF 校验、IngePresupuestos 和 OpenGL。启用 Python 绑定的严格 Clippy 在改动前后各有同样 90 项历史诊断，纯 Rust 内核和 SDK 工作区严格检查通过。
+- `4fc2057c` 将统一事件与几何查询调为 P0 主线，补充[视口图像契约](viewport-presentation.md)，后置高级曲线曲面。`cda5c22a` 给[独立 Rust 提供器](formo-plugin-api.md#独立拾取与捕捉提供器)绑定真实指针投影。7 项实际 WASM 回放和 152 项跨入口定向回归通过。[启用网格的 64 次连续移动与确认](../benchmarks/results/reuse/sdk-pointer-1/README.md)最快整次 13.0089 毫秒，未含绘制、模块编译或文档提交。
+
 ## 早期工作台性能与修复记录
 
 阶段代码 `e0a1b813` 复用[多层共享组件的绘图和选择范围](../benchmarks/results/formo-core-snapshots/floors.md)。5,000 个摆放对象首次打开从 177.1082 降至 76.5174 毫秒，节省 56.80%。初始回复、隐藏一层、撤销和重做合计节省 66.69%。混合旋转、镜像与独立材质的对照慢 7.21%。扩展指纹为 `ec168df3b01e0d7a`。

@@ -4940,6 +4940,8 @@ sdk-loader-1/plain	plain	schema.wall	1	9	7	31622600	22986752	43380736	-
 sdk-loader-1/recipe	recipe	mcp.first	1	9	3	31555100	22835200	42676224	-
 sdk-loader-1/recipe	recipe	mcp.warm	1	9	5	680300	22925312	42676224	-
 sdk-loader-1/recipe	recipe	schema.wall	1	9	7	31591300	22933504	42676224	-
+sdk-pointer-1/projected	projected	tool.alone	1	9	2	7475900			-
+sdk-pointer-1/projected	projected	tool.survey	1	9	6	13008900			-
 sdk-protocol-2/inspect-abi1	inspect-abi1	mcp.first.16	1	9	2	2992200	22343680	43372544	-
 sdk-protocol-2/inspect-abi1	inspect-abi1	mcp.warm.16	1	9	9	1121900	22343680	43372544	-
 sdk-protocol-2/inspect-abi1	inspect-abi1	mcp.first.256	1	9	7	3696300	21839872	43372544	-

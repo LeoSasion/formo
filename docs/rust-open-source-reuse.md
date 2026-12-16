@@ -16,6 +16,8 @@
 
 [组件拓扑编辑](formo-api.md#编辑单个实例或整份定义)直接复用 [`formo_core` 既有的组件计数与替换](../rust/formo_core/src/model/batch/definition.rs)、单件分离、[来源追踪](../rust/formo_core/src/model/topology/lineage.rs)和现有 FM 网格原型。Sculta 共享几何可供对照，无法单独表达本项目在摆放重新归属、混合嵌套和撤销后的来源约束。保留当前模型和一次提交。见[实测](../benchmarks/results/reuse/sdk-components-1/README.md)。
 
+独立拾取与捕捉提供器沿用 [wasmi 工具会话](../rust/formo_plugin_host/src/tool.rs)、[相机投影](../rust/formo_workbench/src/viewport.rs)与既有命中距离规则。`formo_core` 的射线和边点查询用于实际模型。项目仍缺少让其他 Rust 模块按光标输入返回自定义参考点的公开边界。外部提供器只产生候选，宿主负责裁剪、选取和授权。避免向插件复制显示几何或内核的模型索引。
+
 ## 已有与优先审计组
 
 2026-12-16 对九个项目固定提交。表中“已实测”包含已完成相应能力的源码及许可审阅，详细取舍按功能记录在[源码审计](rust-source-audit.md)中。未引入的上游应用和工具只用于隔离验证。按[清单](../benchmarks/results/reuse/inventory)核对分包依赖及许可，更新时先复测发生变化的路径。
