@@ -298,3 +298,74 @@ def test_recolor_reads_real_fm_stamp_tables_without_expanding_unpainted_geometry
                 assert plan_of(mesh) is deferred
     finally:
         back.close()
+
+
+@pytest.mark.parametrize("textured", [False, True])
+def test_selection_paint_order_history_membership_and_late_rollback(document, monkeypatch, textured):
+    doc = document
+    assert apply(doc, stamp())["ok"]
+    scene = doc.scene
+    a, b = scene.groups
+    mesh = a.mesh
+    original = (a.material, b.material)
+    face = mesh.faces[0]
+    face.attrs.update(original[0])
+    face_stamp = face.attrs.copy()
+    edge = mesh.edges[0]
+    edge.material = original[1]
+    tex = {"path": "tile.png", "sw": .3, "sh": .2, "rot": 33.} if textured else None
+    chosen = Material("贴面板", None if textured else (.125,.375,.625), tex, opacity=.7, finish="metal")
+    scene.materials[chosen.name] = chosen
+    cmd = {"op": "apply_material", "ids": [b.uid, a.uid, b.uid], "material": chosen.name}
+    pre = doc.revision, scene.version, doc.history.state
+    scene.selection.add(b)
+    attempts = []
+
+    def interrupt():
+        attempts.append(type(doc.history.undo_stack[-1]))
+        assert a.material == b.material == chosen.face_attrs()
+        raise RuntimeError("reject stamp publication")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(doc.history, "_rebind_dimensions", interrupt)
+        with pytest.raises(ValueError, match="commit"):
+            doc.command(cmd)
+    assert attempts == [ModelBatch]
+    assert pre == (doc.revision, scene.version, doc.history.state)
+    assert scene.selection == {b} and a.material is original[0] and b.material is original[1]
+    assert not poll(doc, pre[0])["results"][0]["items"]
+    b.locked = True
+    with pytest.raises(ValueError, match="editable"):
+        doc.command(cmd)
+    assert pre == (doc.revision, scene.version, doc.history.state)
+    b.locked = False
+    menu(doc, **cmd)
+    assert scene.selection == {a, b} and a.material == b.material == chosen.face_attrs()
+    assert a.material is not b.material and len(doc.history.undo_stack) == 2
+    assert isinstance(doc.history.undo_stack[-1], ModelBatch)
+    assert apply(doc, [], action="undo")["ok"]
+    assert a.material is original[0] and b.material is original[1]
+    menu(doc, op="redo")
+    assert a.material == b.material == chosen.face_attrs()
+    assert a.mesh is b.mesh is mesh and face.attrs == face_stamp and edge.material is original[1]
+    events = poll(doc, pre[0])["results"][0]["items"]
+    assert [e["action"] for e in events] == ["apply", "undo", "redo"]
+    assert all(e["changes"]["updated"] == [b.uid, a.uid] for e in events)
+    assert all("materials_updated" not in e["changes"] and not e["changes"]["materials_added"] for e in events)
+    assert scene.materials[chosen.name] is chosen
+
+
+def test_paint_mixed_loose_and_whole_group_remains_an_atomic_local_edit(document):
+    doc = document
+    assert apply(doc, stamp())["ok"]
+    scene = doc.scene
+    a, b = scene.groups
+    old = a.material
+    face = scene.mesh.add_face([V(), V(1, 0, 0), V(0, 1, 0)])
+    doc.snapshot("lookup")
+    menu(doc, op="apply_material", ids=[a.uid, doc.face_ids[face]], material="水泥")
+    assert not isinstance(doc.history.undo_stack[-1], ModelBatch)
+    assert a.material["mat"] == face.attrs["mat"] == "水泥" and b.material["mat"] == "砖红"
+    assert scene.selection == {a, face}
+    menu(doc, op="undo")
+    assert a.material is old and "mat" not in face.attrs

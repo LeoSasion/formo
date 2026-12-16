@@ -263,7 +263,13 @@ class ModelBatch(Command):
             group = view.index[uid]
             if self.attribute is not None:
                 self.before[group] = getattr(group, self.attribute)
-                self.after[group] = name if self.attribute == "name" else layer
+                if self.attribute == "material":
+                    # One independent container dictionary per placement.
+                    if not repaint or material != view.stamp["mat"]:
+                        raise ValueError("Inconsistent selection paint.")
+                    self.after[group] = view.stamp.copy()
+                else:
+                    self.after[group] = name if self.attribute == "name" else layer
                 continue
             self.before[group] = _fields(group)
             pose = _matrix(*moved) if moved is not None else group.xform
@@ -699,7 +705,7 @@ def replay(doc, redo):
     _native.require().model_replay(_LiveScene(doc, None, menu=True), redo)
 
 
-def edit_selected_groups(doc, groups, *, layer=None, names=None, index=None):
+def edit_selected_groups(doc, groups, *, layer=None, names=None, material=None, index=None):
     """Publish the groups authorized by _targets, _entity or _rename_selection only."""
     scene = doc.scene
     if scene.edit_group is not None:
@@ -707,6 +713,9 @@ def edit_selected_groups(doc, groups, *, layer=None, names=None, index=None):
     if layer is not None and (not layer.visible or layer.locked or not layer.name.isprintable()):
         return False
     if names is not None and not all(name.isprintable() for name in names):
+        return False
+    if material is not None and (not material.name.isprintable()
+                                 or scene.materials.get(material.name) is not material):
         return False
     if index is None:
         index = {g.uid: g for g in scene.groups}
@@ -720,9 +729,14 @@ def edit_selected_groups(doc, groups, *, layer=None, names=None, index=None):
         rows.append((group.uid, group.name, group.layer))
     view = _LiveScene(doc, None, menu=True)
     view._index = index
-    view.attribute = "name" if names is not None else "layer"
+    if material is not None:
+        view.attribute = "material"
+        view.stamp = material.face_attrs()
+    else:
+        view.attribute = "name" if names is not None else "layer"
     return view.menu_edit(_native.require().model_edit_groups, rows,
-                          layer.name if layer is not None else None, names)
+                          layer.name if layer is not None else None, names,
+                          material.name if material is not None else None)
 
 
 def edit_material_color(doc, name, rgb):

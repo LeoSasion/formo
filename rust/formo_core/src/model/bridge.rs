@@ -777,21 +777,23 @@ pub(crate) fn model_layer(
 /// The desktop resolves the selection and document context. Define exactly
 /// one attribute operation, with the same limits as all recipe clients.
 #[pyfunction]
-#[pyo3(signature = (scene, rows, layer=None, names=None))]
+#[pyo3(signature = (scene, rows, layer=None, names=None, material=None))]
 pub(crate) fn model_edit_groups(
     scene: Bound<'_, PyAny>,
     rows: Vec<(String, String, Option<String>)>,
     layer: Option<String>,
     names: Option<Vec<String>>,
+    material: Option<String>,
 ) -> PyResult<bool> {
     use formo_api::{EditTargets, ObjectEdit, Step, Target, MAX_OBJECT_EDITS};
 
     if rows.len() > MAX_OBJECT_EDITS || rows.iter().any(|(id, _, _)| !super::batch::valid_id(id)) {
         return Ok(false);
     }
-    let edit = match (layer, names) {
-        (Some(layer), None) => ObjectEdit::AssignLayer { layer },
-        (None, Some(names)) => {
+    let edit = match (layer, names, material) {
+        (Some(layer), None, None) => ObjectEdit::AssignLayer { layer },
+        (None, None, Some(material)) => ObjectEdit::Paint { material },
+        (None, Some(names), None) => {
             let Ok(names) = names
                 .into_iter()
                 .map(super::batch::name)
