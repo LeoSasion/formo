@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Read-only inspection recipes. Dimensions, topology and contact are
 //! evaluated against the authoritative model by the shared command engine.
-use formo_plugin_api::{Capability, Command, Entry, Failure, Recipe, Step, Target, Unit};
+use formo_plugin_api::{
+    Capability, Command, Entry, Failure, PreviewTargets, PreviewView, Recipe, Step, Target, Unit,
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -137,7 +139,42 @@ impl Command for Changes {
     }
 }
 
-formo_plugin_api::export_plugin!("formo.inspect", Solids, Gaps, Changes);
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    /// Between 1 and 64 distinct items, or a filter with an exact expected count.
+    /// For spatial filters, enter coordinates in millimetres.
+    targets: PreviewTargets,
+    #[serde(default)]
+    view: PreviewView,
+    #[serde(default = "formo_plugin_api::render_size")]
+    #[schemars(range(min = 128, max = 512))]
+    size: usize,
+}
+
+pub struct Preview;
+
+impl Command for Preview {
+    type Arguments = Selection;
+    const NAME: &'static str = "preview";
+    const DESCRIPTION: &'static str =
+        "Preview 1 to 64 placements together in one PNG. Choose quad, front, back, left, right, top or iso. Filters use mm.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = READ;
+
+    fn plan(args: Selection) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::RenderSelection {
+                targets: args.targets,
+                view: args.view,
+                size: args.size,
+            }],
+        })
+    }
+}
+
+formo_plugin_api::export_plugin!("formo.inspect", Solids, Gaps, Changes, Preview);
 
 #[cfg(test)]
 mod tests {

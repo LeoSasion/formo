@@ -11,6 +11,8 @@ pub const MAX_STEPS: usize = 256;
 pub const MAX_CREATED: usize = 8192;
 /// Total targets across compact edit_objects steps within a single request.
 pub const MAX_OBJECT_EDITS: usize = 8192;
+/// Repeated surface inspections count towards the same per-batch limit.
+pub const MAX_ANALYSES: usize = 64;
 pub const MAX_REQUEST_BYTES: usize = 1_048_576;
 pub const MAX_PAGE: usize = 100;
 /// The same identity is used in plugin manifests and document storage.
@@ -105,8 +107,36 @@ pub enum Target {
     },
 }
 
-fn render_size() -> usize {
+pub fn render_size() -> usize {
     256
+}
+
+/// Neutral CPU geometry views shared by native, desktop and plugin hosts.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewView {
+    #[default]
+    Quad,
+    Front,
+    Back,
+    Right,
+    Left,
+    Top,
+    Iso,
+}
+
+impl PreviewView {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Quad => "quad",
+            Self::Front => "front",
+            Self::Back => "back",
+            Self::Right => "right",
+            Self::Left => "left",
+            Self::Top => "top",
+            Self::Iso => "iso",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -155,16 +185,28 @@ pub struct PlacementGrid {
 }
 
 /// Explicit targets are processed in input order. A filter selects all
-/// matches in document order and must match the exact count before editing.
+/// matches in document order and must match the exact count before use.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(untagged, deny_unknown_fields)]
-pub enum EditTargets {
-    Items(#[schemars(length(min = 1, max = 8192))] Vec<Target>),
+pub enum SelectionTargets<const MAX: usize> {
+    Items(#[schemars(length(min = 1, max = MAX))] Vec<Target>),
     Matching {
         filter: ObjectFilter,
-        #[schemars(range(min = 1, max = 8192))]
+        #[schemars(range(min = 1, max = MAX))]
         expected: usize,
     },
+}
+
+pub type EditTargets = SelectionTargets<MAX_OBJECT_EDITS>;
+pub type PreviewTargets = SelectionTargets<MAX_ANALYSES>;
+
+impl<const MAX: usize> SelectionTargets<MAX> {
+    pub fn requested_count(&self) -> usize {
+        match self {
+            Self::Items(items) => items.len(),
+            Self::Matching { expected, .. } => *expected,
+        }
+    }
 }
 
 /// World coordinate negated by the reflection about a vertical plane.
@@ -423,6 +465,16 @@ pub enum Step {
         #[schemars(range(min = 128, max = 512))]
         size: usize,
     },
+    /// A single scene image of 1 to 64 explicit placements or an exact
+    /// counted selection. The per-batch geometry and image limits still apply.
+    RenderSelection {
+        targets: PreviewTargets,
+        #[serde(default)]
+        view: PreviewView,
+        #[serde(default = "render_size")]
+        #[schemars(range(min = 128, max = 512))]
+        size: usize,
+    },
     /// Read a continuous page of committed events after an opaque revision.
     /// Use this step alone. Resume with the returned next revision.
     ChangesSince {
@@ -515,6 +567,7 @@ impl Step {
                 | Self::Clearance { .. }
                 | Self::SelectFaces { .. }
                 | Self::Render { .. }
+                | Self::RenderSelection { .. }
                 | Self::ExportStep { .. }
         )
     }
@@ -780,6 +833,12 @@ pub enum Outcome {
     },
     Render {
         id: String,
+        size: usize,
+        png_base64: String,
+    },
+    RenderSelection {
+        ids: Vec<String>,
+        view: PreviewView,
         size: usize,
         png_base64: String,
     },

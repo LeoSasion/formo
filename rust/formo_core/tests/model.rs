@@ -2759,3 +2759,119 @@ fn palette_insertion_order_survives_paging_undo_rebranch_and_duplicate_rejection
         assert!(Document::from_fm(&serde_json::to_vec(&invalid).unwrap()).is_err());
     }
 }
+
+#[test]
+fn preview_selection_resolves_staged_placements_and_reuses_the_single_view() {
+    let mut doc = Document::default();
+    let before = doc.export_fm();
+    let a = json!({"ref":"a"});
+    let b = json!({"ref":"b"});
+    let steps = json!([
+        {"op":"box","as":"a","size":[4000,200,3000]},
+        {"op":"make_component","target":a},
+        {"op":"instance","target":a,"as":"b","origin":[5000,1000,0]},
+        {"op":"rotate_z","target":b,"degrees":90},
+        {"op":"mirror","target":b,"axis":"x"},
+        {"op":"render_selection","targets":[a,b],"size":128,"view":"iso"}
+    ]);
+    let pending = run(&mut doc, "preview", steps.clone());
+    assert!(pending.ok, "{:?}", pending.error);
+    let rows = json!(pending.results);
+    assert_eq!(rows[5]["ids"], json!(["preview:0", "preview:1"]));
+    assert!(pending.events.is_empty());
+    assert_eq!(doc.export_fm(), before);
+    let committed = run(&mut doc, "apply", steps);
+    assert!(committed.ok, "{:?}", committed.error);
+    let ids = &committed.events[0].changes.created;
+    let current = json!(committed.results);
+    assert_eq!(current[5]["ids"], json!(ids));
+    assert_eq!(current[5]["png_base64"], rows[5]["png_base64"]);
+    let first = json!({"id":ids[0]});
+    let second = json!({"id":ids[1]});
+    let all = json!({"filter":{"instances_of":first},"expected":2});
+    let query = json!({"op":"render_selection","targets":all,"view":"iso","size":128});
+    let shown = run(&mut doc, "query", json!([query]));
+    assert_eq!(json!(shown.results)[0], current[5]);
+    assert!(shown.events.is_empty());
+    let single = run(&mut doc, "query", json!([{"op":"render","target":second}]));
+    let one = run(
+        &mut doc,
+        "query",
+        json!([{"op":"render_selection","targets":[second]}]),
+    );
+    let one = json!(one.results);
+    assert_eq!(one[0]["view"], "quad");
+    assert_eq!(one[0]["size"], 256);
+    assert_eq!(json!(single.results)[0]["png_base64"], one[0]["png_base64"]);
+    let changed = run(
+        &mut doc,
+        "apply",
+        json!([{"op":"translate","target":second,"delta":[1000,500,0]},query]),
+    );
+    let moved = json!(changed.results);
+    assert!(changed.ok);
+    assert_ne!(moved[1]["png_base64"], current[5]["png_base64"]);
+    for (action, expected) in [("undo", &current[5]), ("redo", &moved[1])] {
+        assert!(run(&mut doc, action, json!([])).ok);
+        let reply = run(&mut doc, "query", json!([query]));
+        assert_eq!(&json!(reply.results)[0], expected);
+    }
+}
+
+#[test]
+fn bad_selections_do_not_publish_partial_results_or_history() {
+    let mut doc = Document::default();
+    let empty = doc.export_fm();
+    let p = json!({"ref":"p"});
+    let q = json!({"op":"render_selection","targets":[p]});
+    for (targets, code, item) in [
+        (json!([]), "limit", None),
+        (json!([p, p]), "duplicate_target", Some(1)),
+        (json!([p,{"id":"not-there"}]), "not_found", Some(1)),
+        (
+            json!({"filter":{"name":"Sheet"},"expected":2}),
+            "count_mismatch",
+            None,
+        ),
+        (
+            json!({"filter":{"name":"Sheet"},"expected":65}),
+            "limit",
+            None,
+        ),
+    ] {
+        let reply = run(
+            &mut doc,
+            "apply",
+            json!([
+                {"op":"rectangle","as":"p","name":"Sheet","size":[100,30]},
+                {"op":"render_selection","targets":targets}
+            ]),
+        );
+        let failure = reply.error.unwrap();
+        assert_eq!(failure.code, code, "{failure:?}");
+        assert_eq!(failure.item, item);
+        assert!(reply.events.is_empty() && reply.results.is_empty());
+        assert_eq!(doc.export_fm(), empty);
+    }
+    for step in [json!({"op":"render","target":p}), q.clone()] {
+        let bad = run(
+            &mut doc,
+            "apply",
+            json!([
+            {"op":"box","as":"p","size":[100,200,300]},step,q]),
+        );
+        assert_eq!(bad.error.unwrap().code, "limit");
+    }
+    let mut steps = vec![json!({"op":"box","as":"p","size":[1,2,3]})];
+    steps.extend(vec![json!({"op":"inspect","target":p}); 64]);
+    steps.push(q);
+    let bad = run(&mut doc, "apply", json!(steps));
+    let err = bad.error.unwrap();
+    assert_eq!(err.code, "limit");
+    assert_eq!(err.item, Some(0));
+    assert_eq!(doc.export_fm(), empty);
+    assert_eq!(
+        run(&mut doc, "undo", json!([])).error.unwrap().code,
+        "history"
+    );
+}

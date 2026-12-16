@@ -73,7 +73,7 @@ fn model_reply(bytes: Vec<u8>) -> Result<Reply, String> {
     let mut preview = None;
     if let Some(rows) = response["results"].as_array_mut() {
         for row in rows {
-            if row["kind"] == "render"
+            if matches!(row["kind"].as_str(), Some("render" | "render_selection"))
                 && let Some(serde_json::Value::String(data)) = row.as_object_mut().and_then(|o| o.remove("png_base64"))
             {
                 let png = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;

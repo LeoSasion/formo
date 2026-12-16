@@ -426,6 +426,10 @@ impl Host for Live<'_> {
                 matches!(
                     s,
                     formo_api::Step::FindObjects { .. }
+                        | formo_api::Step::RenderSelection {
+                            targets: formo_api::PreviewTargets::Matching { .. },
+                            ..
+                        }
                         | formo_api::Step::EditObjects {
                             targets: formo_api::EditTargets::Matching { .. },
                             ..

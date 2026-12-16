@@ -320,7 +320,25 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 10);
+            assert_eq!(registry.tools(entry, true).count(), 11);
+            let image = registry
+                .plan(
+                    entry,
+                    false,
+                    "formo.inspect.preview",
+                    json!({
+                        "action":"query","arguments":{"targets":[{"id":"a"}],"view":"back"}
+                    }),
+                )
+                .unwrap();
+            assert!(matches!(
+                image.steps.as_slice(),
+                [formo_api::Step::RenderSelection {
+                    size: 256,
+                    view: formo_api::PreviewView::Back,
+                    ..
+                }]
+            ));
             let palette = json!({"action":"apply","base":"7","arguments":{
                 "colors":[{"name":"墙","rgb":[231,207,143]}]}});
             assert_eq!(

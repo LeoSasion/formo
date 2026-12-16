@@ -106,7 +106,7 @@ def _workbench_call(url, token, tool, arguments=None, *, schema=False):
             result = request(tool=tool, arguments=arguments)
             images = []
             for item in result.get("results", []):
-                if item.get("kind") == "render":
+                if item.get("kind") in ("render", "render_selection"):
                     images.append({"type": "image", "mimeType": "image/png", "data": item["png_base64"]})
                     item["png_base64"] = ""
             return {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}, *images],

@@ -105,7 +105,7 @@ def pipe(rpc, remote_env=None, *, extra_plugins=()):
             if reply.get("ok"):
                 images = iter(item for item in record["content"] if item["type"] == "image")
                 for item in reply["results"]:
-                    if item["kind"] == "render":
+                    if item["kind"] in ("render", "render_selection"):
                         item["png_base64"] = next(images)["data"]
             return reply
         try:

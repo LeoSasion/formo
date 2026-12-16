@@ -68,6 +68,7 @@ dependencies = [
 name = "formo"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "formo_api",
  "formo_core",
  "formo_plugin_host",

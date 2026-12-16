@@ -119,7 +119,9 @@ impl Session {
                 let mut result = self.call(name, params["arguments"].to_string().as_bytes());
                 let mut content = vec![Value::Null];
                 for item in &mut result.results {
-                    if let formo_api::Outcome::Render { png_base64, .. } = item {
+                    if let formo_api::Outcome::Render { png_base64, .. }
+                    | formo_api::Outcome::RenderSelection { png_base64, .. } = item
+                    {
                         // Keep image bytes in the image block only. Structured
                         // results still link it to the requested object and size.
                         content.push(json!({"type":"image","mimeType":"image/png",

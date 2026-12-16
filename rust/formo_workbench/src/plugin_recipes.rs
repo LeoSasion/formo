@@ -125,7 +125,8 @@ mod tests {
             panic!()
         };
         let tools = list["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 10);
+        assert_eq!(tools.len(), 11);
+        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.preview"));
         assert!(tools.iter().any(|t| t["name"] == "formo.example.recolor"));
         let source = r#"{"plugin":"formo.example.wall","action":"apply","arguments":{"length_mm":4000,"height_mm":3000,"thickness_mm":200}}"#;
         let input = super::super::model_input(source, Some("doc-7")).unwrap();
@@ -262,7 +263,8 @@ mod live_tests {
         let (revision, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
         let tools = commands["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 10);
+        assert_eq!(tools.len(), 11);
+        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.preview"));
         assert!(tools.iter().any(|t| t["name"] == "formo.example.recolor"));
         let wall = json!({"plugin":"formo.example.wall","action":"apply",
             "arguments":{"length_mm":4000,"height_mm":3000,"thickness_mm":200}});
@@ -356,6 +358,26 @@ mod live_tests {
             checked["results"][0]["items"][0]["id"],
             copies["events"][0]["changes"]["created"][1]
         );
+        let preview = call(
+            json!({"plugin":"formo.inspect.preview","action":"query",
+                "arguments":{"view":"iso","size":128,
+                    "targets":{"filter":{"instances_of":{"id":id}},"expected":3}}}),
+            shift["revision"].as_str().unwrap(),
+        );
+        assert_eq!(preview["ok"], true);
+        assert_eq!(preview["revision"], shift["revision"]);
+        let image = &preview["results"][0];
+        assert_eq!(image["kind"], "render_selection");
+        assert_eq!(image["view"], "iso");
+        assert_eq!(image["ids"][0], id);
+        assert_eq!(
+            image["ids"][2],
+            copies["events"][0]["changes"]["created"][1]
+        );
+        assert!(image["png_base64"].as_str().unwrap().starts_with("iVBORw"));
+        let parsed = super::super::model_reply(serde_json::to_vec(&preview).unwrap()).unwrap();
+        assert!(!parsed.refresh && !parsed.output.contains("png_base64"));
+        assert_eq!(parsed.preview.unwrap().size, [128, 128]);
         let back = call(
             json!({"version":1,"action":"undo"}),
             shift["revision"].as_str().unwrap(),

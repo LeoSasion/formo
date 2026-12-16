@@ -9,6 +9,7 @@ description = "Native FORMO recipe and MCP host"
 [dependencies]
 formo_api.workspace = true
 formo_core.workspace = true
+base64 = "0.22"
 formo_plugin_host.workspace = true
 serde.workspace = true
 serde_json.workspace = true

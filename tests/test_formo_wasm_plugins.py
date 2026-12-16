@@ -30,7 +30,7 @@ def test_both_modules_registered_once_and_only_when_explicit(tmp_path):
     tools = execute_cli([cli, "schema", *flags], None)["tools"]
     reversed_tools = execute_cli([cli, "schema", "--plugin", checker, "--plugin", wall], None)["tools"]
     assert tools == reversed_tools
-    assert len(tools) == 11
+    assert len(tools) == 12
     assert "formo.example.mirror_instances" in {tool["name"] for tool in tools}
     for tool in tools[1:]:
         assert tool["_meta"]["formo/abi"] == 1
@@ -112,7 +112,7 @@ def test_plugins_see_one_transaction_and_undo_without_capturing_a_document(bound
 
         try:
             tools = rpc("tools/list", {})["tools"]
-            assert len(tools) == (15 if bound else 11)
+            assert len(tools) == (16 if bound else 12)
             palette = "formo.example.recolor"
             spec = next(t for t in tools if t["name"] == palette)
             assert "resource_write" in spec["_meta"]["formo/permissions"]
@@ -136,6 +136,18 @@ def test_plugins_see_one_transaction_and_undo_without_capturing_a_document(bound
             reference = direct("query", [{"op": "clearance", "a": {"id": uid}, "b": {"id": other}}])
             assert pair == reference and pair["results"][0]["gap_m"] == pytest.approx(2.0)
             assert [r["id"] for r in inspect([other, uid])["results"]] == [other, uid]
+            views = {"targets": [{"id": other}, {"id": uid}], "view": "top", "size": 128}
+            preview = rpc("tools/call", {"name": "formo.inspect.preview",
+                                         "arguments": {"action": "query", "arguments": views}})
+            assert preview == rpc("tools/call", {"name": "formo_model", "arguments": recipe(
+                "query", [{"op": "render_selection", **views}])})
+            text, png = preview["content"]
+            assert png["mimeType"] == "image/png" and png["data"].startswith("iVBOR")
+            assert png["data"] not in text["text"]
+            shown = preview["structuredContent"]
+            assert shown["revision"] == pair["revision"] and not shown["events"]
+            assert shown["results"] == [{"kind": "render_selection", "ids": [other, uid],
+                                         "view": "top", "size": 128, "png_base64": ""}]
             undo = direct("undo", revision=pair["revision"])
             assert inspect([other])["ok"] is False and inspect([uid])["results"] == original["results"]
             redo = direct("redo", revision=undo["revision"])

@@ -893,7 +893,11 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     fn locate(&mut self, target: Target) -> Result<super::analysis::Located> {
-        let mut object = self.read(target)?;
+        let object = self.read(target)?;
+        self.locate_object(object)
+    }
+
+    fn locate_object(&mut self, mut object: Object) -> Result<super::analysis::Located> {
         // Splitting changes ownership, not geometry. Keep a single source
         // for this batch's projection cache and preserve the placement ID.
         if let Some(source) = object
@@ -1188,6 +1192,11 @@ impl<'a, H: Host> Batch<'a, H> {
                 self.exported = true;
                 self.locate(target)?.export_step(representation)
             }
+            Step::RenderSelection {
+                targets,
+                view,
+                size,
+            } => self.render_selection(targets, view, size),
             Step::Render { target, size } => {
                 self.analysis.reserve_render(size)?;
                 self.locate(target)?.render(size)

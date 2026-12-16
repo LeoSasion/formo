@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A set is resolved against the current recipe state before changing any
 //! members. The normal single-placement path owns validation and writes.
+use super::super::analysis;
 use super::super::geometry::{coordinate, pivoted, translate, Orientation};
 use super::{fail, layer_label, name, Batch, Failure, Host, Object, ObjectEdit, Outcome, Result};
-use formo_api::{EditTargets, MirrorAxis};
+use formo_api::{EditTargets, MirrorAxis, PreviewTargets, PreviewView, SelectionTargets};
 use std::collections::HashSet;
 
 fn at(index: usize, mut failure: Failure) -> Failure {
@@ -90,34 +91,21 @@ impl<H: Host> Batch<'_, H> {
         Ok(self.update(before, after, matches!(edit, ObjectEdit::Paint { .. })))
     }
 
-    pub(super) fn edit_objects(
+    /// Resolve one ordered selection against the current recipe, including
+    /// newly created aliases and staged edits. Callers bound the count first.
+    fn target_ids<const MAX: usize>(
         &mut self,
-        targets: EditTargets,
-        edit: ObjectEdit,
-    ) -> Result<Outcome> {
-        let count = match &targets {
-            EditTargets::Items(items) => items.len(),
-            EditTargets::Matching { expected, .. } => *expected,
-        };
-        if count == 0 || count > self.edit_budget {
-            return fail(
-                "limit",
-                "Select at least one object and edit at most 8192 batch targets per recipe.",
-            );
-        }
-        self.edit_budget -= count;
-        if matches!(&edit, ObjectEdit::Rename { names } if names.len() != count) {
-            return fail("names", "Supply one name per selected object.");
-        }
-
+        targets: SelectionTargets<MAX>,
+    ) -> Result<Vec<String>> {
+        let count = targets.requested_count();
         let mut ids = Vec::with_capacity(count);
         match targets {
-            EditTargets::Items(items) => {
+            SelectionTargets::Items(items) => {
                 for (index, target) in items.into_iter().enumerate() {
                     ids.push(self.id(target).map_err(|bad| at(index, bad))?);
                 }
             }
-            EditTargets::Matching { filter, expected } => {
+            SelectionTargets::Matching { filter, expected } => {
                 let total = self.matching(&filter, 0, |_, row, i| {
                     if i < expected {
                         ids.push(row.id.to_owned());
@@ -136,6 +124,57 @@ impl<H: Host> Batch<'_, H> {
         }
 
         self.index_batch(count);
+        Ok(ids)
+    }
+
+    pub(super) fn render_selection(
+        &mut self,
+        targets: PreviewTargets,
+        view: PreviewView,
+        size: usize,
+    ) -> Result<Outcome> {
+        self.analysis.reserve_render(size)?;
+        let count = targets.requested_count();
+        if !(1..=formo_api::MAX_ANALYSES).contains(&count) {
+            return fail("limit", "Preview 1 to 64 placements together.");
+        }
+        let ids = self.target_ids(targets)?;
+        let mut seen = HashSet::with_capacity(count);
+        let mut parts = Vec::with_capacity(count);
+        for (index, id) in ids.iter().enumerate() {
+            if !seen.insert(id.as_str()) {
+                return Err(at(
+                    index,
+                    Failure::new(
+                        "duplicate_target",
+                        "Each placement may occur only once per preview.",
+                    ),
+                ));
+            }
+            let object = self.by_id(id).map_err(|bad| at(index, bad))?;
+            parts.push(self.locate_object(object).map_err(|bad| at(index, bad))?);
+        }
+        analysis::render_selection(parts, view, size)
+    }
+
+    pub(super) fn edit_objects(
+        &mut self,
+        targets: EditTargets,
+        edit: ObjectEdit,
+    ) -> Result<Outcome> {
+        let count = targets.requested_count();
+        if count == 0 || count > self.edit_budget {
+            return fail(
+                "limit",
+                "Select at least one object and edit at most 8192 batch targets per recipe.",
+            );
+        }
+        self.edit_budget -= count;
+        if matches!(&edit, ObjectEdit::Rename { names } if names.len() != count) {
+            return fail("names", "Supply one name per selected object.");
+        }
+
+        let ids = self.target_ids(targets)?;
         let mut seen = HashSet::with_capacity(count);
         for (index, id) in ids.iter().enumerate() {
             if !seen.insert(id.as_str()) {

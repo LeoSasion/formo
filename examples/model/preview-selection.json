@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "action": "query",
+  "unit": "mm",
+  "steps": [
+    { "op": "find_objects", "filter": { "name": "柱 A" }, "as": "column" },
+    {
+      "op": "render_selection",
+      "targets": { "filter": { "instances_of": { "ref": "column" } }, "expected": 3 },
+      "view": "iso",
+      "size": 512
+    }
+  ]
+}

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const HELP: &str =
-    "formo run [recipe.json|-] [--output new.fm|new.step] [--open input.fm | --workbench]
+    "formo run [recipe.json|-] [--output new.fm|new.step|new.png] [--open input.fm | --workbench]
 formo stdio [--open input.fm | --workbench]                  one model request per line
 formo mcp [--allow-modeling] [--open input.fm | --workbench [--allow-save]]
   JSON-RPC over stdio, read-only by default. Save only to a bound document's current file.
@@ -23,6 +23,7 @@ formo --licenses                           display bundled license notices
 Repeat --plugin path.wasm for up to 16 Rust plugins (8 MiB each, 32 MiB total,
 1 MiB of manifests). Use --command id.name with run or stdio.
 A new .step or .stp file requires a final export_step operation.
+A new .png file requires a final render or render_selection operation.
 --open reads native snapshots or losslessly supported workbench JSON (64 MiB).
 It never overwrites the input.
 The default document is new and in memory. Use --workbench for the explicitly
@@ -210,7 +211,21 @@ fn run() -> Result<bool, &'static str> {
                             };
                             write_new(path, text.as_bytes())?;
                         }
-                        _ => return Err("Choose a new .fm, .igz, .step or .stp file."),
+                        "png" => {
+                            use base64::{engine::general_purpose::STANDARD, Engine};
+                            let Some(
+                                Outcome::Render { png_base64, .. }
+                                | Outcome::RenderSelection { png_base64, .. },
+                            ) = reply.results.last()
+                            else {
+                                return Err("End the recipe with render or render_selection to write a PNG.");
+                            };
+                            let image = STANDARD
+                                .decode(png_base64)
+                                .map_err(|_| "Invalid PNG encoding.")?;
+                            write_new(path, &image)?;
+                        }
+                        _ => return Err("Choose a new .fm, .igz, .step, .stp or .png file."),
                     }
                 }
             }

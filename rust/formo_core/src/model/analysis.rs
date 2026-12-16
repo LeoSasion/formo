@@ -8,8 +8,8 @@ use super::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use formo_api::{
-    Contact, CylinderEstimate, FaceFilter, FaceHit, Failure, Object, Outcome, ThicknessEstimate,
-    Topology,
+    Contact, CylinderEstimate, FaceFilter, FaceHit, Failure, Object, Outcome, PreviewView,
+    ThicknessEstimate, Topology,
 };
 use sculta_core::{features, math::Vec3, render, spatial, FaceSelector, MeshInvariants, PolyMesh};
 use std::{cell::OnceCell, collections::HashMap, rc::Rc};
@@ -161,7 +161,7 @@ impl Cache {
         // A live group without a placement stores its vertices in world space.
         // The host rejects unsupported matrices, assemblies and managed openings.
         let offset = object.translation.unwrap_or_default();
-        if self.analyses >= 64 {
+        if self.analyses >= formo_api::MAX_ANALYSES {
             return fail(
                 "limit",
                 "Inspect at most 64 objects per batch, counting repeated queries.",
@@ -379,14 +379,61 @@ impl Located {
     }
 
     pub fn render(self, size: usize) -> Result<Outcome> {
-        let bytes = render::render_quad_png_bytes(self.face_mesh()?, size)
-            .map_err(|_| Failure::new("render", "Could not render this geometry."))?;
+        let png_base64 = image(self.face_mesh()?, PreviewView::Quad, size)?;
         Ok(Outcome::Render {
             id: self.id,
             size,
-            png_base64: STANDARD.encode(bytes),
+            png_base64,
         })
     }
+}
+
+fn image(mesh: &PolyMesh, view: PreviewView, size: usize) -> Result<String> {
+    render::render_view_png_bytes(mesh, size, view.as_str())
+        .map(|bytes| STANDARD.encode(bytes))
+        .map_err(|_| Failure::new("render", "Could not render this geometry."))
+}
+
+pub(super) fn render_selection(
+    parts: Vec<Located>,
+    view: PreviewView,
+    size: usize,
+) -> Result<Outcome> {
+    for (index, part) in parts.iter().enumerate() {
+        part.face_mesh().map_err(|mut failure| {
+            failure.item = Some(index);
+            failure
+        })?;
+    }
+    let first = parts
+        .first()
+        .ok_or_else(|| Failure::new("limit", "Select at least one object."))?;
+    let png_base64 = if parts.len() == 1 {
+        image(&first.data.mesh, view, size)?
+    } else {
+        // Assemble only this selection, in coordinates relative to its first
+        // placement. Appending preserves separate faces and analytic surfaces.
+        let mut scene = PolyMesh::new();
+        for part in &parts {
+            let vertices = scene.verts.len();
+            let surfaces = scene.surfaces.len();
+            scene.append_mesh(&part.data.mesh);
+            let shift = part.offset - first.offset;
+            for v in &mut scene.verts[vertices..] {
+                *v += shift;
+            }
+            for surface in &mut scene.surfaces[surfaces..] {
+                *surface = surface.translated(shift);
+            }
+        }
+        image(&scene, view, size)?
+    };
+    Ok(Outcome::RenderSelection {
+        ids: parts.into_iter().map(|part| part.id).collect(),
+        view,
+        size,
+        png_base64,
+    })
 }
 
 fn selector(by: FaceFilter) -> FaceSelector {
