@@ -268,6 +268,7 @@ formo mcp --open wall.fm --allow-save --output copy.fm
 | `check_clearances` | [批量净距检查](#批量净距检查)。对 2 至 64 件实体按 `max_gap` 筛出成对结果和接触估计 |
 | `render` | 按需渲染单个对象的 CPU 四视图 PNG，`size` 取 128 至 512，默认 256，每批一幅。仅显示形状。MCP 通过独立图像块返回，结构化字段中的图片字符串置空 |
 | `render_selection` | [将选中的构件画在一张图上](#多构件预览)。按 ID、批内引用或精确筛选传入 `targets`，支持 1 至 64 件，返回有序 `ids`、`view`、`size` 和 `png_base64` |
+| `render_assembly` | 指定一个 `target`，[预览整栋或单层](#预览整栋或单层)。返回同样的图片结构，`ids` 只列本次选中的组或叶件 |
 | `export_step` | 每批一个单实体，返回 AP214 文本、表示方式、面数和体积。文件以 mm 计量，最大 2 MiB。只交付几何，不携带材质库、图层、历史或 IFC 属性。MCP 不接受服务端文件路径 |
 
 ### 从组件创建嵌套组
@@ -424,7 +425,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 
 ### 多构件预览
 
-把[共享柱](../examples/model/shared-columns.json)保存为新文档，再用[预览配方](../examples/model/preview-selection.json)查出柱 A 所属的全部摆放。命令行的 `--output` 只创建新文件。输出 PNG 时最后一步须为 `render_selection` 或 `render`，支持将建模和预览放在同一份 `action: preview` 配方里。完整 JSON 仍写入标准输出。
+把[共享柱](../examples/model/shared-columns.json)保存为新文档，再用[预览配方](../examples/model/preview-selection.json)查出柱 A 所属的全部摆放。命令行的 `--output` 只创建新文件。输出 PNG 时最后一步须为 `render_selection`、`render_assembly` 或 `render`，支持将建模和预览放在同一份 `action: preview` 配方里。完整 JSON 仍写入标准输出。
 
 ```sh
 cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/preview-selection.json --open columns.fm --output columns.png
@@ -432,8 +433,29 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 
 - `targets` 复用 [`edit_objects` 的选择规则](#编辑一组构件)。显式列表按输入顺序，筛选按文档顺序且必须给出准确的 `expected`。支持批内刚建立的引用和即将提交的位置、旋转与镜像。若选择依据会变，提交时带上预览所依据的文档 `base`。
 - `view` 可取 `quad`（默认四视图）、`front`、`back`、`left`、`right`、`top`、`iso`。图像为正方形，边长 128 至 512 像素，默认 256。调用 Sculta 的 CPU 几何预览，保留相对位置，不反映视口材质或光照。只组装选中对象的临时投影，不焊接或改写原网格。
-- 显式读取可包含锁定对象。无面、含孤边、不支持的几何、引用重复和数量不符都会使整批失败。两种渲染共用每批一幅图及[分析预算](#精度和预算)。MCP 用独立 PNG 图像块，结构化结果中的图像字符串为空，桌面配方窗口直接显示图片。
+- 显式读取可包含锁定对象。无面、含孤边、不支持的几何、引用重复和数量不符都会使整批失败。三种渲染共用每批一幅图及[分析预算](#精度和预算)。MCP 用独立 PNG 图像块，结构化结果中的图像字符串为空，桌面配方窗口直接显示图片。
 - [跨入口测试](../tests/test_formo_model_preview.py)核对真实工作台文件、只读 WASM、预览不写入、图像字节和文件保护。
+
+### 预览整栋或单层
+
+[示例配方](../examples/model/preview-assembly.json)先汇总，再用相同的对象引用生成一张 512 像素的等轴测图。输出文件请用新路径。
+
+```sh
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/preview-assembly.json --open examples/model/assembly.fm --output building.png
+```
+
+要单独查看样例中的第二层，使用它相对楼栋的直接子件路径。
+
+```json
+{"version":1,"action":"query","steps":[
+  {"op":"render_assembly","target":{"root_id":"0100000000000001","path":["0200000000000002"]},"view":"top","size":256}
+]}
+```
+
+- `target` 接受顶层 ID、刚在本批创建的别名或已有的[子件地址](#按路径检查楼层和子件)。图片反映这一步之前的变换，包含容器自身网格与所有子件，包括隐藏和锁定的摆放。按深度优先顺序渲染，不焊接网格。颜色、照明和视口可见性仍由工作台负责。
+- 和[多构件预览](#多构件预览)共用七种视角、尺寸、图片额度及返回类型 `render_selection`。`ids` 只返回当前请求的一个对象 ID，避免把整棵树的引用逐个传回。使用成员地址时，保留输入中的完整路径供后续读取。
+- 每幅图不超过 8,192 件有几何的摆放。每种来源和朝向计入原分析额度，展开后再检查顶点数与面角数之和，最多 262,144。例如一个普通长方体有 8 个顶点和 24 个面角。超过额度、含自由孤边或不能可靠投影时，整批拒绝，不省略部分对象。可以分层查询。核对几何的场景仍使用 `measure`、`summarize_assembly` 等数值结果。
+- 在 [Rust 插件](formo-plugin-api.md#多插件会话)中，用 `formo.inspect.preview` 的 `assembly` 传同一个目标。见[工作台与插件回归](../tests/test_formo_model_assembly_preview.py)及[原生事务测试](../rust/formo_core/tests/assembly.rs)。当 `summarize_assembly` 后立即按同一目标请求 `render_assembly`，只遍历一次摆放。每步仍消耗完整额度，改动或换目标后重新读取。参见[五入口实测](../benchmarks/results/reuse/README.md#整栋与楼层的图片预览)。
 
 ### 随文档保存插件数据
 
@@ -680,6 +702,6 @@ formo run examples/model/mirror-columns.json --open columns-grid.fm --output col
 
 每批共享 8,192 个几何输入项。累加圆柱分段数、创建多边形的输入角点数、跨批成面或拉伸的原始角点数（同一线组只计一次）、已有构件首次改高时的底面顶点数和每个 `linework` 的点数与边数中的较大值。显式重复的闭合点也占输入额度。
 
-请求至多 1 MiB、256 步，全批累计最多新建 8,192 个对象（包括全部子件），`edit_objects` 与 `set_component_height` 合计另有 8,192 件次编辑额度，`summarize_objects` 与 `summarize_assembly` 共用另计的 8,192 件次汇总额度。单批最多定位 64 次分析对象，双对象和重复查询均计数，汇总时每步按几何定义和朝向的组合计数。局部投影按原型和朝向复用。同批新建或已验证编辑的规则长方体、矩形和圆柱，可按精确尺寸、分段和朝向复用只读投影。每次查询仍消耗相应的预算，顶点与面角累计工作量上限 131072。工作台只借用有关几何，常规投影限制为 8192 个点、8192 个三角形、单面合计最多 2048 个角。不支持的变换、子组、受管理的开洞或过大输入会明确拒绝。随意放宽限制或将复杂对象替换成包围盒会改变业务结果。
+请求至多 1 MiB、256 步，全批累计最多新建 8,192 个对象（包括全部子件），`edit_objects` 与 `set_component_height` 合计另有 8,192 件次编辑额度，`summarize_objects` 与 `summarize_assembly` 共用另计的 8,192 件次汇总额度。单批最多定位 64 次分析对象，双对象和重复查询均计数，汇总与整组预览时每步按几何定义和朝向的组合计数。局部投影按原型和朝向复用。同批新建或已验证编辑的规则长方体、矩形和圆柱，可按精确尺寸、分段和朝向复用只读投影。每次查询仍消耗相应的预算，顶点与面角累计工作量上限 131072。工作台只借用有关几何，常规投影限制为 8192 个点、8192 个三角形、单面合计最多 2048 个角。不支持的变换、超出层级上限的子组、受管理的开洞或过大输入会明确拒绝。随意放宽限制或将复杂对象替换成包围盒会改变业务结果。
 
 [原生校验与事务测试](../rust/formo_core/tests/model.rs) · [跨入口和文件往返测试](../tests/test_formo_model_api.py) · [完整成本对照](../benchmarks/reuse/agent.py)

@@ -843,3 +843,9 @@ python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only mixed_file
 用 `60fb01e1`（initial）、`8c2424bd`（schema）、`474af16e`（owned）分别编译 release 的 `formo`。末轮 registry 在隔离的 owned 源码上应用[候选补丁](../results/reuse/discovery-1/registry.patch)。固定同一组 `49034664` 的 wall、inspector、levels 三个 release WASM 文件，四个版本依次运行。设置 `FORMO_CLI`、`FORMO_WALL_WASM`、`FORMO_INSPECTOR_WASM`、`FORMO_LEVELS_WASM`、`FORMO_AUDIT_RUNS=9` 及 `RAYON_NUM_THREADS=1`。运行 `python -B benchmarks/reuse/discovery.py`，标准输出存为 `discovery-1/<版本>.jsonl`。用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only discovery optimization` 复核。
 
 裸会话和三个插件的会话分别测完整目录和精简模式。在已有的本地 MCP 进程中逐组预热一次，计时从发送第一条预编码 JSON-RPC 开始，到解析完最后一条回复结束。主指标 `plugins.compact.intent` 依次请求精简目录、`summarize_assembly` 和 `formo.inspect.totals` 的定义，在同一计时区间完成三次往返。裸会话只有前两项。请求、回复字节均包括换行与 JSON-RPC 外层，计时外逐项对照 CLI 完整目录、递归引用、动作、插件权限、文字块、版本及内容摘要。未计入进程启动、插件初始化或推理。
+
+## 整栋与楼层的图片预览
+
+以 `4ceb7dcd`（views）和 `0b379662`（pair）各自的 release 内核、CLI 和插件复测。沿用[层级查询](#按层读取嵌套摆放)的环境和相同的 50 层文件，固定 `FORMO_HIERARCHY_FILE`、`FORMO_AUDIT_RUNS=9` 与 `RAYON_NUM_THREADS=1`。运行 `python -B benchmarks/reuse/assembly_preview.py`，保存为 `assembly-preview-1/<版本>.jsonl`。计数单独运行后者提交内的同一脚本，添加 `--check-walk`，保存为 `walk-<版本>.jsonl`。用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only assembly_preview optimization` 核验文件摘要、遍历次数和 48 组计时。
+
+主场景 `live.pair` 在工作台对整栋连续调用 `summarize_assembly`、`render_assembly`，同批返回汇总和 256 像素的等轴测 PNG。对照单独预览整栋和最后一层，另有改名后重复请求两张图片的失败批次。每项预热一次。计时包含请求发出至完整回复，含 CPU 渲染与编码。计时外校验输入文件、逐点世界坐标、件数、图像解码、像素差异、PNG 摘要、事件和失败后的原名。两种 MCP 的插件另行计时。

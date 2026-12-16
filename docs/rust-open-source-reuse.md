@@ -61,6 +61,8 @@
 
 [子件定位与检查](formo-api.md#按路径检查楼层和子件)沿用 [层级解析](../rust/formo_core/src/model/hierarchy.rs)、[共享定义交接与只读寻址](../rust/formo_core/src/model/batch/member.rs)及现有 Sculta 分析、原边、捕捉和受控 STEP 写出。解析只返回当前节点与世界变换。顶层实例分离后重新确定共享来源，子件不进入写索引。沿用 `schemars` 的模式值生成 WASM 清单，避免同一份参数模式再序列化。见[原始对照与成本](../benchmarks/results/reuse/README.md#按路径检查楼层和子件)。
 
+[按楼层或整栋预览](formo-api.md#预览整栋或单层)直接复用 Sculta 的 `PolyMesh::append_mesh` 与 `render_view_png_bytes`。由 [formo_core](../rust/formo_core/src/model/analysis.rs) 计算各来源的精确朝向和偏移，按需组装有额度限制的临时几何。显式选件与整栋共用一套投影、相机和图片返回值。避免持有第二份场景。核对[七个视角](../tests/test_formo_model_assembly_preview.py)和[实际开销](../benchmarks/results/reuse/README.md#整栋与楼层的图片预览)。
+
 [整栋与楼层汇总](formo-api.md#汇总整栋或单层)沿用 [整组量测遍历](../rust/formo_core/src/model/hierarchy.rs)、[按来源与朝向分析](../rust/formo_core/src/model/analysis.rs)和[工程量归并](../rust/formo_core/src/model/batch/summary.rs)。每件沿用当前世界坐标，不把几何复制成一个新网格。相同来源和朝向只算一次拓扑，逐件用一个字节记录加法顺序。容器自身的网格独立计入。已有的工作台 BIM 分项、涂装和 CSV 继续由完整报告提供。[性能与对照](../benchmarks/results/reuse/README.md#汇总整栋或单层)。
 
 [嵌套变换和空间选择](formo-api.md#量测和移动整栋)共用 [`geometry::placed` 与计数归并](../rust/formo_core/src/model/geometry.rs)，按层合成摆放。对照工作台 [`placement_points`](../core/group.py) 的逐点极值，逐个验证隐藏或锁定的子件。轴置换与镜像可用局部范围直接得出极值，无须构造合并网格。非轴向的摆放仍按原精度拒绝，未加入第二套几何库。[工作台整栋移动与旋转](../benchmarks/results/reuse/README.md#工作台移动与旋转整栋)也通过 `edit_objects` 更新顶层矩阵，省去图层命令前后的两次全树扫描。
