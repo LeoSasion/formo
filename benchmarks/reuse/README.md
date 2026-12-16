@@ -763,3 +763,9 @@ python -B "$env:LAB/units/takeoffrows_direct.py"
 在 Windows 上依次切换到 `18318cef`（staged）和 `65e52863`（members）的工作台，均使用前一版本的 release CLI、扩展和插件，Rust 源码相同。设置 `FORMO_CLI`、`FORMO_WALL_WASM`、`RAYON_NUM_THREADS=1`、`QT_QPA_PLATFORM=offscreen`、`FORMO_AUDIT_RUNS=9`，将扩展与对应项目根放入 `PYTHONPATH`。执行本版 `python -B benchmarks/reuse/definition.py`，输出写入 `definition-1/<版本>.jsonl`。用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only definitions optimization` 复核。
 
 先建单墙、64 份双天井楼板或同一份 768 段圆柱的 5,001 个摆放。通过末件的 ID 将整份定义沿局部 +Z 改至 3.5 m。主场景为 `live.columns` 的单次提交及完整回包，每组预热 1 次后测 9 次。两个 MCP 入口另测 `formo.example.set_component_height`。每次计时外核对所有更新 ID、逐件汇总、两端的世界范围、末件属性、撤销、重做及再次撤销。失败对照在改完 64 块板后提供错误件数，要求整个批次不发布结果。另见[分离、权限、文件及提交失败测试](../../tests/test_formo_model_component_height.py)。
+
+## 对象的隐藏和锁定
+
+按顺序构建 `7a4630ec`（flags）、`47ab290d`（delta）、`e83b153e`（fields）和 `e36a991e`（borrow）。设置对应 release 的 `FORMO_CLI`、`FORMO_WALL_WASM`、`PYTHONPATH`（扩展与项目根），以及 `RAYON_NUM_THREADS=1`、`QT_QPA_PLATFORM=offscreen`、`FORMO_AUDIT_RUNS=9`。在 Windows 下将本版 `python -B benchmarks/reuse/object_state.py` 的输出保存到 `object-state-1/<版本>.jsonl`。用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only object_flags optimization` 核对。
+
+先建[柱网](../../examples/model/column-grid.json)，沿用首件和 5,000 个共享摆放，分别隐藏一件、按 ID 锁定 128 件、按位置隐藏一层 500 件、按东区锁定 5,000 件、按自身标记解锁 5,000 件，并在第二个目标受保护时触发拒绝。主场景为工作台直连 `live.lock`。每组预热一次，取九次完整应用与回包中的最快有效样本。每次计时外检查预览、事件全部 ID、首中末件与原件的状态、筛选总数及撤销。另验重做及再次撤销。两个 MCP 入口用 `formo.example.object_state` 重复五个成功场景。见[文件与整批提交测试](../../tests/test_formo_model_object_state.py)。

@@ -179,6 +179,15 @@ $ids = @($slab.events[0].changes.created[0])
 
 需要拆分单件再改高时，将 `make_unique` 和 `set_component_height` 放入同一个 `formo_model` 批次。参见[三根柱配方](../examples/model/component-height.json)。
 
+### 显示或锁定摆放
+
+`formo.example.object_state` 在工作台、CLI 和 MCP 注册。插件请求 `model_read` 与 `model_write`，生成一条 [`edit_objects` 命令](formo-api.md#隐藏与锁定单个摆放)。`operation` 可选 `hide`、`show`、`lock`、`unlock`。沿用显式 ID 列表或带计数的筛选，范围坐标用毫米。用上例的插件和[示例文件](formo-api.md#隐藏与锁定单个摆放)预览解锁第三件。
+
+```powershell
+'{"action":"preview","arguments":{"operation":"unlock","targets":{"filter":{"locked":true},"expected":1}}}' |
+    & $cli run --open review.fm --plugin $guest --command formo.example.object_state
+```
+
 ### 保存楼层表和楼板
 
 [楼层插件](../rust/plugins/levels/src/lib.rs)的 `formo.levels.place` 在一个事务里按绝对标高摆放同一个组件，并保存本次楼层表。需要 1 至 128 个按标高严格递增的楼层。`anchor_mm` 省略时为 [0, 0]。重复执行会新增摆放并替换上一次楼层表。以下 PowerShell 示例使用仓库根目录和前面的 `$cli`，请使用空闲的输出文件名。

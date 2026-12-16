@@ -212,7 +212,7 @@ formo mcp --open wall.fm --allow-save --output copy.fm
 | `set_height` | 按局部 +Z [调整已有独立构件的绝对高度](#改变已有构件的高度)，保留底面、对象 ID 和孔边 |
 | `make_component` | 把本批新建或[已有的独立组](#将现有楼板重复摆放到其他楼层)转为组件，保留 ID、材质和位置。拉伸须在这一步前完成 |
 | `instance` | 引用已有的可编辑组件 `target`，按绝对 `origin` 新建共享相同几何的实例。可给 `name` 和批内别名 `as`。继承所选摆放的朝向，外层材质初始为空，使用当前活动层 |
-| `edit_objects` | [按引用或条件编辑一组构件](#编辑一组构件)。支持平移、直角转动、镜像、改层、赋材质和逐件改名。所有步骤共享事务 |
+| `edit_objects` | [按引用或条件编辑一组构件](#编辑一组构件)。支持平移、直角转动、镜像、改层、赋材质、逐件改名和[隐藏与锁定](#隐藏与锁定单个摆放)。所有步骤共享事务 |
 | `place_instances` | 在一个步骤内按 `origins` 或 `grid` [摆放多件共享实例](#在一次事务中摆放阵列)。可为两端指定批内引用，按提交事件返回有序 ID |
 | `make_unique` | 将可编辑的共享摆放 `target` 转为一个独立组件定义。保留对象 ID、名字、图层、外层材质与摆放。不会把组件拆成普通组 |
 | `translate`、`rename` | 分别指定 `delta` 或 `name`。平移限可编辑且支持当前变换的叶级对象。保留共享原型和其他实例。锁定状态和当前新建图层由宿主判定 |
@@ -229,7 +229,7 @@ formo mcp --open wall.fm --allow-save --output copy.fm
 | `inspect_resource_bundle`、`import_resource_bundle`、`export_resource_bundle` | 检查和交换[带依赖的 `.iglib` 文件](#插件资源库与资源包)，配方接收与返回字节 |
 | `get_document_data`、`set_document_data` | [随文档保存插件数据](#随文档保存插件数据)，按 `plugin` 名读取或整项替换 `value`。与建模步骤共用预览、权限和历史 |
 | `changes_since` | [按已处理的版本获取后续事件](#按版本读取已提交的变更)。仅在持续会话中使用，分页、失败和过期规则见上文 |
-| `find_objects` | [按条件查找](../examples/model/check-wall.json)。`filter` 至少一个精确条件，`name`、`layer`、`material`、`editable`、`instances_of`、[`origin`](#按世界坐标查找构件)、[`bounds`](#按世界包围盒选择) 中指定的条件须同时满足。共享分页预算，每批扫描上限 65,536 条顶层对象记录。指定 `as` 要求 `offset` 为 0，所有页面中恰好一项匹配。绑定时无匹配返回 `not_found`，匹配多件返回 `ambiguous` 并整批回滚。去掉 `as` 可分页取得候选 ID |
+| `find_objects` | [按条件查找](../examples/model/check-wall.json)。`filter` 至少一个精确条件，`name`、`layer`、`material`、`editable`、`hidden`、`locked`、`instances_of`、[`origin`](#按世界坐标查找构件)、[`bounds`](#按世界包围盒选择) 中指定的条件须同时满足。共享分页预算，每批扫描上限 65,536 条顶层对象记录。指定 `as` 要求 `offset` 为 0，所有页面中恰好一项匹配。绑定时无匹配返回 `not_found`，匹配多件返回 `ambiguous` 并整批回滚。去掉 `as` 可分页取得候选 ID |
 | `list_edges` | [按原始顺序读取边](#按页读取边)，返回有向端点、弦长、相邻面数和显示标记，支持无面或非流形的叶组 |
 | `measure`、`inspect` | 量测返回顶点、边、面数量及世界坐标包围盒。检查返回边界、孤边、非流形、退化、壳数量、绕向和面积。单一闭合正向实体才给体积。允许报告开放几何，不自动修补 |
 | `summarize_objects` | [汇总选中构件](#汇总选中构件)。返回件数、几何来源数、点边面数量、世界包围盒、表面积和可用体积 |
@@ -470,9 +470,27 @@ formo run examples/model/raise-columns.json --open columns-grid.fm --output colu
 
 - `targets` 可以是非空的 ID 或批内引用列表，例如 `[{"id":"已保存的ID"},{"ref":"本批别名"}]`。按输入顺序执行。不同引用指向同一件会报 `duplicate_target`。
 - 也可用 `{"filter":{"layer":"三层"},"expected":500}`。沿用 `find_objects` 的全部条件、文档顺序与扫描上限。匹配的是当前批内状态的完整集合，不使用分页参数。命中件数与预期不符时返回 `count_mismatch`。名称、材质或图层可能变化，需精确指定个体时使用稳定 ID。
-- `edit` 为一种已有编辑，支持 `{"op":"translate","delta":[0,0,250]}`、`{"op":"rotate_z","degrees":90,"pivot":[0,0]}`、`{"op":"rotate","axis":"x","degrees":90}`、`{"op":"mirror","axis":"x","at":1000}`、`{"op":"assign_layer","layer":"三层"}`、`{"op":"paint","material":"灰色"}` 或 `{"op":"rename","names":["A","B"]}`。改名时按目标顺序逐个提供，其他操作给所有目标同一个参数。旋转省略 `pivot` 时各自绕自身原点转动。
+- `edit` 为一种已有编辑，支持 `{"op":"translate","delta":[0,0,250]}`、`{"op":"rotate_z","degrees":90,"pivot":[0,0]}`、`{"op":"rotate","axis":"x","degrees":90}`、`{"op":"mirror","axis":"x","at":1000}`、`{"op":"assign_layer","layer":"三层"}`、`{"op":"paint","material":"灰色"}`、`{"op":"set_hidden","hidden":true}`、`{"op":"set_locked","locked":true}` 或 `{"op":"rename","names":["A","B"]}`。改名时按目标顺序逐个提供，其他操作给所有目标同一个参数。旋转省略 `pivot` 时各自绕自身原点转动。
 - 每笔配方的 `edit_objects` 和 `set_component_height` 合计最多编辑 8,192 件次。同一对象在不同步骤各计一次。任一步失败会取消整笔事务。对象级错误提供从 0 起算的 `error.step` 和 `error.item`。权限、总量或整组条件错误可能没有行号。
 - 每步返回 `kind` 为 `edited` 的摘要，含 `count`、`first_id` 和 `last_id`。事件按整笔事务对 ID 去重。同批新增再编辑的 ID 只列入 `created`，原有对象按首次编辑顺序列在 `updated`。变更清单也可由其他入口通过 `changes_since` 读取。
+
+### 隐藏与锁定单个摆放
+
+[三件共用一份几何](../examples/model/object-state.json)的例子中，原件可编辑，第二件隐藏，第三件锁定。末尾三步分别查到第二件、第三件和原件。
+
+```sh
+formo run examples/model/object-state.json --output review.fm
+```
+
+用下面的步骤显示“审核”层内唯一隐藏的对象。提交时应指定原始版本，数量改变时整批拒绝。
+
+```json
+{"op":"edit_objects","targets":{"filter":{"layer":"审核","hidden":true},"expected":1},"edit":{"op":"set_hidden","hidden":false}}
+```
+
+- 查询结果里的 `hidden` 和 `locked` 只表示对象自身状态，省略时为 `false`。按这两个字段筛选能找到需要显示或解锁的摆放。判断能否移动或改高时请查 `editable`，它还考虑所属层和所有者。
+- 两项编辑都需要模型写入权限。设为 `true` 要求对象当前可编辑，工作台会把刚隐藏或锁定的件移出选择。解除已有标记时，另一项标记和图层保护仍有效。下一步若修改受保护的对象，整批回滚。
+- 状态随每个摆放写入 FM，不复制组件定义。见[文件、选择与撤销重做验证](../tests/test_formo_model_object_state.py)和[插件用法](formo-plugin-api.md#显示或锁定摆放)。
 
 ### 工作台对象菜单
 

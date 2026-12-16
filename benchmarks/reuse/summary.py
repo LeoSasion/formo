@@ -768,6 +768,16 @@ def definitions(folder, dest):
     print("Complete definition changes, rollback, history and guest results verified")
 
 
+OBJECT_FLAGS_VERSIONS = ("flags", "delta", "fields", "borrow")
+
+
+def object_flags(folder, dest):
+    check_edits(folder / "object-state-1", dest / "object-state.tsv", OBJECT_FLAGS_VERSIONS,
+                {"single": 1, "explicit": 128, "floor": 500, "lock": 5000, "unlock": 5000, "abort": 0},
+                ("single", "explicit", "floor", "lock", "unlock"), "count")
+    print("Object flags, filtered scope, history and guest checks verified")
+
+
 DATA_VERSIONS = ("json", "owned", "snapshot")
 
 
@@ -1035,6 +1045,9 @@ def optimization(folder, dest):
             "takeoff-ordered": "accepted_stop",
             "totals-pages": "accepted_stop",
             "definitions-members": "accepted_stop",
+            "object-flags-delta": "accepted",
+            "object-flags-fields": "accepted",
+            "object-flags-borrow": "accepted_stop",
             "records-owned": "accepted",
             "records-snapshot": "accepted_stop",
             "menu-layer-resources": "accepted",
@@ -1235,6 +1248,7 @@ def optimization(folder, dest):
         ("takeoff-1", "takeoff-", TAKEOFF_VERSIONS, "live.columns"),
         ("totals-1", "totals-", TOTALS_VERSIONS, "live.columns"),
         ("definition-1", "definitions-", DEFINITIONS_VERSIONS, "live.columns"),
+        ("object-state-1", "object-flags-", OBJECT_FLAGS_VERSIONS, "live.lock"),
         ("document-data-1", "records-", DATA_VERSIONS, "live.large"),
     ]:
         if not (path := folder / sub).exists():
@@ -1265,12 +1279,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "native_save", "heights", "snaps", "takeoff", "totals", "definitions", "contours"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "native_save", "heights", "snaps", "takeoff", "totals", "definitions", "object_flags", "contours"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, native_save, heights, snaps, takeoff, totals, definitions, contours):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, native_save, heights, snaps, takeoff, totals, definitions, object_flags, contours):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)
