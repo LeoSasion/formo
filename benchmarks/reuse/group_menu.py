@@ -17,7 +17,10 @@ def run(doc, scenario, operation, version, events):
     targets = list(reversed(groups[1:]))
     ids = [g.uid for g in targets]
     painting = operation == "paint"
-    if painting:
+    moving = operation == "move"
+    if moving:
+        request = {"op": "move", "ids": [*ids, ids[0]], "delta": [4, -1, .25]}
+    elif painting:
         from core.materials import Material
 
         mat = Material("Dark red", (.7, .3, .1), opacity=.8)
@@ -37,9 +40,14 @@ def run(doc, scenario, operation, version, events):
     for i, uid in enumerate(ids):
         if operation == "layer":
             expected[uid] = original[uid][0], "Plan"
-        elif not painting:
+        elif not (painting or moving):
             expected[uid] = ("楼面" if operation == "one" else f"板 {i}"), original[uid][1]
     references = [(g, g.uid, g.mesh, g.xform, g.material, g.mesh.faces[0]) for g in groups]
+    if moving:
+        transform = QMatrix4x4()
+        transform.translate(*request["delta"])
+        original_poses = [g.xform.data() for g in groups]
+        placed = [original_poses[0], *((transform * g.xform).data() for g in groups[1:])]
     loose = scene.mesh.edges[:]
     initial = doc.history.state
 
@@ -50,7 +58,10 @@ def run(doc, scenario, operation, version, events):
 
     def check(applied):
         assert doc.scene.groups == groups
-        if painting:
+        if moving:
+            assert scene.selection == set(targets)
+            assert [g.xform.data() for g in groups] == (placed if applied else original_poses)
+        elif painting:
             assert scene.selection == set(targets)
             if applied:
                 assert len({id(g.material) for g in targets}) == len(targets)
@@ -59,7 +70,7 @@ def run(doc, scenario, operation, version, events):
         else:
             assert scene.selection == {groups[0]}
         assert scene.mesh.edges == loose and all(edge.layer is None for edge in loose)
-        assert all(g.uid == uid and g.mesh is mesh and g.xform is pose
+        assert all(g.uid == uid and g.mesh is mesh and (moving or g.xform is pose)
                    and ((painting and applied) or g.material is material)
                    and mesh.faces == [face] for g, uid, mesh, pose, material, face in references)
         assert {g.uid: (g.name, g.layer) for g in groups} == (expected if applied else original)
@@ -93,7 +104,7 @@ def run(doc, scenario, operation, version, events):
 
     def prepare():
         nonlocal start
-        if painting:
+        if painting or moving:
             scene.select([groups[0]])
         start = doc.revision
         return request
@@ -124,7 +135,8 @@ def bench(args, scenario, edges, count):
             scene.groups.append(group)
         doc.snapshot("check")
         scene.select([source])
-        for op in ("paint",) if args.paint else ("layer", "one", "many"):
+        actions = ("move",) if args.move else ("paint",) if args.paint else ("layer", "one", "many")
+        for op in actions:
             run(doc, scenario, op, args.version, args.events)
     finally:
         doc.close()
@@ -134,7 +146,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("version")
     parser.add_argument("--events", action="store_true")
-    parser.add_argument("--paint", action="store_true")
+    choose = parser.add_mutually_exclusive_group()
+    choose.add_argument("--paint", action="store_true")
+    choose.add_argument("--move", action="store_true")
     options = parser.parse_args()
     for spec in [("mixed", 5000, 32), ("array", 0, 1000), ("small", 0, 2)]:
         bench(options, *spec)
