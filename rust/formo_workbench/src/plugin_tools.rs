@@ -4,7 +4,7 @@
 use super::{model_reply, plugins};
 use crate::{
     app::{Tool, Workbench},
-    viewport::ViewportResponse,
+    viewport::{ToolProjection, ViewportResponse},
 };
 use eframe::egui::{self, Context, Key};
 use formo_api::{Failure, Request, Target};
@@ -22,6 +22,8 @@ struct Launch {
     base: String,
     #[serde(default = "empty_options")]
     options: Value,
+    #[serde(default)]
+    providers: Vec<formo_plugin_host::ProviderBinding>,
 }
 
 fn empty_options() -> Value {
@@ -38,10 +40,12 @@ pub(super) struct Interaction {
     name: String,
     writable: Option<bool>,
     context: ToolContext,
-    events: SyncSender<ToolEvent>,
+    providers: Vec<String>,
+    events: SyncSender<(ToolEvent, Option<ToolProjection>)>,
     replies: Receiver<Result<Frame, Failure>>,
     feedback: Feedback,
     previous: Option<Pointer>,
+    previous_projection: Option<ToolProjection>,
 }
 
 impl Interaction {
@@ -52,7 +56,14 @@ impl Interaction {
                 "The displayed model changed. Activate this tool again.",
             ));
         }
-        let (events, inbox) = mpsc::sync_channel(32);
+        if launch.providers.len() > formo_plugin_host::MAX_PROVIDERS {
+            return Err(Failure::new(
+                "limit",
+                "Activate at most four pointer providers.",
+            ));
+        }
+        let providers = launch.providers.iter().map(|b| b.name.clone()).collect();
+        let (events, inbox) = mpsc::sync_channel::<(ToolEvent, Option<ToolProjection>)>(32);
         let (outbox, replies) = mpsc::sync_channel(32);
         let name = launch.tool.clone();
         let ctx = ctx.clone();
@@ -65,15 +76,24 @@ impl Interaction {
             };
             let run = || -> Result<(), Failure> {
                 let (registry, writable) = plugins::registry()?;
-                let mut tool = registry.activate_tool(
+                let mut tool = registry.activate_tool_with_providers(
                     &launch.tool,
                     origin.clone(),
                     launch.options,
                     writable,
+                    launch.providers,
                 )?;
                 while send(Ok(Frame::Preview(tool.feedback().clone(), writable))) {
-                    let Ok(event) = inbox.recv() else { break };
-                    match tool.event(&origin, event, plugins::registry()?.1)? {
+                    let Ok((event, projection)) = inbox.recv() else {
+                        break;
+                    };
+                    let current = plugins::registry()?.1;
+                    let step = match projection {
+                        Some(frame) => tool
+                            .event_projected(&origin, event, current, |point| frame.project(point)),
+                        None => tool.event(&origin, event, current),
+                    }?;
+                    match step {
                         ToolStep::Preview => {}
                         ToolStep::Cancelled => {
                             send(Ok(Frame::Cancelled));
@@ -93,6 +113,8 @@ impl Interaction {
         });
         Ok(Self {
             name,
+            providers,
+            previous_projection: None,
             writable: None,
             context,
             events,
@@ -108,21 +130,30 @@ impl Interaction {
             && self.context.path == path
             && self
                 .writable
-                .is_none_or(|write| plugins::available(&self.name, write))
+                .is_none_or(|write| plugins::available(&self.name, write, &self.providers))
     }
 
     fn input(&mut self, event: ToolEvent) -> bool {
+        self.input_at(event, None)
+    }
+
+    fn input_at(&mut self, event: ToolEvent, projection: Option<ToolProjection>) -> bool {
+        let projection = projection.filter(|_| !self.providers.is_empty());
         // A stationary pointer must not start an endless repaint/guest loop.
         if let ToolEvent::Pointer { phase, sample } = &event {
-            if *phase == PointerPhase::Move && self.previous.as_ref() == Some(sample) {
+            if *phase == PointerPhase::Move
+                && self.previous.as_ref() == Some(sample)
+                && self.previous_projection == projection
+            {
                 return true;
             }
             self.previous = Some(*sample.clone());
+            self.previous_projection = projection;
         }
         // A completed worker may close its input before the UI receives the
         // result. A trailing key-up must not discard the pending submission.
         !matches!(
-            self.events.try_send(event),
+            self.events.try_send((event, projection)),
             Err(mpsc::TrySendError::Full(_))
         )
     }
@@ -291,7 +322,7 @@ impl Workbench {
 
     pub(in crate::app) fn end_plugin_tool(&mut self) {
         if let Some(tool) = self.python_console.tool.take() {
-            let _ = tool.events.try_send(ToolEvent::Deactivate);
+            let _ = tool.events.try_send((ToolEvent::Deactivate, None));
         }
     }
 
@@ -316,7 +347,7 @@ impl Workbench {
         let ending = matches!(event, ToolEvent::Cancel);
         if let Some(tool) = self.python_console.tool.as_mut() {
             if ending {
-                let _ = tool.events.try_send(ToolEvent::Cancel);
+                let _ = tool.events.try_send((ToolEvent::Cancel, None));
                 self.set_tool(Tool::Select);
             } else if !tool.input(event) {
                 self.set_tool(Tool::Select);
@@ -386,7 +417,10 @@ impl Workbench {
             return;
         };
         let mut ok = true;
-        pointer_events(ctx, response, path, |event| ok &= tool.input(event));
+        let projection = response.plugin_projection;
+        pointer_events(ctx, response, path, |event| {
+            ok &= tool.input_at(event, projection)
+        });
         if !ok {
             self.set_tool(Tool::Select);
             self.error = Some("Tool input queue is full. Activate the tool again.".into());
@@ -407,6 +441,7 @@ impl Workbench {
             return;
         }
         let name = tool.name.clone();
+        let providers = std::mem::take(&mut tool.providers);
         self.set_tool(Tool::Select);
         let request = match outcome {
             Ok(Some(req)) => req,
@@ -422,7 +457,7 @@ impl Workbench {
         let Ok(body) = serde_json::to_value(request) else {
             return;
         };
-        let _access = match plugins::permit(&name, true) {
+        let _access = match plugins::permit_tool(&name, true, &providers) {
             Ok(access) => access,
             Err(error) => {
                 self.error = Some(error.message);
@@ -465,7 +500,17 @@ mod tests {
         raw: Vec<Event>,
         feedback: &Feedback,
     ) -> Vec<ToolEvent> {
+        frame_projected(view, ctx, raw, feedback).0
+    }
+
+    fn frame_projected(
+        view: &mut Viewport,
+        ctx: &Context,
+        raw: Vec<Event>,
+        feedback: &Feedback,
+    ) -> (Vec<ToolEvent>, Option<ToolProjection>) {
         let mut sent = Vec::new();
+        let mut projection = None;
         let _ = ctx.run(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(960., 640.))),
@@ -485,11 +530,12 @@ mod tests {
                             true,
                             response.plugin_pointer.as_mut(),
                         );
+                        projection = response.plugin_projection;
                         pointer_events(ctx, response, &[], |event| sent.push(event));
                     });
             },
         );
-        sent
+        (sent, projection)
     }
 
     fn input(ctx: &Context) -> (Viewport, Vec<ToolEvent>) {
@@ -575,6 +621,8 @@ mod tests {
         drop(inbox);
         let mut tool = Interaction {
             name: "formo.tools.wall".into(),
+            providers: vec![],
+            previous_projection: None,
             writable: None,
             context: ToolContext {
                 document_id: "a".into(),
@@ -633,6 +681,8 @@ mod tests {
                 let (events, _) = mpsc::sync_channel(1);
                 let mut tool = Interaction {
                     name: "formo.tools.wall".into(),
+                    providers: vec![],
+                    previous_projection: None,
                     writable: Some(true),
                     context: ToolContext {
                         document_id: "a".into(),
@@ -652,6 +702,118 @@ mod tests {
                 assert!(matches!(tool.poll(ctx),Err(err) if err.code=="tool_cancelled"));
             });
         }
+    }
+
+    #[test]
+    #[ignore = "requires a bound workbench, wall and independent survey plugins"]
+    fn live_desktop_grid() {
+        let (base, call) = plugins::live_tests::desktop_session();
+        let list = call(json!({"plugin":"list"}), &base);
+        assert_eq!(list["providers"][0]["name"], "formo.survey.grid");
+        assert_eq!(list["tools"].as_array().unwrap().len(), 1);
+        let read = json!({"version":1,"action":"query","steps":[{"op":"list"}]});
+        let empty = call(read.clone(), &base);
+        let ctx = Context::default();
+        let doc = empty["document_id"].as_str().unwrap();
+        let launch = |revision: &str| {
+            let context = ToolContext {
+                document_id: doc.into(),
+                revision: revision.into(),
+                path: vec![],
+            };
+            let body = super::super::model_input(
+                r#"{"tool":"formo.tools.wall","options":{"name":"绘制墙体"},"providers":[{"name":"formo.survey.grid","features":["pick","snap"],"options":{"spacing_mm":500}}]}"#,
+                Some(revision),
+            ).unwrap();
+            Interaction::start(&ctx, context, serde_json::from_value(body).unwrap()).unwrap()
+        };
+        let next = |tool: &mut Interaction| {
+            tool.replies
+                .recv_timeout(Duration::from_secs(15))
+                .unwrap()
+                .unwrap()
+        };
+        let preview = |tool: &mut Interaction| {
+            let Frame::Preview(feedback, writable) = next(tool) else {
+                panic!("expected preview")
+            };
+            tool.feedback = feedback;
+            tool.writable = Some(writable);
+        };
+        let draw = |tool: &mut Interaction| {
+            let (mut view, _) = input(&ctx);
+            preview(tool);
+            let pos = view.tool_pixel([0.; 3]);
+            let click = |pressed| Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for raw in [vec![click(true)], vec![click(false)]] {
+                let (events, projection) = frame_projected(&mut view, &ctx, raw, &tool.feedback);
+                assert!(projection.is_some());
+                for event in events {
+                    assert!(tool.input_at(event, projection));
+                    preview(tool);
+                }
+            }
+            assert!(tool.feedback.prompt.contains("formo.survey.grid / 0,0"));
+            let pixel = view.tool_pixel([0.5, 0.5, 0.]) + egui::vec2(2., -1.);
+            let (events, projection) = frame_projected(
+                &mut view,
+                &ctx,
+                vec![Event::PointerMoved(pixel)],
+                &tool.feedback,
+            );
+            assert!(projection.is_some() && !events.is_empty());
+            for event in events {
+                let ToolEvent::Pointer { sample, .. } = &event else {
+                    panic!()
+                };
+                assert_ne!(sample.point.as_ref().unwrap().world, [0.5, 0.5, 0.]);
+                assert!(tool.input_at(event, projection));
+                preview(tool);
+            }
+            assert!(
+                tool.feedback.prompt.contains("formo.survey.grid / 1,1"),
+                "{}",
+                tool.feedback.prompt
+            );
+            assert_eq!(tool.feedback.segments[0], [[0.; 3], [0.5, 0.5, 0.]]);
+            assert!(tool.input(ToolEvent::Confirm));
+            let Frame::Submit(req) = next(tool) else {
+                panic!()
+            };
+            req
+        };
+        let mut current = launch(&base);
+        let req = draw(&mut current);
+        assert_eq!(call(read.clone(), &base), empty);
+        assert!(plugins::permit_tool(&current.name, true, &current.providers).is_ok());
+        let made = call(serde_json::to_value(req).unwrap(), &base);
+        assert_eq!(made["events"].as_array().unwrap().len(), 1);
+        let undo = call(
+            json!({"version":1,"action":"undo"}),
+            made["revision"].as_str().unwrap(),
+        );
+        let rev = undo["revision"].as_str().unwrap();
+        assert_eq!(call(read.clone(), rev)["results"], empty["results"]);
+        let redo = call(json!({"version":1,"action":"redo"}), rev);
+        assert_eq!(redo["events"][0]["changes"], made["events"][0]["changes"]);
+        let revision = redo["revision"].as_str().unwrap();
+        let before = call(read.clone(), revision);
+        let mut pending = launch(revision);
+        let _queued = draw(&mut pending);
+        assert!(pending.matches(Some(doc), Some(revision), &[]));
+        let unloaded = call(json!({"plugin":"unload","id":"formo.survey"}), revision);
+        assert_eq!(unloaded["unloaded"], "formo.survey");
+        assert!(!pending.matches(Some(doc), Some(revision), &[]));
+        assert!(
+            matches!(plugins::permit_tool(&pending.name,true,&pending.providers),Err(e) if e.code=="plugin_unloaded")
+        );
+        assert!(plugins::permit(&pending.name, true).is_ok());
+        assert_eq!(call(read, revision), before);
     }
 
     #[test]
@@ -750,6 +912,7 @@ mod tests {
             fresh,
             Launch {
                 tool: "formo.tools.wall".into(),
+                providers: vec![],
                 base: last.to_owned(),
                 options: json!({}),
             },

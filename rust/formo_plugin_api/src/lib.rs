@@ -3,6 +3,7 @@
 //! A plugin cannot choose the action, revision, document, file or host grant.
 mod extension;
 mod mesh_packet;
+pub mod provider;
 pub mod tool;
 pub use extension::{Context, Extension, ExtensionResult, Next, Snapshot};
 pub use formo_api::{
@@ -80,6 +81,8 @@ pub struct Manifest {
     pub model_version: u32,
     pub id: String,
     pub commands: Vec<CommandSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub providers: Vec<provider::ProviderSpec>,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -133,6 +136,11 @@ pub enum Call {
         context: tool::ToolContext,
         input: tool::ToolInput,
     },
+    Provider {
+        name: String,
+        context: tool::ToolContext,
+        input: provider::ProviderInput,
+    },
     Resume {
         command: String,
         context: Context,
@@ -147,6 +155,7 @@ pub enum Response {
     Manifest { manifest: Manifest },
     Recipe { recipe: Recipe },
     Tool { output: tool::ToolOutput },
+    Provider { output: provider::ProviderOutput },
     Read { recipe: Recipe, state: Value },
     Finish { recipe: Recipe, output: Value },
     Error { error: Failure },
@@ -227,6 +236,11 @@ pub fn dispatch_tool(bytes: &[u8], handler: impl FnOnce(Call) -> Response) -> Ve
             context: tool::ToolContext,
             input: tool::ToolInput,
         },
+        Provider {
+            name: String,
+            context: tool::ToolContext,
+            input: provider::ProviderInput,
+        },
     }
     let call = match serde_json::from_slice::<Input>(bytes) {
         Ok(Input::Describe) => Some(Call::Describe),
@@ -237,6 +251,15 @@ pub fn dispatch_tool(bytes: &[u8], handler: impl FnOnce(Call) -> Response) -> Ve
             input,
         }) => Some(Call::Tool {
             command,
+            context,
+            input,
+        }),
+        Ok(Input::Provider {
+            name,
+            context,
+            input,
+        }) => Some(Call::Provider {
+            name,
             context,
             input,
         }),
@@ -272,7 +295,16 @@ macro_rules! export_plugin {
     ($id:literal, recipes = [$($cmd:ty),* $(,)?], extensions = [$($ext:ty),* $(,)?], tools = [$($tool:ty),+ $(,)?] $(,)?) => {
         $crate::export_plugin!(@export dispatch, $id, [$($cmd),*], [$($ext),*], [$($tool),+]);
     };
+    ($id:literal, providers = [$($provider:ty),+ $(,)?] $(,)?) => {
+        $crate::export_plugin!(@export dispatch_tool, $id, [], [], [], [$($provider),+]);
+    };
+    ($id:literal, recipes = [$($cmd:ty),* $(,)?], extensions = [$($ext:ty),* $(,)?], tools = [$($tool:ty),* $(,)?], providers = [$($provider:ty),+ $(,)?] $(,)?) => {
+        $crate::export_plugin!(@export dispatch, $id, [$($cmd),*], [$($ext),*], [$($tool),*], [$($provider),+]);
+    };
     (@export $dispatch:ident, $id:literal, [$($cmd:ty),*], [$($ext:ty),*], [$($tool:ty),*]) => {
+        $crate::export_plugin!(@export $dispatch, $id, [$($cmd),*], [$($ext),*], [$($tool),*], []);
+    };
+    (@export $dispatch:ident, $id:literal, [$($cmd:ty),*], [$($ext:ty),*], [$($tool:ty),*], [$($provider:ty),*]) => {
         #[allow(unused_variables)] // A module can expose either or both protocols.
         pub fn handle(call: $crate::Call) -> $crate::Response {
             let unknown = || $crate::Response::Error {
@@ -284,6 +316,7 @@ macro_rules! export_plugin {
                         abi_version: $crate::ABI_VERSION,
                         model_version: $crate::MODEL_VERSION,
                         id: $id.into(),
+                        providers: vec![$(<$provider as $crate::provider::PointerProvider>::spec(),)*],
                         commands: vec![$(<$cmd as $crate::Command>::spec(),)* $(<$ext as $crate::Extension>::spec(),)* $(<$tool as $crate::tool::Tool>::tool_spec(),)*],
                     }
                 },
@@ -299,6 +332,16 @@ macro_rules! export_plugin {
                                 = const { $crate::tool::Session::new(None) };
                         }
                         SLOT.with(|slot| <$tool as $crate::tool::Tool>::handle_input(context,input,slot))
+                    },)*
+                    _ => unknown(),
+                },
+                $crate::Call::Provider { name, context, input } => match name.as_str() {
+                    $(<$provider as $crate::provider::PointerProvider>::NAME => {
+                        std::thread_local! {
+                            static SLOT: $crate::tool::Session<<$provider as $crate::provider::PointerProvider>::State>
+                                = const { $crate::tool::Session::new(None) };
+                        }
+                        SLOT.with(|slot| <$provider as $crate::provider::PointerProvider>::handle_input(context,input,slot))
                     },)*
                     _ => unknown(),
                 },

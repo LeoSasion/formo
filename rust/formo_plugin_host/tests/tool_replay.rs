@@ -112,7 +112,7 @@ fn locked_snapped_and_numeric_input_invokes_the_same_command_once() {
     for entry in [Entry::Workbench, Entry::Cli, Entry::Mcp] {
         let spec = reg.tool(entry, true, NAME).unwrap();
         assert_eq!(spec["_meta"]["formo/tool"]["options"]["type"], "object");
-        assert_eq!(spec["_meta"]["formo/tool"]["session_version"], 1);
+        assert_eq!(spec["_meta"]["formo/tool"]["session_version"], 2);
         let other = reg
             .plan(
                 entry,
@@ -328,4 +328,272 @@ fn tool_latency() {
         json!({"case":"tool.complete","samples":trials,"calls":1,"values":expected,"version":label})
     )
     .unwrap();
+}
+
+mod independent {
+    use super::*;
+    use formo_plugin_host::{Feature, ProviderBinding, Suggestion};
+
+    const GRID: &str = "formo.survey.grid";
+
+    fn modules() -> Registry {
+        Registry::load(
+            &["FORMO_WALL_TOOL_WASM", "FORMO_SURVEY_WASM"]
+                .map(|key| std::env::var_os(key).unwrap().into()),
+        )
+        .unwrap()
+    }
+
+    fn grid(features: Vec<Feature>) -> ProviderBinding {
+        ProviderBinding {
+            name: GRID.into(),
+            features,
+            options: json!({"spacing_mm":500}),
+        }
+    }
+
+    fn ground(x: f64, y: f64, phase: PointerPhase) -> ToolEvent {
+        ToolEvent::pointer(
+            phase,
+            Pointer {
+                screen: [100. * x, 100. * y],
+                point: Some(InputPoint {
+                    kind: InferenceKind::Plane,
+                    world: [x, y, 0.],
+                    normal: [0., 0., 1.],
+                    source: None,
+                    edge: None,
+                }),
+                ..Default::default()
+            },
+        )
+    }
+
+    fn project([x, y, _]: [f64; 3]) -> Option<[f64; 2]> {
+        Some([100. * x, 100. * y])
+    }
+
+    #[test]
+    #[ignore = "release measurement with FORMO_TOOL_LOG"]
+    fn tool_latency_providers() {
+        use std::io::Write;
+        use std::time::Instant;
+        assert!(!std::hint::black_box(cfg!(debug_assertions)));
+        let mut log =
+            std::fs::File::create_new(std::env::var_os("FORMO_TOOL_LOG").unwrap()).unwrap();
+        let reg = modules();
+        let mut expected = None;
+        for enabled in [false, true] {
+            let mut trials = vec![];
+            for run in 0..=9 {
+                let doc = ctx();
+                let bindings = if enabled {
+                    vec![grid(vec![Feature::Pick, Feature::Snap])]
+                } else {
+                    vec![]
+                };
+                let start = Instant::now();
+                let mut s = reg
+                    .activate_tool_with_providers(NAME, doc.clone(), json!({}), true, bindings)
+                    .unwrap();
+                let activated = start.elapsed().as_nanos();
+                s.event_projected(&doc, ground(0., 0., PointerPhase::Click), true, project)
+                    .unwrap();
+                let mut frames = Vec::with_capacity(64);
+                for i in 1..=64 {
+                    let event = ground(f64::from(i) * 0.5, 1., PointerPhase::Move);
+                    let then = Instant::now();
+                    let step = s.event_projected(&doc, event, true, project).unwrap();
+                    frames.push(then.elapsed().as_nanos());
+                    assert!(matches!(step, ToolStep::Preview));
+                    assert_eq!(s.feedback().segments.len(), 12);
+                    assert_eq!(s.feedback().prompt.contains(GRID), enabled);
+                }
+                let ToolStep::Submit { arguments, request } =
+                    s.event(&doc, ToolEvent::Confirm, true).unwrap()
+                else {
+                    panic!()
+                };
+                let ns = start.elapsed().as_nanos();
+                assert_eq!(arguments["end_mm"], json!([32000., 1000., 0.]));
+                let data = json!({"arguments":arguments,"request":request});
+                assert_eq!(expected.get_or_insert_with(|| data.clone()), &data);
+                if run > 0 {
+                    trials.push(json!({"ns":ns,"stable":true,"activation_ns":activated,"pointer_ns":frames}));
+                }
+            }
+            writeln!(
+                log,
+                "{}",
+                json!({
+                    "case":if enabled {"tool.survey"} else {"tool.alone"},
+                    "values":expected,"calls":1,"version":"projected","samples":trials
+                })
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    #[ignore = "requires compiled Rust wall and survey modules"]
+    fn pointer_providers_are_not_commands_and_bind_explicit_features() {
+        let reg = modules();
+        let list: Vec<_> = reg.pointer_providers(Entry::Workbench).collect();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, GRID);
+        assert_eq!(list[0].provider_version, 1);
+        for entry in [Entry::Cli, Entry::Mcp] {
+            assert_eq!(reg.pointer_providers(entry).count(), 0);
+        }
+        for entry in [Entry::Workbench, Entry::Cli, Entry::Mcp] {
+            assert!(reg.tool(entry, true, GRID).is_none());
+            assert!(reg
+                .plan(entry, true, GRID, json!({"action":"apply","arguments":{}}))
+                .is_err());
+        }
+        let snap = grid(vec![Feature::Snap]);
+        let start =
+            |bindings| reg.activate_tool_with_providers(NAME, ctx(), json!({}), true, bindings);
+        assert!(matches!(start(vec![snap.clone();5]), Err(e) if e.code=="limit"));
+        for bad in [
+            vec![grid(vec![])],
+            vec![grid(vec![Feature::Snap; 2])],
+            vec![snap.clone(); 2],
+            vec![ProviderBinding {
+                name: NAME.into(),
+                ..snap.clone()
+            }],
+        ] {
+            assert!(matches!(start(bad),Err(e) if e.code=="plugin_provider"));
+        }
+        for options in [
+            json!({}),
+            json!({"spacing_mm":0}),
+            json!({"spacing_mm":1,"grant":true}),
+        ] {
+            assert!(
+                matches!(start(vec![ProviderBinding{options,..snap.clone()}]),Err(e) if e.code=="plugin_arguments")
+            );
+        }
+        let mut s = start(vec![snap]).unwrap();
+        assert!(
+            matches!(s.event(&ctx(),ground(1.,2.,PointerPhase::Click),true),Err(e) if e.code=="tool_context")
+        );
+        assert!(!s.active());
+        let mut bare = start(vec![]).unwrap();
+        let mut forged = ground(2., 1., PointerPhase::Move);
+        let ToolEvent::Pointer { sample, .. } = &mut forged else {
+            panic!()
+        };
+        sample.custom_snap = Some(Suggestion {
+            provider: GRID.into(),
+            id: "p".into(),
+            world: [0.; 3],
+        });
+        assert!(matches!(bare.event(&ctx(),forged,true),Err(e) if e.code=="permission"));
+        assert!(!bare.active());
+    }
+
+    #[test]
+    #[ignore = "requires compiled Rust wall and survey modules"]
+    fn distinct_hits_and_snaps_follow_the_input_frame_and_revoke_on_unload() {
+        let reg = modules();
+        let mut sessions: Vec<_> = [
+            vec![Feature::Pick],
+            vec![Feature::Snap],
+            vec![Feature::Pick, Feature::Snap],
+        ]
+        .into_iter()
+        .map(|features| {
+            reg.activate_tool_with_providers(NAME, ctx(), json!({}), true, vec![grid(features)])
+                .unwrap()
+        })
+        .collect();
+        for (i, s) in sessions.iter_mut().enumerate() {
+            for phase in [PointerPhase::Move, PointerPhase::Click] {
+                s.event_projected(&ctx(), ground(0.04, 0.01, phase), true, project)
+                    .unwrap();
+                assert_eq!(
+                    s.feedback().prompt.contains("formo.survey.grid / 0,0"),
+                    i != 1
+                );
+            }
+            s.event_projected(
+                &ctx(),
+                ground(1.02, 0.01, PointerPhase::Move),
+                true,
+                project,
+            )
+            .unwrap();
+            assert_eq!(
+                s.feedback().segments[0],
+                if i == 0 {
+                    [[0.04, 0.01, 0.], [1.02, 0.01, 0.]]
+                } else {
+                    [[0., 0., 0.], [1., 0., 0.]]
+                }
+            );
+            s.event_projected(&ctx(), ground(2.04, 0.01, PointerPhase::Move), true, |_| {
+                None
+            })
+            .unwrap();
+            assert!(!s.feedback().prompt.contains(GRID));
+            assert!((s.feedback().segments[0][1][0] - 2.04).abs() < 1e-12);
+            let mut moved = ground(2.02, 0.01, PointerPhase::Move);
+            let ToolEvent::Pointer { sample, .. } = &mut moved else {
+                panic!()
+            };
+            sample.hit = Some(Pick {
+                key: "real".into(),
+                kind: PickKind::Face,
+                target: None,
+            });
+            sample.point.as_mut().unwrap().kind = InferenceKind::Endpoint;
+            s.event_projected(&ctx(), moved, true, project).unwrap();
+            assert!(!s.feedback().prompt.contains(GRID));
+            assert_eq!(s.feedback().segments[0][1], [2.02, 0.01, 0.]);
+        }
+        let ToolStep::Submit { arguments, request } = sessions[2]
+            .event_projected(
+                &ctx(),
+                ground(3.02, 1.01, PointerPhase::Click),
+                true,
+                project,
+            )
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(arguments["end_mm"], json!([3000., 1000., 0.]));
+        for entry in [Entry::Mcp, Entry::Cli] {
+            let plan = reg
+                .plan(
+                    entry,
+                    true,
+                    NAME,
+                    json!({"action":"apply","base":ctx().revision,"arguments":arguments}),
+                )
+                .unwrap();
+            assert_eq!(
+                serde_json::to_value(&request).unwrap(),
+                serde_json::to_value(plan).unwrap()
+            );
+        }
+        assert!(reg
+            .permit_with_providers(Entry::Workbench, NAME, &[GRID.into()])
+            .is_ok());
+        reg.unload("formo.survey").unwrap();
+        assert_eq!(reg.pointer_providers(Entry::Workbench).count(), 0);
+        assert!(reg.permit(Entry::Workbench, NAME).is_ok());
+        assert!(
+            matches!(reg.permit_with_providers(Entry::Workbench,NAME,&[GRID.into()]),Err(e) if e.code=="plugin_unloaded")
+        );
+        for s in &mut sessions[..2] {
+            assert!(!s.active());
+            assert!(
+                matches!(s.event(&ctx(),ToolEvent::Confirm,true), Err(e) if e.code=="plugin_unloaded")
+            );
+            assert!(s.feedback().segments.is_empty());
+        }
+    }
 }

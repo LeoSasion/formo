@@ -5,6 +5,30 @@ use super::*;
 use formo_api::ModelRay;
 use formo_plugin_host::{Feedback, Handle, InferenceKind, InputPoint, Pick, PickKind, Pointer};
 
+/// Copy only the active pointer frame, never a viewport or geometry buffer.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct ToolProjection {
+    clip: Mat4,
+    rect: Rect,
+}
+
+impl ToolProjection {
+    pub(super) fn capture(cursor: CursorProjection) -> Self {
+        Self {
+            clip: cursor.frame.transform,
+            rect: cursor.rect,
+        }
+    }
+
+    pub(crate) fn project(self, world: [f64; 3]) -> Option<[f64; 2]> {
+        let (pixel, _) = Frame::project_clip(self.rect, self.clip * display(world).extend(1.))?;
+        self.rect.contains(pixel).then(|| {
+            let p = pixel - self.rect.min;
+            [f64::from(p.x), f64::from(p.y)]
+        })
+    }
+}
+
 fn kind(value: Option<Inference>) -> InferenceKind {
     use Inference::*;
     match value {

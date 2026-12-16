@@ -95,17 +95,26 @@ def test_diagonal_wall_via_cli_and_mcp_is_atomic_and_survives_reopen(tmp_path):
         assert comparable(again, key) == expected
 
 
-def test_egui_input_and_confirmation_match_the_headless_command(request_workbench, tmp_path):
+@pytest.mark.parametrize("survey", [False, True])
+def test_egui_input_and_confirmation_match_the_headless_command(request_workbench, tmp_path, survey):
+    modules, options = [guest()], {}
+    if survey:
+        path = os.environ.get("FORMO_SURVEY_WASM")
+        if not path:
+            pytest.skip("Build formo_survey for WASM and set FORMO_SURVEY_WASM")
+        assert Path(path).is_file()
+        modules.append(path)
+        options = {"end_mm": [500, 500, 0]}
     binary = os.environ.get("FORMO_WORKBENCH_TESTS")
     if not binary:
         pytest.skip("Set FORMO_WORKBENCH_TESTS to the desktop library test executable")
     web = request_workbench
     headers = {"X-Formo-Client": "desktop"}
     state = web("/api/session?sync=1", {"kind": "new"}, **headers)
-    env = {**os.environ, "FORMO_WASM_PLUGINS": guest(),
+    env = {**os.environ, "FORMO_WASM_PLUGINS": os.pathsep.join(modules),
            "FORMO_WASM_ALLOW_MODELING": "1", "FORMO_TEST_SESSION": state["session"],
            "FORMO_TEST_LOOPBACK_PORT": str(urlsplit(web.base).port), "FORMO_TEST_REVISION": state["revision"]}
-    test = "app::python_console::tools::tests::live_desktop_tool"
+    test = "app::python_console::tools::tests::live_desktop_" + ("grid" if survey else "tool")
     run = subprocess.run([binary, "--ignored", "--exact", test], env=env, capture_output=True, timeout=55)
     assert run.returncode == 0 and b"1 passed" in run.stdout, "Desktop tool replay failed"
     route = "/api/session/" + state["session"] + "/model"
@@ -115,11 +124,11 @@ def test_egui_input_and_confirmation_match_the_headless_command(request_workbenc
     desktop = comparable(web(route, query(uid), **headers), uid)
     cli, _ = binaries()
     dest = tmp_path / "wall.fm"
-    saved = execute_cli([cli, "run", "--plugin", guest(), "--command", NAME, "--output", dest], command("apply"))
+    saved = execute_cli([cli, "run", "--plugin", guest(), "--command", NAME, "--output", dest], command("apply", **options))
     key, = saved["events"][0]["changes"]["created"]
     assert comparable(execute_cli([cli, "run", "--open", dest], query(key)), key) == desktop
     with connect("--plugin", guest(), "--allow-modeling") as call:
         base = call(body=recipe("query"))["revision"]
-        made = call(NAME, command("apply", base))
+        made = call(NAME, command("apply", base, **options))
         key, = made["events"][0]["changes"]["created"]
         assert comparable(call(body=query(key)), key) == desktop

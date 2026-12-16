@@ -3,12 +3,15 @@
 //! starts with a fresh store. One interactive activation owns its store until
 //! completion or invalidation. No filesystem, networking or scene callbacks.
 mod extension;
+mod provider;
 mod schema;
 mod tool;
+pub use formo_plugin_api::provider::{Feature, Suggestion};
 pub use formo_plugin_api::tool::{
     Feedback, Handle, InferenceKind, InputPoint, Modifiers, Pick, PickKind, Pointer, PointerPhase,
     ToolContext, ToolEvent,
 };
+pub use provider::{ProviderBinding, MAX_PROVIDERS};
 pub use tool::{ToolSession, ToolStep};
 #[cfg(test)]
 mod transfer;
@@ -34,6 +37,7 @@ struct Guest {
     module: RwLock<Option<Module>>,
     manifest: Manifest,
     contracts: Vec<Contract>,
+    provider_options: Vec<jsonschema::Validator>,
 }
 
 #[derive(Deserialize)]
@@ -191,6 +195,7 @@ fn unloaded() -> Failure {
 #[must_use]
 pub struct DispatchPermit<'a> {
     _loaded: RwLockReadGuard<'a, Option<Module>>,
+    _inputs: Vec<RwLockReadGuard<'a, Option<Module>>>,
 }
 
 impl Guest {
@@ -240,6 +245,7 @@ impl Guest {
             module: RwLock::new(Some(module)),
             manifest,
             contracts: Vec::new(),
+            provider_options: Vec::new(),
         })
     }
 }
@@ -250,6 +256,7 @@ impl Guest {
 pub struct Registry {
     guests: Vec<Guest>,
     names: std::collections::BTreeMap<String, (usize, usize)>,
+    providers: std::collections::BTreeMap<String, (usize, usize)>,
 }
 
 pub const MAX_PLUGINS: usize = 16;
@@ -285,10 +292,12 @@ fn register(
         return Err(incompatible());
     }
     if !formo_api::valid_plugin_name(&manifest.id)
-        || manifest.commands.is_empty()
-        || manifest.commands.len() > 32
+        || !(1..=32).contains(&(manifest.commands.len() + manifest.providers.len()))
     {
         return Err(invalid());
+    }
+    for spec in &manifest.providers {
+        provider::validate(spec)?;
     }
     for (number, spec) in manifest.commands.iter().enumerate() {
         if spec
@@ -366,6 +375,7 @@ impl Registry {
                 ));
             }
             register(&mut registry.names, registry.guests.len(), &guest.manifest)?;
+            registry.register_providers(&mut guest)?;
             guest.contracts = guest
                 .manifest
                 .commands
@@ -398,14 +408,7 @@ impl Registry {
     /// Final check for queued requests. An accepted transaction already
     /// handed to the model must still run to completion or roll back.
     pub fn permit(&self, entry: Entry, name: &str) -> Result<DispatchPermit<'_>, Failure> {
-        let &(i, _) = self
-            .names
-            .get(name)
-            .filter(|&&(i, j)| self.guests[i].manifest.commands[j].entries.contains(&entry))
-            .ok_or_else(|| Failure::new("plugin_command", "Command unavailable for this entry."))?;
-        Ok(DispatchPermit {
-            _loaded: self.guests[i].require_loaded()?,
-        })
+        self.permit_with_providers(entry, name, &[])
     }
 
     fn commands(&self, entry: Entry) -> impl Iterator<Item = (&str, &CommandSpec)> {
@@ -1061,6 +1064,7 @@ mod tests {
             id: id.into(),
             abi_version: ABI_VERSION,
             model_version: VERSION,
+            providers: Vec::new(),
             commands: vec![CommandSpec {
                 name: name.into(),
                 execution: ExecutionKind::Recipe,
@@ -1121,13 +1125,13 @@ mod tests {
         assert!(check(&m).is_ok());
         m.commands[0].execution = ExecutionKind::Tool;
         m.commands[0].tool = Some(formo_plugin_api::tool::ToolContract {
-            session_version: 1,
+            session_version: formo_plugin_api::tool::SESSION_VERSION,
             options: json!({"type":"object"}),
         });
         assert!(check(&m).is_err());
         m.commands[0].output_schema = None;
         assert!(check(&m).is_ok());
-        m.commands[0].tool.as_mut().unwrap().session_version = 0;
+        m.commands[0].tool.as_mut().unwrap().session_version = 1;
         assert_eq!(check(&m).unwrap_err().code, "plugin_version");
         m.commands[0].tool = None;
         assert!(check(&m).is_err());

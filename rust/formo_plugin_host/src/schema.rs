@@ -30,7 +30,7 @@ fn local_schema(value: &Value) -> bool {
     }
 }
 
-fn compile(schema: &Value) -> Result<Validator, Failure> {
+pub(super) fn compile(schema: &Value) -> Result<Validator, Failure> {
     let invalid = || {
         Failure::new(
             "plugin_schema",

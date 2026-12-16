@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 
 pub type Point = [f64; 3];
 
-pub const SESSION_VERSION: u32 = 1;
+pub const SESSION_VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
@@ -120,6 +120,11 @@ pub struct Pointer {
     pub point: Option<InputPoint>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub handle: Option<String>,
+    /// Independently projected provider results. Neither is a model pick.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_pick: Option<provider::Suggestion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_snap: Option<provider::Suggestion>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

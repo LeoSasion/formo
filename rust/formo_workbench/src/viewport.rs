@@ -15,6 +15,8 @@ use crate::app::appearance::ModelingAids;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "viewport_plugin.rs"]
 mod plugin;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use plugin::ToolProjection;
 #[path = "viewport_texture_position.rs"]
 mod texture_placement;
 #[cfg(not(target_arch = "wasm32"))]
@@ -493,6 +495,8 @@ enum SurfaceAlpha {
 pub struct ViewportResponse {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) plugin_pointer: Option<formo_plugin_host::Pointer>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) plugin_projection: Option<ToolProjection>,
     pub clicked: bool,
     pub(crate) drag_anchor: Option<(Option<String>, ConstructionPoint)>,
     pub(crate) transform_released: bool,
@@ -2840,6 +2844,8 @@ impl Viewport {
             #[cfg(not(target_arch = "wasm32"))]
             plugin_pointer: projection.filter(|_| self.plugin_input)
                 .map(|cursor| self.tool_pointer(cursor, construction)),
+            #[cfg(not(target_arch = "wasm32"))]
+            plugin_projection: projection.filter(|_| self.plugin_input).map(ToolProjection::capture),
             clicked: (clicked || transform_released) && pointer.is_some() || scale_release,
             drag_anchor,
             transform_released: transform_released || scale_release,

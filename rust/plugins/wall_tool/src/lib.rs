@@ -3,7 +3,8 @@
 //! The model kernel validates the polygon and performs the extrusion once.
 use formo_plugin_api::{
     tool::{
-        Feedback, Handle, Point, PointerPhase, Tool, ToolContext, ToolEvent, ToolResult, Update,
+        Feedback, Handle, InferenceKind, Point, PointerPhase, Tool, ToolContext, ToolEvent,
+        ToolResult, Update,
     },
     Capability, Command, Entry, Failure, Recipe, Step, Target, Unit,
 };
@@ -103,6 +104,7 @@ pub struct State {
     length_mm: Option<f64>,
     text: String,
     width_handle: bool,
+    station: Option<String>,
 }
 
 impl State {
@@ -216,7 +218,11 @@ impl State {
     }
 
     fn preview(self) -> ToolResult<DrawWall> {
-        let feedback = self.feedback();
+        let mut feedback = self.feedback();
+        if let Some(station) = &self.station {
+            feedback.prompt.push_str(" • ");
+            feedback.prompt.push_str(station);
+        }
         Ok(Update::Continue(self, feedback))
     }
 }
@@ -248,6 +254,11 @@ impl Tool for DrawWall {
             ToolEvent::Cancel | ToolEvent::Deactivate => return Ok(Update::Cancel),
             ToolEvent::Pointer { phase, sample } => {
                 let click = phase == PointerPhase::Click;
+                s.station = sample
+                    .custom_pick
+                    .as_ref()
+                    .filter(|_| sample.hit.is_none())
+                    .map(|p| format!("{} / {}", p.provider, p.id));
                 match sample.handle.as_deref() {
                     Some("start") if click => {
                         return State {
@@ -267,13 +278,30 @@ impl Tool for DrawWall {
                     }
                     Some(_) => {}
                     None => {
-                        if let Some(p) = sample.point {
+                        // Preserve explicit tool snaps, object endpoints and
+                        // intersections. An inference is independent of a pick.
+                        let position = match &sample.point {
+                            Some(p)
+                                if !matches!(
+                                    p.kind,
+                                    InferenceKind::Plane | InferenceKind::Face
+                                ) =>
+                            {
+                                Some(p.world)
+                            }
+                            other => sample
+                                .custom_snap
+                                .as_ref()
+                                .map(|s| s.world)
+                                .or_else(|| other.as_ref().map(|p| p.world)),
+                        };
+                        if let Some(p) = position {
                             if click && s.start.is_none() {
-                                s.start = Some(p.world);
+                                s.start = Some(p);
                                 s.cursor = None;
                             } else if s.start.is_some() {
                                 if !s.width_handle {
-                                    s.cursor = Some(p.world);
+                                    s.cursor = Some(p);
                                 }
                                 finish = click;
                             }

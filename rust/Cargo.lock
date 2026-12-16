@@ -329,6 +329,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "formo_survey"
+version = "1.0.0"
+dependencies = [
+ "formo_plugin_api",
+ "schemars",
+ "serde",
+]
+
+[[package]]
 name = "formo_wall"
 version = "1.0.0"
 dependencies = [

@@ -152,12 +152,13 @@ jobs:
           cargo test --locked --manifest-path rust/formo_core/Cargo.toml --no-default-features -- --test-threads=1
           cargo test --locked --manifest-path rust/Cargo.toml --workspace -- --test-threads=1
           cargo build --locked --manifest-path rust/Cargo.toml --release -p formo
-          cargo build --locked --manifest-path rust/Cargo.toml --release -p formo_wall -p formo_inspector -p formo_levels -p formo_solids -p formo_wall_tool --target wasm32-unknown-unknown
+          cargo build --locked --manifest-path rust/Cargo.toml --release -p formo_wall -p formo_inspector -p formo_levels -p formo_solids -p formo_wall_tool -p formo_survey --target wasm32-unknown-unknown
           export FORMO_CLI="$PWD/rust/target/release/formo"
           export FORMO_WALL_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_wall.wasm"
           export FORMO_INSPECTOR_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_inspector.wasm"
           export FORMO_LEVELS_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_levels.wasm"
           export FORMO_SOLIDS_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_solids.wasm"
+          export FORMO_SURVEY_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_survey.wasm"
           export FORMO_WALL_TOOL_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_wall_tool.wasm"
           cargo test --locked --manifest-path rust/Cargo.toml -p formo_plugin_host --test tool_replay -- --ignored --skip tool_latency --test-threads=1
           cargo test --locked --manifest-path rust/Cargo.toml -p formo_plugin_host --lib registered_plans -- --ignored

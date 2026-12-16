@@ -32,6 +32,8 @@ pub struct ToolSession<'a> {
     sequence: u64,
     remaining: u64,
     feedback: Feedback,
+    inputs: Vec<String>,
+    providers: Vec<super::provider::Bound>,
 }
 
 fn closed() -> Failure {
@@ -40,27 +42,23 @@ fn closed() -> Failure {
 
 fn valid_feedback(feedback: &Feedback) -> bool {
     let valid = |p: &[f64; 3]| p.iter().all(|v| v.is_finite() && v.abs() <= 1e9);
-    if feedback.prompt.len() > 512
-        || feedback.segments.len() > 2048
-        || feedback.handles.len() > 64
-        || feedback.snaps.len() > 256
-        || !feedback.segments.iter().flatten().all(valid)
-    {
-        return false;
-    }
-    for group in [&feedback.handles, &feedback.snaps] {
-        let mut ids = std::collections::HashSet::new();
-        if group.iter().any(|h| {
-            h.id.is_empty()
-                || h.id.len() > 128
-                || h.id.chars().any(char::is_control)
-                || !valid(&h.world)
-                || !ids.insert(&h.id)
-        }) {
-            return false;
-        }
-    }
-    true
+    feedback.prompt.len() <= 512
+        && feedback.segments.len() <= 2048
+        && valid_handles(&feedback.handles, 64)
+        && valid_handles(&feedback.snaps, 256)
+        && feedback.segments.iter().flatten().all(valid)
+}
+
+pub(super) fn valid_handles(items: &[super::Handle], limit: usize) -> bool {
+    let mut ids = std::collections::HashSet::new();
+    items.len() <= limit
+        && items.iter().all(|h| {
+            !h.id.trim().is_empty()
+                && h.id.len() <= 128
+                && !h.id.chars().any(char::is_control)
+                && h.world.iter().all(|v| v.is_finite() && v.abs() <= 1e9)
+                && ids.insert(&h.id)
+        })
 }
 
 impl Registry {
@@ -73,6 +71,23 @@ impl Registry {
         options: Value,
         writable: bool,
     ) -> Result<ToolSession<'_>, Failure> {
+        self.activate_tool_with_providers(name, context, options, writable, vec![])
+    }
+
+    pub fn activate_tool_with_providers(
+        &self,
+        name: &str,
+        context: ToolContext,
+        options: Value,
+        writable: bool,
+        bindings: Vec<super::ProviderBinding>,
+    ) -> Result<ToolSession<'_>, Failure> {
+        if bindings.len() > super::MAX_PROVIDERS {
+            return Err(Failure::new(
+                "limit",
+                "Activate at most four pointer providers.",
+            ));
+        }
         let unavailable = || Failure::new("plugin_tool", "Select an installed workbench tool.");
         let &(i, j) = self.names.get(name).ok_or_else(unavailable)?;
         let spec = &self.guests[i].manifest.commands[j];
@@ -110,7 +125,18 @@ impl Registry {
             sequence: 0,
             remaining: SESSION_FUEL,
             feedback: Feedback::default(),
+            inputs: bindings.iter().map(|b| b.name.clone()).collect(),
+            providers: vec![],
         };
+        drop(session.access()?);
+        for binding in bindings {
+            session.providers.push(super::provider::Bound::activate(
+                self,
+                binding,
+                &session.context,
+                &mut session.remaining,
+            )?);
+        }
         let mut instance = GuestInstance::new(&self.guests[i].module()?, CALL_FUEL)?;
         let response = session.send(&mut instance, ToolInput::Activate { options })?;
         let ToolOutput::Continue { sequence, feedback } = response else {
@@ -127,7 +153,12 @@ impl ToolSession<'_> {
     }
 
     pub fn active(&self) -> bool {
-        self.instance.is_some() && self.registry.permit(Entry::Workbench, &self.name).is_ok()
+        self.instance.is_some() && self.access().is_ok()
+    }
+
+    fn access(&self) -> Result<super::DispatchPermit<'_>, Failure> {
+        self.registry
+            .permit_with_providers(Entry::Workbench, &self.name, &self.inputs)
     }
 
     fn keep(
@@ -142,7 +173,7 @@ impl ToolSession<'_> {
                 "Invalid tool overlay or handles.",
             ));
         }
-        drop(self.registry.permit(Entry::Workbench, &self.name)?);
+        drop(self.access()?);
         self.instance = Some(instance);
         self.sequence = sequence;
         self.feedback = feedback;
@@ -183,11 +214,34 @@ impl ToolSession<'_> {
         event: ToolEvent,
         writable: bool,
     ) -> Result<ToolStep, Failure> {
+        self.advance(current, event, writable, None::<fn(_) -> _>)
+    }
+
+    /// Reuse the projection of the actual input frame, including its clip
+    /// and visible rectangle. The projector returns logical viewport pixels.
+    pub fn event_projected(
+        &mut self,
+        current: &ToolContext,
+        event: ToolEvent,
+        writable: bool,
+        project: impl Fn([f64; 3]) -> Option<[f64; 2]>,
+    ) -> Result<ToolStep, Failure> {
+        self.advance(current, event, writable, Some(project))
+    }
+
+    fn advance(
+        &mut self,
+        current: &ToolContext,
+        mut event: ToolEvent,
+        writable: bool,
+        project: Option<impl Fn([f64; 3]) -> Option<[f64; 2]>>,
+    ) -> Result<ToolStep, Failure> {
         // Taking the instance first releases all guest memory on every exit
         // except a verified Continue, even if callers retain this session.
         let mut instance = self.instance.take().ok_or_else(closed)?;
         self.feedback = Feedback::default();
-        drop(self.registry.permit(Entry::Workbench, &self.name)?);
+        let mut providers = std::mem::take(&mut self.providers);
+        drop(self.access()?);
         if self.context != *current {
             return Err(Failure::new(
                 "conflict",
@@ -199,6 +253,27 @@ impl ToolSession<'_> {
                 "permission",
                 "Tool modeling access was revoked.",
             ));
+        }
+        if let ToolEvent::Pointer { phase, sample } = &mut event {
+            if !providers.is_empty() && project.is_none() {
+                return Err(Failure::new(
+                    "tool_context",
+                    "Pass the current viewport projection.",
+                ));
+            }
+            if !providers.is_empty() || sample.custom_pick.is_some() || sample.custom_snap.is_some()
+            {
+                super::provider::enrich(
+                    current,
+                    &self.inputs,
+                    &mut providers,
+                    &mut self.remaining,
+                    *phase,
+                    sample,
+                    &|world| project.as_ref().and_then(|p| p(world)),
+                )?;
+                drop(self.access()?);
+            }
         }
         let ending = matches!(event, ToolEvent::Cancel | ToolEvent::Deactivate);
         let explicit = matches!(
@@ -223,6 +298,7 @@ impl ToolSession<'_> {
         match reply? {
             ToolOutput::Continue { sequence, feedback } => {
                 self.keep(instance, sequence, feedback)?;
+                self.providers = providers;
                 Ok(ToolStep::Preview)
             }
             ToolOutput::Cancel => Ok(ToolStep::Cancelled),
@@ -240,6 +316,7 @@ impl ToolSession<'_> {
                     &self.name,
                     json!({"base":self.context.revision,"action":"apply","arguments":arguments}),
                 )?;
+                drop(self.access()?);
                 Ok(ToolStep::Submit { arguments, request })
             }
         }

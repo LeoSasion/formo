@@ -40,7 +40,18 @@ impl Providers {
     }
 
     fn permit(&self, name: &str, write: bool) -> Result<Permit<'_>, Failure> {
-        let module = self.registry.permit(Entry::Workbench, name)?;
+        self.permit_tool(name, write, &[])
+    }
+
+    fn permit_tool(
+        &self,
+        name: &str,
+        write: bool,
+        providers: &[String],
+    ) -> Result<Permit<'_>, Failure> {
+        let module = self
+            .registry
+            .permit_with_providers(Entry::Workbench, name, providers)?;
         let revoked = || Failure::new("permission", "Desktop plugin modeling access was revoked.");
         let grant = self.writable.read().map_err(|_| revoked())?;
         if write && !*grant {
@@ -82,7 +93,8 @@ impl Providers {
                 .registry
                 .tools(Entry::Workbench, self.writable())
                 .collect();
-            return Ok(Plan::Local(json!({"tools":tools})));
+            let providers: Vec<_> = self.registry.pointer_providers(Entry::Workbench).collect();
+            return Ok(Plan::Local(json!({"tools":tools, "providers":providers})));
         }
         let req = match self
             .registry
@@ -134,13 +146,21 @@ pub(super) fn permit(name: &str, write: bool) -> Result<Permit<'static>, Failure
     settings()?.permit(name, write)
 }
 
+pub(super) fn permit_tool(
+    name: &str,
+    write: bool,
+    providers: &[String],
+) -> Result<Permit<'static>, Failure> {
+    settings()?.permit_tool(name, write, providers)
+}
+
 // Avoid compiling modules on the UI thread. A worker reports loading
 // errors and performs all schema checks before sending its first frame.
-pub(super) fn available(name: &str, write: bool) -> bool {
+pub(super) fn available(name: &str, write: bool, providers: &[String]) -> bool {
     CONFIG
         .get()
         .and_then(|v| v.as_ref().ok())
-        .is_none_or(|p| p.permit(name, write).is_ok())
+        .is_none_or(|p| p.permit_tool(name, write, providers).is_ok())
 }
 
 fn settings() -> Result<&'static Providers, Failure> {
