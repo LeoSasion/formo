@@ -392,10 +392,11 @@ class _LiveScene:
 
     def _row(self, group):
         translation, degrees = _placement(group) or (None, 0)
-        return {"id": group.uid, "name": group.name, "layer": group.layer,
-                "prototype_id": self._prototype_id(group) if translation is not None else None,
-                "editable": self._editable(group), "rotation_z": degrees,
-                "material": (group.material or {}).get("mat"), "translation": translation}
+        # Same field order as candidates(), followed by the full heading.
+        fields = (group.uid, group.name, group.layer, (group.material or {}).get("mat"),
+                  self._editable(group), self._prototype_id(group) if translation is not None else None,
+                  translation)
+        return fields, degrees
 
     def object(self, uid):
         group = self.index.get(uid)

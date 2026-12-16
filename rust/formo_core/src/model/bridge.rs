@@ -40,6 +40,25 @@ type Row = (
     Option<[f64; 3]>,
 );
 
+// The first seven fields use the same ordering as a projected search row.
+// The full record also carries its supported placement's heading.
+type FullRow = (Row, u16);
+
+fn full_object(
+    ((id, name, layer, material, editable, prototype_id, translation), rotation_z): FullRow,
+) -> Object {
+    Object {
+        id,
+        name,
+        layer,
+        material,
+        editable,
+        prototype_id,
+        translation,
+        rotation_z,
+    }
+}
+
 struct Projection {
     fields: Fields,
     rows: Vec<Row>,
@@ -306,11 +325,21 @@ impl Host for Live<'_> {
     }
 
     fn object(&self, id: &str) -> Result<Option<Object>> {
-        read(self.scene.call_method1("object", (id,)))
+        let row: Option<FullRow> = self
+            .scene
+            .call_method1("object", (id,))
+            .and_then(|v| v.extract())
+            .map_err(|_| invalid_scene())?;
+        Ok(row.map(full_object))
     }
 
     fn objects(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Object>)> {
-        read(self.scene.call_method1("objects", (offset, limit)))
+        let (total, rows): (usize, Vec<FullRow>) = self
+            .scene
+            .call_method1("objects", (offset, limit))
+            .and_then(|v| v.extract())
+            .map_err(|_| invalid_scene())?;
+        Ok((total, rows.into_iter().map(full_object).collect()))
     }
 
     fn prepare_search(&mut self, steps: &[formo_api::Step]) {
