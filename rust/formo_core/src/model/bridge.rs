@@ -430,6 +430,10 @@ impl Host for Live<'_> {
                 matches!(
                     s,
                     formo_api::Step::FindObjects { .. }
+                        | formo_api::Step::CheckClearances {
+                            targets: formo_api::ClearanceTargets::Matching { .. },
+                            ..
+                        }
                         | formo_api::Step::RenderSelection {
                             targets: formo_api::PreviewTargets::Matching { .. },
                             ..

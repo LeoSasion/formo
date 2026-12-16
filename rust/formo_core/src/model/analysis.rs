@@ -256,6 +256,18 @@ impl Located {
         }
         self.data.solid()?;
         other.data.solid()?;
+        let (gap_m, contact, flush_tolerance_m) = self.gap_to(&other)?;
+        Ok(Outcome::Clearance {
+            a: self.id,
+            b: other.id,
+            gap_m,
+            contact,
+            flush_tolerance_m,
+        })
+    }
+
+    /// Both inputs have already passed the same single-shell check.
+    fn gap_to(&self, other: &Self) -> Result<(f64, Contact, f64)> {
         // Relative coordinates avoid adding a large shared world origin twice.
         let a = &self.data.mesh;
         let b = &other.data.mesh;
@@ -283,13 +295,7 @@ impl Located {
         } else {
             Contact::Separated
         };
-        Ok(Outcome::Clearance {
-            a: self.id,
-            b: other.id,
-            gap_m: report.min_distance,
-            contact,
-            flush_tolerance_m: scale * 1e-4,
-        })
+        Ok((report.min_distance, contact, scale * 1e-4))
     }
 
     fn face_mesh(&self) -> Result<&PolyMesh> {
@@ -386,6 +392,49 @@ impl Located {
             png_base64,
         })
     }
+}
+
+/// Check every selected placement even when it lies far from all the others.
+/// Page only the output. Counting all hits makes an empty page unambiguous.
+pub(super) fn check_clearances(
+    parts: Vec<Located>,
+    max_gap_m: f64,
+    offset: usize,
+    limit: usize,
+) -> Result<Outcome> {
+    for (index, part) in parts.iter().enumerate() {
+        part.data.solid().map_err(|mut failure| {
+            failure.item = Some(index);
+            failure
+        })?;
+    }
+    let mut total = 0;
+    let mut items = Vec::new();
+    for (i, left) in parts.iter().enumerate() {
+        for right in &parts[i + 1..] {
+            let (gap_m, contact, flush_tolerance_m) = left.gap_to(right)?;
+            if gap_m > max_gap_m {
+                continue;
+            }
+            if total >= offset && items.len() < limit {
+                items.push(formo_api::ClearanceHit {
+                    a: left.id.clone(),
+                    b: right.id.clone(),
+                    gap_m,
+                    contact,
+                    flush_tolerance_m,
+                });
+            }
+            total += 1;
+        }
+    }
+    Ok(Outcome::Clearances {
+        pairs: parts.len() * (parts.len() - 1) / 2,
+        ids: parts.into_iter().map(|part| part.id).collect(),
+        max_gap_m,
+        total,
+        items,
+    })
 }
 
 fn image(mesh: &PolyMesh, view: PreviewView, size: usize) -> Result<String> {

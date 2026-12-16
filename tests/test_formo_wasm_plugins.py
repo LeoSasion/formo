@@ -30,7 +30,7 @@ def test_both_modules_registered_once_and_only_when_explicit(tmp_path):
     tools = execute_cli([cli, "schema", *flags], None)["tools"]
     reversed_tools = execute_cli([cli, "schema", "--plugin", checker, "--plugin", wall], None)["tools"]
     assert tools == reversed_tools
-    assert len(tools) == 12
+    assert len(tools) == 13
     assert "formo.example.mirror_instances" in {tool["name"] for tool in tools}
     for tool in tools[1:]:
         assert tool["_meta"]["formo/abi"] == 1
@@ -112,7 +112,7 @@ def test_plugins_see_one_transaction_and_undo_without_capturing_a_document(bound
 
         try:
             tools = rpc("tools/list", {})["tools"]
-            assert len(tools) == (16 if bound else 12)
+            assert len(tools) == (17 if bound else 13)
             palette = "formo.example.recolor"
             spec = next(t for t in tools if t["name"] == palette)
             assert "resource_write" in spec["_meta"]["formo/permissions"]
@@ -135,6 +135,15 @@ def test_plugins_see_one_transaction_and_undo_without_capturing_a_document(bound
                                                 "arguments": {"reference": uid, "others": [other]}})
             reference = direct("query", [{"op": "clearance", "a": {"id": uid}, "b": {"id": other}}])
             assert pair == reference and pair["results"][0]["gap_m"] == pytest.approx(2.0)
+            check = {"targets": {"filter": {"layer": "Layer 0"}, "expected": 2}, "max_gap": 2000}
+            batch = call("formo.inspect.clearances", {"action": "query", "arguments": check})
+            assert batch == direct("query", [{"op": "check_clearances", **check}])
+            group, = batch["results"]
+            assert group["ids"] == [uid, other] and group["pairs"] == group["total"] == 1
+            assert group["items"] == [{k: v for k, v in reference["results"][0].items() if k != "kind"}]
+            denied = call("formo.inspect.clearances", {"action": "apply", "arguments": check,
+                                                         "base": second["revision"]})
+            assert denied["error"]["code"] == "permission"
             assert [r["id"] for r in inspect([other, uid])["results"]] == [other, uid]
             views = {"targets": [{"id": other}, {"id": uid}], "view": "top", "size": 128}
             preview = rpc("tools/call", {"name": "formo.inspect.preview",

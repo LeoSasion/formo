@@ -188,19 +188,20 @@ pub struct PlacementGrid {
 /// matches in document order and must match the exact count before use.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(untagged, deny_unknown_fields)]
-pub enum SelectionTargets<const MAX: usize> {
-    Items(#[schemars(length(min = 1, max = MAX))] Vec<Target>),
+pub enum SelectionTargets<const MAX: usize, const MIN: usize = 1> {
+    Items(#[schemars(length(min = MIN, max = MAX))] Vec<Target>),
     Matching {
         filter: ObjectFilter,
-        #[schemars(range(min = 1, max = MAX))]
+        #[schemars(range(min = MIN, max = MAX))]
         expected: usize,
     },
 }
 
 pub type EditTargets = SelectionTargets<MAX_OBJECT_EDITS>;
 pub type PreviewTargets = SelectionTargets<MAX_ANALYSES>;
+pub type ClearanceTargets = SelectionTargets<MAX_ANALYSES, 2>;
 
-impl<const MAX: usize> SelectionTargets<MAX> {
+impl<const MAX: usize, const MIN: usize> SelectionTargets<MAX, MIN> {
     pub fn requested_count(&self) -> usize {
         match self {
             Self::Items(items) => items.len(),
@@ -251,7 +252,7 @@ pub const fn event_page_size() -> usize {
     16
 }
 
-fn page_size() -> usize {
+pub const fn page_size() -> usize {
     50
 }
 
@@ -442,6 +443,18 @@ pub enum Step {
         a: Target,
         b: Target,
     },
+    /// All unordered pairs within an inclusive gap, in selection order.
+    /// Supply the nonnegative threshold in request units. All objects must be solids.
+    CheckClearances {
+        targets: ClearanceTargets,
+        #[schemars(range(min = 0))]
+        max_gap: f64,
+        #[serde(default)]
+        offset: usize,
+        #[serde(default = "page_size")]
+        #[schemars(range(min = 1, max = 100))]
+        limit: usize,
+    },
     /// Find oriented or extreme faces without persisting face ordinals.
     SelectFaces {
         target: Target,
@@ -565,6 +578,7 @@ impl Step {
                 | Self::Features { .. }
                 | Self::Section { .. }
                 | Self::Clearance { .. }
+                | Self::CheckClearances { .. }
                 | Self::SelectFaces { .. }
                 | Self::Render { .. }
                 | Self::RenderSelection { .. }
@@ -730,6 +744,16 @@ pub struct ThicknessEstimate {
     pub samples: usize,
 }
 
+/// Stable placement identities, in the same order as the two-input query.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct ClearanceHit {
+    pub a: String,
+    pub b: String,
+    pub gap_m: f64,
+    pub contact: Contact,
+    pub flush_tolerance_m: f64,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Outcome {
@@ -816,6 +840,15 @@ pub enum Outcome {
         contact: Contact,
         /// Scale-dependent tolerance used to separate thin contacts from deep overlap.
         flush_tolerance_m: f64,
+    },
+    Clearances {
+        ids: Vec<String>,
+        max_gap_m: f64,
+        /// Number of distinct unordered pairs in the selection.
+        pairs: usize,
+        /// Number of matching pairs across all pages.
+        total: usize,
+        items: Vec<ClearanceHit>,
     },
     Faces {
         id: String,

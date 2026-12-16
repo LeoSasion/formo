@@ -125,7 +125,12 @@ mod tests {
             panic!()
         };
         let tools = list["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 11);
+        assert_eq!(tools.len(), 12);
+        assert!(
+            tools
+                .iter()
+                .any(|t| t["name"] == "formo.inspect.clearances")
+        );
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.preview"));
         assert!(tools.iter().any(|t| t["name"] == "formo.example.recolor"));
         let source = r#"{"plugin":"formo.example.wall","action":"apply","arguments":{"length_mm":4000,"height_mm":3000,"thickness_mm":200}}"#;
@@ -263,7 +268,12 @@ mod live_tests {
         let (revision, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
         let tools = commands["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 11);
+        assert_eq!(tools.len(), 12);
+        assert!(
+            tools
+                .iter()
+                .any(|t| t["name"] == "formo.inspect.clearances")
+        );
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.preview"));
         assert!(tools.iter().any(|t| t["name"] == "formo.example.recolor"));
         let wall = json!({"plugin":"formo.example.wall","action":"apply",
@@ -358,6 +368,20 @@ mod live_tests {
             checked["results"][0]["items"][0]["id"],
             copies["events"][0]["changes"]["created"][1]
         );
+        let pair_filter = json!({"filter":{"instances_of":{"id":id}},"expected":3});
+        let gaps = call(
+            json!({"plugin":"formo.inspect.clearances","action":"query",
+                "arguments":{"max_gap":10000, "targets":pair_filter}}),
+            shift["revision"].as_str().unwrap(),
+        );
+        let direct_gaps = call(
+            json!({"version":1,"action":"query","unit":"mm",
+                "steps":[{"op":"check_clearances","max_gap":10000,"targets":pair_filter}]}),
+            shift["revision"].as_str().unwrap(),
+        );
+        assert_eq!(gaps, direct_gaps);
+        assert_eq!(gaps["results"][0]["total"], 3);
+        assert_eq!(gaps["revision"], shift["revision"]);
         let preview = call(
             json!({"plugin":"formo.inspect.preview","action":"query",
                 "arguments":{"view":"iso","size":128,

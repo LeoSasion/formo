@@ -1173,6 +1173,15 @@ impl<'a, H: Host> Batch<'a, H> {
             Step::Features { target } => self.locate(target)?.features(),
             Step::Section { target, z } => self.locate(target)?.section(z * scale),
             Step::Clearance { a, b } => self.locate(a)?.clearance(self.locate(b)?),
+            Step::CheckClearances {
+                targets,
+                max_gap,
+                offset,
+                limit,
+            } => {
+                self.page(offset, limit)?;
+                self.check_clearances(targets, max_gap, offset, limit)
+            }
             Step::SelectFaces {
                 target,
                 by,

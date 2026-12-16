@@ -2,7 +2,8 @@
 //! Read-only inspection recipes. Dimensions, topology and contact are
 //! evaluated against the authoritative model by the shared command engine.
 use formo_plugin_api::{
-    Capability, Command, Entry, Failure, PreviewTargets, PreviewView, Recipe, Step, Target, Unit,
+    Capability, ClearanceTargets, Command, Entry, Failure, PreviewTargets, PreviewView, Recipe,
+    Step, Target, Unit,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -174,7 +175,45 @@ impl Command for Preview {
     }
 }
 
-formo_plugin_api::export_plugin!("formo.inspect", Solids, Gaps, Changes, Preview);
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClearanceSelection {
+    /// 2 to 64 different solids. Enter spatial filter coordinates in mm.
+    targets: ClearanceTargets,
+    /// Include every pair at or below this distance in mm.
+    #[schemars(range(min = 0))]
+    max_gap: f64,
+    #[serde(default)]
+    offset: usize,
+    #[serde(default = "formo_plugin_api::page_size")]
+    #[schemars(range(min = 1, max = 100))]
+    limit: usize,
+}
+
+pub struct Clearances;
+
+impl Command for Clearances {
+    type Arguments = ClearanceSelection;
+    const NAME: &'static str = "clearances";
+    const DESCRIPTION: &'static str =
+        "Check all distinct solid pairs within max_gap (mm). Returns gaps in metres and approximate contacts, in selection order.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = READ;
+
+    fn plan(args: ClearanceSelection) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::CheckClearances {
+                targets: args.targets,
+                max_gap: args.max_gap,
+                offset: args.offset,
+                limit: args.limit,
+            }],
+        })
+    }
+}
+
+formo_plugin_api::export_plugin!("formo.inspect", Solids, Gaps, Changes, Preview, Clearances);
 
 #[cfg(test)]
 mod tests {

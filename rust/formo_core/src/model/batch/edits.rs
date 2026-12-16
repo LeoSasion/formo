@@ -4,7 +4,9 @@
 use super::super::analysis;
 use super::super::geometry::{coordinate, pivoted, translate, Orientation};
 use super::{fail, layer_label, name, Batch, Failure, Host, Object, ObjectEdit, Outcome, Result};
-use formo_api::{EditTargets, MirrorAxis, PreviewTargets, PreviewView, SelectionTargets};
+use formo_api::{
+    ClearanceTargets, EditTargets, MirrorAxis, PreviewTargets, PreviewView, SelectionTargets,
+};
 use std::collections::HashSet;
 
 fn at(index: usize, mut failure: Failure) -> Failure {
@@ -93,9 +95,9 @@ impl<H: Host> Batch<'_, H> {
 
     /// Resolve one ordered selection against the current recipe, including
     /// newly created aliases and staged edits. Callers bound the count first.
-    fn target_ids<const MAX: usize>(
+    fn target_ids<const MAX: usize, const MIN: usize>(
         &mut self,
-        targets: SelectionTargets<MAX>,
+        targets: SelectionTargets<MAX, MIN>,
     ) -> Result<Vec<String>> {
         let count = targets.requested_count();
         let mut ids = Vec::with_capacity(count);
@@ -138,23 +140,46 @@ impl<H: Host> Batch<'_, H> {
         if !(1..=formo_api::MAX_ANALYSES).contains(&count) {
             return fail("limit", "Preview 1 to 64 placements together.");
         }
+        let parts = self.selection(targets, "Each placement may occur only once per preview.")?;
+        analysis::render_selection(parts, view, size)
+    }
+
+    pub(super) fn check_clearances(
+        &mut self,
+        targets: ClearanceTargets,
+        max_gap: f64,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Outcome> {
+        if !(2..=formo_api::MAX_ANALYSES).contains(&targets.requested_count()) {
+            return fail("limit", "Check 2 to 64 different solids.");
+        }
+        if !max_gap.is_finite() || max_gap < 0.0 {
+            return fail("range", "Use a nonnegative finite maximum gap.");
+        }
+        let parts = self.selection(
+            targets,
+            "Each placement may occur only once per clearance check.",
+        )?;
+        analysis::check_clearances(parts, max_gap * self.scale, offset, limit)
+    }
+
+    fn selection<const MIN: usize>(
+        &mut self,
+        targets: SelectionTargets<{ formo_api::MAX_ANALYSES }, MIN>,
+        duplicate: &str,
+    ) -> Result<Vec<analysis::Located>> {
         let ids = self.target_ids(targets)?;
-        let mut seen = HashSet::with_capacity(count);
-        let mut parts = Vec::with_capacity(count);
+        let mut seen = HashSet::with_capacity(ids.len());
+        let mut parts = Vec::with_capacity(ids.len());
         for (index, id) in ids.iter().enumerate() {
             if !seen.insert(id.as_str()) {
-                return Err(at(
-                    index,
-                    Failure::new(
-                        "duplicate_target",
-                        "Each placement may occur only once per preview.",
-                    ),
-                ));
+                return Err(at(index, Failure::new("duplicate_target", duplicate)));
             }
             let object = self.by_id(id).map_err(|bad| at(index, bad))?;
             parts.push(self.locate_object(object).map_err(|bad| at(index, bad))?);
         }
-        analysis::render_selection(parts, view, size)
+        Ok(parts)
     }
 
     pub(super) fn edit_objects(

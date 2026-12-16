@@ -320,7 +320,20 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 11);
+            assert_eq!(registry.tools(entry, true).count(), 12);
+            let check = registry
+                .plan(entry, false, "formo.inspect.clearances",
+                      json!({"action":"query","arguments":{"targets":{"filter":{"layer":"Layer 0"},"expected":2},"max_gap":250}}))
+                .unwrap();
+            assert!(matches!(
+                check.steps.as_slice(),
+                [formo_api::Step::CheckClearances {
+                    offset: 0,
+                    limit: 50,
+                    ..
+                }]
+            ));
+            assert_eq!(check.unit, formo_api::Unit::Mm);
             let image = registry
                 .plan(
                     entry,

@@ -2875,3 +2875,88 @@ fn bad_selections_do_not_publish_partial_results_or_history() {
         "history"
     );
 }
+
+#[test]
+fn clearance_pages_keep_pair_order_and_limit_analysis_work() {
+    let mut doc = Document::default();
+    let setup = json!([
+        {"op":"box","as":"seed","origin":[-2000,0,0],"size":[1000,1000,1000]},
+        {"op":"make_component","target":{"ref":"seed"}},
+        {"op":"place_instances","target":{"ref":"seed"},"grid":{
+            "origin":[0,0,0],"counts":[8,8,1],"spacing":[1500,1500,0]}}
+    ]);
+    let made = run(&mut doc, "apply", setup);
+    assert!(made.ok, "{:?}", made.error);
+    let saved = doc.export_fm();
+    let ids = &made.events[0].changes.created;
+    let targets = json!({"filter":{"origin":{"min":[0,0,0],"max":[10500,10500,0]}},"expected":64});
+    let page =
+        json!({"op":"check_clearances","targets":targets,"max_gap":500,"offset":100,"limit":100});
+    let queried = run(&mut doc, "query", json!([page]));
+    assert!(queried.ok, "{:?}", queried.error);
+    let row = &json!(queried.results)[0];
+    assert_eq!(row["pairs"], 2016);
+    assert_eq!(row["total"], 112);
+    assert_eq!(row["ids"], json!(&ids[1..]));
+    let expected: Vec<_> = (0..64)
+        .flat_map(|i| {
+            (i + 1..64)
+                .filter(move |&j| (j == i + 1 && i % 8 != 7) || j == i + 8)
+                .map(move |j| (&ids[i + 1], &ids[j + 1]))
+        })
+        .skip(100)
+        .collect();
+    let hits = row["items"].as_array().unwrap();
+    assert_eq!(hits.len(), 12);
+    for (hit, (a, b)) in hits.iter().zip(expected) {
+        assert_eq!(&hit["a"], a);
+        assert_eq!(&hit["b"], b);
+        assert_eq!(hit["gap_m"], 0.5);
+        assert_eq!(hit["contact"], "separated");
+    }
+    let bad = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"rename","target":{"id":ids[0]},"name":"Pending"},
+            {"op":"inspect","target":{"id":ids[0]}},page
+        ]),
+    );
+    let error = bad.error.unwrap();
+    assert_eq!(error.code, "limit");
+    assert_eq!(error.item, Some(63));
+    assert_eq!(doc.export_fm(), saved);
+    assert_eq!(doc.status().revision, made.revision);
+}
+
+#[test]
+fn clearance_units_large_origins_and_thresholds_match_each_single_query() {
+    let mut doc = Document::default();
+    let made = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"box","as":"a","origin":[1000000000,0,0],"size":[3000,750,2000]},
+            {"op":"make_component","target":{"ref":"a"}},
+            {"op":"instance","as":"b","target":{"ref":"a"},"origin":[1000003500,0,0]}
+        ]),
+    );
+    assert!(made.ok, "{:?}", made.error);
+    let ids = &made.events[0].changes.created;
+    let a = json!({"id":ids[0]});
+    let b = json!({"id":ids[1]});
+    let scalar = run(&mut doc, "query", json!([{"op":"clearance","a":b,"b":a}]));
+    let mut want = json!(scalar.results)[0].clone();
+    want.as_object_mut().unwrap().remove("kind");
+    assert_eq!(want["gap_m"], 0.5);
+    for (unit, gap) in [("m", 0.5), ("cm", 50.), ("mm", 500.)] {
+        let request = json!({"version":1, "action":"query","base":made.revision,"unit":unit,"steps":[
+            {"op":"check_clearances","targets":[b,a],"max_gap":gap},
+            {"op":"check_clearances","targets":[b,a],"max_gap":gap*0.99999}
+        ]});
+        let result = doc.execute_json(Access::OWNER, &serde_json::to_vec(&request).unwrap());
+        assert!(result.ok, "{:?}", result.error);
+        assert_eq!(json!(result.results)[0]["items"], json!([want]));
+        assert_eq!(json!(result.results)[1]["total"], 0);
+    }
+}

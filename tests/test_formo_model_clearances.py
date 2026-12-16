@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""All-pairs checks through real hosts. Each pair uses the single-query semantics."""
+from itertools import combinations
+import json
+from pathlib import Path
+
+import pytest
+from PySide6.QtGui import QVector3D
+
+from formats import igz
+from tests.test_formo_model_api import apply, document, execute_cli, recipe  # noqa: F401
+from tests.test_formo_wasm_plugins import modules
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "model"
+
+
+def read(name):
+    return json.loads((EXAMPLES / (name + ".json")).read_text(encoding="utf8"))
+
+
+def ref(name):
+    return {"ref": name}
+
+
+def box(name, origin):
+    return {"op": "box", "as": name, "name": name, "origin": origin, "size": [1000, 1000, 1000]}
+
+
+def scan(targets, gap=0, **kw):
+    return {"op": "check_clearances", "targets": targets, "max_gap": gap, **kw}
+
+
+def comparable(row):
+    assert row["kind"] == "clearance"
+    return {k: v for k, v in row.items() if k != "kind"}
+
+
+def test_shared_cylinders_native_and_guest_on_a_live_file(document, tmp_path):
+    cli, _, inspector = modules()
+    source = read("shared-columns")
+    query = read("check-clearances")
+    ids = apply(document, source["steps"])["events"][0]["changes"]["created"]
+    state = document.revision, document.history.state
+    live = apply(document, query["steps"], action="query", access=False)
+    assert state == (document.revision, document.history.state) and not live["events"]
+    row, = live["results"]
+    assert row["kind"] == "clearances" and row["ids"] == ids
+    assert row["pairs"] == 3 and row["max_gap_m"] == .1 and row["total"] == 1
+    hit, = row["items"]
+    assert (hit["a"], hit["b"]) == (ids[0], ids[2])
+    assert hit["gap_m"] == 0 and hit["contact"] == "contact_or_thin_overlap"
+    model = tmp_path / "间距.fm"
+    igz.save_scene(document.scene, model)
+    before = model.read_bytes()
+    run = [cli, "run", "--open", model]
+    native = execute_cli(run, query)
+    args = {k: v for k, v in query["steps"][0].items() if k != "op"}
+    guest = execute_cli([*run, "--plugin", inspector, "--command", "formo.inspect.clearances"],
+                        {"action": "query", "arguments": args})
+    assert native["results"] == guest["results"] == [row]
+    assert before == model.read_bytes()
+
+
+def test_ordered_pages_equal_individual_pairs_and_history_sees_staged_transforms(document):
+    setup = [box("a", [0, 0, 0]), box("b", [1500, 0, 0]),
+             box("c", [0, 1000, 0]), box("d", [500, 500, 0])]
+    targets = [ref(n) for n in "cadb"]
+    individual = [{"op": "clearance", "a": a, "b": b} for a, b in combinations(targets, 2)]
+    shift = {"op": "translate", "target": ref("b"), "delta": [-500, 0, 0]}
+    steps = setup + individual + [scan(targets, 500), scan(targets, 500, limit=2),
+                                  scan(targets, 500, offset=2), scan(targets, 500, offset=200),
+                                  scan(targets), shift, scan(targets)]
+    for action in ("validate", "preview", "apply"):
+        reply = apply(document, steps, action=action, access=action == "apply")
+        assert reply["ok"], reply.get("error")
+        if action == "validate":
+            assert not reply["results"]
+            continue
+        rows = reply["results"]
+        wanted = [comparable(r) for r in rows[4:10] if r["gap_m"] <= .5]
+        full, first, second, beyond, old, _, moved = rows[10:]
+        assert full["items"] == wanted == first["items"] + second["items"]
+        assert full["pairs"] == 6 and full["total"] == first["total"] == beyond["total"] == len(wanted)
+        assert not beyond["items"] and len(first["items"]) == 2
+        assert set(r["contact"] for r in wanted) == {
+            "separated", "contact_or_thin_overlap", "likely_overlap"}
+        assert any(r["gap_m"] == .5 for r in wanted)
+        assert old["items"] == [r for r in wanted if r["gap_m"] == 0]
+        assert moved["total"] > old["total"]
+        if action == "preview":
+            assert not document.scene.groups and not document.history.undo_stack
+            assert full["ids"] == ["preview:2", "preview:0", "preview:3", "preview:1"]
+    assert len(document.history.undo_stack) == 1 and len(reply["events"]) == 1
+    check = scan([{"id": uid} for uid in moved["ids"]])
+    assert apply(document, [], action="undo")["ok"] and not document.scene.groups
+    assert apply(document, [], action="redo")["ok"]
+    assert apply(document, [check], action="query", access=False)["results"] == [moved]
+
+
+@pytest.mark.parametrize("query,code,item", [
+    (scan([ref("a")]), "limit", None),
+    (scan([ref("a")] * 65), "limit", None),
+    (scan([ref("a"), ref("b")], -1), "range", None),
+    (scan([ref("a"), ref("b")], limit=101), "limit", None),
+    (scan([ref("a"), ref("a")]), "duplicate_target", 1),
+    (scan({"filter": {"layer": "Layer 0"}, "expected": 3}), "count_mismatch", None),
+    (scan({"filter": {}, "expected": 2}), "invalid_filter", None),
+    (scan([ref("a"), ref("b")]), "solid_required", 1),
+])
+def test_rejected_selection_rolls_back_even_distant_geometry(document, query, code, item):
+    before = document.revision
+    steps = [box("a", [0, 0, 0]), {"op": "define_material", "name": "red", "rgb": [255, 0, 0]},
+             {"op": "rectangle", "as": "b", "size": [400, 200], "origin": [999900, 0, 0]}, query]
+    bad = apply(document, steps)
+    assert bad["error"]["code"] == code and bad["error"]["step"] == 3
+    assert bad["error"].get("item") == item
+    assert not bad["results"] and not bad["events"] and document.revision == before
+    assert not document.scene.groups and not document.scene.materials and not document.history.undo_stack
+
+
+def test_existing_loose_edge_and_locked_object_survive_failed_edit(document):
+    assert apply(document, [box("a", [0, 0, 0]), box("b", [3000, 0, 0])])["ok"]
+    a, b = document.scene.groups
+    a.locked = True
+    ids = [{"id": g.uid} for g in (a, b)]
+    row, = apply(document, [scan(ids)], action="query", access=False)["results"]
+    assert not row["items"] and row["pairs"] == 1
+    edge = b.mesh.add_edge(QVector3D(20, 0, 0), QVector3D(40, 0, 0))
+    state = document.revision, document.history.state
+    result = apply(document, [{"op": "rename", "target": ids[1], "name": "edited"}, scan(ids)])
+    assert result["error"]["code"] == "solid_required" and result["error"]["item"] == 1
+    assert state == (document.revision, document.history.state)
+    assert b.name == "b" and a.locked and edge in b.mesh.edges
+
+
+def test_discovery_shows_pair_range_for_model_and_plugin():
+    cli, _, inspector = modules()
+    tools = execute_cli([cli, "schema", "--plugin", inspector], None)["tools"]
+    schemas = {t["name"]: t["inputSchema"] for t in tools}
+    model = schemas["formo_model"]
+    operations = {v["properties"]["op"]["const"]: v["properties"] for v in model["$defs"]["Step"]["oneOf"]}
+    guest = schemas["formo.inspect.clearances"]
+    assert set(guest["properties"]["action"]["enum"]) == {"query", "preview", "validate"}
+    for s, args in ((model, operations["check_clearances"]), (guest, guest["properties"]["arguments"]["properties"])):
+        ref_name = args["targets"]["$ref"].split("/")[-1]
+        explicit, filtered = s["$defs"][ref_name]["anyOf"]
+        count = filtered["properties"]["expected"]
+        assert explicit["minItems"] == count["minimum"] == 2
+        assert explicit["maxItems"] == count["maximum"] == 64
+        assert args["max_gap"]["minimum"] == 0 and args["limit"]["maximum"] == 100
