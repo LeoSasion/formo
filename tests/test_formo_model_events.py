@@ -94,11 +94,32 @@ def test_mcp_reader_resumes_after_a_real_menu_edit_or_a_revision_gap(request_wor
         assert not received["events"] and received["revision"] == menu["revision"]
         assert not request(control, {"action": "poll"}, **desktop)["refresh"]
         assert agent(recipe("undo", base=menu["revision"]))["error"]["code"] == "permission"
-        # This older route has no per-object delta. Both old cursors must fail closed.
-        old = request(route + "/command?base=" + menu["revision"],
-                      {"op": "layer_add", "name": "门窗"}, **desktop)
-        assert old["revision"] != menu["revision"]
-        for rev in (origin, menu["revision"]):
+        def command(previous, op, **data):
+            return request(route + "/command?base=" + previous["revision"], {"op": op, **data}, **desktop)
+
+        added = command(menu, "layer_add", name="门窗")
+        chosen = command(added, "layer_active", layer="门窗")
+        assert chosen["active_layer"] == "门窗"
+        reset = command(chosen, "undo")
+        assert reset["active_layer"] == "Layer 0"
+        again = command(reset, "redo")
+        assert again["active_layer"] == "门窗"
+        read = agent(query(menu["revision"]))
+        page, = read["results"]
+        events = page["items"]
+        assert page["next"] == again["revision"] and not page["more"]
+        assert [e["action"] for e in events] == ["apply", "apply", "undo", "redo"]
+        assert [e["revision"] for e in events] == [state["revision"] for state in (added, chosen, reset, again)]
+        assert events[0]["changes"]["layers_added"] == ["门窗"]
+        assert events[1]["changes"]["active_layer"] == {"before": "Layer 0", "after": "门窗"}
+        assert events[2]["changes"]["active_layer"] == {"before": "门窗", "after": "Layer 0"}
+        assert events[3]["changes"] == events[1]["changes"]
+        assert not any(e["changes"]["updated"] for e in events)
+        assert agent(recipe("query", [{"op": "get", "target": {"id": uid}}]))["results"][0]["object"]["layer"] is None
+        # This older route has no per-object delta. Old cursors must fail closed.
+        old = command(again, "layer_color", layer="门窗", rgba=[120, 54, 0, 255])
+        assert old["revision"] != again["revision"]
+        for rev in (origin, menu["revision"], again["revision"]):
             missing = agent(query(rev))
             assert missing["error"]["code"] == "resync_required"
             assert not missing["events"] and not missing["results"]
@@ -212,3 +233,55 @@ def test_undo_of_batch_with_selection_preserves_unrelated_objects(document):
     assert doc.scene.groups == [wall] and doc.scene.selection == {wall}
     assert apply(doc, [], action="redo")["ok"]
     assert len(doc.scene.groups) == 65 and doc.scene.selection == {wall}
+
+
+@pytest.mark.parametrize("activate", [False, True])
+def test_menu_layer_failure_restores_version_selection_history_and_cursor(document, monkeypatch, activate):
+    doc = document
+    start = apply(doc, WALL + [{"op": "define_layer", "name": "Plan"}])
+    wall, = doc.scene.groups
+    doc.scene.selection.add(wall)
+    command = ({"op": "layer_active", "layer": "Plan"} if activate
+               else {"op": "layer_add", "name": "Surface"})
+    before = (doc.history.state, doc.scene.version, doc.revision, doc.scene.layers[:], doc.scene.active_layer)
+    undo = doc.history.undo_stack[:]
+
+    def reject():
+        if activate:
+            assert doc.scene.active_layer == "Plan"
+        else:
+            assert doc.scene.layer("Surface") is not None
+        raise RuntimeError("late menu failure")
+
+    with monkeypatch.context() as m:
+        m.setattr(doc.history, "_rebind_dimensions", reject)
+        with pytest.raises(ValueError, match="commit"):
+            doc.command(command)
+
+    assert before == (doc.history.state, doc.scene.version, doc.revision, doc.scene.layers, doc.scene.active_layer)
+    assert doc.history.undo_stack == undo and not doc.history.redo_stack
+    assert doc.scene.selection == {wall} and wall.layer is None
+    assert poll(doc, start["revision"])["results"][0]["items"] == []
+    doc.command(command)
+    doc.api_generation += 1
+    added, = poll(doc, start["revision"])["results"][0]["items"]
+    assert added["revision"] == doc.revision and added["action"] == "apply"
+
+
+def test_layer_menu_keeps_richer_host_settings_and_long_names(document):
+    from core import layers
+
+    doc = document
+    target = layers.Layer("Sensitive", visible=False, locked=True)
+    doc.scene.layers.append(target)
+    assert apply(doc, [{"op": "activate_layer", "name": target.name}])["error"]["code"] == "layer"
+    doc.command({"op": "layer_active", "layer": target.name})
+    assert target.visible and not target.locked and doc.scene.active_layer == target.name
+    doc.command({"op": "undo"})
+    assert not target.visible and target.locked and doc.scene.active_layer is None
+    name = "层" * 240
+    doc.command({"op": "layer_add", "name": name})
+    assert doc.scene.layer(name) is not None
+    doc.command({"op": "undo"})
+    assert doc.scene.layer(name) is None
+    assert not doc.history.undo_stack

@@ -598,17 +598,44 @@ impl Host for Live<'_> {
     }
 }
 
-/// The workbench menu already resolved a single editable selection and
-/// checked its revision. Avoid serializing a private request and all its
-/// results. Only the two fixed steps below are available to this adapter.
+/// Trusted menu actions already checked the desktop revision. Pass typed
+/// steps to the same planner, without encoding or echoing a JSON recipe.
+fn menu(scene: Bound<'_, PyAny>, action: Action, steps: Vec<formo_api::Step>) -> PyResult<()> {
+    let mut live = Live::new(scene)?;
+    let mut request = formo_api::Request::new(action);
+    request.base = Some(live.ctx.revision());
+    request.steps = steps;
+    super::dispatch(&mut live, Access::OWNER, request)
+        .map_err(|failure| pyo3::exceptions::PyValueError::new_err(failure.message))?;
+    Ok(())
+}
+
+/// Only the host may call this adapter after checking the layer's visibility
+/// and lock. The general API never implicitly unlocks another layer.
+#[pyfunction]
+pub(crate) fn model_layer(scene: Bound<'_, PyAny>, name: String, activate: bool) -> PyResult<bool> {
+    use formo_api::Step;
+
+    let step = if activate {
+        Step::ActivateLayer { name }
+    } else {
+        let Ok(name) = super::batch::name(name) else {
+            return Ok(false);
+        };
+        Step::DefineLayer { name }
+    };
+    menu(scene, Action::Apply, vec![step])?;
+    Ok(true)
+}
+
+/// The workbench menu already resolved a single editable selection.
 #[pyfunction]
 pub(crate) fn model_promote_group(
     scene: Bound<'_, PyAny>,
     id: String,
     name: String,
 ) -> PyResult<bool> {
-    use formo_api::{Request, Step, Target};
-    use pyo3::exceptions::PyValueError;
+    use formo_api::{Step, Target};
 
     // Longer workbench names and unsupported placements stay in the
     // broader group command. Once dispatched, a failed edit is final.
@@ -618,18 +645,17 @@ pub(crate) fn model_promote_group(
     if !super::batch::valid_id(&id) {
         return Ok(false);
     }
-    let mut live = Live::new(scene)?;
-    let mut request = Request::new(Action::Apply);
-    request.base = Some(live.ctx.revision());
     let target = Target::Id { id };
-    request.steps = vec![
-        Step::MakeComponent {
-            target: target.clone(),
-        },
-        Step::Rename { target, name },
-    ];
-    super::dispatch(&mut live, Access::OWNER, request)
-        .map_err(|failure| PyValueError::new_err(failure.message))?;
+    menu(
+        scene,
+        Action::Apply,
+        vec![
+            Step::MakeComponent {
+                target: target.clone(),
+            },
+            Step::Rename { target, name },
+        ],
+    )?;
     Ok(true)
 }
 
@@ -638,12 +664,11 @@ pub(crate) fn model_promote_group(
 /// without sending a second copy of its event through the menu response.
 #[pyfunction]
 pub(crate) fn model_replay(scene: Bound<'_, PyAny>, redo: bool) -> PyResult<()> {
-    let mut live = Live::new(scene)?;
-    let mut request = formo_api::Request::new(if redo { Action::Redo } else { Action::Undo });
-    request.base = Some(live.ctx.revision());
-    super::dispatch(&mut live, Access::OWNER, request)
-        .map_err(|failure| pyo3::exceptions::PyValueError::new_err(failure.message))?;
-    Ok(())
+    menu(
+        scene,
+        if redo { Action::Redo } else { Action::Undo },
+        vec![],
+    )
 }
 
 /// Recognize the same proper quarter turns in a live QMatrix4x4 and in FM.

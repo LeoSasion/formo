@@ -2769,8 +2769,12 @@ class Document(GroupEditMixin):
             name = document_name(args.get("name"))
             if self.scene.layer(name) is not None:
                 raise ValueError("That layer name already exists.")
-        elif not isinstance(name, str) or self.scene.layer(name) is None:
+            if workbench_model_api.edit_layer(self, name):
+                return
+        elif not isinstance(name, str) or (target := self.scene.layer(name)) is None:
             raise ValueError("Choose a layer.")
+        elif op == "layer_active" and workbench_model_api.edit_layer(self, name, target):
+            return
         if op == "layer_visible":
             self._execute(SetLayersVisibleCommand([name], args["visible"] is True))
         elif op == "layer_color":

@@ -233,6 +233,8 @@ class ModelBatch(Command):
             pose = _matrix(*moved) if moved is not None else group.xform
             self.after[group] = (name, pose, paint(material) if repaint else group.material,
                                  layer, private.get(uid, group.mesh), component or group.component)
+        # Changes to the layer controls alone keep cached paint, rows and tags valid.
+        self.keeps_paint = not (self.added or self.created or self.before)
 
     def do(self, scene):
         if self.added.keys() & scene.materials.keys():
@@ -282,6 +284,8 @@ class ModelBatch(Command):
         old = {key: scene.materials[key] for key in self.added if key in scene.materials}
         undo, redo = history.undo_stack[:], history.redo_stack[:]
         base, last = history._base_state, history._last_state
+        if self.keeps_paint:
+            caches = history.paint_cv, history.rows_cv, history.tags_cv, history.groups_cv.copy()
         try:
             yield
         except Exception:
@@ -302,6 +306,10 @@ class ModelBatch(Command):
             scene.version = version
             history.undo_stack[:], history.redo_stack[:] = undo, redo
             history._base_state, history._last_state = base, last
+            if self.keeps_paint:
+                history.paint_cv, history.rows_cv, history.tags_cv, groups_cv = caches
+                history.groups_cv.clear()
+                history.groups_cv.update(groups_cv)
             raise
 
 
@@ -310,6 +318,7 @@ class _LiveScene:
         self.doc, self.scene, self.owner = doc, doc.scene, owner
         self.journal = doc.model_journal
         self.menu = menu
+        self.rejection = None
         self._index = None
         self._definitions = {}
         self._mixed_sources = set()
@@ -547,11 +556,29 @@ class _LiveScene:
         cmd = ModelBatch(self, patch, changes)
         if any(group.uid in self.index for group in cmd.created):
             raise ValueError("A group with this ID already exists.")
-        with cmd.atomic(self.doc.history):
-            self.doc._execute(cmd)
+        history = self.doc.history
+        with cmd.atomic(history):
+            try:
+                self.doc._execute(cmd)
+            except ValueError:
+                if self.menu:
+                    self.rejection = history.last_rejected or history.last_error
+                raise
         if not self.menu:
             # The workbench command endpoint already advances its revision.
             self.doc.api_generation += 1
+
+    def menu_edit(self, action, *args):
+        """Keep the local menu's rejection details private to the workbench."""
+        try:
+            return action(self, *args)
+        except ValueError:
+            if not self.rejection:
+                raise
+            if self.doc.history.last_error:
+                # Unexpected command failures invalidate the local selection.
+                self.scene.selection.clear()
+            raise ValueError(self.rejection) from None
 
     def history(self, undo):
         history = self.doc.history
@@ -574,10 +601,25 @@ def replay(doc, redo):
     _native.require().model_replay(_LiveScene(doc, None, menu=True), redo)
 
 
+def edit_layer(doc, name, target=None):
+    """Adding a layer or choosing one already writable needs no visibility changes."""
+    scene = doc.scene
+    if scene.edit_group is not None or not name.isprintable():
+        return False
+    if target is not None:
+        if not target.visible or target.locked:
+            return False
+        if scene.active_layer is not None and scene.active_layer != layers.active_layer(scene):
+            # The menu releases a stale active-layer pointer when switching.
+            return False
+    view = _LiveScene(doc, None, menu=True)
+    return view.menu_edit(_native.require().model_layer, name, target is not None)
+
+
 def promote_group(doc, group, name):
     """Route an eligible single-selection menu command through the same Rust plan."""
     view = _LiveScene(doc, None, menu=True)
-    return view.can_promote(group.uid) and _native.require().model_promote_group(view, group.uid, name)
+    return view.can_promote(group.uid) and view.menu_edit(_native.require().model_promote_group, group.uid, name)
 
 
 def execute(doc, request, *, allow_edit, owner=None):
