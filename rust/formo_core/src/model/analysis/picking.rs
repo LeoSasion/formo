@@ -60,7 +60,13 @@ pub(super) struct Index {
 impl Index {
     fn build(data: &Surface) -> Result<Self> {
         let mesh = &data.mesh;
-        let mut pieces = Vec::with_capacity(mesh.faces.len() * 2);
+        // The projection budget already counted all corners. Each simple
+        // face contributes at most n - 2 triangles, including cap fans.
+        let capacity = data
+            .work
+            .saturating_sub(mesh.verts.len() + 2 * mesh.faces.len());
+        let mut pieces = Vec::with_capacity(capacity);
+        let mut corners = Vec::new();
         let mut face = 0;
         let mut first = 0;
         while first < mesh.faces.len() {
@@ -75,7 +81,8 @@ impl Index {
                 if row.op_id != source || row.verts.len() < 3 || !n.is_finite() || n == Vec3::ZERO {
                     return fail("face_mapping", "Face has no reliable oriented projection.");
                 }
-                let corners: Vec<u32> = row.verts.iter().map(|&j| j as u32).collect();
+                corners.clear();
+                corners.extend(row.verts.iter().map(|&j| j as u32));
                 // Project along the dominant axis, preserving the input winding.
                 let xyz = n.to_array();
                 let mut axis = 0;
