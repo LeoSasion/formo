@@ -192,3 +192,17 @@ python -B benchmarks/reuse/summary.py $out --only index layers
 ```
 
 对比预览与提交的全部步骤结果、事件变化、既有实例改层、未知层整批失败、单步撤销重做及后续新墙的活动层。预览与跨进程 ID 按创建顺序归一化，保留每处组件引用。用示例 WASM 再创建同一堵墙，和直接调用比对。
+
+## 共享组件直角旋转
+
+使用 `64106436` 构建 CLI、示例插件和 release 扩展，按图层验证设置路径和单线程环境。准备空的输出目录后执行以下命令。
+
+```powershell
+$env:FORMO_AUDIT_RUNS="9"
+python -B benchmarks/reuse/turns.py > "$out/turns-1/agents.jsonl"
+python -B benchmarks/reuse/summary.py $out --only index layers turns
+```
+
+用[转角墙配方](../../examples/model/corner-walls.json)验证共享几何和朝向。各入口还执行绕同一世界点反转、后续非法角度、旋转后检查与选择、从已旋转对象派生 32 个摆放。验证不计入请求延时。修改后逐次撤销、重做和恢复。通过示例 WASM 和直接调用得到的摆放逐个对照。
+
+旧 Qt 单独对照使用 `QT_QPA_PLATFORM=offscreen` 和 `python -B -m pytest -q -p no:cacheprovider tests/test_rotate_verts_preview.py`，先加载 `cd5ef587`，再加载 `64106436` 的同名扩展和工作台适配器。两个版本都使用未改动的 Qt 测试和前端。

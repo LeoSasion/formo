@@ -270,18 +270,28 @@ def shared(folder, dest):
 
 
 def layers(folder, dest):
-    agents = read(folder / "layers-1" / "agents.jsonl")
+    verify_routes(folder / "layers-1", ("preview", "create", "edit", "abort", "wall"), "wall",
+                  {"step": 4, "intact": True, "code": "missing_layer"})
+
+
+def turns(folder, dest):
+    verify_routes(folder / "turns-1", ("create", "turn", "inspect", "abort", "place"), "place",
+                  {"step": 3, "intact": True})
+
+
+def verify_routes(folder, operations, reference, failure):
+    agents = read(folder / "agents.jsonl")
     assert len(agents) == 27
     for row in agents.values():
         assert fastest(row)[2] == 9 and "error" not in row["values"]
-    for op in ("preview", "create", "edit", "abort", "wall"):
+    for op in operations:
         expected = agents[f"stdio.{op}"]["values"]
         for entry in ("live", "http", "mcp", "bound"):
             assert agents[f"{entry}.{op}"]["values"] == expected, (entry, op)
     for entry in ("mcp", "bound"):
-        assert agents[f"{entry}.guest"]["values"] == agents["stdio.wall"]["values"]
-    assert agents["stdio.abort"]["values"] == {"step": 4, "intact": True, "code": "missing_layer"}
-    print("Layer transactions verified")
+        assert agents[f"{entry}.guest"]["values"] == agents[f"stdio.{reference}"]["values"]
+    assert agents["stdio.abort"]["values"] == failure
+    print(folder.name, "transactions verified")
 
 
 def optimization(folder, dest):
@@ -395,12 +405,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)
