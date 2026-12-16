@@ -135,7 +135,7 @@ formo run examples/model/raise-slab.json --open profile.fm --output slab.fm
 | `assign_layer` | 提供 `target` 和已有的 `layer` 名称，只给这一次摆放分层。共享原型、其他实例与面上的标记保持原样 |
 | `list`、`get`、`materials`、`layers` | 分页读顶层对象、材质或图层，或按 ID 读单个对象。分页参数 `offset`、`limit` 默认 0、50，每页 1 至 100 行，全批累计请求最多 1024 行 |
 | `changes_since` | [按已处理的版本获取后续事件](#按版本读取已提交的变更)。仅在持续会话中使用，分页、失败和过期规则见上文 |
-| `find_objects` | [按条件查找](../examples/model/check-wall.json)。`filter` 至少一个精确条件，`name`、`layer`、`material`、`editable`、`instances_of` 中指定的条件须同时满足。共享分页预算，每批扫描上限 65,536 条顶层对象记录。指定 `as` 要求 `offset` 为 0，所有页面中恰好一项匹配。无匹配返回 `not_found`，重名返回 `ambiguous` 并整批回滚。去掉 `as` 可分页取得候选 ID |
+| `find_objects` | [按条件查找](../examples/model/check-wall.json)。`filter` 至少一个精确条件，`name`、`layer`、`material`、`editable`、`instances_of`、[`origin`](#按世界坐标查找构件) 中指定的条件须同时满足。共享分页预算，每批扫描上限 65,536 条顶层对象记录。指定 `as` 要求 `offset` 为 0，所有页面中恰好一项匹配。绑定时无匹配返回 `not_found`，匹配多件返回 `ambiguous` 并整批回滚。去掉 `as` 可分页取得候选 ID |
 | `measure`、`inspect` | 量测返回顶点、边、面数量及世界坐标包围盒。检查返回边界、孤边、非流形、退化、壳数量、绕向和面积。单一闭合正向实体才给体积。允许报告开放几何，不自动修补 |
 | `select_faces` | 通过 `by` 指定方向或极值，如 `top`、`sides`、`max_x`。返回中心、法线、面积、孔数。命中孔洞面的部分三角形会拒绝。结果用于本次定位，面序号未承诺跨拆面、合面持久 |
 | `features` | 平面区数量、拟合圆柱总数和前 32 个候选。实体另给可用的采样厚度估计。拟合结果不用于反写几何或认定精确曲面 |
@@ -177,6 +177,18 @@ formo run examples/model/column-grid.json --output columns-grid.fm
 - `origins` 和 `grid` 二选一。前者为有序的三维绝对坐标清单，可有意重合。后者指定世界坐标 `origin`（默认原点）、每轴数量 `counts` 和带符号的间距 `spacing`。三个数量均须为正，重复轴的间距不能为零。按 X 最快、Y 次之、Z 最慢展开。存入模型后若相邻坐标重合，返回 `precision` 并取消整批操作。
 - `first_as` 和 `last_as` 可给两端建立批内引用。成功时得到 `kind: "placements"`、`start`、`count`、`first_id`、`last_id` 与执行这一步时的 `prototype_id`。中间对象 ID 取自提交事件的 `changes.created`，从零基下标 `start` 连取 `count` 项。示例先创建了原型，所以 `start` 是 1。预览返回临时端点 ID，不发事件。
 - 每批累计最多新建 8,192 件，包含普通组和原型。对具体坐标或名称的错误，`error.step` 表示步骤，`error.item` 表示该步中的行号，二者从 0 开始。数组长度、权限等整步错误不一定有行号。提交和撤销均只占一个历史项。
+
+### 按世界坐标查找构件
+
+已有[十层柱网](#在一次事务中摆放阵列)时，[移动一根柱子](../examples/model/move-column.json)用名称、图层、可编辑状态和摆放原点定位第三层的一根柱，沿 Y 轴平移 1 米，按原 ID 量测并查询同层组件。最后一次查询返回总数 500，页内有 3 件，第二件为这根柱，更新后坐标为 `[56, -19, 6]` 米。
+
+```sh
+formo run examples/model/move-column.json --open columns-grid.fm --output columns-moved.fm
+```
+
+- `filter.origin` 接受单个点 `[x,y,z]` 或闭区间 `{"min":[x0,y0,z0],"max":[x1,y1,z1]}`。每轴最小值可以等于最大值，反向范围报 `invalid_filter`。输入沿用本次请求的 `unit`。
+- 条件匹配对象的世界摆放原点 `translation`。按 FORMO 模型存储精度比较，不计算形心、外包框相交或最近距离。坐标相近到存储后重合时，`as` 仍要求结果唯一。缺少受支持变换的组不参与此条件。
+- 同批新建、平移、转动和改名的结果都立即可查。多件命中时省略 `as` 分页，或补充筛选条件。若通过 `as` 指定单件且遇到 `ambiguous`，已计划的编辑全部取消。
 
 ### 将现有楼板重复摆放到其他楼层
 

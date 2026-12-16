@@ -25,7 +25,7 @@ $guest = 'rust/target/wasm32-unknown-unknown/release/formo_wall.wasm'
 & $cli mcp --open wall-plugin.fm --plugin $guest --allow-modeling
 ```
 
-第二个插件命令 `formo.example.inspect_named` 只需 `model_read`。它用同一配方查找名称唯一的组、量测和检查几何。无匹配或重名时拒绝选择。即使宿主允许写入，这个命令仍然只读。
+第二个插件命令 `formo.example.inspect_named` 只需 `model_read`。它用同一配方查找一个组、量测和检查几何。重名时可加 `origin_mm` 指定世界坐标系中的摆放原点，例如在[十层柱网](formo-api.md#按世界坐标查找构件)里传 `{"name":"圆柱","origin_mm":[56000,-20000,6000]}`。指定条件后仍无匹配或匹配多件时，拒绝选择。即使宿主允许写入，这个命令仍然只读。
 
 写命令 `formo.example.place_instances` 以一件已有组件的 `source_id` 为起点，默认接收 1 至 256 个绝对坐标 `origins_mm`，也支持[紧凑清单与规则阵列](#紧凑清单与规则阵列)。下面的命令创建[三根柱子](../examples/model/shared-columns.json)，再用第三根的 ID 通过插件放置两根。后一次写入只生成一个历史项，任一新位置无效时整批不落地。
 
@@ -153,7 +153,7 @@ ABI v1 使用 UTF-8 JSON，WASM 导出 `memory`、`formo_input_v1` 和 `formo_ca
 | 菜单、工具栏、面板、上下文菜单、对象树 | 尚未接入。原入口见 [218 至 385 行](../views/extension_api.py#L218) | 声明命令、可见条件和面板字段。宿主管理布局、快捷键冲突和可访问性 |
 | 工作空间和多文档 | 原生一进程一文档，桥按已启用文档隔离 | 对照 [enter_workspace](../views/extension_api.py#L503) 和关闭事件。切换后旧回调不能写入新文档 |
 | 视口绘制、图纸、世界转屏幕 | 已有 CPU 几何四视图。叠加层和标注另见 [386 至 433 行](../views/extension_api.py#L386) | 受限的绘制指令与投影批次。核对相机、单位、图纸比例和后端 |
-| 捕捉、拾取、选择 | 支持按对象 ID 和几何方向查询。实时提供器未接入 | 对照 [434 至 475 行](../views/extension_api.py#L434)，按帧缓存候选、优先级、撤销和失效。删除仍需用户对具体动作确认 |
+| 捕捉、拾取、选择 | 支持按对象 ID、摆放原点、范围和几何方向查询。实时提供器未接入 | 对照 [434 至 475 行](../views/extension_api.py#L434)，按帧缓存候选、优先级、撤销和失效。删除仍需用户对具体动作确认 |
 | 文件格式、导入导出 | 原生 CLI 可新建 FM，按请求导出 STEP | 对照 [add_file_opener](../views/extension_api.py#L476)。仅传宿主授权的数据流。格式转换先校验再提交，报告缺失字段和损失 |
 | 文档数据、资源类型与资源包 | 已有材质与图层的查询、创建和引用 | 对照 [119 至 217 行](../views/extension_api.py#L119)。按插件命名空间隔离，资源去重，明确冲突策略，保证文件往返和历史回滚 |
 | 文档变更与关闭 | 写入和撤销重做返回批次事件，插件、CLI、MCP、桌面可按版本读取连续记录。断线可续读，重开、记录淘汰或版本有缺口时需重新同步 | 对照 [147 至 170 行](../views/extension_api.py#L147)。主动推送和关闭回调仍待接入 |

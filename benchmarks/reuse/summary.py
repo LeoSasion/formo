@@ -421,6 +421,16 @@ def events(folder, dest):
 HISTORY_VERSIONS = ("record", "shared", "inverse", "selection")
 
 
+ORIGIN_VERSIONS = ("projection", "once", "extensions", "axes")
+
+
+def origins(folder, dest):
+    check_edits(folder / "origins-1", dest / "origins.tsv", ORIGIN_VERSIONS,
+                {"point": 1, "floor": 500, "shift": 1, "ambiguous": 0, "inspect": 1},
+                ("inspect",), "count")
+    print("World origins, inclusive floors, re-query, ambiguity and WASM inspection verified")
+
+
 def history(folder, dest):
     check_edits(folder / "history-1", dest / "history.tsv", HISTORY_VERSIONS,
                 {"one": 1, "array": 5000, "resources": 128}, (), "refs")
@@ -529,6 +539,9 @@ def optimization(folder, dest):
             "history-shared": "accepted",
             "history-inverse": "accepted",
             "history-selection": "accepted_stop",
+            "origin-once": "accepted",
+            "origin-extensions": "accepted",
+            "origin-axes": "rejected_stop",
         }
         decision = decisions[b[primary]["version"]]
         assert a.keys() == b.keys() and primary in a
@@ -686,11 +699,16 @@ def optimization(folder, dest):
         versions = [matched_replays(path, v, 29) for v in PLACEMENT_VERSIONS]
         for old, new in zip(versions, versions[1:]):
             compare(old, new, "live.grid")
-    if (path := folder / "history-1").exists():
-        versions = [{name: dict(row, version="history-" + version)
-                     for name, row in read(path / f"{version}.jsonl").items()} for version in HISTORY_VERSIONS]
+    for sub, prefix, files, case in [
+        ("history-1", "history-", HISTORY_VERSIONS, "live.array"),
+        ("origins-1", "origin-", ORIGIN_VERSIONS, "live.shift"),
+    ]:
+        if not (path := folder / sub).exists():
+            continue
+        versions = [{name: dict(row, version=prefix + version)
+                     for name, row in read(path / f"{version}.jsonl").items()} for version in files]
         for old, new in zip(versions, versions[1:]):
-            compare(old, new, "live.array")
+            compare(old, new, case)
     assert rows, "Missing optimization data"
     tsv(dest / "optimization.tsv", "baseline candidate case primary before_ns after_ns "
         "observed_delta_pct baseline_peak_rss_B candidate_peak_rss_B decision accepted_primary_savings_pct", rows)
@@ -700,12 +718,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

@@ -381,3 +381,18 @@ python -B benchmarks/reuse/summary.py $out --only index history optimization
 ```
 
 `one` 回放 768 段的柱原型，`array` 回放 5,000 个摆放，`resources` 回放建层、设活动层、建材质、128 件改层和末件赋材质。每个样本从发送撤销请求到收齐并解析重做结果，含两个完整回复。逐次检查旧 ID、原型、770 个面、列表、资源和同一游标期间的两个事件。核对及清空文档不计时。主指标为 `live.array`。先预热，再对同一事务进行 9 次回放。首次撤销需要建立反向清单，测量仅代表热回放。[试跑原始值](../results/reuse/history-1/excluded/pair.jsonl)单列。
+
+## 按摆放原点选择
+
+按[多插件会话](#多插件会话)配置 release CLI、WASM 示例、匹配的 Python 工作台和扩展。使用 [origins.py](origins.py)。依次取 `6a122f06`、`557edca5` 和 `7fd5dbe8`，标签为 `projection`、`once` 和 `extensions`。最后在 `7fd5dbe8` 的隔离验证副本上用 `git apply` 应用[未采用补丁](../results/reuse/origins-1/axes.patch)，标签为 `axes`。后三版的二进制相同。保持各版本一致的单线程设置和样本数。
+
+```powershell
+New-Item -ItemType Directory -Force -Path "$out/origins-1" | Out-Null
+$env:FORMO_AUDIT_RUNS = '9'
+$label = 'projection'
+python -B benchmarks/reuse/origins.py > "$out/origins-1/$label.jsonl"
+# 完成四组后复算
+python -B benchmarks/reuse/summary.py $out --only index origins optimization
+```
+
+每个入口创建一根柱和 5,000 个共享摆放。测量查询一点、同层 500 件分页、移动预览、同点重合回滚、定位后量测和检查。两个 MCP 入口也经真实 WASM 发起最后一项。主指标 `live.shift` 覆盖一次请求的定位、预览移动、再查新旧位置和返回解析。另行执行提交、撤销、重做，核对 5,000 件原始 ID 及最终空文档。预热和[单样本试跑](../results/reuse/origins-1/excluded/one.jsonl)不进入对照。

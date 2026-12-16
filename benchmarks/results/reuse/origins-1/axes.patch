@@ -1,0 +1,20 @@
+diff --git a/scripts/workbench_model_api.py b/scripts/workbench_model_api.py
+index 35df045b..8474bb69 100644
+--- a/scripts/workbench_model_api.py
++++ b/scripts/workbench_model_api.py
+@@ -36,11 +36,14 @@ def _managed(group):
+             or (workbench_terrain.KEY in ext and workbench_terrain._entry(group) is not None))
+
+
++_IDENTITY_AXES = QMatrix4x4().data()[:12]
++
++
+ def _placement(group):
+     if group.xform is None or _managed(group):
+         return None
+     data = group.xform.data()
+-    if tuple(data[:12]) == (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0) and data[15] == 1:
++    if data[:12] == _IDENTITY_AXES and data[15] == 1.0:
+         return data[12:15], 0
+     heading = _native.require().model_heading(data)
+     return (data[12:15], heading) if heading is not None else None
