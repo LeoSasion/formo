@@ -94,6 +94,9 @@ fn visit_rows(
 
 struct Live<'py> {
     projection: Option<OnceCell<Projection>>,
+    // The menu has authorized exactly these groups. One immutable projection
+    // serves its one metadata operation, never general recipes or geometry.
+    labels: Option<std::collections::HashMap<String, (String, Option<String>)>>,
     scene: Bound<'py, PyAny>,
     ctx: Context,
     journal: PyRefMut<'py, ModelJournal>,
@@ -108,6 +111,7 @@ impl<'py> Live<'py> {
             ctx,
             journal,
             projection: None,
+            labels: None,
         })
     }
 }
@@ -325,6 +329,18 @@ impl Host for Live<'_> {
     }
 
     fn object(&self, id: &str) -> Result<Option<Object>> {
+        if let Some(labels) = &self.labels {
+            return Ok(labels.get(id).map(|(name, layer)| Object {
+                id: id.to_owned(),
+                name: name.clone(),
+                layer: layer.clone(),
+                material: None,
+                editable: true,
+                prototype_id: None,
+                translation: None,
+                rotation_z: 0,
+            }));
+        }
         let row: Option<FullRow> = self
             .scene
             .call_method1("object", (id,))
@@ -600,8 +616,7 @@ impl Host for Live<'_> {
 
 /// Trusted menu actions already checked the desktop revision. Pass typed
 /// steps to the same planner, without encoding or echoing a JSON recipe.
-fn menu(scene: Bound<'_, PyAny>, action: Action, steps: Vec<formo_api::Step>) -> PyResult<()> {
-    let mut live = Live::new(scene)?;
+fn menu(mut live: Live<'_>, action: Action, steps: Vec<formo_api::Step>) -> PyResult<()> {
     let mut request = formo_api::Request::new(action);
     request.base = Some(live.ctx.revision());
     request.steps = steps;
@@ -624,23 +639,23 @@ pub(crate) fn model_layer(scene: Bound<'_, PyAny>, name: String, activate: bool)
         };
         Step::DefineLayer { name }
     };
-    menu(scene, Action::Apply, vec![step])?;
+    menu(Live::new(scene)?, Action::Apply, vec![step])?;
     Ok(true)
 }
 
 /// The desktop resolves the selection and document context. Define exactly
 /// one attribute operation, with the same limits as all recipe clients.
 #[pyfunction]
-#[pyo3(signature = (scene, ids, layer=None, names=None))]
+#[pyo3(signature = (scene, rows, layer=None, names=None))]
 pub(crate) fn model_edit_groups(
     scene: Bound<'_, PyAny>,
-    ids: Vec<String>,
+    rows: Vec<(String, String, Option<String>)>,
     layer: Option<String>,
     names: Option<Vec<String>>,
 ) -> PyResult<bool> {
     use formo_api::{EditTargets, ObjectEdit, Step, Target, MAX_OBJECT_EDITS};
 
-    if ids.len() > MAX_OBJECT_EDITS || ids.iter().any(|id| !super::batch::valid_id(id)) {
+    if rows.len() > MAX_OBJECT_EDITS || rows.iter().any(|(id, _, _)| !super::batch::valid_id(id)) {
         return Ok(false);
     }
     let edit = match (layer, names) {
@@ -661,9 +676,19 @@ pub(crate) fn model_edit_groups(
             ))
         }
     };
-    let targets = EditTargets::Items(ids.into_iter().map(|id| Target::Id { id }).collect());
+    let mut live = Live::new(scene)?;
+    let mut labels = std::collections::HashMap::with_capacity(rows.len());
+    let targets = EditTargets::Items(
+        rows.into_iter()
+            .map(|(id, name, layer)| {
+                labels.insert(id.clone(), (name, layer));
+                Target::Id { id }
+            })
+            .collect(),
+    );
+    live.labels = Some(labels);
     menu(
-        scene,
+        live,
         Action::Apply,
         vec![Step::EditObjects { targets, edit }],
     )?;
@@ -689,7 +714,7 @@ pub(crate) fn model_promote_group(
     }
     let target = Target::Id { id };
     menu(
-        scene,
+        Live::new(scene)?,
         Action::Apply,
         vec![
             Step::MakeComponent {
@@ -707,7 +732,7 @@ pub(crate) fn model_promote_group(
 #[pyfunction]
 pub(crate) fn model_replay(scene: Bound<'_, PyAny>, redo: bool) -> PyResult<()> {
     menu(
-        scene,
+        Live::new(scene)?,
         if redo { Action::Redo } else { Action::Undo },
         vec![],
     )

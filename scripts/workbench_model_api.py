@@ -424,10 +424,6 @@ class _LiveScene:
 
     def object(self, uid):
         group = self.index.get(uid)
-        if group is not None and self.attribute is not None:
-            # Only the menu selection that passed the host's permission
-            # checks is in this view. Other IDs cannot be resolved.
-            return (uid, group.name, group.layer, None, True, None, None), 0
         return self._row(group) if group is not None else None
 
     def objects(self, offset, limit):
@@ -633,16 +629,16 @@ def edit_selected_groups(doc, groups, *, layer=None, names=None, index=None):
         index = {g.uid: g for g in scene.groups}
     if len(index) != len(scene.groups):
         return False
-    selected = {}
+    rows = []
     for group in groups:
         if (group.hidden or not group.uid.isprintable() or not group.name.isprintable()
                 or (group.layer is not None and not group.layer.isprintable())):
             return False
-        selected[group.uid] = group
+        rows.append((group.uid, group.name, group.layer))
     view = _LiveScene(doc, None, menu=True)
-    view._index = selected
+    view._index = index
     view.attribute = "name" if names is not None else "layer"
-    return view.menu_edit(_native.require().model_edit_groups, list(selected),
+    return view.menu_edit(_native.require().model_edit_groups, rows,
                           layer.name if layer is not None else None, names)
 
 
