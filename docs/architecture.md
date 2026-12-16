@@ -16,6 +16,23 @@ to check which operations are available.
 | Entry points | [Native CLI and MCP](../rust/formo_cli/src), [Rust desktop](../rust/formo_workbench/src), [plugin host](../rust/formo_plugin_host/src) | Choose a session, enforce its grants, collect arguments and route commands. The desktop owns transient input and rendering state. Headless calls supply explicit arguments. |
 | Plugin boundary | [Public Rust SDK](../rust/formo_plugin_api/src), [examples](../rust/plugins) | Rust plugins provide their own algorithms and tools. The WASM guest receives scoped values and returns data or edits. The host retains the document, permissions and history. |
 
+## Events, spatial queries and view state
+
+The next two priorities are committed events and geometry queries.
+The [journal](../rust/formo_core/src/model/journal.rs) retains transaction
+records for versioned replay. Observers must run after commit and cannot
+roll back the originating transaction. On a gap, read a fresh snapshot
+before following the new cursor. Keep view updates, tool motion and
+selection transient, coalesced and scoped to their window and session.
+Spatial queries reuse shared definitions, occurrence transforms and
+model indexes. A broad-phase overlap alone cannot establish a geometric hit.
+
+Reserve the [viewport presentation protocol](viewport-presentation.md)
+for exact frame capture, controlled image resources and transient overlays.
+Offline validation comes first. Renderer and AI service work is deferred.
+Advanced curves and surfaces come last. Preserve current curve identities
+and existing analytic data while migrating the main application.
+
 ## Migration contract
 
 Each migrated operation has one production implementation in `formo_core`.

@@ -9,7 +9,18 @@ and deriving quantities. Free geometry remains editable with or without
 BIM metadata. Development is moving to one Rust model kernel, one document
 and one transaction history per session.
 
-### Joint first priorities
+### Immediate priorities
+
+1. **Committed events and subscriptions.** Extend the [revision journal](docs/formo-api.md#按版本读取已提交的变更)
+   with scoped observers, bounded replay, cancellation and gap recovery.
+   Deliver committed records outside the transaction. Keep high-frequency
+   input and view changes separate from undo history.
+2. **Geometry and spatial queries.** Reuse the kernel's shared definitions,
+   ray tests, snapping, sections and indexes. Extend batch queries to multiple
+   hits, nearest surfaces, intersections, adjacency and containment. Check
+   precision and invalidation across edits, rollbacks and history replay.
+
+### P0 foundations
 
 1. **Public topology editing.** The [Rust SDK](docs/formo-plugin-api.md)
    supports local edits on independent groups, a selected instance or
@@ -21,8 +32,8 @@ and one transaction history per session.
    inference, numeric input, handles and previews separate from the final
    [model command](docs/formo-api.md). Run the same algorithm from the
    desktop, CLI and MCP. The desktop discards stale confirmations on
-   focus loss, session changes, revocation or unload. Extend the tested
-   event path to independent picking and snapping providers.
+   focus loss, session changes, revocation or unload. The [survey grid](rust/plugins/survey/src/lib.rs)
+   supplies independent pick and snap candidates through the same event path.
 
 Both priorities depend on explicit execution contracts, scoped grants,
 bounded plugin work and recoverable data migrations. Official extensions
@@ -34,9 +45,14 @@ There is no separate modeling language on the roadmap.
 
 ### Next work
 
+- Reserve a [viewport presentation contract](docs/viewport-presentation.md)
+  and verify framing and resource lifetimes offline. Defer renderer development,
+  external AI services, UI work and specialist solar analysis.
+- Leave advanced curves and surfaces until the main project is complete.
+  Protect existing curve identities, arcs, paths and analytic data throughout.
 - Extend the [tested versioned records](docs/formo-api.md#版本化记录与依赖)
   and [recovery cases](tests/test_formo_record_versions.py) to background
-  cancellation and file write failures. Expand the tools, analysis, rendering and service
+  cancellation and file write failures. Expand the tools, analysis and service
   APIs against the [existing functionality checklist](docs/formo-plugin-api.md#按旧功能推进).
 - Continue native document support, incremental reads, resource management
   and multi-part BIM and exchange workflows. Reuse verified crates through
