@@ -124,7 +124,7 @@ mod tests {
         let Ok(Plan::Local(list)) = providers.plan(json!({"plugin":"list"})) else {
             panic!()
         };
-        assert_eq!(list["tools"].as_array().unwrap().len(), 7);
+        assert_eq!(list["tools"].as_array().unwrap().len(), 8);
         let source = r#"{"plugin":"formo.example.wall","action":"apply","arguments":{"length_mm":4000,"height_mm":3000,"thickness_mm":200}}"#;
         let input = super::super::model_input(source, Some("doc-7")).unwrap();
         assert!(matches!(providers.plan(input.clone()),Err(e) if e.code=="permission"));
@@ -190,7 +190,7 @@ mod live_tests {
             serde_json::from_slice::<Value>(&bytes).unwrap()
         };
         let commands = call(json!({"plugin":"list"}), &revision);
-        assert_eq!(commands["tools"].as_array().unwrap().len(), 7);
+        assert_eq!(commands["tools"].as_array().unwrap().len(), 8);
         let wall = json!({"plugin":"formo.example.wall","action":"apply",
             "arguments":{"length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let created = call(wall.clone(), &revision);
@@ -254,5 +254,48 @@ mod live_tests {
             ])
         );
         assert_eq!(events["results"][0]["next"], undone["revision"]);
+        let copies = call(
+            json!({"version":1,"action":"apply","unit":"mm",
+            "steps":[{"op":"make_component","target":{"id":id}},
+                     {"op":"place_instances","target":{"id":id},"origins":[[0,0,3000],[6000,0,3000]]}]}),
+            undone["revision"].as_str().unwrap(),
+        );
+        assert_eq!(copies["ok"], true);
+        let shift = call(
+            json!({"plugin":"formo.example.shift_instances","action":"apply",
+            "arguments":{"source_id":id,"min_mm":[0,0,3000],"max_mm":[6000,0,3000],
+                         "delta_mm":[0,0,250],"expected":2}}),
+            copies["revision"].as_str().unwrap(),
+        );
+        assert_eq!(shift["ok"], true);
+        assert_eq!(
+            shift["events"][0]["changes"]["updated"],
+            copies["events"][0]["changes"]["created"]
+        );
+        let checked = call(
+            json!({"version":1,"action":"query","unit":"mm",
+            "steps":[{"op":"find_objects","filter":{"origin":[6000,0,3250]},"as":"second"}]}),
+            shift["revision"].as_str().unwrap(),
+        );
+        assert_eq!(
+            checked["results"][0]["items"][0]["id"],
+            copies["events"][0]["changes"]["created"][1]
+        );
+        let back = call(
+            json!({"version":1,"action":"undo"}),
+            shift["revision"].as_str().unwrap(),
+        );
+        assert_eq!(
+            back["events"][0]["changes"]["updated"],
+            shift["events"][0]["changes"]["updated"]
+        );
+        let restored = call(
+            json!({"version":1,"action":"undo"}),
+            back["revision"].as_str().unwrap(),
+        );
+        assert_eq!(
+            restored["events"][0]["changes"]["removed"],
+            copies["events"][0]["changes"]["created"]
+        );
     }
 }

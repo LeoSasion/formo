@@ -331,7 +331,26 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 7);
+            assert_eq!(registry.tools(entry, true).count(), 8);
+            let shift = "formo.example.shift_instances";
+            let request = json!({"action":"apply","base":"r-7","arguments":{
+                "source_id":"c","min_mm":[0,0,3000],"max_mm":[1000,1000,3000],
+                "delta_mm":[0,50,0],"expected":2}});
+            assert_eq!(
+                registry
+                    .plan(entry, false, shift, request.clone())
+                    .unwrap_err()
+                    .code,
+                "permission"
+            );
+            let shifted = registry.plan(entry, true, shift, request).unwrap();
+            assert!(matches!(
+                shifted.steps.as_slice(),
+                [formo_api::Step::EditObjects {
+                    targets: formo_api::EditTargets::Matching { expected: 2, .. },
+                    edit: formo_api::ObjectEdit::Translate { .. }
+                }]
+            ));
             let page = registry
                 .plan(
                     entry,

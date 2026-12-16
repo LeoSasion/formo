@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Example guest. The host owns the geometry, identities, permissions and history.
 use formo_plugin_api::{
-    Capability, Command, Entry, Failure, ObjectFilter, OriginFilter, Recipe, Step, Target, Unit,
+    Capability, Command, EditTargets, Entry, Failure, ObjectEdit, ObjectFilter, OriginFilter,
+    Recipe, Step, Target, Unit,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -261,10 +262,59 @@ impl Command for ExtrudeProfiles {
     }
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShiftArea {
+    /// A supported member of the component family, inside or outside the area.
+    pub source_id: String,
+    pub min_mm: [f64; 3],
+    pub max_mm: [f64; 3],
+    pub delta_mm: [f64; 3],
+    #[schemars(range(min = 1, max = 8192))]
+    pub expected: usize,
+}
+
+/// Keep selection and mutation together. Do not fetch IDs or model geometry
+/// in the guest, where another edit could invalidate the selection.
+pub struct ShiftInstances;
+
+impl Command for ShiftInstances {
+    type Arguments = ShiftArea;
+    const NAME: &'static str = "shift_instances";
+    const DESCRIPTION: &'static str =
+        "Move the expected number of instances with origins in an inclusive world-space box.";
+    const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
+    const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
+
+    fn plan(args: ShiftArea) -> Result<Recipe, Failure> {
+        let filter = ObjectFilter {
+            instances_of: Some(Target::Id { id: args.source_id }),
+            origin: Some(OriginFilter::Within {
+                min: args.min_mm,
+                max: args.max_mm,
+            }),
+            ..Default::default()
+        };
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::EditObjects {
+                targets: EditTargets::Matching {
+                    filter,
+                    expected: args.expected,
+                },
+                edit: ObjectEdit::Translate {
+                    delta: args.delta_mm,
+                },
+            }],
+        })
+    }
+}
+
 formo_plugin_api::export_plugin!(
     "formo.example",
     Wall,
     InspectNamed,
     PlaceInstances,
+    ShiftInstances,
     ExtrudeProfiles
 );

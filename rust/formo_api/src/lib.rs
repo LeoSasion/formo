@@ -9,6 +9,8 @@ pub const VERSION: u32 = 1;
 pub const MAX_STEPS: usize = 256;
 /// New groups across all steps of one transaction, including compact placements.
 pub const MAX_CREATED: usize = 8192;
+/// Total targets across compact edit_objects steps within a single request.
+pub const MAX_OBJECT_EDITS: usize = 8192;
 pub const MAX_REQUEST_BYTES: usize = 1_048_576;
 pub const MAX_PAGE: usize = 100;
 /// Public name of the implicit default. A placement stores this as no label.
@@ -138,6 +140,44 @@ pub struct PlacementGrid {
     pub counts: [u32; 3],
 }
 
+/// Explicit targets are processed in input order. A filter selects all
+/// matches in document order and must match the exact count before editing.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum EditTargets {
+    Items(#[schemars(length(min = 1, max = 8192))] Vec<Target>),
+    Matching {
+        filter: ObjectFilter,
+        #[schemars(range(min = 1, max = 8192))]
+        expected: usize,
+    },
+}
+
+/// Per-placement edits. These never modify a prototype's local geometry.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ObjectEdit {
+    Translate {
+        delta: [f64; 3],
+    },
+    RotateZ {
+        degrees: i32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pivot: Option<[f64; 2]>,
+    },
+    AssignLayer {
+        layer: String,
+    },
+    Paint {
+        material: String,
+    },
+    /// One value per target, in target order.
+    Rename {
+        #[schemars(length(min = 1, max = 8192))]
+        names: Vec<String>,
+    },
+}
+
 pub const fn event_page_size() -> usize {
     16
 }
@@ -239,6 +279,12 @@ pub enum Step {
         first_as: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         last_as: Option<String>,
+    },
+    /// Edit one or more distinct placements as one ordered step. A single
+    /// failure discards all edits and resources planned by this recipe.
+    EditObjects {
+        targets: EditTargets,
+        edit: ObjectEdit,
     },
     /// Update the placement origin without editing the shared prototype.
     Translate {
@@ -542,6 +588,13 @@ pub enum Outcome {
         items: Vec<Event>,
         next: String,
         more: bool,
+    },
+    /// Target order for this step. The transaction event deduplicates IDs
+    /// across steps and only lists newly created placements under created.
+    Edited {
+        count: usize,
+        first_id: String,
+        last_id: String,
     },
     /// The committed IDs occupy changes.created[start..start + count].
     /// Prototype ownership is reported as of this step, before later edits.

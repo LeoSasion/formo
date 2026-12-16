@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "unit": "mm",
+  "action": "apply",
+  "steps": [
+    {"op": "find_objects", "filter": {"name": "圆柱", "origin": [0, 0, 0]}, "as": "source"},
+    {
+      "op": "edit_objects",
+      "targets": {
+        "filter": {
+          "instances_of": {"ref": "source"},
+          "origin": {"min": [4000, -76000, 6000], "max": [100000, 0, 6000]}
+        },
+        "expected": 500
+      },
+      "edit": {"op": "translate", "delta": [0, 0, 250]}
+    },
+    {
+      "op": "find_objects",
+      "filter": {"instances_of": {"ref": "source"}, "origin": [56000, -20000, 6250]},
+      "as": "middle"
+    },
+    {"op": "measure", "target": {"ref": "middle"}}
+  ]
+}

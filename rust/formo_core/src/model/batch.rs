@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use super::geometry::{pivoted, placed, point, translate, Point};
+mod edits;
+
+use super::geometry::{placed, point, Point};
 use super::placements::Positions;
 use super::{fail, Creation, Edit, Host, Mesh, Patch, Result};
 use formo_api::{
-    ActiveLayerChange, Failure, Layer, Material, Measurement, Object, ObjectFilter, OriginFilter,
-    Outcome, Step, Target, DEFAULT_LAYER, MAX_CREATED, MAX_PAGE,
+    ActiveLayerChange, Failure, Layer, Material, Measurement, Object, ObjectEdit, ObjectFilter,
+    OriginFilter, Outcome, Step, Target, DEFAULT_LAYER, MAX_CREATED, MAX_PAGE,
 };
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -73,6 +75,7 @@ pub(super) struct Batch<'a, H> {
     measurements: HashMap<String, Measurement>,
     page_budget: usize,
     scan_budget: usize,
+    edit_budget: usize,
     fork_budget: usize,
     segments_left: u32,
     exported: bool,
@@ -134,6 +137,7 @@ impl<'a, H: Host> Batch<'a, H> {
             measurements: HashMap::new(),
             page_budget: 1024,
             scan_budget: 65536,
+            edit_budget: formo_api::MAX_OBJECT_EDITS,
             fork_budget: 131_072,
             segments_left: 8192,
             exported: false,
@@ -192,7 +196,10 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     fn writable(&self, target: Target) -> Result<Object> {
-        let object = self.read(target)?;
+        Self::ensure_writable(self.read(target)?)
+    }
+
+    fn ensure_writable(object: Object) -> Result<Object> {
         if !object.editable {
             return fail(
                 "locked",
@@ -238,16 +245,14 @@ impl<'a, H: Host> Batch<'a, H> {
         Ok(())
     }
 
-    /// Search only object metadata, retaining at most one page. Always count
-    /// matches outside the requested page before binding a stable reference.
-    fn find(
+    /// Apply the overlay once per logical scan. Filtered edits and query
+    /// pages share all predicates, placements, aliases and scan accounting.
+    fn matching(
         &mut self,
-        filter: ObjectFilter,
-        alias: Option<String>,
-        offset: usize,
-        limit: usize,
-    ) -> Result<Outcome> {
-        self.page(offset, limit)?;
+        filter: &ObjectFilter,
+        page_size: usize,
+        mut accept: impl FnMut(&Self, Candidate<'_>, usize) -> Result<()>,
+    ) -> Result<usize> {
         let prototype = filter
             .instances_of
             .clone()
@@ -257,13 +262,12 @@ impl<'a, H: Host> Batch<'a, H> {
             .origin
             .map(|origin| origin_bounds(origin, self.scale))
             .transpose()?;
-        if (prototype.is_none()
+        if prototype.is_none()
             && bounds.is_none()
             && filter.name.is_none()
             && filter.layer.is_none()
             && filter.material.is_none()
-            && filter.editable.is_none())
-            || (alias.is_some() && offset != 0)
+            && filter.editable.is_none()
         {
             return fail(
                 "invalid_filter",
@@ -276,7 +280,6 @@ impl<'a, H: Host> Batch<'a, H> {
             .iter()
             .map(|e| (e.after.id.as_str(), &e.after))
             .collect();
-        let mut items = Vec::new();
         let mut total = 0;
         let mut visit = |row: Candidate<'_>| {
             let mut item = match edited.get(row.id) {
@@ -307,23 +310,45 @@ impl<'a, H: Host> Batch<'a, H> {
             {
                 return Ok(());
             }
-            if total >= offset && items.len() < limit {
-                items.push(match item.complete {
-                    Some(record) => record.clone(),
-                    None => self.by_id(item.id)?,
-                });
-            }
+            accept(self, item, total)?;
             total += 1;
             Ok(())
         };
         let added = check_count(self.patch.created.len(), self.scan_budget)?;
         let count = self
             .host
-            .scan(self.scan_budget - added, &filter, limit, &mut visit)?;
+            .scan(self.scan_budget - added, filter, page_size, &mut visit)?;
         for c in &self.patch.created {
             visit((&c.object).into())?;
         }
         self.scan_budget -= count + added;
+        Ok(total)
+    }
+
+    fn find(
+        &mut self,
+        filter: ObjectFilter,
+        alias: Option<String>,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Outcome> {
+        self.page(offset, limit)?;
+        if alias.is_some() && offset != 0 {
+            return fail(
+                "invalid_filter",
+                "Provide a search condition. A unique alias requires offset zero.",
+            );
+        }
+        let mut items = Vec::new();
+        let total = self.matching(&filter, limit, |batch, item, index| {
+            if index >= offset && items.len() < limit {
+                items.push(match item.complete {
+                    Some(record) => record.clone(),
+                    None => batch.by_id(item.id)?,
+                });
+            }
+            Ok(())
+        })?;
         if let Some(alias) = alias {
             match total {
                 0 => return fail("not_found", "No group matches the filter."),
@@ -826,52 +851,24 @@ impl<'a, H: Host> Batch<'a, H> {
                 first_as,
                 last_as,
             ),
+            Step::EditObjects { targets, edit } => self.edit_objects(targets, edit),
             Step::Translate { target, delta } => {
-                let before = self.writable(target)?;
-                let old = before.translation.ok_or_else(|| {
-                    Failure::new(
-                        "placement",
-                        "Only supported upright leaf placements can be moved.",
-                    )
-                })?;
-                let mut after = before.clone();
-                after.translation = Some(translate(old, delta.map(|v| v * scale))?);
-                self.measure(&after)?;
-                Ok(self.update(before, after, false))
+                self.edit_one(self.writable(target)?, &ObjectEdit::Translate { delta }, 0)
             }
             Step::RotateZ {
                 target,
                 degrees,
                 pivot,
-            } => {
-                let before = self.writable(target)?;
-                let old = before.translation.ok_or_else(|| {
-                    Failure::new(
-                        "placement",
-                        "Only supported upright leaf placements can be rotated.",
-                    )
-                })?;
-                if degrees % 90 != 0 {
-                    return fail("rotation", "Use an integral multiple of 90 degrees.");
-                }
-                let turn = degrees.rem_euclid(360) as u16;
-                let mut after = before.clone();
-                after.rotation_z = (before.rotation_z + turn) % 360;
-                if let Some(center) = pivot {
-                    after.translation = Some(pivoted(old, turn, center.map(|v| v * scale))?);
-                }
-                self.measure(&after)?;
-                Ok(self.update(before, after, false))
-            }
-            Step::Rename {
-                target,
-                name: label,
-            } => {
-                let before = self.writable(target)?;
-                let mut after = before.clone();
-                after.name = name(label)?;
-                Ok(self.update(before, after, false))
-            }
+            } => self.edit_one(
+                self.writable(target)?,
+                &ObjectEdit::RotateZ { degrees, pivot },
+                0,
+            ),
+            Step::Rename { target, name } => self.edit_one(
+                self.writable(target)?,
+                &ObjectEdit::Rename { names: vec![name] },
+                0,
+            ),
             Step::DefineLayer { name: label } => {
                 let key = name(label)?;
                 if key == DEFAULT_LAYER || self.layer(&key)?.is_some() {
@@ -904,13 +901,11 @@ impl<'a, H: Host> Batch<'a, H> {
                     active: true,
                 })
             }
-            Step::AssignLayer { target, layer } => {
-                let before = self.writable(target)?;
-                self.writable_layer(&layer)?;
-                let mut after = before.clone();
-                after.layer = layer_label(&layer);
-                Ok(self.update(before, after, false))
-            }
+            Step::AssignLayer { target, layer } => self.edit_one(
+                self.writable(target)?,
+                &ObjectEdit::AssignLayer { layer },
+                0,
+            ),
             Step::DefineMaterial { name: label, rgb } => {
                 let name = name(label)?;
                 if self.material(&name)?.is_some() {
@@ -927,13 +922,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 Ok(Outcome::Material { material })
             }
             Step::Paint { target, material } => {
-                let before = self.writable(target)?;
-                if self.material(&material)?.is_none() {
-                    return fail("missing_material", "Use an existing document material.");
-                }
-                let mut after = before.clone();
-                after.material = Some(material);
-                Ok(self.update(before, after, true))
+                self.edit_one(self.writable(target)?, &ObjectEdit::Paint { material }, 0)
             }
             Step::ChangesSince { since, limit } => {
                 self.host

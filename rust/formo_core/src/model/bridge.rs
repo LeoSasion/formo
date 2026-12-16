@@ -288,7 +288,16 @@ impl Host for Live<'_> {
     fn prepare_search(&mut self, steps: &[formo_api::Step]) {
         self.projection = steps
             .iter()
-            .filter(|s| matches!(s, formo_api::Step::FindObjects { .. }))
+            .filter(|s| {
+                matches!(
+                    s,
+                    formo_api::Step::FindObjects { .. }
+                        | formo_api::Step::EditObjects {
+                            targets: formo_api::EditTargets::Matching { .. },
+                            ..
+                        }
+                )
+            })
             .nth(1)
             .map(|_| OnceCell::new());
     }

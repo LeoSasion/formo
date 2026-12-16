@@ -30,7 +30,7 @@ def test_both_modules_registered_once_and_only_when_explicit(tmp_path):
     tools = execute_cli([cli, "schema", *flags], None)["tools"]
     reversed_tools = execute_cli([cli, "schema", "--plugin", checker, "--plugin", wall], None)["tools"]
     assert tools == reversed_tools
-    assert len(tools) == 8
+    assert len(tools) == 9
     for tool in tools[1:]:
         assert tool["_meta"]["formo/abi"] == 1
         assert "cli" in tool["_meta"]["formo/entries"]
@@ -110,7 +110,7 @@ def test_plugins_see_one_transaction_and_undo_without_capturing_a_document(bound
             return call("formo.inspect.solids", {"action": "query", "arguments": {"ids": ids}, **opts})
 
         try:
-            assert len(rpc("tools/list", {})["tools"]) == (12 if bound else 8)
+            assert len(rpc("tools/list", {})["tools"]) == (13 if bound else 9)
             start = direct()
             write = {"action": "apply", "base": start["revision"], "arguments": GUEST}
             created = call("formo.example.wall", write)
