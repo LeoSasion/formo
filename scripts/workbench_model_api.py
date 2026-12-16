@@ -384,12 +384,12 @@ class ModelBatch(Command):
             # The kernel checked every placement field and sent a single
             # replacement. Keep mutable extension dictionaries independent.
             (mesh, tag), = replacements.values()
+            self.attribute = "topology"
             index = view.index
             for uid in patch["topology_members"]:
                 group = index[uid]
-                self.before[group] = _fields(group)
-                self.after[group] = (group.name, group.xform, group.material, group.layer,
-                                     mesh, group.component, tag.copy(), group.hidden, group.locked)
+                self.before[group] = group.mesh, group.ext
+                self.after[group] = mesh, tag.copy()
         elif "poses" in patch:
             self.attribute = "xform"
             for uid, xyz, degrees, reflected, frame in patch["poses"]:
@@ -450,6 +450,9 @@ class ModelBatch(Command):
             if visibility_changed and not rollback:
                 from core.history import _dirty_group_chunks
                 _dirty_group_chunks(scene)
+        elif self.attribute == "topology":
+            for group, (mesh, ext) in rows.items():
+                group.mesh, group.ext = mesh, ext
         else:
             flags = self.attribute in ("hidden", "locked")
             for group, value in rows.items():
@@ -514,8 +517,12 @@ class ModelBatch(Command):
         active = scene.active_layer
         version = scene.version
         selection = scene.selection.copy()
-        states = ({g: _fields(g) for g in self.before} if self.attribute is None else
-                  {g: getattr(g, self.attribute) for g in self.before})
+        if self.attribute == "topology":
+            states = {g: (g.mesh, g.ext) for g in self.before}
+        elif self.attribute is None:
+            states = {g: _fields(g) for g in self.before}
+        else:
+            states = {g: getattr(g, self.attribute) for g in self.before}
         old = {key: scene.materials[key] for key in self.added if key in scene.materials}
         records = {r.key: scene.plugin_data[r.key] for r in self.records if r.key in scene.plugin_data}
         undo, redo = history.undo_stack[:], history.redo_stack[:]
