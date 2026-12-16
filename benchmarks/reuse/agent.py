@@ -248,12 +248,12 @@ def exercise(name, call, guest=False, report_child=None):
         report(report_child, "native", name)
 
 
-def routes(exercise):
+def routes(exercise, *, extra_plugins=()):
     from scripts import workbench_model_api
     from scripts.formo_workbench import Document
 
     for rpc in (False, True):
-        with pipe(rpc) as (call, proc):
+        with pipe(rpc, extra_plugins=extra_plugins if rpc else ()) as (call, proc):
             exercise("mcp" if rpc else "stdio", call, rpc, proc)
     doc = Document()
     try:
@@ -263,7 +263,7 @@ def routes(exercise):
     with server() as (http, backend, env):
         exercise("http", http)
         report(backend, "server", "http")
-        with pipe(True, env) as (remote, proc):
+        with pipe(True, env, extra_plugins=extra_plugins) as (remote, proc):
             exercise("bound", remote, True, proc)
         report(backend, "server", "bound")
 

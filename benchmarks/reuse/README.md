@@ -271,3 +271,30 @@ python -B benchmarks/reuse/summary.py $out --only index optimization providers
 `cold.wall` 含每次新进程启动、注册、命令和退出。常驻进程的 `mcp.wall` 和 `bound.wall` 只测请求与响应，恢复文档在计时外。同一文档一次生成 32 个墙体实例，直接配方和插件分别测 32 件检查和 31 对间距，同一会话内比较完整回复，跨会话对比替换稳定 ID 后的结果摘要。预热、检查、读回与关闭均不计入常驻调用。
 
 端到端桌面回归先运行 `cargo test --locked --manifest-path rust/formo_workbench/Cargo.toml --lib --no-run --message-format=json`。将输出里 `compiler-artifact` 对应的库测试程序绝对路径设为 `FORMO_WORKBENCH_TESTS`。在已构建并安装扩展的环境执行 `python -m pytest -q tests/test_formo_wasm_plugins.py tests/test_formo_model_api.py`。配套测试自行启用独立本机服务并在结束后关闭。执行 `cargo test --locked --manifest-path rust/Cargo.toml -p formo_plugin_host --lib registered_plans -- --ignored` 独立检查入口和授权。
+
+## 带孔轮廓
+
+[入口驱动](profiles.py)使用 [双天井](../../examples/model/courtyard.json)和同源的规则阵列。先设置本章前面所用的 CLI、两个 WASM、Python 包和单线程变量。每版都在单独环境构建 release CLI、插件和对应的 Python 扩展，用同一份驱动。原生内核示例从本次审计版本复制到对应核验副本相同位置，沿用其依赖。先编译完毕，计时时串行运行。
+
+| 提交 | `--label` | 工作台样本 | 五入口 | 内核样本 |
+|---|---|---|---|---|
+| `9f308f70` | api24 | current | agents | core |
+| `ef637ddf` | api25 | indexed | published | 只改变 Python 绑定 |
+| `0172216e` | api27 | sweep | sweep | core-sweep |
+| `819baab3` | api28 | bounds | bounds | core-bounds |
+
+以下命令示范末版，在空的验证目录中用表内各行替换输出名和标签。文件环境沿用上述测试设置。切换旧版使用同一提交的 Python 适配器，可显式传 `--adapter`。每版正序和倒序各一次，每次预热后取九个完整样本。两版的首轮交错顺序为 current、倒序 indexed、indexed、倒序 current。后两版依次正序、倒序。
+
+```powershell
+cargo build --release --locked --manifest-path rust/formo_core/Cargo.toml --no-default-features --example measure_profile
+$env:FORMO_AUDIT_RUNS = "9"
+New-Item -ItemType Directory -Force -Path "$out/profiles-1", "$out/slabs-1" | Out-Null
+python -B benchmarks/reuse/profiles.py --fixtures | & "$env:CARGO_TARGET_DIR/release/examples/measure_profile.exe" > "$out/profiles-1/core-bounds.jsonl"
+python -B benchmarks/reuse/live_cases.py --slabs --label api28 > "$out/slabs-1/bounds.jsonl"
+python -B benchmarks/reuse/live_cases.py --slabs --label api28 --reverse > "$out/slabs-1/replay-bounds.jsonl"
+python -B benchmarks/reuse/profiles.py > "$out/profiles-1/bounds.jsonl"
+python -B benchmarks/reuse/profile_cases.py $cli25 $env:FORMO_CLI > "$out/profiles-1/cases-api28.json"
+python -B benchmarks/reuse/summary.py $out --only index optimization profiles
+```
+
+`$cli25` 指向未筛选版本。每个进程在启动下一个之前退出。2,048 个固定种子的预览保留名称、ID 关系、边界、面数和拒绝信息。主指标 `slab512.apply` 含原生校验、Python 边界、工作台建模和历史提交。每次都检查撤销、重做、面环、孔和径向关联。`draw` 含生成图形快照，`editable` 含取得可编辑面，两种均单独从全新文档完整计时。原生拉伸和 FORMO 命令使用相同的毫米输入转换为模型精度。两端面表达不同，耗时单列。

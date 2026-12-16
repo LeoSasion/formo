@@ -30,6 +30,20 @@ def load_adapter(path):
 
 
 def steps(shape):
+    if shape.startswith("slab"):
+        from profiles import courtyard, grid, outline
+        if shape == "slab-small":
+            return courtyard()[:3]
+        if shape == "slab-grid":
+            return grid(8, 4)[:3]
+        if shape == "slab-holes":
+            data = outline(384)
+            data[0]["holes"] = grid(8, 4)[0]["holes"]
+            data[0]["vertices"] = [[2*x+9000, 2*y+5000] for x, y in data[0]["vertices"]]
+            return data
+        if shape == "slab-flat":
+            return outline(512)[:1]
+        return outline(int(shape.removeprefix("slab")))
     if shape.startswith("cylinder"):
         n = int(shape.removeprefix("cylinder"))
         return [{"op": "cylinder", "segments": n, "origin": [2, -3, 4], "name": "圆柱",
@@ -81,6 +95,8 @@ def proof(doc, reply, wire):
                        [[vertices[e.v0], vertices[e.v1], e.soft, e.hidden, curve(e.curve),
                          [faces[f] for f in e.faces]] for e in m.edges],
                        [[vertices[v] for v in f.loop] for f in faces]])
+        if any(f.hole_loops for f in faces):
+            graphs[-1].append([[[vertices[v] for v in ring] for ring in f.hole_loops] for f in faces])
     result.update(graph=hash_json(graphs), curves=len(curves), groups=len(graphs))
     old = list(doc.scene.groups)
     assert doc.history.undo() and not doc.scene.groups and not doc.scene.materials
@@ -97,6 +113,8 @@ def measure(api, label, shape, mode, runs):
         doc.snapshot("audit")
         base = api.execute(doc, {"version": 1, "action": "query"}, allow_edit=False)["revision"]
         recipe = {"version": 1, "action": "apply", "steps": steps(shape), "base": base}
+        if shape.startswith("slab"):
+            recipe["unit"] = "mm"
         return doc, recipe
 
     def run(data):
@@ -132,9 +150,12 @@ def main():
     p.add_argument("--label", default="current")
     p.add_argument("--verify-only", action="store_true")
     p.add_argument("--reverse", action="store_true")
+    p.add_argument("--slabs", action="store_true")
     args = p.parse_args()
     api = load_adapter(args.adapter)
     cases = ["cylinder768", "boxes1", "boxes32", "mixed", "cylinder3", "cylinder96", "cylinder2048"]
+    if args.slabs:
+        cases = ["slab512", "slab-holes", "slab-flat", "slab256", "slab255", "slab-small", "slab-grid", "cylinder768"]
     for case in reversed(cases) if args.reverse else cases:
         for mode in ("apply", "draw", "editable"):
             measure(api, args.label, case, mode, 1 if args.verify_only else 9)

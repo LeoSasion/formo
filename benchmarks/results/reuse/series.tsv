@@ -1011,6 +1011,206 @@ openskp		coedge_orientation_regression.decode	1	9	1	260912800	59314176	146014208
 openskp		coedge_orientation_regression.instanced	1	9	9	338556300	70299648	146014208	-
 openskp		coedge_orientation_regression.write	1	4	2	100	69214208	146014208	open_existing
 openskp		coedge_orientation_regression.roundtrip	1	9	2	1371000	69214208	146014208	open_existing
+profiles-1/agents		stdio.corners512	1	9	9	1103000	99573760	99577856	-
+profiles-1/agents		stdio.courtyard	1	9	6	321800	99573760	99577856	-
+profiles-1/agents		stdio.grid	1	9	5	938500	99573760	99577856	-
+profiles-1/agents		stdio.abort	1	9	8	235900	99573760	99577856	-
+profiles-1/agents		stdio.inspect	1	9	5	189900	99573760	99577856	-
+profiles-1/agents		stdio.step	1	9	2	461900	99581952	99586048	-
+profiles-1/agents		mcp.corners512	1	9	4	1403300	99598336	99680256	-
+profiles-1/agents		mcp.courtyard	1	9	2	333900	99598336	99680256	-
+profiles-1/agents		mcp.grid	1	9	7	860400	99598336	99680256	-
+profiles-1/agents		mcp.abort	1	9	6	275900	99598336	99680256	-
+profiles-1/agents		mcp.inspect	1	9	2	201100	99598336	99680256	-
+profiles-1/agents		mcp.wasm	1	9	6	796600	99598336	99680256	-
+profiles-1/agents		mcp.step	1	9	1	699300	99659776	99680256	-
+profiles-1/agents		live.corners512	1	9	5	13611900	103653376	103657472	-
+profiles-1/agents		live.courtyard	1	9	7	504300	103837696	103841792	-
+profiles-1/agents		live.grid	1	9	5	8207400	103952384	103956480	-
+profiles-1/agents		live.abort	1	9	3	133200	103952384	103956480	-
+profiles-1/agents		live.inspect	1	9	3	277400	105914368	105918464	-
+profiles-1/agents		live.step	1	9	8	467900	106381312	106385408	-
+profiles-1/agents		http.corners512	1	9	2	19836700	108650496	108773376	-
+profiles-1/agents		http.courtyard	1	9	4	1454200	108650496	108773376	-
+profiles-1/agents		http.grid	1	9	1	17810600	108650496	108773376	-
+profiles-1/agents		http.abort	1	9	7	17783500	107331584	108773376	-
+profiles-1/agents		http.inspect	1	9	1	14294600	107331584	108773376	-
+profiles-1/agents		http.step	1	9	9	14627200	107331584	108773376	-
+profiles-1/agents		bound.corners512	1	9	1	8586600	107466752	108773376	-
+profiles-1/agents		bound.courtyard	1	9	5	1496700	107466752	108773376	-
+profiles-1/agents		bound.grid	1	9	2	3647300	107466752	108773376	-
+profiles-1/agents		bound.abort	1	9	5	956700	107466752	108773376	-
+profiles-1/agents		bound.inspect	1	9	1	1227400	107466752	108773376	-
+profiles-1/agents		bound.wasm	1	9	3	1814100	107466752	108773376	-
+profiles-1/agents		bound.step	1	9	6	1664500	107491328	108773376	-
+profiles-1/bounds		stdio.corners512	1	9	2	639500	101994496	101998592	-
+profiles-1/bounds		stdio.courtyard	1	9	3	298700	101994496	101998592	-
+profiles-1/bounds		stdio.grid	1	9	5	774800	102014976	102019072	-
+profiles-1/bounds		stdio.abort	1	9	9	167100	102019072	102023168	-
+profiles-1/bounds		stdio.inspect	1	9	2	181000	102019072	102023168	-
+profiles-1/bounds		stdio.step	1	9	8	508400	102019072	102023168	-
+profiles-1/bounds		mcp.corners512	1	9	7	735500	102031360	102113280	-
+profiles-1/bounds		mcp.courtyard	1	9	9	317800	102031360	102113280	-
+profiles-1/bounds		mcp.grid	1	9	9	821900	102031360	102113280	-
+profiles-1/bounds		mcp.abort	1	9	1	221600	102031360	102113280	-
+profiles-1/bounds		mcp.inspect	1	9	3	208700	102031360	102113280	-
+profiles-1/bounds		mcp.wasm	1	9	6	781600	102031360	102113280	-
+profiles-1/bounds		mcp.step	1	9	3	647600	102072320	102113280	-
+profiles-1/bounds		live.corners512	1	9	9	726100	103825408	103829504	-
+profiles-1/bounds		live.courtyard	1	9	4	476700	104112128	104116224	-
+profiles-1/bounds		live.grid	1	9	3	750200	104169472	104173568	-
+profiles-1/bounds		live.abort	1	9	2	131500	104169472	104173568	-
+profiles-1/bounds		live.inspect	1	9	2	253800	107814912	107986944	-
+profiles-1/bounds		live.step	1	9	5	404200	108281856	108285952	-
+profiles-1/bounds		http.corners512	1	9	6	1719700	110190592	110194688	-
+profiles-1/bounds		http.courtyard	1	9	6	14541000	110190592	110194688	-
+profiles-1/bounds		http.grid	1	9	1	17103000	110190592	110194688	-
+profiles-1/bounds		http.abort	1	9	3	16600300	110190592	110194688	-
+profiles-1/bounds		http.inspect	1	9	1	1282600	110190592	110194688	-
+profiles-1/bounds		http.step	1	9	3	1373400	110190592	110194688	-
+profiles-1/bounds		bound.corners512	1	9	8	2268300	110194688	110284800	-
+profiles-1/bounds		bound.courtyard	1	9	2	1479300	110194688	110284800	-
+profiles-1/bounds		bound.grid	1	9	8	1927800	110194688	110284800	-
+profiles-1/bounds		bound.abort	1	9	5	1016900	110194688	110284800	-
+profiles-1/bounds		bound.inspect	1	9	8	1107400	110194688	110284800	-
+profiles-1/bounds		bound.wasm	1	9	6	1868800	110194688	110284800	-
+profiles-1/bounds		bound.step	1	9	4	1743500	110194688	110284800	-
+profiles-1/core-bounds		sculta.extrude.column32	1	9	3	565400	4116480	4349952	-
+profiles-1/core-bounds		formo.apply.column32	1	9	9	107900	4567040	4571136	-
+profiles-1/core-bounds		formo.json.column32	1	9	7	127600	4837376	4849664	-
+profiles-1/core-bounds		sculta.extrude.corners512	1	9	1	587600	5033984	5840896	-
+profiles-1/core-bounds		formo.apply.corners512	1	9	7	33100	5169152	5840896	-
+profiles-1/core-bounds		formo.json.corners512	1	9	2	102700	5242880	5840896	-
+profiles-1/core-bounds		sculta.extrude.courtyard	1	9	9	5500	5087232	5840896	-
+profiles-1/core-bounds		formo.apply.courtyard	1	9	8	5400	5087232	5840896	-
+profiles-1/core-bounds		formo.json.courtyard	1	9	9	9600	5107712	5840896	-
+profiles-1/core-bounds		sculta.extrude.grid	1	9	9	571600	5021696	5840896	-
+profiles-1/core-bounds		formo.apply.grid	1	9	7	195800	4980736	5840896	-
+profiles-1/core-bounds		formo.json.grid	1	9	3	216300	4894720	5840896	-
+profiles-1/core-bounds		sculta.extrude.row16	1	9	5	149800	4820992	5840896	-
+profiles-1/core-bounds		formo.apply.row16	1	9	8	46200	4841472	5840896	-
+profiles-1/core-bounds		formo.json.row16	1	9	7	57000	4849664	5840896	-
+profiles-1/core-bounds		sculta.extrude.row2	1	9	6	4400	4780032	5840896	-
+profiles-1/core-bounds		formo.apply.row2	1	9	8	5400	4780032	5840896	-
+profiles-1/core-bounds		formo.json.row2	1	9	9	9200	4780032	5840896	-
+profiles-1/core-bounds		sculta.extrude.row32	1	9	4	585100	4894720	5840896	-
+profiles-1/core-bounds		formo.apply.row32	1	9	8	134700	4866048	5840896	-
+profiles-1/core-bounds		formo.json.row32	1	9	6	153200	4972544	5840896	-
+profiles-1/core-bounds		sculta.extrude.row4	1	9	7	9500	4841472	5840896	-
+profiles-1/core-bounds		formo.apply.row4	1	9	5	9700	4845568	5840896	-
+profiles-1/core-bounds		formo.json.row4	1	9	8	14300	4857856	5840896	-
+profiles-1/core-sweep		sculta.extrude.column32	1	9	4	530300	4128768	4329472	-
+profiles-1/core-sweep		formo.apply.column32	1	9	8	110600	4546560	4550656	-
+profiles-1/core-sweep		formo.json.column32	1	9	3	129500	4915200	4919296	-
+profiles-1/core-sweep		sculta.extrude.corners512	1	9	6	558200	5025792	5652480	-
+profiles-1/core-sweep		formo.apply.corners512	1	9	4	34500	5234688	5652480	-
+profiles-1/core-sweep		formo.json.corners512	1	9	7	107900	5111808	5652480	-
+profiles-1/core-sweep		sculta.extrude.courtyard	1	9	9	5300	4972544	5652480	-
+profiles-1/core-sweep		formo.apply.courtyard	1	9	8	5800	4972544	5652480	-
+profiles-1/core-sweep		formo.json.courtyard	1	9	6	9800	4972544	5652480	-
+profiles-1/core-sweep		sculta.extrude.grid	1	9	9	589000	4993024	5652480	-
+profiles-1/core-sweep		formo.apply.grid	1	9	3	194200	4980736	5652480	-
+profiles-1/core-sweep		formo.json.grid	1	9	8	215100	4993024	5652480	-
+profiles-1/core-sweep		sculta.extrude.row16	1	9	5	149600	4812800	5652480	-
+profiles-1/core-sweep		formo.apply.row16	1	9	7	47200	4820992	5652480	-
+profiles-1/core-sweep		formo.json.row16	1	9	9	58600	4829184	5652480	-
+profiles-1/core-sweep		sculta.extrude.row2	1	9	8	4800	4796416	5652480	-
+profiles-1/core-sweep		formo.apply.row2	1	9	4	5600	4796416	5652480	-
+profiles-1/core-sweep		formo.json.row2	1	9	9	9600	4800512	5652480	-
+profiles-1/core-sweep		sculta.extrude.row32	1	9	6	546100	4878336	5652480	-
+profiles-1/core-sweep		formo.apply.row32	1	9	8	135600	4886528	5652480	-
+profiles-1/core-sweep		formo.json.row32	1	9	3	154900	4931584	5652480	-
+profiles-1/core-sweep		sculta.extrude.row4	1	9	8	9300	4915200	5652480	-
+profiles-1/core-sweep		formo.apply.row4	1	9	8	9900	4915200	5652480	-
+profiles-1/core-sweep		formo.json.row4	1	9	8	14200	4915200	5652480	-
+profiles-1/core		sculta.extrude.column32	1	9	3	552700	4132864	4366336	-
+profiles-1/core		formo.apply.column32	1	9	6	107800	4550656	4554752	-
+profiles-1/core		formo.json.column32	1	9	7	126300	4775936	4780032	-
+profiles-1/core		sculta.extrude.corners512	1	9	9	594300	5079040	5902336	-
+profiles-1/core		formo.apply.corners512	1	9	2	439000	5320704	5902336	-
+profiles-1/core		formo.json.corners512	1	9	4	496400	5451776	5902336	-
+profiles-1/core		sculta.extrude.courtyard	1	9	9	5200	5312512	5902336	-
+profiles-1/core		formo.apply.courtyard	1	9	7	5600	5316608	5902336	-
+profiles-1/core		formo.json.courtyard	1	9	7	9800	5316608	5902336	-
+profiles-1/core		sculta.extrude.grid	1	9	8	585400	5103616	5902336	-
+profiles-1/core		formo.apply.grid	1	9	3	199600	5066752	5902336	-
+profiles-1/core		formo.json.grid	1	9	5	217600	4993024	5902336	-
+profiles-1/core		sculta.extrude.row16	1	9	5	153000	5111808	5902336	-
+profiles-1/core		formo.apply.row16	1	9	9	48000	5140480	5902336	-
+profiles-1/core		formo.json.row16	1	9	5	59400	5148672	5902336	-
+profiles-1/core		sculta.extrude.row2	1	9	9	4400	4956160	5902336	-
+profiles-1/core		formo.apply.row2	1	9	5	5200	4956160	5902336	-
+profiles-1/core		formo.json.row2	1	9	6	9200	4980736	5902336	-
+profiles-1/core		sculta.extrude.row32	1	9	7	553900	5132288	5902336	-
+profiles-1/core		formo.apply.row32	1	9	5	139600	5148672	5902336	-
+profiles-1/core		formo.json.row32	1	9	6	157000	5152768	5902336	-
+profiles-1/core		sculta.extrude.row4	1	9	7	9200	5099520	5902336	-
+profiles-1/core		formo.apply.row4	1	9	9	9300	5107712	5902336	-
+profiles-1/core		formo.json.row4	1	9	8	13900	5115904	5902336	-
+profiles-1/published		stdio.corners512	1	9	6	1076800	100859904	100864000	-
+profiles-1/published		stdio.courtyard	1	9	7	321700	100859904	100864000	-
+profiles-1/published		stdio.grid	1	9	8	789700	100859904	100864000	-
+profiles-1/published		stdio.abort	1	9	1	196200	100859904	100864000	-
+profiles-1/published		stdio.inspect	1	9	8	173100	100859904	100864000	-
+profiles-1/published		stdio.step	1	9	4	467100	100859904	100864000	-
+profiles-1/published		mcp.corners512	1	9	1	1162700	100872192	100958208	-
+profiles-1/published		mcp.courtyard	1	9	3	303800	100872192	100958208	-
+profiles-1/published		mcp.grid	1	9	6	819500	100872192	100958208	-
+profiles-1/published		mcp.abort	1	9	3	245900	100872192	100958208	-
+profiles-1/published		mcp.inspect	1	9	8	232000	100872192	100958208	-
+profiles-1/published		mcp.wasm	1	9	3	847600	100872192	100958208	-
+profiles-1/published		mcp.step	1	9	8	860000	100872192	100958208	-
+profiles-1/published		live.corners512	1	9	5	1138600	102637568	102641664	-
+profiles-1/published		live.courtyard	1	9	7	481600	102912000	102916096	-
+profiles-1/published		live.grid	1	9	9	797600	102965248	102969344	-
+profiles-1/published		live.abort	1	9	4	133100	102965248	102969344	-
+profiles-1/published		live.inspect	1	9	6	253700	106741760	106913792	-
+profiles-1/published		live.step	1	9	7	410800	107220992	107225088	-
+profiles-1/published		http.corners512	1	9	1	11495400	109584384	109588480	-
+profiles-1/published		http.courtyard	1	9	4	13530300	109584384	109588480	-
+profiles-1/published		http.grid	1	9	4	17302800	109584384	109588480	-
+profiles-1/published		http.abort	1	9	3	17513800	109584384	109588480	-
+profiles-1/published		http.inspect	1	9	3	16706900	109584384	109588480	-
+profiles-1/published		http.step	1	9	8	16442200	109584384	109588480	-
+profiles-1/published		bound.corners512	1	9	8	2910200	109723648	109727744	-
+profiles-1/published		bound.courtyard	1	9	5	1543000	109723648	109727744	-
+profiles-1/published		bound.grid	1	9	9	1962000	109723648	109727744	-
+profiles-1/published		bound.abort	1	9	2	955100	109723648	109727744	-
+profiles-1/published		bound.inspect	1	9	6	1154000	109723648	109727744	-
+profiles-1/published		bound.wasm	1	9	1	1777400	109723648	109727744	-
+profiles-1/published		bound.step	1	9	8	1547100	109764608	109768704	-
+profiles-1/sweep		stdio.corners512	1	9	4	600800	99201024	99205120	-
+profiles-1/sweep		stdio.courtyard	1	9	5	284900	99201024	99205120	-
+profiles-1/sweep		stdio.grid	1	9	4	790500	99201024	99205120	-
+profiles-1/sweep		stdio.abort	1	9	8	210600	99201024	99205120	-
+profiles-1/sweep		stdio.inspect	1	9	2	197400	99201024	99205120	-
+profiles-1/sweep		stdio.step	1	9	5	541600	99201024	99205120	-
+profiles-1/sweep		mcp.corners512	1	9	6	683300	99229696	99315712	-
+profiles-1/sweep		mcp.courtyard	1	9	1	333500	99229696	99315712	-
+profiles-1/sweep		mcp.grid	1	9	3	854800	99229696	99315712	-
+profiles-1/sweep		mcp.abort	1	9	6	217200	99229696	99315712	-
+profiles-1/sweep		mcp.inspect	1	9	5	234700	99229696	99315712	-
+profiles-1/sweep		mcp.wasm	1	9	7	899000	99229696	99315712	-
+profiles-1/sweep		mcp.step	1	9	5	730700	99295232	99315712	-
+profiles-1/sweep		live.corners512	1	9	3	738700	101449728	101453824	-
+profiles-1/sweep		live.courtyard	1	9	9	477400	101720064	101724160	-
+profiles-1/sweep		live.grid	1	9	3	780100	101769216	101773312	-
+profiles-1/sweep		live.abort	1	9	5	141800	101769216	101773312	-
+profiles-1/sweep		live.inspect	1	9	2	259000	105545728	105701376	-
+profiles-1/sweep		live.step	1	9	8	430600	106008576	106012672	-
+profiles-1/sweep		http.corners512	1	9	2	13516400	108470272	108478464	-
+profiles-1/sweep		http.courtyard	1	9	3	16681500	108470272	108478464	-
+profiles-1/sweep		http.grid	1	9	2	1785600	108470272	108478464	-
+profiles-1/sweep		http.abort	1	9	8	16561100	108470272	108478464	-
+profiles-1/sweep		http.inspect	1	9	1	15802200	108470272	108478464	-
+profiles-1/sweep		http.step	1	9	5	13427900	108470272	108478464	-
+profiles-1/sweep		bound.corners512	1	9	3	2377000	108593152	108597248	-
+profiles-1/sweep		bound.courtyard	1	9	3	1565300	108625920	108630016	-
+profiles-1/sweep		bound.grid	1	9	5	1915200	108683264	108687360	-
+profiles-1/sweep		bound.abort	1	9	8	1027900	108687360	108691456	-
+profiles-1/sweep		bound.inspect	1	9	7	1136200	108687360	108691456	-
+profiles-1/sweep		bound.wasm	1	9	2	1990700	108687360	108691456	-
+profiles-1/sweep		bound.step	1	9	7	1591100	108769280	108773376	-
 providers-1/pair		cold.wall	1	9	2	15609600	24940544	25038848	-
 providers-1/pair		mcp.wall	1	9	3	591900	25067520	25071616	-
 providers-1/pair		mcp.solids.direct	1	9	6	527700	25432064	25436160	-
@@ -1339,6 +1539,198 @@ skp-python		formo_mirror_3.formo_load	1	9	9	1026700	190783488	255987712	-
 skp-python		formo_mirror_4096.read	1	9	5	24157100	192000000	255987712	-
 skp-python		formo_mirror_4096.formo_load	1	9	8	49346400	192090112	255987712	-
 skp-python		truncated.read	1	9	2	372800	192090112	255987712	SkpParseError
+slabs-1/bounds	api28	slab512.apply	1	9	2	633700	106668032	106672128	-
+slabs-1/bounds	api28	slab512.draw	1	9	7	21536400	113598464	113614848	-
+slabs-1/bounds	api28	slab512.editable	1	9	8	6942900	110632960	113614848	-
+slabs-1/bounds	api28	slab-holes.apply	1	9	7	1589800	109641728	113614848	-
+slabs-1/bounds	api28	slab-holes.draw	1	9	6	22463900	114311168	114888704	-
+slabs-1/bounds	api28	slab-holes.editable	1	9	5	7917900	113262592	114888704	-
+slabs-1/bounds	api28	slab-flat.apply	1	9	2	531800	113270784	114888704	-
+slabs-1/bounds	api28	slab-flat.draw	1	9	9	9233300	113336320	114888704	-
+slabs-1/bounds	api28	slab-flat.editable	1	9	1	5816000	113336320	114888704	-
+slabs-1/bounds	api28	slab256.apply	1	9	6	435600	111120384	114888704	-
+slabs-1/bounds	api28	slab256.draw	1	9	5	13321800	112812032	114888704	-
+slabs-1/bounds	api28	slab256.editable	1	9	9	5694600	112799744	114888704	-
+slabs-1/bounds	api28	slab255.apply	1	9	2	438600	112807936	114888704	-
+slabs-1/bounds	api28	slab255.draw	1	9	9	13267600	112848896	114888704	-
+slabs-1/bounds	api28	slab255.editable	1	9	9	5841000	112848896	114888704	-
+slabs-1/bounds	api28	slab-small.apply	1	9	8	349900	112873472	114888704	-
+slabs-1/bounds	api28	slab-small.draw	1	9	4	1323700	112881664	114888704	-
+slabs-1/bounds	api28	slab-small.editable	1	9	9	345800	112881664	114888704	-
+slabs-1/bounds	api28	slab-grid.apply	1	9	4	493700	112885760	114888704	-
+slabs-1/bounds	api28	slab-grid.draw	1	9	2	9374300	112885760	114888704	-
+slabs-1/bounds	api28	slab-grid.editable	1	9	5	5487300	112885760	114888704	-
+slabs-1/bounds	api28	cylinder768.apply	1	9	5	461100	112992256	114888704	-
+slabs-1/bounds	api28	cylinder768.draw	1	9	2	28126300	117092352	120848384	-
+slabs-1/bounds	api28	cylinder768.editable	1	9	8	7299000	115384320	120848384	-
+slabs-1/current	api24	slab512.apply	1	9	7	10593300	108179456	108187648	-
+slabs-1/current	api24	slab512.draw	1	9	6	25597500	114524160	114532352	-
+slabs-1/current	api24	slab512.editable	1	9	1	10568300	110739456	114532352	-
+slabs-1/current	api24	slab-holes.apply	1	9	1	11903000	110813184	114532352	-
+slabs-1/current	api24	slab-holes.draw	1	9	8	26931800	113729536	114532352	-
+slabs-1/current	api24	slab-holes.editable	1	9	2	11857900	112046080	114532352	-
+slabs-1/current	api24	slab-flat.apply	1	9	8	6815400	109953024	114532352	-
+slabs-1/current	api24	slab-flat.draw	1	9	6	10380500	110276608	114532352	-
+slabs-1/current	api24	slab-flat.editable	1	9	3	6626300	110276608	114532352	-
+slabs-1/current	api24	slab256.apply	1	9	5	7273400	110276608	114532352	-
+slabs-1/current	api24	slab256.draw	1	9	6	14777900	111312896	114532352	-
+slabs-1/current	api24	slab256.editable	1	9	2	7408500	111312896	114532352	-
+slabs-1/current	api24	slab255.apply	1	9	8	7496900	111312896	114532352	-
+slabs-1/current	api24	slab255.draw	1	9	3	14908300	110882816	114532352	-
+slabs-1/current	api24	slab255.editable	1	9	4	7318000	110891008	114532352	-
+slabs-1/current	api24	slab-small.apply	1	9	9	340900	110891008	114532352	-
+slabs-1/current	api24	slab-small.draw	1	9	3	1295300	110899200	114532352	-
+slabs-1/current	api24	slab-small.editable	1	9	5	349400	110899200	114532352	-
+slabs-1/current	api24	slab-grid.apply	1	9	9	6275900	110899200	114532352	-
+slabs-1/current	api24	slab-grid.draw	1	9	1	10137900	110907392	114532352	-
+slabs-1/current	api24	slab-grid.editable	1	9	5	6078700	110907392	114532352	-
+slabs-1/current	api24	cylinder768.apply	1	9	5	465500	111157248	114532352	-
+slabs-1/current	api24	cylinder768.draw	1	9	3	27986500	116883456	119877632	-
+slabs-1/current	api24	cylinder768.editable	1	9	6	7029700	114343936	119877632	-
+slabs-1/indexed	api25	cylinder768.apply	1	9	9	491000	109883392	109887488	-
+slabs-1/indexed	api25	cylinder768.draw	1	9	1	30173400	115994624	120135680	-
+slabs-1/indexed	api25	cylinder768.editable	1	9	2	8904200	115130368	120135680	-
+slabs-1/indexed	api25	slab-grid.apply	1	9	5	543200	113328128	120135680	-
+slabs-1/indexed	api25	slab-grid.draw	1	9	3	10162300	113332224	120135680	-
+slabs-1/indexed	api25	slab-grid.editable	1	9	7	6891500	113332224	120135680	-
+slabs-1/indexed	api25	slab-small.apply	1	9	5	367600	113324032	120135680	-
+slabs-1/indexed	api25	slab-small.draw	1	9	2	1369700	113360896	120135680	-
+slabs-1/indexed	api25	slab-small.editable	1	9	1	374500	113360896	120135680	-
+slabs-1/indexed	api25	slab255.apply	1	9	9	573100	113373184	120135680	-
+slabs-1/indexed	api25	slab255.draw	1	9	9	15298100	114462720	120135680	-
+slabs-1/indexed	api25	slab255.editable	1	9	1	7561600	114462720	120135680	-
+slabs-1/indexed	api25	slab256.apply	1	9	4	542500	111902720	120135680	-
+slabs-1/indexed	api25	slab256.draw	1	9	4	14351000	113483776	120135680	-
+slabs-1/indexed	api25	slab256.editable	1	9	1	7684700	111857664	120135680	-
+slabs-1/indexed	api25	slab-flat.apply	1	9	9	956100	111882240	120135680	-
+slabs-1/indexed	api25	slab-flat.draw	1	9	7	11473400	112439296	120135680	-
+slabs-1/indexed	api25	slab-flat.editable	1	9	2	7688300	112439296	120135680	-
+slabs-1/indexed	api25	slab-holes.apply	1	9	1	1934300	112439296	120135680	-
+slabs-1/indexed	api25	slab-holes.draw	1	9	3	24338300	115359744	120135680	-
+slabs-1/indexed	api25	slab-holes.editable	1	9	9	9562200	114622464	120135680	-
+slabs-1/indexed	api25	slab512.apply	1	9	5	1049100	114622464	120135680	-
+slabs-1/indexed	api25	slab512.draw	1	9	8	24407700	115470336	120135680	-
+slabs-1/indexed	api25	slab512.editable	1	9	3	8738400	112889856	120135680	-
+slabs-1/replay-bounds	api28	cylinder768.apply	1	9	5	472300	110026752	110030848	-
+slabs-1/replay-bounds	api28	cylinder768.draw	1	9	2	28452000	118824960	119013376	-
+slabs-1/replay-bounds	api28	cylinder768.editable	1	9	3	7050900	114196480	119013376	-
+slabs-1/replay-bounds	api28	slab-grid.apply	1	9	8	500000	112324608	119013376	-
+slabs-1/replay-bounds	api28	slab-grid.draw	1	9	4	9226100	112439296	119013376	-
+slabs-1/replay-bounds	api28	slab-grid.editable	1	9	9	5318200	112439296	119013376	-
+slabs-1/replay-bounds	api28	slab-small.apply	1	9	3	347300	112459776	119013376	-
+slabs-1/replay-bounds	api28	slab-small.draw	1	9	7	1312500	112480256	119013376	-
+slabs-1/replay-bounds	api28	slab-small.editable	1	9	3	345400	112480256	119013376	-
+slabs-1/replay-bounds	api28	slab255.apply	1	9	3	423400	112496640	119013376	-
+slabs-1/replay-bounds	api28	slab255.draw	1	9	1	13463600	113479680	119013376	-
+slabs-1/replay-bounds	api28	slab255.editable	1	9	8	5846000	112340992	119013376	-
+slabs-1/replay-bounds	api28	slab256.apply	1	9	1	423100	112349184	119013376	-
+slabs-1/replay-bounds	api28	slab256.draw	1	9	4	13139500	114155520	119013376	-
+slabs-1/replay-bounds	api28	slab256.editable	1	9	9	5820300	114155520	119013376	-
+slabs-1/replay-bounds	api28	slab-flat.apply	1	9	1	529600	114163712	119013376	-
+slabs-1/replay-bounds	api28	slab-flat.draw	1	9	8	8959500	114163712	119013376	-
+slabs-1/replay-bounds	api28	slab-flat.editable	1	9	5	5579700	114163712	119013376	-
+slabs-1/replay-bounds	api28	slab-holes.apply	1	9	9	1602600	114163712	119013376	-
+slabs-1/replay-bounds	api28	slab-holes.draw	1	9	1	22682200	115666944	119013376	-
+slabs-1/replay-bounds	api28	slab-holes.editable	1	9	4	7783700	115666944	119013376	-
+slabs-1/replay-bounds	api28	slab512.apply	1	9	1	627100	115666944	119013376	-
+slabs-1/replay-bounds	api28	slab512.draw	1	9	8	21414100	115625984	119013376	-
+slabs-1/replay-bounds	api28	slab512.editable	1	9	2	6671100	113569792	119013376	-
+slabs-1/replay-current	api24	cylinder768.apply	1	9	7	479300	109637632	110698496	-
+slabs-1/replay-current	api24	cylinder768.draw	1	9	3	28315500	116199424	119496704	-
+slabs-1/replay-current	api24	cylinder768.editable	1	9	7	7387500	112861184	119496704	-
+slabs-1/replay-current	api24	slab-grid.apply	1	9	1	6781600	110632960	119496704	-
+slabs-1/replay-current	api24	slab-grid.draw	1	9	2	10441000	110911488	119496704	-
+slabs-1/replay-current	api24	slab-grid.editable	1	9	3	6538200	110911488	119496704	-
+slabs-1/replay-current	api24	slab-small.apply	1	9	8	359300	110911488	119496704	-
+slabs-1/replay-current	api24	slab-small.draw	1	9	6	1326400	110931968	119496704	-
+slabs-1/replay-current	api24	slab-small.editable	1	9	7	390200	110931968	119496704	-
+slabs-1/replay-current	api24	slab255.apply	1	9	8	8107000	110944256	119496704	-
+slabs-1/replay-current	api24	slab255.draw	1	9	9	15033000	111812608	119496704	-
+slabs-1/replay-current	api24	slab255.editable	1	9	5	7573900	111812608	119496704	-
+slabs-1/replay-current	api24	slab256.apply	1	9	6	7678900	111812608	119496704	-
+slabs-1/replay-current	api24	slab256.draw	1	9	1	15167900	111923200	119496704	-
+slabs-1/replay-current	api24	slab256.editable	1	9	3	7552500	111923200	119496704	-
+slabs-1/replay-current	api24	slab-flat.apply	1	9	2	6890900	110055424	119496704	-
+slabs-1/replay-current	api24	slab-flat.draw	1	9	5	10875400	110891008	119496704	-
+slabs-1/replay-current	api24	slab-flat.editable	1	9	4	7210200	110891008	119496704	-
+slabs-1/replay-current	api24	slab-holes.apply	1	9	6	12300300	110899200	119496704	-
+slabs-1/replay-current	api24	slab-holes.draw	1	9	7	26857000	115245056	119496704	-
+slabs-1/replay-current	api24	slab-holes.editable	1	9	4	11891900	111931392	119496704	-
+slabs-1/replay-current	api24	slab512.apply	1	9	8	10769500	112005120	119496704	-
+slabs-1/replay-current	api24	slab512.draw	1	9	5	26082700	115105792	119496704	-
+slabs-1/replay-current	api24	slab512.editable	1	9	1	10850600	112742400	119496704	-
+slabs-1/replay-indexed	api25	slab512.apply	1	9	7	1019900	108302336	108306432	-
+slabs-1/replay-indexed	api25	slab512.draw	1	9	9	21891600	114761728	114774016	-
+slabs-1/replay-indexed	api25	slab512.editable	1	9	8	7198400	111009792	114774016	-
+slabs-1/replay-indexed	api25	slab-holes.apply	1	9	7	1824700	110018560	114774016	-
+slabs-1/replay-indexed	api25	slab-holes.draw	1	9	1	22700000	114716672	114774016	-
+slabs-1/replay-indexed	api25	slab-holes.editable	1	9	6	8177600	111124480	114774016	-
+slabs-1/replay-indexed	api25	slab-flat.apply	1	9	5	916800	111136768	114774016	-
+slabs-1/replay-indexed	api25	slab-flat.draw	1	9	6	9268700	111665152	114774016	-
+slabs-1/replay-indexed	api25	slab-flat.editable	1	9	8	6051500	111665152	114774016	-
+slabs-1/replay-indexed	api25	slab256.apply	1	9	3	516000	111669248	114774016	-
+slabs-1/replay-indexed	api25	slab256.draw	1	9	8	13173400	112779264	114774016	-
+slabs-1/replay-indexed	api25	slab256.editable	1	9	4	5673400	112799744	114774016	-
+slabs-1/replay-indexed	api25	slab255.apply	1	9	1	513600	112803840	114774016	-
+slabs-1/replay-indexed	api25	slab255.draw	1	9	7	13262700	112881664	114774016	-
+slabs-1/replay-indexed	api25	slab255.editable	1	9	9	5793900	112881664	114774016	-
+slabs-1/replay-indexed	api25	slab-small.apply	1	9	8	346100	112902144	114774016	-
+slabs-1/replay-indexed	api25	slab-small.draw	1	9	2	1278600	112910336	114774016	-
+slabs-1/replay-indexed	api25	slab-small.editable	1	9	5	337100	112910336	114774016	-
+slabs-1/replay-indexed	api25	slab-grid.apply	1	9	6	501500	112914432	114774016	-
+slabs-1/replay-indexed	api25	slab-grid.draw	1	9	9	9216100	112914432	114774016	-
+slabs-1/replay-indexed	api25	slab-grid.editable	1	9	7	5471000	112914432	114774016	-
+slabs-1/replay-indexed	api25	cylinder768.apply	1	9	8	462000	113004544	114774016	-
+slabs-1/replay-indexed	api25	cylinder768.draw	1	9	7	28071600	119689216	119701504	-
+slabs-1/replay-indexed	api25	cylinder768.editable	1	9	3	7166100	113938432	119701504	-
+slabs-1/replay-sweep	api27	cylinder768.apply	1	9	6	478600	110243840	110247936	-
+slabs-1/replay-sweep	api27	cylinder768.draw	1	9	8	28814700	118050816	119607296	-
+slabs-1/replay-sweep	api27	cylinder768.editable	1	9	5	6983100	113602560	119607296	-
+slabs-1/replay-sweep	api27	slab-grid.apply	1	9	7	490200	112992256	119607296	-
+slabs-1/replay-sweep	api27	slab-grid.draw	1	9	4	9045800	112992256	119607296	-
+slabs-1/replay-sweep	api27	slab-grid.editable	1	9	1	5694000	112992256	119607296	-
+slabs-1/replay-sweep	api27	slab-small.apply	1	9	6	344100	113012736	119607296	-
+slabs-1/replay-sweep	api27	slab-small.draw	1	9	5	1322300	113033216	119607296	-
+slabs-1/replay-sweep	api27	slab-small.editable	1	9	6	342200	113033216	119607296	-
+slabs-1/replay-sweep	api27	slab255.apply	1	9	2	428200	113053696	119607296	-
+slabs-1/replay-sweep	api27	slab255.draw	1	9	5	13319100	114110464	119607296	-
+slabs-1/replay-sweep	api27	slab255.editable	1	9	8	6133300	114110464	119607296	-
+slabs-1/replay-sweep	api27	slab256.apply	1	9	4	422100	114110464	119607296	-
+slabs-1/replay-sweep	api27	slab256.draw	1	9	9	13067300	114114560	119607296	-
+slabs-1/replay-sweep	api27	slab256.editable	1	9	7	5792000	114114560	119607296	-
+slabs-1/replay-sweep	api27	slab-flat.apply	1	9	7	540100	114122752	119607296	-
+slabs-1/replay-sweep	api27	slab-flat.draw	1	9	1	8864500	114122752	119607296	-
+slabs-1/replay-sweep	api27	slab-flat.editable	1	9	2	5538600	114122752	119607296	-
+slabs-1/replay-sweep	api27	slab-holes.apply	1	9	6	1553500	114122752	119607296	-
+slabs-1/replay-sweep	api27	slab-holes.draw	1	9	9	21944600	115052544	119607296	-
+slabs-1/replay-sweep	api27	slab-holes.editable	1	9	1	7504300	112566272	119607296	-
+slabs-1/replay-sweep	api27	slab512.apply	1	9	2	629300	112586752	119607296	-
+slabs-1/replay-sweep	api27	slab512.draw	1	9	5	20833000	115134464	119607296	-
+slabs-1/replay-sweep	api27	slab512.editable	1	9	4	6687600	115245056	119607296	-
+slabs-1/sweep	api27	slab512.apply	1	9	4	631700	107331584	107335680	-
+slabs-1/sweep	api27	slab512.draw	1	9	3	21617200	114765824	114892800	-
+slabs-1/sweep	api27	slab512.editable	1	9	3	6705700	110174208	114892800	-
+slabs-1/sweep	api27	slab-holes.apply	1	9	6	1597700	110223360	114892800	-
+slabs-1/sweep	api27	slab-holes.draw	1	9	8	22339800	114655232	115056640	-
+slabs-1/sweep	api27	slab-holes.editable	1	9	8	7699100	112627712	115056640	-
+slabs-1/sweep	api27	slab-flat.apply	1	9	8	542500	111591424	115056640	-
+slabs-1/sweep	api27	slab-flat.draw	1	9	7	8923200	112132096	115056640	-
+slabs-1/sweep	api27	slab-flat.editable	1	9	3	5478900	112132096	115056640	-
+slabs-1/sweep	api27	slab256.apply	1	9	4	419600	112140288	115056640	-
+slabs-1/sweep	api27	slab256.draw	1	9	3	13004200	113004544	115056640	-
+slabs-1/sweep	api27	slab256.editable	1	9	2	5651800	113016832	115056640	-
+slabs-1/sweep	api27	slab255.apply	1	9	6	428900	113020928	115056640	-
+slabs-1/sweep	api27	slab255.draw	1	9	2	12816700	113086464	115056640	-
+slabs-1/sweep	api27	slab255.editable	1	9	4	5684000	113086464	115056640	-
+slabs-1/sweep	api27	slab-small.apply	1	9	5	348600	113111040	115056640	-
+slabs-1/sweep	api27	slab-small.draw	1	9	9	1308200	113119232	115056640	-
+slabs-1/sweep	api27	slab-small.editable	1	9	2	361000	113119232	115056640	-
+slabs-1/sweep	api27	slab-grid.apply	1	9	9	498700	113123328	115056640	-
+slabs-1/sweep	api27	slab-grid.draw	1	9	8	9191700	113127424	115056640	-
+slabs-1/sweep	api27	slab-grid.editable	1	9	9	5475000	113127424	115056640	-
+slabs-1/sweep	api27	cylinder768.apply	1	9	8	465100	113221632	115056640	-
+slabs-1/sweep	api27	cylinder768.draw	1	9	5	28112500	120270848	120283136	-
+slabs-1/sweep	api27	cylinder768.editable	1	9	5	7507800	115912704	120283136	-
 solidcraft		engine.1	1	9	8	3693500	26456064	26845184	-
 solidcraft		mcp.headless.1	1	9	2	4594400	29425664	29949952	-
 solidcraft		mcp.remote.1	1	9	9	9073200	29949952	30269440	-

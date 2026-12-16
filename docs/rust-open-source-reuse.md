@@ -17,6 +17,7 @@
 | 功能 | 归属、版本与上游 | 许可 | 关键入口 | 状态、依赖与决策 |
 |---|---|---|---|---|
 | 本机工作台传输 | [algesten/ureq](https://github.com/algesten/ureq) `2.12.1` | MIT 或 Apache-2.0 | [Rust 宿主](../rust/formo_cli/src/workbench.rs) · [桌面](../rust/formo_workbench/src/api.rs) | 已接入。复用现有 Rust HTTP 客户端，关闭默认特性。绑定入口仅接受指定回环端点，不跟随重定向。升级核对超时、代理、数据上限和断开连接 |
+| 带孔轮廓和直棱柱 | [Sculta 曲线模块](https://github.com/wrong-nebula/sculta/blob/bdf85539a2b458ba50e2acd92ec8a15d3bbc048b/crates/sculta-core/src/curves.rs#L393) · 本仓现有几何 | 见下方 Sculta 记录与本仓 GPL | [profile.rs](../rust/formo_core/src/model/profile.rs) · [实测](../benchmarks/results/reuse/README.md#带孔轮廓和楼板) | 已实测。8 个样本体积符合预期，端盖三角化不满足可编辑面和环要求。正式路径复用本仓焊接、轮廓谓词、Earcut、圆柱端盖与侧壁构造、索引传输。只对不完整水平投影另选轴并复核所有边界 |
 | 面与孔洞剖分 | [Mapbox Earcut](https://github.com/mapbox/earcut) · [许可版本](https://github.com/mapbox/earcut/blob/5fe0c616e296afd6bf31709fef5ecaf02328a701/LICENSE) | ISC | [现有 Rust 实现](../rust/formo_core/src/earcut.rs) · [回归](../tests/test_earcut_rust.py) | 已接入。纯 Rust，沿用项目原有移植，三角片只用于计算，环顺序影响纹理与拾取。原始移植的上游提交未记录。发布公告按许可文件的 Git blob 校验 |
 | Rust 插件执行 | [wasmi-labs/wasmi](https://github.com/wasmi-labs/wasmi) `2.0.6` | MIT 或 Apache-2.0 | [宿主](../rust/formo_plugin_host/src/lib.rs) · [契约](formo-plugin-api.md) | 已接入。桌面、CLI、MCP 共用注册表和 Rust 解释器，每次调用使用新实例，限制内存与指令预算。开启 `auto-dispatch`，用真实 WASM 回归调试构建。无文件或网络导入。升级需重测资源预算、权限与 ABI |
 | 平面轮廓叠加 | [iShape-Rust/iOverlay](https://github.com/iShape-Rust/iOverlay) `i_overlay 9.1.0` | MIT 或 Apache-2.0，见锁定包 | [visible.rs](../rust/formo_core/src/visible.rs) · [锁文件](../rust/formo_core/Cargo.lock) | 已接入。沿用整数网格和既有填充规则，升级需复验精度与洞环 |

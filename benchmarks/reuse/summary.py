@@ -332,6 +332,47 @@ def providers(folder, dest):
     print("Both guests, both hosts and single-plugin control verified")
 
 
+def profiles(folder, dest):
+    path = folder / "profiles-1"
+    checks = json.loads((path / "cases-api27.json").read_text(encoding="utf8"))
+    assert checks["total"] == sum(checks["counts"].values()) == 2048
+    assert not checks["different"] and len(set(checks["results"])) == 1
+    first = None
+    entries = ("stdio", "mcp", "live", "http", "bound")
+    cases = ("courtyard", "grid", "corners512", "abort", "inspect", "step")
+    table = []
+    for file in ("agents", "published", "sweep", "bounds"):
+        agents = read(path / (file + ".jsonl"))
+        assert len(agents) == len(entries) * len(cases) + 2
+        values = {key: row["values"] for key, row in agents.items()}
+        if first is None:
+            first = values
+        else:
+            assert first == values
+        for key, row in agents.items():
+            ns, trial, stable = fastest(row)
+            assert stable == 9 and len(row["values"]["digest"]) == 64
+            entry, case = key.split(".")
+            assert entry in entries and (case in cases or case == "wasm" and entry in ("mcp", "bound"))
+            direct = "inspect" if case == "wasm" else case
+            assert values[key] == values[f"stdio.{direct}"]
+            table.append([file, key, ns, trial, row["after"]["peak_rss"], row["values"]["digest"]])
+        assert values["live.courtyard"]["faces"] == 16 and values["live.grid"]["holes"] == 32
+    tsv(dest / "profiles.tsv", "version entry.case ns trial peak_rss_B digest", table)
+    upstream = read(path / "core.jsonl")
+    versions = [read(path / f"core-{stage}.jsonl") for stage in ("sweep", "bounds")]
+    assert len(upstream) == 24 and all(d.keys() == upstream.keys() for d in versions)
+    for name, row in upstream.items():
+        for staged in versions:
+            other = staged[name]
+            assert fastest(row)[2] == fastest(other)[2] == 9
+            assert row["values"] == other["values"]
+        if name.startswith("sculta."):
+            v = row["values"]
+            assert v["valid"] and v["watertight"] and v["abs_error_m3"] < 1e-7
+    print("Profiles, checked diagnostics and both inspection guests verified")
+
+
 def optimization(folder, dest):
     """Verify the raw evidence and compute a matched comparison for each round."""
     rows = []
@@ -359,6 +400,9 @@ def optimization(folder, dest):
             "graph1": "accepted",
             "graph2": "accepted_stop",
             "registry": "accepted_stop",
+            "api25": "accepted",
+            "api27": "accepted",
+            "api28": "accepted_stop",
         }
         decision = decisions[b[primary]["version"]]
         assert a.keys() == b.keys() and primary in a
@@ -486,6 +530,19 @@ def optimization(folder, dest):
         def versioned(source, version):
             return {name: dict(item, version=version) for name, item in read(path / source).items()}
         compare(versioned("previous.jsonl", "standalone"), versioned("single.jsonl", "registry"), "mcp.wall")
+    if (path := folder / "slabs-1").exists():
+        def matched(label):
+            a, b = (read(path / f"{prefix}{label}.jsonl") for prefix in ("", "replay-"))
+            assert len(a) == 24 and a.keys() == b.keys()
+            for name, row in a.items():
+                assert row["values"] == b[name]["values"] and row["version"] == b[name]["version"]
+                assert fastest(row)[2] == fastest(b[name])[2] == 9
+            # Each matched pair has two runs of nine in opposite order.
+            # Keep the row containing the fastest valid whole observation.
+            return {key: min((a[key], b[key]), key=lambda row: fastest(row)[0]) for key in a}
+        compare(matched("current"), matched("indexed"), "slab512.apply")
+        compare(matched("indexed"), matched("sweep"), "slab512.apply")
+        compare(matched("sweep"), matched("bounds"), "slab512.apply")
     assert rows, "Missing optimization data"
     tsv(dest / "optimization.tsv", "baseline candidate case primary before_ns after_ns "
         "observed_delta_pct baseline_peak_rss_B candidate_peak_rss_B decision accepted_primary_savings_pct", rows)
@@ -495,12 +552,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)
