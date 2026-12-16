@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Temporary live scene adapter. Pass records directly via PyO3, never a
 //! serialized duplicate of the scene. The host publishes one prepared patch.
-use super::analysis::Surface;
+use super::analysis::{Reuse, Surface};
 use super::geometry::Orientation;
 use super::{Access, Context, Host, Patch, Result};
 use formo_api::{Action, Changes, Failure, Layer, Material, Measurement, Object};
@@ -18,13 +18,19 @@ struct ModelChanges(super::Receipt);
 
 /// This is state of the open workbench document, never the client or plugin.
 #[pyclass(module = "formo_core")]
-pub(crate) struct ModelJournal(super::Journal);
+pub(crate) struct ModelJournal {
+    events: super::Journal,
+    projections: Reuse<LiveProof>,
+}
 
 #[pymethods]
 impl ModelJournal {
     #[new]
     fn new() -> Self {
-        Self(super::Journal::default())
+        Self {
+            events: Default::default(),
+            projections: Default::default(),
+        }
     }
 }
 
@@ -662,11 +668,11 @@ impl<'py> Host for Live<'py> {
     }
 
     fn journal(&self) -> &super::Journal {
-        &self.journal.0
+        &self.journal.events
     }
 
     fn journal_mut(&mut self) -> &mut super::Journal {
-        &mut self.journal.0
+        &mut self.journal.events
     }
 
     fn object(&self, id: &str) -> Result<Option<Object>> {
@@ -1235,7 +1241,7 @@ impl<'py> Host for Live<'py> {
         super::topology::Snapshot::live(data, history)
     }
 
-    fn surface(&self, id: &str) -> Result<Surface> {
+    fn surface(&self, id: &str, orientation: Orientation) -> Result<Arc<Surface>> {
         let record = self
             .scene
             .call_method1("surface", (id,))
@@ -1252,7 +1258,7 @@ impl<'py> Host for Live<'py> {
                 "Select a nonempty mesh within the analysis budget.",
             ));
         }
-        project(&record).ok_or_else(|| {
+        project(&record, id, orientation, &self.journal.projections).ok_or_else(|| {
             Failure::new(
                 "geometry",
                 "Cannot inspect this mesh without changing its face boundaries.",
@@ -1985,9 +1991,27 @@ fn graph(record: &Bound<'_, PyAny>) -> Option<formo_api::MeshTopology> {
     })
 }
 
+// Workbench buffers can be changed in place, including outside the model
+// command dispatcher. Compare every input used to build the projection.
+// No borrowed NumPy slices, mesh objects or workbench handles survive a call.
+struct LiveProof {
+    xyz: Box<[[u64; 3]]>,
+    corners: Box<[i64]>,
+    sizes: Box<[i64]>,
+    counts: Box<[i64]>,
+    loose: usize,
+    hypot: Option<String>,
+    cylinder: Option<super::geometry::Cylinder>,
+}
+
 /// Existing FORMO ring projection handles holes. A holed face must retain
 /// every boundary edge exactly once. Reject incomplete triangulations.
-fn project(record: &Bound<'_, PyAny>) -> Option<Surface> {
+fn project(
+    record: &Bound<'_, PyAny>,
+    id: &str,
+    orientation: Orientation,
+    reuse: &Reuse<LiveProof>,
+) -> Option<Arc<Surface>> {
     use crate::facegeom::{self, V3};
     use crate::mesh_plan::partition_rows;
     use numpy::{PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
@@ -2011,6 +2035,26 @@ fn project(record: &Bound<'_, PyAny>) -> Option<Surface> {
         return None;
     }
     let points = points.as_slice().ok()?.as_chunks::<3>().0;
+    let corners = corners.as_slice().ok()?;
+    let sizes = sizes.as_slice().ok()?;
+    let counts = counts.as_slice().ok()?;
+    let cylinder = depythonize(&source).ok();
+    if let Some(cached) = reuse.find(id, orientation, |key| {
+        key.loose == loose
+            && key.hypot == hypot
+            && key.cylinder == cylinder
+            && key.xyz.len() == points.len()
+            && key.counts.as_ref() == counts
+            && key.sizes.as_ref() == sizes
+            && key.corners.as_ref() == corners
+            && key
+                .xyz
+                .iter()
+                .zip(points)
+                .all(|(saved, p)| *saved == p.map(f64::to_bits))
+    }) {
+        return Some(cached);
+    }
     let mut mesh = PolyMesh::new();
     let origin = Vec3::from_array(*points.first()?);
     for &p in points {
@@ -2020,15 +2064,15 @@ fn project(record: &Bound<'_, PyAny>) -> Option<Surface> {
         mesh.add_vert(Vec3::from_array(p) - origin);
     }
     let mut ids = Vec::with_capacity(corners.len());
-    for &index in corners.as_slice().ok()? {
+    for &index in corners {
         let index = u32::try_from(index).ok()?;
         if index as usize >= points.len() {
             return None;
         }
         ids.push(index);
     }
-    let rings = partition_rows(&ids, sizes.as_slice().ok()?, 3)?;
-    let faces = partition_rows(&rings, counts.as_slice().ok()?, 1)?;
+    let rings = partition_rows(&ids, sizes, 3)?;
+    let faces = partition_rows(&rings, counts, 1)?;
     let has_holes = rings.len() > faces.len();
     let xyz = if has_holes {
         points
@@ -2083,11 +2127,15 @@ fn project(record: &Bound<'_, PyAny>) -> Option<Surface> {
             holed.insert(source, data);
         }
     }
-    Some(Surface::new(
-        mesh,
-        origin,
+    let data = Surface::new(mesh, origin, loose, holed, cylinder).oriented(orientation);
+    reuse.insert(id, &data, || LiveProof {
+        xyz: points.iter().map(|p| p.map(f64::to_bits)).collect(),
+        corners: corners.into(),
+        sizes: sizes.into(),
+        counts: counts.into(),
         loose,
-        holed,
-        depythonize(&source).ok(),
-    ))
+        hypot,
+        cylinder,
+    });
+    Some(data)
 }

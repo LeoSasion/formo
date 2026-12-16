@@ -351,6 +351,12 @@ impl Mesh {
         Some((self.size.map(f64::to_bits), segments))
     }
 
+    /// All local shape changes replace the wire or use Arc::make_mut.
+    /// A weak key never extends the lifetime of the underlying geometry.
+    pub(super) fn projection_source(&self) -> Option<std::sync::Weak<WireMesh>> {
+        self.wire_mesh.as_ref().map(Arc::downgrade)
+    }
+
     pub fn source(&self) -> Option<Cylinder> {
         self.wire_mesh.as_ref().and_then(|w| w.cylinder)
     }

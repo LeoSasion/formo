@@ -341,7 +341,11 @@ trait Host {
         scope: Option<formo_api::ComponentScope>,
         staged: Option<&Mesh>,
     ) -> Result<Option<Mesh>>;
-    fn surface(&self, id: &str) -> Result<analysis::Surface>;
+    fn surface(
+        &self,
+        id: &str,
+        orientation: geometry::Orientation,
+    ) -> Result<Arc<analysis::Surface>>;
     /// On success the host advances generation once. On failure it must
     /// leave the model, the generation and both history stacks untouched.
     fn commit(&mut self, patch: Patch, changes: &Arc<Changes>) -> Result<()>;

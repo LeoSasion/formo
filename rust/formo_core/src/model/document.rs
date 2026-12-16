@@ -20,6 +20,7 @@ struct HistoryEntry {
 pub struct Document {
     ctx: Context,
     journal: super::Journal,
+    projections: super::analysis::Reuse<std::sync::Weak<super::geometry::WireMesh>>,
     workbench: Option<super::fm_input::Workbench>,
     objects: Vec<Creation>,
     shared: super::hierarchy::Shared,
@@ -38,6 +39,7 @@ impl Default for Document {
         Self {
             workbench: None,
             journal: super::Journal::default(),
+            projections: Default::default(),
             ctx: Context {
                 namespace: id.clone(),
                 document_id: id,
@@ -518,8 +520,27 @@ impl Host for Document {
         Ok(Some(staged.unwrap_or(self.local_mesh(id)?).clone()))
     }
 
-    fn surface(&self, id: &str) -> Result<super::analysis::Surface> {
-        Ok(super::analysis::Surface::primitive(self.local_mesh(id)?))
+    fn surface(
+        &self,
+        id: &str,
+        orientation: super::geometry::Orientation,
+    ) -> Result<Arc<super::analysis::Surface>> {
+        use super::analysis::Surface;
+        let mesh = self.local_mesh(id)?;
+        let proof = mesh.projection_source();
+        if let Some(source) = &proof {
+            if let Some(cached) = self
+                .projections
+                .find(id, orientation, |key| key.ptr_eq(source))
+            {
+                return Ok(cached);
+            }
+        }
+        let data = Surface::primitive(mesh).oriented(orientation);
+        if let Some(source) = proof {
+            self.projections.insert(id, &data, || source);
+        }
+        Ok(data)
     }
 
     fn commit(&mut self, mut patch: Patch, changes: &Arc<Changes>) -> Result<()> {

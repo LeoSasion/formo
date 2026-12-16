@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Batch face picking in world space. The document owns the actual faces.
-//! Cache only local triangles and their source ordinals for this request.
+//! Cache local triangles and source ordinals on the checked projection.
 use super::{fail, Located, Result, Surface};
 use crate::{ray_triangle, triangulation::projected_triangles};
 use formo_api::{Failure, ModelRay, Outcome, RayHit, RayStack, SurfaceHit};
@@ -10,7 +10,7 @@ use sculta_core::{
     bvh4::Bvh4,
     math::{Aabb, Vec3},
 };
-use std::{cell::OnceCell, rc::Rc};
+use std::sync::{Arc, OnceLock};
 
 struct Ray {
     origin: Vec3,
@@ -55,7 +55,7 @@ struct Triangle {
 
 pub(super) struct Index {
     pieces: Vec<Triangle>,
-    tree: OnceCell<Bvh4>,
+    tree: OnceLock<Bvh4>,
     extent: f64,
 }
 
@@ -135,7 +135,7 @@ impl Index {
         let extent = data.bounds().size().len();
         Ok(Self {
             pieces,
-            tree: OnceCell::new(),
+            tree: OnceLock::new(),
             extent,
         })
     }
@@ -233,7 +233,7 @@ fn index(data: &Surface) -> Result<&Index> {
         return Ok(cached);
     }
     let prepared = Index::build(data)?;
-    Ok(data.picking.get_or_init(|| Rc::new(prepared)))
+    Ok(data.picking.get_or_init(|| Arc::new(prepared)))
 }
 
 fn indexed(i: usize, mut e: Failure) -> Failure {
@@ -362,7 +362,7 @@ mod tests {
             .collect();
         let index = Index {
             pieces,
-            tree: OnceCell::new(),
+            tree: OnceLock::new(),
             extent: 200.,
         };
         let tree = index.candidates(32).unwrap();

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Bounded, read-only projections. The host retains its topology and resources.
-//! Instances with the same orientation reuse one local projection per batch.
+//! Reuse verified local projections of committed definitions. Pending edits
+//! always use a separate, batch-local view.
 use super::{
     fail,
     geometry::{Cylinder, Orientation},
@@ -16,7 +17,13 @@ use sculta_core::{
     math::{Aabb, Vec3},
     render, spatial, FaceSelector, MeshInvariants, PolyMesh,
 };
-use std::{cell::OnceCell, collections::HashMap, rc::Rc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
+
+mod reuse;
+pub(super) use reuse::Reuse;
 
 mod picking;
 pub(super) use picking::{cast, nearest, trace};
@@ -37,9 +44,9 @@ pub(super) struct Surface {
     origin: Vec3,
     loose: usize,
     holed: HashMap<u32, HoledFace>,
-    topology: OnceCell<Topology>,
-    picking: OnceCell<Rc<picking::Index>>,
-    bounds: OnceCell<Aabb>,
+    topology: OnceLock<Topology>,
+    picking: OnceLock<Arc<picking::Index>>,
+    bounds: OnceLock<Aabb>,
     work: usize,
     cylinder: Option<Cylinder>,
 }
@@ -72,19 +79,24 @@ impl Surface {
         Self {
             mesh,
             work,
-            bounds: OnceCell::new(),
+            bounds: OnceLock::new(),
             orientation: Orientation::default(),
             origin,
             loose,
             holed,
-            topology: OnceCell::new(),
-            picking: OnceCell::new(),
+            topology: OnceLock::new(),
+            picking: OnceLock::new(),
             cylinder,
         }
     }
 
     fn bounds(&self) -> Aabb {
         *self.bounds.get_or_init(|| self.mesh.aabb())
+    }
+
+    pub(super) fn oriented(mut self, orientation: Orientation) -> Arc<Self> {
+        self.set_orientation(orientation);
+        Arc::new(self)
     }
 
     fn set_orientation(&mut self, orientation: Orientation) {
@@ -155,12 +167,12 @@ impl Surface {
 
 #[derive(Default)]
 pub(super) struct Cache {
-    surfaces: HashMap<String, Vec<Rc<Surface>>>,
+    surfaces: HashMap<String, Vec<Arc<Surface>>>,
     // Original and edited versions can coexist after a split in this recipe.
-    replacements: HashMap<String, Vec<Rc<Surface>>>,
+    replacements: HashMap<String, Vec<Arc<Surface>>>,
     // Independent groups retain their own geometry and history. Only a
     // verified, immutable projection is reusable for this one request.
-    primitives: HashMap<([u64; 3], u32, Orientation), Rc<Surface>>,
+    primitives: HashMap<([u64; 3], u32, Orientation), Arc<Surface>>,
     analyses: usize,
     work: usize,
     rendered: bool,
@@ -217,7 +229,7 @@ impl Cache {
         };
         let variants = cache.entry(owner.clone()).or_default();
         let data = if let Some(found) = variants.iter().find(|s| s.orientation == orientation) {
-            Rc::clone(found)
+            Arc::clone(found)
         } else {
             // The key is available only for generated or proven primitives.
             // A live cylinder tag alone is never a proof of the actual mesh.
@@ -230,23 +242,21 @@ impl Cache {
                 None
             };
             let data = if let Some(found) = key.and_then(|k| self.primitives.get(&k)) {
-                Rc::clone(found)
+                Arc::clone(found)
             } else {
-                let mut surface = if let Some(first) = variants.first() {
-                    first.as_ref().clone()
+                let data = if let Some(first) = variants.first() {
+                    first.as_ref().clone().oriented(orientation)
                 } else if let Some(primitive) = created {
-                    Surface::primitive(&primitive)
+                    Surface::primitive(&primitive).oriented(orientation)
                 } else {
-                    host.surface(owner)?
+                    host.surface(owner, orientation)?
                 };
-                surface.set_orientation(orientation);
-                let data = Rc::new(surface);
                 if let Some(key) = key {
-                    self.primitives.insert(key, Rc::clone(&data));
+                    self.primitives.insert(key, Arc::clone(&data));
                 }
                 data
             };
-            variants.push(Rc::clone(&data));
+            variants.push(Arc::clone(&data));
             data
         };
         // Each placement still consumes the full logical budget.
@@ -274,7 +284,7 @@ pub(super) struct Projection {
 pub(super) struct Located {
     id: String,
     offset: Vec3,
-    data: Rc<Surface>,
+    data: Arc<Surface>,
 }
 
 impl Located {
@@ -502,7 +512,7 @@ pub(super) fn check_clearances(
     // Repeated placements of one definition with the same orientation
     // share a Surface. For that pair the exact calculation depends only on
     // this projection and the ordered, unrounded relative translation.
-    // The parts retain the Rc owners throughout this local lookup.
+    // The parts retain the Arc owners throughout this local lookup.
     let mut repeated = HashMap::new();
     let mut total = 0;
     let mut items = Vec::new();
@@ -518,8 +528,8 @@ pub(super) fn check_clearances(
                 continue;
             }
             let (gap_m, contact, flush_tolerance_m) =
-                if parts.len() > 2 && Rc::ptr_eq(&left.data, &right.data) {
-                    let key = (Rc::as_ptr(&left.data), delta.to_array().map(f64::to_bits));
+                if parts.len() > 2 && Arc::ptr_eq(&left.data, &right.data) {
+                    let key = (Arc::as_ptr(&left.data), delta.to_array().map(f64::to_bits));
                     match repeated.entry(key) {
                         std::collections::hash_map::Entry::Occupied(value) => *value.get(),
                         std::collections::hash_map::Entry::Vacant(slot) => {
