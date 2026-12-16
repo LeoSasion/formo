@@ -1053,8 +1053,64 @@ pub(crate) fn model_request<'py>(
     } else {
         Access::READ
     };
-    let reply = super::execute_json(&mut live, access, request);
-    Ok(pythonize(py, &reply)?)
+    let mut reply = super::execute_json(&mut live, access, request);
+    // Leave envelope, errors, events, and all other outcomes to serde.
+    // Edge pages repeat the same field names up to 1024 times.
+    let mut pages = Vec::new();
+    for (i, result) in reply.results.iter_mut().enumerate() {
+        if let formo_api::Outcome::Edges { items, .. } = result {
+            if !items.is_empty() {
+                pages.push((i, std::mem::take(items)));
+            }
+        }
+    }
+    let answer = pythonize(py, &reply)?;
+    if !pages.is_empty() {
+        let results = answer.get_item("results")?;
+        for (i, edges) in pages {
+            let list = results.get_item(i)?.get_item("items")?;
+            append_edges(py, list.cast::<pyo3::types::PyList>()?, edges)?;
+        }
+    }
+    Ok(answer)
+}
+
+fn append_edges<'py>(
+    py: Python<'py>,
+    output: &Bound<'py, pyo3::types::PyList>,
+    edges: Vec<formo_api::EdgeInfo>,
+) -> PyResult<()> {
+    use pyo3::types::{PyDict, PyDictMethods, PyListMethods};
+    // Exhaustively unpack the row to catch additions to the wire format.
+    let keys = [
+        "index", "vertices", "start", "end", "length_m", "faces", "soft", "hidden", "curved",
+    ]
+    .map(|name| pyo3::types::PyString::intern(py, name));
+    for formo_api::EdgeInfo {
+        index,
+        vertices: [a, b],
+        start: [x, y, z],
+        end: [u, v, w],
+        length_m,
+        faces,
+        soft,
+        hidden,
+        curved,
+    } in edges
+    {
+        let row = PyDict::new(py);
+        row.set_item(&keys[0], index)?;
+        row.set_item(&keys[1], (a, b))?;
+        row.set_item(&keys[2], (x, y, z))?;
+        row.set_item(&keys[3], (u, v, w))?;
+        row.set_item(&keys[4], length_m)?;
+        row.set_item(&keys[5], faces)?;
+        row.set_item(&keys[6], soft)?;
+        row.set_item(&keys[7], hidden)?;
+        row.set_item(&keys[8], curved)?;
+        output.append(row)?;
+    }
+    Ok(())
 }
 
 #[pyfunction]
