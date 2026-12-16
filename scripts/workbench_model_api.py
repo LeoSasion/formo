@@ -152,7 +152,11 @@ def _private_mesh(mesh):
 
 
 def _fields(group):
-    return group.name, group.xform, group.material, group.layer, group.mesh
+    return group.name, group.xform, group.material, group.layer, group.mesh, group.component
+
+
+def _restore(group, state):
+    group.name, group.xform, group.material, group.layer, group.mesh, group.component = state
 
 
 class ModelBatch(Command):
@@ -191,12 +195,13 @@ class ModelBatch(Command):
             owner = c["object"].get("prototype_id")
             prototype = None
             promoted = owner == c["object"]["id"] and owner in sources
+            source = sources[owner] if promoted else owner
             if "mesh" not in c:
-                source = sources[owner] if promoted else owner
                 prototype = definitions.get(source) or view.index[source]
             group = _new_group(c, paint, prototype)
             if promoted:
-                group.mesh = _private_mesh(group.mesh)
+                # A source may have been extruded earlier in this transaction.
+                group.mesh = _private_mesh(private.get(source, group.mesh))
             elif owner in private:
                 group.mesh = private[owner]
             if owner == group.uid:
@@ -212,7 +217,8 @@ class ModelBatch(Command):
                      or item.get("rotation_z", 0) != old.get("rotation_z", 0))
             pose = _matrix(item) if moved else group.xform
             self.after[group] = (item["name"], pose, paint(item) if edit["repaint"] else group.material,
-                                 item["layer"], private.get(group.uid, group.mesh))
+                                 item["layer"], private.get(group.uid, group.mesh),
+                                 True if item.get("prototype_id") is not None else group.component)
 
     def do(self, scene):
         if self.added.keys() & scene.materials.keys():
@@ -225,7 +231,7 @@ class ModelBatch(Command):
             scene.active_layer = None if name == layers.DEFAULT_LAYER else name
         scene.materials.update(self.added)
         for group, state in self.after.items():
-            group.name, group.xform, group.material, group.layer, group.mesh = state
+            _restore(group, state)
         scene.groups.extend(self.created)
         scene.version += 1
 
@@ -239,7 +245,7 @@ class ModelBatch(Command):
             del scene.groups[-len(self.created):]
             scene.selection.difference_update(self.created)
         for group, state in self.before.items():
-            group.name, group.xform, group.material, group.layer, group.mesh = state
+            _restore(group, state)
         if self.activation is not None:
             scene.active_layer = self.previous_layer
         if self.new_layers:
@@ -272,7 +278,7 @@ class ModelBatch(Command):
                 scene.layers[:] = previous_layers
             scene.active_layer = active
             for group, state in states.items():
-                group.name, group.xform, group.material, group.layer, group.mesh = state
+                _restore(group, state)
             for key in self.added:
                 scene.materials.pop(key, None)
             scene.materials.update(old)
@@ -310,14 +316,17 @@ class _LiveScene:
                 "editing_group": self.scene.edit_group is not None}
 
     @staticmethod
-    def _shareable(group):
-        # Do not turn a BIM host, a managed asset or an assembly into a
-        # geometry-only placement. The mesh itself is the IGZ definition.
-        return (group.is_component() and not group.ifc and not group.text3d
+    def _plain(group):
+        # Do not turn a BIM host or a linked asset into a geometry-only placement.
+        return (not group.ifc and not group.text3d
                 and not group.source and group.axes is None
                 and (not group.ext or (isinstance(group.ext, dict)
                      and set(group.ext) == {"formo.cylinder.v1"}
                      and isinstance(group.ext["formo.cylinder.v1"], dict))))
+
+    @staticmethod
+    def _shareable(group):
+        return group.is_component() and _LiveScene._plain(group)
 
     def _prototype_id(self, group):
         if not self._shareable(group):
@@ -400,16 +409,12 @@ class _LiveScene:
         items = self.scene.materials
         return len(items), [self._resource(m) for m in islice(items.values(), offset, offset + limit)]
 
-    def profile(self, uid):
-        """Borrow one isolated plain face. Rust verifies every edge and loop."""
-        from core.mesh import DeferredMesh
+    def _independent(self, group):
         from core.purge import iter_groups
 
-        group = self.index[uid]
-        if (group.component or group.ifc or group.text3d or group.source or group.axes is not None
-                or group.ext or group.owner is not None or _placement(group) is None):
-            return None
-        mesh = group.mesh
+        if (group.is_component() or not self._plain(group)
+                or group.owner is not None or group.context is not None):
+            return False
         if self._shared is None:
             # Include hidden, nested and retained definitions. Check ownership
             # once per batch, without walking any sibling's vertices.
@@ -419,8 +424,22 @@ class _LiveScene:
                 if other.mesh in seen:
                     self._shared.add(other.mesh)
                 seen.add(other.mesh)
-        if mesh in self._shared:
+        return group.mesh not in self._shared
+
+    def can_promote(self, uid):
+        group = self.index[uid]
+        # A classic group has no matrix and its raw component flag is unused.
+        return self._independent(group) and (
+            not _managed(group) if group.xform is None else _placement(group) is not None)
+
+    def profile(self, uid):
+        """Borrow one isolated plain face. Rust verifies every edge and loop."""
+        from core.mesh import DeferredMesh
+
+        group = self.index[uid]
+        if group.ext or _placement(group) is None or not self._independent(group):
             return None
+        mesh = group.mesh
         if type(mesh) is DeferredMesh:
             src = mesh.__dict__["_deferred_source"]
             if (mesh.__dict__["_deferred_nfaces"] != 1 or len(src["edges"]) > 512

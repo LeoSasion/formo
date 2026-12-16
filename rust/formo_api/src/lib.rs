@@ -186,7 +186,7 @@ pub enum Step {
         target: Target,
         height: f64,
     },
-    /// Promote a primitive created in this recipe to a reusable definition.
+    /// Promote an independent leaf group to a reusable definition.
     /// Finish geometry edits before sharing. The placement keeps its ID.
     MakeComponent {
         target: Target,

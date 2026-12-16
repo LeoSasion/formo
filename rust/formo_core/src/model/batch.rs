@@ -318,7 +318,14 @@ impl<'a, H: Host> Batch<'a, H> {
         let id = &before.id;
         let owner = before.prototype_id.as_ref().expect("checked component");
         let source = self.patch.forks.sources.get(owner).unwrap_or(owner).clone();
-        let existing = self.creation(id).is_none();
+        // A promoted group had no peers when this transaction began.
+        // Splitting it can only re-key new placements. Keep its own mesh.
+        let existing = self.creation(id).is_none()
+            && !self
+                .patch
+                .edited
+                .iter()
+                .any(|e| e.before.id == *id && e.before.prototype_id.is_none());
         let mut peers = Vec::new();
         let existing_peers;
         if id == owner {
@@ -666,28 +673,24 @@ impl<'a, H: Host> Batch<'a, H> {
             Step::Extrude { target, height } => self.extrude(target, height * scale),
             Step::MakeUnique { target } => self.make_unique(target),
             Step::MakeComponent { target } => {
-                let id = self.id(target)?;
-                let record = self
-                    .patch
-                    .created
-                    .iter_mut()
-                    .find(|c| c.object.id == id)
-                    .ok_or_else(|| {
-                        Failure::new(
-                            "not_primitive",
-                            "Make a component from a primitive created earlier in this recipe.",
-                        )
-                    })?;
-                if record.object.prototype_id.is_some() {
+                let before = self.writable(target)?;
+                if before.prototype_id.is_some() {
                     return fail(
                         "already_component",
                         "This placement is already a component.",
                     );
                 }
-                record.object.prototype_id = Some(id);
-                Ok(Outcome::Object {
-                    object: record.object.clone(),
-                })
+                if self.creation(&before.id).is_none() && !self.host.can_promote(&before.id)? {
+                    return fail(
+                        "not_primitive",
+                        "Use an independent, unmanaged group with a supported placement.",
+                    );
+                }
+                let mut after = before.clone();
+                // A classic group stores its vertices in the world frame.
+                after.translation.get_or_insert([0.; 3]);
+                after.prototype_id = Some(after.id.clone());
+                Ok(self.update(before, after, false))
             }
             Step::Instance {
                 target,

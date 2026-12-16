@@ -44,6 +44,8 @@ $body | ConvertTo-Json -Depth 6 -Compress |
 
 在 `arguments` 中增加 `"independent": true` 时，插件为每个新摆放生成一次 `instance` 和一次 `make_unique`，共用同一次提交。每批最多 128 个独立摆放，还需满足[复制预算](formo-api.md#从共享组件分离一件)。默认继续共享定义，最多 256 个摆放。只有 `model_read` 的命令不能返回这些写步骤。
 
+已有独立组可在 `arguments` 中指定 `"promote": true`。插件先输出同一条 [`make_component`](formo-api.md#将现有楼板重复摆放到其他楼层)，然后摆放，任一步失败都保留独立组。转换占一个步骤，按每批 256 步计算，最多再摆放 255 个共享实例，或 127 个独立实例。默认不转换，误传普通组会得到 `not_component`。已是组件时无需转换。
+
 第一个示例最后一条命令以已有快照启动持续的 MCP 服务。通过 `tools/list` 查看该入口已登记的工具。调用 `formo_model` 查询版本，再以 `base`、`action`、`arguments` 调用 `formo.example.wall`。默认 MCP 只读，允许验证和预览。只有明确要写入时才启用建模。若连接工作台，将 `--open wall-plugin.fm` 改为 `--workbench` 并从已授权的本机桥取得会话配置。绑定工作台的 CLI 和 MCP 仍按各自入口校验权限。桌面界面内直接安装和打开插件面板尚未交付。
 
 ### 一次拉伸多个轮廓

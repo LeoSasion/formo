@@ -95,13 +95,16 @@ impl Command for InspectNamed {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Placements {
-    /// ID of any supported placement of the component, never an implicit selection.
+    /// Stable placement ID. Use promote only for an independent group.
     pub source_id: String,
     #[schemars(length(min = 1, max = 256))]
     pub origins_mm: Vec<[f64; 3]>,
     /// Give each new placement its own component definition (up to 128 origins).
     #[serde(default)]
     pub independent: bool,
+    /// Convert the source to a component before placement, in this same transaction.
+    #[serde(default)]
+    pub promote: bool,
 }
 
 pub struct PlaceInstances;
@@ -115,15 +118,21 @@ impl Command for PlaceInstances {
     const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
 
     fn plan(args: Placements) -> Result<Recipe, Failure> {
-        let limit = if args.independent { 128 } else { 256 };
+        let limit = (formo_plugin_api::MAX_STEPS - usize::from(args.promote))
+            / if args.independent { 2 } else { 1 };
         if !(1..=limit).contains(&args.origins_mm.len()) || args.source_id.len() > 256 {
             return Err(Failure::new(
                 "limit",
-                "Use one source ID and 1 to 256 shared or 1 to 128 independent placements.",
+                &format!("Use one source ID and 1 to {limit} placements with these options."),
             ));
         }
         let target = Target::Id { id: args.source_id };
         let mut steps = Vec::new();
+        if args.promote {
+            steps.push(Step::MakeComponent {
+                target: target.clone(),
+            });
+        }
         for (index, origin) in args.origins_mm.into_iter().enumerate() {
             let alias = args.independent.then(|| format!("copy{index}"));
             steps.push(Step::Instance {

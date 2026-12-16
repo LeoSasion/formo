@@ -240,6 +240,10 @@ impl Host for Live<'_> {
         read(self.scene.call_method1("materials", (offset, limit)))
     }
 
+    fn can_promote(&self, id: &str) -> Result<bool> {
+        read(self.scene.call_method1("can_promote", (id,)))
+    }
+
     fn profile(&self, id: &str) -> Result<Option<super::Mesh>> {
         type Profile = (Vec<[f64; 3]>, Vec<[usize; 2]>, Vec<Vec<usize>>);
         let record: Option<Profile> = read(self.scene.call_method1("profile", (id,)))?;

@@ -1527,3 +1527,122 @@ fn reusing_a_shared_plate_or_exceeding_the_corner_budget_is_atomic() {
         1
     );
 }
+
+#[test]
+fn promote_existing_profile_then_reuse_and_split_the_staged_solid() {
+    for split in ["none", "owner", "copy"] {
+        let mut doc = Document::default();
+        let made = run(
+            &mut doc,
+            "apply",
+            json!([
+                {"op":"rectangle","size":[4000,3000],"name":"Slab","origin":[2000,3000,0],"as":"base"},
+                {"op":"define_material","name":"Clay","rgb":[125,60,48]},
+                {"op":"paint","target":{"ref":"base"},"material":"Clay"}
+            ]),
+        );
+        let id = &made.events[0].changes.created[0];
+        let before = doc.export_fm();
+        let t = json!({"ref":"slab"});
+        let s = json!({"ref":"second"});
+        let mut steps = vec![
+            json!({"op":"find_objects","filter":{"name":"Slab"},"as":"slab"}),
+            json!({"op":"extrude","target":t,"height":250}),
+            json!({"op":"make_component","target":t}),
+            json!({"op":"rotate_z","degrees":90,"target":t}),
+            json!({"op":"instance","target":t,"origin":[9000,0,0],"as":"second"}),
+            json!({"op":"instance","target":s,"origin":[16000,0,0]}),
+            json!({"op":"find_objects","filter":{"instances_of":s}}),
+        ];
+        if split != "none" {
+            steps.push(json!({"op":"make_unique","target":if split=="owner" {&t} else {&s}}));
+        }
+        steps.extend([
+            json!({"op":"find_objects","filter":{"instances_of":s}}),
+            json!({"op":"inspect","target":s}),
+            json!({"op":"measure","target":s}),
+            json!({"op":"list"}),
+        ]);
+        let rev = doc.status().revision;
+        let mut bad = steps.clone();
+        bad.push(json!({"op":"make_component","target":t}));
+        let refused = run(&mut doc, "apply", json!(bad));
+        assert_eq!(refused.error.unwrap().code, "already_component");
+        assert!(refused.results.is_empty() && refused.events.is_empty());
+        assert_eq!(doc.status().revision, rev);
+        for action in ["validate", "preview"] {
+            let check = run(&mut doc, action, json!(steps));
+            assert!(check.ok, "{:?}", check.error);
+            assert_eq!(check.revision, rev);
+            assert!(check.events.is_empty());
+        }
+        assert_eq!(doc.export_fm(), before);
+        let reply = run(&mut doc, "apply", json!(steps));
+        assert!(reply.ok, "{:?}", reply.error);
+        let changes = &reply.events[0].changes;
+        assert_eq!(changes.updated, std::slice::from_ref(id));
+        assert_eq!(changes.created.len(), 2);
+        let rows = json!(reply.results);
+        assert_eq!(rows[2]["object"]["id"], *id);
+        assert_eq!(rows[2]["object"]["prototype_id"], *id);
+        assert_eq!(rows[6]["total"], 3);
+        let end = steps.len() - 1;
+        assert_eq!(
+            rows[end - 3]["total"],
+            match split {
+                "owner" => 2,
+                "copy" => 1,
+                _ => 3,
+            }
+        );
+        assert_eq!(rows[end - 2]["topology"]["volume_m3"], 3.);
+        assert_eq!(
+            rows[end - 1]["geometry"]["bounds"],
+            json!([[6., 0., 0.], [9., 4., 0.25]])
+        );
+        let items = &rows[end]["items"];
+        assert_eq!(items[0]["material"], "Clay");
+        assert!(items[1]["material"].is_null());
+        assert_eq!(
+            items[1]["prototype_id"],
+            if split == "none" {
+                id
+            } else {
+                &changes.created[0]
+            }
+            .as_str()
+        );
+        assert_eq!(
+            items[2]["prototype_id"],
+            if split == "owner" {
+                &changes.created[0]
+            } else {
+                id
+            }
+            .as_str()
+        );
+        let file = doc.export_fm();
+        let saved: Value = serde_json::from_slice(&file).unwrap();
+        assert_eq!(
+            saved["scene"]["protos"].as_array().unwrap().len(),
+            if split == "none" { 1 } else { 2 }
+        );
+        let mut open = Document::from_fm(&file).unwrap();
+        for host in [&mut doc, &mut open] {
+            let check = run(
+                host,
+                "query",
+                json!([
+                    {"op":"inspect","target":{"id":changes.created[0]}},
+                    {"op":"measure","target":{"id":changes.created[0]}},
+                    {"op":"list"}
+                ]),
+            );
+            assert_eq!(check.results, reply.results[end - 2..]);
+        }
+        assert!(run(&mut doc, "undo", json!([])).ok);
+        assert_eq!(doc.export_fm(), before);
+        assert_eq!(run(&mut doc, "redo", json!([])).events[0].changes, *changes);
+        assert_eq!(doc.export_fm(), file);
+    }
+}

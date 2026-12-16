@@ -188,6 +188,11 @@ trait Host {
     fn layers(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Layer>)>;
     fn material(&self, name: &str) -> Result<Option<Material>>;
     fn materials(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Material>)>;
+    // Native non-components are independent by construction. The live
+    // host also has assemblies, linked assets and unflagged shared meshes.
+    fn can_promote(&self, _id: &str) -> Result<bool> {
+        Ok(true)
+    }
     fn profile(&self, id: &str) -> Result<Option<Mesh>>;
     fn local_measurement(&self, id: &str) -> Result<Measurement>;
     fn surface(&self, id: &str) -> Result<analysis::Surface>;

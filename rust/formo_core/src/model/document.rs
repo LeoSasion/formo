@@ -260,6 +260,12 @@ impl Host for Document {
                         .as_ref()
                         .map(|mesh| (c.object.id.clone(), mesh.clone()))
                 })
+                .chain(
+                    patch
+                        .geometry
+                        .iter()
+                        .map(|(id, change)| (id.clone(), change.after.clone())),
+                )
                 .collect();
             for c in &mut patch.created {
                 if let Some(source) = patch.forks.sources.get(&c.object.id) {
