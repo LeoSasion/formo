@@ -4729,6 +4729,16 @@ sculta		obj_roundtrip	1	9	8	109200	6369280	10342400	-
 sculta		stl_roundtrip	1	9	9	186900	6369280	10342400	-
 sculta		unwrap_lscm	1	9	9	722200	6905856	10342400	-
 sculta		quad_preview_256	1	9	7	1941000	7663616	10342400	-
+sdk-inspection-1/release	release	mcp.first.16	1	9	1	3201200	22171648	43077632	-
+sdk-inspection-1/release	release	mcp.warm.16	1	9	9	1429600	22171648	43077632	-
+sdk-inspection-1/release	release	mcp.first.256	1	9	6	3765800	22192128	43077632	-
+sdk-inspection-1/release	release	mcp.warm.256	1	9	5	1847700	22192128	43077632	-
+sdk-inspection-1/release	release	mcp.first.768	1	9	8	5039200	22257664	43077632	-
+sdk-inspection-1/release	release	mcp.warm.768	1	9	8	3093600	22257664	43077632	-
+sdk-inspection-1/release	release	mcp.first.1024	1	9	1	5689100	22253568	43077632	-
+sdk-inspection-1/release	release	mcp.warm.1024	1	9	9	3758500	22253568	43077632	-
+sdk-inspection-1/release	release	mcp.first.2048	1	9	1	8178700	22257664	43077632	-
+sdk-inspection-1/release	release	mcp.warm.2048	1	9	6	6394200	22257664	43077632	-
 sdk-loader-1/all	all	mcp.first	1	9	9	37896300	22859776	42487808	-
 sdk-loader-1/all	all	mcp.warm	1	9	9	690900	22859776	42487808	-
 sdk-loader-1/all	all	schema.wall	1	9	8	39079900	22679552	42487808	-
@@ -4738,6 +4748,48 @@ sdk-loader-1/plain	plain	schema.wall	1	9	7	31622600	22986752	43380736	-
 sdk-loader-1/recipe	recipe	mcp.first	1	9	3	31555100	22835200	42676224	-
 sdk-loader-1/recipe	recipe	mcp.warm	1	9	5	680300	22925312	42676224	-
 sdk-loader-1/recipe	recipe	schema.wall	1	9	7	31591300	22933504	42676224	-
+sdk-transfer-3/hashed	hashed	unknown.16	1	9	8	466800			-
+sdk-transfer-3/hashed	hashed	inspect.16	1	9	5	513900			-
+sdk-transfer-3/hashed	hashed	unknown.64	1	9	8	495100			-
+sdk-transfer-3/hashed	hashed	inspect.64	1	9	6	608100			-
+sdk-transfer-3/hashed	hashed	unknown.128	1	9	3	565600			-
+sdk-transfer-3/hashed	hashed	inspect.128	1	9	6	847200			-
+sdk-transfer-3/hashed	hashed	unknown.256	1	9	9	747000			-
+sdk-transfer-3/hashed	hashed	inspect.256	1	9	8	1132400			-
+sdk-transfer-3/hashed	hashed	unknown.512	1	9	5	897200			-
+sdk-transfer-3/hashed	hashed	inspect.512	1	9	5	1733300			-
+sdk-transfer-3/hashed	hashed	unknown.768	1	9	8	1081700			-
+sdk-transfer-3/hashed	hashed	inspect.768	1	9	2	2300800			-
+sdk-transfer-3/hashed	hashed	unknown.1024	1	9	6	1431800			-
+sdk-transfer-3/hashed	hashed	inspect.1024	1	9	8	2835500			-
+sdk-transfer-3/json	json	unknown.16	1	9	9	561700			-
+sdk-transfer-3/json	json	inspect.16	1	9	6	602700			-
+sdk-transfer-3/json	json	unknown.64	1	9	9	937200			-
+sdk-transfer-3/json	json	inspect.64	1	9	9	1021600			-
+sdk-transfer-3/json	json	unknown.128	1	9	8	1372200			-
+sdk-transfer-3/json	json	inspect.128	1	9	4	1552000			-
+sdk-transfer-3/json	json	unknown.256	1	9	5	2218500			-
+sdk-transfer-3/json	json	inspect.256	1	9	4	2667000			-
+sdk-transfer-3/json	json	unknown.512	1	9	4	3991100			-
+sdk-transfer-3/json	json	inspect.512	1	9	8	4923100			-
+sdk-transfer-3/json	json	unknown.768	1	9	3	5748500			-
+sdk-transfer-3/json	json	inspect.768	1	9	8	6981100			-
+sdk-transfer-3/json	json	unknown.1024	1	9	8	7308200			-
+sdk-transfer-3/json	json	inspect.1024	1	9	7	9440600			-
+sdk-transfer-3/postcard	postcard	unknown.16	1	9	8	440900			-
+sdk-transfer-3/postcard	postcard	inspect.16	1	9	3	507500			-
+sdk-transfer-3/postcard	postcard	unknown.64	1	9	8	514900			-
+sdk-transfer-3/postcard	postcard	inspect.64	1	9	7	620500			-
+sdk-transfer-3/postcard	postcard	unknown.128	1	9	5	550600			-
+sdk-transfer-3/postcard	postcard	inspect.128	1	9	8	778400			-
+sdk-transfer-3/postcard	postcard	unknown.256	1	9	6	683300			-
+sdk-transfer-3/postcard	postcard	inspect.256	1	9	9	1135300			-
+sdk-transfer-3/postcard	postcard	unknown.512	1	9	5	895900			-
+sdk-transfer-3/postcard	postcard	inspect.512	1	9	3	1793800			-
+sdk-transfer-3/postcard	postcard	unknown.768	1	9	9	1041800			-
+sdk-transfer-3/postcard	postcard	inspect.768	1	9	7	2536800			-
+sdk-transfer-3/postcard	postcard	unknown.1024	1	9	5	1272600			-
+sdk-transfer-3/postcard	postcard	inspect.1024	1	9	9	3354000			-
 shared-1/agents		stdio.create	1	9	8	1119300	99557376	99561472	-
 shared-1/agents		stdio.inspect	1	9	4	1793200	99557376	99561472	-
 shared-1/agents		stdio.move	1	9	6	169000	99557376	99561472	-

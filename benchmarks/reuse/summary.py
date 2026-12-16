@@ -1244,6 +1244,8 @@ def optimization(folder, dest):
             "discovery-owned": "accepted",
             "discovery-registry": "rejected_stop",
             "preview-tree-pair": "accepted_stop",
+            "transfer-postcard": "accepted",
+            "transfer-hashed": "accepted_stop",
             "loader-recipe": "accepted",
             "loader-plain": "accepted_stop",
             "ifc-ids-native": "accepted",
@@ -1275,7 +1277,7 @@ def optimization(folder, dest):
                 accepted_savings = f"{savings:.3f}"
             rows.append([baseline["version"], candidate["version"], key, int(key == primary),
                          ns0, ns1, f"{100*(ns0-ns1)/ns0:.3f}",
-                         baseline["after"]["peak_rss"], candidate["after"]["peak_rss"],
+                         (baseline.get("after") or {}).get("peak_rss"), (candidate.get("after") or {}).get("peak_rss"),
                          decision, accepted_savings])
             if key == primary:
                 print(key, *rows[-1][:2], ns0, ns1, rows[-1][6])
@@ -1476,6 +1478,7 @@ def optimization(folder, dest):
         ("assembly-totals-1", "sumtree-", ASSEMBLY_TOTALS_VERSIONS, "live.tower"),
         ("assembly-menu-1", "tree-menu-", ("prior", "checked"), "large.move"),
         ("discovery-1", "discovery-", DISCOVERY_VERSIONS, "plugins.compact.intent"),
+        ("sdk-transfer-3", "transfer-", ("json", "postcard", "hashed"), "inspect.768"),
         ("sdk-loader-1", "loader-", ("all", "recipe", "plain"), "mcp.first"),
         ("assembly-preview-1", "preview-tree-", ASSEMBLY_PREVIEW_VERSIONS, "live.pair"),
         ("document-data-1", "records-", DATA_VERSIONS, "live.large"),

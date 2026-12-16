@@ -372,6 +372,19 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 - 这两个汇总命令共用每批 8,192 件次上限，且每步每个来源与朝向组合消耗一次分析额度。层级遍历与整组量测共用 65,536 个摆放上限。遇到无法处理的节点或超限时整批失败，不提供不完整的总数。仍可用 [`summarize_objects`](#汇总选中构件) 只统计指定的叶件。
 - [回归](../tests/test_formo_model_assembly_totals.py)和[五入口实测](../benchmarks/results/reuse/README.md#汇总整栋或单层)核对逐件汇总、独立世界坐标和跨版本文件重开。
 
+### 读取原始网格
+
+```sh
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/read-meshes.json --open examples/model/assembly.fm
+```
+
+[这条查询](../examples/model/read-meshes.json)按完整路径读取一个叶件。一次 `read_meshes` 接收 1 至 64 个不同摆放，`targets` 可用已有 ID、批内别名、嵌套路径或带预期件数的筛选。每个摆放消耗一次分析额度。同一步的共享来源只传一份网格。子件路径只读，不能用其末级 ID 代替完整路径。
+
+* `instances` 按选择顺序返回 `object`、`axes` 与指向 `definitions` 的下标 `definition`。局部顶点经矩阵左乘后加 `object.translation` 得世界坐标，缺省平移为零，长度为米。Rust 可调用 `MeshInstance::world_point`。
+* 每份定义的 `points` 是原始局部点，`edges` 是按建模顺序排列的两个端点下标，`faces` 每面首环为外轮廓，随后为各孔洞。相邻点和首尾点构成有向边。可按无向边汇总邻接面，允许没有邻面、一面或多于两面。可选的 `soft`、`hidden`、`curved` 均为边下标列表。
+* 下标从零开始，仅在当前版本和结果范围内有效。定义上限为 8,192 点、32,768 边、8,192 面及 32,768 个面环顶点。每批按点数加两倍边数再加面环顶点数累计，最多 131,072。超过额度返回 `limit`，不会截断或提交前面的步骤。
+* 这里没有三角化或强制补面。返回对象级图层和材质引用，面级 UV、解析参数、拆合谱系尚待补全。参见[回归](../tests/test_formo_model_topology.py)和[插件内自主诊断](formo-plugin-api.md#让插件读取拓扑并返回诊断)。
+
 ### 按页读取边
 
 运行[管线示例](#自由边与三维折线)后用[边查询配方](../examples/model/check-edges.json)找到对应组，读取原始顶点连接和每段长度。

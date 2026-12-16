@@ -2247,6 +2247,34 @@ discovery-owned	discovery-registry	plugins.compact.plugin	0	112800	160500	-42.28
 discovery-owned	discovery-registry	plugins.compact.step	0	77300	92200	-19.276	24203264	24764416	rejected_stop	-
 discovery-owned	discovery-registry	plugins.compact.tree	0	120800	145600	-20.530	24203264	24764416	rejected_stop	-
 discovery-owned	discovery-registry	plugins.full.list	0	2555700	2476200	3.111	24203264	24764416	rejected_stop	-
+transfer-json	transfer-postcard	inspect.1024	0	9440600	3354000	64.473			accepted	-
+transfer-json	transfer-postcard	inspect.128	0	1552000	778400	49.845			accepted	-
+transfer-json	transfer-postcard	inspect.16	0	602700	507500	15.796			accepted	-
+transfer-json	transfer-postcard	inspect.256	0	2667000	1135300	57.432			accepted	-
+transfer-json	transfer-postcard	inspect.512	0	4923100	1793800	63.564			accepted	-
+transfer-json	transfer-postcard	inspect.64	0	1021600	620500	39.262			accepted	-
+transfer-json	transfer-postcard	inspect.768	1	6981100	2536800	63.662			accepted	63.662
+transfer-json	transfer-postcard	unknown.1024	0	7308200	1272600	82.587			accepted	-
+transfer-json	transfer-postcard	unknown.128	0	1372200	550600	59.875			accepted	-
+transfer-json	transfer-postcard	unknown.16	0	561700	440900	21.506			accepted	-
+transfer-json	transfer-postcard	unknown.256	0	2218500	683300	69.200			accepted	-
+transfer-json	transfer-postcard	unknown.512	0	3991100	895900	77.553			accepted	-
+transfer-json	transfer-postcard	unknown.64	0	937200	514900	45.060			accepted	-
+transfer-json	transfer-postcard	unknown.768	0	5748500	1041800	81.877			accepted	-
+transfer-postcard	transfer-hashed	inspect.1024	0	3354000	2835500	15.459			accepted_stop	-
+transfer-postcard	transfer-hashed	inspect.128	0	778400	847200	-8.839			accepted_stop	-
+transfer-postcard	transfer-hashed	inspect.16	0	507500	513900	-1.261			accepted_stop	-
+transfer-postcard	transfer-hashed	inspect.256	0	1135300	1132400	0.255			accepted_stop	-
+transfer-postcard	transfer-hashed	inspect.512	0	1793800	1733300	3.373			accepted_stop	-
+transfer-postcard	transfer-hashed	inspect.64	0	620500	608100	1.998			accepted_stop	-
+transfer-postcard	transfer-hashed	inspect.768	1	2536800	2300800	9.303			accepted_stop	9.303
+transfer-postcard	transfer-hashed	unknown.1024	0	1272600	1431800	-12.510			accepted_stop	-
+transfer-postcard	transfer-hashed	unknown.128	0	550600	565600	-2.724			accepted_stop	-
+transfer-postcard	transfer-hashed	unknown.16	0	440900	466800	-5.874			accepted_stop	-
+transfer-postcard	transfer-hashed	unknown.256	0	683300	747000	-9.322			accepted_stop	-
+transfer-postcard	transfer-hashed	unknown.512	0	895900	897200	-0.145			accepted_stop	-
+transfer-postcard	transfer-hashed	unknown.64	0	514900	495100	3.845			accepted_stop	-
+transfer-postcard	transfer-hashed	unknown.768	0	1041800	1081700	-3.830			accepted_stop	-
 loader-all	loader-recipe	mcp.first	1	37896300	31555100	16.733	42487808	42676224	accepted	16.733
 loader-all	loader-recipe	mcp.warm	0	690900	680300	1.534	42487808	42676224	accepted	-
 loader-all	loader-recipe	schema.wall	0	39079900	31591300	19.162	42487808	42676224	accepted	-
