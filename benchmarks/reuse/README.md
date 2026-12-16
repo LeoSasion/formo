@@ -396,3 +396,20 @@ python -B benchmarks/reuse/summary.py $out --only index origins optimization
 ```
 
 每个入口创建一根柱和 5,000 个共享摆放。测量查询一点、同层 500 件分页、移动预览、同点重合回滚、定位后量测和检查。两个 MCP 入口也经真实 WASM 发起最后一项。主指标 `live.shift` 覆盖一次请求的定位、预览移动、再查新旧位置和返回解析。另行执行提交、撤销、重做，核对 5,000 件原始 ID 及最终空文档。预热和[单样本试跑](../results/reuse/origins-1/excluded/one.jsonl)不进入对照。
+
+## 一步编辑多个摆放
+
+沿用[多插件会话](#多插件会话)的单进程、release 设置，命令行和工作台使用各版本自身的适配器及扩展。每一版依次运行下列脚本，全部结束后再核对摘要。以 [bulk_edits.py](bulk_edits.py) 为准。预先创建一根 768 段柱与 5,000 个同网格摆放。每笔提交计到收齐结果，计时外读回对象、检查原有 ID、资源及单步撤销。最后的错误应保留原重做栈和版本。持续会话间关闭自建客户端，共享服务在前一入口撤回编辑后再交给下一个入口。
+
+```powershell
+New-Item -ItemType Directory -Force -Path "$out/edits-1" | Out-Null
+$env:FORMO_AUDIT_RUNS = '9'
+$label = 'ordered'
+python -B benchmarks/reuse/bulk_edits.py > "$out/edits-1/$label.jsonl"
+# 集齐后核验
+python -B benchmarks/reuse/summary.py $out --only index edits optimization
+```
+
+- 五入口测同一配方内 128 步平移、128 件显式清单、同层 500 件、全部 5,000 个摆放、500 件跨层及材质的复合写入、后续数量不符而取消的整批。两种 MCP 会话还分别通过真实 WASM 测量 500 和 5,000 件。主指标为 `live.all`。逐步返回和一次返回的内容不同，只对照最终状态和历史。
+- [工作台专项测试](../../tests/test_formo_model_bulk.py)另核对 5,000 件每一件的坐标、名称、图层、ID 和原网格，插件与直接命令保存内容逐字节相同。初次[试跑](../results/reuse/edits-1/excluded/initial.jsonl)单列。
+- 标签 `ordered`、`slots`、`transfer`、`rows` 分别使用 `d06a7ee5`、`3c1fd53e`、`a6e9f3e9`、`e7ece023` 的扩展与相应脚本。工作台较早版本不能加载不同传输格式的扩展。基准脚本和摘要用当前目录版本。

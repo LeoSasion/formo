@@ -424,6 +424,20 @@ HISTORY_VERSIONS = ("record", "shared", "inverse", "selection")
 ORIGIN_VERSIONS = ("projection", "once", "extensions", "axes")
 
 
+EDIT_VERSIONS = ("ordered", "slots", "transfer", "rows")
+
+
+def edits(folder, dest):
+    path = folder / "edits-1"
+    check_edits(path, dest / "edits.tsv", EDIT_VERSIONS,
+                {"single": 128, "explicit": 128, "floor": 500, "all": 5000, "mixed": 500, "abort": 0},
+                ("floor", "all"), "count")
+    for v in EDIT_VERSIONS:
+        entries = read(path / f"{v}.jsonl")
+        assert entries["stdio.single"]["values"] == entries["stdio.explicit"]["values"]
+    print("Ordered targets, counted edits, plugin results, late rollback and ID order verified")
+
+
 def origins(folder, dest):
     check_edits(folder / "origins-1", dest / "origins.tsv", ORIGIN_VERSIONS,
                 {"point": 1, "floor": 500, "shift": 1, "ambiguous": 0, "inspect": 1},
@@ -542,6 +556,9 @@ def optimization(folder, dest):
             "origin-once": "accepted",
             "origin-extensions": "accepted",
             "origin-axes": "rejected_stop",
+            "edits-slots": "accepted",
+            "edits-transfer": "accepted",
+            "edits-rows": "accepted_stop",
         }
         decision = decisions[b[primary]["version"]]
         assert a.keys() == b.keys() and primary in a
@@ -702,6 +719,7 @@ def optimization(folder, dest):
     for sub, prefix, files, case in [
         ("history-1", "history-", HISTORY_VERSIONS, "live.array"),
         ("origins-1", "origin-", ORIGIN_VERSIONS, "live.shift"),
+        ("edits-1", "edits-", EDIT_VERSIONS, "live.all"),
     ]:
         if not (path := folder / sub).exists():
             continue
@@ -718,12 +736,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

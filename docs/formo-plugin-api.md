@@ -66,6 +66,27 @@ $grid | ConvertTo-Json -Depth 6 -Compress |
 
 插件在 WASM 内解析和生成配方。超长坐标清单可能在检查件数前耗尽燃料，此时返回 `plugin_budget`。业务上限超出时返回 `limit`。两种情况都不会写入文档。非规则大批量坐标可以通过 `formo_model` 的 `origins` 直接传给内核，仍须满足每批 1 MiB 和 8,192 件上限。
 
+### 移动同一范围的组件
+
+`formo.example.shift_instances` 让宿主在同一笔事务内筛选并移动组件，不把模型传入插件。需要 `model_read`，提交还需 `model_write` 和宿主授权。使用[十层柱网](formo-api.md#在一次事务中摆放阵列)的 `columns-grid.fm`，令 `$guest` 指向编译好的 `formo_wall.wasm`。
+
+```powershell
+$doc = '{"version":1,"action":"query","steps":[{"op":"list","limit":1}]}' |
+    & $cli run --open columns-grid.fm | ConvertFrom-Json
+$argsMove = @{
+    source_id = $doc.results[0].items[0].id
+    min_mm = @(4000, -76000, 6000)
+    max_mm = @(100000, 0, 6000)
+    delta_mm = @(0, 0, 250)
+    expected = 500
+}
+@{action='apply'; arguments=$argsMove} | ConvertTo-Json -Depth 6 -Compress |
+    & $cli run --open columns-grid.fm --output columns-by-plugin.fm --plugin $guest --command formo.example.shift_instances
+```
+
+`source_id` 可取同一组件定义下的任一受支持摆放，包含范围内或范围外的摆放。世界坐标上下界均包含在内。只比较摆放原点。预期数量不符返回 `count_mismatch`，锁定件命中时整批失败。原生结果与[直接配方](../examples/model/raise-columns.json)在相同输入下生成逐字节一致的文档。
+
+
 ### 一次拉伸多个轮廓
 
 `formo.example.extrude_profiles` 需要 `model_read` 与 `model_write`，输入 1 至 64 个互不相同的稳定 ID 和统一的毫米高度。插件为每个目标依次提交 `extrude`、`measure` 和 `inspect`。宿主统一校验[轮廓、分段预算和事务](formo-api.md#接着编辑已有轮廓)，任何一步失败都不写入。示例沿用前面的 `$cli`、`$guest` 与全新的输出路径。
