@@ -682,3 +682,9 @@ python -B "$env:LAB/units/outlinecycles_shadow_test.py"
 用 [bundles.py](bundles.py) 在一次性文档中导入 95 份不同的窗框轮廓与一个引用它们的标准层。首版 `ca1cdcec`（catalog），优化版 `dd151947`（checked）。按版本构建 release CLI、扩展及三个 WASM 模块，设置 `FORMO_CLI`、`FORMO_WALL_WASM`、`FORMO_INSPECTOR_WASM`、`FORMO_LEVELS_WASM`、`QT_QPA_PLATFORM=offscreen`、`RAYON_NUM_THREADS=1` 和 `FORMO_AUDIT_RUNS=9`。每版独占客户端，运行 `python -B benchmarks/reuse/bundles.py`，保存标准输出到 `bundles-1/<版本>.jsonl`。运行 `python -B benchmarks/reuse/summary.py <目录> --only bundles` 复查。
 
 主指标 `live.import` 包含空库首次安装的工作台完整调用。另测只检查、同版本全部跳过、末步找不到根资源的几何与资源回滚、按依赖导出。每组预热一次再测九次。计时外检查元数据、原始字节、版本冲突、回滚和撤销重做。固定输入包与原始载荷，只取最快有效整次。
+
+## 批量射线拾取
+
+按版本构建 release CLI、扩展与三个 WASM 模块，设置 `FORMO_CLI`、`FORMO_WALL_WASM`、`FORMO_INSPECTOR_WASM`、`FORMO_LEVELS_WASM`、`QT_QPA_PLATFORM=offscreen`、`RAYON_NUM_THREADS=1` 和 `FORMO_AUDIT_RUNS=9`。四版依次是 `55111a8e`（linear）、`5de361da`（tree）、`0a73482f`（blocks）、`39deee5e`（scratch）。每版独占客户端运行 `python -B benchmarks/reuse/rays.py`，输出到 `rays-1/<版本>.jsonl`。运行 `python -B benchmarks/reuse/summary.py <目录> --only rays` 复核。
+
+[程序](rays.py)在一次性会话创建带孔楼板、地面、768 段圆柱和 64 个共用定义的立方体。主指标 `live.dense` 为工作台向圆柱发出 256 条射线的完整请求，含本批投影、建索引、求交和返回结果。另测一条射线、孔洞四条、共享实例 64 条、第三条方向无效。各组预热一次再测九次，计时外核对文档版本、几何、空命中、错误位置、撤销和完整回包摘要。仅将不同文档的新对象 ID 替换成相同的序号。

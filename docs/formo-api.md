@@ -176,6 +176,7 @@ formo run examples/model/raise-slab.json --open profile.fm --output slab.fm
 | `find_objects` | [按条件查找](../examples/model/check-wall.json)。`filter` 至少一个精确条件，`name`、`layer`、`material`、`editable`、`instances_of`、[`origin`](#按世界坐标查找构件)、[`bounds`](#按世界包围盒选择) 中指定的条件须同时满足。共享分页预算，每批扫描上限 65,536 条顶层对象记录。指定 `as` 要求 `offset` 为 0，所有页面中恰好一项匹配。绑定时无匹配返回 `not_found`，匹配多件返回 `ambiguous` 并整批回滚。去掉 `as` 可分页取得候选 ID |
 | `list_edges` | [按原始顺序读取边](#按页读取边)，返回有向端点、弦长、相邻面数和显示标记，支持无面或非流形的叶组 |
 | `measure`、`inspect` | 量测返回顶点、边、面数量及世界坐标包围盒。检查返回边界、孤边、非流形、退化、壳数量、绕向和面积。单一闭合正向实体才给体积。允许报告开放几何，不自动修补 |
+| `cast_rays` | [用射线拾取面](#用射线拾取面)。按输入顺序返回最近命中或空值，支持带孔面与共享实例 |
 | `select_faces` | 通过 `by` 指定方向或极值，如 `top`、`sides`、`max_x`。返回中心、法线、面积、孔数。命中孔洞面的部分三角形会拒绝。结果用于本次定位，面序号未承诺跨拆面、合面持久 |
 | `features` | 平面区数量、拟合圆柱总数和前 32 个候选。实体另给可用的采样厚度估计。拟合结果不用于反写几何或认定精确曲面 |
 | `section` | 单实体内部世界高度 `z` 的截面积、周长和环数。避开端面，按实际分段面计算 |
@@ -197,6 +198,20 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 - `index` 是当前网格里的边序号，`vertices` 是按起终点顺序排列的两个顶点序号。共享定义的不同摆放可以复用局部编号。拆合、拉伸或其他几何编辑可能改变编号，同一配方中也要以当前步骤为准。跨会话引用对象 ID。
 - `start` 和 `end` 为应用当前摆放后的世界坐标，单位米。局部存储值与摆放值按 f64 计算。刚性摆放不改变 `length_m`，它是原始线段的直线长度，曲线组内也只计当前弦长。`curved` 仅表示属于曲线组。`soft` 和 `hidden` 表示边自身的标记。`faces` 表示相邻面的数量，可以是 0、1、2 或更多。查询保留内孔边、用户分割边和孤边，不引入三角化对角线。
 - 支持顶层组、受支持摆放的实例、只读锁定对象和本批新几何。工作台每个叶网格最多 8,192 个顶点、32,768 条边，未建立计划的延迟网格还限制原始点、边、环索引各 32,768 项。暂不展开子组、图片、受管理的开洞或不支持的矩阵。见[跨入口回归](../tests/test_formo_model_edges.py)。
+
+### 用射线拾取面
+
+[中庭楼板示例](../examples/model/cast-rays.json)在一个事务里创建带孔楼板和首层地面，再从不同位置检查它们。运行下列命令，查看最后一步的 `items`。四个位置依次对应楼板顶面（1.75 m）、穿过孔洞后的首层地面（5 m）、超过 2 m 限距的空值和孔侧壁（1 m）。
+
+```powershell
+$reply = cargo run --locked --release --manifest-path rust/Cargo.toml -p formo -- run examples/model/cast-rays.json | ConvertFrom-Json
+$reply.results[-1].items | ConvertTo-Json -Depth 5
+```
+
+- `targets` 按顺序指定 1 至 64 个不同的摆放，接收 `id`、批内 `ref` 或带 `expected` 的精确筛选。只读调用使用 `query`。同一批次已写入的几何和变换立即参与检测。
+- `rays` 不能为空，整批合计最多 256 条。世界坐标 `origin` 与可选正数 `max_distance` 随请求单位，非零 `direction` 自动归一。原点各分量的绝对值不超过十亿米。沿射线取大于 0.000001 米且不超过限距的最近交点。距离完全相同时优先靠前的目标，再取靠前的面。
+- `ray_hits.items` 与射线一一对应，未命中为 `null`。每项给出摆放 `id`、当前几何从 0 起的 `face`、世界位置 `point` 和距离 `distance_m`（米）、有向单位法线 `normal`、是否迎面 `front`。背面也能命中。同一个带孔面的三角片共享原面号，几何编辑后请重新查询。
+- 按所选几何计算，不依赖相机、视口隐藏设置或 GPU。支持开放面和按实际分段建模的侧壁，纯线组返回空命中。对象选择和投影沿用[分析限制](#精度和预算)。无效方向、超限、无法可靠投影等错误会取消整批。[回归样例](../tests/test_formo_model_rays.py)也覆盖共享实例、重叠、孔边、镜像和文件往返。
 
 ### 批量净距检查
 
