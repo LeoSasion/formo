@@ -24,9 +24,16 @@ def _matrix(translation, degrees):
 
 
 def _managed(group):
-    return (group.children or group.images or group.billboard or group.exploded
-            or group.explode_offset or openings.wants_opening(group)
-            or openings.made(group) or workbench_terrain._entry(group) is not None)
+    if (group.children or group.images or group.billboard or group.exploded
+            or group.explode_offset):
+        return True
+    ext = group.ext
+    if not ext:
+        return False
+    if not isinstance(ext, dict):
+        raise ValueError("Expected a valid group extension record.")
+    return ((openings.EXT_KEY in ext and (openings.wants_opening(group) or openings.made(group)))
+            or (workbench_terrain.KEY in ext and workbench_terrain._entry(group) is not None))
 
 
 def _placement(group):

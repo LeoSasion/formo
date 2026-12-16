@@ -205,3 +205,22 @@ def test_long_live_names_stream_even_when_two_searches_cannot_retain_them(docume
     assert a["total"] == b["total"] == 256
     assert a["items"][0]["id"] == doc.scene.groups[0].uid
     assert b["items"][0]["id"] == doc.scene.groups[-1].uid
+
+
+def test_origin_projection_respects_openings_terrain_and_unrelated_extensions(document):
+    doc = document
+    entries = [{"opening": {"on": True}}, {"opening": {"made": {"uid": "mine"}}},
+               {"formo.terrain": {}}, {"opening": {"made": {"uid": "other"}}},
+               {"external": {"on": True}}, {"opening": {"on": False}}, None]
+    labels = ["wants", "mine", "terrain", "copy", "custom", "off", "none"]
+    for uid, data in zip(labels, entries, strict=True):
+        group = Group(uid=uid)
+        group.xform = QMatrix4x4()
+        group.ext = data
+        doc.scene.groups.append(group)
+    query = [{"op": "find_objects", "filter": {"origin": [0, 0, 0]}}]
+    result = apply(doc, query, action="query", access=False)
+    assert [item["id"] for item in result["results"][0]["items"]] == labels[3:]
+    doc.scene.groups[-1].ext = ["corrupt"]
+    bad = apply(doc, query, action="query", access=False)
+    assert bad["error"]["code"] == "document" and not bad["results"]
