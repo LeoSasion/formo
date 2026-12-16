@@ -418,6 +418,15 @@ def events(folder, dest):
     print("Event continuity, plugin pages, gaps and object refreshes verified")
 
 
+HISTORY_VERSIONS = ("record", "shared", "inverse", "selection")
+
+
+def history(folder, dest):
+    check_edits(folder / "history-1", dest / "history.tsv", HISTORY_VERSIONS,
+                {"one": 1, "array": 5000, "resources": 128}, (), "refs")
+    print("Matched history replies, original IDs, resources and event cursors verified")
+
+
 PLACEMENT_VERSIONS = ("agents", "publish1", "publish2")
 
 
@@ -517,6 +526,9 @@ def optimization(folder, dest):
             "menu2": "accepted_stop",
             "publish1": "accepted",
             "publish2": "accepted_stop",
+            "history-shared": "accepted",
+            "history-inverse": "accepted",
+            "history-selection": "accepted_stop",
         }
         decision = decisions[b[primary]["version"]]
         assert a.keys() == b.keys() and primary in a
@@ -674,6 +686,11 @@ def optimization(folder, dest):
         versions = [matched_replays(path, v, 29) for v in PLACEMENT_VERSIONS]
         for old, new in zip(versions, versions[1:]):
             compare(old, new, "live.grid")
+    if (path := folder / "history-1").exists():
+        versions = [{name: dict(row, version="history-" + version)
+                     for name, row in read(path / f"{version}.jsonl").items()} for version in HISTORY_VERSIONS]
+        for old, new in zip(versions, versions[1:]):
+            compare(old, new, "live.array")
     assert rows, "Missing optimization data"
     tsv(dest / "optimization.tsv", "baseline candidate case primary before_ns after_ns "
         "observed_delta_pct baseline_peak_rss_B candidate_peak_rss_B decision accepted_primary_savings_pct", rows)
@@ -683,12 +700,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

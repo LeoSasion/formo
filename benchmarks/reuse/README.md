@@ -366,3 +366,18 @@ python -B benchmarks/reuse/summary.py $out --only index events
 ```
 
 `idle`、`latest`、`page`、`bulk`、`all` 分别读取零笔、最后一笔、从第三笔起的 16 笔、含 5,000 件的单笔、全部 20 笔。每次与原事务的事件核对，两个 MCP 入口另在 WASM 命令下复核。`refresh` 一次计时覆盖末笔变化和按 ID 读取对象的两个请求。`list` 一次计时覆盖 51 个分页请求，`gap` 核对另一文档的游标。`samples` 中保存原始值，`count` 按场景表示事件数或对象数。
+
+## 整批撤销和重做
+
+复测 [history_replay.py](history_replay.py) 时依次用 `0f8483d2`、`69c3478a`、`3e180ad8`、`960e05b7` 的内核、命令行及工作台适配器，分别标为 `record`、`shared`、`inverse`、`selection`。最后两版共用同一套原生二进制。沿用[多插件会话](#多插件会话)的单线程环境和单客户端限制。驱动及摘要脚本用当前目录的版本，每一版写到新路径。
+
+```powershell
+New-Item -ItemType Directory -Force -Path "$out/history-1" | Out-Null
+$env:FORMO_AUDIT_RUNS = '9'
+$label = 'record'
+python -B benchmarks/reuse/history_replay.py > "$out/history-1/$label.jsonl"
+# 集齐四版后运行
+python -B benchmarks/reuse/summary.py $out --only index history optimization
+```
+
+`one` 回放 768 段的柱原型，`array` 回放 5,000 个摆放，`resources` 回放建层、设活动层、建材质、128 件改层和末件赋材质。每个样本从发送撤销请求到收齐并解析重做结果，含两个完整回复。逐次检查旧 ID、原型、770 个面、列表、资源和同一游标期间的两个事件。核对及清空文档不计时。主指标为 `live.array`。先预热，再对同一事务进行 9 次回放。首次撤销需要建立反向清单，测量仅代表热回放。[试跑原始值](../results/reuse/history-1/excluded/pair.jsonl)单列。

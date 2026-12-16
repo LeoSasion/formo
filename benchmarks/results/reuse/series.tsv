@@ -475,6 +475,66 @@ graph1-graph2/graph2	graph2	cylinder248.first	1	9	4	5291400	104665088	104669184	
 graph1-graph2/graph2	graph2	cylinder768.sibling	1	9	7	606500	108064768	108068864	-
 graph1-graph2/graph2	graph2	cylinder768.first	1	9	4	651200	108105728	108113920	-
 graph1-graph2/graph2	graph2	cylinder768.sibling.eager	1	9	9	7932000	109142016	109146112	-
+history-1/inverse		stdio.one	1	9	9	155100	99688448	99692544	-
+history-1/inverse		stdio.array	1	9	8	3156700	103542784	103546880	-
+history-1/inverse		stdio.resources	1	9	3	278600	103034880	103563264	-
+history-1/inverse		mcp.one	1	9	2	210000	100982784	103563264	-
+history-1/inverse		mcp.array	1	9	5	5456800	105091072	105095168	-
+history-1/inverse		mcp.resources	1	9	8	421000	102330368	105115648	-
+history-1/inverse		live.one	1	9	8	136200	104005632	105115648	-
+history-1/inverse		live.array	1	9	9	361300	112746496	112750592	-
+history-1/inverse		live.resources	1	9	9	193500	112771072	112775168	-
+history-1/inverse		http.one	1	9	3	30287900	114606080	114610176	-
+history-1/inverse		http.array	1	9	4	26989600	115613696	115617792	-
+history-1/inverse		http.resources	1	9	8	29052500	115613696	115617792	-
+history-1/inverse		bound.one	1	9	9	1439000	115613696	115707904	-
+history-1/inverse		bound.array	1	9	2	7771600	116924416	116994048	-
+history-1/inverse		bound.resources	1	9	4	1745900	116928512	116994048	-
+history-1/record		stdio.one	1	9	4	226600	99246080	99254272	-
+history-1/record		stdio.array	1	9	1	4864200	102948864	102952960	-
+history-1/record		stdio.resources	1	9	3	337100	102432768	102961152	-
+history-1/record		mcp.one	1	9	8	283800	102432768	102961152	-
+history-1/record		mcp.array	1	9	7	6449800	104464384	104558592	-
+history-1/record		mcp.resources	1	9	3	403600	104484864	104558592	-
+history-1/record		live.one	1	9	2	156700	103526400	104558592	-
+history-1/record		live.array	1	9	6	928200	112791552	112799744	-
+history-1/record		live.resources	1	9	7	246600	112816128	112820224	-
+history-1/record		http.one	1	9	3	26019600	114700288	114704384	-
+history-1/record		http.array	1	9	2	27123600	116469760	116473856	-
+history-1/record		http.resources	1	9	1	27485800	116473856	116477952	-
+history-1/record		bound.one	1	9	2	1493600	116473856	116572160	-
+history-1/record		bound.array	1	9	3	8837800	116715520	117784576	-
+history-1/record		bound.resources	1	9	6	1807200	116731904	117784576	-
+history-1/selection		stdio.one	1	9	8	177400	100417536	100421632	-
+history-1/selection		stdio.array	1	9	5	3519300	103874560	103886848	-
+history-1/selection		stdio.resources	1	9	9	244000	103362560	103890944	-
+history-1/selection		mcp.one	1	9	8	197000	103362560	103890944	-
+history-1/selection		mcp.array	1	9	9	4998500	104783872	104787968	-
+history-1/selection		mcp.resources	1	9	7	405100	101879808	104808448	-
+history-1/selection		live.one	1	9	6	132000	104263680	104808448	-
+history-1/selection		live.array	1	9	3	319200	111661056	111665152	-
+history-1/selection		live.resources	1	9	8	193500	111689728	111693824	-
+history-1/selection		http.one	1	9	4	30184700	113553408	113582080	-
+history-1/selection		http.array	1	9	3	12516300	114016256	114020352	-
+history-1/selection		http.resources	1	9	1	28398100	114016256	114020352	-
+history-1/selection		bound.one	1	9	5	1419000	114016256	114110464	-
+history-1/selection		bound.array	1	9	6	7744300	115724288	115900416	-
+history-1/selection		bound.resources	1	9	3	1701200	115757056	115900416	-
+history-1/shared		stdio.one	1	9	4	190800	100716544	100724736	-
+history-1/shared		stdio.array	1	9	8	4169000	103567360	103571456	-
+history-1/shared		stdio.resources	1	9	9	257600	103059456	103587840	-
+history-1/shared		mcp.one	1	9	1	257900	103059456	103587840	-
+history-1/shared		mcp.array	1	9	7	6311800	101699584	104349696	-
+history-1/shared		mcp.resources	1	9	1	443700	101834752	104349696	-
+history-1/shared		live.one	1	9	2	160300	104169472	104349696	-
+history-1/shared		live.array	1	9	4	527200	112136192	112144384	-
+history-1/shared		live.resources	1	9	4	231700	112168960	112173056	-
+history-1/shared		http.one	1	9	5	24828800	114143232	114147328	-
+history-1/shared		http.array	1	9	9	29649300	115195904	115200000	-
+history-1/shared		http.resources	1	9	1	31998200	115195904	115200000	-
+history-1/shared		bound.one	1	9	8	1733600	115195904	115294208	-
+history-1/shared		bound.array	1	9	1	9037600	116002816	117035008	-
+history-1/shared		bound.resources	1	9	5	1736300	113553408	117035008	-
 large-scope/large1	large1	cylinder768.apply	1	9	5	6770100	109768704	109801472	-
 large-scope/large1	large1	cylinder768.draw	1	9	7	30626100	116350976	118763520	-
 large-scope/large1	large1	cylinder768.editable	1	9	8	8055500	113852416	118763520	-

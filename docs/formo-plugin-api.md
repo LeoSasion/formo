@@ -132,6 +132,7 @@ $env:FORMO_WASM_PLUGINS = @((Resolve-Path $guest).Path, (Resolve-Path $check).Pa
 
 - 使用 [示例清单](../rust/plugins/wall/Cargo.toml) 创建 `cdylib`。参数类型实现 `Deserialize` 和 `JsonSchema`，用 `deny_unknown_fields` 拦截拼错的参数。
 - 实现 `Command`，声明名称、说明、开放入口和最小权限。通过 `export_plugin!` 导出清单与配方生成器。模块 ID 和命令名各最多 48 字节，按点分段，每段仅含 ASCII 字母、数字、下划线或连字符。一个清单内至多 32 个命令，名称不得重复。
+- 通过 `formo.inspect.changes` 可以接收工作台用户撤销和重做插件建模批次产生的事件。若中间有未报告事件的其他操作，收到 `resync_required` 后要从当前清单重建引用。
 - `plan` 只接收参数，并返回 `Recipe { unit, steps }` 或结构化错误。宿主决定文档、版本、操作和授权。插件不能通过配方直接发起撤销、重做或写入服务器文件。
 - 所有命令都需 `model_read`。返回编辑步骤还需 `model_write`，新建材质、建层或改变活动层再需 `resource_write`。用 `assign_layer` 给单个对象分配已有可写层只需建模读写授权。声明只是权限上限。客户端请求、正在使用的宿主和工作台会话均可能进一步收窄权限。
 - 每个 `--plugin` 显式指定一个模块。每个进程最多 16 个模块，文件合计最多 32 MiB，序列化清单合计最多 1 MiB。插件 ID 或完整命令名重复时整份注册失败，不能按加载顺序覆盖。宿主不扫描或自动下载模块。宿主读取清单并检查入口和配方，SDK 对参数做类型反序列化。当前宿主不执行完整的通用 JSON Schema 解释，插件清单不能替代内核的尺寸、引用和权限检查。
