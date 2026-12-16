@@ -41,6 +41,8 @@ impl Ray {
     }
 }
 
+const BLOCK: usize = 4;
+
 struct Triangle {
     a: Vec3,
     ab: Vec3,
@@ -135,21 +137,22 @@ impl Index {
             return self.tree.get();
         }
         Some(self.tree.get_or_init(|| {
-            Bvh4::build(
-                self.pieces.len(),
-                |i| {
-                    let t = &self.pieces[i];
-                    let (a, b, c) = (t.a, t.a + t.ab, t.a + t.ac);
-                    Aabb {
-                        min: a.min(b).min(c),
-                        max: a.max(b).max(c),
+            // Pairs of adjacent triangles usually form a quad or part of
+            // the same cap. Share bounds without changing their order.
+            let bounds: Vec<_> = self
+                .pieces
+                .chunks(BLOCK)
+                .map(|block| {
+                    let mut bb = Aabb::empty();
+                    for t in block {
+                        bb.include(t.a);
+                        bb.include(t.a + t.ab);
+                        bb.include(t.a + t.ac);
                     }
-                },
-                |i| {
-                    let t = &self.pieces[i];
-                    t.a * 3. + t.ab + t.ac
-                },
-            )
+                    bb
+                })
+                .collect();
+            Bvh4::build(bounds.len(), |i| bounds[i], |i| bounds[i].center())
         }))
     }
 
@@ -186,7 +189,10 @@ impl Index {
             let pad = 1e-9 + (origin.len() + self.extent) * 64. * f64::EPSILON;
             tree.traverse_ray_ordered(origin, d, pad, &mut best, |leaf, bound| {
                 for &i in leaf {
-                    check(i as usize, bound);
+                    let start = i as usize * BLOCK;
+                    for j in start..(start + BLOCK).min(self.pieces.len()) {
+                        check(j, bound);
+                    }
                 }
             });
         } else {
@@ -258,6 +264,32 @@ pub(in crate::model) fn cast(
 mod tests {
     use super::*;
     use crate::model::Mesh;
+
+    #[test]
+    fn ray_candidates_include_incomplete_last_block() {
+        let pieces = (0..97)
+            .map(|face| Triangle {
+                a: Vec3::new(face as f64 * 2., 0., 0.),
+                ab: Vec3::new(1., 0., 0.),
+                ac: Vec3::new(0., 1., 0.),
+                face,
+                normal: Vec3::new(0., 0., 1.),
+            })
+            .collect();
+        let index = Index {
+            pieces,
+            tree: OnceCell::new(),
+            extent: 200.,
+        };
+        let tree = index.candidates(32).unwrap();
+        let hit = index.closest(
+            Vec3::new(192.25, 0.25, 1.),
+            Vec3::new(0., 0., -1.),
+            1.,
+            Some(tree),
+        );
+        assert_eq!(hit.map(|(t, _)| t.face), Some(96));
+    }
 
     #[test]
     fn ray_candidates_preserve_linear_hits_at_seams_and_extreme_directions() {
