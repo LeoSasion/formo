@@ -313,3 +313,21 @@ python -B benchmarks/reuse/summary.py $out --only index optimization lift
 ```
 
 初版和第三版为正序。主指标 `many.apply` 计入已有文档中的 32 组原始轮廓校验、拉伸、查询和历史提交。首次编辑与图形快照各自从独立的同内容文档开始。核验旧网格还原和重做后的共享关系在计时外。五入口和两条插件链路另用持久会话，所有计时都保留采样所在进程的峰值信息。
+
+## 已有独立组转组件
+
+在 `63878557` 使用同版 release 扩展、CLI 和插件，沿用 `FORMO_CLI`、`FORMO_WALL_WASM`、单线程设置和上述无界面测试环境。只在基准和候选的前置输入都备齐后运行完整汇总。
+
+```powershell
+$env:FORMO_AUDIT_RUNS = "9"
+New-Item -ItemType Directory -Force -Path "$out/promote-1" | Out-Null
+python -B benchmarks/reuse/promote.py > "$out/promote-1/agents.jsonl"
+python -B benchmarks/reuse/component_menu.py menu0 > "$out/promote-1/menu0.jsonl"
+python -B benchmarks/reuse/summary.py $out --only promote
+```
+
+`promote.py` 在五个入口中分别使用前一事务创建的原件，通过稳定 ID 操作。核对 128 件共享、8 件独立、先拉伸再摆放 32 件并分离首件、最后一步报错四种情况。两条 MCP 链路还检查 Rust 插件的两种摆放选项。计时不含预检和撤销对照，报告按完整批次。测试原生示例文件请依次运行[三步楼板](../../docs/formo-api.md#将现有楼板重复摆放到其他楼层)，使用三个不同的新输出文件。
+
+`component_menu.py` 调用工作台原有的 `Document.command`，请求 `component_make`。输入都是实际组与散边。主指标 `mixed` 使用 32 个独立面组、5,000 条散边和一个活动层。对照有默认图层、单个面组、256 个面组的场景。每次检查选择、原面与网格对象、名称、变换、历史、原型 ID 和散边图层，随后撤销、重做、再次撤销。
+
+在 `26c97999` 和 `e631ebb0` 下分别重建扩展，使用同一个 `component_menu.py`，把上方最后一组菜单命令的标签和文件名依次换成 `menu1` 和 `menu2`。每版的四种场景各 9 次。运行 `python -B benchmarks/reuse/summary.py $out --only index promote optimization` 复核 24 组跨入口结果和 12 组菜单成本。目录包含其他对照时，优化检查也会核对其原始记录。

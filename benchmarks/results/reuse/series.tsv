@@ -1355,6 +1355,42 @@ profiles-1/sweep		bound.abort	1	9	8	1027900	108687360	108691456	-
 profiles-1/sweep		bound.inspect	1	9	7	1136200	108687360	108691456	-
 profiles-1/sweep		bound.wasm	1	9	2	1990700	108687360	108691456	-
 profiles-1/sweep		bound.step	1	9	7	1591100	108769280	108773376	-
+promote-1/agents		stdio.shared	1	9	4	1042500	99602432	99606528	-
+promote-1/agents		stdio.abort	1	9	5	477700	99602432	99606528	-
+promote-1/agents		stdio.private	1	9	9	296900	99602432	99606528	-
+promote-1/agents		stdio.lift	1	9	9	430800	99602432	99606528	-
+promote-1/agents		mcp.shared	1	9	1	1467200	99741696	99745792	-
+promote-1/agents		mcp.plugin-shared	1	9	5	2434100	99741696	99745792	-
+promote-1/agents		mcp.abort	1	9	4	721800	99741696	99745792	-
+promote-1/agents		mcp.private	1	9	9	343400	99741696	99745792	-
+promote-1/agents		mcp.plugin-private	1	9	3	1168000	99741696	99745792	-
+promote-1/agents		mcp.lift	1	9	7	550500	99741696	99745792	-
+promote-1/agents		live.shared	1	9	6	862300	102637568	102641664	-
+promote-1/agents		live.abort	1	9	7	466900	102637568	102641664	-
+promote-1/agents		live.private	1	9	6	7395200	105046016	105050112	-
+promote-1/agents		live.lift	1	9	8	728100	107311104	107315200	-
+promote-1/agents		http.shared	1	9	2	15645700	109772800	109776896	-
+promote-1/agents		http.abort	1	9	2	13188900	109772800	109776896	-
+promote-1/agents		http.private	1	9	8	18750200	109776896	109780992	-
+promote-1/agents		http.lift	1	9	7	12719100	109780992	109785088	-
+promote-1/agents		bound.shared	1	9	5	3715000	110096384	110100480	-
+promote-1/agents		bound.plugin-shared	1	9	6	4613600	110096384	110100480	-
+promote-1/agents		bound.abort	1	9	4	2274000	110096384	110100480	-
+promote-1/agents		bound.private	1	9	4	4268600	110096384	110100480	-
+promote-1/agents		bound.plugin-private	1	9	2	5271700	110096384	110100480	-
+promote-1/agents		bound.lift	1	9	1	2391000	110096384	110100480	-
+promote-1/menu0	menu0	mixed	1	9	1	10267600	118145024	118149120	-
+promote-1/menu0	menu0	default	1	9	6	7976400	120188928	120889344	-
+promote-1/menu0	menu0	empty	1	9	8	126500	112115712	120889344	-
+promote-1/menu0	menu0	groups	1	9	3	282600	111964160	120889344	-
+promote-1/menu1	menu1	mixed	1	9	5	307100	113152000	115515392	-
+promote-1/menu1	menu1	default	1	9	2	311600	119144448	120197120	-
+promote-1/menu1	menu1	empty	1	9	1	276300	109469696	120197120	-
+promote-1/menu1	menu1	groups	1	9	3	341900	109486080	120197120	-
+promote-1/menu2	menu2	mixed	1	9	8	272400	115458048	116011008	-
+promote-1/menu2	menu2	default	1	9	5	265900	119730176	120782848	-
+promote-1/menu2	menu2	empty	1	9	2	237600	109879296	120782848	-
+promote-1/menu2	menu2	groups	1	9	1	291600	109895680	120782848	-
 providers-1/pair		cold.wall	1	9	2	15609600	24940544	25038848	-
 providers-1/pair		mcp.wall	1	9	3	591900	25067520	25071616	-
 providers-1/pair		mcp.solids.direct	1	9	6	527700	25432064	25436160	-

@@ -373,31 +373,41 @@ def profiles(folder, dest):
     print("Profiles, checked diagnostics and both inspection guests verified")
 
 
-def lift(folder, dest):
-    path = folder / "lift-1"
-    entries = ("stdio", "mcp", "live", "http", "bound")
-    cases = {"slab": 1, "grid": 1, "dense": 1, "many": 32, "abort": 0}
+def check_edits(folder, dest, files, cases, plugin_cases, field):
+    expected = {f"{entry}.{case}": case
+                for entry in ("stdio", "mcp", "live", "http", "bound") for case in cases}
+    expected.update({f"{entry}.plugin-{case}": case
+                     for entry in ("mcp", "bound") for case in plugin_cases})
     first, table = None, []
-    for file in ("agents", "agents-plans", "agents-borrow"):
-        agents = read(path / (file + ".jsonl"))
-        assert len(agents) == 33
+    for file in files:
+        agents = read(folder / (file + ".jsonl"))
+        assert agents.keys() == expected.keys()
         values = {key: row["values"] for key, row in agents.items()}
         if first is None:
             first = values
         assert first == values
         for key, row in agents.items():
             ns, trial, stable = fastest(row)
-            entry, case = key.split(".")
-            direct = case.removeprefix("plugin-")
-            assert entry in entries and direct in cases
-            if direct != case:
-                assert entry in ("mcp", "bound") and direct != "abort"
+            direct = expected[key]
             value = values[key]
             assert stable == 9 and len(value["digest"]) == 64
-            assert value["edits"] == cases[direct] and value == values[f"stdio.{direct}"]
+            assert value[field] == cases[direct] and value == values[f"stdio.{direct}"]
             table.append([file, key, ns, trial, row["after"]["peak_rss"], value["digest"]])
-    tsv(dest / "lift.tsv", "version entry.case ns trial peak_rss_B digest", table)
+    tsv(dest, "version entry.case ns trial peak_rss_B digest", table)
+
+
+def lift(folder, dest):
+    check_edits(folder / "lift-1", dest / "lift.tsv", ("agents", "agents-plans", "agents-borrow"),
+                {"slab": 1, "grid": 1, "dense": 1, "many": 32, "abort": 0},
+                ("slab", "grid", "dense", "many"), "edits")
     print("Existing profile edits, rollback and both plugin transports verified")
+
+
+def promote(folder, dest):
+    check_edits(folder / "promote-1", dest / "promote.tsv", ("agents",),
+                {"shared": 128, "private": 8, "lift": 32, "abort": 0},
+                ("shared", "private"), "copies")
+    print("Promotion, stable placements, staged splits and rollback verified")
 
 
 def latest_decision(before, candidate, accepted):
@@ -444,6 +454,8 @@ def optimization(folder, dest):
             "api28": "accepted_stop",
             "plans": "accepted",
             "borrow": "rejected_stop",
+            "menu1": "accepted",
+            "menu2": "accepted_stop",
         }
         decision = decisions[b[primary]["version"]]
         assert a.keys() == b.keys() and primary in a
@@ -592,6 +604,11 @@ def optimization(folder, dest):
         assert len(eager) == len(plans) == len(borrow) == 15
         compare(eager, plans, "many.apply")
         compare(plans, borrow, "many.apply")
+    if (path := folder / "promote-1").exists():
+        old, shared, typed = (read(path / f"menu{version}.jsonl") for version in range(3))
+        assert len(old) == len(shared) == len(typed) == 4
+        compare(old, shared, "mixed")
+        compare(shared, typed, "mixed")
     assert rows, "Missing optimization data"
     tsv(dest / "optimization.tsv", "baseline candidate case primary before_ns after_ns "
         "observed_delta_pct baseline_peak_rss_B candidate_peak_rss_B decision accepted_primary_savings_pct", rows)
@@ -601,12 +618,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)
