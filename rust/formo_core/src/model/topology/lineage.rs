@@ -101,6 +101,17 @@ pub(in crate::model) fn handle(
     path: Option<Vec<String>>,
     stamp: String,
 ) -> MeshHandle {
+    let formo_api::SurfaceTarget { path, owner, .. } =
+        surface_target(namespace, object, path, None);
+    MeshHandle { path, owner, stamp }
+}
+
+pub(in crate::model) fn surface_target(
+    namespace: &str,
+    object: &Object,
+    path: Option<Vec<String>>,
+    stamp: Option<String>,
+) -> formo_api::SurfaceTarget {
     let path = path.unwrap_or_else(|| vec![object.id.clone()]);
     let (kind, id) = if path.len() > 1 {
         // Nested definitions can have a different private lookup key in each
@@ -117,7 +128,7 @@ pub(in crate::model) fn handle(
         namespace
     };
     let owner = digest(format!("formo.owner.1/{scope}/{kind}/{id}").as_bytes());
-    MeshHandle { path, owner, stamp }
+    formo_api::SurfaceTarget { path, owner, stamp }
 }
 
 fn corrupt() -> Failure {

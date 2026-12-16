@@ -3,7 +3,9 @@
 //! Cache only local triangles and their source ordinals for this request.
 use super::{fail, Located, Result, Surface};
 use crate::{ray_triangle, triangulation::projected_triangles};
-use formo_api::{Failure, ModelRay, Outcome, RayHit};
+use formo_api::{Failure, ModelRay, Outcome, RayHit, RayStack, SurfaceHit};
+mod nearest;
+pub(in crate::model) use nearest::nearest;
 use sculta_core::{
     bvh4::Bvh4,
     math::{Aabb, Vec3},
@@ -172,6 +174,24 @@ impl Index {
     ) -> Option<(&Triangle, f64)> {
         let mut best = limit;
         let mut hit = None;
+        self.intersections(origin, d, tree, &mut best, |i, t, bound| {
+            // Traversal order can vary. Break exact ties in source order.
+            if t < *bound || hit.is_none_or(|j| i < j) {
+                hit = Some(i);
+                *bound = t;
+            }
+        });
+        hit.map(|i| (&self.pieces[i], best))
+    }
+
+    fn intersections(
+        &self,
+        origin: Vec3,
+        d: Vec3,
+        tree: Option<&Bvh4>,
+        best: &mut f64,
+        mut visit: impl FnMut(usize, f64, &mut f64),
+    ) {
         let norm = d.len();
         let mut check = |i: usize, bound: &mut f64| {
             let tri = &self.pieces[i];
@@ -184,17 +204,15 @@ impl Index {
                 [0; 3],
                 norm,
             );
-            // Traversal order can vary. Break exact ties in source order.
-            if ok && t.is_finite() && (t < *bound || (t == *bound && hit.is_none_or(|j| i < j))) {
-                hit = Some(i);
-                *bound = t;
+            if ok && t.is_finite() && t <= *bound {
+                visit(i, t, bound);
             }
         };
         if let Some(tree) = tree {
             // Broad phase only. Also cover the displacement of an almost
             // parallel direction component (<1e-15) across the model.
             let pad = 1e-9 + (origin.len() + self.extent) * 64. * f64::EPSILON;
-            tree.traverse_ray_ordered(origin, d, pad, &mut best, |leaf, bound| {
+            tree.traverse_ray_ordered(origin, d, pad, best, |leaf, bound| {
                 for &i in leaf {
                     let start = i as usize * BLOCK;
                     for j in start..(start + BLOCK).min(self.pieces.len()) {
@@ -204,10 +222,9 @@ impl Index {
             });
         } else {
             for i in 0..self.pieces.len() {
-                check(i, &mut best);
+                check(i, best);
             }
         }
-        hit.map(|i| (&self.pieces[i], best))
     }
 }
 
@@ -219,28 +236,88 @@ fn index(data: &Surface) -> Result<&Index> {
     Ok(data.picking.get_or_init(|| Rc::new(prepared)))
 }
 
+fn indexed(i: usize, mut e: Failure) -> Failure {
+    e.item = Some(i);
+    e
+}
+
+fn normalize(rays: Vec<ModelRay>, scale: f64) -> Result<Vec<Ray>> {
+    rays.into_iter()
+        .enumerate()
+        .map(|(i, r)| Ray::new(r, scale).map_err(|e| indexed(i, e)))
+        .collect()
+}
+
+fn tables(parts: &[Located], probes: usize) -> Result<Vec<(&Index, Option<&Bvh4>)>> {
+    parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let table = index(&p.data).map_err(|e| indexed(i, e))?;
+            Ok((table, table.candidates(probes)))
+        })
+        .collect()
+}
+
+pub(in crate::model) fn trace(
+    parts: &[Located],
+    rays: Vec<ModelRay>,
+    scale: f64,
+    limit: usize,
+) -> Result<Vec<RayStack>> {
+    let rays = normalize(rays, scale)?;
+    let tables = tables(parts, rays.len())?;
+    let mut rows = Vec::with_capacity(rays.len());
+    let mut candidates = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for ray in rays {
+        candidates.clear();
+        seen.clear();
+        for (target, (part, &(table, tree))) in parts.iter().zip(&tables).enumerate() {
+            let mut limit = ray.limit;
+            table.intersections(
+                ray.origin - part.offset,
+                ray.direction,
+                tree,
+                &mut limit,
+                |piece, t, _| {
+                    candidates.push((t, target, piece));
+                },
+            );
+        }
+        // Piece ordinals follow original face order. Keep the first hit of
+        // each face, including on triangulation diagonals and holed caps.
+        candidates
+            .sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+        let mut hits = Vec::with_capacity(candidates.len().min(limit));
+        for &(distance_m, target, piece) in &candidates {
+            let tri = &tables[target].0.pieces[piece];
+            if seen.insert((target, tri.face)) && hits.len() < limit {
+                hits.push(SurfaceHit {
+                    target,
+                    face: tri.face,
+                    distance_m,
+                    point: (ray.origin + ray.direction * distance_m).to_array(),
+                    normal: tri.normal.to_array(),
+                    front: Some(tri.normal.dot(ray.direction) < 0.),
+                });
+            }
+        }
+        rows.push(RayStack {
+            total: seen.len(),
+            hits,
+        });
+    }
+    Ok(rows)
+}
+
 pub(in crate::model) fn cast(
     parts: Vec<Located>,
     rays: Vec<ModelRay>,
     scale: f64,
 ) -> Result<Outcome> {
-    let indexed = |i: usize, mut e: Failure| {
-        e.item = Some(i);
-        e
-    };
-    let rays = rays
-        .into_iter()
-        .enumerate()
-        .map(|(i, r)| Ray::new(r, scale).map_err(|e| indexed(i, e)))
-        .collect::<Result<Vec<_>>>()?;
-    let tables = parts
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let table = index(&p.data).map_err(|e| indexed(i, e))?;
-            Ok((table, table.candidates(rays.len())))
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let rays = normalize(rays, scale)?;
+    let tables = tables(&parts, rays.len())?;
     let mut items = Vec::with_capacity(rays.len());
     for ray in rays {
         let mut best = ray.limit;

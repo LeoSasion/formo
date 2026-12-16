@@ -137,7 +137,10 @@ def generate(directory):
            "This scope includes target-specific and build dependencies. A particular",
            "artifact can use a subset. The separate desktop client has its own lock.",
            "For alternative licenses the permission text selected here applies.",
-           "The GNU GPL version 3 is supplied with FORMO. Sculta is used unmodified.",
+           "The GNU GPL version 3 is supplied with FORMO. The Sculta Cargo dependency is unmodified.",
+           "FORMO adapts the Sculta contributors' closest_pt_on_tri (GPL-3.0-or-later) in",
+           "rust/formo_core/src/model/analysis/picking/nearest.rs, using cached edge vectors",
+           "and a direct plane projection. Source and revision are given in that file.",
            "", *sorted(git)]
     for words, lines in groups.items():
         out.extend(["", "-" * 72, *lines, "", words])

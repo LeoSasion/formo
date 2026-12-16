@@ -9,6 +9,8 @@ pub mod discovery;
 mod events;
 pub use events::*;
 mod resources;
+mod spatial;
+pub use spatial::*;
 mod topology;
 pub use resources::*;
 pub use topology::*;
@@ -658,6 +660,30 @@ pub enum Step {
         #[schemars(range(min = 1, max = 100))]
         limit: usize,
     },
+    /// All intersected original faces, front to back. Return the first
+    /// limit per ray and an untruncated count. Request handles for editing.
+    TraceRays {
+        targets: PreviewTargets,
+        #[schemars(length(min = 1, max = 256))]
+        rays: Vec<ModelRay>,
+        #[serde(default = "hits_per_ray")]
+        #[schemars(range(min = 1, max = 64))]
+        limit: usize,
+        #[serde(default)]
+        with_handles: bool,
+    },
+    /// Nearest point on an original face (including its boundary). Excludes
+    /// isolated edges. Maximum distance is inclusive and in request units.
+    NearestSurfaces {
+        targets: PreviewTargets,
+        #[schemars(length(min = 1, max = 256))]
+        points: Vec<[f64; 3]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(range(min = 0))]
+        max_distance: Option<f64>,
+        #[serde(default)]
+        with_handles: bool,
+    },
     /// First geometric face intersection of each ray. Equal distances
     /// prefer the earlier target, then its first matching face.
     CastRays {
@@ -877,6 +903,8 @@ impl Step {
                 | Self::Clearance { .. }
                 | Self::CheckClearances { .. }
                 | Self::CastRays { .. }
+                | Self::TraceRays { .. }
+                | Self::NearestSurfaces { .. }
                 | Self::SnapPoints { .. }
                 | Self::SelectFaces { .. }
                 | Self::Render { .. }
@@ -1366,6 +1394,14 @@ pub enum Outcome {
         /// Number of matching pairs across all pages.
         total: usize,
         items: Vec<ClearanceHit>,
+    },
+    RayStacks {
+        targets: Vec<SurfaceTarget>,
+        items: Vec<RayStack>,
+    },
+    NearestSurfaces {
+        targets: Vec<SurfaceTarget>,
+        items: Vec<Option<NearestSurface>>,
     },
     RayHits {
         items: Vec<Option<RayHit>>,

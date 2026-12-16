@@ -4,6 +4,7 @@ mod definition;
 mod edits;
 mod member;
 mod records;
+mod spatial;
 mod summary;
 mod topology;
 
@@ -130,6 +131,7 @@ pub(super) struct Batch<'a, H> {
     data: super::data::Budget,
     page_budget: usize,
     ray_budget: usize,
+    surface_hits_left: usize,
     snap_points_left: usize,
     snap_edges_left: usize,
     topology_left: usize,
@@ -204,6 +206,7 @@ impl<'a, H: Host> Batch<'a, H> {
             data: Default::default(),
             page_budget: 1024,
             ray_budget: formo_api::MAX_RAYS,
+            surface_hits_left: formo_api::MAX_SURFACE_HITS,
             snap_points_left: formo_api::MAX_SNAP_POINTS,
             snap_edges_left: formo_api::MAX_SNAP_EDGES,
             topology_left: 131_072,
@@ -1593,6 +1596,18 @@ impl<'a, H: Host> Batch<'a, H> {
                 self.check_clearances(targets, max_gap, offset, limit)
             }
             Step::CastRays { targets, rays } => self.cast_rays(targets, rays),
+            Step::TraceRays {
+                targets,
+                rays,
+                limit,
+                with_handles,
+            } => self.trace_rays(targets, rays, limit, with_handles),
+            Step::NearestSurfaces {
+                targets,
+                points,
+                max_distance,
+                with_handles,
+            } => self.nearest_surfaces(targets, points, max_distance, with_handles),
             Step::SnapPoints {
                 targets,
                 points,

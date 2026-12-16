@@ -407,6 +407,71 @@ impl Command for Rays {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct TraceArgs {
+    targets: PreviewTargets,
+    #[schemars(length(min = 1, max = 256))]
+    rays: Vec<formo_plugin_api::ModelRay>,
+    #[serde(default = "formo_plugin_api::hits_per_ray")]
+    #[schemars(range(min = 1, max = 64))]
+    limit: usize,
+    #[serde(default)]
+    with_handles: bool,
+}
+
+pub struct Trace;
+impl Command for Trace {
+    type Arguments = TraceArgs;
+    const NAME: &'static str = "trace";
+    const DESCRIPTION:&'static str="Trace world rays through selected faces. Input in mm. Count distinct faces and return ordered hits with occurrence paths.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = READ;
+    fn plan(args: TraceArgs) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::TraceRays {
+                targets: args.targets,
+                rays: args.rays,
+                limit: args.limit,
+                with_handles: args.with_handles,
+            }],
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NearestArgs {
+    targets: PreviewTargets,
+    #[schemars(length(min = 1, max = 256))]
+    points: Vec<[f64; 3]>,
+    #[schemars(range(min = 0))]
+    max_distance: Option<f64>,
+    #[serde(default)]
+    with_handles: bool,
+}
+
+pub struct Nearest;
+impl Command for Nearest {
+    type Arguments = NearestArgs;
+    const NAME: &'static str = "nearest";
+    const DESCRIPTION:&'static str="Find closest points on original faces. World probes and optional maximum distance in mm. Reports ties and occurrence paths.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = READ;
+    fn plan(args: NearestArgs) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::NearestSurfaces {
+                targets: args.targets,
+                points: args.points,
+                max_distance: args.max_distance,
+                with_handles: args.with_handles,
+            }],
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SnapArgs {
     /// One to 64 distinct placements or an exact filtered selection.
     targets: PreviewTargets,
@@ -491,6 +556,8 @@ formo_plugin_api::export_plugin!(
     Edges,
     Bundle,
     Rays,
+    Trace,
+    Nearest,
     Snap,
     Totals
 );

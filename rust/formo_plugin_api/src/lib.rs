@@ -10,15 +10,17 @@ pub mod provider;
 pub mod tool;
 pub use extension::{Context, Extension, ExtensionResult, Next, Snapshot};
 pub use formo_api::{
-    event_page_size, page_size, render_size, Action, AssemblyPart, Axis, BoundsFilter,
-    BoundsRelation, ClearanceTargets, ComponentScope, EditTargets, Element, ElementKind,
-    ElementMatch, Event, EventAction, EventFilter, EventOrigin, EventTopic, FaceFilter, Failure,
-    Frame, MeshHandle, MeshInstance, MeshTopology, MirrorAxis, ModelRay, Object, ObjectEdit,
-    ObjectFilter, OriginFilter, Outcome, PlacementGrid, PreviewTargets, PreviewView, RayHit,
-    RecordSchema, RecordUpdate, Relation, Resolution, Resource, ResourceConflict,
-    ResourceDependency, ResourceInfo, ResourceRef, SnapFeature, SnapHit, Step, StepRepresentation,
-    Target, TopologyChange, TopologyEdit, Unit, VertexPosition, MAX_BUNDLE_BYTES, MAX_CREATED,
+    event_page_size, hits_per_ray, page_size, render_size, Action, AssemblyPart, Axis,
+    BoundsFilter, BoundsRelation, ClearanceTargets, ComponentScope, EditTargets, Element,
+    ElementKind, ElementMatch, Event, EventAction, EventFilter, EventOrigin, EventTopic,
+    FaceFilter, Failure, Frame, MeshHandle, MeshInstance, MeshTopology, MirrorAxis, ModelRay,
+    NearestSurface, Object, ObjectEdit, ObjectFilter, OriginFilter, Outcome, PlacementGrid,
+    PreviewTargets, PreviewView, RayHit, RayStack, RecordSchema, RecordUpdate, Relation,
+    Resolution, Resource, ResourceConflict, ResourceDependency, ResourceInfo, ResourceRef,
+    SnapFeature, SnapHit, Step, StepRepresentation, SurfaceHit, SurfaceTarget, Target,
+    TopologyChange, TopologyEdit, Unit, VertexPosition, MAX_BUNDLE_BYTES, MAX_CREATED,
     MAX_OBJECT_EDITS, MAX_RAYS, MAX_RESOURCES, MAX_SNAP_EDGES, MAX_SNAP_POINTS, MAX_STEPS,
+    MAX_SURFACE_HITS,
 };
 #[doc(hidden)]
 pub use mesh_packet::write_call;

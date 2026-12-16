@@ -38,7 +38,7 @@ impl<H: Host> Batch<'_, H> {
         Ok(object.prototype_id.as_deref().unwrap_or(&object.id))
     }
 
-    fn read_definition(&mut self, owner: &str) -> Result<topology::Snapshot> {
+    pub(super) fn read_definition(&mut self, owner: &str) -> Result<topology::Snapshot> {
         let mesh = self.mesh_definition(owner)?;
         topology::charge(&mesh.graph, &mut self.topology_left)?;
         Ok(mesh)
@@ -62,21 +62,34 @@ impl<H: Host> Batch<'_, H> {
         Ok(Outcome::Elements { handle, matches })
     }
 
+    pub(super) fn map_occurrences<T>(
+        &mut self,
+        targets: PreviewTargets,
+        duplicate: &str,
+        mut project: impl FnMut(&mut Self, Object, Option<Vec<String>>) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        // Full paths preserve the nesting context. The model still requires
+        // unique placement IDs, even for instances of a shared definition.
+        let paths: Vec<_> = match &targets {
+            PreviewTargets::Items(items) => items.iter().map(Self::path).collect(),
+            _ => Vec::new(),
+        };
+        let mut paths = paths.into_iter();
+        self.map_selection(targets, duplicate, |batch, object| {
+            project(batch, object, paths.next().flatten())
+        })
+    }
+
     pub(super) fn read_meshes(&mut self, targets: PreviewTargets) -> Result<Outcome> {
         if !(1..=MAX_ANALYSES).contains(&targets.requested_count()) {
             return fail("limit", "Read 1 to 64 leaf placements.");
         }
-        let members: Vec<_> = match &targets {
-            PreviewTargets::Items(items) => items.iter().map(Self::path).collect(),
-            _ => Vec::new(),
-        };
-        let mut members = members.into_iter();
         let mut definitions = Vec::new();
         let mut indices = HashMap::<String, (usize, String)>::new();
-        let instances = self.map_selection(
+        let instances = self.map_occurrences(
             targets,
             "Select each mesh placement once.",
-            |batch, mut object: Object| {
+            |batch, mut object: Object, path| {
                 let owner = batch.reserve_leaf(&object)?;
                 let (definition, stamp) = if let Some(row) = indices.get(owner) {
                     row.clone()
@@ -87,7 +100,6 @@ impl<H: Host> Batch<'_, H> {
                     definitions.push(mesh.graph);
                     row
                 };
-                let path = members.next().flatten();
                 let nested = path.is_some();
                 let handle =
                     topology::handle(&batch.host.context().namespace, &object, path, stamp);

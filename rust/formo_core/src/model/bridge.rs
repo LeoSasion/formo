@@ -864,6 +864,14 @@ impl<'py> Host for Live<'py> {
                             targets: formo_api::ClearanceTargets::Matching { .. },
                             ..
                         }
+                        | formo_api::Step::TraceRays {
+                            targets: formo_api::PreviewTargets::Matching { .. },
+                            ..
+                        }
+                        | formo_api::Step::NearestSurfaces {
+                            targets: formo_api::PreviewTargets::Matching { .. },
+                            ..
+                        }
                         | formo_api::Step::CastRays {
                             targets: formo_api::PreviewTargets::Matching { .. },
                             ..

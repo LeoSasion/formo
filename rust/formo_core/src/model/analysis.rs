@@ -19,7 +19,7 @@ use sculta_core::{
 use std::{cell::OnceCell, collections::HashMap, rc::Rc};
 
 mod picking;
-pub(super) use picking::cast;
+pub(super) use picking::{cast, nearest, trace};
 
 /// A FORMO face with inner rings may need many triangles in the spatial index.
 /// Keep its source and outer-loop center so a selector returns one face.
