@@ -956,6 +956,51 @@ def discovery(folder, dest):
     print("MCP discovery, 57 operations with and without three plugins", len(rows))
 
 
+def components(folder, dest):
+    path = folder / "sdk-components-1"
+    rows = []
+    primary = "mcp.bound.8.5000.all.plugin"
+    baseline = None
+    shapes = {}
+    for label in ("checked", "shared", "members", "pairs"):
+        entries = read(path / f"{label}.jsonl")
+        memory = {(v["process"], v["series"]): v["after"]["peak_rss"]
+                  for v in jsonl(path / f"{label}.jsonl") if "process" in v}
+        assert len(entries) == 48 and len(memory) == 9
+        for size, count in ((8, 3), (32, 64), (8, 5000)):
+            for mode in ("one", "first", "all", "wrong_count"):
+                for host in ("native", "bound"):
+                    for endpoint in ("command", "plugin"):
+                        key = f"mcp.{host}.{size}.{count}.{mode}.{endpoint}"
+                        row = entries[key]
+                        assert row["version"] == label and row["calls"] == 1
+                        assert (row["faces"], row["flips"], row["placements"]) == (size**2, size**2//2, count)
+                        shape = (row["source"], row["input_bytes"], row["values"])
+                        assert shapes.setdefault((size, count, mode), shape) == shape
+                        v = row["values"]
+                        if mode == "wrong_count":
+                            assert v == {"error": "count_mismatch", "digest": row["source"]}
+                        else:
+                            assert v["updated"] == (1 if mode == "one" else count)
+                            assert v["graphs"] == (1 if mode == "all" else 2)
+                            assert v["matches"] == min(size**2//2, 256)
+                        ns, at, valid = fastest(row)
+                        assert valid == 9 and at
+                        status, saved = "-", "-"
+                        if key == primary:
+                            if baseline is not None:
+                                status, gain = latest_decision(baseline, ns, ns <= baseline)
+                                saved = round(gain, 4)
+                            baseline = min(ns, baseline or ns)
+                        series = key.rsplit(".", 2)[0]
+                        rows.append([label, key, count, row["faces"], at, ns, memory["mcp", series],
+                                     memory.get(("workbench", series), "-"), v.get("error", "-"), status, saved])
+    tsv(dest / "sdk-components.tsv",
+        "version case placements faces sample_1_based ns mcp_series_peak_B workbench_series_peak_B error primary round_pct",
+        rows)
+    print("Scoped edits, private forks, definition counts, guest results and rollback verified")
+
+
 def records(folder, dest):
     check_edits(folder / "document-data-1", dest / "document-data.tsv", DATA_VERSIONS,
                 {"place": 128, "read": 128, "large": 60627, "abort": 0},
@@ -1518,12 +1563,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "mixed_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "native_save", "heights", "snaps", "takeoff", "totals", "definitions", "object_flags", "hierarchy", "assembly_moves", "assembly_create", "member_paths", "assembly_totals", "assembly_menu", "discovery", "assembly_preview", "contours"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "mixed_files", "previews", "components", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "native_save", "heights", "snaps", "takeoff", "totals", "definitions", "object_flags", "hierarchy", "assembly_moves", "assembly_create", "member_paths", "assembly_totals", "assembly_menu", "discovery", "assembly_preview", "contours"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, mixed_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, native_save, heights, snaps, takeoff, totals, definitions, object_flags, hierarchy, assembly_moves, assembly_create, member_paths, assembly_totals, assembly_menu, discovery, assembly_preview, contours):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, mixed_files, previews, components, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, native_save, heights, snaps, takeoff, totals, definitions, object_flags, hierarchy, assembly_moves, assembly_create, member_paths, assembly_totals, assembly_menu, discovery, assembly_preview, contours):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

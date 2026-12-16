@@ -66,6 +66,8 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 3. 保持参数，用 `preview` 查看实际的局部编辑。确认后用原修订号作为 `base` 申请 `apply`。宿主校验最新的句柄、写权限和修订，只将需要调整的面交给 [`reverse_faces`](formo-api.md#局部拓扑编辑与引用)。如果没有要改的面，无须提交。插件不访问文档指针，也不重建整个模型。
 4. 对照[真实 WASM 用例](../tests/test_formo_rust_align.py)。桌面事件分发、CLI、独立 MCP 和工作台绑定 MCP 共用原有命令路径。后一个目标被锁定时，前面的修改也会放弃。卸载插件后，原始几何与变更记录仍可用建模接口读取。
 
+组件的每个 `seeds[i]` 还需填写 [`scope`](formo-api.md#编辑单个实例或整份定义)。`{"kind":"instance"}` 只分离并修复这一摆放，`{"kind":"definition","expected":3}` 对三件共用的一份定义只给一个基准面。使用新读取的目标路径与句柄。未确认范围时仍可诊断，不能写入组件。实例数量、所属定义或可写状态变化时，重新读取并确认。见[共享定义与独立修复](../tests/test_formo_model_component_topology.py)和[整次计时](../benchmarks/results/reuse/sdk-components-1/README.md)。
+
 ## 交互式墙体工具
 
 按下节编译，在启动原生桌面工作台的环境中把 `formo_wall_tool.wasm` 的绝对路径加入 `FORMO_WASM_PLUGINS`。要提交时设置 `FORMO_WASM_ALLOW_MODELING=1`。在“建模配方”窗口运行以下数据，配置只从本机读取。

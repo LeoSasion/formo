@@ -11,7 +11,8 @@
 | 独立算法 | 可用，范围有限 | [检查插件](../rust/plugins/solids/src/lib.rs) 自行统计边的使用和方向，用独立 XY 闭合线框完成成面修复。[跨入口验收](../tests/test_formo_rust_sdk.py) | [相邻面方向修复](formo-plugin-api.md#基于相邻关系的局部修复)已接入。补内面、整体朝向和体积等原有检查范围 |
 | 有状态工具 | 可用，范围有限 | [墙体插件](../rust/plugins/wall_tool/src/lib.rs) 同时提供交互和显式参数调用。[桌面事件与无界面对照](../tests/test_formo_rust_tools.py)、[独立状态、失焦、卸载和撤权](formo-plugin-api.md#桌面插件管理) | 独立拾取与推断提供器、暂停和恢复、重载、后台取消 |
 | 插件协议 | 可用 | [ABI v2](formo-plugin-api.md#协议版本与执行类型) 显式声明类型、两项版本、命令授权和输入输出。校验由原生宿主执行 | [五模块启动、命令发现和结果校验成本](../benchmarks/results/reuse/sdk-protocol-2/README.md)。持续核对离线解析与兼容性 |
-| 局部拓扑引用与变更 | 可用，限独立叶组 | [拆边、拆合面、移点、翻面](formo-api.md#局部拓扑编辑与引用)、[来源追踪、失效、歧义和双向重开](../tests/test_formo_model_edit_topology.py) | 当前只保存有限变更链。补属性、标注、BIM 关系和实例独立化后的编辑 |
+| 局部拓扑引用与变更 | 可用，限支持的顶层叶组 | [拆边、拆合面、移点、翻面](formo-api.md#局部拓扑编辑与引用)、[来源追踪、失效、歧义和双向重开](../tests/test_formo_model_edit_topology.py) | 当前只保存有限变更链。补属性、标注与 BIM 关系 |
+| 组件写范围 | 可用 | [分离单件、整份定义、撤销重做和重开](../tests/test_formo_model_component_topology.py)、[MCP 插件与直接命令](../benchmarks/results/reuse/sdk-components-1/README.md) | 直接编辑嵌套叶件仍被拒绝。定义重新归属时无法证明来源的旧句柄返回 `stale` |
 | 持久化 | 可用，范围有限 | [版本化数据](formo-api.md#版本化记录与依赖)、[资源及依赖](formo-api.md#插件资源库与资源包) 共用历史。[缺失、重装、受损输入、回滚与中断恢复](../tests/test_formo_record_versions.py) | 扩展到后台任务取消、文件替换中断和更多实际插件 |
 
 ## 从读取到确认

@@ -14,6 +14,8 @@
 
 **状态按具体功能记录。** 候选表示尚待核查。已审计表示已追踪源码、许可和失败边界。已实测须能复现本地运行并指出未通过项。已接入须有正式调用入口及对应验收。某项通过不代表整个库可替代 FORMO。
 
+[组件拓扑编辑](formo-api.md#编辑单个实例或整份定义)直接复用 [`formo_core` 既有的组件计数与替换](../rust/formo_core/src/model/batch/definition.rs)、单件分离、[来源追踪](../rust/formo_core/src/model/topology/lineage.rs)和现有 FM 网格原型。Sculta 共享几何可供对照，无法单独表达本项目在摆放重新归属、混合嵌套和撤销后的来源约束。保留当前模型和一次提交。见[实测](../benchmarks/results/reuse/sdk-components-1/README.md)。
+
 ## 已有与优先审计组
 
 2026-12-16 对九个项目固定提交。表中“已实测”包含已完成相应能力的源码及许可审阅，详细取舍按功能记录在[源码审计](rust-source-audit.md)中。未引入的上游应用和工具只用于隔离验证。按[清单](../benchmarks/results/reuse/inventory)核对分包依赖及许可，更新时先复测发生变化的路径。

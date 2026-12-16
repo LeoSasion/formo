@@ -2,7 +2,7 @@
 
 [中文路线图](../../../docs/workbench-rust-migration.md) · [逐项源码审计](../../../docs/rust-source-audit.md) · [复用目录](../../../docs/rust-open-source-reuse.md) · [复测命令](../../reuse/README.md) · [版本、依赖与测试范围](../../reuse/projects.json)
 
-[记录版本与依赖](sdk-records-1/README.md) · [独立网格修复和常驻工具会话](sdk-topology-2/README.md) · [插件 ABI v2 的五模块实测](sdk-protocol-2/README.md) · [交互工具回放](sdk-tool-1/README.md) · [真实拓扑传输](sdk-transfer-3/README.md)
+[共享组件修复](sdk-components-1/README.md) · [记录版本与依赖](sdk-records-1/README.md) · [独立网格修复和常驻工具会话](sdk-topology-2/README.md) · [插件 ABI v2 的五模块实测](sdk-protocol-2/README.md) · [交互工具回放](sdk-tool-1/README.md) · [真实拓扑传输](sdk-transfer-3/README.md)
 
 ## 范围和计时
 
@@ -67,7 +67,7 @@ cadr 的径向边能记录 0、1、3 个邻面，按实体校验均不合格。�
 | 32 | 87.7835 | 89.8453 | 128.7623 |
 
 - 第二条命令失败后已完成的一条回滚，预览两条也没有留下实体。成功两条却生成两个历史项，撤销一次剩一件。FORMO 对同批要求单步撤销和重做，沿用自己的事务。
-- Wasmtime 宿主装载组件并执行两次 `solid.box`，成功共 4.9935，提交一次，得到两个实体、合计 48 mm³。第一条之后触发陷阱需 2.7088，回滚一次，没有残留。测试使用上游 WAT 样例和测试用宿主实现。FORMO 的 WASM 仅产生配方，计时不能互换。
+- Wasmtime 宿主装载组件并执行两次 `solid.box`，成功共 4.9935，提交一次，得到两个实体、合计 48 mm³。第一条之后触发陷阱需 2.7088，回滚一次，没有残留。测试使用上游 WAT 样例和测试用宿主实现。该次 FORMO 对照仅采用配方型 WASM，计时不能互换。
 - 测量进程峰值依次为 Sawhorse 21.87、cadr 7.95、BIMCraft 181.67、SolidCraft 55.87 MiB。SolidCraft 的[子进程](solidcraft-workers.jsonl)按 1、8、32 盒顺序各十条，每组首条为预热，最高 41.27 MiB。
 
 ## Sculta

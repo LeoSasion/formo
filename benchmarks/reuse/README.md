@@ -273,6 +273,24 @@ python -B benchmarks/reuse/summary.py $out --only index optimization providers
 
 端到端桌面回归先运行 `cargo test --locked --manifest-path rust/formo_workbench/Cargo.toml --lib --no-run --message-format=json`。将输出里 `compiler-artifact` 对应的库测试程序绝对路径设为 `FORMO_WORKBENCH_TESTS`。在已构建并安装扩展的环境执行 `python -m pytest -q tests/test_formo_wasm_plugins.py tests/test_formo_model_api.py`。配套测试自行启用独立本机服务并在结束后关闭。执行 `cargo test --locked --manifest-path rust/Cargo.toml -p formo_plugin_host --lib registered_plans -- --ignored` 独立检查入口和授权。
 
+## 共享组件的局部修复
+
+[结果与版本](../results/reuse/sdk-components-1/README.md)给出四个本地提交。每版用相同提交的工作台、编译扩展、CLI 和两个模块。按[多插件会话](#多插件会话)构建，`$solids` 指向 `formo_solids.wasm`。只启动驱动负责的测试进程。新结果写入未使用的实验路径，仓库内的原始数据保持不动。
+
+```powershell
+$env:FORMO_AUDIT_RUNS = "9"
+$env:RAYON_NUM_THREADS = "1"
+$env:OMP_NUM_THREADS = "1"
+$env:FORMO_CLI = (Resolve-Path $cli).Path
+$env:FORMO_WALL_WASM = (Resolve-Path $guest).Path
+$env:FORMO_SOLIDS_WASM = (Resolve-Path $solids).Path
+$env:FORMO_AUDIT_LABEL = "pairs"
+python -B benchmarks/reuse/sdk_components.py > "$lab/pairs.jsonl"
+python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only components --dest $lab
+```
+
+最后一行核对已收录数据。复测四版时，按表中标签把每版结果各自写入 `$lab/sdk-components-1` 下的同名文件，将最后一行的输入目录改为 `$lab`。每组比较实际角点、未改的实例与分离后的所有权。只把绑定工作台插件整组修正 5,000 个摆放计为主指标。
+
 ## 带孔轮廓
 
 [入口驱动](profiles.py)使用 [双天井](../../examples/model/courtyard.json)和同源的规则阵列。先设置本章前面所用的 CLI、两个 WASM、Python 包和单线程变量。每版都在单独环境构建 release CLI、插件和对应的 Python 扩展，用同一份驱动。原生内核示例从本次审计版本复制到对应核验副本相同位置，沿用其依赖。先编译完毕，计时时串行运行。

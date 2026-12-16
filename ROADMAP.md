@@ -12,9 +12,10 @@ and one transaction history per session.
 ### Joint first priorities
 
 1. **Public topology editing.** The [Rust SDK](docs/formo-plugin-api.md)
-   supports local edits on independent groups and can trace splits and
-   merges through a bounded history saved in FM. Extend the tested paths
-   to attributes, dimension anchors and independent instances. Preserve
+   supports local edits on independent groups, a selected instance or
+   [a counted shared definition](examples/model/component-topology.json).
+   FM preserves a bounded history of splits, merges and private forks.
+   Extend these paths to attributes and dimension anchors. Preserve
    open surfaces, holes, loose edges, non-manifold junctions and shared definitions.
 2. **Custom interactive tools.** Build on the public wall tool. Keep picking,
    inference, numeric input, handles and previews separate from the final

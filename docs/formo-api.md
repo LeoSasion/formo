@@ -413,7 +413,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 
 先用 `read_meshes` 取得实例的 `handle` 和局部定义。保存元素引用时，记录该句柄以及 `{"kind":"face","index":0}` 这样的局部定位。支持 `vertex`、`edge`、`face`。句柄包括根组到当前摆放的完整 `path`、由文件身份和来源限定的 `owner`、有序图及最近一次编辑的 `stamp`。把这三个字段视为整体。打开同一文件后，可用新会话复核引用。写入仍要传当前会话的 `base`。预览中创建的临时标识不能用于正式提交。
 
-`edit_topology` 接收 `target`、`expected` 和 `edit`。编辑存量对象要把当前 `handle` 原样填到 `expected`，同批新建组可按别名省略。后续编辑以最新图为准，可从上一步预览结果取得下一份句柄。支持可编辑的独立叶组，修改后使用显式网格保存。组级材质、图层、变换和对象 ID 保留。共享定义、嵌套子件、受管构件、解析圆柱、不能保留的面属性、边图层及顶点标注等暂时拒绝。命令不会猜测未知属性如何分配。
+`edit_topology` 接收 `target`、`expected`、`edit`，组件还需指定 [`scope`](#编辑单个实例或整份定义)。编辑存量对象要把当前 `handle` 原样填到 `expected`，同批新建组可按别名省略。后续编辑以最新图为准，可从上一步预览结果取得下一份句柄。支持可编辑的顶层叶组，修改后使用显式网格保存。组级材质、图层、变换和对象 ID 保留。嵌套子件、受管构件、解析圆柱、不能保留的面属性、边图层及顶点标注等暂时拒绝。命令不会猜测未知属性如何分配。
 
 | `edit.kind` | 调用约定 |
 |---|---|
@@ -426,6 +426,20 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 成功返回 `topology_changed`，包含对象、更新后的句柄和 `change`。其中 `input`、`output` 依次是点、边、面数量。`relations` 记录原元素到目标序号的变化，包括由边首次使用次序引起的点重排。未列出的元素沿用原序号。一次批次中的选择、编辑与关系记录共用工作量预算。
 
 用 `resolve_elements` 的 `target`、`from`（原句柄）、`elements`（1 至 256 个定位）回查。返回顺序和输入一致。只有 `unique` 可以直接确定目标。`ambiguous` 给出多个候选并要求选择，`removed` 表示没有后继，`stale` 表示无法证明来源。拆出的两面再次合并后，原面的多个候选会收敛。撤销、重做恢复对应版本的几何和关系。文件键 `formo.topology.v1` 为每份显式图保留最近至多 64 次变更和总计 8,192 条关系，超过时按最旧的完整变更移出。缺失的链路不按坐标补猜。详见[跨入口与历史用例](../tests/test_formo_model_edit_topology.py)。
+
+### 编辑单个实例或整份定义
+
+[三块板的配方](../examples/model/component-topology.json)先用对角线拆开共享面，再只合并中间板。运行 `formo run examples/model/component-topology.json`。最后的 `read_meshes` 返回两份定义，三个摆放依次引用 0、1、0，面数依次为 2、1、2。整批只需撤销一步。
+
+对组件的 `edit_topology` 必须明确选择写范围。顶层的 `expected` 是刚读取的目标句柄，即使使用同一网格，也不能换成另一摆放的句柄。只有几何来源完全在当前批次创建时才可省略。给已有定义新建摆放仍要提供该摆放的句柄，应先提交摆放，再按真实 ID 读取。预览生成的临时 ID 不能用于后续提交。
+
+| `scope` | 修改效果 | 保护条件 |
+|---|---|---|
+| 省略 | 只编辑普通独立组 | 组件报 `shared_geometry`，不能默认扩大修改范围 |
+| `{"kind":"instance"}` | 将选中的顶层组件独立化，保留其 ID、摆放与容器属性，其余实例保持原几何 | 直接写入嵌套路径会报 `read_only`。允许保留其他嵌套使用者 |
+| `{"kind":"definition","expected":3}` | 修改一份共享定义，所有受影响的 ID 都在事件中列出 | 内层 `expected` 是当前应有的实例总数，计入每批 8,192 件额度。数量不符、不可写、嵌套使用或来源冲突时整批拒绝 |
+
+从非首件分离时，`change.fork` 记录该摆放的来源变更。不要手写或解释该值。分离第一件时，其余组件会选出新的定义拥有者，事件也列出这些重新归属的 ID。若旧句柄无法证明归属，`resolve_elements` 返回 `stale`，须重新读取。可追踪的拆面仍报告多候选，重合坐标不构成证明。FM 对同一组件的历史只存一份，重开时核对来源。参见[实例与定义测试](../tests/test_formo_model_component_topology.py)、[方向修复插件](formo-plugin-api.md#基于相邻关系的局部修复)和[5,000 个实例的开销](../benchmarks/results/reuse/sdk-components-1/README.md)。
 
 ### 按页读取边
 
