@@ -186,6 +186,24 @@ $plan | ConvertTo-Json -Depth 8 -Compress | & $cli @flags --output levels.fm
 
 这个输出和[直接配方](../examples/model/lock-layers.json)作用在同一输入文件上的输出逐字节一致。MCP 中需提供当前文档的 `base` 并获得该入口写权限。用同一授权会话的 `formo_model` 执行一次 `undo` 可还原涉及的所有图层。
 
+### 导入和导出标准层资源
+
+用[资源配方](../examples/model/level-bundle.json)创建 `.iglib`，然后让楼层插件把它安装到新的 FORMO 文档。插件收发字节，文件路径由 CLI 指定。变更可与其他建模步骤一起撤销。使用新的输出文件名。
+
+```powershell
+$levels = 'rust/target/wasm32-unknown-unknown/release/formo_levels.wasm'
+$created = & $cli run examples/model/level-bundle.json --output floor.iglib | ConvertFrom-Json
+$package = $created.results[-1]
+@{ action = 'apply'; arguments = @{ data_base64 = $package.data_base64 } } |
+    ConvertTo-Json -Depth 6 -Compress |
+    & $cli run --plugin $levels --command formo.levels.import_bundle --output library.fm
+@{ action = 'query'; arguments = @{ root = $package.root } } |
+    ConvertTo-Json -Depth 6 -Compress |
+    & $cli run --open library.fm --plugin $levels --command formo.levels.export_bundle --output copy.iglib
+```
+
+导入需要 `model_read`、`model_write`、`document_data` 和 `resource_write`，可选 `conflict` 只支持 [三种策略](formo-api.md#插件资源库与资源包)。导出需要 `model_read`、`document_data`。宿主把可访问的库限定在 `formo.levels`，该插件原有的楼层表单独保存。插件不会自动将载荷解释为几何或创建楼层。MCP 和桌面也可按相同命令调用，持续会话写入须提交当前 `base`。
+
 ## 多插件会话
 
 CLI、MCP 和桌面端复用 [formo_plugin_host](../rust/formo_plugin_host/src/lib.rs)。每个模块返回一份清单与命令配方，无法持有活动文档。编辑、检查和撤销重做都由原来的文档执行器处理。下例从已有的 `wall-plugin.fm` 读取墙体 ID，并在同一进程注册建模与检查两个插件。
@@ -211,6 +229,7 @@ $wallId = $objects.results[0].items[0].id
 
 | 命令 | 参数与结果 |
 |---|---|
+| `formo.inspect.bundle` | 传 `data_base64` 检查[资源包](formo-api.md#插件资源库与资源包)及包外依赖，只有 `model_read` 权限 |
 | `formo.inspect.edges` | 传一个对象 `id` 与可选 `offset`、`limit`。[按页读取边](formo-api.md#按页读取边)，含世界坐标、局部顶点编号、弦长、相邻面数和显示标记。仅需 `model_read` |
 | `formo.inspect.solids` | `ids` 依次传 1 至 64 个不同 ID。每项返回边界、孤边、非流形、退化、壳、绕向、面积及可用体积。设置 `include_bounds` 后，每份检查前还返回点边面数量和世界包围盒。允许开放几何 |
 | `formo.inspect.changes` | `since` 为最后处理的版本，`limit` 为可选的页长。通过[统一增量查询](formo-api.md#按版本读取已提交的变更)取得变更事件和续读位置，不访问模型内存、历史栈和文件 |
@@ -243,7 +262,7 @@ $env:FORMO_WASM_PLUGINS = @((Resolve-Path $guest).Path, (Resolve-Path $check).Pa
 - 通过 `formo.inspect.changes` 可以接收工作台用户撤销和重做插件建模批次产生的事件。若中间有未报告事件的其他操作，收到 `resync_required` 后要从当前清单重建引用。
 - `plan` 只接收参数，并返回 `Recipe { unit, steps }` 或结构化错误。宿主决定文档、版本、操作和授权。插件不能通过配方直接发起撤销、重做或写入服务器文件。
 - 所有命令都需 `model_read`。返回编辑步骤还需 `model_write`，新建或改色材质、建层、修改图层状态或改变活动层再需 `resource_write`。用 `assign_layer` 给单个对象分配已有可写层只需建模读写授权。声明只是权限上限。客户端请求、正在使用的宿主和工作台会话均可能进一步收窄权限。
-- [公开文档数据](formo-api.md#随文档保存插件数据)的读写均需声明 `document_data` 和 `model_read`，且 `plugin` 必须等于当前模块 ID。写入另需 `model_write`、`resource_write` 和所在入口的建模授权。模块只产生步骤，读取结果由宿主返回给调用者，不会自动传回 WASM。
+- [公开文档数据](formo-api.md#随文档保存插件数据)与[文档资源库](formo-api.md#插件资源库与资源包)的读写均需声明 `document_data` 和 `model_read`，且 `plugin` 必须等于当前模块 ID。写入另需 `model_write`、`resource_write` 和所在入口的建模授权。模块只产生步骤，读取结果由宿主返回给调用者，不会自动传回 WASM。
 - 每个 `--plugin` 显式指定一个模块。每个进程最多 16 个模块，文件合计最多 32 MiB，序列化清单合计最多 1 MiB。插件 ID 或完整命令名重复时整份注册失败，不能按加载顺序覆盖。宿主不扫描或自动下载模块。宿主读取清单并检查入口和配方，SDK 对参数做类型反序列化。当前宿主不执行完整的通用 JSON Schema 解释，插件清单不能替代内核的尺寸、引用和权限检查。
 
 ### 运行时边界
@@ -264,7 +283,7 @@ ABI v1 使用 UTF-8 JSON，WASM 导出 `memory`、`formo_input_v1` 和 `formo_ca
 | 视口绘制、图纸、世界转屏幕 | 已有 CPU 几何四视图和[多构件投影视图](formo-api.md#多构件预览)。叠加层和标注另见 [386 至 433 行](../views/extension_api.py#L386) | 受限的绘制指令与投影批次。核对相机、单位、图纸比例和后端 |
 | 捕捉、拾取、选择 | 支持按对象 ID、摆放原点、世界包围盒和几何方向查询。实时提供器未接入 | 对照 [434 至 475 行](../views/extension_api.py#L434)，按帧缓存候选、优先级、撤销和失效。删除仍需用户对具体动作确认 |
 | 文件格式、导入导出 | 原生 CLI 可新建 FM，按请求导出 STEP | 对照 [add_file_opener](../views/extension_api.py#L476)。仅传宿主授权的数据流。格式转换先校验再提交，报告缺失字段和损失 |
-| 文档数据、资源类型与资源包 | [插件公开记录](#保存楼层表和楼板)已按模块授权，与摆放一起预览、提交、撤销和重做。已有材质与图层的查询、创建和引用，支持[纯色改色](#更新一批纯色材质)与[批量锁层](#锁定已审核的楼层) | 对照 [119 至 217 行](../views/extension_api.py#L119)。待补资源包、去重和资源冲突策略 |
+| 文档数据、资源类型与资源包 | [插件公开记录](#保存楼层表和楼板)已按模块授权，与摆放一起预览、提交、撤销和重做。已有材质与图层的查询、创建和引用，支持[纯色改色](#更新一批纯色材质)与[批量锁层](#锁定已审核的楼层) | 对照 [119 至 217 行](../views/extension_api.py#L119)。已支持[资源包和冲突策略](#导入和导出标准层资源)。待接入面向业务的提供器与跨模块协作 |
 | 文档变更与关闭 | 写入和撤销重做返回批次事件，插件、CLI、MCP、桌面可按版本读取连续记录。断线可续读，重开、记录淘汰或版本有缺口时需重新同步 | 对照 [147 至 170 行](../views/extension_api.py#L147)。主动推送和关闭回调仍待接入 |
 
 优先扩展共享的命令、资源和事件协议。若后续需要更丰富的跨组件调用，再按实测评估 WIT。当前没有引入第二个插件宿主、外部 CAD 会话或动态原生第三方插件。

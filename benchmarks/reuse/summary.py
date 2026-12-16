@@ -603,6 +603,16 @@ def fill_profiles(folder, dest):
     print("Profile creation from existing wire cycles, holes, atomic extrusion and history verified")
 
 
+BUNDLES_VERSIONS = ("catalog", "checked")
+
+
+def bundles(folder, dest):
+    check_edits(folder / "bundles-1", dest / "bundles.tsv", BUNDLES_VERSIONS,
+                {"inspect": 96, "import": 96, "skip": 96, "export": 96, "abort": 0},
+                ("inspect", "import", "export"), "resources")
+    print("Bundle metadata, dependency closure, installation, skip and transaction rollback verified")
+
+
 DATA_VERSIONS = ("json", "owned", "snapshot")
 
 
@@ -847,6 +857,7 @@ def optimization(folder, dest):
             "edges-borrow": "accepted",
             "edges-names": "accepted_stop",
             "fill-indices": "rejected_stop",
+            "bundles-checked": "accepted_stop",
             "records-owned": "accepted",
             "records-snapshot": "accepted_stop",
             "menu-layer-resources": "accepted",
@@ -1031,6 +1042,7 @@ def optimization(folder, dest):
         ("linework-1", "wire-", LINEWORK_VERSIONS, "live.grid"),
         ("edge-pages-1", "edges-", EDGE_PAGES_VERSIONS, "live.tail"),
         ("fill-1", "fill-", FILL_PROFILES_VERSIONS, "live.many"),
+        ("bundles-1", "bundles-", BUNDLES_VERSIONS, "live.import"),
         ("document-data-1", "records-", DATA_VERSIONS, "live.large"),
     ]:
         if not (path := folder / sub).exists():
@@ -1061,12 +1073,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "contours"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "contours"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, previews, records, clearances, linework, edge_pages, fill_profiles, contours):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, contours):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

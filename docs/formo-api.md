@@ -17,7 +17,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- --licenses
 ```
 
-`formo run` 也接受标准输入。单次 `run` 在自己的空文档或 `--open` 私有副本中可以省略 `apply` 的 `base`。返回结果始终包括 `document_id`、`revision` 和 `ok`。以进程退出码识别执行失败，读取结构化错误定位命令。输出路径错误走标准错误。原生文件导出支持新建的无附件 `.fm`、`.igz`、单实体 `.step`、`.stp` 以及[几何预览 `.png`](#多构件预览)。
+`formo run` 也接受标准输入。单次 `run` 在自己的空文档或 `--open` 私有副本中可以省略 `apply` 的 `base`。返回结果始终包括 `document_id`、`revision` 和 `ok`。以进程退出码识别执行失败，读取结构化错误定位命令。输出路径错误走标准错误。原生文件导出支持新建的无附件 `.fm`、`.igz`、单实体 `.step`、`.stp`、[资源包 `.iglib`](#插件资源库与资源包)以及[几何预览 `.png`](#多构件预览)。
 
 ### 用原生 Rust 打开工作台文件
 
@@ -26,7 +26,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- --licen
 - 原生编码器的规范快照必须能逐字节重建。手工改过快照的排版也会被拒绝。
 - 当前工作台的自动格式 JSON 和显式 JSON 可以有不同的排版、字段顺序和等值的数值写法。读取时验证四段数字版本、标注样式和每个数组的有序内容。逐个核对面环、曲线编号、平滑边、几何坐标、资源引用和插件数据。重复键、无法保留的字段或不符的几何会使整个文件读取失败。另存保留来源版本、布局标记、单位和标注偏好。默认视角、镜头、分屏比例和四个相机槽位也随文件保留，独立窗格样式暂不支持。
 
-可编辑的对象包括顶层[纯线组](#自由边与三维折线)、矩形、长方体、带孔或无孔的水平轮廓和直棱柱、带参数圆柱及共享原型。支持平移、绕 Z 轴整直角旋转、[竖直平面镜像](#镜像摆放)、纯色材质、普通图层、活动层和[插件公开记录](#随文档保存插件数据)。模型内部仍使用米。显示单位不会改变配方单位。
+可编辑的对象包括顶层[纯线组](#自由边与三维折线)、矩形、长方体、带孔或无孔的水平轮廓和直棱柱、带参数圆柱及共享原型。支持平移、绕 Z 轴整直角旋转、[竖直平面镜像](#镜像摆放)、纯色材质、普通图层、活动层、[插件公开记录](#随文档保存插件数据)和[资源库](#插件资源库与资源包)。模型内部仍使用米。显示单位不会改变配方单位。
 
 带散落在根层的自由边、线面混合组、嵌套组、斜角旋转、其他轴旋转、倾斜反射、纹理、已保存场景或归档附件的工程，请用 `--workbench` 绑定已经打开的文档。两种模式互斥。
 
@@ -169,6 +169,8 @@ formo run examples/model/raise-slab.json --open profile.fm --output slab.fm
 | `set_layer_state` | [图层保护](#保护图层和批量复核)。写入需资源写权限，提供 `name` 以及 `visible` 或 `locked`。可在同一批次用 `editable` 检查结果 |
 | `assign_layer` | 提供 `target` 和已有的 `layer` 名称，只给这一次摆放分层。共享原型、其他实例与面上的标记保持原样 |
 | `list`、`get`、`materials`、`layers` | 分页读顶层对象、材质或图层，或按 ID 读单个对象。分页参数 `offset`、`limit` 默认 0、50，每页 1 至 100 行，全批累计请求最多 1024 行 |
+| `put_resources`、`list_resources`、`get_resource` | 以类型、稳定 ID 和可选版本[写入、筛选和读取插件资源](#插件资源库与资源包) |
+| `inspect_resource_bundle`、`import_resource_bundle`、`export_resource_bundle` | 检查和交换[带依赖的 `.iglib` 文件](#插件资源库与资源包)，配方接收与返回字节 |
 | `get_document_data`、`set_document_data` | [随文档保存插件数据](#随文档保存插件数据)，按 `plugin` 名读取或整项替换 `value`。与建模步骤共用预览、权限和历史 |
 | `changes_since` | [按已处理的版本获取后续事件](#按版本读取已提交的变更)。仅在持续会话中使用，分页、失败和过期规则见上文 |
 | `find_objects` | [按条件查找](../examples/model/check-wall.json)。`filter` 至少一个精确条件，`name`、`layer`、`material`、`editable`、`instances_of`、[`origin`](#按世界坐标查找构件)、[`bounds`](#按世界包围盒选择) 中指定的条件须同时满足。共享分页预算，每批扫描上限 65,536 条顶层对象记录。指定 `as` 要求 `offset` 为 0，所有页面中恰好一项匹配。绑定时无匹配返回 `not_found`，匹配多件返回 `ambiguous` 并整批回滚。去掉 `as` 可分页取得候选 ID |
@@ -237,6 +239,31 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 - 名称最多 48 个 ASCII 字节，按点分段，段内可用字母、数字、下划线和连字符。每个文档最多 32 条，每条最多 64 KiB。每批读写累计不超过 1 MiB，包括重复读取。不接受顶层 `null`、超过 16 层的嵌套或绝对值超过 9,007,199,254,740,991 的数字。嵌套值可以为 `null`。接口不提供删除操作。
 - 记录放在 FM 的 `scene.plugin_data` 下，键为 `formo.plugin.v1/<插件名>`。原有其他键不经此接口读写。WASM 只能请求本模块名下的记录。已授权的建模客户端可直接指定任一公开记录，勿存敏感信息。单位、字段版本和内含的对象 ID 都由内容定义，读取后须校验对象是否仍然存在。文档重开后按新会话版本提交。
 - [原生历史与边界测试](../rust/formo_core/tests/document_data.rs)及[工作台与 MCP 对照](../tests/test_formo_model_data.py)覆盖保存重开、写后失败、历史回调异常、权限收回以及大文档中的旧数据。
+
+### 插件资源库与资源包
+
+[标准层示例](../examples/model/level-bundle.json)把青砖、窗框和楼层放进一个文档资源库。后两项共用青砖，导出时包里只包含一份青砖。最后一步返回 `resource_bundle` 和可移植的 `data_base64`。在仓库根目录运行以下命令，第二条只检查文件。要保存含资源库的模型，请把第一条的输出路径换成一个新 `.fm` 文件。
+
+```sh
+cargo run --locked --release --manifest-path rust/Cargo.toml -p formo -- run examples/model/level-bundle.json --output standard.iglib
+cargo run --locked --release --manifest-path rust/Cargo.toml -p formo -- run standard.iglib
+```
+
+| 操作 | 输入和结果 |
+|---|---|
+| `put_resources` | 指定 `plugin` 与 `items`，每项有 `ref`、可选的 `dependencies` 和原始载荷的标准带填充 `data_base64`。整批验证后写入，允许顺序任意。结果分列 `imported`、`skipped` |
+| `inspect_resource_bundle` | 传 `.iglib` 的 `data_base64`。只读，返回 `root`、依赖在前的 `items` 和包外引用 `external`。检查包内容与清单，不判断业务载荷的含义。可检查多插件组合包 |
+| `import_resource_bundle` | 指定 `plugin` 和包的 `data_base64`。与 `put_resources` 共用冲突规则。依赖只可在同一插件的文档库或本次输入中解析。跨插件包只能检查 |
+| `list_resources` | 指定 `plugin`，可按 `type_key` 过滤，按写入顺序用 `offset` 和 `limit` 分页，默认 50 项，最多 100 项。返回总数和每项的引用、依赖、字节数，省略二进制内容 |
+| `get_resource` | 指定 `plugin` 和 `ref`。按稳定键和可选版本读取一份完整资源 |
+| `export_resource_bundle` | 指定 `plugin` 和 `root`。按依赖顺序导出可达项，根在最后。返回输入根引用、条目数与包字节。指定新 `.iglib` 输出时应为最后一步 |
+
+`ref` 与 `root` 均使用 `{"type_key":"formo.levels:level","resource_id":"标准层","version":"1"}`。身份由类型和 ID 组成。版本可省略，指定时精确匹配。依赖可加 `"optional":true` 标记允许缺失的引用。类型的本地名称和版本各限 128 个 UTF-8 字节，资源 ID 限 256 个字节。插件名沿用上面的命名规则。已授权的客户端可直接读写指定插件的公开资源库，WASM 写入则限已授权的本模块。
+
+- 两条写命令的 `conflict` 默认 `error`。已有同一 ID 且显式版本一致时总是跳过。其他冲突可用 `skip` 保留现有项，或用 `replace` 原位替换。无版本的两项不能据此判定内容一致。库中其他资源的版本要求也要保持有效。若全部跳过且无其他写命令，版本、历史、重做栈和事件都不变。
+- 资源与普通文档记录使用不同键。库保存在 `scene.plugin_data` 的 `formo.plugin.v1/<插件名>:resources`，与公开记录共享 32 项上限。每个库占一项，编码后连同元数据限 64 KiB。允许 1 至 128 项资源、512 条依赖。整批的记录读写累计最多 1 MiB。变更和历史事件仅列 `changes.resource_libraries` 的插件名。与几何写入共享一个事务。
+- [可移植格式](resource_bundle.md) v1 的 ZIP 包只接受普通存储和 Deflate。归档与展开总量分别限 128 KiB，清单和每份载荷各限 64 KiB，整批累计展开及打包内容限 1 MiB。核对大小、CRC、局部文件头、重名、重叠、清单和根引用。仅接受从 `resources/0000.bin` 连续编号且由根可达的条目。不解压到磁盘。只检查包时不受写入库的 64 KiB 总长限制。
+- [测试](../tests/test_formo_model_bundles.py)覆盖损坏成员、引用成环、原提供器读取、双宿主保存重开与发布中断。[楼层插件示例](formo-plugin-api.md#导入和导出标准层资源)演示实际授权和命令。
 
 ### 改变全模型的同名材质
 

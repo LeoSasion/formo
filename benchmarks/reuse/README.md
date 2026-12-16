@@ -676,3 +676,9 @@ python -B "$env:LAB/units/outlinecycles_shadow_test.py"
 首版为 `cf875668`（cycle），候选在首版应用[保留的补丁](../results/reuse/fill-1/indices.patch)（indices）。每版使用配套的 release CLI、扩展与 WASM，设置 `FORMO_CLI`、`FORMO_WALL_WASM`、`QT_QPA_PLATFORM=offscreen`、`RAYON_NUM_THREADS=1` 和 `FORMO_AUDIT_RUNS=9`。独占客户端运行 `python -B benchmarks/reuse/lift.py --fill`，将各版输出保存到 `fill-1/<版本>.jsonl`。用 `python -B benchmarks/reuse/summary.py <目录> --only fill_profiles` 复核。
 
 [测试](lift.py)交替反转边方向，再以 38171 打乱顺序。先创建纯线组，另一次事务成面、拉伸 250 mm、量测并检查。主指标 `live.many` 含工作台处理 32 组带双孔轮廓的完整提交。另测单组、32 孔、512 条边和末步对已拉伸组再次成面触发的回滚。每组预热一次再测九次。计时外核对 ID、图层、材质、体积、文档版本、预览、撤销与重做。
+
+## 资源包与文档库
+
+用 [bundles.py](bundles.py) 在一次性文档中导入 95 份不同的窗框轮廓与一个引用它们的标准层。首版 `ca1cdcec`（catalog），优化版 `dd151947`（checked）。按版本构建 release CLI、扩展及三个 WASM 模块，设置 `FORMO_CLI`、`FORMO_WALL_WASM`、`FORMO_INSPECTOR_WASM`、`FORMO_LEVELS_WASM`、`QT_QPA_PLATFORM=offscreen`、`RAYON_NUM_THREADS=1` 和 `FORMO_AUDIT_RUNS=9`。每版独占客户端，运行 `python -B benchmarks/reuse/bundles.py`，保存标准输出到 `bundles-1/<版本>.jsonl`。运行 `python -B benchmarks/reuse/summary.py <目录> --only bundles` 复查。
+
+主指标 `live.import` 包含空库首次安装的工作台完整调用。另测只检查、同版本全部跳过、末步找不到根资源的几何与资源回滚、按依赖导出。每组预热一次再测九次。计时外检查元数据、原始字节、版本冲突、回滚和撤销重做。固定输入包与原始载荷，只取最快有效整次。

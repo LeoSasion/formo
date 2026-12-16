@@ -321,3 +321,58 @@ def test_bundle_rollback_restores_prior_library_and_model_after_publication(docu
     assert doc.scene.plugin_data == records and all(doc.scene.plugin_data[k] is v for k, v in records.items())
     assert (doc.history.undo_stack, doc.history.redo_stack) == stacks
     assert not failure["events"] and not failure["results"]
+
+def test_random_shared_dependencies_export_only_the_reachable_set_once(document):
+    import random
+
+    start = document.revision
+    for seed in range(32):
+        rng = random.Random(8017 + seed)
+        refs = [dict(ROOT, resource_id=f"层-{i}", version=str(i)) for i in range(35)]
+        indexes = [rng.sample(range(i), min(i, rng.randrange(1, 5))) for i in range(len(refs))]
+        items = [item(ref, rng.randbytes(rng.randrange(1, 64)), *(refs[j] for j in deps))
+                 for ref, deps in zip(refs, indexes, strict=True)]
+        order = []
+        seen = set()
+
+        def visit(i):
+            if i in seen:
+                return
+            for j in indexes[i]:
+                visit(j)
+            seen.add(i)
+            order.append(i)
+
+        visit(32)
+        values = items[:]
+        rng.shuffle(values)
+        export = dict(EXPORT, root=refs[32])
+        steps = [store(*values), export]
+        answer = apply(document, steps, action="preview", access=False)
+        assert answer["ok"], (seed, answer.get("error"))
+        encoded = answer["results"][1]["data_base64"]
+        check, = query(document, inspect(encoded))
+        assert [x["ref"] for x in check["items"]] == [refs[i] for i in order]
+        assert not check["external"]
+        again = apply(document, [install(encoded), export], action="preview", access=False)
+        assert again["results"][1] == answer["results"][1]
+        with zipfile.ZipFile(BytesIO(un64(encoded))) as z:
+            for pos, i in enumerate(order):
+                assert z.read(f"resources/{pos:04d}.bin") == un64(items[i]["data_base64"])
+    assert document.revision == start and not document.scene.plugin_data
+
+
+def test_bundle_depth_and_shared_dependencies_at_limits(document):
+    refs = [dict(ROOT, resource_id=str(i), version=str(i)) for i in range(129)]
+    rows = [item(ref, bytes([i]), *refs[max(i-1, 0):i]) for i, ref in enumerate(refs)]
+    source = [store(*rows[:128]), dict(EXPORT, root=refs[127])]
+    out = apply(document, source)
+    assert out["ok"] and out["results"][1]["entries"] == 128
+    version = document.revision
+    check, = query(document, inspect(out["results"][1]["data_base64"]))
+    assert [x["ref"] for x in check["items"]] == refs[:128]
+    assert apply(document, [store(rows[-1])])["error"]["code"] == "limit"
+    assert apply(document, [store(*rows)])["error"]["code"] == "limit"
+    assert document.revision == version
+    assert apply(document, [], action="undo")["ok"]
+    assert not document.scene.plugin_data

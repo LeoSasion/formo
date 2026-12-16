@@ -3,6 +3,9 @@
 The FORMO · 方墨 core remains domain-neutral: it does not need to know what a
 wall, profile, material, family or preset means.
 
+For new plugins use the [Rust resource commands](formo-api.md#插件资源库与资源包).
+The provider methods below document the existing Python host during migration.
+
 ## This block adds
 
 - lightweight resource metadata separated from heavy payloads;
@@ -35,12 +38,12 @@ import_resource(payload)
 
 `core.resource_bundle` adds the experimental `.iglib` container for exporting
 one resource with its dependencies and importing it elsewhere. See
-`docs/resource_bundle.md`.
+the [portable format](resource_bundle.md).
 
 ## Production-oriented API consumer
 
 The first production-oriented consumer driving these requirements is
-[OpenTrace BIM](docs/opentrace_bim_consumer.md), an actively developed
+[OpenTrace BIM](opentrace_bim_consumer.md), an actively developed
 parametric architecture/BIM toolkit for FORMO · 方墨. Its real resource cases
 include construction assemblies, complete element presets, reusable complex
 profiles, structural catalogues and portable office libraries.
