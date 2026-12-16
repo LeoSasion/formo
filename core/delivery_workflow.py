@@ -78,7 +78,7 @@ def valid_value(typ, value):
                              value >= 0 if typ in ("IfcAreaMeasure", "IfcRatioMeasure") else True)
 
 
-def project_issues(scene, objects):
+def project_issues(scene, objects, *, _space_ids=None):
     """Required inputs and referential integrity; no implicit defaults."""
     from core.turkiye_delivery import metadata
     p = scene.ifc_project
@@ -199,7 +199,7 @@ def project_issues(scene, objects):
                 continue
             if not valid_value(typ, value):
                 add(f"{kind}.{field}", "Required spatial value or documented conditional exception")
-    spaces = {object_key(scene, o): o for o in objects if o["class"] == "IfcSpace"}
+    spaces = {object_key(scene, o, _space_ids): o for o in objects if o["class"] == "IfcSpace"}
     room_numbers = set()
     for obj in objects:
         data = metadata(obj)
@@ -224,9 +224,19 @@ def project_issues(scene, objects):
     return errors
 
 
-def object_key(scene, obj):
+def object_key(scene, obj, cache=None):
     from core.ifc_identity import object_identity, stable_guid
-    return stable_guid(scene.ifc_namespace, "element", *object_identity(obj))
+    namespace = scene.ifc_namespace
+    parts = object_identity(obj)
+    # The report and label reads can see different tags or a new namespace.
+    # Share only immutable text keys within this snapshot. Structured legacy
+    # tokens keep their JSON semantics (including integer vs boolean).
+    if cache is None or not all(type(p) is str or p is None for p in parts):
+        return stable_guid(namespace, "element", *parts)
+    key = (namespace, *parts)
+    if key not in cache:
+        cache[key] = stable_guid(namespace, "element", *parts)
+    return cache[key]
 
 
 def bounds(obj):
@@ -478,10 +488,10 @@ def evaluate(scene, base_report, *, file_size=None, pdfs=None, schema_evidence=N
 
 
 def evaluate_objects(scene, base_report, objects, *, file_size=None, pdfs=None, schema_evidence=None,
-                     _snapshot=False):
+                     _snapshot=False, _space_ids=None):
     """Evaluate a complete collection from this model, never a UI selection."""
     from core.turkiye_delivery import metadata
-    issues = base_report["issues"] + project_issues(scene, objects)
+    issues = base_report["issues"] + project_issues(scene, objects, _space_ids=_space_ids)
     geometry = (geometry_checks(scene, objects, _snapshot=True) if _snapshot
                 else geometry_checks(scene, objects))
     p = scene.ifc_project

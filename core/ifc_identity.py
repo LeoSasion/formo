@@ -12,7 +12,7 @@ import hashlib
 import json
 import uuid
 
-_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$"
+from core._native import native
 
 
 def new_identity() -> str:
@@ -20,14 +20,27 @@ def new_identity() -> str:
 
 
 def compressed_guid(value: uuid.UUID) -> str:
-    n = value.int
-    return "".join(_CHARS[(n >> (6 * i)) & 63] for i in range(21, -1, -1))
+    return native.ifc_compressed_guid(value.bytes)
+
+
+def _key(parts) -> str:
+    # JSON prevents ambiguous concatenation ("a/b", "c" vs "a", "b/c").
+    return json.dumps(parts, ensure_ascii=True, separators=(",", ":"))
 
 
 def stable_guid(namespace: str, *parts) -> str:
-    # JSON prevents ambiguous concatenation ("a/b", "c" vs "a", "b/c").
-    key = json.dumps(parts, ensure_ascii=True, separators=(",", ":"))
-    return compressed_guid(uuid.uuid5(uuid.UUID(namespace), key))
+    key = _key(parts)
+    return native.ifc_stable_guid(uuid.UUID(namespace).bytes, key)
+
+
+def document_guids(namespace: str):
+    """Parse a document's namespace once for a complete IFC write."""
+    raw = uuid.UUID(namespace).bytes
+
+    def guid(*parts):
+        return native.ifc_stable_guid(raw, _key(parts))
+
+    return guid
 
 
 def document_identity(value, path) -> str:

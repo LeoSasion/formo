@@ -228,6 +228,8 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(shell::skin_moments, m)?)?;
     m.add_function(wrap_pyfunction!(shell::shell_totals, m)?)?;
     m.add_function(wrap_pyfunction!(ifc::ifc_body, m)?)?;
+    m.add_function(wrap_pyfunction!(ifc::ifc_compressed_guid, m)?)?;
+    m.add_function(wrap_pyfunction!(ifc::ifc_stable_guid, m)?)?;
     m.add_function(wrap_pyfunction!(solid_edges::solid_edge_sources, m)?)?;
     m.add_function(wrap_pyfunction!(sweep::sweep_wall_indices, m)?)?;
     m.add_function(wrap_pyfunction!(outline::offset_contacts, m)?)?;

@@ -4,6 +4,7 @@
 
 mod contours;
 mod earcut;
+pub mod ifc_ids;
 mod index_order;
 mod jsondoc;
 mod planar;

@@ -88,6 +88,9 @@ def notice(cargo, name, checksum, directory):
         spdx = pkg["license"]
         names = {p.removeprefix(prefix) for p in archive.getnames()}
         labels = [p for p in ("COPYRIGHT", "COPYING", "LICENSE-UNICODE") if p in names]
+        # sha1_smol's BSD notice names the copyright holders in this file.
+        if pkg["name"] == "sha1_smol":
+            labels.append("AUTHORS")
         primary = next((f for f in ("LICENSE-MIT", "license-mit", "LICENSE-MIT0", "LICENSE", "LICENSE.txt") if f in names), None)
         if primary:
             return spdx, pkg.get("repository", ""), "\n\n".join(

@@ -6,6 +6,20 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use std::{collections::HashMap, fmt::Write};
 
+fn parse_uuid(raw: &[u8]) -> PyResult<uuid::Uuid> {
+    uuid::Uuid::from_slice(raw).map_err(|_| PyValueError::new_err("bytes is not a 16-char string"))
+}
+
+#[pyfunction]
+pub fn ifc_compressed_guid(raw: &[u8]) -> PyResult<String> {
+    Ok(crate::ifc_ids::compressed(parse_uuid(raw)?))
+}
+
+#[pyfunction]
+pub fn ifc_stable_guid(namespace: &[u8], key: &str) -> PyResult<String> {
+    Ok(crate::ifc_ids::stable(parse_uuid(namespace)?, key))
+}
+
 type Shapes = Vec<Vec<Vec<[f32; 3]>>>;
 
 struct Rows {

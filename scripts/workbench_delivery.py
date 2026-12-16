@@ -142,6 +142,7 @@ def snapshot(doc):
     project = {key: value for key, value in scene.ifc_project.items() if key != "validator"}
     spec = specification()
     source = None
+    space_ids = None
     stamp = _report_source(scene)
     if stamp is not None:
         from core import delivery_workflow, turkiye_delivery
@@ -149,7 +150,9 @@ def snapshot(doc):
         ordinary = delivery_workflow._plain_spaces(objects) and _plain_tags(scene, objects)
         fields = turkiye_delivery.field_report(scene.ifc_project, objects)
         if ordinary and stamp == _report_source(scene):
-            report = delivery_workflow.evaluate_objects(scene, fields, objects, _snapshot=True)
+            space_ids = {}
+            report = delivery_workflow.evaluate_objects(scene, fields, objects, _snapshot=True,
+                                                        _space_ids=space_ids)
             source = stamp
         else:
             report = evaluate(scene, fields)
@@ -157,6 +160,11 @@ def snapshot(doc):
         report = check_scene(scene)
         if project.get("delivery_version") != 2:
             report = evaluate(scene, report)
+    def label_id(item):
+        if space_ids is not None and item["class"] == "IfcSpace":
+            return object_key(scene, item, space_ids)
+        return object_key(scene, item)
+
     return {
         "revision": doc.revision, "project": project, "report": report, "today": date.today().isoformat(),
         "forms": spec["forms"], "spatial": spec["spatial"], "quality": spec["quality"],
@@ -164,7 +172,8 @@ def snapshot(doc):
         "file_kinds": spec["file_kinds"], "file_types": spec["file_types"],
         "disciplines": list(rules()["disciplines"]), "nonce": uuid4().hex,
         "objects": [
-            {"id": object_key(scene, item), "name": item["name"] or item["class"], "class": item["class"],
+            {"id": label_id(item), "name": item["name"] or item["class"],
+             "class": item["class"],
              "spec": rules()["classes"].get(item["class"]), "data": metadata(item)}
             for item in _labels(scene, source)
         ],

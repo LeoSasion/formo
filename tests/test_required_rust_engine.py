@@ -58,6 +58,7 @@ def test_modeling_notices_are_in_the_python_and_native_hosts():
     expected = notice + "\n" + (root / "LICENSE").read_text(encoding="utf8")
     assert _native.require().OPEN_SOURCE_NOTICES.replace("\r\n", "\n") == expected
     for line in ("sculta-core-0.4.8-dev", "meshbrep-0.4.0", "Mapbox Earcut", "ISC License",
+                 "sha1_smol-1.0.1", "BSD 3-Clause License", "Koka El Kiwi",
                  "Copyright (c) The NeoSCAD contributors", "GNU GENERAL PUBLIC LICENSE"):
         assert line in expected
     cli = os.environ.get("FORMO_CLI")

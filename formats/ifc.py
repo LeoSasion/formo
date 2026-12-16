@@ -18,12 +18,12 @@ from __future__ import annotations
 
 import datetime
 import math
+import re
 import uuid
 from pathlib import Path
 
 from core.bim import IFC_CLASSES, class_quantities, collect_objects, object_faces
-from core.ifc_identity import compressed_guid, object_identity, stable_guid
-from core.ifc_identity import _CHARS as _GUID_CHARS
+from core.ifc_identity import compressed_guid, document_guids, object_identity
 from core.sun import north_vector_xy, scene_north_deg
 from core.version import __version__
 
@@ -81,8 +81,7 @@ def _f(v: float) -> str:
 def _is_guid(value) -> bool:
     """A well-formed compressed GlobalId: 22 characters of the IFC
     alphabet, the first one 0-3 (128 bits)."""
-    return (isinstance(value, str) and len(value) == 22
-            and value[0] in "0123" and all(c in _GUID_CHARS for c in value))
+    return isinstance(value, str) and re.fullmatch(r"[0-3][a-zA-Z0-9_$]{21}", value) is not None
 
 
 #: IfcRoot subtypes written by name (elements, their types and the
@@ -253,12 +252,9 @@ def save_ifc(scene, path, project_name: str = "FORMO · 方墨 project", *,
         if issues:
             raise ValueError(str(issues))
 
-    def guid(*parts):
-        return stable_guid(scene.ifc_namespace, *parts)
-
-    # Reject identity collisions rather than publish an ambiguous IFC file.
-    identities = [object_identity(obj) for obj in objects]
-    element_guids = [guid("element", *key) for key in identities]
+    # Reject identity collisions before publishing a file.
+    guid = document_guids(scene.ifc_namespace)
+    element_guids = [guid("element", *object_identity(obj)) for obj in objects]
     if len(set(element_guids)) != len(element_guids):
         raise ValueError("Duplicate BIM object identity; copy or retag the objects")
 

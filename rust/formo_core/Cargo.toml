@@ -23,7 +23,7 @@ base64 = "0.22"
 zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v4", "v5"] }
 pythonize = { version = "0.29", optional = true }
 numpy = { version = "0.29", optional = true }
 pyo3 = { version = "0.29", features = ["extension-module", "abi3-py310"], optional = true }
