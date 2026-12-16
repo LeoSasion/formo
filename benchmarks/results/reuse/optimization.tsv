@@ -2247,6 +2247,8 @@ discovery-owned	discovery-registry	plugins.compact.plugin	0	112800	160500	-42.28
 discovery-owned	discovery-registry	plugins.compact.step	0	77300	92200	-19.276	24203264	24764416	rejected_stop	-
 discovery-owned	discovery-registry	plugins.compact.tree	0	120800	145600	-20.530	24203264	24764416	rejected_stop	-
 discovery-owned	discovery-registry	plugins.full.list	0	2555700	2476200	3.111	24203264	24764416	rejected_stop	-
+tool-full	tool-events	tool.complete	1	60045500	46566400	22.448			accepted	22.448
+tool-events	tool-sparse	tool.complete	1	46566400	43333200	6.943			accepted_stop	6.943
 transfer-json	transfer-postcard	inspect.1024	0	9440600	3354000	64.473			accepted	-
 transfer-json	transfer-postcard	inspect.128	0	1552000	778400	49.845			accepted	-
 transfer-json	transfer-postcard	inspect.16	0	602700	507500	15.796			accepted	-

@@ -2,7 +2,7 @@
 
 [建模接口](formo-api.md) · [SDK](../rust/formo_plugin_api/src/lib.rs) · [WASM 示例](../rust/plugins/wall/src/lib.rs) · [宿主](../rust/formo_plugin_host/src/lib.rs) · [旧插件能力清单](plugins.md)
 
-正式插件开发语言为 Rust。当前可交付的扩展是按入口注册的命令。第三方 Rust 代码编译为 WASM，可按授权读取真实模型，运行自己的算法，返回分析结果或交给宿主提交一批建模步骤。旧插件继续随已有宿主运行，迁移按实际功能验收，不承诺 Python API、类继承、monkey patch 或动态替换兼容。前端交互与视觉实现由工作台设计线程负责。
+正式插件开发语言为 Rust。当前可交付的扩展包括按入口注册的命令与原生桌面的有状态建模工具。第三方 Rust 代码编译为 WASM，可按授权读取真实模型，运行自己的算法，返回分析结果或交给宿主提交一批建模步骤。旧插件继续随已有宿主运行，迁移按实际功能验收，不承诺 Python API、类继承、monkey patch 或动态替换兼容。前端交互与视觉实现由工作台设计线程负责。
 
 ## 公开 SDK 的验收顺序
 
@@ -43,12 +43,36 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 * `formo.solid.fill` 处理已有独立 XY 线框。先检查局部平面和顶点度数，再由 `formo_core` 做精确成面校验。在桌面配方窗口可输入 `{"plugin":"formo.solid.fill","action":"preview","arguments":{"ids":["替换为线框组ID"]}}`。只读授权可预览，提交需要建模授权。多线框中有一条自交时，整个事务失败。成功时一次撤销全部修复。
 * [实测](../benchmarks/results/reuse/sdk-transfer-3/README.md)与[跨入口回归](../tests/test_formo_rust_sdk.py)覆盖桌面会话、CLI、独立及绑定 MCP、文件重开和高分段曲面。未加载插件时仍可用常规命令读取原有形体。
 
+## 交互式墙体工具
+
+按下节编译，在启动原生桌面工作台的环境中把 `formo_wall_tool.wasm` 的绝对路径加入 `FORMO_WASM_PLUGINS`。要提交时设置 `FORMO_WASM_ALLOW_MODELING=1`。在“建模配方”窗口运行以下数据，配置只从本机读取。
+
+```json
+{"tool":"formo.tools.wall","options":{"height_mm":3000,"thickness_mm":200,"name":"绘制墙体"}}
+```
+
+1. 点击起点，移动鼠标预览。X、Y 键锁定方向，再按一次解锁。单击起点手柄重新选点。插件也可提供吸附候选，本例在起点的 X、Y 正向各提供一个相距 1 米的点。
+2. 按当前方向输入 `3750`、`375cm` 或 `3.75m`。默认单位为毫米。厚度手柄接受单独的尺寸。按 Enter 或点击有效终点确认，Esc 取消。示例以有向基线左侧为墙体方向，墙底水平，沿 Z 正向拉伸。
+3. 用 CLI 或 MCP 的 `formo.tools.wall` 直接传参数，跳过采集过程。对照[相同尺寸的配方](../examples/model/tool-wall.json)，把下面的命令放在仓库根目录执行。MCP 的提交还需要当前版本和入口授权。
+
+```sh
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/tool-wall.json --plugin rust/target/wasm32-unknown-unknown/release/formo_wall_tool.wasm --command formo.tools.wall
+```
+
+### 实现自己的工具
+
+* [墙体样例](../rust/plugins/wall_tool/src/lib.rs)同时实现 `Command` 与 [Tool](../rust/formo_plugin_api/src/tool.rs)。用 `export_plugin!("formo.tools", recipes = [], extensions = [], tools = [DrawWall]);` 注册。命令的输入参数与交互启动配置分别发布在 `inputSchema` 和 `_meta["formo/tool"].options`，紧凑发现只标明工具可用。命令可按声明开放给工作台、CLI 和 MCP。交互事件来自原生桌面。
+* `activate` 和 `event` 使用 `ToolContext`、自己的可序列化状态与事件。通过 `Update::Continue` 返回新状态和临时叠加。每帧最多 2048 条线段、64 个手柄、256 个自定义吸附点和 512 字节提示。坐标为米，屏幕位置是相对当前视口的逻辑像素。当前桌面将文本、按键和指针交给插件，其他宿主也能发送已解析的 `Length`。
+* `Pointer.hit` 表示指针下的实际命中，`Pointer.point` 是推断点，含来源、法向、可用的边和世界坐标。二者可分别为空。指针还带视线和命中的手柄。可解析的组按当前编辑上下文的稳定 ID 组成 `Target`。面或边的临时选择键不作持久组引用。要取得准确局部坐标和摆放矩阵可使用[网格查询](formo-api.md#读取原始网格)。
+* [宿主](../rust/formo_plugin_host/src/tool.rs)只在确认或主键点击时接受 `Update::Commit(arguments)`。宿主用同一模块声明的命令重新规划并检查权限、文档版本和路径。移动、取消和退出都无写权限。状态随会话或注册表失效，桌面模块列表在启动时配置，尚不能热卸载。
+* [事件回放](../rust/formo_plugin_host/tests/tool_replay.rs)、[桌面适配](../rust/formo_workbench/src/plugin_tools.rs)和[跨入口验收](../tests/test_formo_rust_tools.py)覆盖无窗口 egui 事件、真实 WASM、工作台 HTTP 模型、CLI、MCP 与文件重开。[计时](../benchmarks/results/reuse/sdk-tool-1/README.md)只覆盖插件宿主和命令规划。物理显卡、视觉样式、独立的全局拾取和捕捉服务仍需后续联调。
+
 ## 编译和执行示例
 
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo build --locked --manifest-path rust/Cargo.toml --release -p formo
-cargo build --locked --manifest-path rust/Cargo.toml --release -p formo_wall -p formo_inspector -p formo_levels -p formo_solids --target wasm32-unknown-unknown
+cargo build --locked --manifest-path rust/Cargo.toml --release -p formo_wall -p formo_inspector -p formo_levels -p formo_solids -p formo_wall_tool --target wasm32-unknown-unknown
 ```
 
 以下示例假定使用 Cargo 默认的 `rust/target` 目录。自定义构建目录时相应调整路径。Windows 下可在 PowerShell 执行。
@@ -398,7 +422,7 @@ $env:FORMO_WASM_PLUGINS = @((Resolve-Path $guest).Path, (Resolve-Path $check).Pa
 
 ### 运行时边界
 
-ABI v1 使用 UTF-8 JSON 与可选的原始网格数据块。WASM 导出 `memory`、`formo_input_v1` 和 `formo_call_v1`。输入函数按字节数提供写入位置。调用结果的高 32 位是地址，低 32 位是字节数。普通命令使用 `Describe` 和 `Plan`。有回调的命令还使用 `Start` 和 `Resume`，通过 `Read` 请求查询，以 `Finish` 提交结果及配方。每步都可返回 `Error` 终止。没有文档指针、内部 Rust 内存布局或动态库 ABI 暴露给第三方。
+ABI v1 使用 UTF-8 JSON 与可选的原始网格数据块。WASM 导出 `memory`、`formo_input_v1` 和 `formo_call_v1`。输入函数按字节数提供写入位置。调用结果的高 32 位是地址，低 32 位是字节数。普通命令使用 `Describe` 和 `Plan`。自定义工具通过 `Tool` 传递激活设置、事件、临时反馈与命令参数。有回调的命令还使用 `Start` 和 `Resume`，通过 `Read` 请求查询，以 `Finish` 提交结果及配方。每步都可返回 `Error` 终止。没有文档指针、内部 Rust 内存布局或动态库 ABI 暴露给第三方。
 
 [wasmi 宿主](../rust/formo_plugin_host/src/lib.rs)拒绝导入，单次调用新建实例。模块不超过 8 MiB，输入及输出各不超过 1 MiB，含二进制部分。每次调用最多 16 MiB 线性内存、1 个表、16,384 个表元素。普通命令和扩展起始调用各限 2000 万燃料。扩展后续最多四次只读回调共用 8000 万燃料，每次基本上限 2000 万。每个去重后的网格点允许提前使用 8192 燃料，单次最高 6000 万且不得超过余量。插件状态和入参不能提高额度。燃料约束插件解释执行，宿主自身的建模成本另由命令预算约束。命令失败、越权、运行时错误或不合法的响应不能提交已生成的部分步骤。
 
@@ -408,11 +432,11 @@ ABI v1 使用 UTF-8 JSON 与可选的原始网格数据块。WASM 导出 `memory
 
 | 能力与原入口 | Rust 现状 | 下一步与验收重点 |
 |---|---|---|
-| 工具、`setup`、命令和脚本 | 桌面、CLI 和 MCP 共用多插件注册、类型化配方、预览和原子提交 | 加入工具状态和取消事件。相同参数在工作台和无界面运行产生相同对象及历史 |
+| 工具、`setup`、命令和脚本 | 桌面、CLI 和 MCP 共用多插件注册、类型化配方、预览和原子提交。已接入[工具状态与取消](#交互式墙体工具) | 补工具暂停与恢复、撤权通知以及热卸载。继续对照原有操作和历史 |
 | 菜单、工具栏、面板、上下文菜单、对象树 | 尚未接入。原入口见 [218 至 385 行](../views/extension_api.py#L218) | 声明命令、可见条件和面板字段。宿主管理布局、快捷键冲突和可访问性 |
 | 工作空间和多文档 | 原生一进程一文档，桥按已启用文档隔离 | 对照 [enter_workspace](../views/extension_api.py#L503) 和关闭事件。切换后旧回调不能写入新文档 |
 | 视口绘制、图纸、世界转屏幕 | 已有 CPU 几何四视图和[多构件投影视图](formo-api.md#多构件预览)。叠加层和标注另见 [386 至 433 行](../views/extension_api.py#L386) | 受限的绘制指令与投影批次。核对相机、单位、图纸比例和后端 |
-| 捕捉、拾取、选择 | 支持按对象 ID、摆放原点、世界包围盒和几何方向查询。[嵌套组](formo-api.md#量测和移动整栋)可按完整包围盒选取整组，也能[按路径检查叶件](formo-api.md#按路径检查楼层和子件)。可批量发送世界射线拾取面，或按世界坐标捕捉原始端点、中点和线段。实时提供器未接入 | 对照 [434 至 475 行](../views/extension_api.py#L434)，按帧缓存候选、优先级、撤销和失效。删除仍需用户对具体动作确认 |
+| 捕捉、拾取、选择 | 支持按对象 ID、摆放原点、世界包围盒和几何方向查询。[嵌套组](formo-api.md#量测和移动整栋)可按完整包围盒选取整组，也能[按路径检查叶件](formo-api.md#按路径检查楼层和子件)。可批量发送世界射线拾取面，或按世界坐标捕捉原始端点、中点和线段。活动工具能给出临时手柄和吸附候选，独立全局提供器待接入 | 对照 [434 至 475 行](../views/extension_api.py#L434)，按帧缓存候选、优先级、撤销和失效。删除仍需用户对具体动作确认 |
 | 文件格式、导入导出 | 原生 CLI 可新建 FM，按请求导出 STEP | 对照 [add_file_opener](../views/extension_api.py#L476)。仅传宿主授权的数据流。格式转换先校验再提交，报告缺失字段和损失 |
 | 文档数据、资源类型与资源包 | [插件公开记录](#保存楼层表和楼板)已按模块授权，与摆放一起预览、提交、撤销和重做。已有材质与图层的查询、创建和引用，支持[纯色改色](#更新一批纯色材质)与[批量锁层](#锁定已审核的楼层) | 对照 [119 至 217 行](../views/extension_api.py#L119)。已支持[资源包和冲突策略](#导入和导出标准层资源)。待接入面向业务的提供器与跨模块协作 |
 | 文档变更与关闭 | 写入和撤销重做返回批次事件，插件、CLI、MCP、桌面可按版本读取连续记录。断线可续读，重开、记录淘汰或版本有缺口时需重新同步 | 对照 [147 至 170 行](../views/extension_api.py#L147)。主动推送和关闭回调仍待接入 |

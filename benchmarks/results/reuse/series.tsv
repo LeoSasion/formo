@@ -4748,6 +4748,9 @@ sdk-loader-1/plain	plain	schema.wall	1	9	7	31622600	22986752	43380736	-
 sdk-loader-1/recipe	recipe	mcp.first	1	9	3	31555100	22835200	42676224	-
 sdk-loader-1/recipe	recipe	mcp.warm	1	9	5	680300	22925312	42676224	-
 sdk-loader-1/recipe	recipe	schema.wall	1	9	7	31591300	22933504	42676224	-
+sdk-tool-1/events	events	tool.complete	1	9	9	46566400			-
+sdk-tool-1/full	full	tool.complete	1	9	5	60045500			-
+sdk-tool-1/sparse	sparse	tool.complete	1	9	9	43333200			-
 sdk-transfer-3/hashed	hashed	unknown.16	1	9	8	466800			-
 sdk-transfer-3/hashed	hashed	inspect.16	1	9	5	513900			-
 sdk-transfer-3/hashed	hashed	unknown.64	1	9	8	495100			-
