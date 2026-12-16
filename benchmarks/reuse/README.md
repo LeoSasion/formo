@@ -480,3 +480,19 @@ python -B benchmarks/reuse/bounds.py > "$out/bounds-1/$label.jsonl"
 # 备齐三版后
 python -B benchmarks/reuse/summary.py $out --only index bounds optimization
 ```
+
+## 镜像摆放
+
+[镜像脚本](mirror.py)复用[批量编辑](bulk_edits.py)的 5,001 个同网格摆放、版本、权限、回滚与历史校验。两版均围绕 X = 1 米镜像。前 128 件逐项和显式批量核对同一有序变更、原型与矩阵。再测一层、全部摆放、混合改层和材质以及数量冲突。两个 MCP 入口额外用真实 WASM 镜像 500 和 5,000 件。计时包括从请求到收到完整事件和结果。计时外核对修改结果并撤销，另有[逐件核对文件和矩阵的测试](../../tests/test_formo_model_mirror.py)。
+
+依照[多插件会话](#多插件会话)重建 `d828b026`（`whole`）和 `c61242ba`（`transforms`）。配置同版 CLI、WASM、工作台和 release 扩展。单次[试运行](../results/reuse/mirror-1/excluded/preflight.jsonl)不计。主指标为 `live.all` 一次提交 5,000 个摆放。
+
+```powershell
+New-Item -ItemType Directory -Force -Path "$out/mirror-1" | Out-Null
+$env:FORMO_AUDIT_RUNS = '9'
+$env:RAYON_NUM_THREADS = '1'
+$label = 'transforms'
+python -B benchmarks/reuse/mirror.py > "$out/mirror-1/$label.jsonl"
+# 备齐两版后
+python -B benchmarks/reuse/summary.py $out --only index mirrors optimization
+```

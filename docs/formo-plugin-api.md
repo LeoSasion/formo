@@ -97,6 +97,17 @@ $argsMove.max_mm = @(101000, 1000, 7400)
     & $cli run --open columns-grid.fm --plugin $guest --command formo.example.shift_instances
 ```
 
+### 镜像一组摆放
+
+`formo.example.mirror_instances` 使用 [`edit_objects` 的 `targets`](formo-api.md#编辑一组构件) 和 `axis`，`at_mm` 可选。与移动命令相同，预览可只读，提交需要模型写权限。下面直接从[镜像配方](../examples/model/mirror-columns.json)取得范围和预期数量。使用上面的 `$guest` 与 `columns-grid.fm`。
+
+```powershell
+$batch = Get-Content -Raw -Encoding utf8 examples/model/mirror-columns.json | ConvertFrom-Json
+$reflect = @{targets=$batch.steps[0].targets; axis='x'; at_mm=1000}
+@{action='apply'; arguments=$reflect} | ConvertTo-Json -Depth 12 -Compress |
+    & $cli run --open columns-grid.fm --output columns-reflected-guest.fm --plugin $guest --command formo.example.mirror_instances
+```
+
 ### 一次拉伸多个轮廓
 
 `formo.example.extrude_profiles` 需要 `model_read` 与 `model_write`，输入 1 至 64 个互不相同的稳定 ID 和统一的毫米高度。插件为每个目标依次提交 `extrude`、`measure` 和 `inspect`。宿主统一校验[轮廓、分段预算和事务](formo-api.md#接着编辑已有轮廓)，任何一步失败都不写入。示例沿用前面的 `$cli`、`$guest` 与全新的输出路径。

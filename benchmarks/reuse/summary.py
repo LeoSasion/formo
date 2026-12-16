@@ -434,6 +434,19 @@ def bounds(folder, dest):
     print("Closed bounds with rotated prototypes, paged floors and edit overlays verified")
 
 
+MIRRORS_VERSIONS = ("whole", "transforms")
+
+
+def mirrors(folder, dest):
+    check_edits(folder / "mirror-1", dest / "mirrors.tsv", MIRRORS_VERSIONS,
+                {"single": 128, "explicit": 128, "floor": 500, "all": 5000, "mixed": 500, "abort": 0},
+                ("floor", "all"), "count")
+    for version in MIRRORS_VERSIONS:
+        entries = read(folder / "mirror-1" / f"{version}.jsonl")
+        assert entries["stdio.single"]["values"] == entries["stdio.explicit"]["values"]
+    print("Mirrored placement history, metadata, permissions, rollback and readback verified")
+
+
 DATA_VERSIONS = ("json", "owned", "snapshot")
 
 
@@ -608,6 +621,7 @@ def optimization(folder, dest):
             "edits-rows": "accepted_stop",
             "bounds-pose": "accepted",
             "bounds-tags": "accepted_stop",
+            "mirror-transforms": "accepted_stop",
             "records-owned": "accepted",
             "records-snapshot": "accepted_stop",
             "menu-layer-resources": "accepted",
@@ -776,6 +790,7 @@ def optimization(folder, dest):
         ("origins-1", "origin-", ORIGIN_VERSIONS, "live.shift"),
         ("edits-1", "edits-", EDIT_VERSIONS, "live.all"),
         ("bounds-1", "bounds-", BOUNDS_VERSIONS, "live.shift"),
+        ("mirror-1", "mirror-", MIRRORS_VERSIONS, "live.all"),
         ("document-data-1", "records-", DATA_VERSIONS, "live.large"),
     ]:
         if not (path := folder / sub).exists():
@@ -803,12 +818,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "records"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "records"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, records):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, records):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

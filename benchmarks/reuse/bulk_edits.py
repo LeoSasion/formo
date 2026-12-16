@@ -15,7 +15,9 @@ def edit(targets, change=MOVE):
     return {"op": "edit_objects", "targets": targets, "edit": change}
 
 
-def exercise(name, call, guest=False, report_child=None, refresh=None):
+def exercise(name, call, guest=False, report_child=None, refresh=None, *, reflected=False):
+    move = {"op": "mirror", "axis": "x", "at": 1000} if reflected else MOVE
+    tool = "formo.example.mirror_instances" if reflected else TOOL
     tick = 0.
 
     def begin():
@@ -47,6 +49,8 @@ def exercise(name, call, guest=False, report_child=None, refresh=None):
         subset = {"filter": {"instances_of": {"id": source}, "origin": bounds}, "expected": count}
         params = {"source_id": source, "min_mm": bounds["min"], "max_mm": bounds["max"],
                   "expected": count, "delta_mm": MOVE["delta"]}
+        if reflected:
+            params = {"targets": subset, "axis": move["axis"], "at_mm": move["at"]}
         return subset, params
 
     floor, floor_args = select(6000, 6000, 500)
@@ -57,7 +61,7 @@ def exercise(name, call, guest=False, report_child=None, refresh=None):
                {"op": "define_material", "name": "Gold", "rgb": [213, 172, 75]},
                edit(floor, {"op": "assign_layer", "layer": "Raised"}),
                edit({"filter": {"layer": "Raised"}, "expected": 500}, {"op": "paint", "material": "Gold"}),
-               edit({"filter": {"layer": "Raised"}, "expected": 500})]
+               edit({"filter": {"layer": "Raised"}, "expected": 500}, move)]
 
     def bench(label, execute, verify):
         value = sample(name + "." + label, execute, verify, begin)
@@ -66,10 +70,10 @@ def exercise(name, call, guest=False, report_child=None, refresh=None):
 
     proofs = {}
     for label, steps, expected, args in [
-            ("single", [dict(MOVE, target=t) for t in some], grid[:128], None),
-            ("explicit", [edit(some)], grid[:128], None),
-            ("floor", [edit(floor)], floor_ids, floor_args),
-            ("all", [edit(full)], grid, all_args),
+            ("single", [dict(move, target=t) for t in some], grid[:128], None),
+            ("explicit", [edit(some, move)], grid[:128], None),
+            ("floor", [edit(floor, move)], floor_ids, floor_args),
+            ("all", [edit(full, move)], grid, all_args),
             ("mixed", changes, floor_ids, None)]:
         indices = [0, len(expected)//2, len(expected)-1]
         check = [source, expected[0], expected[indices[1]], expected[-1]]
@@ -95,7 +99,11 @@ def exercise(name, call, guest=False, report_child=None, refresh=None):
             assert after[0] == before[0] and (len(check) == 4 or after[-1] == before[-1])
             for i in (1, 2, 3):
                 p = before[i]["translation"]
-                assert list(after[i]["translation"]) == [p[0], p[1], p[2]+.25]
+                if reflected:
+                    assert list(after[i]["translation"]) == [2.-p[0], p[1], p[2]]
+                    assert after[i]["rotation_z"] == 180 and after[i]["mirrored"] is True
+                else:
+                    assert list(after[i]["translation"]) == [p[0], p[1], p[2]+.25]
                 assert after[i]["prototype_id"] == source and after[i]["id"] == check[i]
                 assert after[i]["layer"] == ("Raised" if label == "mixed" else "Hall")
                 assert after[i]["material"] == ("Gold" if label == "mixed" else None)
@@ -106,7 +114,7 @@ def exercise(name, call, guest=False, report_child=None, refresh=None):
         proofs[label] = bench(label, lambda base: call(recipe(steps, "apply", base)), verify)
         if args and guest:
             assert bench("plugin-" + label,
-                         lambda base: call({"action": "apply", "base": base, "arguments": args}, TOOL),
+                         lambda base: call({"action": "apply", "base": base, "arguments": args}, tool),
                          verify) == proofs[label]
 
     assert proofs["single"] == proofs["explicit"]
@@ -116,7 +124,7 @@ def exercise(name, call, guest=False, report_child=None, refresh=None):
         assert r["error"]["step"] == 3 and r["error"]["code"] == "count_mismatch"
         return {"count": 0, "digest": digest(r["error"], ids)}
 
-    abort = [*changes[:3], edit(dict(full, expected=4999))]
+    abort = [*changes[:3], edit(dict(full, expected=4999), move)]
     bench("abort", lambda base: call(recipe(abort, "apply", base)), failed)
     assert write(action="redo")["updated"] == floor_ids
     assert write(action="undo")["updated"] == floor_ids
