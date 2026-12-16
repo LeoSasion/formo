@@ -206,6 +206,8 @@ trait Host {
     fn journal_mut(&mut self) -> &mut Journal;
     fn object(&self, id: &str) -> Result<Option<Object>>;
     fn objects(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Object>)>;
+    /// A live host may reuse source fields during one plan, before commit.
+    fn prepare_search(&mut self, _steps: &[Step]) {}
     /// Visit only metadata needed by the predicate. Resolve full records
     /// for the returned page after counting matches and testing uniqueness.
     fn scan(
@@ -332,6 +334,7 @@ fn dispatch(host: &mut impl Host, access: Access, request: Request) -> Result<Re
     let changes = if history {
         Some(host.history(action)?)
     } else {
+        host.prepare_search(&steps);
         let mut batch = batch::Batch::new(host, unit.metres(), action != Apply);
         for (index, step) in steps.into_iter().enumerate() {
             let value = batch.step(step).map_err(|mut error| {

@@ -151,3 +151,57 @@ def test_column_example_roundtrips_shared_definitions_and_the_edited_id(tmp_path
     fetched = execute_cli([cli, "run", "--open", updated], recipe(
         "query", [{"op": "get", "target": {"id": uid}}]))
     assert fetched["results"][0] == after
+
+
+def test_many_filters_preserve_mixed_fields_after_edits_and_charge_the_entire_budget(document):
+    doc = document
+    seed = {"ref": "seed"}
+    done = apply(doc, [
+        {"op": "box", "as": "seed", "name": "重复", "size": [100, 100, 100]},
+        {"op": "make_component", "target": seed}, {"op": "define_layer", "name": "楼板"},
+        {"op": "define_material", "name": "橙", "rgb": [211, 172, 87]},
+        {"op": "place_instances", "target": seed, "grid": GRID}
+    ])
+    assert done["ok"], done.get("error")
+    uid = done["events"][0]["changes"]["created"][1139]
+    at = positions()[1138]
+    where = {"op": "find_objects", "filter": {"origin": at, "name": "重复"}, "limit": 1}
+    target = {"ref": "at"}
+    adjusted = dict(where, filter={"name": "新", "layer": "楼板", "material": "橙", "origin": at})
+    batch = [
+        dict(where, **{"as": "at"}),
+        {"op": "rename", "target": target, "name": "新"},
+        {"op": "assign_layer", "target": target, "layer": "楼板"},
+        {"op": "paint", "target": target, "material": "橙"},
+        where, adjusted, dict(where, filter={"layer": "楼板"}), dict(where, filter={"origin": at}),
+        dict(where, filter={"name": "重复"}), dict(where, filter={"layer": "楼板", "name": "重复"}),
+        dict(where, filter={"instances_of": target, "editable": True}),
+    ]
+    result = apply(doc, batch)
+    assert result["ok"] and result["events"][0]["changes"]["updated"] == [uid]
+    rows = result["results"]
+    assert [r["total"] for r in rows[4:]] == [0, 1, 1, 1, 5000, 0, 5001]
+    assert rows[5]["items"] == rows[6]["items"] == rows[7]["items"] == [rows[3]["object"]]
+    before = doc.revision, doc.history.state
+    # Each actual or reused scan must cost 5,001 records against the same 65,536 budget.
+    many = apply(doc, [adjusted] * 13, action="query", access=False)
+    assert many["ok"] and many["results"] == [rows[5]] * 13
+    reply = apply(doc, [{"op": "rename", "target": {"id": uid}, "name": "abort"}, *([where] * 14)])
+    assert reply["error"]["code"] == "limit" and reply["error"]["step"] == 14
+    assert (doc.revision, doc.history.state) == before
+    assert apply(doc, [adjusted], action="query")["results"] == [rows[5]]
+    assert apply(doc, [], action="undo")["ok"]
+    assert apply(doc, [where], action="query")["results"] == [rows[0]]
+
+
+def test_long_live_names_stream_even_when_two_searches_cannot_retain_them(document):
+    doc = document
+    long_name = "长" * 10000
+    doc.scene.groups.extend(Group(name=long_name) for _ in range(256))
+    search = {"op": "find_objects", "filter": {"name": long_name}, "limit": 1}
+    reply = apply(doc, [search, dict(search, offset=255)], action="query", access=False)
+    assert reply["ok"], reply.get("error")
+    a, b = reply["results"]
+    assert a["total"] == b["total"] == 256
+    assert a["items"][0]["id"] == doc.scene.groups[0].uid
+    assert b["items"][0]["id"] == doc.scene.groups[-1].uid

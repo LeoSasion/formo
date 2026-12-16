@@ -7,6 +7,7 @@ use formo_api::{Action, Changes, Failure, Layer, Material, Measurement, Object};
 use pyo3::prelude::*;
 use pythonize::{depythonize, pythonize};
 use serde::de::DeserializeOwned;
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 /// An opaque handle owned by the existing workbench history slot. No
@@ -26,7 +27,54 @@ impl ModelJournal {
     }
 }
 
+/// A recipe may ask several questions about the same source rows. Keep
+/// just the first requested fields, never any mesh or staged changes.
+type Fields = [bool; 6];
+type Row = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    bool,
+    Option<String>,
+    Option<[f64; 3]>,
+);
+
+struct Projection {
+    fields: Fields,
+    rows: Vec<Row>,
+}
+
+impl Projection {
+    fn covers(&self, fields: Fields) -> bool {
+        self.fields
+            .iter()
+            .zip(fields)
+            .all(|(have, need)| *have || !need)
+    }
+}
+
+fn visit_rows(
+    rows: &[Row],
+    visit: &mut impl FnMut(super::batch::Candidate<'_>) -> Result<()>,
+) -> Result<()> {
+    for (id, name, layer, material, editable, prototype, origin) in rows {
+        visit(super::batch::Candidate {
+            id,
+            name,
+            layer: layer.as_deref(),
+            material: material.as_deref(),
+            editable: *editable,
+            prototype_id: prototype.as_deref(),
+            origin: *origin,
+            complete: None,
+        })?;
+    }
+    Ok(())
+}
+
 struct Live<'py> {
+    projection: Option<OnceCell<Projection>>,
     scene: Bound<'py, PyAny>,
     ctx: Context,
     journal: PyRefMut<'py, ModelJournal>,
@@ -40,6 +88,7 @@ impl<'py> Live<'py> {
             scene,
             ctx,
             journal,
+            projection: None,
         })
     }
 }
@@ -236,6 +285,14 @@ impl Host for Live<'_> {
         read(self.scene.call_method1("objects", (offset, limit)))
     }
 
+    fn prepare_search(&mut self, steps: &[formo_api::Step]) {
+        self.projection = steps
+            .iter()
+            .filter(|s| matches!(s, formo_api::Step::FindObjects { .. }))
+            .nth(1)
+            .map(|_| OnceCell::new());
+    }
+
     fn scan(
         &self,
         budget: usize,
@@ -244,15 +301,6 @@ impl Host for Live<'_> {
         mut visit: impl FnMut(super::batch::Candidate<'_>) -> Result<()>,
     ) -> Result<usize> {
         const BLOCK: usize = 512;
-        type Fields = (
-            String,
-            String,
-            Option<String>,
-            Option<String>,
-            bool,
-            Option<String>,
-            Option<[f64; 3]>,
-        );
         let count: usize = self
             .scene
             .call_method0("group_count")
@@ -273,17 +321,34 @@ impl Host for Live<'_> {
             }
             return Ok(count);
         }
-        let fields = (
+        // Count every logical scan against the same recipe budget. Only
+        // source data is reusable: the caller reapplies edits on every visit.
+        let fields = [
             filter.name.is_some(),
             filter.layer.is_some(),
             filter.material.is_some(),
             filter.editable.is_some(),
             filter.instances_of.is_some(),
             filter.origin.is_some(),
-        );
+        ];
+        if let Some(rows) = self.projection.as_ref().and_then(OnceCell::get) {
+            if rows.covers(fields) && rows.rows.len() == count {
+                visit_rows(&rows.rows, &mut visit)?;
+                return Ok(count);
+            }
+        }
+        // Include heap strings in the retention limit. If they grow too
+        // large, finish the ordinary streaming scan without the projection.
+        const MAX_BYTES: usize = 4 * 1024 * 1024;
+        let mut bytes = count * std::mem::size_of::<Row>();
+        let mut reusable = self
+            .projection
+            .as_ref()
+            .filter(|slot| slot.get().is_none() && bytes <= MAX_BYTES && count <= budget / 2)
+            .map(|_| Vec::with_capacity(count));
         for start in (0..count).step_by(BLOCK) {
             let end = count.min(start + BLOCK);
-            let rows: Vec<Fields> = self
+            let rows: Vec<Row> = self
                 .scene
                 .call_method1("candidates", (start, end, fields))
                 .and_then(|v| v.extract())
@@ -291,18 +356,24 @@ impl Host for Live<'_> {
             if rows.len() != end - start {
                 return Err(invalid_scene());
             }
-            for (id, name, layer, material, editable, prototype, origin) in &rows {
-                visit(super::batch::Candidate {
-                    id,
-                    name,
-                    layer: layer.as_deref(),
-                    material: material.as_deref(),
-                    editable: *editable,
-                    prototype_id: prototype.as_deref(),
-                    origin: *origin,
-                    complete: None,
-                })?;
+            visit_rows(&rows, &mut visit)?;
+            if let Some(saved) = &mut reusable {
+                for (id, name, layer, material, _, prototype, _) in &rows {
+                    bytes += id.capacity()
+                        + name.capacity()
+                        + layer.as_ref().map_or(0, String::capacity)
+                        + material.as_ref().map_or(0, String::capacity)
+                        + prototype.as_ref().map_or(0, String::capacity);
+                }
+                if bytes <= MAX_BYTES {
+                    saved.extend(rows);
+                } else {
+                    reusable = None;
+                }
             }
+        }
+        if let (Some(rows), Some(slot)) = (reusable, &self.projection) {
+            let _ = slot.set(Projection { fields, rows });
         }
         Ok(count)
     }
