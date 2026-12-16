@@ -2626,3 +2626,78 @@ fn hidden_default_and_new_layers_cannot_leak_past_history_or_batch_boundaries() 
     assert_eq!(doc.export_fm(), start);
     assert!(run(&mut doc, "apply", json!([create])).ok);
 }
+
+#[test]
+fn palette_edits_are_staged_once_and_work_on_reopened_objects() {
+    let mut doc = Document::default();
+    let made = run(&mut doc, "apply", recipe());
+    let id = &made.events[0].changes.created[0];
+    let start = doc.export_fm();
+    let base = doc.status().revision;
+    let steps = json!([
+        {"op":"set_material_color","name":"砂岩","rgb":[0,1,2]},
+        {"op":"materials","offset":0,"limit":1},
+        {"op":"define_material","name":"石灰","rgb":[1,1,1]},
+        {"op":"set_material_color","name":"石灰","rgb":[2,3,4]},
+        {"op":"set_material_color","name":"砂岩","rgb":[255,199,0]},
+        {"op":"materials"},
+        {"op":"get","target":{"id":id}}
+    ]);
+    let denied = doc.execute_json(
+        Access {
+            resources: false,
+            ..Access::OWNER
+        },
+        &serde_json::to_vec(&json!({"version":1,"action":"apply","base":base,"steps":steps}))
+            .unwrap(),
+    );
+    assert_eq!(denied.error.unwrap().code, "permission");
+    let mut failing = steps.clone();
+    failing
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"op":"set_material_color","name":"missing","rgb":[0,0,0]}));
+    let err = run(&mut doc, "apply", failing);
+    assert_eq!(err.error.unwrap().code, "missing_material");
+    assert_eq!(err.revision, base);
+    assert!(err.events.is_empty());
+    let dry = run(&mut doc, "preview", steps.clone());
+    assert!(dry.ok && dry.events.is_empty());
+    assert_eq!(doc.export_fm(), start);
+    let put = run(&mut doc, "apply", steps);
+    assert!(put.ok);
+    assert_eq!(put.results, dry.results);
+    let values = json!(put.results);
+    assert_eq!(values[1]["items"][0]["rgb"], json!([0, 1, 2]));
+    assert_eq!(
+        values[5]["items"],
+        json!([{"name":"砂岩","rgb":[255,199,0]},{"name":"石灰","rgb":[2,3,4]}])
+    );
+    assert_eq!(values[6]["object"]["material"], "砂岩");
+    let changes = &put.events[0].changes;
+    assert_eq!(changes.materials_added, ["石灰"]);
+    assert_eq!(changes.materials_updated, ["砂岩"]);
+    assert!(changes.updated.is_empty());
+    let updated = doc.export_fm();
+    let file: Value = serde_json::from_slice(&updated).unwrap();
+    let stamp = &file["scene"]["groups"][0]["material"];
+    assert_eq!(stamp["color"], json!([1., 199. / 255., 0.]));
+    let mut reopened = Document::from_fm(&updated).unwrap();
+    let q = json!([{"op":"materials"},{"op":"get","target":{"id":id}}]);
+    assert_eq!(run(&mut reopened, "query", q).results, put.results[5..]);
+    let undo = run(&mut doc, "undo", json!([]));
+    assert_eq!(undo.events[0].changes.materials_removed, ["石灰"]);
+    assert_eq!(undo.events[0].changes.materials_updated, ["砂岩"]);
+    assert_eq!(doc.export_fm(), start);
+    assert_eq!(&run(&mut doc, "redo", json!([])).events[0].changes, changes);
+    assert_eq!(doc.export_fm(), updated);
+    let cancel = run(
+        &mut reopened,
+        "apply",
+        json!([
+        {"op":"set_material_color","name":"砂岩","rgb":[0,1,2]},
+        {"op":"set_material_color","name":"砂岩","rgb":[255,199,0]}]),
+    );
+    assert!(cancel.events[0].changes.materials_updated.is_empty());
+    assert_eq!(reopened.export_fm(), updated);
+}

@@ -95,11 +95,25 @@ impl Document {
         }
     }
 
+    // Native objects reference palette entries by name. Only the file
+    // boundary expands these references to the IGZ container stamps.
+    fn publish_colors(&mut self, patch: &Patch, forward: bool) {
+        if patch.colors.is_empty() {
+            return;
+        }
+        for material in &mut self.materials {
+            if let Some(change) = patch.colors.get(&material.name) {
+                material.rgb = Some(if forward { change.after } else { change.before });
+            }
+        }
+    }
+
     fn forward(&mut self, patch: &mut Patch) {
         super::data::swap(&mut self.plugin_data, &mut patch.plugin_data);
         self.materials.extend_from_slice(&patch.materials);
         self.layers.extend_from_slice(&patch.layers);
         self.publish_layers(patch, true);
+        self.publish_colors(patch, true);
         if let Some(change) = &patch.active_layer {
             self.ctx.active_layer = layer_label(&change.after);
         }
@@ -159,6 +173,7 @@ impl Document {
         if let Some(change) = &patch.active_layer {
             self.ctx.active_layer = layer_label(&change.before);
         }
+        self.publish_colors(patch, false);
         self.publish_layers(patch, false);
         self.layers.truncate(self.layers.len() - patch.layers.len());
         self.ctx.generation += 1;

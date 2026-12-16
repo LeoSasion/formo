@@ -320,7 +320,23 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 9);
+            assert_eq!(registry.tools(entry, true).count(), 10);
+            let palette = json!({"action":"apply","base":"7","arguments":{
+                "colors":[{"name":"墙","rgb":[231,207,143]}]}});
+            assert_eq!(
+                registry
+                    .plan(entry, false, "formo.example.recolor", palette.clone())
+                    .unwrap_err()
+                    .code,
+                "permission"
+            );
+            let recolor = registry
+                .plan(entry, true, "formo.example.recolor", palette)
+                .unwrap();
+            assert_eq!(
+                json!(recolor.steps),
+                json!([{"op":"set_material_color","name":"墙","rgb":[231,207,143]}])
+            );
             let mirror = "formo.example.mirror_instances";
             let selection = json!({"action":"preview","arguments":{
                 "targets":[{"id":"a"},{"id":"b"}],"axis":"x","at_mm":250}});

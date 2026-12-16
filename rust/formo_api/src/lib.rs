@@ -343,6 +343,12 @@ pub enum Step {
         name: String,
         rgb: [u8; 3],
     },
+    /// Update one existing solid RGB paint throughout the document.
+    /// Textured materials need their dedicated host editor.
+    SetMaterialColor {
+        name: String,
+        rgb: [u8; 3],
+    },
     /// Add a visible, unlocked layer without changing the active layer.
     DefineLayer {
         name: String,
@@ -484,6 +490,7 @@ impl Step {
         matches!(
             self,
             Self::DefineMaterial { .. }
+                | Self::SetMaterialColor { .. }
                 | Self::DefineLayer { .. }
                 | Self::SetLayerState { .. }
                 | Self::ActivateLayer { .. }
@@ -792,6 +799,9 @@ pub struct Changes {
     pub removed: Vec<String>,
     pub materials_added: Vec<String>,
     pub materials_removed: Vec<String>,
+    /// Existing palette entries changed, including all their references.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub materials_updated: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers_added: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -814,6 +824,7 @@ impl Changes {
             removed: self.created.clone(),
             materials_added: self.materials_removed.clone(),
             materials_removed: self.materials_added.clone(),
+            materials_updated: self.materials_updated.clone(),
             layers_added: self.layers_removed.clone(),
             layers_updated: self.layers_updated.clone(),
             document_data: self.document_data.clone(),

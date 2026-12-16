@@ -163,6 +163,12 @@ struct GeometryChange {
 }
 
 #[derive(Clone, Debug, Serialize)]
+struct ColorChange {
+    before: [u8; 3],
+    after: [u8; 3],
+}
+
+#[derive(Clone, Debug, Serialize)]
 struct LayerChange {
     before: Layer,
     after: Layer,
@@ -177,6 +183,8 @@ struct Patch {
     pub created: Vec<Creation>,
     pub edited: Vec<Edit>,
     pub materials: Vec<Material>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    colors: std::collections::BTreeMap<String, ColorChange>,
     pub layers: Vec<Layer>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     layer_changes: std::collections::BTreeMap<String, LayerChange>,
@@ -203,6 +211,7 @@ impl Patch {
             created: self.created.iter().map(|c| c.object.id.clone()).collect(),
             updated,
             materials_added: self.materials.iter().map(|m| m.name.clone()).collect(),
+            materials_updated: self.colors.keys().cloned().collect(),
             layers_added: self.layers.iter().map(|layer| layer.name.clone()).collect(),
             layers_updated: self
                 .layer_changes
@@ -249,6 +258,9 @@ trait Host {
     fn layer(&self, name: &str) -> Result<Option<Layer>>;
     fn layers(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Layer>)>;
     fn material(&self, name: &str) -> Result<Option<Material>>;
+    fn supports_color_edit(&self, _name: &str) -> Result<bool> {
+        Ok(true)
+    }
     fn materials(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Material>)>;
     // Native non-components are independent by construction. The live
     // host also has assemblies, linked assets and unflagged shared meshes.

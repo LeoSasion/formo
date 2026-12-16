@@ -124,7 +124,9 @@ mod tests {
         let Ok(Plan::Local(list)) = providers.plan(json!({"plugin":"list"})) else {
             panic!()
         };
-        assert_eq!(list["tools"].as_array().unwrap().len(), 9);
+        let tools = list["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 10);
+        assert!(tools.iter().any(|t| t["name"] == "formo.example.recolor"));
         let source = r#"{"plugin":"formo.example.wall","action":"apply","arguments":{"length_mm":4000,"height_mm":3000,"thickness_mm":200}}"#;
         let input = super::super::model_input(source, Some("doc-7")).unwrap();
         assert!(matches!(providers.plan(input.clone()),Err(e) if e.code=="permission"));
@@ -259,7 +261,9 @@ mod live_tests {
     fn live_desktop_wasm_round_trip() {
         let (revision, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
-        assert_eq!(commands["tools"].as_array().unwrap().len(), 9);
+        let tools = commands["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 10);
+        assert!(tools.iter().any(|t| t["name"] == "formo.example.recolor"));
         let wall = json!({"plugin":"formo.example.wall","action":"apply",
             "arguments":{"length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let created = call(wall.clone(), &revision);
@@ -325,7 +329,9 @@ mod live_tests {
         assert_eq!(events["results"][0]["next"], undone["revision"]);
         let copies = call(
             json!({"version":1,"action":"apply","unit":"mm",
-            "steps":[{"op":"make_component","target":{"id":id}},
+            "steps":[{"op":"define_material","name":"Brick","rgb":[201,150,99]},
+                     {"op":"paint","target":{"id":id},"material":"Brick"},
+                     {"op":"make_component","target":{"id":id}},
                      {"op":"place_instances","target":{"id":id},"origins":[[0,0,3000],[6000,0,3000]]}]}),
             undone["revision"].as_str().unwrap(),
         );
@@ -358,9 +364,30 @@ mod live_tests {
             back["events"][0]["changes"]["updated"],
             shift["events"][0]["changes"]["updated"]
         );
+        let colored = call(
+            json!({"plugin":"formo.example.recolor","action":"apply",
+            "arguments":{"colors":[{"name":"Brick","rgb":[80,42,31]}]}}),
+            back["revision"].as_str().unwrap(),
+        );
+        assert_eq!(
+            colored["events"][0]["changes"]["materials_updated"],
+            json!(["Brick"])
+        );
+        let palette = call(
+            json!({"version":1,"action":"query","steps":[{"op":"materials"}]}),
+            colored["revision"].as_str().unwrap(),
+        );
+        assert_eq!(
+            palette["results"][0]["items"][0]["rgb"],
+            json!([80, 42, 31])
+        );
+        let plain = call(
+            json!({"version":1,"action":"undo"}),
+            colored["revision"].as_str().unwrap(),
+        );
         let restored = call(
             json!({"version":1,"action":"undo"}),
-            back["revision"].as_str().unwrap(),
+            plain["revision"].as_str().unwrap(),
         );
         assert_eq!(
             restored["events"][0]["changes"]["removed"],

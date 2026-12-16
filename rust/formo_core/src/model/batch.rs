@@ -790,10 +790,57 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     fn material(&self, name: &str) -> Result<Option<Material>> {
+        if let Some(change) = self.patch.colors.get(name) {
+            return Ok(Some(Material {
+                name: name.to_owned(),
+                rgb: Some(change.after),
+            }));
+        }
         if let Some(m) = self.patch.materials.iter().find(|m| m.name == name) {
             return Ok(Some(m.clone()));
         }
         self.host.material(name)
+    }
+
+    // A new palette entry owns its final color. Edits to an existing
+    // material keep the initial and final values once, even after many steps.
+    fn set_material_color(&mut self, name: String, rgb: [u8; 3]) -> Result<Outcome> {
+        if let Some(item) = self.patch.materials.iter_mut().find(|m| m.name == name) {
+            item.rgb = Some(rgb);
+            return Ok(Outcome::Material {
+                material: item.clone(),
+            });
+        }
+        let before = if let Some(change) = self.patch.colors.get(&name) {
+            change.before
+        } else {
+            let item = self.host.material(&name)?.ok_or_else(|| {
+                Failure::new("missing_material", "Use an existing document material.")
+            })?;
+            let Some(color) = item.rgb else {
+                return fail("material_color", "Choose an existing solid RGB material.");
+            };
+            if !self.host.supports_color_edit(&name)? {
+                return fail(
+                    "material_color",
+                    "Edit textured paints in the workbench material editor.",
+                );
+            }
+            color
+        };
+        if rgb == before {
+            self.patch.colors.remove(&name);
+        } else {
+            self.patch
+                .colors
+                .insert(name.clone(), super::ColorChange { before, after: rgb });
+        }
+        Ok(Outcome::Material {
+            material: Material {
+                name,
+                rgb: Some(rgb),
+            },
+        })
     }
 
     fn staged_mesh(&self, id: &str) -> Option<&Mesh> {
@@ -1098,6 +1145,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 self.patch.materials.push(material.clone());
                 Ok(Outcome::Material { material })
             }
+            Step::SetMaterialColor { name, rgb } => self.set_material_color(name, rgb),
             Step::Paint { target, material } => {
                 self.edit_one(self.writable(target)?, &ObjectEdit::Paint { material }, 0)
             }
@@ -1204,13 +1252,18 @@ impl<'a, H: Host> Batch<'a, H> {
             Step::Materials { offset, limit } => {
                 self.page(offset, limit)?;
                 let added = &self.patch.materials;
-                let (total, items) = merge_page(
+                let (total, mut items) = merge_page(
                     offset,
                     limit,
                     self.host.materials(offset, limit)?,
                     added.len(),
                     added.iter().cloned(),
                 );
+                for item in &mut items {
+                    if let Some(change) = self.patch.colors.get(&item.name) {
+                        item.rgb = Some(change.after);
+                    }
+                }
                 Ok(Outcome::Materials { total, items })
             }
         }

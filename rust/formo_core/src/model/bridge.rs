@@ -350,6 +350,9 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
         data.set_item("edited", edited)?;
     }
     data.set_item("materials", pythonize(py, &patch.materials)?)?;
+    if !patch.colors.is_empty() {
+        data.set_item("colors", pythonize(py, &patch.colors)?)?;
+    }
     data.set_item("layers", pythonize(py, &patch.layers)?)?;
     if !patch.layer_changes.is_empty() {
         data.set_item("layer_changes", pythonize(py, &patch.layer_changes)?)?;
@@ -566,6 +569,10 @@ impl Host for Live<'_> {
         read(self.scene.call_method1("layers", (offset, limit)))
     }
 
+    fn supports_color_edit(&self, name: &str) -> Result<bool> {
+        read(self.scene.call_method1("supports_color_edit", (name,)))
+    }
+
     fn material(&self, name: &str) -> Result<Option<Material>> {
         read(self.scene.call_method1("material", (name,)))
     }
@@ -717,6 +724,21 @@ fn menu(mut live: Live<'_>, action: Action, steps: Vec<formo_api::Step>) -> PyRe
     super::dispatch(&mut live, Access::OWNER, request)
         .map_err(|failure| pyo3::exceptions::PyValueError::new_err(failure.message))?;
     Ok(())
+}
+
+/// A menu color change is the same document-wide resource edit as a recipe.
+#[pyfunction]
+pub(crate) fn model_material_color(
+    scene: Bound<'_, PyAny>,
+    name: String,
+    rgb: [u8; 3],
+) -> PyResult<bool> {
+    menu(
+        Live::new(scene)?,
+        Action::Apply,
+        vec![formo_api::Step::SetMaterialColor { name, rgb }],
+    )?;
+    Ok(true)
 }
 
 /// The desktop's explicit activation gesture can also request show and

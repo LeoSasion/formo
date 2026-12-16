@@ -796,7 +796,7 @@ class WorkbenchHistory(History):
     def _display_only(self, cmd):
         """Only the workbench's built-ins are known to leave geometry alone."""
         # The Rust plan owns its layer assignments and transaction snapshot.
-        # It cannot change the loose mesh.
+        # It can restamp loose paint but cannot modify loose topology.
         if isinstance(cmd, workbench_model_api.ModelBatch):
             return True
         if type(cmd) is RenameGroupCommand or type(cmd) is CompoundCommand:

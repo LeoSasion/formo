@@ -363,8 +363,52 @@ impl Command for MirrorInstances {
     }
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Color {
+    pub name: String,
+    pub rgb: [u8; 3],
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Palette {
+    #[schemars(length(min = 1, max = 64))]
+    pub colors: Vec<Color>,
+}
+
+pub struct Recolor;
+
+impl Command for Recolor {
+    type Arguments = Palette;
+    const NAME: &'static str = "recolor";
+    const DESCRIPTION: &'static str =
+        "Change existing solid RGB paints across the document in one transaction.";
+    const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
+    const PERMISSIONS: &'static [Capability] = &[
+        Capability::ModelRead,
+        Capability::ModelWrite,
+        Capability::ResourceWrite,
+    ];
+
+    fn plan(args: Palette) -> Result<Recipe, Failure> {
+        if !(1..=64).contains(&args.colors.len()) {
+            return Err(Failure::new("palette", "Supply 1 to 64 solid paints."));
+        }
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: args
+                .colors
+                .into_iter()
+                .map(|Color { name, rgb }| Step::SetMaterialColor { name, rgb })
+                .collect(),
+        })
+    }
+}
+
 formo_plugin_api::export_plugin!(
     "formo.example",
+    Recolor,
     Wall,
     InspectNamed,
     PlaceInstances,

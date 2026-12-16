@@ -30,7 +30,7 @@ def test_both_modules_registered_once_and_only_when_explicit(tmp_path):
     tools = execute_cli([cli, "schema", *flags], None)["tools"]
     reversed_tools = execute_cli([cli, "schema", "--plugin", checker, "--plugin", wall], None)["tools"]
     assert tools == reversed_tools
-    assert len(tools) == 10
+    assert len(tools) == 11
     assert "formo.example.mirror_instances" in {tool["name"] for tool in tools}
     for tool in tools[1:]:
         assert tool["_meta"]["formo/abi"] == 1
@@ -112,7 +112,10 @@ def test_plugins_see_one_transaction_and_undo_without_capturing_a_document(bound
 
         try:
             tools = rpc("tools/list", {})["tools"]
-            assert len(tools) == (14 if bound else 10)
+            assert len(tools) == (15 if bound else 11)
+            palette = "formo.example.recolor"
+            spec = next(t for t in tools if t["name"] == palette)
+            assert "resource_write" in spec["_meta"]["formo/permissions"]
             assert "formo.example.mirror_instances" in {t["name"] for t in tools}
             start = direct()
             write = {"action": "apply", "base": start["revision"], "arguments": GUEST}
@@ -153,6 +156,35 @@ def test_plugins_see_one_transaction_and_undo_without_capturing_a_document(bound
                 assert web(route + "?sync=1", **desktop)["revision"] == redo["revision"]
                 assert web(route + "/model", recipe("query", [{"op": "changes_since", **page["arguments"]}]),
                            **desktop) == seen
+            old = {"name": "Paint", "rgb": [0, 1, 2]}
+            new = {"name": "Paint", "rgb": [24, 159, 50]}
+            defined = direct("apply", [{"op": "define_material", **old},
+                                       {"op": "paint", "target": {"id": uid}, "material": "Paint"}],
+                             redo["revision"])
+            recolor = {"action": "apply", "base": defined["revision"], "arguments": {"colors": [new]}}
+            bad = call(palette, dict(recolor, arguments={"colors": [new, dict(old, name="absent")]}))
+            assert bad["error"]["code"] == "missing_material" and bad["revision"] == defined["revision"]
+            assert direct(steps=[{"op": "materials"}])["results"][0]["items"] == [old]
+            dry = call(palette, dict(recolor, action="preview"))
+            changed = call(palette, recolor)
+            assert changed["results"] == dry["results"] and not dry["events"]
+            assert call(palette, recolor)["error"]["code"] == "conflict"
+            assert changed["events"][0]["changes"]["materials_updated"] == ["Paint"]
+            back = direct("undo", revision=changed["revision"])
+            assert direct(steps=[{"op": "materials"}])["results"][0]["items"] == [old]
+            redone = direct("redo", revision=back["revision"])
+            assert direct(steps=[{"op": "materials"}])["results"][0]["items"] == [new]
+            if bound:
+                after = web(route + "/command?base=" + redone["revision"],
+                            {"op": "material_edit", "material": "Paint", "color": old["rgb"]}, **desktop)
+                update = direct(steps=[{"op": "changes_since", "since": redone["revision"]}])
+                assert update["revision"] == after["revision"]
+                assert update["results"][0]["items"][0]["changes"]["materials_updated"] == ["Paint"]
+                web(route + "/workbench-bridge", {"action": "poll", "allow_modeling": False,
+                                                   "can_model": False}, **desktop)
+                refused = call(palette, dict(recolor, base=after["revision"]))
+                assert refused["error"]["code"] == "permission"
+                assert direct(steps=[{"op": "materials"}])["results"][0]["items"] == [old]
         finally:
             proc.stdin.close()
             assert proc.wait(10) == 0

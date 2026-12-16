@@ -252,6 +252,11 @@ def edit_material(doc, args):
                                         register=material.name not in registry))
     else:
         if material != base:
+            if (color_changed and not replaced and base.texture is None and base.color is not None
+                    and name == base.name and opacity == base.opacity and not targets and not groups):
+                from scripts import workbench_model_api
+                if workbench_model_api.edit_material_color(doc, name, rgba[:3]):
+                    return
             if base.texture and not replaced and color_changed:
                 commands.append(EditTexturedMaterialCommand(base.name, color))
             commands.append(RestampMaterialCommand(base.name, material,

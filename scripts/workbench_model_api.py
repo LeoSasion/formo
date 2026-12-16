@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from dataclasses import replace
 from itertools import islice
 import json
 
@@ -10,7 +11,9 @@ from PySide6.QtGui import QMatrix4x4, QVector3D
 
 from core import _native, layers, lazy_mesh, openings
 from core.group import Group, _local_points
-from core.history import Command, SetPluginDataCommand
+from core.history import (
+    Command, CompoundCommand, RestampMaterialCommand, SetPluginDataCommand, _MaterialState,
+)
 from core.materials import Material
 from scripts import workbench_terrain
 
@@ -202,6 +205,15 @@ class ModelBatch(Command):
         self.added = {m["name"]: Material(m["name"], tuple(c / 255 for c in m["rgb"]))
                       for m in patch["materials"]}
 
+        # The live scene stores paint on faces, edges and containers. Use the
+        # same reversible stamps as the material editor on those references.
+        self.recolors = [
+            RestampMaterialCommand(name, replace(view.scene.materials[name],
+                                                color=tuple(c / 255 for c in delta["after"])),
+                                   preserve_texture=True)
+            for name, delta in patch.get("colors", {}).items()
+        ]
+
         def paint(key):
             if key is None:
                 return None
@@ -258,7 +270,7 @@ class ModelBatch(Command):
             self.after[group] = (name, pose, paint(material) if repaint else group.material,
                                  layer, private.get(uid, group.mesh), component or group.component)
         # Changes to the layer controls alone keep cached paint, rows and tags valid.
-        self.keeps_paint = not (self.added or self.created or self.before)
+        self.keeps_paint = not (self.added or self.created or self.before or self.recolors)
 
     def _publish_layers(self, scene, *, undo=False):
         for layer, before, after in self.layer_changes:
@@ -289,6 +301,7 @@ class ModelBatch(Command):
             raise ValueError("A material with this name already exists.")
         if any(scene.layer(item.name) is not None for item in self.new_layers):
             raise ValueError("A layer with this name already exists.")
+        version = scene.version
         scene.layers.extend(self.new_layers)
         self._publish_layers(scene)
         scene.materials.update(self.added)
@@ -300,12 +313,18 @@ class ModelBatch(Command):
             scene.selection.difference_update([e for e in scene.selection if not scene.entity_selectable(e)])
         for record in self.records:
             record.publish(scene)
-        scene.version += 1
+        # Include newly painted groups and private component copies.
+        for edit in self.recolors:
+            edit.do(scene)
+        scene.version = version + 1
 
     def undo(self, scene):
         if self.new_layers and any(a is not b for a, b in
                                    zip(scene.layers[-len(self.new_layers):], self.new_layers, strict=True)):
             raise ValueError("The layer history is out of order.")
+        version = scene.version
+        for edit in reversed(self.recolors):
+            edit.undo(scene)
         if self.created:
             if scene.groups[-len(self.created):] != self.created:
                 raise ValueError("The group history is out of order.")
@@ -320,12 +339,13 @@ class ModelBatch(Command):
             del scene.materials[name]
         for record in self.records:
             record.restore(scene)
-        scene.version += 1
+        scene.version = version + 1
 
     @contextmanager
     def atomic(self, history):
         """Protect the write set through history callbacks, including redo failures."""
         scene = history.scene
+        registry = _MaterialState.capture(scene, CompoundCommand(self.recolors)) if self.recolors else None
         count = len(scene.groups)
         previous_layers = scene.layers[:] if self.new_layers else None
         layer_states = [(layer, layer.visible, layer.locked) for layer, _, _ in self.layer_changes]
@@ -352,6 +372,8 @@ class ModelBatch(Command):
             scene.active_layer = active
             for layer, visible, locked in layer_states:
                 layer.visible, layer.locked = visible, locked
+            if registry is not None:
+                registry.restore(scene)
             self._publish(scene, states, rollback=True)
             for key in self.added:
                 scene.materials.pop(key, None)
@@ -504,6 +526,11 @@ class _LiveScene:
 
     def document_data_count(self, prefix):
         return sum(isinstance(key, str) and key.startswith(prefix) for key in self.scene.plugin_data)
+
+    def supports_color_edit(self, name):
+        item = self.scene.materials.get(name)
+        return (item is not None and item.name == name and item.color is not None
+                and item.texture is None)
 
     def material(self, name):
         item = self.scene.materials.get(name)
@@ -698,6 +725,14 @@ def edit_selected_groups(doc, groups, *, layer=None, names=None, index=None):
     view.attribute = "name" if names is not None else "layer"
     return view.menu_edit(_native.require().model_edit_groups, rows,
                           layer.name if layer is not None else None, names)
+
+
+def edit_material_color(doc, name, rgb):
+    """Submit a global color change after the menu has checked the other fields."""
+    if doc.scene.edit_group is not None or not name.isprintable():
+        return False
+    view = _LiveScene(doc, None, menu=True)
+    return view.menu_edit(_native.require().model_material_color, name, rgb)
 
 
 def edit_layer(doc, name, target=None, *, visible=None, locked=None):
