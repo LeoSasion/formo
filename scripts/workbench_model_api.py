@@ -15,10 +15,10 @@ from core.materials import Material
 from scripts import workbench_terrain
 
 
-def _matrix(item):
+def _matrix(translation, degrees):
     result = QMatrix4x4()
-    result.translate(*item["translation"])
-    if degrees := item.get("rotation_z"):
+    result.translate(*translation)
+    if degrees:
         result.rotate(degrees, 0., 0., 1.)
     return result
 
@@ -39,19 +39,26 @@ def _placement(group):
     return (data[12:15], heading) if heading is not None else None
 
 
-def _new_group(creation, paint, prototype=None):
-    item, mesh = creation["object"], creation.get("mesh")
-    group = Group(mesh=prototype.mesh if prototype is not None else None,
-                  name=item["name"], uid=item["id"])
-    group.layer = item["layer"]
-    group.xform = _matrix(item)
-    group.component = item.get("prototype_id") is not None
-    group.material = paint(item)
+def _placed_group(uid, name, layer, translation, degrees, prototype):
+    group = Group(mesh=prototype.mesh if prototype is not None else None, name=name, uid=uid)
+    group.layer = layer
+    group.xform = _matrix(translation, degrees)
     if prototype is not None:
         # The new placement owns its paint and metadata. Only geometry is shared.
+        group.component = True
         if prototype.ext:
             group.ext = {"formo.cylinder.v1": dict(prototype.ext["formo.cylinder.v1"])}
+    return group
+
+
+def _new_group(creation, paint, prototype=None):
+    item, mesh = creation["object"], creation.get("mesh")
+    group = _placed_group(item["id"], item["name"], item["layer"], item["translation"],
+                          item.get("rotation_z", 0), prototype)
+    group.material = paint(item)
+    if prototype is not None:
         return group
+    group.component = item.get("prototype_id") is not None
     if "cylinder" in mesh:
         group.ext = {"formo.cylinder.v1": mesh.pop("cylinder")}
     _populate(group.mesh, mesh)
@@ -189,7 +196,13 @@ class ModelBatch(Command):
             from core.mesh import Mesh
             for uid, data in patch["geometry"].items():
                 private[uid] = _populate(Mesh(), data)
-        self.created = []
+        if "placements" in patch:
+            owner, name, layer, degrees, positions = patch["placements"]
+            prototype = view.index[owner]
+            self.created = [_placed_group(uid, name, layer, xyz, degrees, prototype)
+                            for uid, xyz in zip(changes["created"], positions, strict=True)]
+        else:
+            self.created = []
         definitions = {}
         for c in patch["created"]:
             owner = c["object"].get("prototype_id")
@@ -215,7 +228,7 @@ class ModelBatch(Command):
             old = edit["before"]
             moved = (item["translation"] != old["translation"]
                      or item.get("rotation_z", 0) != old.get("rotation_z", 0))
-            pose = _matrix(item) if moved else group.xform
+            pose = _matrix(item["translation"], item.get("rotation_z", 0)) if moved else group.xform
             self.after[group] = (item["name"], pose, paint(item) if edit["repaint"] else group.material,
                                  item["layer"], private.get(group.uid, group.mesh),
                                  True if item.get("prototype_id") is not None else group.component)
@@ -523,7 +536,7 @@ class _LiveScene:
                 group.ext.get("formo.cylinder.v1") if isinstance(group.ext, dict) else None)
 
     def commit(self, patch, changes):
-        if any(item["object"]["id"] in self.index for item in patch["created"]):
+        if any(uid in self.index for uid in changes["created"]):
             raise ValueError("A group with this ID already exists.")
         cmd = ModelBatch(self, patch, changes)
         with cmd.atomic(self.doc.history):

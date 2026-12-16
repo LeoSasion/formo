@@ -80,29 +80,74 @@ fn planned_mesh<'py>(py: Python<'py>, item: &super::Mesh) -> PyResult<Bound<'py,
     Ok(mesh.into_any())
 }
 
+/// A homogeneous series can use the existing ordered IDs from Changes.
+/// Mixed edits, shape changes and private definitions retain complete records.
+fn repeated_placement(patch: &Patch) -> Option<&Object> {
+    if patch.created.len() < 128 || !patch.geometry.is_empty() || !patch.forks.is_empty() {
+        return None;
+    }
+    let first = &patch.created[0].object;
+    first.prototype_id.as_ref()?;
+    patch
+        .created
+        .iter()
+        .all(|row| {
+            let item = &row.object;
+            row.mesh.is_none()
+                && item.translation.is_some()
+                && item.material.is_none()
+                && item.prototype_id == first.prototype_id
+                && item.name == first.name
+                && item.layer == first.layer
+                && item.rotation_z == first.rotation_z
+        })
+        .then_some(first)
+}
+
 fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>> {
     use pyo3::types::{PyDict, PyList};
 
     // Small groups cost less as editable records. This is a choice of
     // transport, not a second implementation of the modeling operation.
     let planned = |c: &super::Creation| c.mesh.as_ref().is_some_and(super::Mesh::indexed_transfer);
-    if patch.geometry.is_empty() && !patch.created.iter().any(planned) {
+    let series = repeated_placement(patch);
+    if series.is_none() && patch.geometry.is_empty() && !patch.created.iter().any(planned) {
         return Ok(pythonize(py, patch)?);
     }
     let data = PyDict::new(py);
     let created = PyList::empty(py);
-    for c in &patch.created {
-        created.append(if planned(c) {
-            let row = PyDict::new(py);
-            row.set_item("object", pythonize(py, &c.object)?)?;
-            row.set_item(
-                "mesh",
-                planned_mesh(py, c.mesh.as_ref().expect("planned definition"))?,
-            )?;
-            row.into_any()
-        } else {
-            pythonize(py, c)?
-        })?;
+    if let Some(first) = series {
+        let origins = PyList::new(
+            py,
+            patch.created.iter().map(|row| {
+                let [x, y, z] = row.object.translation.expect("checked placement");
+                (x, y, z)
+            }),
+        )?;
+        data.set_item(
+            "placements",
+            (
+                &first.prototype_id,
+                &first.name,
+                &first.layer,
+                first.rotation_z,
+                origins,
+            ),
+        )?;
+    } else {
+        for c in &patch.created {
+            created.append(if planned(c) {
+                let row = PyDict::new(py);
+                row.set_item("object", pythonize(py, &c.object)?)?;
+                row.set_item(
+                    "mesh",
+                    planned_mesh(py, c.mesh.as_ref().expect("planned definition"))?,
+                )?;
+                row.into_any()
+            } else {
+                pythonize(py, c)?
+            })?;
+        }
     }
     data.set_item("created", created)?;
     if !patch.geometry.is_empty() {
@@ -333,10 +378,10 @@ impl Host for Live<'_> {
         })
     }
 
-    fn commit(&mut self, patch: Patch) -> Result<()> {
+    fn commit(&mut self, patch: Patch, changes: &Changes) -> Result<()> {
         let py = self.scene.py();
         let data = live_patch(py, &patch).map_err(|_| invalid_scene())?;
-        let changes = pythonize(py, &patch.changes()).map_err(|_| invalid_scene())?;
+        let changes = pythonize(py, changes).map_err(|_| invalid_scene())?;
         self.scene
             .call_method1("commit", (data, changes))
             .map_err(|_| {

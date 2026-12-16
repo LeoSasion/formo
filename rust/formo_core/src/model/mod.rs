@@ -199,7 +199,7 @@ trait Host {
     fn surface(&self, id: &str) -> Result<analysis::Surface>;
     /// On success the host advances generation once. On failure it must
     /// leave the model, the generation and both history stacks untouched.
-    fn commit(&mut self, patch: Patch) -> Result<()>;
+    fn commit(&mut self, patch: Patch, changes: &Changes) -> Result<()>;
     fn history(&mut self, action: Action) -> Result<Changes>;
 }
 
@@ -301,7 +301,7 @@ fn dispatch(host: &mut impl Host, access: Access, request: Request) -> Result<Re
         if action == Apply {
             let patch = batch.finish();
             let changes = patch.changes();
-            host.commit(patch)?;
+            host.commit(patch, &changes)?;
             Some(changes)
         } else {
             None

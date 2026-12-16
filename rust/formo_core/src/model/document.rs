@@ -242,7 +242,7 @@ impl Host for Document {
         Ok(super::analysis::Surface::primitive(self.local_mesh(id)?))
     }
 
-    fn commit(&mut self, mut patch: Patch) -> Result<()> {
+    fn commit(&mut self, mut patch: Patch, _changes: &Changes) -> Result<()> {
         if patch
             .created
             .iter()

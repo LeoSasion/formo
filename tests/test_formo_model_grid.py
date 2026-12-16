@@ -178,3 +178,44 @@ def test_grid_example_and_plugin_advertise_the_same_input_shape(tmp_path):
     reopened = execute_cli([cli, "run", "--open", out], read)
     assert reopened["results"] == [page]
     assert len(json.loads(out.read_bytes())["scene"]["protos"]) == 1
+
+
+@pytest.mark.parametrize("count", [127, 128, 5000])
+def test_ordered_placements_keep_private_metadata_and_undo_records(document, count):
+    doc = document
+    assert apply(doc, [_cylinder(), _turn({"ref": "round"}, -90)])["ok"]
+    root, = doc.scene.groups
+    definition = root.mesh
+    plan = lazy_mesh.plan_of(definition)
+    before = doc.history.state
+    target = {"id": root.uid}
+    origins = positions()[:count]
+    result = apply(doc, [
+        {"op": "make_component", "target": target},
+        {"op": "define_layer", "name": "新柱"}, {"op": "activate_layer", "name": "新柱"},
+        {"op": "place_instances", "target": target, "origins": origins, "last_as": "last"},
+        {"op": "rename", "target": target, "name": "原件"},
+        {"op": "get", "target": {"ref": "last"}},
+    ])
+    assert result["ok"], result.get("error")
+    changes = result["events"][0]["changes"]
+    ids = list(changes["created"])
+    assert len(ids) == count and changes["updated"] == [root.uid]
+    assert result["results"][-1]["object"]["rotation_z"] == 270
+    assert root.is_component() and root.name == "原件" and root.layer is None
+    assert lazy_mesh.plan_of(definition) is plan and plan is not None
+    copies = doc.scene.groups[1:]
+    for uid, group, point in zip(ids, copies, origins, strict=True):
+        assert group.uid == uid and group.is_component() and group.mesh is definition
+        assert (group.name, group.layer, group.material) == ("圆柱", "新柱", None)
+        assert group.xform.data()[:12] == root.xform.data()[:12]
+        assert list(group.xform.data()[12:15]) == [v / 1000 for v in point]
+        assert group.ext == root.ext and group.ext is not root.ext
+    assert len({id(g.ext["formo.cylinder.v1"]) for g in doc.scene.groups}) == count + 1
+    # A caller may retain and mutate the public result. The history owns its own records.
+    changes["created"].clear()
+    assert apply(doc, [], action="undo")["events"][0]["changes"]["removed"] == ids
+    assert doc.history.state == before and doc.scene.groups == [root]
+    assert not root.is_component() and root.name == "圆柱" and doc.scene.layer("新柱") is None
+    assert apply(doc, [], action="redo")["events"][0]["changes"]["created"] == ids
+    assert doc.scene.groups[1:] == copies and lazy_mesh.plan_of(definition) is plan
