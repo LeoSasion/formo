@@ -119,7 +119,7 @@ impl Session {
                         self.access.write,
                         self.allow_save,
                     ) {
-                        return Some(json!({"jsonrpc":"2.0","id":id,"result":result}));
+                        return Some(rpc_response(id, result));
                     }
                 }
                 let mut result = self.call(name, params["arguments"].to_string().as_bytes());
@@ -132,13 +132,25 @@ impl Session {
                             "data": std::mem::take(png_base64)}));
                     }
                 }
-                content[0] = json!({"type":"text", "text": json!(result).to_string()});
-                json!({"content":content, "isError":!result.ok, "structuredContent":result})
+                // MCP needs both text and the typed result. Materialize the
+                // object once, then move it and the image blocks into the reply.
+                let mut answer = json!({"isError":!result.ok});
+                let data = json!(result);
+                content[0] = json!({"type":"text", "text": data.to_string()});
+                answer["structuredContent"] = data;
+                answer["content"] = Value::Array(content);
+                answer
             }
             _ => return Some(rpc_error(id, -32601, "Unknown method.")),
         };
-        Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
+        Some(rpc_response(id, result))
     }
+}
+
+fn rpc_response(id: Value, result: Value) -> Value {
+    let mut reply = json!({"jsonrpc":"2.0","id":id});
+    reply["result"] = result;
+    reply
 }
 
 fn rpc_error(id: Value, code: i32, message: &str) -> Value {

@@ -81,12 +81,18 @@ fn post<T: DeserializeOwned>(body: &Value, timeout: Duration) -> Result<T, Failu
         return Err(disconnected());
     }
     const LIMIT: u64 = 16 * 1024 * 1024;
-    let mut reader = result.into_reader().take(LIMIT + 1);
-    let reply = serde_json::from_reader(&mut reader).map_err(|_| disconnected())?;
-    if reader.limit() == 0 {
+    // Bound the actual bytes even for chunked responses. Parse the slice
+    // once instead of walking the HTTP reader for every JSON byte.
+    let mut bytes = Vec::new();
+    result
+        .into_reader()
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| disconnected())?;
+    if bytes.len() as u64 > LIMIT {
         return Err(disconnected());
     }
-    Ok(reply)
+    serde_json::from_slice(&bytes).map_err(|_| disconnected())
 }
 
 pub fn model(request: &Request) -> Result<Reply, Failure> {
