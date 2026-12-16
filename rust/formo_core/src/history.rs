@@ -112,6 +112,9 @@ pub(crate) fn model_fork_mesh<'py>(
         memo.set_item(v.as_ptr() as usize, &new)?;
         vertices.append(new)?;
     }
+    let mut pending = Vec::new();
+    let attrs = pyo3::intern!(py, "attrs");
+    let interior = pyo3::intern!(py, "interior");
     for f in old_faces.iter() {
         let ring = map(&f.getattr(pyo3::intern!(py, "loop"))?)?;
         let holes = f
@@ -121,9 +124,22 @@ pub(crate) fn model_fork_mesh<'py>(
             .map(|hole| map(&hole))
             .collect::<PyResult<Vec<_>>>()?;
         let new = face.call1((ring, holes))?;
+        new.setattr(interior, f.getattr(interior)?)?;
+        let data = f.getattr(attrs)?;
+        if !data.cast::<PyDict>()?.is_empty() {
+            pending.push((new.clone(), attrs, data));
+        }
         memo.set_item(f.as_ptr() as usize, &new)?;
         faces.append(new)?;
     }
+    let flags = [
+        pyo3::intern!(py, "soft"),
+        pyo3::intern!(py, "curve"),
+        pyo3::intern!(py, "layer"),
+        pyo3::intern!(py, "hidden"),
+    ];
+    let material = pyo3::intern!(py, "material");
+    let radial = pyo3::intern!(py, "faces");
     for e in old_edges.iter() {
         let a = get(&e.getattr(pyo3::intern!(py, "v0"))?)?;
         let b = get(&e.getattr(pyo3::intern!(py, "v1"))?)?;
@@ -133,37 +149,24 @@ pub(crate) fn model_fork_mesh<'py>(
                 .cast::<PySet>()?
                 .add(&new)?;
         }
-        let radial = pyo3::intern!(py, "faces");
-        new.setattr(radial, map(&e.getattr(radial)?)?)?;
+        let linked = new.getattr(radial)?.cast_into::<PyList>()?;
+        for f in e.getattr(radial)?.cast::<PyList>()?.iter() {
+            linked.append(get(&f)?)?;
+        }
+        for name in flags {
+            new.setattr(name, e.getattr(name)?)?;
+        }
+        let paint = e.getattr(material)?;
+        if !paint.is_none() {
+            pending.push((new.clone(), material, paint));
+        }
         memo.set_item(e.as_ptr() as usize, &new)?;
         edges.append(new)?;
     }
-    // Resolve paint only after all identities exist. Attributes can contain
-    // nested values and references shared by several records in one mesh.
-    let attrs = pyo3::intern!(py, "attrs");
-    let interior = pyo3::intern!(py, "interior");
-    for (old, new) in old_faces.iter().zip(faces.iter()) {
-        let data = old.getattr(attrs)?;
-        if !data.cast::<PyDict>()?.is_empty() {
-            new.setattr(attrs, deepcopy.call1((data, &memo))?)?;
-        }
-        new.setattr(interior, old.getattr(interior)?)?;
-    }
-    let flags = [
-        pyo3::intern!(py, "soft"),
-        pyo3::intern!(py, "curve"),
-        pyo3::intern!(py, "layer"),
-        pyo3::intern!(py, "hidden"),
-    ];
-    let material = pyo3::intern!(py, "material");
-    for (old, new) in old_edges.iter().zip(edges.iter()) {
-        for name in flags {
-            new.setattr(name, old.getattr(name)?)?;
-        }
-        let paint = old.getattr(material)?;
-        if !paint.is_none() {
-            new.setattr(material, deepcopy.call1((paint, &memo))?)?;
-        }
+    // Attribute records may refer to other objects in this definition.
+    // Resolve them only once the identity map is complete.
+    for (target, name, data) in pending {
+        target.setattr(name, deepcopy.call1((data, &memo))?)?;
     }
     let registry = PyDict::new(py);
     for (key, v) in source.getattr("_registry")?.cast::<PyDict>()?.iter() {
