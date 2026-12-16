@@ -320,7 +320,23 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 12);
+            assert_eq!(registry.tools(entry, true).count(), 13);
+            let edges = registry
+                .plan(
+                    entry,
+                    false,
+                    "formo.inspect.edges",
+                    json!({"action":"query","arguments":{"id":"g","offset":17,"limit":12}}),
+                )
+                .unwrap();
+            assert!(matches!(
+                edges.steps.as_slice(),
+                [formo_api::Step::ListEdges {
+                    offset: 17,
+                    limit: 12,
+                    ..
+                }]
+            ));
             let check = registry
                 .plan(entry, false, "formo.inspect.clearances",
                       json!({"action":"query","arguments":{"targets":{"filter":{"layer":"Layer 0"},"expected":2},"max_gap":250}}))

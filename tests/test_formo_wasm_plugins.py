@@ -30,7 +30,8 @@ def test_both_modules_registered_once_and_only_when_explicit(tmp_path):
     tools = execute_cli([cli, "schema", *flags], None)["tools"]
     reversed_tools = execute_cli([cli, "schema", "--plugin", checker, "--plugin", wall], None)["tools"]
     assert tools == reversed_tools
-    assert len(tools) == 13
+    assert len(tools) == 14
+    assert "formo.inspect.edges" in {tool["name"] for tool in tools}
     assert "formo.example.mirror_instances" in {tool["name"] for tool in tools}
     for tool in tools[1:]:
         assert tool["_meta"]["formo/abi"] == 1
@@ -112,7 +113,7 @@ def test_plugins_see_one_transaction_and_undo_without_capturing_a_document(bound
 
         try:
             tools = rpc("tools/list", {})["tools"]
-            assert len(tools) == (17 if bound else 13)
+            assert len(tools) == (18 if bound else 14)
             palette = "formo.example.recolor"
             spec = next(t for t in tools if t["name"] == palette)
             assert "resource_write" in spec["_meta"]["formo/permissions"]
@@ -124,6 +125,13 @@ def test_plugins_see_one_transaction_and_undo_without_capturing_a_document(bound
             original = inspect([uid])
             assert original["results"][0]["topology"]["watertight"]
             assert original["revision"] == created["revision"]
+            edge_args = {"id": uid, "offset": 3, "limit": 4}
+            edge_read = {"action": "query", "arguments": edge_args, "base": original["revision"]}
+            rows = call("formo.inspect.edges", edge_read)
+            assert rows == direct("query", [{"op": "list_edges", "target": {"id": uid},
+                                              "offset": 3, "limit": 4}], original["revision"])
+            assert [e["index"] for e in rows["results"][0]["items"]] == [3, 4, 5, 6]
+            assert call("formo.inspect.edges", dict(edge_read, action="apply"))["error"]["code"] == "permission"
             assert call("formo.example.wall", write)["error"]["code"] == "conflict"
             assert inspect([uid], action="apply", base=created["revision"])["error"]["code"] == "permission"
             assert inspect([uid], action="undo")["error"]["code"] == "permission"

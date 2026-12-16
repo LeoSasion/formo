@@ -213,7 +213,50 @@ impl Command for Clearances {
     }
 }
 
-formo_plugin_api::export_plugin!("formo.inspect", Solids, Gaps, Changes, Preview, Clearances);
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EdgeArgs {
+    /// Stable top-level object ID. Row numbers are local to this revision.
+    id: String,
+    #[serde(default)]
+    offset: usize,
+    #[serde(default = "formo_plugin_api::page_size")]
+    #[schemars(range(min = 1, max = 100))]
+    limit: usize,
+}
+
+pub struct Edges;
+
+impl Command for Edges {
+    type Arguments = EdgeArgs;
+    const NAME: &'static str = "edges";
+    const DESCRIPTION: &'static str =
+        "Read one page of directed edge endpoints, chord lengths in metres and incident face counts.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = READ;
+
+    fn plan(args: EdgeArgs) -> Result<Recipe, Failure> {
+        check(std::slice::from_ref(&args.id), None)?;
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::ListEdges {
+                target: Target::Id { id: args.id },
+                offset: args.offset,
+                limit: args.limit,
+            }],
+        })
+    }
+}
+
+formo_plugin_api::export_plugin!(
+    "formo.inspect",
+    Solids,
+    Gaps,
+    Changes,
+    Preview,
+    Clearances,
+    Edges
+);
 
 #[cfg(test)]
 mod tests {

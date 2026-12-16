@@ -338,6 +338,10 @@ impl Host for Document {
         Ok(self.local_mesh(id)?.local())
     }
 
+    fn edges(&self, id: &str, offset: usize, limit: usize) -> Result<super::edges::Page> {
+        super::edges::local(self.local_mesh(id)?, offset, limit)
+    }
+
     fn surface(&self, id: &str) -> Result<super::analysis::Surface> {
         Ok(super::analysis::Surface::primitive(self.local_mesh(id)?))
     }

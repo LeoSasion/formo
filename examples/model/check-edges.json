@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "action": "query",
+  "steps": [
+    {"op": "find_objects", "as": "pipes", "filter": {"name": "管线中心线"}, "limit": 1},
+    {"op": "list_edges", "target": {"ref": "pipes"}, "offset": 0, "limit": 20}
+  ]
+}

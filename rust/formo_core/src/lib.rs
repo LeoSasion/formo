@@ -5,6 +5,7 @@
 #[cfg(any(feature = "python", test))]
 mod contours;
 mod earcut;
+mod index_order;
 mod jsondoc;
 mod planar;
 mod weld_cell;

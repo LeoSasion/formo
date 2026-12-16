@@ -419,6 +419,7 @@ class _LiveScene:
         self._index = None
         self._definitions = {}
         self._mixed_sources = set()
+        self._edge_indices = {}
         self._unseen = None
         self._shared = None
 
@@ -629,6 +630,40 @@ class _LiveScene:
             return None
         return {"vertices": len(points), "edges": edges, "faces": faces,
                 "bounds": [points.min(axis=0).tolist(), points.max(axis=0).tolist()]}
+
+    def edge_page(self, uid, offset, limit):
+        """Borrow the requested directed edge rows. Rust applies the staged transform."""
+        from core.mesh import DeferredMesh
+
+        group = self.index[uid]
+        if _managed(group) or (group.xform is not None and _placement(group) is None):
+            return None
+        mesh = group.mesh
+        if type(mesh) is DeferredMesh and "_deferred_plan" not in mesh.__dict__:
+            data = mesh.__dict__["_deferred_source"]
+            if any(len(data[k]) > 32768 for k in ("pos", "edges", "rings")):
+                return "limit"
+        plan = lazy_mesh.plan_of(mesh)
+        page = slice(offset, offset + limit)
+        if plan is not None:
+            if len(plan.pos) > 8192 or len(plan.edges) > 32768:
+                return "limit"
+            indices = plan.edges[page]
+            return len(plan.edges), [
+                (pair, xyz, int(plan.ef_start[i + 1] - plan.ef_start[i]),
+                 bool(plan.soft[i]), bool(plan.hidden[i]), plan.curve[i] is not None)
+                for i, (pair, xyz) in enumerate(zip(indices.tolist(), plan.pos[indices].tolist()), offset)]
+        if len(mesh.vertices) > 8192 or len(mesh.edges) > 32768:
+            return "limit"
+        if offset >= len(mesh.edges):
+            return len(mesh.edges), []
+        ids = self._edge_indices.get(mesh)
+        if ids is None:
+            self._edge_indices[mesh] = ids = {v: i for i, v in enumerate(mesh.vertices)}
+        return len(mesh.edges), [
+            ((ids[e.v0], ids[e.v1]), (e.v0.position.toTuple(), e.v1.position.toTuple()),
+             len(e.faces), bool(e.soft), bool(e.hidden), e.curve is not None)
+            for e in mesh.edges[page]]
 
     def surface(self, uid):
         """Borrow indexed rings when deferred. Never materialize an assembly."""

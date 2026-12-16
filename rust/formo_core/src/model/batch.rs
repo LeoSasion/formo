@@ -1179,6 +1179,27 @@ impl<'a, H: Host> Batch<'a, H> {
                     geometry,
                 })
             }
+            Step::ListEdges {
+                target,
+                offset,
+                limit,
+            } => {
+                self.page(offset, limit)?;
+                let object = self.read(target)?;
+                let owner = object.prototype_id.as_deref().unwrap_or(&object.id);
+                let source = self
+                    .patch
+                    .forks
+                    .sources
+                    .get(owner)
+                    .map_or(owner, String::as_str);
+                let rows = if let Some(mesh) = self.staged_mesh(source) {
+                    super::edges::local(mesh, offset, limit)?
+                } else {
+                    self.host.edges(source, offset, limit)?
+                };
+                super::edges::world(object, offset, limit, rows)
+            }
             Step::Inspect { target } => Ok(self.locate(target)?.inspect()),
             Step::Features { target } => self.locate(target)?.features(),
             Step::Section { target, z } => self.locate(target)?.section(z * scale),

@@ -3083,3 +3083,78 @@ fn linework_indices_cells_and_batch_budget_fail_before_publication() {
         assert_eq!(doc.status(), start);
     }
 }
+
+#[test]
+fn edge_pages_follow_staged_edits_splits_and_saved_definitions() {
+    let mut doc = Document::default();
+    let plate = json!({"ref":"p"});
+    let leg = json!({"ref":"other"});
+    let read = |target: &Value| json!({"op":"list_edges","target":target,"offset":2,"limit":4});
+    let profile = json!({"op":"polygon","as":"p","vertices":[[0,0],[3000,0],[3000,3000],[0,3000]],
+        "holes":[[[1000,1000],[1000,2000],[2000,2000],[2000,1000]]]});
+    let steps = json!([
+        profile, read(&plate), {"op":"extrude","target":plate,"height":500},
+        read(&plate), {"op":"make_component","target":plate},
+        {"op":"instance","target":plate,"as":"other","origin":[20000,0,1000]},
+        {"op":"mirror","target":leg,"axis":"y"},
+        {"op":"make_unique","target":leg},read(&leg)]);
+    let before = doc.export_fm();
+    let dry = run(&mut doc, "preview", steps.clone());
+    assert!(dry.ok, "{:?}", dry.error);
+    assert_eq!(doc.export_fm(), before);
+    let reply = run(&mut doc, "apply", steps);
+    assert!(reply.ok, "{:?}", reply.error);
+    let rows = json!(reply.results);
+    assert_eq!(rows[1]["total"], 8);
+    assert_eq!(rows[3]["total"], 24);
+    for row in rows[1]["items"].as_array().unwrap() {
+        assert_eq!(row["faces"], 1);
+    }
+    for (i, row) in rows[3]["items"].as_array().unwrap().iter().enumerate() {
+        let other = &rows[8]["items"][i];
+        assert_eq!(row["index"], i + 2);
+        assert_eq!(row["faces"], 2);
+        assert_eq!(other["vertices"], row["vertices"]);
+        assert_eq!(other["length_m"], row["length_m"]);
+        assert_eq!(other["start"][0], row["start"][0].as_f64().unwrap() + 20.);
+        assert_eq!(other["end"][1], -row["end"][1].as_f64().unwrap());
+        assert_eq!(other["start"][2], row["start"][2].as_f64().unwrap() + 1.);
+    }
+    let ids = &reply.events[0].changes.created;
+    let data = doc.export_fm();
+    let mut open = Document::from_fm(&data).unwrap();
+    for (id, index) in ids.iter().zip([3, 8]) {
+        let query = run(&mut open, "query", json!([read(&json!({"id":id}))]));
+        assert_eq!(json!(query.results)[0], rows[index]);
+        assert!(query.events.is_empty());
+    }
+    assert_eq!(open.export_fm(), data);
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), before);
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    assert_eq!(doc.export_fm(), data);
+}
+
+#[test]
+fn edge_page_budget_and_ranges_are_validated_before_publication() {
+    let mut doc = Document::default();
+    let before = doc.export_fm();
+    let initial = json!({"op":"box","as":"b","size":[1000,2000,3000]});
+    let one = json!({"op":"list_edges","target":{"ref":"b"},"limit":100});
+    let mut steps = vec![initial.clone()];
+    steps.extend(vec![one.clone(); 10]);
+    let mut last = one.clone();
+    last["limit"] = json!(24);
+    last["offset"] = json!(1234567);
+    steps.push(last);
+    let ok = run(&mut doc, "preview", json!(steps));
+    assert!(ok.ok);
+    assert_eq!(json!(ok.results)[11]["items"], json!([]));
+    for count in [0, 25, 101] {
+        steps.last_mut().unwrap()["limit"] = json!(count);
+        let failure = run(&mut doc, "apply", json!(steps));
+        assert_eq!(failure.error.unwrap().code, "limit");
+        assert!(failure.events.is_empty() && failure.results.is_empty());
+        assert_eq!(doc.export_fm(), before);
+    }
+}

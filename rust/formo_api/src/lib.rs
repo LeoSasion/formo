@@ -442,6 +442,16 @@ pub enum Step {
     Measure {
         target: Target,
     },
+    /// Read an ordered page of original edges, including loose,
+    /// hidden and non-manifold edges. Use a common base across pages.
+    ListEdges {
+        target: Target,
+        #[serde(default)]
+        offset: usize,
+        #[serde(default = "page_size")]
+        #[schemars(range(min = 1, max = 100))]
+        limit: usize,
+    },
     /// Read the boundary topology. Open geometry is legal.
     Inspect {
         target: Target,
@@ -589,6 +599,7 @@ impl Step {
                 | Self::FindObjects { .. }
                 | Self::ChangesSince { .. }
                 | Self::Measure { .. }
+                | Self::ListEdges { .. }
                 | Self::Materials { .. }
                 | Self::Layers { .. }
                 | Self::Inspect { .. }
@@ -720,6 +731,23 @@ pub struct Measurement {
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct EdgeInfo {
+    /// Zero-based edge and endpoint ordinals in this shape at this revision.
+    pub index: usize,
+    pub vertices: [usize; 2],
+    /// Directed world-space endpoints in metres.
+    pub start: [f64; 3],
+    pub end: [f64; 3],
+    /// Straight chord in stored local geometry, including on a curve.
+    pub length_m: f64,
+    pub faces: usize,
+    pub soft: bool,
+    pub hidden: bool,
+    /// Membership in a curve group, not an analytic curve assertion.
+    pub curved: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Topology {
     pub boundary_edges: usize,
     pub loose_edges: usize,
@@ -830,6 +858,12 @@ pub enum Outcome {
     Materials {
         total: usize,
         items: Vec<Material>,
+    },
+    Edges {
+        id: String,
+        total: usize,
+        offset: usize,
+        items: Vec<EdgeInfo>,
     },
     Inspection {
         id: String,

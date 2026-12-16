@@ -125,7 +125,8 @@ mod tests {
             panic!()
         };
         let tools = list["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 12);
+        assert_eq!(tools.len(), 13);
+        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.edges"));
         assert!(
             tools
                 .iter()
@@ -276,7 +277,8 @@ mod live_tests {
         let (revision, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
         let tools = commands["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 12);
+        assert_eq!(tools.len(), 13);
+        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.edges"));
         assert!(
             tools
                 .iter()
@@ -301,6 +303,15 @@ mod live_tests {
         assert_eq!(inspected["results"][0], created["results"][2]);
         assert_eq!(inspected["results"][1]["topology"]["watertight"], true);
         assert_eq!(inspected["revision"], current);
+        let edges = call(
+            json!({"plugin":"formo.inspect.edges","action":"query",
+            "arguments":{"id":id,"offset":11,"limit":3}}),
+            current,
+        );
+        assert_eq!(edges["revision"], current);
+        assert_eq!(edges["results"][0]["total"], 12);
+        assert_eq!(edges["results"][0]["items"][0]["index"], 11);
+        assert_eq!(edges["results"][0]["items"][0]["faces"], 2);
         let stale = call(wall, &revision);
         assert_eq!(stale["error"]["code"], "conflict");
         assert_eq!(stale["revision"], current);

@@ -9,6 +9,7 @@ mod batch;
 pub(crate) mod bridge;
 mod data;
 mod document;
+mod edges;
 mod fm;
 mod fm_input;
 mod geometry;
@@ -274,6 +275,7 @@ trait Host {
     }
     fn profile(&self, id: &str) -> Result<Option<Mesh>>;
     fn local_measurement(&self, id: &str) -> Result<Measurement>;
+    fn edges(&self, id: &str, offset: usize, limit: usize) -> Result<edges::Page>;
     fn surface(&self, id: &str) -> Result<analysis::Surface>;
     /// On success the host advances generation once. On failure it must
     /// leave the model, the generation and both history stacks untouched.

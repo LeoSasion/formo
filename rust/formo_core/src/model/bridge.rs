@@ -699,6 +699,26 @@ impl Host for Live<'_> {
         })
     }
 
+    fn edges(&self, id: &str, offset: usize, limit: usize) -> Result<super::edges::Page> {
+        let record = self
+            .scene
+            .call_method1("edge_page", (id, offset, limit))
+            .map_err(|_| invalid_scene())?;
+        if record.is_none() {
+            return super::fail(
+                "placement",
+                "Read an upright leaf without child objects or managed geometry.",
+            );
+        }
+        if record.is_instance_of::<pyo3::types::PyString>() {
+            return super::fail(
+                "limit",
+                "Choose a group with at most 8192 vertices and 32768 edges.",
+            );
+        }
+        record.extract().map_err(|_| invalid_scene())
+    }
+
     fn surface(&self, id: &str) -> Result<Surface> {
         let record = self
             .scene
