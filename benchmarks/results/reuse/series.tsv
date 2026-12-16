@@ -1907,6 +1907,15 @@ origins-1/projection		bound.shift	1	9	7	15201000	114266112	114270208	-
 origins-1/projection		bound.ambiguous	1	9	5	6095600	114266112	114270208	-
 origins-1/projection		bound.inspect	1	9	2	7680200	114266112	114270208	-
 origins-1/projection		bound.plugin-inspect	1	9	6	8375200	114266112	114270208	-
+paint-menu-1/layers	layers	mixed.paint	1	9	5	235300	117563392	118132736	-
+paint-menu-1/layers	layers	array.paint	1	9	3	5912700	120979456	120987648	-
+paint-menu-1/layers	layers	small.paint	1	9	7	163500	112717824	120987648	-
+paint-menu-1/prior	prior	mixed.paint	1	9	7	174600	115412992	117161984	-
+paint-menu-1/prior	prior	array.paint	1	9	7	6256900	119656448	119660544	-
+paint-menu-1/prior	prior	small.paint	1	9	3	89600	114413568	119660544	-
+paint-menu-1/shared	shared	mixed.paint	1	9	9	251900	117186560	117755904	-
+paint-menu-1/shared	shared	array.paint	1	9	2	6713200	120610816	120619008	-
+paint-menu-1/shared	shared	small.paint	1	9	9	175900	112136192	120619008	-
 palette-1/lazy		stdio.one	1	9	9	121600	103444480	103448576	-
 palette-1/lazy		stdio.many	1	9	1	197100	103448576	103452672	-
 palette-1/lazy		stdio.abort	1	9	6	189400	103448576	103452672	-

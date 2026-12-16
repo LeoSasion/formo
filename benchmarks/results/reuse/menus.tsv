@@ -53,3 +53,12 @@ group-menu-1	rows	mixed.one	True	3	155200	117460992
 group-menu-1	rows	small.layer	True	5	169200	121176064
 group-menu-1	rows	small.many	True	4	147900	121176064
 group-menu-1	rows	small.one	True	2	147600	121176064
+paint-menu-1	prior	array.paint	False	7	6256900	119660544
+paint-menu-1	prior	mixed.paint	False	7	174600	117161984
+paint-menu-1	prior	small.paint	False	3	89600	119660544
+paint-menu-1	shared	array.paint	True	2	6713200	120619008
+paint-menu-1	shared	mixed.paint	True	9	251900	117755904
+paint-menu-1	shared	small.paint	True	9	175900	120619008
+paint-menu-1	layers	array.paint	True	3	5912700	120987648
+paint-menu-1	layers	mixed.paint	True	5	235300	118132736
+paint-menu-1	layers	small.paint	True	7	163500	120987648

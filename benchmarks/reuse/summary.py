@@ -624,6 +624,7 @@ def menus(folder, dest):
     for path, size, versions in [
         ("layer-menu-1", 9, ("prior", "shared")),
         ("group-menu-1", 9, ("prior", "shared", "resources", "rows")),
+        ("paint-menu-1", 3, ("prior", "shared", "layers")),
     ]:
         source = folder / path
         if not source.exists():
@@ -730,6 +731,7 @@ def optimization(folder, dest):
             "menu-layer-rows": "accepted_stop",
             "menu-many-resources": "accepted",
             "menu-many-rows": "accepted_stop",
+            "paint-menu-layers": "accepted_stop",
         }
         decision = decisions[b[primary]["version"]]
         assert a.keys() == b.keys() and primary in a
@@ -897,6 +899,7 @@ def optimization(folder, dest):
         ("layer-state-1", "state-", LAYER_STATE_VERSIONS, "live.select"),
         ("palette-1", "palette-", PALETTE_VERSIONS, "live.many"),
         ("palette-files-1", "fm-paints-", PALETTE_FILES_VERSIONS, "catalog.save"),
+        ("paint-menu-1", "paint-menu-", ("shared", "layers"), "array.paint"),
         ("document-data-1", "records-", DATA_VERSIONS, "live.large"),
     ]:
         if not (path := folder / sub).exists():

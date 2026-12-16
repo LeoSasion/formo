@@ -570,3 +570,21 @@ python -B benchmarks/reuse/summary.py $out --only index palette_files optimizati
 ```
 
 `$cases` 指定新的样本目录。主指标 `catalog.save` 是已打开的千色文档编码至内存的时间，包含几何、所有实例和完整材质表。逐次对比每个字节，开档和写磁盘不在该项内。另列内存重开、读盘查询、启动原生 CLI 和工作台重开查询。
+
+## 工作台选择整组上色
+
+复用[对象菜单基准](group_menu.py)。`7941e8db` 在原菜单测 `prior`，`868d0682` 在统一事务测 `shared`，`51a41d81` 复用组索引和图层检查后测 `layers`。每版搭配对应的 release 扩展。
+
+```powershell
+$dir = "$out/paint-menu-1"
+New-Item -ItemType Directory -Force $dir | Out-Null
+$env:FORMO_AUDIT_RUNS = '9'
+$env:RAYON_NUM_THREADS = '1'
+# 按版本依次运行
+python -B benchmarks/reuse/group_menu.py prior --paint > "$dir/prior.jsonl"
+python -B benchmarks/reuse/group_menu.py shared --paint --events > "$dir/shared.jsonl"
+python -B benchmarks/reuse/group_menu.py layers --paint --events > "$dir/layers.jsonl"
+python -B benchmarks/reuse/summary.py $out --only index menus optimization
+```
+
+`array.paint` 给 1,000 个顶层实例逆序上色，请求故意重复第一个 ID。每次核对成员、坐标变换、独立材质字典、活动层和共享面，再撤销、重做和再次撤销。两版统一事务还须按顺序返回四个事件。
