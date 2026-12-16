@@ -3,6 +3,14 @@
 //! at a time. The full request and its validator remain authoritative.
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
+use std::sync::OnceLock;
+
+// Only static versioned types are shared. Commands, permissions and model
+// contents belong to the active session and never enter this cache.
+fn request() -> &'static Value {
+    static FULL: OnceLock<Value> = OnceLock::new();
+    FULL.get_or_init(super::request_schema)
+}
 
 fn step_name(step: &Value) -> Option<&str> {
     step["properties"]["op"]["const"].as_str()
@@ -52,7 +60,7 @@ fn self_contained(mut root: Value, defs: &Value) -> Option<Value> {
 }
 
 pub fn operation_schema(op: &str) -> Option<Value> {
-    let schema = super::request_schema();
+    let schema = request();
     let defs = &schema["$defs"];
     let mut step = defs["Step"]["oneOf"]
         .as_array()?
@@ -66,7 +74,12 @@ pub fn operation_schema(op: &str) -> Option<Value> {
 /// Name all available operations without sending their arguments and
 /// result shapes in the initial tool advertisement.
 pub fn compact_request_schema() -> Value {
-    let mut schema = super::request_schema();
+    static COMPACT: OnceLock<Value> = OnceLock::new();
+    COMPACT.get_or_init(compact).clone()
+}
+
+fn compact() -> Value {
+    let mut schema = request().clone();
     let mut defs = schema
         .as_object_mut()
         .expect("request object")
