@@ -716,7 +716,11 @@ impl Host for Live<'_> {
                 "Choose a group with at most 8192 vertices and 32768 edges.",
             );
         }
-        record.extract().map_err(|_| invalid_scene())
+        if record.is_instance_of::<pyo3::types::PyTuple>() {
+            record.extract().map_err(|_| invalid_scene())
+        } else {
+            indexed_edges(&record, offset, limit).ok_or_else(invalid_scene)
+        }
     }
 
     fn surface(&self, id: &str) -> Result<Surface> {
@@ -1056,6 +1060,56 @@ pub(crate) fn model_request<'py>(
 #[pyfunction]
 pub(crate) fn model_schema(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
     Ok(pythonize(py, &formo_api::request_schema())?)
+}
+
+/// Read only this page from the authoritative cached plan. All arrays
+/// remain owned by the mesh. No per-row Python containers or copies of
+/// the vertex table are needed to project the endpoints.
+fn indexed_edges(
+    record: &Bound<'_, PyAny>,
+    offset: usize,
+    limit: usize,
+) -> Option<super::edges::Page> {
+    use numpy::{PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
+    use pyo3::types::{PyList, PyListMethods};
+    let points: PyReadonlyArray2<'_, f64> = record.getattr("pos").ok()?.extract().ok()?;
+    let pairs: PyReadonlyArray2<'_, i64> = record.getattr("edges").ok()?.extract().ok()?;
+    let start: PyReadonlyArray1<'_, i64> = record.getattr("ef_start").ok()?.extract().ok()?;
+    let soft: PyReadonlyArray1<'_, bool> = record.getattr("soft").ok()?.extract().ok()?;
+    let hidden: PyReadonlyArray1<'_, bool> = record.getattr("hidden").ok()?.extract().ok()?;
+    let curves = record.getattr("curve").ok()?.cast_into::<PyList>().ok()?;
+    let total = pairs.shape()[0];
+    if points.shape()[1] != 3
+        || pairs.shape()[1] != 2
+        || total > 32768
+        || points.shape()[0] > 8192
+        || start.len() != total + 1
+        || soft.len() != total
+        || hidden.len() != total
+        || curves.len() != total
+    {
+        return None;
+    }
+    let points = points.as_slice().ok()?.as_chunks::<3>().0;
+    let pairs = pairs.as_slice().ok()?.as_chunks::<2>().0;
+    let start = start.as_slice().ok()?;
+    let soft = soft.as_slice().ok()?;
+    let hidden = hidden.as_slice().ok()?;
+    let end = total.min(offset + limit);
+    let mut rows = Vec::with_capacity(end.saturating_sub(offset));
+    for i in offset..end {
+        let [a, b] = pairs[i].map(|x| x as usize);
+        let faces = usize::try_from(start[i + 1].checked_sub(start[i])?).ok()?;
+        rows.push((
+            [a, b],
+            [*points.get(a)?, *points.get(b)?],
+            faces,
+            soft[i],
+            hidden[i],
+            !curves.get_item(i).ok()?.is_none(),
+        ));
+    }
+    Some((total, rows))
 }
 
 /// Existing FORMO ring projection handles holes. A holed face must retain

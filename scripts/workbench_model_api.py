@@ -648,11 +648,7 @@ class _LiveScene:
         if plan is not None:
             if len(plan.pos) > 8192 or len(plan.edges) > 32768:
                 return "limit"
-            indices = plan.edges[page]
-            return len(plan.edges), [
-                (pair, xyz, int(plan.ef_start[i + 1] - plan.ef_start[i]),
-                 bool(plan.soft[i]), bool(plan.hidden[i]), plan.curve[i] is not None)
-                for i, (pair, xyz) in enumerate(zip(indices.tolist(), plan.pos[indices].tolist()), offset)]
+            return plan
         if len(mesh.vertices) > 8192 or len(mesh.edges) > 32768:
             return "limit"
         if offset >= len(mesh.edges):

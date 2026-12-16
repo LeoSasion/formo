@@ -161,3 +161,61 @@ def test_edge_pages_check_revision_limits_and_existing_profile_rollback(document
     assert apply(doc, [read(t)], action="query")["results"][0] == ok["results"][2]
     assert apply(doc, [], action="undo")["ok"]
     assert apply(doc, [read(t)], action="query")["results"][0] == ok["results"][0]
+
+
+@pytest.mark.parametrize("item", [CYLINDER, POLYLINE])
+def test_edge_page_repeated_borrow_and_materialization_agree_on_every_row(document, item):
+    doc = document
+    result = apply(doc, [item])
+    uid, = result["events"][0]["changes"]["created"]
+    group, = doc.scene.groups
+    mesh = group.mesh
+    plan = lazy_mesh.plan_of(mesh)
+    assert plan is not None
+    size = len(plan.edges)
+    queries = [read({"id": uid}, i, 97) for i in range(0, size, 97)]
+    batches = [queries[i:i + 10] for i in range(0, len(queries), 10)]
+    state = doc.revision, doc.history.state
+
+    def collect():
+        items = []
+        for commands in batches:
+            reply = apply(doc, commands, access=False, action="query")
+            assert reply["ok"] and not reply["events"], reply.get("error")
+            for page in reply["results"]:
+                items.extend(page["items"])
+        assert [row["index"] for row in items] == list(range(size))
+        assert state == (doc.revision, doc.history.state)
+        return items
+
+    cached = collect()
+    assert lazy_mesh.plan_of(mesh) is plan
+    assert len(mesh.edges) == size and lazy_mesh.plan_of(mesh) is None
+    assert collect() == cached
+
+
+def test_edge_page_read_on_an_existing_annotated_file(tmp_path, document):
+    path = dict(POLYLINE, points=[[0, 0, i * 1000] for i in range(2049)])
+    assert apply(document, [path])["ok"]
+    group, = document.scene.groups
+    mesh = group.mesh
+    mesh.edges[210].hidden = True
+    mesh.edges[211].soft = True
+    mesh.edges[212].curve = 27
+    query = [read({"id": group.uid}, 208, 10)]
+    original = apply(document, query, access=False, action="query")["results"]
+    assert original[0]["items"][2]["hidden"]
+    assert original[0]["items"][3]["soft"]
+    assert original[0]["items"][4]["curved"]
+    # Real format-3 document using the normal large-model thresholds.
+    assert apply(document, [dict(CYLINDER, segments=2048)] * 4)["ok"]
+    file = tmp_path / "annotated.fm"
+    igz.save_scene(document.scene, file)
+    reopened = Document(file)
+    try:
+        assert lazy_mesh.plan_of(reopened.scene.groups[0].mesh) is not None
+        actual = apply(reopened, query, action="query", access=False)
+        assert actual["results"] == original
+        assert actual["revision"] == reopened.revision
+    finally:
+        reopened.close()
