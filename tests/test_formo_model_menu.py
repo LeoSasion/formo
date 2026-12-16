@@ -563,3 +563,37 @@ def test_desktop_state_events_and_recipe_undo_share_the_open_document(request_wo
     page, = request(path + "/model", query(start["revision"]), **client)["results"]
     assert page["next"] == again["revision"] and not page["more"]
     assert [e["changes"]["updated"] for e in page["items"]] == [[c, a], [b], [b], [b]]
+
+@pytest.mark.parametrize("op", ["object_hide", "object_show", "object_lock", "object_unlock"])
+def test_root_state_menu_agrees_with_normal_selection_rules(document, op):
+    from itertools import product
+
+    doc = document
+    group = Group(name="Bay")
+    owner = Group()
+    layer = layers.Layer("By level")
+    doc.scene.layers.append(layer)
+    doc.scene.groups.append(group)
+    request = {"id": group.uid}
+    flag = "hidden" if op in ("object_hide", "object_show") else "locked"
+    value = op in ("object_hide", "object_lock")
+    for hidden, locked, visible, protected, parent in product((False, True), repeat=5):
+        group.layer = layer.name
+        group.hidden, group.locked = hidden, locked
+        layer.visible, layer.locked = visible, protected
+        owner.locked = parent
+        group.owner = owner
+        before = doc.history.state
+        try:
+            doc._targets(request, allow_hidden=op == "object_show", allow_locked=op == "object_unlock")
+        except ValueError:
+            with pytest.raises(ValueError, match="editable"):
+                menu(doc, op=op, **request)
+        else:
+            menu(doc, op=op, **request)
+            assert isinstance(doc.history.undo_stack[-1], ModelBatch)
+            assert getattr(group, flag) == value
+            menu(doc, op="undo")
+        assert doc.history.state == before
+        assert (group.hidden, group.locked) == (hidden, locked)
+        assert (layer.visible, layer.locked, owner.locked) == (visible, protected, parent)

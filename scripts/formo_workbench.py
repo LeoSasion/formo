@@ -2043,11 +2043,15 @@ class Document(GroupEditMixin):
             raise ValueError("Choose an editable object.")
         return entity
 
-    def _targets(self, args, *, allow_hidden=False, allow_locked=False, group_index=None):
+    @staticmethod
+    def _requested_ids(args):
         ids = args.get("ids", [args.get("id")])
         if not isinstance(ids, list) or not ids or any(not isinstance(key, str) for key in ids):
             raise ValueError("Choose one or more editable objects.")
-        requested = dict.fromkeys(ids)
+        return dict.fromkeys(ids)
+
+    def _targets(self, args, *, allow_hidden=False, allow_locked=False, group_index=None):
+        requested = self._requested_ids(args)
         scene = self.scene
         if group_index is None:
             for group in self.context_groups:
@@ -2616,16 +2620,15 @@ class Document(GroupEditMixin):
 
     def _object_attributes(self, op, args):
         if op in {"object_hide", "object_show", "object_lock", "object_unlock"}:
-            index = ({g.uid: g for g in self.scene.groups} if self.scene.edit_group is None else None)
-            targets, groups = self._targets(args, allow_hidden=op == "object_show",
-                                            allow_locked=op == "object_unlock", group_index=index)
             visibility = op in {"object_hide", "object_show"}
-            if not visibility and len(groups) != len(targets):
-                raise ValueError("Choose groups to lock or unlock.")
-            if len(groups) == len(targets) and workbench_model_api.edit_group_state(
-                    self, groups, index, hidden=op == "object_hide" if visibility else None,
+            if workbench_model_api.edit_group_state(
+                    self, self._requested_ids(args), hidden=op == "object_hide" if visibility else None,
                     locked=op == "object_lock" if not visibility else None):
                 return
+            targets, groups = self._targets(args, allow_hidden=op == "object_show",
+                                            allow_locked=op == "object_unlock")
+            if not visibility and len(groups) != len(targets):
+                raise ValueError("Choose groups to lock or unlock.")
             self._execute(HideCommand(targets, op == "object_hide") if visibility else
                           LockCommand(groups, op == "object_lock"))
         elif op == "object_rename":

@@ -1135,11 +1135,19 @@ pub(crate) fn model_group_state(
         rows.into_iter()
             .map(|(id, layer, state)| (id, String::new(), layer, None, state, None, None)),
     );
-    menu(
+    dispatch_menu(
         live,
         Action::Apply,
         vec![Step::EditObjects { targets, edit }],
-    )?;
+    )
+    .map_err(|failure| {
+        let message = if failure.code == "locked" {
+            "Choose an editable object.".to_owned()
+        } else {
+            failure.message
+        };
+        pyo3::exceptions::PyValueError::new_err(message)
+    })?;
     Ok(true)
 }
 

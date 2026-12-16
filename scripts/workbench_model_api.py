@@ -937,17 +937,23 @@ def edit_selected_groups(doc, groups, *, layer=None, names=None, material=None, 
                           material.name if material is not None else None)
 
 
-def edit_group_state(doc, groups, index, *, hidden=None, locked=None):
-    """Root groups only. Mixed mesh selections stay together in their command."""
-    if index is None or len(index) != len(doc.scene.groups):
+def edit_group_state(doc, requested, *, hidden=None, locked=None):
+    """Rust checks the flag and layer restrictions once for root placements."""
+    scene = doc.scene
+    if scene.edit_group is not None or any(uid.startswith(("edge-", "face-")) for uid in requested):
+        return False
+    index = {g.uid: g for g in scene.groups}
+    if len(index) != len(scene.groups):
         return False
     view = _LiveScene(doc, None, menu=True)
     view._index = index
     rows = []
-    for group in groups:
-        if not group.uid.isprintable():
+    state = view._placement_state
+    for uid in requested:
+        group = index.get(uid)
+        if group is None or not uid.isprintable():
             return False
-        rows.append((group.uid, group.layer, view._placement_state(group)))
+        rows.append((uid, group.layer or None, state(group)))
     return view.menu_edit(_native.require().model_group_state, rows, hidden, locked)
 
 
