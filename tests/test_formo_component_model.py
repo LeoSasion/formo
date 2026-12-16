@@ -10,6 +10,7 @@ from core import lazy_mesh
 from core.group import Group
 from formats import igz
 from scripts.formo_workbench import Document
+from tests.test_formo_workbench import request_workbench  # noqa: F401
 from tests.test_formo_model_api import (
     _check_cylinder, _courtyard, _cylinder, _openings, _turn, apply, binaries, document,  # noqa: F401
     execute_cli, recipe,
@@ -226,3 +227,67 @@ def test_plugin_explicit_promotion_supports_reopen_and_has_a_step_budget(tmp_pat
     params["origins_mm"].append([0, 0, 0])
     refused("limit")
     assert src.read_bytes() == original
+
+
+def test_component_menu_is_one_model_batch_and_one_revision(request_workbench):
+    request = request_workbench
+    flags = {"X-Formo-Client": "desktop"}
+    init = request("/api/session?sync=1", {"kind": "new"}, **flags)
+    route = "/api/session/" + init["session"]
+    endpoint = route + "/model"
+    source = request(endpoint, recipe("apply", [_courtyard()[0]], init["revision"]), **flags)
+    uid, = source["events"][0]["changes"]["created"]
+    base = source["revision"]
+    snap = request(route + "/command?base=" + base,
+                   {"op": "component_make", "ids": [uid], "name": "New slab"}, **flags)
+    assert int(snap["revision"].rsplit("-", 1)[1]) == int(base.rsplit("-", 1)[1]) + 1
+    target = {"id": uid}
+    read = recipe("query", [{"op": "get", "target": target}])
+
+    def current():
+        return request(endpoint, read, **flags)["results"][0]["object"]
+
+    item = current()
+    assert item["prototype_id"] == uid and item["name"] == "New slab"
+    assert request(endpoint, recipe("undo", base=base), **flags)["error"]["code"] == "conflict"
+    undone = request(endpoint, recipe("undo", base=snap["revision"]), **flags)
+    assert undone["events"][0]["changes"]["updated"] == [uid]
+    assert current() == source["results"][0]["object"]
+    redo = request(endpoint, recipe("redo", base=undone["revision"]), **flags)
+    assert redo["ok"] and current() == item
+
+
+def test_menu_component_conversion_has_scope_and_no_partial_success(document, monkeypatch):
+    from scripts.workbench_model_api import ModelBatch
+
+    doc = document
+    assert apply(doc, [_courtyard()[0]])["ok"]
+    g, = doc.scene.groups
+    old_name, mesh, previous = g.name, g.mesh, g.xform
+    selected = doc.scene.selection.copy()
+    cmd = {"op": "component_make", "ids": [g.uid], "name": "Shelf"}
+
+    def fail():
+        raise ValueError("late rollback")
+
+    checkpoint = doc.history.state
+    with monkeypatch.context() as m:
+        m.setattr(doc.history, "_rebind_dimensions", fail)
+        with pytest.raises(ValueError, match="commit"):
+            doc.command(cmd)
+        assert not g.is_component() and g.xform is previous and g.name == old_name
+        assert doc.history.state == checkpoint and doc.scene.selection == selected
+    doc.command(cmd)
+    assert g.mesh is mesh and g.is_component() and doc.scene.selection == {g}
+    assert isinstance(doc.history.undo_stack[-1], ModelBatch)
+    assert apply(doc, [], action="undo", owner="separate")["error"]["code"] == "history"
+    doc.command({"op": "undo"})
+    assert not g.is_component() and g.name == old_name and doc.history.state == checkpoint
+    # Longer workbench names and assemblies have a separate, broader contract.
+    for name in ("组" * 240, "Assembly"):
+        if name == "Assembly":
+            g.adopt([Group()])
+        doc.command(dict(cmd, name=name))
+        assert g.name == name and g.is_component() and g.mesh is mesh
+        doc.command({"op": "undo"})
+        assert g.name == old_name and not g.is_component() and g.mesh is mesh

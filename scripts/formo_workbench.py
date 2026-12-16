@@ -2563,6 +2563,9 @@ class Document(GroupEditMixin):
                 group = groups[0]
                 if group.is_component():
                     raise ValueError("This is already a component.")
+                if context is None and workbench_model_api.promote_group(self, group, name):
+                    scene.select([group])
+                    return
                 inner = GroupToComponentCommand(group, name)
             elif groups:
                 inner = MakeComponentOfCommand(faces, edges, groups, name=name)
