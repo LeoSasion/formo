@@ -21,6 +21,61 @@ fn twice_area([x, y]: XY, b: XY, c: XY) -> f64 {
     (b[0] - x) * (c[1] - y) - (b[1] - y) * (c[0] - x)
 }
 
+// Order only the candidate indices. Original corner order drives area,
+// orientation, face identities and all subsequent topology.
+fn self_contact(ring: &[XY], before: usize) -> bool {
+    let n = ring.len();
+    let end = |i: usize| ring[(i + 1) % n];
+    let mut spans: Vec<_> = ring
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let x = end(i)[0];
+            (p[0].min(x), p[0].max(x), i)
+        })
+        .collect();
+    spans.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    for (index, &(_, right, i)) in spans.iter().enumerate() {
+        for &(left, _, j) in &spans[index + 1..] {
+            // Keep a full weld cell of padding before the exact predicate.
+            if left > right + 1e-4 {
+                break;
+            }
+            if i.min(j) >= before || i.abs_diff(j) == 1 || i.abs_diff(j) == n - 1 {
+                continue;
+            }
+            if planar::segments_meet([ring[i], end(i)], [ring[j], end(j)], EPS) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn welds(points: &[[f64; 3]]) -> bool {
+    let mut grid: Vec<_> = points
+        .iter()
+        .enumerate()
+        .map(|(i, &p)| (cell(&p.map(|v| v as f32), 1e4), i))
+        .collect();
+    grid.sort_unstable_by_key(|(key, _)| key.0);
+    for (index, &(key, i)) in grid.iter().enumerate() {
+        let [x, y, _] = points[i];
+        for &(other, j) in &grid[index + 1..] {
+            // Include a second cell for ties on either rounding boundary.
+            if other.0 - key.0 > 2 {
+                break;
+            }
+            let [u, v, _] = points[j];
+            let (dx, dy) = ((x - u) as f32, (y - v) as f32);
+            if key == other || f64::from(dx * dx + dy * dy) <= 1e-8 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn normalize(ring: &mut Vec<XY>, outer: bool, scale: f64) -> Result<f64> {
     if ring.len() > 1 && ring.last() == ring.first() {
         ring.pop();
@@ -37,6 +92,7 @@ fn normalize(ring: &mut Vec<XY>, outer: bool, scale: f64) -> Result<f64> {
         *y = coordinate(*y * scale)?;
     }
     let mut area = 0.;
+    let mut fold = n;
     for i in 0..n {
         let (a, b, c) = (ring[i], ring[(i + 1) % n], ring[(i + 2) % n]);
         // Forward collinear corners carry a user edge split. Only a
@@ -44,20 +100,21 @@ fn normalize(ring: &mut Vec<XY>, outer: bool, scale: f64) -> Result<f64> {
         if planar::orientation(a, b, c, EPS) == 0
             && (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]) <= 0.
         {
-            return fail(
-                "polygon",
-                "A ring doubles back or collapses at model precision.",
-            );
-        }
-        for j in i + 2..n {
-            if i == 0 && j == n - 1 {
-                continue;
-            }
-            if planar::segments_meet([a, b], [ring[j], ring[(j + 1) % n]], EPS) {
-                return fail("polygon", "An outline crosses or touches itself.");
-            }
+            fold = i;
+            break;
         }
         area += twice_area(ring[0], a, b);
+    }
+    // Preserve the diagnostic at the first offending edge in authored
+    // order, even if the sweep visits that edge last.
+    if self_contact(ring, fold) {
+        return fail("polygon", "An outline crosses or touches itself.");
+    }
+    if fold != n {
+        return fail(
+            "polygon",
+            "A ring doubles back or collapses at model precision.",
+        );
     }
     if area.abs() <= EPS {
         return fail("polygon", "A ring has no usable area.");
@@ -102,24 +159,9 @@ pub(super) fn build(
     let mut points = Vec::with_capacity(count);
     let mut edges = Vec::with_capacity(count);
     let mut rings = Vec::with_capacity(1 + holes.len());
-    let mut grid = Vec::with_capacity(count);
     for ring in std::iter::once(&vertices).chain(&holes) {
         let start = points.len();
         for &[x, y] in ring {
-            // The live graph first checks the rounded cell, then checks
-            // its neighbours for an actual weld within 0.1 mm.
-            let key = cell(&[x as f32, y as f32, 0.], 1e4);
-            for (p, &other) in points.iter().zip(&grid) {
-                let [u, v, _]: [f64; 3] = *p;
-                let (dx, dy) = ((x - u) as f32, (y - v) as f32);
-                if key == other || f64::from(dx * dx + dy * dy) <= 1e-8 {
-                    return fail(
-                        "size",
-                        "Separate polygon vertices beyond the weld tolerance.",
-                    );
-                }
-            }
-            grid.push(key);
             let i = points.len();
             points.push([x, y, 0.]);
             edges.push([
@@ -132,6 +174,13 @@ pub(super) fn build(
             ]);
         }
         rings.push((start..points.len()).collect::<Vec<_>>());
+    }
+
+    if welds(&points) {
+        return fail(
+            "size",
+            "Separate polygon vertices beyond the weld tolerance.",
+        );
     }
 
     let mut pieces = Vec::new();

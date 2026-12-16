@@ -1378,3 +1378,40 @@ fn invalid_profiles_leave_no_resources_or_history() {
     }
     assert!(!run(&mut doc, "undo", json!([])).ok);
 }
+
+#[test]
+fn polygon_reports_the_first_bad_edge_before_later_contacts() {
+    let mut doc = Document::default();
+    let before = doc.status();
+    for (ring, fragment) in [
+        (
+            json!([
+                [0, 0],
+                [5000, 5000],
+                [0, 5000],
+                [5000, 0],
+                [4000, 0],
+                [4800, 0]
+            ]),
+            "crosses",
+        ),
+        (
+            json!([
+                [5000, 0],
+                [4000, 0],
+                [4800, 0],
+                [0, 0],
+                [5000, 5000],
+                [0, 5000]
+            ]),
+            "doubles back",
+        ),
+    ] {
+        let steps = json!([{"op":"polygon","vertices":ring}]);
+        let reply = run(&mut doc, "apply", steps);
+        let error = reply.error.unwrap();
+        assert_eq!(error.code, "polygon");
+        assert!(error.message.contains(fragment), "{:?}", error);
+        assert_eq!(doc.status(), before);
+    }
+}
