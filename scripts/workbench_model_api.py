@@ -498,7 +498,6 @@ class _LiveScene:
         self._mixed_sources = set()
         self._verified_members = set()
         self._edge_indices = {}
-        self._assembly_meshes = {}
         self.rims = {}
         self.prism_plans = {}
         self._unseen = None
@@ -771,18 +770,13 @@ class _LiveScene:
             return None
         return self._mesh_measurement(group.mesh)
 
-    def assembly_mesh(self, group):
+    @staticmethod
+    def assembly_mesh(group):
         """Only supply local data. Rust composes and validates every placement."""
         if (_managed(group, assembly=True) or group.source or group.ifc or group.text3d
                 or group.axes is not None or group.context is not None or group.owner is not None):
             return None
-        mesh = group.mesh
-        if mesh not in self._assembly_meshes:
-            self._assembly_meshes[mesh] = self._mesh_measurement(mesh)
-        value = self._assembly_meshes[mesh]
-        if value is None and group.children and not mesh.vertices and not mesh.edges and not mesh.faces:
-            return False
-        return value
+        return group.mesh
 
     @staticmethod
     def _mesh_measurement(mesh):

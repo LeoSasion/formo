@@ -212,7 +212,12 @@ impl super::hierarchy::Node for LiveGroup<'_> {
     }
 }
 
+// The map lives for one recipe. Keep a strong reference to each source
+// for the lifetime of its identity key, even when a deferred plan is read.
+type LocalMeshes<'py> = std::collections::HashMap<usize, (Bound<'py, PyAny>, Option<Measurement>)>;
+
 struct Live<'py> {
+    assembly_meshes: std::cell::RefCell<LocalMeshes<'py>>,
     projection: Option<OnceCell<Projection>>,
     // One immutable reference tessellation per live request. Each incoming
     // mesh still has to prove every edge, ring, point and display flag.
@@ -239,6 +244,7 @@ impl<'py> Live<'py> {
             journal,
             projection: None,
             last_cylinder: Default::default(),
+            assembly_meshes: Default::default(),
             menu_turn: None,
             flag_edit: None,
             selected: None,
@@ -676,21 +682,46 @@ impl Host for Live<'_> {
             .getattr("index")
             .and_then(|index| index.get_item(root))
             .map_err(|_| invalid_scene())?;
+        let member = self
+            .scene
+            .getattr("assembly_mesh")
+            .map_err(|_| invalid_scene())?;
+        let mut meshes = self.assembly_meshes.borrow_mut();
         super::hierarchy::measure(LiveGroup(group), pose, budget, |child| {
-            let record = self
-                .scene
-                .call_method1("assembly_mesh", (&child.0,))
-                .map_err(|_| invalid_scene())?;
-            if record.is_none() {
+            // Check permissions and managed data on every use. Only the
+            // local measurement is a property of the mesh itself.
+            let mesh = member.call1((&child.0,)).map_err(|_| invalid_scene())?;
+            if mesh.is_none() {
                 return super::fail(
                     "geometry",
                     "An assembly member has unsupported or managed geometry.",
                 );
             }
-            if record.is_instance_of::<pyo3::types::PyBool>() {
-                return Ok(None);
-            }
-            read(Ok(record)).map(Some)
+            let entry = meshes.entry(mesh.as_ptr() as usize);
+            let cached = match entry {
+                std::collections::hash_map::Entry::Occupied(hit) => hit.into_mut(),
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    let bounds: Option<Measurement> =
+                        read(self.scene.call_method1("_mesh_measurement", (&mesh,)))?;
+                    if bounds.is_none() {
+                        for attr in ["vertices", "edges", "faces"] {
+                            if mesh
+                                .getattr(attr)
+                                .and_then(|v| v.len())
+                                .map_err(|_| invalid_scene())?
+                                != 0
+                            {
+                                return super::fail(
+                                    "geometry",
+                                    "An assembly mesh has no measurable points.",
+                                );
+                            }
+                        }
+                    }
+                    slot.insert((mesh, bounds))
+                }
+            };
+            Ok(cached.1.clone())
         })
     }
 
