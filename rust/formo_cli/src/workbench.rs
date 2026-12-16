@@ -170,20 +170,16 @@ fn run(name: &str, args: Option<&Value>, edit: bool, save: bool) -> Result<Value
 
 /// Only the four advertised services enter this branch. Internal save_status
 /// and model_schema are deliberately absent from tools/call.
-pub fn call(name: &str, args: Option<&Value>, edit: bool, save: bool) -> Option<Value> {
+pub fn call(
+    name: &str,
+    args: Option<&Value>,
+    edit: bool,
+    save: bool,
+) -> Option<Result<Value, Failure>> {
     if !TOOLS.iter().any(|(n, _)| *n == name) {
         return None;
     }
-    let (error, answer) = match run(name, args, edit, save) {
-        Ok(data) => (false, data),
-        Err(e) => (true, json!({"error":e})),
-    };
-    let mut result =
-        json!({"content":[{"type":"text", "text":answer.to_string()}], "isError":error});
-    if answer.is_object() {
-        result["structuredContent"] = answer;
-    }
-    Some(result)
+    Some(run(name, args, edit, save))
 }
 
 #[cfg(test)]

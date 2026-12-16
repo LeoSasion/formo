@@ -5,13 +5,20 @@ use formo_core::model::{self, Access, Document};
 use formo_plugin_host::{Entry, Registry};
 use serde_json::{json, Value};
 
+pub enum Save {
+    Disabled,
+    Workbench,
+    New(std::path::PathBuf),
+    Published,
+}
+
 pub struct Session {
     pub local: Option<Document>,
     pub access: Access,
     pub plugins: Registry,
     pub entry: Entry,
     pub fresh_run: bool,
-    pub allow_save: bool,
+    pub save: Save,
 }
 
 impl Session {
@@ -66,6 +73,66 @@ impl Session {
         workbench::model(&request).unwrap_or_else(|error| self.failure(error))
     }
 
+    /// Only the host may publish files. A guest cannot return a save step
+    /// or a path, and this read barrier never creates a history entry.
+    fn save_local(&mut self, args: Option<&Value>) -> Result<Value, Failure> {
+        let path = match &self.save {
+            Save::New(path) => path,
+            Save::Published => {
+                return Err(Failure::new(
+                    "already_saved",
+                    "This session already created its output.",
+                ))
+            }
+            _ => {
+                return Err(Failure::new(
+                    "permission",
+                    "Saving requires --allow-save and --output.",
+                ))
+            }
+        };
+        let invalid = || {
+            Failure::new(
+                "invalid_request",
+                "Expected only the current revision in base.",
+            )
+        };
+        let fields = match args {
+            None | Some(Value::Null) => None,
+            Some(Value::Object(o)) if o.keys().all(|key| key == "base") => Some(o),
+            _ => return Err(invalid()),
+        };
+        let base = fields
+            .and_then(|o| o.get("base"))
+            .ok_or_else(|| {
+                Failure::new(
+                    "base_required",
+                    "Query the current revision and supply it in base.",
+                )
+            })?
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(invalid)?;
+        let doc = self.local.as_mut().ok_or_else(invalid)?;
+        let mut query = Request::new(Action::Query);
+        query.base = Some(base.to_owned());
+        let state = doc.execute(Access::READ, query);
+        if let Some(error) = state.error {
+            return Err(error);
+        }
+        let snapshot = doc.export_fm();
+        if snapshot.len() > model::MAX_NATIVE_FILE_BYTES {
+            return Err(Failure::new("limit", "The native snapshot exceeds 64 MiB."));
+        }
+        crate::write_new(path, &snapshot)
+            .map_err(|message| Failure::new("save_failed", message))?;
+        self.save = Save::Published;
+        Ok(
+            json!({"version":state.version,"document_id":state.document_id,
+                  "revision":state.revision,"saved":true,"bytes":snapshot.len(),"format":"fm"}),
+        )
+    }
+
     pub fn tools(&self) -> Vec<Value> {
         let mut tools = vec![json!({
             "name":"formo_model",
@@ -75,6 +142,13 @@ impl Session {
         })];
         if self.local.is_none() {
             tools.extend(workbench::tools());
+        } else if matches!(self.save, Save::New(_) | Save::Published) {
+            tools.push(json!({
+                "name":"save_document",
+                "description":"Save the current revision once to the new .fm file configured by the host. Get base from formo_model first. No path argument.",
+                "inputSchema":{"type":"object","properties":{"base":{"type":"string","minLength":1}},
+                    "required":["base"],"additionalProperties":false}
+            }));
         }
         tools.extend(self.plugins.tools(self.entry, self.access.write));
         tools
@@ -90,6 +164,13 @@ impl Session {
             return Some(rpc_error(Value::Null, -32600, "Invalid JSON-RPC request."));
         }
         let id = message.get("id")?.clone();
+        if !id.is_string() && !id.is_i64() && !id.is_u64() {
+            return Some(rpc_error(
+                Value::Null,
+                -32600,
+                "Expected a string or integer request ID.",
+            ));
+        }
         let params = &message["params"];
         let result = match message["method"].as_str()? {
             "initialize" => {
@@ -111,10 +192,13 @@ impl Session {
                         name,
                         params.get("arguments"),
                         self.access.write,
-                        self.allow_save,
+                        matches!(self.save, Save::Workbench),
                     ) {
-                        return Some(rpc_response(id, result));
+                        return Some(rpc_response(id, service_result(result)));
                     }
+                } else if name == "save_document" {
+                    let result = self.save_local(params.get("arguments"));
+                    return Some(rpc_response(id, service_result(result)));
                 }
                 let mut result = self.call(name, params["arguments"].to_string().as_bytes());
                 let mut content = vec![Value::Null];
@@ -141,6 +225,19 @@ impl Session {
         };
         Some(rpc_response(id, result))
     }
+}
+
+fn service_result(response: Result<Value, Failure>) -> Value {
+    let (error, answer) = match response {
+        Ok(data) => (false, data),
+        Err(e) => (true, json!({"error":e})),
+    };
+    let mut result =
+        json!({"content":[{"type":"text", "text":answer.to_string()}], "isError":error});
+    if answer.is_object() {
+        result["structuredContent"] = answer;
+    }
+    result
 }
 
 fn rpc_response(id: Value, result: Value) -> Value {

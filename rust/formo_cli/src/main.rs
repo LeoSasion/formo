@@ -7,8 +7,8 @@ use formo_api::{Failure, Outcome, MAX_REQUEST_BYTES};
 use formo_core::model::{Access, Document, MAX_NATIVE_FILE_BYTES};
 use formo_plugin_host::Entry;
 use serde_json::{json, Value};
-use session::Session;
-use std::fs::{File, OpenOptions};
+use session::{Save, Session};
+use std::fs::File;
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -16,8 +16,10 @@ use std::process::ExitCode;
 const HELP: &str =
     "formo run [recipe.json|input.iglib|-] [--output new.fm|new.step|new.png|new.iglib] [--open input.fm | --workbench]
 formo stdio [--open input.fm | --workbench]                  one model request per line
-formo mcp [--allow-modeling] [--open input.fm | --workbench [--allow-save]]
-  JSON-RPC over stdio, read-only by default. Save only to a bound document's current file.
+formo mcp [--allow-modeling] [--open input.fm] [--allow-save --output new.fm]
+formo mcp --workbench [--allow-modeling] [--allow-save]
+  JSON-RPC over stdio, read-only by default. Local save creates one new .fm
+  at the specified path. A bound save requests the workbench's current file.
 formo schema                               list typed model commands
 formo --licenses                           display bundled license notices
 Repeat --plugin path.wasm for up to 16 Rust plugins (8 MiB each, 32 MiB total,
@@ -48,14 +50,20 @@ fn read_snapshot(path: &Path) -> Result<Document, &'static str> {
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<(), &'static str> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|_| "Cannot create output. Existing files are never overwritten.")?;
+    // Do not expose a partially written model at the requested path. Even if
+    // another writer wins the race, never replace the file they created.
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|_| "Cannot stage output in the destination directory.")?;
     file.write_all(bytes)
-        .and_then(|_| file.sync_all())
-        .map_err(|_| "Failed to write the new document.")
+        .and_then(|_| file.as_file().sync_all())
+        .map_err(|_| "Failed to write the new document.")?;
+    file.persist_noclobber(path)
+        .map(|_| ())
+        .map_err(|_| "Cannot create output. Existing files are never overwritten.")
 }
 
 fn print_json(value: &Value) -> Result<(), &'static str> {
@@ -123,7 +131,7 @@ fn run() -> Result<bool, &'static str> {
         match arg.as_str() {
             "--workbench" if mode != "schema" => remote = true,
             "--allow-modeling" if rpc => edit = true,
-            "--allow-save" if rpc => allow_save = true,
+            "--allow-save" if rpc && !allow_save => allow_save = true,
             "--open" if open.is_none() && mode != "schema" => {
                 open = Some(PathBuf::from(args.next().ok_or("Missing input document.")?))
             }
@@ -131,7 +139,7 @@ fn run() -> Result<bool, &'static str> {
             "--command" if command.is_none() && matches!(mode.as_str(), "run" | "stdio") => {
                 command = Some(args.next().ok_or("Missing command.")?)
             }
-            "--output" if output.is_none() && mode == "run" => {
+            "--output" if output.is_none() && (mode == "run" || rpc) => {
                 output = Some(PathBuf::from(args.next().ok_or("Missing output path.")?))
             }
             file if mode == "run" && input.is_none() && (file == "-" || !file.starts_with('-')) => {
@@ -140,21 +148,34 @@ fn run() -> Result<bool, &'static str> {
             _ => return Err("Unsupported argument. See formo --help."),
         }
     }
-    if allow_save && !remote {
-        return Err("--allow-save requires mcp --workbench.");
-    }
     if remote && open.is_some() {
         return Err("Choose one document source.");
     }
     if output.is_some() && remote {
         return Err("Use workbench save for live documents.");
     }
+    let save = if allow_save && remote {
+        Save::Workbench
+    } else if allow_save {
+        let path = output
+            .take()
+            .filter(|p| {
+                p.extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("fm"))
+            })
+            .ok_or("Local --allow-save requires --output new.fm.")?;
+        Save::New(path)
+    } else if rpc && output.is_some() {
+        return Err("Local MCP output requires --allow-save.");
+    } else {
+        Save::Disabled
+    };
     let command = command.as_deref().unwrap_or("formo_model");
     let mut session = Session {
         plugins: guest::load(&plugins)?,
         entry: if rpc { Entry::Mcp } else { Entry::Cli },
         fresh_run: mode == "run" && !remote,
-        allow_save,
+        save,
         local: match open.as_deref() {
             Some(path) => Some(read_snapshot(path)?),
             None if remote => None,
