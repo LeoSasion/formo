@@ -46,6 +46,7 @@ mod orphan_edges;
 mod plan_boxes;
 mod active_edges;
 mod placement_snapshot;
+mod takeoff;
 mod solid_mesh;
 mod membership;
 mod history;
@@ -325,6 +326,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(marquee_box_sides, m)?)?;
     m.add_function(wrap_pyfunction!(qt_world_boxes, m)?)?;
     m.add_function(wrap_pyfunction!(placement_bounds, m)?)?;
+    m.add_function(wrap_pyfunction!(model_totals, m)?)?;
     m.add_function(wrap_pyfunction!(placement_snapshot::repeated_bounds, m)?)?;
     m.add_function(wrap_pyfunction!(edge_grid_bins, m)?)?;
     // Bloque 6a: the hover's picks under the cursor (pick.rs).
@@ -1059,6 +1061,23 @@ fn include_position<T: Copy + PartialOrd>([lo, hi]: &mut [[T; 3]; 2], p: [T; 3])
             hi[k] = p[k];
         }
     }
+}
+
+type ModelTotals = ([i64; 4], Vec<i64>, Vec<f64>);
+
+/// Geometry and material quantities for the loose mesh and each instance
+/// in document order. Faces keep their individual unrounded contributions.
+#[pyfunction]
+fn model_totals(
+    py: Python<'_>,
+    shapes: Vec<Vec<i64>>,
+    slots: Vec<Vec<i64>>,
+    areas: Vec<Vec<f64>>,
+    uses: Vec<i64>,
+) -> PyResult<ModelTotals> {
+    let result = py.detach(|| takeoff::reduce(&shapes, &slots, &areas, &uses))
+        .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("Invalid model information rows."))?;
+    Ok((result.geometry, result.faces, result.painted))
 }
 
 /// Exact bounds of the final local or world positions, including image

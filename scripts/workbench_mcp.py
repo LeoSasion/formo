@@ -106,8 +106,7 @@ class Bridges:
             return result
         if op == "query_model":
             from scripts.workbench_model_info import snapshot
-            report = snapshot(doc.scene)
-            return {key: report[key] for key in ("geometry", "materials", "layers", "bim")}
+            return snapshot(doc.scene, for_mcp=True)
         if op == "list_scenes":
             return [{"name": view.name} for view in doc.scene.saved_views]
         if op == "save_document":

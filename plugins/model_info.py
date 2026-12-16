@@ -25,12 +25,8 @@ with the rest of the application because they come from the same sources:
 """
 from __future__ import annotations
 
-import csv
-import io
-from pathlib import Path
-
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QVector3D
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -45,7 +41,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core import bim
+from core.model_info import (
+    _location_anchored, collect_stats as _collect_stats,
+    material_rows as _material_rows, materials_csv,
+)
 from core.i18n import tr
 from tools.base import Tool
 from core.units import fmt_area, fmt_volume
@@ -61,28 +60,6 @@ def _fmt_len(metres: float, style: dict) -> str:
     return Viewport._format_dim_value(metres, style)
 
 
-def _location(scene):
-    """The model's geographic location as plain numbers, or None."""
-    datum = getattr(scene, "georef", None)
-    if datum is None:
-        return None
-    from georef.datum import utm_forward
-    east, north = utm_forward(datum.lat, datum.lon, datum.zone)
-    return {"lat": datum.lat, "lon": datum.lon, "alt": datum.alt,
-            "zone": datum.zone, "northern": datum.northern,
-            "east": east, "north": north,
-            "north_deg": float(getattr(datum, "north", 0.0) or 0.0)}
-
-
-def _location_anchored(scene) -> bool:
-    """Whether the document holds things placed by its location — survey
-    points, traced paths, a drone survey: moving or clearing the location
-    from here would leave them behind, so the Terrain panel does that."""
-    return bool(getattr(scene, "geo_points", None)
-                or getattr(scene, "geo_paths", None)
-                or getattr(scene, "photo_mesh", None) is not None)
-
-
 def _location_rows(loc) -> list[tuple[str, str]]:
     """(label, value) rows of a location, labels without their colon."""
     def label(text):
@@ -96,168 +73,6 @@ def _location_rows(loc) -> list[tuple[str, str]]:
         (label("UTM N:"), f"{loc['north']:.2f} m"),
         (label("North:"), f"{loc['north_deg']:.1f}°"),
     ]
-
-
-def _collect_stats(scene) -> dict:
-    """Walk the document and return a statistics dictionary (raw numbers;
-    formatting happens at display time with the dimension style)."""
-    loose = scene.loose_mesh          # the real loose mesh, group open or not
-    groups = scene.groups
-
-    loose_verts = len(loose.vertices)
-    loose_edges = len(loose.edges)
-    loose_faces = len(loose.faces)
-
-    group_count = len(groups)
-    instance_count = sum(1 for g in groups if g.is_component())
-
-    # Instances share their prototype mesh; counting it once per instance is
-    # deliberate — these are render/entity counts, the way modellers usually
-    # report them, not a dedup of prototypes.
-    from core.group import iter_painted_placements
-    from core.materials import effective_attrs
-    from core.triangulate import plane_axes
-    placed = [placement for group in groups for placement in iter_painted_placements(group)]
-
-    group_verts = sum(len(g.mesh.vertices) for g, _m, _paint in placed)
-    group_edges = sum(len(g.mesh.edges) for g, _m, _paint in placed)
-    group_faces = sum(len(g.mesh.faces) for g, _m, _paint in placed)
-
-    all_faces = list(loose.faces) + [f for g, _m, _paint in placed for f in g.mesh.faces]
-    tri_count = sum(len(f.loop) - 2 for f in all_faces if len(f.loop) >= 3)
-
-    # --- Bounding box (world space: instance prototypes through their xform)
-    positions = [v.position for v in loose.vertices]
-    for g, m, _paint in placed:
-        if m is not None:
-            positions.extend(m.map(v.position) for v in g.mesh.vertices)
-        else:
-            positions.extend(v.position for v in g.mesh.vertices)
-    if positions:
-        xs = [p.x() for p in positions]
-        ys = [p.y() for p in positions]
-        zs = [p.z() for p in positions]
-        bbox = {"min_x": min(xs), "max_x": max(xs),
-                "min_y": min(ys), "max_y": max(ys),
-                "min_z": min(zs), "max_z": max(zs),
-                "width": max(xs) - min(xs),
-                "depth": max(ys) - min(ys),
-                "height": max(zs) - min(zs)}
-    else:
-        bbox = {k: 0.0 for k in ("min_x", "max_x", "min_y", "max_y",
-                                 "min_z", "max_z", "width", "depth", "height")}
-
-    # --- Materials in use — the Paint tray's idiom (attrs, floats 0–1) -----
-    colors: dict[tuple, dict] = {}
-    textures: dict[tuple, dict] = {}
-
-    def count_material(f, matrix, inherited):
-        attrs = effective_attrs(f.attrs, inherited)
-        name = attrs.get("mat")
-        tex = attrs.get("texture")
-        if tex and tex.get("path"):
-            entry = textures.setdefault(
-                (name, tex["path"]), {"name": Path(tex["path"]).stem,
-                              "faces": 0, "area": 0.0})
-        else:
-            col = attrs.get("color")
-            if col is None:
-                return
-            entry = colors.setdefault(
-                (name, tuple(col)), {"rgb": tuple(col), "faces": 0, "area": 0.0})
-        # Registry identity (attrs["mat"], core.materials): the entry shows
-        # ITS name — "Concreto visto: 84 m²", a finishes takeoff line —
-        # instead of an anonymous rgb() or a texture-file stem.
-        if name:
-            entry["mat"] = name
-        entry["faces"] += 1
-        area = bim.face_net_area(f)   # a slab's opening is not paint
-        if area and matrix is not None and not matrix.isIdentity():
-            u, v = plane_axes(f.normal())
-            area *= QVector3D.crossProduct(matrix.mapVector(u), matrix.mapVector(v)).length()
-        entry["area"] += area
-
-    for face in loose.faces:
-        count_material(face, None, None)
-    for group, matrix, paint in placed:
-        for face in group.mesh.faces:
-            count_material(face, matrix, paint)
-
-    # --- BIM objects — the same call behind the BIM tray and IFC export ----
-    objects = [{"class": o["class"], "name": o["name"],
-                "area": o["area"], "volume": o["volume"]}
-               for o in bim.collect_objects(scene)]
-    by_class: dict[str, int] = {}
-    for o in objects:
-        by_class[o["class"]] = by_class.get(o["class"], 0) + 1
-
-    return {
-        "loose_verts": loose_verts, "loose_edges": loose_edges,
-        "loose_faces": loose_faces,
-        "group_count": group_count,
-        "instances": instance_count,
-        "classic_groups": group_count - instance_count,
-        "group_verts": group_verts, "group_edges": group_edges,
-        "group_faces": group_faces,
-        "total_verts": loose_verts + group_verts,
-        "total_edges": loose_edges + group_edges,
-        "total_faces": loose_faces + group_faces,
-        "tri_count": tri_count,
-        "bbox": bbox,
-        "colors": list(colors.values()),
-        "textures": list(textures.values()),
-        "layers": [{"name": ly.name, "visible": ly.visible,
-                    "locked": ly.locked} for ly in scene.layers],
-        "bim_objects": objects,
-        "bim_by_class": by_class,
-        "dims_count": len(scene.dimensions),
-        "text_count": len(scene.text_labels),
-        "guides_count": len(scene.guides),
-        "saved_views_count": len(scene.saved_views),
-        "geo_paths_count": len(scene.geo_paths),
-        "location": _location(scene),
-        "style": dict(scene.dimension_style),
-    }
-
-
-def _material_rows(stats: dict) -> list[dict]:
-    """The materials-in-use table as rows, in the order the tab shows:
-    named materials first, then by painted area, largest first.
-
-    One row per entry of ``stats["textures"]`` / ``stats["colors"]``:
-    ``label`` (the registry name, the texture's name, or ``rgb(r,g,b)``
-    for an anonymous colour), ``faces``, ``area`` (raw square metres)
-    and ``rgb`` (the colour's floats 0-1, or ``None`` for a texture).
-    Shared by the table itself and :func:`materials_csv`, so the
-    spreadsheet a user takes to a budget is the table they saw."""
-    rows = []
-    for m in stats["textures"]:
-        rows.append({"label": m.get("mat") or m["name"],
-                     "faces": m["faces"], "area": m["area"],
-                     "rgb": None, "mat": m.get("mat")})
-    for m in stats["colors"]:
-        r, g, b = (int(round(c * 255)) for c in m["rgb"][:3])
-        rows.append({"label": m.get("mat") or f"rgb({r},{g},{b})",
-                     "faces": m["faces"], "area": m["area"],
-                     "rgb": m["rgb"], "mat": m.get("mat")})
-    rows.sort(key=lambda m: (0 if m.get("mat") else 1, -m["area"]))
-    return rows
-
-
-def materials_csv(stats: dict) -> str:
-    """The materials-in-use table as CSV — its spreadsheet form (#1277).
-
-    The columns mirror the tab (material, faces, area); the area is the
-    raw square-metre number, not the document-unit text the tab shows,
-    so a spreadsheet can sum it straight into a budget. Names go through
-    the csv module: a material called ``Paint, white`` must not split
-    into two columns."""
-    out = io.StringIO()
-    writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(["material", "faces", "area_m2"])
-    for m in _material_rows(stats):
-        writer.writerow([m["label"], m["faces"], f"{m['area']:.4f}"])
-    return out.getvalue()
 
 
 def _stats_to_text(stats: dict) -> str:
