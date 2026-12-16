@@ -420,6 +420,11 @@ pub(super) fn check_clearances(
             (bounds, 4e-12 * scale)
         })
         .collect();
+    // Repeated placements of one definition with the same orientation
+    // share a Surface. For that pair the exact calculation depends only on
+    // this projection and the ordered, unrounded relative translation.
+    // The parts retain the Rc owners throughout this local lookup.
+    let mut repeated = HashMap::new();
     let mut total = 0;
     let mut items = Vec::new();
     for (i, left) in parts.iter().enumerate() {
@@ -433,7 +438,18 @@ pub(super) fn check_clearances(
             if !a.overlaps(&relative, max_gap_m + pad.max(other_pad)) {
                 continue;
             }
-            let (gap_m, contact, flush_tolerance_m) = left.gap_to(right)?;
+            let (gap_m, contact, flush_tolerance_m) =
+                if parts.len() > 2 && Rc::ptr_eq(&left.data, &right.data) {
+                    let key = (Rc::as_ptr(&left.data), delta.to_array().map(f64::to_bits));
+                    match repeated.entry(key) {
+                        std::collections::hash_map::Entry::Occupied(value) => *value.get(),
+                        std::collections::hash_map::Entry::Vacant(slot) => {
+                            *slot.insert(left.gap_to(right)?)
+                        }
+                    }
+                } else {
+                    left.gap_to(right)?
+                };
             if gap_m > max_gap_m {
                 continue;
             }

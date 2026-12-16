@@ -176,3 +176,22 @@ def test_exact_pairs_near_contact_inside_a_hole_and_after_mirroring(document, th
     assert by_pair["preview:0", "preview:2"]["gap_m"] > 0
     assert row["items"] == [r for r in items if r["gap_m"] <= threshold / 1000]
     assert not result["events"] and not document.scene.groups
+
+def test_spacing_is_never_shared_across_orientations_definitions_or_queries(document):
+    steps = [{"op": "box", "size": [2000, 1000, 1000], "as": "a"},
+             {"op": "make_component", "target": ref("a")},
+             {"op": "instance", "as": "b", "target": ref("a"), "origin": [2500, 0, 0]},
+             {"op": "instance", "as": "c", "target": ref("a"), "origin": [0, 10000, 0]},
+             {"op": "instance", "as": "d", "target": ref("a"), "origin": [2500, 10000, 0]},
+             box("e", [0, 20000, 0]), {"op": "make_component", "target": ref("e")},
+             {"op": "instance", "as": "f", "target": ref("e"), "origin": [2500, 20000, 0]}]
+    subset = [ref(n) for n in "abcdef"]
+    turn = {"op": "edit_objects", "targets": subset[2:4], "edit": {"op": "rotate_z", "degrees": 90}}
+    shift = {"op": "translate", "target": subset[1], "delta": [500, 0, 0]}
+    query = scan(subset, 2000)
+    dry = apply(document, steps + [query, turn, query, shift, query], action="preview", access=False)
+    assert dry["ok"], dry.get("error")
+    rows = dry["results"][-5::2]
+    assert [[q["gap_m"] for q in row["items"]] for row in rows] == [
+        [.5, .5, 1.5], [.5, 1.5, 1.5], [1., 1.5, 1.5]]
+    assert not document.scene.groups and not dry["events"]
