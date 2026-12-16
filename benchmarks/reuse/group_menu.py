@@ -17,8 +17,11 @@ def run(doc, scenario, operation, version, events):
     targets = list(reversed(groups[1:]))
     ids = [g.uid for g in targets]
     painting = operation == "paint"
-    moving = operation == "move"
-    if moving:
+    moving = operation in ("move", "rotate")
+    if operation == "rotate":
+        request = {"op": "rotate", "ids": [*ids, ids[0]], "center": [1.25, -2, 4],
+                   "axis": [0, 0, -1], "angle_deg": 90}
+    elif moving:
         request = {"op": "move", "ids": [*ids, ids[0]], "delta": [4, -1, .25]}
     elif painting:
         from core.materials import Material
@@ -45,7 +48,12 @@ def run(doc, scenario, operation, version, events):
     references = [(g, g.uid, g.mesh, g.xform, g.material, g.mesh.faces[0]) for g in groups]
     if moving:
         transform = QMatrix4x4()
-        transform.translate(*request["delta"])
+        if operation == "rotate":
+            from core.history import rotation_matrix
+            transform = rotation_matrix(QVector3D(*request["center"]), QVector3D(*request["axis"]),
+                                        request["angle_deg"])
+        else:
+            transform.translate(*request["delta"])
         original_poses = [g.xform.data() for g in groups]
         placed = [original_poses[0], *((transform * g.xform).data() for g in groups[1:])]
     loose = scene.mesh.edges[:]
@@ -135,7 +143,8 @@ def bench(args, scenario, edges, count):
             scene.groups.append(group)
         doc.snapshot("check")
         scene.select([source])
-        actions = ("move",) if args.move else ("paint",) if args.paint else ("layer", "one", "many")
+        actions = (("rotate",) if args.rotate else ("move",) if args.move
+                   else ("paint",) if args.paint else ("layer", "one", "many"))
         for op in actions:
             run(doc, scenario, op, args.version, args.events)
     finally:
@@ -149,6 +158,7 @@ if __name__ == "__main__":
     choose = parser.add_mutually_exclusive_group()
     choose.add_argument("--paint", action="store_true")
     choose.add_argument("--move", action="store_true")
+    choose.add_argument("--rotate", action="store_true")
     options = parser.parse_args()
     for spec in [("mixed", 5000, 32), ("array", 0, 1000), ("small", 0, 2)]:
         bench(options, *spec)
