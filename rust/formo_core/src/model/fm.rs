@@ -140,7 +140,17 @@ pub(super) fn snapshot<'a>(
                 }
                 (proto, mesh)
             } else {
-                self.shared[self.tree.owner(source.expect("instance owner"))]
+                let key = source.expect("instance owner");
+                // Only the first handle in the other scope has to look
+                // through the file alias. Its peers use the same direct
+                // lookup as a component shared entirely within one scope.
+                if entry.defines_mesh() {
+                    let prior = self.shared[self.tree.owner(key)];
+                    self.shared.insert(key, prior);
+                    prior
+                } else {
+                    self.shared[key]
+                }
             };
             let pose = entry.pose();
             let [x, y, z] = pose.origin;
