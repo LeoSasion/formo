@@ -608,3 +608,19 @@ python -B benchmarks/reuse/summary.py $out --only index previews optimization
 ```
 
 每组创建一根 48 段柱与 8 × 8 阵列，图像均为 256 像素。主指标 `live.iso` 是工作台按共享定义和原点范围选取 64 根柱并返回轴测 PNG 的完整调用。显式两件的四视图、64 件顶视图和预期数量少一件的拒绝路径分开记录。运行时要使用绝对路径或确保工作目录为仓库根目录。
+
+## 工作台移动共享实例
+
+仍使用[对象菜单基准](group_menu.py)。主指标 `array.move` 在工作台逆序移动 1,000 个实例，混合场景另有 5,000 条未选边和 32 个选中实例。每次只计移动命令，之后对照原矩阵和预期矩阵、材质、图层、选择顺序、相同网格及每次历史动作。输入故意包含重复 ID。按版本配套构建扩展，`8f3512ef` 对应 `prior`，`49e7ea80` 对应 `shared`，`ff323337` 对应 `rows`。
+
+```powershell
+$dir = "$out/move-menu-1"
+New-Item -ItemType Directory -Force $dir | Out-Null
+$env:FORMO_AUDIT_RUNS = '9'
+$env:RAYON_NUM_THREADS = '1'
+# 各个版本分别运行相应一行
+python -B benchmarks/reuse/group_menu.py prior --move > "$dir/prior.jsonl"
+python -B benchmarks/reuse/group_menu.py shared --move --events > "$dir/shared.jsonl"
+python -B benchmarks/reuse/group_menu.py rows --move --events > "$dir/rows.jsonl"
+python -B benchmarks/reuse/summary.py $out --only index menus optimization
+```

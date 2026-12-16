@@ -911,6 +911,9 @@ fm-paints-ordered	fm-paints-channel	single.save	0	2573600	2666600	-3.614	2030796
 paint-menu-shared	paint-menu-layers	array.paint	1	6713200	5912700	11.924	120619008	120987648	accepted_stop	11.924
 paint-menu-shared	paint-menu-layers	mixed.paint	0	251900	235300	6.590	117755904	118132736	accepted_stop	-
 paint-menu-shared	paint-menu-layers	small.paint	0	175900	163500	7.049	120619008	120987648	accepted_stop	-
+move-menu-shared	move-menu-rows	array.move	1	7457600	7141300	4.241	121004032	121880576	accepted_stop	4.241
+move-menu-shared	move-menu-rows	mixed.move	0	378500	375100	0.898	117518336	118149120	accepted_stop	-
+move-menu-shared	move-menu-rows	small.move	0	240700	245000	-1.786	121004032	121880576	accepted_stop	-
 preview-first	preview-reserved	bound.abort	0	1052500	1189500	-13.017	107880448	107618304	accepted_stop	-
 preview-first	preview-reserved	bound.iso	0	8051400	8544600	-6.126	107880448	107618304	accepted_stop	-
 preview-first	preview-reserved	bound.pair	0	1559100	1500400	3.765	107880448	107618304	accepted_stop	-

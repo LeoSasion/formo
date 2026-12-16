@@ -62,3 +62,12 @@ paint-menu-1	shared	small.paint	True	9	175900	120619008
 paint-menu-1	layers	array.paint	True	3	5912700	120987648
 paint-menu-1	layers	mixed.paint	True	5	235300	118132736
 paint-menu-1	layers	small.paint	True	7	163500	120987648
+move-menu-1	prior	array.move	False	6	9563100	120156160
+move-menu-1	prior	mixed.move	False	4	10217300	119283712
+move-menu-1	prior	small.move	False	2	175100	120156160
+move-menu-1	shared	array.move	True	3	7457600	121004032
+move-menu-1	shared	mixed.move	True	7	378500	117518336
+move-menu-1	shared	small.move	True	3	240700	121004032
+move-menu-1	rows	array.move	True	7	7141300	121880576
+move-menu-1	rows	mixed.move	True	5	375100	118149120
+move-menu-1	rows	small.move	True	1	245000	121880576

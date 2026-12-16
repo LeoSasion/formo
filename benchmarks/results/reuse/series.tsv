@@ -1631,6 +1631,15 @@ mirror-1/whole		bound.all	1	9	7	30591200	122945536	126382080	-
 mirror-1/whole		bound.plugin-all	1	9	5	32247100	122945536	126382080	-
 mirror-1/whole		bound.mixed	1	9	9	11677900	122945536	126382080	-
 mirror-1/whole		bound.abort	1	9	7	7906900	122945536	126382080	-
+move-menu-1/prior	prior	mixed.move	1	9	4	10217300	118628352	119283712	-
+move-menu-1/prior	prior	array.move	1	9	6	9563100	120152064	120156160	-
+move-menu-1/prior	prior	small.move	1	9	2	175100	115957760	120156160	-
+move-menu-1/rows	rows	mixed.move	1	9	5	375100	117633024	118149120	-
+move-menu-1/rows	rows	array.move	1	9	7	7141300	121876480	121880576	-
+move-menu-1/rows	rows	small.move	1	9	1	245000	114282496	121880576	-
+move-menu-1/shared	shared	mixed.move	1	9	7	378500	116301824	117518336	-
+move-menu-1/shared	shared	array.move	1	9	3	7457600	120999936	121004032	-
+move-menu-1/shared	shared	small.move	1	9	3	240700	113831936	121004032	-
 occt		api_analytic_cylinder2048	1	9	6	1451900			-
 occt		api_analytic_cylinder3	1	9	9	1449100			-
 occt		api_analytic_cylinder768	1	9	8	1434200			-
