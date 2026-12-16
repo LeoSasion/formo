@@ -737,8 +737,12 @@ impl<'py> Host for Live<'py> {
     }
 
     fn member_source(&self, group: &LiveGroup<'py>) -> Result<super::hierarchy::MemberSource> {
-        let item: Option<(String, Option<String>)> =
-            read(self.scene.call_method1("member_source", (&group.0,)))?;
+        // This small internal row has a fixed shape on every placement.
+        let item: Option<(String, Option<String>)> = self
+            .scene
+            .call_method1(pyo3::intern!(self.scene.py(), "member_source"), (&group.0,))
+            .and_then(|row| row.extract())
+            .map_err(|_| invalid_scene())?;
         let Some((embedded, visible)) = item else {
             return super::fail(
                 "definition_conflict",
