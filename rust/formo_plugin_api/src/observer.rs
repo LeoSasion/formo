@@ -67,14 +67,17 @@ pub trait Observer {
 
     #[doc(hidden)]
     fn handle(entry: Entry, page: EventPage) -> Response {
-        match Self::observe(entry, page).and_then(|value| {
-            serde_json::to_value(value).map_err(|_| {
-                Failure::new("plugin_output", "Cannot encode the observer notification.")
-            })
-        }) {
-            Ok(output) => Response::Notification { output },
-            Err(error) => Response::Error { error },
-        }
+        notification(Self::observe(entry, page))
+    }
+}
+
+pub(super) fn notification<T: Serialize>(result: Result<T, Failure>) -> Response {
+    match result.and_then(|value| {
+        serde_json::to_value(value)
+            .map_err(|_| Failure::new("plugin_output", "Cannot encode the observer notification."))
+    }) {
+        Ok(output) => Response::Notification { output },
+        Err(error) => Response::Error { error },
     }
 }
 
@@ -85,6 +88,10 @@ pub fn dispatch_observer(bytes: &[u8], handler: impl FnOnce(Call) -> Response) -
     #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
     enum Callback {
         Describe,
+        View {
+            command: String,
+            event: Box<view::ViewEvent>,
+        },
         Observe {
             command: String,
             entry: Entry,
@@ -93,6 +100,7 @@ pub fn dispatch_observer(bytes: &[u8], handler: impl FnOnce(Call) -> Response) -
     }
     let call = match serde_json::from_slice::<Callback>(bytes) {
         Ok(Callback::Describe) => Some(Call::Describe),
+        Ok(Callback::View { command, event }) => Some(Call::View { command, event }),
         Ok(Callback::Observe {
             command,
             entry,

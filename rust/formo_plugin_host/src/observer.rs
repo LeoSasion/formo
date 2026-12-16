@@ -157,7 +157,7 @@ impl Cancellation {
     pub fn cancel(&self) {
         self.0.store(true, Ordering::Release);
     }
-    fn check(&self) -> Result<(), Failure> {
+    pub(super) fn check(&self) -> Result<(), Failure> {
         if self.0.load(Ordering::Acquire) {
             Err(Failure::new(
                 "cancelled",

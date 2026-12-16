@@ -34,7 +34,9 @@ Definitions may share geometry indexes. Each hit still belongs to a specific
 occurrence. The workbench owns screen-space ranking and clipping of pointer
 candidates. A bounding box overlap alone cannot establish a geometric hit.
 
-The workbench coalesces navigation, pointer and selection updates per view.
+The desktop coalesces [six transient topics](formo-plugin-api.md#桌面瞬时观察器)
+from the active pane. Each read-only subscription admits one in-flight
+call and rechecks the current pane and grants before publishing output.
 Saved scenes and undoable appearance changes retain their document history.
 The [viewport presentation protocol](viewport-presentation.md) now binds images
 to the desktop frame in [offline tests](../benchmarks/results/reuse/sdk-viewport-1/README.md).

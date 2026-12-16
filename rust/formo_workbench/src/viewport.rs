@@ -67,6 +67,8 @@ mod capture;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "viewport_snapshot.rs"]
 mod snapshot;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use snapshot::ObservedFrame;
 #[path = "viewport_contours.rs"]
 mod contours;
 #[path = "viewport_guide_circle.rs"]
@@ -2430,6 +2432,8 @@ impl Viewport {
                 frame,
                 _matrices,
                 snapshot::Regions {
+                    pass: ui.ctx().cumulative_pass_nr(),
+                    display,
                     pane: canvas,
                     viewport: rect,
                     frame: composition_rect,

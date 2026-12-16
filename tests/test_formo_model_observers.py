@@ -91,9 +91,14 @@ def test_desktop_model_info_observer(request_workbench):
     env = {**os.environ, "FORMO_WASM_PLUGINS": info(), "FORMO_WASM_ALLOW_MODELING": "1",
            "FORMO_TEST_SESSION": state["session"], "FORMO_TEST_LOOPBACK_PORT": str(urlsplit(web.base).port),
            "FORMO_TEST_REVISION": state["revision"]}
+    view = "app::python_console::events::views::tests::live_view_observer"
+    run = subprocess.run([binary, "--ignored", "--exact", view], env=env, capture_output=True, timeout=60)
+    assert run.returncode == 0 and b"1 passed" in run.stdout, "Desktop transient view replay failed"
+    route = "/api/session/" + state["session"] + "/model"
+    check = web(route, recipe("query", [{"op": "changes_since", "since": state["revision"]}]), **headers)
+    assert check["revision"] == state["revision"] and not check["results"][0]["items"]
     test = "app::python_console::events::tests::live_desktop_observer"
     run = subprocess.run([binary, "--ignored", "--exact", test], env=env, capture_output=True, timeout=60)
     assert run.returncode == 0 and b"1 passed" in run.stdout, "Desktop observer replay failed"
-    route = "/api/session/" + state["session"] + "/model"
     events = web(route, recipe("query", [{"op": "changes_since", "since": state["revision"]}]), **headers)
     assert [e["action"] for e in events["results"][0]["items"]] == ["apply", "undo", "redo"]

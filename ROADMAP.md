@@ -14,8 +14,9 @@ and one transaction history per session.
 1. **[Committed events and subscriptions](docs/formo-api.md#观察器投递与恢复).** The [revision journal](docs/formo-api.md#按版本读取已提交的变更)
    supports scoped reads, bounded replay and explicit gaps. The desktop
    runs [read-only Rust observers](docs/formo-plugin-api.md#只读模型观察器) off the
-   transaction path. CLI and MCP clients can query the same pages. Extend
-   notifications to view, input and document lifetime changes separately.
+   transaction path. CLI and MCP clients can query the same pages. The
+   desktop delivers [six transient topics](docs/formo-plugin-api.md#桌面瞬时观察器)
+   from the active pane. Extend document lifetime and cross-process notifications.
 2. **[Geometry and spatial queries](docs/formo-api.md#空间查询的身份与边界).** Reuse the kernel's shared definitions,
    snapping, sections and indexes. [Ordered hits and nearest surfaces](docs/formo-api.md#多命中射线与最近表面)
    now return occurrence paths and optional mesh handles. Add intersections,

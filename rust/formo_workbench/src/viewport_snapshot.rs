@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The frame submitted for this pane. No recentering or off-screen camera.
-use super::{Camera, Frame, Mat4, Rect};
+use super::{Camera, DisplayOptions, Frame, Mat4, Rect};
 use formo_api::viewport::{CameraFrame, Layout, Projection, Rect as Area};
+use formo_plugin_host::view::Environment;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 fn area(rect: Rect) -> Area {
@@ -19,6 +20,7 @@ pub(crate) struct ObservedFrame {
     pub viewport: u64,
     pub version: u64,
     pub camera: CameraFrame,
+    pub environment: Environment,
 }
 
 /// A pane can move between grid slots without changing its identity.
@@ -27,6 +29,7 @@ pub(super) struct Recorder {
     id: u64,
     version: u64,
     last: Option<ObservedFrame>,
+    pass: Option<u64>,
 }
 
 impl Default for Recorder {
@@ -36,11 +39,14 @@ impl Default for Recorder {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             version: 0,
             last: None,
+            pass: None,
         }
     }
 }
 
 pub(super) struct Regions {
+    pub pass: u64,
+    pub display: DisplayOptions,
     pub pane: Rect,
     pub viewport: Rect,
     pub frame: Rect,
@@ -83,7 +89,24 @@ impl Recorder {
                 clip: area(regions.clip),
             },
         };
-        if self.last.is_some_and(|s| s.camera == camera) {
+        self.pass = Some(regions.pass);
+        let display = regions.display;
+        let appearance = display.appearance;
+        let environment = Environment {
+            edges: display.edges,
+            grid: display.grid,
+            axes: display.axes,
+            monochrome: display.monochrome,
+            sky: appearance.map(|a| a.sky),
+            ground: appearance.map(|a| a.ground),
+            fog: appearance.map(|a| a.fog_enabled),
+            shadow_vector: appearance.and_then(|a| a.shadow_vector),
+            shadow_darkness: appearance.map(|a| a.shadow_darkness),
+        };
+        if let Some(last) = self.last.as_mut()
+            && last.camera == camera
+        {
+            last.environment = environment;
             return;
         }
         self.version = self.version.saturating_add(1);
@@ -91,11 +114,17 @@ impl Recorder {
             viewport: self.id,
             version: self.version,
             camera,
+            environment,
         });
     }
 }
 
 impl super::Viewport {
+    /// A hidden pane or playback surface cannot publish the last model pass.
+    pub(crate) fn current_frame(&self, pass: u64) -> Option<ObservedFrame> {
+        self.observed_frame()
+            .filter(|_| self.recording.pass == Some(pass))
+    }
     pub(crate) fn observed_frame(&self) -> Option<ObservedFrame> {
         self.recording.last
     }

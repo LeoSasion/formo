@@ -49,6 +49,10 @@ pub(super) struct Interaction {
 }
 
 impl Interaction {
+    pub(super) fn command(&self) -> &str {
+        &self.name
+    }
+
     fn start(ctx: &Context, context: ToolContext, launch: Launch) -> Result<Self, Failure> {
         if launch.base != context.revision {
             return Err(Failure::new(

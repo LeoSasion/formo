@@ -38,6 +38,7 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 |---|---|---|
 | `recipe` | `Plan` 接收显式参数 | 经授权的单批模型请求，返回标准建模回执 |
 | `extension` | `Start` 发起查询，`Read` 和 `Resume` 可重复，`Finish` 提供结果和可选变更 | 必填 `output_schema` 描述回执的 `plugin.data`。宿主在写入前检查结果。失败时不发布局部步骤 |
+| `view_observer` | 工作台按 `ViewFilter` 选择字段，调用 `View` | 仅限 `view_read` 和 `workbench`。返回符合输出模式的只读通知，不接受建模调用 |
 | `observer` | 宿主按 `EventQuery` 查询，非空页调用 `Observe` | 仅限 `model_read` 和 `query`。由 `Notification` 返回符合 `output_schema` 的对象，不能提交配方 |
 | `tool` | `Tool` 采集输入，确认后或无界面时调用同一个 `Plan` | 必填 `tool.session_version = 2` 和 `tool.options` 激活参数模式，必须声明工作台入口。第 1 版工具须重编译。临时反馈不进入模型历史，确认后返回标准建模回执 |
 
@@ -47,7 +48,7 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 
 ## 只读模型观察器
 
-[Model Info 示例](../rust/plugins/model_info/src/lib.rs)实现 [Observer](../rust/formo_plugin_api/src/observer.rs)，用 `export_plugin!("formo.info", observers = [Activity]);` 注册。它按一页事务统计涉及的不同对象数、对象净增减、撤销与重做次数、变化主题。累计统计由调用方按游标维护。原插件的体积、分类和面板等功能仍须单独验收。
+[Model Info 示例](../rust/plugins/model_info/src/lib.rs)实现 [Observer](../rust/formo_plugin_api/src/observer.rs)，用 `export_plugin!("formo.info", observers = [Activity], views = [Monitor]);` 注册。它按一页事务统计涉及的不同对象数、对象净增减、撤销与重做次数、变化主题。累计统计由调用方按游标维护。原插件的体积、分类和面板等功能仍须单独验收。
 
 1. 用下方构建命令生成 `formo_model_info.wasm`。本机在 `FORMO_WASM_PLUGINS` 中声明绝对路径，或启动 `formo mcp --plugin rust/target/wasm32-unknown-unknown/release/formo_model_info.wasm`。读取无需授予建模写权限。
 2. 先取文档修订。CLI 和 MCP 调用 `formo.info.activity` 时传 `{"action":"query","arguments":{"since":"上一修订","filter":{"topics":["geometry"]}}}`。只能在同一打开会话中续读。单独启动 CLI 时可通过已授权的 `--workbench` 绑定同一文档。
@@ -69,6 +70,31 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 [桌面分发](../rust/formo_workbench/src/plugin_events.rs)最多保留 4 个后台工作线程，已取消但还在等待响应的线程也占名额。每个订阅相邻两次读取的启动间隔至少 50 ms。空闲时不会反复查询。收到的第一条回执报告游标，之后只显示有匹配项的通知。自定义数据超过 16 KiB 时控制台标记 `output_omitted`，可用同一游标单独查询。取消、撤权、卸载、关闭或切换文档时丢弃未交付结果。退出模型顶层时须重新订阅。当前不持久化订阅，MCP 没有后台推送通道。
 
 [宿主](../rust/formo_plugin_host/src/observer.rs)在事务外读取。插件不能指定另一种查询或伪造文档和权限。每个非空页独立执行一次，预算为 2,000 万燃料加每个已提交引用 6,144，上限 120,663,296。只计宿主返回的引用，沿用日志上限 16,384。请求与响应各限 1 MiB。失败时不推进订阅游标。可缩小每页事务数后重试，单笔过大时改读授权快照。见[宿主测试](../rust/formo_plugin_host/tests/observers.rs)、[跨入口测试](../tests/test_formo_model_observers.py)及[大事务实测](../benchmarks/results/reuse/sdk-events-1/README.md)。
+
+## 桌面瞬时观察器
+
+[公开 ViewObserver](../rust/formo_plugin_api/src/view.rs) 仅接收当前原生桌面已授权的数据。示例 `formo.info.view` 和 `formo.info.activity` 共用 Model Info 模块。两者分别使用独立实例、不同输入和生命周期。在本地工作台「建模配方」运行 `{"plugin":"list"}`，查看单独列出的 `view_observers`。CLI 和 MCP 不提供现场视口，不发现这个入口。
+
+在模型顶层显式订阅所需主题。控制台补入当前显示修订，版本过期时拒绝。每条命令同时只允许一个订阅。通过 `{"observer":"list"}` 查看状态，通过 `{"observer":"cancel","name":"formo.info.view"}` 撤回授权。切换主题需重新订阅。
+
+```json
+{"observer":"formo.info.view","view":{"version":1,"topics":["camera","selection","tool","pointer","scene","environment"]}}
+```
+
+| 主题 | 传给插件的当前值 |
+|---|---|
+| `camera` | [实际绘制的相机与画框](viewport-presentation.md#从视口到图像再返回)，含矩阵、镜头、裁剪、偏移、DPI |
+| `selection` | 总数和至多 128 个不超过 256 字节的显示键，过长或不合法时仅返回之前的前缀。编辑需另取稳定引用 |
+| `tool` | 工具名称和正在运行的插件命令名 |
+| `pointer` | 窗口物理像素与主键状态。失焦、浮层遮挡或离开有效画幅时不发坐标，主键为假 |
+| `scene` | 当前选用的保存场景标识，未选用时为空 |
+| `environment` | 实际绘制的边、网格、坐标轴、单色状态，以及可用的天空、地面、雾和阴影参数 |
+
+[桌面采样](../rust/formo_workbench/src/plugin_views.rs)只读取本轮正在绘制的活动建模窗格。每条消息带文档、非凭证的会话编号、模型修订、窗格、视图版本、订阅内递增的 `sequence`、变化主题和全部已选字段。不传会话地址。首次、换窗格、重新可见和丢弃过期响应后用 `snapshot=true` 重发当前值。相同字段跳过通知。高频输入允许合并，不保存逐帧记录或续读游标。
+
+[宿主](../rust/formo_plugin_host/src/view.rs)每次检查授权与版本。一次订阅复用一个 WASM 实例，和模型观察器共享四个工作线程名额。每条订阅只允许一个未完成投递，启动间隔至少 50 ms。单次预算 2,000 万燃料。返回值必须符合输出模式且不超过 16 KiB。回调、授权或版本检查失败即结束该订阅。插件卸载、关闭、换文档和进入子层级会释放旧绑定。此处只通知，不能写入或申请更多字段。文档关闭事件、跨进程主动推送及独立视口后台订阅仍待验收。
+
+[真实插件测试](../rust/formo_plugin_host/tests/views.rs)和[工作台回放](../tests/test_formo_model_observers.py)覆盖主题授权、选择上限、过期回包和历史隔离。见[原始测量](../benchmarks/results/reuse/sdk-view-events-1/README.md)。显示帧的实时同步使用独立的[原位视图契约](viewport-presentation.md)，不受控制台通知间隔驱动。
 
 ## 让插件读取拓扑并返回诊断
 

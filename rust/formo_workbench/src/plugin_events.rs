@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Desktop observers consume committed model pages on a worker. The frame
 //! loop supplies only the latest displayed head. It never queues each edit.
+#[path = "plugin_views.rs"]
+mod views;
 use super::{Context, Workbench, plugins};
 use formo_api::{Failure, event_page_size};
+use formo_plugin_host::view::ViewFilter;
 use formo_plugin_host::{Cancellation, Entry, EventQuery, Notice};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -26,6 +29,7 @@ struct Control {
     since: Option<String>,
     limit: Option<usize>,
     filter: Option<Box<formo_api::EventFilter>>,
+    view: Option<ViewFilter>,
 }
 
 fn invalid() -> Failure {
@@ -203,6 +207,8 @@ impl Watch {
 #[derive(Default)]
 pub(super) struct Watches {
     entries: Vec<Watch>,
+    views: Vec<views::Watch>,
+    binding: Option<views::Binding>,
     // A cancelled worker may still be awaiting a read. Reserve its slot
     // until it exits, so repeated cancel/start cannot spawn without bound.
     workers: Arc<()>,
@@ -211,6 +217,8 @@ pub(super) struct Watches {
 impl Watches {
     pub(super) fn release(&mut self) {
         self.entries.clear();
+        self.views.clear();
+        self.binding = None;
     }
 
     fn control(
@@ -228,6 +236,7 @@ impl Watches {
             since,
             limit,
             filter,
+            view,
         } = serde_json::from_value(body).map_err(|_| invalid())?;
         if base != head {
             return Err(Failure::new(
@@ -236,6 +245,10 @@ impl Watches {
             ));
         }
         let settings = since.is_some() || limit.is_some() || filter.is_some();
+        if view.as_ref().is_some_and(|v| !v.valid() || settings) {
+            return Err(invalid());
+        }
+        let settings = settings || view.is_some();
         match observer.as_str() {
             "list" if name.is_none() && !settings => {
                 let entries: Vec<_> = self
@@ -245,11 +258,16 @@ impl Watches {
                         json!({"name":w.name,
                     "next":w.next,"pending":w.initial||w.requested.is_some()})
                     })
+                    .chain(self.views.iter().map(views::Watch::status))
                     .collect();
                 Ok(json!({"observers":entries}))
             }
             "cancel" if !settings => {
                 let key = name.ok_or_else(invalid)?;
+                if let Some(i) = self.views.iter().position(|w| w.name == key) {
+                    self.views.remove(i);
+                    return Ok(json!({"cancelled":key}));
+                }
                 let i = self
                     .entries
                     .iter()
@@ -264,6 +282,7 @@ impl Watches {
                     || observer.is_empty()
                     || observer.len() > 256
                     || self.entries.iter().any(|w| w.name == observer)
+                    || self.views.iter().any(|w| w.name == observer)
                 {
                     return Err(invalid());
                 }
@@ -272,6 +291,22 @@ impl Watches {
                         "limit",
                         "At most four concurrent observer workers.",
                     ));
+                }
+                if let Some(filter) = view {
+                    let binding = self
+                        .binding
+                        .get_or_insert_with(|| views::Binding::new(doc, url));
+                    if !binding.matches(doc, url) {
+                        return Err(stopped());
+                    }
+                    self.views.push(views::Watch::spawn(
+                        ctx,
+                        observer.clone(),
+                        binding,
+                        filter,
+                        self.workers.clone(),
+                    )?);
+                    return Ok(json!({"starting":observer}));
                 }
                 let query = EventQuery {
                     since: since.unwrap_or(base),
@@ -289,6 +324,34 @@ impl Watches {
                 Ok(json!({"starting":observer}))
             }
         }
+    }
+
+    fn tick_views(
+        &mut self,
+        ctx: &Context,
+        doc: &str,
+        url: &str,
+        head: &str,
+        src: Option<&views::Source<'_>>,
+        lines: &mut Vec<String>,
+    ) {
+        let Some(binding) = &self.binding else { return };
+        if !binding.matches(doc, url) {
+            self.views.clear();
+            self.binding = None;
+            return;
+        }
+        self.views.retain_mut(|watch| {
+            match watch.tick(ctx, binding, head, src) {
+                Ok(Some(data)) => lines.push(data.to_string()),
+                Ok(None) => {}
+                Err(e) => {
+                    lines.push(json!({"observer":watch.name,"error":e.code}).to_string());
+                    return false;
+                }
+            }
+            true
+        });
     }
 
     fn tick(&mut self, ctx: &Context, doc: &str, url: &str, head: &str, lines: &mut Vec<String>) {
@@ -329,7 +392,9 @@ impl Workbench {
     }
 
     pub(in crate::app) fn poll_plugin_observers(&mut self, ctx: &Context) {
-        if self.python_console.watches.entries.is_empty() {
+        if self.python_console.watches.entries.is_empty()
+            && self.python_console.watches.views.is_empty()
+        {
             return;
         }
         let scope = if self.closing || !self.edit_path.is_empty() {
@@ -349,6 +414,21 @@ impl Workbench {
         } else {
             &mut console.other
         };
+        if !console.watches.views.is_empty() {
+            let src = self
+                .viewport
+                .current_frame(ctx.cumulative_pass_nr())
+                .map(|frame| views::Source {
+                    frame,
+                    selected: &self.selected,
+                    tool: self.tool.label(false),
+                    plugin: console.tool.as_ref().map(|t| t.command()),
+                    scene: self.current_view.as_deref(),
+                });
+            console
+                .watches
+                .tick_views(ctx, doc, &url, head, src.as_ref(), &mut buffer.lines);
+        }
         console
             .watches
             .tick(ctx, doc, &url, head, &mut buffer.lines);
@@ -369,6 +449,11 @@ mod tests {
             json!({"observer":"list","base":"stale"}),
             json!({"observer":"list","base":"r","filter":{}}),
             json!({"observer":"cancel","base":"r","name":"unknown"}),
+            json!({"observer":"list","base":"r","view":{"version":1,"topics":["tool"]}}),
+            json!({"observer":"v","base":"r","view":{"version":2,"topics":["tool"]}}),
+            json!({"observer":"v","base":"r","view":{"version":1,"topics":["tool","tool"]}}),
+            json!({"observer":"v","base":"r","view":{"version":1,"topics":["tool"]},"since":"r"}),
+            json!({"observer":"v","base":"r","view":{"version":1,"topics":["camera"],"write":true}}),
             json!({"observer":OBSERVER,"base":"r","action":"apply"}),
             json!({"observer":OBSERVER,"base":"r","plugin":"list"}),
         ] {

@@ -4,12 +4,13 @@
 mod extension;
 mod mesh_packet;
 pub mod observer;
+pub mod view;
 #[doc(hidden)]
 pub use observer::dispatch_observer;
 pub mod provider;
 pub mod tool;
-pub use formo_api::viewport;
 pub use extension::{Context, Extension, ExtensionResult, Next, Snapshot};
+pub use formo_api::viewport;
 pub use formo_api::{
     event_page_size, hits_per_ray, page_size, render_size, Action, AssemblyPart, Axis,
     BoundsFilter, BoundsRelation, ClearanceTargets, ComponentScope, EditTargets, Element,
@@ -42,6 +43,8 @@ pub enum ExecutionKind {
     Extension,
     /// Observe consumes only committed events and cannot issue model steps.
     Observer,
+    /// Only the workbench may supply authorized transient fields.
+    ViewObserver,
     /// Tool events collect the arguments of the same headless Plan.
     Tool,
 }
@@ -58,6 +61,8 @@ pub enum Entry {
 #[serde(rename_all = "snake_case")]
 pub enum Capability {
     ModelRead,
+    /// View observers require separate explicit authorization per topic.
+    ViewRead,
     ModelWrite,
     ResourceWrite,
     /// Read or write the declaring module's public document record only.
@@ -110,8 +115,10 @@ impl CommandSpec {
     /// The host supplies the ID from the loaded manifest, never the input.
     /// Without a manifest no document-data step is allowed.
     pub fn permits_for(&self, owner: &str, entry: Entry, recipe: &Recipe) -> bool {
-        self.execution != ExecutionKind::Observer
-            && self.entries.contains(&entry)
+        !matches!(
+            self.execution,
+            ExecutionKind::Observer | ExecutionKind::ViewObserver
+        ) && self.entries.contains(&entry)
             && self.permissions.contains(&Capability::ModelRead)
             && recipe.steps.iter().all(|s| {
                 (!s.writes() || self.permissions.contains(&Capability::ModelWrite))
@@ -154,6 +161,10 @@ pub enum Call {
         command: String,
         entry: Entry,
         page: observer::EventPage,
+    },
+    View {
+        command: String,
+        event: Box<view::ViewEvent>,
     },
     Resume {
         command: String,
@@ -328,7 +339,19 @@ macro_rules! export_plugin {
     (@export $dispatch:ident, $id:literal, [$($cmd:ty),*], [$($ext:ty),*], [$($tool:ty),*], [$($provider:ty),*]) => {
         $crate::export_plugin!(@export $dispatch, $id, [$($cmd),*], [$($ext),*], [$($tool),*], [$($provider),*], []);
     };
+    ($id:literal, views = [$($view:ty),+ $(,)?] $(,)?) => {
+        $crate::export_plugin!($id, observers = [], views = [$($view),+]);
+    };
+    ($id:literal, observers = [$($observer:ty),* $(,)?], views = [$($view:ty),+ $(,)?] $(,)?) => {
+        $crate::export_plugin!(@export dispatch_observer, $id, [], [], [], [], [$($observer),*], [$($view),+]);
+    };
+    ($id:literal, recipes = [$($cmd:ty),* $(,)?], extensions = [$($ext:ty),* $(,)?], tools = [$($tool:ty),* $(,)?], providers = [$($provider:ty),* $(,)?], observers = [$($observer:ty),* $(,)?], views = [$($view:ty),+ $(,)?] $(,)?) => {
+        $crate::export_plugin!(@export dispatch, $id, [$($cmd),*], [$($ext),*], [$($tool),*], [$($provider),*], [$($observer),*], [$($view),+]);
+    };
     (@export $dispatch:ident, $id:literal, [$($cmd:ty),*], [$($ext:ty),*], [$($tool:ty),*], [$($provider:ty),*], [$($observer:ty),*]) => {
+        $crate::export_plugin!(@export $dispatch, $id, [$($cmd),*], [$($ext),*], [$($tool),*], [$($provider),*], [$($observer),*], []);
+    };
+    (@export $dispatch:ident, $id:literal, [$($cmd:ty),*], [$($ext:ty),*], [$($tool:ty),*], [$($provider:ty),*], [$($observer:ty),*], [$($view:ty),*]) => {
         #[allow(unused_variables)] // A module can expose either or both protocols.
         pub fn handle(call: $crate::Call) -> $crate::Response {
             let unknown = || $crate::Response::Error {
@@ -341,7 +364,7 @@ macro_rules! export_plugin {
                         model_version: $crate::MODEL_VERSION,
                         id: $id.into(),
                         providers: vec![$(<$provider as $crate::provider::PointerProvider>::spec(),)*],
-                        commands: vec![$(<$cmd as $crate::Command>::spec(),)* $(<$ext as $crate::Extension>::spec(),)* $(<$tool as $crate::tool::Tool>::tool_spec(),)* $(<$observer as $crate::observer::Observer>::spec(),)*],
+                        commands: vec![$(<$cmd as $crate::Command>::spec(),)* $(<$ext as $crate::Extension>::spec(),)* $(<$tool as $crate::tool::Tool>::tool_spec(),)* $(<$observer as $crate::observer::Observer>::spec(),)* $(<$view as $crate::view::ViewObserver>::spec(),)*],
                     }
                 },
                 $crate::Call::Plan { command, arguments } => match command.as_str() {
@@ -351,6 +374,10 @@ macro_rules! export_plugin {
                 },
                 $crate::Call::Observe { command, entry, page } => match command.as_str() {
                     $(<$observer as $crate::observer::Observer>::NAME => <$observer as $crate::observer::Observer>::handle(entry,page),)*
+                    _ => unknown(),
+                },
+                $crate::Call::View { command, event } => match command.as_str() {
+                    $(<$view as $crate::view::ViewObserver>::NAME => <$view as $crate::view::ViewObserver>::handle(*event),)*
                     _ => unknown(),
                 },
                 $crate::Call::Tool { command, context, input } => match command.as_str() {

@@ -2756,10 +2756,10 @@ impl eframe::App for Workbench {
             self.viewport.set_photo_backdrop(photo);
         }
         self.delivery_received(ctx);
-        #[cfg(not(target_arch = "wasm32"))]
-        self.poll_plugin_observers(ctx);
         self.poll_presentation(ctx);
         if self.presentation_ui(ctx, render) {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.poll_plugin_observers(ctx);
             #[cfg(not(target_arch = "wasm32"))]
             if self.plugin_tool_active() {
                 self.set_tool(Tool::Select);
@@ -2829,6 +2829,7 @@ impl eframe::App for Workbench {
             self.local_mcp_dialog(ctx);
             self.python_console_dialog(ctx);
             self.poll_assistant(ctx);
+            self.poll_plugin_observers(ctx);
         }
         self.about_dialog(ctx);
         self.poll_bevel(ctx);

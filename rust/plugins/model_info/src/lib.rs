@@ -2,6 +2,8 @@
 //! Summarize one subscribed page without reading the model or retaining IDs.
 use formo_plugin_api::{
     observer::{EventPage, Observer},
+    view::{Topic, ViewEvent, ViewObserver},
+    viewport::Projection,
     Action, Entry, EventTopic, Failure,
 };
 use schemars::JsonSchema;
@@ -78,4 +80,37 @@ impl Observer for Activity {
     }
 }
 
-formo_plugin_api::export_plugin!("formo.info", observers = [Activity]);
+/// Deliberately summarize only the explicitly subscribed fields.
+pub struct Monitor;
+
+#[derive(Serialize, JsonSchema)]
+pub struct ViewSummary {
+    pub topics: Vec<Topic>,
+    pub selected: Option<usize>,
+    pub tool: Option<String>,
+    pub projection: Option<Projection>,
+    pub inside: Option<bool>,
+    pub scene_selected: Option<bool>,
+    pub grid: Option<bool>,
+}
+
+impl ViewObserver for Monitor {
+    type Output = ViewSummary;
+    const NAME: &'static str = "view";
+    const DESCRIPTION: &'static str = "Summarize changes to selected live workbench topics.";
+
+    fn observe(event: ViewEvent) -> Result<Self::Output, Failure> {
+        let now = event.current;
+        Ok(ViewSummary {
+            topics: event.changed,
+            selected: now.selection.map(|s| s.count),
+            tool: now.tool.map(|t| t.plugin.unwrap_or(t.label)),
+            projection: now.camera.map(|c| c.kind),
+            inside: now.pointer.map(|p| p.point.is_some()),
+            scene_selected: now.scene.map(|s| s.active.is_some()),
+            grid: now.environment.map(|e| e.grid),
+        })
+    }
+}
+
+formo_plugin_api::export_plugin!("formo.info", observers = [Activity], views = [Monitor]);

@@ -94,7 +94,10 @@ impl Providers {
                 .tools(Entry::Workbench, self.writable())
                 .collect();
             let providers: Vec<_> = self.registry.pointer_providers(Entry::Workbench).collect();
-            return Ok(Plan::Local(json!({"tools":tools, "providers":providers})));
+            let views: Vec<_> = self.registry.view_observers(Entry::Workbench).collect();
+            return Ok(Plan::Local(
+                json!({"tools":tools, "providers":providers, "view_observers":views}),
+            ));
         }
         let req = match self
             .registry

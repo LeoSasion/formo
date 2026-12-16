@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Explicitly loaded, import-free WASM recipe providers. Every invocation
-//! starts with a fresh store. One interactive activation owns its store until
+//! starts with a fresh store. Each tool or view subscription keeps one until
 //! completion or invalidation. No filesystem, networking or scene callbacks.
 mod extension;
 mod observer;
 pub mod presentation;
+pub mod view;
 pub use observer::{Cancellation, EventQuery, Notice, Subscription};
 mod provider;
 mod schema;
@@ -320,7 +321,7 @@ fn register(
             || duplicate(&spec.entries)
             || matches!(
                 spec.execution,
-                ExecutionKind::Extension | ExecutionKind::Observer
+                ExecutionKind::Extension | ExecutionKind::Observer | ExecutionKind::ViewObserver
             ) != spec.output_schema.is_some()
             || (spec.execution == ExecutionKind::Observer
                 && (spec.permissions != [Capability::ModelRead]
@@ -335,7 +336,17 @@ fn register(
                 tool.options["type"] != "object" || !spec.entries.contains(&Entry::Workbench)
             })
             || spec.entries.is_empty()
-            || !spec.permissions.contains(&Capability::ModelRead)
+            || match spec.execution {
+                ExecutionKind::ViewObserver => {
+                    spec.permissions != [Capability::ViewRead]
+                        || spec.entries != [Entry::Workbench]
+                        || spec.input_schema != view::ViewFilter::schema()
+                }
+                _ => {
+                    !spec.permissions.contains(&Capability::ModelRead)
+                        || spec.permissions.contains(&Capability::ViewRead)
+                }
+            }
             || spec.permissions.contains(&Capability::ResourceWrite)
                 && !spec.permissions.contains(&Capability::ModelWrite)
         {
@@ -464,7 +475,7 @@ impl Registry {
         let &(i, j) = self.names.get(name).ok_or_else(unavailable)?;
         let guest = &self.guests[i];
         let spec = &guest.manifest.commands[j];
-        if !spec.entries.contains(&entry) {
+        if !spec.entries.contains(&entry) || spec.execution == ExecutionKind::ViewObserver {
             return Err(unavailable());
         }
         drop(guest.require_loaded()?);
@@ -549,7 +560,7 @@ impl Registry {
     /// Use the entry-filtered registry for both listings and exact lookups.
     pub fn tool(&self, entry: Entry, writable: bool, name: &str) -> Option<Value> {
         self.commands(entry)
-            .find(|(id, _)| *id == name)
+            .find(|(id, spec)| *id == name && spec.execution != ExecutionKind::ViewObserver)
             .map(|(_, spec)| Self::definition(name, spec, writable, false))
     }
 
@@ -560,6 +571,7 @@ impl Registry {
         compact: bool,
     ) -> impl Iterator<Item = Value> + '_ {
         self.commands(entry)
+            .filter(|(_, spec)| spec.execution != ExecutionKind::ViewObserver)
             .map(move |(name, spec)| Self::definition(name, spec, writable, compact))
     }
 
@@ -1151,6 +1163,31 @@ mod tests {
             assert!(check(&m).is_err());
             m.commands[0].permissions.pop();
         }
+        let mut v = m.clone();
+        v.commands[0].execution = ExecutionKind::ViewObserver;
+        v.commands[0].entries = vec![Entry::Workbench];
+        v.commands[0].permissions = vec![Capability::ViewRead];
+        assert!(check(&v).is_err());
+        v.commands[0].input_schema = view::ViewFilter::schema();
+        assert!(check(&v).is_ok());
+        for cap in [
+            Capability::ModelRead,
+            Capability::ModelWrite,
+            Capability::ResourceWrite,
+            Capability::DocumentData,
+        ] {
+            v.commands[0].permissions.push(cap);
+            assert!(check(&v).is_err());
+            v.commands[0].permissions.pop();
+        }
+        v.commands[0].entries.push(Entry::Cli);
+        assert!(check(&v).is_err());
+        v.commands[0].entries.pop();
+        v.commands[0].output_schema = None;
+        assert!(check(&v).is_err());
+        let mut wrong = make();
+        wrong.commands[0].permissions.push(Capability::ViewRead);
+        assert!(check(&wrong).is_err());
         m.commands[0].execution = ExecutionKind::Tool;
         m.commands[0].tool = Some(formo_plugin_api::tool::ToolContract {
             session_version: formo_plugin_api::tool::SESSION_VERSION,
