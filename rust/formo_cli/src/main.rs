@@ -5,8 +5,7 @@ mod workbench;
 
 use formo_api::{Failure, Outcome, MAX_REQUEST_BYTES};
 use formo_core::model::{Access, Document, MAX_NATIVE_FILE_BYTES};
-use formo_plugin_api::Entry;
-use guest::Guest;
+use formo_plugin_host::Entry;
 use serde_json::{json, Value};
 use session::Session;
 use std::fs::{File, OpenOptions};
@@ -21,7 +20,8 @@ formo mcp [--allow-modeling] [--open input.fm | --workbench [--allow-save]]
   JSON-RPC over stdio, read-only by default. Save only to a bound document's current file.
 formo schema                               list typed model commands
 formo --licenses                           display bundled license notices
-Add --plugin path.wasm to load one Rust plugin, and --command id.name to run it.
+Repeat --plugin path.wasm for up to 16 Rust plugins (8 MiB each, 32 MiB total,
+1 MiB of manifests). Use --command id.name with run or stdio.
 A new .step or .stp file requires a final export_step operation.
 --open reads native FORMO snapshots only. It never overwrites the input.
 The default document is new and in memory. Use --workbench for the explicitly
@@ -62,7 +62,7 @@ fn print_json(value: &Value) -> Result<(), &'static str> {
         .map_err(|_| "Cannot write stdout.")
 }
 
-fn stream(session: &mut Session, rpc: bool) -> Result<(), &'static str> {
+fn stream(session: &mut Session, rpc: bool, command: &str) -> Result<(), &'static str> {
     let mut stdin = io::stdin().lock();
     let mut line = Vec::new();
     loop {
@@ -88,7 +88,7 @@ fn stream(session: &mut Session, rpc: bool) -> Result<(), &'static str> {
                 print_json(&message)?;
             }
         } else {
-            print_json(&json!(session.call("formo_model", &line)))?;
+            print_json(&json!(session.call(command, &line)))?;
         }
     }
 }
@@ -111,7 +111,7 @@ fn run() -> Result<bool, &'static str> {
     let mut input = None;
     let mut open = None;
     let mut output = None;
-    let mut plugin = None;
+    let mut plugins = Vec::new();
     let mut command = None;
     let mut remote = false;
     let mut edit = !rpc;
@@ -124,10 +124,8 @@ fn run() -> Result<bool, &'static str> {
             "--open" if open.is_none() && mode != "schema" => {
                 open = Some(PathBuf::from(args.next().ok_or("Missing input document.")?))
             }
-            "--plugin" if plugin.is_none() => {
-                plugin = Some(PathBuf::from(args.next().ok_or("Missing plugin file.")?))
-            }
-            "--command" if command.is_none() && mode == "run" => {
+            "--plugin" => plugins.push(PathBuf::from(args.next().ok_or("Missing plugin file.")?)),
+            "--command" if command.is_none() && matches!(mode.as_str(), "run" | "stdio") => {
                 command = Some(args.next().ok_or("Missing command.")?)
             }
             "--output" if output.is_none() && mode == "run" => {
@@ -148,13 +146,9 @@ fn run() -> Result<bool, &'static str> {
     if output.is_some() && remote {
         return Err("Use workbench save for live documents.");
     }
-    let guest = plugin
-        .as_deref()
-        .map(Guest::load)
-        .transpose()
-        .map_err(|_| "Cannot load this WASM plugin.")?;
+    let command = command.as_deref().unwrap_or("formo_model");
     let mut session = Session {
-        guest,
+        plugins: guest::load(&plugins)?,
         entry: if rpc { Entry::Mcp } else { Entry::Cli },
         fresh_run: mode == "run" && !remote,
         allow_save,
@@ -183,7 +177,7 @@ fn run() -> Result<bool, &'static str> {
                     session.failure(Failure::new("limit", "Recipe exceeds 1 MiB.")),
                 )
             } else {
-                session.invoke(command.as_deref().unwrap_or("formo_model"), &bytes)
+                session.invoke(command, &bytes)
             };
             let read_only_export = open.is_some() && action == Some(formo_api::Action::Query);
             if reply.ok {
@@ -223,7 +217,7 @@ fn run() -> Result<bool, &'static str> {
             print_json(&json!(reply))?;
             return Ok(reply.ok);
         }
-        _ => stream(&mut session, rpc)?,
+        _ => stream(&mut session, rpc, command)?,
     }
     Ok(true)
 }

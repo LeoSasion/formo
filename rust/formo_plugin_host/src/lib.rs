@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Explicitly loaded, import-free WASM recipe providers. Every invocation
+//! starts with a fresh store. No filesystem, networking or scene callbacks.
+use formo_api::{Action, Failure, Request, MAX_REQUEST_BYTES, VERSION};
+pub use formo_plugin_api::Entry;
+use formo_plugin_api::{Call, Capability, CommandSpec, Manifest, Response, ABI_VERSION};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use wasmi::{Config, Engine, Linker, Module, Store, StoreLimitsBuilder};
+
+const MAX_WASM: u64 = 8 * 1024 * 1024;
+
+struct Guest {
+    module: Module,
+    manifest: Manifest,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Invocation {
+    pub action: Action,
+    #[serde(default)]
+    pub base: Option<String>,
+    pub arguments: Value,
+}
+
+fn invalid() -> Failure {
+    Failure::new(
+        "plugin",
+        "The plugin could not complete a valid ABI v1 call.",
+    )
+}
+
+fn invoke(module: &Module, call: Call) -> Result<Response, Failure> {
+    let data = serde_json::to_vec(&call).map_err(|_| invalid())?;
+    if data.len() > MAX_REQUEST_BYTES {
+        return Err(invalid());
+    }
+    let limits = StoreLimitsBuilder::new()
+        .memory_size(16 * 1024 * 1024)
+        .table_elements(16_384)
+        .memories(1)
+        .tables(1)
+        .instances(1)
+        .build();
+    let mut store = Store::new(module.engine(), limits);
+    store.limiter(|limits| limits);
+    store.set_fuel(20_000_000).map_err(|_| invalid())?;
+    let instance = Linker::new(module.engine())
+        .instantiate_and_start(&mut store, module)
+        .map_err(|_| invalid())?;
+    let memory = instance.get_memory(&store, "memory").ok_or_else(invalid)?;
+    let input = instance
+        .get_typed_func::<u32, u32>(&store, "formo_input_v1")
+        .map_err(|_| invalid())?;
+    let run = instance
+        .get_typed_func::<(), u64>(&store, "formo_call_v1")
+        .map_err(|_| invalid())?;
+    let address = input
+        .call(&mut store, data.len() as u32)
+        .map_err(|_| invalid())?;
+    memory
+        .write(&mut store, address as usize, &data)
+        .map_err(|_| invalid())?;
+    let output = run.call(&mut store, ()).map_err(|_| invalid())?;
+    let len = output as u32 as usize;
+    if len > MAX_REQUEST_BYTES {
+        return Err(invalid());
+    }
+    let mut bytes = vec![0; len];
+    memory
+        .read(&store, (output >> 32) as usize, &mut bytes)
+        .map_err(|_| invalid())?;
+    serde_json::from_slice(&bytes).map_err(|_| invalid())
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 48
+        && name.split('.').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        })
+}
+
+impl Guest {
+    fn load(path: &Path, engine: &Engine, remaining: &mut u64) -> Result<Self, Failure> {
+        if !path.is_file() {
+            return Err(invalid());
+        }
+        let limit = MAX_WASM.min(*remaining);
+        let mut wasm = Vec::new();
+        std::fs::File::open(path)
+            .map_err(|_| invalid())?
+            .take(limit + 1)
+            .read_to_end(&mut wasm)
+            .map_err(|_| invalid())?;
+        if wasm.len() as u64 > limit {
+            return Err(Failure::new(
+                "limit",
+                "Plugin exceeds 8 MiB or all modules exceed 32 MiB.",
+            ));
+        }
+        *remaining -= wasm.len() as u64;
+        let module = Module::new(engine, &wasm[..]).map_err(|_| invalid())?;
+        if module.imports().next().is_some() {
+            return Err(invalid());
+        }
+        let Response::Manifest { manifest } = invoke(&module, Call::Describe)? else {
+            return Err(invalid());
+        };
+        Ok(Self { module, manifest })
+    }
+}
+
+/// Only the native host reads plugin paths. Registry construction is atomic:
+/// no command is visible until every selected module has been checked.
+#[derive(Default)]
+pub struct Registry {
+    guests: Vec<Guest>,
+    names: std::collections::BTreeMap<String, (usize, usize)>,
+}
+
+pub const MAX_PLUGINS: usize = 16;
+const MAX_MODULES_BYTES: u64 = 32 * 1024 * 1024;
+
+fn conflict() -> Failure {
+    Failure::new(
+        "plugin_conflict",
+        "Duplicate plugin ID or fully qualified command name.",
+    )
+}
+
+fn register(
+    names: &mut std::collections::BTreeMap<String, (usize, usize)>,
+    index: usize,
+    manifest: &Manifest,
+) -> Result<(), Failure> {
+    if manifest.version != ABI_VERSION
+        || !valid_name(&manifest.id)
+        || manifest.commands.is_empty()
+        || manifest.commands.len() > 32
+    {
+        return Err(invalid());
+    }
+    for (number, spec) in manifest.commands.iter().enumerate() {
+        if !valid_name(&spec.name)
+            || spec.description.len() > 512
+            || spec.input_schema["type"] != "object"
+            || spec.entries.is_empty()
+            || !spec.permissions.contains(&Capability::ModelRead)
+            || spec.permissions.contains(&Capability::ResourceWrite)
+                && !spec.permissions.contains(&Capability::ModelWrite)
+        {
+            return Err(invalid());
+        }
+        // Dots are valid in both parts, so "a.b" + "c" can collide
+        // with "a" + "b.c" even though the two plugin IDs differ.
+        let name = format!("{}.{}", manifest.id, spec.name);
+        if names.insert(name, (index, number)).is_some() {
+            return Err(conflict());
+        }
+    }
+    Ok(())
+}
+
+impl Registry {
+    pub fn load(paths: &[PathBuf]) -> Result<Self, Failure> {
+        if paths.len() > MAX_PLUGINS {
+            return Err(Failure::new("limit", "Load up to 16 plugins per session."));
+        }
+        let mut registry = Self::default();
+        if paths.is_empty() {
+            return Ok(registry);
+        }
+        let mut config = Config::default();
+        config.consume_fuel(true);
+        let engine = Engine::new(&config);
+        let mut remaining = MAX_MODULES_BYTES;
+        let mut schema_bytes = 0;
+        for path in paths {
+            let guest = Guest::load(path, &engine, &mut remaining)?;
+            if registry
+                .guests
+                .iter()
+                .any(|g| g.manifest.id == guest.manifest.id)
+            {
+                return Err(conflict());
+            }
+            schema_bytes += serde_json::to_vec(&guest.manifest)
+                .map_err(|_| invalid())?
+                .len();
+            if schema_bytes > MAX_REQUEST_BYTES {
+                return Err(Failure::new(
+                    "limit",
+                    "Combined plugin manifests exceed 1 MiB.",
+                ));
+            }
+            register(&mut registry.names, registry.guests.len(), &guest.manifest)?;
+            registry.guests.push(guest);
+        }
+        Ok(registry)
+    }
+
+    fn commands(&self, entry: Entry) -> impl Iterator<Item = (&str, &CommandSpec)> {
+        self.names.iter().filter_map(move |(name, &(i, j))| {
+            let spec = &self.guests[i].manifest.commands[j];
+            spec.entries
+                .contains(&entry)
+                .then_some((name.as_str(), spec))
+        })
+    }
+
+    pub fn plan(
+        &self,
+        entry: Entry,
+        writable: bool,
+        name: &str,
+        value: Value,
+    ) -> Result<Request, Failure> {
+        let unavailable = || {
+            Failure::new(
+                "plugin_command",
+                "This command was not registered for this entry.",
+            )
+        };
+        let &(i, j) = self.names.get(name).ok_or_else(unavailable)?;
+        let guest = &self.guests[i];
+        let spec = &guest.manifest.commands[j];
+        if !spec.entries.contains(&entry) {
+            return Err(unavailable());
+        }
+        let call: Invocation = serde_json::from_value(value).map_err(|_| {
+            Failure::new(
+                "plugin_arguments",
+                "Use action, optional base and arguments.",
+            )
+        })?;
+        if matches!(call.action, Action::Undo | Action::Redo) {
+            return Err(Failure::new(
+                "permission",
+                "Plugin recipes cannot issue history commands.",
+            ));
+        }
+        if call.action == Action::Apply
+            && (!writable || !spec.permissions.contains(&Capability::ModelWrite))
+        {
+            return Err(Failure::new(
+                "permission",
+                "This plugin invocation is read-only.",
+            ));
+        }
+        let result = invoke(
+            &guest.module,
+            Call::Plan {
+                command: spec.name.clone(),
+                arguments: call.arguments,
+            },
+        )?;
+        let recipe = match result {
+            Response::Recipe { recipe } => recipe,
+            Response::Error { error } => return Err(error),
+            _ => return Err(invalid()),
+        };
+        if !spec.permits(entry, &recipe) {
+            return Err(Failure::new(
+                "permission",
+                "This recipe exceeds its declared capabilities.",
+            ));
+        }
+        Ok(Request {
+            version: VERSION,
+            action: call.action,
+            base: call.base,
+            unit: recipe.unit,
+            steps: recipe.steps,
+        })
+    }
+
+    pub fn tools(&self, entry: Entry, writable: bool) -> impl Iterator<Item = Value> + '_ {
+        self.commands(entry).map(move |(name, spec)| {
+            let mut actions = vec!["query", "validate", "preview"];
+            if writable && spec.permissions.contains(&Capability::ModelWrite) {
+                actions.push("apply");
+            }
+            let mut args = spec.input_schema.clone();
+            let defs = args.as_object_mut().and_then(|o| o.remove("$defs"));
+            let mut schema = json!({
+                "type": "object", "additionalProperties": false,
+                "required": ["action", "arguments"],
+                "properties": {
+                    "action": {"enum":actions},
+                    "base": {"type":"string"}, "arguments":args
+                }
+            });
+            if let Some(defs) = defs {
+                schema["$defs"] = defs;
+            }
+            json!({"name":name, "description":spec.description, "inputSchema":schema,
+                   "_meta":{"formo/permissions":spec.permissions,"formo/entries":spec.entries,"formo/abi":ABI_VERSION}})
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires both compiled WASM examples"]
+    fn registered_plans_respect_grants_at_each_entry() {
+        let paths = ["FORMO_WALL_WASM", "FORMO_INSPECTOR_WASM"]
+            .map(|key| PathBuf::from(std::env::var_os(key).expect("guest path")));
+        let mut registry = Registry::load(&paths).unwrap();
+        let build = json!({"action":"apply","base":"r-7","arguments":{
+            "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
+        let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
+        for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
+            assert_eq!(registry.tools(entry, true).count(), 5);
+            let name = "formo.example.wall";
+            assert_eq!(
+                registry
+                    .plan(entry, false, name, build.clone())
+                    .unwrap_err()
+                    .code,
+                "permission"
+            );
+            let answer = registry.plan(entry, true, name, build.clone()).unwrap();
+            assert_eq!(answer.steps.len(), 3);
+            assert_eq!(answer.base.as_deref(), Some("r-7"));
+            let read = registry
+                .plan(entry, false, "formo.inspect.solids", inspect.clone())
+                .unwrap();
+            assert_eq!(read.steps.len(), 2);
+        }
+        // A restricted registration is invisible and cannot be invoked by name.
+        let (m, n) = registry.names["formo.example.wall"];
+        registry.guests[m].manifest.commands[n].entries = vec![Entry::Cli];
+        assert_eq!(registry.tools(Entry::Workbench, true).count(), 4);
+        assert_eq!(
+            registry
+                .plan(Entry::Mcp, true, "formo.example.wall", build)
+                .unwrap_err()
+                .code,
+            "plugin_command"
+        );
+    }
+
+    fn manifest(id: &str, name: &str) -> Manifest {
+        Manifest {
+            id: id.into(),
+            version: ABI_VERSION,
+            commands: vec![CommandSpec {
+                name: name.into(),
+                description: "Inspect".into(),
+                entries: vec![Entry::Workbench],
+                permissions: vec![Capability::ModelRead],
+                input_schema: json!({"type":"object"}),
+            }],
+        }
+    }
+
+    #[test]
+    fn route_collisions_are_global_including_dotted_names() {
+        let mut names = Default::default();
+        register(&mut names, 0, &manifest("a.b", "c")).unwrap();
+        assert_eq!(
+            register(&mut names, 1, &manifest("a", "b.c"))
+                .unwrap_err()
+                .code,
+            "plugin_conflict"
+        );
+        let mut same = manifest("a", "b");
+        same.commands.push(same.commands[0].clone());
+        assert_eq!(
+            register(&mut names, 1, &same).unwrap_err().code,
+            "plugin_conflict"
+        );
+        let many = vec![PathBuf::new(); MAX_PLUGINS + 1];
+        assert!(matches!(Registry::load(&many), Err(e) if e.code=="limit"));
+    }
+
+    #[test]
+    fn registration_requires_usable_entry_schema_and_permissions() {
+        for mut m in [manifest("a", "b"), manifest("a", "a.b")] {
+            let mut names = Default::default();
+            m.commands[0].permissions.clear();
+            assert!(register(&mut names, 0, &m).is_err());
+            m.commands[0].permissions = vec![Capability::ModelRead, Capability::ResourceWrite];
+            assert!(register(&mut names, 0, &m).is_err());
+            m.commands[0].permissions.push(Capability::ModelWrite);
+            m.commands[0].entries.clear();
+            assert!(register(&mut names, 0, &m).is_err());
+            m.commands[0].entries.push(Entry::Mcp);
+            m.commands[0].input_schema = json!({"type":"array"});
+            assert!(register(&mut names, 0, &m).is_err());
+            m.commands[0].input_schema = json!({"type":"object"});
+            m.id = "a..b".into();
+            assert!(register(&mut names, 0, &m).is_err());
+        }
+    }
+}

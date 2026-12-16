@@ -70,11 +70,10 @@ version = "0.1.0"
 dependencies = [
  "formo_api",
  "formo_core",
- "formo_plugin_api",
+ "formo_plugin_host",
  "serde",
  "serde_json",
  "ureq",
- "wasmi",
 ]
 
 [[package]]
@@ -100,6 +99,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "formo_inspector"
+version = "1.0.0"
+dependencies = [
+ "formo_plugin_api",
+ "schemars",
+ "serde",
+]
+
+[[package]]
 name = "formo_plugin_api"
 version = "1.0.0"
 dependencies = [
@@ -107,6 +115,17 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "formo_plugin_host"
+version = "1.0.0"
+dependencies = [
+ "formo_api",
+ "formo_plugin_api",
+ "serde",
+ "serde_json",
+ "wasmi",
 ]
 
 [[package]]

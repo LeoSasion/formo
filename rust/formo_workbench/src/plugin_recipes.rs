@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Desktop-only command providers. Never take module paths or grants from
+//! document data, web requests or pasted recipes.
+use crate::api;
+use formo_api::{Failure, MAX_REQUEST_BYTES, Reply};
+use formo_plugin_host::{Entry, Registry};
+use serde_json::{Value, json};
+use std::sync::OnceLock;
+
+struct Providers {
+    registry: Registry,
+    writable: bool,
+}
+
+enum Plan {
+    Local(Value),
+    Model(Vec<u8>),
+}
+
+impl Providers {
+    fn configured() -> Result<Self, Failure> {
+        let paths = std::env::var_os("FORMO_WASM_PLUGINS")
+            .filter(|s| !s.is_empty())
+            .map(|s| std::env::split_paths(&s).collect::<Vec<_>>())
+            .unwrap_or_default();
+        if paths.iter().any(|p| !p.is_absolute()) {
+            return Err(Failure::new("plugin", "Use absolute desktop plugin paths."));
+        }
+        let registry = Registry::load(&paths)?;
+        let writable = std::env::var("FORMO_WASM_ALLOW_MODELING").as_deref() == Ok("1");
+        Ok(Self { registry, writable })
+    }
+
+    fn plan(&self, mut value: Value) -> Result<Plan, Failure> {
+        let bad = || Failure::new("plugin_arguments", "Supply a registered plugin command.");
+        let object = value.as_object_mut().ok_or_else(bad)?;
+        let Some(Value::String(name)) = object.remove("plugin") else {
+            return Err(bad());
+        };
+        if name == "list" {
+            if object.keys().any(|k| k != "base") {
+                return Err(bad());
+            }
+            let tools: Vec<_> = self
+                .registry
+                .tools(Entry::Workbench, self.writable)
+                .collect();
+            return Ok(Plan::Local(json!({"tools":tools})));
+        }
+        let req = self
+            .registry
+            .plan(Entry::Workbench, self.writable, &name, value)?;
+        let body = serde_json::to_vec(&req).map_err(|_| bad())?;
+        if body.len() > MAX_REQUEST_BYTES {
+            return Err(Failure::new("limit", "Plugin recipe exceeds 1 MiB."));
+        }
+        Ok(Plan::Model(body))
+    }
+}
+
+/// Run guest compilation and recipe generation off the UI thread. Capture
+/// the session URL and displayed base before queuing to prevent retargeting.
+pub(super) fn dispatch(
+    url: String,
+    input: Value,
+    finish: impl FnOnce(Result<Vec<u8>, String>) + Send + 'static,
+) {
+    static CONFIG: OnceLock<Result<Providers, Failure>> = OnceLock::new();
+    std::thread::spawn(move || {
+        let plan = CONFIG
+            .get_or_init(Providers::configured)
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|providers| providers.plan(input));
+        let local = match plan {
+            Ok(Plan::Model(body)) => {
+                return api::fetch(
+                    api::Request::with_bytes(url, "application/json", body),
+                    finish,
+                );
+            }
+            Ok(Plan::Local(info)) => info,
+            Err(error) => json!(Reply::empty("", "").failed(error)),
+        };
+        finish(serde_json::to_vec(&local).map_err(|e| e.to_string()));
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_implicit_plugins_or_path_arguments() {
+        let providers = Providers {
+            registry: Registry::default(),
+            writable: true,
+        };
+        let list = json!({"plugin":"list","base":"displayed"});
+        assert!(matches!(providers.plan(list), Ok(Plan::Local(v)) if v["tools"]==json!([])));
+        for input in [
+            json!({"plugin":"list","action":"apply"}),
+            json!({"plugin":"x.wasm","path":"x.wasm"}),
+            json!({"plugin":true}),
+        ] {
+            assert!(providers.plan(input).is_err());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires both compiled WASM examples"]
+    fn desktop_grants_and_base_match_real_guest_recipes() {
+        let paths = ["FORMO_WALL_WASM", "FORMO_INSPECTOR_WASM"]
+            .map(|key| std::path::PathBuf::from(std::env::var_os(key).expect("guest path")));
+        let mut providers = Providers {
+            registry: Registry::load(&paths).unwrap(),
+            writable: false,
+        };
+        let Ok(Plan::Local(list)) = providers.plan(json!({"plugin":"list"})) else {
+            panic!()
+        };
+        assert_eq!(list["tools"].as_array().unwrap().len(), 5);
+        let source = r#"{"plugin":"formo.example.wall","action":"apply","arguments":{"length_mm":4000,"height_mm":3000,"thickness_mm":200}}"#;
+        let input = super::super::model_input(source, Some("doc-7")).unwrap();
+        assert!(matches!(providers.plan(input.clone()),Err(e) if e.code=="permission"));
+        providers.writable = true;
+        let Ok(Plan::Model(req)) = providers.plan(input) else {
+            panic!()
+        };
+        let req: Value = serde_json::from_slice(&req).unwrap();
+        assert_eq!(req["base"], "doc-7");
+        assert_eq!(req["action"], "apply");
+        assert_eq!(req["steps"].as_array().unwrap().len(), 3);
+        assert!(req.get("plugin").is_none());
+        let check = json!({"plugin":"formo.inspect.solids","action":"query","base":"doc-8",
+            "arguments":{"ids":["柱-1","柱-2"],"include_bounds":true}});
+        let Ok(Plan::Model(reply)) = providers.plan(check.clone()) else {
+            panic!()
+        };
+        let reply: Value = serde_json::from_slice(&reply).unwrap();
+        assert_eq!(reply["base"], "doc-8");
+        assert_eq!(reply["steps"][0]["op"], "measure");
+        assert_eq!(
+            reply["steps"][3],
+            json!({"op":"inspect","target":{"id":"柱-2"}})
+        );
+        let mut denied = check;
+        denied["action"] = json!("apply");
+        assert!(matches!(providers.plan(denied),Err(e) if e.code=="permission"));
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    // The Python fixture starts an isolated local service and owns teardown.
+    // This runs the actual background dispatcher and desktop HTTP transport.
+    #[test]
+    #[ignore = "started by test_formo_wasm_plugins with a temporary document"]
+    fn live_desktop_wasm_round_trip() {
+        let port: u16 = std::env::var("FORMO_TEST_LOOPBACK_PORT")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let session = std::env::var("FORMO_TEST_SESSION").unwrap();
+        assert!(
+            !session.is_empty()
+                && session
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        );
+        let url = format!("http://127.0.0.1:{port}/api/session/{session}/model");
+        let revision = std::env::var("FORMO_TEST_REVISION").unwrap();
+        let call = |args: Value, base: &str| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let input = super::super::model_input(&args.to_string(), Some(base)).unwrap();
+            dispatch(url.clone(), input, move |r| {
+                tx.send(r).unwrap();
+            });
+            let bytes = rx
+                .recv_timeout(std::time::Duration::from_secs(15))
+                .unwrap()
+                .unwrap();
+            serde_json::from_slice::<Value>(&bytes).unwrap()
+        };
+        let commands = call(json!({"plugin":"list"}), &revision);
+        assert_eq!(commands["tools"].as_array().unwrap().len(), 5);
+        let wall = json!({"plugin":"formo.example.wall","action":"apply",
+            "arguments":{"length_mm":4000,"height_mm":3000,"thickness_mm":200}});
+        let created = call(wall.clone(), &revision);
+        assert_eq!(created["ok"], true);
+        let id = created["events"][0]["changes"]["created"][0]
+            .as_str()
+            .unwrap();
+        let current = created["revision"].as_str().unwrap();
+        assert_ne!(current, revision);
+        let inspected = call(
+            json!({"plugin":"formo.inspect.solids","action":"query",
+            "arguments":{"ids":[id],"include_bounds":true}}),
+            current,
+        );
+        assert_eq!(inspected["results"][0], created["results"][2]);
+        assert_eq!(inspected["results"][1]["topology"]["watertight"], true);
+        assert_eq!(inspected["revision"], current);
+        let stale = call(wall, &revision);
+        assert_eq!(stale["error"]["code"], "conflict");
+        assert_eq!(stale["revision"], current);
+    }
+}

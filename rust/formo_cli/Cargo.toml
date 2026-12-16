@@ -9,8 +9,7 @@ description = "Native FORMO recipe and MCP host"
 [dependencies]
 formo_api.workspace = true
 formo_core.workspace = true
-formo_plugin_api.workspace = true
+formo_plugin_host.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ureq = { version = "2", default-features = false }
-wasmi = { version = "2", default-features = false, features = ["std", "validate"] }

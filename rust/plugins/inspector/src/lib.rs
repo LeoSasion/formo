@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Read-only inspection recipes. Dimensions, topology and contact are
+//! evaluated against the authoritative model by the shared command engine.
+use formo_plugin_api::{Capability, Command, Entry, Failure, Recipe, Step, Target, Unit};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use std::collections::BTreeSet;
+
+const ENTRIES: &[Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
+const READ: &[Capability] = &[Capability::ModelRead];
+
+fn check(ids: &[String], reference: Option<&String>) -> Result<(), Failure> {
+    let maximum = if reference.is_some() { 32 } else { 64 };
+    if ids.is_empty() || ids.len() > maximum {
+        return Err(Failure::new(
+            "limit",
+            "Check 1 to 64 solids or 1 to 32 pairs per request.",
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    for id in ids.iter().chain(reference) {
+        if id.trim().is_empty() || id.len() > 256 || !seen.insert(id.as_str()) {
+            return Err(Failure::new(
+                "plugin_arguments",
+                "Use distinct, nonempty object IDs up to 256 bytes.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Objects {
+    /// Stable object IDs in the order to inspect.
+    #[schemars(length(min = 1, max = 64))]
+    ids: Vec<String>,
+    /// Include counts and world bounds immediately before each topology result.
+    #[serde(default)]
+    include_bounds: bool,
+}
+
+pub struct Solids;
+
+impl Command for Solids {
+    type Arguments = Objects;
+    const NAME: &'static str = "solids";
+    const DESCRIPTION: &'static str =
+        "Check topology, area and available volume for each object. Open geometry is allowed.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = READ;
+
+    fn plan(args: Objects) -> Result<Recipe, Failure> {
+        check(&args.ids, None)?;
+        let mut steps = Vec::new();
+        for id in args.ids {
+            let target = Target::Id { id };
+            if args.include_bounds {
+                steps.push(Step::Measure {
+                    target: target.clone(),
+                });
+            }
+            steps.push(Step::Inspect { target });
+        }
+        Ok(Recipe {
+            unit: Unit::M,
+            steps,
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Pairs {
+    /// Compare this closed solid to each of the others.
+    reference: String,
+    #[schemars(length(min = 1, max = 32))]
+    others: Vec<String>,
+}
+
+pub struct Gaps;
+
+impl Command for Gaps {
+    type Arguments = Pairs;
+    const NAME: &'static str = "gaps";
+    const DESCRIPTION: &'static str =
+        "Measure gaps in metres and estimate contact with one reference solid, in input order.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = READ;
+
+    fn plan(args: Pairs) -> Result<Recipe, Failure> {
+        check(&args.others, Some(&args.reference))?;
+        let reference = Target::Id { id: args.reference };
+        let steps = args
+            .others
+            .into_iter()
+            .map(|id| Step::Clearance {
+                a: reference.clone(),
+                b: Target::Id { id },
+            })
+            .collect();
+        Ok(Recipe {
+            unit: Unit::M,
+            steps,
+        })
+    }
+}
+
+formo_plugin_api::export_plugin!("formo.inspect", Solids, Gaps);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordered_measurement_and_topology_share_each_id() {
+        let ids = (0..64).map(|i| format!("id{i}")).collect();
+        let recipe = Solids::plan(Objects {
+            ids,
+            include_bounds: true,
+        })
+        .unwrap();
+        assert_eq!(recipe.steps.len(), 128);
+        for (i, pair) in recipe.steps.as_chunks::<2>().0.iter().enumerate() {
+            assert!(matches!(pair, [
+                Step::Measure {target:Target::Id{id:a}},
+                Step::Inspect {target:Target::Id{id:b}}
+            ] if a==b && *a==format!("id{i}")));
+        }
+        for entry in ENTRIES {
+            assert!(Solids::spec().permits(*entry, &recipe));
+        }
+    }
+
+    #[test]
+    fn reject_empty_repeated_or_excess_references() {
+        let a = "a".to_string();
+        for ids in [
+            vec![],
+            vec![a.clone(), a.clone()],
+            vec![" ".into()],
+            vec!["b".repeat(257)],
+        ] {
+            assert!(check(&ids, None).is_err());
+        }
+        assert!(check(std::slice::from_ref(&a), Some(&a)).is_err());
+        let ids: Vec<_> = (1..=65).map(|i| i.to_string()).collect();
+        assert!(check(&ids, None).is_err());
+        assert!(check(&ids[..33], Some(&a)).is_err());
+        let p = Gaps::plan(Pairs {
+            reference: a,
+            others: ids[..32].to_vec(),
+        })
+        .unwrap();
+        assert_eq!(p.steps.len(), 32);
+        assert!(Gaps::spec().permits(Entry::Mcp, &p));
+    }
+}

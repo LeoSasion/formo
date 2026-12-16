@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use crate::guest::Guest;
 use crate::workbench;
 use formo_api::{Action, Failure, Reply, Request, MAX_REQUEST_BYTES};
 use formo_core::model::{self, Access, Document};
-use formo_plugin_api::Entry;
+use formo_plugin_host::{Entry, Registry};
 use serde_json::{json, Value};
 
 pub struct Session {
     pub local: Option<Document>,
     pub access: Access,
-    pub guest: Option<Guest>,
+    pub plugins: Registry,
     pub entry: Entry,
     pub fresh_run: bool,
     pub allow_save: bool,
@@ -27,15 +26,12 @@ impl Session {
     fn plan(&self, name: &str, input: &[u8]) -> Result<Request, Failure> {
         if name == "formo_model" {
             model::decode(input)
-        } else if let Some(guest) = &self.guest {
-            serde_json::from_slice(input)
-                .map_err(|_| Failure::new("invalid_request", "Expected a plugin invocation."))
-                .and_then(|args| guest.plan(self.entry, name, args))
+        } else if input.len() > MAX_REQUEST_BYTES {
+            Err(Failure::new("limit", "Plugin input exceeds 1 MiB."))
         } else {
-            Err(Failure::new(
-                "plugin_command",
-                "No plugin registered this command.",
-            ))
+            let args = serde_json::from_slice(input)
+                .map_err(|_| Failure::new("invalid_request", "Expected a plugin invocation."))?;
+            self.plugins.plan(self.entry, self.access.write, name, args)
         }
     }
 
@@ -80,9 +76,7 @@ impl Session {
         if self.local.is_none() {
             tools.extend(workbench::tools());
         }
-        if let Some(guest) = &self.guest {
-            tools.extend(guest.tools(self.entry, self.access.write));
-        }
+        tools.extend(self.plugins.tools(self.entry, self.access.write));
         tools
     }
 

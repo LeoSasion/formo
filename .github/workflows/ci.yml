@@ -38,7 +38,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
       - run: cargo test --locked --manifest-path rust/formo_workbench/Cargo.toml
+      - name: Exercise the desktop WASM host with both real plugins
+        shell: pwsh
+        run: |
+          cargo build --locked --manifest-path rust/Cargo.toml --release -p formo_wall -p formo_inspector --target wasm32-unknown-unknown
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:FORMO_WALL_WASM = (Resolve-Path rust/target/wasm32-unknown-unknown/release/formo_wall.wasm).Path
+          $env:FORMO_INSPECTOR_WASM = (Resolve-Path rust/target/wasm32-unknown-unknown/release/formo_inspector.wasm).Path
+          cargo test --locked --manifest-path rust/formo_workbench/Cargo.toml --lib plugins::tests -- --include-ignored --test-threads=1
 
   workbench-web:
     name: Workbench Web release (WASM)
@@ -142,10 +152,12 @@ jobs:
           cargo test --locked --manifest-path rust/formo_core/Cargo.toml --no-default-features -- --test-threads=1
           cargo test --locked --manifest-path rust/Cargo.toml --workspace -- --test-threads=1
           cargo build --locked --manifest-path rust/Cargo.toml --release -p formo
-          cargo build --locked --manifest-path rust/Cargo.toml --release -p formo_wall --target wasm32-unknown-unknown
+          cargo build --locked --manifest-path rust/Cargo.toml --release -p formo_wall -p formo_inspector --target wasm32-unknown-unknown
           export FORMO_CLI="$PWD/rust/target/release/formo"
           export FORMO_WALL_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_wall.wasm"
-          python -m pytest -q tests/test_formo_model_api.py tests/test_required_rust_engine.py
+          export FORMO_INSPECTOR_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_inspector.wasm"
+          cargo test --locked --manifest-path rust/Cargo.toml -p formo_plugin_host --lib registered_plans -- --ignored
+          python -m pytest -q tests/test_formo_model_api.py tests/test_formo_wasm_plugins.py tests/test_required_rust_engine.py
 
       - name: Test-only dependencies
         # ifcopenshell is the independent IFC reader the export is validated

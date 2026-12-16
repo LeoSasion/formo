@@ -1,3 +1,6 @@
+#[path = "plugin_recipes.rs"]
+mod plugins;
+
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use eframe::egui::{self, Context, Key};
@@ -248,13 +251,17 @@ impl Workbench {
                 self.begin();
                 self.python_console.waiting = true;
                 let ctx = ctx.clone();
-                let request = api::json_request(url, body);
-                api::fetch(request, move |result| {
+                let finish = move |result: Result<Vec<u8>, String>| {
                     let reply = if recipe { result.and_then(model_reply) } else { result.and_then(super::delivery::decode) };
                     if tx.send(reply).is_ok() {
                         ctx.request_repaint();
                     }
-                });
+                };
+                if recipe && body.get("plugin").is_some() {
+                    plugins::dispatch(url, body, finish);
+                } else {
+                    api::fetch(api::json_request(url, body), finish);
+                }
             }
         }
     }
