@@ -275,6 +275,40 @@ impl Command for SetHeights {
     }
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentHeight {
+    /// Any placement of the shared definition.
+    pub source_id: String,
+    /// Include the original placement.
+    #[schemars(range(min = 1, max = formo_plugin_api::MAX_OBJECT_EDITS))]
+    pub expected: usize,
+    /// Absolute height along the definition's local positive Z.
+    pub height_mm: f64,
+}
+
+pub struct SetComponentHeight;
+
+impl Command for SetComponentHeight {
+    type Arguments = ComponentHeight;
+    const NAME: &'static str = "set_component_height";
+    const DESCRIPTION: &'static str =
+        "Change the local height in mm of ALL placements of one component. Require the exact placement count and write access to every placement.";
+    const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
+    const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
+
+    fn plan(args: ComponentHeight) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::SetComponentHeight {
+                target: Target::Id { id: args.source_id },
+                expected: args.expected,
+                height: args.height_mm,
+            }],
+        })
+    }
+}
+
 enum Mode {
     Fill,
     Extrude,
@@ -509,5 +543,6 @@ formo_plugin_api::export_plugin!(
     MirrorInstances,
     RotateInstances,
     ExtrudeProfiles,
-    SetHeights
+    SetHeights,
+    SetComponentHeight
 );

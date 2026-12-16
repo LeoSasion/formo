@@ -156,6 +156,8 @@ impl Surface {
 #[derive(Default)]
 pub(super) struct Cache {
     surfaces: HashMap<String, Vec<Rc<Surface>>>,
+    // Original and edited versions can coexist after a split in this recipe.
+    replacements: HashMap<String, Vec<Rc<Surface>>>,
     // Independent groups retain their own geometry and history. Only a
     // verified, immutable projection is reusable for this one request.
     primitives: HashMap<([u64; 3], u32, Orientation), Rc<Surface>>,
@@ -167,6 +169,7 @@ pub(super) struct Cache {
 impl Cache {
     pub fn invalidate(&mut self, id: &str) {
         self.surfaces.remove(id);
+        self.replacements.remove(id);
     }
 
     pub fn reserve_render(&mut self, size: usize) -> Result<()> {
@@ -196,6 +199,7 @@ impl Cache {
         host: &impl Host,
         object: Object,
         created: Option<Mesh>,
+        replacement: bool,
     ) -> Result<Located> {
         // A live group without a placement stores its vertices in world space.
         // The host rejects unsupported matrices, assemblies and managed openings.
@@ -206,7 +210,12 @@ impl Cache {
         let owner = object.prototype_id.as_ref().unwrap_or(&id);
         // At most 48 axis-aligned orientations. Project a definition once and
         // allocate the next orientation only when a query actually uses it.
-        let variants = self.surfaces.entry(owner.clone()).or_default();
+        let cache = if replacement {
+            &mut self.replacements
+        } else {
+            &mut self.surfaces
+        };
+        let variants = cache.entry(owner.clone()).or_default();
         let data = if let Some(found) = variants.iter().find(|s| s.orientation == orientation) {
             Rc::clone(found)
         } else {

@@ -368,8 +368,16 @@ pub enum Step {
         target: Target,
         height: f64,
     },
+    /// Set the local +Z height of every placement of this component.
+    /// The expected number of placements includes the original.
+    SetComponentHeight {
+        target: Target,
+        #[schemars(range(min = 1, max = MAX_OBJECT_EDITS))]
+        expected: usize,
+        height: f64,
+    },
     /// Promote an independent leaf group to a reusable definition.
-    /// Finish geometry edits before sharing. The placement keeps its ID.
+    /// The placement keeps its ID. Further edits require component scope.
     MakeComponent {
         target: Target,
     },

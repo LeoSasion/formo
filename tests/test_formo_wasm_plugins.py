@@ -30,7 +30,8 @@ def test_both_modules_registered_once_and_only_when_explicit(tmp_path):
     tools = execute_cli([cli, "schema", *flags], None)["tools"]
     reversed_tools = execute_cli([cli, "schema", "--plugin", checker, "--plugin", wall], None)["tools"]
     assert tools == reversed_tools
-    assert len(tools) == 20
+    assert len(tools) == 21
+    assert "formo.example.set_component_height" in {tool["name"] for tool in tools}
     assert "formo.inspect.totals" in {tool["name"] for tool in tools}
     assert "formo.inspect.snap" in {tool["name"] for tool in tools}
     assert 'formo.example.set_heights' in {t['name'] for t in tools}
@@ -119,7 +120,7 @@ def test_plugins_see_one_transaction_and_undo_without_capturing_a_document(bound
 
         try:
             tools = rpc("tools/list", {})["tools"]
-            assert len(tools) == (24 if bound else 20)
+            assert len(tools) == (25 if bound else 21)
             assert "formo.example.rotate_instances" in {t["name"] for t in tools}
             palette = "formo.example.recolor"
             spec = next(t for t in tools if t["name"] == palette)

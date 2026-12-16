@@ -320,7 +320,21 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 19);
+            assert_eq!(registry.tools(entry, true).count(), 20);
+            let resize = json!({"action":"apply","base":"r-7","arguments":{
+                "source_id":"one","expected":3,"height_mm":2750}});
+            let tool = "formo.example.set_component_height";
+            assert!(registry.plan(entry, false, tool, resize.clone()).is_err());
+            let change = registry.plan(entry, true, tool, resize).unwrap();
+            assert_eq!(change.unit, formo_api::Unit::Mm);
+            assert!(matches!(
+                change.steps.as_slice(),
+                [formo_api::Step::SetComponentHeight {
+                    expected: 3,
+                    height: 2750.,
+                    ..
+                }]
+            ));
             let totals = registry.plan(entry, false, "formo.inspect.totals",
                 json!({"action":"query","arguments":{"targets":{"filter":{"layer":"Layer 0"},"expected":5000}}})).unwrap();
             assert_eq!(totals.unit, formo_api::Unit::Mm);

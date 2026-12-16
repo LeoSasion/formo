@@ -3615,3 +3615,90 @@ fn summaries_match_the_current_profile_instances_and_one_step_history() {
     assert_eq!(doc.export_fm(), saved);
     assert_eq!(json!(run(&mut doc, "query", select).results)[0], rows[4]);
 }
+
+#[test]
+fn shared_height_tracks_each_fork_and_uses_one_history_item() {
+    let mut doc = Document::default();
+    let made = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"box","size":[1000,2000,3000],"as":"a"},
+            {"op":"make_component","target":{"ref":"a"}},
+            {"op":"place_instances","target":{"ref":"a"},"origins":[[5000,0,0],[9000,0,0]]}
+        ]),
+    );
+    let ids = &made.events[0].changes.created;
+    let original = doc.export_fm();
+    let select =
+        json!({"op":"summarize_objects","targets":{"filter":{"layer":"Layer 0"},"expected":3}});
+    let split = json!([
+        {"op":"make_unique","target":{"id":ids[0]}},
+        {"op":"set_component_height","target":{"id":ids[0]},"expected":1,"height":1000},
+        select,
+        {"op":"set_component_height","target":{"id":ids[2]},"expected":2,"height":4000},
+        select,
+        {"op":"make_unique","target":{"id":ids[2]}},
+        {"op":"set_component_height","target":{"id":ids[1]},"expected":1,"height":2500},
+        select
+    ]);
+    let preview = run(&mut doc, "preview", split.clone());
+    assert!(preview.ok, "{:?}", preview.error);
+    assert_eq!(doc.export_fm(), original);
+    let resized = run(&mut doc, "apply", split);
+    assert!(resized.ok, "{:?}", resized.error);
+    assert_eq!(resized.results, preview.results);
+    let rows = json!(resized.results);
+    for (i, sources, volume) in [(2, 2, 14.), (4, 2, 18.), (7, 3, 15.)] {
+        assert_eq!(rows[i]["sources"], sources);
+        assert!((rows[i]["volume_m3"].as_f64().unwrap() - volume).abs() < 1e-10);
+    }
+    assert_eq!(resized.events[0].changes.updated.len(), 3);
+    let after = doc.export_fm();
+    let mut reopened = Document::from_fm(&after).unwrap();
+    assert_eq!(
+        json!(run(&mut reopened, "query", json!([select])).results)[0],
+        rows[7]
+    );
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), original);
+    let bad = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"set_component_height","target":{"id":ids[2]},"expected":3,"height":5000},
+            {"op":"set_component_height","target":{"id":ids[1]},"expected":2,"height":1500}
+        ]),
+    );
+    assert_eq!(bad.error.unwrap().code, "count_mismatch");
+    assert!(bad.events.is_empty() && bad.results.is_empty());
+    assert_eq!(doc.export_fm(), original);
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    assert_eq!(doc.export_fm(), after);
+}
+
+#[test]
+fn shared_height_resolves_preview_aliases_without_accepting_external_preview_ids() {
+    let mut doc = Document::default();
+    let plan: Value = serde_json::from_str(include_str!(
+        "../../../examples/model/component-height.json"
+    ))
+    .unwrap();
+    let mut steps = plan["steps"].clone();
+    let dry = run(&mut doc, "preview", steps.clone());
+    assert!(dry.ok, "{:?}", dry.error);
+    assert!(run(&mut doc, "validate", steps.clone()).ok);
+    let rows = json!(dry.results);
+    assert_eq!(rows[3]["count"], 3);
+    assert_eq!(rows[6]["sources"], 2);
+    let made = run(&mut doc, "apply", steps.clone());
+    assert!(made.ok, "{:?}", made.error);
+    assert_eq!(json!(made.results)[6], rows[6]);
+    let after = doc.export_fm();
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    steps[3]["target"] = json!({"id":"preview:0"});
+    let bad = run(&mut doc, "preview", steps);
+    assert_eq!(bad.error.unwrap().code, "id");
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    assert_eq!(doc.export_fm(), after);
+}

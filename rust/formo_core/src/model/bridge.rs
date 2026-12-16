@@ -251,7 +251,11 @@ fn planned_mesh<'py>(py: Python<'py>, item: &super::Mesh) -> PyResult<Bound<'py,
 /// A homogeneous series can use the existing ordered IDs from Changes.
 /// Mixed edits, shape changes and private definitions retain complete records.
 fn repeated_placement(patch: &Patch) -> Option<&Object> {
-    if patch.created.len() < 128 || !patch.geometry.is_empty() || !patch.forks.is_empty() {
+    if patch.created.len() < 128
+        || !patch.geometry.is_empty()
+        || !patch.definitions.is_empty()
+        || !patch.forks.is_empty()
+    {
         return None;
     }
     let first = &patch.created[0].object;
@@ -285,6 +289,7 @@ fn pose_changed(change: &super::Edit) -> bool {
 fn only_poses(patch: &Patch) -> bool {
     !patch.edited.is_empty()
         && patch.geometry.is_empty()
+        && patch.definitions.is_empty()
         && patch.forks.is_empty()
         && patch.edited.iter().all(|c| {
             let (a, b) = (&c.before, &c.after);
@@ -308,6 +313,7 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
     if series.is_none()
         && patch.edited.is_empty()
         && patch.geometry.is_empty()
+        && patch.definitions.is_empty()
         && patch.plugin_data.is_empty()
         && !patch.created.iter().any(planned)
     {
@@ -375,6 +381,21 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
         }
         data.set_item("geometry", meshes)?;
     }
+    if !patch.definitions.is_empty() {
+        // One replacement per final owner. The original source supplies
+        // ordered rim IDs and the validated topology of a deferred cylinder.
+        let definitions = PyDict::new(py);
+        for (owner, mesh) in &patch.definitions {
+            let source = patch.forks.sources.get(owner).unwrap_or(owner);
+            let data = if mesh.indexed_transfer() {
+                planned_mesh(py, mesh)?
+            } else {
+                pythonize(py, mesh)?
+            };
+            definitions.set_item(owner, (source, data))?;
+        }
+        data.set_item("definitions", definitions)?;
+    }
     if !patch.forks.is_empty() {
         data.set_item("forks", pythonize(py, &patch.forks)?)?;
     }
@@ -422,7 +443,7 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
                     pose,
                     change.repaint,
                     &item.material,
-                    item.prototype_id.is_some(),
+                    item.prototype_id.as_deref(),
                 )
             }),
         )?;
@@ -495,6 +516,7 @@ impl Host for Live<'_> {
                 matches!(
                     s,
                     formo_api::Step::FindObjects { .. }
+                        | formo_api::Step::SetComponentHeight { .. }
                         | formo_api::Step::CheckClearances {
                             targets: formo_api::ClearanceTargets::Matching { .. },
                             ..
@@ -732,11 +754,17 @@ impl Host for Live<'_> {
         Ok(Some(mesh))
     }
 
-    fn prism(&self, id: &str) -> Result<Option<super::Mesh>> {
+    fn prism(&self, id: &str, shared: bool) -> Result<Option<super::Mesh>> {
         let record = self
             .scene
-            .call_method1("prism", (id,))
+            .call_method1("prism", (id, shared))
             .map_err(|_| invalid_scene())?;
+        if record.is_instance_of::<pyo3::types::PyString>() {
+            return super::fail(
+                "definition_conflict",
+                "The mesh is also used outside this editable definition.",
+            );
+        }
         let mesh = ordered_prism(&record, self.last_cylinder.take());
         if let Some(item) = mesh.as_ref().filter(|m| m.source().is_some()) {
             self.last_cylinder.set(Some(item.clone()));

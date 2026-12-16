@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+mod definition;
 mod edits;
 mod summary;
 
@@ -579,6 +580,9 @@ impl<'a, H: Host> Batch<'a, H> {
             self.patch.forks.private.insert(id.clone());
         }
         if let Some(root) = peers.first() {
+            if let Some(current) = self.patch.definitions.get(owner).cloned() {
+                self.patch.definitions.insert(root.clone(), current);
+            }
             self.patch.forks.sources.insert(root.clone(), source);
             let members: std::collections::HashSet<_> = peers.iter().map(String::as_str).collect();
             for c in &mut self.patch.created {
@@ -869,6 +873,9 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     fn local(&self, owner: &str) -> Result<Measurement> {
+        if let Some(mesh) = self.patch.definitions.get(owner) {
+            return Ok(mesh.local());
+        }
         let owner = self
             .patch
             .forks
@@ -924,7 +931,12 @@ impl<'a, H: Host> Batch<'a, H> {
             .sources
             .get(owner)
             .map_or(owner, String::as_str);
-        let rows = if let Some(mesh) = self.staged_mesh(source) {
+        let rows = if let Some(mesh) = self
+            .patch
+            .definitions
+            .get(owner)
+            .or_else(|| self.staged_mesh(source))
+        {
             super::edges::local(mesh, offset, limit)?
         } else {
             self.host.edges(source, offset, limit)?
@@ -938,6 +950,15 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     fn locate_object(&mut self, mut object: Object) -> Result<super::analysis::Located> {
+        if let Some(mesh) = object
+            .prototype_id
+            .as_ref()
+            .and_then(|id| self.patch.definitions.get(id))
+        {
+            return self
+                .analysis
+                .locate(self.host, object, Some(mesh.clone()), true);
+        }
         // Splitting changes ownership, not geometry. Keep a single source
         // for this batch's projection cache and preserve the placement ID.
         if let Some(source) = object
@@ -949,7 +970,7 @@ impl<'a, H: Host> Batch<'a, H> {
         }
         let owner = object.prototype_id.as_ref().unwrap_or(&object.id);
         let created = self.staged_mesh(owner).cloned();
-        self.analysis.locate(self.host, object, created)
+        self.analysis.locate(self.host, object, created, false)
     }
 
     fn edit_geometry(&mut self, target: Target, edit: GeometryEdit) -> Result<Outcome> {
@@ -982,7 +1003,7 @@ impl<'a, H: Host> Batch<'a, H> {
                             "Use one plain, unshared XY profile in an independent group.",
                         )
                     })?,
-                    GeometryEdit::Height(_) => self.host.prism(id)?.ok_or_else(|| {
+                    GeometryEdit::Height(_) => self.host.prism(id, false)?.ok_or_else(|| {
                         Failure::new(
                             "not_prism",
                             "Choose a plain independent box, extruded profile or cylinder.",
@@ -1117,6 +1138,11 @@ impl<'a, H: Host> Batch<'a, H> {
             Step::SetHeight { target, height } => {
                 self.edit_geometry(target, GeometryEdit::Height(height * scale))
             }
+            Step::SetComponentHeight {
+                target,
+                expected,
+                height,
+            } => self.set_component_height(target, expected, height * scale),
             Step::MakeUnique { target } => self.make_unique(target),
             Step::MakeComponent { target } => {
                 let before = self.writable(target)?;

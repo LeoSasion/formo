@@ -282,6 +282,21 @@ class ModelBatch(Command):
             if owner == group.uid:
                 definitions[owner] = group
             self.created.append(group)
+        # The original owner may have split before or after a resize.
+        # Assign replacements only after resolving all original sources.
+        replacements = {}
+        for key, (source, data) in patch.get("definitions", {}).items():
+            from core.mesh import Mesh
+            tag = data.pop("cylinder", None)
+            mesh = _populate(Mesh(), data, view.rims.get(source), view.prism_plans.get(source))
+            replacements[key] = mesh, tag
+        if replacements:
+            for group, record in zip(self.created, patch["created"], strict=True):
+                key = record["object"].get("prototype_id")
+                if key in replacements:
+                    group.mesh, tag = replacements[key]
+                    if tag is not None:
+                        group.ext = {"formo.cylinder.v1": dict(tag)}
         self.before, self.after = {}, {}
         self.attribute = view.attribute
         if "poses" in patch:
@@ -290,7 +305,7 @@ class ModelBatch(Command):
                 group = view.index[uid]
                 self.before[group] = group.xform
                 self.after[group] = _matrix(xyz, degrees, reflected, frame)
-        for uid, name, layer, moved, repaint, material, component in patch.get("edited", ()):
+        for uid, name, layer, moved, repaint, material, owner in patch.get("edited", ()):
             group = view.index[uid]
             if self.attribute is not None:
                 self.before[group] = getattr(group, self.attribute)
@@ -304,9 +319,13 @@ class ModelBatch(Command):
                 continue
             self.before[group] = _fields(group)
             pose = _matrix(*moved) if moved is not None else group.xform
+            mesh, ext = private.get(uid, group.mesh), sources_after.get(uid, group.ext)
+            if owner in replacements:
+                mesh, tag = replacements[owner]
+                if tag is not None:
+                    ext = {"formo.cylinder.v1": dict(tag)}
             self.after[group] = (name, pose, paint(material) if repaint else group.material,
-                                 layer, private.get(uid, group.mesh), component or group.component,
-                                 sources_after.get(uid, group.ext))
+                                 layer, mesh, owner is not None or group.component, ext)
         # Only pure placement commands can use the menu's partial mesh reply.
         # A general recipe can move existing groups and create others together.
         self.moved = self.after.keys() if view.menu and self.attribute == "xform" else ()
@@ -655,13 +674,27 @@ class _LiveScene:
                 [(vertices[e.v0], vertices[e.v1]) for e in mesh.edges],
                 [] if want_wire else [[vertices[v] for v in ring] for ring in (face.loop, *face.hole_loops)])
 
-    def prism(self, uid):
-        """Expose one independent, undecorated solid. Rust proves all ordered rings and edges."""
+    def _complete_definition(self, group):
+        """Every use of this mesh must participate in the Rust family scan."""
+        from core.outliner import walk
+
+        mesh = group.mesh
+        if mesh is self.scene.loose_mesh or any(g.mesh is mesh for g, _, _ in walk(self.scene.kept_components)):
+            return False
+        return all(parent is None and g.owner is None and g.context is None and self._shareable(g)
+                   and g.ext == group.ext and _placement(g) is not None
+                   for g, parent, _ in walk(self.scene.groups) if g.mesh is mesh)
+
+    def prism(self, uid, shared=False):
+        """Borrow one undecorated solid. Rust proves all ordered rings and edges."""
         import numpy as np
         from core.mesh import DeferredMesh
 
         group = self.index[uid]
-        if _placement(group) is None or not self._independent(group):
+        if shared and group.is_component():
+            if not self._complete_definition(group):
+                return "definition_conflict"
+        elif _placement(group) is None or not self._independent(group):
             return None
         mesh = group.mesh
         if type(mesh) is DeferredMesh:

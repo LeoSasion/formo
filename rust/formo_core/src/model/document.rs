@@ -103,6 +103,16 @@ impl Document {
         }
     }
 
+    fn swap_definitions(&mut self, patch: &mut Patch) {
+        for (owner, mesh) in &mut patch.definitions {
+            let current = self.objects[self.index[owner]]
+                .mesh
+                .as_mut()
+                .expect("resolved definition");
+            std::mem::swap(current, mesh);
+        }
+    }
+
     fn forward(&mut self, patch: &mut Patch) {
         super::data::swap(&mut self.plugin_data, &mut patch.plugin_data);
         self.materials
@@ -139,12 +149,14 @@ impl Document {
                 .insert(c.object.id.clone(), self.objects.len() + index);
         }
         self.objects.extend(created);
+        self.swap_definitions(patch);
         self.ctx.generation += 1;
     }
 
     fn backward(&mut self, entry: &mut HistoryEntry) {
         // Inserts always append, and only the top transaction can be undone.
         let patch = &mut entry.patch;
+        self.swap_definitions(patch);
         super::data::swap(&mut self.plugin_data, &mut patch.plugin_data);
         let count = entry.receipt.forward.created.len();
         if count != 0 {
@@ -354,7 +366,7 @@ impl Host for Document {
         Ok(supported.then(|| mesh.clone()))
     }
 
-    fn prism(&self, id: &str) -> Result<Option<super::Mesh>> {
+    fn prism(&self, id: &str, _shared: bool) -> Result<Option<super::Mesh>> {
         let mesh = self.local_mesh(id)?;
         Ok(mesh.is_solid().then(|| mesh.clone()))
     }

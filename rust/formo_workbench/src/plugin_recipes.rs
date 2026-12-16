@@ -125,7 +125,12 @@ mod tests {
             panic!()
         };
         let tools = list["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 19);
+        assert_eq!(tools.len(), 20);
+        assert!(
+            tools
+                .iter()
+                .any(|t| t["name"] == "formo.example.set_component_height")
+        );
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.totals"));
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.snap"));
         assert!(
@@ -315,7 +320,12 @@ mod live_tests {
         let (revision, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
         let tools = commands["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 19);
+        assert_eq!(tools.len(), 20);
+        assert!(
+            tools
+                .iter()
+                .any(|t| t["name"] == "formo.example.set_component_height")
+        );
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.totals"));
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.snap"));
         assert!(
@@ -536,9 +546,30 @@ mod live_tests {
         let parsed = super::super::model_reply(serde_json::to_vec(&preview).unwrap()).unwrap();
         assert!(!parsed.refresh && !parsed.output.contains("png_base64"));
         assert_eq!(parsed.preview.unwrap().size, [128, 128]);
+        let family = call(
+            json!({"plugin":"formo.example.set_component_height","action":"apply",
+                "arguments":{"source_id":id,"height_mm":2000,"expected":3}}),
+            shift["revision"].as_str().unwrap(),
+        );
+        assert_eq!(family["results"][0]["count"], 3);
+        let amounts = call(
+            json!({"plugin":"formo.inspect.totals","action":"query",
+                "arguments":{"targets":pair_filter}}),
+            family["revision"].as_str().unwrap(),
+        );
+        assert_eq!(amounts["results"][0]["sources"], 1);
+        assert!((amounts["results"][0]["volume_m3"].as_f64().unwrap() - 4.8).abs() < 1e-6);
+        let prior = call(
+            json!({"version":1,"action":"undo"}),
+            family["revision"].as_str().unwrap(),
+        );
+        assert_eq!(
+            prior["events"][0]["changes"]["updated"],
+            family["events"][0]["changes"]["updated"]
+        );
         let back = call(
             json!({"version":1,"action":"undo"}),
-            shift["revision"].as_str().unwrap(),
+            prior["revision"].as_str().unwrap(),
         );
         assert_eq!(
             back["events"][0]["changes"]["updated"],
