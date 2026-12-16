@@ -2,55 +2,7 @@
 //! Ordered contact and containment predicates for projected outlines.
 use pyo3::prelude::*;
 
-type XY = [f64; 2];
-fn orientation([x, y]: XY, q: XY, r: XY, eps: f64) -> i8 {
-    let v = (q[0] - x) * (r[1] - y) - (q[1] - y) * (r[0] - x);
-    if v.abs() < eps {
-        0
-    } else if v > 0. {
-        1
-    } else {
-        -1
-    }
-}
-
-fn on_segment(p: XY, q: XY, r: XY, eps: f64) -> bool {
-    // Keep the first value on ties or unordered comparisons, as Python does.
-    (0..2).all(|i| {
-        let lo = if r[i] < p[i] { r[i] } else { p[i] };
-        let hi = if r[i] > p[i] { r[i] } else { p[i] };
-        lo - eps <= q[i] && q[i] <= hi + eps
-    })
-}
-
-fn outlines_meet(a: &[XY], b: &[XY], eps: f64) -> bool {
-    for i in 0..a.len() {
-        let p = a[i];
-        let s = a[(i + 1) % a.len()];
-        let Some(&first) = b.first() else {
-            return false;
-        };
-        let mut q = first;
-        let mut o1 = orientation(p, s, first, eps);
-        for &t in b.iter().skip(1).chain(b.first()) {
-            let o2 = orientation(p, s, t, eps);
-            let o3 = orientation(q, t, p, eps);
-            let o4 = orientation(q, t, s, eps);
-            if (o1 != o2 && o3 != o4)
-                || (o1 == 0 && on_segment(p, q, s, eps))
-                || (o2 == 0 && on_segment(p, t, s, eps))
-                || (o3 == 0 && on_segment(q, p, t, eps))
-                || (o4 == 0 && on_segment(q, s, t, eps))
-            {
-                return true;
-            }
-            // The next segment starts at t, with the exact same operand order.
-            q = t;
-            o1 = o2;
-        }
-    }
-    false
-}
+use crate::planar::{outlines_meet, XY};
 
 /// Detect outline contacts for all holes before assigning them to regions.
 /// The offset tolerance is an area threshold in orientation tests, and an
@@ -113,26 +65,7 @@ fn on_edge(p: XY, a: XY, b: XY, tol: f64) -> Check {
 pub(crate) struct Outline2D(Vec<XY>);
 impl Outline2D {
     fn strictly_inside(&self, p: XY) -> Check {
-        let Some(mut prev) = self.0.last().copied() else {
-            return Ok(false);
-        };
-        let mut inside = false;
-        let mut prev_above = prev[1] > p[1];
-        for &q in &self.0 {
-            if on_edge(p, q, prev, TOL)? {
-                return Ok(false);
-            }
-            let above = q[1] > p[1];
-            if above != prev_above {
-                let x = q[0] + (prev[0] - q[0]) * (p[1] - q[1]) / (prev[1] - q[1]);
-                if p[0] < x {
-                    inside = !inside
-                }
-            }
-            prev = q;
-            prev_above = above;
-        }
-        Ok(inside)
+        crate::planar::inside(&self.0, p, |q, prev| on_edge(p, q, prev, TOL))
     }
     // This intentionally walks the opposite direction to the ray test.
     fn touches(&self, p: XY) -> Check {

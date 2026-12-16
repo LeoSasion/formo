@@ -1603,3 +1603,125 @@ def test_private_owner_rejects_ambiguous_analytic_source(document):
         assert result["error"]["code"] == "definition_conflict"
         assert not result["events"] and not result["results"] and a.mesh is b.mesh is c.mesh
         assert apply(doc, [{"op": "list"}], action="query") == before
+
+
+def _courtyard():
+    return json.loads((Path(__file__).resolve().parents[1] /
+                       "examples/model/courtyard.json").read_text(encoding="utf8"))["steps"]
+
+
+def _openings(w, h):
+    def rect(x, y, width, height):
+        return [[x, y], [x+width, y], [x+width, y+height], [x, y+height]]
+
+    slab = _courtyard()
+    slab[0]["vertices"] = rect(0, 0, (w * 2 + 2) * 1000, (h * 2 + 2) * 1000)
+    slab[0]["holes"] = [rect(x * 1000, y * 1000, 1000, 1000)
+                        for y in range(1, 2 * h, 2) for x in range(1, 2 * w, 2)]
+    return slab
+
+
+def _slab_query(uid):
+    t = {"id": uid}
+    return [dict(q, target=t) for q in _courtyard()[2:]] + [
+        {"op": "select_faces", "target": t, "by": "bottom"},
+        {"op": "export_step", "target": t}]
+
+
+@pytest.mark.parametrize("layout", [None, (2, 1), (1, 2), (2, 2), (8, 4), (32, 1), (1, 32)])
+def test_holed_slabs_match_live_and_reopened_boundaries(document, tmp_path, layout):
+    cli, _ = binaries()
+    steps = _courtyard() if layout is None else _openings(*layout)
+    count = len(steps[0]["holes"])
+    n = len(steps[0]["vertices"]) + count * 4
+    net = 37 if layout is None else (2 * layout[0] + 2) * (2 * layout[1] + 2) - count
+    target = {"ref": "floor"}
+    steps.append({"op": "select_faces", "target": target, "by": "bottom"})
+    steps.append({"op": "export_step", "target": target})
+    original = document.revision
+    valid = apply(document, steps, action="validate", access=False)
+    assert valid["ok"] and document.revision == original and not document.scene.groups
+    live = apply(document, steps)
+    assert live["ok"], live.get("error")
+    group, = document.scene.groups
+    mesh = group.mesh
+    assert is_closed(mesh) and signed_volume(mesh) == pytest.approx(net * .25)
+    assert (len(mesh.vertices), len(mesh.edges), len(mesh.faces)) == (n*2, n*3, n+2)
+    assert all(len(edge.faces) == 2 and edge.curve is None and not edge.soft for edge in mesh.edges)
+    assert [len(f.hole_loops) for f in mesh.faces[:2]] == [count, count]
+
+    def checked(rows):
+        measure, topo, top, section, bottom, step = rows
+        assert measure["geometry"]["edges"] == n * 3
+        assert topo["topology"]["watertight"] and topo["topology"]["volume_m3"] == pytest.approx(net * .25)
+        for selected, z in ((top, 1), (bottom, -1)):
+            assert selected["total"] == 1
+            item, = selected["items"]
+            assert item["holes"] == count and item["area_m2"] == pytest.approx(net)
+            assert item["normal"][2] == z
+        assert section["loops"] == 1+count and section["area_m2"] == pytest.approx(net)
+        assert step["faces"] == n + 2 and step["volume_m3"] == pytest.approx(net * .25)
+        assert step["text"].count("ADVANCED_FACE(") == n + 2
+        return [dict(row, id=None) for row in json.loads(json.dumps(rows[:5]))]
+
+    expected = checked(live["results"][2:])
+    assert checked(apply(document, _slab_query(group.uid), action="query")["results"]) == expected
+    assert apply(document, [], action="undo")["ok"] and not document.scene.groups
+    assert apply(document, [], action="redo")["ok"] and document.scene.groups[0] is group
+    assert group.mesh is mesh
+
+    dest, host = tmp_path / "courtyard.fm", tmp_path / "workbench.fm"
+    native = execute_cli([cli, "run", "--output", dest], recipe("apply", steps))
+    assert checked(native["results"][2:]) == expected
+    uid = native["results"][0]["object"]["id"]
+    query = recipe("query", _slab_query(uid))
+    assert checked(execute_cli([cli, "run", "--open", dest], query)["results"]) == expected
+    igz.save_scene(document.scene, host)
+    for file, saved_id in ((dest, uid), (host, group.uid)):
+        reopened = Document(file)
+        try:
+            restored, = reopened.scene.groups
+            assert restored.uid == saved_id
+            reply = apply(reopened, _slab_query(saved_id), action="query")
+            assert reply["ok"], reply.get("error")
+            assert checked(reply["results"]) == expected
+        finally:
+            reopened.close()
+
+
+def test_polygon_layer_paint_sharing_and_private_history(document, tmp_path):
+    doc = document
+    target, copy = {"ref": "floor"}, {"ref": "copy"}
+    steps = [{"op": "define_layer", "name": "楼板"}, {"op": "activate_layer", "name": "楼板"},
+             *_courtyard()[:2], {"op": "make_component", "target": target},
+             {"op": "instance", "target": target, "as": "copy", "origin": [12000, 0, 0]},
+             {"op": "define_material", "name": "砖红", "rgb": [188, 73, 52]},
+             {"op": "paint", "target": copy, "material": "砖红"},
+             _turn(copy, 90), {"op": "inspect", "target": copy}]
+    original = doc.revision
+    bad = dict(_courtyard()[0], **{"as": "bad"}, holes=[[[0, 0], [100, 0], [100, 100]]])
+    rejected = apply(doc, [*steps, bad])
+    assert rejected["error"]["code"] == "polygon" and not rejected["results"]
+    assert not doc.scene.groups and not doc.history.undo_stack and doc.revision == original
+    good = apply(doc, steps)
+    assert good["ok"] and good["results"][-1]["topology"]["volume_m3"] == pytest.approx(9.25)
+    a, b = doc.scene.groups
+    assert a.mesh is b.mesh and a.layer == b.layer == "楼板"
+    assert a.material is None and b.material["mat"] == "砖红"
+    assert apply(doc, [_separate(b)])["ok"] and a.mesh is not b.mesh
+    assert all(len(m.faces[0].hole_loops) == 2 for m in (a.mesh, b.mesh))
+    assert apply(doc, [], action="undo")["ok"] and a.mesh is b.mesh
+    assert apply(doc, [], action="redo")["ok"] and a.mesh is not b.mesh
+
+    file = tmp_path / "layered.fm"
+    igz.save_scene(doc.scene, file)
+    other = Document(file)
+    try:
+        left, right = other.scene.groups
+        assert (left.uid, right.uid) == (a.uid, b.uid)
+        assert left.mesh is not right.mesh and left.layer == right.layer == "楼板"
+        assert left.material is None and right.material["mat"] == "砖红"
+        topo = apply(other, [{"op": "inspect", "target": {"id": right.uid}}], action="query")
+        assert topo["results"][0]["topology"]["volume_m3"] == pytest.approx(9.25)
+    finally:
+        other.close()

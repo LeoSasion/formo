@@ -152,6 +152,21 @@ pub enum Step {
         origin: [f64; 3],
         size: [f64; 3],
     },
+    /// A simple XY outline with optional disjoint holes. Each ring is
+    /// implicitly closed. Coordinates are relative to the group's origin.
+    Polygon {
+        #[serde(rename = "as", default)]
+        alias: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        origin: [f64; 3],
+        #[schemars(length(min = 3, max = 512))]
+        vertices: Vec<[f64; 2]>,
+        #[serde(default)]
+        #[schemars(length(max = 32))]
+        holes: Vec<Vec<[f64; 2]>>,
+    },
     /// A segmented +Z cylinder. Origin is the centre of its bottom circle.
     Cylinder {
         #[serde(rename = "as", default)]
@@ -165,7 +180,7 @@ pub enum Step {
         #[schemars(range(min = 3, max = 2048))]
         segments: u32,
     },
-    /// Extrude an earlier rectangle in this batch along +Z without changing its ID.
+    /// Extrude an earlier rectangle or polygon along +Z without changing its ID.
     Extrude {
         target: Target,
         height: f64,

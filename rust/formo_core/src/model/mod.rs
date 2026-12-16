@@ -11,6 +11,7 @@ mod document;
 mod fm;
 mod fm_input;
 mod geometry;
+mod profile;
 mod step;
 
 pub use document::Document;

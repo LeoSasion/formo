@@ -1190,3 +1190,191 @@ fn fork_promotes_new_placements_and_keeps_dense_sources() {
     assert!(run(&mut reopened, "redo", json!([])).ok);
     assert_eq!(reopened.export_fm(), after);
 }
+
+// One new profile, including an L-shaped outline and two independent voids.
+fn slab() -> Value {
+    let file: Value =
+        serde_json::from_str(include_str!("../../../examples/model/courtyard.json")).unwrap();
+    file["steps"].clone()
+}
+
+#[test]
+fn two_voids_keep_one_top_and_one_bottom_through_history_and_reopen() {
+    let mut doc = Document::default();
+    let before = doc.export_fm();
+    let mut steps = slab();
+    let preview = run(&mut doc, "preview", steps.clone());
+    assert!(preview.ok, "{:?}", preview.error);
+    assert_eq!(doc.export_fm(), before);
+    steps.as_array_mut().unwrap().extend([
+        json!({"op":"select_faces","by":"bottom","target":{"ref":"floor"}}),
+        json!({"op":"export_step","target":{"ref":"floor"}}),
+    ]);
+    let reply = run(&mut doc, "apply", steps);
+    assert!(reply.ok, "{:?}", reply.error);
+    let rows = json!(reply.results);
+    let id = &rows[0]["object"]["id"];
+    assert_eq!(rows[1]["object"]["id"], *id);
+    assert_eq!(
+        rows[2]["geometry"],
+        json!({"vertices":28,"edges":42,"faces":16,
+        "bounds":[[1.0,-2.0,3.0],[9.0,4.0,3.25]]})
+    );
+    let solid = &rows[3]["topology"];
+    assert_eq!(solid["watertight"], true);
+    assert_eq!(solid["volume_m3"], 9.25);
+    assert_eq!(solid["area_m2"], 83.);
+    for (j, n) in [(4, 1.), (6, -1.)] {
+        assert_eq!(rows[j]["total"], 1);
+        assert_eq!(rows[j]["items"][0]["holes"], 2);
+        assert_eq!(rows[j]["items"][0]["normal"][2], n);
+        assert_eq!(rows[j]["items"][0]["area_m2"], 37.);
+    }
+    assert_eq!(rows[5]["area_m2"], 37.);
+    assert_eq!(rows[5]["perimeter_m"], 36.);
+    assert_eq!(rows[5]["loops"], 3);
+    assert_eq!(rows[7]["faces"], 16);
+    assert_eq!(
+        rows[7]["text"]
+            .as_str()
+            .unwrap()
+            .matches("ADVANCED_FACE(")
+            .count(),
+        16
+    );
+    let fm = doc.export_fm();
+    let raw: Value = serde_json::from_slice(&fm).unwrap();
+    let block = &raw["scene"]["protos"][0];
+    assert_eq!(block["edges"].as_array().unwrap().len(), 42);
+    assert_eq!(block["faces"].as_array().unwrap().len(), 16);
+    for i in 0..2 {
+        assert_eq!(block["faces"][i]["holes"].as_array().unwrap().len(), 2);
+    }
+    let mut reloaded = Document::from_fm(&fm).unwrap();
+    assert_eq!(reloaded.export_fm(), fm);
+    let query = run(
+        &mut reloaded,
+        "query",
+        json!([{"op":"inspect","target":{"id":id}}]),
+    );
+    assert_eq!(query.results, reply.results[3..4]);
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), before);
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    assert_eq!(doc.export_fm(), fm);
+    for field in ["holes", "vertices"] {
+        let mut changed = raw.clone();
+        changed["scene"]["protos"][0]["faces"][0][field] = json!([]);
+        assert!(Document::from_fm(&serde_json::to_vec(&changed).unwrap()).is_err());
+    }
+}
+
+#[test]
+fn flat_profiles_and_quads_are_not_assumed_to_be_boxes() {
+    for corners in [
+        json!([[0, 0], [0, 3000], [4000, 3000], [4000, 0], [0, 0]]),
+        json!([[-1000, -1000], [2000, 0], [3000, 2500], [0, 2000]]),
+        json!([[0, 0], [3000, 0], [2000, 2000]]),
+        json!([[0, 0], [1000, 0], [2000, 0], [1000, 3000]]),
+    ] {
+        for extruded in [false, true] {
+            let mut doc = Document::default();
+            let mut steps = vec![json!({"op":"polygon","vertices":corners,"as":"shape"})];
+            let target = json!({"ref":"shape"});
+            if extruded {
+                steps.push(json!({"op":"extrude","height":1000,"target":target}));
+            }
+            steps.push(json!({"op":"measure","target":target}));
+            steps.push(json!({"op":"inspect","target":target}));
+            let response = run(&mut doc, "apply", json!(steps));
+            assert!(response.ok, "{:?}", response.error);
+            let rows = json!(response.results);
+            let n = if corners.as_array().unwrap().len() == 3 {
+                3
+            } else {
+                4
+            };
+            let i = 1 + usize::from(extruded);
+            assert_eq!(
+                rows[i]["geometry"]["edges"],
+                n * if extruded { 3 } else { 1 }
+            );
+            assert_eq!(rows[i + 1]["topology"]["watertight"], extruded);
+            let file = doc.export_fm();
+            assert_eq!(Document::from_fm(&file).unwrap().export_fm(), file);
+        }
+    }
+}
+
+#[test]
+fn invalid_profiles_leave_no_resources_or_history() {
+    let rect = json!([[0, 0], [5000, 0], [5000, 5000], [0, 5000]]);
+    let inside = json!([[1000, 1000], [4000, 1000], [4000, 4000], [1000, 4000]]);
+    let mut doc = Document::default();
+    let original = doc.export_fm();
+    let status = doc.status();
+    for (outer, holes) in [
+        (json!([]), json!([])),
+        (json!([[0, 0], [1000, 0], [2000, 0]]), json!([])),
+        (
+            json!([[0, 0], [2000, 0], [1000, 0], [1000, 2000]]),
+            json!([]),
+        ),
+        (
+            json!([[0, 0], [3000, 3000], [0, 4000], [3000, 0]]),
+            json!([]),
+        ),
+        (
+            json!([[0, 0], [4000, 0], [4000, 2000], [2000, 0], [0, 2000]]),
+            json!([]),
+        ),
+        (
+            json!([[0, 0], [0.05, 0], [1000, 1000], [0, 1000]]),
+            json!([]),
+        ),
+        (
+            json!([[0.051, 0], [0.149, 0], [1000, 1000], [0, 1000]]),
+            json!([]),
+        ),
+        (
+            rect.clone(),
+            json!([[[-100, 100], [200, 100], [200, 1000]]]),
+        ),
+        (rect.clone(), json!([[[0, 100], [200, 100], [200, 1000]]])),
+        (rect.clone(), json!([inside, inside])),
+        (
+            rect.clone(),
+            json!([inside, [[2000, 2000], [3000, 2000], [2000, 3000]]]),
+        ),
+        (
+            rect.clone(),
+            json!([inside, [[3000, 2000], [4300, 2000], [3100, 3000]]]),
+        ),
+        (
+            rect.clone(),
+            json!([[[6000, 1000], [7000, 2000], [6000, 3000]]]),
+        ),
+        (rect.clone(), json!([[]])),
+        (json!(vec![[0, 0]; 513]), json!([])),
+        (rect, json!(vec![inside; 33])),
+    ] {
+        let steps = json!([
+            {"op":"define_material","name":"sand","rgb":[1,2,3]},
+            {"op":"box","size":[100,200,300]},
+            {"op":"polygon","vertices":outer,"holes":holes}
+        ]);
+        for action in ["validate", "preview", "apply"] {
+            let response = run(&mut doc, action, steps.clone());
+            assert!(!response.ok && response.results.is_empty());
+            let failure = response.error.unwrap();
+            assert_eq!(failure.step, Some(2));
+            assert!(matches!(
+                failure.code.as_str(),
+                "polygon" | "size" | "limit"
+            ));
+            assert_eq!(doc.status(), status);
+            assert_eq!(doc.export_fm(), original);
+        }
+    }
+    assert!(!run(&mut doc, "undo", json!([])).ok);
+}

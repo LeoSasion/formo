@@ -17,7 +17,7 @@ pub type Point = [f64; 3];
 #[derive(Clone, Debug)]
 pub struct Mesh {
     size: Point,
-    round: Option<Arc<WireMesh>>,
+    wire_mesh: Option<Arc<WireMesh>>,
 }
 
 /// Saved as an advisory source in the existing group extension dictionary.
@@ -37,6 +37,13 @@ pub(super) struct WireMesh {
     pub faces: Cow<'static, [Vec<usize>]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cylinder: Option<Cylinder>,
+    /// Optional rings for leading cap faces, indexed in the same point array.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub holes: Vec<Vec<Vec<usize>>>,
+    /// Derived local projection of a holed profile. Both caps share the
+    /// same triangulation, reversing bottom winding during analysis.
+    #[serde(skip)]
+    pub pieces: Vec<[u32; 3]>,
     /// A local curve number for a rim, zero for a smooth wall joint.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub edge_roles: Vec<u8>,
@@ -65,23 +72,57 @@ impl Cylinder {
             .into_iter()
             .map(|p| p.map(|x| f64::from(x as f32)))
             .collect();
+        WireMesh::prism(points, (0..n).collect(), vec![], vec![], Some(self))
+    }
+}
+
+impl WireMesh {
+    pub(super) fn holes_at(&self, index: usize) -> &[Vec<usize>] {
+        self.holes.get(index).map_or(&[], Vec::as_slice)
+    }
+
+    // The bottom and top rings share indices at a constant offset. Only
+    // native cylinder rims have curve IDs and soft wall seams.
+    fn prism(
+        points: Vec<Point>,
+        outer: Vec<usize>,
+        inner: Vec<Vec<usize>>,
+        pieces: Vec<[u32; 3]>,
+        cylinder: Option<Cylinder>,
+    ) -> Self {
+        let n = points.len() / 2;
         let mut faces = Vec::with_capacity(n + 2);
         let mut edges = Vec::with_capacity(n * 3);
-        let mut roles = Vec::with_capacity(n * 3);
-        faces.push((0..n).rev().collect());
-        faces.push((n..2 * n).collect());
-        for i in 0..n {
-            let j = (i + 1) % n;
-            faces.push(vec![i, j, j + n, i + n]);
-            edges.extend([[i, j], [i + n, j + n], [i, i + n]]);
-            roles.extend([1, 2, 0]);
+        let mut edge_roles = Vec::with_capacity(if cylinder.is_some() { n * 3 } else { 0 });
+        let bottom = |ring: &Vec<usize>| ring.iter().rev().copied().collect::<Vec<_>>();
+        let top = |ring: &Vec<usize>| ring.iter().map(|i| i + n).collect::<Vec<_>>();
+        faces.push(bottom(&outer));
+        faces.push(top(&outer));
+        for ring in std::iter::once(&outer).chain(&inner) {
+            for (&i, &j) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                faces.push(vec![i, j, j + n, i + n]);
+                edges.extend([[i, j], [i + n, j + n], [i, i + n]]);
+                if cylinder.is_some() {
+                    edge_roles.extend([1, 2, 0]);
+                }
+            }
         }
-        WireMesh {
+        let holes = if inner.is_empty() {
+            Vec::new()
+        } else {
+            vec![
+                inner.iter().map(bottom).collect(),
+                inner.iter().map(top).collect(),
+            ]
+        };
+        Self {
             points,
             edges: Cow::Owned(edges),
             faces: Cow::Owned(faces),
-            cylinder: Some(self),
-            edge_roles: roles,
+            cylinder,
+            holes,
+            edge_roles,
+            pieces,
         }
     }
 }
@@ -150,14 +191,22 @@ impl Mesh {
     pub fn rectangle(x: f64, y: f64) -> Result<Self> {
         Ok(Self {
             size: [length(x)?, length(y)?, 0.],
-            round: None,
+            wire_mesh: None,
         })
     }
 
     pub fn cuboid(x: f64, y: f64, z: f64) -> Result<Self> {
         Ok(Self {
             size: [length(x)?, length(y)?, length(z)?],
-            round: None,
+            wire_mesh: None,
+        })
+    }
+
+    pub fn polygon(vertices: Vec<[f64; 2]>, holes: Vec<Vec<[f64; 2]>>, scale: f64) -> Result<Self> {
+        let wire = super::profile::build(vertices, holes, scale)?;
+        Ok(Self {
+            size: [0.; 3],
+            wire_mesh: Some(Arc::new(wire)),
         })
     }
 
@@ -183,33 +232,77 @@ impl Mesh {
         }
         Ok(Self {
             size: [radius, radius, height],
-            round: Some(Arc::new(c.wire())),
+            wire_mesh: Some(Arc::new(c.wire())),
         })
     }
 
     pub fn source(&self) -> Option<Cylinder> {
-        self.round.as_ref().and_then(|w| w.cylinder)
+        self.wire_mesh.as_ref().and_then(|w| w.cylinder)
     }
 
     pub fn extrude(&mut self, height: f64) -> Result<()> {
         if self.size[2] != 0. {
             return fail(
                 "not_rectangle",
-                "Extrude a rectangle created earlier in this recipe.",
+                "Extrude a rectangle or polygon created earlier in this recipe.",
             );
         }
-        self.size[2] = length(height)?;
+        let height = length(height)?;
+        if let Some(flat) = self.wire_mesh.take() {
+            let mut wire = Arc::unwrap_or_clone(flat);
+            wire.points.extend_from_within(..);
+            let n = wire.points.len() / 2;
+            for p in &mut wire.points[n..] {
+                p[2] = height;
+            }
+            self.wire_mesh = Some(Arc::new(WireMesh::prism(
+                wire.points,
+                wire.faces.into_owned().pop().expect("profile"),
+                wire.holes.pop().unwrap_or_default(),
+                wire.pieces,
+                None,
+            )));
+        }
+        self.size[2] = height;
         Ok(())
     }
 
-    pub fn surface(&self) -> PolyMesh {
-        if let Some(wire) = &self.round {
+    pub fn surface(
+        &self,
+        holed: &mut std::collections::HashMap<u32, super::analysis::HoledFace>,
+    ) -> PolyMesh {
+        if let Some(wire) = &self.wire_mesh {
             let mut mesh = PolyMesh::new();
             for p in &wire.points {
                 mesh.add_vert(Vec3::from_array(*p));
             }
             for (index, face) in wire.faces.iter().enumerate() {
-                mesh.add_face(face.clone(), (index + 1) as u32, None);
+                let source = (index + 1) as u32;
+                let inner = wire.holes_at(index);
+                if inner.is_empty() {
+                    mesh.add_face(face.clone(), source, None);
+                } else {
+                    let n = wire.points.len() / 2;
+                    let closed = self.size[2] > 0.;
+                    let triangles = wire.pieces.iter().map(|tri| {
+                        let [a, b, c] = tri.map(|i| i as usize);
+                        if !closed {
+                            [a, b, c]
+                        } else if index == 0 {
+                            [a, c, b]
+                        } else {
+                            [a + n, b + n, c + n]
+                        }
+                    });
+                    let data = super::analysis::add_holed_face(
+                        &mut mesh,
+                        source,
+                        face.iter().copied(),
+                        inner.len(),
+                        triangles,
+                    );
+                    holed.insert(source, data);
+                }
             }
             return mesh;
         }
@@ -241,15 +334,15 @@ impl Mesh {
             Template::from_surface(
                 Self {
                     size: [1., 1., z],
-                    round: None,
+                    wire_mesh: None,
                 }
-                .surface(),
+                .surface(&mut std::collections::HashMap::new()),
             )
         })
     }
 
     pub(super) fn wire(&self) -> Cow<'_, WireMesh> {
-        if let Some(wire) = &self.round {
+        if let Some(wire) = &self.wire_mesh {
             return Cow::Borrowed(wire);
         }
         let t = self.template();
@@ -263,11 +356,13 @@ impl Mesh {
             faces: Cow::Borrowed(&t.faces),
             cylinder: None,
             edge_roles: Vec::new(),
+            holes: Vec::new(),
+            pieces: Vec::new(),
         })
     }
 
     pub fn local(&self) -> Measurement {
-        if let Some(w) = &self.round {
+        if let Some(w) = &self.wire_mesh {
             let mut bounds = [w.points[0]; 2];
             for &point in &w.points {
                 for (i, x) in point.into_iter().enumerate() {

@@ -383,28 +383,21 @@ fn project(record: &Bound<'_, PyAny>) -> Option<Surface> {
             let h = crate::hypot_of(hypot.as_ref()?).ok()?;
             let n = facegeom::loop_normal(face[0].iter().map(|&i| xyz[i as usize]), h);
             let pieces = facegeom::triangles(&xyz, face, n, h);
-            if !intact(face, pieces.as_slice()) {
-                return None;
-            }
-            let center = face[0]
-                .iter()
-                .fold(Vec3::ZERO, |sum, &i| sum + mesh.verts[i as usize])
-                / face[0].len() as f64;
-            holed.insert(
+            let alternate;
+            let triangles = if super::analysis::intact(face, pieces.as_slice()) {
+                pieces.as_slice()
+            } else {
+                alternate = super::profile::recover_xy(points, face)?;
+                &alternate
+            };
+            let data = super::analysis::add_holed_face(
+                &mut mesh,
                 source,
-                super::analysis::HoledFace {
-                    center,
-                    pieces: pieces.as_slice().len(),
-                    holes: face.len() - 1,
-                },
+                face[0].iter().map(|&i| i as usize),
+                face.len() - 1,
+                triangles.iter().map(|t| t.map(|i| i as usize)),
             );
-            for tri in pieces.as_slice() {
-                mesh.add_face(
-                    tri.iter().map(|&i| i as usize).collect::<Vec<_>>(),
-                    source,
-                    None,
-                );
-            }
+            holed.insert(source, data);
         }
     }
     Some(Surface::new(
@@ -414,23 +407,4 @@ fn project(record: &Bound<'_, PyAny>) -> Option<Surface> {
         holed,
         depythonize(&source).ok(),
     ))
-}
-
-fn intact(rings: &[&[u32]], triangles: &[[u32; 3]]) -> bool {
-    use std::collections::HashMap;
-    let key = |a: u32, b: u32| (a.min(b), a.max(b));
-    let mut edges = HashMap::<_, usize>::new();
-    for &[a, b, c] in triangles {
-        for pair in [key(a, b), key(b, c), key(c, a)] {
-            *edges.entry(pair).or_default() += 1;
-        }
-    }
-    for &ring in rings {
-        for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-            if edges.remove(&key(a, b)) != Some(1) {
-                return false;
-            }
-        }
-    }
-    edges.values().all(|&n| n == 2)
 }

@@ -36,7 +36,14 @@ pub(super) struct Surface {
 
 impl Surface {
     pub fn primitive(mesh: &Mesh) -> Self {
-        Self::new(mesh.surface(), Vec3::ZERO, 0, HashMap::new(), mesh.source())
+        let mut holed = HashMap::new();
+        Self::new(
+            mesh.surface(&mut holed),
+            Vec3::ZERO,
+            0,
+            holed,
+            mesh.source(),
+        )
     }
 
     pub fn new(
@@ -389,4 +396,45 @@ fn selector(by: FaceFilter) -> FaceSelector {
         MaxZ => FaceSelector::MaxZ,
         MinZ => FaceSelector::MinZ,
     }
+}
+
+/// Project triangles under one source face. Never expose a bridge diagonal
+/// as a selectable, editable or serialized edge.
+pub(super) fn add_holed_face(
+    mesh: &mut PolyMesh,
+    source: u32,
+    outer: impl ExactSizeIterator<Item = usize>,
+    holes: usize,
+    pieces: impl ExactSizeIterator<Item = [usize; 3]>,
+) -> HoledFace {
+    let count = outer.len();
+    let center = outer.fold(Vec3::ZERO, |sum, i| sum + mesh.verts[i]) / count as f64;
+    let grouping = HoledFace {
+        center,
+        holes,
+        pieces: pieces.len(),
+    };
+    for t in pieces {
+        mesh.add_face(t.to_vec(), source, None);
+    }
+    grouping
+}
+
+pub(super) fn intact(rings: &[&[u32]], triangles: &[[u32; 3]]) -> bool {
+    use std::collections::HashMap;
+    let key = |a: u32, b: u32| (a.min(b), a.max(b));
+    let mut edges = HashMap::<_, usize>::new();
+    for &[a, b, c] in triangles {
+        for pair in [key(a, b), key(b, c), key(c, a)] {
+            *edges.entry(pair).or_default() += 1;
+        }
+    }
+    for &ring in rings {
+        for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            if edges.remove(&key(a, b)) != Some(1) {
+                return false;
+            }
+        }
+    }
+    edges.values().all(|&n| n == 2)
 }

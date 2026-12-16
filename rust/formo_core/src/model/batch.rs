@@ -570,6 +570,24 @@ impl<'a, H: Host> Batch<'a, H> {
                 let mesh = Mesh::cuboid(x * scale, y * scale, z * scale)?;
                 self.create(alias, name, origin, Some(mesh), "Box", None)
             }
+            Step::Polygon {
+                alias,
+                name,
+                origin,
+                vertices,
+                holes,
+            } => {
+                let count = vertices.len() + holes.iter().map(Vec::len).sum::<usize>();
+                if count > self.segments_left as usize {
+                    return fail(
+                        "limit",
+                        "Use at most 8192 cylinder segments and polygon corners per batch.",
+                    );
+                }
+                let mesh = Mesh::polygon(vertices, holes, scale)?;
+                self.segments_left -= count as u32;
+                self.create(alias, name, origin, Some(mesh), "Polygon", None)
+            }
             Step::Cylinder {
                 alias,
                 name,
@@ -579,7 +597,10 @@ impl<'a, H: Host> Batch<'a, H> {
                 segments,
             } => {
                 if segments > self.segments_left {
-                    return fail("limit", "Create at most 8192 cylinder segments per batch.");
+                    return fail(
+                        "limit",
+                        "Use at most 8192 cylinder segments and polygon corners per batch.",
+                    );
                 }
                 let mesh = Mesh::cylinder(radius * scale, height * scale, segments)?;
                 self.segments_left -= segments;
@@ -595,7 +616,7 @@ impl<'a, H: Host> Batch<'a, H> {
                     .ok_or_else(|| {
                         Failure::new(
                             "not_rectangle",
-                            "Extrude a rectangle created earlier in this recipe.",
+                            "Extrude a rectangle or polygon created earlier in this recipe.",
                         )
                     })?;
                 if record.object.prototype_id.is_some() {

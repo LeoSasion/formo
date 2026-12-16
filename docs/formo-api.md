@@ -12,13 +12,14 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- schema
 cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/wall.json --output wall.fm
 cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/check-wall.json --open wall.fm
 cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/cylinder.json --output cylinder.step
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/courtyard.json --output courtyard.fm
 cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/shared-columns.json --output columns.fm
 cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- --licenses
 ```
 
 `formo run` 也接受标准输入。单次 `run` 在自己的空文档或 `--open` 私有副本中可以省略 `apply` 的 `base`。返回结果始终包括 `document_id`、`revision` 和 `ok`。以进程退出码识别执行失败，读取结构化错误定位命令。输出路径错误走标准错误。原生文件导出支持新建的无附件 `.fm`、`.igz` 及单实体 `.step`、`.stp`。
 
-`run`、`stdio`、`mcp` 的 `--open` 只接收当前原生编码器生成的规范快照。文件最大 64 MiB，记录顶层矩形、长方体、带参数圆柱、共享原型、平移、绕 Z 轴整直角旋转、纯色材质、普通图层和活动层。读取后重建并逐字节核对，不能无损重现即拒绝。手工改过 JSON 排版、含未知字段、嵌套组、斜角旋转、其他轴旋转或镜像放置、纹理、归档或其他一般工作台模型请用 `--workbench` 绑定已打开的工程。两种模式互斥。
+`run`、`stdio`、`mcp` 的 `--open` 只接收当前原生编码器生成的规范快照。文件最大 64 MiB，记录顶层矩形、长方体、带孔或无孔的水平轮廓和直棱柱、带参数圆柱、共享原型、平移、绕 Z 轴整直角旋转、纯色材质、普通图层和活动层。读取后重建并逐字节核对，不能无损重现即拒绝。手工改过 JSON 排版、含未知字段、嵌套组、斜角旋转、其他轴旋转或镜像放置、纹理、归档或其他一般工作台模型请用 `--workbench` 绑定已打开的工程。两种模式互斥。
 
 重新打开保留对象 ID 和 IFC 命名空间，生成新会话与版本，撤销历史从空栈开始。`--open` 不写回输入。单次运行用 `--output` 指定新路径保存提交结果。只读 `query` 也可对打开的快照导出最后一步返回的 STEP。持久会话的修改留在内存，MCP 参数中不能传入服务端路径。
 
@@ -39,6 +40,14 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- --licen
   ]
 }
 ```
+
+## 带孔轮廓
+
+[双天井楼板](../examples/model/courtyard.json)从 8 m × 6 m 的矩形切掉 3 m × 3 m 的角，另留两个 1 m² 的天井。先用 `polygon` 创建水平面，再用 `extrude` 拉伸 250 mm。净面积 37 m²，体积 9.25 m³。选取顶面只返回一个带两孔的面，在标高 3125 mm 处剖切得到一个外环和两个内环。
+
+- `vertices` 和 `holes` 中每个环都用局部二维坐标，单位跟随请求。允许重复首点闭环，重复点也计入输入上限。外环从上方看为逆时针，孔为顺时针。输入相反时保留首点并调整顺序。沿直线向前的分段点会留下真实分割边。
+- 每个环至少三个有效角点，顶点须满足模型的 0.1 mm 焊接精度。自交、折返、相切、孔越界、重叠或嵌套都使整批失败。无法完整保留边界时返回错误。外环、孔和侧壁直接写入模型，剖分对角线只供几何检查使用。
+- `origin` 默认为 [0,0,0]。未拉伸的轮廓是合法开放面。拉伸后可以创建共享组件、单独改色、设图层、转动和导出平面 STEP。此操作创建新几何，已有实体开洞继续使用工作台的编辑工具。
 
 ## 多步会话和授权
 
@@ -80,8 +89,9 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- --licen
 | 步骤 | 输入和结果 |
 |---|---|
 | `rectangle`、`box` | 以 `origin` 为最小角点，按 `size` 新建独立 XY 面或正向实体。原点默认 [0,0,0] |
-| `cylinder` | [圆柱示例](../examples/model/cylinder.json)以底圆心为原点，沿 +Z，半径 `radius`、高度 `height`、分段 `segments`。上下圈保留曲线，侧壁接缝平滑。每个圆柱 3 至 2048 段，每批累计不超过 8192 段 |
-| `extrude` | 只拉伸本批新建的矩形，沿 +Z，保留原对象 ID。任意面推拉继续由现有工作台命令负责 |
+| `cylinder` | [圆柱示例](../examples/model/cylinder.json)以底圆心为原点，沿 +Z，半径 `radius`、高度 `height`、分段 `segments`。上下圈保留曲线，侧壁接缝平滑。每个圆柱 3 至 2048 段，圆柱分段数与多边形输入角点数合计每批不超过 8192 |
+| `polygon` | 以 `origin` 为局部原点，使用 XY 外环 `vertices` 和可选的 `holes` 新建一个[带孔轮廓](#带孔轮廓)或普通多边形面。允许凹多边形，单个轮廓最多 512 个输入角点和 32 个孔 |
+| `extrude` | 拉伸本批新建的矩形或多边形，沿 +Z，保留原对象 ID 和每一条孔边。任意面推拉继续由现有工作台命令负责 |
 | `make_component` | 将本批早前新建的独立几何设为组件，保留 ID、材质和位置。拉伸须在这一步前完成 |
 | `instance` | 引用已有的可编辑组件 `target`，按绝对 `origin` 新建共享相同几何的实例。可给 `name` 和批内别名 `as`。继承所选摆放的朝向，外层材质初始为空，使用当前活动层 |
 | `make_unique` | 将可编辑的共享摆放 `target` 转为一个独立组件定义。保留对象 ID、名字、图层、外层材质与摆放。不会把组件拆成普通组 |
@@ -136,7 +146,7 @@ cargo run --release --manifest-path rust/Cargo.toml -p formo -- run examples/mod
 [转角墙配方](../examples/model/corner-walls.json)在一根墙的端部放置第二根，逆时针转 90°，再从它创建第三根平行墙。两根平行墙间距约 2.3 m，墙 B 的 `max_x` 侧面为 12 m²。用 `formo run examples/model/corner-walls.json --output corner.fm` 保存。测量、按世界方向选面、间距、截面、特征、图像及 STEP 查询都读取对应摆放的朝向。
 
 - 从 +Z 看向原点，正角度逆时针。请求的 `pivot` 使用本批的输入单位，返回的 `translation` 仍是以米计的世界坐标。对象的 `rotation_z` 取 90、180 或 270，零度省略。已有工作台对象若没有受支持的矩阵，`translation` 为空，不能按零度摆放处理。
-- 旋转只改变所选摆放。新实例使用源摆放当时的方向，后续旋转互不影响。旋转过的矩形仍可在同批转为组件前拉伸。非直角整数返回 `rotation`，有小数的度数字段不符合 v1 请求模式。工作台中已有的倾斜、缩放、镜像或斜角矩阵不会被近似到最近的 90°。
+- 旋转只改变所选摆放。新实例使用源摆放当时的方向，后续旋转互不影响。旋转过的矩形或多边形仍可在同批转为组件前拉伸。非直角整数返回 `rotation`，有小数的度数字段不符合 v1 请求模式。工作台中已有的倾斜、缩放、镜像或斜角矩阵不会被近似到最近的 90°。
 - 同批空间查询复用一次原型读取，按实际出现的方向保留投影，最多四种，批次结束即释放。解析圆柱仍须验证分段网格、面环和方向。圆柱完整旋转面绕自身中心轴转动后表示的几何不变。
 
 ### 精度和预算

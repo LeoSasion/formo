@@ -93,6 +93,54 @@ fn identity(text: &str) -> bool {
             .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
+// Profiles serialize only real edges and face loops. Recover XY from the
+// first endpoint of each base edge. A prism orders bottom, top and upright
+// edges per segment. The caller still verifies the complete encoding.
+fn profile(block: &Block) -> Result<Mesh> {
+    use super::profile::{MAX_CORNERS, MAX_HOLES};
+    let rings = *block.counts.first().ok_or_else(unsupported)? as usize;
+    if !(1..=MAX_HOLES + 1).contains(&rings) {
+        return Err(unsupported());
+    }
+    let sizes = block.sizes.get(..rings).ok_or_else(unsupported)?;
+    let n = sizes.iter().sum::<i64>() as usize;
+    let flat = block.counts.len() == 1;
+    let stride = if flat { 1 } else { 3 };
+    if !(3..=MAX_CORNERS).contains(&n)
+        || n * stride != block.flags.len()
+        || (!flat && block.counts.len() != n + 2)
+    {
+        return Err(unsupported());
+    }
+    let edges = block.pos.get(..n * stride * 6).ok_or_else(unsupported)?;
+    let mut base = edges.chunks_exact(stride * 6).map(|row| [row[0], row[1]]);
+    let mut rings = sizes
+        .iter()
+        .map(|&len| base.by_ref().take(len as usize).collect());
+    let outer = rings.next().ok_or_else(unsupported)?;
+    let mut mesh = Mesh::polygon(outer, rings.collect(), 1.)?;
+    if !flat {
+        mesh.extrude(edges[8])?;
+    }
+    Ok(mesh)
+}
+
+fn regular_rectangle(block: &Block) -> bool {
+    // Preserve the compact template for a canonical rectangle. A general
+    // quadrilateral can have a negative origin and a completely different shape.
+    if block.counts.as_slice() != [1] || block.flags.len() != 4 || block.pos.len() < 24 {
+        return false;
+    }
+    let (x, y) = (block.pos[3], block.pos[10]);
+    x > 0.
+        && y > 0.
+        && block.pos[..24]
+            == [
+                0., 0., 0., x, 0., 0., x, 0., 0., x, y, 0., x, y, 0., 0., y, 0., 0., y, 0., 0., 0.,
+                0.,
+            ]
+}
+
 fn primitive(block: &Block, ext: Option<Extension>) -> Result<Mesh> {
     if let Some(Extension { cylinder: c }) = ext {
         // Check counts before allocating a tessellation from untrusted metadata.
@@ -100,6 +148,13 @@ fn primitive(block: &Block, ext: Option<Extension>) -> Result<Mesh> {
             return Err(unsupported());
         }
         return Mesh::cylinder(c.radius, c.height, c.segments);
+    }
+    // The existing box template starts at its top. Profile prisms
+    // start at their base. A mismatch anywhere else fails the byte check.
+    if !regular_rectangle(block)
+        && !(block.counts.len() == 6 && block.pos.get(2).is_some_and(|&z| z > 0.))
+    {
+        return profile(block);
     }
     let mut extent = [0_f64; 3];
     for point in block.pos.as_chunks::<3>().0 {

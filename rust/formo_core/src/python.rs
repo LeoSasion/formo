@@ -15,7 +15,6 @@ mod datum;
 mod dimension;
 mod draw_bake;
 mod drawing_input;
-mod earcut;
 mod facegeom;
 mod facesview;
 mod fusion;

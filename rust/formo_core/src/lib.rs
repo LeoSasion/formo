@@ -2,7 +2,10 @@
 //! FORMO modeling kernel. The host-independent engine runs without CPython.
 //! The workbench extension exposes this same code alongside its existing kernels.
 
+mod earcut;
 mod jsondoc;
+mod planar;
+mod weld_cell;
 pub mod model;
 
 /// Redistributable notices for this kernel and the native modeling tools.

@@ -71,8 +71,13 @@ def _new_group(creation, paint, prototype=None):
                 edge.curve = curves[role]
             else:
                 edge.soft = True
-    for face in mesh["faces"]:
-        group.mesh.add_face([points[i] for i in face])
+    holes = mesh.get("holes", ())
+    for index, face in enumerate(mesh["faces"]):
+        inner = holes[index] if index < len(holes) else ()
+        built = group.mesh.add_face([points[i] for i in face],
+                                    [[points[i] for i in ring] for ring in inner])
+        if len(built.hole_loops) != len(inner):
+            raise ValueError("The mesh did not retain its inner boundaries.")
     if (len(group.mesh.vertices) != len(points) or len(group.mesh.edges) != len(mesh["edges"])
             or len(group.mesh.faces) != len(mesh["faces"])):
         raise ValueError("The mesh did not retain the planned topology.")

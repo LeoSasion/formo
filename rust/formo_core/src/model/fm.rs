@@ -168,8 +168,10 @@ struct Edge {
 }
 
 #[derive(Serialize)]
-struct Face<V> {
+struct Face<V, H> {
     vertices: V,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    holes: Option<H>,
 }
 
 impl Serialize for Proto<'_> {
@@ -188,8 +190,13 @@ impl Serialize for Proto<'_> {
             }
         });
         let points = &mesh.points;
-        let faces = mesh.faces.iter().map(|indices| Face {
-            vertices: Rows(indices.iter().map(|&i| points[i])),
+        let faces = mesh.faces.iter().enumerate().map(|(index, indices)| {
+            let inner = mesh.holes_at(index);
+            Face {
+                vertices: Rows(indices.iter().map(|&i| points[i])),
+                holes: (!inner.is_empty())
+                    .then(|| Rows(inner.iter().map(|r| Rows(r.iter().map(|&i| points[i]))))),
+            }
         });
         let mut block = s.serialize_struct("Proto", 2)?;
         block.serialize_field("edges", &Rows(edges))?;

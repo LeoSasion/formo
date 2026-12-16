@@ -13,11 +13,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::prelude::*;
 
-pub(crate) type Cell = (i64, i64, i64);
-
-pub(crate) fn cell(point: &[f32; 3], scale: f64) -> Cell {
-    point.map(|x| (f64::from(x) * scale).round_ties_even() as i64).into()
-}
+pub(crate) use crate::weld_cell::{cell, Cell};
 
 /// On tiny placements a scan can prove the face-first weld is the
 /// identity. Even one equal or neighbouring cell needs the full weld.
