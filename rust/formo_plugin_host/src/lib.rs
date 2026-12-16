@@ -394,7 +394,7 @@ mod tests {
         let (m, n) = registry.names["formo.example.wall"];
         registry.guests[m].manifest.commands[n].entries = vec![Entry::Cli];
         let shown: Vec<_> = registry.tools(Entry::Workbench, true).collect();
-        assert_eq!(shown.len(), 6);
+        assert_eq!(shown.len() + 1, registry.tools(Entry::Cli, true).count());
         assert!(!shown
             .iter()
             .any(|tool| tool["name"] == "formo.example.wall"));
