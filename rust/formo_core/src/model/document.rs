@@ -354,6 +354,11 @@ impl Host for Document {
         Ok(supported.then(|| mesh.clone()))
     }
 
+    fn prism(&self, id: &str) -> Result<Option<super::Mesh>> {
+        let mesh = self.local_mesh(id)?;
+        Ok(mesh.is_solid().then(|| mesh.clone()))
+    }
+
     fn local_measurement(&self, id: &str) -> Result<Measurement> {
         Ok(self.local_mesh(id)?.local())
     }

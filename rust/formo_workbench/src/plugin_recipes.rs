@@ -125,7 +125,7 @@ mod tests {
             panic!()
         };
         let tools = list["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 16);
+        assert_eq!(tools.len(), 17);
         assert!(
             tools
                 .iter()
@@ -313,7 +313,7 @@ mod live_tests {
         let (revision, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
         let tools = commands["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 16);
+        assert_eq!(tools.len(), 17);
         assert!(
             tools
                 .iter()
@@ -396,9 +396,25 @@ mod live_tests {
         assert_eq!(raised["ok"], true);
         assert_eq!(raised["events"][0]["changes"]["updated"][0], sheet);
         assert_eq!(raised["results"][2]["topology"]["volume_m3"], 2.75);
+        let resized = call(
+            json!({"plugin":"formo.example.set_heights","action":"apply",
+            "arguments":{"ids":[sheet],"height_mm":500}}),
+            raised["revision"].as_str().unwrap(),
+        );
+        assert_eq!(resized["events"][0]["changes"]["updated"], json!([sheet]));
+        assert_eq!(resized["results"][2]["topology"]["volume_m3"], 5.5);
+        let restore_height = call(
+            json!({"version":1,"action":"undo"}),
+            resized["revision"].as_str().unwrap(),
+        );
+        let check = call(
+            json!({"plugin":"formo.inspect.solids","action":"query","arguments":{"ids":[sheet]}}),
+            restore_height["revision"].as_str().unwrap(),
+        );
+        assert_eq!(check["results"][0]["topology"]["volume_m3"], 2.75);
         let undo = call(
             json!({"version":1,"action":"undo"}),
-            raised["revision"].as_str().unwrap(),
+            restore_height["revision"].as_str().unwrap(),
         );
         assert_eq!(undo["events"][0]["changes"]["updated"][0], sheet);
         let undone = call(
@@ -418,6 +434,8 @@ mod live_tests {
                 created["events"][0],
                 flat["events"][0],
                 raised["events"][0],
+                resized["events"][0],
+                restore_height["events"][0],
                 undo["events"][0],
                 undone["events"][0]
             ])

@@ -16,9 +16,10 @@ use uuid::Uuid;
 const GEOMETRY_LIMIT: &str =
     "Use at most 8192 cylinder segments, profile corners and linework items per batch.";
 
-enum ProfileEdit {
+enum GeometryEdit {
     Fill,
     Extrude(f64),
+    Height(f64),
 }
 
 /// Borrowed filter inputs. Fields outside the filter may be absent.
@@ -923,12 +924,12 @@ impl<'a, H: Host> Batch<'a, H> {
         self.analysis.locate(self.host, object, created)
     }
 
-    fn edit_profile(&mut self, target: Target, edit: ProfileEdit) -> Result<Outcome> {
+    fn edit_geometry(&mut self, target: Target, edit: GeometryEdit) -> Result<Outcome> {
         let object = self.writable(target)?;
         if object.prototype_id.is_some() {
             return fail(
                 "shared_geometry",
-                "Finish the profile before make_component.",
+                "Finish geometry edits before make_component.",
             );
         }
         let id = &object.id;
@@ -940,29 +941,38 @@ impl<'a, H: Host> Batch<'a, H> {
                 .ok_or_else(|| Failure::new("document", "Missing primitive."))?
         } else {
             if !self.patch.geometry.contains_key(id) {
-                let want_wire = matches!(edit, ProfileEdit::Fill);
-                let before = self.host.profile(id, want_wire)?.ok_or_else(|| {
-                    if want_wire {
+                let before = match edit {
+                    GeometryEdit::Fill => self.host.profile(id, true)?.ok_or_else(|| {
                         Failure::new(
                             "not_wire",
                             "Use a plain independent wire group with at most 512 edges.",
                         )
-                    } else {
+                    })?,
+                    GeometryEdit::Extrude(_) => self.host.profile(id, false)?.ok_or_else(|| {
                         Failure::new(
                             "not_rectangle",
                             "Use one plain, unshared XY profile in an independent group.",
                         )
-                    }
-                })?;
-                let n = before.local().vertices;
+                    })?,
+                    GeometryEdit::Height(_) => self.host.prism(id)?.ok_or_else(|| {
+                        Failure::new(
+                            "not_prism",
+                            "Choose a plain independent box, extruded profile or cylinder.",
+                        )
+                    })?,
+                };
+                let mut n = before.local().vertices;
+                if matches!(edit, GeometryEdit::Height(_)) {
+                    n /= 2; // Existing top and base share the same profile.
+                }
                 if n > self.segments_left as usize {
                     return fail("limit", GEOMETRY_LIMIT);
                 }
                 self.segments_left -= n as u32;
-                let after = if want_wire {
-                    before.clone()
-                } else {
+                let after = if matches!(edit, GeometryEdit::Extrude(_)) {
                     before.existing_profile()
+                } else {
+                    before.clone()
                 };
                 // Keep one original mesh for all edits to this existing group.
                 self.update(object.clone(), object.clone(), false);
@@ -974,12 +984,13 @@ impl<'a, H: Host> Batch<'a, H> {
                 .patch
                 .geometry
                 .get_mut(id)
-                .expect("staged profile")
+                .expect("staged geometry")
                 .after
         };
         match edit {
-            ProfileEdit::Fill => mesh.fill_profile()?,
-            ProfileEdit::Extrude(height) => mesh.extrude(height)?,
+            GeometryEdit::Fill => mesh.fill_profile()?,
+            GeometryEdit::Extrude(height) => mesh.extrude(height)?,
+            GeometryEdit::Height(height) => mesh.set_height(height)?,
         }
         placed(
             mesh.local(),
@@ -1071,9 +1082,12 @@ impl<'a, H: Host> Batch<'a, H> {
                 self.create(alias, name, origin, Some(mesh), "Cylinder", None)
                     .map(Creation::outcome)
             }
-            Step::FillProfile { target } => self.edit_profile(target, ProfileEdit::Fill),
+            Step::FillProfile { target } => self.edit_geometry(target, GeometryEdit::Fill),
             Step::Extrude { target, height } => {
-                self.edit_profile(target, ProfileEdit::Extrude(height * scale))
+                self.edit_geometry(target, GeometryEdit::Extrude(height * scale))
+            }
+            Step::SetHeight { target, height } => {
+                self.edit_geometry(target, GeometryEdit::Height(height * scale))
             }
             Step::MakeUnique { target } => self.make_unique(target),
             Step::MakeComponent { target } => {

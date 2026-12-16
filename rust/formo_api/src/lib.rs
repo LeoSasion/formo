@@ -360,6 +360,12 @@ pub enum Step {
         target: Target,
         height: f64,
     },
+    /// Set an independent prism's absolute local +Z height, keeping its base,
+    /// placement, topology and object ID. Use the request's length unit.
+    SetHeight {
+        target: Target,
+        height: f64,
+    },
     /// Promote an independent leaf group to a reusable definition.
     /// Finish geometry edits before sharing. The placement keeps its ID.
     MakeComponent {

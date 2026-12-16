@@ -238,40 +238,88 @@ impl Command for ExtrudeProfiles {
     const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
 
     fn plan(args: Profiles) -> Result<Recipe, Failure> {
-        if !(1..=64).contains(&args.ids.len()) {
-            return Err(Failure::new("limit", "Select 1 to 64 profiles."));
-        }
-        let mut ids = std::collections::BTreeSet::new();
-        let mut steps = Vec::with_capacity(args.ids.len() * if args.fill_first { 4 } else { 3 });
-        for id in args.ids {
-            if id.trim().is_empty() || id.len() > 256 || !ids.insert(id.clone()) {
-                return Err(Failure::new(
-                    "plugin_arguments",
-                    "Use distinct, nonempty profile IDs.",
-                ));
-            }
-            let target = Target::Id { id };
+        heights(
+            args.ids,
+            args.height_mm,
             if args.fill_first {
-                steps.push(Step::FillProfile {
-                    target: target.clone(),
-                });
-            }
-            steps.extend([
-                Step::Extrude {
-                    target: target.clone(),
-                    height: args.height_mm,
-                },
-                Step::Measure {
-                    target: target.clone(),
-                },
-                Step::Inspect { target },
-            ]);
-        }
-        Ok(Recipe {
-            unit: Unit::Mm,
-            steps,
-        })
+                Mode::Fill
+            } else {
+                Mode::Extrude
+            },
+        )
     }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Heights {
+    /// Distinct existing solid IDs in edit order.
+    #[schemars(length(min = 1, max = 64))]
+    pub ids: Vec<String>,
+    /// Absolute height along the object's local +Z axis.
+    pub height_mm: f64,
+}
+
+pub struct SetHeights;
+
+impl Command for SetHeights {
+    type Arguments = Heights;
+    const NAME: &'static str = "set_heights";
+    const DESCRIPTION: &'static str =
+        "Set the local height of 1 to 64 independent boxes, extruded profiles or cylinders. Measure and inspect each edit.";
+    const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
+    const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
+
+    fn plan(args: Heights) -> Result<Recipe, Failure> {
+        heights(args.ids, args.height_mm, Mode::Resize)
+    }
+}
+
+enum Mode {
+    Fill,
+    Extrude,
+    Resize,
+}
+
+fn heights(objects: Vec<String>, height: f64, mode: Mode) -> Result<Recipe, Failure> {
+    if !(1..=64).contains(&objects.len()) {
+        return Err(Failure::new("limit", "Select 1 to 64 objects."));
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    let mut steps =
+        Vec::with_capacity(objects.len() * if matches!(mode, Mode::Fill) { 4 } else { 3 });
+    for id in objects {
+        if id.trim().is_empty() || id.len() > 256 || !ids.insert(id.clone()) {
+            return Err(Failure::new(
+                "plugin_arguments",
+                "Use distinct, nonempty object IDs.",
+            ));
+        }
+        let target = Target::Id { id };
+        if matches!(mode, Mode::Fill) {
+            steps.push(Step::FillProfile {
+                target: target.clone(),
+            });
+        }
+        steps.push(match mode {
+            Mode::Resize => Step::SetHeight {
+                target: target.clone(),
+                height,
+            },
+            Mode::Fill | Mode::Extrude => Step::Extrude {
+                target: target.clone(),
+                height,
+            },
+        });
+        steps.push(Step::Measure {
+            target: target.clone(),
+        });
+        steps.push(Step::Inspect { target });
+    }
+    Ok(Recipe {
+        unit: Unit::Mm,
+        steps,
+    })
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -460,5 +508,6 @@ formo_plugin_api::export_plugin!(
     ShiftInstances,
     MirrorInstances,
     RotateInstances,
-    ExtrudeProfiles
+    ExtrudeProfiles,
+    SetHeights
 );

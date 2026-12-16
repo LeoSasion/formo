@@ -3387,3 +3387,110 @@ fn axes_panel_preserves_placement_face_order_history_and_native_reopen() {
     assert!(run(&mut doc, "redo", json!([])).ok);
     assert_eq!(after, doc.export_fm());
 }
+
+#[test]
+fn set_height_reuses_current_profile_topology_and_history() {
+    for (make, faces) in [
+        (json!([{"op":"box","size":[4000,3000,1500]}]), 6),
+        (
+            json!([{"op":"polygon","as":"s","vertices":[[0,0],[4000,0],[4000,3000],[0,3000]],
+                 "holes":[[[1000,1000],[1000,2000],[3000,2000],[3000,1000]]]},
+                {"op":"extrude","target":{"ref":"s"},"height":1500}]),
+            10,
+        ),
+        (
+            json!([{"op":"cylinder","radius":1000,"height":1500,"segments":768}]),
+            770,
+        ),
+    ] {
+        let mut doc = Document::default();
+        let made = run(&mut doc, "apply", make);
+        assert!(made.ok, "{:?}", made.error);
+        let uid = &made.events[0].changes.created[0];
+        let t = json!({"id":uid});
+        let before = doc.export_fm();
+        let mut doc = Document::from_fm(&before).unwrap();
+        let steps = json!([
+            {"op":"measure","target":t}, {"op":"inspect","target":t},
+            {"op":"set_height","target":t,"height":4000},
+            {"op":"measure","target":t},{"op":"inspect","target":t},
+            {"op":"set_height","target":t,"height":750},
+            {"op":"measure","target":t},{"op":"inspect","target":t}]);
+        let start = doc.status();
+        assert_eq!(
+            run(&mut doc, "query", steps.clone()).error.unwrap().code,
+            "read_only"
+        );
+        assert_eq!(run(&mut doc, "validate", steps.clone()), start);
+        let preview = run(&mut doc, "preview", steps.clone());
+        assert!(preview.ok && preview.events.is_empty());
+        let rows = json!(preview.results);
+        for (i, h) in [(0, 1.5), (3, 4.), (6, 0.75)] {
+            assert_eq!(rows[i]["geometry"]["bounds"][1][2], h);
+            assert_eq!(rows[i]["geometry"]["faces"], faces);
+            assert_eq!(rows[i + 1]["topology"]["watertight"], true);
+        }
+        let v = |i: usize| rows[i]["topology"]["volume_m3"].as_f64().unwrap();
+        assert!((v(4) / v(1) - 4. / 1.5).abs() < 1e-10);
+        assert!((v(7) / v(1) - 0.5).abs() < 1e-10);
+        assert_eq!(doc.export_fm(), before);
+        let applied = run(&mut doc, "apply", steps);
+        assert_eq!(applied.results, preview.results);
+        assert_eq!(applied.events.len(), 1);
+        assert_eq!(applied.events[0].changes.updated, [uid.clone()]);
+        let saved = doc.export_fm();
+        assert_eq!(Document::from_fm(&saved).unwrap().export_fm(), saved);
+        assert!(run(&mut doc, "undo", json!([])).ok);
+        assert_eq!(doc.export_fm(), before);
+        for h in [-1., 0., 0.01, 1e16] {
+            let failed = run(
+                &mut doc,
+                "apply",
+                json!([
+                {"op":"set_height","target":t,"height":500},
+                {"op":"set_height","target":t,"height":h}]),
+            );
+            assert_eq!(failed.error.unwrap().step, Some(1));
+            assert!(failed.events.is_empty() && failed.results.is_empty());
+            assert_eq!(doc.export_fm(), before);
+        }
+        assert!(run(&mut doc, "redo", json!([])).ok);
+        assert_eq!(doc.export_fm(), saved);
+    }
+}
+
+#[test]
+fn resizing_requires_independence_and_obeys_the_batch_budget() {
+    let mut doc = Document::default();
+    for i in 0..5 {
+        let made = run(
+            &mut doc,
+            "apply",
+            json!([
+            {"op":"cylinder","radius":500,"height":3000,"segments":2048,"origin":[i*2000,0,0]}]),
+        );
+        assert!(made.ok);
+    }
+    let page = run(&mut doc, "query", json!([{"op":"list"}]));
+    let steps: Vec<_> = json!(page.results)[0]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| json!({"op":"set_height","target":{"id":item["id"]},"height":2500}))
+        .collect();
+    let initial = doc.export_fm();
+    let refused = run(&mut doc, "apply", json!(steps)).error.unwrap();
+    assert_eq!((refused.code.as_str(), refused.step), ("limit", Some(4)));
+    assert_eq!(doc.export_fm(), initial);
+    let steps = json!([
+        {"op":"box","as":"x","size":[1200,900,2200]},
+        {"op":"set_height","target":{"ref":"x"},"height":3000},
+        {"op":"make_component","target":{"ref":"x"}},
+        {"op":"set_height","target":{"ref":"x"},"height":4000}]);
+    let rejected = run(&mut doc, "apply", steps).error.unwrap();
+    assert_eq!(
+        (rejected.code.as_str(), rejected.step),
+        ("shared_geometry", Some(3))
+    );
+    assert_eq!(doc.export_fm(), initial);
+}

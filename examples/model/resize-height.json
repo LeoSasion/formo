@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {
+      "op": "polygon", "as": "slab", "name": "带孔楼板",
+      "vertices": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]],
+      "holes": [[[1000, 1000], [1000, 2000], [2000, 2000], [2000, 1000]]]
+    },
+    {"op": "extrude", "target": {"ref": "slab"}, "height": 150},
+    {"op": "inspect", "target": {"ref": "slab"}},
+    {"op": "set_height", "target": {"ref": "slab"}, "height": 300},
+    {"op": "inspect", "target": {"ref": "slab"}},
+    {"op": "select_faces", "target": {"ref": "slab"}, "by": "top"}
+  ]
+}

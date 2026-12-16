@@ -16,6 +16,7 @@ mod geometry;
 mod journal;
 mod linework;
 mod placements;
+mod prism;
 mod profile;
 mod resource_zip;
 mod resources;
@@ -286,6 +287,7 @@ trait Host {
         Ok(true)
     }
     fn profile(&self, id: &str, want_wire: bool) -> Result<Option<Mesh>>;
+    fn prism(&self, id: &str) -> Result<Option<Mesh>>;
     fn local_measurement(&self, id: &str) -> Result<Measurement>;
     fn edges(&self, id: &str, offset: usize, limit: usize) -> Result<edges::Page>;
     fn surface(&self, id: &str) -> Result<analysis::Surface>;

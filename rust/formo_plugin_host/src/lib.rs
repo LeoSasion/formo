@@ -320,7 +320,7 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 16);
+            assert_eq!(registry.tools(entry, true).count(), 17);
             let pick = json!({"action":"query","arguments":{
                 "targets":[{"id":"one"}],"rays":[{"origin":[0,0,10],"direction":[0,0,-1]}]
             }});
@@ -482,6 +482,23 @@ mod tests {
                     .unwrap_err()
                     .code,
                 "permission"
+            );
+            let height = "formo.example.set_heights";
+            assert_eq!(
+                registry
+                    .plan(entry, false, height, profiles.clone())
+                    .unwrap_err()
+                    .code,
+                "permission"
+            );
+            let edit = registry
+                .plan(entry, true, height, profiles.clone())
+                .unwrap();
+            assert_eq!(edit.base.as_deref(), Some("r-7"));
+            assert_eq!(edit.steps.len(), 6);
+            assert_eq!(
+                json!(edit.steps[3]),
+                json!({"op":"set_height","target":{"id":"y"},"height":250.0})
             );
             let raised = registry.plan(entry, true, extrude, profiles).unwrap();
             assert_eq!(raised.steps.len(), 6);

@@ -81,15 +81,15 @@ def _new_group(creation, paint, prototype=None):
     return group
 
 
-def _populate(target, mesh):
+def _populate(target, mesh, rims=None):
     # The live graph is cheaper for small primitives. Use a planned mesh
     # for large wires, with the same topology, drawing, and edit history.
     if "refs" in mesh:
-        return _planned_mesh(target, mesh)
+        return _planned_mesh(target, mesh, rims)
     points = [QVector3D(*p) for p in mesh["points"]]
     roles = mesh.get("edge_roles")
     if roles:
-        curves = {}
+        curves = {1: rims[0], 2: rims[1]} if rims is not None else {}
     for index, (a, b) in enumerate(mesh["edges"]):
         edge = target.add_edge(points[a], points[b])
         if roles:
@@ -113,7 +113,7 @@ def _populate(target, mesh):
     return target
 
 
-def _planned_mesh(target, mesh):
+def _planned_mesh(target, mesh, rims=None):
     """Use the same topology plan as indexed geometry loaded from disk."""
     import numpy as np
     from core.mesh import DeferredMesh
@@ -125,7 +125,9 @@ def _planned_mesh(target, mesh):
     if roles is None:
         curves, flags = None, np.zeros(ne, dtype=np.uint8)
     else:
-        curves = np.array([-1, target.next_curve_id(), target.next_curve_id()], np.int64)[roles]
+        if rims is None:
+            rims = target.next_curve_id(), target.next_curve_id()
+        curves = np.array([-1, *rims], np.int64)[roles]
         flags = (roles == 0).view(np.uint8)
     mesh.update(meta={}, edges=refs[:2 * ne].reshape(ne, 2), rings=refs[2 * ne:],
                 curves=curves, layers=None, flags=flags, sequential=True)
@@ -185,11 +187,11 @@ def _private_mesh(mesh):
 
 
 def _fields(group):
-    return group.name, group.xform, group.material, group.layer, group.mesh, group.component
+    return group.name, group.xform, group.material, group.layer, group.mesh, group.component, group.ext
 
 
 def _restore(group, state):
-    group.name, group.xform, group.material, group.layer, group.mesh, group.component = state
+    group.name, group.xform, group.material, group.layer, group.mesh, group.component, group.ext = state
 
 
 class ModelBatch(Command):
@@ -237,10 +239,13 @@ class ModelBatch(Command):
         forks = patch.get("forks", {})
         sources = forks.get("sources", {})
         private = {uid: _private_mesh(view.index[uid].mesh) for uid in forks.get("private", ())}
+        sources_after = {}
         if "geometry" in patch:
             from core.mesh import Mesh
             for uid, data in patch["geometry"].items():
-                private[uid] = _populate(Mesh(), data)
+                if "cylinder" in data:
+                    sources_after[uid] = {"formo.cylinder.v1": data.pop("cylinder")}
+                private[uid] = _populate(Mesh(), data, view.rims.get(uid))
         if "placements" in patch:
             owner, name, layer, degrees, mirrored, frame, positions = patch["placements"]
             prototype = view.index[owner]
@@ -262,6 +267,8 @@ class ModelBatch(Command):
                 group.mesh = _private_mesh(private.get(source, group.mesh))
             elif owner in private:
                 group.mesh = private[owner]
+            if source in sources_after:
+                group.ext = {"formo.cylinder.v1": dict(sources_after[source]["formo.cylinder.v1"])}
             if owner == group.uid:
                 definitions[owner] = group
             self.created.append(group)
@@ -288,7 +295,8 @@ class ModelBatch(Command):
             self.before[group] = _fields(group)
             pose = _matrix(*moved) if moved is not None else group.xform
             self.after[group] = (name, pose, paint(material) if repaint else group.material,
-                                 layer, private.get(uid, group.mesh), component or group.component)
+                                 layer, private.get(uid, group.mesh), component or group.component,
+                                 sources_after.get(uid, group.ext))
         # Only pure placement commands can use the menu's partial mesh reply.
         # A general recipe can move existing groups and create others together.
         self.moved = self.after.keys() if view.menu and self.attribute == "xform" else ()
@@ -413,6 +421,21 @@ class ModelBatch(Command):
             raise
 
 
+def _face_indices(mesh, ids):
+    """Flatten the same ordered graph for inspection and geometry edits."""
+    import numpy as np
+
+    corners, sizes, counts = [], [], []
+    for face in mesh.faces:
+        counts.append(1 + len(face.hole_loops))
+        for ring in (face.loop, *face.hole_loops):
+            if len(corners) + len(ring) > 32768:
+                return None
+            sizes.append(len(ring))
+            corners.extend(ids[v] for v in ring)
+    return tuple(np.ascontiguousarray(a, dtype=np.int64) for a in (corners, sizes, counts))
+
+
 class _LiveScene:
     def __init__(self, doc, owner, *, menu=False):
         self.doc, self.scene, self.owner = doc, doc.scene, owner
@@ -424,6 +447,7 @@ class _LiveScene:
         self._definitions = {}
         self._mixed_sources = set()
         self._edge_indices = {}
+        self.rims = {}
         self._unseen = None
         self._shared = None
 
@@ -620,6 +644,48 @@ class _LiveScene:
                 [(vertices[e.v0], vertices[e.v1]) for e in mesh.edges],
                 [] if want_wire else [[vertices[v] for v in ring] for ring in (face.loop, *face.hole_loops)])
 
+    def prism(self, uid):
+        """Expose one independent, undecorated solid. Rust proves all ordered rings and edges."""
+        import numpy as np
+        from core.mesh import DeferredMesh
+
+        group = self.index[uid]
+        if _placement(group) is None or not self._independent(group):
+            return None
+        mesh = group.mesh
+        if type(mesh) is DeferredMesh:
+            src = mesh.__dict__["_deferred_source"]
+            if (not 5 <= mesh.__dict__["_deferred_nfaces"] <= 2050
+                    or any(len(src[k]) > 32768 for k in ("pos", "edges", "rings"))
+                    or src["meta"].get("edge_materials") or np.any(src["face_attr"] >= 0)):
+                return None
+            plan = lazy_mesh.plan_of(mesh)
+            if (plan is None or plan.hidden.any() or any(v is not None for v in plan.layer)
+                    or not ((plan.ef_start[1:] - plan.ef_start[:-1]) == 2).all()):
+                return None
+            pos, edges, soft, curves = plan.pos, plan.edges, plan.soft, plan.curve
+            corners, sizes, counts = plan.corners, plan.ring_sizes, plan.ring_counts
+        else:
+            if (not 5 <= len(mesh.faces) <= 2050 or not 6 <= len(mesh.vertices) <= 4096
+                    or not 9 <= len(mesh.edges) <= 6144
+                    or any(f.attrs or f.interior or len(f.hole_loops) > 32 for f in mesh.faces)
+                    or any(e.hidden or e.layer is not None or e.material is not None
+                           or len(e.faces) != 2 or e.faces[0] is e.faces[1] for e in mesh.edges)):
+                return None
+            ids = {v: i for i, v in enumerate(mesh.vertices)}
+            rings = _face_indices(mesh, ids)
+            if rings is None:
+                return None
+            corners, sizes, counts = rings
+            pos = _local_points(mesh)
+            edges = np.asarray([(ids[e.v0], ids[e.v1]) for e in mesh.edges], dtype=np.int64)
+            soft = np.asarray([e.soft for e in mesh.edges], dtype=bool)
+            curves = [e.curve for e in mesh.edges]
+        cylinder = group.ext.get("formo.cylinder.v1") if group.ext else None
+        if cylinder is not None:
+            self.rims[uid] = curves[:2]
+        return pos, edges, corners, sizes, counts, soft, curves, cylinder
+
     def local_measurement(self, uid):
         group = self.index[uid]
         if (group.children or group.images or group.billboard
@@ -684,14 +750,10 @@ class _LiveScene:
             if not mesh.vertices or len(mesh.vertices) > 8192 or len(mesh.faces) > 8192 or len(mesh.edges) > 32768:
                 return None
             ids = {vertex: i for i, vertex in enumerate(mesh.vertices)}
-            corners, sizes, counts = [], [], []
-            for face in mesh.faces:
-                counts.append(1 + len(face.hole_loops))
-                for ring in (face.loop, *face.hole_loops):
-                    if len(corners) + len(ring) > 32768:
-                        return None
-                    sizes.append(len(ring))
-                    corners.extend(ids[v] for v in ring)
+            rings = _face_indices(mesh, ids)
+            if rings is None:
+                return None
+            corners, sizes, counts = rings
             points = _local_points(mesh)
             loose = sum(not edge.faces for edge in mesh.edges)
         else:

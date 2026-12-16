@@ -717,6 +717,14 @@ impl Host for Live<'_> {
         Ok(Some(mesh))
     }
 
+    fn prism(&self, id: &str) -> Result<Option<super::Mesh>> {
+        let record = self
+            .scene
+            .call_method1("prism", (id,))
+            .map_err(|_| invalid_scene())?;
+        Ok(ordered_prism(&record))
+    }
+
     fn local_measurement(&self, id: &str) -> Result<Measurement> {
         let summary: Option<Measurement> =
             read(self.scene.call_method1("local_measurement", (id,)))?;
@@ -1202,6 +1210,103 @@ fn indexed_edges(
         ));
     }
     Some((total, rows))
+}
+
+/// The FM reader proves an entire re-encoding. For a live edit compare the
+/// affected mesh directly, without serializing the scene or realizing a plan.
+fn ordered_prism(record: &Bound<'_, PyAny>) -> Option<super::Mesh> {
+    use numpy::{PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
+    type Source<'py> = (
+        PyReadonlyArray2<'py, f64>,
+        PyReadonlyArray2<'py, i64>,
+        PyReadonlyArray1<'py, i64>,
+        PyReadonlyArray1<'py, i64>,
+        PyReadonlyArray1<'py, i64>,
+        PyReadonlyArray1<'py, bool>,
+        Vec<Option<i64>>,
+        Bound<'py, PyAny>,
+    );
+    let (points, edges, corners, sizes, counts, soft, curves, tag): Source<'_> =
+        record.extract().ok()?;
+    if points.shape()[1] != 3
+        || points.shape()[0] > 4096
+        || edges.shape()[1] != 2
+        || edges.shape()[0] > 6144
+        || counts.len() > 2050
+        || corners.len() > 32768
+        || sizes.len() > 2114
+    {
+        return None;
+    }
+    let points = points.as_slice().ok()?.as_chunks::<3>().0;
+    let edges = edges.as_slice().ok()?.as_chunks::<2>().0;
+    let sizes = sizes.as_slice().ok()?;
+    let counts = counts.as_slice().ok()?;
+    let corners = corners.as_slice().ok()?;
+    let soft = soft.as_slice().ok()?;
+    if soft.len() != edges.len() || curves.len() != edges.len() {
+        return None;
+    }
+    let cylinder = depythonize(&tag).ok()?;
+    let mesh = super::prism::candidate(edges.len(), counts, sizes, cylinder, |i| {
+        let &[a, b] = edges.get(i)?;
+        Some([*points.get(a as usize)?, *points.get(b as usize)?])
+    })
+    .ok()?;
+    let wire = mesh.wire();
+    if points.len() != wire.points.len()
+        || edges.len() != wire.edges.len()
+        || counts.len() != wire.faces.len()
+    {
+        return None;
+    }
+    let rims = if cylinder.is_some() {
+        let (a, b) = (curves[0]?, curves[1]?);
+        if a <= 0 || b <= 0 || a == b {
+            return None;
+        }
+        [None, Some(a), Some(b)]
+    } else {
+        [None; 3]
+    };
+    // Both the planned and eager host assign vertices by first edge use.
+    // Reject reordered or stray vertices, even at coincident coordinates.
+    let mut order = vec![-1_i64; points.len()];
+    let mut next = 0;
+    for (i, expected) in wire.edges.iter().enumerate() {
+        for (&v, &id) in expected.iter().zip(&edges[i]) {
+            if order[v] == -1 {
+                order[v] = next;
+                next += 1;
+            }
+            if order[v] != id || wire.points[v] != *points.get(id as usize)? {
+                return None;
+            }
+        }
+        let role = wire.edge_roles.get(i).copied();
+        if soft[i] != (role == Some(0)) || curves[i] != rims[role.unwrap_or(0) as usize] {
+            return None;
+        }
+    }
+    if next as usize != order.len() {
+        return None;
+    }
+    let mut sizes = sizes.iter();
+    let mut corners = corners.iter();
+    for (i, indices) in wire.faces.iter().enumerate() {
+        let holes = wire.holes_at(i);
+        if counts[i] != (1 + holes.len()) as i64 {
+            return None;
+        }
+        for ring in std::iter::once(indices).chain(holes) {
+            if *sizes.next()? != ring.len() as i64
+                || !ring.iter().all(|&v| corners.next() == Some(&order[v]))
+            {
+                return None;
+            }
+        }
+    }
+    (sizes.next().is_none() && corners.next().is_none()).then_some(mesh)
 }
 
 /// Existing FORMO ring projection handles holes. A holed face must retain

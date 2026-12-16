@@ -337,6 +337,38 @@ impl Mesh {
         Ok(())
     }
 
+    pub(super) fn is_solid(&self) -> bool {
+        self.size[2] > 0.
+    }
+
+    /// Move only the local top. The topology, profile projection, curve roles
+    /// and every coordinate of the base remain unchanged.
+    pub(super) fn set_height(&mut self, value: f64) -> Result<()> {
+        if !self.is_solid() {
+            return fail(
+                "not_prism",
+                "Choose an independent box, extruded profile or cylinder.",
+            );
+        }
+        let height = length(value)?;
+        if self.size[2] == height {
+            return Ok(());
+        }
+        if let Some(mesh) = self.wire_mesh.as_mut() {
+            let wire = Arc::make_mut(mesh);
+            let start = wire.points.len() / 2;
+            for point in &mut wire.points[start..] {
+                point[2] = height;
+            }
+            wire.bounds[1][2] = height;
+            if let Some(c) = wire.cylinder.as_mut() {
+                c.height = height;
+            }
+        }
+        self.size[2] = height;
+        Ok(())
+    }
+
     pub fn extrude(&mut self, height: f64) -> Result<()> {
         if !self.is_profile() {
             return fail(
