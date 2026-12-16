@@ -624,6 +624,38 @@ def rays(folder, dest):
 
 
 
+def native_save(folder, dest):
+    path = folder / "native-save-1"
+    if not path.is_dir():
+        return
+    rows = []
+    earlier = {}
+    for version in ("staged", "streamed", "blocks"):
+        data = read(path / f"{version}.jsonl")
+        assert len(data) == 4
+        for name, count in [("plugin_wall", 1), ("column_grid", 5001)]:
+            call, total = [data[f"{name}.{key}"] for key in ("save", "start_apply_save")]
+            proof = call["values"]
+            assert proof == total["values"] == earlier.setdefault(name, proof)
+            assert proof["objects"] == count and proof["reopened"] and proof["definitions"] == 1
+            assert len(proof["digest"]) == 64 and 0 < proof["bytes"] <= 64 * 1024 ** 2
+            for a, b in zip(call["samples"], total["samples"], strict=True):
+                assert 0 < a["ns"] < b["ns"] and a["host"] == b["host"]
+                assert len(a["file_sha256"]) == 64 and a["file_sha256"] == b["file_sha256"]
+        reject, = read(path / f"limit-{version}.jsonl").values()
+        assert reject["values"] == {"error": "limit", "objects": 192, "segments": 2048, "published": False}
+        for series in [*data.values(), reject]:
+            ns, idx, valid = fastest(series)
+            assert valid == 9 and series["calls"] == 1 and series["version"] == version
+            trial = series["samples"][idx-1]
+            proof = series["values"]
+            rows.append([version, series["case"], proof["objects"], proof.get("bytes", 0),
+                         idx, ns, (trial.get("before") or {}).get("peak_rss"),
+                         (trial.get("host") or {}).get("peak_rss"), proof.get("error")])
+    tsv(dest / "native-save.tsv", "version case objects bytes sample ns before_peak_B host_peak_B error", rows)
+    print("Verified native saves and size rejections", len(rows))
+
+
 def axis_step(folder, dest):
     records = read(folder / "axis-step" / "readback.jsonl")
     targets = {f"{axis}_{angle}_{sign}_{mode}"
@@ -921,6 +953,8 @@ def optimization(folder, dest):
             "rays-blocks": "accepted",
             "rays-scratch": "accepted_stop",
             "axes-shared": "accepted_stop",
+            "save-streamed": "accepted",
+            "save-blocks": "rejected_stop",
             "records-owned": "accepted",
             "records-snapshot": "accepted_stop",
             "menu-layer-resources": "accepted",
@@ -952,6 +986,14 @@ def optimization(folder, dest):
             if key == primary:
                 print(key, *rows[-1][:2], ns0, ns1, rows[-1][6])
 
+    if (path := folder / "native-save-1").exists():
+        matched = []
+        for label in ("staged", "streamed", "blocks"):
+            data = read(path / f"{label}.jsonl")
+            assert len(data) == 4
+            matched.append({k: dict(v, version=f"save-{label}") for k, v in data.items()})
+        for old, new in zip(matched, matched[1:]):
+            compare(old, new, "column_grid.save")
     for file in sorted(folder.glob("check-fm*-fm*.jsonl")):
         _, v0, v1 = file.stem.split("-")
         data = list(jsonl(file))
@@ -1138,12 +1180,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "contours"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "native_save", "contours"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, contours):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, native_save, contours):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

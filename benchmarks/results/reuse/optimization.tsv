@@ -1,4 +1,12 @@
 baseline	candidate	case	primary	before_ns	after_ns	observed_delta_pct	baseline_peak_rss_B	candidate_peak_rss_B	decision	accepted_primary_savings_pct
+save-staged	save-streamed	column_grid.save	1	5482900	4632700	15.506	13938688	12095488	accepted	15.506
+save-staged	save-streamed	column_grid.start_apply_save	0	28702900	27247000	5.072	13938688	12095488	accepted	-
+save-staged	save-streamed	plugin_wall.save	0	1147700	1409600	-22.820	10215424	10190848	accepted	-
+save-staged	save-streamed	plugin_wall.start_apply_save	0	18886900	20748200	-9.855	10215424	10190848	accepted	-
+save-streamed	save-blocks	column_grid.save	1	4632700	5147200	-11.106	12095488	12189696	rejected_stop	0.000
+save-streamed	save-blocks	column_grid.start_apply_save	0	27247000	27334100	-0.320	12095488	12189696	rejected_stop	-
+save-streamed	save-blocks	plugin_wall.save	0	1409600	1495700	-6.108	10190848	10211328	rejected_stop	-
+save-streamed	save-blocks	plugin_wall.start_apply_save	0	20748200	18308200	11.760	10190848	10211328	rejected_stop	-
 fm0	fm1	save.empty	0	1500	200	86.667	3801088	3784704	accepted	-
 fm0	fm1	save.mixed	0	176000	11100	93.693	4444160	4243456	accepted	-
 fm0	fm1	save.one	0	23600	2500	89.407	4120576	4071424	accepted	-

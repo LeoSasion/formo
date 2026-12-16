@@ -2387,6 +2387,21 @@ move-menu-1/rows	rows	small.move	1	9	1	245000	114282496	121880576	-
 move-menu-1/shared	shared	mixed.move	1	9	7	378500	116301824	117518336	-
 move-menu-1/shared	shared	array.move	1	9	3	7457600	120999936	121004032	-
 move-menu-1/shared	shared	small.move	1	9	3	240700	113831936	121004032	-
+native-save-1/blocks	blocks	plugin_wall.save	1	9	1	1495700	8544256	10211328	-
+native-save-1/blocks	blocks	plugin_wall.start_apply_save	1	9	1	18308200	8544256	10211328	-
+native-save-1/blocks	blocks	column_grid.save	1	9	3	5147200	11284480	12189696	-
+native-save-1/blocks	blocks	column_grid.start_apply_save	1	9	8	27334100	11284480	12189696	-
+native-save-1/limit-blocks	blocks	oversize.reject	1	9	1	77600500	83718144	83722240	limit
+native-save-1/limit-staged	staged	oversize.reject	1	9	9	458837500	84213760	621133824	limit
+native-save-1/limit-streamed	streamed	oversize.reject	1	9	2	78316800	83501056	83505152	limit
+native-save-1/staged	staged	plugin_wall.save	1	9	9	1147700	8622080	10215424	-
+native-save-1/staged	staged	plugin_wall.start_apply_save	1	9	6	18886900	8622080	10215424	-
+native-save-1/staged	staged	column_grid.save	1	9	7	5482900	11894784	13938688	-
+native-save-1/staged	staged	column_grid.start_apply_save	1	9	7	28702900	11894784	13938688	-
+native-save-1/streamed	streamed	plugin_wall.save	1	9	7	1409600	8609792	10190848	-
+native-save-1/streamed	streamed	plugin_wall.start_apply_save	1	9	6	20748200	8609792	10190848	-
+native-save-1/streamed	streamed	column_grid.save	1	9	2	4632700	11567104	12095488	-
+native-save-1/streamed	streamed	column_grid.start_apply_save	1	9	5	27247000	11567104	12095488	-
 occt		api_analytic_cylinder2048	1	9	6	1451900			-
 occt		api_analytic_cylinder3	1	9	9	1449100			-
 occt		api_analytic_cylinder768	1	9	8	1434200			-

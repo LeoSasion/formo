@@ -48,6 +48,8 @@ $body | ConvertTo-Json -Depth 6 -Compress |
 
 第一个示例最后一条命令以已有快照启动持续的 MCP 服务。通过 `tools/list` 查看该入口已登记的工具。调用 `formo_model` 查询版本，再以 `base`、`action`、`arguments` 调用 `formo.example.wall`。默认 MCP 只读，允许验证和预览。只有明确要写入时才启用建模。若连接工作台，将 `--open wall-plugin.fm` 改为 `--workbench` 并从已授权的本机桥取得会话配置。绑定工作台的 CLI 和 MCP 仍按各自入口校验权限。桌面界面内直接安装和打开插件面板尚未交付。
 
+独立运行时可加 `--allow-save --output result.fm`，由[宿主保存当前版本](formo-api.md#从无界面-mcp-保存一次快照)。用插件建模后将成功回执中的 `revision` 交给 `save_document`。WASM 模块拿不到路径或保存权，打开保存权限也不会使只读插件获得建模权限。
+
 ### 紧凑清单与规则阵列
 
 `formo.example.place_instances` 还可直接输出一条 [`place_instances`](formo-api.md#在一次事务中摆放阵列) 步骤。使用 `origins_mm` 加 `"compact":true` 时，示例插件允许 1 至 512 件。使用 `grid_mm` 时自动启用紧凑结果，最多 8,192 件。两种模式都允许 `promote`，都不接受 `independent`。使用前面生成的 `columns.fm` 和同一件源组件可这样调用。

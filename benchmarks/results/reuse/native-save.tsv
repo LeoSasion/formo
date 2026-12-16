@@ -1,0 +1,16 @@
+version	case	objects	bytes	sample	ns	before_peak_B	host_peak_B	error
+staged	plugin_wall.save	1	1579	9	1147700		10215424	-
+staged	plugin_wall.start_apply_save	1	1579	6	18886900		10285056	-
+staged	column_grid.save	5001	1830733	7	5482900		13914112	-
+staged	column_grid.start_apply_save	5001	1830733	7	28702900		13914112	-
+staged	oversize.reject	192	0	9	458837500	83193856	621133824	limit
+streamed	plugin_wall.save	1	1579	7	1409600		10153984	-
+streamed	plugin_wall.start_apply_save	1	1579	6	20748200		10240000	-
+streamed	column_grid.save	5001	1830733	2	4632700		12075008	-
+streamed	column_grid.start_apply_save	5001	1830733	5	27247000		12161024	-
+streamed	oversize.reject	192	0	2	78316800	83120128	83378176	limit
+blocks	plugin_wall.save	1	1579	1	1495700		10145792	-
+blocks	plugin_wall.start_apply_save	1	1579	1	18308200		10145792	-
+blocks	column_grid.save	5001	1830733	3	5147200		12066816	-
+blocks	column_grid.start_apply_save	5001	1830733	8	27334100		12148736	-
+blocks	oversize.reject	192	0	1	77600500	83185664	83836928	limit

@@ -30,7 +30,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- --licen
 
 带散落在根层的自由边、线面混合组、嵌套组、非直角旋转、非坐标轴对齐的摆放、纹理、已保存场景或归档附件的工程，请用 `--workbench` 绑定已经打开的文档。两种模式互斥。
 
-重新打开保留对象 ID 和 IFC 命名空间，生成新会话与版本，撤销历史从空栈开始。`--open` 不写回输入。单次运行用 `--output` 指定新路径保存提交结果。只读 `query` 也可对打开的快照导出最后一步返回的 STEP。持久会话的修改留在内存，MCP 参数中不能传入服务端路径。
+重新打开保留对象 ID 和 IFC 命名空间，生成新会话与版本，撤销历史从空栈开始。`--open` 不写回输入。单次运行用 `--output` 指定新路径保存提交结果。只读 `query` 也可对打开的快照导出最后一步返回的 STEP。持久会话默认仅在内存中编辑。原生 MCP 可由启动方预先指定[一个新文件](#从无界面-mcp-保存一次快照)，工具参数中不能传入服务端路径。
 
 [墙体示例](../examples/model/wall.json)的矩形、拉伸、材质和量测在同一批内完成。它生成带颜色的普通实体组，没有额外附加 IFC 墙类或构件关系。
 
@@ -101,6 +101,31 @@ formo run examples/model/raise-slab.json --open profile.fm --output slab.fm
 | 工作台 | “建模配方”接受 JSON，省略 `base` 时使用当前显示的版本。保留显式传入的旧版本以检测冲突。工作台服务的会话路由为 `/api/session/{session}/model` 和 `/model-schema` |
 | 绑定现有文档 | 显式启用本机桥，按工作台提供的会话配置运行 `formo mcp --workbench`。仅连接已启用的本机回环地址。建模与保存分开授权，保存排队或执行期间禁止桥写入。凭据只在受信宿主内传递。禁止写到配方、日志和版本库 |
 | Rust 插件 | 由宿主显式[注册多个 WASM 插件](formo-plugin-api.md#多插件会话)，按入口、命令声明和宿主授权共同限制。返回有类型的步骤，全部交给同一个事务执行器 |
+
+### 从无界面 MCP 保存一次快照
+
+```sh
+formo mcp --allow-modeling --allow-save --output result.fm
+formo mcp --open wall.fm --allow-save --output copy.fm
+```
+
+两条命令分别启动一个会话。第一条允许建模并保存到预先指定的新文件。第二条仅允许读取和保存副本。启动、关闭、校验、预览和建模都不会自行写出文件。启动方同时提供 `--allow-save` 和 `--output` 才会公布本地 `save_document`。目标须为新 `.fm` 文件。使用你控制的输出目录，预先建好父目录。
+
+1. 用 `formo_model` 发送 `{"version":1,"action":"query"}`，读取 `revision`。需要建模时，以它作为 `base` 验证和提交配方。Rust 插件提交的结果也在这份文档中。
+2. 保存时使用最近一次成功的查询或提交返回的 `revision`。例如在标准输入发送下面这一行，将占位值替换为实际版本。
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"save_document","arguments":{"base":"<revision>"}}}
+```
+
+成功回执包含 `version`、`document_id`、`revision`、`saved`、`format` 和 `bytes`。保存不改变版本、不占撤销项，保存后的编辑可以继续。每个会话只允许一次成功的写出。再次请求返回 `already_saved`，重开副本继续编辑时请指定另一个新路径。
+
+- 不传版本返回 `base_required`。版本过期返回 `conflict`，请重新核对模型再决定是否保存。调用时不能传入文件路径、强制覆盖选项或其他额外字段。
+- 没有启动授权时返回 `permission`。没有请求 ID 的通知不执行工具。授权限定在当前宿主，插件只能返回建模配方。
+- 编码上限为 64 MiB，超限返回 `limit`。其他写入失败返回 `save_failed`。未成功写出时可以重试，已有文件始终保留。新文件在目标目录临时写完并同步后，才以禁止覆盖的方式发布。文件系统在断电或进程异常退出时的恢复保证因平台而异。
+- [工作台绑定](#连接正在编辑的文档)使用单独的保存服务。绑定时禁止指定 `--output`，保存仍由工作台确认自己的当前文件与授权。原生与绑定入口可通过 `tools/list` 查询各自的参数。
+
+[实现](../rust/formo_cli/src/session.rs) · [跨进程回归](../tests/test_formo_native_save.py) · [保存实测](../benchmarks/results/reuse/README.md#无界面-mcp-保存)
 
 ### 连接正在编辑的文档
 

@@ -698,3 +698,16 @@ python -B "$env:LAB/units/outlinecycles_shadow_test.py"
 ## 工作台绕 X 和 Y 轴旋转
 
 使用 `3ef1ec1e` 的工作台与扩展搭配当前测试脚本运行 `python -B benchmarks/reuse/group_menu.py prior --tilt`。改用 `d3880da5` 运行 `python -B benchmarks/reuse/group_menu.py shared --tilt --events`。设置 `PYTHONPATH` 包含项目根和对应的 release 扩展，`QT_QPA_PLATFORM=offscreen`、`FORMO_AUDIT_RUNS=9`、`RAYON_NUM_THREADS=1`。保存结果到 `tilt-menu-1/prior.jsonl` 和 `tilt-menu-1/shared.jsonl`。用 `python -B benchmarks/reuse/check_turns.py --tilt` 另存 `check-shared.jsonl`。运行 `python -B benchmarks/reuse/summary.py <目录> --only menus` 复核。逐个检查实际正逆变换和历史重放，选择中的重复 ID 只执行一次。
+
+## 无界面 MCP 保存
+
+使用同一台 Windows 主机、同一目录所在卷、Rust release、`RAYON_NUM_THREADS=1` 和 `FORMO_AUDIT_RUNS=9`。设置 `FORMO_CLI` 和 `FORMO_WALL_WASM` 分别指向对应版本的原生程序和插件。依次测 `89c9ce63`（staged）、`7bfaa444`（streamed）以及在后者应用 [blocks.patch](../results/reuse/native-save-1/blocks.patch) 的实验版本（blocks）。使用本次的脚本。每次传入全新的私有实验目录，将输出分别保存在 `native-save-1/<版本>.jsonl` 和 `native-save-1/limit-<版本>.jsonl`。示例使用 PowerShell，`$scratch` 为现有的实验根目录。
+
+```powershell
+$version = "streamed"
+python -B benchmarks/reuse/native_save.py "$scratch/save-$version" $version
+python -B benchmarks/reuse/save_limit.py "$scratch/limit-$version" $version
+python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only native_save optimization
+```
+
+每次均启动新进程，先预热一次。成功场景从发起保存请求到取得解码后的回执计时，同时用外层计时覆盖进程启动、插件加载、查询、实际建模和保存。保存后检查文件长度、稳定 ID、原型数量、摆放顺序与规范化摘要，退出后以另一个原生进程重开并复查末件和图层。仅把每次新建的 IFC 命名空间与对象 ID 替换成位置占位符。超限场景先按 48 批创建 192 根 2,048 段圆柱，再单独测保存拒绝，检查版本、文件和撤销重做。该场景不参与正常保存加速比。
