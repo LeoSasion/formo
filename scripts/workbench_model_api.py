@@ -369,11 +369,11 @@ class _LiveScene:
     @staticmethod
     def _plain(group):
         # Do not turn a BIM host or a linked asset into a geometry-only placement.
+        ext = group.ext
         return (not group.ifc and not group.text3d
                 and not group.source and group.axes is None
-                and (not group.ext or (isinstance(group.ext, dict)
-                     and set(group.ext) == {"formo.cylinder.v1"}
-                     and isinstance(group.ext["formo.cylinder.v1"], dict))))
+                and (not ext or (isinstance(ext, dict) and len(ext) == 1
+                     and isinstance(ext.get("formo.cylinder.v1"), dict))))
 
     @staticmethod
     def _shareable(group):
