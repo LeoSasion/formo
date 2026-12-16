@@ -506,6 +506,41 @@ def palette(folder, dest):
     print("Checked palette changes, unchanged references, late failure and WASM parity")
 
 
+PALETTE_FILES_VERSIONS = ("linear", "ordered", "channel")
+
+
+def palette_files(folder, dest):
+    path = folder / "palette-files-1"
+    if not path.is_dir():
+        return
+    fixtures = {row["fixture"]: row for row in jsonl(path / "fixtures.jsonl")}
+    counts = {"single": 1, "facade": 20, "catalog": 1000}
+    assert counts.keys() == fixtures.keys()
+    rows = []
+    for label in PALETTE_FILES_VERSIONS:
+        data = read(path / (label + ".jsonl"))
+        assert len(data) == 15
+        for tag, proof in fixtures.items():
+            assert proof["verified"] and proof["bytes"] > 2 * 1024**2
+            values = {}
+            ns = []
+            for stage in ("save", "open", "file_query", "cli", "live"):
+                series = data[tag + "." + stage]
+                assert series["file_sha256"] == proof["sha256"] and series["reference_sha256"] == proof["encoded"]
+                t, _, eligible = fastest(series)
+                assert eligible == 9 and series["calls"] == 1
+                values[stage] = series["values"]
+                ns.append(t)
+            assert values["open"] == values["save"]
+            assert values["save"]["bytes"] == proof["bytes"] and values["save"]["exact_reference"]
+            assert values["cli"] == values["live"] == dict(objects=5001, materials=counts[tag], first=f"{2:032x}")
+            assert values["file_query"] == {**values["save"], "objects": 5001, "materials": counts[tag]}
+            rows.append([label, tag, proof["bytes"], values["save"]["encoded"], counts[tag], *ns])
+    tsv(dest / "palette-files.tsv", "version file bytes checked_bytes materials save_ns open_ns "
+        "file_query_ns cli_ns live_ns", rows)
+    print("Verified palette FM files and all checked placements", len(rows))
+
+
 DATA_VERSIONS = ("json", "owned", "snapshot")
 
 
@@ -687,6 +722,8 @@ def optimization(folder, dest):
             "state-block": "rejected_stop",
             "palette-shared": "accepted",
             "palette-lazy": "accepted_stop",
+            "fm-paints-ordered": "accepted",
+            "fm-paints-channel": "rejected_stop",
             "records-owned": "accepted",
             "records-snapshot": "accepted_stop",
             "menu-layer-resources": "accepted",
@@ -859,6 +896,7 @@ def optimization(folder, dest):
         ("mirror-1", "mirror-", MIRRORS_VERSIONS, "live.all"),
         ("layer-state-1", "state-", LAYER_STATE_VERSIONS, "live.select"),
         ("palette-1", "palette-", PALETTE_VERSIONS, "live.many"),
+        ("palette-files-1", "fm-paints-", PALETTE_FILES_VERSIONS, "catalog.save"),
         ("document-data-1", "records-", DATA_VERSIONS, "live.large"),
     ]:
         if not (path := folder / sub).exists():
@@ -886,12 +924,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "records"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "records"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, records):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, records):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

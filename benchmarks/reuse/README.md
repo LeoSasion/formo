@@ -548,3 +548,25 @@ python -B benchmarks/reuse/summary.py $out --only index palette optimization
 ```
 
 主指标是工作台整批 20 色 `live.many`。分别实测一种颜色、全部颜色和第 20 项缺失的响应。建模和分配初始材质、后验查询、撤销以及重做在计时外。比较结果、引用、资源变化、错误步骤与历史。首轮预热不计入九次，延迟构建的首触成本不从这里推算。面、边、容器、组件、文件和失败恢复见[材质测试](../../tests/test_formo_model_color.py)。
+
+## 大材质表的原生文件读写
+
+沿用[真实工作台文件](workbench_files.py)，用 `--palette` 给同一阵列循环分配 1、20、1,000 种纯色材质。生成与核验每个实例、材质表顺序和规范重编码后，再计时。输入使用 `1224023a` 工作台及该版扩展。分别编译该版、`fcf66f32` 与后者加[通道查表补丁](../results/reuse/palette-files-1/channel.patch)的 CLI 和 [measure_open](../../rust/formo_cli/examples/measure_open.rs)，标签依次为 `linear`、`ordered`、`channel`。每次切换版只替换原生程序。
+
+```powershell
+cargo build --locked --release --manifest-path rust/Cargo.toml -p formo --bin formo --example measure_open
+$dir = "$out/palette-files-1"
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+$env:FORMO_AUDIT_RUNS = '9'
+$env:RAYON_NUM_THREADS = '1'
+$cli = 'rust/target/release/formo.exe'
+$reader = 'rust/target/release/examples/measure_open.exe'
+# 在基线生成一次
+python -B benchmarks/reuse/workbench_files.py $cases $cli $reader --palette --prepare > "$dir/fixtures.jsonl"
+$label = 'linear'
+python -B benchmarks/reuse/workbench_files.py $cases $cli $reader --palette > "$dir/$label.jsonl"
+# 三份记录齐备后
+python -B benchmarks/reuse/summary.py $out --only index palette_files optimization
+```
+
+`$cases` 指定新的样本目录。主指标 `catalog.save` 是已打开的千色文档编码至内存的时间，包含几何、所有实例和完整材质表。逐次对比每个字节，开档和写磁盘不在该项内。另列内存重开、读盘查询、启动原生 CLI 和工作台重开查询。
