@@ -2424,45 +2424,50 @@ class RestampMaterialCommand(Command):
     _KEYS = ("mat", "color", "texture", "opacity")
 
     def _capture(self, scene):
-        """Take the target lists once, before changing any paint.
+        return self._capture_targets(scene, {self._name: self})
 
-        Placement transforms don't affect material names. A shared mesh
-        contributes faces once, while its containers can have different
-        paints. Kept definitions participate only in the edge pass.
+    @staticmethod
+    def _capture_targets(scene, targets):
+        """Collect each equipped container, face and edge for a set of paint names.
+
+        A shared mesh contributes faces once, while its containers can
+        have different paint. Kept definitions only participate in edges.
         """
         from core.purge import iter_groups
         from core.outliner import walk
+
+        for cmd in targets.values():
+            cmd._old_faces, cmd._old_groups, cmd._meshes = [], [], []
         meshes = {}
-        groups = []
         painted = set()
         for g, _parent, _depth in walk(scene.groups):
             mesh = g.mesh
             meshes[id(mesh)] = mesh
             paint = getattr(g, "material", None)
-            if paint is None:
+            if not isinstance(paint, dict):
                 continue
-            if (isinstance(paint, dict) and paint.get("mat") == self._name
-                    and id(g) not in painted):
+            key = paint.get("mat")
+            cmd = targets.get(key) if isinstance(key, str) else None
+            if cmd is not None and id(g) not in painted:
                 painted.add(id(g))
-                groups.append((g, paint))
+                cmd._old_groups.append((g, paint))
 
-        faces = []
-        found = {}
-        for mesh in (scene.loose_mesh, *meshes.values()):
-            if mesh is None:
-                continue
-            start = len(faces)
-            for f in mesh.faces:
-                if f.attrs.get("mat") == self._name:
-                    faces.append((f, f.attrs.copy()))
-            if start != len(faces):
-                found[id(mesh)] = mesh
         placed = tuple(meshes.values())
-        # Keep the edge scope of iter_meshes without rewalking every
-        # placement. Even a kept-only definition can carry edge paint.
         loose = scene.loose_mesh
         if loose is not None:
             meshes.pop(id(loose), None)
+        for mesh in (loose, *meshes.values()):
+            if mesh is None:
+                continue
+            found = set()
+            for f in mesh.faces:
+                key = f.attrs.get("mat")
+                cmd = targets.get(key) if isinstance(key, str) else None
+                if cmd is not None:
+                    cmd._old_faces.append((f, f.attrs.copy()))
+                    if key not in found:
+                        found.add(key)
+                        cmd._meshes.append(mesh)
         for g in iter_groups(getattr(scene, "kept_components", ())):
             if g.mesh is not loose:
                 meshes[id(g.mesh)] = g.mesh
@@ -2470,12 +2475,35 @@ class RestampMaterialCommand(Command):
             if mesh is None:
                 continue
             for edge in mesh.edges:
-                if edge.material and edge.material.get("mat") == self._name:
-                    groups.append((edge, edge.material))
-        self._old_faces = faces
-        self._old_groups = groups
-        self._meshes = list(found.values())
+                if edge.material:
+                    key = edge.material.get("mat")
+                    cmd = targets.get(key) if isinstance(key, str) else None
+                    if cmd is not None:
+                        cmd._old_groups.append((edge, edge.material))
         return placed
+
+    @classmethod
+    def publish_colors(cls, scene, commands, *, undo=False):
+        """Publish distinct same-name stamps in the enclosing Rust transaction.
+
+        First publication sees the final placements of the batch. Replays
+        use those exact references but invalidate the current hierarchy.
+        """
+        placed = None
+        if not undo and commands[0]._old_faces is None:
+            targets = {cmd._name: cmd for cmd in commands}
+            for key, cmd in targets.items():
+                cmd._old_material = scene.materials[key]
+            placed = cls._capture_targets(scene, targets)
+        for cmd in reversed(commands) if undo else commands:
+            if undo:
+                cmd._restore_paint(scene)
+            else:
+                cmd._put_paint(scene, cmd._new.face_attrs())
+            # Each changed mesh still receives its serial increment. The
+            # hierarchy needs to be marked dirty only once for this batch.
+            cmd._count_meshes(scene, placed)
+            placed = ()
 
     def _count_meshes(self, scene, placed=None) -> None:
         """Bump the serial of the meshes whose faces were restamped: an
@@ -2498,6 +2526,11 @@ class RestampMaterialCommand(Command):
             self._old_material = scene.materials.get(self._name)
             placed = self._capture(scene)
             self._old_target = scene.materials.get(self._new.name)
+        self._put_paint(scene, stamp)
+        self._count_meshes(scene, placed)
+        scene.version += 1
+
+    def _put_paint(self, scene, stamp):
         if self._new.name != self._name:
             scene.materials.pop(self._name, None)
         scene.materials[self._new.name] = self._new
@@ -2515,10 +2548,13 @@ class RestampMaterialCommand(Command):
                 g.material.pop("texture", None)
                 if old and old.get("texture"):
                     g.material["texture"] = old["texture"]
-        self._count_meshes(scene, placed)
-        scene.version += 1
 
     def undo(self, scene) -> None:
+        self._restore_paint(scene)
+        self._count_meshes(scene)
+        scene.version += 1
+
+    def _restore_paint(self, scene):
         if self._new.name != self._name:
             if self._old_target is None:
                 scene.materials.pop(self._new.name, None)
@@ -2536,8 +2572,6 @@ class RestampMaterialCommand(Command):
                     f.attrs[k] = old[k]
         for g, old in self._old_groups or []:
             g.material = old
-        self._count_meshes(scene)
-        scene.version += 1
 
 
 class EditTexturedMaterialCommand(RestampMaterialCommand):

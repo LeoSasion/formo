@@ -224,3 +224,35 @@ def test_workbench_and_native_cli_and_rust_guest_write_identical_stamps(document
         p = subprocess.run([*guest, "--output", missing], capture_output=True, timeout=15,
                            input=json.dumps({"action": "apply", "arguments": {"colors": bad}}).encode())
         assert p.returncode != 0 and not missing.exists() and base.read_bytes() == original
+
+
+def test_many_colors_visit_placements_once_with_two_paints_on_one_mesh(document, monkeypatch):
+    from core import outliner
+
+    doc = document
+    assert apply(doc, stamp())["ok"]
+    a, b = doc.scene.groups
+    mesh = a.mesh
+    front, side = mesh.faces[:2]
+    first, second = doc.scene.materials.values()
+    front.attrs.update(first.face_attrs())
+    side.attrs.update(second.face_attrs())
+    mesh.edges[2].material = second.face_attrs()
+    b.material = second.face_attrs()
+    start = mesh._mut_serial
+    walk = outliner.walk
+    seen = []
+    def observe(groups, *args):
+        if groups is doc.scene.groups:
+            seen.append(True)
+        yield from walk(groups, *args)
+    with monkeypatch.context() as mp:
+        mp.setattr(outliner, "walk", observe)
+        assert apply(doc, [edit(), edit("水泥", (253, 249, 232)), edit(rgb=(80, 90, 100))])["ok"]
+    assert len(seen) == 1 and mesh._mut_serial == start + 2
+    assert front.attrs["color"] == a.material["color"] == doc.scene.materials[first.name].color
+    assert side.attrs["color"] == b.material["color"] == mesh.edges[2].material["color"]
+    assert side.attrs["color"] == doc.scene.materials[second.name].color
+    assert apply(doc, [], action="undo")["ok"]
+    assert front.attrs["color"] == first.color and side.attrs["color"] == second.color
+    assert mesh.edges[2].material == second.face_attrs()

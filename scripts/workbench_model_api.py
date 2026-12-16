@@ -301,7 +301,6 @@ class ModelBatch(Command):
             raise ValueError("A material with this name already exists.")
         if any(scene.layer(item.name) is not None for item in self.new_layers):
             raise ValueError("A layer with this name already exists.")
-        version = scene.version
         scene.layers.extend(self.new_layers)
         self._publish_layers(scene)
         scene.materials.update(self.added)
@@ -314,17 +313,16 @@ class ModelBatch(Command):
         for record in self.records:
             record.publish(scene)
         # Include newly painted groups and private component copies.
-        for edit in self.recolors:
-            edit.do(scene)
-        scene.version = version + 1
+        if self.recolors:
+            RestampMaterialCommand.publish_colors(scene, self.recolors)
+        scene.version += 1
 
     def undo(self, scene):
         if self.new_layers and any(a is not b for a, b in
                                    zip(scene.layers[-len(self.new_layers):], self.new_layers, strict=True)):
             raise ValueError("The layer history is out of order.")
-        version = scene.version
-        for edit in reversed(self.recolors):
-            edit.undo(scene)
+        if self.recolors:
+            RestampMaterialCommand.publish_colors(scene, self.recolors, undo=True)
         if self.created:
             if scene.groups[-len(self.created):] != self.created:
                 raise ValueError("The group history is out of order.")
@@ -339,7 +337,7 @@ class ModelBatch(Command):
             del scene.materials[name]
         for record in self.records:
             record.restore(scene)
-        scene.version = version + 1
+        scene.version += 1
 
     @contextmanager
     def atomic(self, history):
