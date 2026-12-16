@@ -1252,3 +1252,105 @@ def test_turning_a_cut_wall_preserves_the_hole_and_original_mesh(document):
     assert list(face["center"]) == pytest.approx([0., 5., 1.5])
     assert cut.mesh.capture_state() == before
     assert apply(document, [], action="undo")["ok"] and cut.xform.isIdentity()
+
+
+def test_bound_rust_mcp_services_scope_and_save_handshake(request_workbench):
+    """Exercise the real queue. Only the desktop's file completion is simulated."""
+    from time import monotonic, sleep
+
+    cli, _ = binaries()
+    request = request_workbench
+    desktop = {"X-Formo-Client": "desktop"}
+    state = request("/api/session?sync=1", {"kind": "new"}, **desktop)
+    route = "/api/session/" + state["session"]
+    control = route + "/workbench-bridge"
+    grants = {"allow_modeling": True, "can_model": True, "has_path": True,
+              "allow_save": True, "can_save": True}
+
+    def poll(**changes):
+        return request(control, {"action": "poll", **grants, **changes}, **desktop)
+
+    bridge = poll(action="start")
+    endpoint = "/api/workbench-mcp"
+    env = {**os.environ, "FORMO_WORKBENCH_MCP_URL": request.base + endpoint,
+           "FORMO_WORKBENCH_MCP_TOKEN": bridge["token"]}
+
+    def service(name, **args):
+        return request(endpoint, {"tool": name, **args}, Authorization="Bearer " + bridge["token"])
+
+    def invoke(name, args=None, seq=1):
+        params = {"name": name}
+        if args is not None:
+            params["arguments"] = args
+        return {"jsonrpc": "2.0", "id": seq, "method": "tools/call", "params": params}
+
+    discovery = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+
+    def exchange(flags, messages):
+        out = subprocess.run([cli, "mcp", *flags], capture_output=True, env=env, check=True,
+                             input=b"".join(json.dumps(m).encode() + b"\n" for m in messages), timeout=12)
+        assert not out.stderr
+        assert not any(bridge["token"].encode() in line for line in out.stdout.splitlines())
+        return [json.loads(line)["result"] for line in out.stdout.splitlines()]
+
+    assert [t["name"] for t in exchange([], [discovery])[0]["tools"]] == ["formo_model"]
+    for flags in [["mcp", "--allow-save"], ["stdio", "--workbench", "--allow-save"]]:
+        assert subprocess.run([cli, *flags], input=b"", capture_output=True, timeout=8).returncode == 2
+    tools, info, query, scenes, denied, extra, hidden = exchange(
+        ["--workbench"], [discovery, invoke("document_info"), invoke("query_model", {}),
+                         invoke("list_scenes"), invoke("save_document"),
+                         invoke("save_document", {"path": "other.fm"}), invoke("save_status")])
+    assert {t["name"] for t in tools["tools"]} == {
+        "formo_model", "document_info", "query_model", "list_scenes", "save_document"}
+    assert info["structuredContent"] == {**service("document_info"), "allow_modeling": False, "allow_save": False}
+    assert query["structuredContent"] == service("query_model")
+    assert json.loads(scenes["content"][0]["text"]) == service("list_scenes")
+    assert denied["structuredContent"]["error"]["code"] == "permission"
+    assert extra["structuredContent"]["error"]["code"] == "invalid_request"
+    assert hidden["isError"] and not poll().get("request")
+    # Neither the save grant nor the environment enables model writes.
+    save_only = exchange(["--workbench", "--allow-save"], [
+        invoke("formo_model", recipe("apply", WALL, state["revision"]))])[0]
+    assert save_only["structuredContent"]["error"]["code"] == "permission"
+    edit_only = exchange(["--workbench", "--allow-modeling"], [invoke("save_document")])[0]
+    assert edit_only["structuredContent"]["error"]["code"] == "permission"
+
+    command = [cli, "mcp", "--workbench", "--allow-modeling", "--allow-save"]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env) as proc:
+        def send(msg):
+            proc.stdin.write(json.dumps(msg).encode() + b"\n")
+            proc.stdin.flush()
+
+        def answer():
+            return json.loads(proc.stdout.readline())["result"]["structuredContent"]
+
+        try:
+            send(invoke("document_info"))
+            assert answer() == service("document_info")
+            for ok in (True, False):
+                send(invoke("save_document"))
+                deadline = monotonic() + 5
+                while not (job := poll().get("request")):
+                    assert monotonic() < deadline
+                    sleep(.025)
+                assert service("save_status", request=job)["state"] == "running"
+                write = service("formo_model", arguments=recipe("apply", WALL, state["revision"]))
+                assert write["error"]["code"] == "permission"
+                poll(action="saved", request=job, ok=ok)
+                result = answer()
+                if ok:
+                    assert result["id"] == job and result["state"] == "done"
+                else:
+                    assert result["error"]["code"] == "save_failed"
+            poll(allow_modeling=False, allow_save=False)
+            send(invoke("save_document"))
+            assert answer()["error"]["code"] == "save_unavailable"
+            send(invoke("formo_model", recipe("apply", WALL, state["revision"])))
+            assert answer()["error"]["code"] == "permission"
+            assert request(route + "?sync=1", **desktop)["revision"] == state["revision"]
+            assert not poll(action="stop")["active"]
+            send(invoke("document_info"))
+            assert answer()["error"]["code"] == "workbench"
+        finally:
+            proc.stdin.close()
+            assert proc.wait(10) == 0

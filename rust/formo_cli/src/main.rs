@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod guest;
 mod session;
+mod workbench;
 
 use formo_api::{Failure, Outcome, MAX_REQUEST_BYTES};
 use formo_core::model::{Access, Document, MAX_NATIVE_FILE_BYTES};
@@ -13,9 +14,11 @@ use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const HELP: &str = "formo run [recipe.json|-] [--output new.fm|new.step] [--open input.fm | --workbench]
+const HELP: &str =
+    "formo run [recipe.json|-] [--output new.fm|new.step] [--open input.fm | --workbench]
 formo stdio [--open input.fm | --workbench]                  one model request per line
-formo mcp [--allow-modeling] [--open input.fm | --workbench]  JSON-RPC over stdio, read-only by default
+formo mcp [--allow-modeling] [--open input.fm | --workbench [--allow-save]]
+  JSON-RPC over stdio, read-only by default. Save only to a bound document's current file.
 formo schema                               list typed model commands
 formo --licenses                           display bundled license notices
 Add --plugin path.wasm to load one Rust plugin, and --command id.name to run it.
@@ -112,10 +115,12 @@ fn run() -> Result<bool, &'static str> {
     let mut command = None;
     let mut remote = false;
     let mut edit = !rpc;
+    let mut allow_save = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--workbench" if mode != "schema" => remote = true,
             "--allow-modeling" if rpc => edit = true,
+            "--allow-save" if rpc => allow_save = true,
             "--open" if open.is_none() && mode != "schema" => {
                 open = Some(PathBuf::from(args.next().ok_or("Missing input document.")?))
             }
@@ -134,6 +139,9 @@ fn run() -> Result<bool, &'static str> {
             _ => return Err("Unsupported argument. See formo --help."),
         }
     }
+    if allow_save && !remote {
+        return Err("--allow-save requires mcp --workbench.");
+    }
     if remote && open.is_some() {
         return Err("Choose one document source.");
     }
@@ -149,6 +157,7 @@ fn run() -> Result<bool, &'static str> {
         guest,
         entry: if rpc { Entry::Mcp } else { Entry::Cli },
         fresh_run: mode == "run" && !remote,
+        allow_save,
         local: match open.as_deref() {
             Some(path) => Some(read_snapshot(path)?),
             None if remote => None,

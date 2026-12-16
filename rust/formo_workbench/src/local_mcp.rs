@@ -20,6 +20,27 @@ struct Status {
 
 type Reply = (String, Result<Status, String>);
 
+/// Use the companion built with this desktop. The separate service command
+/// remains available to development builds without the native CLI.
+fn connection_command(
+    cli: Option<&std::path::Path>,
+    service: &[String],
+    modeling: bool,
+    save: bool,
+) -> Vec<String> {
+    let Some(path) = cli.and_then(|p| p.to_str()) else {
+        return service.to_vec();
+    };
+    let mut args = vec![path.to_owned(), "mcp".to_owned(), "--workbench".to_owned()];
+    if modeling {
+        args.push("--allow-modeling".to_owned());
+    }
+    if save {
+        args.push("--allow-save".to_owned());
+    }
+    args
+}
+
 pub(super) struct LocalMcp {
     open: bool,
     owner: Option<String>,
@@ -213,7 +234,10 @@ impl Workbench {
                 self.document_path.is_some(),
                 egui::Checkbox::new(&mut self.local_mcp.allow_save, label),
             );
-            if ui.checkbox(&mut self.local_mcp.allow_modeling, edit_label).changed() {
+            if ui
+                .checkbox(&mut self.local_mcp.allow_modeling, edit_label)
+                .changed()
+            {
                 self.local_mcp.poll_at = 0.0;
                 ctx.request_repaint();
             }
@@ -253,9 +277,21 @@ impl Workbench {
         }
         if copy
             && let Some(status) = &self.local_mcp.status
-            && let (Some((command, arguments)), Some(token)) =
-                (status.command.split_first(), status.token.as_ref())
+            && let Some(token) = status.token.as_ref()
         {
+            let cli = std::env::current_exe()
+                .ok()
+                .map(|p| p.with_file_name(format!("formo{}", std::env::consts::EXE_SUFFIX)))
+                .filter(|p| p.is_file());
+            let invocation = connection_command(
+                cli.as_deref(),
+                &status.command,
+                self.local_mcp.allow_modeling,
+                self.local_mcp.allow_save,
+            );
+            let Some((command, arguments)) = invocation.split_first() else {
+                return;
+            };
             let config = json!({"mcpServers":{"formo-workbench":{
                 "command":command, "args":arguments, "env":{
                     "FORMO_WORKBENCH_MCP_URL": format!("{}/api/workbench-mcp", self.endpoint),
@@ -264,6 +300,29 @@ impl Workbench {
         }
         if close || response.should_close() {
             self.local_mcp.open = false;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::connection_command;
+    use std::path::Path;
+
+    #[test]
+    fn copied_config_is_limited_to_explicit_grants() {
+        let fallback = vec!["service".to_owned()];
+        for modeling in [false, true] {
+            for save in [false, true] {
+                let cmd = connection_command(Some(Path::new("host")), &fallback, modeling, save);
+                assert_eq!(&cmd[..3], &["host", "mcp", "--workbench"]);
+                assert_eq!(cmd.iter().any(|s| s == "--allow-modeling"), modeling);
+                assert_eq!(cmd.iter().any(|s| s == "--allow-save"), save);
+                assert_eq!(
+                    connection_command(None, &fallback, modeling, save),
+                    fallback
+                );
+            }
         }
     }
 }

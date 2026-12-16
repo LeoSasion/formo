@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use crate::guest::Guest;
+use crate::workbench;
 use formo_api::{Action, Failure, Reply, Request, MAX_REQUEST_BYTES};
 use formo_core::model::{self, Access, Document};
 use formo_plugin_api::Entry;
 use serde_json::{json, Value};
-use std::io::Read;
-use std::time::Duration;
 
 pub struct Session {
     pub local: Option<Document>,
@@ -13,43 +12,7 @@ pub struct Session {
     pub guest: Option<Guest>,
     pub entry: Entry,
     pub fresh_run: bool,
-}
-
-fn disconnected() -> Failure {
-    Failure::new("workbench", "Check the enabled local workbench connection.")
-}
-
-/// The workbench connection uses the same scoped, loopback-only MCP bridge.
-/// Do not inherit system proxies, follow redirects, or send connection details to a guest.
-fn workbench(request: &Request) -> Result<Reply, Failure> {
-    let url = std::env::var("FORMO_WORKBENCH_MCP_URL").map_err(|_| disconnected())?;
-    let port = url
-        .strip_prefix("http://127.0.0.1:")
-        .and_then(|s| s.strip_suffix("/api/workbench-mcp"))
-        .and_then(|s| s.parse::<u16>().ok())
-        .filter(|&p| p != 0)
-        .ok_or_else(disconnected)?;
-    let token = std::env::var("FORMO_WORKBENCH_MCP_TOKEN").map_err(|_| disconnected())?;
-    if token.is_empty()
-        || !token
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    {
-        return Err(disconnected());
-    }
-    let agent = ureq::AgentBuilder::new()
-        .try_proxy_from_env(false)
-        .redirects(0)
-        .timeout(Duration::from_secs(30))
-        .build();
-    let body = json!({"tool":"formo_model","arguments":request});
-    let result = agent
-        .post(&format!("http://127.0.0.1:{port}/api/workbench-mcp"))
-        .set("Content-Type", "application/json")
-        .set("Authorization", &format!("Bearer {token}"))
-        .send_string(&body.to_string())
-        .map_err(|_| disconnected())?;
-    serde_json::from_reader(result.into_reader().take(16 * 1024 * 1024)).map_err(|_| disconnected())
+    pub allow_save: bool,
 }
 
 impl Session {
@@ -104,7 +67,7 @@ impl Session {
                 "The local MCP host is read-only.",
             ));
         }
-        workbench(&request).unwrap_or_else(|error| self.failure(error))
+        workbench::model(&request).unwrap_or_else(|error| self.failure(error))
     }
 
     pub fn tools(&self) -> Vec<Value> {
@@ -114,6 +77,9 @@ impl Session {
             "inputSchema":formo_api::request_schema(),
             "outputSchema":formo_api::reply_schema()
         })];
+        if self.local.is_none() {
+            tools.extend(workbench::tools());
+        }
         if let Some(guest) = &self.guest {
             tools.extend(guest.tools(self.entry, self.access.write));
         }
@@ -146,6 +112,16 @@ impl Session {
                 let Some(name) = params["name"].as_str() else {
                     return Some(rpc_error(id, -32602, "Expected tool name."));
                 };
+                if self.local.is_none() {
+                    if let Some(result) = workbench::call(
+                        name,
+                        params.get("arguments"),
+                        self.access.write,
+                        self.allow_save,
+                    ) {
+                        return Some(json!({"jsonrpc":"2.0","id":id,"result":result}));
+                    }
+                }
                 let mut result = self.call(name, params["arguments"].to_string().as_bytes());
                 let mut content = vec![Value::Null];
                 for item in &mut result.results {

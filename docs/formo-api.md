@@ -51,7 +51,21 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- --licen
 | 绑定现有文档 | 显式启用本机桥，按工作台提供的会话配置运行 `formo mcp --workbench`。仅连接已启用的本机回环地址。建模与保存分开授权，保存排队或执行期间禁止桥写入。凭据只在受信宿主内传递。禁止写到配方、日志和版本库 |
 | Rust 插件 | 由宿主显式载入 WASM，按入口、命令声明和宿主授权共同限制。返回有类型的步骤，全部交给同一个事务执行器 |
 
-工作台原有的 `document_info`、`query_model`、`list_scenes`、`save_document` 保留在工作台的 MCP 服务入口。新增的 `formo_model` 复用同一文档。原生 `formo mcp` 自己公布的工具以 `tools/list` 为准。
+### 连接正在编辑的文档
+
+用 [Desktop 构建脚本](../scripts/build_formo_workbench.ps1)构建时，`formo` 与 `formo_workbench` 在同一目录。桌面复制的连接配置使用旁边的 `formo mcp --workbench`。单独构建界面、缺少此程序的开发环境仍可使用服务提供的启动命令。配置含会话凭据，只交给受信的本机客户端。工作台换文档、停止桥或会话过期后，原连接失效。
+
+[原生绑定入口](../rust/formo_cli/src/workbench.rs)通过 `tools/list` 公布五个工具和显式加载的插件命令。默认不能写入或保存。复制时已勾选的权限分别生成 `--allow-modeling`、`--allow-save`。客户端和工作台都要允许对应操作。工作台收回许可后，下一次服务请求按当前授权执行。新增授权时要重新复制配置并重启该 MCP 客户端。
+
+| 工具 | 作用与边界 |
+|---|---|
+| `document_info` | 当前文档名称、ID、版本、修改状态和两项有效权限 |
+| `query_model` | 既有工作台的几何计数、材质、图层与 BIM 数据 |
+| `list_scenes` | 保存的视图名称，返回 JSON 数组 |
+| `formo_model` | 与本地模式共用版本化命令、查询和批量事务。写入须有当前版本 |
+| `save_document` | 仅请求工作台保存当前已有本地文件，无路径参数。等待对应请求的成功回执。保存排队或执行期间禁止桥写入。若超时，先在工作台确认状态再决定是否重试 |
+
+除 `formo_model` 外的工具都不接收参数。保存状态轮询属于宿主内部协议。未绑定工作台的原生模式只公开 `formo_model` 和已授权的插件命令，不能借用工作台的保存队列。
 
 1. 先发 `{"version":1,"action":"query"}`。将取得的 `revision` 作为不透明字符串使用。
 2. 用 `validate` 校验同一批步骤，成功时不附逐步结果。需要看结果则用 `preview`。二者都不改文档，临时 `preview:` ID 不能在下次请求中使用。预览成功仍需实际写入权限。

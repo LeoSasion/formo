@@ -19,13 +19,20 @@ try {
         if ($hostTriple -like '*-windows-gnu') {
             $sysroot = & rustc --print sysroot
             $bin = Join-Path $sysroot "lib/rustlib/$hostTriple/bin/self-contained"
-            $env:Path = "$bin;$env:Path"
+            # Prefer the configured MinGW toolchain. A bundled dlltool
+            # without its assembler cannot link the native MCP dependencies.
+            $env:Path = "$env:Path;$bin"
         }
     }
     $targetDirectory = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
     if ($Target -in @('Desktop', 'Both')) {
         & cargo build --locked @profileArgs
         if ($LASTEXITCODE -ne 0) { throw 'Desktop build failed.' }
+        # Keep the native MCP host next to the desktop binary. The benchmark
+        # feature belongs to the GUI alone.
+        [string[]] $cliArgs = if ($Release) { '--release' } else { @() }
+        & cargo build --locked --manifest-path ../Cargo.toml -p formo --target-dir $targetDirectory @cliArgs
+        if ($LASTEXITCODE -ne 0) { throw 'Native MCP host build failed.' }
         $nativeDirectory = if ($env:CARGO_BUILD_TARGET) {
             Join-Path $targetDirectory $env:CARGO_BUILD_TARGET
         } else { $targetDirectory }

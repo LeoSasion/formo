@@ -77,6 +77,14 @@ failed commands. The two tools are independent of the Local
 MCP Connection. The native workbench's MCP config is issued on demand for the
 active document and can be revoked from its connection dialog.
 
+The Desktop build puts the native `formo` CLI next to the workbench. Copying
+the configuration selects `formo mcp --workbench` with separate
+`--allow-modeling` and `--allow-save` grants for the selected permissions.
+The service rechecks them on each request. Copy the configuration again and
+restart the client to grant additional permissions. Keep the connection
+configuration private. Development builds without the companion CLI still
+use the service-provided command. See the [model API](../../docs/formo-api.md).
+
 For a release, build with `./scripts/build_formo_workbench.ps1 -Target Web -Release`.
 Publish the entire generated `dist` directory together and serve it over
 HTTPS with the modeling API on the same origin. Start a separate Workbench
