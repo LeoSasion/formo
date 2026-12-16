@@ -217,6 +217,7 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
     if series.is_none()
         && patch.edited.is_empty()
         && patch.geometry.is_empty()
+        && patch.plugin_data.is_empty()
         && !patch.created.iter().any(planned)
     {
         return Ok(pythonize(py, patch)?);
@@ -313,7 +314,18 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
     data.set_item("layers", pythonize(py, &patch.layers)?)?;
     data.set_item("active_layer", pythonize(py, &patch.active_layer)?)?;
     if !patch.plugin_data.is_empty() {
-        data.set_item("plugin_data", pythonize(py, &patch.plugin_data)?)?;
+        // History stores immutable snapshots. Avoid creating a temporary
+        // tree of Python containers just to re-encode it in the host.
+        let records = PyDict::new(py);
+        for (key, value) in &patch.plugin_data {
+            let snapshot = value
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|_| pyo3::exceptions::PyValueError::new_err("Invalid document data"))?;
+            records.set_item(key, snapshot)?;
+        }
+        data.set_item("plugin_snapshots", records)?;
     }
     Ok(data.into_any())
 }

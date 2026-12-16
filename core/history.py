@@ -191,6 +191,13 @@ class SetPluginDataCommand(Command):
         self._had = False
         self._before = None
 
+    @classmethod
+    def from_snapshot(cls, key: str, snapshot: str | None):
+        """Take an immutable, validated JSON snapshot from formo_core."""
+        command = cls(key, None)
+        command._value = snapshot
+        return command
+
     def publish(self, scene) -> None:
         """Write this record without advancing the enclosing transaction."""
         import json

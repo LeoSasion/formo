@@ -186,8 +186,8 @@ class ModelBatch(Command):
         self.new_layers = [layers.Layer(item["name"]) for item in patch["layers"]]
         self.activation = patch["active_layer"]
         self.previous_layer = view.scene.active_layer
-        self.records = [SetPluginDataCommand(key, value)
-                        for key, value in patch.get("plugin_data", {}).items()]
+        self.records = [SetPluginDataCommand.from_snapshot(key, value)
+                        for key, value in patch.get("plugin_snapshots", {}).items()]
         self.added = {m["name"]: Material(m["name"], tuple(c / 255 for c in m["rgb"]))
                       for m in patch["materials"]}
 

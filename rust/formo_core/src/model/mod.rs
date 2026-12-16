@@ -172,7 +172,7 @@ struct Patch {
     pub materials: Vec<Material>,
     pub layers: Vec<Layer>,
     pub active_layer: Option<ActiveLayerChange>,
-    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(skip)]
     plugin_data: data::Pending,
 }
 
