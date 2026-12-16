@@ -81,7 +81,7 @@ pub(super) struct Loaded {
     pub active_layer: Option<String>,
     pub objects: Vec<Creation>,
     pub shared: super::hierarchy::Shared,
-    pub nested_bounds: HashMap<String, formo_api::Measurement>,
+    pub nested: super::hierarchy::NestedMeshes,
 }
 
 #[derive(Deserialize)]
@@ -509,24 +509,29 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     if reader.owners.len() != scene.protos.len() {
         return Err(unsupported());
     }
-    // Preserve the checked local bounds once per nested definition. The
-    // geometry is immutable while embedded uses exist, including after
-    // splitting a top-level member. Empty containers have no local bounds.
-    let nested_bounds = reader
+    // Keep the already validated immutable geometry once per shared
+    // embedded definition. A marker for an empty container has no mesh.
+    let nested = reader
         .owners
         .into_iter()
         .flatten()
         .filter_map(|entry| {
-            let id = if entry.root_leaf {
-                entry.opposite?
+            let (id, visible) = if entry.root_leaf {
+                (entry.opposite?, Some(entry.id))
             } else {
-                entry.id
+                (entry.id, entry.opposite)
             };
-            Some((id, entry.local?))
+            Some((
+                id,
+                super::hierarchy::Nested {
+                    mesh: entry.mesh?,
+                    visible,
+                },
+            ))
         })
         .collect();
     Ok(Loaded {
-        nested_bounds,
+        nested,
         shared: reader.shared,
         workbench,
         namespace: scene.ifc_namespace,

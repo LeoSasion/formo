@@ -58,7 +58,7 @@ impl Document {
                         root_index: self.objects.len() + index,
                         original: owner.clone(),
                     },
-                    bounds: mesh.local(),
+                    mesh: mesh.clone(),
                 });
                 anchors.insert(owner.clone(), anchor.clone());
                 leaf.mesh = Some(mesh.clone());
@@ -76,7 +76,13 @@ impl Document {
                 meta.rims.insert(id.clone(), rims);
             }
         }
-        self.nested_bounds.insert(id.clone(), mount.bounds.clone());
+        self.nested.insert(
+            id.clone(),
+            super::super::hierarchy::Nested {
+                mesh: mount.mesh.clone(),
+                visible: Some(mount.owner.clone()),
+            },
+        );
         self.shared
             .insert(mount.owner.clone(), mount.embedded.clone());
     }
@@ -84,7 +90,7 @@ impl Document {
     pub(super) fn retract_mount(&mut self, mount: &Mount) {
         let id = &mount.embedded.id;
         self.shared.remove(&mount.owner);
-        self.nested_bounds.remove(id);
+        self.nested.remove(id);
         if let Some(meta) = self.workbench.as_mut() {
             meta.rims.remove(id);
         }

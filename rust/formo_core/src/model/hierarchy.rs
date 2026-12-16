@@ -208,14 +208,23 @@ pub(super) fn missing() -> formo_api::Failure {
     formo_api::Failure::new("not_found", "No child with this ID at the requested level.")
 }
 
-pub(super) fn page<N: Node>(
+/// A resolved address borrows one host node. Every operation uses the
+/// current root pose, even after an earlier edit in this recipe.
+pub(super) struct Resolved<N> {
+    pub node: N,
+    pub local: Pose,
+    pub world: Pose,
+}
+
+pub(super) fn resolve<N: Node>(
     mut parent: N,
     root: &formo_api::Object,
     path: &[String],
-    offset: usize,
-    limit: usize,
     budget: &mut usize,
-) -> Result<(usize, Vec<formo_api::Child>)> {
+    check: impl Fn(&N) -> Result<()>,
+) -> Result<Resolved<N>> {
+    let mut local = Pose::default();
+    check(&parent)?;
     let mut world = match root.translation {
         Some(origin) => Pose {
             origin: geometry::point(origin)?,
@@ -240,8 +249,30 @@ pub(super) fn page<N: Node>(
             }
         }
         parent = found.ok_or_else(missing)?;
-        world = world.child(parent.transform()?)?;
+        check(&parent)?;
+        local = parent.transform()?;
+        world = world.child(local)?;
     }
+    Ok(Resolved {
+        node: parent,
+        local,
+        world,
+    })
+}
+
+pub(super) fn page<N: Node>(
+    parent: N,
+    root: &formo_api::Object,
+    path: &[String],
+    offset: usize,
+    limit: usize,
+    budget: &mut usize,
+) -> Result<(usize, Vec<formo_api::Child>)> {
+    let Resolved {
+        node: parent,
+        world,
+        ..
+    } = resolve(parent, root, path, budget, |_| Ok(()))?;
     let total = parent.count()?;
     if path.len() == MAX_DEPTH && total != 0 {
         return super::fail("limit", "This group exceeds the supported nesting depth.");
@@ -278,7 +309,24 @@ pub(super) type Shared = std::collections::HashMap<String, Embedded>;
 pub(super) struct Mount {
     pub owner: String,
     pub embedded: Embedded,
-    pub bounds: formo_api::Measurement,
+    pub mesh: super::Mesh,
+}
+
+/// Immutable definition handle, plus its current top-level editing
+/// handle if one exists. Its mesh remains usable after an owner split.
+#[derive(Clone, Debug)]
+pub(super) struct Nested {
+    pub mesh: super::Mesh,
+    pub visible: Option<String>,
+}
+
+pub(super) type NestedMeshes = std::collections::HashMap<String, Nested>;
+
+pub(super) struct MemberSource {
+    pub embedded: String,
+    pub visible: Option<String>,
+    // The live host borrows its own indexed data when a projection is needed.
+    pub mesh: Option<super::Mesh>,
 }
 
 /// Splitting the first top-level user transfers any link to the first
@@ -313,8 +361,22 @@ impl Handoff {
         Some(id)
     }
 
-    pub fn apply(&mut self, shared: &mut Shared) {
+    pub fn current_owner(changes: &[Self], mut owner: Option<String>) -> Option<String> {
+        for change in changes {
+            if owner.as_ref() == Some(&change.previous) {
+                owner.clone_from(&change.next);
+            }
+        }
+        owner
+    }
+
+    pub fn apply(&mut self, shared: &mut Shared, nested: &mut NestedMeshes) {
         if let Some(link) = shared.remove(&self.previous) {
+            nested
+                .get_mut(&link.id)
+                .expect("embedded source")
+                .visible
+                .clone_from(&self.next);
             if let Some(next) = &self.next {
                 shared.insert(next.clone(), link);
             } else {
@@ -323,12 +385,14 @@ impl Handoff {
         }
     }
 
-    pub fn undo(&mut self, shared: &mut Shared) {
+    pub fn undo(&mut self, shared: &mut Shared, nested: &mut NestedMeshes) {
         let link = match &self.next {
             Some(next) => shared.remove(next),
             None => self.detached.take(),
         };
         if let Some(link) = link {
+            nested.get_mut(&link.id).expect("embedded source").visible =
+                Some(self.previous.clone());
             shared.insert(self.previous.clone(), link);
         }
     }
@@ -385,6 +449,7 @@ impl<'a> FileTree<'a> {
 pub(super) fn measure<N: Node>(
     root: N,
     mut pose: Pose,
+    depth: usize,
     budget: &std::cell::Cell<usize>,
     mut local: impl FnMut(&N) -> Result<Option<formo_api::Measurement>>,
 ) -> Result<formo_api::Measurement> {
@@ -419,6 +484,6 @@ pub(super) fn measure<N: Node>(
     }
     pose.origin = geometry::point(pose.origin)?;
     let mut total = geometry::empty_measurement();
-    visit(root, pose, 0, budget, &mut local, &mut total)?;
+    visit(root, pose, depth, budget, &mut local, &mut total)?;
     Ok(total)
 }

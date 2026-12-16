@@ -25,7 +25,7 @@ pub struct Document {
     workbench: Option<super::fm_input::Workbench>,
     objects: Vec<Creation>,
     shared: super::hierarchy::Shared,
-    nested_bounds: HashMap<String, Measurement>,
+    nested: super::hierarchy::NestedMeshes,
     index: HashMap<String, usize>,
     materials: super::Palette,
     layers: Vec<Layer>,
@@ -50,7 +50,7 @@ impl Default for Document {
             },
             objects: Vec::new(),
             shared: Default::default(),
-            nested_bounds: Default::default(),
+            nested: Default::default(),
             index: HashMap::new(),
             materials: super::Palette::new(),
             layers: vec![Layer::new(DEFAULT_LAYER.into())],
@@ -155,7 +155,7 @@ impl Document {
         }
         self.objects.extend(created);
         for handoff in &mut patch.forks.handoffs {
-            handoff.apply(&mut self.shared);
+            handoff.apply(&mut self.shared, &mut self.nested);
         }
         for mount in &patch.mounts {
             self.publish_mount(mount);
@@ -172,7 +172,7 @@ impl Document {
             self.retract_mount(mount);
         }
         for handoff in patch.forks.handoffs.iter_mut().rev() {
-            handoff.undo(&mut self.shared);
+            handoff.undo(&mut self.shared, &mut self.nested);
         }
         super::data::swap(&mut self.plugin_data, &mut patch.plugin_data);
         let count = entry.receipt.forward.created.len();
@@ -216,7 +216,7 @@ impl Document {
             plugin_data: scene.plugin_data,
             objects: scene.objects,
             shared: scene.shared,
-            nested_bounds: scene.nested_bounds,
+            nested: scene.nested,
             ..Self::default()
         };
         doc.ctx.active_layer = scene.active_layer;
@@ -332,34 +332,44 @@ impl Host for Document {
         ))
     }
 
-    fn assembly_measurement(
-        &self,
-        root: &str,
-        pose: super::hierarchy::Pose,
-        budget: &std::cell::Cell<usize>,
-    ) -> Result<Measurement> {
-        let index = self.index.get(root).ok_or_else(super::hierarchy::missing)?;
-        super::hierarchy::measure(&self.objects[*index], pose, budget, |c| {
-            Ok(match c.source_id() {
-                Some(owner) => self.nested_bounds.get(owner).cloned(),
-                None => c.mesh.as_ref().map(super::Mesh::local),
-            })
+    type Group<'a> = &'a Creation;
+
+    fn root_group(&self, id: &str) -> Result<&Creation> {
+        let index = self.index.get(id).ok_or_else(super::hierarchy::missing)?;
+        Ok(&self.objects[*index])
+    }
+
+    fn member_source(&self, group: &&Creation) -> Result<super::hierarchy::MemberSource> {
+        let (embedded, mesh, visible) = if let Some(id) = group.source_id() {
+            let nested = self.nested.get(id).ok_or_else(super::hierarchy::missing)?;
+            (id, &nested.mesh, nested.visible.clone())
+        } else {
+            (
+                group.object.id.as_str(),
+                group.mesh.as_ref().ok_or_else(super::hierarchy::missing)?,
+                None,
+            )
+        };
+        Ok(super::hierarchy::MemberSource {
+            embedded: embedded.into(),
+            mesh: Some(mesh.clone()),
+            visible,
         })
     }
 
-    fn children(
+    fn assembly_measurement(
         &self,
-        root: &Object,
-        path: &[String],
-        offset: usize,
-        limit: usize,
-        budget: &mut usize,
-    ) -> Result<(usize, Vec<formo_api::Child>)> {
-        let index = self
-            .index
-            .get(&root.id)
-            .ok_or_else(super::hierarchy::missing)?;
-        super::hierarchy::page(&self.objects[*index], root, path, offset, limit, budget)
+        root: &Creation,
+        pose: super::hierarchy::Pose,
+        depth: usize,
+        budget: &std::cell::Cell<usize>,
+    ) -> Result<Measurement> {
+        super::hierarchy::measure(root, pose, depth, budget, |c| {
+            Ok(match c.source_id() {
+                Some(owner) => self.nested.get(owner).map(|entry| entry.mesh.local()),
+                None => c.mesh.as_ref().map(super::Mesh::local),
+            })
+        })
     }
 
     fn scan(

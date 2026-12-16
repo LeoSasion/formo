@@ -33,11 +33,22 @@ fn check(ids: &[String], reference: Option<&String>) -> Result<(), Failure> {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+enum Address {
+    Id(String),
+    Member {
+        root_id: String,
+        #[schemars(length(min = 1, max = 32))]
+        path: Vec<String>,
+    },
+}
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Objects {
-    /// Stable object IDs in the order to inspect.
+    /// Top-level IDs or read-only leaf addresses in the order to inspect.
     #[schemars(length(min = 1, max = 64))]
-    ids: Vec<String>,
+    ids: Vec<Address>,
     /// Include counts and world bounds immediately before each topology result.
     #[serde(default)]
     include_bounds: bool,
@@ -54,10 +65,21 @@ impl Command for Solids {
     const PERMISSIONS: &'static [Capability] = READ;
 
     fn plan(args: Objects) -> Result<Recipe, Failure> {
-        check(&args.ids, None)?;
+        let keys: Vec<_> = args
+            .ids
+            .iter()
+            .map(|address| match address {
+                Address::Id(id) => id.clone(),
+                Address::Member { path, .. } => path.last().cloned().unwrap_or_default(),
+            })
+            .collect();
+        check(&keys, None)?;
         let mut steps = Vec::new();
-        for id in args.ids {
-            let target = Target::Id { id };
+        for address in args.ids {
+            let target = match address {
+                Address::Id(id) => Target::Id { id },
+                Address::Member { root_id, path } => Target::Member { root_id, path },
+            };
             if args.include_bounds {
                 steps.push(Step::Measure {
                     target: target.clone(),
@@ -254,8 +276,11 @@ impl Command for Children {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EdgeArgs {
-    /// Stable top-level object ID. Row numbers are local to this revision.
+    /// Stable top-level ID, optionally followed by a path to a leaf.
     id: String,
+    #[serde(default)]
+    #[schemars(length(max = 32))]
+    path: Vec<String>,
     #[serde(default)]
     offset: usize,
     #[serde(default = "formo_plugin_api::page_size")]
@@ -278,7 +303,14 @@ impl Command for Edges {
         Ok(Recipe {
             unit: Unit::Mm,
             steps: vec![Step::ListEdges {
-                target: Target::Id { id: args.id },
+                target: if args.path.is_empty() {
+                    Target::Id { id: args.id }
+                } else {
+                    Target::Member {
+                        root_id: args.id,
+                        path: args.path,
+                    }
+                },
                 offset: args.offset,
                 limit: args.limit,
             }],
@@ -433,7 +465,7 @@ mod tests {
 
     #[test]
     fn ordered_measurement_and_topology_share_each_id() {
-        let ids = (0..64).map(|i| format!("id{i}")).collect();
+        let ids = (0..64).map(|i| Address::Id(format!("id{i}"))).collect();
         let recipe = Solids::plan(Objects {
             ids,
             include_bounds: true,

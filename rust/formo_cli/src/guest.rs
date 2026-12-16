@@ -7,6 +7,9 @@ pub fn load(paths: &[PathBuf]) -> Result<Registry, &'static str> {
     Registry::load(paths).map_err(|error| match error.code.as_str() {
         "plugin_conflict" => "Duplicate plugin ID or fully qualified command name.",
         "limit" => "Plugin registry limit exceeded. See formo --help.",
+        "plugin_budget" => {
+            "WASM plugin exceeded the execution budget while describing its commands."
+        }
         _ => "Cannot load this WASM plugin.",
     })
 }

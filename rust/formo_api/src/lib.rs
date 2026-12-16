@@ -111,6 +111,13 @@ pub enum Target {
         #[serde(rename = "ref")]
         alias: String,
     },
+    /// Read-only address relative to an existing top-level group. Each ID
+    /// must identify one direct child of the preceding placement.
+    Member {
+        root_id: String,
+        #[schemars(length(min = 1, max = 32))]
+        path: Vec<String>,
+    },
 }
 
 pub fn render_size() -> usize {
@@ -854,10 +861,10 @@ pub struct ObjectFilter {
     /// Match the definition of this component, including its first placement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instances_of: Option<Target>,
-    /// Only groups with a supported world placement participate.
+    /// Only leaf groups with a supported world placement participate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<OriginFilter>,
-    /// Use the measured world bounds of the leaf mesh in the request unit.
+    /// Use measured world bounds of the mesh or entire assembly in the request unit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bounds: Option<Box<BoundsFilter>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1397,9 +1404,9 @@ impl Reply {
 }
 
 pub fn request_schema() -> serde_json::Value {
-    serde_json::to_value(schemars::schema_for!(Request)).expect("static request schema")
+    schemars::schema_for!(Request).to_value()
 }
 
 pub fn reply_schema() -> serde_json::Value {
-    serde_json::to_value(schemars::schema_for!(Reply)).expect("static reply schema")
+    schemars::schema_for!(Reply).to_value()
 }

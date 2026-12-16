@@ -116,8 +116,9 @@ pub trait Command {
             description: Self::DESCRIPTION.to_owned(),
             entries: Self::ENTRIES.to_vec(),
             permissions: Self::PERMISSIONS.to_vec(),
-            input_schema: serde_json::to_value(schemars::schema_for!(Self::Arguments))
-                .expect("static input schema"),
+            // The schema already owns its JSON value. Serializing it again
+            // spent guest fuel rebuilding the same maps and strings.
+            input_schema: schemars::schema_for!(Self::Arguments).to_value(),
         }
     }
 

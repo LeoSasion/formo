@@ -273,7 +273,21 @@ impl<H: Host> Batch<'_, H> {
         // send complete pages instead of a second call for each match.
         // Sparse projections and changed definitions still use by_id.
         let count = targets.requested_count();
-        let mut rows = self.selected(targets, count, |id, object| (id, object.cloned()))?;
+        let mut rows = match targets {
+            SelectionTargets::Items(items)
+                if items
+                    .iter()
+                    .any(|t| matches!(t, formo_api::Target::Member { .. })) =>
+            {
+                let mut rows = Vec::with_capacity(count);
+                for (index, target) in items.into_iter().enumerate() {
+                    let object = self.query_leaf(target).map_err(|bad| at(index, bad))?;
+                    rows.push((object.id.clone(), Some(object)));
+                }
+                rows
+            }
+            other => self.selected(other, count, |id, object| (id, object.cloned()))?,
+        };
         let mut seen = HashSet::with_capacity(rows.len());
         let mut parts = Vec::with_capacity(rows.len());
         for (index, (id, record)) in rows.iter_mut().enumerate() {

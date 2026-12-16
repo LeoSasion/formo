@@ -269,20 +269,21 @@ trait Host {
     fn journal_mut(&mut self) -> &mut Journal;
     fn object(&self, id: &str) -> Result<Option<Object>>;
     fn objects(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Object>)>;
+    type Group<'a>: hierarchy::Node
+    where
+        Self: 'a;
+    fn root_group(&self, id: &str) -> Result<Self::Group<'_>>;
+    fn check_member(&self, _group: &Self::Group<'_>) -> Result<()> {
+        Ok(())
+    }
+    fn member_source(&self, group: &Self::Group<'_>) -> Result<hierarchy::MemberSource>;
     fn assembly_measurement(
         &self,
-        root: &str,
+        root: Self::Group<'_>,
         pose: hierarchy::Pose,
+        depth: usize,
         budget: &std::cell::Cell<usize>,
     ) -> Result<Measurement>;
-    fn children(
-        &self,
-        root: &Object,
-        path: &[String],
-        offset: usize,
-        limit: usize,
-        budget: &mut usize,
-    ) -> Result<(usize, Vec<formo_api::Child>)>;
     /// A live host may reuse source fields during one plan, before commit.
     fn prepare_search(&mut self, _steps: &[Step]) {}
     /// Visit only metadata needed by the predicate. Resolve full records

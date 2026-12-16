@@ -142,7 +142,7 @@ impl MenuTurn {
 
 /// A handle into the open workbench. The planner reads only the path
 /// and requested records; no child mesh is converted or retained.
-struct LiveGroup<'py>(Bound<'py, PyAny>);
+pub(super) struct LiveGroup<'py>(Bound<'py, PyAny>);
 
 impl super::hierarchy::Node for LiveGroup<'_> {
     fn uid(&self) -> Result<std::borrow::Cow<'_, str>> {
@@ -619,7 +619,7 @@ fn live_patch<'py>(
     Ok(data.into_any())
 }
 
-impl Host for Live<'_> {
+impl<'py> Host for Live<'py> {
     fn context(&self) -> &Context {
         &self.ctx
     }
@@ -653,23 +653,64 @@ impl Host for Live<'_> {
         Ok((total, rows.into_iter().map(full_object).collect()))
     }
 
-    fn assembly_measurement(
-        &self,
-        root: &str,
-        pose: super::hierarchy::Pose,
-        budget: &std::cell::Cell<usize>,
-    ) -> Result<Measurement> {
+    type Group<'a>
+        = LiveGroup<'py>
+    where
+        Self: 'a;
+
+    fn root_group(&self, id: &str) -> Result<LiveGroup<'py>> {
         let group = self
             .scene
             .getattr("index")
-            .and_then(|index| index.get_item(root))
+            .and_then(|index| index.get_item(id))
             .map_err(|_| invalid_scene())?;
+        Ok(LiveGroup(group))
+    }
+
+    fn check_member(&self, group: &LiveGroup<'py>) -> Result<()> {
+        if self
+            .scene
+            .call_method1("assembly_mesh", (&group.0,))
+            .map_err(|_| invalid_scene())?
+            .is_none()
+        {
+            return super::fail(
+                "geometry",
+                "An ancestor or member has unsupported or managed geometry.",
+            );
+        }
+        Ok(())
+    }
+
+    fn member_source(&self, group: &LiveGroup<'py>) -> Result<super::hierarchy::MemberSource> {
+        let item: Option<(String, Option<String>)> =
+            read(self.scene.call_method1("member_source", (&group.0,)))?;
+        let Some((embedded, visible)) = item else {
+            return super::fail(
+                "definition_conflict",
+                "A child ID or geometry source is ambiguous.",
+            );
+        };
+        Ok(super::hierarchy::MemberSource {
+            embedded,
+            visible,
+            mesh: None,
+        })
+    }
+
+    fn assembly_measurement(
+        &self,
+        root: LiveGroup<'py>,
+        pose: super::hierarchy::Pose,
+        depth: usize,
+        budget: &std::cell::Cell<usize>,
+    ) -> Result<Measurement> {
         let member = self
             .scene
             .getattr("assembly_mesh")
             .map_err(|_| invalid_scene())?;
         let mut meshes = self.assembly_meshes.borrow_mut();
-        super::hierarchy::measure(LiveGroup(group), pose, budget, |child| {
+        super::hierarchy::measure(root, pose, depth, budget, |child| {
             // Check permissions and managed data on every use. Only the
             // local measurement is a property of the mesh itself.
             let mesh = member.call1((&child.0,)).map_err(|_| invalid_scene())?;
@@ -705,22 +746,6 @@ impl Host for Live<'_> {
             };
             Ok(cached.1.clone())
         })
-    }
-
-    fn children(
-        &self,
-        root: &Object,
-        path: &[String],
-        offset: usize,
-        limit: usize,
-        budget: &mut usize,
-    ) -> Result<(usize, Vec<formo_api::Child>)> {
-        let group = self
-            .scene
-            .getattr("index")
-            .and_then(|index| index.get_item(&root.id))
-            .map_err(|_| invalid_scene())?;
-        super::hierarchy::page(LiveGroup(group), root, path, offset, limit, budget)
     }
 
     fn prepare_search(&mut self, steps: &[formo_api::Step]) {

@@ -2,6 +2,7 @@
 mod assembly;
 mod definition;
 mod edits;
+mod member;
 mod summary;
 
 use super::geometry::{placed, point, Orientation, Point};
@@ -116,6 +117,7 @@ pub(super) struct Batch<'a, H> {
     scale: f64,
     dry_run: bool,
     aliases: HashMap<String, String>,
+    member_meshes: HashMap<String, Mesh>,
     nested_created: usize,
     nested_sources: std::collections::HashSet<String>,
     patch: Patch,
@@ -188,6 +190,7 @@ impl<'a, H: Host> Batch<'a, H> {
             scale,
             dry_run,
             aliases: HashMap::new(),
+            member_meshes: HashMap::new(),
             nested_created: 0,
             nested_sources: Default::default(),
             patch: Patch::default(),
@@ -215,6 +218,10 @@ impl<'a, H: Host> Batch<'a, H> {
 
     fn id(&self, target: Target) -> Result<String> {
         match target {
+            Target::Member { .. } => fail(
+                "read_only",
+                "A child path can only be used for geometry queries and inspection.",
+            ),
             Target::Id { id } if valid_id(&id) => Ok(id),
             Target::Id { .. } => fail("id", "Use an object ID from the current document."),
             Target::Ref { alias } => self.aliases.get(&alias).cloned().ok_or_else(|| {
@@ -943,6 +950,7 @@ impl<'a, H: Host> Batch<'a, H> {
         self.creation(id)
             .and_then(|c| c.mesh.as_ref())
             .or_else(|| self.patch.geometry.get(id).map(|change| &change.after))
+            .or_else(|| self.member_meshes.get(id))
     }
 
     fn local(&self, owner: &str) -> Result<Measurement> {
@@ -982,13 +990,16 @@ impl<'a, H: Host> Batch<'a, H> {
                 orientation: row.orientation,
             };
             if let Some(c) = self.creation(row.id) {
-                return super::hierarchy::measure(c, pose, &self.tree_budget, |node| {
+                return super::hierarchy::measure(c, pose, 0, &self.tree_budget, |node| {
                     node.source_id().map(|id| self.local(id)).transpose()
                 });
             }
-            return self
-                .host
-                .assembly_measurement(row.id, pose, &self.tree_budget);
+            return self.host.assembly_measurement(
+                self.host.root_group(row.id)?,
+                pose,
+                0,
+                &self.tree_budget,
+            );
         }
         let local = self.local(row.prototype_id.unwrap_or(row.id))?;
         placed(local, row.origin.unwrap_or_default(), row.orientation)
@@ -1038,7 +1049,7 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     fn locate(&mut self, target: Target) -> Result<super::analysis::Located> {
-        let object = self.read(target)?;
+        let object = self.query_leaf(target)?;
         self.locate_object(object)
     }
 
@@ -1394,9 +1405,15 @@ impl<'a, H: Host> Batch<'a, H> {
                     .journal()
                     .since(since, self.host.context().revision(), limit)
             }
+            Step::Get {
+                target: Target::Member { root_id, path },
+            } => self.member_info(root_id, path),
             Step::Get { target } => Ok(Outcome::Object {
                 object: self.read(target)?,
             }),
+            Step::Measure {
+                target: Target::Member { root_id, path },
+            } => self.measure_member(root_id, path),
             Step::Measure { target } => {
                 let object = self.read(target)?;
                 let geometry = self.measure(&object)?;
@@ -1426,8 +1443,14 @@ impl<'a, H: Host> Batch<'a, H> {
                     self.scan_budget = budget;
                     result
                 } else {
-                    self.host
-                        .children(&root, &path, offset, limit, &mut self.scan_budget)?
+                    super::hierarchy::page(
+                        self.host.root_group(&root.id)?,
+                        &root,
+                        &path,
+                        offset,
+                        limit,
+                        &mut self.scan_budget,
+                    )?
                 };
                 Ok(Outcome::Children {
                     parent_id: path.last().unwrap_or(&root.id).clone(),
@@ -1443,7 +1466,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 limit,
             } => {
                 self.page(offset, limit)?;
-                let object = self.read(target)?;
+                let object = self.query_leaf(target)?;
                 let (total, items) = self.edge_page(&object, offset, limit)?;
                 Ok(Outcome::Edges {
                     id: object.id,

@@ -536,6 +536,7 @@ class _LiveScene:
         self._definitions = {}
         self._mixed_sources = set()
         self._verified_members = set()
+        self._member_groups, self._member_meshes = {}, {}
         self._edge_indices = {}
         self.rims = {}
         self.prism_plans = {}
@@ -802,8 +803,22 @@ class _LiveScene:
             self.rims[uid] = curves[:2]
         return pos, edges, corners, sizes, counts, soft, curves, cylinder
 
+    def member_source(self, group):
+        """Register a read handle for this request only, outside the edit index."""
+        if group.uid in self.index or self._member_groups.setdefault(group.uid, group) is not group:
+            return None
+        if not self._shareable(group):
+            return group.uid, None
+        owner = self._member_meshes.setdefault(group.mesh, group)
+        if owner.ext != group.ext:
+            return None
+        return owner.uid, self._prototype_id(group)
+
+    def _query_group(self, uid):
+        return self.index.get(uid) or self._member_groups[uid]
+
     def local_measurement(self, uid):
-        group = self.index[uid]
+        group = self._query_group(uid)
         if (group.children or group.images or group.billboard
                 or (group.xform is not None and _placement(group) is None)):
             return None
@@ -833,7 +848,7 @@ class _LiveScene:
         """Borrow the requested directed edge rows. Rust applies the staged transform."""
         from core.mesh import DeferredMesh
 
-        group = self.index[uid]
+        group = self._query_group(uid)
         if _managed(group) or (group.xform is not None and _placement(group) is None):
             return None
         mesh = group.mesh
@@ -864,7 +879,7 @@ class _LiveScene:
         import numpy as np
         from core.mesh import DeferredMesh
 
-        group = self.index[uid]
+        group = self._query_group(uid)
         if _managed(group) or (group.xform is not None and _placement(group) is None):
             return "placement"
         mesh = group.mesh
