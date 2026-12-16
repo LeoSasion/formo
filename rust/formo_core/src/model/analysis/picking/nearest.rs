@@ -8,10 +8,30 @@ use super::{fail, indexed, tables, Aabb, Failure, Located, Result, Triangle, Vec
 use formo_api::{NearestSurface, SurfaceHit};
 use std::collections::HashSet;
 
+/// Evaluate a shared edge the same way from either incident face. Ericson's
+/// region tests can describe it as AB, AC or BC with reversed winding.
+#[inline]
+fn edge_projection(p: Vec3, u: Vec3, v: Vec3) -> Vec3 {
+    let (a, b) = if u.to_array() < v.to_array() {
+        (u, v)
+    } else {
+        (v, u)
+    };
+    let edge = b - a;
+    let t = (p - a).dot(edge) / edge.len_sq();
+    if t <= 0. {
+        a
+    } else if t >= 1. {
+        b
+    } else {
+        a + edge * t
+    }
+}
+
 /// Closest point on triangle `(a, b, c)` to point `p` (Ericson, Real-Time Collision Detection).
 #[inline]
-fn closest_point(p: Vec3, tri: &Triangle) -> Vec3 {
-    let (a, ab, ac) = (tri.a, tri.ab, tri.ac);
+fn closest_point(p: Vec3, tri: &Triangle, anchor: Vec3) -> Vec3 {
+    let (a, ab, ac) = (tri.a - anchor, tri.ab, tri.ac);
     let (b, c) = (a + ab, a + ac);
     let ap = p - a;
     let d1 = ab.dot(ap);
@@ -27,8 +47,7 @@ fn closest_point(p: Vec3, tri: &Triangle) -> Vec3 {
     }
     let vc = d1 * d4 - d3 * d2;
     if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
-        let v = d1 / (d1 - d3);
-        return a + ab * v;
+        return edge_projection(p, a, b);
     }
     let cp = p - c;
     let d5 = ab.dot(cp);
@@ -38,13 +57,11 @@ fn closest_point(p: Vec3, tri: &Triangle) -> Vec3 {
     }
     let vb = d5 * d2 - d1 * d6;
     if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
-        let w = d2 / (d2 - d6);
-        return a + ac * w;
+        return edge_projection(p, a, c);
     }
     let va = d3 * d6 - d5 * d4;
     if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
-        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-        return b + (c - b) * w;
+        return edge_projection(p, b, c);
     }
     // Project interior points directly to avoid reconstructing a point
     // via two rounded weights, especially at a zero-distance threshold.
@@ -81,11 +98,17 @@ pub(in crate::model) fn nearest(
         let mut answer = None;
         ties.clear();
         for (target, (part, &(index, tree))) in parts.iter().zip(&tables).enumerate() {
-            let p = point - part.offset;
+            // The live projection is rebased on its first vertex, while a
+            // staged or native mesh retains local coordinates. Use one common
+            // frame for the exact predicate so changing hosts cannot swap
+            // adjacent faces because of a differently rounded subtraction.
+            let anchor = part.data.mesh.verts.first().copied().unwrap_or(Vec3::ZERO);
+            let origin = part.offset + anchor;
+            let p = point - origin;
             let mut invalid = false;
             let mut check = |piece: usize, bound: &mut f64| {
                 let tri = &index.pieces[piece];
-                let q = closest_point(p, tri);
+                let q = closest_point(p, tri, anchor);
                 let d2 = (p - q).len_sq();
                 if !d2.is_finite() {
                     invalid = true;
@@ -101,21 +124,36 @@ pub(in crate::model) fn nearest(
                 *bound = d2;
                 ties.insert((target, tri.face));
                 if answer.is_none_or(|(a, b, _)| (target, piece) < (a, b)) {
-                    answer = Some((target, piece, q + part.offset));
+                    answer = Some((target, piece, q + origin));
                 }
             };
             if let Some(tree) = tree {
                 // Keep equality in the broad phase so shared edges count all
                 // touching original faces regardless of tree traversal order.
-                tree.traverse_closest(&Aabb { min: p, max: p }, &mut best, true, |leaf, bound| {
-                    for &block in leaf {
-                        let start = block as usize * BLOCK;
-                        for piece in start..(start + BLOCK).min(index.pieces.len()) {
-                            check(piece, bound);
+                // Tree bounds live in the original projection frame. Expand
+                // only the broad phase for the change of floating origin.
+                let local = point - part.offset;
+                let pad = (point.len() + part.offset.len() + anchor.len() + index.extent)
+                    * 16.
+                    * f64::EPSILON;
+                let e = Vec3::new(pad, pad, pad);
+                tree.traverse_closest(
+                    &Aabb {
+                        min: local - e,
+                        max: local + e,
+                    },
+                    &mut best,
+                    true,
+                    |leaf, bound| {
+                        for &block in leaf {
+                            let start = block as usize * BLOCK;
+                            for piece in start..(start + BLOCK).min(index.pieces.len()) {
+                                check(piece, bound);
+                            }
                         }
-                    }
-                    false
-                });
+                        false
+                    },
+                );
             } else {
                 for i in 0..index.pieces.len() {
                     check(i, &mut best);

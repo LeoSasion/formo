@@ -17,8 +17,9 @@ and one transaction history per session.
    transaction path. CLI and MCP clients can query the same pages. Extend
    notifications to view, input and document lifetime changes separately.
 2. **[Geometry and spatial queries](docs/formo-api.md#空间查询的身份与边界).** Reuse the kernel's shared definitions,
-   ray tests, snapping, sections and indexes. Extend batch queries to multiple
-   hits, nearest surfaces, intersections, adjacency and containment. Check
+   snapping, sections and indexes. [Ordered hits and nearest surfaces](docs/formo-api.md#多命中射线与最近表面)
+   now return occurrence paths and optional mesh handles. Add intersections,
+   adjacency and containment. Check
    precision and invalidation across edits, rollbacks and history replay.
 
 ### P0 foundations

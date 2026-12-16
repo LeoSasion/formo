@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Scoped face hits in original geometry through both hosts and the public Rust plugin."""
+import json
 import math
 import random
 
@@ -9,7 +10,7 @@ from formats import igz
 from scripts.formo_workbench import Document
 from tests.test_formo_model_api import apply, document, execute_cli, recipe  # noqa: F401
 from tests.test_formo_model_edges import CYLINDER
-from tests.test_formo_model_linework import as_json
+from tests.test_formo_model_linework import EXAMPLES, as_json
 from tests.test_formo_model_members import FILE, PAIR, tower  # noqa: F401
 from tests.test_formo_model_rays import BOX, P, STEPS, cast, ray
 from tests.test_formo_model_topology import meshes
@@ -277,3 +278,119 @@ def test_bvh_and_linear_paths_agree_at_cap_seams_after_mirroring(document):
     assert small[0]["items"][0]["hit"]["distance_m"] == pytest.approx(.2)
     assert small[0]["items"][2]["hit"]["distance_m"] == pytest.approx(.5)
     assert small[1]["items"][2]["total"] == 2
+
+
+def test_live_projections_recheck_unchanged_revision_after_in_place_edits(document):
+    from core import lazy_mesh
+
+    made = apply(document, [CYLINDER])
+    uid, = made["events"][0]["changes"]["created"]
+    target = [{"id": uid}]
+    probes = [nearest(target, *([[50, 20, 4000]]*40)), trace(target, ray(50, 20, 4000))]
+    original = check(document, *probes)
+    assert original[0]["items"][0]["hit"]["distance_m"] == pytest.approx(1.5)
+    group, = document.scene.groups
+    plan = lazy_mesh.plan_of(group.mesh)
+    assert plan is not None
+    # The host's deferred buffers can change without a new Recipe revision.
+    # Reuse must check positions, ring layout, indices and the analytic source.
+    rev = document.revision
+    old = plan.pos.copy()
+    plan.pos[plan.pos[:, 2] > 0, 2] = 3.5
+    shifted = check(document, *probes)
+    assert shifted[0]["items"][0]["hit"]["distance_m"] == pytest.approx(.5)
+    assert shifted[1]["items"][0]["hits"][0]["distance_m"] == pytest.approx(.5)
+    assert shifted[1]["items"][0]["hits"][1]["distance_m"] == pytest.approx(4.)
+    plan.pos[:] = old
+    assert check(document, *probes) == original
+    for array, bad in [(plan.corners, plan.corners[1]), (plan.ring_sizes, 0), (plan.ring_counts, -1)]:
+        backup = array[0]
+        array[0] = bad
+        refused = apply(document, probes, action="query")
+        assert refused["error"]["code"] == "geometry"
+        assert not refused["events"] and not refused["results"]
+        array[0] = backup
+        assert check(document, *probes) == original
+    export = {"op": "export_step", "target": target[0], "representation": "analytic_cylinder"}
+    assert check(document, export)
+    group.ext["formo.cylinder.v1"]["radius"] += .01
+    assert apply(document, [export], action="query")["error"]["code"] == "surface_source"
+    assert document.revision == rev and lazy_mesh.plan_of(group.mesh) is plan
+
+
+@pytest.mark.parametrize("bound", [False, True])
+def test_dense_history_is_local_to_one_definition_and_its_current_placements(request, bound):
+    flags, env = bound_flags(request, bound)
+    with connect(*flags, env=env) as call:
+        head = call(body=recipe("query"))["revision"]
+
+        def edit(*steps, action="apply"):
+            nonlocal head
+            reply = call(body=recipe(action, list(steps), head))
+            assert reply["ok"] and len(reply["events"]) == 1, reply.get("error")
+            head = reply["revision"]
+            return reply
+
+        made = edit(dict(CYLINDER, **{"as": "p"}), {"op": "make_component", "target": P},
+                    {"op": "instance", "target": P, "origin": [2500, 0, 0]},
+                    dict(CYLINDER, origin=[5000, 0, 0]))
+        ids = made["events"][0]["changes"]["created"]
+        targets = [{"id": i} for i in ids]
+        points = [[x+30, 70, 5000] for x in [0, 2500, 5000]]
+        probes = [nearest(targets, *(points*16)), trace(targets, *(ray(*p) for p in points))]
+
+        def verify(heights):
+            reply = call(body=recipe("query", probes, head))
+            assert reply["ok"] and reply["revision"] == head and not reply["events"]
+            close, line = reply["results"]
+            assert close["targets"] == line["targets"]
+            for i, z in enumerate(heights):
+                hit = close["items"][i]["hit"]
+                # The neighboring cylinder can get closer than the face
+                # directly below a probe after raising one definition.
+                choices = [(math.hypot(max(0., math.hypot(points[i][0]/1000-j*2.5, .07)-.8), 5.-h), j)
+                           for j, h in enumerate(heights)]
+                distance, expected = min(choices)
+                assert hit["target"] == expected
+                # Sagitta of the 768-sided inscribed section is below 7 µm.
+                assert hit["distance_m"] == pytest.approx(distance, abs=7e-6)
+                first = line["items"][i]["hits"][0]
+                assert first["target"] == i and first["distance_m"] == pytest.approx(5.-z)
+            return reply["results"]
+
+        before = verify([2.5]*3)
+        change = {"op": "set_component_height", "target": targets[1], "height": 3200, "expected": 2}
+        move = {"op": "translate", "target": targets[1], "delta": [0, 0, 100]}
+        bad = call(body=recipe("apply", [change, *probes, {"op": "get", "target": {"id": "missing"}}], head))
+        assert not bad["ok"] and not bad["events"] and not bad["results"]
+        assert verify([2.5]*3) == before
+        committed = edit(change, move, *probes)
+        after = verify([3.2, 3.3, 2.5])
+        assert after == committed["results"][2:]
+        assert after[0]["items"][2]["ties"] == 2
+        assert after[0]["items"][2]["hit"]["face"] == 1
+        edit(action="undo")
+        assert verify([2.5]*3) == before
+        edit(action="redo")
+        assert verify([3.2, 3.3, 2.5]) == after
+        detached = edit({"op": "make_unique", "target": targets[1]},
+                        dict(change, height=3900, expected=1), *probes)
+        separated = verify([3.2, 4., 2.5])
+        assert separated == detached["results"][2:]
+        assert len({entry["owner"] for entry in separated[0]["targets"]}) == 3
+        edit(action="undo")
+        assert verify([3.2, 3.3, 2.5]) == after
+
+
+def test_example_counts_the_faces_under_an_atrium_without_creating_geometry(document):
+    steps = json.loads((EXAMPLES / "surface-probes.json").read_bytes())["steps"]
+    preview = apply(document, steps, action="preview", access=False)
+    assert preview["ok"] and not preview["events"] and not document.scene.groups
+    trace_row, closest = as_json(preview["results"][-2:])
+    assert trace_row["targets"] == closest["targets"]
+    assert [item["total"] for item in trace_row["items"]] == [3, 1]
+    assert [len(item["hits"]) for item in trace_row["items"]] == [2, 1]
+    middle, slab, far = closest["items"]
+    assert middle["ties"] == 4 and middle["hit"]["distance_m"] == 1.
+    assert slab["ties"] == 1 and slab["hit"]["distance_m"] == .25
+    assert far is None

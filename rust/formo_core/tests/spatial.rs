@@ -151,3 +151,117 @@ fn staged_geometry_references_and_failure_restore_the_same_answers() {
         after.results
     );
 }
+
+#[test]
+#[ignore = "isolated release bench with FORMO_SPATIAL_LOG"]
+fn surface_latency() {
+    use std::io::Write;
+    use std::time::Instant;
+    assert!(!std::hint::black_box(cfg!(debug_assertions)));
+    let mut log =
+        std::fs::File::create_new(std::env::var_os("FORMO_SPATIAL_LOG").unwrap()).unwrap();
+    for (label, n, first) in [
+        ("first", 16, true),
+        ("nearest", 16, false),
+        ("one", 1, false),
+        ("nearest64", 64, false),
+        ("after64", 16, false),
+    ] {
+        let mut doc = Document::default();
+        let mut baseline = None;
+        let mut make = |doc: &mut Document, probes: usize| {
+            if first {
+                *doc = Document::default();
+                baseline = None;
+            }
+            let targets = baseline.get_or_insert_with(|| {
+                let added = ok(
+                    doc,
+                    "apply",
+                    json!([
+                        {"op":"cylinder","as":"body","radius":1000,"height":2000,"segments":768},
+                        {"op":"make_component","target":{"ref":"body"}},
+                        {"op":"instance","target":{"ref":"body"},"origin":[3000,0,0]}
+                    ]),
+                );
+                let ids = &added["events"][0]["changes"]["created"];
+                json!([{"id":ids[0]},{"id":ids[1]}])
+            });
+            let points: Vec<_> = (0..probes)
+                .map(|i| {
+                    let x = i % 2 * 3000;
+                    let y = 41 + i * 13 % 450;
+                    if i % 4 < 2 {
+                        [x + 145, y, 8000]
+                    } else {
+                        [x + 1400, y, 1000]
+                    }
+                })
+                .collect();
+            serde_json::from_value(
+                json!({"version":1,"unit":"mm","action":"query","base":doc.status().revision,
+                "steps":[{"op":"nearest_surfaces","targets":targets,"points":points}]}),
+            )
+            .unwrap()
+        };
+        if label == "after64" {
+            let warm = make(&mut doc, 64);
+            assert!(doc.execute(Access::OWNER, warm).ok);
+        }
+        let mut expected = None;
+        let mut samples = vec![];
+        for run in 0..10 {
+            let request = make(&mut doc, n);
+            let at = Instant::now();
+            let reply = doc.execute(Access::OWNER, std::hint::black_box(request));
+            let ns = at.elapsed().as_nanos();
+            assert!(reply.ok && reply.events.is_empty(), "{:?}", reply.error);
+            let Outcome::NearestSurfaces { targets, items } = &reply.results[0] else {
+                panic!()
+            };
+            assert_eq!(targets.len(), 2);
+            assert_eq!(items.len(), n);
+            for (i, item) in items.iter().enumerate() {
+                let hit = &item.as_ref().unwrap().hit;
+                assert_eq!(hit.target, i % 2);
+                if i % 4 < 2 {
+                    assert!((hit.distance_m - 6.).abs() < 1e-12);
+                } else {
+                    assert!((0.399..0.5).contains(&hit.distance_m));
+                }
+            }
+            if run == 0 {
+                expected = Some(items.clone());
+            } else {
+                samples.push(json!({"ns":ns,"stable":Some(items)==expected.as_ref()}));
+            }
+        }
+        writeln!(log,"{}",json!({"case":format!("typed.direct.{label}"),"calls":1,"values":{"count":n,"items":expected},"samples":samples})).unwrap();
+    }
+}
+
+#[test]
+fn nearest_presentations_of_a_shared_rim_agree_with_and_without_bvh() {
+    let mut doc = Document::default();
+    let point = json!([5030, 70, 5000]);
+    let make = |targets: Value, n| json!({"op":"nearest_surfaces","targets":targets,"points":vec![point.clone();n]});
+    let staged = make(json!([{"ref":"column"}]), 1);
+    let result = ok(
+        &mut doc,
+        "apply",
+        json!([
+        {"op":"cylinder","as":"column","radius":800,"height":3200,"segments":768,
+            "origin":[2500,0,100]},staged]),
+    );
+    let target = json!([{"id":result["events"][0]["changes"]["created"][0]}]);
+    let expected = &result["results"][1]["items"][0];
+    assert_eq!(expected["ties"], 2);
+    assert_eq!(expected["hit"]["face"], 1);
+    assert_eq!(expected["hit"]["normal"], json!([0., 0., 1.]));
+    for n in [1, 96, 1] {
+        let results = ok(&mut doc, "query", json!([make(target.clone(), n)]));
+        let items = results["results"][0]["items"].as_array().unwrap();
+        assert_eq!(items.len(), n);
+        assert!(items.iter().all(|row| row == expected));
+    }
+}
