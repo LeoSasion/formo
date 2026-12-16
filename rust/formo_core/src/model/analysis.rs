@@ -408,10 +408,31 @@ pub(super) fn check_clearances(
             failure
         })?;
     }
+    // Bound the same faceted surfaces and use the same relative translation
+    // as gap_to. Sculta treats distances below 1e-12 times the larger
+    // diagonal as contact. Allow that and roundoff when pruning, even for
+    // max_gap=0. The final comparison always uses the measured gap.
+    let bounds: Vec<_> = parts
+        .iter()
+        .map(|part| {
+            let bounds = part.data.mesh.aabb();
+            let scale = bounds.min.len().max(bounds.max.len()).max(1e-12);
+            (bounds, 4e-12 * scale)
+        })
+        .collect();
     let mut total = 0;
     let mut items = Vec::new();
     for (i, left) in parts.iter().enumerate() {
-        for right in &parts[i + 1..] {
+        let (a, pad) = bounds[i];
+        for (right, &(b, other_pad)) in parts[i + 1..].iter().zip(&bounds[i + 1..]) {
+            let delta = right.offset - left.offset;
+            let relative = sculta_core::math::Aabb {
+                min: b.min + delta,
+                max: b.max + delta,
+            };
+            if !a.overlaps(&relative, max_gap_m + pad.max(other_pad)) {
+                continue;
+            }
             let (gap_m, contact, flush_tolerance_m) = left.gap_to(right)?;
             if gap_m > max_gap_m {
                 continue;

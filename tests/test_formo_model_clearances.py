@@ -148,3 +148,31 @@ def test_discovery_shows_pair_range_for_model_and_plugin():
         assert explicit["minItems"] == count["minimum"] == 2
         assert explicit["maxItems"] == count["maximum"] == 64
         assert args["max_gap"]["minimum"] == 0 and args["limit"]["maximum"] == 100
+
+
+@pytest.mark.parametrize("threshold", [0, 120, 125, 4000])
+def test_exact_pairs_near_contact_inside_a_hole_and_after_mirroring(document, threshold):
+    # Contacts around zero exercise Sculta's scale-dependent comparison.
+    setup = [box("a", [-1000, 0, 0]), box("b", [1e-10, 0, 0]), box("c", [1e-6, 0, 0]),
+             {"op": "polygon", "as": "plate", "origin": [5000, 0, 0],
+              "vertices": [[0, 0], [3000, 0], [3000, 3000], [0, 3000]],
+              "holes": [[[1000, 1000], [1000, 2000], [2000, 2000], [2000, 1000]]]},
+             {"op": "extrude", "target": ref("plate"), "height": 500},
+             {"op": "cylinder", "as": "post", "origin": [6500, 1500, 0],
+              "radius": 375, "height": 1000, "segments": 48},
+             {"op": "make_component", "target": ref("post")},
+             {"op": "instance", "target": ref("post"), "as": "other", "origin": [8500, 1500, 0]},
+             {"op": "mirror", "target": ref("other"), "axis": "x"}]
+    targets = [ref(name) for name in ("plate", "post", "a", "b", "c", "other")]
+    pairs = [{"op": "clearance", "a": a, "b": b} for a, b in combinations(targets, 2)]
+    result = apply(document, setup + pairs + [scan(targets, threshold)], action="preview", access=False)
+    assert result["ok"], result.get("error")
+    items = [comparable(r) for r in result["results"][len(setup):-1]]
+    row = result["results"][-1]
+    assert row["pairs"] == len(items) == 15
+    assert items[0]["gap_m"] == pytest.approx(.125)
+    by_pair = {(x["a"], x["b"]): x for x in items}
+    assert by_pair["preview:0", "preview:1"]["gap_m"] == 0
+    assert by_pair["preview:0", "preview:2"]["gap_m"] > 0
+    assert row["items"] == [r for r in items if r["gap_m"] <= threshold / 1000]
+    assert not result["events"] and not document.scene.groups
