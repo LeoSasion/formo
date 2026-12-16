@@ -73,10 +73,10 @@ def produce(tag, folder, paints=0):
         doc.close()
 
 
-def prepare(folder, example, old, cases=CASES, palette=False):
+def prepare(folder, example, old, cases=CASES, palette=False, generate=produce):
     folder.mkdir(exist_ok=True, parents=True)
     for tag in cases:
-        data = produce(tag, folder, cases[tag] if palette else 0)
+        data = generate(tag, folder, cases[tag] if palette else 0)
         if palette:
             scene = json.loads(data)["scene"]
             paints = scene["materials"]
@@ -109,7 +109,7 @@ def prepare(folder, example, old, cases=CASES, palette=False):
         print(json.dumps(result), flush=True)
 
 
-def measure(folder, cli, example, cases=CASES, palette=False):
+def measure(folder, cli, example, cases=CASES, include_save=False):
     for tag in cases:
         path, reference = folder / (tag + ".fm"), folder / (tag + ".checked.fm")
         data, checked = path.read_bytes(), reference.read_bytes()
@@ -119,11 +119,11 @@ def measure(folder, cli, example, cases=CASES, palette=False):
         expected = dict(objects=len(scene["groups"]), materials=len(scene.get("materials", [])),
                         first=scene["groups"][0]["uid"])
         stamps = dict(file_sha256=sha256(data).hexdigest(), reference_sha256=sha256(checked).hexdigest())
-        extra = ["--save"] if palette else []
+        extra = ["--save"] if include_save else []
         out = subprocess.run([example, path, "--reference", reference, *extra], capture_output=True,
                              timeout=180, check=True)
         timings = list(map(json.loads, out.stdout.splitlines()))
-        assert len(timings) == (3 if palette else 2)
+        assert len(timings) == (3 if include_save else 2)
         for row in timings:
             values = row["values"]
             assert values["exact_reference"] and values["bytes"] == len(data)

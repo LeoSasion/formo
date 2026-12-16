@@ -2730,6 +2730,46 @@ mirror-1/whole		bound.all	1	9	7	30591200	122945536	126382080	-
 mirror-1/whole		bound.plugin-all	1	9	5	32247100	122945536	126382080	-
 mirror-1/whole		bound.mixed	1	9	9	11677900	122945536	126382080	-
 mirror-1/whole		bound.abort	1	9	7	7906900	122945536	126382080	-
+mixed-files-1/direct		small.save	1	9	7	5600	5197824	5201920	-
+mixed-files-1/direct		small.open	1	9	9	63300	5406720	5410816	-
+mixed-files-1/direct		small.file_query	1	9	5	92400	5672960	5677056	-
+mixed-files-1/direct		small.cli	1	9	5	6393100	100798464	100896768	-
+mixed-files-1/direct		small.live	1	9	9	959200	101851136	101855232	-
+mixed-files-1/direct		nested.save	1	9	9	1431600	12328960	15269888	-
+mixed-files-1/direct		nested.open	1	9	6	16056000	10604544	16031744	-
+mixed-files-1/direct		nested.file_query	1	9	9	17205500	10858496	20025344	-
+mixed-files-1/direct		nested.cli	1	9	9	24512100	115318784	118992896	-
+mixed-files-1/direct		nested.live	1	9	9	35070000	122630144	132530176	-
+mixed-files-1/direct		visible.save	1	9	9	1432000	12300288	15265792	-
+mixed-files-1/direct		visible.open	1	9	9	15755900	10657792	16052224	-
+mixed-files-1/direct		visible.file_query	1	9	2	16941600	10862592	19976192	-
+mixed-files-1/direct		visible.cli	1	9	7	24768100	118423552	132530176	-
+mixed-files-1/direct		visible.live	1	9	3	35387300	123207680	134139904	-
+mixed-files-1/direct		many.save	1	9	1	3021100	16691200	21422080	-
+mixed-files-1/direct		many.open	1	9	7	27713200	14745600	22282240	-
+mixed-files-1/direct		many.file_query	1	9	9	30292800	15167488	29339648	-
+mixed-files-1/direct		many.cli	1	9	5	37504300	138907648	152432640	-
+mixed-files-1/direct		many.live	1	9	4	50837700	141860864	155570176	-
+mixed-files-1/links		small.save	1	9	3	5300	4952064	4956160	-
+mixed-files-1/links		small.open	1	9	9	64100	5144576	5148672	-
+mixed-files-1/links		small.file_query	1	9	9	93800	5390336	5394432	-
+mixed-files-1/links		small.cli	1	9	9	6723100	100335616	100552704	-
+mixed-files-1/links		small.live	1	9	6	1085400	101351424	101355520	-
+mixed-files-1/links		nested.save	1	9	8	1444800	12328960	15241216	-
+mixed-files-1/links		nested.open	1	9	9	16314600	10641408	16023552	-
+mixed-files-1/links		nested.file_query	1	9	7	17701400	10829824	19935232	-
+mixed-files-1/links		nested.cli	1	9	1	26030100	115322880	118976512	-
+mixed-files-1/links		nested.live	1	9	9	41772400	123387904	133275648	-
+mixed-files-1/links		visible.save	1	9	9	1597600	12140544	15249408	-
+mixed-files-1/links		visible.open	1	9	6	16308900	10641408	16015360	-
+mixed-files-1/links		visible.file_query	1	9	4	17865700	10870784	20004864	-
+mixed-files-1/links		visible.cli	1	9	8	26334700	119271424	133275648	-
+mixed-files-1/links		visible.live	1	9	5	42974500	124067840	135008256	-
+mixed-files-1/links		many.save	1	9	9	3106700	16678912	21405696	-
+mixed-files-1/links		many.open	1	9	6	29167000	14802944	22396928	-
+mixed-files-1/links		many.file_query	1	9	6	31163100	15073280	29298688	-
+mixed-files-1/links		many.cli	1	9	8	40622900	140509184	151556096	-
+mixed-files-1/links		many.live	1	9	3	62253500	142995456	156475392	-
 move-menu-1/prior	prior	mixed.move	1	9	4	10217300	118628352	119283712	-
 move-menu-1/prior	prior	array.move	1	9	6	9563100	120152064	120156160	-
 move-menu-1/prior	prior	small.move	1	9	2	175100	115957760	120156160	-

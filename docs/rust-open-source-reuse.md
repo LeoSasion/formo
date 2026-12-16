@@ -53,6 +53,8 @@
 
 [嵌套摆放](formo-api.md#读取嵌套组和世界坐标)复用 [组的父子关系与坐标合成约定](../core/group.py)、`jsondoc::mesh_blocks` 的原型读取和 [formo_core 的朝向及位置运算](../rust/formo_core/src/model/geometry.rs)。[层级查询](../rust/formo_core/src/model/hierarchy.rs)从原生文档或当前工作台文档沿路径借用已有记录，坐标逐级按工作台精度处理。Sculta 的共享原型和事务检查点作为设计参照。FORMO 的空容器、独立子件 ID 和现有文件引用由原文档管理，不再建第二份场景。见[五入口测试](../benchmarks/results/reuse/README.md#按层读取嵌套摆放)。
 
+[跨层共享定义](formo-api.md#顶层和嵌套组件共用定义)继续使用 [formo_core 的原型与分离历史](../rust/formo_core/src/model/document.rs)和 [FM 读写](../rust/formo_core/src/model/fm_input.rs)。文件的首个网格持有者和第一个可操作的顶层实例可以不同。两者复用同一份不可变几何，分离时记录顶层引用的转交。按文件遍历顺序只写一份原型，不能仅凭外形相同归并。参见[真实工作台文件与校验](../benchmarks/results/reuse/README.md#跨层共享组件的文件读写)。
+
 ## 共同的验收边界
 
 - 自由几何允许孤边、开口、非流形及用户分割线。封闭实体另查方向、孔洞、体积、薄体、大坐标和共面。BIM 构件另查宿主、楼层、分类和交付数据。

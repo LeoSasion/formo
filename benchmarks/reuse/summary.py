@@ -506,6 +506,46 @@ def palette(folder, dest):
     print("Checked palette changes, unchanged references, late failure and WASM parity")
 
 
+def file_stages(data, tag, proof, objects, materials, first):
+    values, ns = {}, []
+    for stage in ("save", "open", "file_query", "cli", "live"):
+        series = data[tag + "." + stage]
+        assert series["file_sha256"] == proof["sha256"] and series["reference_sha256"] == proof["encoded"]
+        t, _, eligible = fastest(series)
+        assert eligible == 9 and series["calls"] == 1
+        values[stage] = series["values"]
+        ns.append(t)
+    assert values["open"] == values["save"]
+    assert values["save"]["bytes"] == proof["bytes"] and values["save"]["exact_reference"]
+    assert values["cli"] == values["live"] == dict(objects=objects, materials=materials, first=first)
+    assert values["file_query"] == {**values["save"], "objects": objects, "materials": materials}
+    return values["save"]["encoded"], ns
+
+
+MIXED_FILES_VERSIONS = ("links", "direct")
+
+
+def mixed_files(folder, dest):
+    path = folder / "mixed-files-1"
+    if not path.is_dir():
+        return
+    fixtures = {row["fixture"]: row for row in jsonl(path / "fixtures.jsonl")}
+    counts = {"small": 3, "nested": 3, "visible": 3, "many": 501}
+    assert counts.keys() == fixtures.keys()
+    rows = []
+    for label in MIXED_FILES_VERSIONS:
+        data = read(path / (label + ".jsonl"))
+        assert len(data) == len(fixtures) * 5
+        for tag, proof in fixtures.items():
+            assert proof["verified"] and proof["previous"] == "unsupported_document" and proof["exit"]
+            first = "0100000000000001" if tag == "nested" else "0400000000000001"
+            size, ns = file_stages(data, tag, proof, counts[tag], 1, first)
+            rows.append([label, tag, proof["bytes"], size, counts[tag], *ns])
+    tsv(dest / "mixed-files.tsv", "version file bytes checked_bytes roots save_ns open_ns "
+        "file_query_ns cli_ns live_ns", rows)
+    print("Verified cross-scope FM files, mesh sharing and queries", len(rows))
+
+
 PALETTE_FILES_VERSIONS = ("linear", "ordered", "channel")
 
 
@@ -522,20 +562,8 @@ def palette_files(folder, dest):
         assert len(data) == 15
         for tag, proof in fixtures.items():
             assert proof["verified"] and proof["bytes"] > 2 * 1024**2
-            values = {}
-            ns = []
-            for stage in ("save", "open", "file_query", "cli", "live"):
-                series = data[tag + "." + stage]
-                assert series["file_sha256"] == proof["sha256"] and series["reference_sha256"] == proof["encoded"]
-                t, _, eligible = fastest(series)
-                assert eligible == 9 and series["calls"] == 1
-                values[stage] = series["values"]
-                ns.append(t)
-            assert values["open"] == values["save"]
-            assert values["save"]["bytes"] == proof["bytes"] and values["save"]["exact_reference"]
-            assert values["cli"] == values["live"] == dict(objects=5001, materials=counts[tag], first=f"{2:032x}")
-            assert values["file_query"] == {**values["save"], "objects": 5001, "materials": counts[tag]}
-            rows.append([label, tag, proof["bytes"], values["save"]["encoded"], counts[tag], *ns])
+            size, ns = file_stages(data, tag, proof, 5001, counts[tag], f"{2:032x}")
+            rows.append([label, tag, proof["bytes"], size, counts[tag], *ns])
     tsv(dest / "palette-files.tsv", "version file bytes checked_bytes materials save_ns open_ns "
         "file_query_ns cli_ns live_ns", rows)
     print("Verified palette FM files and all checked placements", len(rows))
@@ -1035,6 +1063,7 @@ def optimization(folder, dest):
             "palette-lazy": "accepted_stop",
             "fm-paints-ordered": "accepted",
             "fm-paints-channel": "rejected_stop",
+            "mixed-direct": "accepted_stop",
             "contour-walk": "accepted_stop",
             "preview-reserved": "accepted_stop",
             "gap-bounds": "accepted",
@@ -1252,6 +1281,7 @@ def optimization(folder, dest):
         ("layer-state-1", "state-", LAYER_STATE_VERSIONS, "live.select"),
         ("palette-1", "palette-", PALETTE_VERSIONS, "live.many"),
         ("palette-files-1", "fm-paints-", PALETTE_FILES_VERSIONS, "catalog.save"),
+        ("mixed-files-1", "mixed-", MIXED_FILES_VERSIONS, "many.save"),
         ("paint-menu-1", "paint-menu-", ("shared", "layers"), "array.paint"),
         ("flags-menu-1", "flags-menu-", ("shared", "access"), "array.hide"),
         ("move-menu-1", "move-menu-", ("shared", "rows"), "array.move"),
@@ -1301,12 +1331,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "native_save", "heights", "snaps", "takeoff", "totals", "definitions", "object_flags", "hierarchy", "contours"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "mixed_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "native_save", "heights", "snaps", "takeoff", "totals", "definitions", "object_flags", "hierarchy", "contours"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, native_save, heights, snaps, takeoff, totals, definitions, object_flags, hierarchy, contours):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, mixed_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, native_save, heights, snaps, takeoff, totals, definitions, object_flags, hierarchy, contours):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)
