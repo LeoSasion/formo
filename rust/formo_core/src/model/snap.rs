@@ -4,6 +4,10 @@
 use super::{fail, geometry::Point, Result};
 use crate::segment::Projection;
 use formo_api::{EdgeInfo, Failure, Outcome, SnapFeature, SnapHit};
+use sculta_core::{
+    bvh4::Bvh4,
+    math::{Aabb, Vec3},
+};
 
 type Part = (String, Vec<EdgeInfo>);
 
@@ -54,11 +58,27 @@ impl Probes {
             .collect();
         let count: usize = parts.iter().map(|(_, edges)| edges.len()).sum();
         if count >= 96 && probes.len() >= 32 {
+            // A probe cannot reach a segment outside the joint search box.
+            // Account for inclusive distance and subtraction at the largest
+            // allowed coordinates. Only the exact test can admit a hit.
+            let radius = self.tolerance.min(4e9);
+            let pad = radius + radius.max(1e9) * (16. * f64::EPSILON);
+            let mut region = Aabb::empty();
+            for probe in &probes {
+                region.include(Vec3::from_array(probe.point));
+            }
             let mut lines = Vec::with_capacity(count);
             for (owner, (_, rows)) in parts.iter().enumerate() {
-                lines.extend(rows.iter().map(|row| Line::new(owner, row)));
+                for row in rows {
+                    let mut bb = Aabb::empty();
+                    bb.include(Vec3::from_array(row.start));
+                    bb.include(Vec3::from_array(row.end));
+                    if bb.overlaps(&region, pad) {
+                        lines.push(Line::new(owner, row));
+                    }
+                }
             }
-            indexed(&lines, &mut probes, self.feature);
+            indexed(&lines, &mut probes, self.feature, pad);
         } else {
             for (owner, (_, rows)) in parts.iter().enumerate() {
                 for row in rows {
@@ -77,11 +97,12 @@ impl Probes {
 
 /// Query conservative bounds, then use the same f64 test and total order
 /// as the short linear scan. No hierarchy survives the request.
-fn indexed<'a>(lines: &[Line<'a>], probes: &mut [Probe<'a>], feature: Option<SnapFeature>) {
-    use sculta_core::{
-        bvh4::Bvh4,
-        math::{Aabb, Vec3},
-    };
+fn indexed<'a>(
+    lines: &[Line<'a>],
+    probes: &mut [Probe<'a>],
+    feature: Option<SnapFeature>,
+    pad: f64,
+) {
     const BLOCK: usize = 4;
     let boxes: Vec<_> = lines
         .chunks(BLOCK)
@@ -98,14 +119,6 @@ fn indexed<'a>(lines: &[Line<'a>], probes: &mut [Probe<'a>], feature: Option<Sna
     for probe in probes {
         let mut query = Aabb::empty();
         query.include(Vec3::from_array(probe.point));
-        // All points are in [-1e9, 1e9] m. Cover the rounding of both
-        // the inclusive distance and the subtraction near cancellation.
-        let radius = probe.radius.min(4e9);
-        let size = probe
-            .point
-            .iter()
-            .fold(radius.max(1.), |m, x| m.max(x.abs()));
-        let pad = radius + size * (16. * f64::EPSILON);
         tree.for_each_aabb_overlap(&query, pad, |leaf| {
             for &slot in leaf {
                 let first = BLOCK * slot as usize;
