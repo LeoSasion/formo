@@ -38,6 +38,7 @@ impl Journal {
             + c.materials_removed.len()
             + c.layers_added.len()
             + c.layers_removed.len()
+            + c.document_data.len()
             + usize::from(c.active_layer.is_some()) * 2;
         self.references += references;
         self.records.push_back(Record {

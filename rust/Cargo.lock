@@ -108,6 +108,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "formo_levels"
+version = "1.0.0"
+dependencies = [
+ "formo_plugin_api",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "formo_plugin_api"
 version = "1.0.0"
 dependencies = [

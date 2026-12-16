@@ -26,6 +26,7 @@ pub(super) struct Loaded {
     pub namespace: String,
     pub materials: Vec<Material>,
     pub layers: Vec<Layer>,
+    pub plugin_data: super::data::Records,
     pub active_layer: Option<String>,
     pub objects: Vec<Creation>,
 }
@@ -43,6 +44,8 @@ struct Scene {
     layers: Vec<LayerName>,
     active_layer: Option<String>,
     materials: Vec<Paint>,
+    #[serde(default)]
+    plugin_data: super::data::Records,
     protos: Vec<Proto>,
 }
 
@@ -177,6 +180,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     let (text, blocks) = mesh_blocks(bytes).map_err(|_| unsupported())?;
     let File { scene } = serde_json::from_slice(&text).map_err(|_| unsupported())?;
     if !identity(&scene.ifc_namespace)
+        || !super::data::supported(&scene.plugin_data)
         || scene.groups.len() < blocks.len()
         || scene.protos.len() != blocks.len()
         || scene
@@ -271,6 +275,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         namespace: scene.ifc_namespace,
         layers,
         active_layer: scene.active_layer,
+        plugin_data: scene.plugin_data,
         materials,
         objects,
     })

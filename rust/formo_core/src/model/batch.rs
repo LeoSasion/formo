@@ -80,6 +80,7 @@ pub(super) struct Batch<'a, H> {
     patch: Patch,
     slots: Option<HashMap<String, Slot>>,
     measurements: HashMap<String, Measurement>,
+    data: super::data::Budget,
     page_budget: usize,
     scan_budget: usize,
     edit_budget: usize,
@@ -143,6 +144,7 @@ impl<'a, H: Host> Batch<'a, H> {
             patch: Patch::default(),
             slots: None,
             measurements: HashMap::new(),
+            data: Default::default(),
             page_budget: 1024,
             scan_budget: 65536,
             edit_budget: formo_api::MAX_OBJECT_EDITS,
@@ -1045,6 +1047,13 @@ impl<'a, H: Host> Batch<'a, H> {
                     added.iter().map(|c| c.object.clone()),
                 );
                 Ok(Outcome::Objects { total, items })
+            }
+            Step::GetDocumentData { plugin } => {
+                self.data.get(self.host, &self.patch.plugin_data, plugin)
+            }
+            Step::SetDocumentData { plugin, value } => {
+                self.data
+                    .put(self.host, &mut self.patch.plugin_data, plugin, value)
             }
             Step::Layers { offset, limit } => {
                 self.page(offset, limit)?;

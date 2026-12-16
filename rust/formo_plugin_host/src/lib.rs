@@ -87,17 +87,6 @@ fn invoke(module: &Module, call: Call) -> Result<Response, Failure> {
     serde_json::from_slice(&bytes).map_err(|_| invalid())
 }
 
-fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 48
-        && name.split('.').all(|part| {
-            !part.is_empty()
-                && part
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-        })
-}
-
 impl Guest {
     fn load(path: &Path, engine: &Engine, remaining: &mut u64) -> Result<Self, Failure> {
         if !path.is_file() {
@@ -152,14 +141,14 @@ fn register(
     manifest: &Manifest,
 ) -> Result<(), Failure> {
     if manifest.version != ABI_VERSION
-        || !valid_name(&manifest.id)
+        || !formo_api::valid_plugin_name(&manifest.id)
         || manifest.commands.is_empty()
         || manifest.commands.len() > 32
     {
         return Err(invalid());
     }
     for (number, spec) in manifest.commands.iter().enumerate() {
-        if !valid_name(&spec.name)
+        if !formo_api::valid_plugin_name(&spec.name)
             || spec.description.len() > 512
             || spec.input_schema["type"] != "object"
             || spec.entries.is_empty()
@@ -277,7 +266,7 @@ impl Registry {
             Response::Error { error } => return Err(error),
             _ => return Err(invalid()),
         };
-        if !spec.permits(entry, &recipe) {
+        if !spec.permits_for(&guest.manifest.id, entry, &recipe) {
             return Err(Failure::new(
                 "permission",
                 "This recipe exceeds its declared capabilities.",
@@ -408,6 +397,48 @@ mod tests {
                 .code,
             "plugin_command"
         );
+    }
+
+    #[test]
+    #[ignore = "requires the compiled levels WASM guest"]
+    fn registered_plans_cannot_impersonate_another_data_owner() {
+        let file = PathBuf::from(std::env::var_os("FORMO_LEVELS_WASM").expect("guest path"));
+        let mut registry = Registry::load(&[file]).unwrap();
+        let args = json!({"action":"apply","base":"rev","arguments":{
+            "source_id":"slab", "levels":[{"name":"L2","elevation_mm":3200}] }});
+        let place = "formo.levels.place";
+        let read = "formo.levels.read";
+        for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
+            let query = json!({"action":"query","arguments":{}});
+            let r = registry.plan(entry, false, read, query.clone()).unwrap();
+            assert_eq!(r.steps[0].data_owner(), Some("formo.levels"));
+            assert_eq!(
+                registry
+                    .plan(entry, false, place, args.clone())
+                    .unwrap_err()
+                    .code,
+                "permission"
+            );
+            let r = registry.plan(entry, true, place, args.clone()).unwrap();
+            assert_eq!(r.steps.len(), 2);
+            assert!(r.steps[0].writes_resources());
+            assert_eq!(r.steps[0].data_owner(), Some("formo.levels"));
+            // Even when the loaded module returns a well-formed recipe, the
+            // host must check its target against the currently mounted ID.
+            registry.guests[0].manifest.id = "formo.levels.other".into();
+            assert_eq!(
+                registry
+                    .plan(entry, true, place, args.clone())
+                    .unwrap_err()
+                    .code,
+                "permission"
+            );
+            assert_eq!(
+                registry.plan(entry, false, read, query).unwrap_err().code,
+                "permission"
+            );
+            registry.guests[0].manifest.id = "formo.levels".into();
+        }
     }
 
     fn manifest(id: &str, name: &str) -> Manifest {

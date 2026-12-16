@@ -161,9 +161,7 @@ mod live_tests {
 
     // The Python fixture starts an isolated local service and owns teardown.
     // This runs the actual background dispatcher and desktop HTTP transport.
-    #[test]
-    #[ignore = "started by test_formo_wasm_plugins with a temporary document"]
-    fn live_desktop_wasm_round_trip() {
+    fn desktop_session() -> (String, impl Fn(Value, &str) -> Value) {
         let port: u16 = std::env::var("FORMO_TEST_LOOPBACK_PORT")
             .unwrap()
             .parse()
@@ -177,7 +175,7 @@ mod live_tests {
         );
         let url = format!("http://127.0.0.1:{port}/api/session/{session}/model");
         let revision = std::env::var("FORMO_TEST_REVISION").unwrap();
-        let call = |args: Value, base: &str| {
+        let call = move |args: Value, base: &str| {
             let (tx, rx) = std::sync::mpsc::channel();
             let input = super::super::model_input(&args.to_string(), Some(base)).unwrap();
             dispatch(url.clone(), input, move |r| {
@@ -189,6 +187,60 @@ mod live_tests {
                 .unwrap();
             serde_json::from_slice::<Value>(&bytes).unwrap()
         };
+        (revision, call)
+    }
+
+    #[test]
+    #[ignore = "started by test_formo_model_data with a temporary document"]
+    fn live_desktop_levels() {
+        let (revision, call) = desktop_session();
+        let commands = call(json!({"plugin":"list"}), &revision);
+        assert_eq!(commands["tools"].as_array().unwrap().len(), 2);
+        let seed = call(
+            json!({"version":1,"action":"apply","unit":"mm","steps":[
+                {"op":"box","size":[6000,4000,250],"as":"slab"},
+                {"op":"make_component","target":{"ref":"slab"}}
+            ]}),
+            &revision,
+        );
+        let id = seed["events"][0]["changes"]["created"][0].as_str().unwrap();
+        let rev = seed["revision"].as_str().unwrap();
+        let args = json!({"source_id":id,"anchor_mm":[1000,2000],"levels":[
+            {"name":"二层","elevation_mm":3000},{"name":"三层","elevation_mm":6100}]});
+        let read = json!({"plugin":"formo.levels.read","action":"query","arguments":{}});
+        let mut set = json!({"plugin":"formo.levels.place","action":"apply","arguments":args});
+        let mut bad = set.clone();
+        bad["arguments"]["source_id"] = json!("missing");
+        let failed = call(bad, rev);
+        assert_eq!(failed["error"]["code"], "not_found");
+        assert_eq!(failed["revision"], rev);
+        assert_eq!(call(read.clone(), rev)["results"][0]["value"], Value::Null);
+        set["action"] = json!("preview");
+        assert_eq!(call(set.clone(), rev)["results"][1]["count"], 2);
+        set["action"] = json!("apply");
+        let made = call(set, rev);
+        assert_eq!(
+            made["events"][0]["changes"]["document_data"],
+            json!(["formo.levels"])
+        );
+        let next = made["revision"].as_str().unwrap();
+        let schedule = call(read.clone(), next);
+        assert_eq!(schedule["results"][0]["value"]["source_id"], id);
+        let undo = call(json!({"version":1,"action":"undo"}), next);
+        let back = undo["revision"].as_str().unwrap();
+        assert_eq!(call(read.clone(), back)["results"][0]["value"], Value::Null);
+        let redo = call(json!({"version":1,"action":"redo"}), back);
+        assert_eq!(redo["events"][0]["changes"], made["events"][0]["changes"]);
+        assert_eq!(
+            call(read, redo["revision"].as_str().unwrap())["results"],
+            schedule["results"]
+        );
+    }
+
+    #[test]
+    #[ignore = "started by test_formo_wasm_plugins with a temporary document"]
+    fn live_desktop_wasm_round_trip() {
+        let (revision, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
         assert_eq!(commands["tools"].as_array().unwrap().len(), 8);
         let wall = json!({"plugin":"formo.example.wall","action":"apply",

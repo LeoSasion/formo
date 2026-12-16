@@ -13,6 +13,7 @@ pub(super) fn encode(
     materials: &[Material],
     layers: &[Layer],
     active: Option<&str>,
+    plugin_data: &super::data::Records,
 ) -> Vec<u8> {
     #[derive(Serialize)]
     struct File<'a, G, M, P> {
@@ -31,6 +32,8 @@ pub(super) fn encode(
         #[serde(skip_serializing_if = "Option::is_none")]
         layers: Option<Vec<LayerName<'a>>>,
         materials: M,
+        #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        plugin_data: &'a super::data::Records,
         protos: P,
     }
     #[derive(Serialize)]
@@ -126,6 +129,7 @@ pub(super) fn encode(
                 color: color(m),
                 name: &m.name,
             })),
+            plugin_data,
             protos: Rows(
                 objects
                     .iter()

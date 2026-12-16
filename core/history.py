@@ -191,7 +191,8 @@ class SetPluginDataCommand(Command):
         self._had = False
         self._before = None
 
-    def do(self, scene) -> None:
+    def publish(self, scene) -> None:
+        """Write this record without advancing the enclosing transaction."""
         import json
         data = scene.plugin_data
         self._had = self.key in data
@@ -201,14 +202,20 @@ class SetPluginDataCommand(Command):
             data.pop(self.key, None)
         else:
             data[self.key] = json.loads(json.dumps(self.value))
-        scene.version += 1
 
-    def undo(self, scene) -> None:
+    def restore(self, scene) -> None:
         import json
         if self._had:
             scene.plugin_data[self.key] = json.loads(json.dumps(self._before))
         else:
             scene.plugin_data.pop(self.key, None)
+
+    def do(self, scene) -> None:
+        self.publish(scene)
+        scene.version += 1
+
+    def undo(self, scene) -> None:
+        self.restore(scene)
         scene.version += 1
 
 

@@ -7,6 +7,7 @@ mod analysis;
 mod batch;
 #[cfg(feature = "python")]
 pub(crate) mod bridge;
+mod data;
 mod document;
 mod fm;
 mod fm_input;
@@ -171,6 +172,8 @@ struct Patch {
     pub materials: Vec<Material>,
     pub layers: Vec<Layer>,
     pub active_layer: Option<ActiveLayerChange>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    plugin_data: data::Pending,
 }
 
 impl Patch {
@@ -193,6 +196,11 @@ impl Patch {
             materials_added: self.materials.iter().map(|m| m.name.clone()).collect(),
             layers_added: self.layers.iter().map(|layer| layer.name.clone()).collect(),
             active_layer: self.active_layer.clone(),
+            document_data: self
+                .plugin_data
+                .keys()
+                .map(|key| key[data::PREFIX.len()..].to_owned())
+                .collect(),
             ..Changes::default()
         }
     }
@@ -221,6 +229,8 @@ trait Host {
     fn consistent_definition(&self, _id: &str) -> Result<bool> {
         Ok(true)
     }
+    fn document_data(&self, key: &str) -> Result<Option<serde_json::Value>>;
+    fn document_data_count(&self) -> Result<usize>;
     fn layer(&self, name: &str) -> Result<Option<Layer>>;
     fn layers(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Layer>)>;
     fn material(&self, name: &str) -> Result<Option<Material>>;

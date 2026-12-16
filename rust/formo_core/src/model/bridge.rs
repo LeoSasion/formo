@@ -312,6 +312,9 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
     data.set_item("materials", pythonize(py, &patch.materials)?)?;
     data.set_item("layers", pythonize(py, &patch.layers)?)?;
     data.set_item("active_layer", pythonize(py, &patch.active_layer)?)?;
+    if !patch.plugin_data.is_empty() {
+        data.set_item("plugin_data", pythonize(py, &patch.plugin_data)?)?;
+    }
     Ok(data.into_any())
 }
 
@@ -462,6 +465,27 @@ impl Host for Live<'_> {
 
     fn consistent_definition(&self, id: &str) -> Result<bool> {
         read(self.scene.call_method1("consistent_definition", (id,)))
+    }
+
+    fn document_data(&self, key: &str) -> Result<Option<serde_json::Value>> {
+        let encoded = self
+            .scene
+            .call_method1("document_data", (key,))
+            .map_err(|_| invalid_scene())?;
+        if encoded.is_none() {
+            return Ok(None);
+        }
+        let bytes: &[u8] = encoded.extract().map_err(|_| invalid_scene())?;
+        serde_json::from_slice(bytes)
+            .map(Some)
+            .map_err(|_| invalid_scene())
+    }
+
+    fn document_data_count(&self) -> Result<usize> {
+        self.scene
+            .call_method1("document_data_count", (super::data::PREFIX,))
+            .and_then(|count| count.extract())
+            .map_err(|_| invalid_scene())
     }
 
     fn layer(&self, name: &str) -> Result<Option<Layer>> {

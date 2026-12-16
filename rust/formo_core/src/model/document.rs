@@ -25,6 +25,7 @@ pub struct Document {
     index: HashMap<String, usize>,
     materials: Vec<Material>,
     layers: Vec<Layer>,
+    plugin_data: super::data::Records,
     undo: VecDeque<HistoryEntry>,
     redo: Vec<HistoryEntry>,
 }
@@ -46,6 +47,7 @@ impl Default for Document {
             index: HashMap::new(),
             materials: Vec::new(),
             layers: vec![Layer::new(DEFAULT_LAYER.into())],
+            plugin_data: Default::default(),
             undo: VecDeque::new(),
             redo: Vec::new(),
         }
@@ -70,6 +72,7 @@ impl Document {
     }
 
     fn forward(&mut self, patch: &mut Patch) {
+        super::data::swap(&mut self.plugin_data, &mut patch.plugin_data);
         self.materials.extend_from_slice(&patch.materials);
         self.layers.extend_from_slice(&patch.layers);
         if let Some(change) = &patch.active_layer {
@@ -107,6 +110,7 @@ impl Document {
     fn backward(&mut self, entry: &mut HistoryEntry) {
         // Inserts always append, and only the top transaction can be undone.
         let patch = &mut entry.patch;
+        super::data::swap(&mut self.plugin_data, &mut patch.plugin_data);
         let count = entry.receipt.forward.created.len();
         if count != 0 {
             patch.created = self.objects.split_off(self.objects.len() - count);
@@ -142,6 +146,7 @@ impl Document {
             ifc_namespace: scene.namespace,
             materials: scene.materials,
             layers: scene.layers,
+            plugin_data: scene.plugin_data,
             objects: scene.objects,
             ..Self::default()
         };
@@ -174,6 +179,7 @@ impl Document {
             &self.materials,
             &self.layers,
             self.ctx.active_layer.as_deref(),
+            &self.plugin_data,
         )
     }
 }
@@ -219,6 +225,14 @@ impl Host for Document {
             visit((&c.object).into())?;
         }
         Ok(count)
+    }
+
+    fn document_data(&self, key: &str) -> Result<Option<serde_json::Value>> {
+        Ok(self.plugin_data.get(key).cloned())
+    }
+
+    fn document_data_count(&self) -> Result<usize> {
+        Ok(self.plugin_data.len())
     }
 
     fn layer(&self, name: &str) -> Result<Option<Layer>> {

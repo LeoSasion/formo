@@ -26,6 +26,8 @@ pub enum Capability {
     ModelRead,
     ModelWrite,
     ResourceWrite,
+    /// Read or write the declaring module's public document record only.
+    DocumentData,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -57,12 +59,23 @@ impl CommandSpec {
     /// Enforce the declared upper bound on every returned step. The host
     /// checks its own independent grant when it executes the recipe.
     pub fn permits(&self, entry: Entry, recipe: &Recipe) -> bool {
+        self.permits_for("", entry, recipe)
+    }
+
+    /// The host supplies the ID from the loaded manifest, never the input.
+    /// Without a manifest no document-data step is allowed.
+    pub fn permits_for(&self, owner: &str, entry: Entry, recipe: &Recipe) -> bool {
         self.entries.contains(&entry)
             && self.permissions.contains(&Capability::ModelRead)
             && recipe.steps.iter().all(|s| {
                 (!s.writes() || self.permissions.contains(&Capability::ModelWrite))
                     && (!s.writes_resources()
                         || self.permissions.contains(&Capability::ResourceWrite))
+                    && s.data_owner().is_none_or(|plugin| {
+                        plugin == owner
+                            && formo_api::valid_plugin_name(owner)
+                            && self.permissions.contains(&Capability::DocumentData)
+                    })
             })
     }
 }

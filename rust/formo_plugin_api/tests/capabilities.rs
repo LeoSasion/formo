@@ -117,3 +117,35 @@ fn layer_commands_use_the_same_capabilities_as_the_host() {
         recipe.steps.pop();
     }
 }
+
+#[test]
+fn document_record_grants_are_exact_even_for_dotted_namespace_prefixes() {
+    let mut spec = List::spec();
+    let mut recipe = Recipe {
+        unit: Unit::M,
+        steps: vec![Step::GetDocumentData {
+            plugin: "org.levels".into(),
+        }],
+    };
+    assert!(!spec.permits_for("org.levels", Cli, &recipe));
+    spec.permissions.push(DocumentData);
+    assert!(spec.permits_for("org.levels", Cli, &recipe));
+    assert!(!spec.permits(Cli, &recipe));
+    for wrong in ["org", "org.levels.east", "Org.levels", ""] {
+        assert!(!spec.permits_for(wrong, Cli, &recipe));
+    }
+    assert!(!spec.permits_for("org.levels", Mcp, &recipe));
+    recipe.steps.push(Step::SetDocumentData {
+        plugin: "org.levels".into(),
+        value: json!({"unit":"mm"}),
+    });
+    assert!(!spec.permits_for("org.levels", Cli, &recipe));
+    spec.permissions.push(ModelWrite);
+    assert!(!spec.permits_for("org.levels", Cli, &recipe));
+    spec.permissions.push(ResourceWrite);
+    assert!(spec.permits_for("org.levels", Cli, &recipe));
+    recipe.steps.push(Step::GetDocumentData {
+        plugin: "different".into(),
+    });
+    assert!(!spec.permits_for("org.levels", Cli, &recipe));
+}

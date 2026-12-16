@@ -10,7 +10,7 @@ from PySide6.QtGui import QMatrix4x4, QVector3D
 
 from core import _native, layers, lazy_mesh, openings
 from core.group import Group, _local_points
-from core.history import Command
+from core.history import Command, SetPluginDataCommand
 from core.materials import Material
 from scripts import workbench_terrain
 
@@ -186,6 +186,8 @@ class ModelBatch(Command):
         self.new_layers = [layers.Layer(item["name"]) for item in patch["layers"]]
         self.activation = patch["active_layer"]
         self.previous_layer = view.scene.active_layer
+        self.records = [SetPluginDataCommand(key, value)
+                        for key, value in patch.get("plugin_data", {}).items()]
         self.added = {m["name"]: Material(m["name"], tuple(c / 255 for c in m["rgb"]))
                       for m in patch["materials"]}
 
@@ -264,6 +266,8 @@ class ModelBatch(Command):
         scene.materials.update(self.added)
         self._publish(scene, self.after)
         scene.groups.extend(self.created)
+        for record in self.records:
+            record.publish(scene)
         scene.version += 1
 
     def undo(self, scene):
@@ -283,6 +287,8 @@ class ModelBatch(Command):
             del scene.layers[-len(self.new_layers):]
         for name in self.added:
             del scene.materials[name]
+        for record in self.records:
+            record.restore(scene)
         scene.version += 1
 
     @contextmanager
@@ -297,6 +303,7 @@ class ModelBatch(Command):
         states = ({g: _fields(g) for g in self.before} if self.attribute is None else
                   {g: getattr(g, self.attribute) for g in self.before})
         old = {key: scene.materials[key] for key in self.added if key in scene.materials}
+        records = {r.key: scene.plugin_data[r.key] for r in self.records if r.key in scene.plugin_data}
         undo, redo = history.undo_stack[:], history.redo_stack[:]
         base, last = history._base_state, history._last_state
         if self.keeps_paint:
@@ -315,6 +322,9 @@ class ModelBatch(Command):
             for key in self.added:
                 scene.materials.pop(key, None)
             scene.materials.update(old)
+            for record in self.records:
+                scene.plugin_data.pop(record.key, None)
+            scene.plugin_data.update(records)
             scene.selection.clear()
             scene.selection.update(selection)
             scene.version = version
@@ -446,6 +456,15 @@ class _LiveScene:
     def _resource(material):
         rgb = [round(v * 255) for v in material.color[:3]] if material.color is not None else None
         return {"name": material.name, "rgb": rgb}
+
+    def document_data(self, key):
+        values = self.scene.plugin_data
+        if key not in values:
+            return None
+        return json.dumps(values[key], ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+
+    def document_data_count(self, prefix):
+        return sum(isinstance(key, str) and key.startswith(prefix) for key in self.scene.plugin_data)
 
     def material(self, name):
         item = self.scene.materials.get(name)

@@ -13,6 +13,20 @@ pub const MAX_CREATED: usize = 8192;
 pub const MAX_OBJECT_EDITS: usize = 8192;
 pub const MAX_REQUEST_BYTES: usize = 1_048_576;
 pub const MAX_PAGE: usize = 100;
+/// The same identity is used in plugin manifests and document storage.
+pub fn valid_plugin_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 48
+        && name.split('.').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        })
+}
+
+pub const MAX_DOCUMENT_DATA_BYTES: usize = 65_536;
+pub const MAX_DOCUMENT_DATA_PLUGINS: usize = 32;
 /// Public name of the implicit default. A placement stores this as no label.
 pub const DEFAULT_LAYER: &str = "Layer 0";
 
@@ -400,6 +414,15 @@ pub enum Step {
         #[schemars(range(min = 1, max = 100))]
         limit: usize,
     },
+    /// Read the named public plugin record. A missing record returns null.
+    GetDocumentData {
+        plugin: String,
+    },
+    /// Write one bounded JSON value, as part of this same model transaction.
+    SetDocumentData {
+        plugin: String,
+        value: serde_json::Value,
+    },
     /// Page through the document's layers, including the implicit default.
     Layers {
         #[serde(default)]
@@ -418,11 +441,22 @@ pub enum Step {
 }
 
 impl Step {
+    /// Plugins can name only their own document record.
+    pub fn data_owner(&self) -> Option<&str> {
+        match self {
+            Self::GetDocumentData { plugin } | Self::SetDocumentData { plugin, .. } => Some(plugin),
+            _ => None,
+        }
+    }
+
     /// A shared capability check for the core, guest manifest and host.
     pub fn writes_resources(&self) -> bool {
         matches!(
             self,
-            Self::DefineMaterial { .. } | Self::DefineLayer { .. } | Self::ActivateLayer { .. }
+            Self::DefineMaterial { .. }
+                | Self::DefineLayer { .. }
+                | Self::ActivateLayer { .. }
+                | Self::SetDocumentData { .. }
         )
     }
 
@@ -430,6 +464,7 @@ impl Step {
         !matches!(
             self,
             Self::Get { .. }
+                | Self::GetDocumentData { .. }
                 | Self::List { .. }
                 | Self::FindObjects { .. }
                 | Self::ChangesSince { .. }
@@ -583,6 +618,14 @@ pub enum Outcome {
         total: usize,
         items: Vec<Object>,
     },
+    DocumentData {
+        plugin: String,
+        value: Option<serde_json::Value>,
+    },
+    DataStored {
+        plugin: String,
+        bytes: usize,
+    },
     /// Previously committed events. Reading them never emits a new event.
     Changes {
         items: Vec<Event>,
@@ -693,6 +736,9 @@ pub struct Changes {
     pub layers_removed: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_layer: Option<ActiveLayerChange>,
+    /// Invalidate these records. Events never carry their contents.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub document_data: Vec<String>,
 }
 
 impl Changes {
@@ -704,6 +750,7 @@ impl Changes {
             materials_added: self.materials_removed.clone(),
             materials_removed: self.materials_added.clone(),
             layers_added: self.layers_removed.clone(),
+            document_data: self.document_data.clone(),
             layers_removed: self.layers_added.clone(),
             active_layer: self.active_layer.as_ref().map(|c| ActiveLayerChange {
                 before: c.after.clone(),
