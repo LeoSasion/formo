@@ -2,7 +2,6 @@
 //! FORMO modeling kernel. The host-independent engine runs without CPython.
 //! The workbench extension exposes this same code alongside its existing kernels.
 
-#[cfg(any(feature = "python", test))]
 mod contours;
 mod earcut;
 mod index_order;

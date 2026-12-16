@@ -580,40 +580,41 @@ class _LiveScene:
         return self._independent(group) and (
             not _managed(group) if group.xform is None else _placement(group) is not None)
 
-    def profile(self, uid):
-        """Borrow one isolated plain face. Rust verifies every edge and loop."""
+    def profile(self, uid, want_wire):
+        """Borrow one plain face or a wire graph. Rust verifies edges and rings."""
         from core.mesh import DeferredMesh
 
         group = self.index[uid]
         if group.ext or _placement(group) is None or not self._independent(group):
             return None
         mesh = group.mesh
+        expected = 0 if want_wire else 1
         if type(mesh) is DeferredMesh:
             src = mesh.__dict__["_deferred_source"]
-            if (mesh.__dict__["_deferred_nfaces"] != 1 or len(src["edges"]) > 512
+            if (mesh.__dict__["_deferred_nfaces"] != expected or len(src["edges"]) > 512
                     or len(src["rings"]) > 512 or src["meta"].get("edge_materials")
                     or any(i >= 0 for i in src["face_attr"])):
                 return None
             plan = lazy_mesh.plan_of(mesh)
-            if (plan.nfaces != 1 or len(plan.pos) > 512 or plan.soft.any() or plan.hidden.any()
+            if (plan.nfaces != expected or len(plan.pos) > 512 or plan.soft.any() or plan.hidden.any()
                     or any(v is not None for v in plan.curve) or any(v is not None for v in plan.layer)
-                    or not ((plan.ef_start[1:] - plan.ef_start[:-1]) == 1).all()):
+                    or not ((plan.ef_start[1:] - plan.ef_start[:-1]) == expected).all()):
                 return None
             corners = iter(plan.corners.tolist())
             rings = [list(islice(corners, size)) for size in plan.ring_sizes.tolist()]
             return plan.pos.tolist(), plan.edges.tolist(), rings
-        if len(mesh.faces) != 1 or len(mesh.edges) > 512 or len(mesh.vertices) > 512:
+        if len(mesh.faces) != expected or len(mesh.edges) > 512 or len(mesh.vertices) > 512:
             return None
-        face = mesh.faces[0]
-        if face.attrs or face.interior or len(face.hole_loops) > 32:
+        face = mesh.faces[0] if expected else None
+        if face is not None and (face.attrs or face.interior or len(face.hole_loops) > 32):
             return None
         if any(e.soft or e.hidden or e.curve is not None or e.layer is not None or e.material is not None
-               or len(e.faces) != 1 or e.faces[0] is not face for e in mesh.edges):
+               or len(e.faces) != expected or (expected and e.faces[0] is not face) for e in mesh.edges):
             return None
         vertices = {v: i for i, v in enumerate(mesh.vertices)}
         return ([v.position.toTuple() for v in mesh.vertices],
                 [(vertices[e.v0], vertices[e.v1]) for e in mesh.edges],
-                [[vertices[v] for v in ring] for ring in (face.loop, *face.hole_loops)])
+                [] if want_wire else [[vertices[v] for v in ring] for ring in (face.loop, *face.hole_loops)])
 
     def local_measurement(self, uid):
         group = self.index[uid]

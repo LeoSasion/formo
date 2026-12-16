@@ -329,9 +329,15 @@ impl Host for Document {
         ))
     }
 
-    fn profile(&self, id: &str) -> Result<Option<super::Mesh>> {
+    fn profile(&self, id: &str, want_wire: bool) -> Result<Option<super::Mesh>> {
         let mesh = self.local_mesh(id)?;
-        Ok(mesh.is_profile().then(|| mesh.clone()))
+        let supported = if want_wire {
+            (1..=super::profile::MAX_CORNERS).contains(&mesh.loose_edges())
+                && mesh.local().vertices <= super::profile::MAX_CORNERS
+        } else {
+            mesh.is_profile()
+        };
+        Ok(supported.then(|| mesh.clone()))
     }
 
     fn local_measurement(&self, id: &str) -> Result<Measurement> {

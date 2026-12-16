@@ -635,12 +635,18 @@ impl Host for Live<'_> {
         read(self.scene.call_method1("can_promote", (id,)))
     }
 
-    fn profile(&self, id: &str) -> Result<Option<super::Mesh>> {
+    fn profile(&self, id: &str, want_wire: bool) -> Result<Option<super::Mesh>> {
         type Profile = (Vec<[f64; 3]>, Vec<[usize; 2]>, Vec<Vec<usize>>);
-        let record: Option<Profile> = read(self.scene.call_method1("profile", (id,)))?;
+        let record: Option<Profile> = read(self.scene.call_method1("profile", (id, want_wire)))?;
         let Some((points, edges, rings)) = record else {
             return Ok(None);
         };
+        if want_wire {
+            if !rings.is_empty() {
+                return Ok(None);
+            }
+            return super::Mesh::linework(points, Some(edges), 1.).map(Some);
+        }
         let n = points.len();
         if n < 3
             || n > super::profile::MAX_CORNERS

@@ -11,6 +11,11 @@ use std::{borrow::Cow, collections::HashSet};
 
 pub(super) const MAX_ITEMS: usize = 8192;
 
+/// Exact endpoint equality including the two representations of zero.
+pub(super) fn key(p: Point) -> [u64; 3] {
+    p.map(|v| if v == 0. { 0 } else { v.to_bits() })
+}
+
 pub(super) fn build(
     mut points: Vec<Point>,
     edges: Option<Vec<[usize; 2]>>,

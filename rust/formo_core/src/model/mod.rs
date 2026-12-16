@@ -273,7 +273,7 @@ trait Host {
     fn can_promote(&self, _id: &str) -> Result<bool> {
         Ok(true)
     }
-    fn profile(&self, id: &str) -> Result<Option<Mesh>>;
+    fn profile(&self, id: &str, want_wire: bool) -> Result<Option<Mesh>>;
     fn local_measurement(&self, id: &str) -> Result<Measurement>;
     fn edges(&self, id: &str, offset: usize, limit: usize) -> Result<edges::Page>;
     fn surface(&self, id: &str) -> Result<analysis::Surface>;

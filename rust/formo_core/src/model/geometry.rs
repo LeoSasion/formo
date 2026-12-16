@@ -312,6 +312,17 @@ impl Mesh {
         self.clone()
     }
 
+    pub(super) fn fill_profile(&mut self) -> Result<()> {
+        let Some(source) = self.wire_mesh.as_deref() else {
+            return fail(
+                "not_wire",
+                "Choose an independent group containing only loose edges.",
+            );
+        };
+        self.wire_mesh = Some(Arc::new(super::profile::fill(source)?));
+        Ok(())
+    }
+
     pub fn extrude(&mut self, height: f64) -> Result<()> {
         if !self.is_profile() {
             return fail(

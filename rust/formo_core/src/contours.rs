@@ -7,6 +7,7 @@ use std::collections::HashMap;
 
 /// A run of collapsed corners must not steal the coordinate of the first
 /// corner on a real edge. The last edge can introduce corner zero.
+#[cfg(any(feature = "python", test))]
 pub fn boundary_plan(rings: &[Vec<i64>]) -> Vec<[i64; 2]> {
     let n = rings.iter().map(Vec::len).sum();
     let mut positions = HashMap::with_capacity(n);

@@ -177,15 +177,20 @@ fn profile(block: &Block) -> Result<Mesh> {
         return Err(unsupported());
     }
     let edges = block.pos.get(..n * stride * 6).ok_or_else(unsupported)?;
+    if flat {
+        // Recover the same face even for shuffled or reversed edges. The
+        // encoding proof compares all rings, attributes and original edges.
+        let mut mesh = linework(edges)?;
+        mesh.fill_profile()?;
+        return Ok(mesh);
+    }
     let mut base = edges.chunks_exact(stride * 6).map(|row| [row[0], row[1]]);
     let mut rings = sizes
         .iter()
         .map(|&len| base.by_ref().take(len as usize).collect());
     let outer = rings.next().ok_or_else(unsupported)?;
     let mut mesh = Mesh::polygon(outer, rings.collect(), 1.)?;
-    if !flat {
-        mesh.extrude(edges[8])?;
-    }
+    mesh.extrude(edges[8])?;
     Ok(mesh)
 }
 
@@ -208,18 +213,19 @@ fn regular_rectangle(block: &Block) -> bool {
 /// FM encodes independent edges with explicit endpoints. Recover shared
 /// vertex identity only for exactly equal positions, then run the normal
 /// weld and edge checks. The full-file proof still checks flags and layers.
-fn linework(block: &Block) -> Result<Mesh> {
+fn linework(pos: &[f64]) -> Result<Mesh> {
     use super::linework::MAX_ITEMS;
-    if !(1..=MAX_ITEMS).contains(&block.flags.len()) || block.pos.len() != 6 * block.flags.len() {
+    let (rows, tail) = pos.as_chunks::<6>();
+    if !(1..=MAX_ITEMS).contains(&rows.len()) || !tail.is_empty() {
         return Err(unsupported());
     }
     let mut ids = HashMap::new();
     let mut points = Vec::new();
-    let mut edges = Vec::with_capacity(block.flags.len());
-    for row in block.pos.as_chunks::<6>().0 {
+    let mut edges = Vec::with_capacity(rows.len());
+    for row in rows {
         let ends = [[row[0], row[1], row[2]], [row[3], row[4], row[5]]];
         edges.push(ends.map(|p| {
-            let key = p.map(|v| if v == 0. { 0 } else { v.to_bits() });
+            let key = super::linework::key(p);
             *ids.entry(key).or_insert_with(|| {
                 points.push(p);
                 points.len() - 1
@@ -241,7 +247,10 @@ fn primitive(block: &Block, ext: Option<Extension>) -> Result<Mesh> {
         return Mesh::cylinder(c.radius, c.height, c.segments);
     }
     if block.counts.is_empty() {
-        return linework(block);
+        if block.pos.len() != 6 * block.flags.len() {
+            return Err(unsupported());
+        }
+        return linework(&block.pos);
     }
     // The existing box template starts at its top. Profile prisms
     // start at their base. A mismatch anywhere else fails the encoding check.

@@ -3158,3 +3158,108 @@ fn edge_page_budget_and_ranges_are_validated_before_publication() {
         assert_eq!(doc.export_fm(), before);
     }
 }
+
+#[test]
+fn fill_profile_keeps_split_and_reversed_edges_until_explicit_extrusion() {
+    let mut doc = Document::default();
+    let mut recipe: Value =
+        serde_json::from_str(include_str!("../../../examples/model/fill-profile.json")).unwrap();
+    let line = recipe["steps"][0].take();
+    let first = run(&mut doc, "apply", json!([line]));
+    let id = &first.events[0].changes.created[0];
+    let target = json!({"id":id});
+    let lines = doc.export_fm();
+    let page = json!({"op":"list_edges","target":target});
+    let check = json!({"op":"inspect","target":target});
+    let fill = json!({"op":"fill_profile","target":target});
+    let extrude = json!({"op":"extrude","target":target,"height":250});
+    let steps = json!([page, check, fill, page, check]);
+    let preview = run(&mut doc, "preview", steps.clone());
+    assert!(preview.ok, "{:?}", preview.error);
+    assert_eq!(doc.export_fm(), lines);
+    let result = run(&mut doc, "apply", steps);
+    assert!(result.ok);
+    assert_eq!(result.results, preview.results);
+    assert_eq!(result.events[0].changes.updated, std::slice::from_ref(id));
+    let rows = json!(result.results);
+    assert_eq!(rows[1]["topology"]["loose_edges"], 9);
+    assert_eq!(rows[4]["topology"]["boundary_edges"], 9);
+    assert_eq!(rows[4]["topology"]["area_m2"], 20.);
+    let mut previous = rows[0].clone();
+    for row in previous["items"].as_array_mut().unwrap() {
+        assert_eq!(row["faces"], 0);
+        row["faces"] = json!(1);
+    }
+    assert_eq!(rows[3], previous);
+    let sheet = doc.export_fm();
+    let mut back = Document::from_fm(&sheet).unwrap();
+    assert_eq!(back.export_fm(), sheet);
+    let inspect = run(&mut back, "query", json!([page, check]));
+    assert_eq!(inspect.results, result.results[3..]);
+    let solid = run(&mut back, "apply", json!([extrude, check]));
+    assert!(solid.ok, "{:?}", solid.error);
+    assert!(
+        (json!(solid.results)[1]["topology"]["volume_m3"]
+            .as_f64()
+            .unwrap()
+            - 5.)
+            .abs()
+            < 1e-10
+    );
+    let bytes = back.export_fm();
+    assert_eq!(Document::from_fm(&bytes).unwrap().export_fm(), bytes);
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), lines);
+    let compound = run(&mut doc, "apply", json!([fill, extrude, check]));
+    assert!(compound.ok, "{:?}", compound.error);
+    assert_eq!(compound.events[0].changes.updated, std::slice::from_ref(id));
+    assert_eq!(doc.export_fm(), bytes);
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), lines);
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    assert_eq!(doc.export_fm(), bytes);
+}
+
+#[test]
+fn fill_profile_rejects_open_nonplanar_branched_disjoint_and_crossing_wires_atomically() {
+    let mut doc = Document::default();
+    let start = doc.status();
+    let bytes = doc.export_fm();
+    for (wire, code) in [
+        (
+            json!({"points":[[0,0,0],[1000,0,0],[0,1000,0]]}),
+            "open_wire",
+        ),
+        (
+            json!({"points":[[0,0,0],[1000,0,0],[0,1000,30],[0,0,0]]}),
+            "not_wire",
+        ),
+        (
+            json!({"points":[[0,0,0],[1000,0,0],[0,1000,0],[0,-1000,0]],
+            "edges":[[0,1],[1,2],[2,0],[0,3]]}),
+            "open_wire",
+        ),
+        (
+            json!({"points":[[0,0,0],[1000,0,0],[0,1000,0],[2000,0,0],[3000,0,0],[2000,1000,0]],
+            "edges":[[0,1],[1,2],[2,0],[3,4],[4,5],[5,3]]}),
+            "polygon",
+        ),
+        (
+            json!({"points":[[0,0,0],[1000,1000,0],[0,1000,0],[1000,0,0],[0,0,0]]}),
+            "polygon",
+        ),
+    ] {
+        let mut input = wire;
+        input["op"] = json!("linework");
+        input["as"] = json!("p");
+        let steps = json!([{"op":"define_layer","name":"Test"},input,{"op":"fill_profile","target":{"ref":"p"}}]);
+        for phase in ["validate", "preview", "apply"] {
+            let failure = run(&mut doc, phase, steps.clone());
+            let err = failure.error.unwrap();
+            assert_eq!((err.code.as_str(), err.step), (code, Some(2)));
+            assert!(failure.events.is_empty() && failure.results.is_empty());
+            assert_eq!(doc.status(), start);
+            assert_eq!(doc.export_fm(), bytes);
+        }
+    }
+}

@@ -16,6 +16,11 @@ use uuid::Uuid;
 const GEOMETRY_LIMIT: &str =
     "Use at most 8192 cylinder segments, profile corners and linework items per batch.";
 
+enum ProfileEdit {
+    Fill,
+    Extrude(f64),
+}
+
 /// Borrowed filter inputs. Fields outside the filter may be absent.
 pub(super) struct Candidate<'a> {
     pub id: &'a str,
@@ -915,12 +920,12 @@ impl<'a, H: Host> Batch<'a, H> {
         self.analysis.locate(self.host, object, created)
     }
 
-    fn extrude(&mut self, target: Target, height: f64) -> Result<Outcome> {
+    fn edit_profile(&mut self, target: Target, edit: ProfileEdit) -> Result<Outcome> {
         let object = self.writable(target)?;
         if object.prototype_id.is_some() {
             return fail(
                 "shared_geometry",
-                "Extrude the primitive before make_component.",
+                "Finish the profile before make_component.",
             );
         }
         let id = &object.id;
@@ -931,33 +936,48 @@ impl<'a, H: Host> Batch<'a, H> {
                 .as_mut()
                 .ok_or_else(|| Failure::new("document", "Missing primitive."))?
         } else {
-            let unsupported = || {
-                Failure::new(
-                    "not_rectangle",
-                    "Use one plain, unshared XY profile in an independent group.",
-                )
-            };
-            if self.patch.geometry.contains_key(id) {
-                return Err(unsupported());
+            if !self.patch.geometry.contains_key(id) {
+                let want_wire = matches!(edit, ProfileEdit::Fill);
+                let before = self.host.profile(id, want_wire)?.ok_or_else(|| {
+                    if want_wire {
+                        Failure::new(
+                            "not_wire",
+                            "Use a plain independent wire group with at most 512 edges.",
+                        )
+                    } else {
+                        Failure::new(
+                            "not_rectangle",
+                            "Use one plain, unshared XY profile in an independent group.",
+                        )
+                    }
+                })?;
+                let n = before.local().vertices;
+                if n > self.segments_left as usize {
+                    return fail("limit", GEOMETRY_LIMIT);
+                }
+                self.segments_left -= n as u32;
+                let after = if want_wire {
+                    before.clone()
+                } else {
+                    before.existing_profile()
+                };
+                // Keep one original mesh for all edits to this existing group.
+                self.update(object.clone(), object.clone(), false);
+                self.patch
+                    .geometry
+                    .insert(id.clone(), super::GeometryChange { before, after });
             }
-            let before = self.host.profile(id)?.ok_or_else(unsupported)?;
-            let n = before.local().vertices;
-            if n > self.segments_left as usize {
-                return fail("limit", GEOMETRY_LIMIT);
-            }
-            self.segments_left -= n as u32;
-            let after = before.existing_profile();
-            // The ordinary edit records carry transforms, material, layer
-            // and one update event, even when geometry is the only change.
-            self.update(object.clone(), object.clone(), false);
             &mut self
                 .patch
                 .geometry
-                .entry(id.clone())
-                .or_insert(super::GeometryChange { before, after })
+                .get_mut(id)
+                .expect("staged profile")
                 .after
         };
-        mesh.extrude(height)?;
+        match edit {
+            ProfileEdit::Fill => mesh.fill_profile()?,
+            ProfileEdit::Extrude(height) => mesh.extrude(height)?,
+        }
         placed(
             mesh.local(),
             object.translation.unwrap_or_default(),
@@ -1044,7 +1064,10 @@ impl<'a, H: Host> Batch<'a, H> {
                 self.create(alias, name, origin, Some(mesh), "Cylinder", None)
                     .map(Creation::outcome)
             }
-            Step::Extrude { target, height } => self.extrude(target, height * scale),
+            Step::FillProfile { target } => self.edit_profile(target, ProfileEdit::Fill),
+            Step::Extrude { target, height } => {
+                self.edit_profile(target, ProfileEdit::Extrude(height * scale))
+            }
             Step::MakeUnique { target } => self.make_unique(target),
             Step::MakeComponent { target } => {
                 let before = self.writable(target)?;

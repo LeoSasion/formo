@@ -280,3 +280,77 @@ pub(super) fn recover_xy(points: &[[f64; 3]], rings: &[&[u32]]) -> Option<Vec<[u
     }
     triangulate(points, rings, net.copysign(outer), true)
 }
+
+/// Fill a set of disjoint cycles without rebuilding the user's edges.
+/// trace_plan preserves each seed; build validates intersections, containment,
+/// winding, holes and the triangulation. Match by exact stored coordinates.
+pub(super) fn fill(source: &WireMesh) -> Result<WireMesh> {
+    if !source.faces.is_empty() || source.points.iter().any(|p| p[2] != 0.) {
+        return fail(
+            "not_wire",
+            "Choose an undecorated wire group in its local XY plane.",
+        );
+    }
+    if source.edges.len() > MAX_CORNERS || source.points.len() > MAX_CORNERS {
+        return fail("limit", "Fill at most 512 corners and 32 holes.");
+    }
+    let edges: Vec<_> = source
+        .edges
+        .iter()
+        .map(|pair| pair.map(|i| i as i64))
+        .collect();
+    let mut rings: Vec<Vec<XY>> = crate::contours::trace_plan(&edges)
+        .into_iter()
+        .map(|ring| {
+            ring.into_iter()
+                .map(|i| {
+                    let [x, y, _] = source.points[i as usize];
+                    [x, y]
+                })
+                .collect()
+        })
+        .collect();
+    if rings.is_empty() {
+        return fail(
+            "open_wire",
+            "Every vertex must connect exactly two distinct edges.",
+        );
+    }
+    // A valid outer ring encloses every hole, even if it was drawn last.
+    let area = |r: &Vec<XY>| {
+        r.windows(2)
+            .map(|p| twice_area(r[0], p[0], p[1]))
+            .sum::<f64>()
+            .abs()
+    };
+    let outer = rings
+        .iter()
+        .enumerate()
+        .map(|(i, r)| (i, area(r)))
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap()
+        .0;
+    let shell = rings.remove(outer);
+    let mut mesh = build(shell, rings, 1.)?;
+    use super::linework::key;
+    let ids: std::collections::HashMap<_, _> = mesh
+        .points
+        .iter()
+        .enumerate()
+        .map(|(i, &p)| (key(p), i))
+        .collect();
+    let remap: Vec<_> = source
+        .points
+        .iter()
+        .map(|&p| ids.get(&key(p)).copied())
+        .collect::<Option<_>>()
+        .ok_or_else(|| formo_api::Failure::new("geometry", "Missing original boundary vertex."))?;
+    mesh.edges = Cow::Owned(
+        source
+            .edges
+            .iter()
+            .map(|pair| pair.map(|i| remap[i]))
+            .collect(),
+    );
+    Ok(mesh)
+}

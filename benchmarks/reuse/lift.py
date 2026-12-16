@@ -11,15 +11,35 @@ from samples import sample
 GUEST = "formo.example.extrude_profiles"
 
 
-def lift(ids):
+def wire(shape):
+    """Same boundaries as the profile series, in reversed and interleaved edge order."""
+    import random
+
+    edges, points = [], []
+    for ring in [*shape.get("holes", []), shape["vertices"]]:
+        start = len(points)
+        points.extend([[x, y, 0] for x, y in ring])
+        for i in range(len(ring)):
+            a, b = start + i, start + (i + 1) % len(ring)
+            edges.append([a, b] if i % 2 else [b, a])
+    random.Random(38171).shuffle(edges)
+    return {"op": "linework", "points": points, "edges": edges, "name": shape["name"]}
+
+
+def lift(ids, fill=False):
+    ops = ("extrude", "measure", "inspect")
+    if fill:
+        ops = ("fill_profile", *ops)
     return [{"op": op, "target": {"id": uid}, **({"height": 250} if op == "extrude" else {})}
-            for uid in ids for op in ("extrude", "measure", "inspect")]
+            for uid in ids for op in ops]
 
 
-def exercise(name, call, guest=False, report_child=None):
+def exercise(name, call, guest=False, report_child=None, *, fill=False, refresh=None):
     rev = call(recipe())["revision"]
 
     def bench(label, invoke, verify):
+        if refresh:
+            refresh()
         result = sample(name + "." + label, invoke, verify, lambda: rev)
         assert "digest" in result, label
         return result
@@ -28,6 +48,9 @@ def exercise(name, call, guest=False, report_child=None):
             ("slab", courtyard()[0], 1, 9.25), ("grid", grid(8, 4)[0], 1, 37.),
             ("dense", outline(512)[0], 1, 78.53784464995145),
             ("many", courtyard()[0], 32, 9.25)]:
+        if fill:
+            shape = wire(shape)
+        stride = 4 if fill else 3
         shapes = [dict(shape, **{"as": f"slab{i}"}, origin=[0, 0, i*1000]) for i in range(count)]
         steps = [{"op": "define_layer", "name": "Floor"}, {"op": "activate_layer", "name": "Floor"},
                  {"op": "define_material", "name": "Clay", "rgb": [160, 70, 40]}, *shapes,
@@ -39,8 +62,8 @@ def exercise(name, call, guest=False, report_child=None):
         assert len(set(ids)) == count
         measures = [{"op": "measure", "target": {"id": uid}} for uid in ids]
         flat = call(recipe(measures))["results"]
-        assert all(row["geometry"]["faces"] == 1 for row in flat)
-        commands = lift(ids)
+        assert all(row["geometry"]["faces"] == (0 if fill else 1) for row in flat)
+        commands = lift(ids, fill)
         control = call(recipe(commands, "preview", rev))
         assert control["ok"] and not control["events"] and control["revision"] == rev
         assert call(recipe(commands, "validate", rev))["ok"]
@@ -54,19 +77,23 @@ def exercise(name, call, guest=False, report_child=None):
             assert changes["updated"] == ids and not changes["created"] and not changes["removed"]
             assert reply["results"] == expected
             for index, uid in enumerate(ids):
-                obj, m, topo = reply["results"][index*3:index*3+3]
+                end = (index + 1) * stride
+                obj, m, topo = reply["results"][end-3:end]
+                if fill:
+                    assert reply["results"][end-4] == obj
                 assert obj["object"]["id"] == m["id"] == topo["id"] == uid
                 assert obj["object"]["layer"] == "Floor"
                 assert obj["object"]["material"] == (None if index else "Clay")
                 assert topo["topology"]["watertight"] and isclose(topo["topology"]["volume_m3"], volume)
                 assert m["geometry"]["bounds"][1][2] == index + .25
-            assert call(recipe(measures))["results"] == expected[1::3]
+            solid = expected[stride-2::stride]
+            assert call(recipe(measures))["results"] == solid
             stale = call(recipe(commands, "apply", rev))
             assert not stale["ok"] and stale["error"]["code"] == "conflict"
             undo = call(recipe(action="undo", base=reply["revision"]))
             assert undo["ok"] and call(recipe(measures))["results"] == flat
             redo = call(recipe(action="redo", base=undo["revision"]))
-            assert redo["events"][0]["changes"] == changes and call(recipe(measures))["results"] == expected[1::3]
+            assert redo["events"][0]["changes"] == changes and call(recipe(measures))["results"] == solid
             reset = call(recipe(action="undo", base=redo["revision"]))
             assert reset["ok"] and call(recipe(measures))["results"] == flat
             rev = reset["revision"]
@@ -75,6 +102,8 @@ def exercise(name, call, guest=False, report_child=None):
         direct = bench(label, lambda base: call(recipe(commands, "apply", base)), verify)
         if guest:
             args = {"ids": ids, "height_mm": 250}
+            if fill:
+                args["fill_first"] = True
             wrapped = bench("plugin-" + label, lambda base: call(
                 {"action": "apply", "base": base, "arguments": args}, GUEST), verify)
             assert direct == wrapped
@@ -83,7 +112,7 @@ def exercise(name, call, guest=False, report_child=None):
 
             def aborted(r):
                 assert not r["ok"] and not r["results"] and not r["events"] and r["revision"] == rev
-                assert r["error"]["step"] == len(commands) and r["error"]["code"] == "not_rectangle"
+                assert r["error"]["step"] == len(commands) and r["error"]["code"] == ("not_wire" if fill else "not_rectangle")
                 restored = call(recipe(measures))["results"]
                 assert restored == flat
                 return {"digest": digest(restored, ids), "edits": 0}
@@ -97,4 +126,10 @@ def exercise(name, call, guest=False, report_child=None):
 
 
 if __name__ == "__main__":
-    routes(exercise)
+    import argparse
+    from functools import partial
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--fill", action="store_true")
+    args = parser.parse_args()
+    routes(partial(exercise, fill=args.fill), heartbeat=args.fill)

@@ -220,6 +220,9 @@ pub struct Profiles {
     #[schemars(length(min = 1, max = 64))]
     pub ids: Vec<String>,
     pub height_mm: f64,
+    /// Explicitly fill each plain closed wire group before extrusion.
+    #[serde(default)]
+    pub fill_first: bool,
 }
 
 /// Build one typed transaction. Resolve profiles, validate geometry and
@@ -230,7 +233,7 @@ impl Command for ExtrudeProfiles {
     type Arguments = Profiles;
     const NAME: &'static str = "extrude_profiles";
     const DESCRIPTION: &'static str =
-        "Extrude one to 64 independent XY profiles, then measure and inspect each.";
+        "Extrude 1 to 64 independent XY profiles, then measure and inspect. Set fill_first for plain closed wire groups.";
     const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
     const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
 
@@ -239,7 +242,7 @@ impl Command for ExtrudeProfiles {
             return Err(Failure::new("limit", "Select 1 to 64 profiles."));
         }
         let mut ids = std::collections::BTreeSet::new();
-        let mut steps = Vec::with_capacity(args.ids.len() * 3);
+        let mut steps = Vec::with_capacity(args.ids.len() * if args.fill_first { 4 } else { 3 });
         for id in args.ids {
             if id.trim().is_empty() || id.len() > 256 || !ids.insert(id.clone()) {
                 return Err(Failure::new(
@@ -248,6 +251,11 @@ impl Command for ExtrudeProfiles {
                 ));
             }
             let target = Target::Id { id };
+            if args.fill_first {
+                steps.push(Step::FillProfile {
+                    target: target.clone(),
+                });
+            }
             steps.extend([
                 Step::Extrude {
                     target: target.clone(),
