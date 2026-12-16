@@ -4,8 +4,11 @@
 use super::{fail, Located, Result, Surface};
 use crate::{ray_triangle, triangulation::projected_triangles};
 use formo_api::{Failure, ModelRay, Outcome, RayHit};
-use sculta_core::math::Vec3;
-use std::rc::Rc;
+use sculta_core::{
+    bvh4::Bvh4,
+    math::{Aabb, Vec3},
+};
+use std::{cell::OnceCell, rc::Rc};
 
 struct Ray {
     origin: Vec3,
@@ -48,6 +51,8 @@ struct Triangle {
 
 pub(super) struct Index {
     pieces: Vec<Triangle>,
+    tree: OnceCell<Bvh4>,
+    extent: f64,
 }
 
 impl Index {
@@ -116,14 +121,50 @@ impl Index {
             face += 1;
             first += count;
         }
-        Ok(Self { pieces })
+        let extent = data.bounds().size().len();
+        Ok(Self {
+            pieces,
+            tree: OnceCell::new(),
+            extent,
+        })
     }
 
-    fn closest(&self, origin: Vec3, d: Vec3, limit: f64) -> Option<(&Triangle, f64)> {
+    /// Avoid building a hierarchy for one-off picks and small meshes.
+    fn candidates(&self, rays: usize) -> Option<&Bvh4> {
+        if self.pieces.len() < 96 || rays < 32 {
+            return self.tree.get();
+        }
+        Some(self.tree.get_or_init(|| {
+            Bvh4::build(
+                self.pieces.len(),
+                |i| {
+                    let t = &self.pieces[i];
+                    let (a, b, c) = (t.a, t.a + t.ab, t.a + t.ac);
+                    Aabb {
+                        min: a.min(b).min(c),
+                        max: a.max(b).max(c),
+                    }
+                },
+                |i| {
+                    let t = &self.pieces[i];
+                    t.a * 3. + t.ab + t.ac
+                },
+            )
+        }))
+    }
+
+    fn closest(
+        &self,
+        origin: Vec3,
+        d: Vec3,
+        limit: f64,
+        tree: Option<&Bvh4>,
+    ) -> Option<(&Triangle, f64)> {
         let mut best = limit;
         let mut hit = None;
         let norm = d.len();
-        for tri in &self.pieces {
+        let mut check = |i: usize, bound: &mut f64| {
+            let tri = &self.pieces[i];
             let (t, ok) = ray_triangle::intersect(
                 origin.to_array(),
                 d.to_array(),
@@ -133,12 +174,27 @@ impl Index {
                 [0; 3],
                 norm,
             );
-            if ok && t.is_finite() && (t < best || (t == best && hit.is_none())) {
-                hit = Some(tri);
-                best = t;
+            // Traversal order can vary. Break exact ties in source order.
+            if ok && t.is_finite() && (t < *bound || (t == *bound && hit.is_none_or(|j| i < j))) {
+                hit = Some(i);
+                *bound = t;
+            }
+        };
+        if let Some(tree) = tree {
+            // Broad phase only. Also cover the displacement of an almost
+            // parallel direction component (<1e-15) across the model.
+            let pad = 1e-9 + (origin.len() + self.extent) * 64. * f64::EPSILON;
+            tree.traverse_ray_ordered(origin, d, pad, &mut best, |leaf, bound| {
+                for &i in leaf {
+                    check(i as usize, bound);
+                }
+            });
+        } else {
+            for i in 0..self.pieces.len() {
+                check(i, &mut best);
             }
         }
-        hit.map(|tri| (tri, best))
+        hit.map(|i| (&self.pieces[i], best))
     }
 }
 
@@ -167,14 +223,19 @@ pub(in crate::model) fn cast(
     let tables = parts
         .iter()
         .enumerate()
-        .map(|(i, p)| index(&p.data).map_err(|e| indexed(i, e)))
+        .map(|(i, p)| {
+            let table = index(&p.data).map_err(|e| indexed(i, e))?;
+            Ok((table, table.candidates(rays.len())))
+        })
         .collect::<Result<Vec<_>>>()?;
     let mut items = Vec::with_capacity(rays.len());
     for ray in rays {
         let mut best = ray.limit;
         let mut selected = None;
-        for (i, (part, table)) in parts.iter().zip(&tables).enumerate() {
-            if let Some((tri, t)) = table.closest(ray.origin - part.offset, ray.direction, best) {
+        for (i, (part, &(table, tree))) in parts.iter().zip(&tables).enumerate() {
+            if let Some((tri, t)) =
+                table.closest(ray.origin - part.offset, ray.direction, best, tree)
+            {
                 if t < best || selected.is_none() {
                     selected = Some((i, tri));
                     best = t;
@@ -191,4 +252,52 @@ pub(in crate::model) fn cast(
         }));
     }
     Ok(Outcome::RayHits { items })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Mesh;
+
+    #[test]
+    fn ray_candidates_preserve_linear_hits_at_seams_and_extreme_directions() {
+        for (radius, height, segments) in [(1., 2., 768), (0.02, 0.05, 64), (1e7, 1e6, 256)] {
+            let surface = Surface::primitive(&Mesh::cylinder(radius, height, segments).unwrap());
+            let index = Index::build(&surface).unwrap();
+            assert!(index.candidates(1).is_none());
+            let tree = index.candidates(256).unwrap();
+            let compare = |o: Vec3, d: Vec3| {
+                let d = d.normalized();
+                let pick = |limit, tree| {
+                    index
+                        .closest(o, d, limit, tree)
+                        .map(|(tri, t)| (tri.face, tri.normal, t))
+                };
+                let expected = pick(f64::INFINITY, None);
+                assert_eq!(pick(f64::INFINITY, Some(tree)), expected, "{o:?} {d:?}");
+                if let Some((_, _, t)) = expected {
+                    assert_eq!(pick(t, Some(tree)), expected, "clipped {o:?} {d:?}");
+                }
+            };
+            for i in 0..segments {
+                let corner = surface.mesh.verts[i as usize];
+                let mut o = corner;
+                o.z = 2. * height;
+                compare(o, Vec3::new(0., 0., -1.));
+                compare(o, Vec3::new(-1e-17, 1e-16, -1.));
+                compare(Vec3::new(0., 0., height * 0.5), Vec3::new(o.x, o.y, 0.));
+                let a = f64::from(i) * 2.399963;
+                let (s, c) = a.sin_cos();
+                let source = Vec3::new(c * 1.3 * radius, s * 1.2 * radius, (1. + s) * height);
+                compare(
+                    source,
+                    Vec3::new(s * 0.3 * radius, c * 0.7 * radius, height * 0.4) - source,
+                );
+                compare(
+                    Vec3::new(s * radius, c * radius, 1e9),
+                    Vec3::new(1e-16, -1e-16, -1.),
+                );
+            }
+        }
+    }
 }
