@@ -57,3 +57,64 @@ pub struct PlaneSection {
     /// One row per occurrence, including empty intersections.
     pub cuts: Vec<PlaneCut>,
 }
+
+/// The computation and resource limits are identical for both response forms.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaneOutput {
+    #[default]
+    Graph,
+    Measures,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct ContourMeasure {
+    pub segments: usize,
+    pub length_m: f64,
+    pub signed_area_m2: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct CutMeasures {
+    pub points: usize,
+    pub segments: usize,
+    pub coplanar_faces: usize,
+    pub ambiguous_faces: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contours: Option<Vec<ContourMeasure>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct PlaneMeasures {
+    pub plane: CutPlane,
+    pub cuts: Vec<CutMeasures>,
+}
+
+impl From<PlaneSection> for PlaneMeasures {
+    fn from(value: PlaneSection) -> Self {
+        let cuts = value
+            .cuts
+            .into_iter()
+            .map(|cut| CutMeasures {
+                points: cut.points.len(),
+                segments: cut.segments.len(),
+                coplanar_faces: cut.coplanar_faces.len(),
+                ambiguous_faces: cut.ambiguous_faces.len(),
+                contours: cut.contours.map(|loops| {
+                    loops
+                        .into_iter()
+                        .map(|c| ContourMeasure {
+                            segments: c.segments.len(),
+                            length_m: c.length_m,
+                            signed_area_m2: c.signed_area_m2,
+                        })
+                        .collect()
+                }),
+            })
+            .collect();
+        Self {
+            plane: value.plane,
+            cuts,
+        }
+    }
+}

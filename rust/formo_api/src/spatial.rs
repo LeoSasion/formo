@@ -58,3 +58,34 @@ pub struct NearestSurface {
     pub ties: usize,
     pub hit: SurfaceHit,
 }
+
+/// Why an attempted solid relation could not be established.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SolidIssue {
+    LooseEdges,
+    NonManifold,
+    OpenShell,
+    MultipleShells,
+    Degenerate,
+    Winding,
+    NoUsableVolume,
+    Uncertain,
+}
+
+/// Boundary carries an original surface reference within the selected band.
+/// No inside/outside result is inferred for a non-solid target.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum PointRelation {
+    Inside,
+    Outside,
+    Boundary { nearest: NearestSurface },
+    Indeterminate { reason: SolidIssue },
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct PointLocations {
+    /// One entry per placement in the step's target order.
+    pub relations: Vec<PointRelation>,
+}

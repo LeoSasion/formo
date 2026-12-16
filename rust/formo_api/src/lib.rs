@@ -677,6 +677,8 @@ pub enum Step {
         targets: PreviewTargets,
         #[schemars(length(min = 1, max = 16))]
         planes: Vec<CutPlane>,
+        #[serde(default)]
+        output: PlaneOutput,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(range(min = 0))]
         tolerance: Option<f64>,
@@ -690,6 +692,18 @@ pub enum Step {
         #[serde(default = "hits_per_ray")]
         #[schemars(range(min = 1, max = 64))]
         limit: usize,
+        #[serde(default)]
+        with_handles: bool,
+    },
+    /// One solid relation per (point, occurrence). Tolerance in request units,
+    /// defaults to 1e-9 metres. Only boundary relations include a nearest hit.
+    ClassifyPoints {
+        targets: PreviewTargets,
+        #[schemars(length(min = 1, max = 256))]
+        points: Vec<[f64; 3]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(range(min = 0))]
+        tolerance: Option<f64>,
         #[serde(default)]
         with_handles: bool,
     },
@@ -928,6 +942,7 @@ impl Step {
                 | Self::CastRays { .. }
                 | Self::TraceRays { .. }
                 | Self::NearestSurfaces { .. }
+                | Self::ClassifyPoints { .. }
                 | Self::SnapPoints { .. }
                 | Self::SelectFaces { .. }
                 | Self::Render { .. }
@@ -1422,6 +1437,11 @@ pub enum Outcome {
         handle: MeshHandle,
         items: Vec<Neighborhood>,
     },
+    PlaneMeasures {
+        targets: Vec<MeshHandle>,
+        tolerance_m: f64,
+        items: Vec<PlaneMeasures>,
+    },
     PlaneSections {
         targets: Vec<MeshHandle>,
         tolerance_m: f64,
@@ -1430,6 +1450,11 @@ pub enum Outcome {
     RayStacks {
         targets: Vec<SurfaceTarget>,
         items: Vec<RayStack>,
+    },
+    PointClasses {
+        targets: Vec<SurfaceTarget>,
+        tolerance_m: f64,
+        items: Vec<PointLocations>,
     },
     NearestSurfaces {
         targets: Vec<SurfaceTarget>,

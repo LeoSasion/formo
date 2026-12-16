@@ -257,7 +257,7 @@ mod tests {
             panic!()
         };
         let tools = list["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 26);
+        assert_eq!(tools.len(), 27);
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.children"));
         assert!(
             tools
@@ -282,6 +282,7 @@ mod tests {
             "formo.inspect.nearest",
             "formo.inspect.sections",
             "formo.inspect.adjacency",
+            "formo.inspect.classify",
         ] {
             assert!(tools.iter().any(|t| t["name"] == command));
         }
@@ -631,7 +632,7 @@ pub(super) mod live_tests {
         let (revision, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
         let tools = commands["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 26);
+        assert_eq!(tools.len(), 27);
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.children"));
         assert!(
             tools
@@ -656,6 +657,7 @@ pub(super) mod live_tests {
             "formo.inspect.nearest",
             "formo.inspect.sections",
             "formo.inspect.adjacency",
+            "formo.inspect.classify",
         ] {
             assert!(tools.iter().any(|t| t["name"] == command));
         }
@@ -780,6 +782,31 @@ pub(super) mod live_tests {
         let cut = &section["items"][0]["cuts"][0];
         assert_eq!(cut["segments"].as_array().unwrap().len(), 4);
         assert!((cut["contours"][0]["signed_area_m2"].as_f64().unwrap() - 0.8).abs() < 1e-6);
+        let metrics = read(
+            "intersect_planes",
+            "formo.inspect.sections",
+            json!({"targets":[{"id":id}],"planes":[{"origin":[0,0,1500],"normal":[0,0,7]}],
+                "output":"measures"}),
+        );
+        assert_eq!(metrics["targets"], section["targets"]);
+        assert_eq!(metrics["items"][0]["cuts"][0]["segments"], 4);
+        assert_eq!(
+            metrics["items"][0]["cuts"][0]["contours"][0]["length_m"],
+            cut["contours"][0]["length_m"]
+        );
+        let classes = read(
+            "classify_points",
+            "formo.inspect.classify",
+            json!({"targets":[{"id":id}],"points":[[1500,50,1500],[1500,50,3000],[1500,50,4000]],"with_handles":true}),
+        );
+        assert_eq!(classes["targets"], section["targets"]);
+        for (i, state) in ["inside", "boundary", "outside"].into_iter().enumerate() {
+            assert_eq!(classes["items"][i]["relations"][0]["state"], state);
+        }
+        assert_eq!(
+            classes["items"][1]["relations"][0]["nearest"]["hit"]["face"],
+            hits[0]["face"]
+        );
         let near = read(
             "adjacency",
             "formo.inspect.adjacency",

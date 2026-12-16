@@ -26,7 +26,7 @@ mod reuse;
 pub(super) use reuse::Reuse;
 
 mod picking;
-pub(super) use picking::{cast, nearest, trace};
+pub(super) use picking::{cast, classify, nearest, trace};
 
 /// A FORMO face with inner rings may need many triangles in the spatial index.
 /// Keep its source and outer-loop center so a selector returns one face.

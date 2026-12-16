@@ -881,6 +881,10 @@ impl<'py> Host for Live<'py> {
                             targets: formo_api::PreviewTargets::Matching { .. },
                             ..
                         }
+                        | formo_api::Step::ClassifyPoints {
+                            targets: formo_api::PreviewTargets::Matching { .. },
+                            ..
+                        }
                         | formo_api::Step::NearestSurfaces {
                             targets: formo_api::PreviewTargets::Matching { .. },
                             ..

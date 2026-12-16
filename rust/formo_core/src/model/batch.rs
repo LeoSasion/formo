@@ -132,6 +132,7 @@ pub(super) struct Batch<'a, H> {
     page_budget: usize,
     ray_budget: usize,
     surface_hits_left: usize,
+    classification_work: usize,
     snap_points_left: usize,
     snap_edges_left: usize,
     topology_left: usize,
@@ -209,6 +210,7 @@ impl<'a, H: Host> Batch<'a, H> {
             page_budget: 1024,
             ray_budget: formo_api::MAX_RAYS,
             surface_hits_left: formo_api::MAX_SURFACE_HITS,
+            classification_work: 4_194_304,
             snap_points_left: formo_api::MAX_SNAP_POINTS,
             snap_edges_left: formo_api::MAX_SNAP_EDGES,
             topology_left: 131_072,
@@ -1523,7 +1525,8 @@ impl<'a, H: Host> Batch<'a, H> {
                 targets,
                 planes,
                 tolerance,
-            } => self.intersect_planes(targets, planes, tolerance),
+                output,
+            } => self.intersect_planes(targets, planes, tolerance, output),
             Step::ResolveElements {
                 target,
                 from,
@@ -1616,6 +1619,12 @@ impl<'a, H: Host> Batch<'a, H> {
                 limit,
                 with_handles,
             } => self.trace_rays(targets, rays, limit, with_handles),
+            Step::ClassifyPoints {
+                targets,
+                points,
+                tolerance,
+                with_handles,
+            } => self.classify_points(targets, points, tolerance, with_handles),
             Step::NearestSurfaces {
                 targets,
                 points,

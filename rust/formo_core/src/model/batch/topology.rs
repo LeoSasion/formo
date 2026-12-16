@@ -112,6 +112,7 @@ impl<H: Host> Batch<'_, H> {
         targets: PreviewTargets,
         planes: Vec<CutPlane>,
         tolerance: Option<f64>,
+        output: formo_api::PlaneOutput,
     ) -> Result<Outcome> {
         let tolerance_m = tolerance.map_or(1e-9, |v| v * self.scale);
         self.sections
@@ -120,10 +121,18 @@ impl<H: Host> Batch<'_, H> {
         let items = self
             .sections
             .cut(&instances, &definitions, planes, self.scale, tolerance_m)?;
-        Ok(Outcome::PlaneSections {
-            targets: instances.into_iter().map(|i| i.handle).collect(),
-            tolerance_m,
-            items,
+        let targets = instances.into_iter().map(|i| i.handle).collect();
+        Ok(match output {
+            formo_api::PlaneOutput::Graph => Outcome::PlaneSections {
+                targets,
+                tolerance_m,
+                items,
+            },
+            formo_api::PlaneOutput::Measures => Outcome::PlaneMeasures {
+                targets,
+                tolerance_m,
+                items: items.into_iter().map(Into::into).collect(),
+            },
         })
     }
 

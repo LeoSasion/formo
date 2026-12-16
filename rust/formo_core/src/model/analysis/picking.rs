@@ -4,6 +4,8 @@
 use super::{fail, Located, Result, Surface};
 use crate::{ray_triangle, triangulation::projected_triangles};
 use formo_api::{Failure, ModelRay, Outcome, RayHit, RayStack, SurfaceHit};
+mod containment;
+pub(in crate::model) use containment::classify;
 mod nearest;
 pub(in crate::model) use nearest::nearest;
 use sculta_core::{

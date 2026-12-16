@@ -14,6 +14,8 @@
 
 **状态按具体功能记录。** 候选表示尚待核查。已审计表示已追踪源码、许可和失败边界。已实测须能复现本地运行并指出未通过项。已接入须有正式调用入口及对应验收。某项通过不代表整个库可替代 FORMO。
 
+点与实体关系已完成选型。[Sculta 的立体角判据](https://github.com/wrong-nebula/sculta/blob/bdf85539a2b458ba50e2acd92ec8a15d3bbc048b/crates/sculta-core/src/spatial.rs#L357)限制在上游 crate 内，只返回二值结果。按 GPL-3.0-or-later 保留来源与修改说明，局部适配到 [FORMO 已有面索引](../rust/formo_core/src/model/analysis/picking.rs)，复用[最近点和原面命中](../rust/formo_core/src/model/analysis/picking/nearest.rs)以及同一份 [Sculta 完整性检查](../rust/formo_core/src/model/analysis.rs)。补充边界容差、无法判定原因和摆放路径，避免每点重建三角片或仅凭包围盒判定内部。对已核实的直棱柱，完整三维立体角会重复处理上下相同的轮廓。评估以[原轮廓校验](../rust/formo_core/src/model/profile.rs)及[半开射线规则](../rust/formo_core/src/planar.rs)在原始分段上作等价降维，严格核对两端和每块侧壁，避免相信圆柱标签。
+
 [任意平面剖切与局部邻接](formo-api.md#任意平面剖切与局部邻接)已接入。[Sculta 的水平截面](https://github.com/wrong-nebula/sculta/blob/bdf85539a2b458ba50e2acd92ec8a15d3bbc048b/crates/sculta-core/src/spatial.rs#L798)继续用于封闭实体水平量测，返回的量值缺少原边和面引用。针对开放面、孤边与孔环，复用 [FORMO 原始拓扑](../rust/formo_core/src/model/topology.rs)、[面平面与环](../rust/formo_core/src/model/explicit.rs)、[既有裁剪交点](../rust/formo_core/src/segment.rs)和从 Solid Inspector 提取的[有向遍历](../rust/formo_api/src/topology.rs)。按原始边求交，保留切点和共面来源，避免从剖分三角形拼回边界或另建场景。无新增外部依赖。
 
 [组件拓扑编辑](formo-api.md#编辑单个实例或整份定义)直接复用 [`formo_core` 既有的组件计数与替换](../rust/formo_core/src/model/batch/definition.rs)、单件分离、[来源追踪](../rust/formo_core/src/model/topology/lineage.rs)和现有 FM 网格原型。Sculta 共享几何可供对照，无法单独表达本项目在摆放重新归属、混合嵌套和撤销后的来源约束。保留当前模型和一次提交。见[实测](../benchmarks/results/reuse/sdk-components-1/README.md)。

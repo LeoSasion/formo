@@ -14,16 +14,17 @@ pub use extension::{Context, Extension, ExtensionResult, Next, Snapshot};
 pub use formo_api::viewport;
 pub use formo_api::{
     event_page_size, hits_per_ray, page_size, render_size, Action, AssemblyPart, Axis,
-    BoundsFilter, BoundsRelation, ClearanceTargets, ComponentScope, CutContour, CutPlane, CutPoint,
-    CutSegment, EdgeUse, EditTargets, Element, ElementKind, ElementMatch, Event, EventAction,
-    EventFilter, EventOrigin, EventTopic, FaceFilter, Failure, Frame, MeshHandle, MeshInstance,
-    MeshTopology, MirrorAxis, ModelRay, NearestSurface, Neighborhood, Object, ObjectEdit,
-    ObjectFilter, OriginFilter, Outcome, PlacementGrid, PlaneCut, PlaneSection, PreviewTargets,
+    BoundsFilter, BoundsRelation, ClearanceTargets, ComponentScope, ContourMeasure, CutContour,
+    CutMeasures, CutPlane, CutPoint, CutSegment, EdgeUse, EditTargets, Element, ElementKind,
+    ElementMatch, Event, EventAction, EventFilter, EventOrigin, EventTopic, FaceFilter, Failure,
+    Frame, MeshHandle, MeshInstance, MeshTopology, MirrorAxis, ModelRay, NearestSurface,
+    Neighborhood, Object, ObjectEdit, ObjectFilter, OriginFilter, Outcome, PlacementGrid, PlaneCut,
+    PlaneMeasures, PlaneOutput, PlaneSection, PointLocations, PointRelation, PreviewTargets,
     PreviewView, RayHit, RayStack, RecordSchema, RecordUpdate, Relation, Resolution, Resource,
-    ResourceConflict, ResourceDependency, ResourceInfo, ResourceRef, SnapFeature, SnapHit, Step,
-    StepRepresentation, SurfaceHit, SurfaceTarget, Target, TopologyChange, TopologyEdit, Unit,
-    VertexPosition, MAX_BUNDLE_BYTES, MAX_CREATED, MAX_OBJECT_EDITS, MAX_RAYS, MAX_RESOURCES,
-    MAX_SNAP_EDGES, MAX_SNAP_POINTS, MAX_STEPS, MAX_SURFACE_HITS,
+    ResourceConflict, ResourceDependency, ResourceInfo, ResourceRef, SnapFeature, SnapHit,
+    SolidIssue, Step, StepRepresentation, SurfaceHit, SurfaceTarget, Target, TopologyChange,
+    TopologyEdit, Unit, VertexPosition, MAX_BUNDLE_BYTES, MAX_CREATED, MAX_OBJECT_EDITS, MAX_RAYS,
+    MAX_RESOURCES, MAX_SNAP_EDGES, MAX_SNAP_POINTS, MAX_STEPS, MAX_SURFACE_HITS,
 };
 #[doc(hidden)]
 pub use mesh_packet::write_call;

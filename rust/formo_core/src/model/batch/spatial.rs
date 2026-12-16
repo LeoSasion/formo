@@ -66,6 +66,36 @@ impl<H: Host> Batch<'_, H> {
         Ok(Outcome::RayStacks { targets, items })
     }
 
+    pub(super) fn classify_points(
+        &mut self,
+        targets: PreviewTargets,
+        points: Vec<[f64; 3]>,
+        tolerance: Option<f64>,
+        with_handles: bool,
+    ) -> Result<Outcome> {
+        let tolerance_m = tolerance.map_or(1e-9, |v| v * self.scale);
+        if !(0.0..=1e9).contains(&tolerance_m) {
+            return fail(
+                "tolerance",
+                "Use a finite, nonnegative boundary tolerance in model range.",
+            );
+        }
+        let size = targets.requested_count();
+        let (targets, parts) = self.surface_selection(targets, with_handles, points.len(), size)?;
+        let items = analysis::classify(
+            &parts,
+            points,
+            self.scale,
+            tolerance_m,
+            &mut self.classification_work,
+        )?;
+        Ok(Outcome::PointClasses {
+            targets,
+            tolerance_m,
+            items,
+        })
+    }
+
     pub(super) fn nearest_surfaces(
         &mut self,
         targets: PreviewTargets,

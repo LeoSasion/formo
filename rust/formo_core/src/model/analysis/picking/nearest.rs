@@ -79,11 +79,18 @@ pub(in crate::model) fn nearest(
     if max_distance.is_some_and(|d| !d.is_finite() || d < 0.) {
         return fail("range", "Use a finite nonnegative distance.");
     }
-    let max = max_distance.unwrap_or(f64::INFINITY);
-    let tables = tables(parts, points.len())?;
-    let mut output = Vec::with_capacity(points.len());
-    let mut ties = HashSet::new();
-    for (probe, raw) in points.into_iter().enumerate() {
+    project(
+        parts,
+        world_points(points, scale),
+        max_distance.unwrap_or(f64::INFINITY),
+    )
+}
+
+pub(super) fn world_points(
+    points: Vec<[f64; 3]>,
+    scale: f64,
+) -> impl ExactSizeIterator<Item = Result<Vec3>> {
+    points.into_iter().enumerate().map(move |(probe, raw)| {
         let point = Vec3::from_array(raw.map(|v| v * scale));
         if !point.is_finite() || point.to_array().iter().any(|v| v.abs() > 1e9) {
             return Err(indexed(
@@ -94,6 +101,20 @@ pub(in crate::model) fn nearest(
                 ),
             ));
         }
+        Ok(point)
+    })
+}
+
+pub(super) fn project(
+    parts: &[Located],
+    points: impl ExactSizeIterator<Item = Result<Vec3>>,
+    max: f64,
+) -> Result<Vec<Option<NearestSurface>>> {
+    let tables = tables(parts, points.len())?;
+    let mut output = Vec::with_capacity(points.len());
+    let mut ties = HashSet::new();
+    for (probe, point) in points.enumerate() {
+        let point = point?;
         let mut best = max * max;
         let mut answer = None;
         ties.clear();

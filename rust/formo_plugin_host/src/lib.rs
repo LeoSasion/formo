@@ -8,9 +8,9 @@ pub mod presentation;
 pub mod stream;
 pub mod view;
 pub use observer::{Cancellation, EventQuery, Notice, Subscription};
-mod provider;
 #[cfg(test)]
 mod manifest_cost;
+mod provider;
 mod schema;
 mod tool;
 pub use formo_plugin_api::provider::{Feature, Suggestion};
@@ -667,7 +667,7 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 26);
+            assert_eq!(registry.tools(entry, true).count(), 27);
             let part=registry.plan(entry,false,"formo.inspect.solids",
                 json!({"action":"query","arguments":{"ids":[{"root_id":"block","path":["floor","column"]}],"include_bounds":true}})).unwrap();
             assert!(matches!(part.steps.as_slice(),[

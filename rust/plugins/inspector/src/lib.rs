@@ -472,10 +472,44 @@ impl Command for Nearest {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ClassifyArgs {
+    targets: PreviewTargets,
+    #[schemars(length(min = 1, max = 256))]
+    points: Vec<[f64; 3]>,
+    #[schemars(range(min = 0))]
+    tolerance: Option<f64>,
+    #[serde(default)]
+    with_handles: bool,
+}
+
+pub struct Classify;
+impl Command for Classify {
+    type Arguments = ClassifyArgs;
+    const NAME: &'static str = "classify";
+    const DESCRIPTION:&'static str="Classify world points against each solid as inside, outside, boundary or indeterminate. Input and boundary tolerance in mm.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = READ;
+    fn plan(args: ClassifyArgs) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::ClassifyPoints {
+                targets: args.targets,
+                points: args.points,
+                tolerance: args.tolerance,
+                with_handles: args.with_handles,
+            }],
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SectionArgs {
     targets: PreviewTargets,
     #[schemars(length(min = 1, max = 16))]
     planes: Vec<formo_plugin_api::CutPlane>,
+    #[serde(default)]
+    output: formo_plugin_api::PlaneOutput,
     #[schemars(range(min = 0))]
     tolerance: Option<f64>,
 }
@@ -493,6 +527,7 @@ impl Command for Sections {
             steps: vec![Step::IntersectPlanes {
                 targets: args.targets,
                 planes: args.planes,
+                output: args.output,
                 tolerance: args.tolerance,
             }],
         })
@@ -606,7 +641,7 @@ formo_plugin_api::export_plugin!(
     "formo.inspect",
     prebuilt_recipes = [
         Solids, Gaps, Changes, Preview, Clearances, Children, Edges, Bundle, Rays, Trace, Nearest,
-        Sections, Adjacency, Snap, Totals
+        Sections, Adjacency, Classify, Snap, Totals
     ]
 );
 

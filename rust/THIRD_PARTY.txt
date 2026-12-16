@@ -7,6 +7,9 @@ The GNU GPL version 3 is supplied with FORMO. The Sculta Cargo dependency is unm
 FORMO adapts the Sculta contributors' closest_pt_on_tri (GPL-3.0-or-later) in
 rust/formo_core/src/model/analysis/picking/nearest.rs, using cached edge vectors
 and a direct plane projection. Source and revision are given in that file.
+FORMO adapts the Sculta contributors' point_inside_triangles (GPL-3.0-or-later)
+in rust/formo_core/src/model/analysis/picking/containment.rs with a local origin,
+compensated summation, boundary and uncertainty checks. See that file for source.
 
 sculta-core-0.4.8-dev | GPL-3.0-or-later | https://github.com/wrong-nebula/sculta/tree/bdf85539a2b458ba50e2acd92ec8a15d3bbc048b
 

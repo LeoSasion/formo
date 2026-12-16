@@ -141,6 +141,9 @@ def generate(directory):
            "FORMO adapts the Sculta contributors' closest_pt_on_tri (GPL-3.0-or-later) in",
            "rust/formo_core/src/model/analysis/picking/nearest.rs, using cached edge vectors",
            "and a direct plane projection. Source and revision are given in that file.",
+           "FORMO adapts the Sculta contributors' point_inside_triangles (GPL-3.0-or-later)",
+           "in rust/formo_core/src/model/analysis/picking/containment.rs with a local origin,",
+           "compensated summation, boundary and uncertainty checks. See that file for source.",
            "", *sorted(git)]
     for words, lines in groups.items():
         out.extend(["", "-" * 72, *lines, "", words])
