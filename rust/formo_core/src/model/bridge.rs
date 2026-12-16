@@ -222,6 +222,7 @@ type LocalMeshes<'py> = std::collections::HashMap<usize, (Bound<'py, PyAny>, Opt
 type SiblingIds = std::collections::HashMap<String, Option<usize>>;
 
 struct Live<'py> {
+    checked_members: std::cell::RefCell<std::collections::HashSet<usize>>,
     last_container: std::cell::RefCell<Option<Object>>,
     member_children: std::cell::RefCell<std::collections::HashMap<usize, SiblingIds>>,
     assembly_meshes: std::cell::RefCell<LocalMeshes<'py>>,
@@ -251,6 +252,7 @@ impl<'py> Live<'py> {
             journal,
             projection: None,
             last_cylinder: Default::default(),
+            checked_members: Default::default(),
             last_container: Default::default(),
             member_children: Default::default(),
             assembly_meshes: Default::default(),
@@ -713,6 +715,12 @@ impl<'py> Host for Live<'py> {
     }
 
     fn check_member(&self, group: &LiveGroup<'py>) -> Result<()> {
+        // The host tree is immutable throughout planning. Only remember
+        // whether this exact placement passes the managed-data check.
+        let key = group.0.as_ptr() as usize;
+        if self.checked_members.borrow().contains(&key) {
+            return Ok(());
+        }
         if self
             .scene
             .call_method1("assembly_mesh", (&group.0,))
@@ -724,6 +732,7 @@ impl<'py> Host for Live<'py> {
                 "An ancestor or member has unsupported or managed geometry.",
             );
         }
+        self.checked_members.borrow_mut().insert(key);
         Ok(())
     }
 
