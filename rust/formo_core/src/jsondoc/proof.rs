@@ -5,7 +5,13 @@
 //! one object's field offsets at a time, never a second JSON tree of the mesh.
 use super::{skip_string, skip_value, ws};
 use serde::de::{DeserializeSeed, Deserializer, Error, IgnoredAny, MapAccess, SeqAccess, Visitor};
-use std::fmt;
+use serde::Deserialize;
+use std::{borrow::Cow, fmt};
+
+// The encoder writes most keys and IDs verbatim. Borrow these on both
+// sides, falling back to the decoded spelling for escaped plugin keys.
+#[derive(Deserialize)]
+struct Text<'a>(#[serde(borrow)] Cow<'a, str>);
 
 pub(crate) fn equivalent(input: &[u8], encoded: &[u8]) -> bool {
     let mut parser = serde_json::Deserializer::from_slice(input);
@@ -50,7 +56,7 @@ impl<'de> Visitor<'de> for Expected<'_> {
     }
 
     fn visit_str<E: Error>(self, value: &str) -> Result<(), E> {
-        require(serde_json::from_slice::<String>(self.0).is_ok_and(|s| s == value))
+        require(serde_json::from_slice::<Text<'_>>(self.0).is_ok_and(|s| s.0 == value))
     }
 
     // The two encoders write matrix entries as 1 and 1.0 respectively.
@@ -92,7 +98,7 @@ impl<'de> Visitor<'de> for Expected<'_> {
         let mut i = ws(d, 1);
         while d[i] != b'}' {
             let key_end = skip_string(d, i).map_err(|_| mismatch())?;
-            let key: String = serde_json::from_slice(&d[i..key_end]).map_err(|_| mismatch())?;
+            let Text(key) = serde_json::from_slice(&d[i..key_end]).map_err(|_| mismatch())?;
             let start = ws(d, ws(d, key_end) + 1);
             let end = skip_value(d, start).map_err(|_| mismatch())?;
             fields.insert(key, Expected(&d[start..end]));
@@ -103,8 +109,8 @@ impl<'de> Visitor<'de> for Expected<'_> {
         }
         // Consuming each key exactly once detects duplicates even in
         // extension dictionaries or a face with escaped JSON member names.
-        while let Some(key) = input.next_key::<String>()? {
-            input.next_value_seed(fields.remove(&key).ok_or_else(mismatch)?)?;
+        while let Some(Text(key)) = input.next_key()? {
+            input.next_value_seed(fields.remove(key.as_ref()).ok_or_else(mismatch)?)?;
         }
         require(fields.is_empty())
     }
