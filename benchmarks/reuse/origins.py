@@ -8,7 +8,7 @@ from placements import GRID
 from samples import sample
 
 
-def exercise(name, call, guest=False, report_child=None, refresh=None):
+def exercise(name, call, guest=False, report_child=None, refresh=None, *, bounds=False):
     tick = 0.
 
     def begin():
@@ -44,9 +44,22 @@ def exercise(name, call, guest=False, report_child=None, refresh=None):
              "filter": {"origin": {"min": [4000, -76000, 6000], "max": [100000, 0, 6000]},
                         "instances_of": {"id": source}, "layer": "Hall"}}
     shifted = [56000, -19000, 6000]
+    old, new, args = {"origin": point}, {"origin": shifted}, {"origin_mm": point}
+    if bounds:
+        # Use a station partway up each column. No placement origin is here.
+        def station(p):
+            x, y, z = p
+            return {"bounds": {"min": [x+100, y, z+1250], "max": [x+125, y, z+1350],
+                               "relation": "contains"}}
+
+        old, new = station(point), station(shifted)
+        where["filter"] = {**old, "name": "Column"}
+        args = {"bounds_mm": old["bounds"]}
+        region = {"relation": "intersects", "min": [3000, -77000, 7400], "max": [101000, 1000, 7400]}
+        floor["filter"] = {"bounds": region, "instances_of": {"id": source}, "layer": "Hall"}
     moved = [where, {"op": "translate", "target": ref, "delta": [0, 1000, 0]},
-             {"op": "find_objects", "filter": {"origin": point}},
-             {"op": "find_objects", "filter": {"origin": shifted}, "as": "new"}]
+             {"op": "find_objects", "filter": old},
+             {"op": "find_objects", "filter": new, "as": "new"}]
     lookup = [{"op": "get", "target": {"id": chosen}}]
     snapshot = call(recipe(lookup))["results"][0]["object"]
     assert snapshot["id"] == chosen and list(snapshot["translation"]) == [56., -20., 6.]
@@ -105,8 +118,26 @@ def exercise(name, call, guest=False, report_child=None, refresh=None):
     read = recipe([where, {"op": "measure", "target": ref}, {"op": "inspect", "target": ref}])
     direct = bench("inspect", read, inspection)
     if guest:
-        body = {"action": "query", "arguments": {"name": "Column", "origin_mm": point}}
+        body = {"action": "query", "arguments": {"name": "Column", **args}}
         assert bench("plugin-inspect", body, inspection, "formo.example.inspect_named") == direct
+
+    if bounds:
+        def count_edit(r):
+            assert r["results"] == [{"kind": "edited", "count": 500,
+                                     "first_id": grid[1000], "last_id": grid[1499]}]
+            return 500
+
+        change = {"op": "edit_objects", "targets": {"expected": 500, "filter": {
+            "bounds": region, "instances_of": {"id": source}}},
+            "edit": {"op": "translate", "delta": [0, 0, 100]}}
+        floor_edit = bench("raise", recipe([change], "preview"), count_edit)
+        if guest:
+            body = {"action": "preview", "arguments": {"source_id": source, "expected": 500,
+                    "min_mm": region["min"], "max_mm": region["max"],
+                    "bounds_relation": "intersects", "delta_mm": [0, 0, 100]}}
+            assert bench("plugin-raise", body, count_edit, "formo.example.shift_instances") == floor_edit
+        assert write([change])["updated"] == grid[1000:1500]
+        assert write(action="undo")["updated"] == grid[1000:1500]
 
     assert write(moved)["updated"] == [chosen]
     assert write(action="undo")["updated"] == [chosen]

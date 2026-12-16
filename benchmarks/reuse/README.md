@@ -464,3 +464,19 @@ python -B benchmarks/reuse/document_data.py > "$out/document-data-1/$label.jsonl
 # 在备齐三个版本后核对
 python -B benchmarks/reuse/summary.py $out --only index records optimization
 ```
+
+## 按世界包围盒查找构件
+
+[驱动](bounds.py)复用[原点选择测例](origins.py)的十层柱网和校验。用 7,400 毫米水平面定位 500 根柱，用局部短线段定位其中一根。对照同批二次筛选的结果、原地改动、重叠后歧义回滚、量测、拓扑及整层平移。两个 MCP 入口再用真实 WASM 量测和抬高。预览不改历史，计时外实际提交、撤销及重做，并核对整层的 500 个有序 ID。主指标 `live.shift` 为定位、移动预览加新旧范围复查的完整会话请求。查找覆盖实际世界包围盒，不能用原点筛选的旧用例作为提速对照。
+
+分别用 `78274670`、`28927081`、`8fa69623` 的 release 内核、适配器、CLI 和示例 WASM，标签对应 `pages`、`pose`、`tags`。与[多插件会话](#多插件会话)使用相同路径设置。每版共 34 组，首版的[单次试跑](../results/reuse/bounds-1/excluded/preflight.jsonl)仅作联调。
+
+```powershell
+New-Item -ItemType Directory -Force -Path "$out/bounds-1" | Out-Null
+$env:FORMO_AUDIT_RUNS = '9'
+$env:RAYON_NUM_THREADS = '1'
+$label = 'tags'
+python -B benchmarks/reuse/bounds.py > "$out/bounds-1/$label.jsonl"
+# 备齐三版后
+python -B benchmarks/reuse/summary.py $out --only index bounds optimization
+```
