@@ -10,6 +10,8 @@
 
 [公开 Rust SDK](formo-plugin-api.md#公开-sdk-的验收顺序)是当前首要方向。直接复用已有 wasmi、serde 与 schemars。Sculta 语言层只参考批处理与诊断设计。保留 JSON 数据协议，取消语言解释器计划。第三方可自行选用 Rust crate、临时结构和经授权的外部求解器。只有正式写入使用共享内核的校验和事务。
 
+[插件数据升级](formo-api.md#版本化记录与依赖)复用现有 [FM 记录](../rust/formo_core/src/model/data.rs)、[资源依赖与文档事务](../rust/formo_core/src/model/batch/records.rs)及 serde。wasmi 只执行插件的受限转换，记录、版本和依赖的最终校验由同一内核负责。[回滚与进程中断](../tests/test_formo_record_versions.py)和[七入口计时](../benchmarks/results/reuse/sdk-records-1/README.md)已覆盖首个插件。未增加独立数据库或脚本迁移器。
+
 **状态按具体功能记录。** 候选表示尚待核查。已审计表示已追踪源码、许可和失败边界。已实测须能复现本地运行并指出未通过项。已接入须有正式调用入口及对应验收。某项通过不代表整个库可替代 FORMO。
 
 ## 已有与优先审计组

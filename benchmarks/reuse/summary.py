@@ -960,6 +960,10 @@ def records(folder, dest):
     check_edits(folder / "document-data-1", dest / "document-data.tsv", DATA_VERSIONS,
                 {"place": 128, "read": 128, "large": 60627, "abort": 0},
                 ("place", "read", "abort"), "count")
+    if (folder / "sdk-records-1").is_dir():
+        check_edits(folder / "sdk-records-1", dest / "sdk-records.tsv", ("checked",),
+                    {"upgrade": 128, "place": 128, "read": 128, "large": 60627, "abort": 0},
+                    ("upgrade", "place", "read", "abort"), "count")
     print("Plugin data, instance placements, restored schedules and both plugin transports verified")
 
 

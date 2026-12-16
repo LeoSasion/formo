@@ -4774,6 +4774,39 @@ sdk-protocol-2/load-abi1	load-abi1	schema.wall	1	9	3	47237800	23543808	44822528	
 sdk-protocol-2/load-abi2	load-abi2	mcp.first	1	9	1	48573700	23388160	58384384	-
 sdk-protocol-2/load-abi2	load-abi2	mcp.warm	1	9	6	568000	23396352	58384384	-
 sdk-protocol-2/load-abi2	load-abi2	schema.wall	1	9	9	50512700	23396352	58384384	-
+sdk-records-1/checked		stdio.upgrade	1	9	3	444500	101167104	101171200	-
+sdk-records-1/checked		stdio.place	1	9	2	593000	101343232	101347328	-
+sdk-records-1/checked		stdio.read	1	9	5	306400	101343232	101347328	-
+sdk-records-1/checked		stdio.large	1	9	2	932300	101355520	101359616	-
+sdk-records-1/checked		stdio.abort	1	9	2	388600	101355520	101359616	-
+sdk-records-1/checked		mcp.upgrade	1	9	3	498800	101355520	101453824	-
+sdk-records-1/checked		mcp.plugin-upgrade	1	9	4	1933700	101355520	101453824	-
+sdk-records-1/checked		mcp.place	1	9	7	735400	101359616	101453824	-
+sdk-records-1/checked		mcp.plugin-place	1	9	7	3689000	101367808	101453824	-
+sdk-records-1/checked		mcp.read	1	9	8	371100	101367808	101453824	-
+sdk-records-1/checked		mcp.plugin-read	1	9	8	931300	101367808	101453824	-
+sdk-records-1/checked		mcp.large	1	9	9	1355700	101441536	101453824	-
+sdk-records-1/checked		mcp.abort	1	9	1	510200	101441536	101453824	-
+sdk-records-1/checked		mcp.plugin-abort	1	9	6	3446000	101441536	101453824	-
+sdk-records-1/checked		live.upgrade	1	9	3	554700	102801408	102805504	-
+sdk-records-1/checked		live.place	1	9	7	1015300	103337984	103342080	-
+sdk-records-1/checked		live.read	1	9	8	227000	103337984	103342080	-
+sdk-records-1/checked		live.large	1	9	3	683500	103337984	103342080	-
+sdk-records-1/checked		live.abort	1	9	6	291800	103346176	103350272	-
+sdk-records-1/checked		http.upgrade	1	9	4	15666200	105533440	105537536	-
+sdk-records-1/checked		http.place	1	9	8	13301900	105582592	105586688	-
+sdk-records-1/checked		http.read	1	9	1	13608400	105582592	105586688	-
+sdk-records-1/checked		http.large	1	9	5	15134400	105791488	105795584	-
+sdk-records-1/checked		http.abort	1	9	8	17068300	105791488	105795584	-
+sdk-records-1/checked		bound.upgrade	1	9	7	1746600	105795584	105889792	-
+sdk-records-1/checked		bound.plugin-upgrade	1	9	7	3883000	105795584	105889792	-
+sdk-records-1/checked		bound.place	1	9	9	2517700	106102784	106106880	-
+sdk-records-1/checked		bound.plugin-place	1	9	3	6167000	106180608	106184704	-
+sdk-records-1/checked		bound.read	1	9	8	1387900	106180608	106184704	-
+sdk-records-1/checked		bound.plugin-read	1	9	4	1942400	106180608	106184704	-
+sdk-records-1/checked		bound.large	1	9	6	3050600	106487808	106491904	-
+sdk-records-1/checked		bound.abort	1	9	7	1645000	106487808	106491904	-
+sdk-records-1/checked		bound.plugin-abort	1	9	6	5174400	106487808	106491904	-
 sdk-tool-1/events	events	tool.complete	1	9	9	46566400			-
 sdk-tool-1/full	full	tool.complete	1	9	5	60045500			-
 sdk-tool-1/sparse	sparse	tool.complete	1	9	9	43333200			-

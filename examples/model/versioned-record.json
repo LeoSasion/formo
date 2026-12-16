@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op": "box", "size": [4000, 200, 3000], "as": "wall"},
+    {
+      "op": "set_document_data",
+      "plugin": "demo.project",
+      "schema": {"to": {"version": 1, "objects": [{"ref": "wall"}]}},
+      "value": {"name": "外墙"}
+    },
+    {
+      "op": "set_document_data",
+      "plugin": "demo.project",
+      "schema": {"from": 1, "to": {"version": 2, "objects": [{"ref": "wall"}]}},
+      "value": {"name": "外墙", "reviewed": false}
+    },
+    {"op": "get_document_data", "plugin": "demo.project"}
+  ]
+}

@@ -33,8 +33,9 @@ There is no separate modeling language on the roadmap.
 
 ### Next work
 
-- Preserve document and plugin data across upgrades, missing extensions and
-  failed migration steps. Expand the tools, analysis, rendering and service
+- Extend the [tested versioned records](docs/formo-api.md#版本化记录与依赖)
+  and [recovery cases](tests/test_formo_record_versions.py) to background
+  cancellation and file write failures. Expand the tools, analysis, rendering and service
   APIs against the [existing functionality checklist](docs/formo-plugin-api.md#按旧功能推进).
 - Continue native document support, incremental reads, resource management
   and multi-part BIM and exchange workflows. Reuse verified crates through
