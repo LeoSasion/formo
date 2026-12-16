@@ -181,13 +181,13 @@ class SetBimTagsCommand(Command):
 
 class SetPluginDataCommand(Command):
     """Replace one extension's document data (``scene.plugin_data[key]``),
-    undoably. ``value`` None removes the key. Values are copied through JSON
-    both ways, so neither the caller nor the history can alias them."""
+    undoably. ``value`` None removes the key. Keep immutable JSON snapshots
+    so the caller, history and live values never alias each other."""
 
     def __init__(self, key: str, value) -> None:
         import json
         self.key = str(key)
-        self.value = None if value is None else json.loads(json.dumps(value))
+        self._value = None if value is None else json.dumps(value, ensure_ascii=False)
         self._had = False
         self._before = None
 
@@ -196,17 +196,16 @@ class SetPluginDataCommand(Command):
         import json
         data = scene.plugin_data
         self._had = self.key in data
-        self._before = (json.loads(json.dumps(data[self.key]))
-                        if self._had else None)
-        if self.value is None:
+        self._before = json.dumps(data[self.key], ensure_ascii=False) if self._had else None
+        if self._value is None:
             data.pop(self.key, None)
         else:
-            data[self.key] = json.loads(json.dumps(self.value))
+            data[self.key] = json.loads(self._value)
 
     def restore(self, scene) -> None:
         import json
         if self._had:
-            scene.plugin_data[self.key] = json.loads(json.dumps(self._before))
+            scene.plugin_data[self.key] = json.loads(self._before)
         else:
             scene.plugin_data.pop(self.key, None)
 
