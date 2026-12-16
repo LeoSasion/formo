@@ -58,8 +58,28 @@ pub(super) fn snapshot<'a>(
         #[serde(skip_serializing_if = "Option::is_none")]
         visible: Option<bool>,
     }
+    type Placement = (
+        i8,
+        i8,
+        i8,
+        i8,
+        i8,
+        i8,
+        i8,
+        i8,
+        i8,
+        i8,
+        i8,
+        i8,
+        f64,
+        f64,
+        f64,
+        i8,
+    );
     #[derive(Serialize)]
-    struct Group<'a, T> {
+    struct Group<'a> {
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        children: Vec<Group<'a>>,
         component: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         ext: Option<Extension>,
@@ -74,7 +94,7 @@ pub(super) fn snapshot<'a>(
         name: &'a str,
         proto: usize,
         uid: &'a str,
-        xform: T,
+        xform: Placement,
     }
     #[derive(Serialize)]
     struct Paint<'a> {
@@ -98,45 +118,66 @@ pub(super) fn snapshot<'a>(
         radius: f64,
         segments: u32,
     }
-    // The definition always precedes its siblings. Allocate lookup entries
-    // only for shared meshes. Equal independent groups stay independent.
-    let mut shared = HashMap::new();
-    let mut next = 0;
-    let groups = objects.iter().map(move |Creation { object, mesh }| {
-        let (proto, mesh) = if let Some(mesh) = mesh {
-            let proto = next;
-            next += 1;
-            if object.prototype_id.is_some() {
-                shared.insert(object.id.as_str(), (proto, mesh));
+    // A definition always precedes its siblings in depth-first file order.
+    // An empty container definition consumes an index just like any other.
+    #[derive(Clone)]
+    struct Groups<'a> {
+        shared: HashMap<&'a str, (usize, Option<&'a Mesh>)>,
+        materials: &'a Palette,
+        next: usize,
+    }
+    impl<'a> Groups<'a> {
+        fn group(&mut self, entry: &'a Creation) -> Group<'a> {
+            let object = &entry.object;
+            let source = entry.source_id();
+            let (proto, mesh) = if entry.defines_mesh() {
+                let proto = self.next;
+                self.next += 1;
+                let mesh = entry.mesh.as_ref();
+                if source.is_some() {
+                    self.shared.insert(object.id.as_str(), (proto, mesh));
+                }
+                (proto, mesh)
+            } else {
+                self.shared[source.expect("instance owner")]
+            };
+            let pose = entry.pose();
+            let [x, y, z] = pose.origin;
+            let [[a, b, c], [d, e, f], [g, h, i]] = pose.orientation.rows();
+            Group {
+                children: entry
+                    .children()
+                    .iter()
+                    .map(|child| self.group(child))
+                    .collect(),
+                component: source.is_some(),
+                ext: mesh.and_then(Mesh::source).map(|c| Extension {
+                    cylinder: Source {
+                        height: c.height,
+                        radius: c.radius,
+                        segments: c.segments,
+                    },
+                }),
+                hidden: object.hidden,
+                layer: object.layer.as_deref(),
+                locked: object.locked,
+                material: object.material.as_deref().map(|mat| Paint {
+                    color: color(self.materials[mat]),
+                    mat,
+                }),
+                name: &object.name,
+                proto,
+                uid: &object.id,
+                xform: (a, d, g, 0, b, e, h, 0, c, f, i, 0, x, y, z, 1),
             }
-            (proto, mesh)
-        } else {
-            shared[object.prototype_id.as_deref().expect("instance owner")]
-        };
-        let [x, y, z] = object.translation.unwrap_or_default();
-        let [[a, b, c], [d, e, f], [g, h, i]] = super::geometry::Orientation::from(object).rows();
-        Group {
-            component: object.prototype_id.is_some(),
-            ext: mesh.source().map(|c| Extension {
-                cylinder: Source {
-                    height: c.height,
-                    radius: c.radius,
-                    segments: c.segments,
-                },
-            }),
-            hidden: object.hidden,
-            layer: object.layer.as_deref(),
-            locked: object.locked,
-            material: object.material.as_deref().map(|mat| Paint {
-                color: color(materials[mat]),
-                mat,
-            }),
-            name: &object.name,
-            proto,
-            uid: &object.id,
-            xform: (a, d, g, 0, b, e, h, 0, c, f, i, 0, x, y, z, 1),
         }
-    });
+    }
+    let mut writer = Groups {
+        materials,
+        shared: HashMap::new(),
+        next: 0,
+    };
+    let groups = objects.iter().map(move |entry| writer.group(entry));
     let plain = workbench.is_some_and(|m| m.plain);
     let include_groups = workbench.is_none() || !objects.is_empty();
     // Preserve workbench rim IDs by definition. For newly forked or added
@@ -144,14 +185,13 @@ pub(super) fn snapshot<'a>(
     // sparse or very large. Native files retain their original numbering.
     let mut fresh = 1_u64..;
     let mut reserved = None;
-    let protos = objects
-        .iter()
-        .filter(|c| c.mesh.is_some())
+    let protos = super::hierarchy::walk(objects)
+        .filter(|c| c.defines_mesh())
         .enumerate()
         .map(move |(i, c)| {
-            let mesh = c.mesh.as_ref().expect("mesh owner");
+            let mesh = c.mesh.as_ref();
             let mut rims = [2 * i as u64 + 1, 2 * i as u64 + 2];
-            if let Some(meta) = workbench.filter(|_| mesh.source().is_some()) {
+            if let Some(meta) = workbench.filter(|_| mesh.and_then(Mesh::source).is_some()) {
                 rims = meta.rims.get(&c.object.id).copied().unwrap_or_else(|| {
                     let used = reserved.get_or_insert_with(|| {
                         meta.rims
@@ -227,7 +267,7 @@ where
     }
 }
 
-struct Proto<'a>([u64; 2], &'a Mesh);
+struct Proto<'a>([u64; 2], Option<&'a Mesh>);
 
 #[derive(Serialize)]
 struct Edge {
@@ -249,7 +289,13 @@ struct Face<V, H> {
 impl Serialize for Proto<'_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mesh = self.1.wire();
+        let Some(mesh) = self.1 else {
+            let mut block = s.serialize_struct("Proto", 2)?;
+            block.serialize_field("edges", &[] as &[Edge])?;
+            block.serialize_field("faces", &[] as &[u8])?;
+            return block.end();
+        };
+        let mesh = mesh.wire();
         let edges = mesh.edges.iter().enumerate().map(|(i, &[a, b])| {
             let role = mesh.edge_roles.get(i);
             Edge {

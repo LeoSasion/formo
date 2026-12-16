@@ -220,6 +220,14 @@ impl Document {
                 return fail("duplicate_id", "The document has duplicate object IDs.");
             }
         }
+        if doc.objects.iter().any(|c| c.container.is_some()) {
+            let mut ids = std::collections::HashSet::new();
+            if super::hierarchy::walk(&doc.objects)
+                .any(|entry| !ids.insert(entry.object.id.as_str()))
+            {
+                return fail("duplicate_id", "The document has duplicate object IDs.");
+            }
+        }
         // This proof covers the entire input, including the ordered oriented
         // rings, flags, colors, curve IDs and any fields this version ignores.
         let encoded = doc.export_fm();
@@ -231,10 +239,19 @@ impl Document {
         Ok(doc)
     }
 
-    fn local_mesh(&self, owner: &str) -> Result<&super::Mesh> {
+    fn is_container(&self, id: &str) -> bool {
         self.index
-            .get(owner)
-            .and_then(|&i| self.objects[i].mesh.as_ref())
+            .get(id)
+            .is_some_and(|&index| self.objects[index].container.is_some())
+    }
+
+    fn local_mesh(&self, owner: &str) -> Result<&super::Mesh> {
+        let entry = self.index.get(owner).map(|&i| &self.objects[i]);
+        if entry.is_some_and(|c| c.container.is_some()) {
+            return fail("placement", "Choose a leaf placement without children.");
+        }
+        entry
+            .and_then(|c| c.mesh.as_ref())
             .ok_or_else(|| Failure::new("document", "Missing local mesh definition."))
     }
 
@@ -355,7 +372,14 @@ impl Host for Document {
         ))
     }
 
+    fn can_promote(&self, id: &str) -> Result<bool> {
+        Ok(!self.is_container(id))
+    }
+
     fn profile(&self, id: &str, want_wire: bool) -> Result<Option<super::Mesh>> {
+        if self.is_container(id) {
+            return Ok(None);
+        }
         let mesh = self.local_mesh(id)?;
         let supported = if want_wire {
             (1..=super::profile::MAX_CORNERS).contains(&mesh.loose_edges())
@@ -367,11 +391,20 @@ impl Host for Document {
     }
 
     fn prism(&self, id: &str, _shared: bool) -> Result<Option<super::Mesh>> {
+        if self.is_container(id) {
+            return Ok(None);
+        }
         let mesh = self.local_mesh(id)?;
         Ok(mesh.is_solid().then(|| mesh.clone()))
     }
 
     fn local_measurement(&self, id: &str) -> Result<Measurement> {
+        if self.is_container(id) {
+            return fail(
+                "geometry",
+                "Measure a nonempty leaf mesh with a supported axis-aligned placement.",
+            );
+        }
         Ok(self.local_mesh(id)?.local())
     }
 

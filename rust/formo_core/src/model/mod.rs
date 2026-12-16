@@ -13,6 +13,7 @@ mod edges;
 mod fm;
 mod fm_input;
 mod geometry;
+mod hierarchy;
 mod journal;
 mod linework;
 mod placements;
@@ -134,6 +135,8 @@ struct Creation {
     // placement directly, even when its source was itself an instance.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mesh: Option<Mesh>,
+    #[serde(skip)]
+    pub container: Option<Box<hierarchy::Container>>,
 }
 
 #[derive(Clone, Debug, Serialize)]

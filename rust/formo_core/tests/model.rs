@@ -3756,3 +3756,136 @@ fn placement_flags_survive_io_and_replay_without_weakening_layers() {
     assert!(run(&mut other, "redo", json!([])).ok);
     assert_eq!(other.export_fm(), clear);
 }
+fn nested_workbench_file() -> Value {
+    let mut doc = Document::default();
+    assert!(
+        run(
+            &mut doc,
+            "apply",
+            json!([
+                {"op":"box","size":[4000,250,3200],"as":"panel"},
+                {"op":"make_component","target":{"ref":"panel"}},
+                {"op":"instance","target":{"ref":"panel"},"origin":[0,4000,0]}
+            ])
+        )
+        .ok
+    );
+    let mut file = workbench_scene(&doc);
+    let scene = &mut file["scene"];
+    let mut first = scene["groups"][0].take();
+    let mut second = scene["groups"][1].take();
+    first["proto"] = json!(2);
+    second["proto"] = json!(2);
+    second["locked"] = json!(true);
+    let mesh = scene["protos"][0].take();
+    scene["protos"] = json!([{"edges":[],"faces":[]},{"edges":[],"faces":[]},mesh]);
+    scene["groups"] = json!([{
+        "uid":"0123456789abcdef","name":"单元","component":false,"proto":0,
+        "xform":[0,1,0,0,-1,0,0,0,0,0,1,0,10.,0.,0.,1],
+        "children":[{"uid":"0123456789abcdee","name":"楼层","component":true,"proto":1,
+        "xform":[1,0,0,0,0,-1,0,0,0,0,1,0,0.,0.,6.,1],
+        "children":[first,second]}]}]);
+    file
+}
+
+#[test]
+fn nested_workbench_containers_preserve_order_references_and_history() {
+    let file = nested_workbench_file();
+    let mut doc = Document::from_fm(&serde_json::to_vec(&file).unwrap()).unwrap();
+    let original = doc.export_fm();
+    assert_eq!(serde_json::from_slice::<Value>(&original).unwrap(), file);
+    let root = &file["scene"]["groups"][0];
+    let target = json!({"id":root["uid"]});
+    let child = json!({"id":root["children"][0]["children"][1]["uid"]});
+    let info = run(&mut doc, "query", json!([{"op":"list"}]));
+    let rows = json!(info.results);
+    assert_eq!(rows[0]["total"], 1);
+    assert_eq!(rows[0]["items"][0]["id"], root["uid"]);
+    assert!(rows[0]["items"][0]["translation"].is_null());
+    for (bad, code) in [
+        (
+            json!({"op":"translate","target":target,"delta":[0,0,1000]}),
+            "placement",
+        ),
+        (
+            json!({"op":"rename","target":child,"name":"Detached"}),
+            "not_found",
+        ),
+        (json!({"op":"measure","target":target}), "geometry"),
+        (
+            json!({"op":"make_component","target":target}),
+            "not_primitive",
+        ),
+        (
+            json!({"op":"set_height","target":target,"height":6000}),
+            "not_prism",
+        ),
+        (json!({"op":"inspect","target":target}), "placement"),
+    ] {
+        let error = run(
+            &mut doc,
+            "apply",
+            json!([
+            {"op":"rename","target":target,"name":"Unpublished"},bad]),
+        );
+        assert_eq!(error.error.unwrap().code, code);
+        assert!(error.events.is_empty() && error.results.is_empty());
+        assert_eq!(doc.export_fm(), original);
+    }
+    let applied = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"rename","target":target,"name":"大堂"},
+            {"op":"edit_objects","targets":[target],"edit":{"op":"set_hidden","hidden":true}},
+            {"op":"box","size":[200,200,200]}
+        ]),
+    );
+    assert!(applied.ok, "{:?}", applied.error);
+    let saved = doc.export_fm();
+    let value: Value = serde_json::from_slice(&saved).unwrap();
+    let current = &value["scene"]["groups"][0];
+    assert_eq!(current["children"], root["children"]);
+    assert_eq!(current["xform"], root["xform"]);
+    assert_eq!(current["hidden"], true);
+    assert_eq!(current["name"], "大堂");
+    assert_eq!(value["scene"]["groups"][1]["proto"], 3);
+    assert_eq!(Document::from_fm(&saved).unwrap().export_fm(), saved);
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), original);
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    assert_eq!(doc.export_fm(), saved);
+}
+
+#[test]
+fn nested_workbench_invalid_references_cannot_drop_or_redirect_geometry() {
+    let file = nested_workbench_file();
+    let reject = |change: fn(&mut Value)| {
+        let mut bad = file.clone();
+        change(&mut bad["scene"]);
+        assert!(Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err());
+    };
+    reject(|s| s["groups"][0]["children"][0]["uid"] = s["groups"][0]["uid"].clone());
+    reject(|s| s["groups"][0]["children"][0]["uid"] = json!("0123456789abcdeX"));
+    reject(|s| s["groups"][0]["children"][0]["xform"][0] = json!(0.5));
+    reject(|s| s["groups"][0]["children"][0]["children"][1]["proto"] = json!(4));
+    reject(|s| s["groups"][0]["children"][0]["children"][1]["proto"] = json!(1));
+    reject(|s| s["groups"][0]["children"][0]["children"][1]["source"] = json!("external"));
+    reject(|s| s["groups"][0]["children"][0]["children"][1]["component"] = json!(false));
+    reject(|s| s["groups"][0]["children"][0]["children"][0]["material"] = json!({"mat":"missing"}));
+    reject(|s| s["groups"][0]["children"][0]["children"][0]["layer"] = json!("absent"));
+    reject(|s| {
+        let mut alias = s["groups"][0]["children"][0]["children"][1].clone();
+        alias["uid"] = json!("0123456789abcded");
+        s["groups"].as_array_mut().unwrap().push(alias);
+    });
+    reject(|s| {
+        let mut item = s["groups"][0]["children"][0].clone();
+        for _ in 0..33 {
+            let mut outer = item.clone();
+            outer["children"] = json!([item]);
+            item = outer;
+        }
+        s["groups"][0]["children"] = json!([item]);
+    });
+}

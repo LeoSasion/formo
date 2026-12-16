@@ -739,7 +739,11 @@ impl<'a, H: Host> Batch<'a, H> {
         if let Some(slots) = &mut self.slots {
             slots.insert(object.id.clone(), Slot::Creation(index));
         }
-        self.patch.created.push(Creation { object, mesh });
+        self.patch.created.push(Creation {
+            object,
+            mesh,
+            container: None,
+        });
         Ok(&self.patch.created[index])
     }
 

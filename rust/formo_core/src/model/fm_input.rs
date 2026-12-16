@@ -6,6 +6,7 @@ use super::{
     batch::name,
     fail,
     geometry::{self, Cylinder, Point},
+    hierarchy::{Container, Pose, MAX_DEPTH},
     Creation, Mesh, Result,
 };
 use crate::jsondoc::{mesh_blocks, Block};
@@ -111,7 +112,7 @@ struct Scene {
 #[derive(Deserialize)]
 struct Proto {
     #[serde(rename = "_njb")]
-    block: usize,
+    block: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -134,6 +135,8 @@ struct Reference {
 
 #[derive(Deserialize)]
 struct Group {
+    #[serde(default)]
+    children: Vec<Group>,
     uid: String,
     component: bool,
     #[serde(default)]
@@ -154,8 +157,10 @@ struct Extension {
     cylinder: Cylinder,
 }
 
-fn identity(text: &str) -> bool {
-    text.len() == 32
+fn identity(text: &str, workbench_group: bool) -> bool {
+    // Group.new_uid() in the workbench takes the first 16 hex digits.
+    // Native groups and IFC document namespaces use full UUIDs.
+    (text.len() == 32 || (workbench_group && text.len() == 16))
         && text
             .bytes()
             .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
@@ -238,6 +243,139 @@ fn primitive(block: &Block, ext: Option<Extension>) -> Result<Mesh> {
     Ok(mesh)
 }
 
+struct Owner {
+    id: String,
+    local: Option<formo_api::Measurement>,
+    // A regular top-level component may be edited as a complete definition.
+    // Until those edits can cover nested users, refuse cross-scope sharing.
+    root_leaf: bool,
+}
+
+struct Reader<'a> {
+    protos: &'a [Proto],
+    blocks: &'a [Block],
+    namespace: &'a str,
+    layers: &'a HashSet<&'a str>,
+    palette: &'a super::Palette,
+    workbench: &'a mut Option<Workbench>,
+    owners: Vec<Option<Owner>>,
+}
+
+impl Reader<'_> {
+    fn group(&mut self, group: Group, parent: Option<Pose>, depth: usize) -> Result<Creation> {
+        let leaf = group.children.is_empty();
+        if depth > MAX_DEPTH
+            || !identity(&group.uid, self.workbench.is_some())
+            || group.uid == self.namespace
+            || group
+                .layer
+                .as_deref()
+                .is_some_and(|s| s == DEFAULT_LAYER || !self.layers.contains(s))
+        {
+            return Err(unsupported());
+        }
+        let material = group.material.map(|r| r.mat);
+        if material
+            .as_ref()
+            .is_some_and(|key| !self.palette.contains_key(key))
+        {
+            return Err(unsupported());
+        }
+        let pose = Pose::read(&group.xform)?;
+        let world = match parent {
+            Some(p) => p.child(pose)?,
+            None => pose,
+        };
+        let root_leaf = parent.is_none() && leaf;
+        // First use declares the next definition. Empty definitions can
+        // occur on containers. A standalone leaf still needs real geometry.
+        let (mesh, source) = if group.proto == self.owners.len() {
+            let block = self.protos.get(group.proto).ok_or_else(unsupported)?.block;
+            let mesh = if let Some(index) = block {
+                let block = self.blocks.get(index).ok_or_else(unsupported)?;
+                let mesh = primitive(block, group.ext)?;
+                if let Some(meta) = self.workbench.as_mut() {
+                    if mesh.source().is_some() {
+                        let [a, b, ..] = block.curves.as_slice() else {
+                            return Err(unsupported());
+                        };
+                        if *a < 1 || *b < 1 || a == b {
+                            return Err(unsupported());
+                        }
+                        meta.rims.insert(group.uid.clone(), [*a as u64, *b as u64]);
+                    }
+                }
+                Some(mesh)
+            } else if leaf || group.ext.is_some() {
+                return Err(unsupported());
+            } else {
+                None
+            };
+            let local = mesh.as_ref().map(Mesh::local);
+            if let Some(measurement) = &local {
+                geometry::placed(measurement.clone(), world.origin, world.orientation)?;
+            }
+            let source = group.component.then(|| group.uid.clone());
+            self.owners.push(source.as_ref().map(|id| Owner {
+                id: id.clone(),
+                local,
+                root_leaf,
+            }));
+            (mesh, source)
+        } else {
+            let owner = self
+                .owners
+                .get(group.proto)
+                .and_then(Option::as_ref)
+                .filter(|o| group.component && o.root_leaf == root_leaf)
+                .ok_or_else(unsupported)?;
+            if let Some(measurement) = &owner.local {
+                geometry::placed(measurement.clone(), world.origin, world.orientation)?;
+            } else if leaf {
+                return Err(unsupported());
+            }
+            (None, Some(owner.id.clone()))
+        };
+        let (container, prototype_id, translation, orientation) = if leaf {
+            (None, source, Some(pose.origin), pose.orientation)
+        } else {
+            let children = group
+                .children
+                .into_iter()
+                .map(|child| self.group(child, Some(world), depth + 1))
+                .collect::<Result<Vec<_>>>()?;
+            (
+                Some(Box::new(Container {
+                    local: pose,
+                    source,
+                    children,
+                })),
+                None,
+                None,
+                Default::default(),
+            )
+        };
+        Ok(Creation {
+            object: Object {
+                id: group.uid,
+                prototype_id,
+                name: name(group.name)?,
+                layer: group.layer,
+                material,
+                translation,
+                rotation_z: orientation.degrees,
+                frame: orientation.frame,
+                mirrored: orientation.mirrored,
+                hidden: group.hidden,
+                locked: group.locked,
+                editable: true,
+            },
+            mesh,
+            container,
+        })
+    }
+}
+
 pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     if bytes.len() > MAX_NATIVE_FILE_BYTES {
         return fail("limit", "Open files larger than 64 MiB in the workbench.");
@@ -279,15 +417,13 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     } else {
         None
     };
-    if !identity(&scene.ifc_namespace)
+    if !identity(&scene.ifc_namespace, false)
         || !super::data::supported(&scene.plugin_data)
-        || scene.groups.len() < blocks.len()
-        || scene.protos.len() != blocks.len()
         || scene
             .protos
             .iter()
-            .enumerate()
-            .any(|(i, proto)| proto.block != i)
+            .filter_map(|p| p.block)
+            .ne(0..blocks.len())
     {
         return Err(unsupported());
     }
@@ -320,76 +456,21 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
             return Err(unsupported());
         }
     }
-    let mut objects = Vec::with_capacity(scene.groups.len());
-    let mut owners = Vec::with_capacity(blocks.len());
-    for group in scene.groups {
-        if !identity(&group.uid) || group.uid == scene.ifc_namespace {
-            return Err(unsupported());
-        }
-        if group.layer.as_deref().is_some_and(invalid_layer) {
-            return Err(unsupported());
-        }
-        let material = group.material.map(|r| r.mat);
-        if material
-            .as_ref()
-            .is_some_and(|key| !materials.contains_key(key))
-        {
-            return Err(unsupported());
-        }
-        let x = group.xform;
-        let orientation = geometry::Orientation::read(&x).ok_or_else(unsupported)?;
-        let translation = geometry::point([x[12], x[13], x[14]])?;
-        // A first use must declare the next definition. Subsequent uses
-        // may only refer to a component already validated in this file.
-        let (mesh, prototype_id) = if group.proto == owners.len() {
-            let block = blocks.get(group.proto).ok_or_else(unsupported)?;
-            let mesh = primitive(block, group.ext)?;
-            if let Some(meta) = &mut workbench {
-                if mesh.source().is_some() {
-                    // Bottom and top are the first two edges. The complete
-                    // proof checks all remaining edges, flags and rim IDs.
-                    let [a, b, ..] = block.curves.as_slice() else {
-                        return Err(unsupported());
-                    };
-                    if *a < 1 || *b < 1 || a == b {
-                        return Err(unsupported());
-                    }
-                    meta.rims.insert(group.uid.clone(), [*a as u64, *b as u64]);
-                }
-            }
-            let local = mesh.local();
-            let id = group.component.then(|| group.uid.clone());
-            owners.push(id.clone().map(|uid| (uid, local.clone())));
-            geometry::placed(local, translation, orientation)?;
-            (Some(mesh), id)
-        } else {
-            let (owner, local) = owners
-                .get(group.proto)
-                .and_then(Option::as_ref)
-                .filter(|_| group.component)
-                .ok_or_else(unsupported)?;
-            geometry::placed(local.clone(), translation, orientation)?;
-            (None, Some(owner.clone()))
-        };
-        objects.push(Creation {
-            object: Object {
-                id: group.uid,
-                prototype_id,
-                name: name(group.name)?,
-                layer: group.layer,
-                material,
-                translation: Some(translation),
-                rotation_z: orientation.degrees,
-                frame: orientation.frame,
-                mirrored: orientation.mirrored,
-                hidden: group.hidden,
-                locked: group.locked,
-                editable: true,
-            },
-            mesh,
-        });
-    }
-    if owners.len() != blocks.len() {
+    let mut reader = Reader {
+        protos: &scene.protos,
+        blocks: &blocks,
+        namespace: &scene.ifc_namespace,
+        layers: &names,
+        palette: &materials,
+        workbench: &mut workbench,
+        owners: Vec::with_capacity(scene.protos.len()),
+    };
+    let objects = scene
+        .groups
+        .into_iter()
+        .map(|g| reader.group(g, None, 0))
+        .collect::<Result<Vec<_>>>()?;
+    if reader.owners.len() != scene.protos.len() {
         return Err(unsupported());
     }
     Ok(Loaded {
