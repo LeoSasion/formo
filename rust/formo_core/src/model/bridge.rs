@@ -222,6 +222,7 @@ type LocalMeshes<'py> = std::collections::HashMap<usize, (Bound<'py, PyAny>, Opt
 type SiblingIds = std::collections::HashMap<String, Option<usize>>;
 
 struct Live<'py> {
+    last_container: std::cell::RefCell<Option<Object>>,
     member_children: std::cell::RefCell<std::collections::HashMap<usize, SiblingIds>>,
     assembly_meshes: std::cell::RefCell<LocalMeshes<'py>>,
     projection: Option<OnceCell<Projection>>,
@@ -250,6 +251,7 @@ impl<'py> Live<'py> {
             journal,
             projection: None,
             last_cylinder: Default::default(),
+            last_container: Default::default(),
             member_children: Default::default(),
             assembly_meshes: Default::default(),
             menu_turn: None,
@@ -640,12 +642,22 @@ impl<'py> Host for Live<'py> {
         if let Some(rows) = &self.selected {
             return Ok(rows.get(id).cloned());
         }
+        // Child queries usually read the same top-level group repeatedly.
+        // Keep only its original row. Batch checks staged edits first and
+        // reapplies the current layer policy after obtaining this record.
+        if let Some(group) = self.last_container.borrow().as_ref().filter(|r| r.id == id) {
+            return Ok(Some(group.clone()));
+        }
         let row: Option<Row> = self
             .scene
             .call_method1("object", (id,))
             .and_then(|v| v.extract())
             .map_err(|_| invalid_scene())?;
-        Ok(row.map(full_object))
+        let result = row.map(full_object);
+        if let Some(group) = result.as_ref().filter(|r| r.child_count != 0) {
+            self.last_container.replace(Some(group.clone()));
+        }
+        Ok(result)
     }
 
     fn objects(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Object>)> {
