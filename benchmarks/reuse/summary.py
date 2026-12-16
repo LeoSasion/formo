@@ -279,9 +279,23 @@ def turns(folder, dest):
                   {"step": 3, "intact": True})
 
 
+def forks(folder, dest):
+    previous = None
+    for path in sorted(folder.glob("forks-?")):
+        rows = verify_routes(path, ("first", "sibling", "abort", "place"), "place", {"intact": True})
+        assert rows["stdio.first"]["values"]["updated"] == 128
+        assert rows["stdio.sibling"]["values"]["updated"] == 1
+        assert rows["stdio.place"]["values"]["definitions"] == 8
+        values = {k: r["values"] for k, r in rows.items()}
+        if previous is not None:
+            assert values == previous
+        previous = values
+    assert previous is not None
+
+
 def verify_routes(folder, operations, reference, failure):
     agents = read(folder / "agents.jsonl")
-    assert len(agents) == 27
+    assert len(agents) == 5 * len(operations) + 2
     for row in agents.values():
         assert fastest(row)[2] == 9 and "error" not in row["values"]
     for op in operations:
@@ -290,8 +304,13 @@ def verify_routes(folder, operations, reference, failure):
             assert agents[f"{entry}.{op}"]["values"] == expected, (entry, op)
     for entry in ("mcp", "bound"):
         assert agents[f"{entry}.guest"]["values"] == agents[f"stdio.{reference}"]["values"]
-    assert agents["stdio.abort"]["values"] == failure
+    values = agents["stdio.abort"]["values"]
+    if "digest" in values:
+        assert len(values["digest"]) == 64
+        values = {k: v for k, v in values.items() if k != "digest"}
+    assert values == failure
     print(folder.name, "transactions verified")
+    return agents
 
 
 def optimization(folder, dest):
@@ -318,6 +337,8 @@ def optimization(folder, dest):
             "report2": "accepted_stop",
             "rpc1": "accepted",
             "rpc2": "accepted_stop",
+            "graph1": "accepted",
+            "graph2": "accepted_stop",
         }
         decision = decisions[b[primary]["version"]]
         assert a.keys() == b.keys() and primary in a
@@ -436,6 +457,11 @@ def optimization(folder, dest):
             rows_by_call.append([key, at, ns, m["server_ns"], m["body_ns"], m["execute_ns"], m["send_ns"]])
         assert next(segments, None) is None and len(rows_by_call) == 9
         tsv(dest / "transport.tsv", "case sample_1_based ns server_ns body_ns execute_ns send_ns", rows_by_call)
+    for sub in sorted(folder.glob("graph?-graph?")):
+        a, b = sub.name.split("-")
+        left, right = read(sub / f"{a}.jsonl"), read(sub / f"{b}.jsonl")
+        assert len(left) == len(right) == 9
+        compare(left, right, "cylinder96.sibling")
     assert rows, "Missing optimization data"
     tsv(dest / "optimization.tsv", "baseline candidate case primary before_ns after_ns "
         "observed_delta_pct baseline_peak_rss_B candidate_peak_rss_B decision accepted_primary_savings_pct", rows)
@@ -445,12 +471,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

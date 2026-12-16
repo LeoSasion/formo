@@ -224,3 +224,30 @@ python -B benchmarks/reuse/summary.py $out --only index optimization
 每次运行都使用一份空白文档，先从 Python 客户端直接访问工作台 HTTP，再顺序启动两个 MCP 宿主。两者使用相同的工作台会话、授权、请求与计时客户端。主指标是转角墙十步预览，从序列化完整 JSON-RPC 请求到读回并解析结果。测试使用长驻进程，排除宿主启动、保活与对照断言。除预热一次外各保留九次。逐次对照全部业务返回、版本、ID 与顺序。内存取实际子进程和服务进程的峰值。仅将相同请求的最快有效整次用于判定。
 
 单独诊断时反序运行两种 MCP 宿主，在隔离服务进程内记录 HTTP 处理方法、读正文、执行和写响应的耗时。顺序按实际调用一一对应，包括每组第一条预热。计时记录只含时长，不含地址、凭据或文档内容。汇总脚本按整次样本编号取同一请求的分段，不拼接分段最小值。
+
+## 组件分离
+
+用 `cbe6d688` 构建 CLI、Rust 示例插件与工作台扩展。沿用直角旋转的环境设置。正式版对应 `forks-2`。在 `forks-1` 执行时，工作台还未检查不一致的圆柱来源标记。这两组使用的正常模型有相同的标记。
+
+```powershell
+$env:FORMO_AUDIT_RUNS = "9"
+python -B benchmarks/reuse/forks.py > "$out/forks-2/agents.jsonl"
+python -B benchmarks/reuse/summary.py $out --only index forks
+```
+
+[跨入口脚本](forks.py)让 128 个摆放共享一根 768 段圆柱。分离首件和末件后都从提交的文档重新读回，按 ID 检查共享范围、量测与更新名单。随后撤销、重做并检查变更一致性。另查第三步无效引用、批量创建独立定义和插件返回。每组先预热一次，再保留九个请求与响应的完整用时。读回及恢复文档在计时外。
+
+### 分离可编辑几何
+
+[整次命令脚本](fork_cost.py)适用于已安装匹配扩展的每个版本。保留同一个脚本，在隔离目录使用 `cbe6d688`（graph0）、`11c7918d`（graph1）、`58521d6f`（graph2）各自的 release 扩展和 `scripts/workbench_model_api.py`。切换版本时更换进程。原生和 WASM 的代码相同，使用 `cbe6d688` 的产物。分别以 0、1 和 1、2 的顺序做配对，后一个配对重新测量 1。在 `58521d6f` 上用相同环境执行上一节的 `forks.py`，输出目录改为 `forks-3`。
+
+```powershell
+$env:FORMO_AUDIT_RUNS = "9"
+$env:OMP_NUM_THREADS = "1"
+$env:RAYON_NUM_THREADS = "1"
+# 每次在匹配版本的环境中传入对应编号及同组目录
+python -B benchmarks/reuse/fork_cost.py --label graph1 --adapter scripts/workbench_model_api.py > "$out/graph0-graph1/graph1.jsonl"
+python -B benchmarks/reuse/summary.py $out --only index optimization forks
+```
+
+每次先放置三个共享组件。主指标是分离中间一根 96 段圆柱的工作台完整命令。计时后核对更新名单、拓扑摘要、软边、曲线、嵌套材质隔离和撤销。另查首件、16 与 248 段、延迟加载的 768 段，以及强制展开后再分离的 768 段。初次单样本试跑保存在 `graph0-graph1/excluded`。
