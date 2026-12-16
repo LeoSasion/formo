@@ -97,8 +97,16 @@ impl Command for InspectNamed {
 pub struct Placements {
     /// Stable placement ID. Use promote only for an independent group.
     pub source_id: String,
-    #[schemars(length(min = 1, max = 256))]
-    pub origins_mm: Vec<[f64; 3]>,
+    /// Explicit coordinates. For larger regular arrays supply grid_mm instead.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 512))]
+    pub origins_mm: Option<Vec<[f64; 3]>>,
+    /// Regular arrays are expanded inside the modeling transaction.
+    #[serde(default)]
+    pub grid_mm: Option<formo_plugin_api::PlacementGrid>,
+    /// Use a single shared-placement step and return an ordered range of IDs.
+    #[serde(default)]
+    pub compact: bool,
     /// Give each new placement its own component definition (up to 128 origins).
     #[serde(default)]
     pub independent: bool,
@@ -118,9 +126,31 @@ impl Command for PlaceInstances {
     const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
 
     fn plan(args: Placements) -> Result<Recipe, Failure> {
-        let limit = (formo_plugin_api::MAX_STEPS - usize::from(args.promote))
-            / if args.independent { 2 } else { 1 };
-        if !(1..=limit).contains(&args.origins_mm.len()) || args.source_id.len() > 256 {
+        if args.origins_mm.is_some() == args.grid_mm.is_some() {
+            return Err(Failure::new(
+                "placement",
+                "Supply either origins_mm or grid_mm.",
+            ));
+        }
+        let compact = args.compact || args.grid_mm.is_some();
+        if compact && args.independent {
+            return Err(Failure::new(
+                "placement",
+                "Compact placement uses one shared definition.",
+            ));
+        }
+        let limit = if compact {
+            512
+        } else {
+            (formo_plugin_api::MAX_STEPS - usize::from(args.promote))
+                / if args.independent { 2 } else { 1 }
+        };
+        if args
+            .origins_mm
+            .as_ref()
+            .is_some_and(|origins| !(1..=limit).contains(&origins.len()))
+            || args.source_id.len() > 256
+        {
             return Err(Failure::new(
                 "limit",
                 &format!("Use one source ID and 1 to {limit} placements with these options."),
@@ -133,7 +163,26 @@ impl Command for PlaceInstances {
                 target: target.clone(),
             });
         }
-        for (index, origin) in args.origins_mm.into_iter().enumerate() {
+        if compact {
+            steps.push(Step::PlaceInstances {
+                target,
+                origins: args.origins_mm,
+                grid: args.grid_mm,
+                names: None,
+                first_as: None,
+                last_as: None,
+            });
+            return Ok(Recipe {
+                unit: Unit::Mm,
+                steps,
+            });
+        }
+        for (index, origin) in args
+            .origins_mm
+            .expect("checked explicit origins")
+            .into_iter()
+            .enumerate()
+        {
             let alias = args.independent.then(|| format!("copy{index}"));
             steps.push(Step::Instance {
                 target: target.clone(),

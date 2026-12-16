@@ -33,6 +33,17 @@ fn invalid() -> Failure {
     )
 }
 
+fn call_failed(error: wasmi::Error) -> Failure {
+    if matches!(error.as_trap_code(), Some(wasmi::TrapCode::OutOfFuel)) {
+        Failure::new(
+            "plugin_budget",
+            "The plugin exhausted its execution budget. Reduce the input or use a compact recipe.",
+        )
+    } else {
+        invalid()
+    }
+}
+
 fn invoke(module: &Module, call: Call) -> Result<Response, Failure> {
     let data = serde_json::to_vec(&call).map_err(|_| invalid())?;
     if data.len() > MAX_REQUEST_BYTES {
@@ -50,7 +61,7 @@ fn invoke(module: &Module, call: Call) -> Result<Response, Failure> {
     store.set_fuel(20_000_000).map_err(|_| invalid())?;
     let instance = Linker::new(module.engine())
         .instantiate_and_start(&mut store, module)
-        .map_err(|_| invalid())?;
+        .map_err(call_failed)?;
     let memory = instance.get_memory(&store, "memory").ok_or_else(invalid)?;
     let input = instance
         .get_typed_func::<u32, u32>(&store, "formo_input_v1")
@@ -60,11 +71,11 @@ fn invoke(module: &Module, call: Call) -> Result<Response, Failure> {
         .map_err(|_| invalid())?;
     let address = input
         .call(&mut store, data.len() as u32)
-        .map_err(|_| invalid())?;
+        .map_err(call_failed)?;
     memory
         .write(&mut store, address as usize, &data)
         .map_err(|_| invalid())?;
-    let output = run.call(&mut store, ()).map_err(|_| invalid())?;
+    let output = run.call(&mut store, ()).map_err(call_failed)?;
     let len = output as u32 as usize;
     if len > MAX_REQUEST_BYTES {
         return Err(invalid());

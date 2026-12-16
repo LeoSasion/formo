@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 
 pub const VERSION: u32 = 1;
 pub const MAX_STEPS: usize = 256;
+/// New groups across all steps of one transaction, including compact placements.
+pub const MAX_CREATED: usize = 8192;
 pub const MAX_REQUEST_BYTES: usize = 1_048_576;
 pub const MAX_PAGE: usize = 100;
 /// Public name of the implicit default. A placement stores this as no label.
@@ -125,6 +127,16 @@ pub enum StepRepresentation {
     AnalyticCylinder,
 }
 
+/// Absolute, world-axis grid. X varies fastest, followed by Y, then Z.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlacementGrid {
+    #[serde(default)]
+    pub origin: [f64; 3],
+    pub spacing: [f64; 3],
+    pub counts: [u32; 3],
+}
+
 fn page_size() -> usize {
     50
 }
@@ -205,6 +217,23 @@ pub enum Step {
         #[serde(default)]
         name: Option<String>,
         origin: [f64; 3],
+    },
+    /// Place one component at a series of absolute origins, in input order.
+    /// Bind the endpoints for later steps without returning a full object per row.
+    PlaceInstances {
+        target: Target,
+        /// Explicit origins and a regular grid are mutually exclusive.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(length(min = 1, max = 8192))]
+        origins: Option<Vec<[f64; 3]>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grid: Option<PlacementGrid>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        names: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        first_as: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        last_as: Option<String>,
     },
     /// Update the placement origin without editing the shared prototype.
     Translate {
@@ -482,6 +511,15 @@ pub enum Outcome {
         total: usize,
         items: Vec<Object>,
     },
+    /// The committed IDs occupy changes.created[start..start + count].
+    /// Prototype ownership is reported as of this step, before later edits.
+    Placements {
+        start: usize,
+        count: usize,
+        first_id: String,
+        last_id: String,
+        prototype_id: String,
+    },
     Measurement {
         id: String,
         geometry: Measurement,
@@ -604,6 +642,9 @@ pub struct Failure {
     /// Zero-based, when the error belongs to a specific step.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<usize>,
+    /// Zero-based element of a bulk step, when applicable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<usize>,
 }
 
 impl Failure {
@@ -612,6 +653,7 @@ impl Failure {
             code: code.into(),
             message: message.into(),
             step: None,
+            item: None,
         }
     }
 }

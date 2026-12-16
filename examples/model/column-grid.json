@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "unit": "mm",
+  "action": "apply",
+  "steps": [
+    {"op": "cylinder", "name": "圆柱", "as": "source", "origin": [0, 0, 0], "radius": 200, "height": 2800, "segments": 768},
+    {"op": "make_component", "target": {"ref": "source"}},
+    {"op": "define_layer", "name": "东区"},
+    {"op": "activate_layer", "name": "东区"},
+    {
+      "op": "place_instances",
+      "target": {"ref": "source"},
+      "grid": {"origin": [4000, 0, 0], "counts": [25, 20, 10], "spacing": [4000, -4000, 3000]},
+      "first_as": "first",
+      "last_as": "last"
+    },
+    {"op": "measure", "target": {"ref": "first"}},
+    {"op": "measure", "target": {"ref": "last"}},
+    {"op": "find_objects", "filter": {"instances_of": {"ref": "source"}}, "offset": 5000, "limit": 1}
+  ]
+}

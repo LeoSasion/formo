@@ -11,6 +11,7 @@ mod document;
 mod fm;
 mod fm_input;
 mod geometry;
+mod placements;
 mod profile;
 mod step;
 

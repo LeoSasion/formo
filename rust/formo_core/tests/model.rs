@@ -1646,3 +1646,269 @@ fn promote_existing_profile_then_reuse_and_split_the_staged_solid() {
         assert_eq!(doc.export_fm(), file);
     }
 }
+
+#[test]
+fn compact_placements_keep_order_pose_aliases_and_unique_edits() {
+    let mut doc = Document::default();
+    let before = doc.export_fm();
+    let steps = json!([
+        {"op":"box","size":[200,500,3000],"as":"seed","name":"Post"},
+        {"op":"make_component","target":{"ref":"seed"}},
+        {"op":"rotate_z","target":{"ref":"seed"},"degrees":90},
+        {"op":"define_layer","name":"East"},{"op":"activate_layer","name":"East"},
+        {"op":"place_instances","target":{"ref":"seed"},
+            "origins":[[1000,2000,0],[2000,2000,0],[3000,2000,0]],
+            "names":["A","B","C"],"first_as":"a","last_as":"c"},
+        {"op":"measure","target":{"ref":"a"}},
+        {"op":"make_unique","target":{"ref":"c"}},
+        {"op":"place_instances","target":{"ref":"c"},
+            "origins":[[4000,2000,0]],"first_as":"single","last_as":"last"},
+        {"op":"get","target":{"ref":"last"}},
+        {"op":"find_objects","filter":{"instances_of":{"ref":"single"}}},
+        {"op":"list"}
+    ]);
+    let preview = run(&mut doc, "preview", steps.clone());
+    assert!(preview.ok, "{:?}", preview.error);
+    assert!(preview.events.is_empty());
+    assert_eq!(json!(preview.results)[5]["first_id"], "preview:1");
+    assert_eq!(json!(preview.results)[8]["last_id"], "preview:4");
+    assert!(run(&mut doc, "validate", steps.clone()).ok);
+    assert_eq!(doc.export_fm(), before);
+    let r = run(&mut doc, "apply", steps);
+    assert!(r.ok, "{:?}", r.error);
+    let c = &r.events[0].changes;
+    assert_eq!(c.created.len(), 5);
+    let ids = &c.created;
+    let rows = json!(r.results);
+    let items = &rows[11]["items"];
+    assert_eq!(
+        rows[5],
+        json!({"kind":"placements","count":3,"start":1,
+        "first_id":ids[1],"last_id":ids[3],"prototype_id":ids[0]})
+    );
+    assert_eq!(rows[6]["id"], ids[1]);
+    assert_eq!(rows[6]["geometry"]["bounds"][0], json!([0.5, 2., 0.]));
+    assert_eq!(
+        rows[8],
+        json!({"kind":"placements","count":1,"start":4,
+        "first_id":ids[4],"last_id":ids[4],"prototype_id":ids[3]})
+    );
+    assert_eq!(rows[9]["object"], items[4]);
+    assert_eq!(rows[10]["total"], 2);
+    for (i, name) in ["Post", "A", "B", "C", "C"].iter().enumerate() {
+        assert_eq!(items[i]["name"], *name);
+        assert_eq!(items[i]["id"], ids[i]);
+        assert_eq!(items[i]["rotation_z"], 90);
+        assert_eq!(items[i]["prototype_id"], ids[if i >= 3 { 3 } else { 0 }]);
+        if i > 0 {
+            assert_eq!(items[i]["layer"], "East");
+        }
+    }
+    let file = doc.export_fm();
+    let mut loaded = Document::from_fm(&file).unwrap();
+    assert_eq!(
+        run(&mut loaded, "query", json!([{"op":"list"}])).results,
+        r.results[11..]
+    );
+    let undone = run(&mut doc, "undo", json!([]));
+    assert_eq!(undone.events[0].changes.removed, *ids);
+    assert_eq!(doc.export_fm(), before);
+    assert_eq!(run(&mut doc, "redo", json!([])).events[0].changes, *c);
+    assert_eq!(doc.export_fm(), file);
+}
+
+#[test]
+fn compact_failures_report_the_bad_row_and_consume_no_history() {
+    let mut doc = Document::default();
+    let made = run(
+        &mut doc,
+        "apply",
+        json!([{"op":"box","size":[200,400,100]}]),
+    );
+    let t = json!({"id":made.events[0].changes.created[0]});
+    let before = doc.export_fm();
+    let rev = doc.status().revision;
+    let rows = json!({"op":"place_instances","target":t,"origins":[[0,0,0],[1000,0,0]]});
+    let bad = [
+        ("origins", json!([]), "limit", Value::Null),
+        (
+            "origins",
+            json!([[0, 0, 0], [100000000000., 0, 0]]),
+            "precision",
+            json!(1),
+        ),
+        ("names", json!(["ok", " "]), "name", json!(1)),
+        ("names", json!(["too few"]), "names", Value::Null),
+        ("last_as", json!("same"), "duplicate_ref", Value::Null),
+    ];
+    for (field, value, code, at) in bad {
+        let mut step = rows.clone();
+        step["first_as"] = json!("same");
+        step[field] = value;
+        let recipe = json!([{"op":"make_component","target":t},step]);
+        for action in ["validate", "preview", "apply"] {
+            let r = run(&mut doc, action, recipe.clone());
+            assert!(!r.ok && r.results.is_empty() && r.events.is_empty());
+            let failure = json!(r.error);
+            assert_eq!(failure["step"], 1);
+            assert_eq!(failure["code"], code);
+            assert_eq!(failure["item"], at);
+            assert_eq!(r.revision, rev);
+        }
+    }
+    assert_eq!(
+        run(&mut doc, "query", json!([rows])).error.unwrap().code,
+        "read_only"
+    );
+    assert_eq!(
+        run(&mut doc, "apply", json!([rows])).error.unwrap().code,
+        "not_component"
+    );
+    assert_eq!(doc.export_fm(), before);
+    let many = vec![[0; 3]; 4097];
+    let failed = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"make_component","target":t},{"op":"place_instances","target":t,"origins":many},
+            {"op":"place_instances","target":t,"origins":many}
+        ]),
+    );
+    assert_eq!(failed.error.unwrap().code, "limit");
+    assert_eq!(doc.export_fm(), before);
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(
+        json!(run(&mut doc, "query", json!([{"op":"list"}])).results)[0]["total"],
+        0
+    );
+}
+
+#[test]
+fn regular_grid_reuses_one_mesh_and_is_reversible_at_five_thousand() {
+    let mut doc = Document::default();
+    let before = doc.export_fm();
+    let steps = json!([
+        {"op":"cylinder","radius":200,"height":2800,"segments":768,"as":"p","name":"Column"},
+        {"op":"make_component","target":{"ref":"p"}},
+        {"op":"place_instances","target":{"ref":"p"},"grid":{
+            "origin":[4000,0,0],"counts":[25,20,10],"spacing":[4000,-4000,3000]
+        },"first_as":"a","last_as":"z"},
+        {"op":"get","target":{"ref":"a"}},{"op":"get","target":{"ref":"z"}},
+        {"op":"find_objects","filter":{"instances_of":{"ref":"z"}},"offset":5000,"limit":1}
+    ]);
+    for action in ["validate", "preview"] {
+        let r = run(&mut doc, action, steps.clone());
+        assert!(r.ok && r.events.is_empty());
+        assert_eq!(doc.export_fm(), before);
+    }
+    let r = run(&mut doc, "apply", steps);
+    assert!(r.ok, "{:?}", r.error);
+    let ids = &r.events[0].changes.created;
+    assert_eq!(
+        ids.iter().collect::<std::collections::HashSet<_>>().len(),
+        5001
+    );
+    let result = json!(r.results);
+    assert_eq!(result[2]["count"], 5000);
+    assert_eq!(result[2]["start"], 1);
+    assert_eq!(result[3]["object"]["id"], ids[1]);
+    assert_eq!(result[4]["object"]["id"], ids[5000]);
+    assert_eq!(result[5]["total"], 5001);
+    assert_eq!(result[5]["items"][0], result[4]["object"]);
+    let bytes = doc.export_fm();
+    let saved: Value = serde_json::from_slice(&bytes).unwrap();
+    let scene = &saved["scene"];
+    assert_eq!(scene["protos"].as_array().unwrap().len(), 1);
+    assert_eq!(scene["protos"][0]["faces"].as_array().unwrap().len(), 770);
+    for (i, row) in scene["groups"].as_array().unwrap()[1..].iter().enumerate() {
+        assert_eq!(row["uid"], ids[i + 1]);
+        assert_eq!(row["proto"], 0);
+        assert_eq!(row["name"], "Column");
+        let matrix = &row["xform"];
+        assert_eq!(matrix[12], ((1 + i % 25) * 4) as f64);
+        assert_eq!(matrix[13], -((i / 25 % 20 * 4) as f64));
+        assert_eq!(matrix[14], (i / 500 * 3) as f64);
+    }
+    let mut other = Document::from_fm(&bytes).unwrap();
+    assert_eq!(other.export_fm(), bytes);
+    let q = run(
+        &mut other,
+        "query",
+        json!([{"op":"get","target":{"id":ids[5000]}}]),
+    );
+    assert_eq!(q.results[0], r.results[4]);
+    assert_eq!(
+        run(&mut doc, "undo", json!([])).events[0].changes.removed,
+        *ids
+    );
+    assert_eq!(doc.export_fm(), before);
+    assert_eq!(
+        run(&mut doc, "redo", json!([])).events[0].changes.created,
+        *ids
+    );
+    assert_eq!(doc.export_fm(), bytes);
+}
+
+#[test]
+fn grid_precision_and_capacity_fail_before_publication() {
+    let mut doc = Document::default();
+    let before = doc.export_fm();
+    let base = json!({"op":"place_instances","target":{"ref":"p"}});
+    let op = |grid: Value| {
+        let mut s = base.clone();
+        s["grid"] = grid;
+        s
+    };
+    let regular = json!({"counts":[3,2,1],"spacing":[50,-50,0]});
+    let mut mixed = op(regular);
+    mixed["origins"] = json!([[0, 0, 0]]);
+    for (step, code, item) in [
+        (base.clone(), "placement", None),
+        (mixed, "placement", None),
+        (
+            op(json!({"counts":[0,2,1],"spacing":[400,400,0]})),
+            "grid",
+            None,
+        ),
+        (
+            op(json!({"counts":[1,3,1],"spacing":[400,0,0]})),
+            "grid",
+            None,
+        ),
+        (
+            op(json!({"counts":[4096,4096,4294967295u32],"spacing":[1,1,1]})),
+            "limit",
+            None,
+        ),
+        (
+            op(json!({"counts":[8192,1,1],"spacing":[1,0,0]})),
+            "limit",
+            None,
+        ),
+        (
+            op(json!({"counts":[3,2,1],"spacing":[1000,0.01,0],"origin":[0,1000000,0]})),
+            "precision",
+            Some(3),
+        ),
+        (
+            op(json!({"counts":[2,2,2],"spacing":[1000,1000,0.001],"origin":[0,0,1000000]})),
+            "precision",
+            Some(4),
+        ),
+    ] {
+        let r = run(
+            &mut doc,
+            "apply",
+            json!([
+                {"op":"box","size":[1000,1000,1000],"as":"p"},
+                {"op":"make_component","target":{"ref":"p"}},step
+            ]),
+        );
+        let error = r.error.unwrap();
+        assert_eq!(error.step, Some(2));
+        assert_eq!(error.code, code);
+        assert_eq!(error.item, item);
+        assert!(r.results.is_empty() && r.events.is_empty());
+        assert_eq!(doc.export_fm(), before);
+    }
+}

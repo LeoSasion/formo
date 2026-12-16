@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::geometry::{pivoted, placed, point, translate, Point};
+use super::placements::Positions;
 use super::{fail, Creation, Edit, Host, Mesh, Patch, Result};
 use formo_api::{
     ActiveLayerChange, Failure, Layer, Material, Measurement, Object, ObjectFilter, Outcome, Step,
-    Target, DEFAULT_LAYER, MAX_PAGE,
+    Target, DEFAULT_LAYER, MAX_CREATED, MAX_PAGE,
 };
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -408,6 +409,68 @@ impl<'a, H: Host> Batch<'a, H> {
         Ok(self.update(before, after, false))
     }
 
+    fn placement_source(&self, target: Target) -> Result<Object> {
+        let item = self.component(target)?;
+        if !item.editable {
+            return fail("locked", "The source component or its layer is protected.");
+        }
+        Ok(item)
+    }
+
+    fn place_instances(
+        &mut self,
+        target: Target,
+        origins: Positions,
+        names: Option<Vec<String>>,
+        first_as: Option<String>,
+        last_as: Option<String>,
+    ) -> Result<Outcome> {
+        let start = self.patch.created.len();
+        let count = origins.len();
+        if count == 0 || count > MAX_CREATED.saturating_sub(start) {
+            return fail(
+                "limit",
+                "Supply at least one origin and create at most 8192 groups per batch.",
+            );
+        }
+        if names.as_ref().is_some_and(|labels| labels.len() != count) {
+            return fail("names", "Supply one name per origin or omit names.");
+        }
+        let source = self.placement_source(target)?;
+        let mut labels = names.unwrap_or_default().into_iter();
+        self.patch.created.reserve(count);
+        for index in 0..count {
+            self.create(
+                None,
+                labels.next(),
+                origins.origin(index),
+                None,
+                &source.name,
+                Some(&source),
+            )
+            .and_then(|_| origins.check_spacing(&self.patch.created[start..]))
+            .map_err(|mut bad| {
+                bad.item = Some(index);
+                bad
+            })?;
+        }
+        let first_id = self.patch.created[start].object.id.clone();
+        let last_id = self.patch.created[start + count - 1].object.id.clone();
+        if let Some(alias) = first_as {
+            self.bind(alias, &first_id)?;
+        }
+        if let Some(alias) = last_as {
+            self.bind(alias, &last_id)?;
+        }
+        Ok(Outcome::Placements {
+            start,
+            count,
+            first_id,
+            last_id,
+            prototype_id: source.prototype_id.expect("checked component"),
+        })
+    }
+
     fn create(
         &mut self,
         alias: Option<String>,
@@ -417,6 +480,9 @@ impl<'a, H: Host> Batch<'a, H> {
         default: &str,
         prototype: Option<&Object>,
     ) -> Result<Outcome> {
+        if self.patch.created.len() >= MAX_CREATED {
+            return fail("limit", "Create at most 8192 groups per batch.");
+        }
         if self.patch.active_layer.is_none() && !self.host.context().can_draw {
             return fail("layer", "The active layer must be visible and unlocked.");
         }
@@ -698,12 +764,23 @@ impl<'a, H: Host> Batch<'a, H> {
                 name,
                 origin,
             } => {
-                let item = self.component(target)?;
-                if !item.editable {
-                    return fail("locked", "The source component or its layer is protected.");
-                }
+                let item = self.placement_source(target)?;
                 self.create(alias, name, origin, None, &item.name, Some(&item))
             }
+            Step::PlaceInstances {
+                target,
+                origins,
+                grid,
+                names,
+                first_as,
+                last_as,
+            } => self.place_instances(
+                target,
+                Positions::new(origins, grid)?,
+                names,
+                first_as,
+                last_as,
+            ),
             Step::Translate { target, delta } => {
                 let before = self.writable(target)?;
                 let old = before.translation.ok_or_else(|| {
