@@ -271,6 +271,7 @@ $wallId = $objects.results[0].items[0].id
 
 | 命令 | 参数与结果 |
 |---|---|
+| `formo.inspect.totals` | 传 `targets` [汇总选中构件](formo-api.md#汇总选中构件)，可按 ID 列表或带 `expected` 的筛选条件选择 1 至 8,192 件，筛选坐标用毫米。体积不完整时返回 `null`。仅需 `model_read` |
 | `formo.inspect.snap` | 以 `targets`、毫米制 `points` 和 `tolerance` [批量捕捉](formo-api.md#捕捉原始边和顶点)。可选 `feature` 和 `include_hidden`。返回米制位置、距离、边与可选顶点编号。仅需 `model_read` |
 | `formo.inspect.rays` | 以 `targets` 和 `rays` [拾取最近的面](formo-api.md#用射线拾取面)。原点和限距按毫米输入，命中位置与距离以米返回。仅需 `model_read` |
 | `formo.inspect.bundle` | 传 `data_base64` 检查[资源包](formo-api.md#插件资源库与资源包)及包外依赖，只有 `model_read` 权限 |

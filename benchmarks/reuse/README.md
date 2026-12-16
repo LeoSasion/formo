@@ -751,3 +751,9 @@ python -B "$env:LAB/units/takeoffrows_direct.py"
 ```
 
 原始录制留在实验目录。包中 `recording.sha256` 对应未改动的录制，`observations.jsonl` 省去本机路径，复测须重新录制。首次 gate 的临时桥接包装位于测试模块之后，Clippy 拒绝。调整顺序后通过 `checked-gate`。影子验证重放同一组扩展语料，不能将它计为额外模型。独立复核范围是有符号 64 位计数和已计算世界面积的顺序归约。正式绑定另测越界、算术溢出、非有限面积及未引用行。
+
+## 汇总选中构件
+
+用本版的 `python -B benchmarks/reuse/totals.py` 依次运行 `ede1a5c7`（direct）和 `f69f5b25`（pages），标准输出写入 `totals-1/<版本>.jsonl`。各自使用同一 Windows 上的 release CLI、工作台和扩展，显式设置 `FORMO_CLI`、`FORMO_WALL_WASM`、`FORMO_INSPECTOR_WASM` 和包含扩展与项目根的 `PYTHONPATH`。固定 `RAYON_NUM_THREADS=1`、`QT_QPA_PLATFORM=offscreen`、`FORMO_AUDIT_RUNS=9`。执行 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only totals optimization` 核对。
+
+一次事务创建[带孔楼板与基准线](../../examples/model/summarize.json)、64 面独立墙及[共享柱阵列](../../examples/model/column-grid.json)。每种查询在同一入口先预热一次，再测 9 次完整请求和解码。五入口均测单墙、64 面墙、混合选集、东区 5,000 根柱及第 65 个独立分析对象被拒绝的情况。两个 MCP 入口再经 `formo.inspect.totals` 各测五组。主场景为工作台直连 `live.columns`。核对完整结果摘要、世界范围、逐件加总的分段表面积与体积、原始点边面数量、错误位置和不变的版本。计时外核对撤销。另见[跨宿主测试](../../tests/test_formo_model_totals.py)。
