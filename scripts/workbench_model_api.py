@@ -15,9 +15,11 @@ from core.materials import Material
 from scripts import workbench_terrain
 
 
-def _matrix(offset):
+def _matrix(item):
     result = QMatrix4x4()
-    result.translate(*offset)
+    result.translate(*item["translation"])
+    if degrees := item.get("rotation_z"):
+        result.rotate(degrees, 0., 0., 1.)
     return result
 
 
@@ -32,8 +34,9 @@ def _placement(group):
         return None
     data = group.xform.data()
     if tuple(data[:12]) == (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0) and data[15] == 1:
-        return list(data[12:15])
-    return None
+        return data[12:15], 0
+    heading = _native.require().model_heading(data)
+    return (data[12:15], heading) if heading is not None else None
 
 
 def _new_group(creation, paint, prototype=None):
@@ -41,7 +44,7 @@ def _new_group(creation, paint, prototype=None):
     group = Group(mesh=prototype.mesh if prototype is not None else None,
                   name=item["name"], uid=item["id"])
     group.layer = item["layer"]
-    group.xform = _matrix(item["translation"])
+    group.xform = _matrix(item)
     group.component = item.get("prototype_id") is not None
     group.material = paint(item)
     if prototype is not None:
@@ -145,8 +148,10 @@ class ModelBatch(Command):
             item = edit["after"]
             group = view.index[item["id"]]
             self.before[group] = _fields(group)
-            pose = (group.xform if item["translation"] == edit["before"]["translation"]
-                    else _matrix(item["translation"]))
+            old = edit["before"]
+            moved = (item["translation"] != old["translation"]
+                     or item.get("rotation_z", 0) != old.get("rotation_z", 0))
+            pose = _matrix(item) if moved else group.xform
             self.after[group] = (item["name"], pose, paint(item) if edit["repaint"] else group.material,
                                  item["layer"])
 
@@ -286,10 +291,10 @@ class _LiveScene:
                 for g in self.scene.groups[start:end]]
 
     def _row(self, group):
-        translation = _placement(group)
+        translation, degrees = _placement(group) or (None, 0)
         return {"id": group.uid, "name": group.name, "layer": group.layer,
                 "prototype_id": self._prototype_id(group) if translation is not None else None,
-                "editable": self._editable(group),
+                "editable": self._editable(group), "rotation_z": degrees,
                 "material": (group.material or {}).get("mat"), "translation": translation}
 
     def object(self, uid):

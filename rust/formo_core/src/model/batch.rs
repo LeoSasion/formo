@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use super::geometry::{placed, point, translate, Point};
+use super::geometry::{pivoted, placed, point, translate, Point};
 use super::{fail, Creation, Edit, Host, Mesh, Patch, Result};
 use formo_api::{
     ActiveLayerChange, Failure, Layer, Material, Measurement, Object, ObjectFilter, Outcome, Step,
@@ -290,7 +290,7 @@ impl<'a, H: Host> Batch<'a, H> {
         if object.prototype_id.is_none() {
             return fail(
                 "not_component",
-                "Use a reusable translation-only component placement.",
+                "Use a reusable component with a supported upright placement.",
             );
         }
         Ok(object)
@@ -303,7 +303,7 @@ impl<'a, H: Host> Batch<'a, H> {
         origin: Point,
         mesh: Option<Mesh>,
         default: &str,
-        prototype_id: Option<String>,
+        prototype: Option<&Object>,
     ) -> Result<Outcome> {
         if self.patch.active_layer.is_none() && !self.host.context().can_draw {
             return fail("layer", "The active layer must be visible and unlocked.");
@@ -317,12 +317,14 @@ impl<'a, H: Host> Batch<'a, H> {
             self.bind(alias, &id)?;
         }
         let translation = point(origin.map(|x| x * self.scale))?;
+        let prototype_id = prototype.and_then(|placement| placement.prototype_id.clone());
+        let rotation_z = prototype.map_or(0, |placement| placement.rotation_z);
         let local = match (&mesh, &prototype_id) {
             (Some(mesh), None) => mesh.local(),
             (None, Some(owner)) => self.local(owner)?,
             _ => return fail("document", "A placement must have one definition."),
         };
-        placed(local, translation)?;
+        placed(local, translation, rotation_z)?;
         let object = Object {
             id,
             prototype_id,
@@ -330,6 +332,7 @@ impl<'a, H: Host> Batch<'a, H> {
             layer: layer_label(self.active_layer()),
             material: None,
             translation: Some(translation),
+            rotation_z,
             editable: true,
         };
         self.patch.created.push(Creation {
@@ -394,7 +397,11 @@ impl<'a, H: Host> Batch<'a, H> {
 
     fn measure(&mut self, object: &Object) -> Result<Measurement> {
         let local = self.local(object.prototype_id.as_ref().unwrap_or(&object.id))?;
-        placed(local, object.translation.unwrap_or_default())
+        placed(
+            local,
+            object.translation.unwrap_or_default(),
+            object.rotation_z,
+        )
     }
 
     fn page(&mut self, offset: usize, limit: usize) -> Result<()> {
@@ -483,7 +490,11 @@ impl<'a, H: Host> Batch<'a, H> {
                     .ok_or_else(|| Failure::new("document", "Missing primitive."))?;
                 mesh.extrude(height * scale)?;
                 self.analysis.invalidate(&id);
-                placed(mesh.local(), record.object.translation.unwrap_or_default())?;
+                placed(
+                    mesh.local(),
+                    record.object.translation.unwrap_or_default(),
+                    record.object.rotation_z,
+                )?;
                 Ok(Outcome::Object {
                     object: record.object.clone(),
                 })
@@ -522,18 +533,42 @@ impl<'a, H: Host> Batch<'a, H> {
                 if !item.editable {
                     return fail("locked", "The source component or its layer is protected.");
                 }
-                self.create(alias, name, origin, None, &item.name, item.prototype_id)
+                self.create(alias, name, origin, None, &item.name, Some(&item))
             }
             Step::Translate { target, delta } => {
                 let before = self.writable(target)?;
                 let old = before.translation.ok_or_else(|| {
                     Failure::new(
                         "placement",
-                        "Only translation-only leaf placements can be moved in version 1.",
+                        "Only supported upright leaf placements can be moved.",
                     )
                 })?;
                 let mut after = before.clone();
                 after.translation = Some(translate(old, delta.map(|v| v * scale))?);
+                self.measure(&after)?;
+                Ok(self.update(before, after, false))
+            }
+            Step::RotateZ {
+                target,
+                degrees,
+                pivot,
+            } => {
+                let before = self.writable(target)?;
+                let old = before.translation.ok_or_else(|| {
+                    Failure::new(
+                        "placement",
+                        "Only supported upright leaf placements can be rotated.",
+                    )
+                })?;
+                if degrees % 90 != 0 {
+                    return fail("rotation", "Use an integral multiple of 90 degrees.");
+                }
+                let turn = degrees.rem_euclid(360) as u16;
+                let mut after = before.clone();
+                after.rotation_z = (before.rotation_z + turn) % 360;
+                if let Some(center) = pivot {
+                    after.translation = Some(pivoted(old, turn, center.map(|v| v * scale))?);
+                }
                 self.measure(&after)?;
                 Ok(self.update(before, after, false))
             }

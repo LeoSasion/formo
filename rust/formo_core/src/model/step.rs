@@ -39,7 +39,12 @@ fn key(p: Vec3) -> [u64; 3] {
     p.to_array().map(|v| if v == 0. { 0 } else { v.to_bits() })
 }
 
-fn cylinder(mesh: &PolyMesh, origin: Vec3, offset: Vec3, c: Cylinder) -> Result<(TaggedMesh, f64)> {
+fn cylinder(
+    mesh: &PolyMesh,
+    origin: Vec3,
+    offset: Vec3,
+    (c, heading): (Cylinder, u16),
+) -> Result<(TaggedMesh, f64)> {
     // Treat saved metadata as untrusted. Check every stored vertex and complete
     // oriented boundary, not just the AABB, radius, count or a fitted surface.
     let expected = Mesh::cylinder(c.radius, c.height, c.segments).map_err(|_| source())?;
@@ -54,7 +59,12 @@ fn cylinder(mesh: &PolyMesh, origin: Vec3, offset: Vec3, c: Cylinder) -> Result<
         .points
         .iter()
         .enumerate()
-        .map(|(i, p)| (key(Vec3::from_array(*p) - origin), i))
+        .map(|(i, p)| {
+            (
+                key(Vec3::from_array(super::geometry::orient(*p, heading)) - origin),
+                i,
+            )
+        })
         .collect();
     let map = mesh
         .verts
@@ -68,6 +78,8 @@ fn cylinder(mesh: &PolyMesh, origin: Vec3, offset: Vec3, c: Cylinder) -> Result<
         }
     }
     let volume = std::f64::consts::PI * c.radius * c.radius * c.height;
+    // A complete analytic cylinder about Z is invariant to its radial
+    // seam. The faceted source above must still match the actual heading.
     Ok((c.tagged((offset - origin).to_array(), MM), volume))
 }
 
@@ -134,7 +146,7 @@ pub(super) fn export(
     offset: Vec3,
     origin: Vec3,
     holes: &HashMap<u32, HoledFace>,
-    params: Option<Cylinder>,
+    params: Option<(Cylinder, u16)>,
     representation: StepRepresentation,
 ) -> Result<Outcome> {
     let (tagged, expected) = match representation {

@@ -955,3 +955,116 @@ fn layer_definitions_require_resources_and_errors_do_not_publish_partial_state()
         "history"
     );
 }
+
+#[test]
+fn upright_rotations_follow_world_axes_and_preserve_the_definition() {
+    let mut doc = Document::default();
+    let steps = json!([
+        {"op":"box","as":"w","size":[4000,250,3000],"origin":[1000,2000,500]},
+        {"op":"make_component","target":{"ref":"w"}},
+        {"op":"rotate_z","target":{"ref":"w"},"degrees":450,"pivot":[1000,1000]},
+        {"op":"instance","as":"copy","target":{"ref":"w"},"origin":[6000,1000,500]},
+        {"op":"select_faces","target":{"ref":"copy"},"by":"max_x"},
+        {"op":"rotate_z","target":{"ref":"copy"},"degrees":-90},
+        {"op":"select_faces","target":{"ref":"copy"},"by":"max_x"},
+        {"op":"measure","target":{"ref":"w"}},
+        {"op":"measure","target":{"ref":"copy"}},
+        {"op":"clearance","a":{"ref":"w"},"b":{"ref":"copy"}},
+        {"op":"section","target":{"ref":"w"},"z":1500},
+        {"op":"translate","target":{"ref":"w"},"delta":[1000,0,0]},
+        {"op":"measure","target":{"ref":"w"}},
+        {"op":"inspect","target":{"ref":"copy"}},
+        {"op":"export_step","target":{"ref":"w"}}
+    ]);
+    let reply = run(&mut doc, "apply", steps);
+    assert!(reply.ok, "{:?}", reply.error);
+    let items = json!(reply.results);
+    assert_eq!(items[2]["object"]["translation"], json!([0., 1., 0.5]));
+    assert_eq!(items[3]["object"]["rotation_z"], 90);
+    assert_eq!(items[4]["items"][0]["center"], json!([6., 3., 2.]));
+    assert_eq!(items[4]["items"][0]["normal"], json!([1., 0., 0.]));
+    assert!(items[5]["object"].get("rotation_z").is_none());
+    assert_eq!(items[6]["items"][0]["center"], json!([10., 1.125, 2.]));
+    assert_eq!(
+        items[7]["geometry"]["bounds"],
+        json!([[-0.25, 1., 0.5], [0., 5., 3.5]])
+    );
+    assert_eq!(
+        items[8]["geometry"]["bounds"],
+        json!([[6., 1., 0.5], [10., 1.25, 3.5]])
+    );
+    assert_eq!(items[9]["gap_m"], 6.);
+    assert!((items[10]["area_m2"].as_f64().unwrap() - 1.).abs() <= f64::EPSILON);
+    assert_eq!(
+        items[12]["geometry"]["bounds"],
+        json!([[0.75, 1., 0.5], [1., 5., 3.5]])
+    );
+    assert_eq!(items[13]["topology"]["volume_m3"], 3.);
+    assert!((items[14]["volume_m3"].as_f64().unwrap() - 3.).abs() < 1e-8);
+    let ids = &reply.events[0].changes.created;
+    let data = doc.export_fm();
+    let scene: Value = serde_json::from_slice(&data).unwrap();
+    assert_eq!(scene["scene"]["protos"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        scene["scene"]["groups"][0]["xform"],
+        json!([0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 1., 1., 0.5, 1])
+    );
+    let mut loaded = Document::from_fm(&data).unwrap();
+    let failed = run(
+        &mut loaded,
+        "apply",
+        json!([
+            {"op":"rotate_z","target":{"id":ids[0]},"degrees":180},
+            {"op":"rotate_z","target":{"id":ids[1]},"degrees":45}
+        ]),
+    );
+    assert_eq!(failed.error.unwrap().code, "rotation");
+    assert_eq!(loaded.export_fm(), data);
+    let rotated = run(
+        &mut loaded,
+        "apply",
+        json!([
+            {"op":"rotate_z","target":{"id":ids[0]},"degrees":-180},
+            {"op":"get","target":{"id":ids[1]}}
+        ]),
+    );
+    assert!(rotated.ok);
+    assert_eq!(json!(rotated.results)[0]["object"]["rotation_z"], 270);
+    assert!(json!(rotated.results)[1]["object"]
+        .get("rotation_z")
+        .is_none());
+    let changed = loaded.export_fm();
+    assert!(run(&mut loaded, "undo", json!([])).ok);
+    assert_eq!(loaded.export_fm(), data);
+    assert!(run(&mut loaded, "redo", json!([])).ok);
+    assert_eq!(loaded.export_fm(), changed);
+}
+
+#[test]
+fn rotated_irregular_rims_use_actual_extrema_and_validate_analytic_source() {
+    let mut doc = Document::default();
+    let result = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"cylinder","radius":1000,"height":2000,"segments":9,"as":"r"},
+            {"op":"measure","target":{"ref":"r"}},
+            {"op":"rotate_z","target":{"ref":"r"},"degrees":-90},
+            {"op":"measure","target":{"ref":"r"}},
+            {"op":"export_step","target":{"ref":"r"},"representation":"analytic_cylinder"}
+        ]),
+    );
+    assert!(result.ok, "{:?}", result.error);
+    let v = json!(result.results);
+    let a = &v[1]["geometry"]["bounds"];
+    let b = &v[3]["geometry"]["bounds"];
+    assert_eq!(b[0][0], a[0][1]);
+    assert_eq!(b[0][1], -a[1][0].as_f64().unwrap());
+    assert_eq!(b[1][0], a[1][1]);
+    assert_eq!(b[1][1], -a[0][0].as_f64().unwrap());
+    assert_eq!(v[4]["faces"], 3);
+    assert_eq!(
+        Document::from_fm(&doc.export_fm()).unwrap().export_fm(),
+        doc.export_fm()
+    );
+}

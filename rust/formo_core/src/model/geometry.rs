@@ -292,7 +292,54 @@ impl Mesh {
     }
 }
 
-pub fn placed(mut geometry: Measurement, translation: Point) -> Result<Measurement> {
+/// Proper signed permutations keep snapped axes exact, including at large
+/// coordinates. Never approximate a general matrix as a supported placement.
+pub(super) fn orient([x, y, z]: Point, degrees: u16) -> Point {
+    match degrees {
+        90 => [-y, x, z],
+        180 => [-x, -y, z],
+        270 => [y, -x, z],
+        _ => [x, y, z],
+    }
+}
+
+pub(super) fn heading(m: &[f64; 16]) -> Option<u16> {
+    if m[2..4] != [0., 0.]
+        || m[6..12] != [0., 0., 0., 0., 1., 0.]
+        || m[15] != 1.
+        || m[4] != -m[1]
+        || m[5] != m[0]
+    {
+        return None;
+    }
+    [0, 90, 180, 270]
+        .into_iter()
+        .find(|&angle| orient([1., 0., 0.], angle) == [m[0], m[1], 0.])
+}
+
+pub(super) fn pivoted(old: Point, degrees: u16, pivot: [f64; 2]) -> Result<Point> {
+    let [x, y, _] = point([pivot[0], pivot[1], 0.])?;
+    let rel = [old[0] - x, old[1] - y, 0.];
+    let rotated = orient(rel, degrees);
+    translate(old, [rotated[0] - rel[0], rotated[1] - rel[1], 0.])
+}
+
+pub fn placed(mut geometry: Measurement, translation: Point, degrees: u16) -> Result<Measurement> {
+    if degrees != 0 {
+        let [lo, hi] = geometry.bounds;
+        if (0..3).any(|axis| lo[axis] > hi[axis]) {
+            return fail("precision", "Invalid placement bounds.");
+        }
+        let [mut min, mut max] = geometry.bounds.map(|p| orient(p, degrees));
+        // For a signed permutation the two opposite corners are still
+        // extrema even for a non-rectangular leaf.
+        for i in 0..2 {
+            if min[i] > max[i] {
+                std::mem::swap(&mut min[i], &mut max[i]);
+            }
+        }
+        geometry.bounds = [min, max];
+    }
     for (i, delta) in translation.into_iter().enumerate() {
         let [low, high] = geometry.bounds.map(|v| v[i]);
         let min = coordinate(low + delta)?;

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Bounded, read-only projections. The host retains its topology and resources.
-//! A translated instance reuses a local projection for every query in a batch.
-use super::{fail, geometry::Cylinder, Host, Mesh, Result};
+//! Instances with the same heading reuse one local projection per batch.
+use super::{
+    fail,
+    geometry::{orient, Cylinder},
+    Host, Mesh, Result,
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use formo_api::{
     Contact, CylinderEstimate, FaceFilter, FaceHit, Failure, Object, Outcome, ThicknessEstimate,
@@ -12,14 +16,17 @@ use std::{cell::OnceCell, collections::HashMap, rc::Rc};
 
 /// A FORMO face with inner rings may need many triangles in the spatial index.
 /// Keep its source and outer-loop center so a selector returns one face.
+#[derive(Clone)]
 pub(super) struct HoledFace {
     pub center: Vec3,
     pub pieces: usize,
     pub holes: usize,
 }
 
+#[derive(Clone)]
 pub(super) struct Surface {
     mesh: PolyMesh,
+    heading: u16,
     origin: Vec3,
     loose: usize,
     holed: HashMap<u32, HoledFace>,
@@ -41,12 +48,36 @@ impl Surface {
     ) -> Self {
         Self {
             mesh,
+            heading: 0,
             origin,
             loose,
             holed,
             topology: OnceCell::new(),
             cylinder,
         }
+    }
+
+    fn set_heading(&mut self, degrees: u16) {
+        if degrees == self.heading {
+            return;
+        }
+        let turn = (degrees + 360 - self.heading) % 360;
+        let rotate = |p: Vec3| Vec3::from_array(orient(p.to_array(), turn));
+        let [c, s, _] = orient([1., 0., 0.], turn);
+        // Sculta's rotate_deg uses sin_cos. Preserve exact axis ties for the
+        // semantic selectors and reuse its analytic surface transformation.
+        let rotation = [[c, -s, 0.], [s, c, 0.], [0., 0., 1.]];
+        for v in &mut self.mesh.verts {
+            *v = rotate(*v);
+        }
+        for surface in &mut self.mesh.surfaces {
+            *surface = surface.rotated_mat3(&rotation);
+        }
+        self.origin = rotate(self.origin);
+        for face in self.holed.values_mut() {
+            face.center = rotate(face.center);
+        }
+        self.heading = degrees;
     }
 
     fn topology(&self) -> &Topology {
@@ -83,7 +114,7 @@ impl Surface {
 
 #[derive(Default)]
 pub(super) struct Cache {
-    surfaces: HashMap<String, Rc<Surface>>,
+    surfaces: HashMap<String, Vec<Rc<Surface>>>,
     analyses: usize,
     work: usize,
     rendered: bool,
@@ -112,7 +143,7 @@ impl Cache {
         created: Option<Mesh>,
     ) -> Result<Located> {
         // A live group without a placement stores its vertices in world space.
-        // The host rejects rotations, assemblies and managed openings before projection.
+        // The host rejects unsupported matrices, assemblies and managed openings.
         let offset = object.translation.unwrap_or_default();
         if self.analyses >= 64 {
             return fail(
@@ -122,14 +153,24 @@ impl Cache {
         }
         let id = object.id;
         let owner = object.prototype_id.as_ref().unwrap_or(&id);
-        if !self.surfaces.contains_key(owner) {
-            let data = match created {
-                Some(primitive) => Surface::primitive(&primitive),
-                None => host.surface(owner)?,
+        // At most four orientations. Project a definition only once and
+        // allocate the next orientation only when a query actually uses it.
+        let variants = self.surfaces.entry(owner.clone()).or_default();
+        let data = if let Some(found) = variants.iter().find(|s| s.heading == object.rotation_z) {
+            Rc::clone(found)
+        } else {
+            let mut surface = if let Some(first) = variants.first() {
+                first.as_ref().clone()
+            } else if let Some(primitive) = created {
+                Surface::primitive(&primitive)
+            } else {
+                host.surface(owner)?
             };
-            self.surfaces.insert(owner.clone(), Rc::new(data));
-        }
-        let data = self.surfaces[owner].clone();
+            surface.set_heading(object.rotation_z);
+            let data = Rc::new(surface);
+            variants.push(Rc::clone(&data));
+            data
+        };
         self.analyses += 1;
         self.work +=
             data.mesh.verts.len() + data.mesh.faces.iter().map(|f| f.verts.len()).sum::<usize>();
@@ -159,7 +200,7 @@ impl Located {
             self.offset,
             self.data.origin,
             &self.data.holed,
-            self.data.cylinder,
+            self.data.cylinder.map(|c| (c, self.data.heading)),
             representation,
         )
     }

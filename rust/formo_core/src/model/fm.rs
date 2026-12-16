@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Serialize a fresh, attachment-free scene directly into the IGZ byte buffer.
-//! Keep the previous field order and JSON number types, including integer
-//! identity-matrix entries and floating-point translations.
+//! Keep the previous field order and JSON number types, including integral
+//! matrix entries and floating-point translations.
 use super::{geometry::Point, Creation, Material, Mesh};
 use formo_api::Layer;
 use serde::{Serialize, Serializer};
@@ -89,6 +89,7 @@ pub(super) fn encode(
             shared[object.prototype_id.as_deref().expect("instance owner")]
         };
         let [x, y, z] = object.translation.unwrap_or_default();
+        let [c, s, _] = super::geometry::orient([1., 0., 0.], object.rotation_z).map(|v| v as i8);
         Group {
             component: object.prototype_id.is_some(),
             ext: mesh.source().map(|c| Extension {
@@ -106,7 +107,7 @@ pub(super) fn encode(
             name: &object.name,
             proto,
             uid: &object.id,
-            xform: (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1),
+            xform: (c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, x, y, z, 1),
         }
     });
     let doc = File {

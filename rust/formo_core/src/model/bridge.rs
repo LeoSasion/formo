@@ -207,7 +207,12 @@ impl Host for Live<'_> {
     fn local_measurement(&self, id: &str) -> Result<Measurement> {
         let summary: Option<Measurement> =
             read(self.scene.call_method1("local_measurement", (id,)))?;
-        summary.ok_or_else(|| Failure::new("geometry", "Measure a nonempty, unrotated leaf mesh."))
+        summary.ok_or_else(|| {
+            Failure::new(
+                "geometry",
+                "Measure a nonempty leaf mesh with a supported upright placement.",
+            )
+        })
     }
 
     fn surface(&self, id: &str) -> Result<Surface> {
@@ -218,7 +223,7 @@ impl Host for Live<'_> {
         if record.is_instance_of::<pyo3::types::PyString>() {
             return Err(Failure::new(
                 "placement",
-                "Inspect an unrotated mesh without children, images or managed openings.",
+                "Inspect an upright mesh without children, images or managed openings.",
             ));
         }
         if record.is_none() {
@@ -260,6 +265,12 @@ impl Host for Live<'_> {
         self.ctx.generation += 1;
         Ok(if undo { changes.inverse() } else { changes })
     }
+}
+
+/// Recognize the same proper quarter turns in a live QMatrix4x4 and in FM.
+#[pyfunction]
+pub(crate) fn model_heading(matrix: [f64; 16]) -> Option<u16> {
+    super::geometry::heading(&matrix)
 }
 
 #[pyfunction]

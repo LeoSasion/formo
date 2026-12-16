@@ -871,7 +871,7 @@ def test_instances_cannot_bypass_protected_or_managed_geometry(document):
     a.locked = False
     b.ifc = {"type": "IfcColumn"}
     blocked(b, "not_component")
-    c.xform.rotate(90, 0, 0, 1)
+    c.xform.rotate(45, 0, 0, 1)
     blocked(c, "not_component")
     assert apply(doc, [_instances(a.uid)], action="query")["results"][0]["total"] == 1
     assert b.ifc == {"type": "IfcColumn"} and a.mesh is b.mesh is c.mesh
@@ -1001,7 +1001,7 @@ def test_prototype_lookup_preserves_first_supported_placement_in_any_query_order
     assert apply(doc, _shared_columns()["steps"][:4])["ok"]
     a, b, c, d, e, f = doc.scene.groups
     assert a.mesh is b.mesh is c.mesh and d.mesh is e.mesh is f.mesh and a.mesh is not f.mesh
-    a.xform.rotate(90, 0, 0, 1)
+    a.xform.rotate(45, 0, 0, 1)
     targets = [f, c, e, b, a]
     query = [{"op": "get", "target": {"id": g.uid}} for g in targets]
     answer = apply(doc, query + [_instances(c.uid), _instances(e.uid)], action="query", access=False)
@@ -1149,3 +1149,106 @@ def test_native_layer_file_matches_workbench_and_wasm_uses_active_layer(document
                           "--command", "formo.example.wall"], {"action": "apply", "arguments": GUEST})
     assert placed["ok"] and placed["results"][0]["object"]["layer"] == "一层"
     assert path.read_bytes() == content
+
+
+def _turn(target, degrees, pivot=None):
+    return {"op": "rotate_z", "target": target, "degrees": degrees,
+            **({"pivot": pivot} if pivot is not None else {})}
+
+
+def test_turned_instances_match_file_and_actual_world_axes(document, tmp_path):
+    from core.history import rotation_matrix
+    from PySide6.QtGui import QVector3D
+
+    cli, guest = binaries()
+    recipe_path = Path(__file__).resolve().parents[1] / "examples/model/corner-walls.json"
+    body = json.loads(recipe_path.read_text("utf8"))
+    path = tmp_path / "转角墙.fm"
+    native = execute_cli([cli, "run", "--output", path], body)
+    live = apply(document, body["steps"])
+    assert native["ok"] and live["ok"]
+    a, b, c = document.scene.groups
+    assert a.mesh is b.mesh is c.mesh
+    assert list(b.xform.data()[:6]) == [0, 1, 0, 0, -1, 0]
+    assert c.xform.data()[:12] == b.xform.data()[:12]
+    for result in (native, live):
+        items = result["results"]
+        assert list(items[5]["geometry"]["bounds"][0]) == pytest.approx([3.8, .2, 0.])
+        assert list(items[5]["geometry"]["bounds"][1]) == pytest.approx([4., 4.2, 3.])
+        assert list(items[6]["items"][0]["center"]) == pytest.approx([4., 2.2, 1.5])
+        assert items[7]["gap_m"] == pytest.approx(2.3)
+        assert items[8]["area_m2"] == pytest.approx(.8)
+    assert not a.layer
+    old = tuple(b.xform.data())
+    other = tuple(c.xform.data())
+    target = {"id": b.uid}
+    start = document.revision
+    rejected = apply(document, [_turn(target, -90), _turn(target, 89)])
+    assert rejected["error"]["code"] == "rotation" and document.revision == start
+    assert tuple(b.xform.data()) == old
+    reference = rotation_matrix(QVector3D(1, 2, 0), QVector3D(0, 0, 1), 180.) * b.xform
+    result = apply(document, [_turn(target, -180, [1000, 2000]), {"op": "measure", "target": target}])
+    assert result["results"][0]["object"]["rotation_z"] == 270
+    assert list(b.xform.data()) == pytest.approx(list(reference.data()))
+    assert tuple(c.xform.data()) == other
+    assert apply(document, [], action="undo")["ok"] and tuple(b.xform.data()) == old
+    assert apply(document, [], action="redo")["ok"] and b.mesh is a.mesh
+    opened = Document(path)
+    try:
+        x, y, z = opened.scene.groups
+        assert x.mesh is y.mesh is z.mesh and tuple(y.xform.data()) == old and tuple(z.xform.data()) == other
+        query = recipe("query", [{"op": "list"}, {"op": "measure", "target": {"id": y.uid}}])
+        reread = execute_cli([cli, "run", "--open", path], query)["results"]
+        viewed = apply(opened, query["steps"], action="query", access=False)
+        assert reread == json.loads(json.dumps(viewed["results"]))
+        guest_result = execute_cli([cli, "run", "--plugin", guest, "--command",
+                                    "formo.example.place_instances", "--open", path],
+                                   {"action": "apply", "arguments": {
+                                       "source_id": y.uid, "origins_mm": [[8000, 0, 0]]}})
+        copy = guest_result["results"][0]["object"]
+        assert copy["rotation_z"] == 90 and copy["prototype_id"] == x.uid
+    finally:
+        opened.close()
+
+
+@pytest.mark.parametrize("angle", [-90, 90, 180, 270])
+def test_turned_cylinder_keeps_snapshot_and_revalidates_actual_vertices(document, angle):
+    target = {"ref": "round"}
+    made = apply(document, [_cylinder(769), _turn(target, angle),
+                            {"op": "measure", "target": target},
+                            _step(target, "analytic_cylinder")])
+    assert made["ok"] and made["results"][-1]["faces"] == 3
+    g, = document.scene.groups
+    saved = tuple(g.xform.data())
+    direct = {"id": g.uid}
+    reply = apply(document, [{"op": "measure", "target": direct},
+                             _step(direct, "analytic_cylinder")], action="query", access=False)
+    assert reply["ok"] and reply["results"] == made["results"][-2:]
+    assert tuple(g.xform.data()) == saved
+    g.ext["formo.cylinder.v1"]["height"] = .1
+    bad = apply(document, [_turn(direct, 90), _step(direct, "analytic_cylinder")])
+    assert bad["error"]["code"] == "surface_source" and tuple(g.xform.data()) == saved
+
+
+def test_turning_a_cut_wall_preserves_the_hole_and_original_mesh(document):
+    from PySide6.QtGui import QMatrix4x4
+    from core import solids
+    from tests.test_solid_tools import _box, BLUE, RED
+
+    wall = _box(0, 0, 0, 10, .2, 3, RED, "wall")
+    opening = _box(3, -1, 1, 5, 1, 2, BLUE, "opening")
+    cut, = solids.run(solids.SUBTRACT, [opening, wall])[1]
+    cut.xform = QMatrix4x4()
+    document.scene.groups.append(cut)
+    before = cut.mesh.capture_state()
+    target = {"id": cut.uid}
+    reply = apply(document, [_turn(target, 90), {"op": "section", "target": target, "z": 1500},
+                             {"op": "select_faces", "target": target, "by": "max_x"}])
+    assert reply["ok"]
+    _, section, faces = reply["results"]
+    assert section["loops"] == 2 and section["area_m2"] == pytest.approx(1.6)
+    face, = faces["items"]
+    assert face["holes"] == 1 and face["area_m2"] == pytest.approx(28)
+    assert list(face["center"]) == pytest.approx([0., 5., 1.5])
+    assert cut.mesh.capture_state() == before
+    assert apply(document, [], action="undo")["ok"] and cut.xform.isIdentity()

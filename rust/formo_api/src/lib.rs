@@ -175,7 +175,7 @@ pub enum Step {
     MakeComponent {
         target: Target,
     },
-    /// Place a component at an absolute origin. Share local geometry only.
+    /// Place a component at an absolute origin, inheriting the source heading.
     /// Each placement has its own name, active layer and optional paint.
     Instance {
         target: Target,
@@ -185,10 +185,18 @@ pub enum Step {
         name: Option<String>,
         origin: [f64; 3],
     },
-    /// Update a translation-only placement. Never edit a shared prototype.
+    /// Update the placement origin without editing the shared prototype.
     Translate {
         target: Target,
         delta: [f64; 3],
+    },
+    /// Rotate this placement about a vertical world line by a multiple of 90°.
+    /// With no pivot the placement keeps its own origin.
+    RotateZ {
+        target: Target,
+        degrees: i32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pivot: Option<[f64; 2]>,
     },
     Rename {
         target: Target,
@@ -357,9 +365,16 @@ pub struct Object {
     pub name: String,
     pub layer: Option<String>,
     pub material: Option<String>,
-    /// Metres, only present for supported translation-only placements.
+    /// Metres, present on supported placements.
     pub translation: Option<[f64; 3]>,
+    /// Counterclockwise degrees about +Z (0, 90, 180, 270). Zero is omitted.
+    #[serde(default, skip_serializing_if = "unrotated")]
+    pub rotation_z: u16,
     pub editable: bool,
+}
+
+fn unrotated(degrees: &u16) -> bool {
+    *degrees == 0
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
