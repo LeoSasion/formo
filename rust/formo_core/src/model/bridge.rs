@@ -752,19 +752,20 @@ impl<'py> Host for Live<'py> {
         })
     }
 
-    fn assembly_measurement(
-        &self,
-        root: LiveGroup<'py>,
+    fn assembly_measurement<'a>(
+        &'a self,
+        root: Self::Group<'a>,
         pose: super::hierarchy::Pose,
         depth: usize,
         budget: &std::cell::Cell<usize>,
+        mut include: impl FnMut(&Self::Group<'a>, super::hierarchy::Pose) -> Result<()>,
     ) -> Result<Measurement> {
         let member = self
             .scene
             .getattr("assembly_mesh")
             .map_err(|_| invalid_scene())?;
         let mut meshes = self.assembly_meshes.borrow_mut();
-        super::hierarchy::measure(root, pose, depth, budget, |child| {
+        super::hierarchy::measure(root, pose, depth, budget, |child, world| {
             // Check permissions and managed data on every use. Only the
             // local measurement is a property of the mesh itself.
             let mesh = member.call1((&child.0,)).map_err(|_| invalid_scene())?;
@@ -798,6 +799,9 @@ impl<'py> Host for Live<'py> {
                     slot.insert((mesh, bounds))
                 }
             };
+            if cached.1.is_some() {
+                include(child, world)?;
+            }
             Ok(cached.1.clone())
         })
     }

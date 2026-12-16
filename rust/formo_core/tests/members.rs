@@ -110,3 +110,71 @@ fn paths_cannot_write_change_owners_or_escape_the_parent() {
         assert_eq!(doc.export_fm(), original);
     }
 }
+
+#[test]
+fn a_subtree_summary_matches_explicit_addresses_and_preserves_the_file() {
+    let (mut doc, _) = fixture();
+    let before = doc.export_fm();
+    let plan: Value = serde_json::from_str(include_str!(
+        "../../../examples/model/summarize-assembly.json"
+    ))
+    .unwrap();
+    let reply = run(&mut doc, "query", plan["steps"].clone());
+    assert_eq!(reply["ok"], true, "{reply:?}");
+    let floors = 1..=2;
+    let targets: Vec<_> = floors
+        .flat_map(|i| {
+            (1..=3).map(move |j| {
+                json!({
+                    "root_id":"0100000000000001",
+                    "path":[format!("02{i:014x}"),format!("03{i:02x}{j:012x}")]
+                })
+            })
+        })
+        .collect();
+    let explicit = run(
+        &mut doc,
+        "query",
+        json!([
+            {"op":"summarize_objects","targets":targets},
+            {"op":"summarize_objects","targets":&targets[3..]}
+        ]),
+    );
+    assert_eq!(reply, explicit);
+    assert_eq!(reply["results"][0]["placements"], 6);
+    assert_eq!(reply["results"][1]["solids"], 3);
+    assert_eq!(doc.export_fm(), before);
+}
+
+#[test]
+fn summarize_unpublished_tree_in_preview_and_after_reopening() {
+    let mut doc = Document::default();
+    let empty = doc.export_fm();
+    let mut plan: Value =
+        serde_json::from_str(include_str!("../../../examples/model/place-assembly.json")).unwrap();
+    plan["steps"].as_array_mut().unwrap().push(json!({
+        "op":"summarize_assembly","target":{"ref":"building"}
+    }));
+    let dry = run(&mut doc, "preview", plan["steps"].clone());
+    assert_eq!(dry["ok"], true, "{dry:?}");
+    assert_eq!(doc.export_fm(), empty);
+    let applied = run(&mut doc, "apply", plan["steps"].clone());
+    let summary = &applied["results"][10];
+    assert_eq!(*summary, dry["results"][10]);
+    assert_eq!(summary["geometry"], applied["results"][9]["geometry"]);
+    assert_eq!(summary["placements"], 3);
+    assert_eq!(summary["area_m2"], 66.);
+    assert_eq!(summary["volume_m3"], 18.);
+    let final_file = doc.export_fm();
+    let mut reopened = Document::from_fm(&final_file).unwrap();
+    let id = &applied["results"][5]["object"]["id"];
+    let read = json!({"op":"summarize_assembly","target":{"id":id}});
+    assert_eq!(
+        run(&mut reopened, "query", json!([read]))["results"][0],
+        *summary
+    );
+    assert_eq!(run(&mut doc, "undo", json!([]))["ok"], true);
+    assert_eq!(doc.export_fm(), empty);
+    assert_eq!(run(&mut doc, "redo", json!([]))["ok"], true);
+    assert_eq!(doc.export_fm(), final_file);
+}

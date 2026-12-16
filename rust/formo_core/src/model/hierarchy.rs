@@ -460,14 +460,14 @@ pub(super) fn measure<N: Node>(
     mut pose: Pose,
     depth: usize,
     budget: &std::cell::Cell<usize>,
-    mut local: impl FnMut(&N) -> Result<Option<formo_api::Measurement>>,
+    mut local: impl FnMut(&N, Pose) -> Result<Option<formo_api::Measurement>>,
 ) -> Result<formo_api::Measurement> {
     fn visit<N: Node>(
         current: N,
         world: Pose,
         depth: usize,
         left: &std::cell::Cell<usize>,
-        local: &mut impl FnMut(&N) -> Result<Option<formo_api::Measurement>>,
+        local: &mut impl FnMut(&N, Pose) -> Result<Option<formo_api::Measurement>>,
         total: &mut formo_api::Measurement,
     ) -> Result<()> {
         if depth > MAX_DEPTH || left.get() == 0 {
@@ -478,7 +478,7 @@ pub(super) fn measure<N: Node>(
         }
         left.set(left.get() - 1);
         let count = current.count()?;
-        if let Some(bounds) = local(&current)? {
+        if let Some(bounds) = local(&current, world)? {
             let placed = geometry::placed(bounds, world.origin, world.orientation)?;
             geometry::accumulate(total, placed)?;
         } else if count == 0 {

@@ -990,7 +990,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 orientation: row.orientation,
             };
             if let Some(c) = self.creation(row.id) {
-                return super::hierarchy::measure(c, pose, 0, &self.tree_budget, |node| {
+                return super::hierarchy::measure(c, pose, 0, &self.tree_budget, |node, _| {
                     node.source_id().map(|id| self.local(id)).transpose()
                 });
             }
@@ -999,6 +999,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 pose,
                 0,
                 &self.tree_budget,
+                |_, _| Ok(()),
             );
         }
         let local = self.local(row.prototype_id.unwrap_or(row.id))?;
@@ -1053,10 +1054,25 @@ impl<'a, H: Host> Batch<'a, H> {
         self.locate_object(object)
     }
 
-    fn locate_object(&mut self, mut object: Object) -> Result<super::analysis::Located> {
+    fn locate_object(&mut self, object: Object) -> Result<super::analysis::Located> {
         if object.child_count > 0 {
             return fail("placement", "Choose a leaf placement without children.");
         }
+        let pose = super::hierarchy::Pose {
+            origin: object.translation.unwrap_or_default(),
+            orientation: (&object).into(),
+        };
+        self.locate_projection(super::analysis::Projection {
+            id: object.id,
+            prototype_id: object.prototype_id,
+            pose,
+        })
+    }
+
+    fn locate_projection(
+        &mut self,
+        mut object: super::analysis::Projection,
+    ) -> Result<super::analysis::Located> {
         if let Some(mesh) = object
             .prototype_id
             .as_ref()
@@ -1476,6 +1492,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 })
             }
             Step::SummarizeObjects { targets } => self.summarize(targets),
+            Step::SummarizeAssembly { target } => self.summarize_assembly(target),
             Step::Inspect { target } => Ok(self.locate(target)?.inspect()),
             Step::Features { target } => self.locate(target)?.features(),
             Step::Section { target, z } => self.locate(target)?.section(z * scale),

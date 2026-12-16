@@ -8,7 +8,7 @@ use super::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use formo_api::{
-    Contact, CylinderEstimate, FaceFilter, FaceHit, Failure, Object, Outcome, PreviewView,
+    Contact, CylinderEstimate, FaceFilter, FaceHit, Failure, Outcome, PreviewView,
     ThicknessEstimate, Topology,
 };
 use sculta_core::{
@@ -197,15 +197,15 @@ impl Cache {
     pub fn locate(
         &mut self,
         host: &impl Host,
-        object: Object,
+        object: Projection,
         created: Option<Mesh>,
         replacement: bool,
     ) -> Result<Located> {
         // A live group without a placement stores its vertices in world space.
         // The host rejects unsupported matrices, assemblies and managed openings.
-        let offset = object.translation.unwrap_or_default();
+        let offset = object.pose.origin;
         self.reserve_object()?;
-        let orientation = Orientation::from(&object);
+        let orientation = object.pose.orientation;
         let id = object.id;
         let owner = object.prototype_id.as_ref().unwrap_or(&id);
         // At most 48 axis-aligned orientations. Project a definition once and
@@ -260,6 +260,14 @@ impl Cache {
         }
         Ok(Located { id, offset, data })
     }
+}
+
+/// Geometry and pose suffice for analysis, including a container's own
+/// mesh without pretending that the whole container is an editable leaf.
+pub(super) struct Projection {
+    pub id: String,
+    pub prototype_id: Option<String>,
+    pub pose: super::hierarchy::Pose,
 }
 
 pub(super) struct Located {

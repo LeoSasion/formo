@@ -601,6 +601,11 @@ pub enum Step {
     SummarizeObjects {
         targets: EditTargets,
     },
+    /// Include every nonempty local mesh in depth-first order, even on
+    /// containers. Shares the placement and analysis budgets of summaries.
+    SummarizeAssembly {
+        target: Target,
+    },
     /// All unordered pairs within an inclusive gap, in selection order.
     /// Supply the nonnegative threshold in request units. All objects must be solids.
     CheckClearances {
@@ -804,6 +809,7 @@ impl Step {
                 | Self::ChangesSince { .. }
                 | Self::Measure { .. }
                 | Self::SummarizeObjects { .. }
+                | Self::SummarizeAssembly { .. }
                 | Self::ListEdges { .. }
                 | Self::ListChildren { .. }
                 | Self::Materials { .. }

@@ -366,6 +366,13 @@ mod tests {
                     targets: formo_api::EditTargets::Matching { expected: 5000, .. }
                 }]
             ));
+            let tree = registry.plan(entry, false, "formo.inspect.totals",
+                json!({"action":"query","arguments":{"assembly":{"root_id":"block","path":["floor"]}}})).unwrap();
+            assert!(
+                matches!(tree.steps.as_slice(), [formo_api::Step::SummarizeAssembly {
+                target: formo_api::Target::Member { root_id, path }
+            }] if root_id == "block" && path == &["floor"])
+            );
             let snaps = registry
                 .plan(
                     entry,

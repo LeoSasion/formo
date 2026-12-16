@@ -357,18 +357,23 @@ impl Host for Document {
         })
     }
 
-    fn assembly_measurement(
-        &self,
-        root: &Creation,
+    fn assembly_measurement<'a>(
+        &'a self,
+        root: &'a Creation,
         pose: super::hierarchy::Pose,
         depth: usize,
         budget: &std::cell::Cell<usize>,
+        mut include: impl FnMut(&&'a Creation, super::hierarchy::Pose) -> Result<()>,
     ) -> Result<Measurement> {
-        super::hierarchy::measure(root, pose, depth, budget, |c| {
-            Ok(match c.source_id() {
+        super::hierarchy::measure(root, pose, depth, budget, |c, world| {
+            let bounds = match c.source_id() {
                 Some(owner) => self.nested.get(owner).map(|entry| entry.mesh.local()),
                 None => c.mesh.as_ref().map(super::Mesh::local),
-            })
+            };
+            if bounds.is_some() {
+                include(c, world)?;
+            }
+            Ok(bounds)
         })
     }
 

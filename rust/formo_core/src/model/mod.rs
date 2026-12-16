@@ -285,12 +285,13 @@ trait Host {
         Ok(())
     }
     fn member_source(&self, group: &Self::Group<'_>) -> Result<hierarchy::MemberSource>;
-    fn assembly_measurement(
-        &self,
-        root: Self::Group<'_>,
+    fn assembly_measurement<'a>(
+        &'a self,
+        root: Self::Group<'a>,
         pose: hierarchy::Pose,
         depth: usize,
         budget: &std::cell::Cell<usize>,
+        include: impl FnMut(&Self::Group<'a>, hierarchy::Pose) -> Result<()>,
     ) -> Result<Measurement>;
     /// A live host may reuse source fields during one plan, before commit.
     fn prepare_search(&mut self, _steps: &[Step]) {}

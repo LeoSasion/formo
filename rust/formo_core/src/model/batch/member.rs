@@ -5,7 +5,7 @@ use super::super::hierarchy::{self, Node};
 use super::{fail, valid_id, Batch, Host, Object, Outcome, Result, Target};
 
 impl<'a, H: Host> Batch<'a, H> {
-    fn member(
+    pub(super) fn member(
         &mut self,
         root_id: String,
         path: &[String],
@@ -76,6 +76,7 @@ impl<'a, H: Host> Batch<'a, H> {
             found.world,
             path.len(),
             &self.tree_budget,
+            |_, _| Ok(()),
         )?;
         Ok(Outcome::Measurement {
             id: path.into_iter().next_back().expect("nonempty path"),
@@ -95,9 +96,13 @@ impl<'a, H: Host> Batch<'a, H> {
         if object.child_count != 0 {
             return fail("placement", "Choose a leaf placement without children.");
         }
-        let source = self.host.member_source(&found.node)?;
+        object.prototype_id = Some(self.attach_member(self.host.member_source(&found.node)?));
+        Ok(object)
+    }
+
+    pub(super) fn attach_member(&mut self, source: hierarchy::MemberSource) -> String {
         let owner = hierarchy::Handoff::current_owner(&self.patch.forks.handoffs, source.visible);
-        let key = if let Some(id) = owner {
+        if let Some(id) = owner {
             id
         } else {
             if let Some(mesh) = source.mesh {
@@ -106,8 +111,6 @@ impl<'a, H: Host> Batch<'a, H> {
                     .or_insert(mesh);
             }
             source.embedded
-        };
-        object.prototype_id = Some(key);
-        Ok(object)
+        }
     }
 }

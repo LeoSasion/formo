@@ -418,10 +418,15 @@ impl Command for Snap {
 }
 
 #[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct TotalsArgs {
+#[serde(untagged, deny_unknown_fields)]
+#[schemars(extend("type" = "object"))]
+pub enum TotalsArgs {
     /// One to 8192 placements or an exact filter in millimetres.
-    targets: formo_plugin_api::EditTargets,
+    Selection {
+        targets: formo_plugin_api::EditTargets,
+    },
+    /// The current assembly or floor, including all nested geometry.
+    Tree { assembly: Target },
 }
 
 pub struct Totals;
@@ -430,15 +435,16 @@ impl Command for Totals {
     type Arguments = TotalsArgs;
     const NAME: &'static str = "totals";
     const DESCRIPTION: &'static str =
-        "Sum object counts, bounds, area and volume in SI units. Up to 64 oriented definitions. Volume is null if any placement is not a solid.";
+        "Sum a selection (targets) or a whole assembly (assembly) in SI units. Up to 64 oriented definitions. Any open geometry makes volume null.";
     const ENTRIES: &'static [Entry] = ENTRIES;
     const PERMISSIONS: &'static [Capability] = READ;
 
     fn plan(args: TotalsArgs) -> Result<Recipe, Failure> {
         Ok(Recipe {
             unit: Unit::Mm,
-            steps: vec![Step::SummarizeObjects {
-                targets: args.targets,
+            steps: vec![match args {
+                TotalsArgs::Selection { targets } => Step::SummarizeObjects { targets },
+                TotalsArgs::Tree { assembly } => Step::SummarizeAssembly { target: assembly },
             }],
         })
     }

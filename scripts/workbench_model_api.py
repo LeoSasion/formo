@@ -572,7 +572,7 @@ class _LiveScene:
     def _shareable(group):
         return group.is_component() and _LiveScene._plain(group)
 
-    def _prototype_id(self, group):
+    def _prototype_id(self, group, *, nested=False):
         if not self._shareable(group):
             return None
         # First supported placement in document order, regardless of which
@@ -594,7 +594,10 @@ class _LiveScene:
             return None
         # This view lives for one plan. Only a supported placement with
         # the same source as the first placement reaches this point.
-        self._verified_members.add(group)
+        # Resolving a read-only subtree must never grant definition-edit
+        # rights to a container which owns a local mesh.
+        if not nested:
+            self._verified_members.add(group)
         return owner.uid
 
     def consistent_definition(self, uid):
@@ -805,22 +808,33 @@ class _LiveScene:
 
     def member_source(self, group):
         """Register a read handle for this request only, outside the edit index."""
-        if group.uid in self.index or self._member_groups.setdefault(group.uid, group) is not group:
+        # A container may contribute its own local mesh to an explicit
+        # assembly summary. Never allow a child to shadow a top-level ID.
+        if (self.index.get(group.uid, group) is not group
+                or self._member_groups.setdefault(group.uid, group) is not group):
             return None
         if not self._shareable(group):
             return group.uid, None
         owner = self._member_meshes.setdefault(group.mesh, group)
         if owner.ext != group.ext:
             return None
-        return owner.uid, self._prototype_id(group)
+        return owner.uid, self._prototype_id(group, nested=True)
 
     def _query_group(self, uid):
         return self.index.get(uid) or self._member_groups[uid]
 
+    def _valid_projection(self, uid, group):
+        # Only a node already visited by the checked assembly walk can
+        # supply a container mesh. Mesh reads never expand its descendants.
+        own_mesh = bool(group.children) and self._member_groups.get(uid) is group
+        if group.xform is None:
+            return not _managed(group, assembly=own_mesh)
+        return _placement(group, assembly=own_mesh) is not None
+
     def local_measurement(self, uid):
         group = self._query_group(uid)
-        if (group.children or group.images or group.billboard
-                or (group.xform is not None and _placement(group) is None)):
+        if (group.images or group.billboard
+                or (group.children or group.xform is not None) and not self._valid_projection(uid, group)):
             return None
         return self._mesh_measurement(group.mesh)
 
@@ -849,7 +863,7 @@ class _LiveScene:
         from core.mesh import DeferredMesh
 
         group = self._query_group(uid)
-        if _managed(group) or (group.xform is not None and _placement(group) is None):
+        if not self._valid_projection(uid, group):
             return None
         mesh = group.mesh
         if type(mesh) is DeferredMesh and "_deferred_plan" not in mesh.__dict__:
@@ -880,7 +894,7 @@ class _LiveScene:
         from core.mesh import DeferredMesh
 
         group = self._query_group(uid)
-        if _managed(group) or (group.xform is not None and _placement(group) is None):
+        if not self._valid_projection(uid, group):
             return "placement"
         mesh = group.mesh
         if type(mesh) is DeferredMesh:
