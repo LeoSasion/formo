@@ -2,7 +2,7 @@
 //! Rust plugin SDK. Guests receive only typed arguments and return a recipe.
 //! A plugin cannot choose the action, revision, document, file or host grant.
 pub use formo_api::{
-    event_page_size, Event, FaceFilter, Failure, ObjectFilter, PlacementGrid, Step,
+    event_page_size, Event, FaceFilter, Failure, ObjectFilter, OriginFilter, PlacementGrid, Step,
     StepRepresentation, Target, Unit, MAX_CREATED, MAX_STEPS,
 };
 use schemars::JsonSchema;

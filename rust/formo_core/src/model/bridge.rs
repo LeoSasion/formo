@@ -251,6 +251,7 @@ impl Host for Live<'_> {
             Option<String>,
             bool,
             Option<String>,
+            Option<[f64; 3]>,
         );
         let count: usize = self
             .scene
@@ -278,6 +279,7 @@ impl Host for Live<'_> {
             filter.material.is_some(),
             filter.editable.is_some(),
             filter.instances_of.is_some(),
+            filter.origin.is_some(),
         );
         for start in (0..count).step_by(BLOCK) {
             let end = count.min(start + BLOCK);
@@ -289,7 +291,7 @@ impl Host for Live<'_> {
             if rows.len() != end - start {
                 return Err(invalid_scene());
             }
-            for (id, name, layer, material, editable, prototype) in &rows {
+            for (id, name, layer, material, editable, prototype, origin) in &rows {
                 visit(super::batch::Candidate {
                     id,
                     name,
@@ -297,6 +299,7 @@ impl Host for Live<'_> {
                     material: material.as_deref(),
                     editable: *editable,
                     prototype_id: prototype.as_deref(),
+                    origin: *origin,
                     complete: None,
                 })?;
             }
@@ -438,7 +441,10 @@ impl Host for Live<'_> {
             .call_method1("history", (undo,))
             .and_then(|value| value.extract().map_err(PyErr::from))
             .map_err(|_| {
-                Failure::new("document", "The workbench could not replay the model batch.")
+                Failure::new(
+                    "document",
+                    "The workbench could not replay the model batch.",
+                )
             })?;
         let mut changes = changes.ok_or_else(|| {
             Failure::new(

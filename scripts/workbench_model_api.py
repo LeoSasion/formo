@@ -378,12 +378,16 @@ class _LiveScene:
 
     def candidates(self, start, end, fields):
         """Project the requested fields. Rust owns matching and edit overlays."""
-        name, layer, material, editable, prototype = fields
-        return [(g.uid, g.name if name else "", g.layer if layer else None,
-                 (g.material or {}).get("mat") if material else None,
-                 self._editable(g) if editable else False,
-                 self._prototype_id(g) if prototype and _placement(g) is not None else None)
-                for g in self.scene.groups[start:end]]
+        name, layer, material, editable, prototype, origin = fields
+        records = []
+        for g in self.scene.groups[start:end]:
+            pose = _placement(g) if prototype or origin else None
+            records.append((g.uid, g.name if name else "", g.layer if layer else None,
+                            (g.material or {}).get("mat") if material else None,
+                            self._editable(g) if editable else False,
+                            self._prototype_id(g) if prototype and pose is not None else None,
+                            pose[0] if origin and pose is not None else None))
+        return records
 
     def _row(self, group):
         translation, degrees = _placement(group) or (None, 0)

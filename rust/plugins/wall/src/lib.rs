@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Example guest. The host owns the geometry, identities, permissions and history.
 use formo_plugin_api::{
-    Capability, Command, Entry, Failure, ObjectFilter, Recipe, Step, Target, Unit,
+    Capability, Command, Entry, Failure, ObjectFilter, OriginFilter, Recipe, Step, Target, Unit,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -54,6 +54,9 @@ impl Command for Wall {
 #[serde(deny_unknown_fields)]
 pub struct Named {
     pub name: String,
+    /// Optional world placement origin in millimetres to disambiguate repeated names.
+    #[serde(default)]
+    pub origin_mm: Option<[f64; 3]>,
 }
 
 /// A read-only guest can inspect the current document without receiving it
@@ -63,7 +66,8 @@ pub struct InspectNamed;
 impl Command for InspectNamed {
     type Arguments = Named;
     const NAME: &'static str = "inspect_named";
-    const DESCRIPTION: &'static str = "Measure and check one uniquely named top-level group.";
+    const DESCRIPTION: &'static str =
+        "Measure and check one top-level group by name and optional world origin.";
     const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
     const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead];
 
@@ -72,11 +76,12 @@ impl Command for InspectNamed {
             alias: "item".into(),
         };
         Ok(Recipe {
-            unit: Unit::M,
+            unit: Unit::Mm,
             steps: vec![
                 Step::FindObjects {
                     filter: ObjectFilter {
                         name: Some(args.name),
+                        origin: args.origin_mm.map(OriginFilter::At),
                         ..Default::default()
                     },
                     alias: Some("item".into()),

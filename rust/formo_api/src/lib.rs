@@ -401,7 +401,16 @@ impl Step {
     }
 }
 
-/// Exact metadata on top-level groups. All supplied predicates must match.
+/// A world-space placement point or an inclusive box in the request unit.
+/// A zero span can select a single level. This never tests mesh bounds.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum OriginFilter {
+    At([f64; 3]),
+    Within { min: [f64; 3], max: [f64; 3] },
+}
+
+/// Exact conditions on top-level groups. All supplied predicates must match.
 /// No substring, case folding, or implied selection of a similarly named item.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -409,6 +418,9 @@ pub struct ObjectFilter {
     /// Match the definition of this component, including its first placement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instances_of: Option<Target>,
+    /// Only groups with a supported world placement participate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<OriginFilter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

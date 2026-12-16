@@ -3,8 +3,8 @@ use super::geometry::{pivoted, placed, point, translate, Point};
 use super::placements::Positions;
 use super::{fail, Creation, Edit, Host, Mesh, Patch, Result};
 use formo_api::{
-    ActiveLayerChange, Failure, Layer, Material, Measurement, Object, ObjectFilter, Outcome, Step,
-    Target, DEFAULT_LAYER, MAX_CREATED, MAX_PAGE,
+    ActiveLayerChange, Failure, Layer, Material, Measurement, Object, ObjectFilter, OriginFilter,
+    Outcome, Step, Target, DEFAULT_LAYER, MAX_CREATED, MAX_PAGE,
 };
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -16,6 +16,7 @@ pub(super) struct Candidate<'a> {
     pub layer: Option<&'a str>,
     pub material: Option<&'a str>,
     pub editable: bool,
+    pub origin: Option<Point>,
     pub prototype_id: Option<&'a str>,
     pub complete: Option<&'a Object>,
 }
@@ -28,10 +29,30 @@ impl<'a> From<&'a Object> for Candidate<'a> {
             layer: o.layer.as_deref(),
             material: o.material.as_deref(),
             editable: o.editable,
+            origin: o.translation,
             prototype_id: o.prototype_id.as_deref(),
             complete: Some(o),
         }
     }
+}
+
+/// Match the precision used by placement and FM import. Reject inverted
+/// bounds before rounding, including those that would collapse to one point.
+fn origin_bounds(filter: OriginFilter, scale: f64) -> Result<(Point, Point)> {
+    let (min, max) = match filter {
+        OriginFilter::At(p) => (p, p),
+        OriginFilter::Within { min, max } => (min, max),
+    };
+    if (0..3).any(|i| min[i] > max[i]) {
+        return fail(
+            "invalid_filter",
+            "Each origin minimum must be at most its maximum.",
+        );
+    }
+    Ok((
+        point(min.map(|x| x * scale))?,
+        point(max.map(|x| x * scale))?,
+    ))
 }
 
 pub(super) fn check_count(count: usize, budget: usize) -> Result<usize> {
@@ -232,7 +253,12 @@ impl<'a, H: Host> Batch<'a, H> {
             .clone()
             .map(|target| self.component(target))
             .transpose()?;
+        let bounds = filter
+            .origin
+            .map(|origin| origin_bounds(origin, self.scale))
+            .transpose()?;
         if (prototype.is_none()
+            && bounds.is_none()
             && filter.name.is_none()
             && filter.layer.is_none()
             && filter.material.is_none()
@@ -274,6 +300,10 @@ impl<'a, H: Host> Batch<'a, H> {
                     .as_deref()
                     .is_some_and(|x| Some(x) != item.material)
                 || filter.editable.is_some_and(|x| x != item.editable)
+                || bounds.is_some_and(|(min, max)| {
+                    item.origin
+                        .is_none_or(|p| !(0..3).all(|i| (min[i]..=max[i]).contains(&p[i])))
+                })
             {
                 return Ok(());
             }

@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "unit": "mm",
+  "action": "apply",
+  "steps": [
+    {
+      "op": "find_objects",
+      "filter": {"layer": "东区", "name": "圆柱", "origin": [56000, -20000, 6000], "editable": true},
+      "as": "column"
+    },
+    {"op": "translate", "target": {"ref": "column"}, "delta": [0, 1000, 0]},
+    {"op": "measure", "target": {"ref": "column"}},
+    {
+      "op": "find_objects",
+      "filter": {
+        "instances_of": {"ref": "column"},
+        "origin": {"min": [4000, -76000, 6000], "max": [100000, 0, 6000]}
+      },
+      "offset": 137,
+      "limit": 3
+    }
+  ]
+}
