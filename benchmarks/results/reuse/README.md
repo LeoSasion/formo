@@ -2,7 +2,7 @@
 
 [中文路线图](../../../docs/workbench-rust-migration.md) · [逐项源码审计](../../../docs/rust-source-audit.md) · [复用目录](../../../docs/rust-open-source-reuse.md) · [复测命令](../../reuse/README.md) · [版本、依赖与测试范围](../../reuse/projects.json)
 
-[事件过滤和观察器](sdk-events-1/README.md) · [独立提供器回放](sdk-pointer-1/README.md) · [共享组件修复](sdk-components-1/README.md) · [记录版本与依赖](sdk-records-1/README.md) · [独立网格修复和常驻工具会话](sdk-topology-2/README.md) · [插件 ABI v2 的五模块实测](sdk-protocol-2/README.md) · [交互工具回放](sdk-tool-1/README.md) · [真实拓扑传输](sdk-transfer-3/README.md)
+[多命中射线与最近表面](sdk-spatial-1/README.md) · [事件过滤和观察器](sdk-events-1/README.md) · [独立提供器回放](sdk-pointer-1/README.md) · [共享组件修复](sdk-components-1/README.md) · [记录版本与依赖](sdk-records-1/README.md) · [独立网格修复和常驻工具会话](sdk-topology-2/README.md) · [插件 ABI v2 的五模块实测](sdk-protocol-2/README.md) · [交互工具回放](sdk-tool-1/README.md) · [真实拓扑传输](sdk-transfer-3/README.md)
 
 ## 范围和计时
 

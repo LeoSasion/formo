@@ -20,7 +20,7 @@
 
 模型观察沿用 [formo_core 事务记录](../rust/formo_core/src/model/journal.rs)、共享的 `Arc<Changes>` 与撤销重做回执。沿用修订游标检测缺口，在同一份记录上实现[过滤与异步通知](formo-api.md#观察器投递与恢复)。[Model Info 模块](../rust/plugins/model_info/src/lib.rs)使用原有 wasmi、serde 和 schemars，后台队列由 Rust 标准库限长。各阶段按 [SDK 验收清单](formo-sdk-acceptance.md)确认，不另设事件数据库、消息代理或第二套撤销栈。高频视图事件独立于正式事务。
 
-多命中与最近表面继续用 [FORMO 面来源与局部剖分](../rust/formo_core/src/model/analysis/picking.rs)和已有 [Sculta Bvh4](https://github.com/wrong-nebula/sculta/blob/bdf85539a2b458ba50e2acd92ec8a15d3bbc048b/crates/sculta-core/src/bvh4.rs#L450)。公开的最近距离遍历可以直连。上游 [Ericson 点到三角形函数](https://github.com/wrong-nebula/sculta/blob/bdf85539a2b458ba50e2acd92ec8a15d3bbc048b/crates/sculta-core/src/spatial.rs#L106)仅限库内调用，`clearance` 需要两份曲面，不能代替点查询。选用 GPL-3.0-or-later 下的局部适配，保留出处、稳定决胜和原面索引。复用 [射线谓词](../rust/formo_core/src/ray_triangle.rs)、[拓扑来源](../rust/formo_core/src/model/topology/lineage.rs)与共享摆放缓存，无需第二份空间树。
+多命中与最近表面继续用 [FORMO 面来源与局部剖分](../rust/formo_core/src/model/analysis/picking.rs)和已有 [Sculta Bvh4](https://github.com/wrong-nebula/sculta/blob/bdf85539a2b458ba50e2acd92ec8a15d3bbc048b/crates/sculta-core/src/bvh4.rs#L450)。公开的最近距离遍历可以直连。上游 [Ericson 点到三角形函数](https://github.com/wrong-nebula/sculta/blob/bdf85539a2b458ba50e2acd92ec8a15d3bbc048b/crates/sculta-core/src/spatial.rs#L106)仅限库内调用，`clearance` 需要两份曲面，不能代替点查询。选用 GPL-3.0-or-later 下的局部适配，保留出处、稳定决胜和原面索引。复用 [射线谓词](../rust/formo_core/src/ray_triangle.rs)、[拓扑来源](../rust/formo_core/src/model/topology/lineage.rs)与共享摆放缓存，无需第二份空间树。按[对照实测](../benchmarks/results/reuse/sdk-spatial-1/README.md)采用[按文档限量复用](../rust/formo_core/src/model/analysis/reuse.rs)。保留初次投影成本、工作台逐项校验和较慢场景的记录。
 
 ## 已有与优先审计组
 
