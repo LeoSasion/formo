@@ -378,6 +378,14 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
     // fields needed to publish the planned edit. It retains the exact
     // original transform/paint objects for rollback and for unchanged fields.
     if only_poses(patch) {
+        // At most 40 non-upright frames, even for thousands of placements.
+        // The host only reads each matrix to construct an independent pose.
+        let mut frames = std::collections::HashMap::new();
+        for frame in patch.edited.iter().filter_map(|change| change.after.frame) {
+            if let std::collections::hash_map::Entry::Vacant(slot) = frames.entry(frame) {
+                slot.insert(frame.into_pyobject(py)?);
+            }
+        }
         let poses = PyList::new(
             py,
             patch.edited.iter().map(|change| {
@@ -388,7 +396,7 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
                     (x, y, z),
                     item.rotation_z,
                     item.mirrored,
-                    item.frame,
+                    item.frame.as_ref().map(|f| &frames[f]),
                 )
             }),
         )?;
