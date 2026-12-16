@@ -206,3 +206,21 @@ python -B benchmarks/reuse/summary.py $out --only index layers turns
 用[转角墙配方](../../examples/model/corner-walls.json)验证共享几何和朝向。各入口还执行绕同一世界点反转、后续非法角度、旋转后检查与选择、从已旋转对象派生 32 个摆放。验证不计入请求延时。修改后逐次撤销、重做和恢复。通过示例 WASM 和直接调用得到的摆放逐个对照。
 
 旧 Qt 单独对照使用 `QT_QPA_PLATFORM=offscreen` 和 `python -B -m pytest -q -p no:cacheprovider tests/test_rotate_verts_preview.py`，先加载 `cd5ef587`，再加载 `64106436` 的同名扩展和工作台适配器。两个版本都使用未改动的 Qt 测试和前端。
+
+## 绑定 MCP 往返
+
+用 `b24e47ea`（第一轮）和 `8fa6323f`（第二轮）分别构建原生 CLI。使用同一 release 扩展、当前仓库的工作台服务和 Python 适配器。预先准备两个空输出目录，`$first` 和 `$second` 分别指定两个原生程序的绝对路径。FORMO_WALL_WASM 沿用前文的环境设置，本对照不加载插件。
+
+```powershell
+$env:FORMO_AUDIT_RUNS = "9"
+$env:FORMO_CLI = $first
+python -B benchmarks/reuse/transport.py > "$out/transport-1/agents.jsonl"
+python -B benchmarks/reuse/transport.py --trace "$out/transport-1/segments.jsonl" --reverse > "$out/transport-1/trace.jsonl"
+$env:FORMO_CLI = $second
+python -B benchmarks/reuse/transport.py --previous $first > "$out/transport-2/agents.jsonl"
+python -B benchmarks/reuse/summary.py $out --only index optimization
+```
+
+每次运行都使用一份空白文档，先从 Python 客户端直接访问工作台 HTTP，再顺序启动两个 MCP 宿主。两者使用相同的工作台会话、授权、请求与计时客户端。主指标是转角墙十步预览，从序列化完整 JSON-RPC 请求到读回并解析结果。测试使用长驻进程，排除宿主启动、保活与对照断言。除预热一次外各保留九次。逐次对照全部业务返回、版本、ID 与顺序。内存取实际子进程和服务进程的峰值。仅将相同请求的最快有效整次用于判定。
+
+单独诊断时反序运行两种 MCP 宿主，在隔离服务进程内记录 HTTP 处理方法、读正文、执行和写响应的耗时。顺序按实际调用一一对应，包括每组第一条预热。计时记录只含时长，不含地址、凭据或文档内容。汇总脚本按整次样本编号取同一请求的分段，不拼接分段最小值。

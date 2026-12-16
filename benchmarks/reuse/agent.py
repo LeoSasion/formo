@@ -114,9 +114,10 @@ def pipe(rpc, remote_env=None):
 
 
 @contextmanager
-def server():
-    args = [sys.executable, "-B", "-c", "import os; print(os.getpid(), flush=True); "
-            "from scripts.formo_workbench import main; main()", "--port", "0"]
+def server(launcher=None, *, heartbeat=False):
+    program = launcher or ["-c", "import os; print(os.getpid(), flush=True); "
+                           "from scripts.formo_workbench import main; main()"]
+    args = [sys.executable, "-B", *program, "--port", "0"]
     with subprocess.Popen(args, cwd=ROOT, env=ENV, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL) as proc:
         try:
@@ -142,7 +143,12 @@ def server():
                 assert tool == MODEL
                 return send(uri + "/model", body)
             try:
-                yield call, server_pid, env
+                def refresh():
+                    status = send(uri + "/workbench-bridge",
+                                  {"action": "poll", "can_model": True, "allow_modeling": True})
+                    assert status["active"] and status["token"] == env["FORMO_WORKBENCH_MCP_TOKEN"]
+
+                yield (call, server_pid, env, refresh) if heartbeat else (call, server_pid, env)
             finally:
                 send(uri + "/workbench-bridge", {"action": "stop"})
         finally:

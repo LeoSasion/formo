@@ -1,0 +1,2 @@
+{"case":"http.layers","calls":1,"values":{"digest":"40474da089210348b75e3bcb0d01803ad1c5c7d6d21dcbfbebd9f063620bde2b","request_bytes":68},"samples":[{"ns":13051800,"stable":true}],"before":{"peak_rss":27594752,"rss":27590656},"after":{"peak_rss":27607040,"rss":27602944}}
+{"case":"http.corner","calls":1,"values":{"digest":"65629193b434d476d3d7b1c0193d108e76c8448da2d244f3c47a37e1039292b5","request_bytes":634},"samples":[{"ns":13718300,"stable":true}],"before":{"peak_rss":27611136,"rss":27607040},"after":{"peak_rss":27627520,"rss":27623424}}

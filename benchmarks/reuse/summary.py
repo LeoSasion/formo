@@ -316,6 +316,8 @@ def optimization(folder, dest):
             "nativeS": "accepted",
             "report1": "accepted",
             "report2": "accepted_stop",
+            "rpc1": "accepted",
+            "rpc2": "accepted_stop",
         }
         decision = decisions[b[primary]["version"]]
         assert a.keys() == b.keys() and primary in a
@@ -396,6 +398,44 @@ def optimization(folder, dest):
                 if case == "rooms-26":
                     assert item["calls"]["_measure_shell"] == (1352 if version == "report0" else 676)
                     assert item["calls"]["bounds"] == (0 if version == "report2" else 676)
+    for sub in sorted(folder.glob("transport-?")):
+        version = int(sub.name.split("-")[-1])
+        left = "python" if version == 1 else "previous"
+        direct = read(sub / "agents.jsonl")
+        assert len(direct) == 15
+
+        def arm(label, name):
+            return {case.split(".", 1)[1]: dict(r, version=name) for case, r in direct.items()
+                    if case.startswith(label + ".")}
+
+        before = arm(left, "bound_python" if version == 1 else f"rpc{version-1}")
+        after = arm("native", f"rpc{version}")
+        assert len(before) == len(after) == 6
+        for key, item in arm("http", "http").items():
+            assert after[key]["values"] == item["values"] and fastest(item)[2] == 9
+        compare(before, after, "corner")
+        if version != 1:
+            continue
+        # A distinct reversed run instruments server work. Read all segments
+        # from the same trial as the fastest whole request, never stage minima.
+        diagnostic = read(sub / "trace.jsonl")
+        assert diagnostic.keys() == direct.keys()
+        segments = iter(jsonl(sub / "segments.jsonl"))
+        rows_by_call = []
+        for key, timed in diagnostic.items():
+            assert timed["values"] == direct[key]["values"]
+            ns, at, valid = fastest(timed)
+            assert valid == 9
+            if key.split(".", 1)[1] not in {"corner", "layers", "walls80"}:
+                continue
+            series = [next(segments) for _ in range(10)]  # warmup, then nine calls
+            for times in series:
+                assert all(isinstance(v, int) and v > 0 for v in times.values())
+                assert times["server_ns"] >= sum(times[k] for k in ("body_ns", "execute_ns", "send_ns"))
+            m = series[at]
+            rows_by_call.append([key, at, ns, m["server_ns"], m["body_ns"], m["execute_ns"], m["send_ns"]])
+        assert next(segments, None) is None and len(rows_by_call) == 9
+        tsv(dest / "transport.tsv", "case sample_1_based ns server_ns body_ns execute_ns send_ns", rows_by_call)
     assert rows, "Missing optimization data"
     tsv(dest / "optimization.tsv", "baseline candidate case primary before_ns after_ns "
         "observed_delta_pct baseline_peak_rss_B candidate_peak_rss_B decision accepted_primary_savings_pct", rows)
