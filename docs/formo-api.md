@@ -121,7 +121,7 @@ formo run examples/model/raise-slab.json --open profile.fm --output slab.fm
 - `since` 是上次已处理的版本，不解析字符串内容。可选的 `base` 用于锁定本次读取时文档的当前版本。两者用途不同，不能用过期的 `base` 拉取新变更。
 - 这一步单独查询。每页 1 至 64 个完整事务，默认 16 个。`results[0].items` 按提交顺序列出 `apply`、`undo` 和 `redo` 的原始事件，每个事件携带自己的 `revision` 和 `changes`。读取不会产生新事件，回复最外层的 `events` 为空。`preview`、`validate` 和失败的写入不会进入记录。
 - 更新本地 ID 和资源清单时按事件先后顺序处理。用 `next` 继续取下一页，`more` 为真时还有后续页。回复外层 `revision` 是当前版本，翻页中途不要把它当作已处理的游标。无变化时 `items` 为空，`next` 保持原值。
-- 事件提供变更 ID 和图层、材质等资源的增减，不携带模型副本。要读取最新对象属性，可在读到末页后使用该版本作为 `base` 调用 `get`。遇到版本冲突时，保留已处理的 ID，继续获取新变更再读取。
+- 事件提供变更 ID 和图层、材质等资源的新增、修改与移除，不携带模型副本。要读取最新对象属性，可在读到末页后使用该版本作为 `base` 调用 `get`。遇到版本冲突时，保留已处理的 ID，继续获取新变更再读取。
 - 通过工作台菜单撤销或重做统一建模批次时，文档版本只前进一步，也能从这里收到相应事件。工作台用户可以撤销栈顶的 Agent 批次，其他 Agent 不能越过各自的授权和批次归属。若提交或回放回调失败，文档、游标和两个历史栈保持原状。`history` 表示没有可用的栈顶批次，`document` 可表示工作台回放时的文档回调失败。
 - 窗口只保留最近 64 个事务，最多 16,384 条对象及资源引用，超出时整笔淘汰。更换文件、重新打开、游标过期或旧工作台操作跳过统一事件时，返回 `resync_required`，此时重新读当前清单。记录不会写入 FM 文件，不改变撤销栈。一条一条启动 `formo run` 会开启不同会话。
 
@@ -142,6 +142,7 @@ formo run examples/model/raise-slab.json --open profile.fm --output slab.fm
 | `mirror` | 沿世界坐标 `axis`（`x` 或 `y`）[镜像摆放](#镜像摆放)，可指定世界坐标 `at`。保留图层、组材质与网格 |
 | `rotate_z` | 使用整数 `degrees` 绕竖轴旋转，支持 90° 的正负整数倍，可选世界坐标 `pivot: [x, y]`。省略时绕本次摆放的原点转动。得到原对象的新位置与朝向 |
 | `define_material`、`paint` | 以唯一名称和 0 至 255 的 RGB 新建材质。使用 `material` 名称给组着色，保留各面的独立用料。不会覆盖已有材质 |
+| `set_material_color` | [修改已有纯色材质](#改变全模型的同名材质)。填写 `name`、`rgb` 三个整数通道，提交需资源写权限 |
 | `define_layer`、`activate_layer` | 提供 `name`，分别创建可见且未锁定的层，或把已有层设为后续创建的目标。两项写入均需资源写权限。不会改变已有对象的分层 |
 | `set_layer_state` | [图层保护](#保护图层和批量复核)。写入需资源写权限，提供 `name` 以及 `visible` 或 `locked`。可在同一批次用 `editable` 检查结果 |
 | `assign_layer` | 提供 `target` 和已有的 `layer` 名称，只给这一次摆放分层。共享原型、其他实例与面上的标记保持原样 |
@@ -172,6 +173,18 @@ formo run examples/model/raise-slab.json --open profile.fm --output slab.fm
 - 名称最多 48 个 ASCII 字节，按点分段，段内可用字母、数字、下划线和连字符。每个文档最多 32 条，每条最多 64 KiB。每批读写累计不超过 1 MiB，包括重复读取。不接受顶层 `null`、超过 16 层的嵌套或绝对值超过 9,007,199,254,740,991 的数字。嵌套值可以为 `null`。接口不提供删除操作。
 - 记录放在 FM 的 `scene.plugin_data` 下，键为 `formo.plugin.v1/<插件名>`。原有其他键不经此接口读写。WASM 只能请求本模块名下的记录。已授权的建模客户端可直接指定任一公开记录，勿存敏感信息。单位、字段版本和内含的对象 ID 都由内容定义，读取后须校验对象是否仍然存在。文档重开后按新会话版本提交。
 - [原生历史与边界测试](../rust/formo_core/tests/document_data.rs)及[工作台与 MCP 对照](../tests/test_formo_model_data.py)覆盖保存重开、写后失败、历史回调异常、权限收回以及大文档中的旧数据。
+
+### 改变全模型的同名材质
+
+用开头的 `wall.fm` 执行[改色配方](../examples/model/recolor-wall.json)。`set_material_color` 保留名称、对象 ID 和已有引用。先查 `materials` 确认名称，需给个别构件改用另一种材质时请用 `paint`。
+
+```sh
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/recolor-wall.json --open wall.fm --output darker.fm
+```
+
+- 输入为已有材质的准确名称和 0 至 255 的三个整数通道。颜色按 8 位 RGB 比较，同色请求保留原有高精度值。找不到材质时返回 `missing_material`。贴图和无色材质返回 `material_color`。后续步骤看到更新后的颜色，任一失败会中止整批。
+- 修改资源会影响所有使用它的摆放，包括隐藏或锁定的摆放。组和图层本身的保护状态保持原样。工作台按原有规则同时更新散面、已放置组内的面、组和边，保留透明度、背面、局部贴图坐标和未摆放定义的处理范围。涉及替换贴图、改名、透明度或选区着色的菜单编辑继续由专用编辑器处理。
+- 同批多次修改以最后一次为准。事件 `changes.materials_updated` 只列已有材质的净变化，按名称去重排序，查看器应刷新引用它们的对象。新建后改色只列入 `materials_added`。仅改资源不重复列出对象 ID，撤销、重做仍按一个历史项执行。详见[工作台与文件测试](../tests/test_formo_model_color.py)。
 
 ### 给构件分层
 

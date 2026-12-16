@@ -108,6 +108,16 @@ $reflect = @{targets=$batch.steps[0].targets; axis='x'; at_mm=1000}
     & $cli run --open columns-grid.fm --output columns-reflected-guest.fm --plugin $guest --command formo.example.mirror_instances
 ```
 
+### 更新一批纯色材质
+
+`formo.example.recolor` 接受 1 至 64 条 `{name, rgb}`。它声明模型读写和资源写权限，提交仍受入口和会话授权限制。各项由 [Rust 材质命令](formo-api.md#改变全模型的同名材质) 统一处理。此例使用建模接口开头由 `wall.json` 生成、已含“砖红”的文件。
+
+```powershell
+$colors = @{ colors = @(@{ name = '砖红'; rgb = @(141,58,42) }) }
+@{ action = 'apply'; arguments = $colors } | ConvertTo-Json -Depth 6 -Compress |
+    & $cli run --open wall.fm --output palette.fm --plugin $guest --command formo.example.recolor
+```
+
 ### 一次拉伸多个轮廓
 
 `formo.example.extrude_profiles` 需要 `model_read` 与 `model_write`，输入 1 至 64 个互不相同的稳定 ID 和统一的毫米高度。插件为每个目标依次提交 `extrude`、`measure` 和 `inspect`。宿主统一校验[轮廓、分段预算和事务](formo-api.md#接着编辑已有轮廓)，任何一步失败都不写入。示例沿用前面的 `$cli`、`$guest` 与全新的输出路径。
@@ -219,7 +229,7 @@ $env:FORMO_WASM_PLUGINS = @((Resolve-Path $guest).Path, (Resolve-Path $check).Pa
 - 实现 `Command`，声明名称、说明、开放入口和最小权限。通过 `export_plugin!` 导出清单与配方生成器。模块 ID 和命令名各最多 48 字节，按点分段，每段仅含 ASCII 字母、数字、下划线或连字符。一个清单内至多 32 个命令，名称不得重复。
 - 通过 `formo.inspect.changes` 可以接收工作台用户撤销和重做插件建模批次产生的事件。若中间有未报告事件的其他操作，收到 `resync_required` 后要从当前清单重建引用。
 - `plan` 只接收参数，并返回 `Recipe { unit, steps }` 或结构化错误。宿主决定文档、版本、操作和授权。插件不能通过配方直接发起撤销、重做或写入服务器文件。
-- 所有命令都需 `model_read`。返回编辑步骤还需 `model_write`，新建材质、建层或改变活动层再需 `resource_write`。用 `assign_layer` 给单个对象分配已有可写层只需建模读写授权。声明只是权限上限。客户端请求、正在使用的宿主和工作台会话均可能进一步收窄权限。
+- 所有命令都需 `model_read`。返回编辑步骤还需 `model_write`，新建或改色材质、建层、修改图层状态或改变活动层再需 `resource_write`。用 `assign_layer` 给单个对象分配已有可写层只需建模读写授权。声明只是权限上限。客户端请求、正在使用的宿主和工作台会话均可能进一步收窄权限。
 - [公开文档数据](formo-api.md#随文档保存插件数据)的读写均需声明 `document_data` 和 `model_read`，且 `plugin` 必须等于当前模块 ID。写入另需 `model_write`、`resource_write` 和所在入口的建模授权。模块只产生步骤，读取结果由宿主返回给调用者，不会自动传回 WASM。
 - 每个 `--plugin` 显式指定一个模块。每个进程最多 16 个模块，文件合计最多 32 MiB，序列化清单合计最多 1 MiB。插件 ID 或完整命令名重复时整份注册失败，不能按加载顺序覆盖。宿主不扫描或自动下载模块。宿主读取清单并检查入口和配方，SDK 对参数做类型反序列化。当前宿主不执行完整的通用 JSON Schema 解释，插件清单不能替代内核的尺寸、引用和权限检查。
 
@@ -241,7 +251,7 @@ ABI v1 使用 UTF-8 JSON，WASM 导出 `memory`、`formo_input_v1` 和 `formo_ca
 | 视口绘制、图纸、世界转屏幕 | 已有 CPU 几何四视图。叠加层和标注另见 [386 至 433 行](../views/extension_api.py#L386) | 受限的绘制指令与投影批次。核对相机、单位、图纸比例和后端 |
 | 捕捉、拾取、选择 | 支持按对象 ID、摆放原点、世界包围盒和几何方向查询。实时提供器未接入 | 对照 [434 至 475 行](../views/extension_api.py#L434)，按帧缓存候选、优先级、撤销和失效。删除仍需用户对具体动作确认 |
 | 文件格式、导入导出 | 原生 CLI 可新建 FM，按请求导出 STEP | 对照 [add_file_opener](../views/extension_api.py#L476)。仅传宿主授权的数据流。格式转换先校验再提交，报告缺失字段和损失 |
-| 文档数据、资源类型与资源包 | [插件公开记录](#保存楼层表和楼板)已按模块授权，与摆放一起预览、提交、撤销和重做。已有材质与图层的查询、创建和引用 | 对照 [119 至 217 行](../views/extension_api.py#L119)。待补资源包、去重和资源冲突策略 |
+| 文档数据、资源类型与资源包 | [插件公开记录](#保存楼层表和楼板)已按模块授权，与摆放一起预览、提交、撤销和重做。已有材质与图层的查询、创建和引用，支持[纯色改色](#更新一批纯色材质)与[批量锁层](#锁定已审核的楼层) | 对照 [119 至 217 行](../views/extension_api.py#L119)。待补资源包、去重和资源冲突策略 |
 | 文档变更与关闭 | 写入和撤销重做返回批次事件，插件、CLI、MCP、桌面可按版本读取连续记录。断线可续读，重开、记录淘汰或版本有缺口时需重新同步 | 对照 [147 至 170 行](../views/extension_api.py#L147)。主动推送和关闭回调仍待接入 |
 
 优先扩展共享的命令、资源和事件协议。若后续需要更丰富的跨组件调用，再按实测评估 WIT。当前没有引入第二个插件宿主、外部 CAD 会话或动态原生第三方插件。

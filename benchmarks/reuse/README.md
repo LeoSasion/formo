@@ -532,3 +532,19 @@ python -B benchmarks/reuse/summary.py $out --only index layer_state optimization
 ```
 
 `live.select` 的时间包含两次查询和两次状态切换。共用主指标、相同文档、相同指令和次数，结果中只归一化新建 ID。确认层表、成员、原型、选中组、事件、预览、权限和撤销的[专项测试](../../tests/test_formo_model_layer_state.py)与完整命令计时分开。
+
+## 批量更新材质
+
+[palette.py](palette.py) 在同一个 768 段圆柱的 5,000 个摆放上分配 20 种材质，每种 250 件。使用各版本对应的 Python 工作台、release 扩展、`FORMO_CLI` 与 `FORMO_WALL_WASM`。在独立验证副本中分别运行 `ec8d932d`、`2390b277`、`2b387b70`，输出标签依次为 `separate`、`shared`、`lazy`。
+
+```powershell
+New-Item -ItemType Directory -Force -Path "$out/palette-1" | Out-Null
+$env:FORMO_AUDIT_RUNS = '9'
+$env:RAYON_NUM_THREADS = '1'
+$label = 'lazy'
+python -B benchmarks/reuse/palette.py > "$out/palette-1/$label.jsonl"
+# 三份测量齐全后
+python -B benchmarks/reuse/summary.py $out --only index palette optimization
+```
+
+主指标是工作台整批 20 色 `live.many`。分别实测一种颜色、全部颜色和第 20 项缺失的响应。建模和分配初始材质、后验查询、撤销以及重做在计时外。比较结果、引用、资源变化、错误步骤与历史。首轮预热不计入九次，延迟构建的首触成本不从这里推算。面、边、容器、组件、文件和失败恢复见[材质测试](../../tests/test_formo_model_color.py)。

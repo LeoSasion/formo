@@ -496,6 +496,16 @@ def layer_state(folder, dest):
     print("Checked staged layers, editability filters, rollbacks and guest calls")
 
 
+PALETTE_VERSIONS = ("separate", "shared", "lazy")
+
+
+def palette(folder, dest):
+    check_edits(folder / "palette-1", dest / "palette.tsv", PALETTE_VERSIONS,
+                {"one": 1, "many": 20, "abort": 0},
+                ("many", "abort"), "count")
+    print("Checked palette changes, unchanged references, late failure and WASM parity")
+
+
 DATA_VERSIONS = ("json", "owned", "snapshot")
 
 
@@ -675,6 +685,8 @@ def optimization(folder, dest):
             "state-flags": "accepted",
             "state-compact": "accepted",
             "state-block": "rejected_stop",
+            "palette-shared": "accepted",
+            "palette-lazy": "accepted_stop",
             "records-owned": "accepted",
             "records-snapshot": "accepted_stop",
             "menu-layer-resources": "accepted",
@@ -846,6 +858,7 @@ def optimization(folder, dest):
         ("workbench-open-1", "open-", OPEN_VERSIONS, "column-grid.file_query"),
         ("mirror-1", "mirror-", MIRRORS_VERSIONS, "live.all"),
         ("layer-state-1", "state-", LAYER_STATE_VERSIONS, "live.select"),
+        ("palette-1", "palette-", PALETTE_VERSIONS, "live.many"),
         ("document-data-1", "records-", DATA_VERSIONS, "live.large"),
     ]:
         if not (path := folder / sub).exists():
@@ -873,12 +886,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "records"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "records"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, records):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, records):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)
