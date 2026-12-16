@@ -6,7 +6,7 @@ use formo_api::{Axis, Frame, Object};
 use meshbrep::primitives::Transform;
 use sculta_core::math::Vec3;
 
-pub(in crate::model) fn orient([x, y, z]: Point, degrees: u16) -> Point {
+fn orient([x, y, z]: Point, degrees: u16) -> Point {
     match degrees {
         90 => [-y, x, z],
         180 => [-x, -y, z],

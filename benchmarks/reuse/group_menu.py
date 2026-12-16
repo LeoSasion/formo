@@ -17,10 +17,12 @@ def run(doc, scenario, operation, version, events):
     targets = list(reversed(groups[1:]))
     ids = [g.uid for g in targets]
     painting = operation == "paint"
-    moving = operation in ("move", "rotate")
-    if operation == "rotate":
+    rotating = operation in ("rotate", "tilt_x", "tilt_y")
+    moving = operation == "move" or rotating
+    if rotating:
+        axis = {"rotate": [0, 0, -1], "tilt_x": [1, 0, 0], "tilt_y": [0, -1, 0]}[operation]
         request = {"op": "rotate", "ids": [*ids, ids[0]], "center": [1.25, -2, 4],
-                   "axis": [0, 0, -1], "angle_deg": 90}
+                   "axis": axis, "angle_deg": 90}
     elif moving:
         request = {"op": "move", "ids": [*ids, ids[0]], "delta": [4, -1, .25]}
     elif painting:
@@ -48,7 +50,7 @@ def run(doc, scenario, operation, version, events):
     references = [(g, g.uid, g.mesh, g.xform, g.material, g.mesh.faces[0]) for g in groups]
     if moving:
         transform = QMatrix4x4()
-        if operation == "rotate":
+        if rotating:
             from core.history import rotation_matrix
             transform = rotation_matrix(QVector3D(*request["center"]), QVector3D(*request["axis"]),
                                         request["angle_deg"])
@@ -143,7 +145,7 @@ def bench(args, scenario, edges, count):
             scene.groups.append(group)
         doc.snapshot("check")
         scene.select([source])
-        actions = (("rotate",) if args.rotate else ("move",) if args.move
+        actions = (("tilt_x", "tilt_y") if args.tilt else ("rotate",) if args.rotate else ("move",) if args.move
                    else ("paint",) if args.paint else ("layer", "one", "many"))
         for op in actions:
             run(doc, scenario, op, args.version, args.events)
@@ -159,6 +161,7 @@ if __name__ == "__main__":
     choose.add_argument("--paint", action="store_true")
     choose.add_argument("--move", action="store_true")
     choose.add_argument("--rotate", action="store_true")
+    choose.add_argument("--tilt", action="store_true")
     options = parser.parse_args()
     for spec in [("mixed", 5000, 32), ("array", 0, 1000), ("small", 0, 2)]:
         bench(options, *spec)

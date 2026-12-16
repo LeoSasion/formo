@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Compare complete matrix, inverse and replay to the workbench transform tool."""
+import argparse
 from collections import Counter
 import json
 import random
@@ -12,7 +13,7 @@ from scripts.workbench_model_api import ModelBatch
 from tests.test_formo_model_menu import apply, create, menu
 
 
-def sweep(count=384):
+def sweep(count=384, coordinate=2):
     rng = random.Random(4061145)
     stats = Counter()
     for i in range(count):
@@ -20,7 +21,9 @@ def sweep(count=384):
         try:
             assert apply(doc, create())["ok"]
             a, b, c = doc.scene.groups
-            axis = QVector3D(0, 0, rng.choice([-1, 1]))
+            args = [0, 0, 0]
+            args[coordinate] = rng.choice([-1, 1])
+            axis = QVector3D(*args)
             angle = rng.choice([-270, -180, -90, 90, 180, 270])
 
             def offset():
@@ -32,6 +35,9 @@ def sweep(count=384):
                 pose = QMatrix4x4()
                 pose.translate(offset(), offset(), offset())
                 pose.rotate(rng.randrange(4) * 90, 0, 0, 1)
+                if coordinate != 2:
+                    pose.rotate(rng.randrange(4) * 90, 1, 0, 0)
+                    pose.rotate(rng.randrange(4) * 90, 0, 1, 0)
                 if rng.randrange(2):
                     pose.scale(1, -1, 1)
                 group.xform = pose
@@ -66,4 +72,10 @@ def sweep(count=384):
 
 
 if __name__ == "__main__":
-    print(json.dumps({"seed": 4061145, "turns": sweep()}))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--tilt", action="store_true")
+    opts = parser.parse_args()
+    if opts.tilt:
+        print(json.dumps({"seed": 4061145, "x": sweep(coordinate=0), "y": sweep(coordinate=1)}))
+    else:
+        print(json.dumps({"seed": 4061145, "turns": sweep()}))

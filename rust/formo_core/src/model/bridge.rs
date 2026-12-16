@@ -105,8 +105,9 @@ fn visit_rows(
 /// the entire gesture. Admit the planned rotation only when the tool's
 /// composition and inverse give exactly these same placement origins.
 struct MenuTurn {
-    degrees: u16,
-    offsets: [[f32; 2]; 2],
+    forward: Orientation,
+    reverse: Orientation,
+    offsets: [[f32; 3]; 2],
 }
 
 impl MenuTurn {
@@ -114,13 +115,12 @@ impl MenuTurn {
         let (Some(old), Some(new)) = (change.before.translation, change.after.translation) else {
             return false;
         };
-        let forward = super::geometry::orient(old, self.degrees);
-        let reverse = super::geometry::orient(new, 360 - self.degrees);
-        old[2] == new[2]
-            && (0..2).all(|i| {
-                f64::from(forward[i] as f32 + self.offsets[0][i]) == new[i]
-                    && f64::from(reverse[i] as f32 + self.offsets[1][i]) == old[i]
-            })
+        let forward = self.forward.apply(old);
+        let reverse = self.reverse.apply(new);
+        (0..3).all(|i| {
+            f64::from(forward[i] as f32 + self.offsets[0][i]) == new[i]
+                && f64::from(reverse[i] as f32 + self.offsets[1][i]) == old[i]
+        })
     }
 }
 
@@ -962,23 +962,33 @@ pub(crate) fn model_move_groups(
 pub(crate) fn model_rotate_groups(
     scene: Bound<'_, PyAny>,
     rows: Vec<MenuPlacement>,
+    direction: [f32; 3],
     degrees: i32,
-    pivot: [f64; 2],
-    offsets: [[f32; 2]; 2],
+    pivot: [f64; 3],
+    offsets: [[f32; 3]; 2],
 ) -> PyResult<bool> {
-    let turn = degrees.rem_euclid(360);
-    if !matches!(turn, 90 | 180 | 270) {
+    use formo_api::Axis;
+    let (axis, sign) = match direction {
+        [s, 0., 0.] if s.abs() == 1. => (Axis::X, s),
+        [0., s, 0.] if s.abs() == 1. => (Axis::Y, s),
+        [0., 0., s] if s.abs() == 1. => (Axis::Z, s),
+        _ => return Ok(false),
+    };
+    let degrees = (degrees.rem_euclid(360) * sign as i32).rem_euclid(360);
+    if !matches!(degrees, 90 | 180 | 270) {
         return Ok(false);
     }
     transform_groups(
         scene,
         rows,
-        formo_api::ObjectEdit::RotateZ {
+        formo_api::ObjectEdit::Rotate {
+            axis,
             degrees,
             pivot: Some(pivot),
         },
         Some(MenuTurn {
-            degrees: turn as u16,
+            forward: Orientation::turn(axis, degrees as u16),
+            reverse: Orientation::turn(axis, (360 - degrees) as u16),
             offsets,
         }),
     )

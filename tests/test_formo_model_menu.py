@@ -372,7 +372,8 @@ def test_moving_a_wall_with_a_separate_cutting_window_heals_and_restores_its_hol
 
 @pytest.mark.parametrize("angle", [-270, -180, -90, 90, 180, 270])
 @pytest.mark.parametrize("direction", [-1, 1])
-def test_turn_matches_tool_and_recipe_across_orientations(document, angle, direction):
+@pytest.mark.parametrize("coordinate", ["x", "y", "z"])
+def test_turn_matches_tool_and_recipe_across_orientations(document, angle, direction, coordinate):
     from core.history import rotation_matrix
 
     doc = document
@@ -381,17 +382,22 @@ def test_turn_matches_tool_and_recipe_across_orientations(document, angle, direc
     assert apply(doc, [{"op": "rotate_z", "target": {"id": b.uid}, "degrees": 270},
                        {"op": "mirror", "target": {"id": c.uid}, "axis": "x"}])["ok"]
     b.xform.translate(0.25, -0.5, 0.75)
+    if coordinate != "z":
+        b.xform.rotate(90., 0., 1., 0.)
+        c.xform.rotate(270., 1., 0., 0.)
     c.material = {"mat": "Stone", "back": {"layer": "A"}}
     paint = c.material
     original = [g.xform for g in (a, b, c)]
     selected = [c.uid, a.uid, b.uid]
     targets = [{"id": uid} for uid in selected]
     center = [1.25, -2., 14.75]
-    axis = [0, 0, direction * 2.]
+    axis = [direction * 2. if k == coordinate else 0. for k in "xyz"]
     matrix = rotation_matrix(QVector3D(*center), QVector3D(*axis), angle)
     expected = [(matrix * m).data() for m in original]
-    edits = [{"op": "edit_objects", "targets": targets, "edit": {
-        "op": "rotate_z", "degrees": angle * direction, "pivot": [1250, -2000]}}]
+    change = ({"op": "rotate_z", "degrees": angle * direction, "pivot": [1250, -2000]}
+              if coordinate == "z" else {"op": "rotate", "axis": coordinate,
+                                         "degrees": angle * direction, "pivot": [1250, -2000, 14750]})
+    edits = [{"op": "edit_objects", "targets": targets, "edit": change}]
     reads = [{"op": "get", "target": target} for target in targets]
     predicted = apply(doc, edits + reads, action="preview", access=False)
     assert predicted["ok"] and len(doc.history.undo_stack) == 2
@@ -428,7 +434,7 @@ def test_general_rotate_keeps_one_command_and_exact_tool_results(document, kind)
     elif kind == "fraction":
         c.xform.translate(.1, .2, 0.)
     before = [g.xform.data() for g in (a, b, c)]
-    axis = [0, 1, 0] if kind == "axis" else [0, 0, 1]
+    axis = [1, 1, 0] if kind == "axis" else [0, 0, 1]
     degrees = 37 if kind == "angle" else 360 if kind == "full" else 90
     center = [.1, .25, .75] if kind == "fraction" else [2, -3, 4]
     matrix = rotation_matrix(QVector3D(*center), QVector3D(*axis), degrees)

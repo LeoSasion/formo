@@ -823,16 +823,15 @@ def move_selected_groups(doc, groups, delta, index):
 
 def rotate_selected_groups(doc, groups, center, axis, angle, index):
     """Resolve only exact quarter turns. Leave arbitrary axes and copies to their tool."""
-    if (index is None or angle not in (-270, -180, -90, 90, 180, 270)
-            or axis.x() or axis.y() or abs(axis.z()) != 1):
+    if index is None or angle not in (-270, -180, -90, 90, 180, 270):
         return False
     from core.history import rotation_matrix
 
     # The tool rounds the rotation's translation before composing it with
     # each placement. Supply its two offsets once, including the inverse.
-    offsets = [rotation_matrix(center, axis, turn).data()[12:14] for turn in (angle, -angle)]
+    offsets = [rotation_matrix(center, axis, turn).data()[12:15] for turn in (angle, -angle)]
     return _transform_selection(doc, groups, index, _native.require().model_rotate_groups,
-                                int(axis.z() * angle), (center.x(), center.y()), offsets)
+                                axis.toTuple(), int(angle), center.toTuple(), offsets)
 
 
 def edit_material_color(doc, name, rgb):

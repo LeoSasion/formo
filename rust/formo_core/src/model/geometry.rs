@@ -12,8 +12,6 @@ use std::{
 
 pub type Point = [f64; 3];
 mod orientation;
-#[cfg(feature = "python")]
-pub(super) use orientation::orient;
 pub(super) use orientation::Orientation;
 
 /// Small immutable parametric primitives keep snapshots and history cheap.
