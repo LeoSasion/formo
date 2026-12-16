@@ -184,28 +184,41 @@ fn planned_mesh<'py>(py: Python<'py>, item: &super::Mesh) -> PyResult<Bound<'py,
     let nf = wire.faces.len();
     let mut sizes = Vec::<i32>::with_capacity(nf);
     let mut counts = Vec::<i32>::with_capacity(nf);
-    let mut uses = Vec::<i64>::with_capacity(ne * 4);
-    uses.extend(wire.edges.iter().flatten().map(|&i| i as i64));
-    for (index, face) in wire.faces.iter().enumerate() {
-        let inner = wire.holes_at(index);
-        counts.push(1 + inner.len() as i32);
-        for ring in std::iter::once(face).chain(inner) {
-            sizes.push(ring.len() as i32);
-            uses.extend(ring.iter().map(|&i| i as i64));
-        }
-    }
-    let (first, refs) =
-        first_rows(&uses, Some(n)).map_err(pyo3::exceptions::PyValueError::new_err)?;
-    if first.len() != n || (wire.cylinder.is_some() && wire.edge_roles.len() != ne) {
-        return Err(pyo3::exceptions::PyValueError::new_err(
-            "Invalid primitive topology.",
-        ));
-    }
-    let positions: Vec<_> = first
-        .into_iter()
-        .map(|i| wire.points[uses[i as usize] as usize].map(|v| v as f32))
-        .collect();
     let mesh = PyDict::new(py);
+    let (positions, refs): (Vec<_>, Vec<i32>) = if nf == 0 {
+        // linework::build already ordered, range-checked and weld-checked
+        // every endpoint. No file or user-supplied array enters here.
+        mesh.set_item("checked_wire", true)?;
+        (
+            wire.points.iter().map(|p| p.map(|v| v as f32)).collect(),
+            wire.edges.iter().flatten().map(|&i| i as i32).collect(),
+        )
+    } else {
+        let mut uses = Vec::<i64>::with_capacity(ne * 4);
+        uses.extend(wire.edges.iter().flatten().map(|&i| i as i64));
+        for (index, face) in wire.faces.iter().enumerate() {
+            let inner = wire.holes_at(index);
+            counts.push(1 + inner.len() as i32);
+            for ring in std::iter::once(face).chain(inner) {
+                sizes.push(ring.len() as i32);
+                uses.extend(ring.iter().map(|&i| i as i64));
+            }
+        }
+        let (first, refs) =
+            first_rows(&uses, Some(n)).map_err(pyo3::exceptions::PyValueError::new_err)?;
+        if first.len() != n || (wire.cylinder.is_some() && wire.edge_roles.len() != ne) {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "Invalid primitive topology.",
+            ));
+        }
+        (
+            first
+                .into_iter()
+                .map(|i| wire.points[uses[i as usize] as usize].map(|v| v as f32))
+                .collect(),
+            refs,
+        )
+    };
     mesh.set_item(
         "pos",
         PyArray1::from_vec(py, positions.into_flattened()).reshape([n, 3])?,

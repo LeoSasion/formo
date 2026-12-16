@@ -132,7 +132,17 @@ def _planned_mesh(target, mesh):
 
     if not DeferredMesh.defer(target, materialize, nf, mesh, build_from_plan=build):
         raise ValueError("The new group must own an empty mesh.")
-    plan = lazy_mesh.plan_of(target)
+    if mesh.pop("checked_wire", False):
+        # Rust already validated this new, undecorated wire. Keep the usual
+        # source and cached editable plan without welding the same points twice.
+        plan = lazy_mesh.Plan(
+            mesh["pos"].astype(np.float64), mesh["edges"].astype(np.int64),
+            np.zeros(ne, dtype=bool), np.zeros(ne, dtype=bool), [None] * ne, [None] * ne,
+            np.empty(0, np.int64), np.empty(0, np.int64), np.empty(0, np.int64),
+            np.zeros(ne + 1, np.int64), np.empty(0, np.int64))
+        target.__dict__["_deferred_plan"] = plan
+    else:
+        plan = lazy_mesh.plan_of(target)
     if len(plan.pos) != len(mesh["pos"]) or len(plan.edges) != ne or plan.nfaces != nf:
         raise ValueError("The mesh did not retain the planned topology.")
     return target

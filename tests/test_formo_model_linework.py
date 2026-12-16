@@ -173,3 +173,52 @@ def test_linework_plugin_grid_matches_manual_pairs_and_declines_invalid_stations
         run = subprocess.run([*plugin, "--output", output], input=json.dumps(body).encode(),
                              timeout=25, capture_output=True)
         assert run.returncode and not output.exists()
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_linework_checked_plan_matches_normal_weld_and_edit_order(document, seed):
+    import random
+    import numpy as np
+
+    from core import lazy_mesh
+    from tests.test_lazy_mesh_plan import _compare
+
+    rng = random.Random(seed)
+    points = [[i // 5 * 5.1, i % 5 * 7.5, (-1) ** i * i / 113] for i in range(521)]
+    edges = [[i, rng.randrange(i)] for i in range(1, len(points))]
+    rng.shuffle(edges)
+    made = apply(document, [{"op": "linework", "points": points, "edges": edges}])
+    assert made["ok"], made.get("error")
+    group, = document.scene.groups
+    mesh = group.mesh
+    cached = lazy_mesh.plan_of(mesh)
+    source = mesh.__dict__["_deferred_source"]
+    fresh = lazy_mesh.plan(source["pos"], source["edges"], source["flags"], source["curves"],
+                           source["layers"], [], source["rings"], source["sizes"], source["counts"],
+                           sequential=True)
+    for key, value in vars(fresh).items():
+        actual = getattr(cached, key)
+        if isinstance(value, np.ndarray):
+            np.testing.assert_array_equal(actual, value, strict=True)
+        else:
+            assert actual == value
+    _compare(cached, mesh)
+    old = endpoints(mesh)
+    assert apply(document, [], action="undo")["ok"]
+    assert apply(document, [], action="redo")["ok"]
+    assert document.scene.groups[0].mesh is mesh and endpoints(mesh) == old
+
+
+@pytest.mark.parametrize("decoration", ["soft", "hidden", "curve"])
+def test_linework_open_rejects_unrepresentable_edge_flags(document, tmp_path, decoration):
+    cli, _ = binaries()
+    path = tmp_path / "decorated.fm"
+    assert apply(document, WIRE)["ok"]
+    edge = document.scene.groups[0].mesh.edges[-1]
+    setattr(edge, decoration, 3 if decoration == "curve" else True)
+    igz.save_scene(document.scene, path)
+    saved = path.read_bytes()
+    assert decoration.encode() in saved
+    result = subprocess.run([cli, "run", "--open", path], input=json.dumps(recipe("query")).encode(),
+                            timeout=25, capture_output=True)
+    assert result.returncode and path.read_bytes() == saved
