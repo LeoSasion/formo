@@ -119,6 +119,7 @@ impl<H: Host> Batch<'_, H> {
     fn selected<T, const MAX: usize, const MIN: usize>(
         &mut self,
         targets: SelectionTargets<MAX, MIN>,
+        complete_rows: usize,
         mut collect: impl FnMut(String, Option<&Object>) -> T,
     ) -> Result<Vec<T>> {
         let count = targets.requested_count();
@@ -131,7 +132,7 @@ impl<H: Host> Batch<'_, H> {
                 }
             }
             SelectionTargets::Matching { filter, expected } => {
-                let total = self.matching(&filter, 0, |_, row, i| {
+                let total = self.matching(&filter, complete_rows, |_, row, i| {
                     if i < expected {
                         rows.push(collect(row.id.to_owned(), row.complete));
                     }
@@ -261,10 +262,11 @@ impl<H: Host> Batch<'_, H> {
         duplicate: &str,
         mut project: impl FnMut(&mut Self, Object) -> Result<T>,
     ) -> Result<Vec<T>> {
-        // Small live scenes and native documents already supplied the
-        // complete object during matching. Retain only those bounded rows.
-        // A projected row or a changed definition still needs by_id.
-        let mut rows = self.selected(targets, |id, object| (id, object.cloned()))?;
+        // A broad read needs every matched object anyway. Let the host
+        // send complete pages instead of a second call for each match.
+        // Sparse projections and changed definitions still use by_id.
+        let count = targets.requested_count();
+        let mut rows = self.selected(targets, count, |id, object| (id, object.cloned()))?;
         let mut seen = HashSet::with_capacity(rows.len());
         let mut parts = Vec::with_capacity(rows.len());
         for (index, (id, record)) in rows.iter_mut().enumerate() {
@@ -297,7 +299,7 @@ impl<H: Host> Batch<'_, H> {
             return fail("names", "Supply one name per selected object.");
         }
 
-        let ids = self.selected(targets, |id, _| id)?;
+        let ids = self.selected(targets, 0, |id, _| id)?;
         let mut seen = HashSet::with_capacity(count);
         for (index, id) in ids.iter().enumerate() {
             if !seen.insert(id.as_str()) {
