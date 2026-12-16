@@ -1373,7 +1373,7 @@ pub(crate) fn model_group_state(
     Ok(true)
 }
 
-type MenuPlacement = (String, Option<String>, Option<String>, Pose);
+type MenuPlacement = (String, Option<String>, Option<String>, Pose, usize);
 
 /// Keep general workbench transforms (off-axis or scaled matrices, world-space
 /// vertices and managed groups) in their existing command. Only a planning
@@ -1440,7 +1440,8 @@ fn transform_groups(
     }
     let mut live = Live::new(scene)?;
     live.menu_turn = turn;
-    let targets = live.select(rows.into_iter().map(|(id, layer, owner, pose)| {
+    let has_tree = rows.iter().any(|row| row.4 != 0);
+    let targets = live.select(rows.into_iter().map(|(id, layer, owner, pose, children)| {
         (
             id,
             String::new(),
@@ -1449,7 +1450,7 @@ fn transform_groups(
             (true, false, false),
             owner,
             Some(pose),
-            0,
+            children,
         )
     }));
     let steps = vec![Step::EditObjects { targets, edit }];
@@ -1459,7 +1460,7 @@ fn transform_groups(
             if matches!(
                 failure.code.as_str(),
                 "placement" | "geometry" | "range" | "precision"
-            ) =>
+            ) || (has_tree && failure.code == "limit") =>
         {
             Ok(false)
         }

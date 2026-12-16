@@ -1055,10 +1055,13 @@ def _transform_selection(doc, groups, index, action, *args):
     view._index = index
     rows = []
     for group in groups:
-        pose = _placement(group)
+        pose = _placement(group, assembly=True)
         if pose is None or not group.uid.isprintable():
             return False
-        rows.append((group.uid, group.layer, view._prototype_id(group), pose))
+        # Transform only the root. Its own mesh may be shared with a leaf
+        # elsewhere, but the whole group is never a component source.
+        owner = None if group.children else view._prototype_id(group)
+        rows.append((group.uid, group.layer, owner, pose, len(group.children)))
     return view.menu_edit(action, rows, *args)
 
 
