@@ -108,9 +108,11 @@ pub(super) fn snapshot<'a>(
         name: &'a str,
     }
     #[derive(Serialize)]
-    struct Extension {
+    enum Extension {
         #[serde(rename = "formo.cylinder.v1")]
-        cylinder: Source,
+        Cylinder(Source),
+        #[serde(rename = "formo.mesh.v1")]
+        Mesh(u8),
     }
     #[derive(Serialize)]
     struct Source {
@@ -162,12 +164,17 @@ pub(super) fn snapshot<'a>(
                     .map(|child| self.group(child))
                     .collect(),
                 component: source.is_some(),
-                ext: mesh.and_then(Mesh::source).map(|c| Extension {
-                    cylinder: Source {
-                        height: c.height,
-                        radius: c.radius,
-                        segments: c.segments,
-                    },
+                ext: mesh.and_then(|m| {
+                    if m.is_explicit() {
+                        return Some(Extension::Mesh(1));
+                    }
+                    m.source().map(|c| {
+                        Extension::Cylinder(Source {
+                            height: c.height,
+                            radius: c.radius,
+                            segments: c.segments,
+                        })
+                    })
                 }),
                 hidden: object.hidden,
                 layer: object.layer.as_deref(),
@@ -293,6 +300,8 @@ struct Edge {
     #[serde(skip_serializing_if = "Option::is_none")]
     curve: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    hidden: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     soft: Option<bool>,
 }
 
@@ -321,7 +330,8 @@ impl Serialize for Proto<'_> {
                 curve: role
                     .filter(|&&r| r != 0)
                     .map(|&r| self.0[usize::from(r - 1)]),
-                soft: (role == Some(&0)).then_some(true),
+                hidden: (mesh.flags(i) & 2 != 0).then_some(true),
+                soft: (mesh.flags(i) & 1 != 0).then_some(true),
             }
         });
         let points = &mesh.points;

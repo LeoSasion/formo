@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 const GEOMETRY_LIMIT: &str =
-    "Use at most 8192 cylinder segments, profile corners and linework items per batch.";
+    "Use at most 8192 cylinder segments, profile corners and mesh or wire items per batch.";
 
 enum GeometryEdit {
     Fill,
@@ -1232,6 +1232,22 @@ impl<'a, H: Host> Batch<'a, H> {
                 let mesh = Mesh::linework(points, edges, scale)?;
                 self.segments_left -= count as u32;
                 self.create(alias, name, origin, Some(mesh), "Linework", None)
+                    .map(Creation::outcome)
+            }
+            Step::BuildMesh {
+                alias,
+                name,
+                origin,
+                mesh,
+            } => {
+                let mesh = Mesh::explicit(mesh, scale, &mut Vec::new())?;
+                let local = mesh.local();
+                let count = local.vertices.max(local.edges).max(local.faces);
+                if count > self.segments_left as usize {
+                    return fail("limit", GEOMETRY_LIMIT);
+                }
+                self.segments_left -= count as u32;
+                self.create(alias, name, origin, Some(mesh), "Mesh", None)
                     .map(Creation::outcome)
             }
             Step::Polygon {

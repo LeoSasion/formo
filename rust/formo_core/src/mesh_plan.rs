@@ -1313,21 +1313,7 @@ pub(crate) fn checkpoint_rows<'py>(
     Ok(points)
 }
 
-/// Split by lengths without cumulative overflow. A ring may be empty, a face
-/// must have an outer ring, and neither table may leave unclaimed rows.
-pub(crate) fn partition_rows<'a, T>(data: &'a [T], sizes: &[i64], minimum: i64) -> Option<Vec<&'a [T]>> {
-    let mut rest = data;
-    let mut rows = Vec::with_capacity(sizes.len());
-    for &size in sizes {
-        if size < minimum {
-            return None;
-        }
-        let (head, tail) = rest.split_at_checked(usize::try_from(size).ok()?)?;
-        rows.push(head);
-        rest = tail;
-    }
-    rest.is_empty().then_some(rows)
-}
+pub(crate) use crate::index_order::partition_rows;
 
 /// Deferred positions are exact promoted Qt coordinates. Preserve vertex
 /// indices through the same normal, projection, Earcut and 3D area checks

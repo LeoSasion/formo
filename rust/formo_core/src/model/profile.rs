@@ -67,6 +67,17 @@ fn normalize(ring: &mut Vec<XY>, outer: bool, scale: f64) -> Result<f64> {
         *x = coordinate(*x * scale)?;
         *y = coordinate(*y * scale)?;
     }
+    let area = checked_area(ring)?;
+    if (area > 0.) != outer {
+        ring[1..].reverse();
+    }
+    Ok(if outer { area.abs() } else { -area.abs() })
+}
+
+/// Shared by horizontal profiles and projections of arbitrary planar faces.
+/// Keep the sign and the authored corner order for explicit topology.
+pub(super) fn checked_area(ring: &[XY]) -> Result<f64> {
+    let n = ring.len();
     let mut area = 0.;
     let mut fold = n;
     for i in 0..n {
@@ -95,10 +106,21 @@ fn normalize(ring: &mut Vec<XY>, outer: bool, scale: f64) -> Result<f64> {
     if area.abs() <= EPS {
         return fail("polygon", "A ring has no usable area.");
     }
-    if (area > 0.) != outer {
-        ring[1..].reverse();
+    Ok(area)
+}
+
+pub(super) fn check_hole(vertices: &[XY], earlier: &[Vec<XY>], h: &[XY]) -> Result<()> {
+    // After contact has been ruled out a single point determines containment.
+    let inside = |ring: &[XY], p| planar::inside::<formo_api::Failure>(ring, p, |_, _| Ok(false));
+    if planar::outlines_meet(vertices, h, EPS) || !inside(vertices, h[0])? {
+        return fail("polygon", "Each hole must lie strictly inside the outline.");
     }
-    Ok(if outer { area.abs() } else { -area.abs() })
+    for other in earlier {
+        if planar::outlines_meet(other, h, EPS) || inside(other, h[0])? || inside(h, other[0])? {
+            return fail("polygon", "Holes cannot intersect, touch or nest.");
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn build(
@@ -114,22 +136,11 @@ pub(super) fn build(
         );
     }
     let mut area = normalize(&mut vertices, true, scale)?;
-    // Edges have already been checked for contact, so the ring test
-    // cannot hit a boundary. A single point determines containment.
-    let inside = |ring: &[XY], p| planar::inside::<formo_api::Failure>(ring, p, |_, _| Ok(false));
     for i in 0..holes.len() {
         let (earlier, tail) = holes.split_at_mut(i);
         let h = &mut tail[0];
         area += normalize(h, false, scale)?;
-        if planar::outlines_meet(&vertices, h, EPS) || !inside(&vertices, h[0])? {
-            return fail("polygon", "Each hole must lie strictly inside the outline.");
-        }
-        for other in earlier {
-            if planar::outlines_meet(other, h, EPS) || inside(other, h[0])? || inside(h, other[0])?
-            {
-                return fail("polygon", "Holes cannot intersect, touch or nest.");
-            }
-        }
+        check_hole(&vertices, earlier, h)?;
     }
 
     let mut points = Vec::with_capacity(count);
@@ -188,13 +199,14 @@ pub(super) fn build(
         pieces,
         cylinder: None,
         edge_roles: Vec::new(),
+        explicit: None,
     })
 }
 
 /// Earcut's hole bridges can run along other rim edges when several
 /// holes line up. A second projection turns the clipping axes by 45°.
 /// Neither projection changes a stored vertex, ring index or split.
-fn triangulate(
+pub(super) fn triangulate(
     points: &[[f64; 3]],
     rings: &[&[u32]],
     signed_area: f64,

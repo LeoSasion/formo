@@ -51,6 +51,8 @@ pub(super) struct WireMesh {
     /// A local curve number for a rim, zero for a smooth wall joint.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub edge_roles: Vec<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub explicit: Option<Box<super::explicit::Graph>>,
 }
 
 impl Cylinder {
@@ -102,6 +104,13 @@ impl WireMesh {
         bounds
     }
 
+    pub(super) fn flags(&self, edge: usize) -> u8 {
+        self.explicit.as_ref().map_or_else(
+            || u8::from(self.edge_roles.get(edge) == Some(&0)),
+            |g| g.flags[edge],
+        )
+    }
+
     pub(super) fn holes_at(&self, index: usize) -> &[Vec<usize>] {
         self.holes.get(index).map_or(&[], Vec::as_slice)
     }
@@ -149,6 +158,7 @@ impl WireMesh {
             cylinder,
             holes,
             edge_roles,
+            explicit: None,
             pieces,
         }
     }
@@ -241,12 +251,33 @@ impl Mesh {
         })
     }
 
-    /// Procedural faces have no free edges. A wire-only group owns them all.
-    pub(super) fn loose_edges(&self) -> usize {
+    pub(super) fn explicit(
+        input: formo_api::MeshTopology,
+        scale: f64,
+        ids: &mut Vec<u16>,
+    ) -> Result<Self> {
+        let wire = super::explicit::build(input, scale, ids)?;
+        Ok(Self {
+            size: [0.; 3],
+            wire_mesh: Some(Arc::new(wire)),
+        })
+    }
+
+    pub(super) fn is_explicit(&self) -> bool {
         self.wire_mesh
             .as_ref()
-            .filter(|mesh| mesh.faces.is_empty())
-            .map_or(0, |mesh| mesh.edges.len())
+            .is_some_and(|w| w.explicit.is_some())
+    }
+
+    /// Mixed graphs keep a count of edges outside all face loops.
+    pub(super) fn loose_edges(&self) -> usize {
+        self.wire_mesh.as_ref().map_or(0, |mesh| {
+            if mesh.faces.is_empty() {
+                mesh.edges.len()
+            } else {
+                mesh.explicit.as_ref().map_or(0, |g| g.loose)
+            }
+        })
     }
 
     pub fn polygon(vertices: Vec<[f64; 2]>, holes: Vec<Vec<[f64; 2]>>, scale: f64) -> Result<Self> {
@@ -286,7 +317,9 @@ impl Mesh {
     #[cfg(feature = "python")]
     pub(super) fn indexed_transfer(&self) -> bool {
         self.wire_mesh.as_ref().is_some_and(|wire| {
-            if let Some(cylinder) = wire.cylinder {
+            if wire.explicit.is_some() {
+                true
+            } else if let Some(cylinder) = wire.cylinder {
                 cylinder.segments >= 256
             } else {
                 let base = if self.size[2] > 0. {
@@ -314,7 +347,7 @@ impl Mesh {
     }
 
     pub(super) fn is_profile(&self) -> bool {
-        self.size[2] == 0. && self.loose_edges() == 0
+        self.size[2] == 0. && !self.is_explicit() && self.loose_edges() == 0
     }
 
     // A canonical rectangle and a four-point polygon can encode the same
@@ -334,7 +367,7 @@ impl Mesh {
     }
 
     pub(super) fn fill_profile(&mut self) -> Result<()> {
-        let Some(source) = self.wire_mesh.as_deref() else {
+        let Some(source) = self.wire_mesh.as_deref().filter(|w| w.explicit.is_none()) else {
             return fail(
                 "not_wire",
                 "Choose an independent group containing only loose edges.",
@@ -423,7 +456,11 @@ impl Mesh {
                 } else {
                     let n = wire.points.len() / 2;
                     let closed = self.size[2] > 0.;
-                    let triangles = wire.pieces.iter().map(|tri| {
+                    let pieces = wire
+                        .explicit
+                        .as_ref()
+                        .map_or(&wire.pieces, |g| &g.pieces[&index]);
+                    let triangles = pieces.iter().map(|tri| {
                         let [a, b, c] = tri.map(|i| i as usize);
                         if !closed {
                             [a, b, c]
@@ -496,6 +533,7 @@ impl Mesh {
             faces: Cow::Borrowed(&t.faces),
             cylinder: None,
             edge_roles: Vec::new(),
+            explicit: None,
             holes: Vec::new(),
             pieces: Vec::new(),
         })

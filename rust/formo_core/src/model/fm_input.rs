@@ -154,9 +154,11 @@ struct Group {
 }
 
 #[derive(Deserialize)]
-struct Extension {
+enum Extension {
     #[serde(rename = "formo.cylinder.v1")]
-    cylinder: Cylinder,
+    Cylinder(Cylinder),
+    #[serde(rename = "formo.mesh.v1")]
+    Mesh(u8),
 }
 
 fn identity(text: &str, workbench_group: bool) -> bool {
@@ -187,7 +189,9 @@ fn regular_rectangle(block: &Block) -> bool {
 /// FM encodes independent edges with explicit endpoints. Recover shared
 /// vertex identity only for exactly equal positions, then run the normal
 /// weld and edge checks. The full-file proof still checks flags and layers.
-fn linework(pos: &[f64]) -> Result<Mesh> {
+type PointIds = HashMap<[u64; 3], usize>;
+
+fn endpoint_graph(pos: &[f64]) -> Result<(formo_api::MeshTopology, PointIds)> {
     use super::linework::MAX_ITEMS;
     let (rows, tail) = pos.as_chunks::<6>();
     if !(1..=MAX_ITEMS).contains(&rows.len()) || !tail.is_empty() {
@@ -209,16 +213,81 @@ fn linework(pos: &[f64]) -> Result<Mesh> {
             return Err(unsupported());
         }
     }
-    Mesh::linework(points, Some(edges), 1.)
+    Ok((
+        formo_api::MeshTopology {
+            points,
+            edges,
+            ..Default::default()
+        },
+        ids,
+    ))
+}
+
+fn linework(pos: &[f64]) -> Result<Mesh> {
+    let (graph, _) = endpoint_graph(pos)?;
+    Mesh::linework(graph.points, Some(graph.edges), 1.)
+}
+
+/// Explicit FM meshes are opt-in. An untagged broken prism must not be
+/// silently demoted to unstructured geometry on open.
+fn explicit(block: &Block) -> Result<Mesh> {
+    use super::linework::MAX_ITEMS;
+    use crate::index_order::partition_rows;
+    if block.flags.len().max(block.counts.len()) > MAX_ITEMS
+        || block.sizes.len() > MAX_ITEMS
+        || block.curves.iter().any(|&id| id != -1)
+    {
+        return Err(unsupported());
+    }
+    let (ends, loops) = block
+        .pos
+        .split_at_checked(6 * block.flags.len())
+        .ok_or_else(unsupported)?;
+    let (mut mesh, ids) = endpoint_graph(ends)?;
+    let (corners, tail) = loops.as_chunks::<3>();
+    if !tail.is_empty() || corners.len() > 3 * MAX_ITEMS {
+        return Err(unsupported());
+    }
+    let rings = partition_rows(corners, &block.sizes, 3).ok_or_else(unsupported)?;
+    for face in partition_rows(&rings, &block.counts, 1).ok_or_else(unsupported)? {
+        let mut loops = Vec::with_capacity(face.len());
+        for ring in face {
+            let mut vertices = Vec::with_capacity(ring.len());
+            for &p in *ring {
+                vertices.push(*ids.get(&super::linework::key(p)).ok_or_else(unsupported)?);
+            }
+            loops.push(vertices);
+        }
+        mesh.faces.push(loops);
+    }
+    for (index, &flags) in block.flags.iter().enumerate() {
+        if flags & 1 != 0 {
+            mesh.soft.push(index);
+        }
+        if flags & 2 != 0 {
+            mesh.hidden.push(index);
+        }
+    }
+    let result = Mesh::explicit(mesh, 1., &mut Vec::new())?;
+    if result.local().edges != block.flags.len() {
+        return Err(unsupported());
+    }
+    Ok(result)
 }
 
 fn primitive(block: &Block, ext: Option<Extension>) -> Result<Mesh> {
-    if block.counts.len() > 1 || ext.is_some() {
+    let cylinder = match ext {
+        Some(Extension::Mesh(1)) => return explicit(block),
+        Some(Extension::Mesh(_)) => return Err(unsupported()),
+        Some(Extension::Cylinder(c)) => Some(c),
+        None => None,
+    };
+    if block.counts.len() > 1 || cylinder.is_some() {
         return super::prism::candidate(
             block.flags.len(),
             &block.counts,
             &block.sizes,
-            ext.map(|x| x.cylinder),
+            cylinder,
             |i| {
                 let row = block.pos.get(i * 6..i * 6 + 6)?;
                 Some([[row[0], row[1], row[2]], [row[3], row[4], row[5]]])

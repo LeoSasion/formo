@@ -30,10 +30,15 @@ pub(super) fn local(mesh: &Mesh) -> Result<MeshTopology> {
             row[j] = *rank;
         }
         out.edges.push(row);
-        match wire.edge_roles.get(i) {
-            Some(0) => out.soft.push(i),
-            Some(_) => out.curved.push(i),
-            None => {}
+        let flags = wire.flags(i);
+        if flags & 1 != 0 {
+            out.soft.push(i);
+        }
+        if flags & 2 != 0 {
+            out.hidden.push(i);
+        }
+        if wire.edge_roles.get(i).is_some_and(|&r| r != 0) {
+            out.curved.push(i);
         }
     }
     if out.points.len() != ranks.len() {

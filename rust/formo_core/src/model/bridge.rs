@@ -319,7 +319,9 @@ fn planned_mesh<'py>(py: Python<'py>, item: &super::Mesh) -> PyResult<Bound<'py,
     let (positions, refs): (Vec<_>, Vec<i32>) = if nf == 0 {
         // linework::build already ordered, range-checked and weld-checked
         // every endpoint. No file or user-supplied array enters here.
-        mesh.set_item("checked_wire", true)?;
+        if wire.explicit.is_none() {
+            mesh.set_item("checked_wire", true)?;
+        }
         (
             wire.points.iter().map(|p| p.map(|v| v as f32)).collect(),
             wire.edges.iter().flatten().map(|&i| i as i32).collect(),
@@ -359,6 +361,9 @@ fn planned_mesh<'py>(py: Python<'py>, item: &super::Mesh) -> PyResult<Bound<'py,
     mesh.set_item("counts", PyArray1::from_vec(py, counts))?;
     mesh.set_item("edge_count", ne)?;
     mesh.set_item("face_attr", PyArray1::from_vec(py, vec![-1_i32; nf]))?;
+    if let Some(graph) = &wire.explicit {
+        mesh.set_item("explicit", PyArray1::from_vec(py, graph.flags.clone()))?;
+    }
     if let Some(cylinder) = wire.cylinder {
         mesh.set_item(
             "edge_roles",

@@ -44,3 +44,23 @@ pub(crate) fn first_rows(
     }
     Ok((first, indices))
 }
+
+/// Split by lengths without cumulative overflow. A ring may be empty, a face
+/// must have an outer ring, and neither table may leave unclaimed rows.
+pub(crate) fn partition_rows<'a, T>(
+    data: &'a [T],
+    sizes: &[i64],
+    minimum: i64,
+) -> Option<Vec<&'a [T]>> {
+    let mut rest = data;
+    let mut rows = Vec::with_capacity(sizes.len());
+    for &size in sizes {
+        if size < minimum {
+            return None;
+        }
+        let (head, tail) = rest.split_at_checked(usize::try_from(size).ok()?)?;
+        rows.push(head);
+        rest = tail;
+    }
+    rest.is_empty().then_some(rows)
+}

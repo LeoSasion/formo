@@ -55,6 +55,25 @@ def _placement(group, *, assembly=False):
     return (data[12:15], *orientation) if orientation is not None else None
 
 
+def _explicit(ext):
+    return (isinstance(ext, dict) and len(ext) == 1
+            and type(ext.get("formo.mesh.v1")) is int and ext["formo.mesh.v1"] == 1)
+
+
+def _copy_source(ext):
+    if _explicit(ext):
+        return dict(ext)
+    return {"formo.cylinder.v1": dict(ext["formo.cylinder.v1"])}
+
+
+def _source_tag(mesh):
+    if "explicit" in mesh:
+        return {"formo.mesh.v1": 1}
+    if "cylinder" in mesh:
+        return {"formo.cylinder.v1": mesh.pop("cylinder")}
+    return None
+
+
 def _placed_group(uid, name, layer, translation, degrees, mirrored, frame, prototype):
     group = Group(mesh=prototype.mesh if prototype is not None else None, name=name, uid=uid)
     group.layer = layer
@@ -63,7 +82,7 @@ def _placed_group(uid, name, layer, translation, degrees, mirrored, frame, proto
         # The new placement owns its paint and metadata. Only geometry is shared.
         group.component = True
         if prototype.ext:
-            group.ext = {"formo.cylinder.v1": dict(prototype.ext["formo.cylinder.v1"])}
+            group.ext = _copy_source(prototype.ext)
     return group
 
 
@@ -78,8 +97,8 @@ def _new_group(creation, paint, prototype=None):
     group.component = item.get("prototype_id") is not None
     if "container" in creation:
         return group
-    if "cylinder" in mesh:
-        group.ext = {"formo.cylinder.v1": mesh.pop("cylinder")}
+    if tag := _source_tag(mesh):
+        group.ext = tag
     _populate(group.mesh, mesh)
     return group
 
@@ -125,7 +144,9 @@ def _planned_mesh(target, mesh, rims=None, topology=None):
     roles = mesh.pop("edge_roles", None)
     refs = mesh.pop("refs")
     ne, nf = mesh.pop("edge_count"), len(mesh["counts"])
-    if roles is None:
+    if "explicit" in mesh:
+        curves, flags = None, mesh.pop("explicit")
+    elif roles is None:
         curves, flags = None, np.zeros(ne, dtype=np.uint8)
     else:
         if rims is None:
@@ -258,8 +279,8 @@ class ModelBatch(Command):
         if "geometry" in patch:
             from core.mesh import Mesh
             for uid, data in patch["geometry"].items():
-                if "cylinder" in data:
-                    sources_after[uid] = {"formo.cylinder.v1": data.pop("cylinder")}
+                if tag := _source_tag(data):
+                    sources_after[uid] = tag
                 private[uid] = _populate(Mesh(), data, view.rims.get(uid), view.prism_plans.get(uid))
         if "placements" in patch:
             owner, name, layer, degrees, mirrored, frame, positions = patch["placements"]
@@ -288,7 +309,7 @@ class ModelBatch(Command):
             elif owner in private:
                 group.mesh = private[owner]
             if source in sources_after:
-                group.ext = {"formo.cylinder.v1": dict(sources_after[source]["formo.cylinder.v1"])}
+                group.ext = _copy_source(sources_after[source])
             if owner == group.uid:
                 definitions[owner] = group
             self.created.append(group)
@@ -565,7 +586,7 @@ class _LiveScene:
         ext = group.ext
         return (not group.ifc and not group.text3d
                 and not group.source and group.axes is None
-                and (not ext or (isinstance(ext, dict) and len(ext) == 1
+                and (not ext or _explicit(ext) or (isinstance(ext, dict) and len(ext) == 1
                      and isinstance(ext.get("formo.cylinder.v1"), dict))))
 
     @staticmethod
@@ -766,6 +787,8 @@ class _LiveScene:
         from core.mesh import DeferredMesh
 
         group = self.index[uid]
+        if _explicit(group.ext):
+            return None
         if shared and group.is_component():
             if not self._complete_definition(group):
                 return "definition_conflict"

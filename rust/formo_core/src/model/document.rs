@@ -447,7 +447,8 @@ impl Host for Document {
         }
         let mesh = self.local_mesh(id)?;
         let supported = if want_wire {
-            (1..=super::profile::MAX_CORNERS).contains(&mesh.loose_edges())
+            !mesh.is_explicit()
+                && (1..=super::profile::MAX_CORNERS).contains(&mesh.loose_edges())
                 && mesh.local().vertices <= super::profile::MAX_CORNERS
         } else {
             mesh.is_profile()

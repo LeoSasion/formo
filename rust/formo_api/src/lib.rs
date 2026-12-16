@@ -370,6 +370,19 @@ pub enum Step {
         #[schemars(length(min = 1, max = 8192))]
         edges: Option<Vec<[usize; 2]>>,
     },
+    /// Explicit local geometry in request units. Retain ordered edges, add
+    /// missing loop edges in first-use order, never infer faces or intersections.
+    /// Holes must wind opposite the outer ring. Use read_meshes to recover the
+    /// first-edge-use point indices before addressing individual corners.
+    BuildMesh {
+        #[serde(rename = "as", default)]
+        alias: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        origin: [f64; 3],
+        mesh: MeshTopology,
+    },
     /// A simple XY outline with optional disjoint holes. Each ring is
     /// implicitly closed. Coordinates are relative to the group's origin.
     Polygon {
@@ -1134,7 +1147,9 @@ pub struct ClearanceHit {
 #[serde(deny_unknown_fields)]
 pub struct MeshTopology {
     pub points: Vec<[f64; 3]>,
+    #[serde(default)]
     pub edges: Vec<[usize; 2]>,
+    #[serde(default)]
     pub faces: Vec<Vec<Vec<usize>>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub soft: Vec<usize>,

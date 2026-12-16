@@ -22,7 +22,7 @@ pub(super) fn local(mesh: &Mesh, offset: usize, limit: usize) -> Result<Page> {
     }
     // The live builder allocates vertices on their first appearance in
     // the ordered edge list. A prism stores its upper ring separately.
-    let ranks = if wire.faces.is_empty() {
+    let ranks = if wire.faces.is_empty() || wire.explicit.is_some() {
         None // wire groups are already in first-use order
     } else {
         let uses = wire.edges[..end]
@@ -47,9 +47,9 @@ pub(super) fn local(mesh: &Mesh, offset: usize, limit: usize) -> Result<Page> {
             (
                 vertices,
                 pair.map(|i| wire.points[i]),
-                faces,
-                role == Some(&0),
-                false,
+                wire.explicit.as_ref().map_or(faces, |g| g.incidence[index]),
+                wire.flags(index) & 1 != 0,
+                wire.flags(index) & 2 != 0,
                 role.is_some_and(|&r| r != 0),
             )
         })

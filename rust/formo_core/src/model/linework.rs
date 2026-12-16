@@ -17,9 +17,19 @@ pub(super) fn key(p: Point) -> [u64; 3] {
 }
 
 pub(super) fn build(
+    points: Vec<Point>,
+    edges: Option<Vec<[usize; 2]>>,
+    scale: f64,
+) -> Result<WireMesh> {
+    ordered(points, edges, scale, &mut Vec::new())
+}
+
+/// With indexed input, return the input-to-FM vertex permutation as well.
+pub(super) fn ordered(
     mut points: Vec<Point>,
     edges: Option<Vec<[usize; 2]>>,
     scale: f64,
+    ids: &mut Vec<u16>,
 ) -> Result<WireMesh> {
     if !(2..=MAX_ITEMS).contains(&points.len()) {
         return fail("linework", "Supply 2 to 8192 local points.");
@@ -53,7 +63,7 @@ pub(super) fn build(
         }
         (points, edges)
     } else {
-        indexed(&points, edges, scale)?
+        indexed(&points, edges, scale, ids)?
     };
     let bounds = WireMesh::bounds_of(&ordered);
     if welds(&ordered, bounds) {
@@ -71,6 +81,7 @@ pub(super) fn build(
         holes: Vec::new(),
         pieces: Vec::new(),
         edge_roles: Vec::new(),
+        explicit: None,
     })
 }
 
@@ -78,11 +89,13 @@ fn indexed(
     points: &[Point],
     mut edges: Vec<[usize; 2]>,
     scale: f64,
+    ids: &mut Vec<u16>,
 ) -> Result<(Vec<Point>, Vec<[usize; 2]>)> {
     // Compact pair keys are safe after both bounds checks.
     const _: () = assert!(MAX_ITEMS < u16::MAX as usize);
     let mut used = HashSet::with_capacity(edges.len());
-    let mut ids = vec![u16::MAX; points.len()];
+    ids.clear();
+    ids.resize(points.len(), u16::MAX);
     let mut ordered = Vec::with_capacity(points.len());
     for (index, pair) in edges.iter_mut().enumerate() {
         let [a, b] = *pair;
