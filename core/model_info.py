@@ -86,6 +86,29 @@ def _bounds(native, placements):
             "depth": hi[1]-lo[1], "height": hi[2]-lo[2]}
 
 
+def _face_rows(mesh, native):
+    """Reuse the batched outer-ring measurements and calibrated Qt frame.
+
+    A hole changes area but never the outer tangent plane. Keep the existing
+    net-area measurement for those faces. Only called for painted meshes.
+    """
+    import numpy as np
+    from core._native import qt_hypot
+    from core.topology import _heal_geometry
+
+    normals, gross, *_ = _heal_geometry(mesh.faces, keep_loops=False)
+    net = gross.tolist()
+    for index, face in enumerate(mesh.faces):
+        if face.hole_loops:
+            net[index] = bim.face_net_area(face)
+    h = qt_hypot()
+    axes = None
+    if h is not None:
+        _, _, u, v = native.qt_vector_probe(normals.astype(np.float32), h)
+        axes = list(zip(u.tolist(), v.tolist(), strict=True))
+    return net, axes
+
+
 def collect_stats(scene) -> dict:
     """Read one model in tree order. All caches live for this report only."""
     from core import _native
@@ -110,6 +133,7 @@ def collect_stats(scene) -> dict:
     materials = []
     shapes, slots, areas, uses = [], [], [], []
     rows = {}
+    measures = {}
     for mesh, matrix, entries, inherited in placements:
         # Qt still applies the tangent-plane factor on a nonzero translation.
         # Only identical linear parts and equivalent paint share a row.
@@ -119,7 +143,8 @@ def collect_stats(scene) -> dict:
             rows[key] = len(shapes)
             shapes.append([len(mesh.vertices), len(mesh.edges), *(len(f.loop) for f in mesh.faces)])
             indices, values = [], []
-            for face in mesh.faces:
+            packed = len(mesh.faces) >= 128 and all(f.loop for f in mesh.faces)
+            for index, face in enumerate(mesh.faces):
                 attrs = effective_attrs(face.attrs, inherited)
                 name = attrs.get("mat")
                 tex = attrs.get("texture")
@@ -138,9 +163,18 @@ def collect_stats(scene) -> dict:
                         entry["mat"] = name
                     materials.append(entry)
                 indices.append(table[identity])
-                area = bim.face_net_area(face)
+                if packed:
+                    if mesh not in measures:
+                        measures[mesh] = _face_rows(mesh, native)
+                    net, axes = measures[mesh]
+                    area = net[index]
+                else:
+                    area, axes = bim.face_net_area(face), None
                 if area and linear is not None:
-                    u, v = plane_axes(face.normal())
+                    if axes is None:
+                        u, v = plane_axes(face.normal())
+                    else:
+                        u, v = (QVector3D(*p) for p in axes[index])
                     area *= QVector3D.crossProduct(matrix.mapVector(u), matrix.mapVector(v)).length()
                 values.append(area)
             slots.append(indices)
