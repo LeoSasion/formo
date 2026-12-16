@@ -80,3 +80,15 @@ rotate-menu-1	shared	small.rotate	True	5	288400	122503168
 rotate-menu-1	columns	array.rotate	True	8	11520000	121901056
 rotate-menu-1	columns	mixed.rotate	True	9	428100	118120448
 rotate-menu-1	columns	small.rotate	True	2	375400	121905152
+tilt-menu-1	prior	array.tilt_x	False	1	12885500	119902208
+tilt-menu-1	prior	array.tilt_y	False	5	12432200	119910400
+tilt-menu-1	prior	mixed.tilt_x	False	7	12760300	119504896
+tilt-menu-1	prior	mixed.tilt_y	False	9	12952800	119517184
+tilt-menu-1	prior	small.tilt_x	False	5	230100	119910400
+tilt-menu-1	prior	small.tilt_y	False	3	242900	119910400
+tilt-menu-1	shared	array.tilt_x	True	4	12174200	122515456
+tilt-menu-1	shared	array.tilt_y	True	5	11598300	122535936
+tilt-menu-1	shared	mixed.tilt_x	True	5	531100	118521856
+tilt-menu-1	shared	mixed.tilt_y	True	4	578300	118521856
+tilt-menu-1	shared	small.tilt_x	True	6	356600	122535936
+tilt-menu-1	shared	small.tilt_y	True	7	429000	122535936

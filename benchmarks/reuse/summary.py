@@ -752,12 +752,18 @@ def menus(folder, dest):
         ("paint-menu-1", 3, ("prior", "shared", "layers")),
         ("move-menu-1", 3, ("prior", "shared", "rows")),
         ("rotate-menu-1", 3, ("prior", "shared", "columns")),
+        ("tilt-menu-1", 6, ("prior", "shared")),
     ]:
         source = folder / path
         if not source.exists():
             continue
         baseline = read(source / "prior.jsonl")
         assert len(baseline) == size
+        if path == "tilt-menu-1":
+            proof, = jsonl(source / "check-shared.jsonl")
+            assert proof == {"seed": 4061145, "x": {
+                "exact_transaction": 137, "general_transform": 247}, "y": {
+                "exact_transaction": 136, "general_transform": 248}}
         if path == "rotate-menu-1":
             for tag in versions[1:]:
                 proof, = jsonl(source / f"check-{tag}.jsonl")

@@ -694,3 +694,7 @@ python -B "$env:LAB/units/outlinecycles_shadow_test.py"
 用 [axes.py](axes.py) 复用批量编辑的 5,000 件共享柱网，绕世界 X 轴通过 [1000, −2000, 3000] mm 的直线转 90°。主指标 `live.all` 为工作台完整事务。另测 128 件逐步和显式列表、500 件整层、改层上色再旋转、末项计数不符的回滚。计时后核对全部变更 ID、抽查位置、层、材质、原型与手性，再撤销和重做。首版 `476313f9`（frame）、复用矩阵 `3ef1ec1e`（shared）。同版本 release CLI、扩展和示例插件，设置 `FORMO_CLI`、`FORMO_WALL_WASM`、`QT_QPA_PLATFORM=offscreen`、`RAYON_NUM_THREADS=1` 和 `FORMO_AUDIT_RUNS=9`。独占客户端执行 `python -B benchmarks/reuse/axes.py`，将输出保存到 `axes-1/<版本>.jsonl`。
 
 独立几何检查使用上文的 OCCT 验证环境。运行 `python -B benchmarks/reuse/axis_step.py <release版formo> <新的临时目录>`，输出为 `axis-step/readback.jsonl`。每份 STEP 预热一次，再读九次。检查一个有效实体、曲面类型及数量、体积、质心和无形状容差扩张的包围盒。仅对读回阶段计时。运行 `python -B benchmarks/reuse/summary.py <目录> --only axes` 一起复核命令和读回结果。
+
+## 工作台绕 X 和 Y 轴旋转
+
+使用 `3ef1ec1e` 的工作台与扩展搭配当前测试脚本运行 `python -B benchmarks/reuse/group_menu.py prior --tilt`。改用 `d3880da5` 运行 `python -B benchmarks/reuse/group_menu.py shared --tilt --events`。设置 `PYTHONPATH` 包含项目根和对应的 release 扩展，`QT_QPA_PLATFORM=offscreen`、`FORMO_AUDIT_RUNS=9`、`RAYON_NUM_THREADS=1`。保存结果到 `tilt-menu-1/prior.jsonl` 和 `tilt-menu-1/shared.jsonl`。用 `python -B benchmarks/reuse/check_turns.py --tilt` 另存 `check-shared.jsonl`。运行 `python -B benchmarks/reuse/summary.py <目录> --only menus` 复核。逐个检查实际正逆变换和历史重放，选择中的重复 ID 只执行一次。
