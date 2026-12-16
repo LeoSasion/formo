@@ -38,6 +38,8 @@
 
 [自由边与三维折线](formo-api.md#自由边与三维折线)已接入。复用 FORMO 的 [WireMesh](../rust/formo_core/src/model/geometry.rs)、[焊点网格](../rust/formo_core/src/weld_cell.rs)和 FM 端点编码。轮廓与线组共用存储精度检查。Sculta 的面投影不能单独表达孤边及其顺序，故将索引保留在原网格，检查时直接提供孤边数。无需引入第二份场景或按交点重建拓扑。见[构造与验证](../rust/formo_core/src/model/linework.rs)和[跨入口对照](../benchmarks/results/reuse/README.md#自由边和轴网)。
 
+[改变整个组件定义的高度](formo-api.md#改变整个组件定义的高度)直接复用 [直棱柱校验](../rust/formo_core/src/model/prism.rs)、[有序网格](../rust/formo_core/src/model/geometry.rs)、共享定义分离与现有可写性检查。[定义事务](../rust/formo_core/src/model/batch/definition.rs)用同一套 `Mesh::set_height` 更新局部几何，按最终定义交付一次。沿用 Arc 写时复制，保留实际孔环和曲线，不增加场景或外部依赖。
+
 [选集汇总](formo-api.md#汇总选中构件)复用 [FORMO 原始计数和摆放](../rust/formo_core/src/model/geometry.rs)及[已有 Sculta 完整性检查](../rust/formo_core/src/model/analysis.rs)。原始面、孔和自由边的数量来自模型，投影仅用于表面积及可用体积。[汇总层](../rust/formo_core/src/model/batch/summary.rs)按摆放计入，在同一步按定义和朝向复用检查。沿用已锁定的依赖与许可证。模型涂装报告和此查询的面积口径有别，不能互相替换。
 
 [模型信息](../benchmarks/results/reuse/README.md#工作台与绑定-mcp-的模型信息)已接入 [formo_core 统计归约](../rust/formo_core/src/takeoff.rs)，复用 [Newell 面几何](../rust/formo_core/src/facegeom.rs)、[边界与校准向量](../rust/formo_core/src/python.rs)及 [BIM 测量](../core/bim.py)。原始外环的三角形估算、涂装有效面、孔洞净面积、层级继承和 Qt 单精度位置都属于现有口径。Sculta 的拓扑面积适合实体检查，不能直接替代涂装表。无新增生产依赖。

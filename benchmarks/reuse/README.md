@@ -757,3 +757,9 @@ python -B "$env:LAB/units/takeoffrows_direct.py"
 用本版的 `python -B benchmarks/reuse/totals.py` 依次运行 `ede1a5c7`（direct）和 `f69f5b25`（pages），标准输出写入 `totals-1/<版本>.jsonl`。各自使用同一 Windows 上的 release CLI、工作台和扩展，显式设置 `FORMO_CLI`、`FORMO_WALL_WASM`、`FORMO_INSPECTOR_WASM` 和包含扩展与项目根的 `PYTHONPATH`。固定 `RAYON_NUM_THREADS=1`、`QT_QPA_PLATFORM=offscreen`、`FORMO_AUDIT_RUNS=9`。执行 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only totals optimization` 核对。
 
 一次事务创建[带孔楼板与基准线](../../examples/model/summarize.json)、64 面独立墙及[共享柱阵列](../../examples/model/column-grid.json)。每种查询在同一入口先预热一次，再测 9 次完整请求和解码。五入口均测单墙、64 面墙、混合选集、东区 5,000 根柱及第 65 个独立分析对象被拒绝的情况。两个 MCP 入口再经 `formo.inspect.totals` 各测五组。主场景为工作台直连 `live.columns`。核对完整结果摘要、世界范围、逐件加总的分段表面积与体积、原始点边面数量、错误位置和不变的版本。计时外核对撤销。另见[跨宿主测试](../../tests/test_formo_model_totals.py)。
+
+## 整份组件定义改高
+
+在 Windows 上依次切换到 `18318cef`（staged）和 `65e52863`（members）的工作台，均使用前一版本的 release CLI、扩展和插件，Rust 源码相同。设置 `FORMO_CLI`、`FORMO_WALL_WASM`、`RAYON_NUM_THREADS=1`、`QT_QPA_PLATFORM=offscreen`、`FORMO_AUDIT_RUNS=9`，将扩展与对应项目根放入 `PYTHONPATH`。执行本版 `python -B benchmarks/reuse/definition.py`，输出写入 `definition-1/<版本>.jsonl`。用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only definitions optimization` 复核。
+
+先建单墙、64 份双天井楼板或同一份 768 段圆柱的 5,001 个摆放。通过末件的 ID 将整份定义沿局部 +Z 改至 3.5 m。主场景为 `live.columns` 的单次提交及完整回包，每组预热 1 次后测 9 次。两个 MCP 入口另测 `formo.example.set_component_height`。每次计时外核对所有更新 ID、逐件汇总、两端的世界范围、末件属性、撤销、重做及再次撤销。失败对照在改完 64 块板后提供错误件数，要求整个批次不发布结果。另见[分离、权限、文件及提交失败测试](../../tests/test_formo_model_component_height.py)。

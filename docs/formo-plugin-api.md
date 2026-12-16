@@ -157,7 +157,7 @@ MCP 使用当前会话的 `base`。桌面使用相同的命令名和参数并携
 
 ### 批量调整已有构件的高度
 
-`formo.example.set_heights` 需要 `model_read` 和 `model_write`。传 1 至 64 个互不重复的对象 ID 与以毫米表示的绝对高度。宿主对每个对象依次执行 [`set_height`](formo-api.md#改变已有构件的高度)、`measure` 和 `inspect`，遵守同一批次的几何和分析预算。任何一件不合格都不会改动模型。
+`formo.example.set_heights` 需要 `model_read` 和 `model_write`。传 1 至 64 个互不重复的独立组 ID 与以毫米表示的绝对高度。宿主对每个对象依次执行 [`set_height`](formo-api.md#改变已有构件的高度)、`measure` 和 `inspect`，遵守同一批次的几何和分析预算。任何一件不合格都不会改动模型。
 
 ```powershell
 $slab = & $cli run examples/model/resize-height.json --output slab-before.fm | ConvertFrom-Json
@@ -168,6 +168,16 @@ $ids = @($slab.events[0].changes.created[0])
 ```
 
 原生 MCP 和绑定工作台使用同一个插件名与参数，提交时须带当前 `base`。可先使用 `action` 为 `preview` 的请求比较体积和包围盒。保存副本时使用提交后的版本。
+
+### 调整完整组件定义
+
+`formo.example.set_component_height` 需要 `model_read` 和 `model_write`。以任一摆放的稳定 ID 指定定义，`expected` 包含原件。整个组件的所有摆放都必须允许编辑。高度用毫米。可先预览，再带同一版本改为 `apply`。命令只生成一个 [`set_component_height` 步骤](formo-api.md#改变整个组件定义的高度)。
+
+```json
+{"action":"preview","base":"<当前版本>","arguments":{"source_id":"<摆放 ID>","expected":3,"height_mm":3250}}
+```
+
+需要拆分单件再改高时，将 `make_unique` 和 `set_component_height` 放入同一个 `formo_model` 批次。参见[三根柱配方](../examples/model/component-height.json)。
 
 ### 保存楼层表和楼板
 
