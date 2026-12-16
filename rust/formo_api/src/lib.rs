@@ -793,6 +793,9 @@ pub enum Step {
     SetDocumentData {
         plugin: String,
         value: serde_json::Value,
+        /// Required for updates to versioned records. Never inferred from the payload.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schema: Option<RecordUpdate>,
     },
     /// Page through the document's layers, including the implicit default.
     Layers {
@@ -1246,10 +1249,14 @@ pub enum Outcome {
     DocumentData {
         plugin: String,
         value: Option<serde_json::Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schema: Option<RecordSchema>,
     },
     DataStored {
         plugin: String,
         bytes: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schema_version: Option<u32>,
     },
     /// Previously committed events. Reading them never emits a new event.
     Changes {

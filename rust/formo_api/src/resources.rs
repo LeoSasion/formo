@@ -56,3 +56,31 @@ pub struct ResourceInfo {
     /// Original payload size in bytes.
     pub bytes: usize,
 }
+
+/// Only typed references here are interpreted by the kernel. The record
+/// payload remains opaque, so unknown plugins can be safely round-tripped.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RecordSchema {
+    /// Positive plugin-defined data version, independent of the WASM ABI.
+    #[schemars(range(min = 1))]
+    pub version: u32,
+    /// New records can reference earlier aliases. Stored links use IDs or paths.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 128))]
+    pub objects: Vec<super::Target>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 128))]
+    pub resources: Vec<ResourceRef>,
+}
+
+/// Guard each update with the exact data version observed by the caller.
+/// Omit from for initial creation, use zero for a pre-schema record.
+/// A migration advances one version per step in a single atomic recipe.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RecordUpdate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<u32>,
+    pub to: RecordSchema,
+}

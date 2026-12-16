@@ -299,25 +299,39 @@ impl Library {
         })
     }
 
-    pub(super) fn get(self, reference: ResourceRef) -> Result<Outcome> {
+    fn index(&self, reference: &ResourceRef) -> Result<usize> {
         check_ref(
             &reference.type_key,
             &reference.resource_id,
             reference.version.as_deref(),
             Some(&self.plugin),
         )?;
-        let item = self
+        let i = self
             .items
-            .into_iter()
-            .find(|x| key(&x.reference) == key(&reference))
+            .iter()
+            .position(|x| key(&x.reference) == key(reference))
             .ok_or_else(|| {
                 Failure::new(
                     "resource_missing",
                     "Resource is not in this document library.",
                 )
             })?;
-        version_matches(reference.version.as_deref(), &item.reference)?;
-        Ok(Outcome::Resource { item })
+        version_matches(reference.version.as_deref(), &self.items[i].reference)?;
+        Ok(i)
+    }
+
+    pub(super) fn verify_links(&self, links: &[ResourceRef]) -> Result<()> {
+        for (i, link) in links.iter().enumerate() {
+            self.index(link).map_err(|e| position(e, i))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn get(mut self, reference: ResourceRef) -> Result<Outcome> {
+        let i = self.index(&reference)?;
+        Ok(Outcome::Resource {
+            item: self.items.swap_remove(i),
+        })
     }
 
     pub(super) fn export(&self, root: ResourceRef, budget: &mut data::Budget) -> Result<Outcome> {

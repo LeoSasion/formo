@@ -371,3 +371,184 @@ fn bundle_merge_rechecks_reverse_dependencies_and_rejects_damaged_records() {
     run(&mut doc, "undo", json!([]));
     assert_eq!(doc.export_fm(), original);
 }
+
+fn record(owner: &str, value: Value, from: Option<u32>, to: u32) -> Value {
+    let mut data = put(owner, value);
+    data["schema"] = json!({"from":from,"to":{"version":to}});
+    data
+}
+
+#[test]
+fn schema_chain_is_checked_against_the_staged_revision_and_replays_as_one() {
+    let owner = "org.levels";
+    let mut doc = Document::default();
+    let saved = json!({"anchor":[0.25,55.125],"f":[null,42,true,{"text":"二层"}]});
+    let legacy = put(owner, saved.clone());
+    run(&mut doc, "apply", json!([legacy]));
+    let before = doc.export_fm();
+    let one = record(owner, saved.clone(), Some(0), 1);
+    let two = record(owner, json!({"schedule":saved}), Some(1), 2);
+    let steps = json!([one, get(owner), two, get(owner)]);
+    let preview = run(&mut doc, "preview", steps.clone());
+    assert_eq!(json!(preview.results[1])["schema"], json!({"version":1}));
+    assert_eq!(json!(preview.results[3])["schema"], json!({"version":2}));
+    assert!(run(&mut doc, "validate", steps.clone()).results.is_empty());
+    assert_eq!(before, doc.export_fm());
+    let upgraded = run(&mut doc, "apply", steps.clone());
+    assert_eq!(preview.results, upgraded.results);
+    assert_eq!(upgraded.events[0].changes.document_data, [owner]);
+    let after = doc.export_fm();
+    assert_ne!(before, after);
+    let mut other = Document::from_fm(&after).unwrap();
+    assert_eq!(
+        run(&mut other, "query", json!([get(owner)])).results[0],
+        upgraded.results[3]
+    );
+    for (edit, code) in [
+        (legacy.clone(), "schema_required"),
+        (record(owner, json!("new"), None, 2), "schema_conflict"),
+        (record(owner, json!("new"), Some(0), 1), "schema_conflict"),
+        (record(owner, json!("new"), Some(2), 4), "schema_step"),
+        (record(owner, json!("new"), Some(2), 1), "schema_step"),
+        (record(owner, json!("new"), Some(2), 0), "schema_step"),
+    ] {
+        let reply = request(&mut doc, Access::OWNER, "apply", json!([edit]));
+        assert_eq!(reply.error.unwrap().code, code);
+        assert_eq!(doc.export_fm(), after);
+    }
+    run(&mut doc, "undo", json!([]));
+    assert_eq!(before, doc.export_fm());
+    let failure = request(
+        &mut doc,
+        Access::OWNER,
+        "apply",
+        json!([
+            one,{"op":"box","size":[1,1,1]},record(owner,json!(123),Some(0),1)
+        ]),
+    );
+    assert_eq!(failure.error.unwrap().step, Some(2));
+    assert!(failure.events.is_empty() && failure.results.is_empty());
+    assert_eq!(before, doc.export_fm());
+    run(&mut doc, "redo", json!([]));
+    assert_eq!(doc.export_fm(), after);
+    run(
+        &mut doc,
+        "apply",
+        json!([record(owner, json!("edit"), Some(2), 2)]),
+    );
+    run(&mut doc, "undo", json!([]));
+    assert_eq!(doc.export_fm(), after);
+}
+
+#[test]
+fn linked_records_check_the_final_resource_versions_and_resolve_batch_aliases() {
+    let mut doc = Document::default();
+    let empty = doc.export_fm();
+    let owner = "example";
+    let icon =
+        |version: &str| json!({"type_key":"example:icon","resource_id":"图","version":version});
+    let library = |v: &str| {
+        json!({"op":"put_resources","plugin":owner,"conflict":"replace",
+        "items":[{"ref":icon(v),"data_base64":"AAEC"}]})
+    };
+    let mut data = record(owner, json!({"preserve":[4.75,null]}), None, 7);
+    data["schema"]["to"]["objects"] = json!([{"ref":"part"}]);
+    data["schema"]["to"]["resources"] = json!([icon("1")]);
+    let make = json!({"op":"box","size":[1.25,3,3.5],"as":"part"});
+    for action in ["apply", "preview", "validate"] {
+        let reply = request(&mut doc, Access::OWNER, action, json!([make, data]));
+        assert_eq!(reply.error.unwrap().code, "resource_missing");
+        assert_eq!(doc.export_fm(), empty);
+    }
+    let steps = json!([make, data, library("1"), get(owner)]);
+    let dry = run(&mut doc, "preview", steps.clone());
+    assert_eq!(doc.export_fm(), empty);
+    assert!(json!(dry.results[3])["schema"]["objects"][0]["id"]
+        .as_str()
+        .unwrap()
+        .starts_with("preview:"));
+    let done = run(&mut doc, "apply", steps);
+    let changes = &done.events[0].changes;
+    let id = &changes.created[0];
+    assert_eq!(changes.document_data, [owner]);
+    assert_eq!(changes.resource_libraries, [owner]);
+    let schema = json!(done.results[3])["schema"].clone();
+    assert_eq!(schema["objects"], json!([{"id":id}]));
+    assert_eq!(schema["resources"], json!([icon("1")]));
+    let saved = doc.export_fm();
+    let mut restored = Document::from_fm(&saved).unwrap();
+    let get_schema = |doc: &mut Document| {
+        json!(run(doc, "query", json!([get(owner)])).results[0])["schema"].clone()
+    };
+    assert_eq!(get_schema(&mut restored), schema);
+    let mut update = record(owner, json!("new"), Some(7), 8);
+    update["schema"]["to"]["objects"] = schema["objects"].clone();
+    update["schema"]["to"]["resources"] = json!([icon("2")]);
+    let mut missing = update.clone();
+    missing["schema"]["to"]["objects"] = json!([{"id":"missing"}]);
+    let mut foreign = update.clone();
+    foreign["schema"]["to"]["resources"][0]["type_key"] = json!("other:icon");
+    for (steps, code) in [
+        (json!([library("2")]), "resource_version"),
+        (json!([library("2"), missing]), "not_found"),
+        (json!([library("2"), foreign]), "resource_owner"),
+        (json!([update]), "resource_version"),
+    ] {
+        let r = request(&mut doc, Access::OWNER, "apply", steps);
+        assert_eq!(r.error.unwrap().code, code);
+        assert_eq!(doc.export_fm(), saved);
+    }
+    let together = run(&mut doc, "apply", json!([library("2"), update]));
+    let upgraded = doc.export_fm();
+    assert_eq!(together.events.len(), 1);
+    assert_eq!(get_schema(&mut doc)["version"], 8);
+    run(&mut doc, "undo", json!([]));
+    assert_eq!(doc.export_fm(), saved);
+    run(&mut doc, "undo", json!([]));
+    assert_eq!(doc.export_fm(), empty);
+    run(&mut doc, "redo", json!([]));
+    run(&mut doc, "redo", json!([]));
+    assert_eq!(doc.export_fm(), upgraded);
+}
+
+#[test]
+fn versioned_links_preserve_full_instance_paths_and_count_one_record_per_owner() {
+    let mut doc = Document::from_fm(include_bytes!("../../../examples/model/assembly.fm")).unwrap();
+    let query: Value =
+        serde_json::from_str(include_str!("../../../examples/model/query-members.json")).unwrap();
+    let path = &query["steps"][1]["target"];
+    let mut write = record("demo", json!({"marker":"label"}), None, 1);
+    write["schema"]["to"]["objects"] = json!([path]);
+    let mut edits = vec![write.clone()];
+    for i in 1..MAX_DOCUMENT_DATA_PLUGINS {
+        edits.push(record(&format!("org.plugin{i}"), json!(false), None, 900));
+    }
+    run(&mut doc, "apply", json!(edits));
+    let bytes = doc.export_fm();
+    let mut doc = Document::from_fm(&bytes).unwrap();
+    let got = run(&mut doc, "query", json!([get("demo")]));
+    assert_eq!(json!(got.results[0])["schema"]["objects"][0], *path);
+    let err = request(
+        &mut doc,
+        Access::OWNER,
+        "apply",
+        json!([record("extra", json!(1), None, 1)]),
+    );
+    assert_eq!(err.error.unwrap().code, "limit");
+    write["schema"]["from"] = json!(1);
+    write["schema"]["to"]["objects"][0]["path"][0] = json!("wrong_parent");
+    let err = request(&mut doc, Access::OWNER, "apply", json!([write]));
+    assert_eq!(err.error.unwrap().item, Some(0));
+    assert_eq!(doc.export_fm(), bytes);
+    // Test invalid storage outside the model API, including unbound aliases.
+    let mut file: Value = serde_json::from_slice(&bytes).unwrap();
+    for bad in [
+        json!({"version":1,"objects":[{"ref":"alias"}]}),
+        json!({"version":0}),
+        json!({"version":1,"objects":[{"id":"missing"}]}),
+        json!({"version":1,"resources":[{"type_key":"demo:icon","resource_id":"missing"}]}),
+    ] {
+        file["scene"]["plugin_data"]["formo.plugin.v1/demo:schema"] = bad;
+        assert!(Document::from_fm(&serde_json::to_vec(&file).unwrap()).is_err());
+    }
+}

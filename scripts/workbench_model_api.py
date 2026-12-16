@@ -701,7 +701,8 @@ class _LiveScene:
         return json.dumps(values[key], ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
 
     def document_data_count(self, prefix):
-        return sum(isinstance(key, str) and key.startswith(prefix) for key in self.scene.plugin_data)
+        return sum(isinstance(key, str) and key.startswith(prefix) and not key.endswith(":schema")
+                   for key in self.scene.plugin_data)
 
     def supports_color_edit(self, name):
         item = self.scene.materials.get(name)

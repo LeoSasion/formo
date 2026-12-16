@@ -140,6 +140,7 @@ fn document_record_grants_are_exact_even_for_dotted_namespace_prefixes() {
     recipe.steps.push(Step::SetDocumentData {
         plugin: "org.levels".into(),
         value: json!({"unit":"mm"}),
+        schema: None,
     });
     assert!(!spec.permits_for("org.levels", Cli, &recipe));
     spec.permissions.push(ModelWrite);

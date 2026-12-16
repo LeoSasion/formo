@@ -2,7 +2,8 @@
 //! Place an existing component at named levels. Retain the input schedule
 //! with the document and let the host publish both in one transaction.
 use formo_plugin_api::{
-    AssemblyPart, Capability, Command, Entry, Failure, PlacementGrid, Recipe, Step, Target, Unit,
+    AssemblyPart, Capability, Command, Entry, Extension, Failure, PlacementGrid, Recipe, Step,
+    Target, Unit,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -41,49 +42,8 @@ fn validate_levels(levels: &[Level]) -> Result<(), Failure> {
     Ok(())
 }
 
-struct Place;
-impl Command for Place {
-    type Arguments = Schedule;
-    const NAME: &'static str = "place";
-    const DESCRIPTION: &'static str =
-        "Place a component at named elevations and store this schedule together.";
-    const ENTRIES: &'static [Entry] = ENTRIES;
-    const PERMISSIONS: &'static [Capability] = &[
-        Capability::ModelRead,
-        Capability::ModelWrite,
-        Capability::ResourceWrite,
-        Capability::DocumentData,
-    ];
-
-    fn plan(args: Schedule) -> Result<Recipe, Failure> {
-        validate_levels(&args.levels)?;
-        let value = serde_json::to_value(&args)
-            .map_err(|_| Failure::new("levels", "Invalid level schedule."))?;
-        let [x, y] = args.anchor_mm;
-        let (origins, names) = args
-            .levels
-            .into_iter()
-            .map(|level| ([x, y, level.elevation_mm], level.name))
-            .unzip();
-        Ok(Recipe {
-            unit: Unit::Mm,
-            steps: vec![
-                Step::SetDocumentData {
-                    plugin: PLUGIN.into(),
-                    value,
-                },
-                Step::PlaceInstances {
-                    target: Target::Id { id: args.source_id },
-                    origins: Some(origins),
-                    grid: None,
-                    names: Some(names),
-                    first_as: None,
-                    last_as: None,
-                },
-            ],
-        })
-    }
-}
+mod schedule;
+use schedule::{Place, Upgrade};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -352,11 +312,6 @@ impl Command for Export {
 
 formo_plugin_api::export_plugin!(
     "formo.levels",
-    Place,
-    Assembly,
-    Read,
-    LockLayers,
-    GridLines,
-    Install,
-    Export
+    recipes = [Assembly, Read, LockLayers, GridLines, Install, Export],
+    extensions = [Place, Upgrade]
 );

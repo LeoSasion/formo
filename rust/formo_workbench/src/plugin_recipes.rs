@@ -502,6 +502,34 @@ pub(super) mod live_tests {
         assert_eq!(assembled["results"][1]["geometry"]["faces"], 36);
         assert_eq!(assembled["results"][2]["items"][1]["child_count"], 3);
         let read = json!({"plugin":"formo.levels.read","action":"query","arguments":{}});
+        let legacy = call(
+            json!({"version":1,"action":"apply","steps":[
+                 {"op":"set_document_data","plugin":"formo.levels","value":args}
+            ]}),
+            rev,
+        );
+        let before = legacy["revision"].as_str().unwrap();
+        let upgrade = json!({"plugin":"formo.levels.upgrade","action":"apply","arguments":{}});
+        let migrated = call(upgrade.clone(), before);
+        assert_eq!(migrated["plugin"]["data"]["from"], 0);
+        assert_eq!(migrated["events"][0]["changes"]["created"], json!([]));
+        let now = migrated["revision"].as_str().unwrap();
+        let observed = call(read.clone(), now);
+        assert_eq!(
+            observed["results"][0]["schema"],
+            json!({"version":1,"objects":[{"id":id}]})
+        );
+        assert_eq!(observed["results"][0]["value"], args);
+        assert_eq!(call(upgrade, now)["error"]["code"], "schema_current");
+        let rollback = call(json!({"version":1,"action":"undo"}), now);
+        let after = rollback["revision"].as_str().unwrap();
+        assert_eq!(
+            call(read.clone(), after)["results"][0],
+            json!({"kind":"document_data","plugin":"formo.levels","value":args})
+        );
+        let clear_legacy = call(json!({"version":1,"action":"undo"}), after);
+        let rev = clear_legacy["revision"].as_str().unwrap();
+
         let mut set = json!({"plugin":"formo.levels.place","action":"apply","arguments":args});
         let mut bad = set.clone();
         bad["arguments"]["source_id"] = json!("missing");

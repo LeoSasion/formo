@@ -245,6 +245,12 @@ impl Document {
                 return fail("duplicate_id", "The document has duplicate object IDs.");
             }
         }
+        for name in doc.plugin_data.keys().filter_map(|key| {
+            key.strip_prefix(super::data::PREFIX)?
+                .strip_suffix(super::data::SCHEMA_SUFFIX)
+        }) {
+            super::batch::Batch::new(&doc, 1.0, true).check_record(name, true)?;
+        }
         // This proof covers the entire input, including the ordered oriented
         // rings, flags, colors, curve IDs and any fields this version ignores.
         let encoded = doc.export_fm();
@@ -394,7 +400,7 @@ impl Host for Document {
     }
 
     fn document_data_count(&self) -> Result<usize> {
-        Ok(self.plugin_data.len())
+        Ok(super::data::count(&self.plugin_data))
     }
 
     fn layer(&self, name: &str) -> Result<Option<Layer>> {

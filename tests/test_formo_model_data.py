@@ -198,7 +198,8 @@ def test_command_line_guest_preserves_file_history_boundary_and_matches_direct_p
     assert event["changes"]["document_data"] == [PLUGIN] and len(event["changes"]["created"]) == 2
     read = execute_cli([cli, "run", "--open", saved, "--plugin", wasm,
                         "--command", "formo.levels.read"], READ)
-    assert read["results"] == [{"kind": "document_data", "plugin": PLUGIN, "value": data}]
+    assert read["results"] == [{"kind": "document_data", "plugin": PLUGIN, "value": data,
+                                "schema": {"version": 1, "objects": [{"id": uid}]}}]
     assert read["revision"] != result["revision"]
     reopened = Document(saved)
     try:

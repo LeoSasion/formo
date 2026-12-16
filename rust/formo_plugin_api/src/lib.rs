@@ -10,10 +10,11 @@ pub use formo_api::{
     BoundsRelation, ClearanceTargets, EditTargets, Element, ElementKind, ElementMatch, Event,
     FaceFilter, Failure, Frame, MeshHandle, MeshInstance, MeshTopology, MirrorAxis, ModelRay,
     Object, ObjectEdit, ObjectFilter, OriginFilter, Outcome, PlacementGrid, PreviewTargets,
-    PreviewView, RayHit, Relation, Resolution, Resource, ResourceConflict, ResourceDependency,
-    ResourceInfo, ResourceRef, SnapFeature, SnapHit, Step, StepRepresentation, Target,
-    TopologyChange, TopologyEdit, Unit, VertexPosition, MAX_BUNDLE_BYTES, MAX_CREATED,
-    MAX_OBJECT_EDITS, MAX_RAYS, MAX_RESOURCES, MAX_SNAP_EDGES, MAX_SNAP_POINTS, MAX_STEPS,
+    PreviewView, RayHit, RecordSchema, RecordUpdate, Relation, Resolution, Resource,
+    ResourceConflict, ResourceDependency, ResourceInfo, ResourceRef, SnapFeature, SnapHit, Step,
+    StepRepresentation, Target, TopologyChange, TopologyEdit, Unit, VertexPosition,
+    MAX_BUNDLE_BYTES, MAX_CREATED, MAX_OBJECT_EDITS, MAX_RAYS, MAX_RESOURCES, MAX_SNAP_EDGES,
+    MAX_SNAP_POINTS, MAX_STEPS,
 };
 #[doc(hidden)]
 pub use mesh_packet::write_call;

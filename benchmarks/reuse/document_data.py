@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Place, remember, retrieve, undo, and abort a shared level schedule."""
 import os
+import sys
 from time import monotonic
 
 from agent import encode, recipe, report, routes
 from instances import digest
 from samples import sample
 
+# --plain replays the original pre-schema guest and its pinned host.
+VERSIONED = "--plain" not in sys.argv
 OWNER = "formo.levels"
 GET = {"op": "get_document_data", "plugin": OWNER}
 
@@ -49,22 +52,55 @@ def exercise(name, call, guest=False, report_child=None, refresh=None):
     part = {"op": "place_instances", "target": {"id": source},
             "origins": [[1000., 2000., lvl["elevation_mm"]] for lvl in levels],
             "names": [lvl["name"] for lvl in levels]}
-    direct = [put(data), part]
-    previous = {"source_id": source, "original": True}
+    schema = {"version": 1, "objects": [{"id": source}]}
+
+    def store(value, current=1, links=schema):
+        operation = put(value)
+        if VERSIONED:
+            operation["schema"] = {"from": current, "to": links}
+        return operation
+
+    direct = [store(data), part]
+    previous = ({**data, "anchor_mm": [550., 500.]} if VERSIONED
+                else {"source_id": source, "original": True})
     assert call(recipe([GET]))["results"][0]["value"] is None
     assert write([put(previous)])["document_data"] == [OWNER]
+
+    if VERSIONED:
+        def check_upgrade(r):
+            changes = update(r)
+            assert not changes["created"] and changes["document_data"] == [OWNER]
+            assert r["results"][0]["schema_version"] == 1
+            checked, = call(recipe([GET]))["results"]
+            assert checked == {"kind": "document_data", "plugin": OWNER, "value": previous, "schema": schema}
+            assert write(action="undo")["document_data"] == [OWNER]
+            old, = call(recipe([GET]))["results"]
+            assert old["value"] == previous and "schema" not in old
+            return {"count": 128, "digest": digest([changes, r["results"], checked], [source])}
+
+        migrated = test("upgrade", lambda base: call(recipe([store(previous, 0)], "apply", base)), check_upgrade)
+        if guest:
+            plugin = test("plugin-upgrade", lambda base: call(
+                {"action": "apply", "base": base, "arguments": {}}, OWNER + ".upgrade"), check_upgrade)
+            assert migrated == plugin
+        assert write(action="redo")["document_data"] == [OWNER]
 
     def place(r):
         changes = update(r)
         created = changes["created"]
         assert len(set(created)) == len(created) == 128
         assert changes["document_data"] == [OWNER] and not changes["updated"]
-        assert r["results"][0] == {"kind": "data_stored", "plugin": OWNER, "bytes": len(encode(data))}
+        stored = {"kind": "data_stored", "plugin": OWNER, "bytes": len(encode(data))}
+        if VERSIONED:
+            stored["schema_version"] = 1
+        assert r["results"][0] == stored
         placed = r["results"][1]
         assert (placed["count"], placed["first_id"], placed["last_id"]) == (128, created[0], created[-1])
         read = call(recipe([GET, {"op": "list", "limit": 100}, {"op": "list", "offset": 100}]))
         saved, page1, page2 = read["results"]
         assert saved["value"] == data and page1["total"] == page2["total"] == 129
+        if VERSIONED:
+            assert saved["schema"] == schema
         seed, *all_items = page1["items"] + page2["items"]
         assert seed["id"] == source
         for i, item in enumerate(all_items):
@@ -85,7 +121,10 @@ def exercise(name, call, guest=False, report_child=None, refresh=None):
     def verify_read(r):
         assert r["ok"] and not r["events"] and r["revision"] == rev
         item, = r["results"]
-        assert item == {"kind": "document_data", "plugin": OWNER, "value": data}
+        expected = {"kind": "document_data", "plugin": OWNER, "value": data}
+        if VERSIONED:
+            expected["schema"] = schema
+        assert item == expected
         return {"count": 128, "digest": digest(item, [source])}
 
     read = test("read", lambda base: call(recipe([GET], base=base)), verify_read)
@@ -104,17 +143,21 @@ def exercise(name, call, guest=False, report_child=None, refresh=None):
         assert r["results"][1]["value"] == big
         assert write(action="undo")["document_data"] == [OWNER]
         assert call(recipe([GET]))["results"][0]["value"] == previous
-        return {"count": len(encode(big)), "digest": digest([changes, r["results"]], [])}
+        if VERSIONED:
+            assert r["results"][1]["schema"] == schema
+        return {"count": len(encode(big)), "digest": digest([changes, r["results"]], [source])}
 
-    test("large", lambda base: call(recipe([put(big), GET], "apply", base)), check)
+    test("large", lambda base: call(recipe([store(big), GET], "apply", base)), check)
 
     def abort(r):
         assert not r["ok"] and not r["events"] and not r["results"] and r["revision"] == rev
-        assert r["error"]["step"] == 1 and r["error"]["code"] == "not_found"
+        assert r["error"]["step"] == (0 if VERSIONED else 1) and r["error"]["code"] == "not_found"
         assert call(recipe([GET]))["results"][0]["value"] == previous
         return {"count": 0, "digest": digest(r["error"], [])}
 
-    invalid = [put(data), {**part, "target": {"id": "missing"}}]
+    missing = {"id": "missing"}
+    invalid = [store({**data, "source_id": "missing"} if VERSIONED else data,
+                     links={**schema, "objects": [missing]}), {**part, "target": missing}]
     failure = test("abort", lambda base: call(recipe(invalid, "apply", base)), abort)
     if guest:
         plugin = test("plugin-abort", lambda base: call(
@@ -125,6 +168,8 @@ def exercise(name, call, guest=False, report_child=None, refresh=None):
     assert call(recipe([GET]))["results"][0]["value"] == big
     assert write(action="undo")["document_data"] == [OWNER]
     assert write(action="undo")["document_data"] == [OWNER]
+    if VERSIONED:
+        assert write(action="undo")["document_data"] == [OWNER]
     assert write(action="undo")["removed"] == [source]
     assert call(recipe([GET]))["results"][0]["value"] is None
     if report_child:

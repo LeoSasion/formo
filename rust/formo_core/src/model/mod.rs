@@ -248,7 +248,9 @@ impl Patch {
             document_data: self
                 .plugin_data
                 .keys()
-                .filter(|key| !key.ends_with(resources::SUFFIX))
+                .filter(|key| {
+                    !key.ends_with(resources::SUFFIX) && !key.ends_with(data::SCHEMA_SUFFIX)
+                })
                 .map(|key| key[data::PREFIX.len()..].to_owned())
                 .collect(),
             resource_libraries: self
@@ -446,9 +448,13 @@ fn dispatch(host: &mut impl Host, access: Access, request: Request) -> Result<Re
             });
         host.prepare_search(&steps);
         let mut batch = batch::Batch::new(host, unit.metres(), action != Apply);
+        let mut record_writes = std::collections::BTreeMap::new();
         let mut steps = steps.into_iter();
         for index in 0..steps.len() {
             let step = steps.next().expect("remaining recipe step");
+            if let Some(owner) = step.data_owner().filter(|_| step.writes()) {
+                record_writes.insert(owner.to_owned(), index);
+            }
             let value = batch
                 .step(step, steps.as_slice().first())
                 .map_err(|mut error| {
@@ -458,6 +464,12 @@ fn dispatch(host: &mut impl Host, access: Access, request: Request) -> Result<Re
             if action != Validate {
                 results.push(value);
             }
+        }
+        for (plugin, index) in record_writes {
+            batch.check_record(&plugin, false).map_err(|mut error| {
+                error.step = Some(index);
+                error
+            })?;
         }
         if action == Apply {
             let patch = batch.finish();

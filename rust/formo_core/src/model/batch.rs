@@ -3,6 +3,7 @@ mod assembly;
 mod definition;
 mod edits;
 mod member;
+mod records;
 mod summary;
 mod topology;
 
@@ -1689,10 +1690,11 @@ impl<'a, H: Host> Batch<'a, H> {
             Step::GetDocumentData { plugin } => {
                 self.data.get(self.host, &self.patch.plugin_data, plugin)
             }
-            Step::SetDocumentData { plugin, value } => {
-                self.data
-                    .put(self.host, &mut self.patch.plugin_data, plugin, value)
-            }
+            Step::SetDocumentData {
+                plugin,
+                value,
+                schema,
+            } => self.store_record(plugin, value, schema),
             Step::Layers { offset, limit } => {
                 self.page(offset, limit)?;
                 let added = &self.patch.layers;
