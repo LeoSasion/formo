@@ -30,10 +30,11 @@ impl Pose {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub(super) struct Container {
     // Unlike a leaf's public prototype_id, this reference describes only
     // the mesh held directly by this container. It may be an empty mesh.
+    #[serde(skip)]
     pub source: Option<String>,
     pub children: Vec<Creation>,
 }
@@ -180,7 +181,8 @@ pub(super) fn page<N: Node>(
         let child = parent.at(index)?;
         let local = child.transform()?;
         let item = child.describe(local, world.child(local)?)?;
-        if !super::batch::valid_id(&item.id) {
+        let preview = root.id.starts_with("preview:") && item.id.starts_with("preview:child:");
+        if !preview && !super::batch::valid_id(&item.id) {
             return super::fail("id", "A child has an unsupported object ID.");
         }
         items.push(item);
@@ -199,6 +201,15 @@ pub(super) struct Embedded {
 
 pub(super) type Shared = std::collections::HashMap<String, Embedded>;
 
+/// New shared definitions keep a second immutable handle in the first
+/// embedded use so a later split never requires rewriting the subtree.
+#[derive(Clone, Debug)]
+pub(super) struct Mount {
+    pub owner: String,
+    pub embedded: Embedded,
+    pub bounds: formo_api::Measurement,
+}
+
 /// Splitting the first top-level user transfers any link to the first
 /// remaining peer, even if that peer is also split later in this batch.
 #[derive(Clone, Debug)]
@@ -215,6 +226,20 @@ impl Handoff {
             next,
             detached: None,
         }
+    }
+
+    /// Look up an existing embedded use under its owner before staged
+    /// splits. Only examine changed ownership, never copy the full registry.
+    pub fn prior_owner<'a>(changes: &'a [Self], mut id: &'a str) -> Option<&'a str> {
+        for change in changes.iter().rev() {
+            if change.previous == id {
+                return None;
+            }
+            if change.next.as_deref() == Some(id) {
+                id = &change.previous;
+            }
+        }
+        Some(id)
     }
 
     pub fn apply(&mut self, shared: &mut Shared) {

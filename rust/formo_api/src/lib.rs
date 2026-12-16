@@ -180,7 +180,7 @@ pub enum StepRepresentation {
     AnalyticCylinder,
 }
 
-/// Absolute, world-axis grid. X varies fastest, followed by Y, then Z.
+/// Grid in the requested parent frame (world axes at the top level). X varies fastest, followed by Y, then Z.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlacementGrid {
@@ -289,6 +289,37 @@ pub const fn event_page_size() -> usize {
 
 pub const fn page_size() -> usize {
     50
+}
+
+/// A child specification has local coordinates and only adds placements.
+/// Top-level source IDs and recipe references must resolve to leaf components.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AssemblyPart {
+    Group {
+        name: String,
+        #[serde(default)]
+        origin: [f64; 3],
+        #[schemars(length(min = 1, max = 8191))]
+        children: Vec<AssemblyPart>,
+    },
+    Instance {
+        target: Target,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        origin: [f64; 3],
+    },
+    PlaceInstances {
+        target: Target,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(length(min = 1, max = 8191))]
+        origins: Option<Vec<[f64; 3]>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grid: Option<PlacementGrid>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        names: Option<Vec<String>>,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -420,6 +451,17 @@ pub enum Step {
         first_as: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         last_as: Option<String>,
+    },
+    /// Add one editable root with ordered groups and shared component
+    /// placements. All child origins are local to the immediate parent.
+    PlaceAssembly {
+        #[serde(rename = "as", default)]
+        alias: Option<String>,
+        name: String,
+        #[serde(default)]
+        origin: [f64; 3],
+        #[schemars(length(min = 1, max = 8191))]
+        children: Vec<AssemblyPart>,
     },
     /// Edit one or more distinct placements as one ordered step. A single
     /// failure discards all edits and resources planned by this recipe.

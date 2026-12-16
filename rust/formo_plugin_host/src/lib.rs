@@ -619,6 +619,24 @@ mod tests {
             let import = registry.plan(entry, true, load, input.clone()).unwrap();
             assert!(import.steps[0].writes_resources());
             assert_eq!(import.steps[0].data_owner(), Some("formo.levels"));
+            let key = "formo.levels.assembly";
+            let assembly = json!({"action":"apply","base":"rev","arguments":{"source_id":"slab",
+                "name":"B","levels":args["arguments"]["levels"],"grid":{"spacing":[1000,0,0],"counts":[4,1,1]}}});
+            assert_eq!(
+                registry
+                    .plan(entry, false, key, assembly.clone())
+                    .unwrap_err()
+                    .code,
+                "permission"
+            );
+            let building = registry.plan(entry, true, key, assembly).unwrap();
+            assert_eq!(building.steps.len(), 3);
+            assert!(matches!(
+                &building.steps[0],
+                formo_api::Step::PlaceAssembly { .. }
+            ));
+            assert!(!building.steps[0].writes_resources());
+            assert!(building.steps[1..].iter().all(|s| !s.writes()));
             let lock = json!({"action":"apply","base":"rev","arguments":{"names":["L2","L3"]}});
             let key = "formo.levels.lock_layers";
             assert_eq!(

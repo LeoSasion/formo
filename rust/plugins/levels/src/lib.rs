@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Place an existing component at named levels. Retain the input schedule
 //! with the document and let the host publish both in one transaction.
-use formo_plugin_api::{Capability, Command, Entry, Failure, Recipe, Step, Target, Unit};
+use formo_plugin_api::{
+    AssemblyPart, Capability, Command, Entry, Failure, PlacementGrid, Recipe, Step, Target, Unit,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +27,20 @@ struct Schedule {
     levels: Vec<Level>,
 }
 
+fn validate_levels(levels: &[Level]) -> Result<(), Failure> {
+    if !(1..=128).contains(&levels.len())
+        || levels
+            .windows(2)
+            .any(|v| v[0].elevation_mm >= v[1].elevation_mm)
+    {
+        return Err(Failure::new(
+            "levels",
+            "Use 1 to 128 levels in increasing elevation order.",
+        ));
+    }
+    Ok(())
+}
+
 struct Place;
 impl Command for Place {
     type Arguments = Schedule;
@@ -40,17 +56,7 @@ impl Command for Place {
     ];
 
     fn plan(args: Schedule) -> Result<Recipe, Failure> {
-        if !(1..=128).contains(&args.levels.len())
-            || args
-                .levels
-                .windows(2)
-                .any(|v| v[0].elevation_mm >= v[1].elevation_mm)
-        {
-            return Err(Failure::new(
-                "levels",
-                "Use 1 to 128 levels in increasing elevation order.",
-            ));
-        }
+        validate_levels(&args.levels)?;
         let value = serde_json::to_value(&args)
             .map_err(|_| Failure::new("levels", "Invalid level schedule."))?;
         let [x, y] = args.anchor_mm;
@@ -73,6 +79,72 @@ impl Command for Place {
                     names: Some(names),
                     first_as: None,
                     last_as: None,
+                },
+            ],
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Building {
+    source_id: String,
+    name: String,
+    #[serde(default)]
+    origin_mm: [f64; 3],
+    /// Local positions in millimetres relative to each level.
+    grid: PlacementGrid,
+    #[schemars(length(min = 1, max = 128))]
+    levels: Vec<Level>,
+}
+
+struct Assembly;
+impl Command for Assembly {
+    type Arguments = Building;
+    const NAME: &'static str = "assembly";
+    const DESCRIPTION: &'static str =
+        "Create a building with one group per level and a shared component grid on each. Return bounds and the first page of levels (mm inputs).";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
+
+    fn plan(args: Building) -> Result<Recipe, Failure> {
+        validate_levels(&args.levels)?;
+        let children = args
+            .levels
+            .into_iter()
+            .map(|level| AssemblyPart::Group {
+                name: level.name,
+                origin: [0., 0., level.elevation_mm],
+                children: vec![AssemblyPart::PlaceInstances {
+                    target: Target::Id {
+                        id: args.source_id.clone(),
+                    },
+                    origins: None,
+                    grid: Some(args.grid.clone()),
+                    names: None,
+                }],
+            })
+            .collect();
+        let target = Target::Ref {
+            alias: "building".into(),
+        };
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![
+                Step::PlaceAssembly {
+                    alias: Some("building".into()),
+                    name: args.name,
+                    origin: args.origin_mm,
+                    children,
+                },
+                Step::Measure {
+                    target: target.clone(),
+                },
+                Step::ListChildren {
+                    target,
+                    path: Vec::new(),
+                    offset: 0,
+                    limit: formo_plugin_api::page_size(),
                 },
             ],
         })
@@ -281,6 +353,7 @@ impl Command for Export {
 formo_plugin_api::export_plugin!(
     "formo.levels",
     Place,
+    Assembly,
     Read,
     LockLayers,
     GridLines,

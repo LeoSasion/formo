@@ -38,6 +38,7 @@ impl<H: Host> Batch<'_, H> {
             );
         }
 
+        self.check_embedded_source(&owner)?;
         // The source is still the original in the host, even after a staged
         // fork changes the first ID. A private version takes precedence.
         let source = self.patch.forks.sources.get(&owner).unwrap_or(&owner);

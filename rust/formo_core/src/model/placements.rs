@@ -62,14 +62,15 @@ impl Positions {
     /// A grid promises distinct neighbours. Check the actual stored
     /// coordinates, including at large world offsets. Explicit placements
     /// may coincide deliberately.
-    pub fn check_spacing(&self, series: &[Creation]) -> Result<()> {
+    pub fn check_spacing(&self, series: &[Creation], parent: Point) -> Result<()> {
         if let Self::Grid { grid, strides, .. } = self {
             let i = series.len() - 1;
             let at = |j: usize| series[j].object.translation.expect("placed instance");
             let current = at(i);
             for (axis, &stride) in strides.iter().enumerate() {
                 if !(i / stride).is_multiple_of(grid.counts[axis] as usize)
-                    && current[axis] == at(i - stride)[axis]
+                    && (current[axis] + parent[axis]) as f32
+                        == (at(i - stride)[axis] + parent[axis]) as f32
                 {
                     return fail(
                         "precision",

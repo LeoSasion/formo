@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A headless document owns its resources, stable identities and history.
 //! A batch only retains the records it changed, not a clone of the document.
+mod assembly;
 use super::{batch::layer_label, fail, Context, Creation, Host, Patch, Result};
 use formo_api::{Action, Changes, Failure, Layer, Material, Measurement, Object, DEFAULT_LAYER};
 use std::collections::{HashMap, VecDeque};
@@ -156,6 +157,9 @@ impl Document {
         for handoff in &mut patch.forks.handoffs {
             handoff.apply(&mut self.shared);
         }
+        for mount in &patch.mounts {
+            self.publish_mount(mount);
+        }
         self.swap_definitions(patch);
         self.ctx.generation += 1;
     }
@@ -164,6 +168,9 @@ impl Document {
         // Inserts always append, and only the top transaction can be undone.
         let patch = &mut entry.patch;
         self.swap_definitions(patch);
+        for mount in &patch.mounts {
+            self.retract_mount(mount);
+        }
         for handoff in patch.forks.handoffs.iter_mut().rev() {
             handoff.undo(&mut self.shared);
         }
@@ -499,6 +506,7 @@ impl Host for Document {
                 }
             }
         }
+        self.prepare_assemblies(&mut patch)?;
         self.forward(&mut patch);
         self.undo.push_back(HistoryEntry {
             patch,

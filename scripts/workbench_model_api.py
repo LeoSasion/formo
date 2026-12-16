@@ -76,6 +76,8 @@ def _new_group(creation, paint, prototype=None):
     if prototype is not None:
         return group
     group.component = item.get("prototype_id") is not None
+    if "container" in creation:
+        return group
     if "cylinder" in mesh:
         group.ext = {"formo.cylinder.v1": mesh.pop("cylinder")}
     _populate(group.mesh, mesh)
@@ -266,8 +268,13 @@ class ModelBatch(Command):
                             for uid, xyz in positions]
         else:
             self.created = []
-        definitions = {}
+        definitions, assemblies = {}, []
         for c in patch["created"]:
+            if "container" in c:
+                root = _new_group(c, paint)
+                assemblies.append((root, c["container"]["children"]))
+                self.created.append(root)
+                continue
             owner = c["object"].get("prototype_id")
             prototype = None
             promoted = owner == c["object"]["id"] and owner in sources
@@ -300,6 +307,29 @@ class ModelBatch(Command):
                     group.mesh, tag = replacements[key]
                     if tag is not None:
                         group.ext = {"formo.cylinder.v1": dict(tag)}
+        if assemblies:
+            # Rust resolved the source at the creation step. Adopt the same
+            # final mesh as the top-level owner after staged edits and splits.
+            def child(record):
+                if "container" in record:
+                    node = _new_group(record, paint)
+                    node.adopt(child(item) for item in record["container"]["children"])
+                    return node
+                key = record["object"]["prototype_id"]
+                source = definitions.get(key) or view.index[key]
+                node = _new_group(record, paint, source)
+                if key in replacements:
+                    node.mesh, tag = replacements[key]
+                    if tag is not None:
+                        node.ext = {"formo.cylinder.v1": dict(tag)}
+                elif key in private:
+                    node.mesh = private[key]
+                    if key in sources_after:
+                        node.ext = {"formo.cylinder.v1": dict(sources_after[key]["formo.cylinder.v1"])}
+                return node
+
+            for root, records in assemblies:
+                root.adopt(child(item) for item in records)
         self.before, self.after = {}, {}
         self.attribute = view.attribute
         if "object_state" in patch:

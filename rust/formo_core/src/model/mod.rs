@@ -135,7 +135,7 @@ struct Creation {
     // placement directly, even when its source was itself an instance.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mesh: Option<Mesh>,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub container: Option<Box<hierarchy::Container>>,
 }
 
@@ -199,6 +199,8 @@ struct Patch {
     definitions: std::collections::BTreeMap<String, Mesh>,
     #[serde(skip_serializing_if = "Forks::is_empty")]
     forks: Forks,
+    #[serde(skip)]
+    mounts: Vec<hierarchy::Mount>,
     pub created: Vec<Creation>,
     pub edited: Vec<Edit>,
     pub materials: Vec<Material>,

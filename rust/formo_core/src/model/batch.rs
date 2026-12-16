@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+mod assembly;
 mod definition;
 mod edits;
 mod summary;
@@ -115,6 +116,8 @@ pub(super) struct Batch<'a, H> {
     scale: f64,
     dry_run: bool,
     aliases: HashMap<String, String>,
+    nested_created: usize,
+    nested_sources: std::collections::HashSet<String>,
     patch: Patch,
     slots: Option<HashMap<String, Slot>>,
     // Mutable only to memoize reads during a borrowed document scan.
@@ -185,6 +188,8 @@ impl<'a, H: Host> Batch<'a, H> {
             scale,
             dry_run,
             aliases: HashMap::new(),
+            nested_created: 0,
+            nested_sources: Default::default(),
             patch: Patch::default(),
             slots: None,
             measurements: RefCell::default(),
@@ -550,6 +555,7 @@ impl<'a, H: Host> Batch<'a, H> {
         let mut peers = Vec::new();
         let existing_peers;
         if id == owner {
+            self.check_embedded_source(owner)?;
             if existing {
                 let filter = ObjectFilter {
                     instances_of: Some(Target::Id { id: id.clone() }),
@@ -663,7 +669,7 @@ impl<'a, H: Host> Batch<'a, H> {
     ) -> Result<Outcome> {
         let start = self.patch.created.len();
         let count = origins.len();
-        if count == 0 || count > MAX_CREATED.saturating_sub(start) {
+        if count == 0 || count > MAX_CREATED.saturating_sub(start + self.nested_created) {
             return fail(
                 "limit",
                 "Supply at least one origin and create at most 8192 groups per batch.",
@@ -685,7 +691,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 Some(&source),
             )
             .map(|_| ())
-            .and_then(|_| origins.check_spacing(&self.patch.created[start..]))
+            .and_then(|_| origins.check_spacing(&self.patch.created[start..], [0.; 3]))
             .map_err(|mut bad| {
                 bad.item = Some(index);
                 bad
@@ -717,8 +723,27 @@ impl<'a, H: Host> Batch<'a, H> {
         default: &str,
         prototype: Option<&Object>,
     ) -> Result<&Creation> {
-        let index = self.patch.created.len();
-        if index >= MAX_CREATED {
+        let id = self.new_root_id(alias)?;
+        let object = self.placement_record(id, label, origin, default, prototype)?;
+        let local = match (&mesh, &object.prototype_id) {
+            (Some(mesh), None) => mesh.local(),
+            (None, Some(owner)) => self.local(owner)?,
+            _ => return fail("document", "A placement must have one definition."),
+        };
+        placed(
+            local,
+            object.translation.expect("new placement"),
+            (&object).into(),
+        )?;
+        Ok(self.add_root(Creation {
+            object,
+            mesh,
+            container: None,
+        }))
+    }
+
+    fn new_root_id(&mut self, alias: Option<String>) -> Result<String> {
+        if self.patch.created.len() + self.nested_created >= MAX_CREATED {
             return fail("limit", "Create at most 8192 groups per batch.");
         }
         if !self.can_edit_layer(Some(self.active_layer())) {
@@ -732,16 +757,21 @@ impl<'a, H: Host> Batch<'a, H> {
         if let Some(alias) = alias {
             self.bind(alias, &id)?;
         }
+        Ok(id)
+    }
+
+    fn placement_record(
+        &self,
+        id: String,
+        label: Option<String>,
+        origin: Point,
+        default: &str,
+        prototype: Option<&Object>,
+    ) -> Result<Object> {
         let translation = point(origin.map(|x| x * self.scale))?;
         let prototype_id = prototype.and_then(|placement| placement.prototype_id.clone());
         let orientation = prototype.map(Orientation::from).unwrap_or_default();
-        let local = match (&mesh, &prototype_id) {
-            (Some(mesh), None) => mesh.local(),
-            (None, Some(owner)) => self.local(owner)?,
-            _ => return fail("document", "A placement must have one definition."),
-        };
-        placed(local, translation, orientation)?;
-        let object = Object {
+        Ok(Object {
             id,
             prototype_id,
             name: name(label.unwrap_or_else(|| default.into()))?,
@@ -755,16 +785,16 @@ impl<'a, H: Host> Batch<'a, H> {
             hidden: false,
             locked: false,
             editable: true,
-        };
+        })
+    }
+
+    fn add_root(&mut self, creation: Creation) -> &Creation {
+        let index = self.patch.created.len();
         if let Some(slots) = &mut self.slots {
-            slots.insert(object.id.clone(), Slot::Creation(index));
+            slots.insert(creation.object.id.clone(), Slot::Creation(index));
         }
-        self.patch.created.push(Creation {
-            object,
-            mesh,
-            container: None,
-        });
-        Ok(&self.patch.created[index])
+        self.patch.created.push(creation);
+        &self.patch.created[index]
     }
 
     fn active_layer(&self) -> &str {
@@ -947,14 +977,18 @@ impl<'a, H: Host> Batch<'a, H> {
             let origin = row
                 .origin
                 .ok_or_else(|| Failure::new("geometry", "Use a supported assembly placement."))?;
-            return self.host.assembly_measurement(
-                row.id,
-                super::hierarchy::Pose {
-                    origin,
-                    orientation: row.orientation,
-                },
-                &self.tree_budget,
-            );
+            let pose = super::hierarchy::Pose {
+                origin,
+                orientation: row.orientation,
+            };
+            if let Some(c) = self.creation(row.id) {
+                return super::hierarchy::measure(c, pose, &self.tree_budget, |node| {
+                    node.source_id().map(|id| self.local(id)).transpose()
+                });
+            }
+            return self
+                .host
+                .assembly_measurement(row.id, pose, &self.tree_budget);
         }
         let local = self.local(row.prototype_id.unwrap_or(row.id))?;
         placed(local, row.origin.unwrap_or_default(), row.orientation)
@@ -980,6 +1014,9 @@ impl<'a, H: Host> Batch<'a, H> {
         offset: usize,
         limit: usize,
     ) -> Result<(usize, Vec<formo_api::EdgeInfo>)> {
+        if object.child_count > 0 {
+            return fail("placement", "Choose a leaf placement without children.");
+        }
         let owner = object.prototype_id.as_deref().unwrap_or(&object.id);
         let source = self
             .patch
@@ -1006,6 +1043,9 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     fn locate_object(&mut self, mut object: Object) -> Result<super::analysis::Located> {
+        if object.child_count > 0 {
+            return fail("placement", "Choose a leaf placement without children.");
+        }
         if let Some(mesh) = object
             .prototype_id
             .as_ref()
@@ -1036,6 +1076,13 @@ impl<'a, H: Host> Batch<'a, H> {
                 "shared_geometry",
                 "Finish geometry edits before make_component.",
             );
+        }
+        if object.child_count > 0 {
+            return match edit {
+                GeometryEdit::Fill => fail("not_wire", "Use an independent wire group."),
+                GeometryEdit::Extrude(_) => fail("not_rectangle", "Use an independent XY profile."),
+                GeometryEdit::Height(_) => fail("not_prism", "Use an independent solid."),
+            };
         }
         let id = &object.id;
         let mesh = if let Some(record) = self.patch.created.iter_mut().find(|c| c.object.id == *id)
@@ -1208,7 +1255,10 @@ impl<'a, H: Host> Batch<'a, H> {
                         "This placement is already a component.",
                     );
                 }
-                if self.creation(&before.id).is_none() && !self.host.can_promote(&before.id)? {
+                if before.child_count > 0
+                    || (self.creation(&before.id).is_none()
+                        && !self.host.can_promote(&before.id)?)
+                {
                     return fail(
                         "not_primitive",
                         "Use an independent, unmanaged group with a supported placement.",
@@ -1232,6 +1282,12 @@ impl<'a, H: Host> Batch<'a, H> {
                 self.create(alias, name, origin, None, &item.name, Some(&item))
                     .map(Creation::outcome)
             }
+            Step::PlaceAssembly {
+                alias,
+                name,
+                origin,
+                children,
+            } => self.place_assembly(alias, name, origin, children),
             Step::PlaceInstances {
                 target,
                 origins,
@@ -1363,11 +1419,12 @@ impl<'a, H: Host> Batch<'a, H> {
                 if path.iter().any(|id| !valid_id(id)) {
                     return fail("id", "Use child IDs from this document.");
                 }
-                let (total, items) = if self.creation(&root.id).is_some() {
-                    if !path.is_empty() {
-                        return Err(super::hierarchy::missing());
-                    }
-                    (0, Vec::new())
+                let (total, items) = if let Some(c) = self.creation(&root.id) {
+                    let mut budget = self.scan_budget;
+                    let result =
+                        super::hierarchy::page(c, &root, &path, offset, limit, &mut budget)?;
+                    self.scan_budget = budget;
+                    result
                 } else {
                     self.host
                         .children(&root, &path, offset, limit, &mut self.scan_budget)?

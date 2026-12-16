@@ -227,6 +227,7 @@ mod live_tests {
         let tools = commands["tools"].as_array().unwrap();
         for name in [
             "formo.levels.place",
+            "formo.levels.assembly",
             "formo.levels.read",
             "formo.levels.lock_layers",
             "formo.levels.grid_lines",
@@ -281,6 +282,15 @@ mod live_tests {
         let rev = seed["revision"].as_str().unwrap();
         let args = json!({"source_id":id,"anchor_mm":[1000,2000],"levels":[
             {"name":"二层","elevation_mm":3000},{"name":"三层","elevation_mm":6100}]});
+        let assembled = call(
+            json!({"plugin":"formo.levels.assembly","action":"preview",
+                "arguments":{"source_id":id,"levels":args["levels"],"name":"Block A",
+                   "grid":{"counts":[3,1,1],"spacing":[6000,0,0]}}}),
+            rev,
+        );
+        assert_eq!(assembled["revision"], rev);
+        assert_eq!(assembled["results"][1]["geometry"]["faces"], 36);
+        assert_eq!(assembled["results"][2]["items"][1]["child_count"], 3);
         let read = json!({"plugin":"formo.levels.read","action":"query","arguments":{}});
         let mut set = json!({"plugin":"formo.levels.place","action":"apply","arguments":args});
         let mut bad = set.clone();
