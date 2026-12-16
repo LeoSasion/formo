@@ -51,6 +51,8 @@
 
 [线框成面](formo-api.md#线框成面)已复用本仓 [trace_plan](../rust/formo_core/src/contours.rs) 和[带孔轮廓内核](../rust/formo_core/src/model/profile.rs)。前者按拓扑追踪各环，后者复核包含、相交、孔和剖分。复用原组与原边，避免引入另一个拓扑模型。[直接传递索引的候选](../benchmarks/results/reuse/README.md#既有线框成面和拉伸)未降低完整事务耗时，保留首版。
 
+[嵌套摆放](formo-api.md#读取嵌套组和世界坐标)复用 [组的父子关系与坐标合成约定](../core/group.py)、`jsondoc::mesh_blocks` 的原型读取和 [formo_core 的朝向及位置运算](../rust/formo_core/src/model/geometry.rs)。[层级查询](../rust/formo_core/src/model/hierarchy.rs)从原生文档或当前工作台文档沿路径借用已有记录，坐标逐级按工作台精度处理。Sculta 的共享原型和事务检查点作为设计参照。FORMO 的空容器、独立子件 ID 和现有文件引用由原文档管理，不再建第二份场景。见[五入口测试](../benchmarks/results/reuse/README.md#按层读取嵌套摆放)。
+
 ## 共同的验收边界
 
 - 自由几何允许孤边、开口、非流形及用户分割线。封闭实体另查方向、孔洞、体积、薄体、大坐标和共面。BIM 构件另查宿主、楼层、分类和交付数据。

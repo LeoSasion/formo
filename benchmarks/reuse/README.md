@@ -782,3 +782,9 @@ python -B benchmarks/reuse/flag_snapshots.py
 ```
 
 四种命令均选中逆序 ID 并重复第一项。测量工作台命令入口至版本更新的整次耗时，包含权限、历史和变更，排除截图、HTTP 与视口更新。对比共同的对象、几何、材质、选择和历史，已有事件的版本另核对每次回放的版本与 ID 顺序。主场景为 `array.hide`。单独用 cProfile 核对含 5,000 条散边时读取整份网格回滚快照的次数。运行 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only menus optimization` 汇总。
+
+## 按层读取嵌套摆放
+
+依次构建 `2aecf179`（nodes）、`1f5b7d78`（packed）的 release CLI、插件及扩展。在 Windows 为每版设置 `FORMO_CLI`、`FORMO_WALL_WASM`、`FORMO_INSPECTOR_WASM`、`PYTHONPATH`（扩展与项目根）、`RAYON_NUM_THREADS=1`、`QT_QPA_PLATFORM=offscreen`、`FORMO_AUDIT_RUNS=9`。令 `FORMO_HIERARCHY_FILE` 指向实验目录内同一个初始不存在的 `.fm`，脚本首次从[双层文件](../../examples/model/assembly.fm)生成 50 层、5,000 根柱的工作台工程。后续沿用同一文件。使用本版 `python -B benchmarks/reuse/hierarchy.py`，将标准输出存入 `hierarchy-1/<版本>.jsonl`，用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only hierarchy optimization` 核对。
+
+主场景是工作台直连 `live.level` 读取最后一层 100 根柱及其完整属性。各组预热 1 次，分别测 9 次单次请求至读完回包。开文件、心跳、Qt `iter_placements` 基准计算和逐项核验放在计时外。每次核对父子 ID、顺序、子件数、组件、材质、图层、锁定、隐藏和两个坐标系。错误场景先改楼名，再传其他楼层的子件 ID，确认整批无结果、无事件且楼名与版本不变。两个 MCP 入口另测四种单页 WASM 查询。[功能回归](../../tests/test_formo_model_hierarchy.py)包括重开、权限、错层、重做和预算。

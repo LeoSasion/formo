@@ -290,6 +290,7 @@ $wallId = $objects.results[0].items[0].id
 
 | 命令 | 参数与结果 |
 |---|---|
+| `formo.inspect.children` | 传顶层 `id`，可选子件 ID 路径 `path`、`offset` 和 `limit`。按摆放顺序[查询下一层的属性及坐标](formo-api.md#读取嵌套组和世界坐标)。例如对双层示例传 `{"id":"0100000000000001","path":["0200000000000002"]}`。仅需 `model_read` |
 | `formo.inspect.totals` | 传 `targets` [汇总选中构件](formo-api.md#汇总选中构件)，可按 ID 列表或带 `expected` 的筛选条件选择 1 至 8,192 件，筛选坐标用毫米。体积不完整时返回 `null`。仅需 `model_read` |
 | `formo.inspect.snap` | 以 `targets`、毫米制 `points` 和 `tolerance` [批量捕捉](formo-api.md#捕捉原始边和顶点)。可选 `feature` 和 `include_hidden`。返回米制位置、距离、边与可选顶点编号。仅需 `model_read` |
 | `formo.inspect.rays` | 以 `targets` 和 `rays` [拾取最近的面](formo-api.md#用射线拾取面)。原点和限距按毫米输入，命中位置与距离以米返回。仅需 `model_read` |

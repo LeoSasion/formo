@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """End-to-end FORMO recipes. Never print credentials or user identifiers.
-Only a private, empty workbench session is used. Close before switching.
+Only a private benchmark session is used. Close before switching.
 """
 from __future__ import annotations
 
@@ -82,7 +82,7 @@ def cold(guest):
 
 
 @contextmanager
-def pipe(rpc, remote_env=None, *, extra_plugins=(), output=None):
+def pipe(rpc, remote_env=None, *, extra_plugins=(), output=None, document=None):
     args = ([CLI, "mcp", "--allow-modeling", "--plugin", WASM] if rpc else [CLI, "stdio"])
     for plugin in extra_plugins:
         assert rpc
@@ -90,6 +90,9 @@ def pipe(rpc, remote_env=None, *, extra_plugins=(), output=None):
     if output is not None:
         assert rpc and not remote_env
         args.extend(["--allow-save", "--output", output])
+    if document is not None:
+        assert not remote_env
+        args.extend(["--open", document])
     if remote_env:
         args.append("--workbench")
     env = {**ENV, **(remote_env or {})}
@@ -120,7 +123,7 @@ def pipe(rpc, remote_env=None, *, extra_plugins=(), output=None):
 
 
 @contextmanager
-def server(launcher=None, *, heartbeat=False):
+def server(launcher=None, *, heartbeat=False, document=None):
     program = launcher or ["-c", "import os; print(os.getpid(), flush=True); "
                            "from scripts.formo_workbench import main; main()"]
     args = [sys.executable, "-B", *program, "--port", "0"]
@@ -138,7 +141,14 @@ def server(launcher=None, *, heartbeat=False):
                 with opener.open(req, timeout=60) as response:
                     return json.load(response)
 
-            doc = send("/api/session?sync=1", {"kind": "new"})
+            if document is None:
+                doc = send("/api/session?sync=1", {"kind": "new"})
+            else:
+                req = Request(base + "/api/session/open?name=sample.fm&sync=3",
+                              headers={**desktop, "Content-Type": "application/octet-stream"},
+                              data=document.read_bytes())
+                with opener.open(req, timeout=60) as response:
+                    doc = json.load(response)
             uri = "/api/session/" + doc["session"]
             bridge = send(uri + "/workbench-bridge",
                           {"action": "start", "can_model": True, "allow_modeling": True})
@@ -253,19 +263,19 @@ def exercise(name, call, guest=False, report_child=None):
         report(report_child, "native", name)
 
 
-def routes(exercise, *, extra_plugins=(), heartbeat=False):
+def routes(exercise, *, extra_plugins=(), heartbeat=False, document=None):
     from scripts import workbench_model_api
     from scripts.formo_workbench import Document
 
     for rpc in (False, True):
-        with pipe(rpc, extra_plugins=extra_plugins if rpc else ()) as (call, proc):
+        with pipe(rpc, extra_plugins=extra_plugins if rpc else (), document=document) as (call, proc):
             exercise("mcp" if rpc else "stdio", call, rpc, proc)
-    doc = Document()
+    doc = Document(document) if document is not None else Document()
     try:
         exercise("live", lambda body: workbench_model_api.execute(doc, body, allow_edit=True))
     finally:
         doc.close()
-    with server(heartbeat=heartbeat) as (http, backend, env, *ping):
+    with server(heartbeat=heartbeat, document=document) as (http, backend, env, *ping):
         options = {"refresh": ping[0]} if ping else {}
         exercise("http", http, **options)
         report(backend, "server", "http")

@@ -28,7 +28,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- --licen
 
 可编辑的对象包括顶层[纯线组](#自由边与三维折线)、矩形、长方体、带孔或无孔的局部水平轮廓和直棱柱、带参数圆柱及共享原型。支持平移、[绕世界坐标轴整直角旋转](#绕三条坐标轴旋转)、[坐标平面镜像](#镜像摆放)、纯色材质、普通图层、活动层、[插件公开记录](#随文档保存插件数据)和[资源库](#插件资源库与资源包)。模型内部仍使用米。显示单位不会改变配方单位。
 
-带散落在根层的自由边、线面混合组、嵌套组、非直角旋转、非坐标轴对齐的摆放、纹理、已保存场景或归档附件的工程，请用 `--workbench` 绑定已经打开的文档。两种模式互斥。
+原生模式还能[按路径读取嵌套组](#读取嵌套组和世界坐标)。带散落在根层的自由边、线面混合组、超出支持范围的嵌套、非直角旋转、非坐标轴对齐的摆放、纹理、已保存场景或归档附件的工程，请用 `--workbench` 绑定已经打开的文档。两种模式互斥。
 
 重新打开保留对象 ID 和 IFC 命名空间，生成新会话与版本，撤销历史从空栈开始。`--open` 不写回输入。单次运行用 `--output` 指定新路径保存提交结果。只读 `query` 也可对打开的快照导出最后一步返回的 STEP。持久会话默认仅在内存中编辑。原生 MCP 可由启动方预先指定[一个新文件](#从无界面-mcp-保存一次快照)，工具参数中不能传入服务端路径。
 
@@ -224,6 +224,7 @@ formo mcp --open wall.fm --allow-save --output copy.fm
 | `define_layer`、`activate_layer` | 提供 `name`，分别创建可见且未锁定的层，或把已有层设为后续创建的目标。两项写入均需资源写权限。不会改变已有对象的分层 |
 | `set_layer_state` | [图层保护](#保护图层和批量复核)。写入需资源写权限，提供 `name` 以及 `visible` 或 `locked`。可在同一批次用 `editable` 检查结果 |
 | `assign_layer` | 提供 `target` 和已有的 `layer` 名称，只给这一次摆放分层。共享原型、其他实例与面上的标记保持原样 |
+| `list_children` | [按父子路径分页](#读取嵌套组和世界坐标)，返回每个直接子件的属性、局部和世界坐标。支持只读。使用共同的分页与查询预算 |
 | `list`、`get`、`materials`、`layers` | 分页读顶层对象、材质或图层，或按 ID 读单个对象。分页参数 `offset`、`limit` 默认 0、50，每页 1 至 100 行，全批累计请求最多 1024 行 |
 | `put_resources`、`list_resources`、`get_resource` | 以类型、稳定 ID 和可选版本[写入、筛选和读取插件资源](#插件资源库与资源包) |
 | `inspect_resource_bundle`、`import_resource_bundle`、`export_resource_bundle` | 检查和交换[带依赖的 `.iglib` 文件](#插件资源库与资源包)，配方接收与返回字节 |
@@ -243,6 +244,20 @@ formo mcp --open wall.fm --allow-save --output copy.fm
 | `render` | 按需渲染单个对象的 CPU 四视图 PNG，`size` 取 128 至 512，默认 256，每批一幅。仅显示形状。MCP 通过独立图像块返回，结构化字段中的图片字符串置空 |
 | `render_selection` | [将选中的构件画在一张图上](#多构件预览)。按 ID、批内引用或精确筛选传入 `targets`，支持 1 至 64 件，返回有序 `ids`、`view`、`size` 和 `png_base64` |
 | `export_step` | 每批一个单实体，返回 AP214 文本、表示方式、面数和体积。文件以 mm 计量，最大 2 MiB。只交付几何，不携带材质库、图层、历史或 IFC 属性。MCP 不接受服务端文件路径 |
+
+### 读取嵌套组和世界坐标
+
+[双层示例](../examples/model/assembly.fm)的六根柱共享一份网格。甲座绕 Z 轴转了 90°，第二层沿 Y 方向镜像。运行[查询配方](../examples/model/inspect-assembly.json)，先绑定甲座，再读两层、第二层全部三根柱和第一层的第二根柱。
+
+```sh
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/inspect-assembly.json --open examples/model/assembly.fm
+```
+
+- `list_children` 的 `target` 为顶层 ID 或本批已绑定的引用。`path` 默认空，每个 ID 必须属于上一个对象的直接子级。最多向下 32 层。同名对象可以存在。路径不符返回 `not_found`，同层存在多个匹配 ID 返回 `ambiguous`。每次查找计入全批 65,536 条扫描额度。分页沿用 `offset` 和 `limit`，只读取本页的完整属性。
+- 回复给出 `root_id`、`parent_id`、`offset`、`total` 和有序的 `items`。到达叶节点或翻出最后一页时 `items` 为空。子件含稳定 ID、名称、是否为组件、直接子件数、自身的图层、组材质、隐藏和锁定标记。父组隐藏不改写子件标记。
+- `local` 相对直接父级，`world` 则从根逐级合成。两者都有米制 `origin` 和按行排列的三阶矩阵 `frame`，允许 48 种坐标轴置换与正负方向组合。点的变换为 `frame × 点 + origin`。示例中第二层第三根柱的世界原点是 `[11,15,6.5]` 米。跨批翻页建议带 `base`，遇到版本冲突重新读取。
+- 原生读写保留父子顺序、空容器、共享网格和各自标记，工作台文件中的组 ID 可为 16 或 32 位小写十六进制。原生新建 ID 与 IFC 命名空间使用 32 位。定义同时用于顶层叶件与嵌套内容时，当前原生读取会拒绝该文件，避免只改部分实例。
+- 顶层容器可以改名、隐藏或锁定。子件的 ID 仅沿路径读取，不能直接当作顶层写目标。变换、复制、量测和拉伸等叶级命令不能只处理父组自己的网格。参见[文件、回滚与历史验证](../tests/test_formo_model_hierarchy.py)和[五入口实测](../benchmarks/results/reuse/README.md#按层读取嵌套摆放)。
 
 ### 汇总选中构件
 

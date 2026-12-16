@@ -778,6 +778,19 @@ def object_flags(folder, dest):
     print("Object flags, filtered scope, history and guest checks verified")
 
 
+HIERARCHY_VERSIONS = ("nodes", "packed")
+
+
+def hierarchy(folder, dest):
+    inputs = [next(iter(jsonl(folder / "hierarchy-1" / (label + ".jsonl")))) for label in HIERARCHY_VERSIONS]
+    assert inputs[0]["file_bytes"] > 0 and len(inputs[0]["sha256"]) == 64
+    assert all(item == inputs[0] for item in inputs)
+    check_edits(folder / "hierarchy-1", dest / "hierarchy.tsv", HIERARCHY_VERSIONS,
+                {"tower": 50, "single": 1, "level": 100, "report": 1000, "leaf": 0, "abort": 0},
+                ("tower", "single", "level", "leaf"), "count")
+    print("Nested placements, paths and world frames verified")
+
+
 DATA_VERSIONS = ("json", "owned", "snapshot")
 
 
@@ -1053,6 +1066,7 @@ def optimization(folder, dest):
             "object-flags-delta": "accepted",
             "object-flags-fields": "accepted",
             "object-flags-borrow": "accepted_stop",
+            "nested-packed": "accepted_stop",
             "records-owned": "accepted",
             "records-snapshot": "accepted_stop",
             "menu-layer-resources": "accepted",
@@ -1256,6 +1270,7 @@ def optimization(folder, dest):
         ("totals-1", "totals-", TOTALS_VERSIONS, "live.columns"),
         ("definition-1", "definitions-", DEFINITIONS_VERSIONS, "live.columns"),
         ("object-state-1", "object-flags-", OBJECT_FLAGS_VERSIONS, "live.lock"),
+        ("hierarchy-1", "nested-", HIERARCHY_VERSIONS, "live.level"),
         ("document-data-1", "records-", DATA_VERSIONS, "live.large"),
     ]:
         if not (path := folder / sub).exists():
@@ -1286,12 +1301,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "native_save", "heights", "snaps", "takeoff", "totals", "definitions", "object_flags", "contours"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "native_save", "heights", "snaps", "takeoff", "totals", "definitions", "object_flags", "hierarchy", "contours"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, native_save, heights, snaps, takeoff, totals, definitions, object_flags, contours):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, native_save, heights, snaps, takeoff, totals, definitions, object_flags, hierarchy, contours):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)
