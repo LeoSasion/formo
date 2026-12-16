@@ -12,9 +12,10 @@ struct Providers {
     writable: bool,
 }
 
-enum Plan {
+enum Plan<'a> {
     Local(Value),
     Model(Vec<u8>),
+    Extension(formo_plugin_host::Execution<'a>),
 }
 
 impl Providers {
@@ -31,7 +32,7 @@ impl Providers {
         Ok(Self { registry, writable })
     }
 
-    fn plan(&self, mut value: Value) -> Result<Plan, Failure> {
+    fn plan(&self, mut value: Value) -> Result<Plan<'_>, Failure> {
         let bad = || Failure::new("plugin_arguments", "Supply a registered plugin command.");
         let object = value.as_object_mut().ok_or_else(bad)?;
         let Some(Value::String(name)) = object.remove("plugin") else {
@@ -47,15 +48,41 @@ impl Providers {
                 .collect();
             return Ok(Plan::Local(json!({"tools":tools})));
         }
-        let req = self
+        let req = match self
             .registry
-            .plan(Entry::Workbench, self.writable, &name, value)?;
+            .prepare(Entry::Workbench, self.writable, &name, value)?
+        {
+            formo_plugin_host::Plan::Model(req) => req,
+            formo_plugin_host::Plan::Extension(cmd) => return Ok(Plan::Extension(cmd)),
+        };
         let body = serde_json::to_vec(&req).map_err(|_| bad())?;
         if body.len() > MAX_REQUEST_BYTES {
             return Err(Failure::new("limit", "Plugin recipe exceeds 1 MiB."));
         }
         Ok(Plan::Model(body))
     }
+}
+
+/// This function runs on the plugin worker. Use the same desktop transport
+/// for every read and the one final commit. No guest sees the session URL.
+fn execute(url: &str, request: formo_api::Request) -> Result<Reply, Failure> {
+    let disconnected = || Failure::new("workbench", "Cannot read the workbench response.");
+    let bytes = serde_json::to_vec(&request).map_err(|_| disconnected())?;
+    if bytes.len() > MAX_REQUEST_BYTES {
+        return Err(Failure::new("limit", "Plugin request exceeds 1 MiB."));
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    api::fetch(
+        api::Request::with_bytes(url.to_owned(), "application/json", bytes),
+        move |reply| {
+            let _ = tx.send(reply);
+        },
+    );
+    let data = rx
+        .recv()
+        .map_err(|_| disconnected())?
+        .map_err(|_| disconnected())?;
+    serde_json::from_slice(&data).map_err(|_| disconnected())
 }
 
 /// Run guest compilation and recipe generation off the UI thread. Capture
@@ -83,6 +110,12 @@ pub(super) fn dispatch(
                     api::Request::with_bytes(url, "application/json", body),
                     finish,
                 );
+            }
+            Ok(Plan::Extension(cmd)) => {
+                let answer = cmd
+                    .run(None, |request| execute(&url, request))
+                    .unwrap_or_else(|error| Reply::empty("", "").failed(error));
+                return finish(serde_json::to_vec(&answer).map_err(|e| e.to_string()));
             }
             Ok(Plan::Local(info)) => info,
             Err(error) => json!(Reply::empty("", "").failed(error)),
@@ -217,6 +250,65 @@ mod live_tests {
             serde_json::from_slice::<Value>(&bytes).unwrap()
         };
         (revision, call)
+    }
+
+    #[test]
+    #[ignore = "started by test_formo_rust_sdk with a temporary document"]
+    fn live_desktop_extension() {
+        let (revision, call) = desktop_session();
+        let commands = call(json!({"plugin":"list"}), &revision);
+        assert!(
+            commands["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["name"] == "formo.solid.inspect"
+                    && item["outputSchema"].is_object())
+        );
+        let seed = call(
+            json!({"version":1,"action":"apply","steps":[
+                {"op":"linework","points":[[0,0,0],[1,0,0],[1,1,0],[0,1,0],[0,0,0]]}
+            ]}),
+            &revision,
+        );
+        let id = seed["events"][0]["changes"]["created"][0].as_str().unwrap();
+        let base = seed["revision"].as_str().unwrap();
+        let check = json!({"plugin":"formo.solid.inspect","action":"query",
+            "arguments":{"targets":[{"id":id}]}});
+        let mut fill =
+            json!({"plugin":"formo.solid.fill","action":"preview","arguments":{"ids":[id]}});
+        let before = call(check.clone(), base);
+        let dry = call(fill.clone(), base);
+        assert_eq!(dry["revision"], base);
+        assert_eq!(dry["plugin"]["data"], before["plugin"]["data"]);
+        assert_eq!(
+            dry["plugin"]["data"]["definitions"][0]["loose"],
+            json!([0, 1, 2, 3])
+        );
+        assert_eq!(before, call(check.clone(), base));
+        fill["action"] = json!("apply");
+        let made = call(fill.clone(), base);
+        assert_eq!(made["plugin"]["source_revision"], base);
+        assert_eq!(made["events"][0]["changes"]["updated"], json!([id]));
+        assert_eq!(made["results"], dry["results"]);
+        assert_eq!(call(fill, base)["error"]["code"], "conflict");
+        let next = made["revision"].as_str().unwrap();
+        let after = call(check.clone(), next);
+        assert_eq!(
+            after["plugin"]["data"]["definitions"][0]["boundary"],
+            json!([0, 1, 2, 3])
+        );
+        let undo = call(json!({"version":1,"action":"undo"}), next);
+        let back = undo["revision"].as_str().unwrap();
+        assert_eq!(
+            call(check.clone(), back)["plugin"]["data"],
+            before["plugin"]["data"]
+        );
+        let redo = call(json!({"version":1,"action":"redo"}), back);
+        assert_eq!(
+            call(check, redo["revision"].as_str().unwrap())["plugin"]["data"],
+            after["plugin"]["data"]
+        );
     }
 
     #[test]

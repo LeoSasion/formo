@@ -895,8 +895,8 @@ class _LiveScene:
              len(e.faces), bool(e.soft), bool(e.hidden), e.curve is not None)
             for e in mesh.edges[page]]
 
-    def surface(self, uid):
-        """Borrow indexed rings when deferred. Never materialize an assembly."""
+    def surface(self, uid, topology=False):
+        """Borrow the same original ring buffers for projections and exact graph reads."""
         import numpy as np
         from core.mesh import DeferredMesh
 
@@ -918,15 +918,29 @@ class _LiveScene:
                 return None
             corners, sizes, counts = rings
             points = _local_points(mesh)
-            loose = sum(not edge.faces for edge in mesh.edges)
+            if topology:
+                edges = np.asarray([(ids[e.v0], ids[e.v1]) for e in mesh.edges],
+                                   dtype=np.int64).reshape(-1, 2)
+                soft = np.fromiter((e.soft for e in mesh.edges), dtype=bool)
+                hidden = np.fromiter((e.hidden for e in mesh.edges), dtype=bool)
+                curves = [e.curve for e in mesh.edges]
+            else:
+                loose = sum(not edge.faces for edge in mesh.edges)
         else:
             if not len(plan.pos) or len(plan.pos) > 8192 or plan.nfaces > 8192:
                 return None
             points, corners, sizes, counts = plan.pos, plan.corners, plan.ring_sizes, plan.ring_counts
-            loose = int(np.count_nonzero(plan.ef_start[1:] == plan.ef_start[:-1]))
-        return (points, np.ascontiguousarray(corners, dtype=np.int64),
-                np.ascontiguousarray(sizes, dtype=np.int64), np.ascontiguousarray(counts, dtype=np.int64),
-                loose, _native.qt_hypot() if len(sizes) > len(counts) else None,
+            if topology:
+                if len(plan.edges) > 32768 or len(corners) > 32768:
+                    return None
+                edges, soft, hidden, curves = plan.edges, plan.soft, plan.hidden, plan.curve
+            else:
+                loose = int(np.count_nonzero(plan.ef_start[1:] == plan.ef_start[:-1]))
+        rings = (points, np.ascontiguousarray(corners, dtype=np.int64),
+                 np.ascontiguousarray(sizes, dtype=np.int64), np.ascontiguousarray(counts, dtype=np.int64))
+        if topology:
+            return (*rings, edges, soft, hidden, curves)
+        return (*rings, loose, _native.qt_hypot() if len(sizes) > len(counts) else None,
                 group.ext.get("formo.cylinder.v1") if isinstance(group.ext, dict) else None)
 
     def commit(self, patch, changes):

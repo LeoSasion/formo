@@ -1142,6 +1142,27 @@ impl<'py> Host for Live<'py> {
         }
     }
 
+    fn topology(&self, id: &str) -> Result<formo_api::MeshTopology> {
+        let record = self
+            .scene
+            .call_method1("surface", (id, true))
+            .map_err(|_| invalid_scene())?;
+        if record.is_instance_of::<pyo3::types::PyString>() {
+            return super::fail(
+                "placement",
+                "Read an axis-aligned leaf without managed geometry.",
+            );
+        }
+        if record.is_none() {
+            return super::fail(
+                "limit",
+                "Select a nonempty mesh within the topology budget.",
+            );
+        }
+        graph(&record)
+            .ok_or_else(|| Failure::new("geometry", "Cannot read this mesh's indexed topology."))
+    }
+
     fn surface(&self, id: &str) -> Result<Surface> {
         let record = self
             .scene
@@ -1813,6 +1834,77 @@ fn ordered_prism(record: &Bound<'_, PyAny>, previous: Option<super::Mesh>) -> Op
         }
     }
     (sizes.next().is_none() && corners.next().is_none()).then_some(mesh)
+}
+
+/// Preserve the original editable graph including isolated edges and holes.
+/// Borrow the workbench plan, then copy only this definition into the reply.
+fn graph(record: &Bound<'_, PyAny>) -> Option<formo_api::MeshTopology> {
+    use crate::mesh_plan::partition_rows;
+    use numpy::{PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
+    use pyo3::types::{PyList, PyListMethods};
+
+    type Buffers<'py> = (
+        PyReadonlyArray2<'py, f64>,
+        PyReadonlyArray1<'py, i64>,
+        PyReadonlyArray1<'py, i64>,
+        PyReadonlyArray1<'py, i64>,
+        PyReadonlyArray2<'py, i64>,
+        PyReadonlyArray1<'py, bool>,
+        PyReadonlyArray1<'py, bool>,
+        Bound<'py, PyList>,
+    );
+    let (points, corners, sizes, counts, edges, soft, hidden, curves): Buffers<'_> =
+        record.extract().ok()?;
+    let ne = edges.shape()[0];
+    if points.shape()[1] != 3
+        || points.shape()[0] > 8192
+        || edges.shape()[1] != 2
+        || ne > 32768
+        || counts.len() > 8192
+        || corners.len() > 32768
+        || soft.len() != ne
+        || hidden.len() != ne
+        || curves.len() != ne
+    {
+        return None;
+    }
+    let rings = partition_rows(corners.as_slice().ok()?, sizes.as_slice().ok()?, 3)?;
+    let faces = partition_rows(&rings, counts.as_slice().ok()?, 1)?;
+    let flags = |items: &[bool]| {
+        items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, &value)| value.then_some(index))
+            .collect()
+    };
+    // Negative or out-of-range references are rejected with the same checks
+    // used for native definitions before any of these indices are consumed.
+    Some(formo_api::MeshTopology {
+        points: points.as_slice().ok()?.as_chunks::<3>().0.to_vec(),
+        edges: edges
+            .as_slice()
+            .ok()?
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| pair.map(|i| i as usize))
+            .collect(),
+        faces: faces
+            .into_iter()
+            .map(|face| {
+                face.iter()
+                    .map(|ring| ring.iter().map(|&i| i as usize).collect())
+                    .collect()
+            })
+            .collect(),
+        soft: flags(soft.as_slice().ok()?),
+        hidden: flags(hidden.as_slice().ok()?),
+        curved: curves
+            .iter()
+            .enumerate()
+            .filter_map(|(i, v)| (!v.is_none()).then_some(i))
+            .collect(),
+    })
 }
 
 /// Existing FORMO ring projection handles holes. A holed face must retain

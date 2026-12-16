@@ -1,0 +1,410 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The only plugin path to the model is a bounded sequence of authorized queries
+//! followed by a single checked request. No callback can run after that request.
+use super::{invalid, invoke, Entry, Guest, Invocation};
+use formo_api::{Action, Failure, PluginResult, Reply, Request, MAX_STEPS, VERSION};
+use formo_plugin_api::{Call, CommandSpec, Context, Recipe, Response, Snapshot};
+
+pub const MAX_READS: usize = 4;
+
+pub enum Plan<'a> {
+    Model(Request),
+    Extension(Execution<'a>),
+}
+
+pub struct Execution<'a> {
+    pub(super) guest: &'a Guest,
+    pub(super) spec: &'a CommandSpec,
+    pub(super) entry: Entry,
+    pub(super) invocation: Invocation,
+}
+
+impl Execution<'_> {
+    pub fn action(&self) -> Action {
+        self.invocation.action
+    }
+
+    /// Only an isolated one-shot local file may supply its initial revision.
+    /// Every stateful or live write needs the caller's explicit base.
+    pub fn run(
+        self,
+        initial: Option<String>,
+        execute: impl FnMut(Request) -> Result<Reply, Failure>,
+    ) -> Result<Reply, Failure> {
+        let Self {
+            guest,
+            spec,
+            entry,
+            invocation,
+        } = self;
+        run_protocol(
+            &guest.manifest.id,
+            spec,
+            entry,
+            invocation,
+            initial,
+            execute,
+            |call| invoke(&guest.module, call),
+        )
+    }
+}
+
+fn run_protocol(
+    owner: &str,
+    spec: &CommandSpec,
+    entry: Entry,
+    invocation: Invocation,
+    initial: Option<String>,
+    mut execute: impl FnMut(Request) -> Result<Reply, Failure>,
+    mut send: impl FnMut(Call) -> Result<Response, Failure>,
+) -> Result<Reply, Failure> {
+    let Invocation {
+        action,
+        base,
+        arguments,
+    } = invocation;
+    let context = Context { entry, action };
+    let mut base = base.or(initial);
+    if action == Action::Apply && base.is_none() {
+        return Err(Failure::new(
+            "base_required",
+            "Supply the observed revision in base.",
+        ));
+    }
+    let command = &spec.name;
+    let mut response = send(Call::Start {
+        command: command.clone(),
+        context,
+        arguments,
+    })?;
+    let mut reads = 0;
+    let mut steps_left = MAX_STEPS;
+    let mut doc = None;
+    loop {
+        match response {
+            Response::Read { recipe, state } => {
+                if reads == MAX_READS {
+                    return Err(Failure::new(
+                        "plugin_budget",
+                        "Use at most four read batches per invocation.",
+                    ));
+                }
+                reads += 1;
+                let request = request(
+                    owner,
+                    spec,
+                    entry,
+                    Action::Query,
+                    base.clone(),
+                    recipe,
+                    &mut steps_left,
+                )?;
+                let count = request.steps.len();
+                let reply = execute(request)?;
+                if !reply.ok {
+                    return Ok(reply);
+                }
+                if reply.version != VERSION
+                    || reply.results.len() != count
+                    || reply.document_id.is_empty()
+                    || reply.revision.is_empty()
+                    || !reply.events.is_empty()
+                    || reply.plugin.is_some()
+                    || reply.error.is_some()
+                {
+                    return Err(invalid());
+                }
+                if base.as_ref().is_some_and(|b| b != &reply.revision)
+                    || doc.as_ref().is_some_and(|id| id != &reply.document_id)
+                {
+                    return Err(Failure::new(
+                        "conflict",
+                        "Plugin read crossed a document revision.",
+                    ));
+                }
+                base = Some(reply.revision.clone());
+                doc = Some(reply.document_id.clone());
+                response = send(Call::Resume {
+                    command: command.clone(),
+                    context,
+                    state,
+                    snapshot: Snapshot {
+                        document_id: reply.document_id,
+                        revision: reply.revision,
+                        results: reply.results,
+                    },
+                })?;
+            }
+            Response::Finish { recipe, output } => {
+                let Some(document_id) = doc else {
+                    return Err(invalid());
+                };
+                let revision = base.ok_or_else(invalid)?;
+                if !output.is_object() {
+                    return Err(Failure::new(
+                        "plugin_output",
+                        "The extension must return a JSON object.",
+                    ));
+                }
+                let request = request(
+                    owner,
+                    spec,
+                    entry,
+                    action,
+                    Some(revision.clone()),
+                    recipe,
+                    &mut steps_left,
+                )?;
+                let mut reply = if request.steps.is_empty() && action != Action::Apply {
+                    Reply::empty(&document_id, &revision)
+                } else {
+                    execute(request)?
+                };
+                if reply.ok && action != Action::Validate {
+                    reply.plugin = Some(PluginResult {
+                        command: format!("{owner}.{}", spec.name),
+                        source_revision: revision,
+                        data: output,
+                    });
+                }
+                return Ok(reply);
+            }
+            Response::Error { error } => return Err(error),
+            _ => return Err(invalid()),
+        }
+    }
+}
+
+fn request(
+    owner: &str,
+    spec: &CommandSpec,
+    entry: Entry,
+    action: Action,
+    base: Option<String>,
+    recipe: Recipe,
+    steps_left: &mut usize,
+) -> Result<Request, Failure> {
+    if !spec.permits_for(owner, entry, &recipe)
+        || action == Action::Query && recipe.steps.iter().any(formo_api::Step::writes)
+    {
+        return Err(Failure::new(
+            "permission",
+            "The extension exceeded its declared capabilities.",
+        ));
+    }
+    *steps_left = steps_left.checked_sub(recipe.steps.len()).ok_or_else(|| {
+        Failure::new(
+            "plugin_budget",
+            "Use at most 256 steps across all reads and final edits.",
+        )
+    })?;
+    Ok(Request {
+        version: VERSION,
+        action,
+        base,
+        unit: recipe.unit,
+        steps: recipe.steps,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use formo_api::{Step, Unit};
+    use formo_plugin_api::Capability;
+    use serde_json::{json, Value};
+
+    fn spec() -> CommandSpec {
+        CommandSpec {
+            name: "diagnose".into(),
+            description: "inspect".into(),
+            entries: vec![Entry::Workbench],
+            permissions: vec![Capability::ModelRead, Capability::ModelWrite],
+            input_schema: json!({"type":"object"}),
+            output_schema: Some(json!({"type":"object"})),
+        }
+    }
+
+    fn invocation() -> Invocation {
+        Invocation {
+            action: Action::Apply,
+            base: Some("rev1".into()),
+            arguments: json!({}),
+        }
+    }
+
+    fn recipe() -> Recipe {
+        Recipe {
+            unit: Unit::M,
+            steps: Vec::new(),
+        }
+    }
+
+    fn read() -> Response {
+        Response::Read {
+            recipe: recipe(),
+            state: Value::Null,
+        }
+    }
+
+    fn finish(output: Value) -> Response {
+        Response::Finish {
+            recipe: recipe(),
+            output,
+        }
+    }
+
+    #[test]
+    fn preflight_never_mutates_even_for_a_writer_and_never_forges_a_grant() {
+        let mut left = MAX_STEPS;
+        let mut spec = spec();
+        let write = || Recipe {
+            unit: Unit::M,
+            steps: vec![Step::Rectangle {
+                alias: None,
+                name: None,
+                origin: [0.; 3],
+                size: [1.; 2],
+            }],
+        };
+        let denied = run_protocol(
+            "a",
+            &spec,
+            Entry::Workbench,
+            invocation(),
+            None,
+            |_| panic!("write during query"),
+            |_| {
+                Ok(Response::Read {
+                    recipe: write(),
+                    state: Value::Null,
+                })
+            },
+        )
+        .unwrap_err();
+        assert_eq!(denied.code, "permission");
+        assert_eq!(
+            request(
+                "a",
+                &spec,
+                Entry::Mcp,
+                Action::Apply,
+                None,
+                write(),
+                &mut left
+            )
+            .unwrap_err()
+            .code,
+            "permission"
+        );
+        spec.permissions.pop();
+        assert_eq!(
+            request(
+                "a",
+                &spec,
+                Entry::Workbench,
+                Action::Preview,
+                None,
+                write(),
+                &mut left
+            )
+            .unwrap_err()
+            .code,
+            "permission"
+        );
+        assert_eq!(left, MAX_STEPS);
+        spec.permissions.push(Capability::ModelWrite);
+        left = 1;
+        request(
+            "a",
+            &spec,
+            Entry::Workbench,
+            Action::Apply,
+            None,
+            write(),
+            &mut left,
+        )
+        .unwrap();
+        assert_eq!(
+            request(
+                "a",
+                &spec,
+                Entry::Workbench,
+                Action::Apply,
+                None,
+                write(),
+                &mut left
+            )
+            .unwrap_err()
+            .code,
+            "plugin_budget"
+        );
+    }
+
+    #[test]
+    fn repeated_reads_pin_both_identity_and_revision_and_stop_before_the_write() {
+        for (doc, rev, code, count) in [
+            ("doc2", "rev1", "conflict", 2),
+            ("doc1", "rev2", "conflict", 2),
+            ("doc1", "rev1", "plugin_budget", MAX_READS),
+        ] {
+            let mut reads = 0;
+            let err = run_protocol(
+                "a",
+                &spec(),
+                Entry::Workbench,
+                invocation(),
+                None,
+                |q| {
+                    reads += 1;
+                    assert_eq!(q.action, Action::Query);
+                    assert_eq!(q.base.as_deref(), Some("rev1"));
+                    Ok(if reads == 1 {
+                        Reply::empty("doc1", "rev1")
+                    } else {
+                        Reply::empty(doc, rev)
+                    })
+                },
+                |_| Ok(read()),
+            )
+            .unwrap_err();
+            assert_eq!(reads, count);
+            assert_eq!(err.code, code);
+        }
+    }
+
+    #[test]
+    fn malformed_finish_cannot_commit() {
+        let no_read = run_protocol(
+            "a",
+            &spec(),
+            Entry::Workbench,
+            invocation(),
+            None,
+            |_| panic!("missing read"),
+            |_| Ok(finish(json!({}))),
+        )
+        .unwrap_err();
+        assert_eq!(no_read.code, "plugin");
+        let result = run_protocol(
+            "a",
+            &spec(),
+            Entry::Workbench,
+            invocation(),
+            None,
+            |q| {
+                assert_eq!(q.action, Action::Query);
+                Ok(Reply::empty("doc1", "rev1"))
+            },
+            |call| {
+                Ok(if matches!(call, Call::Start { .. }) {
+                    read()
+                } else {
+                    finish(json!([]))
+                })
+            },
+        )
+        .unwrap_err();
+        assert_eq!(result.code, "plugin_output");
+    }
+}

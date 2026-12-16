@@ -152,12 +152,14 @@ jobs:
           cargo test --locked --manifest-path rust/formo_core/Cargo.toml --no-default-features -- --test-threads=1
           cargo test --locked --manifest-path rust/Cargo.toml --workspace -- --test-threads=1
           cargo build --locked --manifest-path rust/Cargo.toml --release -p formo
-          cargo build --locked --manifest-path rust/Cargo.toml --release -p formo_wall -p formo_inspector --target wasm32-unknown-unknown
+          cargo build --locked --manifest-path rust/Cargo.toml --release -p formo_wall -p formo_inspector -p formo_levels -p formo_solids --target wasm32-unknown-unknown
           export FORMO_CLI="$PWD/rust/target/release/formo"
           export FORMO_WALL_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_wall.wasm"
           export FORMO_INSPECTOR_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_inspector.wasm"
+          export FORMO_LEVELS_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_levels.wasm"
+          export FORMO_SOLIDS_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_solids.wasm"
           cargo test --locked --manifest-path rust/Cargo.toml -p formo_plugin_host --lib registered_plans -- --ignored
-          python -m pytest -q tests/test_formo_model_api.py tests/test_formo_wasm_plugins.py tests/test_required_rust_engine.py
+          python -m pytest -q tests/test_formo_model_api.py tests/test_formo_wasm_plugins.py tests/test_formo_model_topology.py tests/test_formo_rust_sdk.py tests/test_required_rust_engine.py
 
       - name: Test-only dependencies
         # ifcopenshell is the independent IFC reader the export is validated

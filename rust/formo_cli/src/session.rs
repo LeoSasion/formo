@@ -4,7 +4,7 @@ mod discovery;
 use crate::workbench;
 use formo_api::{Action, Failure, Reply, Request, MAX_REQUEST_BYTES};
 use formo_core::model::{self, Access, Document};
-use formo_plugin_host::{Entry, Registry};
+use formo_plugin_host::{Entry, Plan, Registry};
 use serde_json::{json, Value};
 
 pub enum Save {
@@ -33,15 +33,21 @@ impl Session {
             .failed(error)
     }
 
-    fn plan(&self, name: &str, input: &[u8]) -> Result<Request, Failure> {
+    fn plan<'a>(
+        plugins: &'a Registry,
+        entry: Entry,
+        writable: bool,
+        name: &str,
+        input: &[u8],
+    ) -> Result<Plan<'a>, Failure> {
         if name == "formo_model" {
-            model::decode(input)
+            model::decode(input).map(Plan::Model)
         } else if input.len() > MAX_REQUEST_BYTES {
             Err(Failure::new("limit", "Plugin input exceeds 1 MiB."))
         } else {
             let args = serde_json::from_slice(input)
                 .map_err(|_| Failure::new("invalid_request", "Expected a plugin invocation."))?;
-            self.plugins.plan(self.entry, self.access.write, name, args)
+            plugins.prepare(entry, writable, name, args)
         }
     }
 
@@ -50,30 +56,55 @@ impl Session {
     }
 
     pub fn invoke(&mut self, name: &str, input: &[u8]) -> (Option<Action>, Reply) {
-        match self.plan(name, input) {
-            Ok(request) => (Some(request.action), self.execute(request)),
+        let access = self.access;
+        let fresh = self.fresh_run;
+        let plan = Self::plan(&self.plugins, self.entry, access.write, name, input);
+        let local = &mut self.local;
+        match plan {
+            Ok(Plan::Model(request)) => (
+                Some(request.action),
+                Self::execute(local, access, fresh, request),
+            ),
+            Ok(Plan::Extension(command)) => {
+                let action = command.action();
+                let initial = if fresh && action == Action::Apply {
+                    local.as_ref().map(|d| d.status().revision)
+                } else {
+                    None
+                };
+                let result = command.run(initial, |request| {
+                    Ok(Self::execute(local, access, false, request))
+                });
+                (
+                    Some(action),
+                    result.unwrap_or_else(|error| self.failure(error)),
+                )
+            }
             Err(error) => (None, self.failure(error)),
         }
     }
 
-    fn execute(&mut self, mut request: Request) -> Reply {
+    fn execute(
+        local: &mut Option<Document>,
+        access: Access,
+        fresh: bool,
+        mut request: Request,
+    ) -> Reply {
         // One-shot local runs read a private snapshot and never overwrite
         // the input. Stateful and live writers always need an explicit base.
-        if let Some(doc) = &mut self.local {
-            if self.fresh_run && request.action == Action::Apply && request.base.is_none() {
+        if let Some(doc) = local {
+            if fresh && request.action == Action::Apply && request.base.is_none() {
                 request.base = Some(doc.status().revision);
             }
-            return doc.execute(self.access, request);
+            return doc.execute(access, request);
         }
-        if !self.access.write
-            && matches!(request.action, Action::Apply | Action::Undo | Action::Redo)
-        {
-            return self.failure(Failure::new(
+        if !access.write && matches!(request.action, Action::Apply | Action::Undo | Action::Redo) {
+            return Reply::empty("", "").failed(Failure::new(
                 "permission",
                 "The local MCP host is read-only.",
             ));
         }
-        workbench::model(&request).unwrap_or_else(|error| self.failure(error))
+        workbench::model(&request).unwrap_or_else(|error| Reply::empty("", "").failed(error))
     }
 
     /// Only the host may publish files. A guest cannot return a save step

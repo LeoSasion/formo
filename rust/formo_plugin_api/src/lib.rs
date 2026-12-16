@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Rust plugin SDK. Guests receive only typed arguments and return a recipe.
+//! Rust plugin SDK for recipes and query-driven extensions.
 //! A plugin cannot choose the action, revision, document, file or host grant.
+mod extension;
+pub use extension::{Context, Extension, ExtensionResult, Next, Snapshot};
 pub use formo_api::{
-    event_page_size, page_size, render_size, AssemblyPart, Axis, BoundsFilter, BoundsRelation,
-    ClearanceTargets, EditTargets, Event, FaceFilter, Failure, Frame, MirrorAxis, ModelRay,
-    ObjectEdit, ObjectFilter, OriginFilter, PlacementGrid, PreviewTargets, PreviewView, RayHit,
-    Resource, ResourceConflict, ResourceDependency, ResourceInfo, ResourceRef, SnapFeature,
-    SnapHit, Step, StepRepresentation, Target, Unit, MAX_BUNDLE_BYTES, MAX_CREATED,
-    MAX_OBJECT_EDITS, MAX_RAYS, MAX_RESOURCES, MAX_SNAP_EDGES, MAX_SNAP_POINTS, MAX_STEPS,
+    event_page_size, page_size, render_size, Action, AssemblyPart, Axis, BoundsFilter,
+    BoundsRelation, ClearanceTargets, EditTargets, Event, FaceFilter, Failure, Frame, MeshInstance,
+    MeshTopology, MirrorAxis, ModelRay, Object, ObjectEdit, ObjectFilter, OriginFilter, Outcome,
+    PlacementGrid, PreviewTargets, PreviewView, RayHit, Resource, ResourceConflict,
+    ResourceDependency, ResourceInfo, ResourceRef, SnapFeature, SnapHit, Step, StepRepresentation,
+    Target, Unit, MAX_BUNDLE_BYTES, MAX_CREATED, MAX_OBJECT_EDITS, MAX_RAYS, MAX_RESOURCES,
+    MAX_SNAP_EDGES, MAX_SNAP_POINTS, MAX_STEPS,
 };
 use schemars::JsonSchema;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -41,6 +44,9 @@ pub struct CommandSpec {
     pub entries: Vec<Entry>,
     pub permissions: Vec<Capability>,
     pub input_schema: Value,
+    /// Present only for query-driven commands. Older recipe modules omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<Value>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -88,7 +94,21 @@ impl CommandSpec {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Call {
     Describe,
-    Plan { command: String, arguments: Value },
+    Plan {
+        command: String,
+        arguments: Value,
+    },
+    Start {
+        command: String,
+        context: Context,
+        arguments: Value,
+    },
+    Resume {
+        command: String,
+        context: Context,
+        state: Value,
+        snapshot: Snapshot,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -96,6 +116,8 @@ pub enum Call {
 pub enum Response {
     Manifest { manifest: Manifest },
     Recipe { recipe: Recipe },
+    Read { recipe: Recipe, state: Value },
+    Finish { recipe: Recipe, output: Value },
     Error { error: Failure },
 }
 
@@ -119,6 +141,7 @@ pub trait Command {
             // The schema already owns its JSON value. Serializing it again
             // spent guest fuel rebuilding the same maps and strings.
             input_schema: schemars::schema_for!(Self::Arguments).to_value(),
+            output_schema: None,
         }
     }
 
@@ -134,9 +157,30 @@ pub trait Command {
 
 #[doc(hidden)]
 pub fn dispatch(bytes: &[u8], handler: impl FnOnce(Call) -> Response) -> Vec<u8> {
-    let answer = match serde_json::from_slice(bytes) {
-        Ok(call) => handler(call),
-        Err(_) => Response::Error {
+    encode_response(serde_json::from_slice(bytes).ok(), handler)
+}
+
+#[doc(hidden)]
+pub fn dispatch_recipe(bytes: &[u8], handler: impl FnOnce(Call) -> Response) -> Vec<u8> {
+    // A recipe-only guest has no reason to decode arbitrary query results.
+    #[derive(Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+    enum RecipeCall {
+        Describe,
+        Plan { command: String, arguments: Value },
+    }
+    let call = match serde_json::from_slice::<RecipeCall>(bytes) {
+        Ok(RecipeCall::Describe) => Some(Call::Describe),
+        Ok(RecipeCall::Plan { command, arguments }) => Some(Call::Plan { command, arguments }),
+        _ => None,
+    };
+    encode_response(call, handler)
+}
+
+fn encode_response(call: Option<Call>, handler: impl FnOnce(Call) -> Response) -> Vec<u8> {
+    let answer = match call {
+        Some(call) => handler(call),
+        None => Response::Error {
             error: Failure::new("plugin_call", "Invalid plugin call."),
         },
     };
@@ -148,20 +192,36 @@ pub fn dispatch(bytes: &[u8], handler: impl FnOnce(Call) -> Response) -> Vec<u8>
 #[macro_export]
 macro_rules! export_plugin {
     ($id:literal, $($cmd:ty),+ $(,)?) => {
+        $crate::export_plugin!(@export dispatch_recipe, $id, [$($cmd),+], []);
+    };
+    ($id:literal, recipes = [$($cmd:ty),* $(,)?], extensions = [$($ext:ty),+ $(,)?] $(,)?) => {
+        $crate::export_plugin!(@export dispatch, $id, [$($cmd),*], [$($ext),+]);
+    };
+    (@export $dispatch:ident, $id:literal, [$($cmd:ty),*], [$($ext:ty),*]) => {
+        #[allow(unused_variables)] // A module can expose either or both protocols.
         pub fn handle(call: $crate::Call) -> $crate::Response {
+            let unknown = || $crate::Response::Error {
+                error: $crate::Failure::new("plugin_command", "No such command for this protocol.")
+            };
             match call {
                 $crate::Call::Describe => $crate::Response::Manifest {
                     manifest: $crate::Manifest {
                         version: $crate::ABI_VERSION, id: $id.into(),
-                        commands: vec![$(<$cmd as $crate::Command>::spec()),+],
+                        commands: vec![$(<$cmd as $crate::Command>::spec(),)* $(<$ext as $crate::Extension>::spec(),)*],
                     }
                 },
                 $crate::Call::Plan { command, arguments } => match command.as_str() {
-                    $(<$cmd as $crate::Command>::NAME => <$cmd as $crate::Command>::handle(arguments),)+
-                    _ => $crate::Response::Error {
-                        error: $crate::Failure::new("plugin_command", "No such plugin command.")
-                    },
-                }
+                    $(<$cmd as $crate::Command>::NAME => <$cmd as $crate::Command>::handle(arguments),)*
+                    _ => unknown(),
+                },
+                $crate::Call::Start { command, context, arguments } => match command.as_str() {
+                    $(<$ext as $crate::Extension>::NAME => <$ext as $crate::Extension>::begin(context, arguments),)*
+                    _ => unknown(),
+                },
+                $crate::Call::Resume { command, context, state, snapshot } => match command.as_str() {
+                    $(<$ext as $crate::Extension>::NAME => <$ext as $crate::Extension>::advance(context, state, snapshot),)*
+                    _ => unknown(),
+                },
             }
         }
 
@@ -182,7 +242,7 @@ macro_rules! export_plugin {
             #[no_mangle]
             pub extern "C" fn formo_call_v1() -> u64 {
                 DATA.with_borrow_mut(|data| {
-                    *data = $crate::dispatch(data, super::handle);
+                    *data = $crate::$dispatch(data, super::handle);
                     ((data.as_ptr() as u64) << 32) | data.len() as u64
                 })
             }

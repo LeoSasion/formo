@@ -483,6 +483,10 @@ impl Host for Document {
         super::edges::local(self.local_mesh(id)?, offset, limit)
     }
 
+    fn topology(&self, id: &str) -> Result<formo_api::MeshTopology> {
+        super::topology::local(self.local_mesh(id)?)
+    }
+
     fn surface(&self, id: &str) -> Result<super::analysis::Surface> {
         Ok(super::analysis::Surface::primitive(self.local_mesh(id)?))
     }

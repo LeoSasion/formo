@@ -23,6 +23,7 @@ mod resource_zip;
 mod resources;
 mod snap;
 mod step;
+mod topology;
 
 pub use document::Document;
 pub use fm_input::MAX_NATIVE_FILE_BYTES;
@@ -326,6 +327,7 @@ trait Host {
     fn prism(&self, id: &str, shared: bool) -> Result<Option<Mesh>>;
     fn local_measurement(&self, id: &str) -> Result<Measurement>;
     fn edges(&self, id: &str, offset: usize, limit: usize) -> Result<edges::Page>;
+    fn topology(&self, id: &str) -> Result<formo_api::MeshTopology>;
     fn surface(&self, id: &str) -> Result<analysis::Surface>;
     /// On success the host advances generation once. On failure it must
     /// leave the model, the generation and both history stacks untouched.

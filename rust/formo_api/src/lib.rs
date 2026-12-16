@@ -578,6 +578,11 @@ pub enum Step {
         #[schemars(range(min = 1, max = 100))]
         limit: usize,
     },
+    /// Read original local vertices, edges and face loops. Return shared
+    /// definitions once, with a world transform for each placement.
+    ReadMeshes {
+        targets: PreviewTargets,
+    },
     /// Read the boundary topology. Open geometry is legal.
     Inspect {
         target: Target,
@@ -822,6 +827,7 @@ impl Step {
                 | Self::SummarizeObjects { .. }
                 | Self::SummarizeAssembly { .. }
                 | Self::ListEdges { .. }
+                | Self::ReadMeshes { .. }
                 | Self::ListChildren { .. }
                 | Self::Materials { .. }
                 | Self::Layers { .. }
@@ -1121,9 +1127,49 @@ pub struct ClearanceHit {
     pub flush_tolerance_m: f64,
 }
 
+/// Ordered, zero-based topology local to one reply and one document revision.
+/// Each face contains an outer loop followed by its holes. Edges include loose
+/// geometry. Sparse flag lists are edge indices. No triangulation is introduced.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MeshTopology {
+    pub points: Vec<[f64; 3]>,
+    pub edges: Vec<[usize; 2]>,
+    pub faces: Vec<Vec<Vec<usize>>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub soft: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub curved: Vec<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct MeshInstance {
+    pub object: Object,
+    /// Index into this response's definitions, never a persistent object ID.
+    pub definition: usize,
+    /// Complete local-to-world direction matrix, including any reflection.
+    pub axes: Frame,
+}
+
+impl MeshInstance {
+    pub fn world_point(&self, point: [f64; 3]) -> [f64; 3] {
+        let offset = self.object.translation.unwrap_or_default();
+        std::array::from_fn(|i| {
+            let [x, y, z] = self.axes[i].map(f64::from);
+            x * point[0] + y * point[1] + z * point[2] + offset[i]
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Outcome {
+    Meshes {
+        instances: Vec<MeshInstance>,
+        definitions: Vec<MeshTopology>,
+    },
     Object {
         object: Object,
     },
@@ -1385,6 +1431,15 @@ impl Failure {
     }
 }
 
+/// A plugin's own report is separate from authoritative model results
+/// and history. The host binds it to the command and observed revision.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct PluginResult {
+    pub command: String,
+    pub source_revision: String,
+    pub data: serde_json::Value,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Reply {
     pub version: u32,
@@ -1393,6 +1448,8 @@ pub struct Reply {
     pub revision: String,
     pub unit: Unit,
     pub results: Vec<Outcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<PluginResult>,
     pub events: Vec<Event>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<Failure>,
@@ -1407,6 +1464,7 @@ impl Reply {
             revision: revision.into(),
             unit: Unit::M,
             results: vec![],
+            plugin: None,
             events: vec![],
             error: None,
         }
@@ -1417,6 +1475,7 @@ impl Reply {
         self.error = Some(error);
         self.events.clear();
         self.results.clear();
+        self.plugin = None;
         self
     }
 }

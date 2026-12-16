@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Explicitly loaded, import-free WASM recipe providers. Every invocation
 //! starts with a fresh store. No filesystem, networking or scene callbacks.
+mod extension;
+pub use extension::{Execution, Plan, MAX_READS};
 use formo_api::{Action, Failure, Request, MAX_REQUEST_BYTES, VERSION};
 pub use formo_plugin_api::Entry;
 use formo_plugin_api::{Call, Capability, CommandSpec, Manifest, Response, ABI_VERSION};
@@ -151,6 +153,10 @@ fn register(
         if !formo_api::valid_plugin_name(&spec.name)
             || spec.description.len() > 512
             || spec.input_schema["type"] != "object"
+            || spec
+                .output_schema
+                .as_ref()
+                .is_some_and(|schema| schema["type"] != "object")
             || spec.entries.is_empty()
             || !spec.permissions.contains(&Capability::ModelRead)
             || spec.permissions.contains(&Capability::ResourceWrite)
@@ -215,6 +221,7 @@ impl Registry {
         })
     }
 
+    /// Obtain a static recipe. Call prepare for commands that inspect the model.
     pub fn plan(
         &self,
         entry: Entry,
@@ -222,6 +229,22 @@ impl Registry {
         name: &str,
         value: Value,
     ) -> Result<Request, Failure> {
+        match self.prepare(entry, writable, name, value)? {
+            Plan::Model(req) => Ok(req),
+            Plan::Extension(_) => Err(Failure::new(
+                "plugin_query",
+                "Run this command in a document session.",
+            )),
+        }
+    }
+
+    pub fn prepare(
+        &self,
+        entry: Entry,
+        writable: bool,
+        name: &str,
+        value: Value,
+    ) -> Result<Plan<'_>, Failure> {
         let unavailable = || {
             Failure::new(
                 "plugin_command",
@@ -254,6 +277,14 @@ impl Registry {
                 "This plugin invocation is read-only.",
             ));
         }
+        if spec.output_schema.is_some() {
+            return Ok(Plan::Extension(Execution {
+                guest,
+                spec,
+                entry,
+                invocation: call,
+            }));
+        }
         let result = invoke(
             &guest.module,
             Call::Plan {
@@ -272,13 +303,13 @@ impl Registry {
                 "This recipe exceeds its declared capabilities.",
             ));
         }
-        Ok(Request {
+        Ok(Plan::Model(Request {
             version: VERSION,
             action: call.action,
             base: call.base,
             unit: recipe.unit,
             steps: recipe.steps,
-        })
+        }))
     }
 
     pub fn tools(&self, entry: Entry, writable: bool) -> impl Iterator<Item = Value> + '_ {
@@ -328,6 +359,27 @@ impl Registry {
         let mut tool = json!({"name":name, "description":spec.description,
                    "_meta":{"formo/permissions":spec.permissions,"formo/entries":spec.entries,"formo/abi":ABI_VERSION}});
         tool["inputSchema"] = schema;
+        if let Some(output) = &spec.output_schema {
+            tool["_meta"]["formo/query"] = json!(true);
+            if !compact {
+                // MCP structuredContent is the full reply. Local references
+                // in the command's payload schema resolve from this envelope.
+                let mut data = output.clone();
+                let defs = data.as_object_mut().and_then(|o| o.remove("$defs"));
+                let mut result = json!({
+                    "type":"object","required":["ok"],
+                    "properties":{
+                        "ok":{"type":"boolean"},
+                        "plugin":{"type":"object","required":["command","source_revision","data"],
+                            "properties":{"command":{"const":name}, "source_revision":{"type":"string"}, "data":data}}
+                    }
+                });
+                if let Some(defs) = defs {
+                    result["$defs"] = defs;
+                }
+                tool["outputSchema"] = result;
+            }
+        }
         tool
     }
 }
@@ -745,6 +797,7 @@ mod tests {
                 entries: vec![Entry::Workbench],
                 permissions: vec![Capability::ModelRead],
                 input_schema: json!({"type":"object"}),
+                output_schema: None,
             }],
         }
     }
