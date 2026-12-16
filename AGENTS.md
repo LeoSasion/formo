@@ -1,5 +1,12 @@
 # FORMO development rules
 
+## Public Rust plugin SDK
+
+- Prioritize the [public Rust SDK](docs/formo-plugin-api.md). Use SketchUp extension capabilities as the reference and preserve the actual features of FORMO's existing plugins. Official plugins should use the same public interfaces available to third parties.
+- Rust is the only supported plugin development language. Retire the Python host and plugin runtime feature by feature after acceptance. Do not build FormoScript, a modeling DSL or another scripting runtime. Structured JSON recipes carry data and transactions between the workbench, CLI, MCP and the engine.
+- Allow plugins to implement original algorithms, tools and services without editing the host. They may use Rust crates, private temporary data and explicitly authorized external solvers. Provide scoped queries for geometry, topology and context. Expose versioned data at the boundary and keep document pointers and private Rust layouts inside the host.
+- Declare command inputs, outputs, permissions and available entry points. Check the active entry's grants on every query and write. Validate edits and the observed document revision in the shared engine, commit atomically and preserve precision, stable references, materials, layers, file data and undo/redo. One successful edit batch creates one undo step.
+
 ## Open-source reuse for Rust
 
 - Before adding or migrating a calculation, check `formo_core` and the [Rust 开源技术复用目录](docs/rust-open-source-reuse.md). Prefer existing code that passes correctness, performance, maintainability and license review. Record any gaps and trade-offs before implementing a specialized algorithm. Update the catalog when adopting or retiring a dependency.

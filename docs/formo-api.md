@@ -2,6 +2,8 @@
 
 [命令定义](../rust/formo_api/src/lib.rs) · [事务执行](../rust/formo_core/src/model/mod.rs) · [Rust 插件](formo-plugin-api.md) · [复用目录](rust-open-source-reuse.md)
 
+工作台、CLI、MCP 和插件共用结构化 JSON 命令。配方表示有序步骤和事务边界，算法与控制流程由调用方或 [Rust 插件](formo-plugin-api.md#公开-sdk-的验收顺序)承担。项目不开发独立脚本语言，也不把执行 Python 作为扩展接口。
+
 ## 从一个可运行的文件开始
 
 原生 CLI 直接链接 `formo_core`。本地新建文档无需 Python、窗口或显卡。以下命令在仓库根目录运行，输出文件须使用新路径。

@@ -4,6 +4,21 @@
 
 正式插件开发语言为 Rust。当前可交付的扩展是按入口注册的命令。第三方代码编译为 WASM，返回结构化建模步骤，由宿主执行。旧插件继续随已有宿主运行，迁移按实际功能验收，不承诺 Python API、类继承、monkey patch 或动态替换兼容。前端交互与视觉实现由工作台设计线程负责。
 
+## 公开 SDK 的验收顺序
+
+Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言及其他脚本运行时计划。JSON 用于命令数据、结果与事务配方。旧 Python 宿主按功能迁出，插件函数签名、动态覆盖和 monkey patch 不属于兼容目标。每个功能以现有项目数据、操作效果、权限与历史记录为验收依据。保留过渡期真实依赖。
+
+官方插件与第三方优先使用相同 SDK。插件可以在自己的内存中使用 Rust 算法、第三方 crate 和临时拓扑，按授权访问求解服务。插件只接收受限数据，不能取得宿主文档指针。由 `formo_core` 负责唯一文档、持久 ID、单位、精度、数据校验、历史与提交。新增算法无需主程序预先内置。工具交互由宿主和插件共同定义，前端布局与美术延续既有分工。
+
+| 顺序 | 对照能力 | FORMO 验收样本与要求 |
+|---|---|---|
+| 1 | [SketchUp 实体集合](https://ruby.sketchup.com/Sketchup/Entities.html)和[模型事务](https://ruby.sketchup.com/Sketchup/Model.html) | 以 [Solid Inspector](../plugins/solid_inspector.py) 为首例。批读真实顶点、原始边、面环及实例上下文，插件自行诊断、给出结构化结果和可预览的修复。写入校验读取版本，失败整批回滚，成功一步撤销和重做。保留自由孤边、开放面、非流形编辑和共享定义 |
+| 2 | [模型观察器](https://ruby.sketchup.com/Sketchup/ModelObserver.html)及撤销重做 | 以 [Model Info](../plugins/model_info.py) 为例。验证订阅、断线续读、取消、后台任务、换文档失效、按原型读取，以及过期结果不能写回 |
+| 3 | [交互工具](https://ruby.sketchup.com/Sketchup/Tool.html)、[输入点](https://ruby.sketchup.com/Sketchup/InputPoint.html)和[对话框](https://ruby.sketchup.com/UI/HtmlDialog.html) | 对照 [现有扩展入口](../views/extension_api.py)。工具激活、输入、拾取和捕捉、预览叠加、菜单面板与工作空间先有可离线校验的数据契约，再联调实际客户端 |
+| 4 | [导入器](https://ruby.sketchup.com/Sketchup/Importer.html)、资源与外部服务 | 对照 [Blender 渲染](../plugins/render_blender.py)、[AI 助手](../plugins/ai_assistant.py)和[连接服务](../plugins/ai_bridge.py)。格式处理只接收授权的数据流。宿主控制进程、文件、网络、敏感配置、资源额度、取消与失败清理 |
+
+以上对照衡量扩展能力，不要求加载其他产品的插件。每项按已有功能和新增缺口分别记录。优先复用现有 WASM 沙箱。只有实测表明需要时才评估受信独立进程或带稳定版本边界的原生动态模块。
+
 ## 编译和执行示例
 
 ```sh
