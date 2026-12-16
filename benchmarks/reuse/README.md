@@ -723,3 +723,31 @@ python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only native_sav
 用本版的 `python -B benchmarks/reuse/snap.py` 依次测 `424237b3`（direct）、`92639a3a`（tree）、`3882fb78`（region），标准输出分别保存在 `snap-1/<版本>.jsonl`。固定 Windows 主机、每版对应的工作台、release CLI 与扩展。设置 `FORMO_CLI`、`FORMO_WALL_WASM` 和 `FORMO_INSPECTOR_WASM`，将扩展目录与项目根加入 `PYTHONPATH`。设置 `FORMO_AUDIT_RUNS=9`、`RAYON_NUM_THREADS=1`、`QT_QPA_PLATFORM=offscreen`。用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only snaps optimization` 核对。
 
 先创建带孔楼板、交叉轴线、768 段圆柱、512 条独立线段和 64 个共享摆放。每组先预热一次，再测从发起单次查询到完整响应解码。除单点外，两个 MCP 入口都另测 WASM 命令。主场景为工作台直连的 256 个探针查询圆柱表面真实分段。每次核对参数、指向的原始边、坐标距离和未命中。仅按创建次序规范化对象 ID，比较全部结果摘要。跨越孔洞、独立交叉、精度、撤销重做、紧贴容差及索引顺序另见[正确性测试](../../tests/test_formo_model_snap.py)。
+
+## 工作台与绑定 MCP 的模型信息
+
+在 Windows 固定 `RAYON_NUM_THREADS=1`、`QT_QPA_PLATFORM=offscreen`、`FORMO_AUDIT_RUNS=9`，设置对应的 `FORMO_CLI`、`FORMO_WALL_WASM`，在 `PYTHONPATH` 中指定各自的 release 扩展与项目根。用当前版 `python -B benchmarks/reuse/takeoff.py` 依次测 `70105d13`（prior）、`5a25a4e8`（rows）、`7046497f`（faces）和 `de12416c`（ordered），输出分别保存在 `takeoff-1/<版本>.jsonl`。只用一份空白测试文档，工作台直连关闭后启动回环服务，绑定的原生 MCP 连接同一服务。
+
+建立带孔楼板、901 个长方体、101 个 128 段圆柱、65 份含 256 条边的折线。除单块板外，各组均为一个共享原型。先实际创建并预热，再测取得完整报告的单次耗时，检查历史与图元计数，撤销还原。MCP 查询为 `query_model`。所有版本逐字段摘要相同，桌面直连和 HTTP 还核对位置和 CSV。用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only takeoff optimization` 核对 432 次。在迁移版用 `python -B benchmarks/reuse/check_takeoff.py <原版的plugins/model_info.py>` 独立比较示例别墅、空模型和 106 个组合场景。
+
+### 统计归约的隔离验证
+
+[rust-anything 5.3.1 验证包](../results/reuse/gates/takeoffrows.zip)记录原版在模型信息中按摆放与面顺序累加的部分。与正式扩展分开验证。先在全新实验根目录下建立 `units/takeoffrows/rust`。把包内的 `takeoffrows.py` 放到 `units/takeoffrows`，把 `RULES.md` 放入其中的 `rust`。将三份辅助脚本和输入放在 `units`，也可以在新的目录里先运行 `takeoffrows_cases.py` 生成输入。令 `LAB` 指向实验根目录，`PYTHONPATH` 包含 `$u`、项目根与对应的正式扩展。
+
+```powershell
+$u = "$env:LAB/units/takeoffrows"
+$c = "$u/rust/takeoffrows-rs"
+rust-anything analyze "$u" --json
+rust-anything bridge "$u" takeoffrows.py --end-state scaffold --allocator rusty_alloc
+rust-anything record "$c" --count 350 --messages --inputs "$env:LAB/units/takeoffrows-inputs.jsonl"
+# 此处把包内 src/port.rs 放到隔离脚手架的同名位置
+rust-anything build "$c"
+rust-anything diff "$c"
+rust-anything gate "$c"
+rust-anything fuzz "$c" --cases 700 --seed 161222
+rust-anything shadow "$c"
+python -B "$env:LAB/units/takeoffrows_shadow_test.py"
+python -B "$env:LAB/units/takeoffrows_direct.py"
+```
+
+原始录制留在实验目录。包中 `recording.sha256` 对应未改动的录制，`observations.jsonl` 省去本机路径，复测须重新录制。首次 gate 的临时桥接包装位于测试模块之后，Clippy 拒绝。调整顺序后通过 `checked-gate`。影子验证重放同一组扩展语料，不能将它计为额外模型。独立复核范围是有符号 64 位计数和已计算世界面积的顺序归约。正式绑定另测越界、算术溢出、非有限面积及未引用行。

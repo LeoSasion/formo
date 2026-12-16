@@ -134,7 +134,7 @@ def server(launcher=None, *, heartbeat=False):
             opener = build_opener(ProxyHandler({}))
 
             def send(tail, data, headers=desktop):
-                req = Request(base + tail, headers=headers, data=encode(data))
+                req = Request(base + tail, headers=headers, data=None if data is None else encode(data))
                 with opener.open(req, timeout=60) as response:
                     return json.load(response)
 
@@ -146,6 +146,8 @@ def server(launcher=None, *, heartbeat=False):
                    "FORMO_WORKBENCH_MCP_TOKEN": bridge["token"]}
 
             def call(body, tool=MODEL):
+                if tool == "model-info" and body is None:
+                    return send(uri + "/model-info", None)
                 assert tool == MODEL
                 return send(uri + "/model", body)
             try:
