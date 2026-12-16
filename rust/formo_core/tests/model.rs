@@ -2960,3 +2960,126 @@ fn clearance_units_large_origins_and_thresholds_match_each_single_query() {
         assert_eq!(json!(result.results)[1]["total"], 0);
     }
 }
+
+#[test]
+fn linework_graph_is_editable_across_history_and_fm_without_becoming_a_profile() {
+    let mut doc = Document::default();
+    let empty = doc.export_fm();
+    let graph = json!({"op":"linework","as":"edge","origin":[1000,-2000,3000],
+        "points":[[1000,0,0],[1000,1000,0],[0,1000,0],[0,0,0]],
+        "edges":[[3,0],[0,1],[1,2],[2,3]]});
+    let ref_id = json!({"ref":"edge"});
+    let check =
+        |target: &Value| json!([{"op":"measure","target":target},{"op":"inspect","target":target}]);
+    let mut steps = json!([graph]);
+    steps
+        .as_array_mut()
+        .unwrap()
+        .extend(check(&ref_id).as_array().unwrap().iter().cloned());
+    for when in ["validate", "preview", "apply"] {
+        let bad = run(
+            &mut doc,
+            when,
+            json!([graph,{"op":"extrude","target":ref_id,"height":500}]),
+        );
+        assert_eq!(bad.error.unwrap().code, "not_rectangle");
+        assert_eq!(doc.export_fm(), empty);
+    }
+    let dry = run(&mut doc, "preview", steps.clone());
+    assert!(dry.ok && dry.events.is_empty());
+    assert_eq!(doc.export_fm(), empty);
+    let reply = run(&mut doc, "apply", steps);
+    assert!(reply.ok, "{:?}", reply.error);
+    let id = &reply.events[0].changes.created[0];
+    let results = json!(reply.results);
+    assert_eq!(
+        results[1]["geometry"],
+        json!({"vertices":4,"edges":4,"faces":0,
+        "bounds":[[1.,-2.,3.],[2.,-1.,3.]]})
+    );
+    assert_eq!(results[2]["topology"]["loose_edges"], 4);
+    assert_eq!(results[2]["topology"]["boundary_edges"], 0);
+    assert!(results[2]["topology"]["volume_m3"].is_null());
+    let data = doc.export_fm();
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), empty);
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    assert_eq!(doc.export_fm(), data);
+    let mut read = Document::from_fm(&data).unwrap();
+    let target = json!({"id":id});
+    let state = read.status();
+    let rows = run(&mut read, "query", check(&target));
+    assert_eq!(rows.results, reply.results[1..]);
+    for (last, code) in [
+        (
+            json!({"op":"extrude","target":target,"height":1000}),
+            "not_rectangle",
+        ),
+        (
+            json!({"op":"section","target":target,"z":0}),
+            "solid_required",
+        ),
+    ] {
+        let bad = run(
+            &mut read,
+            "apply",
+            json!([{"op":"rename","target":target,"name":"temporary"},last]),
+        );
+        assert_eq!(bad.error.unwrap().code, code);
+        assert!(bad.events.is_empty() && bad.results.is_empty());
+        assert_eq!(read.status(), state);
+        assert_eq!(read.export_fm(), data);
+    }
+}
+
+#[test]
+fn linework_indices_cells_and_batch_budget_fail_before_publication() {
+    let mut doc = Document::default();
+    let start = doc.status();
+    let points = json!([[0, 0, 0], [0, 0, 1000], [0, 0, 2000]]);
+    for (edges, i) in [
+        (json!([[0, 0]]), 0),
+        (json!([[0, 1], [2, 3]]), 1),
+        (json!([[1, 0], [0, 1]]), 1),
+    ] {
+        let err = run(
+            &mut doc,
+            "apply",
+            json!([{"op":"box","size":[100,100,100]},
+            {"op":"linework","points":points,"edges":edges}]),
+        )
+        .error
+        .unwrap();
+        assert_eq!(
+            (err.code.as_str(), err.item, err.step),
+            ("edge", Some(i), Some(1))
+        );
+    }
+    let path: Vec<_> = (0..8192).map(|z| [0, 0, z]).collect();
+    let full = json!({"op":"linework","points":path});
+    assert!(run(&mut doc, "validate", json!([full])).ok);
+    for (step, code) in [
+        (
+            json!({"op":"linework","points":points,"edges":[[1,0]]}),
+            "linework",
+        ),
+        (
+            json!({"op":"linework","points":[[0,0,0],[0,0,0.09]]}),
+            "size",
+        ),
+        (
+            json!({"op":"linework","points":[[0,0,0],[0,0,2000],[0,0,0.01]]}),
+            "size",
+        ),
+        (json!({"op":"linework","points":[[0,0,0],[0,0,0]]}), "edge"),
+        (full, "limit"),
+    ] {
+        let failed = run(
+            &mut doc,
+            "apply",
+            json!([{"op":"cylinder","radius":10,"height":20,"segments":32},step]),
+        );
+        assert_eq!(failed.error.unwrap().code, code);
+        assert_eq!(doc.status(), start);
+    }
+}

@@ -13,6 +13,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use uuid::Uuid;
 
+const GEOMETRY_LIMIT: &str =
+    "Use at most 8192 cylinder segments, profile corners and linework items per batch.";
+
 /// Borrowed filter inputs. Fields outside the filter may be absent.
 pub(super) struct Candidate<'a> {
     pub id: &'a str,
@@ -940,10 +943,7 @@ impl<'a, H: Host> Batch<'a, H> {
             let before = self.host.profile(id)?.ok_or_else(unsupported)?;
             let n = before.local().vertices;
             if n > self.segments_left as usize {
-                return fail(
-                    "limit",
-                    "Use at most 8192 cylinder segments and profile corners per batch.",
-                );
+                return fail("limit", GEOMETRY_LIMIT);
             }
             self.segments_left -= n as u32;
             let after = before.existing_profile();
@@ -996,6 +996,22 @@ impl<'a, H: Host> Batch<'a, H> {
                 self.create(alias, name, origin, Some(mesh), "Box", None)
                     .map(Creation::outcome)
             }
+            Step::Linework {
+                alias,
+                name,
+                origin,
+                points,
+                edges,
+            } => {
+                let count = points.len().max(edges.as_ref().map_or(0, Vec::len));
+                if count > self.segments_left as usize {
+                    return fail("limit", GEOMETRY_LIMIT);
+                }
+                let mesh = Mesh::linework(points, edges, scale)?;
+                self.segments_left -= count as u32;
+                self.create(alias, name, origin, Some(mesh), "Linework", None)
+                    .map(Creation::outcome)
+            }
             Step::Polygon {
                 alias,
                 name,
@@ -1005,10 +1021,7 @@ impl<'a, H: Host> Batch<'a, H> {
             } => {
                 let count = vertices.len() + holes.iter().map(Vec::len).sum::<usize>();
                 if count > self.segments_left as usize {
-                    return fail(
-                        "limit",
-                        "Use at most 8192 cylinder segments and polygon corners per batch.",
-                    );
+                    return fail("limit", GEOMETRY_LIMIT);
                 }
                 let mesh = Mesh::polygon(vertices, holes, scale)?;
                 self.segments_left -= count as u32;
@@ -1024,10 +1037,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 segments,
             } => {
                 if segments > self.segments_left {
-                    return fail(
-                        "limit",
-                        "Use at most 8192 cylinder segments and polygon corners per batch.",
-                    );
+                    return fail("limit", GEOMETRY_LIMIT);
                 }
                 let mesh = Mesh::cylinder(radius * scale, height * scale, segments)?;
                 self.segments_left -= segments;

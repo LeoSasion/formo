@@ -147,4 +147,78 @@ impl Command for LockLayers {
     }
 }
 
-formo_plugin_api::export_plugin!("formo.levels", Place, Read, LockLayers);
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GridArgs {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    origin_mm: [f64; 3],
+    /// Local x and y station coordinates in increasing order.
+    #[schemars(length(min = 2, max = 512))]
+    x_mm: Vec<f64>,
+    #[schemars(length(min = 2, max = 512))]
+    y_mm: Vec<f64>,
+}
+
+struct GridLines;
+
+impl Command for GridLines {
+    type Arguments = GridArgs;
+    const NAME: &'static str = "grid_lines";
+    const DESCRIPTION: &'static str =
+        "Create an editable group of grid lines at increasing X and Y stations (mm). Crossings are not split.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
+
+    fn plan(args: GridArgs) -> Result<Recipe, Failure> {
+        for stations in [&args.x_mm, &args.y_mm] {
+            if !(2..=512).contains(&stations.len())
+                || stations.iter().any(|x| !x.is_finite())
+                || stations.windows(2).any(|v| v[1] <= v[0])
+            {
+                return Err(Failure::new(
+                    "grid",
+                    "Use 2 to 512 increasing stations per axis.",
+                ));
+            }
+        }
+        let xs = &args.x_mm;
+        let ys = &args.y_mm;
+        let (nx, ny) = (xs.len(), ys.len());
+        // The grid has exactly four shared corners. Preserve the order of
+        // the vertical lines, then horizontal lines. Crossings have no node.
+        let mut points = Vec::with_capacity(2 * (nx + ny) - 4);
+        let mut edges = Vec::with_capacity(nx + ny);
+        for &x in xs {
+            let i = points.len();
+            points.extend([[x, ys[0], 0.], [x, ys[ny - 1], 0.]]);
+            edges.push([i, i + 1]);
+        }
+        edges.push([0, 2 * (nx - 1)]);
+        for &y in &ys[1..ny - 1] {
+            let i = points.len();
+            points.extend([[xs[0], y, 0.], [xs[nx - 1], y, 0.]]);
+            edges.push([i, i + 1]);
+        }
+        edges.push([1, 2 * nx - 1]);
+        let target = Target::Ref {
+            alias: "grid".into(),
+        };
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![
+                Step::Linework {
+                    alias: Some("grid".into()),
+                    name: Some(args.name.unwrap_or_else(|| "Grid".into())),
+                    origin: args.origin_mm,
+                    points,
+                    edges: Some(edges),
+                },
+                Step::Measure { target },
+            ],
+        })
+    }
+}
+
+formo_plugin_api::export_plugin!("formo.levels", Place, Read, LockLayers, GridLines);

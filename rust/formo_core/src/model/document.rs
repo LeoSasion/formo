@@ -331,7 +331,7 @@ impl Host for Document {
 
     fn profile(&self, id: &str) -> Result<Option<super::Mesh>> {
         let mesh = self.local_mesh(id)?;
-        Ok(mesh.is_flat().then(|| mesh.clone()))
+        Ok(mesh.is_profile().then(|| mesh.clone()))
     }
 
     fn local_measurement(&self, id: &str) -> Result<Measurement> {

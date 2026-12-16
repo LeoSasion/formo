@@ -218,6 +218,26 @@ impl Mesh {
         })
     }
 
+    pub fn linework(
+        points: Vec<Point>,
+        edges: Option<Vec<[usize; 2]>>,
+        scale: f64,
+    ) -> Result<Self> {
+        let wire = super::linework::build(points, edges, scale)?;
+        Ok(Self {
+            size: [0.; 3],
+            wire_mesh: Some(Arc::new(wire)),
+        })
+    }
+
+    /// Procedural faces have no free edges. A wire-only group owns them all.
+    pub(super) fn loose_edges(&self) -> usize {
+        self.wire_mesh
+            .as_ref()
+            .filter(|mesh| mesh.faces.is_empty())
+            .map_or(0, |mesh| mesh.edges.len())
+    }
+
     pub fn polygon(vertices: Vec<[f64; 2]>, holes: Vec<Vec<[f64; 2]>>, scale: f64) -> Result<Self> {
         let wire = super::profile::build(vertices, holes, scale)?;
         Ok(Self {
@@ -272,8 +292,8 @@ impl Mesh {
         self.wire_mesh.as_ref().and_then(|w| w.cylinder)
     }
 
-    pub(super) fn is_flat(&self) -> bool {
-        self.size[2] == 0.
+    pub(super) fn is_profile(&self) -> bool {
+        self.size[2] == 0. && self.loose_edges() == 0
     }
 
     // A canonical rectangle and a four-point polygon can encode the same
@@ -293,7 +313,7 @@ impl Mesh {
     }
 
     pub fn extrude(&mut self, height: f64) -> Result<()> {
-        if self.size[2] != 0. {
+        if !self.is_profile() {
             return fail(
                 "not_rectangle",
                 "Extrude an independent, flat rectangle or polygon.",

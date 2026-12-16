@@ -279,6 +279,23 @@ pub enum Step {
         origin: [f64; 3],
         size: [f64; 3],
     },
+    /// Loose edges in an isolated group. Supply local XYZ points in request
+    /// units. Without edges the path follows point order and may repeat the
+    /// start once to close. With edges use zero-based pairs for each segment.
+    /// Only shared endpoint indices connect edges. Never creates a face.
+    Linework {
+        #[serde(rename = "as", default)]
+        alias: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        origin: [f64; 3],
+        #[schemars(length(min = 2, max = 8192))]
+        points: Vec<[f64; 3]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(length(min = 1, max = 8192))]
+        edges: Option<Vec<[usize; 2]>>,
+    },
     /// A simple XY outline with optional disjoint holes. Each ring is
     /// implicitly closed. Coordinates are relative to the group's origin.
     Polygon {

@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     planar::{self, XY},
-    weld_cell::cell,
+    weld_cell::welds,
 };
 use std::borrow::Cow;
 
@@ -45,30 +45,6 @@ fn self_contact(ring: &[XY], before: usize) -> bool {
                 continue;
             }
             if planar::segments_meet([ring[i], end(i)], [ring[j], end(j)], EPS) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn welds(points: &[[f64; 3]]) -> bool {
-    let mut grid: Vec<_> = points
-        .iter()
-        .enumerate()
-        .map(|(i, &p)| (cell(&p.map(|v| v as f32), 1e4), i))
-        .collect();
-    grid.sort_unstable_by_key(|(key, _)| key.0);
-    for (index, &(key, i)) in grid.iter().enumerate() {
-        let [x, y, _] = points[i];
-        for &(other, j) in &grid[index + 1..] {
-            // Include a second cell for ties on either rounding boundary.
-            if other.0 - key.0 > 2 {
-                break;
-            }
-            let [u, v, _] = points[j];
-            let (dx, dy) = ((x - u) as f32, (y - v) as f32);
-            if key == other || f64::from(dx * dx + dy * dy) <= 1e-8 {
                 return true;
             }
         }
@@ -176,7 +152,8 @@ pub(super) fn build(
         rings.push((start..points.len()).collect::<Vec<_>>());
     }
 
-    if welds(&points) {
+    let bounds = WireMesh::bounds_of(&points);
+    if welds(&points, bounds) {
         return fail(
             "size",
             "Separate polygon vertices beyond the weld tolerance.",
@@ -199,7 +176,7 @@ pub(super) fn build(
     }
     let outer = rings.remove(0);
     Ok(WireMesh {
-        bounds: WireMesh::bounds_of(&points),
+        bounds,
         points,
         edges: Cow::Owned(edges),
         faces: Cow::Owned(vec![outer]),

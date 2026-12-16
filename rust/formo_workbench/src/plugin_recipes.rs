@@ -208,9 +208,17 @@ mod live_tests {
             "formo.levels.place",
             "formo.levels.read",
             "formo.levels.lock_layers",
+            "formo.levels.grid_lines",
         ] {
             assert!(tools.iter().any(|tool| tool["name"] == name));
         }
+        let grid = call(
+            json!({"plugin":"formo.levels.grid_lines","action":"preview",
+                "arguments":{"x_mm":[0,2000,3000],"y_mm":[0,4000]}}),
+            &revision,
+        );
+        assert_eq!(grid["results"][1]["geometry"]["edges"], 5);
+        assert_eq!(grid["revision"], revision);
         let seed = call(
             json!({"version":1,"action":"apply","unit":"mm","steps":[
                 {"op":"define_layer","name":"楼板"},

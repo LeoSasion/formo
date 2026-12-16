@@ -205,6 +205,33 @@ fn regular_rectangle(block: &Block) -> bool {
             ]
 }
 
+/// FM encodes independent edges with explicit endpoints. Recover shared
+/// vertex identity only for exactly equal positions, then run the normal
+/// weld and edge checks. The full-file proof still checks flags and layers.
+fn linework(block: &Block) -> Result<Mesh> {
+    use super::linework::MAX_ITEMS;
+    if !(1..=MAX_ITEMS).contains(&block.flags.len()) || block.pos.len() != 6 * block.flags.len() {
+        return Err(unsupported());
+    }
+    let mut ids = HashMap::new();
+    let mut points = Vec::new();
+    let mut edges = Vec::with_capacity(block.flags.len());
+    for row in block.pos.as_chunks::<6>().0 {
+        let ends = [[row[0], row[1], row[2]], [row[3], row[4], row[5]]];
+        edges.push(ends.map(|p| {
+            let key = p.map(|v| if v == 0. { 0 } else { v.to_bits() });
+            *ids.entry(key).or_insert_with(|| {
+                points.push(p);
+                points.len() - 1
+            })
+        }));
+        if points.len() > MAX_ITEMS {
+            return Err(unsupported());
+        }
+    }
+    Mesh::linework(points, Some(edges), 1.)
+}
+
 fn primitive(block: &Block, ext: Option<Extension>) -> Result<Mesh> {
     if let Some(Extension { cylinder: c }) = ext {
         // Check counts before allocating a tessellation from untrusted metadata.
@@ -212,6 +239,9 @@ fn primitive(block: &Block, ext: Option<Extension>) -> Result<Mesh> {
             return Err(unsupported());
         }
         return Mesh::cylinder(c.radius, c.height, c.segments);
+    }
+    if block.counts.is_empty() {
+        return linework(block);
     }
     // The existing box template starts at its top. Profile prisms
     // start at their base. A mismatch anywhere else fails the encoding check.

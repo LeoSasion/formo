@@ -46,7 +46,7 @@ impl Surface {
         Self::new(
             mesh.surface(&mut holed),
             Vec3::ZERO,
-            0,
+            mesh.loose_edges(),
             holed,
             mesh.source(),
         )
