@@ -989,10 +989,57 @@ mod tests {
                     .code,
                 "permission"
             );
-            let r = registry.plan(entry, true, place, args.clone()).unwrap();
-            assert_eq!(r.steps.len(), 2);
-            assert!(r.steps[0].writes_resources());
-            assert_eq!(r.steps[0].data_owner(), Some("formo.levels"));
+            // Placing levels now reads the prior record before returning
+            // the combined write. Check the namespace on both exchanges.
+            let run = |registry: &Registry, permitted: bool| {
+                let Plan::Extension(plan) =
+                    registry.prepare(entry, true, place, args.clone()).unwrap()
+                else {
+                    panic!("Expected a document query before placement");
+                };
+                let mut calls = 0;
+                let result = plan.run(None, |req| {
+                    assert!(permitted, "Wrong namespace reached the document");
+                    assert_eq!(req.base.as_deref(), Some("rev"));
+                    calls += 1;
+                    assert_eq!(req.steps[0].data_owner(), Some("formo.levels"));
+                    let mut reply = formo_api::Reply::empty("doc", "rev");
+                    if calls == 1 {
+                        assert_eq!(req.action, Action::Query);
+                        assert!(matches!(
+                            req.steps.as_slice(),
+                            [formo_api::Step::GetDocumentData { .. }]
+                        ));
+                        reply.results.push(formo_api::Outcome::DocumentData {
+                            plugin: "formo.levels".into(),
+                            value: None,
+                            schema: None,
+                        });
+                    } else {
+                        assert_eq!(req.action, Action::Apply);
+                        assert!(req.steps[0].writes_resources());
+                        assert!(matches!(
+                            req.steps.as_slice(),
+                            [
+                                formo_api::Step::SetDocumentData {
+                                    schema: Some(_),
+                                    ..
+                                },
+                                formo_api::Step::PlaceInstances { .. }
+                            ]
+                        ));
+                    }
+                    Ok(reply)
+                });
+                if permitted {
+                    assert!(result.unwrap().plugin.is_some());
+                    assert_eq!(calls, 2);
+                } else {
+                    assert_eq!(result.unwrap_err().code, "permission");
+                    assert_eq!(calls, 0);
+                }
+            };
+            run(&registry, true);
             // Even when the loaded module returns a well-formed recipe, the
             // host must check its target against the currently mounted ID.
             registry.guests[0].manifest.id = "formo.levels.other".into();
@@ -1000,13 +1047,7 @@ mod tests {
                 registry.plan(entry, true, load, input).unwrap_err().code,
                 "permission"
             );
-            assert_eq!(
-                registry
-                    .plan(entry, true, place, args.clone())
-                    .unwrap_err()
-                    .code,
-                "permission"
-            );
+            run(&registry, false);
             assert_eq!(
                 registry.plan(entry, false, read, query).unwrap_err().code,
                 "permission"
