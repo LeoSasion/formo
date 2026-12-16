@@ -1463,6 +1463,36 @@ def test_private_component_preserves_holes_radial_order_loose_edges_and_attribut
     assert wire.material["attr"] == [7] and face.attrs["extra"]["axes"] == [1, 2]
 
 
+def test_private_definition_maps_displaced_vertices_and_shared_paint(document):
+    from PySide6.QtGui import QVector3D
+
+    doc = document
+    assert apply(doc, _shared_columns()["steps"])["ok"]
+    a, b, c = doc.scene.groups
+    original = a.mesh
+    original.clear()
+    p, q, r = (QVector3D(x, 1, 0) for x in range(3))
+    left = original.add_edge(p, q)
+    right = original.add_edge(q, r)
+    left.material = right.material = {"mat": "砖红", "uv": [[1, 2]]}
+    original.place_vertex(left.v0, q)
+    assert original.vertex_at(q) is right.v0
+    assert apply(doc, [_separate(b)])["ok"]
+
+    private = b.mesh
+    first, second = private.edges
+    assert private.vertex_at(q) is second.v0 and first.v1 is second.v0
+    assert first.v0 is not first.v1 and first.v0.position == first.v1.position
+    assert first.material is second.material and first.material is not left.material
+    first.material["uv"][0].append(3)
+    assert second.material["uv"] == [[1, 2, 3]] and left.material["uv"] == [[1, 2]]
+    private.place_vertex(second.v0, p)
+    assert private.vertex_at(q) is first.v0 and not private._displaced
+    assert a.mesh is c.mesh is original and original.vertex_at(q) is right.v0
+    assert next(iter(original._displaced.values())) == [left.v0]
+    assert right.v0.position == q and first.v0.position is not left.v0.position
+
+
 def test_fork_and_replay_restore_the_mesh_on_late_failure(document, monkeypatch):
     doc = document
     assert apply(doc, _shared_columns()["steps"])["ok"]

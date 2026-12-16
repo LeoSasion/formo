@@ -269,6 +269,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mesh_plan::mesh_debris, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::checkpoint_positions, m)?)?;
     m.add_class::<history::PositionSnapshot>()?;
+    m.add_function(wrap_pyfunction!(history::model_fork_mesh, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::triangle_objects, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::first_use_objects, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::igz_tag_indices, m)?)?;

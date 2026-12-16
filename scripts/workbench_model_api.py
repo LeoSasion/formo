@@ -110,37 +110,30 @@ def _private_mesh(mesh):
     from copy import deepcopy
     from core.mesh import DeferredMesh, Edge, Face, Mesh, Vertex
 
+    if type(mesh) is not DeferredMesh:
+        return _native.require().model_fork_mesh(mesh, (Mesh, Vertex, Edge, Face))
+
     result = Mesh()
-    if type(mesh) is DeferredMesh:
-        from formats import igz
-        # Retain the original file loader's choice of topology and keep
-        # mutable attributes, including nested paint, private to each mesh.
-        src = deepcopy(mesh.__dict__["_deferred_source"])
-        original = mesh.__dict__.get("_deferred_build_from_plan")
+    from formats import igz
+    # Retain the original file loader's choice of topology and keep
+    # mutable attributes, including nested paint, private to each mesh.
+    src = deepcopy(mesh.__dict__["_deferred_source"])
+    original = mesh.__dict__.get("_deferred_build_from_plan")
 
-        def build(target):
-            if "sequential" in src:
-                igz._load_mesh_json(target, igz._payload_from_arrays(src))
-            else:
-                igz._build_geometry(target, src["meta"], src["pos"], src["edges"], src["flags"],
-                                    src["curves"], src["layers"], src["rings"], src["sizes"],
-                                    src["counts"], src["face_attr"])
+    def build(target):
+        if "sequential" in src:
+            igz._load_mesh_json(target, igz._payload_from_arrays(src))
+        else:
+            igz._build_geometry(target, src["meta"], src["pos"], src["edges"], src["flags"],
+                                src["curves"], src["layers"], src["rings"], src["sizes"],
+                                src["counts"], src["face_attr"])
 
-        planned = None
-        if isinstance(original, igz._PlannedPlacement):
-            planned = igz._PlannedPlacement(src, build if original.fallback is not None else None)
-        if not DeferredMesh.defer(result, build, len(src["counts"]), src, build_from_plan=planned):
-            raise ValueError("Could not prepare a private mesh.")
-        lazy_mesh.plan_of(result)
-    else:
-        # Seed all graph identities before copying the history snapshot.
-        # This avoids recursively walking vertex/edge cycles and preserves
-        # radial ordering, holes, displaced vertices and independent flags.
-        memo = {id(v): Vertex(v.position) for v in mesh.vertices}
-        memo.update((id(e), Edge(memo[id(e.v0)], memo[id(e.v1)])) for e in mesh.edges)
-        memo.update((id(f), Face([])) for f in mesh.faces)
-        result.restore_state(deepcopy(mesh.capture_state(), memo))
-        result._displaced = deepcopy(mesh._displaced, memo)
+    planned = None
+    if isinstance(original, igz._PlannedPlacement):
+        planned = igz._PlannedPlacement(src, build if original.fallback is not None else None)
+    if not DeferredMesh.defer(result, build, len(src["counts"]), src, build_from_plan=planned):
+        raise ValueError("Could not prepare a private mesh.")
+    lazy_mesh.plan_of(result)
     return result
 
 

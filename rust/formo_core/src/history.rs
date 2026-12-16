@@ -72,6 +72,112 @@ impl PositionSnapshot {
     }
 }
 
+/// Project an existing mutable host graph into one private definition.
+/// Keep the original alive while its identities index the copy memo. No
+/// positions are welded and no incidence is inferred from geometry.
+#[pyfunction]
+pub(crate) fn model_fork_mesh<'py>(
+    py: Python<'py>,
+    source: &Bound<'py, PyAny>,
+    types: (
+        Bound<'py, PyType>,
+        Bound<'py, PyType>,
+        Bound<'py, PyType>,
+        Bound<'py, PyType>,
+    ),
+) -> PyResult<Bound<'py, PyAny>> {
+    use pyo3::types::PySet;
+    let (mesh, vertex, edge, face) = types;
+    let old_vertices = source.getattr("vertices")?.cast_into::<PyList>()?;
+    let old_edges = source.getattr("edges")?.cast_into::<PyList>()?;
+    let old_faces = source.getattr("faces")?.cast_into::<PyList>()?;
+    let memo = PyDict::new(py);
+    let deepcopy = py.import("copy")?.getattr("deepcopy")?;
+    let get = |value: &Bound<'py, PyAny>| {
+        memo.get_item(value.as_ptr() as usize)?
+            .ok_or_else(|| PyValueError::new_err("Topology references a missing mesh record."))
+    };
+    let map = |values: &Bound<'py, PyAny>| {
+        values
+            .cast::<PyList>()?
+            .iter()
+            .map(|v| get(&v))
+            .collect::<PyResult<Vec<_>>>()
+    };
+    let vertices = PyList::empty(py);
+    let edges = PyList::empty(py);
+    let faces = PyList::empty(py);
+    for v in old_vertices.iter() {
+        let new = vertex.call1((v.getattr(pyo3::intern!(py, "position"))?,))?;
+        memo.set_item(v.as_ptr() as usize, &new)?;
+        vertices.append(new)?;
+    }
+    for f in old_faces.iter() {
+        let ring = map(&f.getattr(pyo3::intern!(py, "loop"))?)?;
+        let holes = f
+            .getattr(pyo3::intern!(py, "hole_loops"))?
+            .cast_into::<PyList>()?
+            .iter()
+            .map(|hole| map(&hole))
+            .collect::<PyResult<Vec<_>>>()?;
+        let new = face.call1((ring, holes))?;
+        memo.set_item(f.as_ptr() as usize, &new)?;
+        faces.append(new)?;
+    }
+    for e in old_edges.iter() {
+        let a = get(&e.getattr(pyo3::intern!(py, "v0"))?)?;
+        let b = get(&e.getattr(pyo3::intern!(py, "v1"))?)?;
+        let new = edge.call1((&a, &b))?;
+        for v in [&a, &b] {
+            v.getattr(pyo3::intern!(py, "edges"))?
+                .cast::<PySet>()?
+                .add(&new)?;
+        }
+        let radial = pyo3::intern!(py, "faces");
+        new.setattr(radial, map(&e.getattr(radial)?)?)?;
+        memo.set_item(e.as_ptr() as usize, &new)?;
+        edges.append(new)?;
+    }
+    // Resolve paint only after all identities exist. Attributes can contain
+    // nested values and references shared by several records in one mesh.
+    let attrs = pyo3::intern!(py, "attrs");
+    let interior = pyo3::intern!(py, "interior");
+    for (old, new) in old_faces.iter().zip(faces.iter()) {
+        let data = old.getattr(attrs)?;
+        if !data.cast::<PyDict>()?.is_empty() {
+            new.setattr(attrs, deepcopy.call1((data, &memo))?)?;
+        }
+        new.setattr(interior, old.getattr(interior)?)?;
+    }
+    let flags = [
+        pyo3::intern!(py, "soft"),
+        pyo3::intern!(py, "curve"),
+        pyo3::intern!(py, "layer"),
+        pyo3::intern!(py, "hidden"),
+    ];
+    let material = pyo3::intern!(py, "material");
+    for (old, new) in old_edges.iter().zip(edges.iter()) {
+        for name in flags {
+            new.setattr(name, old.getattr(name)?)?;
+        }
+        let paint = old.getattr(material)?;
+        if !paint.is_none() {
+            new.setattr(material, deepcopy.call1((paint, &memo))?)?;
+        }
+    }
+    let registry = PyDict::new(py);
+    for (key, v) in source.getattr("_registry")?.cast::<PyDict>()?.iter() {
+        registry.set_item(key, get(&v)?)?;
+    }
+    let result = mesh.call0()?;
+    result.call_method1("_replace_geometry", (vertices, edges, faces, registry))?;
+    let displaced = source.getattr("_displaced")?;
+    if !displaced.cast::<PyDict>()?.is_empty() {
+        result.setattr("_displaced", deepcopy.call1((displaced, memo))?)?;
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
