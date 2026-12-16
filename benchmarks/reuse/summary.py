@@ -400,6 +400,18 @@ def lift(folder, dest):
     print("Existing profile edits, rollback and both plugin transports verified")
 
 
+def latest_decision(before, candidate, accepted):
+    """Apply AGENTS.md to one primary whole observation pair, before rounding."""
+    if before <= 0 or candidate <= 0:
+        raise ValueError("Repeat the invalid series before counting a round.")
+    if not accepted:
+        return "rejected_stop", 0.
+    if candidate > before:
+        raise ValueError("A slower primary observation cannot replace the baseline.")
+    saved = 100 * (before - candidate)
+    return ("accepted_stop" if saved < 15 * before else "accepted"), saved / before
+
+
 def optimization(folder, dest):
     """Verify the raw evidence and compute a matched comparison for each round."""
     rows = []
@@ -442,12 +454,15 @@ def optimization(folder, dest):
             ns0, _, valid0 = fastest(baseline)
             ns1, _, valid1 = fastest(candidate)
             assert valid0 == valid1 == 9, (key, valid0, valid1)
+            accepted_savings = "-"
+            if key == primary and decision != "pilot_not_deployed":
+                verdict, savings = latest_decision(ns0, ns1, decision.startswith("accepted"))
+                assert verdict == decision, (key, candidate["version"], verdict, decision)
+                accepted_savings = f"{savings:.3f}"
             rows.append([baseline["version"], candidate["version"], key, int(key == primary),
                          ns0, ns1, f"{100*(ns0-ns1)/ns0:.3f}",
                          baseline["after"]["peak_rss"], candidate["after"]["peak_rss"],
-                         decision,
-                         (f"{100*(ns0-ns1)/ns0:.3f}" if decision.startswith("accepted") else
-                          "0.000" if decision == "rejected_stop" else "-") if key == primary else "-"])
+                         decision, accepted_savings])
             if key == primary:
                 print(key, *rows[-1][:2], ns0, ns1, rows[-1][6])
 
