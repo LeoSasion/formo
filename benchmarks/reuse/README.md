@@ -298,3 +298,17 @@ python -B benchmarks/reuse/summary.py $out --only index optimization profiles
 ```
 
 `$cli25` 指向未筛选版本。每个进程在启动下一个之前退出。2,048 个固定种子的预览保留名称、ID 关系、边界、面数和拒绝信息。主指标 `slab512.apply` 含原生校验、Python 边界、工作台建模和历史提交。每次都检查撤销、重做、面环、孔和径向关联。`draw` 含生成图形快照，`editable` 含取得可编辑面，两种均单独从全新文档完整计时。原生拉伸和 FORMO 命令使用相同的毫米输入转换为模型精度。两端面表达不同，耗时单列。
+
+## 跨批次拉伸已有轮廓
+
+使用当前的 `lift.py`、`lift_cost.py`、`live_cases.py` 及其脚本依赖。沿用上述 release 环境，匹配 `FORMO_CLI`、`FORMO_WALL_WASM` 与工作台扩展。初版 `77a785c9` 写 `eager.jsonl` 和 `agents.jsonl`。采用版 `a0f6d2db` 如下。在隔离副本上对采用版应用[候选差异](../results/reuse/lift-1/borrow.patch)并重建，使用 `borrow`、`agents-borrow`，去掉倒序开关。三版均各跑一次，每组九次。示例中的汇总命令在备齐三版后执行。
+
+```powershell
+$env:FORMO_AUDIT_RUNS = "9"
+New-Item -ItemType Directory -Force -Path "$out/lift-1" | Out-Null
+python -B benchmarks/reuse/lift_cost.py plans --reverse > "$out/lift-1/plans.jsonl"
+python -B benchmarks/reuse/lift.py > "$out/lift-1/agents-plans.jsonl"
+python -B benchmarks/reuse/summary.py $out --only index optimization lift
+```
+
+初版和第三版为正序。主指标 `many.apply` 计入已有文档中的 32 组原始轮廓校验、拉伸、查询和历史提交。首次编辑与图形快照各自从独立的同内容文档开始。核验旧网格还原和重做后的共享关系在计时外。五入口和两条插件链路另用持久会话，所有计时都保留采样所在进程的峰值信息。

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "unit": "mm",
+  "action": "apply",
+  "steps": [
+    {"op": "find_objects", "filter": {"name": "中庭楼板", "layer": "二层"}, "as": "floor"},
+    {"op": "inspect", "target": {"ref": "floor"}},
+    {"op": "extrude", "target": {"ref": "floor"}, "height": 250},
+    {"op": "measure", "target": {"ref": "floor"}},
+    {"op": "inspect", "target": {"ref": "floor"}},
+    {"op": "select_faces", "target": {"ref": "floor"}, "by": "top"}
+  ]
+}

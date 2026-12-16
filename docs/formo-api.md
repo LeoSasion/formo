@@ -49,6 +49,19 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- --licen
 - 每个环至少三个有效角点，顶点须满足模型的 0.1 mm 焊接精度。自交、折返、相切、孔越界、重叠或嵌套都使整批失败。无法完整保留边界时返回错误。外环、孔和侧壁直接写入模型，剖分对角线只供几何检查使用。
 - `origin` 默认为 [0,0,0]。未拉伸的轮廓是合法开放面。拉伸后可以创建共享组件、单独改色、设图层、转动和导出平面 STEP。此操作创建新几何，已有实体开洞继续使用工作台的编辑工具。
 
+### 接着编辑已有轮廓
+
+[建轮廓](../examples/model/slab-profile.json)和[继续拉伸](../examples/model/raise-slab.json)使用独立进程。第一次把带天井的开放面保存为 `profile.fm`。第二次在新会话中按名称和图层查找唯一对象，沿 +Z 拉伸 250 mm。对象仍在二层，保留浅灰组材质，顶面净面积 44 m²，体积 11 m³。
+
+```sh
+formo run examples/model/slab-profile.json --output profile.fm
+formo run examples/model/raise-slab.json --open profile.fm --output slab.fm
+```
+
+- 可以直接指定 `{"id":"已有对象 ID"}`，也可像示例那样用一次唯一匹配绑定 `ref`。跨会话复用 ID 时先查新版本，旧批次的临时别名已失效。
+- 当前接受未共享的顶层组，使用受支持的摆放矩阵，局部 Z 为零，面朝上。组内只有一个普通面和完整的外环与孔边，最多 512 个角点、32 个孔。工作台也检查隐藏和嵌套摆放、保留定义、额外孤边、独立面边属性、曲线、软件管理的构件及扩展信息。相关数据无法保持时整批拒绝。请先拉伸，再转成组件。
+- 已有组的事件把原 ID 写入 `updated`。同批读取可看到拉伸前后的区别。失败恢复原引用，撤销和重做各一步。原生文件另存新路径。批量操作可使用[插件命令](formo-plugin-api.md#一次拉伸多个轮廓)。
+
 ## 多步会话和授权
 
 | 入口 | 会话与授权 |
@@ -89,9 +102,9 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- --licen
 | 步骤 | 输入和结果 |
 |---|---|
 | `rectangle`、`box` | 以 `origin` 为最小角点，按 `size` 新建独立 XY 面或正向实体。原点默认 [0,0,0] |
-| `cylinder` | [圆柱示例](../examples/model/cylinder.json)以底圆心为原点，沿 +Z，半径 `radius`、高度 `height`、分段 `segments`。上下圈保留曲线，侧壁接缝平滑。每个圆柱 3 至 2048 段，圆柱分段数与多边形输入角点数合计每批不超过 8192 |
+| `cylinder` | [圆柱示例](../examples/model/cylinder.json)以底圆心为原点，沿 +Z，半径 `radius`、高度 `height`、分段 `segments`。上下圈保留曲线，侧壁接缝平滑。每个圆柱 3 至 2048 段，圆柱分段数、多边形输入角点数与跨批拉伸的已有轮廓角点数合计每批不超过 8192 |
 | `polygon` | 以 `origin` 为局部原点，使用 XY 外环 `vertices` 和可选的 `holes` 新建一个[带孔轮廓](#带孔轮廓)或普通多边形面。允许凹多边形，单个轮廓最多 512 个输入角点和 32 个孔 |
-| `extrude` | 拉伸本批新建的矩形或多边形，沿 +Z，保留原对象 ID 和每一条孔边。任意面推拉继续由现有工作台命令负责 |
+| `extrude` | 沿 +Z 拉伸本批新建的矩形或多边形，也支持[已有的独立轮廓](#接着编辑已有轮廓)。保留原对象 ID 和每一条孔边。任意面推拉继续由现有工作台命令负责 |
 | `make_component` | 将本批早前新建的独立几何设为组件，保留 ID、材质和位置。拉伸须在这一步前完成 |
 | `instance` | 引用已有的可编辑组件 `target`，按绝对 `origin` 新建共享相同几何的实例。可给 `name` 和批内别名 `as`。继承所选摆放的朝向，外层材质初始为空，使用当前活动层 |
 | `make_unique` | 将可编辑的共享摆放 `target` 转为一个独立组件定义。保留对象 ID、名字、图层、外层材质与摆放。不会把组件拆成普通组 |

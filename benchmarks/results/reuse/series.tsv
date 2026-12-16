@@ -578,6 +578,150 @@ layers-1/agents		bound.edit	1	9	6	1201000	103505920	103510016	-
 layers-1/agents		bound.abort	1	9	9	973900	103505920	103510016	-
 layers-1/agents		bound.wall	1	9	8	1136400	103505920	103510016	-
 layers-1/agents		bound.guest	1	9	3	1930600	103505920	103510016	-
+lift-1/agents-borrow		stdio.slab	1	9	4	195800	99721216	99725312	-
+lift-1/agents-borrow		stdio.grid	1	9	4	341200	99721216	99725312	-
+lift-1/agents-borrow		stdio.dense	1	9	7	925300	99762176	99766272	-
+lift-1/agents-borrow		stdio.many	1	9	6	1106600	100106240	100110336	-
+lift-1/agents-borrow		stdio.abort	1	9	6	661600	100106240	100110336	-
+lift-1/agents-borrow		mcp.slab	1	9	9	235800	100106240	100200448	-
+lift-1/agents-borrow		mcp.plugin-slab	1	9	5	829800	100106240	100200448	-
+lift-1/agents-borrow		mcp.grid	1	9	8	377200	100106240	100200448	-
+lift-1/agents-borrow		mcp.plugin-grid	1	9	6	1024300	100106240	100200448	-
+lift-1/agents-borrow		mcp.dense	1	9	6	1008700	100106240	100200448	-
+lift-1/agents-borrow		mcp.plugin-dense	1	9	8	1632600	100106240	100200448	-
+lift-1/agents-borrow		mcp.many	1	9	2	1271700	100306944	100311040	-
+lift-1/agents-borrow		mcp.plugin-many	1	9	6	1911000	100306944	100311040	-
+lift-1/agents-borrow		mcp.abort	1	9	8	740500	100306944	100311040	-
+lift-1/agents-borrow		live.slab	1	9	7	477100	101502976	101507072	-
+lift-1/agents-borrow		live.grid	1	9	1	727100	102133760	102137856	-
+lift-1/agents-borrow		live.dense	1	9	5	1205200	102944768	102948864	-
+lift-1/agents-borrow		live.many	1	9	1	2121400	103997440	104001536	-
+lift-1/agents-borrow		live.abort	1	9	7	1245200	104001536	104005632	-
+lift-1/agents-borrow		http.slab	1	9	2	1507700	106242048	106246144	-
+lift-1/agents-borrow		http.grid	1	9	5	16658100	106242048	106246144	-
+lift-1/agents-borrow		http.dense	1	9	7	16633600	106246144	106250240	-
+lift-1/agents-borrow		http.many	1	9	3	3484400	106381312	106385408	-
+lift-1/agents-borrow		http.abort	1	9	4	2080300	106381312	106385408	-
+lift-1/agents-borrow		bound.slab	1	9	1	1444600	106496000	106500096	-
+lift-1/agents-borrow		bound.plugin-slab	1	9	3	2070600	106496000	106500096	-
+lift-1/agents-borrow		bound.grid	1	9	4	1646000	106496000	106500096	-
+lift-1/agents-borrow		bound.plugin-grid	1	9	7	2269700	106496000	106500096	-
+lift-1/agents-borrow		bound.dense	1	9	8	2185400	106512384	106516480	-
+lift-1/agents-borrow		bound.plugin-dense	1	9	5	2830100	106512384	106516480	-
+lift-1/agents-borrow		bound.many	1	9	4	4379900	106688512	106692608	-
+lift-1/agents-borrow		bound.plugin-many	1	9	7	4726500	106692608	106696704	-
+lift-1/agents-borrow		bound.abort	1	9	9	2457700	106692608	106696704	-
+lift-1/agents-plans		stdio.slab	1	9	8	221900	99737600	99741696	-
+lift-1/agents-plans		stdio.grid	1	9	5	342600	99741696	99745792	-
+lift-1/agents-plans		stdio.dense	1	9	7	979900	99778560	99782656	-
+lift-1/agents-plans		stdio.many	1	9	8	949300	100134912	100139008	-
+lift-1/agents-plans		stdio.abort	1	9	9	605900	100134912	100139008	-
+lift-1/agents-plans		mcp.slab	1	9	3	236700	100139008	100229120	-
+lift-1/agents-plans		mcp.plugin-slab	1	9	3	856200	100139008	100229120	-
+lift-1/agents-plans		mcp.grid	1	9	4	447400	100139008	100229120	-
+lift-1/agents-plans		mcp.plugin-grid	1	9	6	1001900	100139008	100229120	-
+lift-1/agents-plans		mcp.dense	1	9	6	1026300	100159488	100229120	-
+lift-1/agents-plans		mcp.plugin-dense	1	9	6	1505100	100159488	100229120	-
+lift-1/agents-plans		mcp.many	1	9	8	1199100	100343808	100347904	-
+lift-1/agents-plans		mcp.plugin-many	1	9	6	1861700	100347904	100352000	-
+lift-1/agents-plans		mcp.abort	1	9	1	830900	100347904	100352000	-
+lift-1/agents-plans		live.slab	1	9	2	505900	101527552	101531648	-
+lift-1/agents-plans		live.grid	1	9	1	712600	102293504	102297600	-
+lift-1/agents-plans		live.dense	1	9	1	1303300	103190528	103194624	-
+lift-1/agents-plans		live.many	1	9	6	2077900	104058880	104062976	-
+lift-1/agents-plans		live.abort	1	9	8	1238500	104325120	104329216	-
+lift-1/agents-plans		http.slab	1	9	7	16744300	106295296	106356736	-
+lift-1/agents-plans		http.grid	1	9	2	16661200	106295296	106356736	-
+lift-1/agents-plans		http.dense	1	9	1	14396400	106295296	106356736	-
+lift-1/agents-plans		http.many	1	9	7	15559400	106434560	106438656	-
+lift-1/agents-plans		http.abort	1	9	3	15110600	106434560	106438656	-
+lift-1/agents-plans		bound.slab	1	9	5	1492100	106569728	106573824	-
+lift-1/agents-plans		bound.plugin-slab	1	9	3	2042600	106569728	106573824	-
+lift-1/agents-plans		bound.grid	1	9	2	1699000	106569728	106573824	-
+lift-1/agents-plans		bound.plugin-grid	1	9	9	2249100	106569728	106573824	-
+lift-1/agents-plans		bound.dense	1	9	7	2173100	106582016	106586112	-
+lift-1/agents-plans		bound.plugin-dense	1	9	5	2835000	106582016	106586112	-
+lift-1/agents-plans		bound.many	1	9	7	4378800	106590208	106594304	-
+lift-1/agents-plans		bound.plugin-many	1	9	2	5047200	106590208	106594304	-
+lift-1/agents-plans		bound.abort	1	9	7	2526600	106590208	106594304	-
+lift-1/agents		stdio.slab	1	9	9	204200	99454976	99459072	-
+lift-1/agents		stdio.grid	1	9	8	343800	99454976	99459072	-
+lift-1/agents		stdio.dense	1	9	5	939700	99479552	99483648	-
+lift-1/agents		stdio.many	1	9	4	1056400	99840000	99844096	-
+lift-1/agents		stdio.abort	1	9	3	620200	99840000	99844096	-
+lift-1/agents		mcp.slab	1	9	9	266400	99840000	99934208	-
+lift-1/agents		mcp.plugin-slab	1	9	3	898700	99840000	99934208	-
+lift-1/agents		mcp.grid	1	9	9	424300	99840000	99934208	-
+lift-1/agents		mcp.plugin-grid	1	9	6	1088800	99840000	99934208	-
+lift-1/agents		mcp.dense	1	9	4	1054400	99852288	99934208	-
+lift-1/agents		mcp.plugin-dense	1	9	8	1705700	99852288	99934208	-
+lift-1/agents		mcp.many	1	9	1	1404000	100175872	100179968	-
+lift-1/agents		mcp.plugin-many	1	9	2	1972800	100212736	100216832	-
+lift-1/agents		mcp.abort	1	9	4	770400	100212736	100216832	-
+lift-1/agents		live.slab	1	9	4	468600	101429248	101433344	-
+lift-1/agents		live.grid	1	9	4	735200	102023168	102027264	-
+lift-1/agents		live.dense	1	9	4	1261700	102727680	102731776	-
+lift-1/agents		live.many	1	9	4	11368800	105803776	105807872	-
+lift-1/agents		live.abort	1	9	2	1187200	105844736	105848832	-
+lift-1/agents		http.slab	1	9	8	14855500	108097536	108101632	-
+lift-1/agents		http.grid	1	9	1	1678100	108097536	108101632	-
+lift-1/agents		http.dense	1	9	2	15735900	108097536	108101632	-
+lift-1/agents		http.many	1	9	7	20283100	108097536	108101632	-
+lift-1/agents		http.abort	1	9	2	14311000	108097536	108101632	-
+lift-1/agents		bound.slab	1	9	9	1566400	108183552	108212224	-
+lift-1/agents		bound.plugin-slab	1	9	8	2177900	108183552	108212224	-
+lift-1/agents		bound.grid	1	9	8	1741000	108183552	108212224	-
+lift-1/agents		bound.plugin-grid	1	9	4	2348800	108183552	108212224	-
+lift-1/agents		bound.dense	1	9	5	2321300	108204032	108212224	-
+lift-1/agents		bound.plugin-dense	1	9	8	2973800	108204032	108212224	-
+lift-1/agents		bound.many	1	9	6	9416800	108326912	108331008	-
+lift-1/agents		bound.plugin-many	1	9	9	10843100	108326912	108331008	-
+lift-1/agents		bound.abort	1	9	6	2506700	108326912	108331008	-
+lift-1/borrow	borrow	many.apply	1	9	7	1931600	103247872	103251968	-
+lift-1/borrow	borrow	many.editable	1	9	4	4343900	103288832	103292928	-
+lift-1/borrow	borrow	many.draw	1	9	7	19402600	108814336	108818432	-
+lift-1/borrow	borrow	one.apply	1	9	2	325700	108814336	108818432	-
+lift-1/borrow	borrow	one.editable	1	9	1	317200	108654592	108818432	-
+lift-1/borrow	borrow	one.draw	1	9	6	1249700	108654592	108818432	-
+lift-1/borrow	borrow	grid.apply	1	9	1	497600	107479040	108818432	-
+lift-1/borrow	borrow	grid.editable	1	9	1	4674300	107511808	108818432	-
+lift-1/borrow	borrow	grid.draw	1	9	1	8666400	107917312	108818432	-
+lift-1/borrow	borrow	dense.apply	1	9	5	959100	108036096	108818432	-
+lift-1/borrow	borrow	dense.editable	1	9	5	6406800	108052480	108818432	-
+lift-1/borrow	borrow	dense.draw	1	9	6	21401800	112766976	112947200	-
+lift-1/borrow	borrow	small.apply	1	9	8	5440900	109924352	112947200	-
+lift-1/borrow	borrow	small.editable	1	9	2	5671300	106778624	112947200	-
+lift-1/borrow	borrow	small.draw	1	9	4	9956500	107450368	112947200	-
+lift-1/eager	eager	many.apply	1	9	4	6743800	102993920	102998016	-
+lift-1/eager	eager	many.editable	1	9	1	6755100	103010304	103014400	-
+lift-1/eager	eager	many.draw	1	9	5	22221500	108867584	108961792	-
+lift-1/eager	eager	one.apply	1	9	8	327300	107819008	108961792	-
+lift-1/eager	eager	one.editable	1	9	5	331900	107622400	108961792	-
+lift-1/eager	eager	one.draw	1	9	9	1286300	107622400	108961792	-
+lift-1/eager	eager	grid.apply	1	9	1	561700	106561536	108961792	-
+lift-1/eager	eager	grid.editable	1	9	7	5568700	106594304	108961792	-
+lift-1/eager	eager	grid.draw	1	9	2	9519800	106930176	108961792	-
+lift-1/eager	eager	dense.apply	1	9	9	1096000	105926656	108961792	-
+lift-1/eager	eager	dense.editable	1	9	7	7283900	106307584	108961792	-
+lift-1/eager	eager	dense.draw	1	9	5	22065700	112996352	113045504	-
+lift-1/eager	eager	small.apply	1	9	8	6174200	108855296	113045504	-
+lift-1/eager	eager	small.editable	1	9	7	6249200	106762240	113045504	-
+lift-1/eager	eager	small.draw	1	9	2	10388700	107122688	113045504	-
+lift-1/plans	plans	small.apply	1	9	7	6160900	102535168	102539264	-
+lift-1/plans	plans	small.editable	1	9	7	6308600	102559744	102563840	-
+lift-1/plans	plans	small.draw	1	9	9	10461400	104058880	104062976	-
+lift-1/plans	plans	dense.apply	1	9	6	1048800	106450944	106455040	-
+lift-1/plans	plans	dense.editable	1	9	8	6790600	106827776	106831872	-
+lift-1/plans	plans	dense.draw	1	9	6	21362000	112123904	112291840	-
+lift-1/plans	plans	grid.apply	1	9	7	544000	109080576	112291840	-
+lift-1/plans	plans	grid.editable	1	9	6	5305900	105938944	112291840	-
+lift-1/plans	plans	grid.draw	1	9	1	9206900	106254336	112291840	-
+lift-1/plans	plans	one.apply	1	9	1	335500	106254336	112291840	-
+lift-1/plans	plans	one.editable	1	9	3	330300	106254336	112291840	-
+lift-1/plans	plans	one.draw	1	9	9	1237500	106254336	112291840	-
+lift-1/plans	plans	many.apply	1	9	5	1925800	106299392	112291840	-
+lift-1/plans	plans	many.editable	1	9	5	3825800	106299392	112291840	-
+lift-1/plans	plans	many.draw	1	9	3	19754500	109445120	112291840	-
 live0	live0	cylinder768.apply	1	9	9	13309600	109731840	109740032	-
 live0	live0	cylinder768.draw	1	9	9	34973600	116301824	119009280	-
 live0	live0	cylinder768.editable	1	9	8	13182200	112275456	119009280	-

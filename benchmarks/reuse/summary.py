@@ -373,6 +373,33 @@ def profiles(folder, dest):
     print("Profiles, checked diagnostics and both inspection guests verified")
 
 
+def lift(folder, dest):
+    path = folder / "lift-1"
+    entries = ("stdio", "mcp", "live", "http", "bound")
+    cases = {"slab": 1, "grid": 1, "dense": 1, "many": 32, "abort": 0}
+    first, table = None, []
+    for file in ("agents", "agents-plans", "agents-borrow"):
+        agents = read(path / (file + ".jsonl"))
+        assert len(agents) == 33
+        values = {key: row["values"] for key, row in agents.items()}
+        if first is None:
+            first = values
+        assert first == values
+        for key, row in agents.items():
+            ns, trial, stable = fastest(row)
+            entry, case = key.split(".")
+            direct = case.removeprefix("plugin-")
+            assert entry in entries and direct in cases
+            if direct != case:
+                assert entry in ("mcp", "bound") and direct != "abort"
+            value = values[key]
+            assert stable == 9 and len(value["digest"]) == 64
+            assert value["edits"] == cases[direct] and value == values[f"stdio.{direct}"]
+            table.append([file, key, ns, trial, row["after"]["peak_rss"], value["digest"]])
+    tsv(dest / "lift.tsv", "version entry.case ns trial peak_rss_B digest", table)
+    print("Existing profile edits, rollback and both plugin transports verified")
+
+
 def optimization(folder, dest):
     """Verify the raw evidence and compute a matched comparison for each round."""
     rows = []
@@ -403,6 +430,8 @@ def optimization(folder, dest):
             "api25": "accepted",
             "api27": "accepted",
             "api28": "accepted_stop",
+            "plans": "accepted",
+            "borrow": "rejected_stop",
         }
         decision = decisions[b[primary]["version"]]
         assert a.keys() == b.keys() and primary in a
@@ -543,6 +572,11 @@ def optimization(folder, dest):
         compare(matched("current"), matched("indexed"), "slab512.apply")
         compare(matched("indexed"), matched("sweep"), "slab512.apply")
         compare(matched("sweep"), matched("bounds"), "slab512.apply")
+    if (path := folder / "lift-1").exists():
+        eager, plans, borrow = (read(path / f"{v}.jsonl") for v in ("eager", "plans", "borrow"))
+        assert len(eager) == len(plans) == len(borrow) == 15
+        compare(eager, plans, "many.apply")
+        compare(plans, borrow, "many.apply")
     assert rows, "Missing optimization data"
     tsv(dest / "optimization.tsv", "baseline candidate case primary before_ns after_ns "
         "observed_delta_pct baseline_peak_rss_B candidate_peak_rss_B decision accepted_primary_savings_pct", rows)
@@ -552,12 +586,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

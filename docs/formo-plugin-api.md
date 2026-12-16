@@ -46,6 +46,21 @@ $body | ConvertTo-Json -Depth 6 -Compress |
 
 第一个示例最后一条命令以已有快照启动持续的 MCP 服务。通过 `tools/list` 查看该入口已登记的工具。调用 `formo_model` 查询版本，再以 `base`、`action`、`arguments` 调用 `formo.example.wall`。默认 MCP 只读，允许验证和预览。只有明确要写入时才启用建模。若连接工作台，将 `--open wall-plugin.fm` 改为 `--workbench` 并从已授权的本机桥取得会话配置。绑定工作台的 CLI 和 MCP 仍按各自入口校验权限。桌面界面内直接安装和打开插件面板尚未交付。
 
+### 一次拉伸多个轮廓
+
+`formo.example.extrude_profiles` 需要 `model_read` 与 `model_write`，输入 1 至 64 个互不相同的稳定 ID 和统一的毫米高度。插件为每个目标依次提交 `extrude`、`measure` 和 `inspect`。宿主统一校验[轮廓、分段预算和事务](formo-api.md#接着编辑已有轮廓)，任何一步失败都不写入。示例沿用前面的 `$cli`、`$guest` 与全新的输出路径。
+
+```powershell
+$profile = & $cli run examples/model/slab-profile.json --output base.fm | ConvertFrom-Json
+$body = @{ action = "apply"; arguments = @{
+    ids = @($profile.events[0].changes.created[0]); height_mm = 250
+} }
+$body | ConvertTo-Json -Depth 6 -Compress |
+    & $cli run --open base.fm --plugin $guest --command formo.example.extrude_profiles --output raised.fm
+```
+
+MCP 使用当前会话的 `base`。桌面使用相同的命令名和参数并携带当前显示版本。只读入口可验证或预览，提交仍需宿主明确授权。
+
 ## 多插件会话
 
 CLI、MCP 和桌面端复用 [formo_plugin_host](../rust/formo_plugin_host/src/lib.rs)。每个模块返回一份清单与命令配方，无法持有活动文档。编辑、检查和撤销重做都由原来的文档执行器处理。下例从已有的 `wall-plugin.fm` 读取墙体 ID，并在同一进程注册建模与检查两个插件。

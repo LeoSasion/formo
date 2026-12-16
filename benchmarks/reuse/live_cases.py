@@ -64,12 +64,12 @@ def hash_json(value):
     return sha256(json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()).hexdigest()
 
 
-def proof(doc, reply, wire):
+def proof(doc, reply, wire, *, previous=None):
     from formats.igz import _mesh_json
     from core.orient import is_closed
     result = {}
     ids = [g.uid for g in doc.scene.groups]
-    assert ids == reply["events"][0]["changes"]["created"]
+    assert ids == reply["events"][0]["changes"]["created" if previous is None else "updated"]
     if wire:
         drawing = json.loads(wire)["mesh"]
         for name in ("triangles", "edges"):
@@ -99,8 +99,14 @@ def proof(doc, reply, wire):
             graphs[-1].append([[[vertices[v] for v in ring] for ring in f.hole_loops] for f in faces])
     result.update(graph=hash_json(graphs), curves=len(curves), groups=len(graphs))
     old = list(doc.scene.groups)
-    assert doc.history.undo() and not doc.scene.groups and not doc.scene.materials
+    current = [g.mesh for g in old]
+    assert doc.history.undo()
+    if previous is None:
+        assert not doc.scene.groups and not doc.scene.materials
+    else:
+        assert [g.mesh for g in doc.scene.groups] == previous
     assert doc.history.redo() and doc.scene.groups == old
+    assert [g.mesh for g in doc.scene.groups] == current
     assert [g.uid for g in doc.scene.groups] == ids
     return result
 
