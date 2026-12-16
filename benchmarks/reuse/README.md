@@ -446,3 +446,21 @@ python -B benchmarks/reuse/summary.py $out --only index menus optimization
 ```
 
 首版接入后 1,000 件改层比旧菜单慢。主指标为 `array.layer` 和 `array.many`，分开判定。只比较同样能续读四次事件的版本。单件改名仅作观察，不再单独调速。
+
+## 插件文档记录
+
+[执行脚本](document_data.py)使用同一个共享楼板及一份已有记录，每次同时写入 128 层的楼层表和摆放，另测只读、较大记录写后立即读、写后找不到组件。两种 MCP 再分别用真实楼层插件执行摆放、读取和失败。计时从准备好版本号起，到调用返回完整结果为止。核对所有摆放、读取结果、撤销重做和恢复旧表的步骤放在计时外。重复运行的稳定 ID 按创建顺序映射，核对各入口的摘要。脚本试跑保存在[排除目录](../results/reuse/document-data-1/excluded/preflight.jsonl)。
+
+沿用[多插件配置](#多插件会话)，在 `5c6f695d`、`a95fa1e7`、`838d857e` 分别选用 `json`、`owned`、`snapshot`。用同版的 release 扩展、适配器、CLI 和插件及当前测量脚本。在构建结束后逐个入口运行。主指标为工作台会话 `live.large`，覆盖一个 60,627 字节的记录从修改到读回的整次成本。
+
+```powershell
+cargo build --release --locked --manifest-path rust/Cargo.toml --target wasm32-unknown-unknown -p formo_levels
+$env:FORMO_LEVELS_WASM = (Resolve-Path 'rust/target/wasm32-unknown-unknown/release/formo_levels.wasm').Path
+$env:FORMO_AUDIT_RUNS = '9'
+$env:RAYON_NUM_THREADS = '1'
+New-Item -ItemType Directory -Force -Path "$out/document-data-1" | Out-Null
+$label = 'snapshot'
+python -B benchmarks/reuse/document_data.py > "$out/document-data-1/$label.jsonl"
+# 在备齐三个版本后核对
+python -B benchmarks/reuse/summary.py $out --only index records optimization
+```

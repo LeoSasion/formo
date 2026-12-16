@@ -9,7 +9,7 @@
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo build --locked --manifest-path rust/Cargo.toml --release -p formo
-cargo build --locked --manifest-path rust/Cargo.toml --release -p formo_wall -p formo_inspector --target wasm32-unknown-unknown
+cargo build --locked --manifest-path rust/Cargo.toml --release -p formo_wall -p formo_inspector -p formo_levels --target wasm32-unknown-unknown
 ```
 
 以下示例假定使用 Cargo 默认的 `rust/target` 目录。自定义构建目录时相应调整路径。Windows 下可在 PowerShell 执行。
@@ -102,6 +102,37 @@ $body | ConvertTo-Json -Depth 6 -Compress |
 
 MCP 使用当前会话的 `base`。桌面使用相同的命令名和参数并携带当前显示版本。只读入口可验证或预览，提交仍需宿主明确授权。
 
+### 保存楼层表和楼板
+
+[楼层插件](../rust/plugins/levels/src/lib.rs)的 `formo.levels.place` 在一个事务里按绝对标高摆放同一个组件，并保存本次楼层表。需要 1 至 128 个按标高严格递增的楼层。`anchor_mm` 省略时为 [0, 0]。重复执行会新增摆放并替换上一次楼层表。以下 PowerShell 示例使用仓库根目录和前面的 `$cli`，请使用空闲的输出文件名。
+
+```powershell
+$levels = 'rust/target/wasm32-unknown-unknown/release/formo_levels.wasm'
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+$seed = & $cli run examples/model/level-source.json --output level-source.fm | ConvertFrom-Json
+if (!$seed.ok) { throw '无法新建楼板' }
+$plan = @{
+    action = 'preview'
+    arguments = @{
+        source_id = $seed.events[0].changes.created[0]
+        anchor_mm = @(1000, 2000)
+        levels = @(
+            @{ name = '二层'; elevation_mm = 3000 }
+            @{ name = '三层'; elevation_mm = 6100 }
+        )
+    }
+}
+$flags = @('run', '--open', 'level-source.fm', '--plugin', $levels, '--command', 'formo.levels.place')
+$preview = $plan | ConvertTo-Json -Depth 8 -Compress | & $cli @flags | ConvertFrom-Json
+if (!$preview.ok) { throw '楼层预览失败' }
+$plan.action = 'apply'
+$plan | ConvertTo-Json -Depth 8 -Compress | & $cli @flags --output levels.fm
+'{"action":"query","arguments":{}}' |
+    & $cli run --open levels.fm --plugin $levels --command formo.levels.read
+```
+
+预览不落盘。提交事件包含两个新 ID 和一个 `document_data` 名称。只读命令 `formo.levels.read` 将表返回给调用者，源楼板和两层摆放共享同一份网格。没有记录时返回空值。多插件加载时再增加一个 `--plugin $levels`。
+
 ## 多插件会话
 
 CLI、MCP 和桌面端复用 [formo_plugin_host](../rust/formo_plugin_host/src/lib.rs)。每个模块返回一份清单与命令配方，无法持有活动文档。编辑、检查和撤销重做都由原来的文档执行器处理。下例从已有的 `wall-plugin.fm` 读取墙体 ID，并在同一进程注册建模与检查两个插件。
@@ -156,6 +187,7 @@ $env:FORMO_WASM_PLUGINS = @((Resolve-Path $guest).Path, (Resolve-Path $check).Pa
 - 通过 `formo.inspect.changes` 可以接收工作台用户撤销和重做插件建模批次产生的事件。若中间有未报告事件的其他操作，收到 `resync_required` 后要从当前清单重建引用。
 - `plan` 只接收参数，并返回 `Recipe { unit, steps }` 或结构化错误。宿主决定文档、版本、操作和授权。插件不能通过配方直接发起撤销、重做或写入服务器文件。
 - 所有命令都需 `model_read`。返回编辑步骤还需 `model_write`，新建材质、建层或改变活动层再需 `resource_write`。用 `assign_layer` 给单个对象分配已有可写层只需建模读写授权。声明只是权限上限。客户端请求、正在使用的宿主和工作台会话均可能进一步收窄权限。
+- [公开文档数据](formo-api.md#随文档保存插件数据)的读写均需声明 `document_data` 和 `model_read`，且 `plugin` 必须等于当前模块 ID。写入另需 `model_write`、`resource_write` 和所在入口的建模授权。模块只产生步骤，读取结果由宿主返回给调用者，不会自动传回 WASM。
 - 每个 `--plugin` 显式指定一个模块。每个进程最多 16 个模块，文件合计最多 32 MiB，序列化清单合计最多 1 MiB。插件 ID 或完整命令名重复时整份注册失败，不能按加载顺序覆盖。宿主不扫描或自动下载模块。宿主读取清单并检查入口和配方，SDK 对参数做类型反序列化。当前宿主不执行完整的通用 JSON Schema 解释，插件清单不能替代内核的尺寸、引用和权限检查。
 
 ### 运行时边界
@@ -176,7 +208,7 @@ ABI v1 使用 UTF-8 JSON，WASM 导出 `memory`、`formo_input_v1` 和 `formo_ca
 | 视口绘制、图纸、世界转屏幕 | 已有 CPU 几何四视图。叠加层和标注另见 [386 至 433 行](../views/extension_api.py#L386) | 受限的绘制指令与投影批次。核对相机、单位、图纸比例和后端 |
 | 捕捉、拾取、选择 | 支持按对象 ID、摆放原点、范围和几何方向查询。实时提供器未接入 | 对照 [434 至 475 行](../views/extension_api.py#L434)，按帧缓存候选、优先级、撤销和失效。删除仍需用户对具体动作确认 |
 | 文件格式、导入导出 | 原生 CLI 可新建 FM，按请求导出 STEP | 对照 [add_file_opener](../views/extension_api.py#L476)。仅传宿主授权的数据流。格式转换先校验再提交，报告缺失字段和损失 |
-| 文档数据、资源类型与资源包 | 已有材质与图层的查询、创建和引用 | 对照 [119 至 217 行](../views/extension_api.py#L119)。按插件命名空间隔离，资源去重，明确冲突策略，保证文件往返和历史回滚 |
+| 文档数据、资源类型与资源包 | [插件公开记录](#保存楼层表和楼板)已按模块授权，与摆放一起预览、提交、撤销和重做。已有材质与图层的查询、创建和引用 | 对照 [119 至 217 行](../views/extension_api.py#L119)。待补资源包、去重和资源冲突策略 |
 | 文档变更与关闭 | 写入和撤销重做返回批次事件，插件、CLI、MCP、桌面可按版本读取连续记录。断线可续读，重开、记录淘汰或版本有缺口时需重新同步 | 对照 [147 至 170 行](../views/extension_api.py#L147)。主动推送和关闭回调仍待接入 |
 
 优先扩展共享的命令、资源和事件协议。若后续需要更丰富的跨组件调用，再按实测评估 WIT。当前没有引入第二个插件宿主、外部 CAD 会话或动态原生第三方插件。
