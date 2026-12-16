@@ -284,8 +284,7 @@ impl<H: Host> Batch<'_, H> {
         Ok(parts)
     }
 
-    fn for_edit(&self, id: &str, edit: &ObjectEdit) -> Result<Object> {
-        let object = self.raw_object(id)?;
+    fn for_edit(&self, object: Object, edit: &ObjectEdit) -> Result<Object> {
         // Like the workbench, allow clearing the corresponding flag even
         // under a protected layer. Never clear another flag or the layer.
         let clearing = match edit {
@@ -320,9 +319,16 @@ impl<H: Host> Batch<'_, H> {
             return fail("names", "Supply one name per selected object.");
         }
 
-        let ids = self.selected(targets, 0, |id, _| id)?;
+        // A broad flag selection can consume the same complete pages as
+        // a read. Sparse projections and changed definitions resolve by ID.
+        let flags = matches!(
+            edit,
+            ObjectEdit::SetHidden { .. } | ObjectEdit::SetLocked { .. }
+        );
+        let limit = if flags { count } else { 0 };
+        let mut rows = self.selected(targets, limit, |id, item| (id, item.cloned()))?;
         let mut seen = HashSet::with_capacity(count);
-        for (index, id) in ids.iter().enumerate() {
+        for (index, (id, record)) in rows.iter_mut().enumerate() {
             if !seen.insert(id.as_str()) {
                 return Err(at(
                     index,
@@ -332,14 +338,18 @@ impl<H: Host> Batch<'_, H> {
                     ),
                 ));
             }
-            self.for_edit(id, &edit)
+            let object = match record.take() {
+                Some(item) => item,
+                None => self.raw_object(id).map_err(|bad| at(index, bad))?,
+            };
+            self.for_edit(object, &edit)
                 .and_then(|before| self.edit_one(before, &edit, index))
                 .map_err(|bad| at(index, bad))?;
         }
         Ok(Outcome::Edited {
             count,
-            first_id: ids[0].clone(),
-            last_id: ids[count - 1].clone(),
+            first_id: rows[0].0.clone(),
+            last_id: rows[count - 1].0.clone(),
         })
     }
 }

@@ -297,6 +297,45 @@ fn pose_changed(change: &super::Edit) -> bool {
         || item.frame != old.frame
 }
 
+/// Send a single flag and ordered IDs only when every edited placement
+/// changed that flag alone. A mixed recipe must keep its other fields.
+fn one_flag(patch: &Patch) -> Option<(&'static str, bool)> {
+    let first = patch.edited.first()?;
+    let hidden = first.before.hidden != first.after.hidden;
+    if (!hidden && first.before.locked == first.after.locked)
+        || !patch.geometry.is_empty()
+        || !patch.definitions.is_empty()
+        || !patch.forks.is_empty()
+    {
+        return None;
+    }
+    let flag = if hidden {
+        ("hidden", first.after.hidden)
+    } else {
+        ("locked", first.after.locked)
+    };
+    patch
+        .edited
+        .iter()
+        .all(|c| {
+            let (a, b) = (&c.before, &c.after);
+            let changed = if hidden {
+                a.hidden != b.hidden && b.hidden == flag.1 && a.locked == b.locked
+            } else {
+                a.locked != b.locked && b.locked == flag.1 && a.hidden == b.hidden
+            };
+            changed
+                && !c.repaint
+                && !pose_changed(c)
+                && a.name == b.name
+                && a.layer == b.layer
+                && a.material == b.material
+                && a.prototype_id == b.prototype_id
+                && a.editable == b.editable
+        })
+        .then_some(flag)
+}
+
 fn only_poses(patch: &Patch) -> bool {
     !patch.edited.is_empty()
         && patch.geometry.is_empty()
@@ -415,7 +454,10 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
     // The workbench already holds the original objects. Only pass the
     // fields needed to publish the planned edit. It retains the exact
     // original transform/paint objects for rollback and for unchanged fields.
-    if only_poses(patch) {
+    if let Some((field, value)) = one_flag(patch) {
+        let ids = PyList::new(py, patch.edited.iter().map(|c| &c.after.id))?;
+        data.set_item("object_state", (field, value, ids))?;
+    } else if only_poses(patch) {
         // At most 40 non-upright frames, even for thousands of placements.
         // The host only reads each matrix to construct an independent pose.
         let mut frames = std::collections::HashMap::new();

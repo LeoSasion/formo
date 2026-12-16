@@ -302,7 +302,13 @@ class ModelBatch(Command):
                         group.ext = {"formo.cylinder.v1": dict(tag)}
         self.before, self.after = {}, {}
         self.attribute = view.attribute
-        if "poses" in patch:
+        if "object_state" in patch:
+            self.attribute, value, ids = patch["object_state"]
+            index = view.index
+            groups = (index[uid] for uid in ids)
+            self.before = {g: getattr(g, self.attribute) for g in groups}
+            self.after = dict.fromkeys(self.before, value)
+        elif "poses" in patch:
             self.attribute = "xform"
             for uid, xyz, degrees, reflected, frame in patch["poses"]:
                 group = view.index[uid]
@@ -361,9 +367,12 @@ class ModelBatch(Command):
                 from core.history import _dirty_group_chunks
                 _dirty_group_chunks(scene)
         else:
+            flags = self.attribute in ("hidden", "locked")
             for group, value in rows.items():
                 setattr(group, self.attribute, value)
-            if self.attribute == "layer" and not rollback:
+                if flags and value:
+                    scene.selection.discard(group)
+            if self.attribute in ("hidden", "layer") and not rollback:
                 from core.history import _dirty_group_chunks
                 _dirty_group_chunks(scene)
 
