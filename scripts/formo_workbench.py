@@ -882,6 +882,7 @@ class Document(GroupEditMixin):
         self.history = WorkbenchHistory(self.scene)
         self.name = name
         self.api_generation = 0
+        self.model_journal = _native.require().ModelJournal()
         self._loose_projection = {}
         self._translation_shape = None
         self._saved_view_pending = False

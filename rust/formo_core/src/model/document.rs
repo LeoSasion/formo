@@ -10,6 +10,7 @@ const HISTORY_LIMIT: usize = 200;
 
 pub struct Document {
     ctx: Context,
+    journal: super::Journal,
     // Files retain their IFC identity. Each open gets a fresh revision scope.
     ifc_namespace: String,
     objects: Vec<Creation>,
@@ -25,6 +26,7 @@ impl Default for Document {
         let id = Uuid::new_v4().simple().to_string();
         Self {
             ifc_namespace: id.clone(),
+            journal: super::Journal::default(),
             ctx: Context {
                 document_id: id,
                 generation: 0,
@@ -165,6 +167,14 @@ impl Document {
 impl Host for Document {
     fn context(&self) -> &Context {
         &self.ctx
+    }
+
+    fn journal(&self) -> &super::Journal {
+        &self.journal
+    }
+
+    fn journal_mut(&mut self) -> &mut super::Journal {
+        &mut self.journal
     }
 
     fn object(&self, id: &str) -> Result<Option<Object>> {

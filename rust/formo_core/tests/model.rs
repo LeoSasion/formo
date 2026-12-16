@@ -720,11 +720,11 @@ fn shared_instances_have_distinct_placements_and_a_single_definition_on_disk() {
     assert_eq!(reopened.export_fm(), file);
     assert_eq!(
         run(&mut reopened, "redo", json!([])).events,
-        vec![formo_api::Event {
+        vec![std::sync::Arc::new(formo_api::Event {
             action: Action::Redo,
             revision: reopened.status().revision,
             changes: more.events[0].changes.clone()
-        }]
+        })]
     );
 }
 
@@ -1911,4 +1911,168 @@ fn grid_precision_and_capacity_fail_before_publication() {
         assert!(r.results.is_empty() && r.events.is_empty());
         assert_eq!(doc.export_fm(), before);
     }
+}
+
+fn changes(doc: &mut Document, since: &str, limit: usize) -> Reply {
+    let request = json!({"version":1,"action":"query","steps":[
+        {"op":"changes_since","since":since,"limit":limit}]});
+    doc.execute_json(Access::READ, &serde_json::to_vec(&request).unwrap())
+}
+
+#[test]
+fn observe_committed_events_only_and_resume_without_replaying_edits() {
+    let mut doc = Document::default();
+    let rev = doc.status().revision;
+    let empty = json!([{"kind":"changes","items":[],"more":false,"next":rev}]);
+    assert_eq!(json!(changes(&mut doc, &rev, 2).results), empty);
+    assert!(run(&mut doc, "validate", recipe()).ok);
+    assert!(run(&mut doc, "preview", recipe()).ok);
+    assert_eq!(json!(changes(&mut doc, &rev, 2).results), empty);
+    let created = run(&mut doc, "apply", recipe());
+    let uid = &created.events[0].changes.created[0];
+    let bad = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"rename","target":{"id":uid},"name":"temporary"},
+            {"op":"translate","target":{"ref":"missing"},"delta":[1,1,1]}
+        ]),
+    );
+    assert!(!bad.ok && bad.events.is_empty());
+    let assigned = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"define_layer","name":"墙"},
+            {"op":"activate_layer","name":"墙"},
+            {"op":"assign_layer","layer":"墙","target":{"id":uid}}
+        ]),
+    );
+    let undone = run(&mut doc, "undo", json!([]));
+    let redone = run(&mut doc, "redo", json!([]));
+    let file = doc.export_fm();
+    let first = changes(&mut doc, &rev, 2);
+    assert!(first.ok && first.events.is_empty());
+    assert_eq!(first.revision, redone.revision);
+    assert_eq!(
+        json!(first.results),
+        json!([{"kind":"changes","next":assigned.revision,
+        "items":[created.events[0],assigned.events[0]],"more":true}])
+    );
+    let second = changes(&mut doc, &assigned.revision, 3);
+    assert_eq!(
+        json!(second.results),
+        json!([{"kind":"changes","next":redone.revision,
+        "items":[undone.events[0],redone.events[0]],"more":false}])
+    );
+    assert_eq!(doc.export_fm(), file);
+    assert_eq!(doc.status().revision, redone.revision);
+    let mut reopened = Document::from_fm(&file).unwrap();
+    assert_eq!(
+        changes(&mut reopened, &redone.revision, 2)
+            .error
+            .unwrap()
+            .code,
+        "resync_required"
+    );
+    assert_eq!(
+        changes(&mut doc, &reopened.status().revision, 2)
+            .error
+            .unwrap()
+            .code,
+        "resync_required"
+    );
+    let prior = run(&mut doc, "undo", json!([]));
+    assert_eq!(prior.events[0].changes, undone.events[0].changes);
+}
+
+#[test]
+fn event_window_and_page_limits_never_return_a_partial_history_as_complete() {
+    let mut doc = Document::default();
+    let rev = doc.status().revision;
+    let first = run(&mut doc, "apply", recipe());
+    let uid = &first.events[0].changes.created[0];
+    for i in 0..64 {
+        assert!(
+            run(
+                &mut doc,
+                "apply",
+                json!([
+            {"op":"rename","target":{"id":uid},"name":format!("wall-{i}")}])
+            )
+            .ok
+        );
+    }
+    let current = doc.status().revision;
+    for limit in [0, 65] {
+        assert_eq!(
+            changes(&mut doc, &current, limit).error.unwrap().code,
+            "limit"
+        );
+    }
+    let expired = changes(&mut doc, &rev, 1);
+    assert!(!expired.ok && expired.results.is_empty() && expired.events.is_empty());
+    assert_eq!(expired.error.unwrap().code, "resync_required");
+    let full = changes(&mut doc, &first.revision, 64);
+    let page = &json!(full.results)[0];
+    assert_eq!(page["items"].as_array().unwrap().len(), 64);
+    assert_eq!(page["next"], current);
+    assert_eq!(page["more"], false);
+    let mixed = run(
+        &mut doc,
+        "apply",
+        json!([
+      {"op":"rename","target":{"id":uid},"name":"bad"},
+      {"op":"changes_since","since":current}]),
+    );
+    assert_eq!(mixed.error.unwrap().code, "invalid_request");
+    assert_eq!(doc.status().revision, current);
+    let stale = json!({"version":1,"action":"query","base":rev,
+        "steps":[{"op":"changes_since","since":current}]});
+    assert_eq!(
+        doc.execute_json(Access::READ, &serde_json::to_vec(&stale).unwrap())
+            .error
+            .unwrap()
+            .code,
+        "conflict"
+    );
+}
+
+#[test]
+fn event_references_are_shared_and_evicted_in_whole_transactions() {
+    use formo_api::Outcome;
+    use std::sync::Arc;
+    let mut doc = Document::default();
+    let source = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"box","as":"p","size":[100,100,100]},
+            {"op":"make_component","target":{"ref":"p"}}
+        ]),
+    );
+    let id = &source.events[0].changes.created[0];
+    let grid = json!([{"op":"place_instances","target":{"id":id},
+        "grid":{"origin":[2000,0,0],"spacing":[2000,0,0],"counts":[8192,1,1]}}]);
+    let created = run(&mut doc, "apply", grid);
+    let undo = run(&mut doc, "undo", json!([]));
+    let read = changes(&mut doc, &source.revision, 2);
+    let Outcome::Changes { items, more, next } = &read.results[0] else {
+        panic!()
+    };
+    assert!(!more && next == &undo.revision);
+    assert!(Arc::ptr_eq(&items[0], &created.events[0]) && Arc::ptr_eq(&items[1], &undo.events[0]));
+    assert_eq!(items[0].changes.created.len(), 8192);
+    assert_eq!(items[0].changes.created, items[1].changes.removed);
+    let redo = run(&mut doc, "redo", json!([]));
+    assert_eq!(
+        changes(&mut doc, &source.revision, 2).error.unwrap().code,
+        "resync_required"
+    );
+    let recent = changes(&mut doc, &created.revision, 2);
+    let Outcome::Changes { items: tail, .. } = &recent.results[0] else {
+        panic!()
+    };
+    assert!(Arc::ptr_eq(&items[1], &tail[0]) && Arc::ptr_eq(&redo.events[0], &tail[1]));
+    assert_eq!(tail[1].changes.created, items[0].changes.created);
 }

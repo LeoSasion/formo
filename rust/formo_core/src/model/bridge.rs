@@ -8,9 +8,34 @@ use pyo3::prelude::*;
 use pythonize::{depythonize, pythonize};
 use serde::de::DeserializeOwned;
 
+/// This is state of the open workbench document, never the client or plugin.
+#[pyclass(module = "formo_core")]
+pub(crate) struct ModelJournal(super::Journal);
+
+#[pymethods]
+impl ModelJournal {
+    #[new]
+    fn new() -> Self {
+        Self(super::Journal::default())
+    }
+}
+
 struct Live<'py> {
     scene: Bound<'py, PyAny>,
     ctx: Context,
+    journal: PyRefMut<'py, ModelJournal>,
+}
+
+impl<'py> Live<'py> {
+    fn new(scene: Bound<'py, PyAny>) -> PyResult<Self> {
+        let ctx = depythonize(&scene.call_method0("context")?)?;
+        let journal = scene.getattr("journal")?.extract()?;
+        Ok(Self {
+            scene,
+            ctx,
+            journal,
+        })
+    }
 }
 
 fn invalid_scene() -> Failure {
@@ -187,6 +212,14 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
 impl Host for Live<'_> {
     fn context(&self) -> &Context {
         &self.ctx
+    }
+
+    fn journal(&self) -> &super::Journal {
+        &self.journal.0
+    }
+
+    fn journal_mut(&mut self) -> &mut super::Journal {
+        &mut self.journal.0
     }
 
     fn object(&self, id: &str) -> Result<Option<Object>> {
@@ -425,9 +458,9 @@ pub(crate) fn model_promote_group(
     if !super::batch::valid_id(&id) {
         return Ok(false);
     }
-    let ctx: Context = depythonize(&scene.call_method0("context")?)?;
+    let mut live = Live::new(scene)?;
     let mut request = Request::new(Action::Apply);
-    request.base = Some(ctx.revision());
+    request.base = Some(live.ctx.revision());
     let target = Target::Id { id };
     request.steps = vec![
         Step::MakeComponent {
@@ -435,7 +468,7 @@ pub(crate) fn model_promote_group(
         },
         Step::Rename { target, name },
     ];
-    super::dispatch(&mut Live { scene, ctx }, Access::OWNER, request)
+    super::dispatch(&mut live, Access::OWNER, request)
         .map_err(|failure| PyValueError::new_err(failure.message))?;
     Ok(true)
 }
@@ -453,13 +486,13 @@ pub(crate) fn model_request<'py>(
     allow_edit: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
     let py = scene.py();
-    let ctx = depythonize(&scene.call_method0("context")?)?;
+    let mut live = Live::new(scene)?;
     let access = if allow_edit {
         Access::OWNER
     } else {
         Access::READ
     };
-    let reply = super::execute_json(&mut Live { scene, ctx }, access, request);
+    let reply = super::execute_json(&mut live, access, request);
     Ok(pythonize(py, &reply)?)
 }
 

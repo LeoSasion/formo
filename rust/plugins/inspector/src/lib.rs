@@ -106,7 +106,38 @@ impl Command for Gaps {
     }
 }
 
-formo_plugin_api::export_plugin!("formo.inspect", Solids, Gaps);
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Cursor {
+    /// Last revision applied by this reader. This is not the optional current base.
+    since: String,
+    #[serde(default = "formo_plugin_api::event_page_size")]
+    #[schemars(range(min = 1, max = 64))]
+    limit: usize,
+}
+
+pub struct Changes;
+
+impl Command for Changes {
+    type Arguments = Cursor;
+    const NAME: &'static str = "changes";
+    const DESCRIPTION: &'static str =
+        "Read committed changes after a known revision. Refresh on resync_required.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = READ;
+
+    fn plan(args: Cursor) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::M,
+            steps: vec![Step::ChangesSince {
+                since: args.since,
+                limit: args.limit,
+            }],
+        })
+    }
+}
+
+formo_plugin_api::export_plugin!("formo.inspect", Solids, Gaps, Changes);
 
 #[cfg(test)]
 mod tests {

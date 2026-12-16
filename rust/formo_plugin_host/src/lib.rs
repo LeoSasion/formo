@@ -331,7 +331,18 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 6);
+            assert_eq!(registry.tools(entry, true).count(), 7);
+            let page = registry
+                .plan(
+                    entry,
+                    false,
+                    "formo.inspect.changes",
+                    json!({"action":"query","arguments":{"since":"doc-3"}}),
+                )
+                .unwrap();
+            assert!(
+                matches!(page.steps.as_slice(), [formo_api::Step::ChangesSince{since, limit:16}] if since=="doc-3")
+            );
             let extrude = "formo.example.extrude_profiles";
             let profiles = json!({"action":"apply","base":"r-7","arguments":{"ids":["x","y"],"height_mm":250}});
             assert_eq!(
@@ -364,7 +375,7 @@ mod tests {
         let (m, n) = registry.names["formo.example.wall"];
         registry.guests[m].manifest.commands[n].entries = vec![Entry::Cli];
         let shown: Vec<_> = registry.tools(Entry::Workbench, true).collect();
-        assert_eq!(shown.len(), 5);
+        assert_eq!(shown.len(), 6);
         assert!(!shown
             .iter()
             .any(|tool| tool["name"] == "formo.example.wall"));

@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Cursor semantics and event isolation across the real workbench document."""
+from formats import igz
+from scripts.formo_workbench import Document
+from scripts.workbench_model_api import execute
+from tests.test_formo_model_api import WALL, apply, document, recipe  # noqa: F401
+from tests.test_formo_workbench import request_workbench  # noqa: F401
+
+
+def query(since, limit=16, base=None):
+    return recipe("query", [{"op": "changes_since", "since": since, "limit": limit}], base)
+
+
+def poll(doc, since, **kwargs):
+    return execute(doc, query(since, **kwargs), allow_edit=False, owner="reader")
+
+
+def test_event_cursor_retains_only_confirmed_history_and_is_private_to_this_open(document, monkeypatch, tmp_path):
+    doc = document
+    start = doc.revision
+    created = apply(doc, WALL, owner="writer")
+    uid, = created["events"][0]["changes"]["created"]
+    changes = [{"op": "define_layer", "name": "外墙"},
+               {"op": "activate_layer", "name": "外墙"},
+               {"op": "assign_layer", "target": {"id": uid}, "layer": "外墙"}]
+    assert apply(doc, changes, action="preview")["ok"]
+    assert apply(doc, changes, action="validate")["ok"]
+    assert not apply(doc, changes, access=False)["ok"]
+    assert not apply(doc, [*changes, {"op": "get", "target": {"id": "absent"}}])["ok"]
+
+    def reject():
+        assert doc.scene.layer("外墙") is not None
+        raise RuntimeError("late callback failure")
+
+    with monkeypatch.context() as m:
+        m.setattr(doc.history, "_rebind_dimensions", reject)
+        assert apply(doc, changes, owner="writer")["error"]["code"] == "commit"
+    assert doc.scene.layer("外墙") is None and doc.revision == created["revision"]
+    read = poll(doc, start)
+    assert read["ok"] and not read["events"] and read["results"][0]["items"] == created["events"]
+    read["results"][0]["items"][0]["changes"]["created"].clear()
+    assert poll(doc, start) != read
+    assert not apply(doc, [], action="undo", owner="reader")["ok"]
+    assigned = apply(doc, changes, owner="writer")
+    undo = apply(doc, [], action="undo", owner="writer")
+    redo = apply(doc, [], action="redo", owner="writer")
+    stack = doc.history.state
+    assert poll(doc, start, base=start)["error"]["code"] == "conflict"
+    head = poll(doc, start, base=doc.revision, limit=2)
+    assert head["revision"] == redo["revision"] and not head["events"]
+    first, = head["results"]
+    assert first == {"kind": "changes", "items": created["events"] + assigned["events"],
+                     "more": True, "next": assigned["revision"]}
+    assert poll(doc, first["next"])["results"] == [
+        {"kind": "changes", "items": undo["events"] + redo["events"], "more": False, "next": doc.revision}]
+    assert poll(doc, doc.revision)["results"][0]["items"] == []
+    assert doc.history.state == stack and doc.revision == redo["revision"]
+    model = tmp_path / "shared.fm"
+    igz.save_scene(doc.scene, model)
+    reopened = Document(model)
+    try:
+        assert reopened.scene.groups[0].uid == uid
+        assert poll(reopened, doc.revision)["error"]["code"] == "resync_required"
+        assert poll(doc, reopened.revision)["error"]["code"] == "resync_required"
+    finally:
+        reopened.close()
+
+
+def test_mcp_reader_resumes_after_a_real_menu_edit_or_a_revision_gap(request_workbench):
+    request = request_workbench
+    desktop = {"X-Formo-Client": "desktop"}
+    state = request("/api/session?sync=1", {"kind": "new"}, **desktop)
+    route = "/api/session/" + state["session"]
+    endpoint, control = route + "/model", route + "/workbench-bridge"
+    bridge = request(control, {"action": "start"}, **desktop)
+
+    def agent(body):
+        return request("/api/workbench-mcp", {"tool": "formo_model", "arguments": body},
+                       Authorization="Bearer " + bridge["token"])
+
+    origin = state["revision"]
+    try:
+        made = request(endpoint, recipe("apply", WALL, origin), **desktop)
+        uid, = made["events"][0]["changes"]["created"]
+        menu = request(route + "/command?base=" + made["revision"],
+                       {"op": "component_make", "ids": [uid], "name": "Wall"}, **desktop)
+        received = agent(query(origin))
+        assert received == request(endpoint, query(origin), **desktop)
+        first, second = received["results"][0]["items"]
+        assert first == made["events"][0] and second["action"] == "apply"
+        assert second["revision"] == menu["revision"] and second["changes"]["updated"] == [uid]
+        assert not received["events"] and received["revision"] == menu["revision"]
+        assert not request(control, {"action": "poll"}, **desktop)["refresh"]
+        assert agent(recipe("undo", base=menu["revision"]))["error"]["code"] == "permission"
+        # This older route has no per-object delta. Both old cursors must fail closed.
+        old = request(route + "/command?base=" + menu["revision"],
+                      {"op": "layer_add", "name": "门窗"}, **desktop)
+        assert old["revision"] != menu["revision"]
+        for rev in (origin, menu["revision"]):
+            missing = agent(query(rev))
+            assert missing["error"]["code"] == "resync_required"
+            assert not missing["events"] and not missing["results"]
+        current = request(route + "?sync=1", **desktop)["revision"]
+        assert agent(query(current))["results"][0]["items"] == []
+        changed = request(endpoint, recipe("apply", [
+            {"op": "assign_layer", "target": {"id": uid}, "layer": "门窗"}], current), **desktop)
+        assert changed["ok"]
+        assert agent(query(current))["results"][0]["items"] == changed["events"]
+        assert agent(query(origin))["error"]["code"] == "resync_required"
+    finally:
+        request(control, {"action": "stop"}, **desktop)

@@ -3,6 +3,7 @@
 //! out of this crate. All lengths in replies are in metres.
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 pub const VERSION: u32 = 1;
 pub const MAX_STEPS: usize = 256;
@@ -135,6 +136,10 @@ pub struct PlacementGrid {
     pub origin: [f64; 3],
     pub spacing: [f64; 3],
     pub counts: [u32; 3],
+}
+
+pub const fn event_page_size() -> usize {
+    16
 }
 
 fn page_size() -> usize {
@@ -322,6 +327,14 @@ pub enum Step {
         #[schemars(range(min = 128, max = 512))]
         size: usize,
     },
+    /// Read a continuous page of committed events after an opaque revision.
+    /// Use this step alone. Resume with the returned next revision.
+    ChangesSince {
+        since: String,
+        #[serde(default = "event_page_size")]
+        #[schemars(range(min = 1, max = 64))]
+        limit: usize,
+    },
     /// Return matches in document order. With "as", require exactly one
     /// match across all pages and bind its stable ID for subsequent steps.
     FindObjects {
@@ -373,6 +386,7 @@ impl Step {
             Self::Get { .. }
                 | Self::List { .. }
                 | Self::FindObjects { .. }
+                | Self::ChangesSince { .. }
                 | Self::Measure { .. }
                 | Self::Materials { .. }
                 | Self::Layers { .. }
@@ -510,6 +524,12 @@ pub enum Outcome {
     Objects {
         total: usize,
         items: Vec<Object>,
+    },
+    /// Previously committed events. Reading them never emits a new event.
+    Changes {
+        items: Vec<Arc<Event>>,
+        next: String,
+        more: bool,
     },
     /// The committed IDs occupy changes.created[start..start + count].
     /// Prototype ownership is reported as of this step, before later edits.
@@ -666,7 +686,7 @@ pub struct Reply {
     pub revision: String,
     pub unit: Unit,
     pub results: Vec<Outcome>,
-    pub events: Vec<Event>,
+    pub events: Vec<Arc<Event>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<Failure>,
 }

@@ -124,7 +124,7 @@ mod tests {
         let Ok(Plan::Local(list)) = providers.plan(json!({"plugin":"list"})) else {
             panic!()
         };
-        assert_eq!(list["tools"].as_array().unwrap().len(), 6);
+        assert_eq!(list["tools"].as_array().unwrap().len(), 7);
         let source = r#"{"plugin":"formo.example.wall","action":"apply","arguments":{"length_mm":4000,"height_mm":3000,"thickness_mm":200}}"#;
         let input = super::super::model_input(source, Some("doc-7")).unwrap();
         assert!(matches!(providers.plan(input.clone()),Err(e) if e.code=="permission"));
@@ -190,7 +190,7 @@ mod live_tests {
             serde_json::from_slice::<Value>(&bytes).unwrap()
         };
         let commands = call(json!({"plugin":"list"}), &revision);
-        assert_eq!(commands["tools"].as_array().unwrap().len(), 6);
+        assert_eq!(commands["tools"].as_array().unwrap().len(), 7);
         let wall = json!({"plugin":"formo.example.wall","action":"apply",
             "arguments":{"length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let created = call(wall.clone(), &revision);
@@ -237,5 +237,22 @@ mod live_tests {
             undo["revision"].as_str().unwrap(),
         );
         assert_eq!(undone["events"][0]["changes"]["removed"][0], sheet);
+        let events = call(
+            json!({"plugin":"formo.inspect.changes","action":"query",
+                   "arguments":{"since":revision}}),
+            undone["revision"].as_str().unwrap(),
+        );
+        assert_eq!(events["events"], json!([]));
+        assert_eq!(
+            events["results"][0]["items"],
+            json!([
+                created["events"][0],
+                flat["events"][0],
+                raised["events"][0],
+                undo["events"][0],
+                undone["events"][0]
+            ])
+        );
+        assert_eq!(events["results"][0]["next"], undone["revision"]);
     }
 }

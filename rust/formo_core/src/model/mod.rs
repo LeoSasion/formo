@@ -11,6 +11,7 @@ mod document;
 mod fm;
 mod fm_input;
 mod geometry;
+mod journal;
 mod placements;
 mod profile;
 mod step;
@@ -18,6 +19,8 @@ mod step;
 pub use document::Document;
 pub use fm_input::MAX_NATIVE_FILE_BYTES;
 use geometry::Mesh;
+use journal::Journal;
+use std::sync::Arc;
 
 use formo_api::{
     Action, ActiveLayerChange, Changes, Event, Failure, Layer, Material, Measurement, Object,
@@ -170,6 +173,8 @@ impl Patch {
 /// and no second document mirroring live workbench edits.
 trait Host {
     fn context(&self) -> &Context;
+    fn journal(&self) -> &Journal;
+    fn journal_mut(&mut self) -> &mut Journal;
     fn object(&self, id: &str) -> Result<Option<Object>>;
     fn objects(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Object>)>;
     /// Visit only metadata needed by the predicate. Resolve full records
@@ -259,6 +264,16 @@ fn dispatch(host: &mut impl Host, access: Access, request: Request) -> Result<Re
             "Undo and redo are standalone operations.",
         );
     }
+    if (steps.len() != 1 || write)
+        && steps
+            .iter()
+            .any(|step| matches!(step, Step::ChangesSince { .. }))
+    {
+        return fail(
+            "invalid_request",
+            "Read model changes in a standalone query.",
+        );
+    }
     if action == Query && steps.iter().any(Step::writes) {
         return fail("read_only", "Query accepts read operations only.");
     }
@@ -272,7 +287,7 @@ fn dispatch(host: &mut impl Host, access: Access, request: Request) -> Result<Re
             "Query the current revision and supply it in base.",
         );
     }
-    if base.is_some_and(|b| b != ctx.revision()) {
+    if base.as_ref().is_some_and(|b| *b != ctx.revision()) {
         return fail("conflict", "Document changed. Query again before retrying.");
     }
     if write && ctx.generation == u64::MAX {
@@ -310,11 +325,14 @@ fn dispatch(host: &mut impl Host, access: Access, request: Request) -> Result<Re
     let mut reply = host.context().reply();
     reply.results = results;
     if let Some(changes) = changes {
-        reply.events.push(Event {
+        let event = Arc::new(Event {
             action,
             revision: reply.revision.clone(),
             changes,
         });
+        host.journal_mut()
+            .record(base.expect("checked write revision"), Arc::clone(&event));
+        reply.events.push(event);
     }
     Ok(reply)
 }

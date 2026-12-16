@@ -30,7 +30,7 @@ def test_both_modules_registered_once_and_only_when_explicit(tmp_path):
     tools = execute_cli([cli, "schema", *flags], None)["tools"]
     reversed_tools = execute_cli([cli, "schema", "--plugin", checker, "--plugin", wall], None)["tools"]
     assert tools == reversed_tools
-    assert len(tools) == 7
+    assert len(tools) == 8
     for tool in tools[1:]:
         assert tool["_meta"]["formo/abi"] == 1
         assert "cli" in tool["_meta"]["formo/entries"]
@@ -110,7 +110,7 @@ def test_plugins_see_one_transaction_and_undo_without_capturing_a_document(bound
             return call("formo.inspect.solids", {"action": "query", "arguments": {"ids": ids}, **opts})
 
         try:
-            assert len(rpc("tools/list", {})["tools"]) == (11 if bound else 7)
+            assert len(rpc("tools/list", {})["tools"]) == (12 if bound else 8)
             start = direct()
             write = {"action": "apply", "base": start["revision"], "arguments": GUEST}
             created = call("formo.example.wall", write)
@@ -135,8 +135,21 @@ def test_plugins_see_one_transaction_and_undo_without_capturing_a_document(bound
             redo = direct("redo", revision=undo["revision"])
             assert redo["events"][0]["changes"] == second["events"][0]["changes"]
             assert inspect([other])["revision"] == redo["revision"]
+            page = {"action": "query", "arguments": {"since": start["revision"], "limit": 2}}
+            seen = call("formo.inspect.changes", page)
+            assert seen == direct("query", [{"op": "changes_since", **page["arguments"]}])
+            assert seen["revision"] == redo["revision"] and not seen["events"]
+            first, = seen["results"]
+            assert first["items"] == created["events"] + second["events"] and first["more"]
+            rest = call("formo.inspect.changes", {"action": "query", "arguments": {"since": first["next"]}})
+            assert rest["results"] == [{"kind": "changes", "items": undo["events"] + redo["events"],
+                                         "more": False, "next": redo["revision"]}]
+            denied = call("formo.inspect.changes", dict(page, action="apply", base=redo["revision"]))
+            assert denied["error"]["code"] == "permission"
             if bound:
                 assert web(route + "?sync=1", **desktop)["revision"] == redo["revision"]
+                assert web(route + "/model", recipe("query", [{"op": "changes_since", **page["arguments"]}]),
+                           **desktop) == seen
         finally:
             proc.stdin.close()
             assert proc.wait(10) == 0

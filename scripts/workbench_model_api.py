@@ -306,6 +306,7 @@ class ModelBatch(Command):
 class _LiveScene:
     def __init__(self, doc, owner, *, menu=False):
         self.doc, self.scene, self.owner = doc, doc.scene, owner
+        self.journal = doc.model_journal
         self.menu = menu
         self._index = None
         self._definitions = {}

@@ -905,6 +905,11 @@ impl<'a, H: Host> Batch<'a, H> {
                 after.material = Some(material);
                 Ok(self.update(before, after, true))
             }
+            Step::ChangesSince { since, limit } => {
+                self.host
+                    .journal()
+                    .since(since, self.host.context().revision(), limit)
+            }
             Step::Get { target } => Ok(Outcome::Object {
                 object: self.read(target)?,
             }),
