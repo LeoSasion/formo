@@ -2,10 +2,12 @@
 
 ## Public Rust plugin SDK
 
-- Prioritize the [public Rust SDK](docs/formo-plugin-api.md). Use SketchUp extension capabilities as the reference and preserve the actual features of FORMO's existing plugins. Official plugins should use the same public interfaces available to third parties.
+- Prioritize the [public Rust SDK](docs/formo-plugin-api.md). Use SketchUp and Blender extension capabilities as references and preserve the actual features of FORMO's existing plugins. Official plugins should use the same public interfaces available to third parties.
 - Rust is the only supported plugin development language. Retire the Python host and plugin runtime feature by feature after acceptance. Do not build FormoScript, a modeling DSL or another scripting runtime. Structured JSON recipes carry data and transactions between the workbench, CLI, MCP and the engine.
 - Allow plugins to implement original algorithms, tools and services without editing the host. They may use Rust crates, private temporary data and explicitly authorized external solvers. Provide scoped queries for geometry, topology and context. Expose versioned data at the boundary and keep document pointers and private Rust layouts inside the host.
 - Declare command inputs, outputs, permissions and available entry points. Check the active entry's grants on every query and write. Validate edits and the observed document revision in the shared engine, commit atomically and preserve precision, stable references, materials, layers, file data and undo/redo. One successful edit batch creates one undo step.
+- Treat low-level topology editing and custom interactive tools as joint first priorities. Combine the depth of Blender BMesh and operators with SketchUp batch construction, instance paths, picking and inference. Expose scoped, revision-bound vertices, edges, faces, loops, adjacency, attributes, UVs, surface and origin data. Preserve legitimate free edges, open and non-manifold geometry, holes, user splits, nested paths, shared definitions and independent instances. Keep explicit batch topology separate from automatic intersection and face creation during interactive drawing. Measure large transfers before choosing a binary format.
+- Give Rust tools a stateful lifecycle, pointer and key events, numeric input, temporary overlays, handles, axis locks, picking and snapping. Keep object hits distinct from inferred points. Run the same parameterized operation from the workbench, CLI and MCP. Preview and cancellation leave the document unchanged. Invalidate old interactions on document switches, close and plugin unload. Test with replayable input and a real host event path. Preserve usable geometry and plugin data even when the plugin is missing.
 
 ## Open-source reuse for Rust
 
