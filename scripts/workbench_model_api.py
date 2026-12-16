@@ -15,11 +15,13 @@ from core.materials import Material
 from scripts import workbench_terrain
 
 
-def _matrix(translation, degrees):
+def _matrix(translation, degrees, mirrored):
     result = QMatrix4x4()
     result.translate(*translation)
     if degrees:
         result.rotate(degrees, 0., 0., 1.)
+    if mirrored:
+        result.scale(1., -1., 1.)
     return result
 
 
@@ -41,15 +43,15 @@ def _placement(group):
         return None
     data = group.xform.data()
     if tuple(data[:12]) == (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0) and data[15] == 1:
-        return data[12:15], 0
-    heading = _native.require().model_heading(data)
-    return (data[12:15], heading) if heading is not None else None
+        return data[12:15], 0, False
+    orientation = _native.require().model_orientation(data)
+    return (data[12:15], *orientation) if orientation is not None else None
 
 
-def _placed_group(uid, name, layer, translation, degrees, prototype):
+def _placed_group(uid, name, layer, translation, degrees, mirrored, prototype):
     group = Group(mesh=prototype.mesh if prototype is not None else None, name=name, uid=uid)
     group.layer = layer
-    group.xform = _matrix(translation, degrees)
+    group.xform = _matrix(translation, degrees, mirrored)
     if prototype is not None:
         # The new placement owns its paint and metadata. Only geometry is shared.
         group.component = True
@@ -61,7 +63,7 @@ def _placed_group(uid, name, layer, translation, degrees, prototype):
 def _new_group(creation, paint, prototype=None):
     item, mesh = creation["object"], creation.get("mesh")
     group = _placed_group(item["id"], item["name"], item["layer"], item["translation"],
-                          item.get("rotation_z", 0), prototype)
+                          item.get("rotation_z", 0), item.get("mirrored", False), prototype)
     group.material = paint(item["material"])
     if prototype is not None:
         return group
@@ -205,9 +207,9 @@ class ModelBatch(Command):
             for uid, data in patch["geometry"].items():
                 private[uid] = _populate(Mesh(), data)
         if "placements" in patch:
-            owner, name, layer, degrees, positions = patch["placements"]
+            owner, name, layer, degrees, mirrored, positions = patch["placements"]
             prototype = view.index[owner]
-            self.created = [_placed_group(uid, name, layer, xyz, degrees, prototype)
+            self.created = [_placed_group(uid, name, layer, xyz, degrees, mirrored, prototype)
                             for uid, xyz in positions]
         else:
             self.created = []

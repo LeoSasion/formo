@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A set is resolved against the current recipe state before changing any
 //! members. The normal single-placement path owns validation and writes.
-use super::super::geometry::{pivoted, translate};
+use super::super::geometry::{coordinate, pivoted, translate, Orientation};
 use super::{fail, layer_label, name, Batch, Failure, Host, Object, ObjectEdit, Outcome, Result};
-use formo_api::EditTargets;
+use formo_api::{EditTargets, MirrorAxis};
 use std::collections::HashSet;
 
 fn at(index: usize, mut failure: Failure) -> Failure {
@@ -29,6 +29,27 @@ impl<H: Host> Batch<'_, H> {
                     )
                 })?;
                 after.translation = Some(translate(old, delta.map(|v| v * scale))?);
+                self.measure(&after)?;
+            }
+            ObjectEdit::Mirror { axis, at } => {
+                let old = before.translation.ok_or_else(|| {
+                    Failure::new(
+                        "placement",
+                        "Only supported upright leaf placements can be mirrored.",
+                    )
+                })?;
+                if let Some(at) = at {
+                    let dim = match axis {
+                        MirrorAxis::X => 0,
+                        MirrorAxis::Y => 1,
+                    };
+                    let mut delta = [0.; 3];
+                    delta[dim] = 2. * (coordinate(at * scale)? - old[dim]);
+                    after.translation = Some(translate(old, delta)?);
+                }
+                let orientation = Orientation::from(&before).reflected(*axis);
+                after.rotation_z = orientation.degrees;
+                after.mirrored = orientation.mirrored;
                 self.measure(&after)?;
             }
             ObjectEdit::RotateZ { degrees, pivot } => {

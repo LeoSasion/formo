@@ -92,7 +92,7 @@ pub(super) fn encode(
             shared[object.prototype_id.as_deref().expect("instance owner")]
         };
         let [x, y, z] = object.translation.unwrap_or_default();
-        let [c, s, _] = super::geometry::orient([1., 0., 0.], object.rotation_z).map(|v| v as i8);
+        let [c, s, u, v] = super::geometry::Orientation::from(object).columns();
         Group {
             component: object.prototype_id.is_some(),
             ext: mesh.source().map(|c| Extension {
@@ -110,7 +110,7 @@ pub(super) fn encode(
             name: &object.name,
             proto,
             uid: &object.id,
-            xform: (c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, x, y, z, 1),
+            xform: (c, s, 0, 0, u, v, 0, 0, 0, 0, 1, 0, x, y, z, 1),
         }
     });
     let doc = File {

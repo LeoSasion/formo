@@ -320,7 +320,29 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 8);
+            assert_eq!(registry.tools(entry, true).count(), 9);
+            let mirror = "formo.example.mirror_instances";
+            let selection = json!({"action":"preview","arguments":{
+                "targets":[{"id":"a"},{"id":"b"}],"axis":"x","at_mm":250}});
+            let mirrored = registry
+                .plan(entry, false, mirror, selection.clone())
+                .unwrap();
+            assert!(matches!(
+                mirrored.steps.as_slice(),
+                [formo_api::Step::EditObjects {
+                    edit: formo_api::ObjectEdit::Mirror {
+                        axis: formo_api::MirrorAxis::X,
+                        at: Some(250.)
+                    },
+                    ..
+                }]
+            ));
+            let mut apply = selection;
+            apply["action"] = json!("apply");
+            assert_eq!(
+                registry.plan(entry, false, mirror, apply).unwrap_err().code,
+                "permission"
+            );
             let shift = "formo.example.shift_instances";
             let request = json!({"action":"apply","base":"r-7","arguments":{
                 "source_id":"c","min_mm":[0,0,3000],"max_mm":[1000,1000,3000],

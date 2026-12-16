@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Bounded, read-only projections. The host retains its topology and resources.
-//! Instances with the same heading reuse one local projection per batch.
+//! Instances with the same orientation reuse one local projection per batch.
 use super::{
     fail,
-    geometry::{orient, Cylinder},
+    geometry::{orient, Cylinder, Orientation},
     Host, Mesh, Result,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -26,7 +26,7 @@ pub(super) struct HoledFace {
 #[derive(Clone)]
 pub(super) struct Surface {
     mesh: PolyMesh,
-    heading: u16,
+    orientation: Orientation,
     origin: Vec3,
     loose: usize,
     holed: HashMap<u32, HoledFace>,
@@ -55,7 +55,7 @@ impl Surface {
     ) -> Self {
         Self {
             mesh,
-            heading: 0,
+            orientation: Orientation::default(),
             origin,
             loose,
             holed,
@@ -64,27 +64,36 @@ impl Surface {
         }
     }
 
-    fn set_heading(&mut self, degrees: u16) {
-        if degrees == self.heading {
+    fn set_orientation(&mut self, orientation: Orientation) {
+        if orientation == self.orientation {
             return;
         }
-        let turn = (degrees + 360 - self.heading) % 360;
-        let rotate = |p: Vec3| Vec3::from_array(orient(p.to_array(), turn));
+        let delta = orientation.relative_to(self.orientation);
+        if delta.mirrored {
+            // Sculta reflects analytic surfaces and reverses the face rings
+            // and corner attributes together, retaining outward normals.
+            self.mesh.scale(Vec3::new(1., -1., 1.));
+        }
+        let transform = |p: Vec3| Vec3::from_array(delta.apply(p.to_array()));
+        self.origin = transform(self.origin);
+        for face in self.holed.values_mut() {
+            face.center = transform(face.center);
+        }
+        self.orientation = orientation;
+        let turn = delta.degrees;
+        if turn == 0 {
+            return;
+        }
         let [c, s, _] = orient([1., 0., 0.], turn);
         // Sculta's rotate_deg uses sin_cos. Preserve exact axis ties for the
         // semantic selectors and reuse its analytic surface transformation.
         let rotation = [[c, -s, 0.], [s, c, 0.], [0., 0., 1.]];
         for v in &mut self.mesh.verts {
-            *v = rotate(*v);
+            *v = Vec3::from_array(orient(v.to_array(), turn));
         }
         for surface in &mut self.mesh.surfaces {
             *surface = surface.rotated_mat3(&rotation);
         }
-        self.origin = rotate(self.origin);
-        for face in self.holed.values_mut() {
-            face.center = rotate(face.center);
-        }
-        self.heading = degrees;
     }
 
     fn topology(&self) -> &Topology {
@@ -158,12 +167,13 @@ impl Cache {
                 "Inspect at most 64 objects per batch, counting repeated queries.",
             );
         }
+        let orientation = Orientation::from(&object);
         let id = object.id;
         let owner = object.prototype_id.as_ref().unwrap_or(&id);
-        // At most four orientations. Project a definition only once and
+        // At most eight upright orientations. Project a definition only once and
         // allocate the next orientation only when a query actually uses it.
         let variants = self.surfaces.entry(owner.clone()).or_default();
-        let data = if let Some(found) = variants.iter().find(|s| s.heading == object.rotation_z) {
+        let data = if let Some(found) = variants.iter().find(|s| s.orientation == orientation) {
             Rc::clone(found)
         } else {
             let mut surface = if let Some(first) = variants.first() {
@@ -173,7 +183,7 @@ impl Cache {
             } else {
                 host.surface(owner)?
             };
-            surface.set_heading(object.rotation_z);
+            surface.set_orientation(orientation);
             let data = Rc::new(surface);
             variants.push(Rc::clone(&data));
             data
@@ -207,7 +217,7 @@ impl Located {
             self.offset,
             self.data.origin,
             &self.data.holed,
-            self.data.cylinder.map(|c| (c, self.data.heading)),
+            self.data.cylinder.map(|c| (c, self.data.orientation)),
             representation,
         )
     }

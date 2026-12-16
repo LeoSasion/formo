@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod edits;
 
-use super::geometry::{placed, point, Point};
+use super::geometry::{placed, point, Orientation, Point};
 use super::placements::Positions;
 use super::{fail, Creation, Edit, Host, Mesh, Patch, Result};
 use formo_api::{
@@ -21,7 +21,7 @@ pub(super) struct Candidate<'a> {
     pub material: Option<&'a str>,
     pub editable: bool,
     pub origin: Option<Point>,
-    pub rotation_z: u16,
+    pub orientation: Orientation,
     pub prototype_id: Option<&'a str>,
     pub complete: Option<&'a Object>,
 }
@@ -35,7 +35,7 @@ impl<'a> From<&'a Object> for Candidate<'a> {
             material: o.material.as_deref(),
             editable: o.editable,
             origin: o.translation,
-            rotation_z: o.rotation_z,
+            orientation: o.into(),
             prototype_id: o.prototype_id.as_deref(),
             complete: Some(o),
         }
@@ -655,13 +655,13 @@ impl<'a, H: Host> Batch<'a, H> {
         }
         let translation = point(origin.map(|x| x * self.scale))?;
         let prototype_id = prototype.and_then(|placement| placement.prototype_id.clone());
-        let rotation_z = prototype.map_or(0, |placement| placement.rotation_z);
+        let orientation = prototype.map(Orientation::from).unwrap_or_default();
         let local = match (&mesh, &prototype_id) {
             (Some(mesh), None) => mesh.local(),
             (None, Some(owner)) => self.local(owner)?,
             _ => return fail("document", "A placement must have one definition."),
         };
-        placed(local, translation, rotation_z)?;
+        placed(local, translation, orientation)?;
         let object = Object {
             id,
             prototype_id,
@@ -669,7 +669,8 @@ impl<'a, H: Host> Batch<'a, H> {
             layer: layer_label(self.active_layer()),
             material: None,
             translation: Some(translation),
-            rotation_z,
+            rotation_z: orientation.degrees,
+            mirrored: orientation.mirrored,
             editable: true,
         };
         if let Some(slots) = &mut self.slots {
@@ -747,7 +748,7 @@ impl<'a, H: Host> Batch<'a, H> {
 
     fn measure_row(&self, row: &Candidate<'_>) -> Result<Measurement> {
         let local = self.local(row.prototype_id.unwrap_or(row.id))?;
-        placed(local, row.origin.unwrap_or_default(), row.rotation_z)
+        placed(local, row.origin.unwrap_or_default(), row.orientation)
     }
 
     fn page(&mut self, offset: usize, limit: usize) -> Result<()> {
@@ -829,7 +830,7 @@ impl<'a, H: Host> Batch<'a, H> {
         placed(
             mesh.local(),
             object.translation.unwrap_or_default(),
-            object.rotation_z,
+            (&object).into(),
         )?;
         self.analysis.invalidate(id);
         self.measurements.get_mut().remove(id);
@@ -951,6 +952,9 @@ impl<'a, H: Host> Batch<'a, H> {
             Step::EditObjects { targets, edit } => self.edit_objects(targets, edit),
             Step::Translate { target, delta } => {
                 self.edit_one(self.writable(target)?, &ObjectEdit::Translate { delta }, 0)
+            }
+            Step::Mirror { target, axis, at } => {
+                self.edit_one(self.writable(target)?, &ObjectEdit::Mirror { axis, at }, 0)
             }
             Step::RotateZ {
                 target,

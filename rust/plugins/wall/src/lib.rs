@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Example guest. The host owns the geometry, identities, permissions and history.
 use formo_plugin_api::{
-    BoundsFilter, BoundsRelation, Capability, Command, EditTargets, Entry, Failure, ObjectEdit,
-    ObjectFilter, OriginFilter, Recipe, Step, Target, Unit,
+    BoundsFilter, BoundsRelation, Capability, Command, EditTargets, Entry, Failure, MirrorAxis,
+    ObjectEdit, ObjectFilter, OriginFilter, Recipe, Step, Target, Unit,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -327,11 +327,48 @@ impl Command for ShiftInstances {
     }
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MirrorSelection {
+    /// Explicit placement IDs, or a filter with the exact expected count.
+    pub targets: EditTargets,
+    /// Reflect the selected world coordinate, leaving the other axes fixed.
+    pub axis: MirrorAxis,
+    /// Constant world coordinate in mm. Defaults to the individual origins.
+    #[serde(default)]
+    pub at_mm: Option<f64>,
+}
+
+pub struct MirrorInstances;
+
+impl Command for MirrorInstances {
+    type Arguments = MirrorSelection;
+    const NAME: &'static str = "mirror_instances";
+    const DESCRIPTION: &'static str =
+        "Reflect selected placements across x=at_mm or y=at_mm without changing the shared mesh.";
+    const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
+    const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
+
+    fn plan(args: MirrorSelection) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::EditObjects {
+                targets: args.targets,
+                edit: ObjectEdit::Mirror {
+                    axis: args.axis,
+                    at: args.at_mm,
+                },
+            }],
+        })
+    }
+}
+
 formo_plugin_api::export_plugin!(
     "formo.example",
     Wall,
     InspectNamed,
     PlaceInstances,
     ShiftInstances,
+    MirrorInstances,
     ExtrudeProfiles
 );

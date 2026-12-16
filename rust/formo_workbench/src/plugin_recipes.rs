@@ -124,7 +124,7 @@ mod tests {
         let Ok(Plan::Local(list)) = providers.plan(json!({"plugin":"list"})) else {
             panic!()
         };
-        assert_eq!(list["tools"].as_array().unwrap().len(), 8);
+        assert_eq!(list["tools"].as_array().unwrap().len(), 9);
         let source = r#"{"plugin":"formo.example.wall","action":"apply","arguments":{"length_mm":4000,"height_mm":3000,"thickness_mm":200}}"#;
         let input = super::super::model_input(source, Some("doc-7")).unwrap();
         assert!(matches!(providers.plan(input.clone()),Err(e) if e.code=="permission"));
@@ -242,7 +242,7 @@ mod live_tests {
     fn live_desktop_wasm_round_trip() {
         let (revision, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
-        assert_eq!(commands["tools"].as_array().unwrap().len(), 8);
+        assert_eq!(commands["tools"].as_array().unwrap().len(), 9);
         let wall = json!({"plugin":"formo.example.wall","action":"apply",
             "arguments":{"length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let created = call(wall.clone(), &revision);

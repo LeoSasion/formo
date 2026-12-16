@@ -43,7 +43,7 @@ fn cylinder(
     mesh: &PolyMesh,
     origin: Vec3,
     offset: Vec3,
-    (c, heading): (Cylinder, u16),
+    (c, orientation): (Cylinder, super::geometry::Orientation),
 ) -> Result<(TaggedMesh, f64)> {
     // Treat saved metadata as untrusted. Check every stored vertex and complete
     // oriented boundary, not just the AABB, radius, count or a fitted surface.
@@ -59,12 +59,7 @@ fn cylinder(
         .points
         .iter()
         .enumerate()
-        .map(|(i, p)| {
-            (
-                key(Vec3::from_array(super::geometry::orient(*p, heading)) - origin),
-                i,
-            )
-        })
+        .map(|(i, p)| (key(Vec3::from_array(orientation.apply(*p)) - origin), i))
         .collect();
     let map = mesh
         .verts
@@ -73,13 +68,19 @@ fn cylinder(
         .collect::<Result<Vec<_>>>()?;
     let mut faces: HashSet<_> = wire.faces.iter().cloned().map(ring).collect();
     for f in &mesh.faces {
-        if !faces.remove(&ring(f.verts.iter().map(|&i| map[i]).collect())) {
+        let mut indices: Vec<_> = f.verts.iter().map(|&i| map[i]).collect();
+        if orientation.mirrored {
+            // Undo only the reflection's known winding reversal before
+            // checking against the original local cylinder definition.
+            indices.reverse();
+        }
+        if !faces.remove(&ring(indices)) {
             return Err(source());
         }
     }
     let volume = std::f64::consts::PI * c.radius * c.radius * c.height;
     // A complete analytic cylinder about Z is invariant to its radial
-    // seam. The faceted source above must still match the actual heading.
+    // seam. The faceted source above must still match the actual orientation.
     Ok((c.tagged((offset - origin).to_array(), MM), volume))
 }
 
@@ -146,7 +147,7 @@ pub(super) fn export(
     offset: Vec3,
     origin: Vec3,
     holes: &HashMap<u32, HoledFace>,
-    params: Option<(Cylinder, u16)>,
+    params: Option<(Cylinder, super::geometry::Orientation)>,
     representation: StepRepresentation,
 ) -> Result<Outcome> {
     let (tagged, expected) = match representation {

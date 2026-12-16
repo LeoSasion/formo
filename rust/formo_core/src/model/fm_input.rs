@@ -233,7 +233,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
             return Err(unsupported());
         }
         let x = group.xform;
-        let rotation_z = geometry::heading(&x).ok_or_else(unsupported)?;
+        let orientation = geometry::Orientation::read(&x).ok_or_else(unsupported)?;
         let translation = geometry::point([x[12], x[13], x[14]])?;
         // A first use must declare the next definition. Subsequent uses
         // may only refer to a component already validated in this file.
@@ -243,7 +243,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
             let local = mesh.local();
             let id = group.component.then(|| group.uid.clone());
             owners.push(id.clone().map(|uid| (uid, local.clone())));
-            geometry::placed(local, translation, rotation_z)?;
+            geometry::placed(local, translation, orientation)?;
             (Some(mesh), id)
         } else {
             let (owner, local) = owners
@@ -251,7 +251,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
                 .and_then(Option::as_ref)
                 .filter(|_| group.component)
                 .ok_or_else(unsupported)?;
-            geometry::placed(local.clone(), translation, rotation_z)?;
+            geometry::placed(local.clone(), translation, orientation)?;
             (None, Some(owner.clone()))
         };
         objects.push(Creation {
@@ -262,7 +262,8 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
                 layer: group.layer,
                 material,
                 translation: Some(translation),
-                rotation_z,
+                rotation_z: orientation.degrees,
+                mirrored: orientation.mirrored,
                 editable: true,
             },
             mesh,

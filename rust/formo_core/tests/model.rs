@@ -2086,3 +2086,195 @@ fn event_references_are_shared_and_evicted_in_whole_transactions() {
     assert!(Arc::ptr_eq(&again.events[0].changes, &items[1].changes));
     assert_ne!(again.revision, undo.revision);
 }
+
+#[test]
+fn mirrored_family_preserves_definitions_outward_faces_and_exact_history() {
+    let mut doc = Document::default();
+    let base = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"define_layer","name":"西区"}, {"op":"activate_layer","name":"西区"},
+            {"op":"define_material","name":"灰","rgb":[75,86,99]},
+            {"op":"box","as":"a","size":[4000,250,3000],"origin":[1000,2000,500]},
+            {"op":"make_component","target":{"ref":"a"}},
+            {"op":"paint","target":{"ref":"a"},"material":"灰"},
+            {"op":"instance","target":{"ref":"a"},"origin":[10000,2000,500]}
+        ]),
+    );
+    let ids = &base.events[0].changes.created;
+    let a = json!({"id":ids[0]});
+    let b = json!({"id":ids[1]});
+    let original = doc.export_fm();
+    let steps = json!([
+        {"op":"inspect","target":b},
+        {"op":"mirror","axis":"x","at":2000,"target":a},
+        {"op":"measure","target":a},
+        {"op":"select_faces","target":a,"by":"max_x"},
+        {"op":"inspect","target":a},
+        {"op":"section","target":a,"z":2000},
+        {"op":"clearance","a":a,"b":b},
+        {"op":"get","target":b},
+        {"op":"instance","target":a,"as":"peer","origin":[13000,5000,500]},
+        {"op":"rotate_z","target":{"ref":"peer"},"degrees":90},
+        {"op":"measure","target":{"ref":"peer"}},
+        {"op":"export_step","target":a}
+    ]);
+    let p = run(&mut doc, "preview", steps.clone());
+    assert!(p.ok, "{:?}", p.error);
+    assert_eq!(doc.export_fm(), original);
+    let r = run(&mut doc, "apply", steps);
+    assert!(r.ok, "{:?}", r.error);
+    assert_eq!(r.events[0].changes.updated, ids[..1]);
+    let row = json!(r.results);
+    let item = &row[1]["object"];
+    assert_eq!(item["id"], ids[0]);
+    assert_eq!(item["prototype_id"], ids[0]);
+    assert_eq!(item["material"], "灰");
+    assert_eq!(item["layer"], "西区");
+    assert_eq!(item["mirrored"], true);
+    assert_eq!(item["rotation_z"], 180);
+    assert_eq!(
+        row[2]["geometry"]["bounds"],
+        json!([[-1., 2., 0.5], [3., 2.25, 3.5]])
+    );
+    assert_eq!(row[3]["items"][0]["normal"], json!([1., 0., 0.]));
+    assert_eq!(row[3]["items"][0]["center"], json!([3., 2.125, 2.]));
+    assert_eq!(row[4]["topology"], row[0]["topology"]);
+    assert_eq!(row[4]["topology"]["volume_m3"], 3.);
+    assert_eq!(row[5]["area_m2"], 1.);
+    assert_eq!(row[6]["gap_m"], 7.);
+    assert!(row[7]["object"].get("mirrored").is_none());
+    assert_eq!(row[8]["object"]["mirrored"], true);
+    assert_eq!(row[9]["object"]["rotation_z"], 270);
+    assert_eq!(
+        row[10]["geometry"]["bounds"],
+        json!([[12.75, 1., 0.5], [13., 5., 3.5]])
+    );
+    assert_eq!(row[11]["volume_m3"], 3.);
+    let after = doc.export_fm();
+    let mut reopened = Document::from_fm(&after).unwrap();
+    let read = json!([{"op":"list"},{"op":"select_faces","target":a,"by":"max_x"},
+                      {"op":"measure","target":b},{"op":"inspect","target":a}]);
+    assert_eq!(
+        run(&mut doc, "query", read.clone()).results,
+        run(&mut reopened, "query", read).results
+    );
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), original);
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    assert_eq!(doc.export_fm(), after);
+}
+
+#[test]
+fn mirrored_hole_and_its_center_use_projected_winding_without_changing_the_source() {
+    let mut doc = Document::default();
+    let mut steps = slab();
+    steps.as_array_mut().unwrap().extend([
+        json!({"op":"mirror","target":{"ref":"floor"},"axis":"y","at":0}),
+        json!({"op":"select_faces","by":"top","target":{"ref":"floor"}}),
+        json!({"op":"section","z":3125,"target":{"ref":"floor"}}),
+        json!({"op":"inspect","target":{"ref":"floor"}}),
+        json!({"op":"export_step","target":{"ref":"floor"}}),
+    ]);
+    let r = run(&mut doc, "apply", steps);
+    assert!(r.ok, "{:?}", r.error);
+    let row = json!(r.results);
+    let original = &row[4]["items"][0];
+    let mirrored = &row[7]["items"][0];
+    assert_eq!(mirrored["holes"], 2);
+    assert_eq!(mirrored["normal"], original["normal"]);
+    assert_eq!(mirrored["area_m2"], original["area_m2"]);
+    assert_eq!(mirrored["center"][0], original["center"][0]);
+    assert_eq!(
+        mirrored["center"][1],
+        -original["center"][1].as_f64().unwrap()
+    );
+    assert_eq!(row[8]["loops"], 3);
+    assert_eq!(row[8]["area_m2"], 37.);
+    assert_eq!(row[9]["topology"]["volume_m3"], 9.25);
+    assert_eq!(row[10]["faces"], 16);
+    // AP214 recomputes volume from the reflected shell in millimetres.
+    assert!((row[10]["volume_m3"].as_f64().unwrap() - 9.25).abs() <= 16. * f64::EPSILON * 9.25);
+}
+
+#[test]
+fn reflected_odd_segment_cylinder_is_verified_in_every_upright_orientation() {
+    for axis in ["x", "y"] {
+        for turn in [0, 90, 180, 270] {
+            let mut doc = Document::default();
+            let r = run(
+                &mut doc,
+                "apply",
+                json!([
+                    {"op":"cylinder","as":"c","origin":[1250,2500,3000],"height":2000,"radius":1000,"segments":37},
+                    {"op":"make_component","target":{"ref":"c"}},
+                    {"op":"rotate_z","degrees":turn,"target":{"ref":"c"}},
+                    {"op":"mirror","target":{"ref":"c"},"axis":axis},
+                    {"op":"inspect","target":{"ref":"c"}},
+                    {"op":"instance","target":{"ref":"c"},"as":"p","origin":[8500,0,0]},
+                    {"op":"mirror","target":{"ref":"p"},"axis":axis},
+                    {"op":"select_faces","target":{"ref":"p"},"by":"top"},
+                    {"op":"export_step","target":{"ref":"c"},"representation":"analytic_cylinder"}
+                ]),
+            );
+            assert!(r.ok, "{axis} {turn} {:?}", r.error);
+            let fields = json!(r.results);
+            assert_eq!(fields[4]["topology"]["watertight"], true);
+            assert!(fields[6]["object"].get("mirrored").is_none());
+            assert_eq!(
+                fields[6]["object"]["rotation_z"].as_i64().unwrap_or(0),
+                turn
+            );
+            assert_eq!(fields[7]["items"][0]["normal"][2], 1.);
+            assert_eq!(fields[8]["faces"], 3);
+            let mut open = Document::from_fm(&doc.export_fm()).unwrap();
+            let id = &r.events[0].changes.created[0];
+            let check = run(
+                &mut open,
+                "query",
+                json!([
+                {"op":"export_step","target":{"id":id},"representation":"analytic_cylinder"}]),
+            );
+            assert!(check.ok, "{:?}", check.error);
+            assert_eq!(json!(check.results)[0]["volume_m3"], fields[8]["volume_m3"]);
+        }
+    }
+}
+
+#[test]
+fn mirror_batch_is_an_involution_and_a_bad_plane_writes_nothing() {
+    let mut doc = Document::default();
+    let base = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"box","as":"p","size":[125,500,1600],"origin":[2000,-1000,0]},
+            {"op":"make_component","target":{"ref":"p"}},
+            {"op":"place_instances","target":{"ref":"p"},"origins":[[3500,2000,0],[6500,-1500,0]]},
+            {"op":"rotate_z","target":{"ref":"p"},"degrees":90}
+        ]),
+    );
+    let ids = &base.events[0].changes.created;
+    let before = doc.export_fm();
+    let step = json!({"op":"edit_objects","targets":{"expected":3,"filter":{"instances_of":{"id":ids[0]}}},
+                    "edit":{"op":"mirror","axis":"y","at":250}});
+    for _ in 0..2 {
+        let done = run(&mut doc, "apply", json!([step]));
+        assert!(done.ok, "{:?}", done.error);
+        assert_eq!(&done.events[0].changes.updated, ids);
+    }
+    assert_eq!(doc.export_fm(), before);
+    let v = doc.status().revision;
+    let bad = run(
+        &mut doc,
+        "apply",
+        json!([
+            step,{"op":"mirror","axis":"x","at":9e12,"target":{"id":ids[1]}}
+        ]),
+    );
+    assert_eq!(bad.error.unwrap().code, "range");
+    assert!(bad.results.is_empty() && bad.events.is_empty());
+    assert_eq!(bad.revision, v);
+    assert_eq!(doc.export_fm(), before);
+}

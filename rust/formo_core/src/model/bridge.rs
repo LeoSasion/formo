@@ -2,6 +2,7 @@
 //! Temporary live scene adapter. Pass records directly via PyO3, never a
 //! serialized duplicate of the scene. The host publishes one prepared patch.
 use super::analysis::Surface;
+use super::geometry::Orientation;
 use super::{Access, Context, Host, Patch, Result};
 use formo_api::{Action, Changes, Failure, Layer, Material, Measurement, Object};
 use pyo3::prelude::*;
@@ -37,11 +38,14 @@ type Row = (
     Option<String>,
     bool,
     Option<String>,
-    Option<([f64; 3], u16)>,
+    Option<([f64; 3], u16, bool)>,
 );
 
 fn full_object((id, name, layer, material, editable, prototype_id, pose): Row) -> Object {
-    let (translation, rotation_z) = pose.map_or((None, 0), |(p, angle)| (Some(p), angle));
+    let (translation, rotation_z, mirrored) = pose
+        .map_or((None, 0, false), |(p, angle, mirror)| {
+            (Some(p), angle, mirror)
+        });
     Object {
         id,
         name,
@@ -51,6 +55,7 @@ fn full_object((id, name, layer, material, editable, prototype_id, pose): Row) -
         prototype_id,
         translation,
         rotation_z,
+        mirrored,
     }
 }
 
@@ -80,8 +85,10 @@ fn visit_rows(
             material: material.as_deref(),
             editable: *editable,
             prototype_id: prototype.as_deref(),
-            origin: origin.map(|(p, _)| p),
-            rotation_z: origin.map_or(0, |(_, angle)| angle),
+            origin: origin.map(|(p, _, _)| p),
+            orientation: origin
+                .map(|(_, degrees, mirrored)| Orientation { degrees, mirrored })
+                .unwrap_or_default(),
             complete: None,
         })?;
     }
@@ -199,6 +206,7 @@ fn repeated_placement(patch: &Patch) -> Option<&Object> {
                 && item.name == first.name
                 && item.layer == first.layer
                 && item.rotation_z == first.rotation_z
+                && item.mirrored == first.mirrored
         })
         .then_some(first)
 }
@@ -235,6 +243,7 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
                 &first.name,
                 &first.layer,
                 first.rotation_z,
+                first.mirrored,
                 origins,
             ),
         )?;
@@ -289,11 +298,13 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
         patch.edited.iter().map(|change| {
             let old = &change.before;
             let item = &change.after;
-            let moved = item.translation != old.translation || item.rotation_z != old.rotation_z;
+            let moved = item.translation != old.translation
+                || item.rotation_z != old.rotation_z
+                || item.mirrored != old.mirrored;
             let pose = item
                 .translation
                 .filter(|_| moved)
-                .map(|[x, y, z]| ((x, y, z), item.rotation_z));
+                .map(|[x, y, z]| ((x, y, z), item.rotation_z, item.mirrored));
             (
                 &item.id,
                 &item.name,
@@ -350,6 +361,7 @@ impl Host for Live<'_> {
                 prototype_id: None,
                 translation: None,
                 rotation_z: 0,
+                mirrored: false,
             }));
         }
         let row: Option<Row> = self
@@ -770,10 +782,10 @@ pub(crate) fn model_replay(scene: Bound<'_, PyAny>, redo: bool) -> PyResult<()> 
     )
 }
 
-/// Recognize the same proper quarter turns in a live QMatrix4x4 and in FM.
+/// Recognize exactly the same upright orientations as FM import.
 #[pyfunction]
-pub(crate) fn model_heading(matrix: [f64; 16]) -> Option<u16> {
-    super::geometry::heading(&matrix)
+pub(crate) fn model_orientation(matrix: [f64; 16]) -> Option<(u16, bool)> {
+    Orientation::read(&matrix).map(|o| (o.degrees, o.mirrored))
 }
 
 #[pyfunction]

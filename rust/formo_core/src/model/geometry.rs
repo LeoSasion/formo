@@ -447,18 +447,78 @@ pub(super) fn orient([x, y, z]: Point, degrees: u16) -> Point {
     }
 }
 
-pub(super) fn heading(m: &[f64; 16]) -> Option<u16> {
-    if m[2..4] != [0., 0.]
-        || m[6..12] != [0., 0., 0., 0., 1., 0.]
-        || m[15] != 1.
-        || m[4] != -m[1]
-        || m[5] != m[0]
-    {
-        return None;
+/// A supported placement applies F (negate local Y) when reflected,
+/// then R (turn about world Z). The local +X ray always gives the heading.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Orientation {
+    pub degrees: u16,
+    pub mirrored: bool,
+}
+
+impl From<&formo_api::Object> for Orientation {
+    fn from(item: &formo_api::Object) -> Self {
+        Self {
+            degrees: item.rotation_z,
+            mirrored: item.mirrored,
+        }
     }
-    [0, 90, 180, 270]
-        .into_iter()
-        .find(|&angle| orient([1., 0., 0.], angle) == [m[0], m[1], 0.])
+}
+
+impl Orientation {
+    pub fn apply(self, [x, y, z]: Point) -> Point {
+        orient([x, if self.mirrored { -y } else { y }, z], self.degrees)
+    }
+
+    /// The 2D block of the column-major FM / Qt matrix.
+    pub fn columns(self) -> [i8; 4] {
+        let [c, s, _] = orient([1., 0., 0.], self.degrees).map(|v| v as i8);
+        if self.mirrored {
+            [c, s, s, -c]
+        } else {
+            [c, s, -s, c]
+        }
+    }
+
+    pub fn read(m: &[f64; 16]) -> Option<Self> {
+        if m[2..4] != [0., 0.] || m[6..12] != [0., 0., 0., 0., 1., 0.] || m[15] != 1. {
+            return None;
+        }
+        let mirrored = m[4] == m[1] && m[5] == -m[0];
+        if !mirrored && (m[4] != -m[1] || m[5] != m[0]) {
+            return None;
+        }
+        let degrees = [0, 90, 180, 270]
+            .into_iter()
+            .find(|&a| orient([1., 0., 0.], a) == [m[0], m[1], 0.])?;
+        Some(Self { degrees, mirrored })
+    }
+
+    /// Compose a world-space reflection with the existing placement.
+    pub fn reflected(self, axis: formo_api::MirrorAxis) -> Self {
+        let turn = match axis {
+            formo_api::MirrorAxis::X => 180,
+            formo_api::MirrorAxis::Y => 0,
+        };
+        Self {
+            degrees: (360 + turn - self.degrees) % 360,
+            mirrored: !self.mirrored,
+        }
+    }
+
+    /// Transform an already projected definition to another placement.
+    /// F R(a) = R(-a) F, so heading differences alone are insufficient.
+    pub fn relative_to(self, from: Self) -> Self {
+        let mirrored = self.mirrored != from.mirrored;
+        let degrees = if mirrored {
+            self.degrees + from.degrees
+        } else {
+            360 + self.degrees - from.degrees
+        };
+        Self {
+            degrees: degrees % 360,
+            mirrored,
+        }
+    }
 }
 
 pub(super) fn pivoted(old: Point, degrees: u16, pivot: [f64; 2]) -> Result<Point> {
@@ -468,13 +528,17 @@ pub(super) fn pivoted(old: Point, degrees: u16, pivot: [f64; 2]) -> Result<Point
     translate(old, [rotated[0] - rel[0], rotated[1] - rel[1], 0.])
 }
 
-pub fn placed(mut geometry: Measurement, translation: Point, degrees: u16) -> Result<Measurement> {
-    if degrees != 0 {
+pub(super) fn placed(
+    mut geometry: Measurement,
+    translation: Point,
+    orientation: Orientation,
+) -> Result<Measurement> {
+    if orientation != Orientation::default() {
         let [lo, hi] = geometry.bounds;
         if (0..3).any(|axis| lo[axis] > hi[axis]) {
             return fail("precision", "Invalid placement bounds.");
         }
-        let [mut min, mut max] = geometry.bounds.map(|p| orient(p, degrees));
+        let [mut min, mut max] = geometry.bounds.map(|p| orientation.apply(p));
         // For a signed permutation the two opposite corners are still
         // extrema even for a non-rectangular leaf.
         for i in 0..2 {

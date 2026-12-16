@@ -107,7 +107,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(model::bridge::model_edit_groups, m)?)?;
     m.add_function(wrap_pyfunction!(model::bridge::model_layer, m)?)?;
     m.add_function(wrap_pyfunction!(model::bridge::model_replay, m)?)?;
-    m.add_function(wrap_pyfunction!(model::bridge::model_heading, m)?)?;
+    m.add_function(wrap_pyfunction!(model::bridge::model_orientation, m)?)?;
     m.add_function(wrap_pyfunction!(model::bridge::model_schema, m)?)?;
     m.add_function(wrap_pyfunction!(camera::camera_ease, m)?)?;
     m.add_function(wrap_pyfunction!(camera::camera_turn, m)?)?;

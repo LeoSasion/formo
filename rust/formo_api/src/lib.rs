@@ -167,6 +167,14 @@ pub enum EditTargets {
     },
 }
 
+/// World coordinate negated by the reflection about a vertical plane.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MirrorAxis {
+    X,
+    Y,
+}
+
 /// Per-placement edits. These never modify a prototype's local geometry.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -178,6 +186,11 @@ pub enum ObjectEdit {
         degrees: i32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pivot: Option<[f64; 2]>,
+    },
+    Mirror {
+        axis: MirrorAxis,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<f64>,
     },
     AssignLayer {
         layer: String,
@@ -304,6 +317,14 @@ pub enum Step {
     Translate {
         target: Target,
         delta: [f64; 3],
+    },
+    /// Reflect this placement about x=at or y=at in request units.
+    /// If omitted, the plane passes through the placement origin.
+    Mirror {
+        target: Target,
+        axis: MirrorAxis,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<f64>,
     },
     /// Rotate this placement about a vertical world line by a multiple of 90°.
     /// With no pivot the placement keeps its own origin.
@@ -551,6 +572,9 @@ pub struct Object {
     /// Counterclockwise degrees about +Z (0, 90, 180, 270). Zero is omitted.
     #[serde(default, skip_serializing_if = "unrotated")]
     pub rotation_z: u16,
+    /// When true, negate local Y before applying rotation_z. Never bake into a shared mesh.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mirrored: bool,
     pub editable: bool,
 }
 

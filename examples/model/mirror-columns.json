@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "unit": "mm",
+  "action": "apply",
+  "steps": [
+    {
+      "op": "edit_objects",
+      "targets": {
+        "filter": {
+          "layer": "东区",
+          "bounds": {"relation": "intersects", "min": [3000, -77000, 7400], "max": [101000, 1000, 7400]}
+        },
+        "expected": 500
+      },
+      "edit": {"op": "mirror", "axis": "x", "at": 1000}
+    }
+  ]
+}
