@@ -211,6 +211,29 @@ fn repeated_placement(patch: &Patch) -> Option<&Object> {
         .then_some(first)
 }
 
+fn pose_changed(change: &super::Edit) -> bool {
+    let (old, item) = (&change.before, &change.after);
+    item.translation != old.translation
+        || item.rotation_z != old.rotation_z
+        || item.mirrored != old.mirrored
+}
+
+fn only_poses(patch: &Patch) -> bool {
+    !patch.edited.is_empty()
+        && patch.geometry.is_empty()
+        && patch.forks.is_empty()
+        && patch.edited.iter().all(|c| {
+            let (a, b) = (&c.before, &c.after);
+            !c.repaint
+                && b.translation.is_some()
+                && pose_changed(c)
+                && a.name == b.name
+                && a.layer == b.layer
+                && a.prototype_id == b.prototype_id
+                && a.material == b.material
+        })
+}
+
 fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>> {
     use pyo3::types::{PyDict, PyList};
 
@@ -293,30 +316,39 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
     // The workbench already holds the original objects. Only pass the
     // fields needed to publish the planned edit. It retains the exact
     // original transform/paint objects for rollback and for unchanged fields.
-    let edited = PyList::new(
-        py,
-        patch.edited.iter().map(|change| {
-            let old = &change.before;
-            let item = &change.after;
-            let moved = item.translation != old.translation
-                || item.rotation_z != old.rotation_z
-                || item.mirrored != old.mirrored;
-            let pose = item
-                .translation
-                .filter(|_| moved)
-                .map(|[x, y, z]| ((x, y, z), item.rotation_z, item.mirrored));
-            (
-                &item.id,
-                &item.name,
-                &item.layer,
-                pose,
-                change.repaint,
-                &item.material,
-                item.prototype_id.is_some(),
-            )
-        }),
-    )?;
-    data.set_item("edited", edited)?;
+    if only_poses(patch) {
+        let poses = PyList::new(
+            py,
+            patch.edited.iter().map(|change| {
+                let item = &change.after;
+                let [x, y, z] = item.translation.expect("checked pose");
+                (&item.id, (x, y, z), item.rotation_z, item.mirrored)
+            }),
+        )?;
+        data.set_item("poses", poses)?;
+    } else {
+        let edited = PyList::new(
+            py,
+            patch.edited.iter().map(|change| {
+                let item = &change.after;
+                let moved = pose_changed(change);
+                let pose = item
+                    .translation
+                    .filter(|_| moved)
+                    .map(|[x, y, z]| ((x, y, z), item.rotation_z, item.mirrored));
+                (
+                    &item.id,
+                    &item.name,
+                    &item.layer,
+                    pose,
+                    change.repaint,
+                    &item.material,
+                    item.prototype_id.is_some(),
+                )
+            }),
+        )?;
+        data.set_item("edited", edited)?;
+    }
     data.set_item("materials", pythonize(py, &patch.materials)?)?;
     data.set_item("layers", pythonize(py, &patch.layers)?)?;
     data.set_item("active_layer", pythonize(py, &patch.active_layer)?)?;

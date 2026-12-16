@@ -225,3 +225,40 @@ def test_column_reflection_native_and_wasm_files_match_every_placement_and_workb
             assert rows[3]["faces"] == 3 and rows[3]["text"].count("CYLINDRICAL_SURFACE(") == 1
     finally:
         opened.close()
+
+
+@pytest.mark.parametrize("phase", ["commit", "undo", "redo"])
+def test_failed_mirror_publication_preserves_transform_identities_and_history(document, monkeypatch, phase):
+    doc = document
+    t = {"ref": "post"}
+    done = apply(doc, [{"op": "box", "size": [500, 750, 3100], "as": "post"},
+                       {"op": "make_component", "target": t},
+                       {"op": "place_instances", "target": t, "origins": positions()[:128]}])
+    assert done["ok"]
+    groups = doc.scene.groups
+    edit = [{"op": "edit_objects", "targets": [{"id": g.uid} for g in groups],
+             "edit": {"op": "mirror", "axis": "y", "at": 1400}}]
+    if phase != "commit":
+        assert apply(doc, edit)["ok"]
+    if phase == "redo":
+        assert apply(doc, [], action="undo")["ok"]
+    matrices = [g.xform for g in groups]
+    old = (doc.revision, doc.scene.version, doc.history.state, doc.history.undo_stack[:],
+           doc.history.redo_stack[:])
+    signs = []
+
+    def reject():
+        signs.append({g.xform.determinant() for g in groups})
+        raise RuntimeError("fail after all transforms were published")
+
+    with monkeypatch.context() as m:
+        m.setattr(doc.history, "_rebind_dimensions", reject)
+        failure = apply(doc, edit) if phase == "commit" else apply(doc, [], action=phase)
+        assert failure["error"]["code"] == ("commit" if phase == "commit" else "document")
+    assert signs == [{1. if phase == "undo" else -1.}]
+    assert old == (doc.revision, doc.scene.version, doc.history.state, doc.history.undo_stack,
+                   doc.history.redo_stack)
+    assert all(g.xform is matrix for g, matrix in zip(groups, matrices, strict=True))
+    assert not failure["results"] and not failure["events"]
+    retried = apply(doc, edit) if phase == "commit" else apply(doc, [], action=phase)
+    assert retried["ok"] and {g.xform.determinant() for g in groups} == signs[0]

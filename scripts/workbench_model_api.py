@@ -232,7 +232,13 @@ class ModelBatch(Command):
             self.created.append(group)
         self.before, self.after = {}, {}
         self.attribute = view.attribute
-        for uid, name, layer, moved, repaint, material, component in patch["edited"]:
+        if "poses" in patch:
+            self.attribute = "xform"
+            for uid, xyz, degrees, reflected in patch["poses"]:
+                group = view.index[uid]
+                self.before[group] = group.xform
+                self.after[group] = _matrix(xyz, degrees, reflected)
+        for uid, name, layer, moved, repaint, material, component in patch.get("edited", ()):
             group = view.index[uid]
             if self.attribute is not None:
                 self.before[group] = getattr(group, self.attribute)
