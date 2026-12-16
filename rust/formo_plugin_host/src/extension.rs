@@ -281,7 +281,7 @@ mod tests {
             permissions: vec![Capability::ModelRead, Capability::ModelWrite],
             input_schema: json!({"type":"object"}),
             output_schema: Some(json!({"type":"object"})),
-            tool_options: None,
+            tool: None,
         }
     }
 

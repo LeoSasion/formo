@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Stateful input lives in a single host-owned session. A tool can only
 //! submit arguments to its own workbench command, with the original base.
-use super::{invalid, invoke, Entry, Feedback, PointerPhase, Registry, ToolContext, ToolEvent};
+use super::{
+    encode_call, invalid, Entry, Feedback, GuestInstance, PointerPhase, Registry, ToolContext,
+    ToolEvent, CALL_FUEL,
+};
 use formo_api::{Failure, Request};
 use formo_plugin_api::{
     tool::{ToolInput, ToolOutput},
     Call, Response,
 };
 use serde_json::{json, Value};
+
+// Long pointer streams need more than a single command budget. Each
+// activation is still finite, including events that do almost no work.
+const SESSION_FUEL: u64 = 40_000_000_000;
+const MAX_EVENTS: u64 = 65_536;
 
 pub enum ToolStep {
     Preview,
@@ -20,7 +28,9 @@ pub struct ToolSession<'a> {
     name: String,
     context: ToolContext,
     writable: bool,
-    state: Option<Value>,
+    instance: Option<GuestInstance>,
+    sequence: u64,
+    remaining: u64,
     feedback: Feedback,
 }
 
@@ -96,14 +106,17 @@ impl Registry {
             name: name.into(),
             context,
             writable,
-            state: None,
+            instance: None,
+            sequence: 0,
+            remaining: SESSION_FUEL,
             feedback: Feedback::default(),
         };
-        let response = session.send(ToolInput::Activate { options })?;
-        let ToolOutput::Continue { state, feedback } = response else {
+        let mut instance = GuestInstance::new(&self.guests[i].module, CALL_FUEL)?;
+        let response = session.send(&mut instance, ToolInput::Activate { options })?;
+        let ToolOutput::Continue { sequence, feedback } = response else {
             return Err(invalid());
         };
-        session.keep(state, feedback)?;
+        session.keep(instance, sequence, feedback)?;
         Ok(session)
     }
 }
@@ -114,32 +127,47 @@ impl ToolSession<'_> {
     }
 
     pub fn active(&self) -> bool {
-        self.state.is_some()
+        self.instance.is_some()
     }
 
-    fn keep(&mut self, state: Value, feedback: Feedback) -> Result<(), Failure> {
-        if !valid_feedback(&feedback) {
+    fn keep(
+        &mut self,
+        instance: GuestInstance,
+        sequence: u64,
+        feedback: Feedback,
+    ) -> Result<(), Failure> {
+        if sequence != self.sequence + 1 || !valid_feedback(&feedback) {
             return Err(Failure::new(
                 "plugin_output",
                 "Invalid tool overlay or handles.",
             ));
         }
-        self.state = Some(state);
+        self.instance = Some(instance);
+        self.sequence = sequence;
         self.feedback = feedback;
         Ok(())
     }
 
-    fn send(&self, input: ToolInput) -> Result<ToolOutput, Failure> {
+    fn send(
+        &mut self,
+        instance: &mut GuestInstance,
+        input: ToolInput,
+    ) -> Result<ToolOutput, Failure> {
+        if self.remaining == 0 || self.sequence > MAX_EVENTS {
+            return Err(Failure::new(
+                "plugin_budget",
+                "The tool session reached its work limit. Activate it again.",
+            ));
+        }
         let (i, j) = self.registry.names[&self.name];
-        let guest = &self.registry.guests[i];
-        match invoke(
-            &guest.module,
-            Call::Tool {
-                command: guest.manifest.commands[j].name.clone(),
-                context: self.context.clone(),
-                input,
-            },
-        )? {
+        let data = encode_call(Call::Tool {
+            command: self.registry.guests[i].manifest.commands[j].name.clone(),
+            context: self.context.clone(),
+            input,
+        })?;
+        let used = instance.exchange(&data, self.remaining.min(CALL_FUEL))?;
+        self.remaining -= used.fuel;
+        match used.response {
             Response::Tool { output } => Ok(output),
             Response::Error { error } => Err(error),
             _ => Err(invalid()),
@@ -154,18 +182,22 @@ impl ToolSession<'_> {
         event: ToolEvent,
         writable: bool,
     ) -> Result<ToolStep, Failure> {
-        let state = self.state.take().ok_or_else(closed)?;
+        // Taking the instance first releases all guest memory on every exit
+        // except a verified Continue, even if callers retain this session.
+        let mut instance = self.instance.take().ok_or_else(closed)?;
         self.feedback = Feedback::default();
-        if self.context.document_id != current.document_id
-            || self.context.revision != current.revision
-            || self.context.path != current.path
-        {
+        if self.context != *current {
             return Err(Failure::new(
                 "conflict",
                 "The tool's document, revision or edit path changed.",
             ));
         }
-        self.writable &= writable;
+        if self.writable && !writable {
+            return Err(Failure::new(
+                "permission",
+                "Tool modeling access was revoked.",
+            ));
+        }
         let ending = matches!(event, ToolEvent::Cancel | ToolEvent::Deactivate);
         let explicit = matches!(
             event,
@@ -175,14 +207,20 @@ impl ToolSession<'_> {
                     ..
                 }
         );
-        let reply = self.send(ToolInput::Event { state, event });
+        let reply = self.send(
+            &mut instance,
+            ToolInput::Event {
+                sequence: self.sequence,
+                event,
+            },
+        );
         if ending {
             // Never allow a last callback to keep state or generate edits.
             return Ok(ToolStep::Cancelled);
         }
         match reply? {
-            ToolOutput::Continue { state, feedback } => {
-                self.keep(state, feedback)?;
+            ToolOutput::Continue { sequence, feedback } => {
+                self.keep(instance, sequence, feedback)?;
                 Ok(ToolStep::Preview)
             }
             ToolOutput::Cancel => Ok(ToolStep::Cancelled),
@@ -193,6 +231,7 @@ impl ToolSession<'_> {
                         "Confirm the tool before submitting a change.",
                     ));
                 }
+                drop(instance);
                 let request = self.registry.plan(
                     Entry::Workbench,
                     self.writable,

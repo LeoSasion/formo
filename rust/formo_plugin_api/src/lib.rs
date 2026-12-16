@@ -67,9 +67,9 @@ pub struct CommandSpec {
     /// for Extension. Recipe and Tool return the standard model reply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_schema: Option<Value>,
-    /// Optional activation settings for a stateful workbench tool.
+    /// Interactive protocol and activation settings, required only for Tool.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_options: Option<Value>,
+    pub tool: Option<tool::ToolContract>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -173,7 +173,7 @@ pub trait Command {
             // spent guest fuel rebuilding the same maps and strings.
             input_schema: schemars::schema_for!(Self::Arguments).to_value(),
             output_schema: None,
-            tool_options: None,
+            tool: None,
         }
     }
 
@@ -254,8 +254,9 @@ fn encode_response(call: Option<Call>, handler: impl FnOnce(Call) -> Response) -
     serde_json::to_vec(&answer).expect("plugin response")
 }
 
-/// The host bounds memory, execution fuel and JSON sizes. A fresh guest instance
-/// handles each call. The returned u64 contains (pointer << 32) | byte_length.
+/// The host bounds memory, fuel and packet sizes. Only tool events within
+/// one activation reuse the same instance. The final Plan always starts fresh.
+/// The returned u64 contains (pointer << 32) | byte_length.
 #[macro_export]
 macro_rules! export_plugin {
     ($id:literal, $($cmd:ty),+ $(,)?) => {
@@ -291,7 +292,13 @@ macro_rules! export_plugin {
                     _ => unknown(),
                 },
                 $crate::Call::Tool { command, context, input } => match command.as_str() {
-                    $(<$tool as $crate::Command>::NAME => <$tool as $crate::tool::Tool>::handle_input(context, input),)*
+                    $(<$tool as $crate::Command>::NAME => {
+                        std::thread_local! {
+                            static SLOT: $crate::tool::Session<<$tool as $crate::tool::Tool>::State>
+                                = const { $crate::tool::Session::new(None) };
+                        }
+                        SLOT.with(|slot| <$tool as $crate::tool::Tool>::handle_input(context,input,slot))
+                    },)*
                     _ => unknown(),
                 },
                 $crate::Call::Start { command, context, arguments } => match command.as_str() {

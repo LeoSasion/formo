@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Explicitly loaded, import-free WASM recipe providers. Every invocation
-//! starts with a fresh store. No filesystem, networking or scene callbacks.
+//! starts with a fresh store. One interactive activation owns its store until
+//! completion or invalidation. No filesystem, networking or scene callbacks.
 mod extension;
 mod schema;
 mod tool;
@@ -22,7 +23,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use wasmi::{Config, Engine, Linker, Module, Store, StoreLimitsBuilder};
+use wasmi::{
+    Config, Engine, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc,
+};
 
 const MAX_WASM: u64 = 8 * 1024 * 1024;
 
@@ -99,48 +102,80 @@ struct Exchange {
     memory: usize,
 }
 
-fn exchange(module: &Module, data: &[u8], fuel: u64) -> Result<Exchange, Failure> {
-    let limits = StoreLimitsBuilder::new()
-        .memory_size(16 * 1024 * 1024)
-        .table_elements(16_384)
-        .memories(1)
-        .tables(1)
-        .instances(1)
-        .build();
-    let mut store = Store::new(module.engine(), limits);
-    store.limiter(|limits| limits);
-    store.set_fuel(fuel).map_err(|_| invalid())?;
-    let instance = Linker::new(module.engine())
-        .instantiate_and_start(&mut store, module)
-        .map_err(call_failed)?;
-    let memory = instance.get_memory(&store, "memory").ok_or_else(invalid)?;
-    let input = instance
-        .get_typed_func::<u32, u32>(&store, "formo_input_v2")
-        .map_err(|_| incompatible())?;
-    let run = instance
-        .get_typed_func::<(), u64>(&store, "formo_call_v2")
-        .map_err(|_| incompatible())?;
-    let address = input
-        .call(&mut store, data.len() as u32)
-        .map_err(call_failed)?;
-    memory
-        .write(&mut store, address as usize, data)
-        .map_err(|_| invalid())?;
-    let output = run.call(&mut store, ()).map_err(call_failed)?;
-    let len = output as u32 as usize;
-    if len > MAX_REQUEST_BYTES {
-        return Err(invalid());
+/// A store and its typed exports always belong to one activation. Instantiation
+/// and the start function consume the same first-call budget as guest code.
+struct GuestInstance {
+    store: Store<StoreLimits>,
+    memory: Memory,
+    input: TypedFunc<u32, u32>,
+    run: TypedFunc<(), u64>,
+    startup: u64,
+}
+
+impl GuestInstance {
+    fn new(module: &Module, fuel: u64) -> Result<Self, Failure> {
+        let limits = StoreLimitsBuilder::new()
+            .memory_size(16 * 1024 * 1024)
+            .table_elements(16_384)
+            .memories(1)
+            .tables(1)
+            .instances(1)
+            .build();
+        let mut store = Store::new(module.engine(), limits);
+        store.limiter(|limits| limits);
+        store.set_fuel(fuel).map_err(|_| invalid())?;
+        let instance = Linker::new(module.engine())
+            .instantiate_and_start(&mut store, module)
+            .map_err(call_failed)?;
+        let memory = instance.get_memory(&store, "memory").ok_or_else(invalid)?;
+        let input = instance
+            .get_typed_func::<u32, u32>(&store, "formo_input_v2")
+            .map_err(|_| incompatible())?;
+        let run = instance
+            .get_typed_func::<(), u64>(&store, "formo_call_v2")
+            .map_err(|_| incompatible())?;
+        let startup = fuel - store.get_fuel().map_err(|_| invalid())?;
+        Ok(Self {
+            store,
+            memory,
+            input,
+            run,
+            startup,
+        })
     }
-    let mut bytes = vec![0; len];
-    memory
-        .read(&store, (output >> 32) as usize, &mut bytes)
-        .map_err(|_| invalid())?;
-    Ok(Exchange {
-        response: serde_json::from_slice(&bytes).map_err(|_| invalid())?,
-        fuel: fuel - store.get_fuel().map_err(|_| invalid())?,
-        #[cfg(test)]
-        memory: memory.data_size(&store),
-    })
+
+    fn exchange(&mut self, data: &[u8], fuel: u64) -> Result<Exchange, Failure> {
+        let available = fuel
+            .checked_sub(std::mem::take(&mut self.startup))
+            .ok_or_else(invalid)?;
+        self.store.set_fuel(available).map_err(|_| invalid())?;
+        let address = self
+            .input
+            .call(&mut self.store, data.len() as u32)
+            .map_err(call_failed)?;
+        self.memory
+            .write(&mut self.store, address as usize, data)
+            .map_err(|_| invalid())?;
+        let output = self.run.call(&mut self.store, ()).map_err(call_failed)?;
+        let len = output as u32 as usize;
+        if len > MAX_REQUEST_BYTES {
+            return Err(invalid());
+        }
+        let mut bytes = vec![0; len];
+        self.memory
+            .read(&self.store, (output >> 32) as usize, &mut bytes)
+            .map_err(|_| invalid())?;
+        Ok(Exchange {
+            response: serde_json::from_slice(&bytes).map_err(|_| invalid())?,
+            fuel: fuel - self.store.get_fuel().map_err(|_| invalid())?,
+            #[cfg(test)]
+            memory: self.memory.data_size(&self.store),
+        })
+    }
+}
+
+fn exchange(module: &Module, data: &[u8], fuel: u64) -> Result<Exchange, Failure> {
+    GuestInstance::new(module, fuel)?.exchange(data, fuel)
 }
 
 impl Guest {
@@ -224,20 +259,30 @@ fn register(
         return Err(invalid());
     }
     for (number, spec) in manifest.commands.iter().enumerate() {
+        if spec
+            .tool
+            .as_ref()
+            .is_some_and(|t| t.session_version != formo_plugin_api::tool::SESSION_VERSION)
+        {
+            return Err(Failure::new(
+                "plugin_version",
+                "Unsupported tool session version.",
+            ));
+        }
         if !formo_api::valid_plugin_name(&spec.name)
             || spec.description.trim().is_empty()
             || spec.description.len() > 512
             || duplicate(&spec.permissions)
             || duplicate(&spec.entries)
             || (spec.execution == ExecutionKind::Extension) != spec.output_schema.is_some()
-            || (spec.execution == ExecutionKind::Tool) != spec.tool_options.is_some()
+            || (spec.execution == ExecutionKind::Tool) != spec.tool.is_some()
             || spec.input_schema["type"] != "object"
             || spec
                 .output_schema
                 .as_ref()
                 .is_some_and(|schema| schema["type"] != "object")
-            || spec.tool_options.as_ref().is_some_and(|options| {
-                options["type"] != "object" || !spec.entries.contains(&Entry::Workbench)
+            || spec.tool.as_ref().is_some_and(|tool| {
+                tool.options["type"] != "object" || !spec.entries.contains(&Entry::Workbench)
             })
             || spec.entries.is_empty()
             || !spec.permissions.contains(&Capability::ModelRead)
@@ -460,11 +505,11 @@ impl Registry {
                    "_meta":{"formo/permissions":spec.permissions,"formo/entries":spec.entries,"formo/abi":ABI_VERSION,
                        "formo/model":VERSION, "formo/execution":spec.execution}});
         tool["inputSchema"] = schema;
-        if let Some(options) = &spec.tool_options {
+        if let Some(contract) = &spec.tool {
             tool["_meta"]["formo/tool"] = if compact {
                 json!(true)
             } else {
-                json!({"options":options})
+                json!(contract)
             };
         }
         if !compact {
@@ -916,7 +961,7 @@ mod tests {
                 permissions: vec![Capability::ModelRead],
                 input_schema: json!({"type":"object"}),
                 output_schema: None,
-                tool_options: None,
+                tool: None,
             }],
         }
     }
@@ -967,11 +1012,16 @@ mod tests {
         m.commands[0].execution = ExecutionKind::Extension;
         assert!(check(&m).is_ok());
         m.commands[0].execution = ExecutionKind::Tool;
-        m.commands[0].tool_options = Some(json!({"type":"object"}));
+        m.commands[0].tool = Some(formo_plugin_api::tool::ToolContract {
+            session_version: 1,
+            options: json!({"type":"object"}),
+        });
         assert!(check(&m).is_err());
         m.commands[0].output_schema = None;
         assert!(check(&m).is_ok());
-        m.commands[0].tool_options = None;
+        m.commands[0].tool.as_mut().unwrap().session_version = 0;
+        assert_eq!(check(&m).unwrap_err().code, "plugin_version");
+        m.commands[0].tool = None;
         assert!(check(&m).is_err());
         for (key, bad) in [
             ("permissions", json!(["model_read", "unknown"])),

@@ -56,7 +56,11 @@ impl Contract {
         Ok(Self {
             input: compile(&spec.input_schema)?,
             output: spec.output_schema.as_ref().map(compile).transpose()?,
-            options: spec.tool_options.as_ref().map(compile).transpose()?,
+            options: spec
+                .tool
+                .as_ref()
+                .map(|t| compile(&t.options))
+                .transpose()?,
         })
     }
 }

@@ -112,6 +112,7 @@ fn locked_snapped_and_numeric_input_invokes_the_same_command_once() {
     for entry in [Entry::Workbench, Entry::Cli, Entry::Mcp] {
         let spec = reg.tool(entry, true, NAME).unwrap();
         assert_eq!(spec["_meta"]["formo/tool"]["options"]["type"], "object");
+        assert_eq!(spec["_meta"]["formo/tool"]["session_version"], 1);
         let other = reg
             .plan(
                 entry,
@@ -162,13 +163,17 @@ fn invalidation_revocation_and_escape_drop_all_temporary_data() {
         assert!(matches!(s.event(&other, ToolEvent::Confirm,true), Err(e) if e.code=="conflict"));
         assert!(!s.active());
     }
-    for initial in [true, false] {
-        let mut s = baseline(&reg, initial);
-        s.event(&ctx(), pointer(2., 4., PointerPhase::Move), false)
-            .unwrap();
-        assert!(matches!(s.event(&ctx(),ToolEvent::Confirm,true),Err(e) if e.code=="permission"));
-        assert!(!s.active());
-    }
+    let mut s = baseline(&reg, true);
+    assert!(
+        matches!(s.event(&ctx(),pointer(2.,4.,PointerPhase::Move),false), Err(e) if e.code=="permission")
+    );
+    assert!(!s.active() && s.feedback().segments.is_empty());
+    assert!(matches!(s.event(&ctx(),ToolEvent::Confirm,true), Err(e) if e.code=="tool_closed"));
+    let mut read_only = baseline(&reg, false);
+    assert!(
+        matches!(read_only.event(&ctx(),ToolEvent::Confirm,true),Err(e) if e.code=="permission")
+    );
+    assert!(!read_only.active());
     assert!(
         matches!(reg.activate_tool(NAME,ctx(),json!({"allow":true}),true),Err(e) if e.code=="plugin_arguments")
     );
@@ -196,6 +201,36 @@ fn repeated_preview_and_second_click_use_the_exact_diagonal() {
         panic!()
     };
     assert_eq!(arguments["end_mm"], json!([4000., 3000., 1500.]));
+}
+
+#[test]
+#[ignore = "requires FORMO_WALL_TOOL_WASM"]
+fn simultaneous_sessions_of_one_module_never_share_state() {
+    let registry = registry();
+    let mut a = baseline(&registry, true);
+    let mut b = registry
+        .activate_tool(NAME, ctx(), json!({}), true)
+        .unwrap();
+    b.event(&ctx(), pointer(10., 20., PointerPhase::Click), true)
+        .unwrap();
+    for i in 1..=512 {
+        let end = 10. + f64::from(i) / 256.;
+        b.event(&ctx(), pointer(end, 20., PointerPhase::Move), true)
+            .unwrap();
+        assert_eq!(b.feedback().segments[0], [[10., 20., 1.5], [end, 20., 1.5]]);
+    }
+    assert_eq!(a.feedback().segments[0], [[1., 2., 1.5], [1., 5.75, 1.5]]);
+    assert!(matches!(
+        a.event(&ctx(), ToolEvent::Deactivate, true),
+        Ok(ToolStep::Cancelled)
+    ));
+    let ToolStep::Submit { arguments, .. } = b.event(&ctx(), ToolEvent::Confirm, true).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(arguments["start_mm"], json!([10000., 20000., 1500.]));
+    assert_eq!(arguments["end_mm"], json!([12000., 20000., 1500.]));
+    assert!(b.feedback().segments.is_empty() && !a.active() && !b.active());
 }
 
 #[test]

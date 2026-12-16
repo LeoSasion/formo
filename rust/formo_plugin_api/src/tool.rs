@@ -6,7 +6,16 @@ use serde::de::DeserializeOwned;
 
 pub type Point = [f64; 3];
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+pub const SESSION_VERSION: u32 = 1;
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ToolContract {
+    pub session_version: u32,
+    pub options: Value,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ToolContext {
     pub document_id: String,
@@ -177,16 +186,21 @@ pub type ToolResult<T> = Result<Update<<T as Tool>::State, <T as Command>::Argum
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ToolInput {
     Activate { options: Value },
-    Event { state: Value, event: ToolEvent },
+    Event { sequence: u64, event: ToolEvent },
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ToolOutput {
-    Continue { state: Value, feedback: Feedback },
+    Continue { sequence: u64, feedback: Feedback },
     Commit { arguments: Value },
     Cancel,
 }
+
+/// Private to one tool in one WASM instance. The host receives only the
+/// sequence and preview. A guest can keep its own unencoded working data.
+#[doc(hidden)]
+pub type Session<S> = std::cell::Cell<Option<(ToolContext, u64, S)>>;
 
 /// The same type implements Command for the workbench, CLI and MCP. Only
 /// the workbench drives this optional interactive input layer.
@@ -195,7 +209,7 @@ where
     Self::Arguments: Serialize,
 {
     type Options: DeserializeOwned + JsonSchema;
-    type State: Serialize + DeserializeOwned;
+    type State: 'static;
 
     fn activate(context: &ToolContext, options: Self::Options) -> ToolResult<Self>;
     fn event(context: &ToolContext, state: Self::State, event: ToolEvent) -> ToolResult<Self>;
@@ -204,23 +218,51 @@ where
     fn tool_spec() -> CommandSpec {
         let mut spec = Self::spec();
         spec.execution = ExecutionKind::Tool;
-        spec.tool_options = Some(schemars::schema_for!(Self::Options).to_value());
+        spec.tool = Some(ToolContract {
+            session_version: SESSION_VERSION,
+            options: schemars::schema_for!(Self::Options).to_value(),
+        });
         spec
     }
 
     #[doc(hidden)]
-    fn handle_input(context: ToolContext, input: ToolInput) -> Response {
-        let next = match input {
-            ToolInput::Activate { options } => serde_json::from_value(options)
-                .map_err(|_| Failure::new("plugin_arguments", "Check the tool options."))
-                .and_then(|opts| Self::activate(&context, opts)),
-            ToolInput::Event { state, event } => serde_json::from_value(state)
-                .map_err(|_| Failure::new("plugin_state", "Cannot resume this tool."))
-                .and_then(|state| Self::event(&context, state, event)),
+    fn handle_input(
+        context: ToolContext,
+        input: ToolInput,
+        slot: &Session<Self::State>,
+    ) -> Response {
+        let expired = || Response::Error {
+            error: Failure::new(
+                "tool_closed",
+                "This tool input no longer belongs to an active session.",
+            ),
+        };
+        let previous = slot.take();
+        let (sequence, next) = match input {
+            ToolInput::Activate { options } if previous.is_none() => (
+                1,
+                serde_json::from_value(options)
+                    .map_err(|_| Failure::new("plugin_arguments", "Check the tool options."))
+                    .and_then(|opts| Self::activate(&context, opts)),
+            ),
+            ToolInput::Event { sequence, event } => {
+                let Some((bound, expected, state)) = previous else {
+                    return expired();
+                };
+                if bound != context || sequence != expected {
+                    return expired();
+                }
+                let Some(next) = sequence.checked_add(1) else {
+                    return expired();
+                };
+                (next, Self::event(&context, state, event))
+            }
+            _ => return expired(),
         };
         let output = match next {
             Ok(Update::Continue(state, feedback)) => {
-                serde_json::to_value(state).map(|state| ToolOutput::Continue { state, feedback })
+                slot.set(Some((context, sequence, state)));
+                Ok(ToolOutput::Continue { sequence, feedback })
             }
             Ok(Update::Commit(args)) => {
                 serde_json::to_value(args).map(|arguments| ToolOutput::Commit { arguments })

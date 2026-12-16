@@ -94,7 +94,7 @@ impl Default for Options {
     }
 }
 
-#[derive(Default, Debug, Clone, Serialize, Deserialize)]
+#[derive(Default, Debug, Clone)]
 pub struct State {
     options: Options,
     start: Option<Point>,
@@ -326,3 +326,61 @@ formo_plugin_api::export_plugin!(
     extensions = [],
     tools = [DrawWall]
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use formo_plugin_api::{
+        tool::{ToolInput, ToolOutput},
+        Call, Response,
+    };
+
+    fn handle_in(doc: &str, input: ToolInput) -> Response {
+        handle(Call::Tool {
+            command: "wall".to_owned(),
+            context: ToolContext {
+                document_id: doc.to_owned(),
+                revision: "r".to_owned(),
+                path: Vec::new(),
+            },
+            input,
+        })
+    }
+
+    #[test]
+    fn each_callback_consumes_one_sequence_and_one_bound_state() {
+        let start = || {
+            handle_in(
+                "a",
+                ToolInput::Activate {
+                    options: "{}".parse().unwrap(),
+                },
+            )
+        };
+        let input = |doc, sequence| {
+            handle_in(
+                doc,
+                ToolInput::Event {
+                    sequence,
+                    event: ToolEvent::Text { text: "2".into() },
+                },
+            )
+        };
+        for (doc, n) in [("b", 2), ("a", 1), ("a", 3)] {
+            assert!(matches!(
+                start(),
+                Response::Tool {
+                    output: ToolOutput::Continue { sequence: 1, .. }
+                }
+            ));
+            assert!(matches!(
+                input("a", 1),
+                Response::Tool {
+                    output: ToolOutput::Continue { sequence: 2, .. }
+                }
+            ));
+            assert!(matches!(input(doc,n),Response::Error{error} if error.code=="tool_closed"));
+            assert!(matches!(input("a",2),Response::Error{error} if error.code=="tool_closed"));
+        }
+    }
+}
