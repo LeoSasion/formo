@@ -257,7 +257,7 @@ impl Workbench {
                         ctx.request_repaint();
                     }
                 };
-                if recipe && body.get("plugin").is_some() {
+                if recipe {
                     plugins::dispatch(url, body, finish);
                 } else {
                     api::fetch(api::json_request(url, body), finish);

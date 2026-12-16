@@ -119,8 +119,18 @@ impl Forks {
     }
 }
 
+/// Native undo keeps the two immutable definitions. The live host retains
+/// its original graph and receives only the replacement geometry.
+#[derive(Clone, Debug)]
+struct GeometryChange {
+    before: Mesh,
+    after: Mesh,
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 struct Patch {
+    #[serde(skip)]
+    geometry: std::collections::BTreeMap<String, GeometryChange>,
     #[serde(skip_serializing_if = "Forks::is_empty")]
     forks: Forks,
     pub created: Vec<Creation>,
@@ -178,6 +188,7 @@ trait Host {
     fn layers(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Layer>)>;
     fn material(&self, name: &str) -> Result<Option<Material>>;
     fn materials(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Material>)>;
+    fn profile(&self, id: &str) -> Result<Option<Mesh>>;
     fn local_measurement(&self, id: &str) -> Result<Measurement>;
     fn surface(&self, id: &str) -> Result<analysis::Surface>;
     /// On success the host advances generation once. On failure it must

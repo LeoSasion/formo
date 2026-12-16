@@ -320,7 +320,19 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 5);
+            assert_eq!(registry.tools(entry, true).count(), 6);
+            let extrude = "formo.example.extrude_profiles";
+            let profiles = json!({"action":"apply","base":"r-7","arguments":{"ids":["x","y"],"height_mm":250}});
+            assert_eq!(
+                registry
+                    .plan(entry, false, extrude, profiles.clone())
+                    .unwrap_err()
+                    .code,
+                "permission"
+            );
+            let raised = registry.plan(entry, true, extrude, profiles).unwrap();
+            assert_eq!(raised.steps.len(), 6);
+            assert_eq!(raised.base.as_deref(), Some("r-7"));
             let name = "formo.example.wall";
             assert_eq!(
                 registry
@@ -340,7 +352,14 @@ mod tests {
         // A restricted registration is invisible and cannot be invoked by name.
         let (m, n) = registry.names["formo.example.wall"];
         registry.guests[m].manifest.commands[n].entries = vec![Entry::Cli];
-        assert_eq!(registry.tools(Entry::Workbench, true).count(), 4);
+        let shown: Vec<_> = registry.tools(Entry::Workbench, true).collect();
+        assert_eq!(shown.len(), 5);
+        assert!(!shown
+            .iter()
+            .any(|tool| tool["name"] == "formo.example.wall"));
+        assert!(shown
+            .iter()
+            .any(|tool| tool["name"] == "formo.example.extrude_profiles"));
         assert_eq!(
             registry
                 .plan(Entry::Mcp, true, "formo.example.wall", build)

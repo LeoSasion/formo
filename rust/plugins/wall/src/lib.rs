@@ -145,4 +145,63 @@ impl Command for PlaceInstances {
     }
 }
 
-formo_plugin_api::export_plugin!("formo.example", Wall, InspectNamed, PlaceInstances);
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Profiles {
+    /// Distinct existing profile IDs, in processing order.
+    #[schemars(length(min = 1, max = 64))]
+    pub ids: Vec<String>,
+    pub height_mm: f64,
+}
+
+/// Build one typed transaction. Resolve profiles, validate geometry and
+/// publish edits only inside the host's authoritative document.
+pub struct ExtrudeProfiles;
+
+impl Command for ExtrudeProfiles {
+    type Arguments = Profiles;
+    const NAME: &'static str = "extrude_profiles";
+    const DESCRIPTION: &'static str =
+        "Extrude one to 64 independent XY profiles, then measure and inspect each.";
+    const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
+    const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
+
+    fn plan(args: Profiles) -> Result<Recipe, Failure> {
+        if !(1..=64).contains(&args.ids.len()) {
+            return Err(Failure::new("limit", "Select 1 to 64 profiles."));
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        let mut steps = Vec::with_capacity(args.ids.len() * 3);
+        for id in args.ids {
+            if id.trim().is_empty() || id.len() > 256 || !ids.insert(id.clone()) {
+                return Err(Failure::new(
+                    "plugin_arguments",
+                    "Use distinct, nonempty profile IDs.",
+                ));
+            }
+            let target = Target::Id { id };
+            steps.extend([
+                Step::Extrude {
+                    target: target.clone(),
+                    height: args.height_mm,
+                },
+                Step::Measure {
+                    target: target.clone(),
+                },
+                Step::Inspect { target },
+            ]);
+        }
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps,
+        })
+    }
+}
+
+formo_plugin_api::export_plugin!(
+    "formo.example",
+    Wall,
+    InspectNamed,
+    PlaceInstances,
+    ExtrudeProfiles
+);

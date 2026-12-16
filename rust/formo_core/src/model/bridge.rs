@@ -28,12 +28,12 @@ fn read<T: DeserializeOwned>(value: PyResult<Bound<'_, PyAny>>) -> Result<T> {
 /// Package large wires in the indexed array layout already consumed by
 /// the workbench. The document remains the owner of its geometry. These
 /// buffers belong to the new live mesh, including after undo and redo.
-fn planned_creation<'py>(py: Python<'py>, item: &super::Creation) -> PyResult<Bound<'py, PyAny>> {
+fn planned_mesh<'py>(py: Python<'py>, item: &super::Mesh) -> PyResult<Bound<'py, PyAny>> {
     use crate::mesh_plan::first_rows;
     use numpy::{PyArray1, PyArrayMethods};
     use pyo3::types::PyDict;
 
-    let wire = item.mesh.as_ref().expect("planned definition").wire();
+    let wire = item.wire();
     let n = wire.points.len();
     let ne = wire.edges.len();
     let nf = wire.faces.len();
@@ -77,10 +77,7 @@ fn planned_creation<'py>(py: Python<'py>, item: &super::Creation) -> PyResult<Bo
         )?;
         mesh.set_item("cylinder", pythonize(py, &cylinder)?)?;
     }
-    let row = PyDict::new(py);
-    row.set_item("object", pythonize(py, &item.object)?)?;
-    row.set_item("mesh", mesh)?;
-    Ok(row.into_any())
+    Ok(mesh.into_any())
 }
 
 fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>> {
@@ -89,19 +86,40 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
     // Small groups cost less as editable records. This is a choice of
     // transport, not a second implementation of the modeling operation.
     let planned = |c: &super::Creation| c.mesh.as_ref().is_some_and(super::Mesh::indexed_transfer);
-    if !patch.created.iter().any(planned) {
+    if patch.geometry.is_empty() && !patch.created.iter().any(planned) {
         return Ok(pythonize(py, patch)?);
     }
     let data = PyDict::new(py);
     let created = PyList::empty(py);
     for c in &patch.created {
         created.append(if planned(c) {
-            planned_creation(py, c)?
+            let row = PyDict::new(py);
+            row.set_item("object", pythonize(py, &c.object)?)?;
+            row.set_item(
+                "mesh",
+                planned_mesh(py, c.mesh.as_ref().expect("planned definition"))?,
+            )?;
+            row.into_any()
         } else {
             pythonize(py, c)?
         })?;
     }
     data.set_item("created", created)?;
+    if !patch.geometry.is_empty() {
+        let meshes = PyDict::new(py);
+        for (id, change) in &patch.geometry {
+            let mesh = &change.after;
+            meshes.set_item(
+                id,
+                if mesh.indexed_transfer() {
+                    planned_mesh(py, mesh)?
+                } else {
+                    pythonize(py, mesh)?
+                },
+            )?;
+        }
+        data.set_item("geometry", meshes)?;
+    }
     if !patch.forks.is_empty() {
         data.set_item("forks", pythonize(py, &patch.forks)?)?;
     }
@@ -211,6 +229,59 @@ impl Host for Live<'_> {
 
     fn materials(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Material>)> {
         read(self.scene.call_method1("materials", (offset, limit)))
+    }
+
+    fn profile(&self, id: &str) -> Result<Option<super::Mesh>> {
+        type Profile = (Vec<[f64; 3]>, Vec<[usize; 2]>, Vec<Vec<usize>>);
+        let record: Option<Profile> = read(self.scene.call_method1("profile", (id,)))?;
+        let Some((points, edges, rings)) = record else {
+            return Ok(None);
+        };
+        let n = points.len();
+        if n < 3
+            || n > super::profile::MAX_CORNERS
+            || edges.len() != n
+            || rings.is_empty()
+            || rings.len() > super::profile::MAX_HOLES + 1
+            || rings.iter().map(Vec::len).sum::<usize>() != n
+        {
+            return Ok(None);
+        }
+        // Reject damaged graphs and extra edges. Rebuilding only the face
+        // would otherwise discard unrelated information on the same mesh.
+        use std::collections::HashSet;
+        let key = |[a, b]: [usize; 2]| (a.min(b), a.max(b));
+        let mut links = edges.into_iter().map(key).collect::<HashSet<_>>();
+        let mut seen = vec![false; n];
+        let mut loops = Vec::with_capacity(rings.len());
+        for ring in &rings {
+            if ring.len() < 3 {
+                return Ok(None);
+            }
+            let mut outline = Vec::with_capacity(ring.len());
+            for (&i, &j) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                if i >= n || seen[i] || !links.remove(&key([i, j])) || points[i][2] != 0. {
+                    return Ok(None);
+                }
+                seen[i] = true;
+                outline.push([points[i][0], points[i][1]]);
+            }
+            loops.push(outline);
+        }
+        let outer = loops.remove(0);
+        let mesh = super::Mesh::polygon(outer, loops, 1.)?;
+        // Winding and precision changes are allowed at creation only.
+        // Do not silently reverse or snap an existing authored face.
+        if !mesh
+            .wire()
+            .points
+            .iter()
+            .copied()
+            .eq(rings.iter().flatten().map(|&i| points[i]))
+        {
+            return Ok(None);
+        }
+        Ok(Some(mesh))
     }
 
     fn local_measurement(&self, id: &str) -> Result<Measurement> {

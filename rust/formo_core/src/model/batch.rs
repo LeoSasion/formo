@@ -483,6 +483,12 @@ impl<'a, H: Host> Batch<'a, H> {
         self.host.material(name)
     }
 
+    fn staged_mesh(&self, id: &str) -> Option<&Mesh> {
+        self.creation(id)
+            .and_then(|c| c.mesh.as_ref())
+            .or_else(|| self.patch.geometry.get(id).map(|change| &change.after))
+    }
+
     fn local(&mut self, owner: &str) -> Result<Measurement> {
         let owner = self
             .patch
@@ -493,7 +499,7 @@ impl<'a, H: Host> Batch<'a, H> {
         if let Some(value) = self.measurements.get(owner) {
             return Ok(value.clone());
         }
-        if let Some(mesh) = self.creation(owner).and_then(|c| c.mesh.as_ref()) {
+        if let Some(mesh) = self.staged_mesh(owner) {
             return Ok(mesh.local());
         }
         let value = self.host.local_measurement(owner)?;
@@ -536,8 +542,64 @@ impl<'a, H: Host> Batch<'a, H> {
             object.prototype_id = Some(source.clone());
         }
         let owner = object.prototype_id.as_ref().unwrap_or(&object.id);
-        let created = self.creation(owner).and_then(|c| c.mesh.clone());
+        let created = self.staged_mesh(owner).cloned();
         self.analysis.locate(self.host, object, created)
+    }
+
+    fn extrude(&mut self, target: Target, height: f64) -> Result<Outcome> {
+        let object = self.writable(target)?;
+        if object.prototype_id.is_some() {
+            return fail(
+                "shared_geometry",
+                "Extrude the primitive before make_component.",
+            );
+        }
+        let id = &object.id;
+        let mesh = if let Some(record) = self.patch.created.iter_mut().find(|c| c.object.id == *id)
+        {
+            record
+                .mesh
+                .as_mut()
+                .ok_or_else(|| Failure::new("document", "Missing primitive."))?
+        } else {
+            let unsupported = || {
+                Failure::new(
+                    "not_rectangle",
+                    "Use one plain, unshared XY profile in an independent group.",
+                )
+            };
+            if self.patch.geometry.contains_key(id) {
+                return Err(unsupported());
+            }
+            let before = self.host.profile(id)?.ok_or_else(unsupported)?;
+            let n = before.local().vertices;
+            if n > self.segments_left as usize {
+                return fail(
+                    "limit",
+                    "Use at most 8192 cylinder segments and profile corners per batch.",
+                );
+            }
+            self.segments_left -= n as u32;
+            let after = before.existing_profile();
+            // The ordinary edit records carry transforms, material, layer
+            // and one update event, even when geometry is the only change.
+            self.update(object.clone(), object.clone(), false);
+            &mut self
+                .patch
+                .geometry
+                .entry(id.clone())
+                .or_insert(super::GeometryChange { before, after })
+                .after
+        };
+        mesh.extrude(height)?;
+        placed(
+            mesh.local(),
+            object.translation.unwrap_or_default(),
+            object.rotation_z,
+        )?;
+        self.analysis.invalidate(id);
+        self.measurements.remove(id);
+        Ok(Outcome::Object { object })
     }
 
     pub fn step(&mut self, step: Step) -> Result<Outcome> {
@@ -601,40 +663,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 self.segments_left -= segments;
                 self.create(alias, name, origin, Some(mesh), "Cylinder", None)
             }
-            Step::Extrude { target, height } => {
-                let id = self.id(target)?;
-                let record = self
-                    .patch
-                    .created
-                    .iter_mut()
-                    .find(|c| c.object.id == id)
-                    .ok_or_else(|| {
-                        Failure::new(
-                            "not_rectangle",
-                            "Extrude a rectangle or polygon created earlier in this recipe.",
-                        )
-                    })?;
-                if record.object.prototype_id.is_some() {
-                    return fail(
-                        "shared_geometry",
-                        "Extrude the primitive before make_component.",
-                    );
-                }
-                let mesh = record
-                    .mesh
-                    .as_mut()
-                    .ok_or_else(|| Failure::new("document", "Missing primitive."))?;
-                mesh.extrude(height * scale)?;
-                self.analysis.invalidate(&id);
-                placed(
-                    mesh.local(),
-                    record.object.translation.unwrap_or_default(),
-                    record.object.rotation_z,
-                )?;
-                Ok(Outcome::Object {
-                    object: record.object.clone(),
-                })
-            }
+            Step::Extrude { target, height } => self.extrude(target, height * scale),
             Step::MakeUnique { target } => self.make_unique(target),
             Step::MakeComponent { target } => {
                 let id = self.id(target)?;

@@ -272,11 +272,31 @@ impl Mesh {
         self.wire_mesh.as_ref().and_then(|w| w.cylinder)
     }
 
+    pub(super) fn is_flat(&self) -> bool {
+        self.size[2] == 0.
+    }
+
+    // A canonical rectangle and a four-point polygon can encode the same
+    // face. Resolve this ambiguity identically after an FM or live read.
+    pub(super) fn existing_profile(&self) -> Self {
+        if let Some(wire) = self.wire_mesh.as_ref() {
+            if let [[0., 0., 0.], [x, 0., 0.], [u, y, 0.], [0., v, 0.]] = wire.points.as_slice() {
+                if x == u && y == v && *x > 0. && *y > 0. {
+                    return Self {
+                        size: [*x, *y, 0.],
+                        wire_mesh: None,
+                    };
+                }
+            }
+        }
+        self.clone()
+    }
+
     pub fn extrude(&mut self, height: f64) -> Result<()> {
         if self.size[2] != 0. {
             return fail(
                 "not_rectangle",
-                "Extrude a rectangle or polygon created earlier in this recipe.",
+                "Extrude an independent, flat rectangle or polygon.",
             );
         }
         let height = length(height)?;

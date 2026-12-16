@@ -52,39 +52,45 @@ def _new_group(creation, paint, prototype=None):
         if prototype.ext:
             group.ext = {"formo.cylinder.v1": dict(prototype.ext["formo.cylinder.v1"])}
         return group
+    if "cylinder" in mesh:
+        group.ext = {"formo.cylinder.v1": mesh.pop("cylinder")}
+    _populate(group.mesh, mesh)
+    return group
+
+
+def _populate(target, mesh):
     # The live graph is cheaper for small primitives. Use a planned mesh
     # for large wires, with the same topology, drawing, and edit history.
     if "refs" in mesh:
-        return _planned_group(group, mesh)
+        return _planned_mesh(target, mesh)
     points = [QVector3D(*p) for p in mesh["points"]]
     roles = mesh.get("edge_roles")
     if roles:
-        group.ext = {"formo.cylinder.v1": mesh["cylinder"]}
         curves = {}
     for index, (a, b) in enumerate(mesh["edges"]):
-        edge = group.mesh.add_edge(points[a], points[b])
+        edge = target.add_edge(points[a], points[b])
         if roles:
             role = roles[index]
             if role:
                 if role not in curves:
-                    curves[role] = group.mesh.next_curve_id()
+                    curves[role] = target.next_curve_id()
                 edge.curve = curves[role]
             else:
                 edge.soft = True
     holes = mesh.get("holes", ())
     for index, face in enumerate(mesh["faces"]):
         inner = holes[index] if index < len(holes) else ()
-        built = group.mesh.add_face([points[i] for i in face],
-                                    [[points[i] for i in ring] for ring in inner])
+        built = target.add_face([points[i] for i in face],
+                                [[points[i] for i in ring] for ring in inner])
         if len(built.hole_loops) != len(inner):
             raise ValueError("The mesh did not retain its inner boundaries.")
-    if (len(group.mesh.vertices) != len(points) or len(group.mesh.edges) != len(mesh["edges"])
-            or len(group.mesh.faces) != len(mesh["faces"])):
+    if (len(target.vertices) != len(points) or len(target.edges) != len(mesh["edges"])
+            or len(target.faces) != len(mesh["faces"])):
         raise ValueError("The mesh did not retain the planned topology.")
-    return group
+    return target
 
 
-def _planned_group(group, mesh):
+def _planned_mesh(target, mesh):
     """Use the same topology plan as indexed geometry loaded from disk."""
     import numpy as np
     from core.mesh import DeferredMesh
@@ -96,8 +102,7 @@ def _planned_group(group, mesh):
     if roles is None:
         curves, flags = None, np.zeros(ne, dtype=np.uint8)
     else:
-        group.ext = {"formo.cylinder.v1": mesh.pop("cylinder")}
-        curves = np.array([-1, group.mesh.next_curve_id(), group.mesh.next_curve_id()], np.int64)[roles]
+        curves = np.array([-1, target.next_curve_id(), target.next_curve_id()], np.int64)[roles]
         flags = (roles == 0).view(np.uint8)
     mesh.update(meta={}, edges=refs[:2 * ne].reshape(ne, 2), rings=refs[2 * ne:],
                 curves=curves, layers=None, flags=flags, sequential=True)
@@ -106,12 +111,12 @@ def _planned_group(group, mesh):
     def materialize(m):
         build(m, plan)
 
-    if not DeferredMesh.defer(group.mesh, materialize, nf, mesh, build_from_plan=build):
+    if not DeferredMesh.defer(target, materialize, nf, mesh, build_from_plan=build):
         raise ValueError("The new group must own an empty mesh.")
-    plan = lazy_mesh.plan_of(group.mesh)
+    plan = lazy_mesh.plan_of(target)
     if len(plan.pos) != len(mesh["pos"]) or len(plan.edges) != ne or plan.nfaces != nf:
         raise ValueError("The mesh did not retain the planned topology.")
-    return group
+    return target
 
 
 def _private_mesh(mesh):
@@ -176,6 +181,10 @@ class ModelBatch(Command):
         forks = patch.get("forks", {})
         sources = forks.get("sources", {})
         private = {uid: _private_mesh(view.index[uid].mesh) for uid in forks.get("private", ())}
+        if "geometry" in patch:
+            from core.mesh import Mesh
+            for uid, data in patch["geometry"].items():
+                private[uid] = _populate(Mesh(), data)
         self.created = []
         definitions = {}
         for c in patch["created"]:
@@ -282,6 +291,7 @@ class _LiveScene:
         self._definitions = {}
         self._mixed_sources = set()
         self._unseen = None
+        self._shared = None
 
     @property
     def index(self):
@@ -389,6 +399,54 @@ class _LiveScene:
     def materials(self, offset, limit):
         items = self.scene.materials
         return len(items), [self._resource(m) for m in islice(items.values(), offset, offset + limit)]
+
+    def profile(self, uid):
+        """Borrow one isolated plain face. Rust verifies every edge and loop."""
+        from core.mesh import DeferredMesh
+        from core.purge import iter_groups
+
+        group = self.index[uid]
+        if (group.component or group.ifc or group.text3d or group.source or group.axes is not None
+                or group.ext or group.owner is not None or _placement(group) is None):
+            return None
+        mesh = group.mesh
+        if self._shared is None:
+            # Include hidden, nested and retained definitions. Check ownership
+            # once per batch, without walking any sibling's vertices.
+            seen = {self.scene.loose_mesh}
+            self._shared = set()
+            for other in iter_groups([*self.scene.groups, *self.scene.kept_components]):
+                if other.mesh in seen:
+                    self._shared.add(other.mesh)
+                seen.add(other.mesh)
+        if mesh in self._shared:
+            return None
+        if type(mesh) is DeferredMesh:
+            src = mesh.__dict__["_deferred_source"]
+            if (mesh.__dict__["_deferred_nfaces"] != 1 or len(src["edges"]) > 512
+                    or len(src["rings"]) > 512 or src["meta"].get("edge_materials")
+                    or any(i >= 0 for i in src["face_attr"])):
+                return None
+            plan = lazy_mesh.plan_of(mesh)
+            if (plan.nfaces != 1 or len(plan.pos) > 512 or plan.soft.any() or plan.hidden.any()
+                    or any(v is not None for v in plan.curve) or any(v is not None for v in plan.layer)
+                    or not ((plan.ef_start[1:] - plan.ef_start[:-1]) == 1).all()):
+                return None
+            corners = iter(plan.corners.tolist())
+            rings = [list(islice(corners, size)) for size in plan.ring_sizes.tolist()]
+            return plan.pos.tolist(), plan.edges.tolist(), rings
+        if len(mesh.faces) != 1 or len(mesh.edges) > 512 or len(mesh.vertices) > 512:
+            return None
+        face = mesh.faces[0]
+        if face.attrs or face.interior or len(face.hole_loops) > 32:
+            return None
+        if any(e.soft or e.hidden or e.curve is not None or e.layer is not None or e.material is not None
+               or len(e.faces) != 1 or e.faces[0] is not face for e in mesh.edges):
+            return None
+        vertices = {v: i for i, v in enumerate(mesh.vertices)}
+        return ([v.position.toTuple() for v in mesh.vertices],
+                [(vertices[e.v0], vertices[e.v1]) for e in mesh.edges],
+                [[vertices[v] for v in ring] for ring in (face.loop, *face.hole_loops)])
 
     def local_measurement(self, uid):
         group = self.index[uid]

@@ -30,7 +30,7 @@ def test_both_modules_registered_once_and_only_when_explicit(tmp_path):
     tools = execute_cli([cli, "schema", *flags], None)["tools"]
     reversed_tools = execute_cli([cli, "schema", "--plugin", checker, "--plugin", wall], None)["tools"]
     assert tools == reversed_tools
-    assert len(tools) == 6
+    assert len(tools) == 7
     for tool in tools[1:]:
         assert tool["_meta"]["formo/abi"] == 1
         assert "cli" in tool["_meta"]["formo/entries"]
@@ -110,7 +110,7 @@ def test_plugins_see_one_transaction_and_undo_without_capturing_a_document(bound
             return call("formo.inspect.solids", {"action": "query", "arguments": {"ids": ids}, **opts})
 
         try:
-            assert len(rpc("tools/list", {})["tools"]) == (10 if bound else 6)
+            assert len(rpc("tools/list", {})["tools"]) == (11 if bound else 7)
             start = direct()
             write = {"action": "apply", "base": start["revision"], "arguments": GUEST}
             created = call("formo.example.wall", write)
@@ -170,3 +170,59 @@ def test_desktop_dispatches_to_the_active_session_and_replays_once(request_workb
     assert undo["ok"] and not objects()["results"][0]["items"]
     redo = web(route, recipe("redo", base=undo["revision"]), **desktop)
     assert redo["ok"] and objects()["results"][0]["items"] == [item]
+
+
+def test_profile_batch_round_trip_with_native_plugin_and_workbench(tmp_path):
+    from tests.test_formo_model_api import _courtyard, _openings, apply, Document
+    from core import lazy_mesh
+    from formats import igz
+
+    cli, wall, _ = modules()
+    path = tmp_path / "profiles.fm"
+    shapes = [_courtyard()[0], dict(_openings(8, 4)[0], **{"as": "second"}, origin=[30000, 0, 0])]
+    flat = execute_cli([cli, "run", "--output", path], recipe("apply", shapes))
+    ids = flat["events"][0]["changes"]["created"]
+    saved = path.read_bytes()
+    arguments = {"ids": ids, "height_mm": 250}
+    steps = [{"op": op, "target": {"id": uid}, **({"height": 250} if op == "extrude" else {})}
+             for uid in ids for op in ("extrude", "measure", "inspect")]
+    expected = execute_cli([cli, "run", "--open", path], recipe("preview", steps))
+    assert expected["ok"]
+    options = [cli, "run", "--open", path, "--plugin", wall, "--command", "formo.example.extrude_profiles"]
+    for bad, cause in ((["missing"], "not_found"), ([ids[0], "missing"], "not_found"),
+                       ([ids[1]] * 2, "plugin_arguments"), ([], "limit"), (ids*33, "limit")):
+        body = {"action": "apply", "arguments": dict(arguments, ids=bad)}
+        proc = subprocess.run(options, input=json.dumps(body).encode(), capture_output=True, timeout=15)
+        assert proc.returncode == 1
+        r = json.loads(proc.stdout)
+        assert not r["ok"] and not r["events"] and not r["results"] and r["error"]["code"] == cause
+    out = tmp_path / "raised.fm"
+    made = execute_cli([*options, "--output", out], {"action": "apply", "arguments": arguments})
+    assert made["ok"] and expected["results"] == made["results"]
+    assert made["events"][0]["changes"]["updated"] == ids
+    for i, volume in enumerate([9.25, 37]):
+        assert made["results"][i*3+2]["topology"]["volume_m3"] == pytest.approx(volume)
+    host_file = tmp_path / "live.fm"
+    live = Document(path)
+    try:
+        before = [g.mesh for g in live.scene.groups]
+        result = apply(live, steps)
+        assert result["ok"] and json.loads(json.dumps(result["results"])) == made["results"]
+        assert lazy_mesh.plan_of(live.scene.groups[1].mesh) is not None
+        igz.save_scene(live.scene, host_file)
+        assert apply(live, [], action="undo")["ok"]
+        assert [g.mesh for g in live.scene.groups] == before
+        assert apply(live, [], action="redo")["ok"]
+    finally:
+        live.close()
+    read = [step for step in steps if step["op"] != "extrude"]
+    again = execute_cli([cli, "run", "--open", out], recipe("query", read))
+    for dest in (out, host_file):
+        loaded = Document(dest)
+        try:
+            check = apply(loaded, read, action="query")
+            assert json.loads(json.dumps(check["results"])) == again["results"]
+            assert [g.uid for g in loaded.scene.groups] == ids
+        finally:
+            loaded.close()
+    assert path.read_bytes() == saved

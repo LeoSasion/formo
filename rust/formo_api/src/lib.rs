@@ -180,7 +180,8 @@ pub enum Step {
         #[schemars(range(min = 3, max = 2048))]
         segments: u32,
     },
-    /// Extrude an earlier rectangle or polygon along +Z without changing its ID.
+    /// Extrude an independent horizontal profile along +Z without changing its ID.
+    /// Existing groups must contain a single plain face with no managed metadata.
     Extrude {
         target: Target,
         height: f64,

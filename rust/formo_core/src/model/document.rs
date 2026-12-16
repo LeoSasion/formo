@@ -68,6 +68,9 @@ impl Document {
         for edit in &patch.edited {
             self.objects[self.index[&edit.before.id]].object = edit.after.clone();
         }
+        for (id, change) in &patch.geometry {
+            self.objects[self.index[id]].mesh = Some(change.after.clone());
+        }
         for (id, (old, new)) in &patch.forks.links {
             // The original first placement remains an owner. Mesh clones
             // share immutable tessellation until a real geometry edit.
@@ -97,6 +100,9 @@ impl Document {
             .truncate(self.objects.len() - patch.created.len());
         for edit in &patch.edited {
             self.objects[self.index[&edit.before.id]].object = edit.before.clone();
+        }
+        for (id, change) in &patch.geometry {
+            self.objects[self.index[id]].mesh = Some(change.before.clone());
         }
         for (id, (old, _)) in &patch.forks.links {
             let record = &mut self.objects[self.index[id]];
@@ -221,6 +227,11 @@ impl Host for Document {
                 .cloned()
                 .collect(),
         ))
+    }
+
+    fn profile(&self, id: &str) -> Result<Option<super::Mesh>> {
+        let mesh = self.local_mesh(id)?;
+        Ok(mesh.is_flat().then(|| mesh.clone()))
     }
 
     fn local_measurement(&self, id: &str) -> Result<Measurement> {

@@ -1415,3 +1415,115 @@ fn polygon_reports_the_first_bad_edge_before_later_contacts() {
         assert_eq!(doc.status(), before);
     }
 }
+
+#[test]
+fn old_profiles_have_a_single_update_and_one_geometry_snapshot_per_edit() {
+    let courtyard: Value =
+        serde_json::from_str(include_str!("../../../examples/model/courtyard.json")).unwrap();
+    for shape in [
+        courtyard["steps"][0].clone(),
+        json!({"op":"rectangle","as":"floor","size":[8000,6000]}),
+        json!({"op":"polygon","as":"floor","vertices":[[0,0],[8000,0],[8000,6000],[0,6000]]}),
+    ] {
+        let mut doc = Document::default();
+        let is_open = shape.get("holes").is_some();
+        let steps = json!([
+            {"op":"define_layer","name":"Level 3"}, {"op":"activate_layer","name":"Level 3"},
+            shape, {"op":"define_material","name":"sand","rgb":[13,64,199]},
+            {"op":"paint","target":{"ref":"floor"},"material":"sand"}
+        ]);
+        let first = run(&mut doc, "apply", steps);
+        let id = &first.events[0].changes.created[0];
+        let before = doc.export_fm();
+        let mut doc = Document::from_fm(&before).unwrap();
+        let revision = doc.status();
+        let t = json!({"id":id});
+        let read = json!({"op":"inspect","target":t});
+        let measure = json!({"op":"measure","target":t});
+        let extrude = json!({"op":"extrude","target":{"ref":"fromfile"},"height":250});
+        let mut edit = json!([
+            {"op":"find_objects","filter":{"layer":"Level 3"},"as":"fromfile"},
+            measure,read,{"op":"rename","target":t,"name":"Floor"},
+            {"op":"rotate_z","target":t,"degrees":90},
+            extrude,measure,read,{"op":"select_faces","by":"top","target":t}
+        ]);
+        let preview = run(&mut doc, "preview", edit.clone());
+        assert!(
+            preview.ok && preview.events.is_empty(),
+            "{:?}",
+            preview.error
+        );
+        assert!(run(&mut doc, "validate", edit.clone()).ok);
+        assert_eq!(doc.export_fm(), before);
+        let mut invalid = edit.clone();
+        invalid.as_array_mut().unwrap().push(extrude);
+        let rejected = run(&mut doc, "apply", invalid);
+        assert_eq!(rejected.error.unwrap().step, Some(9));
+        assert_eq!(doc.status(), revision);
+        assert_eq!(doc.export_fm(), before);
+        assert!(run(&mut doc, "undo", json!([])).error.is_some());
+        let reply = run(&mut doc, "apply", edit.take());
+        assert_eq!(reply.results, preview.results);
+        let data = json!(&reply.results);
+        assert_eq!(data[1]["geometry"]["faces"], 1);
+        assert_eq!(data[2]["topology"]["watertight"], false);
+        assert_eq!(data[5]["object"]["id"], *id);
+        assert_eq!(data[5]["object"]["layer"], "Level 3");
+        assert_eq!(data[5]["object"]["material"], "sand");
+        assert_eq!(data[6]["geometry"]["faces"], if is_open { 16 } else { 6 });
+        assert_eq!(
+            data[7]["topology"]["volume_m3"],
+            if is_open { 9.25 } else { 12. }
+        );
+        assert_eq!(data[8]["items"][0]["holes"], if is_open { 2 } else { 0 });
+        let changes = &reply.events[0].changes;
+        assert!(changes.created.is_empty() && changes.removed.is_empty());
+        assert_eq!(changes.updated, std::slice::from_ref(id));
+        let after = doc.export_fm();
+        let mut reloaded = Document::from_fm(&after).unwrap();
+        for d in [&mut doc, &mut reloaded] {
+            assert_eq!(
+                run(d, "query", json!([measure, read])).results,
+                reply.results[6..=7]
+            );
+        }
+        assert!(run(&mut doc, "undo", json!([])).ok);
+        assert_eq!(doc.export_fm(), before);
+        let redo = run(&mut doc, "redo", json!([]));
+        assert_eq!(redo.events[0].changes, *changes);
+        assert_eq!(doc.export_fm(), after);
+    }
+}
+
+#[test]
+fn reusing_a_shared_plate_or_exceeding_the_corner_budget_is_atomic() {
+    let mut doc = Document::default();
+    let make = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"rectangle","size":[1000,1000],"as":"p"},
+            {"op":"make_component","target":{"ref":"p"}},
+            {"op":"instance","target":{"ref":"p"},"origin":[0,0,500]},
+            {"op":"rectangle","size":[1000,1000],"origin":[0,0,750]}
+        ]),
+    );
+    let ids = &make.events[0].changes.created;
+    let extrude = |i: usize| json!({"op":"extrude","target":{"id":ids[i]},"height":250});
+    let before = doc.export_fm();
+    for i in 0..2 {
+        let denied = run(&mut doc, "apply", json!([extrude(2), extrude(i)]));
+        assert_eq!(denied.error.unwrap().code, "shared_geometry");
+        assert_eq!(doc.export_fm(), before);
+    }
+    let mut batch = vec![json!({"op":"cylinder","segments":2048,"radius":2000,"height":2000}); 4];
+    batch.push(extrude(2));
+    let denied = run(&mut doc, "apply", json!(batch));
+    assert_eq!(denied.error.unwrap().code, "limit");
+    assert_eq!(doc.export_fm(), before);
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(
+        run(&mut doc, "query", json!([{"op":"list"}])).results.len(),
+        1
+    );
+}

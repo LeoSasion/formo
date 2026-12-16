@@ -65,6 +65,11 @@ pub(super) fn dispatch(
     input: Value,
     finish: impl FnOnce(Result<Vec<u8>, String>) + Send + 'static,
 ) {
+    // Ordinary recipes and history share the same transport, without
+    // loading a registry or requesting plugin privileges.
+    if input.get("plugin").is_none() {
+        return api::fetch(api::json_request(url, input), finish);
+    }
     static CONFIG: OnceLock<Result<Providers, Failure>> = OnceLock::new();
     std::thread::spawn(move || {
         let plan = CONFIG
@@ -119,7 +124,7 @@ mod tests {
         let Ok(Plan::Local(list)) = providers.plan(json!({"plugin":"list"})) else {
             panic!()
         };
-        assert_eq!(list["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(list["tools"].as_array().unwrap().len(), 6);
         let source = r#"{"plugin":"formo.example.wall","action":"apply","arguments":{"length_mm":4000,"height_mm":3000,"thickness_mm":200}}"#;
         let input = super::super::model_input(source, Some("doc-7")).unwrap();
         assert!(matches!(providers.plan(input.clone()),Err(e) if e.code=="permission"));
@@ -185,7 +190,7 @@ mod live_tests {
             serde_json::from_slice::<Value>(&bytes).unwrap()
         };
         let commands = call(json!({"plugin":"list"}), &revision);
-        assert_eq!(commands["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(commands["tools"].as_array().unwrap().len(), 6);
         let wall = json!({"plugin":"formo.example.wall","action":"apply",
             "arguments":{"length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let created = call(wall.clone(), &revision);
@@ -206,5 +211,31 @@ mod live_tests {
         let stale = call(wall, &revision);
         assert_eq!(stale["error"]["code"], "conflict");
         assert_eq!(stale["revision"], current);
+        let flat = call(
+            json!({"version":1,"action":"apply","unit":"mm",
+            "steps":[{"op":"polygon","vertices":[[0,0],[4000,0],[4000,3000],[0,3000]],
+                      "holes":[[[1000,1000],[2000,1000],[2000,2000],[1000,2000]]]}]}),
+            current,
+        );
+        assert_eq!(flat["ok"], true);
+        let sheet = flat["events"][0]["changes"]["created"][0].as_str().unwrap();
+        let raised = call(
+            json!({"plugin":"formo.example.extrude_profiles","action":"apply",
+            "arguments":{"ids":[sheet],"height_mm":250}}),
+            flat["revision"].as_str().unwrap(),
+        );
+        assert_eq!(raised["ok"], true);
+        assert_eq!(raised["events"][0]["changes"]["updated"][0], sheet);
+        assert_eq!(raised["results"][2]["topology"]["volume_m3"], 2.75);
+        let undo = call(
+            json!({"version":1,"action":"undo"}),
+            raised["revision"].as_str().unwrap(),
+        );
+        assert_eq!(undo["events"][0]["changes"]["updated"][0], sheet);
+        let undone = call(
+            json!({"version":1,"action":"undo"}),
+            undo["revision"].as_str().unwrap(),
+        );
+        assert_eq!(undone["events"][0]["changes"]["removed"][0], sheet);
     }
 }

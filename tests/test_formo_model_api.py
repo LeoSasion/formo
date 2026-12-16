@@ -1777,3 +1777,134 @@ def test_aligned_slabs_keep_deferred_rings_and_an_editable_private_copy(document
         assert apply(loaded, query, action="query")["results"] == expected["results"]
     finally:
         loaded.close()
+
+
+@pytest.mark.parametrize("many", [False, True])
+def test_existing_profile_extrusion_rebinds_mesh_and_rolls_back_history(document, tmp_path, monkeypatch, many):
+    from core import lazy_mesh
+
+    doc = document
+    shape = (_openings(8, 4) if many else _courtyard())[0]
+    holes = len(shape["holes"])
+    initial = [{"op": "define_layer", "name": "构造"}, {"op": "activate_layer", "name": "构造"}, shape,
+               {"op": "define_material", "name": "旧", "rgb": [160, 54, 70]},
+               {"op": "paint", "target": {"ref": "floor"}, "material": "旧"}]
+    assert apply(doc, initial)["ok"]
+    group, = doc.scene.groups
+    doc.scene.select([group])
+    uid, before, old_paint = group.uid, group.mesh, group.material
+    plan = lazy_mesh.plan_of(before)
+    t = {"id": uid}
+    assert (plan is not None) is many
+    lift = {"op": "extrude", "target": {"ref": "plate"}, "height": 250}
+    inspect, measure = ({"op": op, "target": t} for op in ("inspect", "measure"))
+    steps = [{"op": "find_objects", "filter": {"name": shape["name"]}, "as": "plate"},
+             measure, inspect, {"op": "rename", "target": t, "name": "Raised"}, _turn(t, 90),
+             lift, measure, inspect, {"op": "select_faces", "target": t, "by": "top"},
+             {"op": "define_material", "name": "新", "rgb": [0, 54, 64]},
+             {"op": "paint", "target": t, "material": "新"}]
+    state = doc.revision, doc.scene.version, doc.history.state, doc.history.undo_stack[:], doc.history.redo_stack[:]
+
+    def unchanged():
+        assert state == (doc.revision, doc.scene.version, doc.history.state,
+                         doc.history.undo_stack, doc.history.redo_stack)
+        assert group.mesh is before and lazy_mesh.plan_of(before) is plan
+        assert group.name == shape["name"] and group.material is old_paint
+        assert "新" not in doc.scene.materials and doc.scene.selection == {group}
+
+    pre = apply(doc, steps, action="preview", access=False)
+    assert pre["ok"], pre.get("error")
+    assert apply(doc, steps, action="validate", access=False)["ok"]
+    assert apply(doc, steps, access=False)["error"]["code"] == "permission"
+    bad = apply(doc, [*steps, lift])
+    assert not bad["ok"] and not bad["events"] and not bad["results"] and bad["error"]["step"] == len(steps)
+    unchanged()
+    seen = []
+    rebind = doc.history._rebind_dimensions
+
+    def fail_after_rebind():
+        rebind()
+        seen.append(group.mesh)
+        raise ValueError("Fail after replacement and before accepting history")
+
+    with monkeypatch.context() as m:
+        m.setattr(doc.history, "_rebind_dimensions", fail_after_rebind)
+        assert apply(doc, steps)["error"]["code"] == "commit"
+    assert seen and seen[0] is not before
+    unchanged()
+    good = apply(doc, steps)
+    assert good["ok"] and pre["results"] == good["results"]
+    event, = good["events"]
+    changes = event["changes"]
+    assert changes["updated"] == [uid] and not (changes["created"] or changes["removed"])
+    rows = good["results"]
+    assert rows[1]["geometry"]["faces"] == 1 and not rows[2]["topology"]["watertight"]
+    assert rows[6]["geometry"]["faces"] == (134 if many else 16)
+    assert rows[7]["topology"]["volume_m3"] == pytest.approx(37 if many else 9.25)
+    assert rows[8]["items"][0]["holes"] == holes
+    after = group.mesh
+    assert after is not before and (lazy_mesh.plan_of(after) is not None) is many
+    assert group.name == "Raised" and group.material["mat"] == "新" and group.layer == "构造"
+    assert apply(doc, [measure, inspect], action="query")["results"] == rows[6:8]
+    assert apply(doc, [], action="undo")["ok"]
+    assert group.mesh is before and lazy_mesh.plan_of(before) is plan
+    assert group.material is old_paint and "新" not in doc.scene.materials
+    assert apply(doc, [measure, inspect], action="query")["results"] == rows[1:3]
+    assert apply(doc, [], action="redo")["events"][0]["changes"] == changes
+    assert group.mesh is after and group.uid == uid and doc.scene.selection == {group}
+    file = tmp_path / "raised.fm"
+    igz.save_scene(doc.scene, file)
+    loaded = Document(file)
+    try:
+        only, = loaded.scene.groups
+        assert only.uid == uid and only.layer == "构造" and only.material["mat"] == "新"
+        assert apply(loaded, [measure, inspect], action="query")["results"] == rows[6:8]
+        assert len(only.mesh.faces[0].hole_loops) == holes
+    finally:
+        loaded.close()
+
+
+@pytest.mark.parametrize("case", ["curve", "hidden", "material", "layer", "soft", "interior", "attribute",
+                                  "loose", "owner", "kept", "child", "sibling", "ifc", "reversed", "locked"])
+def test_extruding_an_existing_profile_preserves_protected_data(document, case):
+    from core.group import Group
+    from PySide6.QtGui import QVector3D
+
+    doc = document
+    assert apply(doc, [_courtyard()[0]])["ok"]
+    group, = doc.scene.groups
+    mesh = group.mesh
+    face, = mesh.faces
+    if case in ("curve", "hidden", "material", "layer", "soft"):
+        setattr(mesh.edges[1], case, {"curve": 10, "material": {"x": 1}, "layer": "0"}.get(case, True))
+    elif case == "interior":
+        face.interior = True
+    elif case == "attribute":
+        face.attrs["back"] = {"texture": "leaf"}
+    elif case == "loose":
+        mesh.add_edge(QVector3D(0, 0, 1), QVector3D(1, 0, 2))
+    elif case in ("child", "sibling", "kept"):
+        other = Group(mesh=mesh)
+        other.hidden = True
+        if case == "child":
+            parent = Group()
+            parent.adopt([other])
+            doc.scene.groups.append(parent)
+        elif case == "kept":
+            doc.scene.kept_components.append(other)
+        else:
+            doc.scene.groups.append(other)
+    elif case == "owner":
+        group.owner = Group()
+    elif case == "ifc":
+        group.ifc = {"class": "IfcSlab"}
+    elif case == "reversed":
+        face.loop.reverse()
+    else:
+        group.locked = True
+    old = (group.name, doc.revision, doc.history.undo_stack[:], mesh.capture_state())
+    t = {"id": group.uid}
+    r = apply(doc, [{"op": "rename", "target": t, "name": "new"},
+                    {"op": "extrude", "target": t, "height": 250}])
+    assert not r["ok"] and r["error"]["code"] == ("locked" if case == "locked" else "not_rectangle")
+    assert group.mesh is mesh and (group.name, doc.revision, doc.history.undo_stack, mesh.capture_state()) == old
