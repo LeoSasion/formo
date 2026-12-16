@@ -1,0 +1,111 @@
+{"formo.exe": "212060e7fabd9203ea4dd19706d941b41e98bda01ef17e3b636e3740e19e0f5e", "formo_solids.wasm": "a15d7cd137d731e80a5071e0edeef9de0fbe3cd51599dd10bddfe84d1153b0cd", "formo_wall.wasm": "18de5b7fdeae95713e9d75984a0e5e7923050139684848db2a7068d4484e1ce1"}
+{"series": "first", "segments": 16, "process": {"peak_rss": 16883712, "rss": 14458880}}
+{"series": "first", "segments": 16, "process": {"peak_rss": 16879616, "rss": 14446592}}
+{"series": "first", "segments": 16, "process": {"peak_rss": 16867328, "rss": 14442496}}
+{"series": "first", "segments": 16, "process": {"peak_rss": 16879616, "rss": 14479360}}
+{"series": "first", "segments": 16, "process": {"peak_rss": 16887808, "rss": 14467072}}
+{"series": "first", "segments": 16, "process": {"peak_rss": 16859136, "rss": 14446592}}
+{"series": "first", "segments": 16, "process": {"peak_rss": 16887808, "rss": 14438400}}
+{"series": "first", "segments": 16, "process": {"peak_rss": 16883712, "rss": 14430208}}
+{"series": "first", "segments": 16, "process": {"peak_rss": 16801792, "rss": 14487552}}
+{"series": "first", "segments": 16, "process": {"peak_rss": 16916480, "rss": 14462976}}
+{"case":"mcp.first.16","calls":1,"values":{"digest":"0b28b3fa31b1d27a92bbb41a20be161ca90e793dfc09a1eed106e9f8a152a419"},"samples":[{"ns":3390600,"stable":true},{"ns":3181100,"stable":true},{"ns":3209100,"stable":true},{"ns":3150000,"stable":true},{"ns":3173100,"stable":true},{"ns":3144400,"stable":true},{"ns":3292000,"stable":true},{"ns":3390800,"stable":true},{"ns":3194500,"stable":true}],"before":{"peak_rss":56758272,"rss":21413888},"after":{"peak_rss":56758272,"rss":21794816},"version":"inspect-abi2"}
+{"series": "warm", "segments": 16, "process": {"peak_rss": 16871424, "rss": 14426112}}
+{"series": "warm", "segments": 16, "process": {"peak_rss": 16871424, "rss": 14479360}}
+{"series": "warm", "segments": 16, "process": {"peak_rss": 16912384, "rss": 14479360}}
+{"series": "warm", "segments": 16, "process": {"peak_rss": 16912384, "rss": 14479360}}
+{"series": "warm", "segments": 16, "process": {"peak_rss": 16912384, "rss": 14479360}}
+{"series": "warm", "segments": 16, "process": {"peak_rss": 16912384, "rss": 14479360}}
+{"series": "warm", "segments": 16, "process": {"peak_rss": 16912384, "rss": 14479360}}
+{"series": "warm", "segments": 16, "process": {"peak_rss": 16912384, "rss": 14479360}}
+{"series": "warm", "segments": 16, "process": {"peak_rss": 16912384, "rss": 14479360}}
+{"series": "warm", "segments": 16, "process": {"peak_rss": 16953344, "rss": 14520320}}
+{"case":"mcp.warm.16","calls":1,"values":{"digest":"0b28b3fa31b1d27a92bbb41a20be161ca90e793dfc09a1eed106e9f8a152a419"},"samples":[{"ns":1474200,"stable":true},{"ns":1272800,"stable":true},{"ns":1144200,"stable":true},{"ns":1447400,"stable":true},{"ns":1352300,"stable":true},{"ns":1357900,"stable":true},{"ns":1259700,"stable":true},{"ns":1418400,"stable":true},{"ns":1279500,"stable":true}],"before":{"peak_rss":56758272,"rss":21794816},"after":{"peak_rss":56758272,"rss":21794816},"version":"inspect-abi2"}
+{"series": "first", "segments": 256, "process": {"peak_rss": 16879616, "rss": 14540800}}
+{"series": "first", "segments": 256, "process": {"peak_rss": 16859136, "rss": 14532608}}
+{"series": "first", "segments": 256, "process": {"peak_rss": 16814080, "rss": 14528512}}
+{"series": "first", "segments": 256, "process": {"peak_rss": 16809984, "rss": 14565376}}
+{"series": "first", "segments": 256, "process": {"peak_rss": 16887808, "rss": 14577664}}
+{"series": "first", "segments": 256, "process": {"peak_rss": 16801792, "rss": 14503936}}
+{"series": "first", "segments": 256, "process": {"peak_rss": 16875520, "rss": 14585856}}
+{"series": "first", "segments": 256, "process": {"peak_rss": 16916480, "rss": 14589952}}
+{"series": "first", "segments": 256, "process": {"peak_rss": 16904192, "rss": 14565376}}
+{"series": "first", "segments": 256, "process": {"peak_rss": 16850944, "rss": 14602240}}
+{"case":"mcp.first.256","calls":1,"values":{"digest":"6fe6a3caceb432a0d31236a1c78eb068ff576efac178f013a63658196956a43f"},"samples":[{"ns":4408100,"stable":true},{"ns":3893200,"stable":true},{"ns":4053100,"stable":true},{"ns":3818100,"stable":true},{"ns":3705200,"stable":true},{"ns":3917400,"stable":true},{"ns":3932300,"stable":true},{"ns":4003800,"stable":true},{"ns":3934500,"stable":true}],"before":{"peak_rss":56758272,"rss":21794816},"after":{"peak_rss":56758272,"rss":21929984},"version":"inspect-abi2"}
+{"series": "warm", "segments": 256, "process": {"peak_rss": 16916480, "rss": 14561280}}
+{"series": "warm", "segments": 256, "process": {"peak_rss": 17072128, "rss": 14696448}}
+{"series": "warm", "segments": 256, "process": {"peak_rss": 17129472, "rss": 14716928}}
+{"series": "warm", "segments": 256, "process": {"peak_rss": 17133568, "rss": 14716928}}
+{"series": "warm", "segments": 256, "process": {"peak_rss": 17133568, "rss": 14716928}}
+{"series": "warm", "segments": 256, "process": {"peak_rss": 17141760, "rss": 14716928}}
+{"series": "warm", "segments": 256, "process": {"peak_rss": 17260544, "rss": 14888960}}
+{"series": "warm", "segments": 256, "process": {"peak_rss": 17305600, "rss": 14901248}}
+{"series": "warm", "segments": 256, "process": {"peak_rss": 17326080, "rss": 14901248}}
+{"series": "warm", "segments": 256, "process": {"peak_rss": 17330176, "rss": 14913536}}
+{"case":"mcp.warm.256","calls":1,"values":{"digest":"6fe6a3caceb432a0d31236a1c78eb068ff576efac178f013a63658196956a43f"},"samples":[{"ns":2196500,"stable":true},{"ns":1903800,"stable":true},{"ns":1833800,"stable":true},{"ns":2090500,"stable":true},{"ns":2121200,"stable":true},{"ns":2016400,"stable":true},{"ns":1960300,"stable":true},{"ns":1963500,"stable":true},{"ns":2934300,"stable":true}],"before":{"peak_rss":56758272,"rss":21929984},"after":{"peak_rss":56758272,"rss":21929984},"version":"inspect-abi2"}
+{"series": "first", "segments": 768, "process": {"peak_rss": 17031168, "rss": 14733312}}
+{"series": "first", "segments": 768, "process": {"peak_rss": 17010688, "rss": 14741504}}
+{"series": "first", "segments": 768, "process": {"peak_rss": 16973824, "rss": 14712832}}
+{"series": "first", "segments": 768, "process": {"peak_rss": 16998400, "rss": 14712832}}
+{"series": "first", "segments": 768, "process": {"peak_rss": 17022976, "rss": 14749696}}
+{"series": "first", "segments": 768, "process": {"peak_rss": 16973824, "rss": 14700544}}
+{"series": "first", "segments": 768, "process": {"peak_rss": 17043456, "rss": 14712832}}
+{"series": "first", "segments": 768, "process": {"peak_rss": 17027072, "rss": 14725120}}
+{"series": "first", "segments": 768, "process": {"peak_rss": 17018880, "rss": 14733312}}
+{"series": "first", "segments": 768, "process": {"peak_rss": 16961536, "rss": 14721024}}
+{"case":"mcp.first.768","calls":1,"values":{"digest":"c7d3a01ec163e70076fe6db5edc078379cbeb699930b7982b578183db88eefbd"},"samples":[{"ns":5100600,"stable":true},{"ns":4974400,"stable":true},{"ns":5160700,"stable":true},{"ns":4997300,"stable":true},{"ns":5024100,"stable":true},{"ns":5571700,"stable":true},{"ns":5237200,"stable":true},{"ns":5098100,"stable":true},{"ns":5067700,"stable":true}],"before":{"peak_rss":56758272,"rss":21929984},"after":{"peak_rss":56758272,"rss":21938176},"version":"inspect-abi2"}
+{"series": "warm", "segments": 768, "process": {"peak_rss": 16982016, "rss": 14737408}}
+{"series": "warm", "segments": 768, "process": {"peak_rss": 17256448, "rss": 14856192}}
+{"series": "warm", "segments": 768, "process": {"peak_rss": 17268736, "rss": 14856192}}
+{"series": "warm", "segments": 768, "process": {"peak_rss": 17477632, "rss": 15106048}}
+{"series": "warm", "segments": 768, "process": {"peak_rss": 17539072, "rss": 15134720}}
+{"series": "warm", "segments": 768, "process": {"peak_rss": 17580032, "rss": 15147008}}
+{"series": "warm", "segments": 768, "process": {"peak_rss": 17580032, "rss": 15171584}}
+{"series": "warm", "segments": 768, "process": {"peak_rss": 17588224, "rss": 15171584}}
+{"series": "warm", "segments": 768, "process": {"peak_rss": 17588224, "rss": 15171584}}
+{"series": "warm", "segments": 768, "process": {"peak_rss": 17600512, "rss": 15187968}}
+{"case":"mcp.warm.768","calls":1,"values":{"digest":"c7d3a01ec163e70076fe6db5edc078379cbeb699930b7982b578183db88eefbd"},"samples":[{"ns":3040800,"stable":true},{"ns":3058300,"stable":true},{"ns":3388700,"stable":true},{"ns":3102300,"stable":true},{"ns":2940600,"stable":true},{"ns":2997900,"stable":true},{"ns":3074000,"stable":true},{"ns":3429500,"stable":true},{"ns":2961500,"stable":true}],"before":{"peak_rss":56758272,"rss":21938176},"after":{"peak_rss":56758272,"rss":21938176},"version":"inspect-abi2"}
+{"series": "first", "segments": 1024, "process": {"peak_rss": 17252352, "rss": 14905344}}
+{"series": "first", "segments": 1024, "process": {"peak_rss": 17309696, "rss": 15003648}}
+{"series": "first", "segments": 1024, "process": {"peak_rss": 17346560, "rss": 15011840}}
+{"series": "first", "segments": 1024, "process": {"peak_rss": 17383424, "rss": 15024128}}
+{"series": "first", "segments": 1024, "process": {"peak_rss": 17330176, "rss": 15015936}}
+{"series": "first", "segments": 1024, "process": {"peak_rss": 17354752, "rss": 14983168}}
+{"series": "first", "segments": 1024, "process": {"peak_rss": 17354752, "rss": 14983168}}
+{"series": "first", "segments": 1024, "process": {"peak_rss": 17375232, "rss": 15003648}}
+{"series": "first", "segments": 1024, "process": {"peak_rss": 17354752, "rss": 14983168}}
+{"series": "first", "segments": 1024, "process": {"peak_rss": 17362944, "rss": 14999552}}
+{"case":"mcp.first.1024","calls":1,"values":{"digest":"0f2d397b53cfbf17f04e8ffea2912fd8aa024a76bef46a731d4d8cd3d3d8578f"},"samples":[{"ns":7355100,"stable":true},{"ns":6120600,"stable":true},{"ns":5535800,"stable":true},{"ns":5581800,"stable":true},{"ns":5876800,"stable":true},{"ns":5741700,"stable":true},{"ns":5476600,"stable":true},{"ns":5733300,"stable":true},{"ns":5879500,"stable":true}],"before":{"peak_rss":56758272,"rss":21938176},"after":{"peak_rss":56758272,"rss":21954560},"version":"inspect-abi2"}
+{"series": "warm", "segments": 1024, "process": {"peak_rss": 17186816, "rss": 14872576}}
+{"series": "warm", "segments": 1024, "process": {"peak_rss": 17543168, "rss": 15155200}}
+{"series": "warm", "segments": 1024, "process": {"peak_rss": 17620992, "rss": 15237120}}
+{"series": "warm", "segments": 1024, "process": {"peak_rss": 17653760, "rss": 15261696}}
+{"series": "warm", "segments": 1024, "process": {"peak_rss": 17657856, "rss": 15273984}}
+{"series": "warm", "segments": 1024, "process": {"peak_rss": 17715200, "rss": 15286272}}
+{"series": "warm", "segments": 1024, "process": {"peak_rss": 17715200, "rss": 15298560}}
+{"series": "warm", "segments": 1024, "process": {"peak_rss": 17715200, "rss": 15310848}}
+{"series": "warm", "segments": 1024, "process": {"peak_rss": 17723392, "rss": 15310848}}
+{"series": "warm", "segments": 1024, "process": {"peak_rss": 17723392, "rss": 15310848}}
+{"case":"mcp.warm.1024","calls":1,"values":{"digest":"0f2d397b53cfbf17f04e8ffea2912fd8aa024a76bef46a731d4d8cd3d3d8578f"},"samples":[{"ns":3664500,"stable":true},{"ns":3900000,"stable":true},{"ns":3749100,"stable":true},{"ns":3580600,"stable":true},{"ns":3649600,"stable":true},{"ns":3801300,"stable":true},{"ns":3650300,"stable":true},{"ns":3659700,"stable":true},{"ns":4226000,"stable":true}],"before":{"peak_rss":56758272,"rss":21954560},"after":{"peak_rss":56758272,"rss":21954560},"version":"inspect-abi2"}
+{"series": "first", "segments": 2048, "process": {"peak_rss": 18042880, "rss": 15691776}}
+{"series": "first", "segments": 2048, "process": {"peak_rss": 18042880, "rss": 15667200}}
+{"series": "first", "segments": 2048, "process": {"peak_rss": 17932288, "rss": 14938112}}
+{"series": "first", "segments": 2048, "process": {"peak_rss": 17973248, "rss": 15630336}}
+{"series": "first", "segments": 2048, "process": {"peak_rss": 17932288, "rss": 14966784}}
+{"series": "first", "segments": 2048, "process": {"peak_rss": 18006016, "rss": 15695872}}
+{"series": "first", "segments": 2048, "process": {"peak_rss": 18001920, "rss": 15642624}}
+{"series": "first", "segments": 2048, "process": {"peak_rss": 17952768, "rss": 15609856}}
+{"series": "first", "segments": 2048, "process": {"peak_rss": 18079744, "rss": 15720448}}
+{"series": "first", "segments": 2048, "process": {"peak_rss": 17977344, "rss": 15634432}}
+{"case":"mcp.first.2048","calls":1,"values":{"digest":"947a3156918e96539bcc0b3b41e463068b4c3ce7d1901004b29bffc76f5ad2fc"},"samples":[{"ns":8041800,"stable":true},{"ns":8810200,"stable":true},{"ns":8190500,"stable":true},{"ns":8342100,"stable":true},{"ns":8268500,"stable":true},{"ns":8348900,"stable":true},{"ns":8240700,"stable":true},{"ns":8620800,"stable":true},{"ns":8489100,"stable":true}],"before":{"peak_rss":56758272,"rss":21954560},"after":{"peak_rss":56758272,"rss":21958656},"version":"inspect-abi2"}
+{"series": "warm", "segments": 2048, "process": {"peak_rss": 17936384, "rss": 14987264}}
+{"series": "warm", "segments": 2048, "process": {"peak_rss": 18051072, "rss": 15003648}}
+{"series": "warm", "segments": 2048, "process": {"peak_rss": 18202624, "rss": 15073280}}
+{"series": "warm", "segments": 2048, "process": {"peak_rss": 18305024, "rss": 15118336}}
+{"series": "warm", "segments": 2048, "process": {"peak_rss": 18305024, "rss": 15183872}}
+{"series": "warm", "segments": 2048, "process": {"peak_rss": 18305024, "rss": 15204352}}
+{"series": "warm", "segments": 2048, "process": {"peak_rss": 18305024, "rss": 15171584}}
+{"series": "warm", "segments": 2048, "process": {"peak_rss": 18305024, "rss": 15167488}}
+{"series": "warm", "segments": 2048, "process": {"peak_rss": 18305024, "rss": 15220736}}
+{"series": "warm", "segments": 2048, "process": {"peak_rss": 18333696, "rss": 15220736}}
+{"case":"mcp.warm.2048","calls":1,"values":{"digest":"947a3156918e96539bcc0b3b41e463068b4c3ce7d1901004b29bffc76f5ad2fc"},"samples":[{"ns":6658600,"stable":true},{"ns":6850800,"stable":true},{"ns":7062400,"stable":true},{"ns":6898500,"stable":true},{"ns":6886500,"stable":true},{"ns":6730100,"stable":true},{"ns":7189400,"stable":true},{"ns":6769900,"stable":true},{"ns":6778100,"stable":true}],"before":{"peak_rss":56758272,"rss":21958656},"after":{"peak_rss":56758272,"rss":21958656},"version":"inspect-abi2"}

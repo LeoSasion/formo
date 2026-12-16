@@ -1,6 +1,6 @@
-# FORMO Rust 插件接口 v1
+# FORMO Rust 插件接口与 WASM ABI v2
 
-[建模接口](formo-api.md) · [SDK](../rust/formo_plugin_api/src/lib.rs) · [WASM 示例](../rust/plugins/wall/src/lib.rs) · [宿主](../rust/formo_plugin_host/src/lib.rs) · [旧插件能力清单](plugins.md)
+[建模接口](formo-api.md) · [SDK](../rust/formo_plugin_api/src/lib.rs) · [WASM 示例](../rust/plugins/wall/src/lib.rs) · [宿主](../rust/formo_plugin_host/src/lib.rs) · [SDK 能力与验收边界](formo-sdk-acceptance.md) · [旧插件功能](plugins.md)
 
 正式插件开发语言为 Rust。当前可交付的扩展包括按入口注册的命令与原生桌面的有状态建模工具。第三方 Rust 代码编译为 WASM，可按授权读取真实模型，运行自己的算法，返回分析结果或交给宿主提交一批建模步骤。旧插件继续随已有宿主运行，迁移按实际功能验收，不承诺 Python API、类继承、monkey patch 或动态替换兼容。前端交互与视觉实现由工作台设计线程负责。
 
@@ -24,9 +24,23 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 两项 P0 同步推进。以下是验收范围，各项可用性以单项说明和测试为准。
 
 * 对象路径限定读取范围。版本内的局部下标描述顶点、边、面、内外环与邻接。保留孤边、开放面、非流形、分割线和共享组件的独立实例。核对属性、UV、解析曲面及拆合面的来源。原始拓扑、渲染分片和求值结果分别标记。大网格按端到端测量选择二进制块。
-* 显式批量构建按给定连接关系校验。交互绘图的自动相交、拆分与生成面需要明确语义。局部修复按目标与版本提交，复核失败、撤销、重做、保存重开和移除插件后的数据保留。
+* [显式批量构建](formo-api.md#显式批量构建)按给定连接关系校验。交互绘图的自动相交、拆分与生成面需要明确语义。局部修复按目标与版本提交，复核失败、撤销、重做、保存重开和移除插件后的数据保留。
 * [拾取](https://ruby.sketchup.com/Sketchup/PickHelper.html)返回命中对象、子元素及[实例路径](https://ruby.sketchup.com/Sketchup/InstancePath.html)。吸附返回推断点与来源。校验局部与世界变换、轴锁、第三方捕捉与拾取提供器。输入包含激活、移动、点击、键盘、数值、手柄、确认、退出和取消。视口叠加只用于预览。
 * 桌面与可重放输入走相同的状态转换。切文档、卸载、关闭或撤销授权后旧工具不能回写。对照显式参数的 CLI 与 MCP 调用，验证取消无副作用和一次确认只有一个撤销点。面板布局与美术由设计线程负责。
+
+## 协议版本与执行类型
+
+建模请求仍使用 `version: 1`，文件和插件记录按各自格式读取。新插件通过 SDK 宏导出 ABI v2。在 `Describe` 阶段校验清单的 `abi_version = 2` 和 `model_version = 1`，版本必须准确匹配。旧 ABI 模块须以公开 SDK 重编译。缺失导出、版本不符、未知能力、缺少入口或重复声明会使整组加载失败，宿主不猜测兼容版本。
+
+| 清单的 `execution` | 宿主调用 | 结果契约 |
+|---|---|---|
+| `recipe` | `Plan` 接收显式参数 | 经授权的单批模型请求，返回标准建模回执 |
+| `extension` | `Start` 发起查询，`Read` 和 `Resume` 可重复，`Finish` 提供结果和可选变更 | 必填 `output_schema` 描述回执的 `plugin.data`。宿主在写入前检查结果。失败时不发布局部步骤 |
+| `tool` | `Tool` 采集输入，确认后或无界面时调用同一个 `Plan` | 必填 `tool_options` 描述激活参数，必须声明工作台入口。临时反馈不进入模型历史，确认后返回标准建模回执 |
+
+所有命令须声明对象型 `input_schema`。宿主按 [Draft 2020-12 离线校验](../rust/formo_plugin_host/src/schema.rs)检查参数、激活设置与自定义输出。引用使用 `#/$defs/名称`，不解析外部资源或动态锚点。日期等 `format` 标注不替代 Rust 类型和业务校验。模式通过后仍须执行版本、权限、几何与事务检查。
+
+在 CLI 模式或 MCP 完整发现中，`_meta` 下的 `formo/abi`、`formo/model`、`formo/execution`、`formo/permissions` 与 `formo/entries` 分别标识版本、执行类型和授权范围。完整的 `outputSchema` 描述共同回执及可选的插件结果。精简发现只返回摘要，调用 `formo_describe` 取得完整模式。详情见[宿主测试](../rust/formo_plugin_host/src/lib.rs)与[提交前校验](../rust/formo_plugin_host/src/extension.rs)。
 
 ## 让插件读取拓扑并返回诊断
 
@@ -36,7 +50,7 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/inspect-topology.json --open examples/model/assembly.fm --plugin rust/target/wasm32-unknown-unknown/release/formo_solids.wasm --command formo.solid.inspect
 ```
 
-* 通过 `export_plugin!("formo.solid", recipes = [], extensions = [Inspect, Fill]);` 注册。每个 [Extension](../rust/formo_plugin_api/src/extension.rs) 声明入口、权限、输入、临时状态与输出类型。宿主发布输入模式，完整发现还会发布 `outputSchema` 和 `_meta["formo/query"]`。
+* 通过 `export_plugin!("formo.solid", recipes = [], extensions = [Inspect, Fill]);` 注册。每个 [Extension](../rust/formo_plugin_api/src/extension.rs) 声明入口、权限、输入、临时状态与输出类型。宿主发布输入模式，完整发现还会发布 `outputSchema` 和 `_meta["formo/execution"] = "extension"`。
 * `start` 接收实际入口、动作和参数，返回 `Next::read(steps, state)`。宿主执行只读步骤。第一次查询确定文档和版本，后续读取与最终提交均绑定同一版本。传空步骤可只取版本。持续会话的提交需由调用者传 `base`，本机一次性文件命令可使用刚打开的版本。
 * `resume` 收到状态及本次 `Snapshot`，可继续读取或通过 `Next::report`、`Next::finish` 结束。最多四次批读，含最终提交总计不超过 256 步。读取和写入逐步校验权限。失败回执不含插件数据或暂存结果。成功时 `plugin.command` 标识来源，`plugin.source_revision` 标识诊断所见版本，`plugin.data` 为插件定义的对象。验证模式省略数据。
 * `formo.solid.inspect` 用[原始环及边](formo-api.md#读取原始网格)在插件内统计孤边、单侧边、非流形边和方向冲突。每个来源计算一次。该报告不证明有体积、所有法线朝外或不存在内部面。它只覆盖旧检查器的一部分功能。
@@ -129,7 +143,7 @@ $grid | ConvertTo-Json -Depth 6 -Compress |
     & $cli run --open columns.fm --plugin $guest --command formo.example.place_instances --output east.fm
 ```
 
-插件在 WASM 内解析和生成配方。超长坐标清单可能在检查件数前耗尽燃料，此时返回 `plugin_budget`。业务上限超出时返回 `limit`。两种情况都不会写入文档。非规则大批量坐标可以通过 `formo_model` 的 `origins` 直接传给内核，仍须满足每批 1 MiB 和 8,192 件上限。
+插件在 WASM 内解析和生成配方。ABI v2 宿主在调用插件前按输入模式核对数组长度。显式坐标超过 512 项或低于规定数量时返回 `limit`。进入 WASM 后真正耗尽执行预算才返回 `plugin_budget`。两种情况都不会写入文档。非规则大批量坐标可以通过 `formo_model` 的 `origins` 直接传给内核，仍须满足每批 1 MiB 和 8,192 件上限。
 
 ### 移动同一范围的组件
 
@@ -413,16 +427,16 @@ $env:FORMO_WASM_PLUGINS = @((Resolve-Path $guest).Path, (Resolve-Path $check).Pa
 ## 插件作者的约定
 
 - 使用 [示例清单](../rust/plugins/wall/Cargo.toml) 创建 `cdylib`。参数类型实现 `Deserialize` 和 `JsonSchema`，用 `deny_unknown_fields` 拦截拼错的参数。
-- 实现 `Command`，声明名称、说明、开放入口和最小权限。通过 `export_plugin!` 导出清单与配方生成器。模块 ID 和命令名各最多 48 字节，按点分段，每段仅含 ASCII 字母、数字、下划线或连字符。一个清单内至多 32 个命令，名称不得重复。
+- 按执行类型实现 `Command`、`Extension` 或 `Tool`，声明名称、说明、开放入口和最小权限。通过 `export_plugin!` 导出清单与调用入口。模块 ID 和命令名各最多 48 字节，按点分段，每段仅含 ASCII 字母、数字、下划线或连字符。一个清单内至多 32 个命令，名称不得重复。
 - 通过 `formo.inspect.changes` 可以接收工作台用户撤销和重做插件建模批次产生的事件。若中间有未报告事件的其他操作，收到 `resync_required` 后要从当前清单重建引用。
-- `plan` 只接收参数，并返回 `Recipe { unit, steps }` 或结构化错误。宿主决定文档、版本、操作和授权。插件不能通过配方直接发起撤销、重做或写入服务器文件。
+- 普通命令和工具的无界面入口调用 `plan`，接收参数并返回 `Recipe { unit, steps }` 或结构化错误。宿主决定文档、版本、操作和授权。插件不能通过配方直接发起撤销、重做或写入服务器文件。
 - 所有命令都需 `model_read`。返回编辑步骤还需 `model_write`，新建或改色材质、建层、修改图层状态或改变活动层再需 `resource_write`。用 `assign_layer` 给单个对象分配已有可写层只需建模读写授权。声明只是权限上限。客户端请求、正在使用的宿主和工作台会话均可能进一步收窄权限。
 - [公开文档数据](formo-api.md#随文档保存插件数据)与[文档资源库](formo-api.md#插件资源库与资源包)的读写均需声明 `document_data` 和 `model_read`，且 `plugin` 必须等于当前模块 ID。写入另需 `model_write`、`resource_write` 和所在入口的建模授权。普通配方把结果直接交给调用者。实现 `Extension` 的模块可显式要求只读回调，取得授权范围内的结果。
 - 每个 `--plugin` 显式指定一个模块。每个进程最多 16 个模块，文件合计最多 32 MiB，序列化清单合计最多 1 MiB。插件 ID 或完整命令名重复时整份注册失败，不能按加载顺序覆盖。宿主不扫描或自动下载模块。宿主读取清单并检查入口和配方，SDK 对参数做类型反序列化。当前宿主不执行完整的通用 JSON Schema 解释，插件清单不能替代内核的尺寸、引用和权限检查。
 
 ### 运行时边界
 
-ABI v1 使用 UTF-8 JSON 与可选的原始网格数据块。WASM 导出 `memory`、`formo_input_v1` 和 `formo_call_v1`。输入函数按字节数提供写入位置。调用结果的高 32 位是地址，低 32 位是字节数。普通命令使用 `Describe` 和 `Plan`。自定义工具通过 `Tool` 传递激活设置、事件、临时反馈与命令参数。有回调的命令还使用 `Start` 和 `Resume`，通过 `Read` 请求查询，以 `Finish` 提交结果及配方。每步都可返回 `Error` 终止。没有文档指针、内部 Rust 内存布局或动态库 ABI 暴露给第三方。
+ABI v2 使用 UTF-8 JSON 与可选的原始网格数据块。WASM 导出 `memory`、`formo_input_v2` 和 `formo_call_v2`。输入函数按字节数提供写入位置。调用结果的高 32 位是地址，低 32 位是字节数。普通命令使用 `Describe` 和 `Plan`。自定义工具通过 `Tool` 传递激活设置、事件、临时反馈与命令参数。有回调的命令还使用 `Start` 和 `Resume`，通过 `Read` 请求查询，以 `Finish` 提交结果及配方。每步都可返回 `Error` 终止。没有文档指针、内部 Rust 内存布局或动态库 ABI 暴露给第三方。
 
 [wasmi 宿主](../rust/formo_plugin_host/src/lib.rs)拒绝导入，单次调用新建实例。模块不超过 8 MiB，输入及输出各不超过 1 MiB，含二进制部分。每次调用最多 16 MiB 线性内存、1 个表、16,384 个表元素。普通命令和扩展起始调用各限 2000 万燃料。扩展后续最多四次只读回调共用 8000 万燃料，每次基本上限 2000 万。每个去重后的网格点允许提前使用 8192 燃料，单次最高 6000 万且不得超过余量。插件状态和入参不能提高额度。燃料约束插件解释执行，宿主自身的建模成本另由命令预算约束。命令失败、越权、运行时错误或不合法的响应不能提交已生成的部分步骤。
 

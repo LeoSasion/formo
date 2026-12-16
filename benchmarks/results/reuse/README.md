@@ -2,6 +2,8 @@
 
 [中文路线图](../../../docs/workbench-rust-migration.md) · [逐项源码审计](../../../docs/rust-source-audit.md) · [复用目录](../../../docs/rust-open-source-reuse.md) · [复测命令](../../reuse/README.md) · [版本、依赖与测试范围](../../reuse/projects.json)
 
+[插件 ABI v2 的五模块实测](sdk-protocol-2/README.md) · [交互工具回放](sdk-tool-1/README.md) · [真实拓扑传输](sdk-transfer-3/README.md)
+
 ## 范围和计时
 
 2026-12-16，Windows x64，Core Ultra 9 285K，Rust 1.100.1 GNU release，Python 3.14.3。硬件和工具版本见[复测说明](../../reuse/README.md)。计时均无界面，桌面启动检查单列。预热后每组九次，结果一致、正数的**最快有效整次**计时。短操作标明每个样本含的调用次数。主机仍有其他负载，不能将很小的差异推断为持续提速。各阶段独立计时，不相加。进程工作集及其峰值包括当前进程先前分配。跨进程峰值不相加。

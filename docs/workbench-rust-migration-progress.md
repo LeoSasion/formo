@@ -71,6 +71,11 @@
 - 后续按[最新路线图](workbench-rust-migration.md)执行。下文为各阶段当时的对照和安装版本，不用于指定当前依赖或停止规则。
 
 
+- `bfec1fd1` 至 `103bd619` 已让 Rust 插件读回局部真实几何、返回自定义诊断、提交成面修复，并让交互墙体工具和无界面命令共用参数与建模步骤。参见[查询传输](../benchmarks/results/reuse/sdk-transfer-3/README.md)与[输入回放](../benchmarks/results/reuse/sdk-tool-1/README.md)。末轮分别节省 9.303% 和 6.943%，均已换项。
+- `455f3cfa` 对齐架构、入口和长期规则。`6f746db8` 加入[显式网格构建](formo-api.md#显式批量构建)。覆盖三面共边、孤边、倾斜面、孔洞、分割边、组件分离、失败回滚和双向 FM 往返。定向 252 项通过。145 文件回归通过 2,093 项、跳过 5 项、预期失败 1 项。外部 veraPDF、IngePresupuestos 和 OpenGL 环境未覆盖。
+
+- `20ffc09a` 把 [WASM 协议升级到 v2](formo-plugin-api.md#协议版本与执行类型)，建模请求仍为 v1。5 个模块共 29 条普通配方、2 条查询扩展和 1 个交互工具。普通命令、插件诊断及交互的 205 项定向回归通过。真实燃料耗尽与输入长度拒绝分别返回 `plugin_budget` 和 `limit`。[五插件首个预览](../benchmarks/results/reuse/sdk-protocol-2/README.md)增加 2.0809 ms，记录成本后换项。
+
 ## 早期工作台性能与修复记录
 
 阶段代码 `e0a1b813` 复用[多层共享组件的绘图和选择范围](../benchmarks/results/formo-core-snapshots/floors.md)。5,000 个摆放对象首次打开从 177.1082 降至 76.5174 毫秒，节省 56.80%。初始回复、隐藏一层、撤销和重做合计节省 66.69%。混合旋转、镜像与独立材质的对照慢 7.21%。扩展指纹为 `ec168df3b01e0d7a`。

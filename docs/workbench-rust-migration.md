@@ -2,7 +2,7 @@
 
 ## 2026-12-17 调整后的执行顺序
 
-[《Rust 开源技术复用目录》](rust-open-source-reuse.md) · [九项源码与许可审计](rust-source-audit.md) · [实测与原始记录](../benchmarks/results/reuse/README.md) · [内核进展](workbench-rust-migration-progress.md) · [统一建模接口](formo-api.md) · [插件契约与缺口](formo-plugin-api.md)
+[SDK 验收清单](formo-sdk-acceptance.md) · [《Rust 开源技术复用目录》](rust-open-source-reuse.md) · [九项源码与许可审计](rust-source-audit.md) · [实测与原始记录](../benchmarks/results/reuse/README.md) · [内核进展](workbench-rust-migration-progress.md) · [统一建模接口](formo-api.md) · [插件契约与缺口](formo-plugin-api.md)
 
 已完成九项固定提交的优先审计和实测，覆盖 117 个工作区包的清单。上游选定测试 12,995 项通过、5 项失败、95 项忽略，另有一项隔离压力测试。采用 Sculta 的只读几何能力与 meshbrep 的受控 STEP 写出。多切具来源、SKP 资源往返和 DXF 代理仍有差异，保留现有生产路径。
 
@@ -12,7 +12,7 @@
 
 | 次序 | 交付和依据 | 预期收益 | 风险与验收条件 |
 |---|---|---|---|
-| **P0 并列** | [公开 SDK 的拓扑编辑](formo-plugin-api.md#公开-sdk-的验收顺序)。[线框诊断与修复](formo-plugin-api.md#让插件读取拓扑并返回诊断)已在桌面、CLI 和两种 MCP 验收。插件按范围读取拓扑，使用同一事务成面。[实测](../benchmarks/results/reuse/sdk-transfer-3/README.md)覆盖 2048 段。继续拆边、拆合面、局部变更和显式批量构建 | 高。官方与第三方复用同一接口，插件能自行实现主程序未预定义的算法 | 高。以 Solid Inspector 为首例，检查越权、版本冲突、批次失败、撤销重做、保存重开和跨入口一致性 |
+| **P0 并列** | [公开 SDK 的拓扑编辑](formo-plugin-api.md#公开-sdk-的验收顺序)。[线框诊断与修复](formo-plugin-api.md#让插件读取拓扑并返回诊断)已在桌面、CLI 和两种 MCP 验收。插件按范围读取拓扑，使用同一事务成面。[实测](../benchmarks/results/reuse/sdk-transfer-3/README.md)覆盖 2048 段。[显式批量构建](formo-api.md#显式批量构建)已完成双向文件回归。继续拆边、拆合面、局部变更与引用谱系 | 高。官方与第三方复用同一接口，插件能自行实现主程序未预定义的算法 | 高。以 Solid Inspector 为首例，检查越权、版本冲突、批次失败、撤销重做、保存重开和跨入口一致性 |
 | **P0 并列** | [自定义墙体工具](formo-plugin-api.md#交互式墙体工具)已接入桌面事件，和 CLI、MCP 复用同一 Rust 命令。[回放与原始计时](../benchmarks/results/reuse/sdk-tool-1/README.md)覆盖手柄、吸附、轴锁和精确尺寸。继续独立提供器、跨工具协作与生命周期，保留前端分工 | 高。第三方可编写自己的交互和手柄，无须修改宿主 | 高。对照输入重放、连续预览、取消、冲突、卸载与换文档。提交和显式调用的几何及历史一致 |
 | P0 | [Rust 插件多模块注册](formo-plugin-api.md#多插件会话)已接入原生桌面、CLI 和 MCP。已支持[批量净距检查](formo-api.md#批量净距检查)、[七种视角的多构件预览](formo-api.md#多构件预览)、[楼栋和单层预览](../benchmarks/results/reuse/README.md#整栋与楼层的图片预览)和[世界坐标射线拾取](formo-api.md#用射线拾取面)，以及检查、建模、事件续读和[楼层表与构件联动](formo-plugin-api.md#保存楼层表和楼板)、[批量锁定已审核的图层](formo-plugin-api.md#锁定已审核的楼层)和[资源库、依赖及 `.iglib` 交换](formo-api.md#插件资源库与资源包)，后续覆盖工具与更多文件处理，逐步退出 run_python | 高。四入口共用事务与参数约束 | 中高。Rust WASM 插件按声明与宿主授权的交集执行，工具、菜单和视口配合前端计划 |
 | P0 | 扩展 [formo_core](../rust/formo_core/src/model/mod.rs) 的已有组件查找与重复摆放。已支持叶级实例平移、[绕世界坐标轴直角旋转](formo-api.md#绕三条坐标轴旋转)、[坐标平面镜像](formo-api.md#镜像摆放)、[分离定义](formo-api.md#从共享组件分离一件)与独立摆放。[单批摆放 5,000 件](formo-api.md#在一次事务中摆放阵列)已贯通，保留 5,000 个稳定 ID、一个历史项。现有 48 种精确朝向均已核对。[嵌套组的原生读写与逐层查询](formo-api.md#读取嵌套组和世界坐标)与[跨层共享组件及分离保护](formo-api.md#顶层和嵌套组件共用定义)已贯通，支持[量测和变换整组](formo-api.md#量测和移动整栋)。支持[从现有组件创建嵌套楼栋](formo-api.md#从组件创建嵌套组)及[按楼层阵列摆放](formo-plugin-api.md#按标高生成整栋)。已可[按路径量测楼层并检查叶件](formo-api.md#按路径检查楼层和子件)。已可[一次汇总整栋或单层](formo-api.md#汇总整栋或单层)。工作台[整栋移动和旋转](../benchmarks/results/reuse/README.md#工作台移动与旋转整栋)已使用同一事务。已支持[按层或整栋预览](formo-api.md#预览整栋或单层)，与紧邻的同目标汇总共享一次检查。下一步核对 IFC 稳定对象引用与多层房间的局部重算 | 高。让重复构件只生成、过桥和保存一次几何，缩小批量配方 | 中高。五入口比较、局部改动、图层和材质隔离、单步撤销、整批失败与重开。不得无意合并相同形状的独立组 |

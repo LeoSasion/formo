@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Three recipe plugins on one fixed CLI. Load to first reply, then warm calls."""
+"""Recipe plugins, optionally with an extension and a tool. Measure one host at a time."""
 from hashlib import sha256
 import json
 import os
@@ -13,6 +13,8 @@ from samples import sample
 
 def main():
     paths = [WASM, ENV["FORMO_INSPECTOR_WASM"], ENV["FORMO_LEVELS_WASM"]]
+    if ENV.get("FORMO_AUDIT_ALL_PLUGINS") == "1":
+        paths.extend([ENV["FORMO_SOLIDS_WASM"], ENV["FORMO_WALL_TOOL_WASM"]])
     flags = [part for path in paths for part in ("--plugin", path)]
     packet = call(GUEST, {"action": "preview", "arguments": DIMS})
     data = {Path(f).name: {"bytes": Path(f).stat().st_size, "sha256": sha256(Path(f).read_bytes()).hexdigest()}
