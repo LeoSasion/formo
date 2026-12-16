@@ -363,7 +363,7 @@ mod live_tests {
         assert_eq!(hits[1], Value::Null);
         let snaps = call(
             json!({"plugin":"formo.inspect.snap","action":"query",
-              "arguments":{"targets":[{"id":id}],"points":[[0,0,1],[2000,0,3000],[0,600,0]],"tolerance":2}}),
+              "arguments":{"targets":[{"id":id}],"points":[[0,0,-1],[2000,0,3000],[0,600,0],[0,0,1]],"tolerance":2}}),
             current,
         );
         assert_eq!(snaps["revision"], current);
@@ -373,6 +373,8 @@ mod live_tests {
         assert_eq!(snapped[0]["feature"], "vertex");
         assert_eq!(snapped[1]["feature"], "midpoint");
         assert_eq!(snapped[2], Value::Null);
+        assert_eq!(snapped[3]["feature"], "edge");
+        assert_eq!(snapped[3]["vertex"], Value::Null);
         let edges = call(
             json!({"plugin":"formo.inspect.edges","action":"query",
             "arguments":{"id":id,"offset":11,"limit":3}}),

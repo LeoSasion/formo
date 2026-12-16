@@ -717,3 +717,9 @@ python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only native_sav
 在相同 Windows 环境使用本目录的 `python -B benchmarks/reuse/lift.py --resize`，把输出分别保存在 `height-1/<版本>.jsonl`。依次使用 `160a7be6`（checked）、`2a5c67f6`（shape）、`9467a4c1`（adjacency）、`dbae2812`（reference）的工作台、对应 release 扩展、原生程序与示例 WASM。设置 `PYTHONPATH` 包含仓库根和对应扩展，`FORMO_CLI`、`FORMO_WALL_WASM` 指向构建物，`QT_QPA_PLATFORM=offscreen`、`RAYON_NUM_THREADS=1`、`FORMO_AUDIT_RUNS=9`。保持单一测试客户端。用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only heights optimization` 复核。
 
 先创建带材质和图层的构件。第二个事务逐件执行 `set_height`、`measure` 和 `inspect`，把原高 2 m 改到 250 mm。计时为收到完整响应的单次调用。另核验预览、校验、体积、闭合性、对象身份、版本冲突、撤销与重做。两种 MCP 都另跑等价的 `formo.example.set_heights`。失败样本在 32 件编辑之后追加一次零高度修改，核验所有原有构件和版本。主场景是工作台直连的 8 根独立 768 段圆柱。
+
+## 捕捉原始边和顶点
+
+用本版的 `python -B benchmarks/reuse/snap.py` 依次测 `424237b3`（direct）、`92639a3a`（tree）、`3882fb78`（region），标准输出分别保存在 `snap-1/<版本>.jsonl`。固定 Windows 主机、每版对应的工作台、release CLI 与扩展。设置 `FORMO_CLI`、`FORMO_WALL_WASM` 和 `FORMO_INSPECTOR_WASM`，将扩展目录与项目根加入 `PYTHONPATH`。设置 `FORMO_AUDIT_RUNS=9`、`RAYON_NUM_THREADS=1`、`QT_QPA_PLATFORM=offscreen`。用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only snaps optimization` 核对。
+
+先创建带孔楼板、交叉轴线、768 段圆柱、512 条独立线段和 64 个共享摆放。每组先预热一次，再测从发起单次查询到完整响应解码。除单点外，两个 MCP 入口都另测 WASM 命令。主场景为工作台直连的 256 个探针查询圆柱表面真实分段。每次核对参数、指向的原始边、坐标距离和未命中。仅按创建次序规范化对象 ID，比较全部结果摘要。跨越孔洞、独立交叉、精度、撤销重做、紧贴容差及索引顺序另见[正确性测试](../../tests/test_formo_model_snap.py)。
