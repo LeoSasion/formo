@@ -109,7 +109,9 @@ def test_cli_mcp_live_reopen_keep_unrelated_components_and_attribution(document,
         after.close()
 
 
-def test_desktop_public_plugin_uses_the_displayed_session(request_workbench):
+@pytest.mark.parametrize("scope", ["group", "instance", "definition"])
+def test_desktop_public_plugin_uses_the_displayed_session(request_workbench, scope):
+    from tests.test_formo_model_component_height import family
     binary = os.environ.get("FORMO_WORKBENCH_TESTS")
     if not binary:
         pytest.skip("Build the Rust desktop library tests")
@@ -117,17 +119,25 @@ def test_desktop_public_plugin_uses_the_displayed_session(request_workbench):
     headers = {"X-Formo-Client": "desktop"}
     state = web("/api/session?sync=1", {"kind": "new"}, **headers)
     route = "/api/session/" + state["session"] + "/model"
-    created = web(route, recipe("apply", [FACE], state["revision"]), **headers)
-    env = {**os.environ, "FORMO_WASM_PLUGINS": guest(), "FORMO_WASM_ALLOW_MODELING": "1",
+    steps = [FACE] if scope == "group" else family([dict(FACE, **{"as": "panel"})])
+    created = web(route, recipe("apply", steps, state["revision"]), **headers)
+    env = {**os.environ, "FORMO_TEST_ALIGN_SCOPE": scope, "FORMO_WASM_PLUGINS": guest(), "FORMO_WASM_ALLOW_MODELING": "1",
            "FORMO_TEST_SESSION": state["session"], "FORMO_TEST_LOOPBACK_PORT": str(urlsplit(web.base).port),
            "FORMO_TEST_REVISION": created["revision"]}
     test = "app::python_console::plugins::live_tests::live_desktop_align"
     p = subprocess.run([binary, "--ignored", "--exact", test], env=env, capture_output=True, timeout=55)
     assert p.returncode == 0 and b"1 passed" in p.stdout, "Desktop repair round trip failed"
-    uid, = created["events"][0]["changes"]["created"]
-    report = web(route, recipe("query", [meshes({"id": uid})]), **headers)
-    mesh, = report["results"][0]["definitions"]
-    assert mesh["faces"] == [[[0, 1, 2]], [[0, 2, 3]]]
+    ids = created["events"][0]["changes"]["created"]
+    report = web(route, recipe("query", [meshes(*({"id": uid} for uid in ids))]), **headers)
+    data = report["results"][0]
+    assert len(data["definitions"]) == (2 if scope == "instance" else 1)
+    for i, item in enumerate(data["instances"]):
+        mesh = data["definitions"][item["definition"]]
+        assert item["object"]["id"] == ids[i]
+        if scope == "instance" and i != 1:
+            assert mesh["faces"] == WRONG["faces"]
+        else:
+            assert mesh["faces"] == [[[0, 1, 2]], [[0, 2, 3]]]
 
 
 def test_dense_authored_sheet_uses_bounded_loop_work():

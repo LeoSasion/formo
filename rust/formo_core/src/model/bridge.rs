@@ -1150,14 +1150,26 @@ impl<'py> Host for Live<'py> {
         }
     }
 
-    fn editable_mesh(&self, id: &str) -> Result<Option<super::Mesh>> {
-        let editable = self
+    fn editable_mesh(
+        &self,
+        id: &str,
+        scope: Option<formo_api::ComponentScope>,
+        staged: Option<&super::Mesh>,
+    ) -> Result<Option<super::Mesh>> {
+        let sharing = scope.map(|s| matches!(s, formo_api::ComponentScope::Definition { .. }));
+        let result = self
             .scene
-            .call_method1("editable_mesh", (id,))
-            .and_then(|v| v.extract::<bool>())
+            .call_method1("editable_mesh", (id, sharing))
             .map_err(|_| invalid_scene())?;
+        if result.is_instance_of::<pyo3::types::PyString>() {
+            return super::fail("definition_conflict", "The definition has other uses.");
+        }
+        let editable = result.extract::<bool>().map_err(|_| invalid_scene())?;
         if !editable {
             return Ok(None);
+        }
+        if let Some(mesh) = staged {
+            return Ok(Some(mesh.clone()));
         }
         self.topology(id)?.editable().map(Some)
     }

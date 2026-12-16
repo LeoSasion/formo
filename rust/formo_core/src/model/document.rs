@@ -492,11 +492,19 @@ impl Host for Document {
         super::topology::Snapshot::new(self.local_mesh(id)?)
     }
 
-    fn editable_mesh(&self, id: &str) -> Result<Option<super::Mesh>> {
-        if self.is_container(id) || self.shared.contains_key(id) {
+    fn editable_mesh(
+        &self,
+        id: &str,
+        scope: Option<formo_api::ComponentScope>,
+        staged: Option<&super::Mesh>,
+    ) -> Result<Option<super::Mesh>> {
+        if self.is_container(id) {
             return Ok(None);
         }
-        Ok(Some(self.local_mesh(id)?.clone()))
+        if self.shared.contains_key(id) && scope != Some(formo_api::ComponentScope::Instance) {
+            return fail("definition_conflict", "The definition has nested uses.");
+        }
+        Ok(Some(staged.unwrap_or(self.local_mesh(id)?).clone()))
     }
 
     fn surface(&self, id: &str) -> Result<super::analysis::Surface> {

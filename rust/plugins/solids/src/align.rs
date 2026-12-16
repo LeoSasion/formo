@@ -3,8 +3,8 @@
 //! need not bound a volume. Do not guess an outside for it.
 use super::{malformed, walks, ENTRIES};
 use formo_plugin_api::{
-    Action, Capability, Context, Entry, Extension, ExtensionResult, Failure, MeshHandle,
-    MeshTopology, Next, Outcome, PreviewTargets, Snapshot, Step, Target, TopologyEdit,
+    Action, Capability, ComponentScope, Context, Entry, Extension, ExtensionResult, Failure,
+    MeshHandle, MeshTopology, Next, Outcome, PreviewTargets, Snapshot, Step, Target, TopologyEdit,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -16,12 +16,15 @@ pub struct Seed {
     handle: MeshHandle,
     /// Keep this face fixed, even if it points inward.
     face: usize,
+    /// Required to write a component. Omit for independent groups.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scope: Option<ComponentScope>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Selection {
-    /// One reference per distinct independent group.
+    /// One reference per distinct occurrence.
     #[schemars(length(min = 1, max = 64))]
     seeds: Vec<Seed>,
 }
@@ -124,10 +127,7 @@ impl Extension for Align {
         let mut targets = Vec::with_capacity(args.seeds.len());
         for seed in &args.seeds {
             let [id] = seed.handle.path.as_slice() else {
-                return Err(Failure::new(
-                    "read_only",
-                    "Select an independent top-level group.",
-                ));
+                return Err(Failure::new("read_only", "Select a top-level occurrence."));
             };
             targets.push(Target::Id { id: id.clone() });
         }
@@ -168,6 +168,7 @@ impl Extension for Align {
             if ctx.action != Action::Query && !reverse.is_empty() {
                 steps.push(Step::EditTopology {
                     target: Target::Id { id: id.clone() },
+                    scope: seed.scope,
                     expected: Some(item.handle),
                     edit: TopologyEdit::ReverseFaces {
                         faces: reverse.clone(),

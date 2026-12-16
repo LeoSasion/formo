@@ -82,7 +82,17 @@ fn transition(item: &TopologyChange) -> String {
         indices(&mut buf, &[slot(r.source.kind), r.source.index]);
         indices(&mut buf, &r.targets);
     }
+    if let Some(proof) = &item.fork {
+        buf.extend(b"formo.fork.1");
+        buf.extend(proof.as_bytes());
+    }
     digest(&buf)
+}
+
+// Changing a family's first placement can re-key its remaining members.
+// Only an explicit, recorded detachment proves an owner transition.
+fn fork_proof(from: &MeshHandle, to: &MeshHandle) -> String {
+    digest(format!("formo.detach.1/{}/{}/{}", from.owner, to.owner, to.path[0]).as_bytes())
 }
 
 pub(in crate::model) fn handle(
@@ -124,7 +134,8 @@ fn valid(item: &TopologyChange) -> bool {
         .chain(&item.output)
         .any(|&n| n > MAX_ITEMS)
         || [&item.before, &item.graph, &item.after]
-            .iter()
+            .into_iter()
+            .chain(item.fork.as_ref())
             .any(|s| s.len() != 32 || !s.bytes().all(|v| v.is_ascii_hexdigit()))
     {
         return false;
@@ -227,6 +238,7 @@ pub(in crate::model) fn restore(mut mesh: Mesh, history: Vec<TopologyChange>) ->
 pub(in crate::model) fn apply(
     mesh: &mut Mesh,
     scope: (&str, &Object),
+    detached_from: Option<&Object>,
     expected: Option<MeshHandle>,
     edit: TopologyEdit,
     scale: f64,
@@ -238,7 +250,12 @@ pub(in crate::model) fn apply(
     let mut snapshot = Snapshot::new(mesh)?;
     charge(&snapshot.graph, budget)?;
     let mut current = handle(scope.0, scope.1, None, snapshot.stamp());
-    if expected.as_ref().is_some_and(|h| h != &current) {
+    let previous =
+        detached_from.map(|original| handle(scope.0, original, None, current.stamp.clone()));
+    if expected
+        .as_ref()
+        .is_some_and(|h| h != previous.as_ref().unwrap_or(&current))
+    {
         return fail(
             "conflict",
             "Read the current topology and check the element again.",
@@ -267,6 +284,9 @@ pub(in crate::model) fn apply(
     *budget -= relations.len();
     let graph = local(&updated)?;
     let mut change = TopologyChange {
+        fork: previous
+            .filter(|old| old.owner != current.owner)
+            .map(|old| fork_proof(&old, &current)),
         before: current.stamp,
         after: String::new(),
         graph: fingerprint(&graph),
@@ -301,12 +321,26 @@ pub(in crate::model) fn resolve(
 ) -> Result<Vec<ElementMatch>> {
     use std::collections::HashMap;
     let trail = &snapshot.history;
-    let first = if from.path != current.path || from.owner != current.owner {
+    let first = if from.path != current.path {
         None
     } else if from.stamp == current.stamp {
-        Some(trail.len())
+        (from.owner == current.owner).then_some(trail.len())
     } else {
-        trail.iter().position(|c| c.before == from.stamp)
+        trail
+            .iter()
+            .position(|c| c.before == from.stamp)
+            .filter(|&start| {
+                if from.owner == current.owner {
+                    return true;
+                }
+                if current.path.len() != 1 {
+                    return false;
+                }
+                let proof = fork_proof(from, current);
+                trail[start..]
+                    .iter()
+                    .any(|c| c.fork.as_ref() == Some(&proof))
+            })
     };
     let Some(start) = first else {
         return Ok(elements

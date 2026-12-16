@@ -552,6 +552,12 @@ impl<'a, H: Host> Batch<'a, H> {
     /// through their definition and can detach in constant document time.
     fn make_unique(&mut self, target: Target) -> Result<Outcome> {
         let before = self.component(target)?;
+        Ok(Outcome::Object {
+            object: self.detach(before)?,
+        })
+    }
+
+    fn detach(&mut self, before: Object) -> Result<Object> {
         if !before.editable {
             return fail("locked", "The component or its layer is protected.");
         }
@@ -660,9 +666,7 @@ impl<'a, H: Host> Batch<'a, H> {
         }
         let mut after = before.clone();
         after.prototype_id = Some(id.clone());
-        Ok(Outcome::Object {
-            object: self.update(before, after, false).clone(),
-        })
+        Ok(self.update(before, after, false).clone())
     }
 
     fn placement_source(&self, target: Target) -> Result<Object> {
@@ -1108,7 +1112,7 @@ impl<'a, H: Host> Batch<'a, H> {
         if object.prototype_id.is_some() {
             return fail(
                 "shared_geometry",
-                "Finish geometry edits before make_component.",
+                "Use an explicit component edit scope or edit before make_component.",
             );
         }
         if object.child_count > 0 {
@@ -1138,7 +1142,7 @@ impl<'a, H: Host> Batch<'a, H> {
             if !self.patch.geometry.contains_key(id) {
                 let before = match edit {
                     GeometryEdit::Topology(..) => {
-                        self.host.editable_mesh(id)?.ok_or_else(|| {
+                        self.host.editable_mesh(id, None, None)?.ok_or_else(|| {
                             Failure::new(
                                 "protected_mesh",
                                 "Select a group without unsupported data or anchors.",
@@ -1199,6 +1203,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 topology = Some(super::topology::apply(
                     mesh,
                     (&self.host.context().namespace, &object),
+                    None,
                     expected,
                     edit,
                     self.scale,
@@ -1504,9 +1509,13 @@ impl<'a, H: Host> Batch<'a, H> {
             } => self.resolve_elements(target, from, elements),
             Step::EditTopology {
                 target,
+                scope,
                 expected,
                 edit,
-            } => self.edit_geometry(target, GeometryEdit::Topology(expected, edit)),
+            } => match scope {
+                Some(scope) => self.edit_component_topology(target, scope, expected, edit),
+                None => self.edit_geometry(target, GeometryEdit::Topology(expected, edit)),
+            },
             Step::ListChildren {
                 target,
                 path,

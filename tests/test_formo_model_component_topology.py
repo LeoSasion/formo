@@ -1,0 +1,232 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Explicit component edit scope, private forks and occurrence-bound provenance."""
+import pytest
+
+from formats import igz
+from scripts.formo_workbench import Document
+from tests.test_formo_model_api import apply, binaries, document, execute_cli, recipe  # noqa: F401
+from tests.test_formo_model_component_height import family, members
+from tests.test_formo_model_edit_topology import (
+    COMBINE, DIAGONAL, WALL, edit, graph, matches, resolve, results, split,
+)
+from tests.test_formo_model_linework import as_json
+from tests.test_formo_model_mixed_definitions import check, make_file, native, refused
+from tests.test_formo_model_object_state import edit as object_edit
+from tests.test_formo_model_topology import meshes
+from tests.test_formo_native_save import connect
+from tests.test_formo_rust_align import ALIGN, FACE, align
+from tests.test_formo_rust_sdk import bound_flags
+from tests.test_formo_workbench import request_workbench  # noqa: F401
+
+PRIVATE = {"kind": "instance"}
+
+
+def definition(n):
+    return {"kind": "definition", "expected": n}
+
+
+def change(target, local, observed=None, scope=PRIVATE):
+    return dict(edit(target, local, observed), scope=scope)
+
+
+def setup(doc):
+    ids = members(doc, [WALL])
+    refs = [{"id": uid} for uid in ids]
+    initial, = results(doc, [meshes(*refs)], "query")
+    assert len(initial["definitions"]) == 1
+    return refs, initial, [i["handle"] for i in initial["instances"]]
+
+
+@pytest.mark.parametrize("selected", [0, 1, 2])
+@pytest.mark.parametrize("whole", [True, False])
+def test_each_placement_can_choose_definition_or_private_copy(document, tmp_path, selected, whole):
+    doc = document
+    refs, initial, handles = setup(doc)
+    groups = list(doc.scene.groups)
+    root = groups[0].mesh
+    fields = [(g.uid, g.material, g.xform, g.layer, g.name) for g in groups]
+    doc.scene.select([groups[selected]])
+    source, edited = tmp_path / "family.fm", tmp_path / "edited.fm"
+    igz.save_scene(doc.scene, source)
+    target, handle = refs[selected], handles[selected]
+    op = change(target, DIAGONAL, handle, definition(3) if whole else PRIVATE)
+    checks = [meshes(*refs), *(resolve(t, h, ("face", 0)) for t, h in zip(refs, handles))]
+    steps = [op, *checks]
+    before = doc.history.state, doc.revision
+    dry = results(doc, steps, "preview")
+    assert results(doc, steps, "validate") == []
+    assert apply(doc, steps, access=False)["error"]["code"] == "permission"
+    assert (doc.history.state, doc.revision) == before and all(g.mesh is root for g in groups)
+    result = apply(doc, steps)
+    assert result["ok"], result.get("error")
+    assert len(result["events"]) == 1 and len(doc.history.undo_stack) == 2
+    actual = as_json(result["results"])
+    assert actual == dry
+    changed, state, *remaps = actual
+    assert len(state["definitions"]) == (1 if whole else 2)
+    assert changed["handle"] == state["instances"][selected]["handle"]
+    assert ("fork" in changed["change"]) == (not whole and selected != 0)
+    expected_updates = set(g.uid for g in groups) if whole or selected == 0 else {groups[selected].uid}
+    assert set(result["events"][0]["changes"]["updated"]) == expected_updates
+    assert doc.scene.selection == {groups[selected]}
+    assert all(g.is_component() for g in groups)
+    for i, (g, (uid, paint, pose, layer, name)) in enumerate(zip(groups, fields, strict=True)):
+        assert g.uid == uid and g.layer == layer and g.name == name and g.material is paint and g.xform is pose
+        if whole or selected == i:
+            assert g.mesh is groups[selected].mesh and g.mesh is not root
+            assert matches(remaps[i]) == [("ambiguous", [0, 1])]
+            assert as_json(g.ext["formo.topology.v1"]) == [changed["change"]]
+        else:
+            assert g.mesh is root and not g.ext
+            # When the first owner is detached its peers change definition
+            # key. Never assume a new key is the same solely by coordinates.
+            assert matches(remaps[i]) == ([("stale", [])] if selected == 0 else [("unique", [0])])
+    if whole:
+        assert len({id(g.ext["formo.topology.v1"]) for g in groups}) == 3
+    assert results(doc, checks, "query") == actual[1:]
+    assert apply(doc, [op])["error"]["code"] == "conflict"
+    assert native(source, edited, steps)["results"] == actual
+    check(doc, edited, "edited")
+    reopened = Document(edited)
+    try:
+        assert results(reopened, checks, "query") == actual[1:]
+        combined = change(target, COMBINE, changed["handle"], definition(3) if whole else PRIVATE)
+        again = results(reopened, [combined, *checks])
+        assert matches(again[2+selected]) == [("unique", [0])]
+        second = tmp_path / "merged.fm"
+        assert native(edited, second, [combined, *checks])["results"] == again
+        check(reopened, second, "merged")
+    finally:
+        reopened.close()
+    new = groups[selected].mesh
+    assert doc.history.undo() and all(g.mesh is root and not g.ext for g in groups)
+    assert results(doc, checks[:1], "query") == [initial]
+    assert doc.history.redo() and groups[selected].mesh is new
+    assert results(doc, checks, "query") == actual[1:]
+
+
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize("single", [False, True])
+def test_private_edit_preserves_nested_and_retained_definitions(document, tmp_path, first, single):
+    source = tmp_path / "nested.fm"
+    tower, a, b, child, (top, other, _) = make_file(document, source, "box", first, single=single)
+    chosen = top if single or first else other
+    nested = {"root_id": tower.uid, "path": [child.uid]}
+    before, = results(document, [meshes(chosen, nested)], "query")
+    assert len(before["definitions"]) == 1
+    observed = before["instances"][0]["handle"]
+    old_child = before["instances"][1]["handle"]
+    original = child.mesh
+    denied = change(chosen, split(0), observed, definition(1 if single else 2))
+    for failed in (apply(document, [denied]), refused(source, [denied])):
+        assert failed["error"]["code"] == "definition_conflict"
+    assert apply(document, [change(nested, split(0), old_child)])["error"]["code"] == "read_only"
+    steps = [change(chosen, split(0), observed), meshes(chosen, nested),
+             resolve(nested, old_child, ("edge", 0)), resolve(chosen, observed, ("edge", 0))]
+    got = results(document, steps)
+    assert len(got[1]["definitions"]) == 2
+    assert got[1]["definitions"][1] == before["definitions"][0]
+    assert matches(got[2]) == [("unique", [0])] and matches(got[3]) == [("ambiguous", [0, 12])]
+    assert child.mesh is original and child.locked
+    assert (b if chosen == top else a).mesh is original
+    dest = tmp_path / "separated.fm"
+    assert native(source, dest, steps)["results"] == got
+    check(document, dest, "separated")
+    assert document.history.undo() and a.mesh is b.mesh is child.mesh is original
+    assert document.history.redo() and results(document, steps[1:], "query") == got[1:]
+
+
+def test_rejections_roll_back_rekeyed_owners_and_never_change_selection(document, tmp_path):
+    refs, initial, (a, b, c) = setup(document)
+    source = tmp_path / "guards.fm"
+    igz.save_scene(document.scene, source)
+    one, two, three = refs
+    groups = list(document.scene.groups)
+    document.scene.select(groups)
+    original = groups[0].mesh
+    state = document.history.state, document.revision
+    prefix = [{"op": "rename", "target": two, "name": "pending"}]
+    for ops, code in [
+        ([edit(two, DIAGONAL, b)], "shared_geometry"),
+        ([change(two, DIAGONAL)], "conflict"),
+        ([change(two, DIAGONAL, a)], "conflict"),
+        ([change(two, DIAGONAL, dict(b, owner="other"))], "conflict"),
+        ([change(three, DIAGONAL, c, definition(2))], "count_mismatch"),
+        ([change(three, DIAGONAL, c, definition(0))], "limit"),
+        ([object_edit([one], "locked"), change(two, DIAGONAL, b, definition(3))], "locked"),
+        ([change(one, DIAGONAL, a), change(three, DIAGONAL, c)], "conflict"),
+        ([change(two, DIAGONAL, b), change(one, DIAGONAL, a, definition(3))], "count_mismatch"),
+        ([change(two, DIAGONAL, b), change(one, split(9), a)], "edge"),
+    ]:
+        steps = prefix + ops
+        for failed in (apply(document, steps), refused(source, steps)):
+            assert not failed["ok"] and not failed["events"] and not failed["results"]
+            assert failed["error"]["code"] == code, failed
+        assert (document.history.state, document.revision) == state
+        assert all(g.mesh is original and not g.ext for g in groups)
+        assert document.scene.selection == set(groups)
+        assert results(document, [meshes(*refs)], "query") == [initial]
+
+
+@pytest.mark.parametrize("private_first", [True, False])
+def test_changes_before_and_after_splits_in_one_transaction(document, tmp_path, private_first):
+    refs = [{"ref": name} for name in ("wall", "peer", "end")]
+    _, peer, last = refs
+    steps = family([WALL], decorate=False)
+    if private_first:
+        steps += [change(peer, DIAGONAL), change(last, split(1), None, definition(2))]
+    else:
+        steps += [change(peer, DIAGONAL, None, definition(3)), change(peer, COMBINE)]
+    steps += [{"op": "instance", "target": peer, "origin": [0, 0, 3000], "as": "copy"},
+              meshes(*refs, {"ref": "copy"})]
+    got = results(document, steps)
+    a, b, c, d = document.scene.groups
+    assert a.mesh is c.mesh and b.mesh is d.mesh and a.mesh is not b.mesh
+    assert b.ext == d.ext and b.ext is not d.ext and a.ext == c.ext and a.ext is not c.ext
+    assert len(got[-1]["definitions"]) == 2
+    assert [x["definition"] for x in got[-1]["instances"]] == [0, 1, 0, 1]
+    assert len(b.ext["formo.topology.v1"]) == (1 if private_first else 2)
+    path = tmp_path / "batch.fm"
+    igz.save_scene(document.scene, path)
+    cli, _ = binaries()
+    query = [meshes(*({"id": g.uid} for g in document.scene.groups))]
+    assert execute_cli([cli, "run", "--open", path], recipe("query", query))["results"] == got[-1:]
+    assert document.history.undo() and not document.scene.groups
+    assert document.history.redo() and results(document, query, "query") == got[-1:]
+
+
+@pytest.mark.parametrize("bound", [False, True])
+@pytest.mark.parametrize("whole", [False, True])
+def test_plugin_repairs_only_the_selected_scope_and_replays_history(request, bound, whole):
+    flags, env = bound_flags(request, bound)
+    with connect(*flags, env=env) as call:
+        base = call(body=recipe("query"))["revision"]
+        init = family([dict(FACE, **{"as": "part"})])
+        created = call(body=recipe("apply", init, base))
+        assert created["ok"], created
+        base = created["revision"]
+        ids = created["events"][0]["changes"]["created"]
+        refs = [{"id": uid} for uid in ids]
+        query = recipe("query", [meshes(*refs)])
+        before = call(body=query)["results"]
+        handle = before[0]["instances"][1]["handle"]
+        args = align([handle], "apply", base)
+        assert call(ALIGN, args)["error"]["code"] == "shared_geometry"
+        seed = args["arguments"]["seeds"][0]
+        seed["scope"] = definition(2)
+        assert call(ALIGN, args)["error"]["code"] == "count_mismatch"
+        seed["scope"] = definition(3) if whole else PRIVATE
+        preview = call(ALIGN, dict(args, action="preview"))
+        assert preview["ok"] and preview["plugin"]["data"]["patches"][0]["reverse"] == [1]
+        assert call(body=query)["results"] == before
+        result = call(ALIGN, args)
+        assert result["ok"] and result["results"] == preview["results"]
+        assert result["events"][0]["changes"]["updated"] == (ids if whole else ids[1:2])
+        after = call(body=query)["results"]
+        assert len(after[0]["definitions"]) == (1 if whole else 2)
+        assert call(ALIGN, args)["error"]["code"] == "conflict"
+        assert call(ALIGN, dict(args, base=result["revision"]))["error"]["code"] == "conflict"
+        undo = call(body=recipe("undo", base=result["revision"]))
+        assert undo["ok"] and call(body=query)["results"] == before
+        assert call(body=recipe("redo", base=undo["revision"]))["ok"]
+        assert call(body=query)["results"] == after

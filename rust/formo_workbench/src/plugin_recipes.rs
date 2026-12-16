@@ -403,12 +403,30 @@ pub(super) mod live_tests {
         let (revision, call) = desktop_session();
         let steps = json!({"version":1,"action":"query","steps":[{"op":"list"}]});
         let list = call(steps, &revision);
-        let id = list["results"][0]["items"][0]["id"].as_str().unwrap();
-        let read = json!({"version":1,"action":"query","steps":[{"op":"read_meshes","targets":[{"id":id}]}]});
+        let items = list["results"][0]["items"].as_array().unwrap();
+        let ids: Vec<_> = items.iter().map(|o| &o["id"]).collect();
+        let targets: Vec<_> = ids.iter().map(|id| json!({"id":id})).collect();
+        let read =
+            json!({"version":1,"action":"query","steps":[{"op":"read_meshes","targets":targets}]});
         let before = call(read.clone(), &revision);
-        let handle = &before["results"][0]["instances"][0]["handle"];
+        let mode = std::env::var("FORMO_TEST_ALIGN_SCOPE").unwrap();
+        let index = usize::from(mode != "group");
+        let handle = &before["results"][0]["instances"][index]["handle"];
+        let mut seed = json!({"handle":handle,"face":0});
+        let updates = match mode.as_str() {
+            "group" => json!([ids[0]]),
+            "instance" => {
+                seed["scope"] = json!({"kind":"instance"});
+                json!([ids[index]])
+            }
+            "definition" => {
+                seed["scope"] = json!({"kind":"definition", "expected":ids.len()});
+                json!(ids)
+            }
+            _ => panic!("Unexpected test scope"),
+        };
         let mut args = json!({"plugin":"formo.solid.align","action":"preview",
-            "arguments":{"seeds":[{"handle":handle,"face":0}]}});
+            "arguments":{"seeds":[seed]}});
         let preview = call(args.clone(), &revision);
         assert_eq!(
             preview["plugin"]["data"]["patches"][0]["reverse"],
@@ -418,7 +436,7 @@ pub(super) mod live_tests {
         args["action"] = json!("apply");
         let done = call(args, &revision);
         assert_eq!(done["results"], preview["results"]);
-        assert_eq!(done["events"][0]["changes"]["updated"], json!([id]));
+        assert_eq!(done["events"][0]["changes"]["updated"], updates);
         let undo = call(
             json!({"version":1,"action":"undo"}),
             done["revision"].as_str().unwrap(),

@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Resize a shared prism once, after resolving and checking the entire family.
+//! Plan a component edit once, after resolving and checking the requested family.
 //! The map is keyed by the current owner. A later split keeps that version.
 use super::super::geometry::placed;
-use super::{fail, Batch, Failure, Host, ObjectFilter, Outcome, Result, Target, GEOMETRY_LIMIT};
-use formo_api::EditTargets;
+use super::{
+    fail, Batch, Failure, Host, Mesh, Object, ObjectFilter, Outcome, Result, Target, GEOMETRY_LIMIT,
+};
+use formo_api::{ComponentScope, EditTargets, MeshHandle, TopologyEdit};
 
 impl<H: Host> Batch<'_, H> {
-    pub(super) fn set_component_height(
-        &mut self,
-        target: Target,
-        expected: usize,
-        height: f64,
-    ) -> Result<Outcome> {
+    fn writable_family(&mut self, target: Target, expected: usize) -> Result<Vec<Object>> {
         if expected == 0 || expected > self.edit_budget {
             return fail("limit", "Edit 1 to 8192 placements per recipe.");
         }
@@ -39,6 +36,17 @@ impl<H: Host> Batch<'_, H> {
         }
 
         self.check_embedded_source(&owner)?;
+        Ok(members)
+    }
+
+    pub(super) fn set_component_height(
+        &mut self,
+        target: Target,
+        expected: usize,
+        height: f64,
+    ) -> Result<Outcome> {
+        let members = self.writable_family(target, expected)?;
+        let owner = members[0].id.clone();
         // The source is still the original in the host, even after a staged
         // fork changes the first ID. A private version takes precedence.
         let source = self.patch.forks.sources.get(&owner).unwrap_or(&owner);
@@ -61,8 +69,97 @@ impl<H: Host> Batch<'_, H> {
             mesh
         };
         mesh.set_height(height)?;
-        let local = mesh.local();
         let last_id = members[expected - 1].id.clone();
+        self.replace_definition(members, mesh)?;
+        Ok(Outcome::Edited {
+            count: expected,
+            first_id: owner,
+            last_id,
+        })
+    }
+
+    pub(super) fn edit_component_topology(
+        &mut self,
+        target: Target,
+        scope: ComponentScope,
+        expected: Option<MeshHandle>,
+        edit: TopologyEdit,
+    ) -> Result<Outcome> {
+        let original = Self::ensure_writable(self.component(target.clone())?)?;
+        if original.child_count != 0 {
+            return fail("placement", "Choose a leaf placement without children.");
+        }
+        let (members, object, detached) = match scope {
+            ComponentScope::Instance => {
+                self.edit_budget = self.edit_budget.checked_sub(1).ok_or_else(|| {
+                    Failure::new("limit", "Edit up to 8192 placements per recipe.")
+                })?;
+                let object = self.detach(original.clone())?;
+                (vec![object.clone()], object, Some(original))
+            }
+            ComponentScope::Definition { expected: count } => {
+                let members = self.writable_family(target, count)?;
+                (members, original, None)
+            }
+        };
+        let owner = &members[0].id;
+        let source = self.patch.forks.sources.get(owner).unwrap_or(owner);
+        // A fresh placement can still reference an existing document mesh.
+        // Only definitions built entirely in this recipe can omit the guard.
+        if expected.is_none() && self.creation(source).is_none() {
+            return fail(
+                "conflict",
+                "Pass the observed handle for an existing definition.",
+            );
+        }
+        let staged = self
+            .patch
+            .definitions
+            .get(owner)
+            .or_else(|| self.staged_mesh(source));
+        let mut mesh = if self.creation(source).is_some() {
+            staged
+                .cloned()
+                .ok_or_else(|| Failure::new("document", "Missing component source."))?
+        } else {
+            // Even an earlier height edit cannot bypass the source's metadata,
+            // anchor and sharing checks.
+            self.host
+                .editable_mesh(source, Some(scope), staged)?
+                .ok_or_else(|| {
+                    Failure::new(
+                        "protected_mesh",
+                        "Select a component without unsupported data or anchors.",
+                    )
+                })?
+        };
+        if staged.is_none() {
+            let n = mesh.local().vertices;
+            if n > self.segments_left as usize {
+                return fail("limit", GEOMETRY_LIMIT);
+            }
+            self.segments_left -= n as u32;
+        }
+        let (handle, change) = super::super::topology::apply(
+            &mut mesh,
+            (&self.host.context().namespace, &object),
+            detached.as_ref(),
+            expected,
+            edit,
+            self.scale,
+            &mut self.topology_left,
+        )?;
+        self.replace_definition(members, mesh)?;
+        Ok(Outcome::TopologyChanged {
+            object,
+            handle,
+            change: Box::new(change),
+        })
+    }
+
+    fn replace_definition(&mut self, members: Vec<Object>, mesh: Mesh) -> Result<()> {
+        let owner = members[0].id.clone();
+        let local = mesh.local();
         for (i, item) in members.into_iter().enumerate() {
             let position = item.translation.ok_or_else(|| {
                 Failure::new("placement", "The component needs a supported placement.")
@@ -78,11 +175,7 @@ impl<H: Host> Batch<'_, H> {
             }
         }
         self.analysis.invalidate(&owner);
-        self.patch.definitions.insert(owner.clone(), mesh);
-        Ok(Outcome::Edited {
-            count: expected,
-            first_id: owner,
-            last_id,
-        })
+        self.patch.definitions.insert(owner, mesh);
+        Ok(())
     }
 }

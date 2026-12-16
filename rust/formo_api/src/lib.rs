@@ -598,10 +598,12 @@ pub enum Step {
     ReadMeshes {
         targets: PreviewTargets,
     },
-    /// Edit a single independent leaf. Existing groups require the observed
-    /// mesh handle as well as the request base. A new group may use its alias.
+    /// Edit a leaf. Components require an explicit scope. Existing groups
+    /// require the observed handle and base. A new group may use its alias.
     EditTopology {
         target: Target,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<ComponentScope>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected: Option<MeshHandle>,
         edit: TopologyEdit,

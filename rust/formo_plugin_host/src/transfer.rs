@@ -219,7 +219,7 @@ fn transfer_alignment() {
                         assert!(
                             matches!(recipe.steps.as_slice(),[formo_api::Step::EditTopology{
                             target:formo_api::Target::Id{id},
-                            expected:Some(handle),edit:formo_api::TopologyEdit::ReverseFaces{faces}}
+                            expected:Some(handle),scope:None,edit:formo_api::TopologyEdit::ReverseFaces{faces}}
                             ] if faces==&flip && handle==&instances[0].handle && id==&instances[0].object.id)
                         );
                     }

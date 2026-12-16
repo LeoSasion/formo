@@ -188,3 +188,98 @@ fn expired_journal_releases_reverse_ids_even_if_history_and_forward_reply_surviv
     let redo = send(&mut doc, "redo", json!([]));
     assert!(Arc::ptr_eq(&redo.events[0].changes, expected));
 }
+
+#[test]
+fn topology_fork_carries_only_the_selected_handle_across_history_and_reopen() {
+    let mut doc = Document::default();
+    let create = apply(
+        &mut doc,
+        json!([
+            {"op":"rectangle","as":"p","size":[2000,1000]},
+            {"op":"make_component","target":{"ref":"p"}},
+            {"op":"place_instances","target":{"ref":"p"},"origins":[[3000,0,0],[6000,0,0]]}
+        ]),
+    );
+    let refs: Vec<_> = create.events[0]
+        .changes
+        .created
+        .iter()
+        .map(|id| json!({"id":id}))
+        .collect();
+    let inspect = json!({"op":"read_meshes","targets":refs});
+    let prior = send(&mut doc, "query", json!([inspect]));
+    let before = json!(prior.results);
+    let original = doc.export_fm();
+    let handle = &before[0]["instances"][1]["handle"];
+    let op = json!({"op":"edit_topology","target":refs[1],"scope":{"kind":"instance"},
+       "expected":handle, "edit":{"kind":"split_face","face":0,"vertices":[0,2]}});
+    let follow = json!({"op":"resolve_elements","target":refs[1],"from":handle,
+       "elements":[{"kind":"face","index":0}]});
+    let mut peer = follow.clone();
+    peer["target"] = refs[2].clone();
+    let mut wrong = follow.clone();
+    wrong["from"]["owner"] = json!("00000000000000000000000000000000");
+    let query = json!([inspect, follow, peer, wrong]);
+    let result = apply(&mut doc, json!([op, inspect, follow, peer, wrong]));
+    let rows = json!(result.results);
+    assert!(rows[0]["change"]["fork"].is_string());
+    assert_eq!(rows[1]["definitions"].as_array().unwrap().len(), 2);
+    assert_eq!(rows[2]["matches"][0]["state"], "ambiguous");
+    assert_eq!(rows[3]["matches"][0]["state"], "stale");
+    assert_eq!(rows[4]["matches"][0]["state"], "stale");
+    let edited = doc.export_fm();
+    let mut opened = Document::from_fm(&edited).unwrap();
+    assert_eq!(opened.export_fm(), edited);
+    let expected = &result.results[1..];
+    assert_eq!(send(&mut opened, "query", query.clone()).results, expected);
+    let prior_revision = doc.status().revision;
+    let failed = send(
+        &mut doc,
+        "apply",
+        json!([{"op":"make_unique","target":refs[0]},op]),
+    );
+    assert_eq!(failed.error.unwrap().code, "conflict");
+    assert_eq!(doc.status().revision, prior_revision);
+    assert_eq!(doc.export_fm(), edited);
+    assert!(send(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), original);
+    assert!(send(&mut doc, "redo", json!([])).ok);
+    assert_eq!(doc.export_fm(), edited);
+    assert_eq!(send(&mut doc, "query", query).results, expected);
+    let mut damaged: Value = serde_json::from_slice(&edited).unwrap();
+    damaged["scene"]["groups"][1]["ext"]["formo.topology.v1"][0]["fork"] =
+        json!("11111111111111111111111111111111");
+    assert!(Document::from_fm(&serde_json::to_vec(&damaged).unwrap()).is_err());
+}
+
+#[test]
+fn private_and_shared_changes_in_a_single_creation_batch_survive_native_redo() {
+    for root in ["p", "q"] {
+        let mut doc = Document::default();
+        let start = doc.export_fm();
+        let created = apply(
+            &mut doc,
+            json!([
+              {"op":"rectangle","as":"p","size":[1000,1000]},
+              {"op":"make_component","target":{"ref":"p"}},
+              {"op":"place_instances","target":{"ref":"p"},"origins":[[2000,0,0],[4000,0,0]],"first_as":"q","last_as":"r"},
+              {"op":"edit_topology","target":{"ref":"q"},"scope":{"kind":"definition","expected":3},
+                 "edit":{"kind":"split_face","face":0,"vertices":[0,2]}},
+              {"op":"edit_topology","target":{"ref":root},"scope":{"kind":"instance"},
+                 "edit":{"kind":"merge_faces","edge":4}},
+              {"op":"instance","target":{"ref":root},"origin":[8000,0,0],"as":"copy"},
+              {"op":"read_meshes","targets":[{"ref":root},{"ref":"r"},{"ref":"copy"}]}
+            ]),
+        );
+        let rows = json!(created.results.last().unwrap());
+        assert_eq!(rows["definitions"][0]["faces"].as_array().unwrap().len(), 1);
+        assert_eq!(rows["definitions"][1]["faces"].as_array().unwrap().len(), 2);
+        assert_eq!(rows["instances"][2]["definition"], 0);
+        let saved = doc.export_fm();
+        assert_eq!(Document::from_fm(&saved).unwrap().export_fm(), saved);
+        assert!(send(&mut doc, "undo", json!([])).ok);
+        assert_eq!(doc.export_fm(), start);
+        assert!(send(&mut doc, "redo", json!([])).ok);
+        assert_eq!(doc.export_fm(), saved);
+    }
+}

@@ -333,7 +333,12 @@ trait Host {
     fn local_measurement(&self, id: &str) -> Result<Measurement>;
     fn edges(&self, id: &str, offset: usize, limit: usize) -> Result<edges::Page>;
     fn topology(&self, id: &str) -> Result<topology::Snapshot>;
-    fn editable_mesh(&self, id: &str) -> Result<Option<Mesh>>;
+    fn editable_mesh(
+        &self,
+        id: &str,
+        scope: Option<formo_api::ComponentScope>,
+        staged: Option<&Mesh>,
+    ) -> Result<Option<Mesh>>;
     fn surface(&self, id: &str) -> Result<analysis::Surface>;
     /// On success the host advances generation once. On failure it must
     /// leave the model, the generation and both history stacks untouched.

@@ -38,6 +38,20 @@ pub struct Relation {
     pub targets: Vec<usize>,
 }
 
+/// Editing a component requires an explicit choice. A nested occurrence
+/// cannot grant permission to edit its definition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ComponentScope {
+    /// Detach this top-level occurrence and edit only its private copy.
+    Instance,
+    /// Edit exactly this many writable top-level uses of one definition.
+    Definition {
+        #[schemars(range(min = 1, max = 8192))]
+        expected: usize,
+    },
+}
+
 /// Sparse correspondence between two versions of the same definition.
 /// Entries absent from relations retain their ordinal. Counts are V, E, F.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -50,6 +64,10 @@ pub struct TopologyChange {
     pub input: [usize; 3],
     pub output: [usize; 3],
     pub relations: Vec<Relation>,
+    /// Binding between the two observed owner IDs and the occurrence
+    /// detached in this edit. Absent when the owner ID did not change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]

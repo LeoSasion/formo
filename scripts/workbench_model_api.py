@@ -324,7 +324,7 @@ class ModelBatch(Command):
         replacements = {}
         for key, (source, data) in patch.get("definitions", {}).items():
             from core.mesh import Mesh
-            tag = data.pop("cylinder", None)
+            tag = _source_tag(data)
             mesh = _populate(Mesh(), data, view.rims.get(source), view.prism_plans.get(source))
             replacements[key] = mesh, tag
         if replacements:
@@ -333,7 +333,7 @@ class ModelBatch(Command):
                 if key in replacements:
                     group.mesh, tag = replacements[key]
                     if tag is not None:
-                        group.ext = {"formo.cylinder.v1": dict(tag)}
+                        group.ext = _copy_source(tag)
         if assemblies:
             # Rust resolved the source at the creation step. Adopt the same
             # final mesh as the top-level owner after staged edits and splits.
@@ -343,7 +343,7 @@ class ModelBatch(Command):
                 source = definitions.get(key) or view.index[key]
                 if key in replacements:
                     mesh, tag = replacements[key]
-                    return SimpleNamespace(mesh=mesh, ext={"formo.cylinder.v1": tag} if tag else None)
+                    return SimpleNamespace(mesh=mesh, ext=tag)
                 if key in private:
                     return SimpleNamespace(mesh=private[key], ext=sources_after.get(key, source.ext))
                 return source
@@ -398,7 +398,7 @@ class ModelBatch(Command):
             if owner in replacements:
                 mesh, tag = replacements[owner]
                 if tag is not None:
-                    ext = {"formo.cylinder.v1": dict(tag)}
+                    ext = _copy_source(tag)
             self.after[group] = (name, pose, paint(material) if repaint else group.material,
                                  layer, mesh, owner is not None or group.component, ext, hidden, locked)
         # Only pure placement commands can use the menu's partial mesh reply.
@@ -926,13 +926,22 @@ class _LiveScene:
              len(e.faces), bool(e.soft), bool(e.hidden), e.curve is not None)
             for e in mesh.edges[page]]
 
-    def editable_mesh(self, uid):
+    def editable_mesh(self, uid, shared=None):
         """Permit a replacement only when every per-element field can round-trip."""
         from core.mesh import DeferredMesh
 
         group = self.index[uid]
         if ((group.ext and not _explicit(group.ext)) or _placement(group) is None
-                or not self._independent(group)):
+                or group.owner is not None or group.context is not None):
+            return False
+        if shared is not None and group.is_component():
+            # A private copy can leave nested uses alone. Replacing a whole
+            # definition requires proof that the Rust selection saw all uses.
+            if not self._shareable(group):
+                return False
+            if shared and not self._complete_definition(group):
+                return "definition_conflict"
+        elif not self._independent(group):
             return False
         mesh = group.mesh
         for d in self.scene.dimensions:
