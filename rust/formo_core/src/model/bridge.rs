@@ -1107,6 +1107,42 @@ pub(crate) fn model_edit_groups(
     Ok(true)
 }
 
+/// Project the desktop selection to the same fields as a filtered flag edit.
+#[pyfunction]
+#[pyo3(signature = (scene, rows, hidden=None, locked=None))]
+pub(crate) fn model_group_state(
+    scene: Bound<'_, PyAny>,
+    rows: Vec<LayerRow>,
+    hidden: Option<bool>,
+    locked: Option<bool>,
+) -> PyResult<bool> {
+    use formo_api::{ObjectEdit, Step, MAX_OBJECT_EDITS};
+
+    if rows.len() > MAX_OBJECT_EDITS || rows.iter().any(|(id, _, _)| !super::batch::valid_id(id)) {
+        return Ok(false);
+    }
+    let edit = match (hidden, locked) {
+        (Some(hidden), None) => ObjectEdit::SetHidden { hidden },
+        (None, Some(locked)) => ObjectEdit::SetLocked { locked },
+        _ => {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "Choose one group flag.",
+            ))
+        }
+    };
+    let mut live = Live::new(scene)?;
+    let targets = live.select(
+        rows.into_iter()
+            .map(|(id, layer, state)| (id, String::new(), layer, None, state, None, None)),
+    );
+    menu(
+        live,
+        Action::Apply,
+        vec![Step::EditObjects { targets, edit }],
+    )?;
+    Ok(true)
+}
+
 type MenuPlacement = (String, Option<String>, Option<String>, Pose);
 
 /// Keep general workbench transforms (off-axis or scaled matrices, world-space

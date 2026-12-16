@@ -937,6 +937,20 @@ def edit_selected_groups(doc, groups, *, layer=None, names=None, material=None, 
                           material.name if material is not None else None)
 
 
+def edit_group_state(doc, groups, index, *, hidden=None, locked=None):
+    """Root groups only. Mixed mesh selections stay together in their command."""
+    if index is None or len(index) != len(doc.scene.groups):
+        return False
+    view = _LiveScene(doc, None, menu=True)
+    view._index = index
+    rows = []
+    for group in groups:
+        if not group.uid.isprintable():
+            return False
+        rows.append((group.uid, group.layer, view._placement_state(group)))
+    return view.menu_edit(_native.require().model_group_state, rows, hidden, locked)
+
+
 def _transform_selection(doc, groups, index, action, *args):
     """Use the exact workbench selection and its single-precision poses."""
     # A moved wall may have a separate cutting object. The general command

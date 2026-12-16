@@ -106,6 +106,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(model::bridge::model_request, m)?)?;
     m.add_function(wrap_pyfunction!(model::bridge::model_promote_group, m)?)?;
     m.add_function(wrap_pyfunction!(model::bridge::model_edit_groups, m)?)?;
+    m.add_function(wrap_pyfunction!(model::bridge::model_group_state, m)?)?;
     m.add_function(wrap_pyfunction!(model::bridge::model_move_groups, m)?)?;
     m.add_function(wrap_pyfunction!(model::bridge::model_rotate_groups, m)?)?;
     m.add_function(wrap_pyfunction!(model::bridge::model_layer, m)?)?;

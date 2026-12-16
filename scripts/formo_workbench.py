@@ -2615,17 +2615,19 @@ class Document(GroupEditMixin):
         scene.select([getattr(inner, "container", None) or inner.group])
 
     def _object_attributes(self, op, args):
-        if op == "object_show":
-            targets, _ = self._targets(args, allow_hidden=True)
-            self._execute(HideCommand(targets, False))
-        elif op == "object_hide":
-            targets, _ = self._targets(args)
-            self._execute(HideCommand(targets))
-        elif op in {"object_lock", "object_unlock"}:
-            targets, groups = self._targets(args, allow_locked=op == "object_unlock")
-            if len(groups) != len(targets):
+        if op in {"object_hide", "object_show", "object_lock", "object_unlock"}:
+            index = ({g.uid: g for g in self.scene.groups} if self.scene.edit_group is None else None)
+            targets, groups = self._targets(args, allow_hidden=op == "object_show",
+                                            allow_locked=op == "object_unlock", group_index=index)
+            visibility = op in {"object_hide", "object_show"}
+            if not visibility and len(groups) != len(targets):
                 raise ValueError("Choose groups to lock or unlock.")
-            self._execute(LockCommand(groups, op == "object_lock"))
+            if len(groups) == len(targets) and workbench_model_api.edit_group_state(
+                    self, groups, index, hidden=op == "object_hide" if visibility else None,
+                    locked=op == "object_lock" if not visibility else None):
+                return
+            self._execute(HideCommand(targets, op == "object_hide") if visibility else
+                          LockCommand(groups, op == "object_lock"))
         elif op == "object_rename":
             group = self._entity(args.get("id"))
             if not isinstance(group, Group):

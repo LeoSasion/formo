@@ -56,13 +56,16 @@ def test_desktop_group_attributes_and_shared_events_have_the_same_revision(reque
     assert all(g["prototype_id"] == a for g in groups)
 
 
-@pytest.mark.parametrize("op", ["object_rename", "object_batch_rename", "object_layer", "move", "rotate"])
+@pytest.mark.parametrize("op", ["object_rename", "object_batch_rename", "object_layer",
+                                "object_hide", "object_lock", "move", "rotate"])
 def test_late_menu_failure_never_publishes_or_retries_an_edit(document, monkeypatch, op):
     doc = document
     made = apply(doc, create())
     a, b, c = doc.scene.groups
     data = {"move": {"ids": [a.uid, c.uid], "delta": [0.5, 0, 1]},
             "rotate": {"ids": [a.uid, c.uid], "angle_deg": 90, "axis": [0, 0, 1], "center": [1, 2, 0]},
+            "object_hide": {"ids": [c.uid, a.uid]},
+            "object_lock": {"ids": [c.uid, a.uid]},
             "object_rename": {"id": a.uid, "name": "East"},
             "object_batch_rename": {"names": {a.uid: "East", b.uid: "West"}},
             "object_layer": {"ids": [c.uid, a.uid], "layer": "Plan"}}[op]
@@ -80,6 +83,7 @@ def test_late_menu_failure_never_publishes_or_retries_an_edit(document, monkeypa
         with pytest.raises(ValueError, match="commit"):
             doc.command({"op": op, **data})
     assert attempted == [ModelBatch]
+    assert not any(g.hidden or g.locked for g in doc.scene.groups)
     assert before == (doc.history.state, doc.scene.version, doc.revision)
     assert [(g.name, g.layer, g.mesh, g.xform, g.material) for g in doc.scene.groups] == state
     assert len(doc.history.undo_stack) == 1 and not doc.history.redo_stack
@@ -176,7 +180,8 @@ def test_group_menu_does_not_change_hidden_names_or_existing_model_fields_by_acc
     assert second.children[0].name == "Nested" and second.children[0].layer == "Plan"
 
 
-@pytest.mark.parametrize("op", ["object_rename", "object_batch_rename", "object_layer", "move", "rotate"])
+@pytest.mark.parametrize("op", ["object_rename", "object_batch_rename", "object_layer",
+                                "object_hide", "object_lock", "move", "rotate"])
 @pytest.mark.parametrize("lock", ["object", "layer", "owner"])
 def test_locked_group_in_a_menu_selection_rejects_every_write(document, op, lock):
     doc = document
@@ -194,6 +199,8 @@ def test_locked_group_in_a_menu_selection_rejects_every_write(document, op, lock
     original = [(g.name, g.layer, g.xform.data()) for g in (a, b, c)]
     data = {"move": {"ids": [a.uid, c.uid], "delta": [0.5, 0, 1]},
             "rotate": {"ids": [a.uid, c.uid], "angle_deg": 90, "axis": [0, 0, 1], "center": [1, 2, 0]},
+            "object_hide": {"ids": [a.uid, c.uid]},
+            "object_lock": {"ids": [a.uid, c.uid]},
             "object_rename": {"id": c.uid, "name": "East"},
             "object_batch_rename": {"names": {b.uid: "West", c.uid: "East"}},
             "object_layer": {"ids": [a.uid, b.uid, c.uid], "layer": "Plan"}}[op]
@@ -468,3 +475,91 @@ def test_rotated_columns_round_trip_with_stable_ids(document, tmp_path):
         assert [g.uid for g in groups] == ids and len({g.mesh for g in groups}) == 1
     finally:
         reopened.close()
+
+@pytest.mark.parametrize("op,field,value", [
+    ("object_hide", "hidden", True), ("object_show", "hidden", False),
+    ("object_lock", "locked", True), ("object_unlock", "locked", False),
+])
+def test_flag_menu_replays_one_attribute_in_requested_order(document, op, field, value):
+    doc = document
+    made = apply(doc, create())
+    a, b, c = doc.scene.groups
+    for g in (a, c):
+        setattr(g, field, not value)
+    before = [(g.xform, g.mesh, g.material, g.layer, g.name) for g in (a, b, c)]
+    doc.scene.select([a, b, c] if value else [b])
+    menu(doc, op=op, ids=[c.uid, a.uid, c.uid])
+    command = doc.history.undo_stack[-1]
+    assert isinstance(command, ModelBatch) and command.attribute == field
+    assert doc.scene.selection == {b}
+    assert [getattr(g, field) for g in (a, b, c)] == [value, False, value]
+    menu(doc, op="undo")
+    assert [getattr(g, field) for g in (a, b, c)] == [not value, False, not value]
+    menu(doc, op="redo")
+    assert [getattr(g, field) for g in (a, b, c)] == [value, False, value]
+    page = poll(doc, made["revision"])["results"][0]
+    assert [e["action"] for e in page["items"]] == ["apply", "undo", "redo"]
+    assert [e["changes"]["updated"] for e in page["items"]] == [[c.uid, a.uid]] * 3
+    assert [(g.xform, g.mesh, g.material, g.layer, g.name) for g in (a, b, c)] == before
+
+
+def test_protected_layer_allows_individual_releases_but_no_new_protection(document):
+    doc = document
+    apply(doc, create())
+    a, b, c = doc.scene.groups
+    a.hidden, b.locked = True, True
+    a.layer = b.layer = c.layer = "Plan"
+    doc.scene.layer("Plan").locked = True
+    ids = [a.uid, c.uid, b.uid]
+    menu(doc, op="object_show", ids=ids)
+    assert not a.hidden and b.locked
+    menu(doc, op="object_unlock", ids=ids)
+    assert not b.locked and doc.scene.layer("Plan").locked
+    for op in ("object_hide", "object_lock"):
+        with pytest.raises(ValueError, match="editable"):
+            menu(doc, op=op, ids=ids)
+    menu(doc, op="undo")
+    assert b.locked and not a.hidden
+    menu(doc, op="undo")
+    assert b.locked and a.hidden and not (a.locked or b.hidden or c.locked or c.hidden)
+
+
+def test_mixed_group_and_mesh_visibility_stays_atomic(document):
+    doc = document
+    apply(doc, create())
+    group = doc.scene.groups[0]
+    face = doc.scene.mesh.add_face([QVector3D(0, 0, 5), QVector3D(1, 0, 5), QVector3D(0, 1, 5)])
+    doc.snapshot("test")
+    ids = [group.uid, doc.face_ids[face]]
+    with pytest.raises(ValueError, match="groups"):
+        menu(doc, op="object_lock", ids=ids)
+    menu(doc, op="object_hide", ids=ids)
+    assert not isinstance(doc.history.undo_stack[-1], ModelBatch)
+    assert group.hidden and doc.scene.entity_hidden(face)
+    menu(doc, op="undo")
+    assert not group.hidden and not doc.scene.entity_hidden(face)
+
+def test_desktop_state_events_and_recipe_undo_share_the_open_document(request_workbench):
+    request = request_workbench
+    client = {"X-Formo-Client": "desktop"}
+    state = request("/api/session?sync=1", {"kind": "new"}, **client)
+    path = "/api/session/" + state["session"]
+    start = request(path + "/model", recipe("apply", create(), state["revision"]), **client)
+    a, b, c = start["events"][0]["changes"]["created"]
+    first = request(path + "/command?base=" + start["revision"], {"op": "object_hide", "ids": [c, a, c]}, **client)
+    second = request(path + "/command?base=" + first["revision"], {"op": "object_lock", "id": b}, **client)
+    states = [{"op": "find_objects", "filter": {key: True}} for key in ("hidden", "locked", "editable")]
+
+    def check(current):
+        reply = request(path + "/model", recipe("query", states, current["revision"]), **client)
+        assert reply["ok"]
+        return [[obj["id"] for obj in hit["items"]] for hit in reply["results"]]
+
+    assert check(second) == [[a, c], [b], []]
+    back = request(path + "/model", recipe("undo", base=second["revision"]), **client)
+    assert back["ok"] and check(back) == [[a, c], [], [b]]
+    again = request(path + "/command?base=" + back["revision"], {"op": "redo"}, **client)
+    assert check(again) == [[a, c], [b], []]
+    page, = request(path + "/model", query(start["revision"]), **client)["results"]
+    assert page["next"] == again["revision"] and not page["more"]
+    assert [e["changes"]["updated"] for e in page["items"]] == [[c, a], [b], [b], [b]]
