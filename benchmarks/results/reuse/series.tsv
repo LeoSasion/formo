@@ -1422,6 +1422,42 @@ fill-1/indices		bound.plugin-dense	1	9	2	3297100	108470272	108474368	-
 fill-1/indices		bound.many	1	9	9	5343200	108851200	108855296	-
 fill-1/indices		bound.plugin-many	1	9	8	5873900	108855296	108859392	-
 fill-1/indices		bound.abort	1	9	3	3072900	108855296	108859392	-
+flags-menu-1/access	access	mixed.hide	1	9	5	232600	115564544	118145024	-
+flags-menu-1/access	access	mixed.show	1	9	7	227200	115666944	118145024	-
+flags-menu-1/access	access	mixed.lock	1	9	9	204100	115671040	118145024	-
+flags-menu-1/access	access	mixed.unlock	1	9	3	204800	115671040	118145024	-
+flags-menu-1/access	access	array.hide	1	9	5	1276000	121692160	121696256	-
+flags-menu-1/access	access	array.show	1	9	2	1280000	121872384	121876480	-
+flags-menu-1/access	access	array.lock	1	9	5	1130800	121872384	121876480	-
+flags-menu-1/access	access	array.unlock	1	9	5	1119000	121872384	121876480	-
+flags-menu-1/access	access	small.hide	1	9	5	167400	113283072	121876480	-
+flags-menu-1/access	access	small.show	1	9	7	160800	113283072	121876480	-
+flags-menu-1/access	access	small.lock	1	9	7	152500	113283072	121876480	-
+flags-menu-1/access	access	small.unlock	1	9	7	143200	113283072	121876480	-
+flags-menu-1/prior	prior	mixed.hide	1	9	6	11431300	118386688	119640064	-
+flags-menu-1/prior	prior	mixed.show	1	9	1	11388500	118390784	119640064	-
+flags-menu-1/prior	prior	mixed.lock	1	9	3	12235000	118390784	119640064	-
+flags-menu-1/prior	prior	mixed.unlock	1	9	1	12332000	118390784	119640064	-
+flags-menu-1/prior	prior	array.hide	1	9	1	1699400	120479744	120483840	-
+flags-menu-1/prior	prior	array.show	1	9	7	1465600	120479744	120483840	-
+flags-menu-1/prior	prior	array.lock	1	9	2	1485900	120561664	120565760	-
+flags-menu-1/prior	prior	array.unlock	1	9	1	1624900	120565760	120569856	-
+flags-menu-1/prior	prior	small.hide	1	9	5	166200	112467968	120569856	-
+flags-menu-1/prior	prior	small.show	1	9	3	167900	112467968	120569856	-
+flags-menu-1/prior	prior	small.lock	1	9	7	183100	112467968	120569856	-
+flags-menu-1/prior	prior	small.unlock	1	9	8	166600	112467968	120569856	-
+flags-menu-1/shared	shared	mixed.hide	1	9	3	244700	116367360	117645312	-
+flags-menu-1/shared	shared	mixed.show	1	9	9	258400	116379648	117645312	-
+flags-menu-1/shared	shared	mixed.lock	1	9	2	217200	116383744	117645312	-
+flags-menu-1/shared	shared	mixed.unlock	1	9	7	243700	116383744	117645312	-
+flags-menu-1/shared	shared	array.hide	1	9	7	1387600	121798656	121802752	-
+flags-menu-1/shared	shared	array.show	1	9	2	1704600	121802752	121806848	-
+flags-menu-1/shared	shared	array.lock	1	9	7	1222900	121802752	121806848	-
+flags-menu-1/shared	shared	array.unlock	1	9	4	1946600	121802752	121806848	-
+flags-menu-1/shared	shared	small.hide	1	9	4	189500	113246208	121806848	-
+flags-menu-1/shared	shared	small.show	1	9	1	199000	113242112	121806848	-
+flags-menu-1/shared	shared	small.lock	1	9	8	179300	113242112	121806848	-
+flags-menu-1/shared	shared	small.unlock	1	9	9	194100	113242112	121806848	-
 forks-1/agents		stdio.first	1	9	2	331700	99823616	99827712	-
 forks-1/agents		stdio.sibling	1	9	1	231700	99827712	99831808	-
 forks-1/agents		stdio.abort	1	9	3	222700	99827712	99831808	-

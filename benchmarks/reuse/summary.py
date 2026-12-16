@@ -865,6 +865,7 @@ def menus(folder, dest):
         ("move-menu-1", 3, ("prior", "shared", "rows")),
         ("rotate-menu-1", 3, ("prior", "shared", "columns")),
         ("tilt-menu-1", 6, ("prior", "shared")),
+        ("flags-menu-1", 12, ("prior", "shared", "access")),
     ]:
         source = folder / path
         if not source.exists():
@@ -882,6 +883,10 @@ def menus(folder, dest):
                 assert proof == {"seed": 4061145, "turns": {
                     "exact_transaction": 134, "general_transform": 250}}
         for version in versions:
+            if path == "flags-menu-1":
+                proof = list(jsonl(source / f"check-{version}.jsonl"))
+                assert proof == [{"action": op, "model": version != "prior", "capture": int(version == "prior"),
+                                  "edges": 5000, "targets": 32} for op in ("hide", "show", "lock", "unlock")]
             observed = read(source / f"{version}.jsonl")
             assert baseline.keys() == observed.keys()
             for key, row in sorted(observed.items()):
@@ -1056,6 +1061,7 @@ def optimization(folder, dest):
             "menu-many-rows": "accepted_stop",
             "paint-menu-layers": "accepted_stop",
             "move-menu-rows": "accepted_stop",
+            "flags-menu-access": "accepted_stop",
             "rotate-menu-columns": "rejected_stop",
         }
         decision = decisions[b[primary]["version"]]
@@ -1233,6 +1239,7 @@ def optimization(folder, dest):
         ("palette-1", "palette-", PALETTE_VERSIONS, "live.many"),
         ("palette-files-1", "fm-paints-", PALETTE_FILES_VERSIONS, "catalog.save"),
         ("paint-menu-1", "paint-menu-", ("shared", "layers"), "array.paint"),
+        ("flags-menu-1", "flags-menu-", ("shared", "access"), "array.hide"),
         ("move-menu-1", "move-menu-", ("shared", "rows"), "array.move"),
         ("rotate-menu-1", "rotate-menu-", ("shared", "columns"), "array.rotate"),
         ("previews-1", "preview-", PREVIEWS_VERSIONS, "live.iso"),

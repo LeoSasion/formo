@@ -16,10 +16,16 @@ def run(doc, scenario, operation, version, events):
     groups = scene.groups[:]
     targets = list(reversed(groups[1:]))
     ids = [g.uid for g in targets]
+    flag = {"hide": "hidden", "show": "hidden", "lock": "locked", "unlock": "locked"}.get(operation)
+    enabling = operation in ("hide", "lock")
     painting = operation == "paint"
     rotating = operation in ("rotate", "tilt_x", "tilt_y")
     moving = operation == "move" or rotating
-    if rotating:
+    if flag:
+        for group in targets:
+            setattr(group, flag, not enabling)
+        request = {"op": "object_" + operation, "ids": [*ids, ids[0]]}
+    elif rotating:
         axis = {"rotate": [0, 0, -1], "tilt_x": [1, 0, 0], "tilt_y": [0, -1, 0]}[operation]
         request = {"op": "rotate", "ids": [*ids, ids[0]], "center": [1.25, -2, 4],
                    "axis": axis, "angle_deg": 90}
@@ -45,7 +51,7 @@ def run(doc, scenario, operation, version, events):
     for i, uid in enumerate(ids):
         if operation == "layer":
             expected[uid] = original[uid][0], "Plan"
-        elif not (painting or moving):
+        elif not (painting or moving or flag):
             expected[uid] = ("楼面" if operation == "one" else f"板 {i}"), original[uid][1]
     references = [(g, g.uid, g.mesh, g.xform, g.material, g.mesh.faces[0]) for g in groups]
     if moving:
@@ -68,7 +74,12 @@ def run(doc, scenario, operation, version, events):
 
     def check(applied):
         assert doc.scene.groups == groups
-        if moving:
+        if flag:
+            assert all(getattr(g, flag) == (enabling == applied) for g in targets)
+            other = "locked" if flag == "hidden" else "hidden"
+            assert all(not getattr(g, other) for g in groups)
+            assert not getattr(groups[0], flag) and scene.selection == {groups[0]}
+        elif moving:
             assert scene.selection == set(targets)
             assert [g.xform.data() for g in groups] == (placed if applied else original_poses)
         elif painting:
@@ -114,13 +125,16 @@ def run(doc, scenario, operation, version, events):
 
     def prepare():
         nonlocal start
-        if painting or moving:
-            scene.select([groups[0]])
+        if painting or moving or flag:
+            scene.select(groups if flag and enabling else [groups[0]])
         start = doc.revision
         return request
 
     result = sample(f"{scenario}.{operation}", menu, verify, setup=prepare, version=version, journal=events)
     assert "targets" in result
+    if flag:
+        for group in targets:
+            setattr(group, flag, False)
 
 
 def bench(args, scenario, edges, count):
@@ -145,7 +159,8 @@ def bench(args, scenario, edges, count):
             scene.groups.append(group)
         doc.snapshot("check")
         scene.select([source])
-        actions = (("tilt_x", "tilt_y") if args.tilt else ("rotate",) if args.rotate else ("move",) if args.move
+        actions = (("hide", "show", "lock", "unlock") if args.flags else
+                   ("tilt_x", "tilt_y") if args.tilt else ("rotate",) if args.rotate else ("move",) if args.move
                    else ("paint",) if args.paint else ("layer", "one", "many"))
         for op in actions:
             run(doc, scenario, op, args.version, args.events)
@@ -162,6 +177,7 @@ if __name__ == "__main__":
     choose.add_argument("--move", action="store_true")
     choose.add_argument("--rotate", action="store_true")
     choose.add_argument("--tilt", action="store_true")
+    choose.add_argument("--flags", action="store_true")
     options = parser.parse_args()
     for spec in [("mixed", 5000, 32), ("array", 0, 1000), ("small", 0, 2)]:
         bench(options, *spec)

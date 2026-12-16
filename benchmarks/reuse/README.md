@@ -769,3 +769,16 @@ python -B "$env:LAB/units/takeoffrows_direct.py"
 按顺序构建 `7a4630ec`（flags）、`47ab290d`（delta）、`e83b153e`（fields）和 `e36a991e`（borrow）。设置对应 release 的 `FORMO_CLI`、`FORMO_WALL_WASM`、`PYTHONPATH`（扩展与项目根），以及 `RAYON_NUM_THREADS=1`、`QT_QPA_PLATFORM=offscreen`、`FORMO_AUDIT_RUNS=9`。在 Windows 下将本版 `python -B benchmarks/reuse/object_state.py` 的输出保存到 `object-state-1/<版本>.jsonl`。用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only object_flags optimization` 核对。
 
 先建[柱网](../../examples/model/column-grid.json)，沿用首件和 5,000 个共享摆放，分别隐藏一件、按 ID 锁定 128 件、按位置隐藏一层 500 件、按东区锁定 5,000 件、按自身标记解锁 5,000 件，并在第二个目标受保护时触发拒绝。主场景为工作台直连 `live.lock`。每组预热一次，取九次完整应用与回包中的最快有效样本。每次计时外检查预览、事件全部 ID、首中末件与原件的状态、筛选总数及撤销。另验重做及再次撤销。两个 MCP 入口用 `formo.example.object_state` 重复五个成功场景。见[文件与整批提交测试](../../tests/test_formo_model_object_state.py)。
+
+## 工作台菜单隐藏和锁定
+
+依次检出 `e36a991e`、`078ab577`、`fae1b71e` 对应的工作台和 release 扩展。将它们放入 `PYTHONPATH`，设置 `RAYON_NUM_THREADS=1`、`QT_QPA_PLATFORM=offscreen`、`FORMO_AUDIT_RUNS=9`。用本版脚本在各自环境执行对应行，并单独运行最后一行。保存标准输出到 `flags-menu-1/<版本>.jsonl` 和 `flags-menu-1/check-<版本>.jsonl`。
+
+```sh
+python -B benchmarks/reuse/group_menu.py prior --flags
+python -B benchmarks/reuse/group_menu.py shared --flags --events
+python -B benchmarks/reuse/group_menu.py access --flags --events
+python -B benchmarks/reuse/flag_snapshots.py
+```
+
+四种命令均选中逆序 ID 并重复第一项。测量工作台命令入口至版本更新的整次耗时，包含权限、历史和变更，排除截图、HTTP 与视口更新。对比共同的对象、几何、材质、选择和历史，已有事件的版本另核对每次回放的版本与 ID 顺序。主场景为 `array.hide`。单独用 cProfile 核对含 5,000 条散边时读取整份网格回滚快照的次数。运行 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only menus optimization` 汇总。
