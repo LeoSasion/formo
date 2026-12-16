@@ -347,12 +347,17 @@ impl Library {
         if let Some(root) = &root {
             graph.bundle(root)?;
         }
-        let present = !self.items.is_empty();
+        // Incoming IDs are already unique. Only original slots can conflict.
+        // When an empty library receives a complete graph, the incoming
+        // validation is also the final validation. Unresolved requirements
+        // still go through the normal diagnostic path below.
+        let existing = self.items.len();
+        let present = existing != 0;
+        let recheck = present || graph.external.iter().any(|dep| !dep.optional);
         let mut imported = Vec::new();
         let mut skipped = Vec::new();
         for (i, item) in incoming.into_iter().enumerate() {
-            if let Some(old) = self
-                .items
+            if let Some(old) = self.items[..existing]
                 .iter_mut()
                 .find(|x| key(&x.reference) == key(&item.reference))
             {
@@ -382,7 +387,9 @@ impl Library {
         if !imported.is_empty() {
             // Also verify reverse references from pre-existing items. A replacement
             // must not invalidate any exact version in the final document.
-            Graph::new(&self.items, Some(&self.plugin), true)?;
+            if recheck {
+                Graph::new(&self.items, Some(&self.plugin), true)?;
+            }
             let value = serde_json::to_value(self.items)
                 .map_err(|_| Failure::new("resource_library", "Invalid document library."))?;
             budget.stage(host, patch, self.storage, present, value)?;
