@@ -837,3 +837,9 @@ python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only mixed_file
 分别使用 `bf02dda2`（prior）和 `49034664`（checked）的工作台和 release 扩展。同一份 [assembly_menu.py](assembly_menu.py) 从后者取得。沿用[层级查询](#按层读取嵌套摆放)的文件、环境变量与真实工作台文档，设 `FORMO_AUDIT_RUNS=9`。旧版运行 `python -B benchmarks/reuse/assembly_menu.py`，新版追加 `--unified`。分别保存为 `assembly-menu-1/prior.jsonl` 和 `assembly-menu-1/checked.jsonl`，运行 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only assembly_menu optimization`。
 
 主指标 `large.move` 从向工作台发出移动命令到读到新版本。小样本和 X 轴直角旋转另列。每组先预热一次，在计时外对照输入文件、逐件 ID、矩阵、材质、共享网格和逐点计算的世界范围，撤销、重做再撤销。另检查新版通过统一历史发布的事件。本组不含 HTTP 编解码、界面和重绘。
+
+## 按需查询操作与插件参数
+
+用 `60fb01e1`（initial）、`8c2424bd`（schema）、`474af16e`（owned）分别编译 release 的 `formo`。末轮 registry 在隔离的 owned 源码上应用[候选补丁](../results/reuse/discovery-1/registry.patch)。固定同一组 `49034664` 的 wall、inspector、levels 三个 release WASM 文件，四个版本依次运行。设置 `FORMO_CLI`、`FORMO_WALL_WASM`、`FORMO_INSPECTOR_WASM`、`FORMO_LEVELS_WASM`、`FORMO_AUDIT_RUNS=9` 及 `RAYON_NUM_THREADS=1`。运行 `python -B benchmarks/reuse/discovery.py`，标准输出存为 `discovery-1/<版本>.jsonl`。用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only discovery optimization` 复核。
+
+裸会话和三个插件的会话分别测完整目录和精简模式。在已有的本地 MCP 进程中逐组预热一次，计时从发送第一条预编码 JSON-RPC 开始，到解析完最后一条回复结束。主指标 `plugins.compact.intent` 依次请求精简目录、`summarize_assembly` 和 `formo.inspect.totals` 的定义，在同一计时区间完成三次往返。裸会话只有前两项。请求、回复字节均包括换行与 JSON-RPC 外层，计时外逐项对照 CLI 完整目录、递归引用、动作、插件权限、文字块、版本及内容摘要。未计入进程启动、插件初始化或推理。

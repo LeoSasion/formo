@@ -280,6 +280,10 @@ $package = $created.results[-1]
 
 导入需要 `model_read`、`model_write`、`document_data` 和 `resource_write`，可选 `conflict` 只支持 [三种策略](formo-api.md#插件资源库与资源包)。导出需要 `model_read`、`document_data`。宿主把可访问的库限定在 `formo.levels`，该插件原有的楼层表单独保存。插件不会自动将载荷解释为几何或创建楼层。MCP 和桌面也可按相同命令调用，持续会话写入须提交当前 `base`。
 
+## 按命令读取参数
+
+用 `formo schema --plugin path.wasm --command id.name` 可单独查看一个 CLI 命令的参数、声明的能力和开放入口。MCP 在启动时加 `--compact`，再向 `formo_describe` 传 `{"command":"id.name"}` 查看当前入口的完整定义。[用法与权限](formo-api.md#按需查询操作与插件参数)包含可运行的例子。精简目录保留名称、说明、ABI、权限和允许的动作，具体 `arguments` 以单项查询为准。插件不能自行放宽宿主的写入或保存限制。
+
 ## 多插件会话
 
 CLI、MCP 和桌面端复用 [formo_plugin_host](../rust/formo_plugin_host/src/lib.rs)。每个模块返回一份清单与命令配方，无法持有活动文档。编辑、检查和撤销重做都由原来的文档执行器处理。下例从已有的 `wall-plugin.fm` 读取墙体 ID，并在同一进程注册建模与检查两个插件。

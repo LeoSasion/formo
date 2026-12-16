@@ -899,6 +899,45 @@ def assembly_menu(folder, dest):
     print("Assembly menu transforms, matched files and history", len(rows))
 
 
+DISCOVERY_VERSIONS = ("initial", "schema", "owned", "registry")
+
+
+def discovery(folder, dest):
+    """Review tools/list and timed multi-request workflows without combining stage minima."""
+    path = folder / "discovery-1"
+    rows = []
+    for version in DISCOVERY_VERSIONS:
+        source = path / (version + ".jsonl")
+        data = read(source)
+        peaks = {r["series"]: r["after"]["peak_rss"] for r in jsonl(source) if "process" in r}
+        assert len(peaks) == 4 and len(data) == 11
+        if version == "initial":
+            baseline = data
+        assert data.keys() == baseline.keys()
+        for group, count in (("bare", 1), ("plugins", 30)):
+            full = data[group + ".full.list"]["values"]
+            parts = ["list", "step"] + (["plugin"] if count > 1 else [])
+            compact = [data[group + ".compact." + part]["values"] for part in parts]
+            intent = data[group + ".compact.intent"]["values"]
+            assert intent["calls"] == len(parts)
+            for key in ("request_bytes", "response_bytes"):
+                assert intent[key] == sum(part[key] for part in compact)
+            assert intent["response_bytes"] < full["response_bytes"]
+            for case, row in data.items():
+                if not case.startswith(group + "."):
+                    continue
+                values = row["values"]
+                assert values == baseline[case]["values"] and values["tools"] == count
+                assert values["steps"] == 57 and values["full"] == full["full"]
+                assert row["calls"] == 1 and len(values["digest"]) == 64
+                ns, at, valid = fastest(row)
+                assert valid == 9
+                rows.append([version, case, values["calls"], values["request_bytes"], values["response_bytes"],
+                             at, ns, peaks[case.rsplit(".", 1)[0]]])
+    tsv(dest / "discovery.tsv", "version case rpcs request_B response_B sample_1_based ns mcp_session_peak_B", rows)
+    print("MCP discovery, 57 operations with and without three plugins", len(rows))
+
+
 def records(folder, dest):
     check_edits(folder / "document-data-1", dest / "document-data.tsv", DATA_VERSIONS,
                 {"place": 128, "read": 128, "large": 60627, "abort": 0},
@@ -1183,6 +1222,9 @@ def optimization(folder, dest):
             "sumtree-source": "accepted",
             "sumtree-tuple": "accepted_stop",
             "tree-menu-checked": "accepted_stop",
+            "discovery-schema": "accepted",
+            "discovery-owned": "accepted",
+            "discovery-registry": "rejected_stop",
             "records-owned": "accepted",
             "records-snapshot": "accepted_stop",
             "menu-layer-resources": "accepted",
@@ -1393,6 +1435,7 @@ def optimization(folder, dest):
         ("member-path-1", "member-", MEMBER_PATHS_VERSIONS, "live.batch"),
         ("assembly-totals-1", "sumtree-", ASSEMBLY_TOTALS_VERSIONS, "live.tower"),
         ("assembly-menu-1", "tree-menu-", ("prior", "checked"), "large.move"),
+        ("discovery-1", "discovery-", DISCOVERY_VERSIONS, "plugins.compact.intent"),
         ("document-data-1", "records-", DATA_VERSIONS, "live.large"),
     ]:
         if not (path := folder / sub).exists():
@@ -1423,12 +1466,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "mixed_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "native_save", "heights", "snaps", "takeoff", "totals", "definitions", "object_flags", "hierarchy", "assembly_moves", "assembly_create", "member_paths", "assembly_totals", "assembly_menu", "contours"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "mixed_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "native_save", "heights", "snaps", "takeoff", "totals", "definitions", "object_flags", "hierarchy", "assembly_moves", "assembly_create", "member_paths", "assembly_totals", "assembly_menu", "discovery", "contours"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, mixed_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, native_save, heights, snaps, takeoff, totals, definitions, object_flags, hierarchy, assembly_moves, assembly_create, member_paths, assembly_totals, assembly_menu, contours):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, mixed_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, native_save, heights, snaps, takeoff, totals, definitions, object_flags, hierarchy, assembly_moves, assembly_create, member_paths, assembly_totals, assembly_menu, discovery, contours):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

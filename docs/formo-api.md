@@ -130,6 +130,30 @@ formo run examples/model/raise-slab.json --open profile.fm --output slab.fm
 | 绑定现有文档 | 显式启用本机桥，按工作台提供的会话配置运行 `formo mcp --workbench`。仅连接已启用的本机回环地址。建模与保存分开授权，保存排队或执行期间禁止桥写入。凭据只在受信宿主内传递。禁止写到配方、日志和版本库 |
 | Rust 插件 | 由宿主显式[注册多个 WASM 插件](formo-plugin-api.md#多插件会话)，按入口、命令声明和宿主授权共同限制。返回有类型的步骤，全部交给同一个事务执行器 |
 
+### 按需查询操作与插件参数
+
+`formo schema` 和默认的 `formo mcp` 继续列出完整定义。只需查一项时，启动已经编译的原生 CLI。例如要在现场查询前确认楼栋汇总的参数，可以运行以下命令。
+
+```sh
+formo schema --compact
+formo schema --op summarize_assembly
+formo schema --op place_assembly
+formo schema --plugin rust/target/wasm32-unknown-unknown/release/formo_inspector.wasm --command formo.inspect.totals
+```
+
+`--compact`、`--op` 和 `--command` 在 `schema` 模式下三选一。单项操作返回 `version`、`op`、`inputSchema`。这份模式只描述 `steps` 中的一步，带齐它引用的类型，包括递归子组。命令查询返回该入口公开的完整工具定义。未知、未加载和未授权登记的命令以退出码 2 结束。
+
+用 `formo mcp --compact` 启动后，先调用 `tools/list` 取得模型请求的外层字段、操作名和可用插件。精简目录省略模型输出模式和具体参数，只用于查找。按需向新增的只读工具 `formo_describe` 发送以下两种请求，每次只选一个字段。第二例需要启动时显式加载检查插件。
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"formo_describe","arguments":{"op":"summarize_assembly"}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"formo_describe","arguments":{"command":"formo.inspect.totals"}}}
+```
+
+- 结果在 `structuredContent`，文字块含同一份 JSON。传 `{"command":"formo_model"}` 可获取完整输入和输出定义。参数有误时检查 `isError` 和 `error.code`。
+- 查询定义不读取工作台，不修改版本，不需要 `base`。目录中的 `formo/modelWrite` 表示本机 MCP 进程的写入开关。`formo/bound` 为真时还需工作台授权，可通过 `document_info` 读取有效权限。实际读写、插件调用和历史仍由原执行器校验。
+- [定义提取](../rust/formo_api/src/discovery.rs)只复用编译版本的静态类型。[注册表](../rust/formo_plugin_host/src/lib.rs)按当前入口生成插件定义。参见[跨入口回归](../tests/test_formo_model_discovery.py)与[实测](../benchmarks/results/reuse/README.md#按需查询操作与插件参数)。
+
 ### 从无界面 MCP 保存一次快照
 
 ```sh
@@ -159,7 +183,7 @@ formo mcp --open wall.fm --allow-save --output copy.fm
 
 用 [Desktop 构建脚本](../scripts/build_formo_workbench.ps1)构建时，`formo` 与 `formo_workbench` 在同一目录。桌面复制的连接配置使用旁边的 `formo mcp --workbench`。单独构建界面、缺少此程序的开发环境仍可使用服务提供的启动命令。配置含会话凭据，只交给受信的本机客户端。工作台换文档、停止桥或会话过期后，原连接失效。
 
-[原生绑定入口](../rust/formo_cli/src/workbench.rs)通过 `tools/list` 公布五个工具和显式加载的插件命令。默认不能写入或保存。复制时已勾选的权限分别生成 `--allow-modeling`、`--allow-save`。客户端和工作台都要允许对应操作。工作台收回许可后，下一次服务请求按当前授权执行。新增授权时要重新复制配置并重启该 MCP 客户端。
+[原生绑定入口](../rust/formo_cli/src/workbench.rs)默认通过 `tools/list` 公布五个工具和显式加载的插件命令。[精简模式](#按需查询操作与插件参数)额外提供 `formo_describe`。默认不能写入或保存。复制时已勾选的权限分别生成 `--allow-modeling`、`--allow-save`。客户端和工作台都要允许对应操作。工作台收回许可后，下一次服务请求按当前授权执行。新增授权时要重新复制配置并重启该 MCP 客户端。
 
 | 工具 | 作用与边界 |
 |---|---|

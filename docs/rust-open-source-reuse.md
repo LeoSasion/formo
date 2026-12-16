@@ -55,6 +55,8 @@
 
 [跨层共享定义](formo-api.md#顶层和嵌套组件共用定义)继续使用 [formo_core 的原型与分离历史](../rust/formo_core/src/model/document.rs)和 [FM 读写](../rust/formo_core/src/model/fm_input.rs)。文件的首个网格持有者和第一个可操作的顶层实例可以不同。两者复用同一份不可变几何，分离时记录顶层引用的转交。按文件遍历顺序只写一份原型，不能仅凭外形相同归并。参见[真实工作台文件与校验](../benchmarks/results/reuse/README.md#跨层共享组件的文件读写)。
 
+[按需获取命令参数](formo-api.md#按需查询操作与插件参数)直接使用 [formo_api](../rust/formo_api/src/discovery.rs) 的 schemars 定义和 [formo_plugin_host](../rust/formo_plugin_host/src/lib.rs) 的已登记插件。上游 CLI 与 MCP 的发现方式可借鉴，无须再维护操作清单、插件注册表或解释器。只缓存静态类型，权限和插件始终按当前会话生成。[跨入口验证与实测](../benchmarks/results/reuse/README.md#按需查询操作与插件参数)。
+
 [创建嵌套组](formo-api.md#从组件创建嵌套组)复用 [Positions 阵列生成与精度检查](../rust/formo_core/src/model/placements.rs)、[既有的共享定义与历史](../rust/formo_core/src/model/document/assembly.rs)、[工作台组与子件的归属](../core/group.py)。[Rust 楼层插件](../rust/plugins/levels/src/lib.rs)只描述每层参数和要调用的命令。没有引入插件场景或重复生成网格。见[按层布置与历史对照](../tests/test_formo_model_place_assembly.py)。
 
 [子件定位与检查](formo-api.md#按路径检查楼层和子件)沿用 [层级解析](../rust/formo_core/src/model/hierarchy.rs)、[共享定义交接与只读寻址](../rust/formo_core/src/model/batch/member.rs)及现有 Sculta 分析、原边、捕捉和受控 STEP 写出。解析只返回当前节点与世界变换。顶层实例分离后重新确定共享来源，子件不进入写索引。沿用 `schemars` 的模式值生成 WASM 清单，避免同一份参数模式再序列化。见[原始对照与成本](../benchmarks/results/reuse/README.md#按路径检查楼层和子件)。
