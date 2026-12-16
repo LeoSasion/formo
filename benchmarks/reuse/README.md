@@ -807,3 +807,9 @@ python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only mixed_file
 ```
 
 生成时用工作台的 `download` 保存，核对每根子柱与顶层实例的原型号。解码工作台原件及原生重编码，要求完整内容相等。每次测量再与已核对的原生输出逐字节比较。主场景 `many.save` 是编码一份含 500 个跨层共享定义的完整文件至内存。其余各项分别为内存重建、读盘至首次查询完成、CLI 新进程往返与工作台打开并查询。每组预热 1 次再测 9 次，包含原始样本和进程内存。[分离及历史](../../tests/test_formo_model_mixed_definitions.py)单独验证。
+
+## 嵌套组的量测与变换
+
+分别构建 `ed2e4df3`（group）、`5a460ec4`（mesh）、`75450d8c`（keys）的 release CLI、示例插件和扩展。沿用[按层读取](#按层读取嵌套摆放)的环境变量与同一对输入文件，运行本版 `python -B benchmarks/reuse/assemblies.py`，输出到 `assembly-move-1/<版本>.jsonl`。用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only assembly_moves optimization` 核对。
+
+在工作台按真实矩阵逐顶点求六根柱和五千根柱的范围，记录父组及末件姿态。每条计时是热会话送入到收到完整回包。计时外检查预览、每次撤销、末次重做、原始文件、更新列表和点边面数。失败配方在有效平移后把整个组移到单精度无法保留现有细节的位置，检查报错步号、未发布事件、未改变的版本和仍可用的重做历史。主场景是工作台同进程整栋绕 X 轴转 90°，其余通路按同条件记录。

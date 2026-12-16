@@ -819,6 +819,19 @@ def hierarchy(folder, dest):
     print("Nested placements, paths and world frames verified")
 
 
+ASSEMBLY_MOVES_VERSIONS = ("group", "mesh", "keys")
+
+
+def assembly_moves(folder, dest):
+    assets = [[item for item in jsonl(folder / "assembly-move-1" / (label + ".jsonl")) if "columns" in item]
+              for label in ASSEMBLY_MOVES_VERSIONS]
+    assert [row["columns"] for row in assets[0]] == [6, 5000] and all(items == assets[0] for items in assets)
+    check_edits(folder / "assembly-move-1", dest / "assembly-move.tsv", ASSEMBLY_MOVES_VERSIONS,
+                {"small-turn": 6, "turn": 5000, "mirror": 5000, "move": 5000, "recipe": 5000, "measure": 5000, "abort": 0},
+                ("small-turn", "turn", "mirror"), "count")
+    print("Assembly movement and nested measurements verified")
+
+
 DATA_VERSIONS = ("json", "owned", "snapshot")
 
 
@@ -1096,6 +1109,8 @@ def optimization(folder, dest):
             "object-flags-fields": "accepted",
             "object-flags-borrow": "accepted_stop",
             "nested-packed": "accepted_stop",
+            "assembly-mesh": "accepted",
+            "assembly-keys": "accepted_stop",
             "records-owned": "accepted",
             "records-snapshot": "accepted_stop",
             "menu-layer-resources": "accepted",
@@ -1301,6 +1316,7 @@ def optimization(folder, dest):
         ("definition-1", "definitions-", DEFINITIONS_VERSIONS, "live.columns"),
         ("object-state-1", "object-flags-", OBJECT_FLAGS_VERSIONS, "live.lock"),
         ("hierarchy-1", "nested-", HIERARCHY_VERSIONS, "live.level"),
+        ("assembly-move-1", "assembly-", ASSEMBLY_MOVES_VERSIONS, "live.turn"),
         ("document-data-1", "records-", DATA_VERSIONS, "live.large"),
     ]:
         if not (path := folder / sub).exists():
@@ -1331,12 +1347,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "mixed_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "native_save", "heights", "snaps", "takeoff", "totals", "definitions", "object_flags", "hierarchy", "contours"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "mixed_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "native_save", "heights", "snaps", "takeoff", "totals", "definitions", "object_flags", "hierarchy", "assembly_moves", "contours"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, mixed_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, native_save, heights, snaps, takeoff, totals, definitions, object_flags, hierarchy, contours):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, mixed_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, native_save, heights, snaps, takeoff, totals, definitions, object_flags, hierarchy, assembly_moves, contours):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)
