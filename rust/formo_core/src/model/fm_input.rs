@@ -81,6 +81,7 @@ pub(super) struct Loaded {
     pub active_layer: Option<String>,
     pub objects: Vec<Creation>,
     pub shared: super::hierarchy::Shared,
+    pub nested_bounds: HashMap<String, formo_api::Measurement>,
 }
 
 #[derive(Deserialize)]
@@ -372,24 +373,16 @@ impl Reader<'_> {
                 (Some(mesh), Some(group.uid.clone()))
             }
         };
-        let (container, prototype_id, translation, orientation) = if leaf {
-            (None, source, Some(pose.origin), pose.orientation)
+        let child_count = group.children.len();
+        let (container, prototype_id) = if leaf {
+            (None, source)
         } else {
             let children = group
                 .children
                 .into_iter()
                 .map(|child| self.group(child, Some(world), depth + 1))
                 .collect::<Result<Vec<_>>>()?;
-            (
-                Some(Box::new(Container {
-                    local: pose,
-                    source,
-                    children,
-                })),
-                None,
-                None,
-                Default::default(),
-            )
+            (Some(Box::new(Container { source, children })), None)
         };
         Ok(Creation {
             object: Object {
@@ -398,10 +391,11 @@ impl Reader<'_> {
                 name: name(group.name)?,
                 layer: group.layer,
                 material,
-                translation,
-                rotation_z: orientation.degrees,
-                frame: orientation.frame,
-                mirrored: orientation.mirrored,
+                child_count,
+                translation: Some(pose.origin),
+                rotation_z: pose.orientation.degrees,
+                frame: pose.orientation.frame,
+                mirrored: pose.orientation.mirrored,
                 hidden: group.hidden,
                 locked: group.locked,
                 editable: true,
@@ -515,7 +509,24 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     if reader.owners.len() != scene.protos.len() {
         return Err(unsupported());
     }
+    // Preserve the checked local bounds once per nested definition. The
+    // geometry is immutable while embedded uses exist, including after
+    // splitting a top-level member. Empty containers have no local bounds.
+    let nested_bounds = reader
+        .owners
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let id = if entry.root_leaf {
+                entry.opposite?
+            } else {
+                entry.id
+            };
+            Some((id, entry.local?))
+        })
+        .collect();
     Ok(Loaded {
+        nested_bounds,
         shared: reader.shared,
         workbench,
         namespace: scene.ifc_namespace,

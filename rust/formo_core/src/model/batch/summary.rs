@@ -1,25 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Quantities are additive per placement, including overlapping instances.
 //! Share only the inspect result, never the placed bounds or addition order.
-use super::{fail, Batch, Failure, Host, Measurement, Orientation, Outcome, Result};
+use super::super::geometry::{accumulate, empty_measurement};
+use super::{fail, Batch, Host, Orientation, Outcome, Result};
 use formo_api::EditTargets;
 use std::collections::HashMap;
-
-fn accumulate(total: &mut Measurement, row: Measurement) -> Result<()> {
-    for (value, amount) in [
-        (&mut total.vertices, row.vertices),
-        (&mut total.edges, row.edges),
-        (&mut total.faces, row.faces),
-    ] {
-        *value = value
-            .checked_add(amount)
-            .ok_or_else(|| Failure::new("limit", "The selected geometry has too many elements."))?;
-    }
-    for point in row.bounds {
-        crate::include_position(&mut total.bounds, point);
-    }
-    Ok(())
-}
 
 impl<H: Host> Batch<'_, H> {
     pub(super) fn summarize(&mut self, targets: EditTargets) -> Result<Outcome> {
@@ -28,12 +13,7 @@ impl<H: Host> Batch<'_, H> {
             return fail("limit", "Summarize 1 to 8192 placements per recipe.");
         }
         self.summary_budget -= placements;
-        let mut geometry = Measurement {
-            vertices: 0,
-            edges: 0,
-            faces: 0,
-            bounds: [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
-        };
+        let mut geometry = empty_measurement();
         let (mut solids, mut area_m2, mut volume) = (0, 0.0_f64, 0.0_f64);
         // Scope this map to a single step. Edits between two summaries
         // can replace the mesh or change which object owns a definition.

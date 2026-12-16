@@ -24,7 +24,7 @@ fn rotate(
     let old = item.translation.ok_or_else(|| {
         Failure::new(
             "placement",
-            "Only supported axis-aligned leaf placements can be rotated.",
+            "Only supported axis-aligned placements can be rotated.",
         )
     })?;
     if degrees % 90 != 0 {
@@ -57,7 +57,7 @@ impl<H: Host> Batch<'_, H> {
                 let old = before.translation.ok_or_else(|| {
                     Failure::new(
                         "placement",
-                        "Only supported axis-aligned leaf placements can be moved.",
+                        "Only supported axis-aligned placements can be moved.",
                     )
                 })?;
                 after.translation = Some(translate(old, delta.map(|v| v * scale))?);
@@ -67,7 +67,7 @@ impl<H: Host> Batch<'_, H> {
                 let old = before.translation.ok_or_else(|| {
                     Failure::new(
                         "placement",
-                        "Only supported axis-aligned leaf placements can be mirrored.",
+                        "Only supported axis-aligned placements can be mirrored.",
                     )
                 })?;
                 if let Some(at) = at {

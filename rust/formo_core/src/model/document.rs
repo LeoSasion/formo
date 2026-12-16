@@ -24,6 +24,7 @@ pub struct Document {
     workbench: Option<super::fm_input::Workbench>,
     objects: Vec<Creation>,
     shared: super::hierarchy::Shared,
+    nested_bounds: HashMap<String, Measurement>,
     index: HashMap<String, usize>,
     materials: super::Palette,
     layers: Vec<Layer>,
@@ -48,6 +49,7 @@ impl Default for Document {
             },
             objects: Vec::new(),
             shared: Default::default(),
+            nested_bounds: Default::default(),
             index: HashMap::new(),
             materials: super::Palette::new(),
             layers: vec![Layer::new(DEFAULT_LAYER.into())],
@@ -207,6 +209,7 @@ impl Document {
             plugin_data: scene.plugin_data,
             objects: scene.objects,
             shared: scene.shared,
+            nested_bounds: scene.nested_bounds,
             ..Self::default()
         };
         doc.ctx.active_layer = scene.active_layer;
@@ -322,16 +325,34 @@ impl Host for Document {
         ))
     }
 
-    fn children(
+    fn assembly_measurement(
         &self,
         root: &str,
+        pose: super::hierarchy::Pose,
+        budget: &std::cell::Cell<usize>,
+    ) -> Result<Measurement> {
+        let index = self.index.get(root).ok_or_else(super::hierarchy::missing)?;
+        super::hierarchy::measure(&self.objects[*index], pose, budget, |c| {
+            Ok(match c.source_id() {
+                Some(owner) => self.nested_bounds.get(owner).cloned(),
+                None => c.mesh.as_ref().map(super::Mesh::local),
+            })
+        })
+    }
+
+    fn children(
+        &self,
+        root: &Object,
         path: &[String],
         offset: usize,
         limit: usize,
         budget: &mut usize,
     ) -> Result<(usize, Vec<formo_api::Child>)> {
-        let index = self.index.get(root).ok_or_else(super::hierarchy::missing)?;
-        super::hierarchy::page(&self.objects[*index], path, offset, limit, budget)
+        let index = self
+            .index
+            .get(&root.id)
+            .ok_or_else(super::hierarchy::missing)?;
+        super::hierarchy::page(&self.objects[*index], root, path, offset, limit, budget)
     }
 
     fn scan(

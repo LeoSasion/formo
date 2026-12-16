@@ -32,8 +32,8 @@ def _matrix(translation, degrees, mirrored, frame):
     return result
 
 
-def _managed(group):
-    if (group.children or group.images or group.billboard or group.exploded
+def _managed(group, *, assembly=False):
+    if ((group.children and not assembly) or group.images or group.billboard or group.exploded
             or group.explode_offset):
         return True
     ext = group.ext
@@ -45,8 +45,8 @@ def _managed(group):
             or (workbench_terrain.KEY in ext and workbench_terrain._entry(group) is not None))
 
 
-def _placement(group):
-    if group.xform is None or _managed(group):
+def _placement(group, *, assembly=False):
+    if group.xform is None or _managed(group, assembly=assembly):
         return None
     data = group.xform.data()
     if tuple(data[:12]) == (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0) and data[15] == 1:
@@ -498,6 +498,7 @@ class _LiveScene:
         self._mixed_sources = set()
         self._verified_members = set()
         self._edge_indices = {}
+        self._assembly_meshes = {}
         self.rims = {}
         self.prism_plans = {}
         self._unseen = None
@@ -583,18 +584,20 @@ class _LiveScene:
         name, layer, material, editable, prototype, origin = fields
         records = []
         for g in self.scene.groups[start:end]:
-            pose = _placement(g) if prototype or origin else None
+            pose = _placement(g, assembly=True) if prototype or origin else None
             records.append((g.uid, g.name if name else "", g.layer if layer else None,
                             (g.material or {}).get("mat") if material else None,
                             self._placement_state(g) if editable else (False, False, False),
-                            self._prototype_id(g) if prototype and pose is not None else None,
-                            pose if origin else None))
+                            self._prototype_id(g) if prototype and pose is not None and not g.children else None,
+                            pose if origin else None, len(g.children)))
         return records
 
     def _row(self, group):
-        pose = _placement(group)
+        pose = _placement(group, assembly=True)
         return (group.uid, group.name, group.layer, (group.material or {}).get("mat"),
-                self._placement_state(group), self._prototype_id(group) if pose is not None else None, pose)
+                self._placement_state(group),
+                self._prototype_id(group) if pose is not None and not group.children else None,
+                pose, len(group.children))
 
     def object(self, uid):
         group = self.index.get(uid)
@@ -766,7 +769,23 @@ class _LiveScene:
         if (group.children or group.images or group.billboard
                 or (group.xform is not None and _placement(group) is None)):
             return None
+        return self._mesh_measurement(group.mesh)
+
+    def assembly_mesh(self, group):
+        """Only supply local data. Rust composes and validates every placement."""
+        if (_managed(group, assembly=True) or group.source or group.ifc or group.text3d
+                or group.axes is not None or group.context is not None or group.owner is not None):
+            return None
         mesh = group.mesh
+        if mesh not in self._assembly_meshes:
+            self._assembly_meshes[mesh] = self._mesh_measurement(mesh)
+        value = self._assembly_meshes[mesh]
+        if value is None and group.children and not mesh.vertices and not mesh.edges and not mesh.faces:
+            return False
+        return value
+
+    @staticmethod
+    def _mesh_measurement(mesh):
         plan = lazy_mesh.plan_of(mesh)
         if plan is None:
             points, edges, faces = _local_points(mesh), len(mesh.edges), len(mesh.faces)

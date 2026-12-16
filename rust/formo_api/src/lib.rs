@@ -844,6 +844,9 @@ pub struct Object {
     pub name: String,
     pub layer: Option<String>,
     pub material: Option<String>,
+    /// Number of directly owned placements. Omitted on a leaf.
+    #[serde(default, skip_serializing_if = "no_children")]
+    pub child_count: usize,
     /// Metres, present on supported placements.
     pub translation: Option<[f64; 3]>,
     /// Complete local-to-world direction transform for non-upright placements.
@@ -863,6 +866,10 @@ pub struct Object {
     pub locked: bool,
     /// Includes layer, placement and ownership restrictions in query replies.
     pub editable: bool,
+}
+
+fn no_children(count: &usize) -> bool {
+    *count == 0
 }
 
 fn unrotated(degrees: &u16) -> bool {

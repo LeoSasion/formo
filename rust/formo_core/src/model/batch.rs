@@ -34,6 +34,7 @@ pub(super) struct Candidate<'a> {
     pub hidden: bool,
     pub locked: bool,
     pub origin: Option<Point>,
+    pub child_count: usize,
     pub orientation: Orientation,
     pub prototype_id: Option<&'a str>,
     pub complete: Option<&'a Object>,
@@ -50,6 +51,7 @@ impl<'a> From<&'a Object> for Candidate<'a> {
             hidden: o.hidden,
             locked: o.locked,
             origin: o.translation,
+            child_count: o.child_count,
             orientation: o.into(),
             prototype_id: o.prototype_id.as_deref(),
             complete: Some(o),
@@ -123,6 +125,7 @@ pub(super) struct Batch<'a, H> {
     snap_points_left: usize,
     snap_edges_left: usize,
     scan_budget: usize,
+    tree_budget: std::cell::Cell<usize>,
     edit_budget: usize,
     summary_budget: usize,
     fork_budget: usize,
@@ -191,6 +194,7 @@ impl<'a, H: Host> Batch<'a, H> {
             snap_points_left: formo_api::MAX_SNAP_POINTS,
             snap_edges_left: formo_api::MAX_SNAP_EDGES,
             scan_budget: 65536,
+            tree_budget: std::cell::Cell::new(65536),
             edit_budget: formo_api::MAX_OBJECT_EDITS,
             summary_budget: formo_api::MAX_OBJECT_EDITS,
             fork_budget: 131_072,
@@ -446,8 +450,12 @@ impl<'a, H: Host> Batch<'a, H> {
                 || filter.hidden.is_some_and(|x| x != item.hidden)
                 || filter.locked.is_some_and(|x| x != item.locked)
                 || bounds.is_some_and(|(min, max)| {
-                    item.origin
-                        .is_none_or(|p| !(0..3).all(|i| (min[i]..=max[i]).contains(&p[i])))
+                    // Preserve origin matching for leaf placements. Assembly
+                    // membership is spatially tested by its full bounds.
+                    item.child_count != 0
+                        || item
+                            .origin
+                            .is_none_or(|p| !(0..3).all(|i| (min[i]..=max[i]).contains(&p[i])))
                 })
             {
                 return Ok(());
@@ -740,6 +748,7 @@ impl<'a, H: Host> Batch<'a, H> {
             layer: layer_label(self.active_layer()),
             material: None,
             translation: Some(translation),
+            child_count: 0,
             rotation_z: orientation.degrees,
             frame: orientation.frame,
             mirrored: orientation.mirrored,
@@ -934,6 +943,19 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     fn measure_row(&self, row: &Candidate<'_>) -> Result<Measurement> {
+        if row.child_count != 0 {
+            let origin = row
+                .origin
+                .ok_or_else(|| Failure::new("geometry", "Use a supported assembly placement."))?;
+            return self.host.assembly_measurement(
+                row.id,
+                super::hierarchy::Pose {
+                    origin,
+                    orientation: row.orientation,
+                },
+                &self.tree_budget,
+            );
+        }
         let local = self.local(row.prototype_id.unwrap_or(row.id))?;
         placed(local, row.origin.unwrap_or_default(), row.orientation)
     }
@@ -1334,25 +1356,25 @@ impl<'a, H: Host> Batch<'a, H> {
                 limit,
             } => {
                 self.page(offset, limit)?;
-                let root_id = self.read(target)?.id;
+                let root = self.read(target)?;
                 if path.len() > super::hierarchy::MAX_DEPTH {
                     return fail("limit", "A group path may contain up to 32 child IDs.");
                 }
                 if path.iter().any(|id| !valid_id(id)) {
                     return fail("id", "Use child IDs from this document.");
                 }
-                let (total, items) = if self.creation(&root_id).is_some() {
+                let (total, items) = if self.creation(&root.id).is_some() {
                     if !path.is_empty() {
                         return Err(super::hierarchy::missing());
                     }
                     (0, Vec::new())
                 } else {
                     self.host
-                        .children(&root_id, &path, offset, limit, &mut self.scan_budget)?
+                        .children(&root, &path, offset, limit, &mut self.scan_budget)?
                 };
                 Ok(Outcome::Children {
-                    parent_id: path.last().unwrap_or(&root_id).clone(),
-                    root_id,
+                    parent_id: path.last().unwrap_or(&root.id).clone(),
+                    root_id: root.id,
                     total,
                     offset,
                     items,

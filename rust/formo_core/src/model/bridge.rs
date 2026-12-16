@@ -45,10 +45,11 @@ type Row = (
     PlacementState,
     Option<String>,
     Option<Pose>,
+    usize,
 );
 
 fn full_object(
-    (id, name, layer, material, (editable, hidden, locked), prototype_id, pose): Row,
+    (id, name, layer, material, (editable, hidden, locked), prototype_id, pose, child_count): Row,
 ) -> Object {
     let (translation, rotation_z, mirrored, frame) = pose
         .map_or((None, 0, false, None), |(p, angle, mirror, frame)| {
@@ -63,6 +64,7 @@ fn full_object(
         hidden,
         locked,
         prototype_id,
+        child_count,
         translation,
         rotation_z,
         mirrored,
@@ -88,7 +90,9 @@ fn visit_rows(
     rows: &[Row],
     visit: &mut impl FnMut(super::batch::Candidate<'_>) -> Result<()>,
 ) -> Result<()> {
-    for (id, name, layer, material, (editable, hidden, locked), prototype, origin) in rows {
+    for (id, name, layer, material, (editable, hidden, locked), prototype, origin, child_count) in
+        rows
+    {
         visit(super::batch::Candidate {
             id,
             name,
@@ -99,6 +103,7 @@ fn visit_rows(
             locked: *locked,
             prototype_id: prototype.as_deref(),
             origin: origin.map(|(p, _, _, _)| p),
+            child_count: *child_count,
             orientation: origin
                 .map(|(_, degrees, mirrored, frame)| Orientation {
                     degrees,
@@ -660,9 +665,38 @@ impl Host for Live<'_> {
         Ok((total, rows.into_iter().map(full_object).collect()))
     }
 
-    fn children(
+    fn assembly_measurement(
         &self,
         root: &str,
+        pose: super::hierarchy::Pose,
+        budget: &std::cell::Cell<usize>,
+    ) -> Result<Measurement> {
+        let group = self
+            .scene
+            .getattr("index")
+            .and_then(|index| index.get_item(root))
+            .map_err(|_| invalid_scene())?;
+        super::hierarchy::measure(LiveGroup(group), pose, budget, |child| {
+            let record = self
+                .scene
+                .call_method1("assembly_mesh", (&child.0,))
+                .map_err(|_| invalid_scene())?;
+            if record.is_none() {
+                return super::fail(
+                    "geometry",
+                    "An assembly member has unsupported or managed geometry.",
+                );
+            }
+            if record.is_instance_of::<pyo3::types::PyBool>() {
+                return Ok(None);
+            }
+            read(Ok(record)).map(Some)
+        })
+    }
+
+    fn children(
+        &self,
+        root: &Object,
         path: &[String],
         offset: usize,
         limit: usize,
@@ -671,9 +705,9 @@ impl Host for Live<'_> {
         let group = self
             .scene
             .getattr("index")
-            .and_then(|index| index.get_item(root))
+            .and_then(|index| index.get_item(&root.id))
             .map_err(|_| invalid_scene())?;
-        super::hierarchy::page(LiveGroup(group), path, offset, limit, budget)
+        super::hierarchy::page(LiveGroup(group), root, path, offset, limit, budget)
     }
 
     fn prepare_search(&mut self, steps: &[formo_api::Step]) {
@@ -760,7 +794,7 @@ impl Host for Live<'_> {
             // attribute, including clears which were already false.
             for start in (0..count).step_by(BLOCK) {
                 for (id, layer, state) in self.layer_rows(start, count.min(start + BLOCK))? {
-                    let item = full_object((id, String::new(), layer, None, state, None, None));
+                    let item = full_object((id, String::new(), layer, None, state, None, None, 0));
                     visit((&item).into())?;
                 }
             }
@@ -813,7 +847,7 @@ impl Host for Live<'_> {
                 self.layer_rows(start, end)?
                     .into_iter()
                     .map(|(id, layer, allowed)| {
-                        (id, String::new(), layer, None, allowed, None, None)
+                        (id, String::new(), layer, None, allowed, None, None, 0)
                     })
                     .collect()
             } else {
@@ -827,7 +861,7 @@ impl Host for Live<'_> {
             }
             visit_rows(&rows, &mut visit)?;
             if let Some(saved) = &mut reusable {
-                for (id, name, layer, material, _, prototype, _) in &rows {
+                for (id, name, layer, material, _, prototype, _, _) in &rows {
                     bytes += id.capacity()
                         + name.capacity()
                         + layer.as_ref().map_or(0, String::capacity)
@@ -1185,7 +1219,7 @@ pub(crate) fn model_edit_groups(
     let mut live = Live::new(scene)?;
     let targets = live.select(
         rows.into_iter()
-            .map(|(id, name, layer)| (id, name, layer, None, (true, false, false), None, None)),
+            .map(|(id, name, layer)| (id, name, layer, None, (true, false, false), None, None, 0)),
     );
     menu(
         live,
@@ -1221,7 +1255,7 @@ pub(crate) fn model_group_state(
     let mut live = Live::new(scene)?;
     let targets = live.select(
         rows.into_iter()
-            .map(|(id, layer, state)| (id, String::new(), layer, None, state, None, None)),
+            .map(|(id, layer, state)| (id, String::new(), layer, None, state, None, None, 0)),
     );
     dispatch_menu(
         live,
@@ -1315,6 +1349,7 @@ fn transform_groups(
             (true, false, false),
             owner,
             Some(pose),
+            0,
         )
     }));
     let steps = vec![Step::EditObjects { targets, edit }];

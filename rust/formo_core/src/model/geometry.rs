@@ -520,6 +520,31 @@ impl Mesh {
     }
 }
 
+pub(super) fn empty_measurement() -> Measurement {
+    Measurement {
+        vertices: 0,
+        edges: 0,
+        faces: 0,
+        bounds: [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
+    }
+}
+
+pub(super) fn accumulate(total: &mut Measurement, row: Measurement) -> Result<()> {
+    for (value, amount) in [
+        (&mut total.vertices, row.vertices),
+        (&mut total.edges, row.edges),
+        (&mut total.faces, row.faces),
+    ] {
+        *value = value.checked_add(amount).ok_or_else(|| {
+            formo_api::Failure::new("limit", "The selected geometry has too many elements.")
+        })?;
+    }
+    for point in row.bounds {
+        crate::include_position(&mut total.bounds, point);
+    }
+    Ok(())
+}
+
 pub(super) fn placed(
     mut geometry: Measurement,
     translation: Point,

@@ -3801,17 +3801,21 @@ fn nested_workbench_containers_preserve_order_references_and_history() {
     let rows = json!(info.results);
     assert_eq!(rows[0]["total"], 1);
     assert_eq!(rows[0]["items"][0]["id"], root["uid"]);
-    assert!(rows[0]["items"][0]["translation"].is_null());
+    assert_eq!(rows[0]["items"][0]["translation"], json!([10., 0., 0.]));
+    assert_eq!(rows[0]["items"][0]["child_count"], 1);
     for (bad, code) in [
         (
-            json!({"op":"translate","target":target,"delta":[0,0,1000]}),
-            "placement",
+            json!({"op":"translate","target":target,"delta":[1e11,0,0]}),
+            "precision",
         ),
         (
             json!({"op":"rename","target":child,"name":"Detached"}),
             "not_found",
         ),
-        (json!({"op":"measure","target":target}), "geometry"),
+        (
+            json!({"op":"rotate","axis":"x","degrees":37,"target":target}),
+            "rotation",
+        ),
         (
             json!({"op":"make_component","target":target}),
             "not_primitive",
@@ -4021,5 +4025,89 @@ fn mixed_family_protects_nested_uses_and_replays_successive_owner_splits() {
             assert!(run(&mut doc, "redo", json!([])).ok);
             assert_eq!(&doc.export_fm(), expected);
         }
+    }
+}
+
+#[test]
+fn nested_workbench_full_assembly_transform_reports_current_pose_and_geometry() {
+    let original = include_bytes!("../../../examples/model/assembly.fm");
+    let plan: Value =
+        serde_json::from_slice(include_bytes!("../../../examples/model/move-assembly.json"))
+            .unwrap();
+    let mut doc = Document::from_fm(original).unwrap();
+    let start = doc.export_fm();
+    let before = doc.status().revision;
+    let preview = run(&mut doc, "preview", plan["steps"].clone());
+    assert!(
+        preview.ok && preview.events.is_empty(),
+        "{:?}",
+        preview.error
+    );
+    assert_eq!(doc.status().revision, before);
+    assert_eq!(doc.export_fm(), start);
+    let answer = run(&mut doc, "apply", plan["steps"].clone());
+    assert_eq!(preview.results, answer.results);
+    let rows = json!(answer.results);
+    assert_eq!(rows[1]["geometry"]["vertices"], 48);
+    assert_eq!(rows[6]["geometry"]["edges"], 72);
+    assert_eq!(rows[6]["geometry"]["faces"], 36);
+    assert_eq!(
+        rows[6]["geometry"]["bounds"][1],
+        json!([f64::from(16.2_f32), 9.75, 12.5])
+    );
+    assert_eq!(
+        rows[7]["items"][2]["world"]["origin"],
+        json!([13., 9.5, 12.])
+    );
+    assert_eq!(rows[8]["total"], 1);
+    let current = doc.export_fm();
+    let mut again = Document::from_fm(&current).unwrap();
+    let geometry = run(
+        &mut again,
+        "query",
+        json!([plan["steps"][0], plan["steps"][6], plan["steps"][7]]),
+    );
+    assert_eq!(geometry.results[1..], answer.results[6..8]);
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(start, doc.export_fm());
+    let bad = run(
+        &mut doc,
+        "apply",
+        json!([
+            plan["steps"][0],plan["steps"][2],
+            {"op":"translate","target":{"ref":"tower"},"delta":[1e11,0,0]}
+        ]),
+    );
+    assert_eq!(bad.error.unwrap().code, "precision");
+    assert_eq!(start, doc.export_fm());
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    assert_eq!(current, doc.export_fm());
+}
+
+#[test]
+fn mixed_family_world_bounds_follow_parent_without_moving_top_level_peers() {
+    for top_first in [false, true] {
+        let bytes = serde_json::to_vec(&mixed_family(top_first)).unwrap();
+        let mut doc = Document::from_fm(&bytes).unwrap();
+        let root = json!({"id":"0123456789abcdef"});
+        let member = json!({"id":"0000000000000001"});
+        let check = json!({"op":"measure","target":member});
+        let combined = json!({"op":"measure","target":root});
+        let answer = run(
+            &mut doc,
+            "apply",
+            json!([
+                check,combined,
+                {"op":"translate","target":root,"delta":[2000,-3000,1000]},
+                combined,check
+            ]),
+        );
+        assert!(answer.ok, "{:?}", answer.error);
+        let rows = json!(answer.results);
+        assert_eq!(rows[0], rows[4]);
+        assert_eq!(rows[1]["geometry"]["faces"], 12);
+        assert_eq!(rows[3]["geometry"]["bounds"][0], json!([12., -3., 7.]));
+        let saved = doc.export_fm();
+        assert_eq!(Document::from_fm(&saved).unwrap().export_fm(), saved);
     }
 }

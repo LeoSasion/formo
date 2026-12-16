@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Nested placements keep local geometry and explicit ownership. The public
-//! object of a container has no leaf transform: leaf operations cannot
-//! accidentally drop its children or transform the parent's mesh alone.
+//! object owns the pose. Container geometry is always measured in full,
+//! and leaf-only mesh operations still require a leaf.
 use super::geometry::{self, Orientation, Point};
 use super::{Creation, Result};
 
@@ -32,7 +32,6 @@ impl Pose {
 
 #[derive(Clone, Debug)]
 pub(super) struct Container {
-    pub local: Pose,
     // Unlike a leaf's public prototype_id, this reference describes only
     // the mesh held directly by this container. It may be an empty mesh.
     pub source: Option<String>,
@@ -41,13 +40,10 @@ pub(super) struct Container {
 
 impl Creation {
     pub(super) fn pose(&self) -> Pose {
-        self.container.as_ref().map_or_else(
-            || Pose {
-                orientation: Orientation::from(&self.object),
-                origin: self.object.translation.unwrap_or_default(),
-            },
-            |node| node.local,
-        )
+        Pose {
+            orientation: Orientation::from(&self.object),
+            origin: self.object.translation.unwrap_or_default(),
+        }
     }
 
     pub(super) fn source_id(&self) -> Option<&str> {
@@ -142,12 +138,19 @@ pub(super) fn missing() -> formo_api::Failure {
 
 pub(super) fn page<N: Node>(
     mut parent: N,
+    root: &formo_api::Object,
     path: &[String],
     offset: usize,
     limit: usize,
     budget: &mut usize,
 ) -> Result<(usize, Vec<formo_api::Child>)> {
-    let mut world = parent.transform()?;
+    let mut world = match root.translation {
+        Some(origin) => Pose {
+            origin: geometry::point(origin)?,
+            orientation: root.into(),
+        },
+        None => parent.transform()?,
+    };
     for key in path {
         let count = super::batch::check_count(parent.count()?, *budget)?;
         *budget -= count;
@@ -279,4 +282,47 @@ impl<'a> FileTree<'a> {
     pub fn curve_source(&self, id: &'a str) -> &'a str {
         self.curves.get(id).copied().unwrap_or(id)
     }
+}
+
+/// Visit every placement, including a container's own mesh. A local AABB
+/// transformed once at the end would skip the workbench's per-level rounding.
+pub(super) fn measure<N: Node>(
+    root: N,
+    mut pose: Pose,
+    budget: &std::cell::Cell<usize>,
+    mut local: impl FnMut(&N) -> Result<Option<formo_api::Measurement>>,
+) -> Result<formo_api::Measurement> {
+    fn visit<N: Node>(
+        current: N,
+        world: Pose,
+        depth: usize,
+        left: &std::cell::Cell<usize>,
+        local: &mut impl FnMut(&N) -> Result<Option<formo_api::Measurement>>,
+        total: &mut formo_api::Measurement,
+    ) -> Result<()> {
+        if depth > MAX_DEPTH || left.get() == 0 {
+            return super::fail(
+                "limit",
+                "Measure up to 65536 placements and 32 child levels per batch.",
+            );
+        }
+        left.set(left.get() - 1);
+        let count = current.count()?;
+        if let Some(bounds) = local(&current)? {
+            let placed = geometry::placed(bounds, world.origin, world.orientation)?;
+            geometry::accumulate(total, placed)?;
+        } else if count == 0 {
+            return super::fail("geometry", "Every leaf must contain measurable geometry.");
+        }
+        for index in 0..count {
+            let next = current.at(index)?;
+            let pose = world.child(next.transform()?)?;
+            visit(next, pose, depth + 1, left, local, total)?;
+        }
+        Ok(())
+    }
+    pose.origin = geometry::point(pose.origin)?;
+    let mut total = geometry::empty_measurement();
+    visit(root, pose, 0, budget, &mut local, &mut total)?;
+    Ok(total)
 }

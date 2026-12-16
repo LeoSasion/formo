@@ -267,9 +267,15 @@ trait Host {
     fn journal_mut(&mut self) -> &mut Journal;
     fn object(&self, id: &str) -> Result<Option<Object>>;
     fn objects(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Object>)>;
-    fn children(
+    fn assembly_measurement(
         &self,
         root: &str,
+        pose: hierarchy::Pose,
+        budget: &std::cell::Cell<usize>,
+    ) -> Result<Measurement>;
+    fn children(
+        &self,
+        root: &Object,
         path: &[String],
         offset: usize,
         limit: usize,
