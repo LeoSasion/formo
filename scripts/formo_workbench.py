@@ -2483,7 +2483,9 @@ class Document(GroupEditMixin):
         self._apply_transform(targets, commands)
 
     def _rotate(self, args):
-        targets, groups = self._targets(args)
+        index = ({g.uid: g for g in self.scene.groups}
+                 if self.scene.edit_group is None and not args.get("copy") else None)
+        targets, groups = self._targets(args, group_index=index)
         center = QVector3D(*coordinates(args.get("center"), 3, "Rotation center"))
         axis = direction(args.get("axis"), "Rotation axis")
         angle, = coordinates([args.get("angle_deg")], 1, "Rotation angle", units="values in degrees")
@@ -2504,6 +2506,10 @@ class Document(GroupEditMixin):
             tool._sel_faces = [obj for obj in targets if not isinstance(obj, (Group, Edge))]
             tool._sel_edges = [obj for obj in targets if isinstance(obj, Edge)]
             self._execute(tool._make_builder()([angle]))
+            return
+        if (len(groups) == len(targets)
+                and workbench_model_api.rotate_selected_groups(self, groups, center, axis, angle, index)):
+            self.scene.select(targets)
             return
         commands = [RotateGroupCommand(group, center, axis, angle) for group in groups]
         if vertices := self._vertices(targets):

@@ -754,8 +754,8 @@ def edit_selected_groups(doc, groups, *, layer=None, names=None, material=None, 
                           material.name if material is not None else None)
 
 
-def move_selected_groups(doc, groups, delta, index):
-    """The workbench supplies metres already rounded by the transform tool."""
+def _transform_selection(doc, groups, index, action, *args):
+    """Use the exact workbench selection and its single-precision poses."""
     # A moved wall may have a separate cutting object. The general command
     # owns the resulting host mesh and opening records in that history step.
     if index is None or len(index) != len(doc.scene.groups) or openings._marked(doc.scene):
@@ -768,7 +768,25 @@ def move_selected_groups(doc, groups, delta, index):
         if pose is None or not group.uid.isprintable():
             return False
         rows.append((group.uid, group.layer, view._prototype_id(group), pose))
-    return view.menu_edit(_native.require().model_move_groups, rows, delta.toTuple())
+    return view.menu_edit(action, rows, *args)
+
+
+def move_selected_groups(doc, groups, delta, index):
+    return _transform_selection(doc, groups, index, _native.require().model_move_groups, delta.toTuple())
+
+
+def rotate_selected_groups(doc, groups, center, axis, angle, index):
+    """Resolve only exact quarter turns. Leave arbitrary axes and copies to their tool."""
+    if (index is None or angle not in (-270, -180, -90, 90, 180, 270)
+            or axis.x() or axis.y() or abs(axis.z()) != 1):
+        return False
+    from core.history import rotation_matrix
+
+    # The tool rounds the rotation's translation before composing it with
+    # each placement. Supply its two offsets once, including the inverse.
+    offsets = [rotation_matrix(center, axis, turn).data()[12:14] for turn in (angle, -angle)]
+    return _transform_selection(doc, groups, index, _native.require().model_rotate_groups,
+                                int(axis.z() * angle), (center.x(), center.y()), offsets)
 
 
 def edit_material_color(doc, name, rgb):

@@ -95,8 +95,32 @@ fn visit_rows(
     Ok(())
 }
 
+/// Two tool offsets, rounded by the live matrix implementation once for
+/// the entire gesture. Admit the planned rotation only when the tool's
+/// composition and inverse give exactly these same placement origins.
+struct MenuTurn {
+    degrees: u16,
+    offsets: [[f32; 2]; 2],
+}
+
+impl MenuTurn {
+    fn matches(&self, change: &super::Edit) -> bool {
+        let (Some(old), Some(new)) = (change.before.translation, change.after.translation) else {
+            return false;
+        };
+        let forward = super::geometry::orient(old, self.degrees);
+        let reverse = super::geometry::orient(new, 360 - self.degrees);
+        old[2] == new[2]
+            && (0..2).all(|i| {
+                f64::from(forward[i] as f32 + self.offsets[0][i]) == new[i]
+                    && f64::from(reverse[i] as f32 + self.offsets[1][i]) == old[i]
+            })
+    }
+}
+
 struct Live<'py> {
     projection: Option<OnceCell<Projection>>,
+    menu_turn: Option<MenuTurn>,
     // One projection of exactly the authorized groups for a single menu step.
     // A general recipe still reads the live objects with all their fields.
     selected: Option<std::collections::HashMap<String, Object>>,
@@ -114,6 +138,7 @@ impl<'py> Live<'py> {
             ctx,
             journal,
             projection: None,
+            menu_turn: None,
             selected: None,
         })
     }
@@ -687,6 +712,17 @@ impl Host for Live<'_> {
     }
 
     fn commit(&mut self, patch: Patch, changes: &Arc<Changes>) -> Result<()> {
+        // Check before packaging or invoking any workbench mutation.
+        if self
+            .menu_turn
+            .as_ref()
+            .is_some_and(|turn| !patch.edited.iter().all(|c| turn.matches(c)))
+        {
+            return Err(Failure::new(
+                "precision",
+                "The rotation needs the general transform tool.",
+            ));
+        }
         let py = self.scene.py();
         let data = live_patch(py, &patch).map_err(|_| invalid_scene())?;
         let changes =
@@ -853,19 +889,57 @@ pub(crate) fn model_move_groups(
     rows: Vec<MenuPlacement>,
     delta: [f64; 3],
 ) -> PyResult<bool> {
-    use formo_api::{ObjectEdit, Step, MAX_OBJECT_EDITS};
+    transform_groups(
+        scene,
+        rows,
+        formo_api::ObjectEdit::Translate { delta },
+        None,
+    )
+}
+
+#[pyfunction]
+pub(crate) fn model_rotate_groups(
+    scene: Bound<'_, PyAny>,
+    rows: Vec<MenuPlacement>,
+    degrees: i32,
+    pivot: [f64; 2],
+    offsets: [[f32; 2]; 2],
+) -> PyResult<bool> {
+    let turn = degrees.rem_euclid(360);
+    if !matches!(turn, 90 | 180 | 270) {
+        return Ok(false);
+    }
+    transform_groups(
+        scene,
+        rows,
+        formo_api::ObjectEdit::RotateZ {
+            degrees,
+            pivot: Some(pivot),
+        },
+        Some(MenuTurn {
+            degrees: turn as u16,
+            offsets,
+        }),
+    )
+}
+
+fn transform_groups(
+    scene: Bound<'_, PyAny>,
+    rows: Vec<MenuPlacement>,
+    edit: formo_api::ObjectEdit,
+    turn: Option<MenuTurn>,
+) -> PyResult<bool> {
+    use formo_api::{Step, MAX_OBJECT_EDITS};
     if rows.len() > MAX_OBJECT_EDITS || rows.iter().any(|r| !super::batch::valid_id(&r.0)) {
         return Ok(false);
     }
     let mut live = Live::new(scene)?;
+    live.menu_turn = turn;
     let targets =
         live.select(rows.into_iter().map(|(id, layer, owner, pose)| {
             (id, String::new(), layer, None, true, owner, Some(pose))
         }));
-    let steps = vec![Step::EditObjects {
-        targets,
-        edit: ObjectEdit::Translate { delta },
-    }];
+    let steps = vec![Step::EditObjects { targets, edit }];
     match dispatch_menu(live, Action::Apply, steps) {
         Ok(_) => Ok(true),
         Err(failure)

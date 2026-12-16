@@ -56,12 +56,13 @@ def test_desktop_group_attributes_and_shared_events_have_the_same_revision(reque
     assert all(g["prototype_id"] == a for g in groups)
 
 
-@pytest.mark.parametrize("op", ["object_rename", "object_batch_rename", "object_layer", "move"])
+@pytest.mark.parametrize("op", ["object_rename", "object_batch_rename", "object_layer", "move", "rotate"])
 def test_late_menu_failure_never_publishes_or_retries_an_edit(document, monkeypatch, op):
     doc = document
     made = apply(doc, create())
     a, b, c = doc.scene.groups
     data = {"move": {"ids": [a.uid, c.uid], "delta": [0.5, 0, 1]},
+            "rotate": {"ids": [a.uid, c.uid], "angle_deg": 90, "axis": [0, 0, 1], "center": [1, 2, 0]},
             "object_rename": {"id": a.uid, "name": "East"},
             "object_batch_rename": {"names": {a.uid: "East", b.uid: "West"}},
             "object_layer": {"ids": [c.uid, a.uid], "layer": "Plan"}}[op]
@@ -175,7 +176,7 @@ def test_group_menu_does_not_change_hidden_names_or_existing_model_fields_by_acc
     assert second.children[0].name == "Nested" and second.children[0].layer == "Plan"
 
 
-@pytest.mark.parametrize("op", ["object_rename", "object_batch_rename", "object_layer", "move"])
+@pytest.mark.parametrize("op", ["object_rename", "object_batch_rename", "object_layer", "move", "rotate"])
 @pytest.mark.parametrize("lock", ["object", "layer", "owner"])
 def test_locked_group_in_a_menu_selection_rejects_every_write(document, op, lock):
     doc = document
@@ -192,6 +193,7 @@ def test_locked_group_in_a_menu_selection_rejects_every_write(document, op, lock
     state = doc.history.state
     original = [(g.name, g.layer, g.xform.data()) for g in (a, b, c)]
     data = {"move": {"ids": [a.uid, c.uid], "delta": [0.5, 0, 1]},
+            "rotate": {"ids": [a.uid, c.uid], "angle_deg": 90, "axis": [0, 0, 1], "center": [1, 2, 0]},
             "object_rename": {"id": c.uid, "name": "East"},
             "object_batch_rename": {"names": {b.uid: "West", c.uid: "East"}},
             "object_layer": {"ids": [a.uid, b.uid, c.uid], "layer": "Plan"}}[op]
@@ -237,7 +239,8 @@ def test_shared_resource_is_resolved_once_per_step_after_checking_source_access(
 
 
 @pytest.mark.parametrize("sync", [2, 3])
-def test_moving_placements_keeps_incremental_snapshots_and_matching_events(request_workbench, sync):
+@pytest.mark.parametrize("op", ["move", "rotate"])
+def test_transforming_placements_keeps_incremental_snapshots_and_matching_events(request_workbench, sync, op):
     request = request_workbench
     desktop = {"X-Formo-Client": "desktop"}
     doc = request("/api/session?sync=1", {"kind": "new"}, **desktop)
@@ -246,8 +249,9 @@ def test_moving_placements_keeps_incremental_snapshots_and_matching_events(reque
     a, b, c = created["events"][0]["changes"]["created"]
     state = request(route + f"?sync={sync}", **desktop)
     origin = state["mesh"]["instance_placements"]
-    actions = [{"op": "move", "ids": [c, b, c], "delta": [1.25, -2, .5]},
-               {"op": "undo"}, {"op": "redo"}]
+    action = ({"op": "move", "ids": [c, b, c], "delta": [1.25, -2, .5]} if op == "move" else
+              {"op": "rotate", "ids": [c, b, c], "center": [1., 2., 3.], "angle_deg": 90, "axis": [0, 0, 1]})
+    actions = [action, {"op": "undo"}, {"op": "redo"}]
     revisions = []
     for cmd in actions:
         ack = request(route + f"/command?sync={sync}&base=" + state["revision"], cmd, **desktop)
@@ -262,7 +266,12 @@ def test_moving_placements_keeps_incremental_snapshots_and_matching_events(reque
         for uid in (b, c):
             expected = origin[uid][12:15]
             if cmd["op"] != "undo":
-                expected = [p + d for p, d in zip(expected, actions[0]["delta"], strict=True)]
+                if op == "move":
+                    expected = [p + d for p, d in zip(expected, action["delta"], strict=True)]
+                else:
+                    x, y, z = expected
+                    expected = [3. - y, x + 1., z]
+                    assert poses[uid][:6] == [0, 1, 0, 0, -1, 0]
             assert poses[uid][12:15] == expected
     page, = request(route + "/model", query(created["revision"]), **desktop)["results"]
     assert [event["action"] for event in page["items"]] == ["apply", "undo", "redo"]
@@ -359,3 +368,97 @@ def test_moving_a_wall_with_a_separate_cutting_window_heals_and_restores_its_hol
     menu(doc, op="redo")
     assert _holes(wall.mesh) == 0 and openings.made(window)["host"] is None
     assert openings.made(window)["uid"] == window.uid and openings.wants_opening(window)
+
+
+@pytest.mark.parametrize("angle", [-270, -180, -90, 90, 180, 270])
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_turn_matches_tool_and_recipe_across_orientations(document, angle, direction):
+    from core.history import rotation_matrix
+
+    doc = document
+    apply(doc, create())
+    a, b, c = doc.scene.groups
+    assert apply(doc, [{"op": "rotate_z", "target": {"id": b.uid}, "degrees": 270},
+                       {"op": "mirror", "target": {"id": c.uid}, "axis": "x"}])["ok"]
+    b.xform.translate(0.25, -0.5, 0.75)
+    c.material = {"mat": "Stone", "back": {"layer": "A"}}
+    paint = c.material
+    original = [g.xform for g in (a, b, c)]
+    selected = [c.uid, a.uid, b.uid]
+    targets = [{"id": uid} for uid in selected]
+    center = [1.25, -2., 14.75]
+    axis = [0, 0, direction * 2.]
+    matrix = rotation_matrix(QVector3D(*center), QVector3D(*axis), angle)
+    expected = [(matrix * m).data() for m in original]
+    edits = [{"op": "edit_objects", "targets": targets, "edit": {
+        "op": "rotate_z", "degrees": angle * direction, "pivot": [1250, -2000]}}]
+    reads = [{"op": "get", "target": target} for target in targets]
+    predicted = apply(doc, edits + reads, action="preview", access=False)
+    assert predicted["ok"] and len(doc.history.undo_stack) == 2
+    marker = doc.revision
+    menu(doc, op="rotate", ids=[*selected, a.uid], axis=axis, angle_deg=angle, center=center)
+    assert isinstance(doc.history.undo_stack[-1], ModelBatch)
+    assert doc.scene.selection == {a, b, c} and len(doc.history.undo_stack) == 3
+    assert [g.xform.data() for g in doc.scene.groups] == expected
+    assert a.mesh is b.mesh is c.mesh and c.material is paint
+    assert apply(doc, reads, action="query", access=False)["results"] == predicted["results"][1:]
+    menu(doc, op="undo")
+    assert all(g.xform is x for g, x in zip(doc.scene.groups, original, strict=True))
+    menu(doc, op="redo")
+    assert [g.xform.data() for g in doc.scene.groups] == expected
+    assert a.mesh is b.mesh is c.mesh and c.material is paint
+    events = poll(doc, marker)["results"][0]["items"]
+    assert [e["action"] for e in events] == ["apply", "undo", "redo"]
+    assert all(e["changes"]["updated"] == selected for e in events)
+
+
+@pytest.mark.parametrize("kind", ["tilted", "scaled", "children", "axis", "angle", "full", "fraction", "copy"])
+def test_general_rotate_keeps_one_command_and_exact_tool_results(document, kind):
+    from core.history import rotation_matrix
+
+    doc = document
+    apply(doc, create())
+    a, b, c = doc.scene.groups
+    if kind == "tilted":
+        c.xform.rotate(37., 1., 0., 0.)
+    elif kind == "scaled":
+        c.xform.scale(1., 2., 3.)
+    elif kind == "children":
+        c.adopt([Group()])
+    elif kind == "fraction":
+        c.xform.translate(.1, .2, 0.)
+    before = [g.xform.data() for g in (a, b, c)]
+    axis = [0, 1, 0] if kind == "axis" else [0, 0, 1]
+    degrees = 37 if kind == "angle" else 360 if kind == "full" else 90
+    center = [.1, .25, .75] if kind == "fraction" else [2, -3, 4]
+    matrix = rotation_matrix(QVector3D(*center), QVector3D(*axis), degrees)
+    rotated = [(matrix * g.xform).data() for g in (a, c)]
+    menu(doc, op="rotate", ids=[a.uid, c.uid], center=center, angle_deg=degrees, axis=axis, copy=kind == "copy")
+    assert not isinstance(doc.history.undo_stack[-1], ModelBatch)
+    assert len(doc.history.undo_stack) == 2
+    if kind == "copy":
+        assert len(doc.scene.groups) == 5 and [g.xform.data() for g in (a, b, c)] == before
+    else:
+        assert [g.xform.data() for g in (a, c)] == rotated and b.xform.data() == before[1]
+    menu(doc, op="undo")
+    assert len(doc.history.undo_stack) == 1
+
+
+def test_rotated_columns_round_trip_with_stable_ids(document, tmp_path):
+    from scripts.formo_workbench import Document
+
+    made = apply(document, create())
+    a, b, c = document.scene.groups
+    ids = made["events"][0]["changes"]["created"]
+    menu(document, op="rotate", ids=[a.uid, c.uid], center=[.25, -.5, 0],
+         axis=[0, 0, 1], angle_deg=90)
+    assert isinstance(document.history.undo_stack[-1], ModelBatch)
+    path = tmp_path / "旋转.fm"
+    igz.save_scene(document.scene, path)
+    reopened = Document(path)
+    try:
+        groups = reopened.scene.groups
+        assert [g.xform.data() for g in groups] == [g.xform.data() for g in (a, b, c)]
+        assert [g.uid for g in groups] == ids and len({g.mesh for g in groups}) == 1
+    finally:
+        reopened.close()
