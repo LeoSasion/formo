@@ -210,7 +210,7 @@ formo mcp --open wall.fm --allow-save --output copy.fm
 | `formo_model` | 与本地模式共用版本化命令、查询和批量事务。写入须有当前版本 |
 | `save_document` | 仅请求工作台保存当前已有本地文件，无路径参数。等待对应请求的成功回执。保存排队或执行期间禁止桥写入。若超时，先在工作台确认状态再决定是否重试 |
 
-除 `formo_model` 外的工具都不接收参数。保存状态轮询属于宿主内部协议。未绑定工作台的原生模式只公开 `formo_model` 和已授权的插件命令，不能借用工作台的保存队列。
+上表五个内置工具中，只有 `formo_model` 接收参数。`formo_describe` 和插件使用自己的输入模式。保存状态轮询属于宿主内部协议。未绑定工作台时，原生模式使用本地文档、`formo_model` 和已授权的插件，可按配置提供精简发现和[单次本地保存](#从无界面-mcp-保存一次快照)。
 
 1. 先发 `{"version":1,"action":"query"}`。将取得的 `revision` 作为不透明字符串使用。
 2. 用 `validate` 校验同一批步骤，成功时不附逐步结果。需要看结果则用 `preview`。二者都不改文档，临时 `preview:` ID 不能在下次请求中使用。预览成功仍需实际写入权限。
@@ -245,6 +245,8 @@ formo mcp --open wall.fm --allow-save --output copy.fm
 |---|---|
 | `rectangle`、`box` | 以 `origin` 为最小角点，按 `size` 新建独立 XY 面或正向实体。原点默认 [0,0,0] |
 | `cylinder` | [圆柱示例](../examples/model/cylinder.json)以底圆心为原点，沿 +Z，半径 `radius`、高度 `height`、分段 `segments`。上下圈保留曲线，侧壁接缝平滑。每个圆柱 3 至 2048 段，计入[共享几何预算](#精度和预算) |
+| `read_meshes` | 按范围读取[原始图、实例变换和句柄](#读取原始网格) |
+| `edit_topology`、`resolve_elements` | [局部编辑与引用追踪](#局部拓扑编辑与引用)，支持拆边、拆合面、移点和翻面 |
 | `build_mesh` | 按局部顶点、边与带孔面环[显式批量构建](#显式批量构建)，保留指定的连接关系 |
 | `linework` | 新建无面的[三维线组](#自由边与三维折线)，按点序或明确给出的端点索引连线 |
 | `polygon` | 以 `origin` 为局部原点，使用 XY 外环 `vertices` 和可选的 `holes` 新建一个[带孔轮廓](#带孔轮廓)或普通多边形面。允许凹多边形，单个轮廓最多 512 个输入角点和 32 个孔 |
@@ -399,7 +401,31 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 * `instances` 按选择顺序返回 `object`、`axes` 与指向 `definitions` 的下标 `definition`。局部顶点经矩阵左乘后加 `object.translation` 得世界坐标，缺省平移为零，长度为米。Rust 可调用 `MeshInstance::world_point`。
 * 每份定义的 `points` 是原始局部点，`edges` 是按建模顺序排列的两个端点下标，`faces` 每面首环为外轮廓，随后为各孔洞。相邻点和首尾点构成有向边。可按无向边汇总邻接面，允许没有邻面、一面或多于两面。可选的 `soft`、`hidden`、`curved` 均为边下标列表。
 * 下标从零开始，仅在当前版本和结果范围内有效。定义上限为 8,192 点、32,768 边、8,192 面及 32,768 个面环顶点。每批按点数加两倍边数再加面环顶点数累计，最多 131,072。超过额度返回 `limit`，不会截断或提交前面的步骤。
-* 这里没有三角化或强制补面。返回对象级图层和材质引用，面级 UV、解析参数、拆合谱系尚待补全。参见[回归](../tests/test_formo_model_topology.py)和[插件内自主诊断](formo-plugin-api.md#让插件读取拓扑并返回诊断)。
+* 这里没有三角化或强制补面。返回对象级图层和材质引用，`handle` 可用于[编辑与追踪局部引用](#局部拓扑编辑与引用)。面级 UV 和解析参数尚待补全。参见[回归](../tests/test_formo_model_topology.py)和[插件内自主诊断](formo-plugin-api.md#让插件读取拓扑并返回诊断)。
+
+### 局部拓扑编辑与引用
+
+[完整配方](../examples/model/edit-topology.json)在 4 m × 2 m 矩形上拆面，再拆两面共用的对角线。提交后有 5 个点、6 条边、2 个面，面积仍是 8 m²。两次编辑和创建合并为一次撤销。
+
+```sh
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/edit-topology.json
+```
+
+先用 `read_meshes` 取得实例的 `handle` 和局部定义。保存元素引用时，记录该句柄以及 `{"kind":"face","index":0}` 这样的局部定位。支持 `vertex`、`edge`、`face`。句柄包括根组到当前摆放的完整 `path`、由文件身份和来源限定的 `owner`、有序图及最近一次编辑的 `stamp`。把这三个字段视为整体。打开同一文件后，可用新会话复核引用。写入仍要传当前会话的 `base`。预览中创建的临时标识不能用于正式提交。
+
+`edit_topology` 接收 `target`、`expected` 和 `edit`。编辑存量对象要把当前 `handle` 原样填到 `expected`，同批新建组可按别名省略。后续编辑以最新图为准，可从上一步预览结果取得下一份句柄。支持可编辑的独立叶组，修改后使用显式网格保存。组级材质、图层、变换和对象 ID 保留。共享定义、嵌套子件、受管构件、解析圆柱、不能保留的面属性、边图层及顶点标注等暂时拒绝。命令不会猜测未知属性如何分配。
+
+| `edit.kind` | 调用约定 |
+|---|---|
+| `split_edge` | `edge` 是原始边序号，`parameter` 是沿该边的开区间 (0, 1) 参数。更新使用该边的每个外环和孔环，保留软边及隐藏标志。孤边和多面共边也可拆分 |
+| `split_face` | `face` 与 `vertices:[a,b]` 指定外环两点，插入面内对角线。完整孔环归入相应子面。接触边界中途的顶点、切孔、穿出凹面或重复已有边都会失败 |
+| `merge_faces` | `edge` 必须由且仅由两个共面外环反向使用。只消去指定的公共边 |
+| `move_vertices` | `positions:[{"vertex":0,"point":[0,500,0]}]` 用请求单位指定局部绝对位置。先同时移动，再校验结果，拒绝重合点、破坏平面或环形的变更 |
+| `reverse_faces` | `faces:[1,2]` 一次反转指定面的所有环，固定各环首点。参考[方向修复插件](formo-plugin-api.md#基于相邻关系的局部修复) |
+
+成功返回 `topology_changed`，包含对象、更新后的句柄和 `change`。其中 `input`、`output` 依次是点、边、面数量。`relations` 记录原元素到目标序号的变化，包括由边首次使用次序引起的点重排。未列出的元素沿用原序号。一次批次中的选择、编辑与关系记录共用工作量预算。
+
+用 `resolve_elements` 的 `target`、`from`（原句柄）、`elements`（1 至 256 个定位）回查。返回顺序和输入一致。只有 `unique` 可以直接确定目标。`ambiguous` 给出多个候选并要求选择，`removed` 表示没有后继，`stale` 表示无法证明来源。拆出的两面再次合并后，原面的多个候选会收敛。撤销、重做恢复对应版本的几何和关系。文件键 `formo.topology.v1` 为每份显式图保留最近至多 64 次变更和总计 8,192 条关系，超过时按最旧的完整变更移出。缺失的链路不按坐标补猜。详见[跨入口与历史用例](../tests/test_formo_model_edit_topology.py)。
 
 ### 按页读取边
 

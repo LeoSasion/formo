@@ -4777,6 +4777,73 @@ sdk-protocol-2/load-abi2	load-abi2	schema.wall	1	9	9	50512700	23396352	58384384	
 sdk-tool-1/events	events	tool.complete	1	9	9	46566400			-
 sdk-tool-1/full	full	tool.complete	1	9	5	60045500			-
 sdk-tool-1/sparse	sparse	tool.complete	1	9	9	43333200			-
+sdk-topology-2/checked	checked	mcp.native.8.read	1	9	5	206600	22827008	58236928	-
+sdk-topology-2/checked	checked	mcp.native.8.proposal	1	9	5	1595500	22827008	58236928	-
+sdk-topology-2/checked	checked	mcp.native.8.apply	1	9	3	1653300	22999040	58236928	-
+sdk-topology-2/checked	checked	mcp.bound.8.read	1	9	1	995000	25927680	58236928	-
+sdk-topology-2/checked	checked	mcp.bound.8.proposal	1	9	7	2208900	25931776	58236928	-
+sdk-topology-2/checked	checked	mcp.bound.8.apply	1	9	5	3232500	26030080	58236928	-
+sdk-topology-2/checked	checked	mcp.native.32.read	1	9	1	2347400	28884992	58236928	-
+sdk-topology-2/checked	checked	mcp.native.32.proposal	1	9	5	3467900	28884992	58236928	-
+sdk-topology-2/checked	checked	mcp.native.32.apply	1	9	2	4566400	29863936	58236928	-
+sdk-topology-2/checked	checked	mcp.bound.32.read	1	9	9	5675700	30191616	58236928	-
+sdk-topology-2/checked	checked	mcp.bound.32.proposal	1	9	4	6208200	30199808	58236928	-
+sdk-topology-2/checked	checked	mcp.bound.32.apply	1	9	8	8296000	30474240	58236928	-
+sdk-topology-2/checked	checked	mcp.native.56.read	1	9	9	7005000	35065856	58236928	-
+sdk-topology-2/checked	checked	mcp.native.56.proposal	1	9	4	8125200	33427456	58236928	-
+sdk-topology-2/checked	checked	mcp.native.56.apply	1	9	2	10716800	37158912	58236928	-
+sdk-topology-2/checked	checked	mcp.bound.56.read	1	9	3	13892600	36265984	58236928	-
+sdk-topology-2/checked	checked	mcp.bound.56.proposal	1	9	4	14679400	36454400	58236928	-
+sdk-topology-2/checked	checked	mcp.bound.56.apply	1	9	4	20443800	37601280	58236928	-
+sdk-topology-2/compact	compact	mcp.native.8.read	1	9	2	196900	22794240	57954304	-
+sdk-topology-2/compact	compact	mcp.native.8.proposal	1	9	8	1516000	22794240	57954304	-
+sdk-topology-2/compact	compact	mcp.native.8.apply	1	9	9	1651400	22872064	57954304	-
+sdk-topology-2/compact	compact	mcp.bound.8.read	1	9	2	966400	25272320	57954304	-
+sdk-topology-2/compact	compact	mcp.bound.8.proposal	1	9	5	2386900	25399296	57954304	-
+sdk-topology-2/compact	compact	mcp.bound.8.apply	1	9	2	3548900	25493504	57954304	-
+sdk-topology-2/compact	compact	mcp.native.32.read	1	9	8	2288500	28090368	57954304	-
+sdk-topology-2/compact	compact	mcp.native.32.proposal	1	9	7	3443600	28090368	57954304	-
+sdk-topology-2/compact	compact	mcp.native.32.apply	1	9	4	4379900	30142464	57954304	-
+sdk-topology-2/compact	compact	mcp.bound.32.read	1	9	1	5574100	30240768	57954304	-
+sdk-topology-2/compact	compact	mcp.bound.32.proposal	1	9	3	6453700	30240768	57954304	-
+sdk-topology-2/compact	compact	mcp.bound.32.apply	1	9	6	8804300	30359552	57954304	-
+sdk-topology-2/compact	compact	mcp.native.56.read	1	9	3	6668500	34750464	57954304	-
+sdk-topology-2/compact	compact	mcp.native.56.proposal	1	9	4	7724100	33882112	57954304	plugin_budget
+sdk-topology-2/compact	compact	mcp.native.56.apply	1	9	7	7685600	33980416	57954304	plugin_budget
+sdk-topology-2/compact	compact	mcp.bound.56.read	1	9	5	13611300	34963456	57954304	-
+sdk-topology-2/compact	compact	mcp.bound.56.proposal	1	9	8	14514000	34766848	57954304	plugin_budget
+sdk-topology-2/compact	compact	mcp.bound.56.apply	1	9	1	14608900	34828288	57954304	plugin_budget
+sdk-topology-2/original	original	mcp.native.8.read	1	9	6	212600	22364160	58167296	-
+sdk-topology-2/original	original	mcp.native.8.proposal	1	9	6	1518600	22364160	58167296	-
+sdk-topology-2/original	original	mcp.native.8.apply	1	9	3	1637800	22454272	58167296	-
+sdk-topology-2/original	original	mcp.bound.8.read	1	9	8	1030500	25358336	58167296	-
+sdk-topology-2/original	original	mcp.bound.8.proposal	1	9	3	2467900	25362432	58167296	-
+sdk-topology-2/original	original	mcp.bound.8.apply	1	9	3	3546700	25493504	58167296	-
+sdk-topology-2/original	original	mcp.native.32.read	1	9	8	2249300	27979776	58167296	-
+sdk-topology-2/original	original	mcp.native.32.proposal	1	9	7	3934800	27983872	58167296	-
+sdk-topology-2/original	original	mcp.native.32.apply	1	9	9	4819600	29442048	58167296	-
+sdk-topology-2/original	original	mcp.bound.32.read	1	9	5	5406900	29687808	58167296	-
+sdk-topology-2/original	original	mcp.bound.32.proposal	1	9	7	6803200	29687808	58167296	-
+sdk-topology-2/original	original	mcp.bound.32.apply	1	9	4	9376300	29569024	58167296	-
+sdk-topology-2/original	original	mcp.native.56.read	1	9	9	6450300	34353152	58167296	-
+sdk-topology-2/original	original	mcp.native.56.proposal	1	9	7	6629100	33697792	58167296	plugin_budget
+sdk-topology-2/original	original	mcp.native.56.apply	1	9	7	6618000	33591296	58167296	plugin_budget
+sdk-topology-2/original	original	mcp.bound.56.read	1	9	6	13654900	34742272	58167296	-
+sdk-topology-2/original	original	mcp.bound.56.proposal	1	9	8	13213200	34877440	58167296	plugin_budget
+sdk-topology-2/original	original	mcp.bound.56.apply	1	9	3	13192400	34988032	58167296	plugin_budget
+sdk-topology-2/tool-session	session-v1	tool.complete	1	9	1	13917200			-
+sdk-topology-2/transfer-compact	compact	sheet.unknown.8	1	9	8	671600			-
+sdk-topology-2/transfer-compact	compact	sheet.align.8	1	9	8	769600			-
+sdk-topology-2/transfer-compact	compact	sheet.unknown.32	1	9	4	1265300			-
+sdk-topology-2/transfer-compact	compact	sheet.align.32	1	9	8	2609800			-
+sdk-topology-2/transfer-compact	compact	sheet.unknown.56	1	9	3	2590800			-
+sdk-topology-2/transfer-compact	compact	sheet.align.56	1	9	1	6647500			-
+sdk-topology-2/transfer-original	original	sheet.unknown.8	1	9	8	676200			-
+sdk-topology-2/transfer-original	original	sheet.align.8	1	9	9	856600			-
+sdk-topology-2/transfer-original	original	sheet.unknown.32	1	9	5	1293900			-
+sdk-topology-2/transfer-original	original	sheet.align.32	1	9	9	3006700			-
+sdk-topology-2/transfer-original	original	sheet.unknown.56	1	9	7	2621400			-
+sdk-topology-2/transfer-original	original	sheet.align.56	1	9	7	7893400			-
 sdk-transfer-3/hashed	hashed	unknown.16	1	9	8	466800			-
 sdk-transfer-3/hashed	hashed	inspect.16	1	9	5	513900			-
 sdk-transfer-3/hashed	hashed	unknown.64	1	9	8	495100			-

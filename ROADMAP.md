@@ -11,16 +11,17 @@ and one transaction history per session.
 
 ### Joint first priorities
 
-1. **Public topology editing.** Extend the [Rust SDK](docs/formo-plugin-api.md)
-   from revision-bound mesh inspection and batch construction to local edits,
-   explicit split and merge provenance and durable references. Test open
-   surfaces, holes, loose edges, non-manifold junctions, shared definitions,
-   exceptions for unique instances and preservation of attributes through FM.
+1. **Public topology editing.** The [Rust SDK](docs/formo-plugin-api.md)
+   supports local edits on independent groups and can trace splits and
+   merges through a bounded history saved in FM. Extend the tested paths
+   to attributes, dimension anchors and independent instances. Preserve
+   open surfaces, holes, loose edges, non-manifold junctions and shared definitions.
 2. **Custom interactive tools.** Build on the public wall tool. Keep picking,
    inference, numeric input, handles and previews separate from the final
    [model command](docs/formo-api.md). Run the same algorithm from the
-   desktop, CLI and MCP. Test cancellation, focus changes, revocation,
-   session replacement and stale confirmations.
+   desktop, CLI and MCP. The desktop discards stale confirmations on
+   focus loss, session changes, revocation or unload. Extend the tested
+   event path to independent picking and snapping providers.
 
 Both priorities depend on explicit execution contracts, scoped grants,
 bounded plugin work and recoverable data migrations. Official extensions
