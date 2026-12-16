@@ -57,6 +57,10 @@ pub(super) struct Batch<'a, H> {
     analysis: super::analysis::Cache,
 }
 
+pub(super) fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 256 && !id.starts_with("preview:")
+}
+
 pub(super) fn name(value: String) -> Result<String> {
     if value.trim().is_empty() || value.chars().count() > 120 || value.chars().any(char::is_control)
     {
@@ -111,11 +115,7 @@ impl<'a, H: Host> Batch<'a, H> {
 
     fn id(&self, target: Target) -> Result<String> {
         match target {
-            Target::Id { id }
-                if !id.is_empty() && id.len() <= 256 && !id.starts_with("preview:") =>
-            {
-                Ok(id)
-            }
+            Target::Id { id } if valid_id(&id) => Ok(id),
             Target::Id { .. } => fail("id", "Use an object ID from the current document."),
             Target::Ref { alias } => self.aliases.get(&alias).cloned().ok_or_else(|| {
                 Failure::new(

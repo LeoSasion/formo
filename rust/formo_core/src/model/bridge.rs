@@ -360,6 +360,41 @@ impl Host for Live<'_> {
     }
 }
 
+/// The workbench menu already resolved a single editable selection and
+/// checked its revision. Avoid serializing a private request and all its
+/// results. Only the two fixed steps below are available to this adapter.
+#[pyfunction]
+pub(crate) fn model_promote_group(
+    scene: Bound<'_, PyAny>,
+    id: String,
+    name: String,
+) -> PyResult<bool> {
+    use formo_api::{Request, Step, Target};
+    use pyo3::exceptions::PyValueError;
+
+    // Longer workbench names and unsupported placements stay in the
+    // broader group command. Once dispatched, a failed edit is final.
+    let Ok(name) = super::batch::name(name) else {
+        return Ok(false);
+    };
+    if !super::batch::valid_id(&id) {
+        return Ok(false);
+    }
+    let ctx: Context = depythonize(&scene.call_method0("context")?)?;
+    let mut request = Request::new(Action::Apply);
+    request.base = Some(ctx.revision());
+    let target = Target::Id { id };
+    request.steps = vec![
+        Step::MakeComponent {
+            target: target.clone(),
+        },
+        Step::Rename { target, name },
+    ];
+    super::dispatch(&mut Live { scene, ctx }, Access::OWNER, request)
+        .map_err(|failure| PyValueError::new_err(failure.message))?;
+    Ok(true)
+}
+
 /// Recognize the same proper quarter turns in a live QMatrix4x4 and in FM.
 #[pyfunction]
 pub(crate) fn model_heading(matrix: [f64; 16]) -> Option<u16> {

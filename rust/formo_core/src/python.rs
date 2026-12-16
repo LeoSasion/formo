@@ -102,6 +102,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("SOURCE_HASH", env!("INGETRAZO_SOURCE_HASH"))?;
     m.add("OPEN_SOURCE_NOTICES", OPEN_SOURCE_NOTICES)?;
     m.add_function(wrap_pyfunction!(model::bridge::model_request, m)?)?;
+    m.add_function(wrap_pyfunction!(model::bridge::model_promote_group, m)?)?;
     m.add_function(wrap_pyfunction!(model::bridge::model_heading, m)?)?;
     m.add_function(wrap_pyfunction!(model::bridge::model_schema, m)?)?;
     m.add_function(wrap_pyfunction!(camera::camera_ease, m)?)?;

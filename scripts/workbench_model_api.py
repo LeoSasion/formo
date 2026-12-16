@@ -549,31 +549,12 @@ class _LiveScene:
 
 def promote_group(doc, group, name):
     """Route an eligible single-selection menu command through the same Rust plan."""
-    # The menu also supports longer names, assemblies and linked definitions.
-    # Those edits still need the broader workbench command contract.
-    if (len(name) > 120 or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in name)
-            or not group.uid or len(group.uid.encode("utf8")) > 256 or group.uid.startswith("preview:")):
-        return False
     view = _LiveScene(doc, None, menu=True)
-    if not view.can_promote(group.uid):
-        return False
-    target = {"id": group.uid}
-    steps = [{"op": "make_component", "target": target}]
-    if group.name != name:
-        steps.append({"op": "rename", "target": target, "name": name})
-    result = _request(view, {"version": 1, "action": "apply", "base": doc.revision,
-                             "unit": "m", "steps": steps}, True)
-    if not result["ok"]:
-        raise ValueError(result["error"]["message"])
-    return True
+    return view.can_promote(group.uid) and _native.require().model_promote_group(view, group.uid, name)
 
 
 def execute(doc, request, *, allow_edit, owner=None):
     """The caller supplies host access. It must never come from recipe fields."""
-    return _request(_LiveScene(doc, owner), request, allow_edit)
-
-
-def _request(view, request, allow_edit):
     if not isinstance(request, bytes):
         request = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode()
-    return _native.require().model_request(view, request, allow_edit)
+    return _native.require().model_request(_LiveScene(doc, owner), request, allow_edit)
