@@ -20,6 +20,16 @@ OUTPUT = ROOT / "rust/THIRD_PARTY.txt"
 # Packages omitting the permission text from the published archive.
 # Verify repository revision from the crate and the exact Git blob.
 REFERENCES = {
+    "Stranger6667/jsonschema": [
+        "0399b89fe0145d6be90492f513d6319b44d479bf",
+        "LICENSE",
+        "20c070f6401feda6f47be1b158f4f5a4a9d14062"
+    ],
+    "Nugine/simd": [
+        "d74c030d9dc4f3cae02146d1f497ff62726ef09a",
+        "LICENSE",
+        "2c7eabb59093ea117d73b20effdd0414f87b2af2"
+    ],
     "mapbox/earcut": [
         "5fe0c616e296afd6bf31709fef5ecaf02328a701",
         "LICENSE",
@@ -91,7 +101,7 @@ def notice(cargo, name, checksum, directory):
         # sha1_smol's BSD notice names the copyright holders in this file.
         if pkg["name"] == "sha1_smol":
             labels.append("AUTHORS")
-        primary = next((f for f in ("LICENSE-MIT", "license-mit", "LICENSE-MIT0", "LICENSE", "LICENSE.txt") if f in names), None)
+        primary = next((f for f in ("LICENSE-MIT", "license-mit", "LICENSE-MIT0", "LICENSE.MIT", "LICENSE", "LICENSE.txt") if f in names), None)
         if primary:
             return spdx, pkg.get("repository", ""), "\n\n".join(
                 text(raw(rel)) for rel in [*labels, primary])

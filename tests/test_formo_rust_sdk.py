@@ -41,7 +41,9 @@ def test_registered_output_schema_and_no_grants_from_arguments(tmp_path):
     cli, _ = binaries()
     args = ["--plugin", guest()]
     schema = execute_cli([cli, "schema", "--command", INSPECT, *args], None)
-    assert schema["_meta"]["formo/query"] and "apply" not in schema["inputSchema"]["properties"]["action"]["enum"]
+    assert schema["_meta"]["formo/execution"] == "extension"
+    assert schema["_meta"]["formo/abi"] == 2 and schema["_meta"]["formo/model"] == 1
+    assert "apply" not in schema["inputSchema"]["properties"]["action"]["enum"]
     output = schema["outputSchema"]
     shape = output["properties"]["plugin"]["properties"]["data"]["properties"]
     assert shape["definitions"]["items"]["$ref"] == "#/$defs/Diagnosis"

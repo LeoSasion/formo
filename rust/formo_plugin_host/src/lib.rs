@@ -2,6 +2,7 @@
 //! Explicitly loaded, import-free WASM recipe providers. Every invocation
 //! starts with a fresh store. No filesystem, networking or scene callbacks.
 mod extension;
+mod schema;
 mod tool;
 pub use formo_plugin_api::tool::{
     Feedback, Handle, InferenceKind, InputPoint, Modifiers, Pick, PickKind, Pointer, PointerPhase,
@@ -13,7 +14,10 @@ mod transfer;
 pub use extension::{Execution, Plan, MAX_READS};
 use formo_api::{Action, Failure, Request, MAX_REQUEST_BYTES, VERSION};
 pub use formo_plugin_api::Entry;
-use formo_plugin_api::{Call, Capability, CommandSpec, Manifest, Response, ABI_VERSION};
+use formo_plugin_api::{
+    Call, Capability, CommandSpec, ExecutionKind, Manifest, Response, ABI_VERSION,
+};
+use schema::Contract;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::Read;
@@ -25,6 +29,7 @@ const MAX_WASM: u64 = 8 * 1024 * 1024;
 struct Guest {
     module: Module,
     manifest: Manifest,
+    contracts: Vec<Contract>,
 }
 
 #[derive(Deserialize)]
@@ -39,7 +44,7 @@ struct Invocation {
 fn invalid() -> Failure {
     Failure::new(
         "plugin",
-        "The plugin could not complete a valid ABI v1 call.",
+        "The plugin could not complete a valid ABI v2 call.",
     )
 }
 
@@ -110,11 +115,11 @@ fn exchange(module: &Module, data: &[u8], fuel: u64) -> Result<Exchange, Failure
         .map_err(call_failed)?;
     let memory = instance.get_memory(&store, "memory").ok_or_else(invalid)?;
     let input = instance
-        .get_typed_func::<u32, u32>(&store, "formo_input_v1")
-        .map_err(|_| invalid())?;
+        .get_typed_func::<u32, u32>(&store, "formo_input_v2")
+        .map_err(|_| incompatible())?;
     let run = instance
-        .get_typed_func::<(), u64>(&store, "formo_call_v1")
-        .map_err(|_| invalid())?;
+        .get_typed_func::<(), u64>(&store, "formo_call_v2")
+        .map_err(|_| incompatible())?;
     let address = input
         .call(&mut store, data.len() as u32)
         .map_err(call_failed)?;
@@ -164,7 +169,11 @@ impl Guest {
         let Response::Manifest { manifest } = invoke(&module, Call::Describe)? else {
             return Err(invalid());
         };
-        Ok(Self { module, manifest })
+        Ok(Self {
+            module,
+            manifest,
+            contracts: Vec::new(),
+        })
     }
 }
 
@@ -186,13 +195,29 @@ fn conflict() -> Failure {
     )
 }
 
+fn incompatible() -> Failure {
+    Failure::new(
+        "plugin_version",
+        "Rebuild the plugin for ABI v2 and model protocol v1.",
+    )
+}
+
+fn duplicate<T: Eq>(values: &[T]) -> bool {
+    values
+        .iter()
+        .enumerate()
+        .any(|(i, value)| values[..i].contains(value))
+}
+
 fn register(
     names: &mut std::collections::BTreeMap<String, (usize, usize)>,
     index: usize,
     manifest: &Manifest,
 ) -> Result<(), Failure> {
-    if manifest.version != ABI_VERSION
-        || !formo_api::valid_plugin_name(&manifest.id)
+    if manifest.abi_version != ABI_VERSION || manifest.model_version != VERSION {
+        return Err(incompatible());
+    }
+    if !formo_api::valid_plugin_name(&manifest.id)
         || manifest.commands.is_empty()
         || manifest.commands.len() > 32
     {
@@ -200,16 +225,19 @@ fn register(
     }
     for (number, spec) in manifest.commands.iter().enumerate() {
         if !formo_api::valid_plugin_name(&spec.name)
+            || spec.description.trim().is_empty()
             || spec.description.len() > 512
+            || duplicate(&spec.permissions)
+            || duplicate(&spec.entries)
+            || (spec.execution == ExecutionKind::Extension) != spec.output_schema.is_some()
+            || (spec.execution == ExecutionKind::Tool) != spec.tool_options.is_some()
             || spec.input_schema["type"] != "object"
             || spec
                 .output_schema
                 .as_ref()
                 .is_some_and(|schema| schema["type"] != "object")
             || spec.tool_options.as_ref().is_some_and(|options| {
-                options["type"] != "object"
-                    || spec.output_schema.is_some()
-                    || !spec.entries.contains(&Entry::Workbench)
+                options["type"] != "object" || !spec.entries.contains(&Entry::Workbench)
             })
             || spec.entries.is_empty()
             || !spec.permissions.contains(&Capability::ModelRead)
@@ -243,7 +271,7 @@ impl Registry {
         let mut remaining = MAX_MODULES_BYTES;
         let mut schema_bytes = 0;
         for path in paths {
-            let guest = Guest::load(path, &engine, &mut remaining)?;
+            let mut guest = Guest::load(path, &engine, &mut remaining)?;
             if registry
                 .guests
                 .iter()
@@ -261,6 +289,12 @@ impl Registry {
                 ));
             }
             register(&mut registry.names, registry.guests.len(), &guest.manifest)?;
+            guest.contracts = guest
+                .manifest
+                .commands
+                .iter()
+                .map(Contract::compile)
+                .collect::<Result<_, _>>()?;
             registry.guests.push(guest);
         }
         Ok(registry)
@@ -331,9 +365,21 @@ impl Registry {
                 "This plugin invocation is read-only.",
             ));
         }
-        if spec.output_schema.is_some() {
+        let contract = &guest.contracts[j];
+        contract
+            .input
+            .validate(&call.arguments)
+            .map_err(|error| match error.kind().keyword() {
+                "minItems" | "maxItems" => Failure::new(
+                    "limit",
+                    "Use the number of items declared by the command schema.",
+                ),
+                _ => Failure::new("plugin_arguments", "Check the command input schema."),
+            })?;
+        if spec.execution == ExecutionKind::Extension {
             return Ok(Plan::Extension(Execution {
                 guest,
+                output: contract.output.as_ref().ok_or_else(invalid)?,
                 spec,
                 entry,
                 invocation: call,
@@ -411,7 +457,8 @@ impl Registry {
             schema["$defs"] = defs;
         }
         let mut tool = json!({"name":name, "description":spec.description,
-                   "_meta":{"formo/permissions":spec.permissions,"formo/entries":spec.entries,"formo/abi":ABI_VERSION}});
+                   "_meta":{"formo/permissions":spec.permissions,"formo/entries":spec.entries,"formo/abi":ABI_VERSION,
+                       "formo/model":VERSION, "formo/execution":spec.execution}});
         tool["inputSchema"] = schema;
         if let Some(options) = &spec.tool_options {
             tool["_meta"]["formo/tool"] = if compact {
@@ -420,26 +467,29 @@ impl Registry {
                 json!({"options":options})
             };
         }
-        if let Some(output) = &spec.output_schema {
-            tool["_meta"]["formo/query"] = json!(true);
-            if !compact {
-                // MCP structuredContent is the full reply. Local references
-                // in the command's payload schema resolve from this envelope.
-                let mut data = output.clone();
-                let defs = data.as_object_mut().and_then(|o| o.remove("$defs"));
-                let mut result = json!({
-                    "type":"object","required":["ok"],
-                    "properties":{
-                        "ok":{"type":"boolean"},
-                        "plugin":{"type":"object","required":["command","source_revision","data"],
-                            "properties":{"command":{"const":name}, "source_revision":{"type":"string"}, "data":data}}
-                    }
-                });
-                if let Some(defs) = defs {
+        if !compact {
+            // Publish the common model envelope once per discovered command.
+            // Extension-specific definitions resolve from this root.
+            let mut result = json!({
+                "type":"object",
+                "required":["version","ok","document_id","revision","unit","results","events"],
+                "properties":{
+                    "version":{"const":VERSION}, "ok":{"type":"boolean"},
+                    "document_id":{"type":"string"}, "revision":{"type":"string"},
+                    "unit":{"const":"m"}, "results":{"type":"array"}, "events":{"type":"array"},
+                    "error":{"type":"object"}
+                }
+            });
+            if let Some(mut data) = spec.output_schema.clone() {
+                if let Some(defs) = data.as_object_mut().and_then(|o| o.remove("$defs")) {
                     result["$defs"] = defs;
                 }
-                tool["outputSchema"] = result;
+                result["properties"]["plugin"] = json!({
+                    "type":"object", "required":["command","source_revision","data"],
+                    "properties":{"command":{"const":name},"source_revision":{"type":"string"},"data":data}
+                });
             }
+            tool["outputSchema"] = result;
         }
         tool
     }
@@ -455,6 +505,11 @@ mod tests {
         let paths = ["FORMO_WALL_WASM", "FORMO_INSPECTOR_WASM"]
             .map(|key| PathBuf::from(std::env::var_os(key).expect("guest path")));
         let mut registry = Registry::load(&paths).unwrap();
+        // Prove that a real guest running out of fuel is reported separately
+        // from a host rejecting an array length before it enters the guest.
+        let packet = encode_call(Call::Describe).unwrap();
+        let limited = exchange(&registry.guests[0].module, &packet, 1);
+        assert!(matches!(limited, Err(error) if error.code == "plugin_budget"));
         let build = json!({"action":"apply","base":"r-7","arguments":{
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
@@ -851,9 +906,11 @@ mod tests {
     fn manifest(id: &str, name: &str) -> Manifest {
         Manifest {
             id: id.into(),
-            version: ABI_VERSION,
+            abi_version: ABI_VERSION,
+            model_version: VERSION,
             commands: vec![CommandSpec {
                 name: name.into(),
+                execution: ExecutionKind::Recipe,
                 description: "Inspect".into(),
                 entries: vec![Entry::Workbench],
                 permissions: vec![Capability::ModelRead],
@@ -882,6 +939,55 @@ mod tests {
         );
         let many = vec![PathBuf::new(); MAX_PLUGINS + 1];
         assert!(matches!(Registry::load(&many), Err(e) if e.code=="limit"));
+    }
+
+    #[test]
+    fn version_capability_and_execution_claims_fail_closed() {
+        let make = || manifest("test.contract", "probe");
+        let check = |m: &Manifest| register(&mut Default::default(), 0, m);
+        for (abi, model) in [
+            (ABI_VERSION - 1, VERSION),
+            (ABI_VERSION + 1, VERSION),
+            (ABI_VERSION, VERSION + 1),
+        ] {
+            let mut m = make();
+            m.abi_version = abi;
+            m.model_version = model;
+            assert_eq!(check(&m).unwrap_err().code, "plugin_version");
+        }
+        let mut m = make();
+        m.commands[0].permissions.push(Capability::ModelRead);
+        assert!(check(&m).is_err());
+        m = make();
+        m.commands[0].entries.push(Entry::Workbench);
+        assert!(check(&m).is_err());
+        m = make();
+        m.commands[0].output_schema = Some(json!({"type":"object"}));
+        assert!(check(&m).is_err());
+        m.commands[0].execution = ExecutionKind::Extension;
+        assert!(check(&m).is_ok());
+        m.commands[0].execution = ExecutionKind::Tool;
+        m.commands[0].tool_options = Some(json!({"type":"object"}));
+        assert!(check(&m).is_err());
+        m.commands[0].output_schema = None;
+        assert!(check(&m).is_ok());
+        m.commands[0].tool_options = None;
+        assert!(check(&m).is_err());
+        for (key, bad) in [
+            ("permissions", json!(["model_read", "unknown"])),
+            ("entries", json!(["automatic"])),
+            ("execution", json!("implicit")),
+            ("execution", Value::Null),
+        ] {
+            let mut value = serde_json::to_value(make()).unwrap();
+            value["commands"][0][key] = bad;
+            assert!(serde_json::from_value::<Manifest>(value).is_err());
+        }
+        for key in ["execution", "permissions", "entries", "input_schema"] {
+            let mut value = serde_json::to_value(make()).unwrap();
+            value["commands"][0].as_object_mut().unwrap().remove(key);
+            assert!(serde_json::from_value::<Manifest>(value).is_err());
+        }
     }
 
     #[test]

@@ -45,7 +45,9 @@ fn guest_receives_only_typed_arguments_and_declares_its_entries() {
         panic!()
     };
     let spec = &manifest.commands[0];
-    assert_eq!(manifest.version, formo_plugin_api::ABI_VERSION);
+    assert_eq!(manifest.abi_version, formo_plugin_api::ABI_VERSION);
+    assert_eq!(manifest.model_version, formo_plugin_api::MODEL_VERSION);
+    assert_eq!(spec.execution, formo_plugin_api::ExecutionKind::Recipe);
     assert_eq!(spec.input_schema["additionalProperties"], false);
     let Response::Recipe { recipe } = plan(json!({"limit":20})) else {
         panic!()

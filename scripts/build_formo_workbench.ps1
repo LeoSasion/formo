@@ -36,6 +36,13 @@ try {
         $nativeDirectory = if ($env:CARGO_BUILD_TARGET) {
             Join-Path $targetDirectory $env:CARGO_BUILD_TARGET
         } else { $targetDirectory }
+        # A Windows GNU link can succeed while the CLI fails at startup.
+        # Only execute locally runnable builds. Do not start a desktop session.
+        if ($hostTriple -and (!$env:CARGO_BUILD_TARGET -or $env:CARGO_BUILD_TARGET -eq $hostTriple)) {
+            $nativeCli = (Resolve-Path -LiteralPath (Join-Path $nativeDirectory "$profile/formo.exe")).Path
+            & $nativeCli --help | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Native MCP host startup failed ($LASTEXITCODE). Check the Windows linker and dlltool." }
+        }
         Write-Output (Resolve-Path -LiteralPath (Join-Path $nativeDirectory "$profile/formo_workbench.exe"))
     }
     if ($Target -in @('Web', 'Both')) {

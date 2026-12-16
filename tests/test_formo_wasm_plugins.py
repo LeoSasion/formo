@@ -43,7 +43,10 @@ def test_both_modules_registered_once_and_only_when_explicit(tmp_path):
     assert "formo.inspect.edges" in {tool["name"] for tool in tools}
     assert "formo.example.mirror_instances" in {tool["name"] for tool in tools}
     for tool in tools[1:]:
-        assert tool["_meta"]["formo/abi"] == 1
+        assert tool["_meta"]["formo/abi"] == 2
+        assert tool["_meta"]["formo/model"] == 1
+        assert tool["_meta"]["formo/execution"] == "recipe"
+        assert "results" in tool["outputSchema"]["required"]
         assert "cli" in tool["_meta"]["formo/entries"]
         if tool["name"].startswith("formo.inspect."):
             assert tool["_meta"]["formo/permissions"] == ["model_read"]

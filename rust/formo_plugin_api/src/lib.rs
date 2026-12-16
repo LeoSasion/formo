@@ -20,7 +20,20 @@ use schemars::JsonSchema;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 
-pub const ABI_VERSION: u32 = 1;
+/// The host and the guest must agree on both independent versions.
+pub const ABI_VERSION: u32 = 2;
+pub const MODEL_VERSION: u32 = formo_api::VERSION;
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionKind {
+    /// Plan produces a model recipe.
+    Recipe,
+    /// Start and Resume read snapshots and produce a typed result.
+    Extension,
+    /// Tool events collect the arguments of the same headless Plan.
+    Tool,
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -44,11 +57,13 @@ pub enum Capability {
 #[serde(deny_unknown_fields)]
 pub struct CommandSpec {
     pub name: String,
+    pub execution: ExecutionKind,
     pub description: String,
     pub entries: Vec<Entry>,
     pub permissions: Vec<Capability>,
     pub input_schema: Value,
-    /// Present only for query-driven commands. Older recipe modules omit it.
+    /// Additional plugin data inside the shared model reply. Required only
+    /// for Extension. Recipe and Tool return the standard model reply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_schema: Option<Value>,
     /// Optional activation settings for a stateful workbench tool.
@@ -59,7 +74,8 @@ pub struct CommandSpec {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
-    pub version: u32,
+    pub abi_version: u32,
+    pub model_version: u32,
     pub id: String,
     pub commands: Vec<CommandSpec>,
 }
@@ -148,6 +164,7 @@ pub trait Command {
     fn spec() -> CommandSpec {
         CommandSpec {
             name: Self::NAME.to_owned(),
+            execution: ExecutionKind::Recipe,
             description: Self::DESCRIPTION.to_owned(),
             entries: Self::ENTRIES.to_vec(),
             permissions: Self::PERMISSIONS.to_vec(),
@@ -261,7 +278,9 @@ macro_rules! export_plugin {
             match call {
                 $crate::Call::Describe => $crate::Response::Manifest {
                     manifest: $crate::Manifest {
-                        version: $crate::ABI_VERSION, id: $id.into(),
+                        abi_version: $crate::ABI_VERSION,
+                        model_version: $crate::MODEL_VERSION,
+                        id: $id.into(),
                         commands: vec![$(<$cmd as $crate::Command>::spec(),)* $(<$ext as $crate::Extension>::spec(),)* $(<$tool as $crate::tool::Tool>::tool_spec(),)*],
                     }
                 },
@@ -286,13 +305,13 @@ macro_rules! export_plugin {
         }
 
         #[cfg(target_arch = "wasm32")]
-        mod abi_v1 {
+        mod abi_v2 {
             thread_local! {
                 static DATA: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
             }
 
             #[no_mangle]
-            pub extern "C" fn formo_input_v1(len: u32) -> u32 {
+            pub extern "C" fn formo_input_v2(len: u32) -> u32 {
                 DATA.with_borrow_mut(|data| {
                     data.resize(len as usize, 0);
                     data.as_mut_ptr() as u32
@@ -300,7 +319,7 @@ macro_rules! export_plugin {
             }
 
             #[no_mangle]
-            pub extern "C" fn formo_call_v1() -> u64 {
+            pub extern "C" fn formo_call_v2() -> u64 {
                 DATA.with_borrow_mut(|data| {
                     *data = $crate::$dispatch(data, super::handle);
                     ((data.as_ptr() as u64) << 32) | data.len() as u64

@@ -15,6 +15,7 @@ pub enum Plan<'a> {
 pub struct Execution<'a> {
     pub(super) guest: &'a Guest,
     pub(super) spec: &'a CommandSpec,
+    pub(super) output: &'a jsonschema::Validator,
     pub(super) entry: Entry,
     pub(super) invocation: Invocation,
 }
@@ -34,6 +35,7 @@ impl Execution<'_> {
         let Self {
             guest,
             spec,
+            output,
             entry,
             invocation,
         } = self;
@@ -42,7 +44,7 @@ impl Execution<'_> {
         let mut remaining = MAX_READS as u64 * CALL_FUEL;
         run_protocol(
             &guest.manifest.id,
-            spec,
+            (spec, output),
             entry,
             invocation,
             initial,
@@ -83,7 +85,7 @@ fn read_fuel(points: usize, remaining: u64) -> u64 {
 
 fn run_protocol(
     owner: &str,
-    spec: &CommandSpec,
+    (spec, output_contract): (&CommandSpec, &jsonschema::Validator),
     entry: Entry,
     invocation: Invocation,
     initial: Option<String>,
@@ -172,10 +174,10 @@ fn run_protocol(
                     return Err(invalid());
                 };
                 let revision = base.ok_or_else(invalid)?;
-                if !output.is_object() {
+                if !output_contract.is_valid(&output) {
                     return Err(Failure::new(
                         "plugin_output",
-                        "The extension must return a JSON object.",
+                        "The extension result does not match its declared output schema.",
                     ));
                 }
                 let request = request(
@@ -259,6 +261,7 @@ mod tests {
     fn spec() -> CommandSpec {
         CommandSpec {
             name: "diagnose".into(),
+            execution: formo_plugin_api::ExecutionKind::Extension,
             description: "inspect".into(),
             entries: vec![Entry::Workbench],
             permissions: vec![Capability::ModelRead, Capability::ModelWrite],
@@ -266,6 +269,14 @@ mod tests {
             output_schema: Some(json!({"type":"object"})),
             tool_options: None,
         }
+    }
+
+    fn command(spec: &CommandSpec) -> (&CommandSpec, &jsonschema::Validator) {
+        static OUTPUT: std::sync::LazyLock<jsonschema::Validator> =
+            std::sync::LazyLock::new(|| {
+                jsonschema::validator_for(&json!({"type":"object"})).unwrap()
+            });
+        (spec, &OUTPUT)
     }
 
     fn invocation() -> Invocation {
@@ -312,7 +323,7 @@ mod tests {
         };
         let denied = run_protocol(
             "a",
-            &spec,
+            command(&spec),
             Entry::Workbench,
             invocation(),
             None,
@@ -394,7 +405,7 @@ mod tests {
             let mut reads = 0;
             let err = run_protocol(
                 "a",
-                &spec(),
+                command(&spec()),
                 Entry::Workbench,
                 invocation(),
                 None,
@@ -417,10 +428,67 @@ mod tests {
     }
 
     #[test]
+    fn invalid_nested_result_blocks_the_whole_edit_recipe() {
+        let mut spec = spec();
+        spec.output_schema = Some(json!({
+            "type":"object","additionalProperties":false,"required":["issues"],
+            "properties":{"issues":{"type":"array","items":{"$ref":"#/$defs/Issue"}}},
+            "$defs":{"Issue":{"type":"object","required":["edge"],"properties":{"edge":{"type":"integer","minimum":0}}}}
+        }));
+        let contracts = super::super::Contract::compile(&spec).unwrap();
+        let output = contracts.output.as_ref().unwrap();
+        for (value, valid) in [
+            (json!({"issues":[{"edge":1}]}), true),
+            (json!({"issues":[{"edge":-1}]}), false),
+            (json!({"issues":[{"edge":"bad"}]}), false),
+            (json!({"issues":[],"other":1}), false),
+            (json!({}), false),
+        ] {
+            let mut actions = Vec::new();
+            let result = run_protocol(
+                "a",
+                (&spec, output),
+                Entry::Workbench,
+                invocation(),
+                None,
+                |q| {
+                    actions.push(q.action);
+                    Ok(Reply::empty("doc1", "rev1"))
+                },
+                |call| {
+                    Ok(if matches!(call, Call::Start { .. }) {
+                        read()
+                    } else {
+                        Response::Finish {
+                            output: value.clone(),
+                            recipe: Recipe {
+                                unit: Unit::M,
+                                steps: vec![Step::Box {
+                                    alias: None,
+                                    name: None,
+                                    origin: [0.; 3],
+                                    size: [1.; 3],
+                                }],
+                            },
+                        }
+                    })
+                },
+            );
+            if valid {
+                assert_eq!(result.unwrap().plugin.unwrap().data, value);
+                assert_eq!(actions, [Action::Query, Action::Apply]);
+            } else {
+                assert_eq!(result.unwrap_err().code, "plugin_output");
+                assert_eq!(actions, [Action::Query]);
+            }
+        }
+    }
+
+    #[test]
     fn malformed_finish_cannot_commit() {
         let no_read = run_protocol(
             "a",
-            &spec(),
+            command(&spec()),
             Entry::Workbench,
             invocation(),
             None,
@@ -431,7 +499,7 @@ mod tests {
         assert_eq!(no_read.code, "plugin");
         let result = run_protocol(
             "a",
-            &spec(),
+            command(&spec()),
             Entry::Workbench,
             invocation(),
             None,

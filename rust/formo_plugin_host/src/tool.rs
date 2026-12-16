@@ -66,8 +66,20 @@ impl Registry {
         let unavailable = || Failure::new("plugin_tool", "Select an installed workbench tool.");
         let &(i, j) = self.names.get(name).ok_or_else(unavailable)?;
         let spec = &self.guests[i].manifest.commands[j];
-        if spec.tool_options.is_none() || !spec.entries.contains(&Entry::Workbench) {
+        if spec.execution != formo_plugin_api::ExecutionKind::Tool
+            || !spec.entries.contains(&Entry::Workbench)
+        {
             return Err(unavailable());
+        }
+        if !self.guests[i].contracts[j]
+            .options
+            .as_ref()
+            .is_some_and(|schema| schema.is_valid(&options))
+        {
+            return Err(Failure::new(
+                "plugin_arguments",
+                "Check the tool options schema.",
+            ));
         }
         if context.document_id.is_empty()
             || context.revision.is_empty()

@@ -203,6 +203,7 @@ where
     #[doc(hidden)]
     fn tool_spec() -> CommandSpec {
         let mut spec = Self::spec();
+        spec.execution = ExecutionKind::Tool;
         spec.tool_options = Some(schemars::schema_for!(Self::Options).to_value());
         spec
     }

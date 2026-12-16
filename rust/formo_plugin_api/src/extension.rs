@@ -77,6 +77,7 @@ pub trait Extension {
     fn spec() -> CommandSpec {
         CommandSpec {
             name: Self::NAME.to_owned(),
+            execution: ExecutionKind::Extension,
             description: Self::DESCRIPTION.to_owned(),
             entries: Self::ENTRIES.to_vec(),
             permissions: Self::PERMISSIONS.to_vec(),
