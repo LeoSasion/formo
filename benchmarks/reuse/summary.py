@@ -623,6 +623,49 @@ def rays(folder, dest):
     print("Ray queries, face ordinals, clipped holes, shared instances and invalid directions verified")
 
 
+
+def axis_step(folder, dest):
+    records = read(folder / "axis-step" / "readback.jsonl")
+    targets = {f"{axis}_{angle}_{sign}_{mode}"
+               for axis, angle in (("x", 0), ("x", 90), ("x", 180), ("x", 270),
+                                   ("y", 90), ("y", -90))
+               for sign in (1, -1) for mode in ("analytic_cylinder", "planar")}
+    assert records.keys() == targets | {"panel", "opposite"}
+    output = []
+    for key, row in records.items():
+        ns, trial, valid = fastest(row)
+        result = row["values"]
+        assert valid == 9 and result["valid"] and result["solids"] == 1
+        assert len(row["sha256"]) == 64 and row["bytes"] > 0
+        surfaces = {"GeomAbs_Plane": 10}
+        if key.endswith("_analytic_cylinder"):
+            surfaces = {"GeomAbs_Plane": 2, "GeomAbs_Cylinder": 1}
+        elif key.endswith("_planar"):
+            surfaces = {"GeomAbs_Plane": 98}
+        assert result["surfaces"] == surfaces
+        assert 0 <= result["center_error_mm"] < 1e-5 and 0 <= result["bounds_error_mm"] < 1e-5
+        assert 0 <= result["volume_relative_error"] < 1e-7
+        output.append([key, row["reader"], ns, trial, row["bytes"], result["center_error_mm"],
+                       result["bounds_error_mm"], result["volume_relative_error"], row["sha256"]])
+    tsv(dest / "axis-step.tsv",
+        "case reader ns trial bytes center_error_mm bounds_error_mm volume_relative_error sha256", output)
+    print("OCCT solids, surfaces, centers, bounds and volumes verified")
+
+
+AXES_VERSIONS = ("frame", "shared")
+
+
+def axes(folder, dest):
+    check_edits(folder / "axes-1", dest / "axes.tsv", AXES_VERSIONS,
+                {"single": 128, "explicit": 128, "floor": 500, "all": 5000, "mixed": 500, "abort": 0},
+                ("floor", "all"), "count")
+    axis_step(folder, dest)
+    for version in AXES_VERSIONS:
+        data = read(folder / "axes-1" / f"{version}.jsonl")
+        assert data["stdio.single"]["values"] == data["stdio.explicit"]["values"]
+    print("Three-axis rotation and shared placement edits verified")
+
+
 DATA_VERSIONS = ("json", "owned", "snapshot")
 
 
@@ -871,6 +914,7 @@ def optimization(folder, dest):
             "rays-tree": "accepted",
             "rays-blocks": "accepted",
             "rays-scratch": "accepted_stop",
+            "axes-shared": "accepted_stop",
             "records-owned": "accepted",
             "records-snapshot": "accepted_stop",
             "menu-layer-resources": "accepted",
@@ -1057,6 +1101,7 @@ def optimization(folder, dest):
         ("fill-1", "fill-", FILL_PROFILES_VERSIONS, "live.many"),
         ("bundles-1", "bundles-", BUNDLES_VERSIONS, "live.import"),
         ("rays-1", "rays-", RAYS_VERSIONS, "live.dense"),
+        ("axes-1", "axes-", AXES_VERSIONS, "live.all"),
         ("document-data-1", "records-", DATA_VERSIONS, "live.large"),
     ]:
         if not (path := folder / sub).exists():
@@ -1087,12 +1132,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("--dest", type=Path)
-    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "contours"])
+    p.add_argument("--only", nargs="+", choices=["index", "booleans", "file_diff", "batch", "api", "optimization", "shared", "layers", "turns", "forks", "providers", "profiles", "lift", "promote", "placements", "events", "history", "origins", "edits", "menus", "bounds", "mirrors", "workbench_open", "layer_state", "palette", "palette_files", "previews", "records", "clearances", "linework", "edge_pages", "fill_profiles", "bundles", "rays", "axes", "contours"])
     args = p.parse_args()
     folder = args.folder
     dest = args.dest or folder
     dest.mkdir(exist_ok=True, parents=True)
-    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, contours):
+    for f in (index, booleans, file_diff, batch, api, optimization, shared, layers, turns, forks, providers, profiles, lift, promote, placements, events, history, origins, edits, menus, bounds, mirrors, workbench_open, layer_state, palette, palette_files, previews, records, clearances, linework, edge_pages, fill_profiles, bundles, rays, axes, contours):
         if not args.only or f.__name__ in args.only:
             if f is api:
                 api(folder)

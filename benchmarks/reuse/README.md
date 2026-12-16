@@ -688,3 +688,9 @@ python -B "$env:LAB/units/outlinecycles_shadow_test.py"
 按版本构建 release CLI、扩展与三个 WASM 模块，设置 `FORMO_CLI`、`FORMO_WALL_WASM`、`FORMO_INSPECTOR_WASM`、`FORMO_LEVELS_WASM`、`QT_QPA_PLATFORM=offscreen`、`RAYON_NUM_THREADS=1` 和 `FORMO_AUDIT_RUNS=9`。四版依次是 `55111a8e`（linear）、`5de361da`（tree）、`0a73482f`（blocks）、`39deee5e`（scratch）。每版独占客户端运行 `python -B benchmarks/reuse/rays.py`，输出到 `rays-1/<版本>.jsonl`。运行 `python -B benchmarks/reuse/summary.py <目录> --only rays` 复核。
 
 [程序](rays.py)在一次性会话创建带孔楼板、地面、768 段圆柱和 64 个共用定义的立方体。主指标 `live.dense` 为工作台向圆柱发出 256 条射线的完整请求，含本批投影、建索引、求交和返回结果。另测一条射线、孔洞四条、共享实例 64 条、第三条方向无效。各组预热一次再测九次，计时外核对文档版本、几何、空命中、错误位置、撤销和完整回包摘要。仅将不同文档的新对象 ID 替换成相同的序号。
+
+## 三维直角摆放
+
+用 [axes.py](axes.py) 复用批量编辑的 5,000 件共享柱网，绕世界 X 轴通过 [1000, −2000, 3000] mm 的直线转 90°。主指标 `live.all` 为工作台完整事务。另测 128 件逐步和显式列表、500 件整层、改层上色再旋转、末项计数不符的回滚。计时后核对全部变更 ID、抽查位置、层、材质、原型与手性，再撤销和重做。首版 `476313f9`（frame）、复用矩阵 `3ef1ec1e`（shared）。同版本 release CLI、扩展和示例插件，设置 `FORMO_CLI`、`FORMO_WALL_WASM`、`QT_QPA_PLATFORM=offscreen`、`RAYON_NUM_THREADS=1` 和 `FORMO_AUDIT_RUNS=9`。独占客户端执行 `python -B benchmarks/reuse/axes.py`，将输出保存到 `axes-1/<版本>.jsonl`。
+
+独立几何检查使用上文的 OCCT 验证环境。运行 `python -B benchmarks/reuse/axis_step.py <release版formo> <新的临时目录>`，输出为 `axis-step/readback.jsonl`。每份 STEP 预热一次，再读九次。检查一个有效实体、曲面类型及数量、体积、质心和无形状容差扩张的包围盒。仅对读回阶段计时。运行 `python -B benchmarks/reuse/summary.py <目录> --only axes` 一起复核命令和读回结果。

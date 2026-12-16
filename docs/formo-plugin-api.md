@@ -97,9 +97,27 @@ $argsMove.max_mm = @(101000, 1000, 7400)
     & $cli run --open columns-grid.fm --plugin $guest --command formo.example.shift_instances
 ```
 
+### 绕世界坐标轴旋转一组构件
+
+`formo.example.rotate_instances` 按[三维直角旋转](formo-api.md#绕三条坐标轴旋转)规则执行一个 `edit_objects`。支持 `targets` 列表或带确切计数的筛选。下面用原示例中的柱网及插件，预览第三层 500 件绕 X 轴转 90°。提交时换为 `apply` 并指定新的输出文件名。没有 `pivot_mm` 时每件保留自身原点。
+
+```powershell
+$turn = @{
+    targets = @{
+        filter = @{ origin = @{ min = @(4000,-76000,6000); max = @(100000,0,6000) } }
+        expected = 500
+    }
+    axis = 'x'
+    degrees = 90
+    pivot_mm = @(1000,-2000,3000)
+}
+@{action='preview'; arguments=$turn} | ConvertTo-Json -Depth 10 -Compress |
+    & $cli run --open columns-grid.fm --plugin $guest --command formo.example.rotate_instances
+```
+
 ### 镜像一组摆放
 
-`formo.example.mirror_instances` 使用 [`edit_objects` 的 `targets`](formo-api.md#编辑一组构件) 和 `axis`，`at_mm` 可选。与移动命令相同，预览可只读，提交需要模型写权限。下面直接从[镜像配方](../examples/model/mirror-columns.json)取得范围和预期数量。使用上面的 `$guest` 与 `columns-grid.fm`。
+`formo.example.mirror_instances` 使用 [`edit_objects` 的 `targets`](formo-api.md#编辑一组构件) 和 `axis`（`x`、`y` 或 `z`），`at_mm` 可选。与移动命令相同，预览可只读，提交需要模型写权限。下面直接从[镜像配方](../examples/model/mirror-columns.json)取得范围和预期数量。使用上面的 `$guest` 与 `columns-grid.fm`。
 
 ```powershell
 $batch = Get-Content -Raw -Encoding utf8 examples/model/mirror-columns.json | ConvertFrom-Json
