@@ -644,3 +644,11 @@ python -B "$env:LAB/units/outlinecycles_shadow_test.py"
 ```
 
 原始录制保留在独立验证目录，`recording.sha256` 记录其校验值。包中 `observations.jsonl` 只供复查，省去本机输入路径，不用它替代原始录制。正式扩展另验，将原版的 `formats/fuse.py` 原样放到 `$LAB/units/fuse_78713030.py`，用迁移版运行 `python -B "$env:LAB/units/outlinecycles_direct.py"` 和 `python -B -m pytest tests/test_fuse.py`。
+
+## 批量净距检查
+
+[入口脚本](clearances.py)沿用五个隔离会话，在两种 MCP 中同时核对真实 WASM 检查插件。每个会话共享一个 1 m 立方体，在 X、Y 轴按 1.5 m 间隔各摆放 8 个。原型位于阵列之外。按摆放原点和原型筛 64 个对象，在 2,016 对里选出净距不超过 500 mm 的 112 对。用二维格点独立算出每对表面净距，逐个核对对象、顺序、距离、容差、页长及总数。另测显式双选、第二页、全不命中、全部命中和错误件数。检查不修改版本和历史，结束时撤销建模事务。
+
+使用该版配套的 release 扩展、CLI 和 WASM，设置 `FORMO_CLI`、`FORMO_WALL_WASM`、`FORMO_INSPECTOR_WASM`，使用 `RAYON_NUM_THREADS=1`、`FORMO_AUDIT_RUNS=9`、`QT_QPA_PLATFORM=offscreen`。独占测试客户端运行 `python -B benchmarks/reuse/clearances.py`。保留每版标准输出到 `clearances-1/<版本>.jsonl`，主指标为 `live.grid`。首次运行预热，每组再取 9 个完整请求。请求外准备模型并校验结果。用 `python -B benchmarks/reuse/profile_clearances.py` 在独立进程跟踪 `repeated` 与 `rows` 两版的实际宿主调用，另存 `calls-<版本>.jsonl`，不计入速度。运行 `python -B benchmarks/reuse/summary.py <目录> --only clearances` 校验。
+
+版本依次为 `scan`（`6c1b6128`，每对调用一次 Sculta），`bounds`（`350ceb4a`，相对包围盒），`repeated`（`c0cf9a4e`，重复摆放），`rows`（`f98cfea0`，复用筛选结果），`cost`（`edc74e27`，方向相关的量测缓存）。调用跟踪使用 `f98cfea0` 的脚本和对应版本的扩展，均为真实工作台对象。

@@ -155,9 +155,23 @@ formo run examples/model/raise-slab.json --open profile.fm --output slab.fm
 | `features` | 平面区数量、拟合圆柱总数和前 32 个候选。实体另给可用的采样厚度估计。拟合结果不用于反写几何或认定精确曲面 |
 | `section` | 单实体内部世界高度 `z` 的截面积、周长和环数。避开端面，按实际分段面计算 |
 | `clearance` | 以 `a`、`b` 选两个对象。返回间距和接触估计。薄重叠可能归入 `contact_or_thin_overlap`，回复给出尺度相关阈值。精确干涉审查还需实体布尔 |
+| `check_clearances` | [批量净距检查](#批量净距检查)。对 2 至 64 件实体按 `max_gap` 筛出成对结果和接触估计 |
 | `render` | 按需渲染单个对象的 CPU 四视图 PNG，`size` 取 128 至 512，默认 256，每批一幅。仅显示形状。MCP 通过独立图像块返回，结构化字段中的图片字符串置空 |
 | `render_selection` | [将选中的构件画在一张图上](#多构件预览)。按 ID、批内引用或精确筛选传入 `targets`，支持 1 至 64 件，返回有序 `ids`、`view`、`size` 和 `png_base64` |
 | `export_step` | 每批一个单实体，返回 AP214 文本、表示方式、面数和体积。文件以 mm 计量，最大 2 MiB。只交付几何，不携带材质库、图层、历史或 IFC 属性。MCP 不接受服务端文件路径 |
+
+### 批量净距检查
+
+[示例配方](../examples/model/check-clearances.json)在[共享柱](../examples/model/shared-columns.json)所建的三个构件中，筛出相距不超过 100 毫米的组合。命中上下相接的柱 A 和柱 C。可对已有的 `columns.fm` 执行以下命令。
+
+```sh
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/check-clearances.json --open columns.fm
+```
+
+- `targets` 选择 2 至 64 个不同摆放。显式 `id`、批内 `ref` 按列表次序处理，带非空 `filter` 与准确 `expected` 的筛选按文档顺序处理。先检查所有对象，包括远离其他物体的对象。仅收单个闭合、绕向正确且没有孤边的实体，锁定对象可读。失败时整份配方回滚。对象错误的 `item` 从 0 开始。
+- `max_gap` 为非负数，使用本次请求单位。以单对 `clearance` 算出的 `gap_m` 为准，含上界。传 0 可检查接触及疑似重叠。间距使用实际分段和孔洞，结果和 `flush_tolerance_m` 均为米。Sculta 的 `contact_or_thin_overlap` 可能含薄重叠，`likely_overlap` 需再确认。
+- `clearances` 返回有序 `ids`、`max_gap_m`、组合数 `pairs` 和命中总数 `total`。按第一件的位置、再按第二件的位置依次返回 `items`。每对仅出现一次，带稳定 ID `a`、`b`。用从 0 开始的 `offset` 翻页，`limit` 默认为 50，范围 1 至 100。各页传同一 `base`，版本变化后重新检查。每次请求按实际选择件数占用[分析预算](#精度和预算)。
+- [只读插件](formo-plugin-api.md#多插件会话)与建模入口使用同一查询。[测试](../tests/test_formo_model_clearances.py)将各对与单独查询比较，并检查孔内构件、镜像、零间距、图层、错误回滚和重开。
 
 ### 多构件预览
 
