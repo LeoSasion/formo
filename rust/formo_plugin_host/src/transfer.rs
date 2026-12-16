@@ -57,7 +57,7 @@ fn transfer_cylinders() {
     assert!(!std::hint::black_box(cfg!(debug_assertions)));
     let plugin = std::env::var_os("FORMO_SOLIDS_WASM").unwrap();
     let registry = Registry::load(&[PathBuf::from(plugin)]).unwrap();
-    let module = &registry.guests[0].module;
+    let module = &registry.guests[0].module().unwrap();
     let mut log =
         std::fs::File::create_new(std::env::var_os("FORMO_TRANSFER_LOG").unwrap()).unwrap();
     let version = std::env::var("FORMO_AUDIT_LABEL").unwrap();
@@ -176,7 +176,7 @@ fn transfer_alignment() {
     assert!(!std::hint::black_box(cfg!(debug_assertions)));
     let plugin = PathBuf::from(std::env::var_os("FORMO_SOLIDS_WASM").unwrap());
     let registry = Registry::load(&[plugin]).unwrap();
-    let module = &registry.guests[0].module;
+    let module = &registry.guests[0].module().unwrap();
     let mut out =
         std::fs::File::create_new(std::env::var_os("FORMO_TRANSFER_LOG").unwrap()).unwrap();
     let version = std::env::var("FORMO_AUDIT_LABEL").unwrap();

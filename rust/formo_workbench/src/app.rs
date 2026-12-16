@@ -2758,6 +2758,10 @@ impl eframe::App for Workbench {
         self.delivery_received(ctx);
         self.poll_presentation(ctx);
         if self.presentation_ui(ctx, render) {
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.plugin_tool_active() {
+                self.set_tool(Tool::Select);
+            }
             tool_cursor::set(ctx, None);
             #[cfg(windows)]
             self.discard_ndof_motion();

@@ -181,6 +181,37 @@ fn invalidation_revocation_and_escape_drop_all_temporary_data() {
 
 #[test]
 #[ignore = "requires FORMO_WALL_TOOL_WASM"]
+fn provider_unload_revokes_all_entries_and_invalidates_outstanding_confirmations() {
+    let reg = registry();
+    let mut writing = baseline(&reg, true);
+    let mut viewing = baseline(&reg, false);
+    assert!(reg.unload(NAME).is_err());
+    assert!(writing.active());
+    reg.unload("formo.tools").unwrap();
+    assert!(!writing.active() && !viewing.active());
+    for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
+        assert_eq!(reg.tools(entry, true).count(), 0);
+        assert!(reg.tool(entry, true, NAME).is_none());
+        assert!(matches!(reg.permit(entry,NAME),Err(e) if e.code=="plugin_unloaded"));
+        assert!(matches!(reg.plan(entry,true,NAME,json!({})),Err(e) if e.code=="plugin_unloaded"));
+    }
+    for session in [&mut writing, &mut viewing] {
+        assert!(
+            matches!(session.event(&ctx(),ToolEvent::Confirm,true),Err(e) if e.code=="plugin_unloaded")
+        );
+        assert!(session.feedback().segments.is_empty());
+        assert!(
+            matches!(session.event(&ctx(),ToolEvent::Confirm,true),Err(e) if e.code=="tool_closed")
+        );
+    }
+    assert!(
+        matches!(reg.activate_tool(NAME,ctx(),json!({}),true),Err(e) if e.code=="plugin_unloaded")
+    );
+    assert!(matches!(reg.unload("formo.tools"),Err(e) if e.code=="plugin_unloaded"));
+}
+
+#[test]
+#[ignore = "requires FORMO_WALL_TOOL_WASM"]
 fn repeated_preview_and_second_click_use_the_exact_diagonal() {
     let reg = registry();
     let mut s = reg.activate_tool(NAME, ctx(), json!({}), true).unwrap();

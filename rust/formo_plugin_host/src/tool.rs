@@ -111,7 +111,7 @@ impl Registry {
             remaining: SESSION_FUEL,
             feedback: Feedback::default(),
         };
-        let mut instance = GuestInstance::new(&self.guests[i].module, CALL_FUEL)?;
+        let mut instance = GuestInstance::new(&self.guests[i].module()?, CALL_FUEL)?;
         let response = session.send(&mut instance, ToolInput::Activate { options })?;
         let ToolOutput::Continue { sequence, feedback } = response else {
             return Err(invalid());
@@ -127,7 +127,7 @@ impl ToolSession<'_> {
     }
 
     pub fn active(&self) -> bool {
-        self.instance.is_some()
+        self.instance.is_some() && self.registry.permit(Entry::Workbench, &self.name).is_ok()
     }
 
     fn keep(
@@ -142,6 +142,7 @@ impl ToolSession<'_> {
                 "Invalid tool overlay or handles.",
             ));
         }
+        drop(self.registry.permit(Entry::Workbench, &self.name)?);
         self.instance = Some(instance);
         self.sequence = sequence;
         self.feedback = feedback;
@@ -186,6 +187,7 @@ impl ToolSession<'_> {
         // except a verified Continue, even if callers retain this session.
         let mut instance = self.instance.take().ok_or_else(closed)?;
         self.feedback = Feedback::default();
+        drop(self.registry.permit(Entry::Workbench, &self.name)?);
         if self.context != *current {
             return Err(Failure::new(
                 "conflict",

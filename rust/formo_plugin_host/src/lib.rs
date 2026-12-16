@@ -23,6 +23,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{RwLock, RwLockReadGuard};
 use wasmi::{
     Config, Engine, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc,
 };
@@ -30,7 +31,7 @@ use wasmi::{
 const MAX_WASM: u64 = 8 * 1024 * 1024;
 
 struct Guest {
-    module: Module,
+    module: RwLock<Option<Module>>,
     manifest: Manifest,
     contracts: Vec<Contract>,
 }
@@ -178,7 +179,38 @@ fn exchange(module: &Module, data: &[u8], fuel: u64) -> Result<Exchange, Failure
     GuestInstance::new(module, fuel)?.exchange(data, fuel)
 }
 
+fn unloaded() -> Failure {
+    Failure::new(
+        "plugin_unloaded",
+        "The plugin is no longer active in this host.",
+    )
+}
+
+/// Keep unload and dispatch ordered. Drop the guard immediately after
+/// handing a checked request to the transport, before waiting for a reply.
+#[must_use]
+pub struct DispatchPermit<'a> {
+    _loaded: RwLockReadGuard<'a, Option<Module>>,
+}
+
 impl Guest {
+    fn require_loaded(&self) -> Result<RwLockReadGuard<'_, Option<Module>>, Failure> {
+        let module = self.module.read().map_err(|_| unloaded())?;
+        if module.is_none() {
+            return Err(unloaded());
+        }
+        Ok(module)
+    }
+
+    fn module(&self) -> Result<Module, Failure> {
+        // Wasmi modules share compiled code. Never hold a guard while a
+        // guest runs, or while invoking an external model executor.
+        self.require_loaded()?
+            .as_ref()
+            .cloned()
+            .ok_or_else(unloaded)
+    }
+
     fn load(path: &Path, engine: &Engine, remaining: &mut u64) -> Result<Self, Failure> {
         if !path.is_file() {
             return Err(invalid());
@@ -205,7 +237,7 @@ impl Guest {
             return Err(invalid());
         };
         Ok(Self {
-            module,
+            module: RwLock::new(Some(module)),
             manifest,
             contracts: Vec::new(),
         })
@@ -345,9 +377,42 @@ impl Registry {
         Ok(registry)
     }
 
+    /// Drop this provider in memory for the lifetime of this registry.
+    /// Never change its files, saved document data or other providers.
+    pub fn unload(&self, id: &str) -> Result<(), Failure> {
+        let guest = self
+            .guests
+            .iter()
+            .find(|g| g.manifest.id == id)
+            .ok_or_else(|| Failure::new("plugin_command", "Unknown plugin ID."))?;
+        let module = guest
+            .module
+            .write()
+            .map_err(|_| unloaded())?
+            .take()
+            .ok_or_else(unloaded)?;
+        drop(module);
+        Ok(())
+    }
+
+    /// Final check for queued requests. An accepted transaction already
+    /// handed to the model must still run to completion or roll back.
+    pub fn permit(&self, entry: Entry, name: &str) -> Result<DispatchPermit<'_>, Failure> {
+        let &(i, _) = self
+            .names
+            .get(name)
+            .filter(|&&(i, j)| self.guests[i].manifest.commands[j].entries.contains(&entry))
+            .ok_or_else(|| Failure::new("plugin_command", "Command unavailable for this entry."))?;
+        Ok(DispatchPermit {
+            _loaded: self.guests[i].require_loaded()?,
+        })
+    }
+
     fn commands(&self, entry: Entry) -> impl Iterator<Item = (&str, &CommandSpec)> {
         self.names.iter().filter_map(move |(name, &(i, j))| {
-            let spec = &self.guests[i].manifest.commands[j];
+            let guest = &self.guests[i];
+            drop(guest.require_loaded().ok()?);
+            let spec = &guest.manifest.commands[j];
             spec.entries
                 .contains(&entry)
                 .then_some((name.as_str(), spec))
@@ -390,6 +455,7 @@ impl Registry {
         if !spec.entries.contains(&entry) {
             return Err(unavailable());
         }
+        drop(guest.require_loaded()?);
         let call: Invocation = serde_json::from_value(value).map_err(|_| {
             Failure::new(
                 "plugin_arguments",
@@ -431,7 +497,7 @@ impl Registry {
             }));
         }
         let result = invoke(
-            &guest.module,
+            &guest.module()?,
             Call::Plan {
                 command: spec.name.clone(),
                 arguments: call.arguments,
@@ -448,6 +514,7 @@ impl Registry {
                 "This recipe exceeds its declared capabilities.",
             ));
         }
+        drop(guest.require_loaded()?);
         Ok(Plan::Model(Request {
             version: VERSION,
             action: call.action,
@@ -553,7 +620,7 @@ mod tests {
         // Prove that a real guest running out of fuel is reported separately
         // from a host rejecting an array length before it enters the guest.
         let packet = encode_call(Call::Describe).unwrap();
-        let limited = exchange(&registry.guests[0].module, &packet, 1);
+        let limited = exchange(&registry.guests[0].module().unwrap(), &packet, 1);
         assert!(matches!(limited, Err(error) if error.code == "plugin_budget"));
         let build = json!({"action":"apply","base":"r-7","arguments":{
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});

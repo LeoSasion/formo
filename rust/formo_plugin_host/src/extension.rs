@@ -30,7 +30,7 @@ impl Execution<'_> {
     pub fn run(
         self,
         initial: Option<String>,
-        execute: impl FnMut(Request) -> Result<Reply, Failure>,
+        mut execute: impl FnMut(Request) -> Result<Reply, Failure>,
     ) -> Result<Reply, Failure> {
         let Self {
             guest,
@@ -48,10 +48,14 @@ impl Execution<'_> {
             entry,
             invocation,
             initial,
-            execute,
+            |request| {
+                drop(guest.require_loaded()?);
+                execute(request)
+            },
             |call| {
+                let module = guest.module()?;
                 let Call::Resume { ref snapshot, .. } = call else {
-                    return invoke(&guest.module, call);
+                    return invoke(&module, call);
                 };
                 let work = snapshot
                     .results
@@ -63,12 +67,9 @@ impl Execution<'_> {
                         _ => 0,
                     })
                     .sum::<usize>();
-                let packet = exchange(
-                    &guest.module,
-                    &encode_call(call)?,
-                    read_fuel(work, remaining),
-                )?;
+                let packet = exchange(&module, &encode_call(call)?, read_fuel(work, remaining))?;
                 remaining -= packet.fuel;
+                drop(guest.require_loaded()?);
                 Ok(packet.response)
             },
         )
@@ -252,6 +253,38 @@ mod tests {
     use formo_api::{Step, Unit};
     use formo_plugin_api::Capability;
     use serde_json::{json, Value};
+
+    #[test]
+    #[ignore = "requires FORMO_SOLIDS_WASM"]
+    fn unloading_during_an_authorized_read_cannot_resume_or_submit() {
+        let reg = crate::Registry::load(&[std::env::var_os("FORMO_SOLIDS_WASM").unwrap().into()])
+            .unwrap();
+        let Plan::Extension(command) = reg
+            .prepare(
+                Entry::Workbench,
+                true,
+                "formo.solid.fill",
+                json!({"action":"apply","base":"rev1","arguments":{"ids":["sheet"]}}),
+            )
+            .unwrap()
+        else {
+            panic!()
+        };
+        let mut count = 0;
+        let result = command.run(None, |request| {
+            count += 1;
+            assert_eq!(request.action, Action::Query);
+            reg.unload("formo.solid").unwrap();
+            let mut reply = Reply::empty("doc", "rev1");
+            reply.results.push(formo_api::Outcome::Meshes {
+                definitions: vec![],
+                instances: vec![],
+            });
+            Ok(reply)
+        });
+        assert!(matches!(result,Err(e) if e.code=="plugin_unloaded"));
+        assert_eq!(count, 1);
+    }
 
     #[test]
     fn reading_more_geometry_cannot_increase_the_total_budget() {

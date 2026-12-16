@@ -5,16 +5,16 @@ use crate::api;
 use formo_api::{Failure, MAX_REQUEST_BYTES, Reply};
 use formo_plugin_host::{Entry, Registry};
 use serde_json::{Value, json};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock, RwLockReadGuard};
 
 struct Providers {
     registry: Registry,
-    writable: bool,
+    writable: RwLock<bool>,
 }
 
 enum Plan<'a> {
     Local(Value),
-    Model(Vec<u8>),
+    Model(Vec<u8>, bool),
     Extension(formo_plugin_host::Execution<'a>),
 }
 
@@ -29,7 +29,24 @@ impl Providers {
         }
         let registry = Registry::load(&paths)?;
         let writable = std::env::var("FORMO_WASM_ALLOW_MODELING").as_deref() == Ok("1");
-        Ok(Self { registry, writable })
+        Ok(Self {
+            registry,
+            writable: RwLock::new(writable),
+        })
+    }
+
+    fn writable(&self) -> bool {
+        self.writable.read().is_ok_and(|grant| *grant)
+    }
+
+    fn permit(&self, name: &str, write: bool) -> Result<Permit<'_>, Failure> {
+        let module = self.registry.permit(Entry::Workbench, name)?;
+        let revoked = || Failure::new("permission", "Desktop plugin modeling access was revoked.");
+        let grant = self.writable.read().map_err(|_| revoked())?;
+        if write && !*grant {
+            return Err(revoked());
+        }
+        Ok((module, grant))
     }
 
     fn plan(&self, mut value: Value) -> Result<Plan<'_>, Failure> {
@@ -38,19 +55,38 @@ impl Providers {
         let Some(Value::String(name)) = object.remove("plugin") else {
             return Err(bad());
         };
+        // Local administrative commands can only reduce existing access.
+        // Never interpret a path, grant or model command in this branch.
+        if name == "unload" {
+            let Some(Value::String(id)) = object.remove("id") else {
+                return Err(bad());
+            };
+            if object.keys().any(|k| k != "base") {
+                return Err(bad());
+            }
+            self.registry.unload(&id)?;
+            return Ok(Plan::Local(json!({"unloaded":id})));
+        }
+        if name == "revoke_modeling" {
+            if object.keys().any(|k| k != "base") {
+                return Err(bad());
+            }
+            *self.writable.write().map_err(|_| bad())? = false;
+            return Ok(Plan::Local(json!({"modeling":false})));
+        }
         if name == "list" {
             if object.keys().any(|k| k != "base") {
                 return Err(bad());
             }
             let tools: Vec<_> = self
                 .registry
-                .tools(Entry::Workbench, self.writable)
+                .tools(Entry::Workbench, self.writable())
                 .collect();
             return Ok(Plan::Local(json!({"tools":tools})));
         }
         let req = match self
             .registry
-            .prepare(Entry::Workbench, self.writable, &name, value)?
+            .prepare(Entry::Workbench, self.writable(), &name, value)?
         {
             formo_plugin_host::Plan::Model(req) => req,
             formo_plugin_host::Plan::Extension(cmd) => return Ok(Plan::Extension(cmd)),
@@ -59,25 +95,27 @@ impl Providers {
         if body.len() > MAX_REQUEST_BYTES {
             return Err(Failure::new("limit", "Plugin recipe exceeds 1 MiB."));
         }
-        Ok(Plan::Model(body))
+        Ok(Plan::Model(body, req.action == formo_api::Action::Apply))
     }
 }
 
 /// This function runs on the plugin worker. Use the same desktop transport
 /// for every read and the one final commit. No guest sees the session URL.
-fn execute(url: &str, request: formo_api::Request) -> Result<Reply, Failure> {
+fn execute(url: &str, name: &str, request: formo_api::Request) -> Result<Reply, Failure> {
     let disconnected = || Failure::new("workbench", "Cannot read the workbench response.");
     let bytes = serde_json::to_vec(&request).map_err(|_| disconnected())?;
     if bytes.len() > MAX_REQUEST_BYTES {
         return Err(Failure::new("limit", "Plugin request exceeds 1 MiB."));
     }
     let (tx, rx) = std::sync::mpsc::channel();
+    let access = permit(name, request.action == formo_api::Action::Apply)?;
     api::fetch(
         api::Request::with_bytes(url.to_owned(), "application/json", bytes),
         move |reply| {
             let _ = tx.send(reply);
         },
     );
+    drop(access);
     let data = rx
         .recv()
         .map_err(|_| disconnected())?
@@ -85,8 +123,27 @@ fn execute(url: &str, request: formo_api::Request) -> Result<Reply, Failure> {
     serde_json::from_slice(&data).map_err(|_| disconnected())
 }
 
+static CONFIG: OnceLock<Result<Providers, Failure>> = OnceLock::new();
+
+type Permit<'a> = (
+    formo_plugin_host::DispatchPermit<'a>,
+    RwLockReadGuard<'a, bool>,
+);
+
+pub(super) fn permit(name: &str, write: bool) -> Result<Permit<'static>, Failure> {
+    settings()?.permit(name, write)
+}
+
+// Avoid compiling modules on the UI thread. A worker reports loading
+// errors and performs all schema checks before sending its first frame.
+pub(super) fn available(name: &str, write: bool) -> bool {
+    CONFIG
+        .get()
+        .and_then(|v| v.as_ref().ok())
+        .is_none_or(|p| p.permit(name, write).is_ok())
+}
+
 fn settings() -> Result<&'static Providers, Failure> {
-    static CONFIG: OnceLock<Result<Providers, Failure>> = OnceLock::new();
     CONFIG
         .get_or_init(Providers::configured)
         .as_ref()
@@ -95,7 +152,7 @@ fn settings() -> Result<&'static Providers, Failure> {
 
 pub(super) fn registry() -> Result<(&'static Registry, bool), Failure> {
     let providers = settings()?;
-    Ok((&providers.registry, providers.writable))
+    Ok((&providers.registry, providers.writable()))
 }
 
 /// Run guest compilation and recipe generation off the UI thread. Capture
@@ -111,17 +168,21 @@ pub(super) fn dispatch(
         return api::fetch(api::json_request(url, input), finish);
     }
     std::thread::spawn(move || {
+        let name = input["plugin"].as_str().unwrap_or_default().to_owned();
         let plan = settings().and_then(|providers| providers.plan(input));
         let local = match plan {
-            Ok(Plan::Model(body)) => {
-                return api::fetch(
-                    api::Request::with_bytes(url, "application/json", body),
-                    finish,
-                );
-            }
+            Ok(Plan::Model(body, write)) => match permit(&name, write) {
+                Ok(_access) => {
+                    return api::fetch(
+                        api::Request::with_bytes(url, "application/json", body),
+                        finish,
+                    );
+                }
+                Err(error) => json!(Reply::empty("", "").failed(error)),
+            },
             Ok(Plan::Extension(cmd)) => {
                 let answer = cmd
-                    .run(None, |request| execute(&url, request))
+                    .run(None, |request| execute(&url, &name, request))
                     .unwrap_or_else(|error| Reply::empty("", "").failed(error));
                 return finish(serde_json::to_vec(&answer).map_err(|e| e.to_string()));
             }
@@ -140,12 +201,15 @@ mod tests {
     fn no_implicit_plugins_or_path_arguments() {
         let providers = Providers {
             registry: Registry::default(),
-            writable: true,
+            writable: RwLock::new(true),
         };
         let list = json!({"plugin":"list","base":"displayed"});
         assert!(matches!(providers.plan(list), Ok(Plan::Local(v)) if v["tools"]==json!([])));
         for input in [
             json!({"plugin":"list","action":"apply"}),
+            json!({"plugin":"unload","id":"invalid","path":"x.wasm"}),
+            json!({"plugin":"unload","id":"invalid","action":"apply"}),
+            json!({"plugin":"revoke_modeling","modeling":true}),
             json!({"plugin":"x.wasm","path":"x.wasm"}),
             json!({"plugin":true}),
         ] {
@@ -160,7 +224,7 @@ mod tests {
             .map(|key| std::path::PathBuf::from(std::env::var_os(key).expect("guest path")));
         let mut providers = Providers {
             registry: Registry::load(&paths).unwrap(),
-            writable: false,
+            writable: RwLock::new(false),
         };
         let Ok(Plan::Local(list)) = providers.plan(json!({"plugin":"list"})) else {
             panic!()
@@ -198,8 +262,8 @@ mod tests {
         let source = r#"{"plugin":"formo.example.wall","action":"apply","arguments":{"length_mm":4000,"height_mm":3000,"thickness_mm":200}}"#;
         let input = super::super::model_input(source, Some("doc-7")).unwrap();
         assert!(matches!(providers.plan(input.clone()),Err(e) if e.code=="permission"));
-        providers.writable = true;
-        let Ok(Plan::Model(req)) = providers.plan(input) else {
+        *providers.writable.get_mut().unwrap() = true;
+        let Ok(Plan::Model(req, true)) = providers.plan(input) else {
             panic!()
         };
         let req: Value = serde_json::from_slice(&req).unwrap();
@@ -209,7 +273,7 @@ mod tests {
         assert!(req.get("plugin").is_none());
         let check = json!({"plugin":"formo.inspect.solids","action":"query","base":"doc-8",
             "arguments":{"ids":["柱-1","柱-2"],"include_bounds":true}});
-        let Ok(Plan::Model(reply)) = providers.plan(check.clone()) else {
+        let Ok(Plan::Model(reply, false)) = providers.plan(check.clone()) else {
             panic!()
         };
         let reply: Value = serde_json::from_slice(&reply).unwrap();
@@ -222,6 +286,19 @@ mod tests {
         let mut denied = check;
         denied["action"] = json!("apply");
         assert!(matches!(providers.plan(denied),Err(e) if e.code=="permission"));
+        assert!(providers.permit("formo.example.wall", true).is_ok());
+        providers.plan(json!({"plugin":"revoke_modeling"})).unwrap();
+        assert!(
+            matches!(providers.permit("formo.example.wall",true),Err(e) if e.code=="permission")
+        );
+        assert!(providers.plan(json!({"plugin":"formo.inspect.solids","action":"query","arguments":{"ids":["柱-1"]}})).is_ok());
+        providers
+            .plan(json!({"plugin":"unload","id":"formo.example","base":"doc-7"}))
+            .unwrap();
+        assert!(
+            matches!(providers.permit("formo.example.wall",false),Err(e) if e.code=="plugin_unloaded")
+        );
+        assert!(providers.permit("formo.inspect.solids", false).is_ok());
     }
 }
 
