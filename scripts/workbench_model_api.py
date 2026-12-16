@@ -475,6 +475,7 @@ class _LiveScene:
         self._index = None
         self._definitions = {}
         self._mixed_sources = set()
+        self._verified_members = set()
         self._edge_indices = {}
         self.rims = {}
         self.prism_plans = {}
@@ -530,6 +531,9 @@ class _LiveScene:
         if owner.ext != group.ext:
             self._mixed_sources.add(owner.uid)
             return None
+        # This view lives for one plan. Only a supported placement with
+        # the same source as the first placement reaches this point.
+        self._verified_members.add(group)
         return owner.uid
 
     def consistent_definition(self, uid):
@@ -681,8 +685,10 @@ class _LiveScene:
         mesh = group.mesh
         if mesh is self.scene.loose_mesh or any(g.mesh is mesh for g, _, _ in walk(self.scene.kept_components)):
             return False
-        return all(parent is None and g.owner is None and g.context is None and self._shareable(g)
-                   and g.ext == group.ext and _placement(g) is not None
+        # Rust has just scanned every top-level prototype. A row without a
+        # valid pose or with a different source was never admitted. Check
+        # ownership against the original tree, including non-top-level uses.
+        return all(parent is None and g.owner is None and g.context is None and g in self._verified_members
                    for g, parent, _ in walk(self.scene.groups) if g.mesh is mesh)
 
     def prism(self, uid, shared=False):
