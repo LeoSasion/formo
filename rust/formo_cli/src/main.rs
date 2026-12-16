@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod guest;
+mod output;
 mod session;
 mod workbench;
 
 use formo_api::{Failure, Outcome, MAX_REQUEST_BYTES};
 use formo_core::model::{Access, Document, MAX_NATIVE_FILE_BYTES};
 use formo_plugin_host::Entry;
+use output::write_new;
 use serde_json::{json, Value};
 use session::{Save, Session};
 use std::fs::File;
@@ -47,23 +49,6 @@ fn read_snapshot(path: &Path) -> Result<Document, &'static str> {
         .map_err(|_| "Cannot read the document.")?;
     Document::from_fm(&bytes)
         .map_err(|_| "Unsupported or damaged FORMO file. Open general documents in the workbench.")
-}
-
-fn write_new(path: &Path, bytes: &[u8]) -> Result<(), &'static str> {
-    // Do not expose a partially written model at the requested path. Even if
-    // another writer wins the race, never replace the file they created.
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let mut file = tempfile::NamedTempFile::new_in(parent)
-        .map_err(|_| "Cannot stage output in the destination directory.")?;
-    file.write_all(bytes)
-        .and_then(|_| file.as_file().sync_all())
-        .map_err(|_| "Failed to write the new document.")?;
-    file.persist_noclobber(path)
-        .map(|_| ())
-        .map_err(|_| "Cannot create output. Existing files are never overwritten.")
 }
 
 fn print_json(value: &Value) -> Result<(), &'static str> {
@@ -232,14 +217,10 @@ fn run() -> Result<bool, &'static str> {
                         "fm" | "igz" if reply.events.is_empty() => {
                             return Err("Only an applied batch produces a document.");
                         }
-                        "fm" | "igz" => write_new(
-                            path,
-                            &session
-                                .local
-                                .as_ref()
-                                .ok_or("No local document.")?
-                                .export_fm(),
-                        )?,
+                        "fm" | "igz" => {
+                            let doc = session.local.as_ref().ok_or("No local document.")?;
+                            output::model(path, doc, usize::MAX).map_err(output::message)?;
+                        }
                         "step" | "stp" => {
                             if reply.events.is_empty() && !read_only_export {
                                 return Err("Use an applied batch or a query on an open document.");

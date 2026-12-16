@@ -228,7 +228,15 @@ impl Document {
 
     /// Native documents use FORMO's existing attachment-free IGZ format.
     pub fn export_fm(&self) -> Vec<u8> {
-        super::fm::encode(
+        let mut bytes = Vec::with_capacity(128);
+        self.write_fm(&mut bytes).expect("finite native geometry");
+        bytes
+    }
+
+    /// Write the same ordered snapshot to a caller-supplied buffered sink.
+    /// A write failure leaves document state, revision and history untouched.
+    pub fn write_fm(&self, writer: impl std::io::Write) -> std::io::Result<()> {
+        let snapshot = super::fm::snapshot(
             &self.ifc_namespace,
             &self.objects,
             &self.materials,
@@ -236,7 +244,13 @@ impl Document {
             self.ctx.active_layer.as_deref(),
             &self.plugin_data,
             self.workbench.as_ref(),
-        )
+        );
+        if self.workbench.as_ref().is_some_and(|m| m.plain) {
+            serde_json::to_writer_pretty(writer, &snapshot)?;
+        } else {
+            serde_json::to_writer(writer, &snapshot)?;
+        }
+        Ok(())
     }
 }
 

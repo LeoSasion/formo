@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Serialize an attachment-free scene directly into the IGZ byte buffer.
+//! A borrowed, serializable snapshot for both files and in-memory IGZ.
 //! Keep the previous field order and JSON number types, including integral
 //! matrix entries and floating-point translations.
 use super::{geometry::Point, Creation, Mesh, Palette};
@@ -7,15 +7,15 @@ use formo_api::Layer;
 use serde::{Serialize, Serializer};
 use std::collections::HashMap;
 
-pub(super) fn encode(
-    id: &str,
-    objects: &[Creation],
-    materials: &Palette,
-    layers: &[Layer],
-    active: Option<&str>,
-    plugin_data: &super::data::Records,
-    workbench: Option<&super::fm_input::Workbench>,
-) -> Vec<u8> {
+pub(super) fn snapshot<'a>(
+    id: &'a str,
+    objects: &'a [Creation],
+    materials: &'a Palette,
+    layers: &'a [Layer],
+    active: Option<&'a str>,
+    plugin_data: &'a super::data::Records,
+    workbench: Option<&'a super::fm_input::Workbench>,
+) -> impl Serialize + 'a {
     #[derive(Serialize)]
     struct File<'a, G, M, P> {
         app_version: &'a str,
@@ -163,7 +163,7 @@ pub(super) fn encode(
             }
             Proto(rims, mesh)
         });
-    let doc = File {
+    File {
         app_version: workbench.map_or(env!("CARGO_PKG_VERSION"), |m| &m.version),
         igz_format: 1,
         layout: plain.then_some("plain-json"),
@@ -201,13 +201,7 @@ pub(super) fn encode(
             plugin_data,
             protos: include_groups.then_some(Rows(protos)),
         },
-    };
-    if plain {
-        serde_json::to_vec_pretty(&doc)
-    } else {
-        serde_json::to_vec(&doc)
     }
-    .expect("finite native geometry")
 }
 
 fn color(rgb: Option<[u8; 3]>) -> Option<Point> {

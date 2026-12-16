@@ -120,16 +120,18 @@ impl Session {
         if let Some(error) = state.error {
             return Err(error);
         }
-        let snapshot = doc.export_fm();
-        if snapshot.len() > model::MAX_NATIVE_FILE_BYTES {
-            return Err(Failure::new("limit", "The native snapshot exceeds 64 MiB."));
-        }
-        crate::write_new(path, &snapshot)
-            .map_err(|message| Failure::new("save_failed", message))?;
+        let bytes =
+            crate::output::model(path, doc, model::MAX_NATIVE_FILE_BYTES).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::FileTooLarge {
+                    Failure::new("limit", "The native snapshot exceeds 64 MiB.")
+                } else {
+                    Failure::new("save_failed", crate::output::message(error))
+                }
+            })?;
         self.save = Save::Published;
         Ok(
             json!({"version":state.version,"document_id":state.document_id,
-                  "revision":state.revision,"saved":true,"bytes":snapshot.len(),"format":"fm"}),
+                  "revision":state.revision,"saved":true,"bytes":bytes,"format":"fm"}),
         )
     }
 
