@@ -291,3 +291,69 @@ def test_probe_pair_and_triangle_work_limits(document):
                             dict(query, targets=[P, {"ref": "q"}, {"ref": "r"}])])
     assert work["error"]["code"] == "limit" and work["error"]["item"] == 2
     assert not document.scene.groups and not work["results"] and not work["events"]
+
+
+def octagon(axis, taper):
+    # An extra collinear corner on the bottom edge is an authored split.
+    ring = [(-500, -1000), (0, -1000), (500, -1000), (1000, -500), (1000, 500),
+            (500, 1000), (-500, 1000), (-1000, 500), (-1000, -500)]
+    n = len(ring)
+    faces = [[list(reversed(range(n)))], [list(range(n, 2*n))]]
+    for i in range(n):
+        j = (i+1) % n
+        face = [i, j, j+n, i+n]
+        k = i % 4
+        faces.append([face[k:] + face[:k]])
+    points = []
+    for factor, h in ((1, 0), (taper, 2000)):
+        for x, y in ring:
+            xyz = [x*factor, y*factor, h]
+            points.append(xyz[axis:] + xyz[:axis])
+    return {"op": "build_mesh", "as": "p", "mesh": {"points": points, "faces": faces}}
+
+
+@pytest.mark.parametrize("axis", range(3))
+@pytest.mark.parametrize("reflected", [False, True])
+@pytest.mark.parametrize("taper", [1, .5])
+def test_three_axes_and_taper_match_winding_and_authored_outline(document, axis, reflected, taper):
+    rng = random.Random(800471)
+    steps = [octagon(axis, taper)]
+    if reflected:
+        steps.append({"op": "mirror", "target": P, "axis": "x", "at": 0})
+    probes, expected = [], []
+    for _ in range(128):
+        x, y, z = rng.uniform(-1020, 1020), rng.uniform(-1020, 1020), rng.uniform(0.01, 1999.99)
+        scale = 1 + (taper-1)*z/2000
+        within = max(abs(x), abs(y)) < 1000*scale and abs(x)+abs(y) < 1500*scale
+        expected.append("inside" if within else "outside")
+        xyz = [x, y, z]
+        p = xyz[axis:] + xyz[:axis]
+        if reflected:
+            p[0] *= -1
+        probes.append(p)
+    # Zero tolerance forces the general 3D predicate even with right prisms.
+    query = classify([P], *probes)
+    result = apply(document, [*steps, query, dict(query, tolerance=0)], action="preview")
+    assert result["ok"], result.get("error")
+    fast, general = result["results"][-2:]
+    assert fast["items"] == general["items"]
+    assert states(fast) == expected
+    assert not result["events"] and not document.scene.groups
+
+
+@pytest.mark.parametrize("sides", [5, 17, 256, 768, 2048])
+def test_regular_prisms_keep_facets_and_nearest_boundary_data(document, sides):
+    angle = math.pi/sides
+    radius = 800*math.cos(angle)
+    points = []
+    for i in range(24):
+        a = angle * (1+2*((i*83) % sides))
+        points.extend([[r*math.cos(a), r*math.sin(a), 1000]
+                       for r in [radius-.005, radius+.005, radius]])
+    spec = dict(CYLINDER, segments=sides, **{"as": "p"})
+    query = classify([P], *points, with_handles=True, tolerance=.0005)
+    reply = apply(document, [spec, query, nearest([P], *points[2::3])], action="preview")
+    assert reply["ok"], reply.get("error")
+    _, data, closest = reply["results"]
+    assert states(data) == ["inside", "outside", "boundary"]*24
+    assert [row["nearest"] for row in relations(data)[2::3]] == list(closest["items"])

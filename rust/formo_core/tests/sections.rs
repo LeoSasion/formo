@@ -233,11 +233,63 @@ fn warped_face_has_crossings_but_no_inferred_chords() {
 #[test]
 #[ignore = "release-only typed and JSON stages with FORMO_SECTIONS_LOG"]
 fn typed_sections() {
+    typed_probes("FORMO_SECTIONS_LOG", |targets| {
+        let levels: Vec<_> = (0..12)
+            .map(|i| plane([0, 125 + 55 * i, 0], [0, 3, 0]))
+            .collect();
+        let edges: Vec<_> = (0..16).map(|i| json!({"kind":"edge","index":i})).collect();
+        let level = plane([0, 0, 1000], [0, 0, 1]);
+        let query =
+            |planes: Value| json!({"op":"intersect_planes","targets":targets,"planes":planes});
+        let adjacency =
+            |elements: Value| json!({"op":"adjacency","target":targets[0],"elements":elements});
+        vec![
+            ("vertical", query(json!([levels[0]])), 1, 4),
+            ("twelve", query(json!(levels)), 12, 4),
+            ("horizontal", query(json!([level])), 1, 768),
+            ("edges", adjacency(json!(edges)), 16, 2),
+            ("cap", adjacency(json!([{"kind":"face","index":0}])), 1, 768),
+        ]
+    });
+}
+
+#[test]
+#[ignore = "release-only typed and JSON stages with FORMO_CONTAINMENT_LOG"]
+fn typed_containment() {
+    typed_probes("FORMO_CONTAINMENT_LOG", |targets| {
+        let points: Vec<_> = (0i32..128)
+            .map(|i| {
+                let center = 3000 * (i / 4 % 2);
+                let y = 27 + (i * 31) % 250;
+                [
+                    [center + 312, y, 1000],
+                    [center - 312, y, 2000],
+                    [center + 1400, y, 1000],
+                    [center + 870, 870, 1000],
+                ][(i % 4) as usize]
+            })
+            .collect();
+        let far: Vec<_> = points.iter().map(|&[x, y, _]| [x, y, 5000]).collect();
+        let classify = |probes: &[[i32; 3]], handles: bool| json!({"op":"classify_points","targets":targets,"points":probes,"with_handles":handles});
+        let section = |output: &str| json!({"op":"intersect_planes","planes":[plane([0,0,1000],[0,0,1])],"targets":targets,"output":output});
+        vec![
+            ("mixed16", classify(&points[..16], false), 16, 2),
+            ("mixed128", classify(&points, false), 128, 2),
+            ("far128", classify(&far, false), 128, 2),
+            ("handles", classify(&points[..16], true), 16, 2),
+            ("graph", section("graph"), 1, 768),
+            ("measures", section("measures"), 1, 768),
+        ]
+    });
+}
+
+type Probe = (&'static str, Value, usize, usize);
+
+fn typed_probes(key: &str, queries: impl FnOnce(&Value) -> Vec<Probe>) {
     use formo_api::{Outcome, Request};
     use std::{hint::black_box, io::Write, time::Instant};
     assert!(!black_box(cfg!(debug_assertions)));
-    let mut log =
-        std::fs::File::create_new(std::env::var_os("FORMO_SECTIONS_LOG").unwrap()).unwrap();
+    let mut log = std::fs::File::create_new(std::env::var_os(key).unwrap()).unwrap();
     let mut doc = Document::default();
     let initial = send(
         &mut doc,
@@ -252,21 +304,7 @@ fn typed_sections() {
     let first = serde_json::to_value(initial).unwrap();
     let ids = &first["events"][0]["changes"]["created"];
     let targets = json!([{"id":ids[0]},{"id":ids[1]}]);
-    let levels: Vec<_> = (0..12)
-        .map(|i| plane([0, 125 + 55 * i, 0], [0, 3, 0]))
-        .collect();
-    let edges: Vec<_> = (0..16).map(|i| json!({"kind":"edge","index":i})).collect();
-    let level = plane([0, 0, 1000], [0, 0, 1]);
-    let query = |planes: Value| json!({"op":"intersect_planes","targets":targets,"planes":planes});
-    let adjacency =
-        |elements: Value| json!({"op":"adjacency","target":targets[0],"elements":elements});
-    for (name, step, rows, count) in [
-        ("vertical", query(json!([levels[0]])), 1, 4),
-        ("twelve", query(json!(levels)), 12, 4),
-        ("horizontal", query(json!([level])), 1, 768),
-        ("edges", adjacency(json!(edges)), 16, 2),
-        ("cap", adjacency(json!([{"kind":"face","index":0}])), 1, 768),
-    ] {
+    for (name, step, rows, count) in queries(&targets) {
         let req: Request = serde_json::from_value(json!({"version":1,"unit":"mm","action":"query",
             "base":doc.status().revision,"steps":[step]}))
         .unwrap();
@@ -303,6 +341,43 @@ fn typed_sections() {
                 Outcome::Adjacency { items, .. } => {
                     assert_eq!(items.len(), rows);
                     assert!(items.iter().all(|i| i.uses.len() == count));
+                }
+                Outcome::PlaneMeasures { items, targets, .. } => {
+                    assert_eq!(targets.len(), 2);
+                    assert_eq!(items.len(), rows);
+                    for item in items {
+                        assert_eq!(item.cuts.len(), 2);
+                        for g in &item.cuts {
+                            assert_eq!(g.points, count);
+                            assert_eq!(g.segments, count);
+                            let contours = g.contours.as_ref().unwrap();
+                            assert_eq!(contours.len(), 1);
+                            assert_eq!(contours[0].segments, count);
+                            assert!(contours[0].signed_area_m2 > 0.);
+                        }
+                    }
+                }
+                Outcome::PointClasses { items, targets, .. } => {
+                    use formo_api::PointRelation::*;
+                    assert_eq!(targets.len(), count);
+                    assert_eq!(items.len(), rows);
+                    assert!(targets
+                        .iter()
+                        .all(|t| t.stamp.is_some() == (name == "handles")));
+                    for (i, item) in items.iter().enumerate() {
+                        assert_eq!(item.relations.len(), count);
+                        let active = i / 4 % 2;
+                        assert_eq!(item.relations[1 - active], Outside);
+                        let next = &item.relations[active];
+                        match (name, i % 4) {
+                            ("far128", _) => assert_eq!(*next, Outside),
+                            (_, 0) => assert_eq!(*next, Inside),
+                            (_, 1) => assert!(
+                                matches!(next, Boundary{nearest} if nearest.ties==1 && nearest.hit.distance_m==0. && nearest.hit.target==active)
+                            ),
+                            _ => assert_eq!(*next, Outside),
+                        }
+                    }
                 }
                 _ => panic!("unexpected outcome"),
             }

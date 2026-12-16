@@ -55,6 +55,7 @@ struct Triangle {
 
 pub(super) struct Index {
     pieces: Vec<Triangle>,
+    prism: OnceLock<Option<containment::Prism>>,
     tree: OnceLock<Bvh4>,
     extent: f64,
 }
@@ -136,6 +137,7 @@ impl Index {
         Ok(Self {
             pieces,
             tree: OnceLock::new(),
+            prism: OnceLock::new(),
             extent,
         })
     }
@@ -363,6 +365,7 @@ mod tests {
         let index = Index {
             pieces,
             tree: OnceLock::new(),
+            prism: OnceLock::new(),
             extent: 200.,
         };
         let tree = index.candidates(32).unwrap();
