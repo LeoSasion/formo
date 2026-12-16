@@ -1,11 +1,14 @@
 # Workbench mesh-first boundaries
 
-The Workbench supports direct editing of polygonal building models. The server
-Document remains the transactional owner of editable geometry and history.
-The Workbench owns the interaction, render, and picking data derived from
-each accepted document revision.
+The Workbench supports direct editing of polygonal building models. Each
+session has one [document and history owner](architecture.md#execution-and-ownership).
+In a connected session the live server still owns the scene. In a native
+session the Rust document owns it. The desktop retains transient input,
+render and pick data derived from an accepted revision. The target is a
+native Rust document for all sessions. Retire each live dependency after
+its geometry, file and history behavior has a verified replacement.
 
-## Ownership and identity
+## Live workbench ownership and identity
 
 | Data | Current owner and identity | Boundary |
 | --- | --- | --- |
@@ -30,8 +33,11 @@ and places them by stable instance ID. CPU reference identity follows the
 retained prototype through pose acknowledgements. Topology, corner attributes
 and material changes use the existing geometry splice or full snapshot path.
 This permits placement-only updates to reuse the shared local source. Asset
-generations or new persistent geometry IDs would require a demonstrated
-cross-snapshot reuse case and deletion/undo semantics.
+generations and durable subelement IDs require explicit provenance through
+splits, merges and history replay. The [public SDK](formo-plugin-api.md)
+currently exposes revision-local array indices for mesh reads. Keep them
+scoped to their document, version, instance path and definition. On an
+ambiguous match surface a conflict before changing linked data.
 
 ## Implementation references
 

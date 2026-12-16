@@ -1,27 +1,44 @@
 # FORMO · 方墨 architecture
 
-This is an early-stage document. Expect it to grow as the codebase does.
+FORMO uses one authoritative document and history per session. The current
+host depends on the entry point. Use the [model contract](formo-api.md),
+[public Rust SDK](formo-plugin-api.md) and [migration tracker](workbench-rust-migration-progress.md)
+to check which operations are available.
 
-## High-level layout
+## Execution and ownership
 
-```
-formo/
-├── main.py            ← Qt application entry point
-├── core/              ← scene graph, camera, geometry primitives, layers
-├── views/             ← Qt widgets: main window, viewport, panels
-├── tools/             ← built-in modeling tools (line, rectangle, push/pull, ...)
-├── plugins/           ← third-party tools, discovered at startup
-├── georef/            ← real-world location: tiles, DEM, projections
-├── styles/            ← visual style presets (shader modes)
-├── materials/         ← material library and editor
-├── analysis/          ← (future) 3D-printing checks: manifold, thickness, overhangs
-├── formats/           ← import / export for OBJ, COLLADA, glTF, STL, IFC (3MF planned)
-├── i18n/              ← UI translations (en, es, ...)
-├── resources/         ← shaders, icons, fonts, stylesheets
-└── tests/             ← automated tests
-```
+| Boundary | Current implementation | Responsibility |
+| --- | --- | --- |
+| Model protocol | [formo_api](../rust/formo_api/src/lib.rs) | Versioned commands, queries, results, units, object targets, revisions, errors and events. JSON recipes describe data and the transaction boundary. |
+| Model kernel | [formo_core](../rust/formo_core/src/model/mod.rs) | Validate the requested operations against one document, resolve targets and batch references, stage edits, publish one atomic change and one history entry. A failed batch publishes nothing. |
+| Native document | [Document](../rust/formo_core/src/model/document.rs) and [FM reader](../rust/formo_core/src/model/fm_input.rs) | Own native object IDs, placements, definitions, materials, layers, plugin records, history and file data for supported documents. Reject unsupported files before publishing a partial model. |
+| Live workbench | [Document](../scripts/formo_workbench.py), [host adapter](../scripts/workbench_model_api.py) and [Rust bridge](../rust/formo_core/src/model/bridge.rs) | The transitional Python host owns the open scene and the existing undo stack. The compiled extension runs the shared model planner against that scene. A connected CLI or MCP client addresses that same session. |
+| Entry points | [Native CLI and MCP](../rust/formo_cli/src), [Rust desktop](../rust/formo_workbench/src), [plugin host](../rust/formo_plugin_host/src) | Choose a session, enforce its grants, collect arguments and route commands. The desktop owns transient input and rendering state. Headless calls supply explicit arguments. |
+| Plugin boundary | [Public Rust SDK](../rust/formo_plugin_api/src), [examples](../rust/plugins) | Rust plugins provide their own algorithms and tools. The WASM guest receives scoped values and returns data or edits. The host retains the document, permissions and history. |
 
-## Rendering pipeline
+## Migration contract
+
+Each migrated operation has one production implementation in `formo_core`.
+Native callers link the crate directly. Keep the compiled extension and
+required Python dependencies until the remaining live features pass the same
+geometry, identity, file, rollback, undo and redo checks in a native session.
+Move ownership once per session. Avoid mirroring a writable scene in the
+renderer or plugin host. See [mesh ownership](workbench-mesh-first.md).
+
+The plugin ABI, command contracts, model protocol and persisted plugin schemas
+evolve independently. Unknown requirements must prevent execution. Missing
+plugins must leave ordinary geometry and opaque records usable. A name in a
+manifest never grants access by itself. Tool previews are temporary. Check
+the session, revision and grants again when confirming an edit. The
+[SDK acceptance list](formo-plugin-api.md#交互与拓扑验收清单) tracks work in progress.
+
+## Earlier Qt client
+
+The sections below describe the existing Qt client for maintenance and
+behavior comparisons. New workbench and extension development follows the
+Rust interfaces above.
+
+### Rendering pipeline
 
 The 3D viewport uses **QOpenGLWidget** (PySide6) as the Qt-managed surface.
 It uses the highest desktop OpenGL version Qt can negotiate, with a minimum
@@ -29,7 +46,7 @@ of 3.0. Below 3.3 it uses GLSL 1.30, ordinary edge lines, and non-instanced
 component drawing. The screen-space ambient occlusion pass requires 3.3.
 Shaders live in `resources/shaders/`.
 
-## Viewport package
+### Viewport package
 
 `views/viewport/` holds the `Viewport` widget: one class, made of one mixin per job (#901). Import it as `from views.viewport import Viewport`.
 
@@ -65,7 +82,7 @@ Two things keep the package working as the one module it was:
 
 `scripts/split_viewport.py` made the split from the single `views/viewport.py`, and `scripts/split_viewport.py --check` verifies it against that file (each member verbatim, the same code objects, the same `dir(Viewport)`).
 
-## Scene graph
+### Scene graph
 
 The scene is a flat list of primitives (edges, faces, groups) managed by
 `core/scene.py`. Groups and components provide hierarchy; editing a group
@@ -73,6 +90,8 @@ swaps the active mesh context. The topology layer (`core/topology.py`) keeps
 the shared-vertex mesh consistent, and the hermeticity guard in Push/Pull
 refuses to commit a broken solid.
 
-## Plugin system
+### Existing extensions
 
-See [plugins.md](plugins.md).
+Keep the behavior and file data of tools that still run here when porting
+them to the [Rust SDK](formo-plugin-api.md). Internal Qt and Python APIs
+carry no plugin compatibility guarantee.
