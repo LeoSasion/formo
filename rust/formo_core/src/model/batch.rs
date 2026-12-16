@@ -257,7 +257,26 @@ impl<'a, H: Host> Batch<'a, H> {
         self.by_id(&self.id(target)?)
     }
 
+    // A host record carries intrinsic object restrictions. Apply the
+    // current layer separately, including changes earlier in this recipe.
+    fn can_edit_layer(&self, layer: Option<&str>) -> bool {
+        let key = layer.unwrap_or(DEFAULT_LAYER);
+        if let Some(change) = self.patch.layer_changes.get(key) {
+            return change.after.writable();
+        }
+        !self.host.context().blocked_layers.contains(key)
+    }
+
+    fn effective_object(&self, mut item: Object) -> Object {
+        item.editable &= self.can_edit_layer(item.layer.as_deref());
+        item
+    }
+
     fn by_id(&self, id: &str) -> Result<Object> {
+        self.raw_object(id).map(|item| self.effective_object(item))
+    }
+
+    fn raw_object(&self, id: &str) -> Result<Object> {
         match self.slot(id) {
             Some(Slot::Creation(i)) => return Ok(self.patch.created[i].object.clone()),
             Some(Slot::Edit(i)) => return Ok(self.patch.edited[i].after.clone()),
@@ -389,7 +408,9 @@ impl<'a, H: Host> Batch<'a, H> {
                     .material
                     .as_deref()
                     .is_some_and(|x| Some(x) != item.material)
-                || filter.editable.is_some_and(|x| x != item.editable)
+                || filter
+                    .editable
+                    .is_some_and(|x| x != (item.editable && self.can_edit_layer(item.layer)))
                 || bounds.is_some_and(|(min, max)| {
                     item.origin
                         .is_none_or(|p| !(0..3).all(|i| (min[i]..=max[i]).contains(&p[i])))
@@ -435,7 +456,7 @@ impl<'a, H: Host> Batch<'a, H> {
         let total = self.matching(&filter, limit, |batch, item, index| {
             if index >= offset && items.len() < limit {
                 items.push(match item.complete {
-                    Some(record) => record.clone(),
+                    Some(record) => batch.effective_object(record.clone()),
                     None => batch.by_id(item.id)?,
                 });
             }
@@ -642,7 +663,7 @@ impl<'a, H: Host> Batch<'a, H> {
         if index >= MAX_CREATED {
             return fail("limit", "Create at most 8192 groups per batch.");
         }
-        if self.patch.active_layer.is_none() && !self.host.context().can_draw {
+        if !self.can_edit_layer(Some(self.active_layer())) {
             return fail("layer", "The active layer must be visible and unlocked.");
         }
         let id = if self.dry_run {
@@ -690,6 +711,9 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     fn layer(&self, name: &str) -> Result<Option<Layer>> {
+        if let Some(state) = self.patch.layer_changes.get(name) {
+            return Ok(Some(state.after.clone()));
+        }
         if let Some(item) = self.patch.layers.iter().find(|layer| layer.name == name) {
             return Ok(Some(item.clone()));
         }
@@ -700,13 +724,69 @@ impl<'a, H: Host> Batch<'a, H> {
         let Some(layer) = self.layer(key)? else {
             return fail("missing_layer", "Use an existing document layer.");
         };
-        if !layer.visible || layer.locked {
+        if !layer.writable() {
             return fail(
                 "layer",
                 "The destination layer must be visible and unlocked.",
             );
         }
         Ok(layer)
+    }
+
+    fn switch_layer(&mut self, name: String) {
+        let before = self
+            .host
+            .context()
+            .active_layer
+            .as_deref()
+            .unwrap_or(DEFAULT_LAYER);
+        self.patch.active_layer = (name != before).then(|| ActiveLayerChange {
+            before: before.to_owned(),
+            after: name,
+        });
+    }
+
+    fn set_layer_state(
+        &mut self,
+        name: String,
+        visible: Option<bool>,
+        locked: Option<bool>,
+    ) -> Result<Outcome> {
+        if visible.is_none() && locked.is_none() {
+            return fail("layer_state", "Specify visible, locked or both.");
+        }
+        let Some(mut layer) = self.layer(&name)? else {
+            return fail("missing_layer", "Use an existing document layer.");
+        };
+        let before = self
+            .patch
+            .layer_changes
+            .get(&name)
+            .map_or_else(|| layer.clone(), |c| c.before.clone());
+        if let Some(on) = visible {
+            layer.visible = on;
+        }
+        if let Some(on) = locked {
+            layer.locked = on;
+        }
+        if !layer.writable() && self.active_layer() == name {
+            self.switch_layer(DEFAULT_LAYER.into());
+        }
+        if layer == before {
+            self.patch.layer_changes.remove(&name);
+        } else {
+            self.patch.layer_changes.insert(
+                name.clone(),
+                super::LayerChange {
+                    before,
+                    after: layer.clone(),
+                },
+            );
+        }
+        Ok(Outcome::Layer {
+            layer,
+            active: self.active_layer() == name,
+        })
     }
 
     fn material(&self, name: &str) -> Result<Option<Material>> {
@@ -985,18 +1065,14 @@ impl<'a, H: Host> Batch<'a, H> {
                     active: false,
                 })
             }
+            Step::SetLayerState {
+                name,
+                visible,
+                locked,
+            } => self.set_layer_state(name, visible, locked),
             Step::ActivateLayer { name } => {
                 let layer = self.writable_layer(&name)?;
-                let before = self
-                    .host
-                    .context()
-                    .active_layer
-                    .as_deref()
-                    .unwrap_or(DEFAULT_LAYER);
-                self.patch.active_layer = (name != before).then(|| ActiveLayerChange {
-                    before: before.to_owned(),
-                    after: name,
-                });
+                self.switch_layer(name);
                 Ok(Outcome::Layer {
                     layer,
                     active: true,
@@ -1085,13 +1161,16 @@ impl<'a, H: Host> Batch<'a, H> {
                     }
                 }
                 let added = &self.patch.created;
-                let (total, items) = merge_page(
+                let (total, mut items) = merge_page(
                     offset,
                     limit,
                     (count, rows),
                     added.len(),
                     added.iter().map(|c| c.object.clone()),
                 );
+                for item in &mut items {
+                    item.editable &= self.can_edit_layer(item.layer.as_deref());
+                }
                 Ok(Outcome::Objects { total, items })
             }
             Step::GetDocumentData { plugin } => {
@@ -1104,13 +1183,18 @@ impl<'a, H: Host> Batch<'a, H> {
             Step::Layers { offset, limit } => {
                 self.page(offset, limit)?;
                 let added = &self.patch.layers;
-                let (total, items) = merge_page(
+                let (total, mut items) = merge_page(
                     offset,
                     limit,
                     self.host.layers(offset, limit)?,
                     added.len(),
                     added.iter().cloned(),
                 );
+                for item in &mut items {
+                    if let Some(change) = self.patch.layer_changes.get(&item.name) {
+                        *item = change.after.clone();
+                    }
+                }
                 Ok(Outcome::Layers {
                     total,
                     active: self.active_layer().to_owned(),

@@ -52,7 +52,11 @@ pub(super) fn encode(
     }
     #[derive(Serialize)]
     struct LayerName<'a> {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        locked: Option<bool>,
         name: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        visible: Option<bool>,
     }
     #[derive(Serialize)]
     struct Group<'a, T> {
@@ -174,8 +178,18 @@ pub(super) fn encode(
             groups: include_groups.then_some(Rows(groups)),
             ifc_namespace: id,
             // Omit the implicit Layer 0 for byte-identical legacy snapshots.
-            layers: (layers.len() > 1)
-                .then(|| layers.iter().map(|l| LayerName { name: &l.name }).collect()),
+            layers: (layers.len() > 1 || layers.first().is_some_and(|l| !l.writable())).then(
+                || {
+                    layers
+                        .iter()
+                        .map(|l| LayerName {
+                            locked: l.locked.then_some(true),
+                            name: &l.name,
+                            visible: (!l.visible).then_some(false),
+                        })
+                        .collect()
+                },
+            ),
             materials: (!materials.is_empty()
                 || !workbench.is_some_and(|m| m.omit_empty_materials))
             .then(|| {

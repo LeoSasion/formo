@@ -102,7 +102,8 @@ struct Context {
     pub document_id: String,
     pub generation: u64,
     pub active_layer: Option<String>,
-    pub can_draw: bool,
+    /// Names only. Never copy or invalidate every object on a layer toggle.
+    pub blocked_layers: std::collections::HashSet<String>,
     pub editing_group: bool,
 }
 
@@ -161,6 +162,12 @@ struct GeometryChange {
     after: Mesh,
 }
 
+#[derive(Clone, Debug, Serialize)]
+struct LayerChange {
+    before: Layer,
+    after: Layer,
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 struct Patch {
     #[serde(skip)]
@@ -171,6 +178,8 @@ struct Patch {
     pub edited: Vec<Edit>,
     pub materials: Vec<Material>,
     pub layers: Vec<Layer>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    layer_changes: std::collections::BTreeMap<String, LayerChange>,
     pub active_layer: Option<ActiveLayerChange>,
     #[serde(skip)]
     plugin_data: data::Pending,
@@ -195,6 +204,12 @@ impl Patch {
             updated,
             materials_added: self.materials.iter().map(|m| m.name.clone()).collect(),
             layers_added: self.layers.iter().map(|layer| layer.name.clone()).collect(),
+            layers_updated: self
+                .layer_changes
+                .keys()
+                .filter(|key| !self.layers.iter().any(|l| &l.name == *key))
+                .cloned()
+                .collect(),
             active_layer: self.active_layer.clone(),
             document_data: self
                 .plugin_data

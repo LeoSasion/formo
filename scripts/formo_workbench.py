@@ -2781,6 +2781,10 @@ class Document(GroupEditMixin):
             raise ValueError("Choose a layer.")
         elif op == "layer_active" and workbench_model_api.edit_layer(self, name, target):
             return
+        elif op == "layer_lock" and workbench_model_api.edit_layer(self, name, locked=args.get("locked") is True):
+            return
+        elif op == "layer_visible" and workbench_model_api.edit_layer(self, name, visible=args["visible"] is True):
+            return
         if op == "layer_visible":
             self._execute(SetLayersVisibleCommand([name], args["visible"] is True))
         elif op == "layer_color":

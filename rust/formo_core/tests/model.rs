@@ -2436,3 +2436,193 @@ fn workbench_reads_reject_partial_proofs_duplicate_keys_and_changed_geometry() {
     reject(|v| v["scene"]["groups"][0]["material"]["color"][2] = json!(0.1));
     reject(|v| v["scene"]["plugin_data"]["private"] = json!([{"s":"test"}]));
 }
+
+#[test]
+fn staged_layer_controls_authorize_each_step_and_keep_one_resource_event() {
+    let mut doc = Document::default();
+    let created = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"define_layer","name":"East"},{"op":"activate_layer","name":"East"},
+            {"op":"box","size":[1000,1000,2000],"as":"a"},
+            {"op":"make_component","target":{"ref":"a"}},
+            {"op":"instance","origin":[1000,0,0],"target":{"ref":"a"}}
+        ]),
+    );
+    assert!(created.ok);
+    let before = doc.export_fm();
+    let id = &created.events[0].changes.created[0];
+    let steps = json!([
+        {"op":"set_layer_state","name":"East","visible":false},
+        {"op":"set_layer_state","name":"East","locked":true},
+        {"op":"layers","offset":1,"limit":1},
+        {"op":"get","target":{"id":id}},
+        {"op":"find_objects","filter":{"editable":false}},
+        {"op":"rectangle","size":[2000,3000]},
+        {"op":"list"}
+    ]);
+    for action in ["validate", "preview"] {
+        let dry = run(&mut doc, action, steps.clone());
+        assert!(dry.ok && dry.events.is_empty());
+        assert_eq!(doc.export_fm(), before);
+    }
+    let committed = run(&mut doc, "apply", steps);
+    assert!(committed.ok, "{:?}", committed.error);
+    let result = json!(committed.results);
+    assert_eq!(result[0]["active"], false);
+    assert_eq!(result[2]["active"], "Layer 0");
+    assert_eq!(
+        result[2]["items"],
+        json!([{"name":"East","visible":false,"locked":true}])
+    );
+    assert_eq!(result[3]["object"]["editable"], false);
+    assert_eq!(result[4]["total"], 2);
+    assert_eq!(result[4]["items"][1]["editable"], false);
+    assert_eq!(result[5]["object"]["layer"], Value::Null);
+    assert_eq!(result[6]["items"][0]["editable"], false);
+    assert_eq!(result[6]["items"][2]["editable"], true);
+    let delta = &committed.events[0].changes;
+    assert_eq!(delta.layers_updated, ["East"]);
+    assert_eq!(delta.active_layer.as_ref().unwrap().before, "East");
+    assert!(delta.updated.is_empty());
+    let saved = doc.export_fm();
+    let mut loaded = Document::from_fm(&saved).unwrap();
+    let query =
+        json!([{"op":"layers"},{"op":"list"},{"op":"find_objects","filter":{"editable":true}}]);
+    assert_eq!(
+        run(&mut doc, "query", query.clone()).results,
+        run(&mut loaded, "query", query).results
+    );
+    let original = loaded.status();
+    for last in [
+        json!({"op":"rename","target":{"id":id},"name":"protected"}),
+        json!({"op":"instance","target":{"id":id},"origin":[0,0,0]}),
+        json!({"op":"make_unique","target":{"id":id}}),
+        json!({"op":"activate_layer","name":"East"}),
+        json!({"op":"assign_layer","target":{"id":delta.created[0]},"layer":"East"}),
+        json!({"op":"edit_objects","targets":{"filter":{"layer":"East"},"expected":2},"edit":{"op":"translate","delta":[1000,0,0]}}),
+    ] {
+        let err = run(
+            &mut loaded,
+            "apply",
+            json!([
+                {"op":"set_layer_state","name":"East","visible":true},last
+            ]),
+        )
+        .error
+        .unwrap();
+        assert!(matches!(err.code.as_str(), "locked" | "layer"), "{err:?}");
+        assert_eq!(loaded.status(), original);
+        assert_eq!(loaded.export_fm(), saved);
+    }
+    let ok = run(
+        &mut loaded,
+        "apply",
+        json!([
+            {"op":"set_layer_state","name":"East","visible":true,"locked":false},
+            {"op":"rename","target":{"id":id},"name":"allowed"},
+            {"op":"find_objects","filter":{"editable":true}},{"op":"layers"}
+        ]),
+    );
+    assert!(ok.ok, "{:?}", ok.error);
+    assert_eq!(json!(ok.results)[2]["total"], 3);
+    assert_eq!(json!(ok.results)[3]["active"], "Layer 0");
+    assert!(run(&mut loaded, "undo", json!([])).ok);
+    assert_eq!(loaded.export_fm(), saved);
+    assert_eq!(
+        *run(&mut doc, "undo", json!([])).events[0].changes,
+        delta.inverse()
+    );
+    assert_eq!(doc.export_fm(), before);
+    assert_eq!(run(&mut doc, "redo", json!([])).events[0].changes, *delta);
+    assert_eq!(doc.export_fm(), saved);
+}
+
+#[test]
+fn hidden_default_and_new_layers_cannot_leak_past_history_or_batch_boundaries() {
+    let mut doc = Document::default();
+    let start = doc.export_fm();
+    let protect = json!({"op":"set_layer_state","name":"Layer 0","visible":false});
+    let create = json!({"op":"box","size":[800,100,900]});
+    let req = json!({"action":"apply","version":1,"base":doc.status().revision,"steps":[protect]});
+    let no_resources = Access {
+        resources: false,
+        ..Access::OWNER
+    };
+    assert_eq!(
+        doc.execute_json(no_resources, req.to_string().as_bytes())
+            .error
+            .unwrap()
+            .code,
+        "permission"
+    );
+    assert_eq!(
+        run(
+            &mut doc,
+            "apply",
+            json!([{"op":"set_layer_state","name":"Layer 0"}])
+        )
+        .error
+        .unwrap()
+        .code,
+        "layer_state"
+    );
+    assert_eq!(
+        run(&mut doc, "apply", json!([protect, create]))
+            .error
+            .unwrap()
+            .code,
+        "layer"
+    );
+    assert_eq!(doc.export_fm(), start);
+    assert!(run(&mut doc, "apply", json!([protect])).ok);
+    let protected = doc.export_fm();
+    let mut loaded = Document::from_fm(&protected).unwrap();
+    assert_eq!(
+        run(&mut loaded, "apply", json!([create]))
+            .error
+            .unwrap()
+            .code,
+        "layer"
+    );
+    let batch = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"define_layer","name":"Plan"},{"op":"activate_layer","name":"Plan"},create,
+            {"op":"set_layer_state","name":"Plan","locked":true},{"op":"list"}
+        ]),
+    );
+    assert!(batch.ok);
+    assert_eq!(json!(batch.results)[4]["items"][0]["editable"], false);
+    let changes = &batch.events[0].changes;
+    assert_eq!(changes.layers_added, ["Plan"]);
+    assert!(changes.layers_updated.is_empty() && changes.active_layer.is_none());
+    assert_eq!(
+        run(&mut doc, "apply", json!([create])).error.unwrap().code,
+        "layer"
+    );
+    let both = doc.export_fm();
+    assert_eq!(Document::from_fm(&both).unwrap().export_fm(), both);
+    for _ in 0..2 {
+        assert!(run(&mut doc, "undo", json!([])).ok);
+        assert_eq!(doc.export_fm(), protected);
+        assert!(
+            run(
+                &mut doc,
+                "preview",
+                json!([
+                    {"op":"define_layer","name":"Plan"},{"op":"activate_layer","name":"Plan"},create
+                ])
+            )
+            .ok
+        );
+        assert!(run(&mut doc, "redo", json!([])).ok);
+        assert_eq!(doc.export_fm(), both);
+    }
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), start);
+    assert!(run(&mut doc, "apply", json!([create])).ok);
+}

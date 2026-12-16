@@ -117,6 +117,8 @@ struct Proto {
 #[derive(Deserialize)]
 struct LayerName {
     name: String,
+    visible: Option<bool>,
+    locked: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -287,7 +289,11 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     }
     let mut layers = Vec::with_capacity(scene.layers.len().max(1));
     for entry in scene.layers {
-        layers.push(Layer::new(name(entry.name)?));
+        layers.push(Layer {
+            name: name(entry.name)?,
+            visible: entry.visible.unwrap_or(true),
+            locked: entry.locked.unwrap_or(false),
+        });
     }
     if layers.is_empty() {
         layers.push(Layer::new(DEFAULT_LAYER.into()));

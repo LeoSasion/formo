@@ -186,8 +186,17 @@ class ModelBatch(Command):
         self.changes = changes
         self.owner = view.owner
         self.new_layers = [layers.Layer(item["name"]) for item in patch["layers"]]
+        self.layer_changes = []
+        if states := patch.get("layer_changes"):
+            created = {item.name: item for item in self.new_layers}
+            for name, change in states.items():
+                layer = created.get(name) or view.scene.layer(name)
+                if layer is None:
+                    raise ValueError("Missing layer in the document.")
+                self.layer_changes.append((layer, change["before"], change["after"]))
         self.activation = patch["active_layer"]
         self.previous_layer = view.scene.active_layer
+        self.effective_layer = view.active
         self.records = [SetPluginDataCommand.from_snapshot(key, value)
                         for key, value in patch.get("plugin_snapshots", {}).items()]
         self.added = {m["name"]: Material(m["name"], tuple(c / 255 for c in m["rgb"]))
@@ -251,6 +260,19 @@ class ModelBatch(Command):
         # Changes to the layer controls alone keep cached paint, rows and tags valid.
         self.keeps_paint = not (self.added or self.created or self.before)
 
+    def _publish_layers(self, scene, *, undo=False):
+        for layer, before, after in self.layer_changes:
+            state = before if undo else after
+            layer.visible, layer.locked = state["visible"], state["locked"]
+        if self.activation is not None or self.layer_changes:
+            if undo:
+                scene.active_layer = self.previous_layer
+            elif self.activation is not None:
+                name = self.activation["after"]
+                scene.active_layer = None if name == layers.DEFAULT_LAYER else name
+            else:
+                scene.active_layer = self.effective_layer
+
     def _publish(self, scene, rows, *, rollback=False):
         if self.attribute is None:
             for group, state in rows.items():
@@ -268,12 +290,14 @@ class ModelBatch(Command):
         if any(scene.layer(item.name) is not None for item in self.new_layers):
             raise ValueError("A layer with this name already exists.")
         scene.layers.extend(self.new_layers)
-        if self.activation is not None:
-            name = self.activation["after"]
-            scene.active_layer = None if name == layers.DEFAULT_LAYER else name
+        self._publish_layers(scene)
         scene.materials.update(self.added)
         self._publish(scene, self.after)
         scene.groups.extend(self.created)
+        if scene.selection and any(before["visible"] and not after["visible"]
+                                   for _, before, after in self.layer_changes):
+            # Match the layer eye control. Prune only after final assignments.
+            scene.selection.difference_update([e for e in scene.selection if not scene.entity_selectable(e)])
         for record in self.records:
             record.publish(scene)
         scene.version += 1
@@ -289,8 +313,7 @@ class ModelBatch(Command):
             if scene.selection:
                 scene.selection.difference_update(self.created)
         self._publish(scene, self.before)
-        if self.activation is not None:
-            scene.active_layer = self.previous_layer
+        self._publish_layers(scene, undo=True)
         if self.new_layers:
             del scene.layers[-len(self.new_layers):]
         for name in self.added:
@@ -305,6 +328,7 @@ class ModelBatch(Command):
         scene = history.scene
         count = len(scene.groups)
         previous_layers = scene.layers[:] if self.new_layers else None
+        layer_states = [(layer, layer.visible, layer.locked) for layer, _, _ in self.layer_changes]
         active = scene.active_layer
         version = scene.version
         selection = scene.selection.copy()
@@ -326,6 +350,8 @@ class ModelBatch(Command):
             if previous_layers is not None:
                 scene.layers[:] = previous_layers
             scene.active_layer = active
+            for layer, visible, locked in layer_states:
+                layer.visible, layer.locked = visible, locked
             self._publish(scene, states, rollback=True)
             for key in self.added:
                 scene.materials.pop(key, None)
@@ -368,10 +394,10 @@ class _LiveScene:
 
     def context(self):
         layer = layers.active_layer(self.scene)
-        state = self.scene.layer(layer)
+        self.active = None if layer == layers.DEFAULT_LAYER else layer
         return {"document_id": self.scene.document_id, "generation": self.doc.api_generation,
-                "active_layer": None if layer == layers.DEFAULT_LAYER else layer,
-                "can_draw": state is None or (state.visible and not state.locked),
+                "active_layer": self.active,
+                "blocked_layers": [item.name for item in self.scene.layers if not item.visible or item.locked],
                 "editing_group": self.scene.edit_group is not None}
 
     @staticmethod
@@ -414,7 +440,10 @@ class _LiveScene:
         return uid not in self._mixed_sources
 
     def _editable(self, group):
-        return bool(not group.hidden and self.scene.entity_display_state(group)[1])
+        # Return only intrinsic restrictions. Rust applies the effective
+        # layer using the latest state and assignment in this recipe.
+        return bool(not group.hidden and self.scene._visible_layer_state(group, ignore_layer=True)[0]
+                    and not self.scene.entity_locked(group))
 
     def group_count(self):
         return len(self.scene.groups)
@@ -666,19 +695,20 @@ def edit_selected_groups(doc, groups, *, layer=None, names=None, index=None):
                           layer.name if layer is not None else None, names)
 
 
-def edit_layer(doc, name, target=None):
-    """Adding a layer or choosing one already writable needs no visibility changes."""
+def edit_layer(doc, name, target=None, *, visible=None, locked=None):
+    """The activation gesture can reveal a layer. Recipes require an explicit edit."""
     scene = doc.scene
     if scene.edit_group is not None or not name.isprintable():
         return False
-    if target is not None:
-        if not target.visible or target.locked:
+    if scene.active_layer is not None and scene.active_layer != layers.active_layer(scene):
+        # The older host may retain a raw pointer to an unavailable layer.
+        return False
+    if target is not None and (not target.visible or target.locked):
+        if name == layers.DEFAULT_LAYER:
             return False
-        if scene.active_layer is not None and scene.active_layer != layers.active_layer(scene):
-            # The menu releases a stale active-layer pointer when switching.
-            return False
+        visible, locked = True, False
     view = _LiveScene(doc, None, menu=True)
-    return view.menu_edit(_native.require().model_layer, name, target is not None)
+    return view.menu_edit(_native.require().model_layer, name, target is not None, visible, locked)
 
 
 def promote_group(doc, group, name):

@@ -42,7 +42,7 @@ impl Default for Document {
                 document_id: id,
                 generation: 0,
                 active_layer: None,
-                can_draw: true,
+                blocked_layers: Default::default(),
                 editing_group: false,
             },
             objects: Vec::new(),
@@ -73,10 +73,33 @@ impl Document {
         super::execute_json(self, access, request)
     }
 
+    fn publish_layers(&mut self, patch: &Patch, forward: bool) {
+        if patch.layer_changes.is_empty() {
+            return;
+        }
+        for layer in &mut self.layers {
+            if let Some(change) = patch.layer_changes.get(&layer.name) {
+                let state = if forward {
+                    &change.after
+                } else {
+                    &change.before
+                };
+                layer.visible = state.visible;
+                layer.locked = state.locked;
+                if layer.writable() {
+                    self.ctx.blocked_layers.remove(&layer.name);
+                } else {
+                    self.ctx.blocked_layers.insert(layer.name.clone());
+                }
+            }
+        }
+    }
+
     fn forward(&mut self, patch: &mut Patch) {
         super::data::swap(&mut self.plugin_data, &mut patch.plugin_data);
         self.materials.extend_from_slice(&patch.materials);
         self.layers.extend_from_slice(&patch.layers);
+        self.publish_layers(patch, true);
         if let Some(change) = &patch.active_layer {
             self.ctx.active_layer = layer_label(&change.after);
         }
@@ -136,6 +159,7 @@ impl Document {
         if let Some(change) = &patch.active_layer {
             self.ctx.active_layer = layer_label(&change.before);
         }
+        self.publish_layers(patch, false);
         self.layers.truncate(self.layers.len() - patch.layers.len());
         self.ctx.generation += 1;
     }
@@ -154,6 +178,20 @@ impl Document {
             ..Self::default()
         };
         doc.ctx.active_layer = scene.active_layer;
+        doc.ctx.blocked_layers.extend(
+            doc.layers
+                .iter()
+                .filter(|l| !l.writable())
+                .map(|l| l.name.clone()),
+        );
+        if doc
+            .ctx
+            .active_layer
+            .as_ref()
+            .is_some_and(|name| doc.ctx.blocked_layers.contains(name))
+        {
+            return Err(super::fm_input::unsupported());
+        }
         for (i, item) in doc.objects.iter().enumerate() {
             if doc.index.insert(item.object.id.clone(), i).is_some() {
                 return fail("duplicate_id", "The document has duplicate object IDs.");

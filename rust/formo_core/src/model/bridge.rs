@@ -351,6 +351,9 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
     }
     data.set_item("materials", pythonize(py, &patch.materials)?)?;
     data.set_item("layers", pythonize(py, &patch.layers)?)?;
+    if !patch.layer_changes.is_empty() {
+        data.set_item("layer_changes", pythonize(py, &patch.layer_changes)?)?;
+    }
     data.set_item("active_layer", pythonize(py, &patch.active_layer)?)?;
     if !patch.plugin_data.is_empty() {
         // History stores immutable snapshots. Avoid creating a temporary
@@ -462,7 +465,7 @@ impl Host for Live<'_> {
         // source data is reusable: the caller reapplies edits on every visit.
         let fields = [
             filter.name.is_some(),
-            filter.layer.is_some(),
+            filter.layer.is_some() || filter.editable.is_some(),
             filter.material.is_some(),
             filter.editable.is_some(),
             filter.instances_of.is_some() || filter.bounds.is_some(),
@@ -701,21 +704,36 @@ fn menu(mut live: Live<'_>, action: Action, steps: Vec<formo_api::Step>) -> PyRe
     Ok(())
 }
 
-/// Only the host may call this adapter after checking the layer's visibility
-/// and lock. The general API never implicitly unlocks another layer.
+/// The desktop's explicit activation gesture can also request show and
+/// unlock in one transaction. A recipe's ActivateLayer never changes flags.
 #[pyfunction]
-pub(crate) fn model_layer(scene: Bound<'_, PyAny>, name: String, activate: bool) -> PyResult<bool> {
+#[pyo3(signature = (scene,name,activate,visible=None,locked=None))]
+pub(crate) fn model_layer(
+    scene: Bound<'_, PyAny>,
+    name: String,
+    activate: bool,
+    visible: Option<bool>,
+    locked: Option<bool>,
+) -> PyResult<bool> {
     use formo_api::Step;
 
-    let step = if activate {
-        Step::ActivateLayer { name }
-    } else {
+    let mut steps = Vec::new();
+    if visible.is_some() || locked.is_some() {
+        steps.push(Step::SetLayerState {
+            name: name.clone(),
+            visible,
+            locked,
+        });
+    }
+    if activate {
+        steps.push(Step::ActivateLayer { name });
+    } else if steps.is_empty() {
         let Ok(name) = super::batch::name(name) else {
             return Ok(false);
         };
-        Step::DefineLayer { name }
-    };
-    menu(Live::new(scene)?, Action::Apply, vec![step])?;
+        steps.push(Step::DefineLayer { name });
+    }
+    menu(Live::new(scene)?, Action::Apply, steps)?;
     Ok(true)
 }
 

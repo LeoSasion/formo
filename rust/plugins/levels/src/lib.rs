@@ -102,4 +102,49 @@ impl Command for Read {
     }
 }
 
-formo_plugin_api::export_plugin!("formo.levels", Place, Read);
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct LayerNames {
+    #[schemars(length(min = 1, max = 64))]
+    names: Vec<String>,
+}
+
+/// Freeze reviewed levels together. This guest never reveals or unlocks one.
+struct LockLayers;
+impl Command for LockLayers {
+    type Arguments = LayerNames;
+    const NAME: &'static str = "lock_layers";
+    const DESCRIPTION: &'static str =
+        "Lock the named level layers together, preserving visibility.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = &[
+        Capability::ModelRead,
+        Capability::ModelWrite,
+        Capability::ResourceWrite,
+    ];
+
+    fn plan(args: LayerNames) -> Result<Recipe, Failure> {
+        if !(1..=64).contains(&args.names.len()) {
+            return Err(Failure::new("levels", "Choose 1 to 64 layer names."));
+        }
+        let mut steps: Vec<_> = args
+            .names
+            .into_iter()
+            .map(|name| Step::SetLayerState {
+                name,
+                locked: Some(true),
+                visible: None,
+            })
+            .collect();
+        steps.push(Step::Layers {
+            offset: 0,
+            limit: 64,
+        });
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps,
+        })
+    }
+}
+
+formo_plugin_api::export_plugin!("formo.levels", Place, Read, LockLayers);

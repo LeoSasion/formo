@@ -347,6 +347,15 @@ pub enum Step {
     DefineLayer {
         name: String,
     },
+    /// Set at least one control explicitly. A hidden or locked active layer
+    /// yields to Layer 0. Showing or unlocking never activates a layer.
+    SetLayerState {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        visible: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        locked: Option<bool>,
+    },
     /// Change the destination of subsequent creations. Never unlock a layer.
     ActivateLayer {
         name: String,
@@ -476,6 +485,7 @@ impl Step {
             self,
             Self::DefineMaterial { .. }
                 | Self::DefineLayer { .. }
+                | Self::SetLayerState { .. }
                 | Self::ActivateLayer { .. }
                 | Self::SetDocumentData { .. }
         )
@@ -590,6 +600,10 @@ pub struct Layer {
 }
 
 impl Layer {
+    pub fn writable(&self) -> bool {
+        self.visible && !self.locked
+    }
+
     pub fn new(name: String) -> Self {
         Self {
             name,
@@ -782,6 +796,9 @@ pub struct Changes {
     pub layers_added: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers_removed: Vec<String>,
+    /// Existing layer controls changed. Refresh editability for their members.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers_updated: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_layer: Option<ActiveLayerChange>,
     /// Invalidate these records. Events never carry their contents.
@@ -798,6 +815,7 @@ impl Changes {
             materials_added: self.materials_removed.clone(),
             materials_removed: self.materials_added.clone(),
             layers_added: self.layers_removed.clone(),
+            layers_updated: self.layers_updated.clone(),
             document_data: self.document_data.clone(),
             layers_removed: self.layers_added.clone(),
             active_layer: self.active_layer.as_ref().map(|c| ActiveLayerChange {

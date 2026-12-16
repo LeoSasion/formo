@@ -431,6 +431,21 @@ mod tests {
         let place = "formo.levels.place";
         let read = "formo.levels.read";
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
+            let lock = json!({"action":"apply","base":"rev","arguments":{"names":["L2","L3"]}});
+            let key = "formo.levels.lock_layers";
+            assert_eq!(
+                registry
+                    .plan(entry, false, key, lock.clone())
+                    .unwrap_err()
+                    .code,
+                "permission"
+            );
+            let layers = registry.plan(entry, true, key, lock).unwrap();
+            assert_eq!(layers.steps.len(), 3);
+            assert!(layers.steps[..2]
+                .iter()
+                .all(|s| s.writes_resources() && s.data_owner().is_none()));
+            assert!(!layers.steps[2].writes());
             let query = json!({"action":"query","arguments":{}});
             let r = registry.plan(entry, false, read, query.clone()).unwrap();
             assert_eq!(r.steps[0].data_owner(), Some("formo.levels"));
