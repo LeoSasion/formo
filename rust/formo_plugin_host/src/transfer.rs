@@ -237,3 +237,80 @@ fn transfer_alignment() {
         }
     }
 }
+
+#[test]
+#[ignore = "release lab with FORMO_INFO_WASM and FORMO_TRANSFER_LOG"]
+fn transfer_events() {
+    use formo_api::{Changes, Event, EventOrigin, EventTopic};
+    use formo_plugin_api::observer::EventPage;
+    assert!(!std::hint::black_box(cfg!(debug_assertions)));
+    let plugin = std::env::var_os("FORMO_INFO_WASM").unwrap();
+    let registry = Registry::load(&[PathBuf::from(plugin)]).unwrap();
+    let module = registry.guests[0].module().unwrap();
+    let mut log =
+        std::fs::File::create_new(std::env::var_os("FORMO_TRANSFER_LOG").unwrap()).unwrap();
+    for n in [1usize, 256, 1000, 5000, 10_000, 16_384] {
+        let event = Event {
+            origin: EventOrigin::Model,
+            action: Action::Apply,
+            revision: "b".repeat(34),
+            changes: Changes {
+                topics: vec![EventTopic::Objects, EventTopic::Placements],
+                created: (0..n).map(|i| format!("{i:032x}")).collect(),
+                ..Default::default()
+            }
+            .into(),
+        };
+        let mut observations = vec![];
+        let mut expected = None;
+        for i in 0..=9 {
+            let start = Instant::now();
+            let input = encode_call(Call::Observe {
+                command: "activity".into(),
+                entry: Entry::Workbench,
+                page: EventPage {
+                    document_id: "a".repeat(32),
+                    revision: event.revision.clone(),
+                    since: "a".repeat(34),
+                    next: event.revision.clone(),
+                    more: false,
+                    items: vec![event.clone()],
+                },
+            })
+            .unwrap();
+            let encoded = start.elapsed().as_nanos();
+            let guest = Instant::now();
+            // Diagnostic only. Production budgets are enforced in observer.rs.
+            let trial = exchange(&module, &input, 400_000_000);
+            let guest_ns = guest.elapsed().as_nanos();
+            let ns = start.elapsed().as_nanos();
+            let (values, fuel, memory) = match trial {
+                Ok(Exchange {
+                    response: Response::Notification { output },
+                    fuel,
+                    memory,
+                }) => {
+                    assert_eq!(output["objects"], n);
+                    assert_eq!(output["net_objects"], n);
+                    assert_eq!(output["transactions"], 1);
+                    (output, fuel, memory)
+                }
+                Ok(_) => panic!("invalid response"),
+                Err(error) => (json!({"error":error.code}), 0, 0),
+            };
+            if i == 0 {
+                expected = Some(values);
+            } else {
+                observations.push(json!({"ns":ns,"encode_ns":encoded,"exchange_ns":guest_ns,
+                    "stable":Some(&values)==expected.as_ref(),"memory":memory,"fuel":fuel,"bytes":input.len()}));
+            }
+        }
+        writeln!(
+            log,
+            "{}",
+            json!({"case":format!("transfer.{n}"),"samples":observations,
+            "calls":1,"values":expected})
+        )
+        .unwrap();
+    }
+}

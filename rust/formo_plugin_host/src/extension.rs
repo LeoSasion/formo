@@ -32,6 +32,9 @@ impl Execution<'_> {
         initial: Option<String>,
         mut execute: impl FnMut(Request) -> Result<Reply, Failure>,
     ) -> Result<Reply, Failure> {
+        if self.spec.execution == formo_plugin_api::ExecutionKind::Observer {
+            return self.observe(execute);
+        }
         let Self {
             guest,
             spec,

@@ -1,3 +1,5 @@
+#[path = "plugin_events.rs"]
+mod events;
 #[path = "plugin_recipes.rs"]
 mod plugins;
 #[path = "plugin_tools.rs"]
@@ -39,6 +41,7 @@ pub(super) struct PythonConsole {
     other: Buffer,
     waiting: bool,
     tool: Option<tools::Interaction>,
+    watches: events::Watches,
     edit_ids: Vec<String>,
     replies: (Sender<Result<Reply, String>>, Receiver<Result<Reply, String>>),
 }
@@ -56,6 +59,7 @@ impl Default for PythonConsole {
             },
             waiting: false,
             tool: None,
+            watches: events::Watches::default(),
             edit_ids: Vec::new(),
             replies: mpsc::channel(),
         }
@@ -253,6 +257,10 @@ impl Workbench {
                 let body = json!({"source":source,"token":console.token,"ids":self.selected});
                 ("python-console", body, source)
             };
+            if recipe && body.get("observer").is_some() {
+                self.control_observer(ctx, body);
+                return;
+            }
             if recipe && body.get("tool").is_some() {
                 self.start_plugin_tool(ctx, body);
                 return;

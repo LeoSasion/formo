@@ -1,0 +1,15 @@
+[package]
+name = "formo_model_info"
+version = "1.0.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Read-only FORMO model activity notifications"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+formo_plugin_api.workspace = true
+schemars.workspace = true
+serde.workspace = true

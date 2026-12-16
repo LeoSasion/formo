@@ -3,6 +3,9 @@
 //! A plugin cannot choose the action, revision, document, file or host grant.
 mod extension;
 mod mesh_packet;
+pub mod observer;
+#[doc(hidden)]
+pub use observer::dispatch_observer;
 pub mod provider;
 pub mod tool;
 pub use extension::{Context, Extension, ExtensionResult, Next, Snapshot};
@@ -34,6 +37,8 @@ pub enum ExecutionKind {
     Recipe,
     /// Start and Resume read snapshots and produce a typed result.
     Extension,
+    /// Observe consumes only committed events and cannot issue model steps.
+    Observer,
     /// Tool events collect the arguments of the same headless Plan.
     Tool,
 }
@@ -66,7 +71,7 @@ pub struct CommandSpec {
     pub permissions: Vec<Capability>,
     pub input_schema: Value,
     /// Additional plugin data inside the shared model reply. Required only
-    /// for Extension. Recipe and Tool return the standard model reply.
+    /// for Extension and Observer. Recipe and Tool return the standard model reply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_schema: Option<Value>,
     /// Interactive protocol and activation settings, required only for Tool.
@@ -102,7 +107,8 @@ impl CommandSpec {
     /// The host supplies the ID from the loaded manifest, never the input.
     /// Without a manifest no document-data step is allowed.
     pub fn permits_for(&self, owner: &str, entry: Entry, recipe: &Recipe) -> bool {
-        self.entries.contains(&entry)
+        self.execution != ExecutionKind::Observer
+            && self.entries.contains(&entry)
             && self.permissions.contains(&Capability::ModelRead)
             && recipe.steps.iter().all(|s| {
                 (!s.writes() || self.permissions.contains(&Capability::ModelWrite))
@@ -141,6 +147,11 @@ pub enum Call {
         context: tool::ToolContext,
         input: provider::ProviderInput,
     },
+    Observe {
+        command: String,
+        entry: Entry,
+        page: observer::EventPage,
+    },
     Resume {
         command: String,
         context: Context,
@@ -156,6 +167,7 @@ pub enum Response {
     Recipe { recipe: Recipe },
     Tool { output: tool::ToolOutput },
     Provider { output: provider::ProviderOutput },
+    Notification { output: Value },
     Read { recipe: Recipe, state: Value },
     Finish { recipe: Recipe, output: Value },
     Error { error: Failure },
@@ -304,7 +316,16 @@ macro_rules! export_plugin {
     (@export $dispatch:ident, $id:literal, [$($cmd:ty),*], [$($ext:ty),*], [$($tool:ty),*]) => {
         $crate::export_plugin!(@export $dispatch, $id, [$($cmd),*], [$($ext),*], [$($tool),*], []);
     };
+    ($id:literal, observers = [$($observer:ty),+ $(,)?] $(,)?) => {
+        $crate::export_plugin!(@export dispatch_observer, $id, [], [], [], [], [$($observer),+]);
+    };
+    ($id:literal, recipes = [$($cmd:ty),* $(,)?], extensions = [$($ext:ty),* $(,)?], tools = [$($tool:ty),* $(,)?], providers = [$($provider:ty),* $(,)?], observers = [$($observer:ty),+ $(,)?] $(,)?) => {
+        $crate::export_plugin!(@export dispatch, $id, [$($cmd),*], [$($ext),*], [$($tool),*], [$($provider),*], [$($observer),+]);
+    };
     (@export $dispatch:ident, $id:literal, [$($cmd:ty),*], [$($ext:ty),*], [$($tool:ty),*], [$($provider:ty),*]) => {
+        $crate::export_plugin!(@export $dispatch, $id, [$($cmd),*], [$($ext),*], [$($tool),*], [$($provider),*], []);
+    };
+    (@export $dispatch:ident, $id:literal, [$($cmd:ty),*], [$($ext:ty),*], [$($tool:ty),*], [$($provider:ty),*], [$($observer:ty),*]) => {
         #[allow(unused_variables)] // A module can expose either or both protocols.
         pub fn handle(call: $crate::Call) -> $crate::Response {
             let unknown = || $crate::Response::Error {
@@ -317,12 +338,16 @@ macro_rules! export_plugin {
                         model_version: $crate::MODEL_VERSION,
                         id: $id.into(),
                         providers: vec![$(<$provider as $crate::provider::PointerProvider>::spec(),)*],
-                        commands: vec![$(<$cmd as $crate::Command>::spec(),)* $(<$ext as $crate::Extension>::spec(),)* $(<$tool as $crate::tool::Tool>::tool_spec(),)*],
+                        commands: vec![$(<$cmd as $crate::Command>::spec(),)* $(<$ext as $crate::Extension>::spec(),)* $(<$tool as $crate::tool::Tool>::tool_spec(),)* $(<$observer as $crate::observer::Observer>::spec(),)*],
                     }
                 },
                 $crate::Call::Plan { command, arguments } => match command.as_str() {
                     $(<$cmd as $crate::Command>::NAME => <$cmd as $crate::Command>::handle(arguments),)*
                     $(<$tool as $crate::Command>::NAME => <$tool as $crate::Command>::handle(arguments),)*
+                    _ => unknown(),
+                },
+                $crate::Call::Observe { command, entry, page } => match command.as_str() {
+                    $(<$observer as $crate::observer::Observer>::NAME => <$observer as $crate::observer::Observer>::handle(entry,page),)*
                     _ => unknown(),
                 },
                 $crate::Call::Tool { command, context, input } => match command.as_str() {

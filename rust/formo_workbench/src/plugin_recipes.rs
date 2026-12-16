@@ -113,7 +113,11 @@ impl Providers {
 
 /// This function runs on the plugin worker. Use the same desktop transport
 /// for every read and the one final commit. No guest sees the session URL.
-fn execute(url: &str, name: &str, request: formo_api::Request) -> Result<Reply, Failure> {
+pub(super) fn execute(
+    url: &str,
+    name: &str,
+    request: formo_api::Request,
+) -> Result<Reply, Failure> {
     let disconnected = || Failure::new("workbench", "Cannot read the workbench response.");
     let bytes = serde_json::to_vec(&request).map_err(|_| disconnected())?;
     if bytes.len() > MAX_REQUEST_BYTES {
@@ -328,8 +332,7 @@ pub(super) mod live_tests {
 
     // The Python fixture starts an isolated local service and owns teardown.
     // This runs the actual background dispatcher and desktop HTTP transport.
-    pub(in crate::app::python_console) fn desktop_session()
-    -> (String, impl Fn(Value, &str) -> Value) {
+    pub(in crate::app::python_console) fn desktop_url() -> String {
         let port: u16 = std::env::var("FORMO_TEST_LOOPBACK_PORT")
             .unwrap()
             .parse()
@@ -341,7 +344,12 @@ pub(super) mod live_tests {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         );
-        let url = format!("http://127.0.0.1:{port}/api/session/{session}/model");
+        format!("http://127.0.0.1:{port}/api/session/{session}/model")
+    }
+
+    pub(in crate::app::python_console) fn desktop_session()
+    -> (String, impl Fn(Value, &str) -> Value) {
+        let url = desktop_url();
         let revision = std::env::var("FORMO_TEST_REVISION").unwrap();
         let call = move |args: Value, base: &str| {
             let (tx, rx) = std::sync::mpsc::channel();

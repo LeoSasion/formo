@@ -2756,6 +2756,8 @@ impl eframe::App for Workbench {
             self.viewport.set_photo_backdrop(photo);
         }
         self.delivery_received(ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_plugin_observers(ctx);
         self.poll_presentation(ctx);
         if self.presentation_ui(ctx, render) {
             #[cfg(not(target_arch = "wasm32"))]

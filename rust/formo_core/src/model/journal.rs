@@ -5,8 +5,8 @@ use super::{fail, Result};
 use formo_api::{Action, Changes, Event, EventAction, EventFilter, EventTopic, Failure, Outcome};
 use std::collections::VecDeque;
 
+use formo_api::MAX_EVENT_REFERENCES;
 const MAX_EVENTS: usize = 64;
-const MAX_REFERENCES: usize = 16_384;
 
 #[derive(Default)]
 pub(super) struct Journal {
@@ -140,19 +140,7 @@ impl Journal {
             self.records.clear();
             self.references = 0;
         }
-        let c = &event.changes;
-        let references = c.created.len()
-            + c.updated.len()
-            + c.removed.len()
-            + c.materials_added.len()
-            + c.materials_removed.len()
-            + c.materials_updated.len()
-            + c.layers_added.len()
-            + c.layers_removed.len()
-            + c.layers_updated.len()
-            + c.document_data.len()
-            + c.resource_libraries.len()
-            + usize::from(c.active_layer.is_some()) * 2;
+        let references = event.changes.reference_count();
         self.references += references;
         self.records.push_back(Record {
             base,
@@ -161,7 +149,7 @@ impl Journal {
         });
         // Drop only complete transactions, including the newest one if a
         // single very large edit exceeds the retention budget.
-        while self.records.len() > MAX_EVENTS || self.references > MAX_REFERENCES {
+        while self.records.len() > MAX_EVENTS || self.references > MAX_EVENT_REFERENCES {
             let removed = self.records.pop_front().expect("journal over budget");
             self.references -= removed.references;
         }

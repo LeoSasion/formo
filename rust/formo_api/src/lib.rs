@@ -1437,7 +1437,27 @@ pub struct Changes {
     pub resource_libraries: Vec<String>,
 }
 
+/// Total reference budget for the committed journal of one open document.
+pub const MAX_EVENT_REFERENCES: usize = 16_384;
+
 impl Changes {
+    /// Count complete event payload references once per transaction. Both
+    /// the journal and read-only WASM host use this definition.
+    pub fn reference_count(&self) -> usize {
+        self.created.len()
+            + self.updated.len()
+            + self.removed.len()
+            + self.materials_added.len()
+            + self.materials_removed.len()
+            + self.materials_updated.len()
+            + self.layers_added.len()
+            + self.layers_removed.len()
+            + self.layers_updated.len()
+            + self.document_data.len()
+            + self.resource_libraries.len()
+            + usize::from(self.active_layer.is_some()) * 2
+    }
+
     pub fn inverse(&self) -> Self {
         Self {
             topics: self.topics.clone(),

@@ -297,6 +297,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "formo_model_info"
+version = "1.0.0"
+dependencies = [
+ "formo_plugin_api",
+ "schemars",
+ "serde",
+]
+
+[[package]]
 name = "formo_plugin_api"
 version = "2.0.0"
 dependencies = [

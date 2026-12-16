@@ -327,6 +327,9 @@ impl Workbench {
     }
 
     pub(in crate::app) fn plugin_snapshot(&mut self, path: Vec<String>, replaced: bool) {
+        if replaced || !path.is_empty() {
+            self.python_console.watches.release();
+        }
         self.python_console.edit_ids = path;
         if self.plugin_tool_active() && (replaced || !self.tool_current()) {
             self.set_tool(Tool::Select);

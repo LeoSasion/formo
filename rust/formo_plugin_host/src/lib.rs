@@ -3,6 +3,8 @@
 //! starts with a fresh store. One interactive activation owns its store until
 //! completion or invalidation. No filesystem, networking or scene callbacks.
 mod extension;
+mod observer;
+pub use observer::{Cancellation, EventQuery, Notice, Subscription};
 mod provider;
 mod schema;
 mod tool;
@@ -315,7 +317,13 @@ fn register(
             || spec.description.len() > 512
             || duplicate(&spec.permissions)
             || duplicate(&spec.entries)
-            || (spec.execution == ExecutionKind::Extension) != spec.output_schema.is_some()
+            || matches!(
+                spec.execution,
+                ExecutionKind::Extension | ExecutionKind::Observer
+            ) != spec.output_schema.is_some()
+            || (spec.execution == ExecutionKind::Observer
+                && (spec.permissions != [Capability::ModelRead]
+                    || spec.input_schema != EventQuery::schema()))
             || (spec.execution == ExecutionKind::Tool) != spec.tool.is_some()
             || spec.input_schema["type"] != "object"
             || spec
@@ -465,6 +473,9 @@ impl Registry {
                 "Use action, optional base and arguments.",
             )
         })?;
+        if spec.execution == ExecutionKind::Observer && call.action != Action::Query {
+            return Err(Failure::new("permission", "Observers accept query only."));
+        }
         if matches!(call.action, Action::Undo | Action::Redo) {
             return Err(Failure::new(
                 "permission",
@@ -490,7 +501,10 @@ impl Registry {
                 ),
                 _ => Failure::new("plugin_arguments", "Check the command input schema."),
             })?;
-        if spec.execution == ExecutionKind::Extension {
+        if matches!(
+            spec.execution,
+            ExecutionKind::Extension | ExecutionKind::Observer
+        ) {
             return Ok(Plan::Extension(Execution {
                 guest,
                 output: contract.output.as_ref().ok_or_else(invalid)?,
@@ -549,7 +563,11 @@ impl Registry {
     }
 
     fn definition(name: &str, spec: &CommandSpec, writable: bool, compact: bool) -> Value {
-        let mut actions = vec!["query", "validate", "preview"];
+        let mut actions = if spec.execution == ExecutionKind::Observer {
+            vec!["query"]
+        } else {
+            vec!["query", "validate", "preview"]
+        };
         if writable && spec.permissions.contains(&Capability::ModelWrite) {
             actions.push("apply");
         }
@@ -1123,6 +1141,15 @@ mod tests {
         assert!(check(&m).is_err());
         m.commands[0].execution = ExecutionKind::Extension;
         assert!(check(&m).is_ok());
+        m.commands[0].execution = ExecutionKind::Observer;
+        assert!(check(&m).is_err()); // cannot substitute a custom read
+        m.commands[0].input_schema = EventQuery::schema();
+        assert!(check(&m).is_ok());
+        for capability in [Capability::DocumentData, Capability::ModelWrite] {
+            m.commands[0].permissions.push(capability);
+            assert!(check(&m).is_err());
+            m.commands[0].permissions.pop();
+        }
         m.commands[0].execution = ExecutionKind::Tool;
         m.commands[0].tool = Some(formo_plugin_api::tool::ToolContract {
             session_version: formo_plugin_api::tool::SESSION_VERSION,
