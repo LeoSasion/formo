@@ -563,51 +563,95 @@ pub(super) fn render_selection(
     view: PreviewView,
     size: usize,
 ) -> Result<Outcome> {
-    let (mut vertices, mut faces, mut surfaces) = (0, 0, 0);
-    for (index, part) in parts.iter().enumerate() {
-        let mesh = part.face_mesh().map_err(|mut failure| {
-            failure.item = Some(index);
-            failure
-        })?;
-        vertices += mesh.verts.len();
-        faces += mesh.faces.len();
-        surfaces += mesh.surfaces.len();
-    }
-    let first = parts
-        .first()
-        .ok_or_else(|| Failure::new("limit", "Select at least one object."))?;
-    let png_base64 = if parts.len() == 1 {
-        image(&first.data.mesh, view, size)?
-    } else {
-        // Assemble only this selection, in coordinates relative to its first
-        // placement. Appending preserves separate faces and analytic surfaces.
-        let mut scene = PolyMesh::new();
-        scene.verts.reserve_exact(vertices);
-        scene.faces.reserve_exact(faces);
-        scene.surfaces.reserve_exact(surfaces);
-        for part in &parts {
-            let vertices = scene.verts.len();
-            let surfaces = scene.surfaces.len();
-            scene.append_mesh(&part.data.mesh);
-            let shift = part.offset - first.offset;
-            if shift == Vec3::ZERO {
-                continue;
-            }
-            for v in &mut scene.verts[vertices..] {
-                *v += shift;
-            }
-            for surface in &mut scene.surfaces[surfaces..] {
-                *surface = surface.translated(shift);
-            }
-        }
-        image(&scene, view, size)?
-    };
+    let png_base64 = render_parts(parts.iter().map(|part| (part, part.offset)), view, size)?;
     Ok(Outcome::RenderSelection {
         ids: parts.into_iter().map(|part| part.id).collect(),
         view,
         size,
         png_base64,
     })
+}
+
+pub(super) fn render_assembly(
+    id: String,
+    variants: &[Located],
+    poses: impl ExactSizeIterator<Item = (u8, [f64; 3])> + Clone,
+    view: PreviewView,
+    size: usize,
+) -> Result<Outcome> {
+    let parts = poses.map(|(slot, origin)| {
+        let part = &variants[slot as usize];
+        (part, Vec3::from_array(origin) + part.data.origin)
+    });
+    let png_base64 = render_parts(parts, view, size)?;
+    Ok(Outcome::RenderSelection {
+        ids: vec![id],
+        view,
+        size,
+        png_base64,
+    })
+}
+
+/// Both explicit selections and assembly previews use the same ordered
+/// geometry, camera and output. Count expanded geometry before appending:
+/// a small shared source can otherwise produce an arbitrarily large scene.
+fn render_parts<'a>(
+    parts: impl ExactSizeIterator<Item = (&'a Located, Vec3)> + Clone,
+    view: PreviewView,
+    size: usize,
+) -> Result<String> {
+    // 8,192 boxes at 8 vertices + 24 face corners each. Explicit
+    // selection also charges its existing 131,072 analysis budget.
+    const MAX_PREVIEW_WORK: usize = 262_144;
+    let (mut vertices, mut faces, mut surfaces, mut work) = (0, 0, 0, 0);
+    for (index, (part, offset)) in parts.clone().enumerate() {
+        let mesh = part.face_mesh().map_err(|mut failure| {
+            failure.item = Some(index);
+            failure
+        })?;
+        if !offset.is_finite() {
+            return fail("range", "Invalid placement.");
+        }
+        work += part.data.work;
+        if work > MAX_PREVIEW_WORK {
+            return fail(
+                "limit",
+                "Preview up to 262144 expanded vertices and face corners.",
+            );
+        }
+        vertices += mesh.verts.len();
+        faces += mesh.faces.len();
+        surfaces += mesh.surfaces.len();
+    }
+    let (first, origin) = parts
+        .clone()
+        .next()
+        .ok_or_else(|| Failure::new("limit", "Select at least one object."))?;
+    if parts.len() == 1 {
+        return image(&first.data.mesh, view, size);
+    }
+    // Assemble only this selection, in coordinates relative to its first
+    // placement. Appending preserves separate faces and analytic surfaces.
+    let mut scene = PolyMesh::new();
+    scene.verts.reserve_exact(vertices);
+    scene.faces.reserve_exact(faces);
+    scene.surfaces.reserve_exact(surfaces);
+    for (part, offset) in parts {
+        let vertices = scene.verts.len();
+        let surfaces = scene.surfaces.len();
+        scene.append_mesh(&part.data.mesh);
+        let shift = offset - origin;
+        if shift == Vec3::ZERO {
+            continue;
+        }
+        for v in &mut scene.verts[vertices..] {
+            *v += shift;
+        }
+        for surface in &mut scene.surfaces[surfaces..] {
+            *surface = surface.translated(shift);
+        }
+    }
+    image(&scene, view, size)
 }
 
 fn selector(by: FaceFilter) -> FaceSelector {

@@ -203,3 +203,68 @@ fn grid_rejects_world_collapse_even_when_local_neighbours_differ() {
     );
     assert_eq!(doc.export_fm(), before);
 }
+
+#[test]
+fn assembly_image_uses_the_staged_mirror_and_one_id_across_replay() {
+    let mut doc = Document::default();
+    let empty = snapshot(&doc);
+    let mut steps = fixture();
+    steps.as_array_mut().unwrap().push(json!({
+        "op":"render_assembly","target":{"ref":"building"},"size":128,"view":"iso"
+    }));
+    let preview = run(&mut doc, "preview", steps.clone());
+    assert!(preview.ok, "{:?}", preview.error);
+    let image = json!(preview.results.last().unwrap());
+    assert_eq!(image["kind"], "render_selection");
+    assert_eq!(image["ids"], json!(["preview:1"]));
+    assert_eq!(snapshot(&doc), empty);
+    let made = apply(&mut doc, steps);
+    let saved = snapshot(&doc);
+    let id = &made["results"][5]["object"]["id"];
+    let rendered = &made["results"][10];
+    assert_eq!(rendered["png_base64"], image["png_base64"]);
+    assert_eq!(rendered["ids"], json!([id]));
+    let query = json!([{"op":"render_assembly","target":{"id":id},"view":"iso","size":128}]);
+    let mut opened = Document::from_fm(&saved).unwrap();
+    assert_eq!(
+        json!(run(&mut opened, "query", query.clone()).results),
+        json!([rendered])
+    );
+    replay(&mut doc, "undo", &empty);
+    replay(&mut doc, "redo", &saved);
+    assert_eq!(
+        json!(run(&mut doc, "query", query).results),
+        json!([rendered])
+    );
+}
+
+#[test]
+fn assembly_preview_checks_expanded_geometry_and_combined_image_quota_before_commit() {
+    let mut doc = Document::default();
+    let empty = snapshot(&doc);
+    let query = json!({"op":"render_assembly","target":{"ref":"wing"},"size":128,"view":"iso"});
+    let mut batch = json!([
+        {"op":"cylinder","as":"post","radius":100,"height":500,"segments":768},
+        {"op":"make_component","target":{"ref":"post"}},
+        {"op":"place_assembly","as":"wing","name":"Posts","children":[
+            {"op":"place_instances","target":{"ref":"post"},
+             "grid":{"counts":[10,10,1],"spacing":[1000,1000,0]}}
+        ]}, query
+    ]);
+    let failed = run(&mut doc, "apply", batch.clone());
+    let error = failed.error.unwrap();
+    assert_eq!((error.code.as_str(), error.step), ("limit", Some(3)));
+    assert!(error.message.contains("262144"));
+    assert!(failed.events.is_empty() && failed.results.is_empty());
+    assert_eq!(snapshot(&doc), empty);
+    batch[0]["segments"] = json!(18);
+    let valid = run(&mut doc, "preview", batch.clone());
+    assert!(valid.ok, "{:?}", valid.error);
+    batch
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"op":"render","target":{"ref":"post"}}));
+    let failed = run(&mut doc, "apply", batch);
+    assert_eq!(failed.error.unwrap().code, "limit");
+    assert_eq!(snapshot(&doc), empty);
+}

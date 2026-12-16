@@ -1538,6 +1538,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 view,
                 size,
             } => self.render_selection(targets, view, size),
+            Step::RenderAssembly { target, view, size } => self.render_assembly(target, view, size),
             Step::Render { target, size } => {
                 self.analysis.reserve_render(size)?;
                 self.locate(target)?.render(size)

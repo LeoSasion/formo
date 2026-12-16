@@ -488,6 +488,14 @@ mod tests {
                     ..
                 }]
             ));
+            let subtree = registry.plan(
+                entry, false, "formo.inspect.preview",
+                json!({"action":"query","arguments":{"assembly":{"root_id":"root","path":["east"]},"view":"iso","size":128}}),
+            ).unwrap();
+            assert!(matches!(subtree.steps.as_slice(),
+                [formo_api::Step::RenderAssembly {
+                    target: formo_api::Target::Member { root_id, path }, view: formo_api::PreviewView::Iso, size: 128
+                }] if root_id == "root" && path == &["east"]));
             let palette = json!({"action":"apply","base":"7","arguments":{
                 "colors":[{"name":"墙","rgb":[231,207,143]}]}});
             assert_eq!(

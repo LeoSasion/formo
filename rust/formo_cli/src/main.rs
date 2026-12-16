@@ -30,7 +30,7 @@ formo --licenses                           display bundled license notices
 Repeat --plugin path.wasm for up to 16 Rust plugins (8 MiB each, 32 MiB total,
 1 MiB of manifests). Use --command id.name with run, stdio or schema.
 A new .step or .stp file requires a final export_step operation.
-A new .png file requires a final render or render_selection operation.
+A new .png file requires a final render, render_selection or render_assembly operation.
 A .iglib input runs a read-only inspection. To write a new .iglib,
 end a model recipe with export_resource_bundle.
 --open reads native snapshots or losslessly supported workbench JSON (64 MiB).
@@ -282,7 +282,7 @@ fn run() -> Result<bool, &'static str> {
                                 | Outcome::RenderSelection { png_base64, .. },
                             ) = reply.results.last()
                             else {
-                                return Err("End the recipe with render or render_selection to write a PNG.");
+                                return Err("End the recipe with render, render_selection or render_assembly to write a PNG.");
                             };
                             let image = STANDARD
                                 .decode(png_base64)

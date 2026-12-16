@@ -126,5 +126,9 @@ def test_discovery_distinguishes_edit_and_preview_budgets():
     check(model, ops["edit_objects"], 8192)
     check(model, ops["render_selection"], 64)
     plugin = schemas["formo.inspect.preview"]
-    check(plugin, plugin["properties"]["arguments"]["properties"], 64)
+    choices = plugin["properties"]["arguments"]["anyOf"]
+    explicit, tree = choices
+    check(plugin, explicit["properties"], 64)
+    assert tree["required"] == ["assembly"]
+    assert ops["render_assembly"]["target"]["$ref"] == tree["properties"]["assembly"]["$ref"]
     assert set(plugin["properties"]["action"]["enum"]) == {"query", "preview", "validate"}

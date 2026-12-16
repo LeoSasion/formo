@@ -163,16 +163,28 @@ impl Command for Changes {
 }
 
 #[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Selection {
-    /// Between 1 and 64 distinct items, or a filter with an exact expected count.
-    /// For spatial filters, enter coordinates in millimetres.
-    targets: PreviewTargets,
-    #[serde(default)]
-    view: PreviewView,
-    #[serde(default = "formo_plugin_api::render_size")]
-    #[schemars(range(min = 128, max = 512))]
-    size: usize,
+#[serde(untagged, deny_unknown_fields)]
+#[schemars(extend("type" = "object"))]
+pub enum Selection {
+    Objects {
+        /// Between 1 and 64 distinct items, or a filter with an exact expected count.
+        /// For spatial filters, enter coordinates in millimetres.
+        targets: PreviewTargets,
+        #[serde(default)]
+        view: PreviewView,
+        #[serde(default = "formo_plugin_api::render_size")]
+        #[schemars(range(min = 128, max = 512))]
+        size: usize,
+    },
+    Tree {
+        /// The whole assembly or one member, including its descendants.
+        assembly: Target,
+        #[serde(default)]
+        view: PreviewView,
+        #[serde(default = "formo_plugin_api::render_size")]
+        #[schemars(range(min = 128, max = 512))]
+        size: usize,
+    },
 }
 
 pub struct Preview;
@@ -181,17 +193,32 @@ impl Command for Preview {
     type Arguments = Selection;
     const NAME: &'static str = "preview";
     const DESCRIPTION: &'static str =
-        "Preview 1 to 64 placements together in one PNG. Choose quad, front, back, left, right, top or iso. Filters use mm.";
+        "Preview 1 to 64 placements (targets) or one whole group (assembly) in one PNG. Choose quad, front, back, left, right, top or iso. Filters use mm.";
     const ENTRIES: &'static [Entry] = ENTRIES;
     const PERMISSIONS: &'static [Capability] = READ;
 
     fn plan(args: Selection) -> Result<Recipe, Failure> {
         Ok(Recipe {
             unit: Unit::Mm,
-            steps: vec![Step::RenderSelection {
-                targets: args.targets,
-                view: args.view,
-                size: args.size,
+            steps: vec![match args {
+                Selection::Objects {
+                    targets,
+                    view,
+                    size,
+                } => Step::RenderSelection {
+                    targets,
+                    view,
+                    size,
+                },
+                Selection::Tree {
+                    assembly,
+                    view,
+                    size,
+                } => Step::RenderAssembly {
+                    target: assembly,
+                    view,
+                    size,
+                },
             }],
         })
     }

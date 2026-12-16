@@ -672,6 +672,16 @@ pub enum Step {
         #[schemars(range(min = 128, max = 512))]
         size: usize,
     },
+    /// One assembly or floor, including hidden descendants. The result is
+    /// a render_selection with the ID of the requested placement.
+    RenderAssembly {
+        target: Target,
+        #[serde(default)]
+        view: PreviewView,
+        #[serde(default = "render_size")]
+        #[schemars(range(min = 128, max = 512))]
+        size: usize,
+    },
     /// Read a continuous page of committed events after an opaque revision.
     /// Use this step alone. Resume with the returned next revision.
     ChangesSince {
@@ -825,6 +835,7 @@ impl Step {
                 | Self::SelectFaces { .. }
                 | Self::Render { .. }
                 | Self::RenderSelection { .. }
+                | Self::RenderAssembly { .. }
                 | Self::ExportStep { .. }
         )
     }

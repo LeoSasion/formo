@@ -55,12 +55,25 @@ struct Assembly {
     variants: HashMap<String, HashMap<Orientation, u8>>,
     inputs: Vec<Projection>,
     order: Vec<u8>,
+    // Only an image needs each translation. Summaries retain one byte per placement.
+    origins: Option<Vec<[f64; 3]>>,
+    limit: usize,
 }
 
 impl Assembly {
-    fn include(&mut self, owner: &str, pose: Pose, limit: usize) -> Result<()> {
-        if self.order.len() >= limit {
-            return fail("limit", LIMIT);
+    fn include(&mut self, owner: &str, pose: Pose) -> Result<()> {
+        if self.order.len() >= self.limit {
+            return fail(
+                "limit",
+                if self.origins.is_some() {
+                    "Preview up to 8192 placed meshes in an assembly."
+                } else {
+                    LIMIT
+                },
+            );
+        }
+        if let Some(origins) = &mut self.origins {
+            origins.push(pose.origin);
         }
         if let Some(&slot) = self
             .variants
@@ -134,23 +147,30 @@ impl<'a, H: Host> Batch<'a, H> {
         let remaining = self.tree_budget.clone();
         let result = host.assembly_measurement(group, world, depth, &remaining, |node, pose| {
             let key = self.attach_member(host.member_source(node)?);
-            plan.include(&key, pose, self.summary_budget)
+            plan.include(&key, pose)
         })?;
         self.tree_budget.set(remaining.get());
         Ok(result)
     }
 
-    pub(super) fn summarize_assembly(&mut self, target: Target) -> Result<Outcome> {
-        let mut plan = Assembly::default();
-        let geometry = match target {
-            Target::Member { root_id, path } => {
+    /// Reuse the world-space walk for quantities and previews. Ordinary
+    /// top-level leaves stay on their existing single-placement path.
+    fn collect_tree(
+        &mut self,
+        target: Target,
+        plan: &mut Assembly,
+    ) -> Result<Option<(String, Measurement)>> {
+        let (id, geometry) = match target {
+            Target::Member { root_id, mut path } => {
                 let member = self.member(root_id, &path, true)?;
-                self.collect_existing(member.node, member.world, path.len(), &mut plan)?
+                let geometry =
+                    self.collect_existing(member.node, member.world, path.len(), plan)?;
+                (path.pop().expect("nonempty member path"), geometry)
             }
             target => {
-                let object = self.read(target.clone())?;
+                let object = self.read(target)?;
                 if object.child_count == 0 {
-                    return self.summarize(EditTargets::Items(vec![target]));
+                    return Ok(None);
                 }
                 let pose = Pose {
                     orientation: (&object).into(),
@@ -158,20 +178,58 @@ impl<'a, H: Host> Batch<'a, H> {
                         Failure::new("geometry", "Use a supported assembly placement.")
                     })?,
                 };
-                if let Some(current) = self.creation(&object.id) {
+                let geometry = if let Some(current) = self.creation(&object.id) {
                     // In an unpublished assembly, leaves refer directly to
                     // their current top-level sources, including aliases.
                     hierarchy::measure(current, pose, 0, &self.tree_budget, |c, world| {
                         let Some(id) = c.source_id() else {
                             return Ok(None);
                         };
-                        plan.include(id, world, self.summary_budget)?;
+                        plan.include(id, world)?;
                         self.local(id).map(Some)
                     })?
                 } else {
-                    self.collect_existing(self.host.root_group(&object.id)?, pose, 0, &mut plan)?
-                }
+                    self.collect_existing(self.host.root_group(&object.id)?, pose, 0, plan)?
+                };
+                (object.id, geometry)
             }
+        };
+        Ok(Some((id, geometry)))
+    }
+
+    pub(super) fn render_assembly(
+        &mut self,
+        target: Target,
+        view: formo_api::PreviewView,
+        size: usize,
+    ) -> Result<Outcome> {
+        self.analysis.reserve_render(size)?;
+        let mut plan = Assembly {
+            origins: Some(Vec::new()),
+            limit: formo_api::MAX_OBJECT_EDITS,
+            ..Default::default()
+        };
+        let Some((id, _)) = self.collect_tree(target.clone(), &mut plan)? else {
+            let part = self.locate(target)?;
+            return super::super::analysis::render_selection(vec![part], view, size);
+        };
+        let projections = plan
+            .inputs
+            .into_iter()
+            .map(|source| self.locate_projection(source))
+            .collect::<Result<Vec<_>>>()?;
+        let origins = plan.origins.expect("preview placements");
+        let poses = plan.order.into_iter().zip(origins);
+        super::super::analysis::render_assembly(id, &projections, poses, view, size)
+    }
+
+    pub(super) fn summarize_assembly(&mut self, target: Target) -> Result<Outcome> {
+        let mut plan = Assembly {
+            limit: self.summary_budget,
+            ..Default::default()
+        };
+        let Some((_, geometry)) = self.collect_tree(target.clone(), &mut plan)? else {
+            return self.summarize(EditTargets::Items(vec![target]));
         };
         self.summary_budget -= plan.order.len();
         let mut quantities = Vec::with_capacity(plan.inputs.len());
