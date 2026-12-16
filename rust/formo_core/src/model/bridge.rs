@@ -438,7 +438,7 @@ impl Host for Live<'_> {
             .call_method1("history", (undo,))
             .and_then(|value| value.extract().map_err(PyErr::from))
             .map_err(|_| {
-                Failure::new("history", "The workbench could not replay the model batch.")
+                Failure::new("document", "The workbench could not replay the model batch.")
             })?;
         let mut changes = changes.ok_or_else(|| {
             Failure::new(

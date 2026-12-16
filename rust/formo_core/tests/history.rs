@@ -150,3 +150,41 @@ fn evicting_the_oldest_history_entry_never_drops_a_live_definition() {
     assert_eq!(doc.export_fm(), saved);
     assert!(Document::from_fm(&saved).is_ok());
 }
+
+#[test]
+fn expired_journal_releases_reverse_ids_even_if_history_and_forward_reply_survive() {
+    use std::sync::Arc;
+
+    let mut doc = Document::default();
+    let first = apply(
+        &mut doc,
+        json!([
+            {"op":"box","as":"part","size":[100,200,300]},
+            {"op":"make_component","target":{"ref":"part"}},
+            {"op":"place_instances","target":{"ref":"part"},"grid":{
+                "origin":[2000,0,0],"spacing":[2000,0,0],"counts":[1500,1,1]}}
+        ]),
+    );
+    let expected = &first.events[0].changes;
+    let released = {
+        let undo = send(&mut doc, "undo", json!([]));
+        Arc::downgrade(&undo.events[0].changes)
+    };
+    assert!(released.upgrade().is_some());
+    assert!(send(&mut doc, "redo", json!([])).ok);
+    for i in 0..64 {
+        apply(
+            &mut doc,
+            json!([{"op":"rename","target":{"id":expected.created[1]},"name":format!("item {i}")}]),
+        );
+    }
+    assert!(released.upgrade().is_none());
+    for _ in 0..64 {
+        assert!(send(&mut doc, "undo", json!([])).ok);
+    }
+    let undo = send(&mut doc, "undo", json!([]));
+    assert_eq!(*undo.events[0].changes, expected.inverse());
+    assert!(!released.ptr_eq(&Arc::downgrade(&undo.events[0].changes)));
+    let redo = send(&mut doc, "redo", json!([]));
+    assert!(Arc::ptr_eq(&redo.events[0].changes, expected));
+}

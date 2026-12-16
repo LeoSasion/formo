@@ -190,7 +190,7 @@ def test_redo_error_returns_an_intact_cursor_and_the_same_pending_batch(document
     with monkeypatch.context() as m:
         m.setattr(doc.history, "_rebind_dimensions", reject)
         error = apply(doc, [], action="redo")
-        assert error["error"]["code"] == "history" and not error["events"] and not error["results"]
+        assert error["error"]["code"] == "document" and not error["events"] and not error["results"]
         with pytest.raises(ValueError, match="replay"):
             doc.command({"op": "redo"})
     assert not doc.scene.groups and not doc.history.undo_stack and doc.history.redo_stack == [waiting]
