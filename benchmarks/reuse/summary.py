@@ -1244,6 +1244,8 @@ def optimization(folder, dest):
             "discovery-owned": "accepted",
             "discovery-registry": "rejected_stop",
             "preview-tree-pair": "accepted_stop",
+            "loader-recipe": "accepted",
+            "loader-plain": "accepted_stop",
             "ifc-ids-native": "accepted",
             "ifc-ids-encoder": "rejected_stop",
             "records-owned": "accepted",
@@ -1474,6 +1476,7 @@ def optimization(folder, dest):
         ("assembly-totals-1", "sumtree-", ASSEMBLY_TOTALS_VERSIONS, "live.tower"),
         ("assembly-menu-1", "tree-menu-", ("prior", "checked"), "large.move"),
         ("discovery-1", "discovery-", DISCOVERY_VERSIONS, "plugins.compact.intent"),
+        ("sdk-loader-1", "loader-", ("all", "recipe", "plain"), "mcp.first"),
         ("assembly-preview-1", "preview-tree-", ASSEMBLY_PREVIEW_VERSIONS, "live.pair"),
         ("document-data-1", "records-", DATA_VERSIONS, "live.large"),
     ]:

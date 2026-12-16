@@ -1,0 +1,40 @@
+--- a/rust/formo_plugin_api/src/lib.rs
++++ b/rust/formo_plugin_api/src/lib.rs
+@@ -93,5 +93,5 @@
+ #[derive(Serialize, Deserialize)]
+ #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+-pub enum Call {
++pub enum GuestCall<S> {
+     Describe,
+     Plan {
+@@ -108,7 +108,11 @@
+         context: Context,
+         state: Value,
+-        snapshot: Snapshot,
++        snapshot: S,
+     },
+ }
++
++/// Full host message. Plain recipe guests decode the same envelope without
++/// compiling the deserializers for every possible model query result.
++pub type Call = GuestCall<Snapshot>;
+
+ #[derive(Serialize, Deserialize)]
+@@ -163,14 +167,7 @@
+ #[doc(hidden)]
+ pub fn dispatch_recipe(bytes: &[u8], handler: impl FnOnce(Call) -> Response) -> Vec<u8> {
+-    // A recipe-only guest has no reason to decode arbitrary query results.
+-    #[derive(Deserialize)]
+-    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+-    enum RecipeCall {
+-        Describe,
+-        Plan { command: String, arguments: Value },
+-    }
+-    let call = match serde_json::from_slice::<RecipeCall>(bytes) {
+-        Ok(RecipeCall::Describe) => Some(Call::Describe),
+-        Ok(RecipeCall::Plan { command, arguments }) => Some(Call::Plan { command, arguments }),
++    let call = match serde_json::from_slice::<GuestCall<serde::de::IgnoredAny>>(bytes) {
++        Ok(GuestCall::Describe) => Some(Call::Describe),
++        Ok(GuestCall::Plan { command, arguments }) => Some(Call::Plan { command, arguments }),
+         _ => None,
+     };

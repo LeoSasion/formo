@@ -1,0 +1,14 @@
+{"modules": {"formo_wall.wasm": {"bytes": 1342012, "sha256": "5ea5f5821042278e8472de19ae644ab43d9d3c71e9b0c4a7c25efc920f4ff2e6"}, "formo_inspector.wasm": {"bytes": 1342691, "sha256": "b3fc38e6736d8a8a98de30218e7e24d78ac592b60457b297061c7114f1ff3a6d"}, "formo_levels.wasm": {"bytes": 1151722, "sha256": "d1b67d73da89e0093d3a899951eb3d8bd563ed6726684db0cc9445caccd3c6b8"}}, "cli": "ad91104cd467e4d8ce8b316e53d3eaf76d989c9a7ac29fafb646e615c53b9ddf"}
+{"process": "mcp", "series": "first", "after": {"peak_rss": 17022976, "rss": 14139392}}
+{"process": "mcp", "series": "first", "after": {"peak_rss": 16936960, "rss": 14041088}}
+{"process": "mcp", "series": "first", "after": {"peak_rss": 16977920, "rss": 14041088}}
+{"process": "mcp", "series": "first", "after": {"peak_rss": 17010688, "rss": 14077952}}
+{"process": "mcp", "series": "first", "after": {"peak_rss": 16998400, "rss": 14057472}}
+{"process": "mcp", "series": "first", "after": {"peak_rss": 17010688, "rss": 14114816}}
+{"process": "mcp", "series": "first", "after": {"peak_rss": 16986112, "rss": 14061568}}
+{"process": "mcp", "series": "first", "after": {"peak_rss": 16994304, "rss": 14045184}}
+{"process": "mcp", "series": "first", "after": {"peak_rss": 17035264, "rss": 14086144}}
+{"process": "mcp", "series": "first", "after": {"peak_rss": 16936960, "rss": 14028800}}
+{"case":"mcp.first","calls":1,"values":{"digest":"7a443d18f8103b8aeec477860fe13a0b711df17da89cee9cfc358a39a4608a33"},"samples":[{"ns":38618600,"stable":true},{"ns":39791500,"stable":true},{"ns":40168300,"stable":true},{"ns":39156600,"stable":true},{"ns":38881300,"stable":true},{"ns":38820700,"stable":true},{"ns":39696900,"stable":true},{"ns":39239000,"stable":true},{"ns":37896300,"stable":true}],"before":{"peak_rss":42487808,"rss":22478848},"after":{"peak_rss":42487808,"rss":22859776},"version":"all"}
+{"case":"mcp.warm","calls":1,"values":{"digest":"7a443d18f8103b8aeec477860fe13a0b711df17da89cee9cfc358a39a4608a33"},"samples":[{"ns":716600,"stable":true},{"ns":811400,"stable":true},{"ns":715700,"stable":true},{"ns":737900,"stable":true},{"ns":734000,"stable":true},{"ns":718700,"stable":true},{"ns":750300,"stable":true},{"ns":702300,"stable":true},{"ns":690900,"stable":true}],"before":{"peak_rss":42487808,"rss":22859776},"after":{"peak_rss":42487808,"rss":22859776},"version":"all"}
+{"case":"schema.wall","calls":1,"values":{"digest":"d6d257638757f84f7fb7ef4d2c85252db191db0349dee46b55c6942d630cb8bb"},"samples":[{"ns":40234900,"stable":true},{"ns":39900300,"stable":true},{"ns":40028800,"stable":true},{"ns":40358500,"stable":true},{"ns":40526200,"stable":true},{"ns":42527300,"stable":true},{"ns":39135100,"stable":true},{"ns":39079900,"stable":true},{"ns":39652000,"stable":true}],"before":{"peak_rss":42487808,"rss":22528000},"after":{"peak_rss":42487808,"rss":22679552},"version":"all"}
