@@ -314,12 +314,12 @@ $wallId = $objects.results[0].items[0].id
 | 命令 | 参数与结果 |
 |---|---|
 | `formo.inspect.children` | 传顶层 `id`，可选子件 ID 路径 `path`、`offset` 和 `limit`。按摆放顺序[查询下一层的属性及坐标](formo-api.md#读取嵌套组和世界坐标)。例如对双层示例传 `{"id":"0100000000000001","path":["0200000000000002"]}`。仅需 `model_read` |
-| `formo.inspect.totals` | 传 `targets` [汇总选中构件](formo-api.md#汇总选中构件)，可按 ID 列表或带 `expected` 的筛选条件选择 1 至 8,192 件，筛选坐标用毫米。体积不完整时返回 `null`。仅需 `model_read` |
+| `formo.inspect.totals` | 传 `targets` [汇总选中构件](formo-api.md#汇总选中构件)，可按含 ID 或[叶件地址](formo-api.md#按路径检查楼层和子件)的列表、或带 `expected` 的顶层筛选条件选择 1 至 8,192 件，筛选坐标用毫米。体积不完整时返回 `null`。仅需 `model_read` |
 | `formo.inspect.snap` | 以 `targets`、毫米制 `points` 和 `tolerance` [批量捕捉](formo-api.md#捕捉原始边和顶点)。可选 `feature` 和 `include_hidden`。返回米制位置、距离、边与可选顶点编号。仅需 `model_read` |
 | `formo.inspect.rays` | 以 `targets` 和 `rays` [拾取最近的面](formo-api.md#用射线拾取面)。原点和限距按毫米输入，命中位置与距离以米返回。仅需 `model_read` |
 | `formo.inspect.bundle` | 传 `data_base64` 检查[资源包](formo-api.md#插件资源库与资源包)及包外依赖，只有 `model_read` 权限 |
-| `formo.inspect.edges` | 传一个对象 `id` 与可选 `offset`、`limit`。[按页读取边](formo-api.md#按页读取边)，含世界坐标、局部顶点编号、弦长、相邻面数和显示标记。仅需 `model_read` |
-| `formo.inspect.solids` | `ids` 依次传 1 至 64 个不同 ID。每项返回边界、孤边、非流形、退化、壳、绕向、面积及可用体积。设置 `include_bounds` 后，每份检查前还返回点边面数量和世界包围盒。允许开放几何 |
+| `formo.inspect.edges` | 传一个顶层对象 `id` 与可选 `path`、`offset`、`limit`。[按页读取边](formo-api.md#按页读取边)，含世界坐标、局部顶点编号、弦长、相邻面数和显示标记。仅需 `model_read` |
+| `formo.inspect.solids` | `ids` 依次传 1 至 64 个不同的顶层 ID 字符串或 `{"root_id":"…","path":["…"]}` 叶件地址。每项返回边界、孤边、非流形、退化、壳、绕向、面积及可用体积。设置 `include_bounds` 后，每份检查前还返回点边面数量和世界包围盒。允许开放几何 |
 | `formo.inspect.changes` | `since` 为最后处理的版本，`limit` 为可选的页长。通过[统一增量查询](formo-api.md#按版本读取已提交的变更)取得变更事件和续读位置，不访问模型内存、历史栈和文件 |
 | `formo.inspect.preview` | 以 `targets` 指定 1 至 64 件，支持带 `expected` 的筛选，坐标单位为毫米。可选 `view`、`size`。用同一个[多构件预览](formo-api.md#多构件预览)返回 PNG 和有序 ID，只读命令不接受文件路径 |
 | `formo.inspect.clearances` | [批量检查所有构件对](formo-api.md#批量净距检查)。使用 `targets` 选择 2 至 64 件，`max_gap` 及筛选坐标均为毫米。可传 `offset`、`limit` 分页，命中结果的间距均为米。仅需 `model_read` |
@@ -369,7 +369,7 @@ ABI v1 使用 UTF-8 JSON，WASM 导出 `memory`、`formo_input_v1` 和 `formo_ca
 | 菜单、工具栏、面板、上下文菜单、对象树 | 尚未接入。原入口见 [218 至 385 行](../views/extension_api.py#L218) | 声明命令、可见条件和面板字段。宿主管理布局、快捷键冲突和可访问性 |
 | 工作空间和多文档 | 原生一进程一文档，桥按已启用文档隔离 | 对照 [enter_workspace](../views/extension_api.py#L503) 和关闭事件。切换后旧回调不能写入新文档 |
 | 视口绘制、图纸、世界转屏幕 | 已有 CPU 几何四视图和[多构件投影视图](formo-api.md#多构件预览)。叠加层和标注另见 [386 至 433 行](../views/extension_api.py#L386) | 受限的绘制指令与投影批次。核对相机、单位、图纸比例和后端 |
-| 捕捉、拾取、选择 | 支持按对象 ID、摆放原点、世界包围盒和几何方向查询。[嵌套组](formo-api.md#量测和移动整栋)可按路径读取，也能按完整包围盒选取整组。可批量发送世界射线拾取面，或按世界坐标捕捉原始端点、中点和线段。实时提供器未接入 | 对照 [434 至 475 行](../views/extension_api.py#L434)，按帧缓存候选、优先级、撤销和失效。删除仍需用户对具体动作确认 |
+| 捕捉、拾取、选择 | 支持按对象 ID、摆放原点、世界包围盒和几何方向查询。[嵌套组](formo-api.md#量测和移动整栋)可按完整包围盒选取整组，也能[按路径检查叶件](formo-api.md#按路径检查楼层和子件)。可批量发送世界射线拾取面，或按世界坐标捕捉原始端点、中点和线段。实时提供器未接入 | 对照 [434 至 475 行](../views/extension_api.py#L434)，按帧缓存候选、优先级、撤销和失效。删除仍需用户对具体动作确认 |
 | 文件格式、导入导出 | 原生 CLI 可新建 FM，按请求导出 STEP | 对照 [add_file_opener](../views/extension_api.py#L476)。仅传宿主授权的数据流。格式转换先校验再提交，报告缺失字段和损失 |
 | 文档数据、资源类型与资源包 | [插件公开记录](#保存楼层表和楼板)已按模块授权，与摆放一起预览、提交、撤销和重做。已有材质与图层的查询、创建和引用，支持[纯色改色](#更新一批纯色材质)与[批量锁层](#锁定已审核的楼层) | 对照 [119 至 217 行](../views/extension_api.py#L119)。已支持[资源包和冲突策略](#导入和导出标准层资源)。待接入面向业务的提供器与跨模块协作 |
 | 文档变更与关闭 | 写入和撤销重做返回批次事件，插件、CLI、MCP、桌面可按版本读取连续记录。断线可续读，重开、记录淘汰或版本有缺口时需重新同步 | 对照 [147 至 170 行](../views/extension_api.py#L147)。主动推送和关闭回调仍待接入 |

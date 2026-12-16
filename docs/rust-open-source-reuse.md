@@ -57,6 +57,8 @@
 
 [创建嵌套组](formo-api.md#从组件创建嵌套组)复用 [Positions 阵列生成与精度检查](../rust/formo_core/src/model/placements.rs)、[既有的共享定义与历史](../rust/formo_core/src/model/document/assembly.rs)、[工作台组与子件的归属](../core/group.py)。[Rust 楼层插件](../rust/plugins/levels/src/lib.rs)只描述每层参数和要调用的命令。没有引入插件场景或重复生成网格。见[按层布置与历史对照](../tests/test_formo_model_place_assembly.py)。
 
+[子件定位与检查](formo-api.md#按路径检查楼层和子件)沿用 [层级解析](../rust/formo_core/src/model/hierarchy.rs)、[共享定义交接与只读寻址](../rust/formo_core/src/model/batch/member.rs)及现有 Sculta 分析、原边、捕捉和受控 STEP 写出。解析只返回当前节点与世界变换。顶层实例分离后重新确定共享来源，子件不进入写索引。沿用 `schemars` 的模式值生成 WASM 清单，避免同一份参数模式再序列化。见[原始对照与成本](../benchmarks/results/reuse/README.md#按路径检查楼层和子件)。
+
 [嵌套变换和空间选择](formo-api.md#量测和移动整栋)共用 [`geometry::placed` 与计数归并](../rust/formo_core/src/model/geometry.rs)，按层合成摆放。对照工作台 [`placement_points`](../core/group.py) 的逐点极值，逐个验证隐藏或锁定的子件。轴置换与镜像可用局部范围直接得出极值，无须构造合并网格。非轴向的摆放仍按原精度拒绝，未加入第二套几何库。
 
 ## 共同的验收边界

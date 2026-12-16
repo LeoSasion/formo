@@ -819,3 +819,9 @@ python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only mixed_file
 按 `1dbdbd48`（tree）、`c705cc44`（series）、`355b2030`（borrowed）分别编译原生 CLI、工作台扩展、示例 wall 和 levels 插件，均使用 release。设置对应的 `FORMO_CLI`、`FORMO_WALL_WASM`、`FORMO_LEVELS_WASM`、`PYTHONPATH`（扩展及仓库根）、`RAYON_NUM_THREADS=1`、`QT_QPA_PLATFORM=offscreen` 与 `FORMO_AUDIT_RUNS=9`。运行 `python -B benchmarks/reuse/create_assembly.py` 输出至 `assembly-create-1/<版本>.jsonl`，用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only assembly_create optimization` 复核。
 
 先从空白文档创建 0.5 × 0.5 × 3 米的共享柱。计时包含新建整栋、量测、读取楼层首屏和返回结果。两层每层三根，或 50 层每层 10 × 10 根，层高 3.5 米。主指标为工作台同进程的 5,000 根柱。按版本在同一机器顺序执行。每组预热一次，计时之外核对每层世界坐标、末层每件的局部及世界摆放、重做 ID、历史与提交事件。失败批次在建完整栋后尝试改变已共用的定义，核对冲突后仍能重做。只对每轮新分配的对象编号做一致替换，然后比较摘要。
+
+## 按路径检查楼层和子件
+
+分别用 `4f11c0b8`（path）、`44e68c48`（index）、`1ec20abe`（root）、`126a709c`（validated）构建 release CLI、工作台扩展、wall 和 inspector 插件。沿用[层级查询](#按层读取嵌套摆放)的工作台文件和环境变量，固定同一份 `FORMO_HIERARCHY_FILE`，`FORMO_AUDIT_RUNS=9`。运行 `python -B benchmarks/reuse/member_queries.py`，标准输出保存到 `member-path-1/<版本>.jsonl`。用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only member_paths optimization` 核对。
+
+主场景 `live.batch` 在工作台内对最后一层 32 根柱连续发出 64 步量测和拓扑检查，一批提交并读完回复。独立核对组 ID、世界坐标、面边点数、实体、面积、体积。边页逐端点对照原始坐标与矩阵的双精度运算，量测对照工作台的单精度世界范围。另测单柱、整层量测、100 根柱的汇总和 12 条边。错层场景先改楼名、读一根柱，再查错层子件，确认返回失败、无结果、无事件、楼名和版本不变。两种 MCP 加测同一输入的四种插件调用。打开文件、预热、心跳、结果验证与回滚后复查均在计时外。

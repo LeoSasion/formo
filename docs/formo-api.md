@@ -226,7 +226,7 @@ formo mcp --open wall.fm --allow-save --output copy.fm
 | `set_layer_state` | [图层保护](#保护图层和批量复核)。写入需资源写权限，提供 `name` 以及 `visible` 或 `locked`。可在同一批次用 `editable` 检查结果 |
 | `assign_layer` | 提供 `target` 和已有的 `layer` 名称，只给这一次摆放分层。共享原型、其他实例与面上的标记保持原样 |
 | `list_children` | [按父子路径分页](#读取嵌套组和世界坐标)，返回每个直接子件的属性、局部和世界坐标。支持只读。使用共同的分页与查询预算 |
-| `list`、`get`、`materials`、`layers` | 分页读顶层对象、材质或图层，或按 ID 读单个对象。分页参数 `offset`、`limit` 默认 0、50，每页 1 至 100 行，全批累计请求最多 1024 行 |
+| `list`、`get`、`materials`、`layers` | 分页读顶层对象、材质或图层，或按 ID 与[子件路径](#按路径检查楼层和子件)读单个对象。分页参数 `offset`、`limit` 默认 0、50，每页 1 至 100 行，全批累计请求最多 1024 行 |
 | `put_resources`、`list_resources`、`get_resource` | 以类型、稳定 ID 和可选版本[写入、筛选和读取插件资源](#插件资源库与资源包) |
 | `inspect_resource_bundle`、`import_resource_bundle`、`export_resource_bundle` | 检查和交换[带依赖的 `.iglib` 文件](#插件资源库与资源包)，配方接收与返回字节 |
 | `get_document_data`、`set_document_data` | [随文档保存插件数据](#随文档保存插件数据)，按 `plugin` 名读取或整项替换 `value`。与建模步骤共用预览、权限和历史 |
@@ -281,6 +281,23 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 - 原生读写保留父子顺序、空容器、共享网格和各自标记，工作台文件中的组 ID 可为 16 或 32 位小写十六进制。原生新建 ID 与 IFC 命名空间使用 32 位。支持[顶层和嵌套组件共用定义](#顶层和嵌套组件共用定义)，同一份网格只写一次。
 - 顶层容器可以改名、隐藏或锁定。子件的 ID 仅沿路径读取，不能直接当作顶层写目标。[量测与变换](#量测和移动整栋)会处理整组，复制和拉伸等叶级命令仍单独限制。参见[文件、回滚与历史验证](../tests/test_formo_model_hierarchy.py)和[五入口实测](../benchmarks/results/reuse/README.md#按层读取嵌套摆放)。
 
+### 按路径检查楼层和子件
+
+先用 `list_children` 逐层取得 ID，再以顶层对象的 `root_id` 和各级子件 ID 组成地址。以下请求量测二层第三根柱子。用[完整配方](../examples/model/query-members.json)可同时读取楼层、柱子摆放、拓扑、两条原始边和两层选中柱子的工程量。
+
+```json
+{"op":"measure","target":{"root_id":"0100000000000001","path":["0200000000000002","0302000000000003"]}}
+```
+
+```sh
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/query-members.json --open examples/model/assembly.fm
+```
+
+- 地址从已有顶层组开始，必须给出 1 至 32 个直接子级 ID。请保存完整路径并用 `base` 约束读到的版本。叶件 ID 不能脱离父级使用。同一批内重复查找按每层兄弟节点数计入 65,536 条扫描额度。换错楼层返回 `not_found`，同层有多个符合该 ID 的对象返回 `ambiguous`。
+- `get` 给出该摆放的世界位置、朝向和自身属性。子件始终只读，`editable` 为 `false`，不提供可编辑的顶层原型引用。需要局部坐标和组件标记可用 `list_children`。`measure` 可以量测单件或从这个节点向下的整组。两者都会使用本批前面步骤暂存的根变换。
+- `inspect`、`features`、`section`、`select_faces`、`list_edges`、`export_step` 和 `render` 接受可分析的叶件。双对象净距、`check_clearances`、`cast_rays`、`snap_points`、`render_selection` 和 `summarize_objects` 可在显式列表中混用顶层对象和子件。筛选条件仍只查顶层，分析额度、几何和来源校验仍然生效。
+- 写入子件、通过子件复制或修改定义会被拒绝。路径失效时撤回整批，保留版本、选择与历史。参见[原生测试](../rust/formo_core/tests/members.rs)、[工作台和插件测试](../tests/test_formo_model_members.py)、[五入口计时](../benchmarks/results/reuse/README.md#按路径检查楼层和子件)。
+
 ### 量测和移动整栋
 
 运行[整组变换示例](../examples/model/move-assembly.json)。配方对[双层工程](../examples/model/assembly.fm)先量测、再平移、绕 X 轴转 90°，最后沿 Y 方向镜像。第二层第三根柱的世界原点从 `[11,15,6.5]` 经 `[13,12,7.5]` 变到 `[13,9.5,12]` 米。末步用 `bounds` 选中变换后的甲座。请使用新的输出文件名。
@@ -309,7 +326,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 {"op":"summarize_objects","targets":{"filter":{"layer":"东区"},"expected":5000}}
 ```
 
-- `targets` 接受一组不同的 `{"id":"…"}`、`{"ref":"…"}`，也可使用 `filter` 加精确的 `expected`。按输入顺序或筛选后的文档顺序计入，读取本批此前的几何、拆分和摆放结果。重复项返回 `duplicate_target`，数量不符返回 `count_mismatch`。可用 `base` 固定版本。
+- `targets` 接受一组不同的 `{"id":"…"}`、`{"ref":"…"}` 或[叶件地址](#按路径检查楼层和子件)，也可使用 `filter` 加精确的 `expected`。按输入顺序或筛选后的文档顺序计入，读取本批此前的几何、拆分和摆放结果。重复项返回 `duplicate_target`，数量不符返回 `count_mismatch`。可用 `base` 固定版本。
 - `kind` 为 `summary`。`placements` 是件数，`sources` 是这些摆放引用的几何定义数。独立组各算一个，分离的定义单列，同一组件的不同方向仍算同一来源。`geometry` 按 `measure` 累加原始顶点、边、面并合并世界包围盒，单位为米。
 - `area_m2` 累加 `inspect` 的表面积，`solids` 统计其中具有体积的件数。全部满足单壳、封闭、绕向等检查时，`volume_m3` 给出逐件相加的体积，否则为 `null`。本项不检测自交。相互重叠的两件各计一次，接触面不扣减。圆柱沿用实际分段，孔洞沿用当前环。
 - 示例中三块楼板共 48 个顶点、72 条边和 30 个面，表面积 141 m²、体积 15 m³。加上基准线后件数为 4，实体仍为 3，边数为 73，总体积为 `null`。选中子组容器或不支持的摆放会中止整批，不会跳过对象给出部分结果。
@@ -323,10 +340,10 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/check-edges.json --open lines.fm
 ```
 
-- `target` 接受对象 ID 或批内别名。返回 `kind` 为 `edges` 的一页，附对象 `id`、边的 `total`、从零开始的 `offset` 和有序的 `items`。每页 1 到 100 条，默认 50 条。超出末尾得到空页，整批与其他列表共用 1,024 行请求额度。续读请传同一个 `base`，版本过期需重新定位。
+- `target` 接受对象 ID、批内别名或[叶件地址](#按路径检查楼层和子件)。返回 `kind` 为 `edges` 的一页，附对象 `id`、边的 `total`、从零开始的 `offset` 和有序的 `items`。每页 1 到 100 条，默认 50 条。超出末尾得到空页，整批与其他列表共用 1,024 行请求额度。续读请传同一个 `base`，版本过期需重新定位。
 - `index` 是当前网格里的边序号，`vertices` 是按起终点顺序排列的两个顶点序号。共享定义的不同摆放可以复用局部编号。拆合、拉伸或其他几何编辑可能改变编号，同一配方中也要以当前步骤为准。跨会话引用对象 ID。
-- `start` 和 `end` 为应用当前摆放后的世界坐标，单位米。局部存储值与摆放值按 f64 计算。刚性摆放不改变 `length_m`，它是原始线段的直线长度，曲线组内也只计当前弦长。`curved` 仅表示属于曲线组。`soft` 和 `hidden` 表示边自身的标记。`faces` 表示相邻面的数量，可以是 0、1、2 或更多。查询保留内孔边、用户分割边和孤边，不引入三角化对角线。
-- 支持顶层组、受支持摆放的实例、只读锁定对象和本批新几何。工作台每个叶网格最多 8,192 个顶点、32,768 条边，未建立计划的延迟网格还限制原始点、边、环索引各 32,768 项。暂不展开子组、图片、受管理的开洞或不支持的矩阵。见[跨入口回归](../tests/test_formo_model_edges.py)。
+- `start` 和 `end` 为应用当前摆放后的世界坐标，单位米。局部存储值与摆放值按 f64 计算。工作台显示端写入单精度坐标时可能再舍入一次。刚性摆放不改变 `length_m`，它是原始线段的直线长度，曲线组内也只计当前弦长。`curved` 仅表示属于曲线组。`soft` 和 `hidden` 表示边自身的标记。`faces` 表示相邻面的数量，可以是 0、1、2 或更多。查询保留内孔边、用户分割边和孤边，不引入三角化对角线。
+- 支持顶层组、受支持摆放的实例、只读锁定对象和本批新几何。工作台每个叶网格最多 8,192 个顶点、32,768 条边，未建立计划的延迟网格还限制原始点、边、环索引各 32,768 项。需要子件的边时指定叶件路径。不会自动展开容器，图片、受管理的开洞或不支持的矩阵仍会被拒绝。见[跨入口回归](../tests/test_formo_model_edges.py)。
 
 ### 捕捉原始边和顶点
 
