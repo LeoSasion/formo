@@ -318,14 +318,17 @@ impl Registry {
             "required": ["action", "arguments"],
             "properties": {
                 "action": {"enum":actions},
-                "base": {"type":"string"}, "arguments":args
+                "base": {"type":"string"}
             }
         });
+        schema["properties"]["arguments"] = args;
         if let Some(defs) = defs {
             schema["$defs"] = defs;
         }
-        json!({"name":name, "description":spec.description, "inputSchema":schema,
-                   "_meta":{"formo/permissions":spec.permissions,"formo/entries":spec.entries,"formo/abi":ABI_VERSION}})
+        let mut tool = json!({"name":name, "description":spec.description,
+                   "_meta":{"formo/permissions":spec.permissions,"formo/entries":spec.entries,"formo/abi":ABI_VERSION}});
+        tool["inputSchema"] = schema;
+        tool
     }
 }
 

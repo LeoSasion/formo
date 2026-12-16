@@ -194,7 +194,7 @@ fn run() -> Result<bool, &'static str> {
             Some(selector) => session
                 .describe(&selector)
                 .map_err(|_| "Unknown or unavailable operation or command.")?,
-            None => json!({"tools":session.tools()}),
+            None => session.directory(),
         };
         print_json(&schema)?;
         return Ok(true);

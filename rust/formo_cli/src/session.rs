@@ -166,7 +166,7 @@ impl Session {
                     "serverInfo":{"name":"formo","version":env!("CARGO_PKG_VERSION")}})
             }
             "ping" => json!({}),
-            "tools/list" => json!({"tools":self.tools()}),
+            "tools/list" => self.directory(),
             "tools/call" => {
                 let Some(name) = params["name"].as_str() else {
                     return Some(rpc_error(id, -32602, "Expected tool name."));

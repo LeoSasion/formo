@@ -38,7 +38,11 @@ impl Session {
             .ok_or_else(invalid)?;
         match key.as_str() {
             "op" => discovery::operation_schema(name)
-                .map(|schema| json!({"op":name,"version":formo_api::VERSION,"inputSchema":schema}))
+                .map(|schema| {
+                    let mut result = json!({"op":name,"version":formo_api::VERSION});
+                    result["inputSchema"] = schema;
+                    result
+                })
                 .ok_or_else(|| Failure::new("operation", "No such modeling operation.")),
             "command" => match name {
                 "formo_model" => Ok(self.model_tool(false)),
@@ -90,7 +94,7 @@ impl Session {
         tools
     }
 
-    pub fn tools(&self) -> Vec<Value> {
+    pub fn directory(&self) -> Value {
         let mut tools = vec![self.model_tool(self.compact)];
         if self.compact {
             tools.push(describe_tool());
@@ -100,6 +104,10 @@ impl Session {
             self.plugins
                 .tool_schemas(self.entry, self.access.write, self.compact),
         );
-        tools
+        // Move the schemas into their envelope instead of serializing each
+        // already-owned JSON tree through the generic serializer again.
+        let mut response = json!({});
+        response["tools"] = Value::Array(tools);
+        response
     }
 }
