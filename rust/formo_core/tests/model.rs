@@ -3559,3 +3559,59 @@ fn snap_point_failure_reverts_prior_edits_and_preserves_redo() {
     assert!(run(&mut doc, "redo", json!([])).ok);
     assert_eq!(doc.export_fm(), redo);
 }
+
+#[test]
+fn summaries_match_the_current_profile_instances_and_one_step_history() {
+    let mut doc = Document::default();
+    let plan: Value =
+        serde_json::from_str(include_str!("../../../examples/model/summarize.json")).unwrap();
+    let steps = plan["steps"].clone();
+    let empty = doc.export_fm();
+    let dry = run(&mut doc, "preview", steps.clone());
+    assert!(dry.ok, "{:?}", dry.error);
+    assert!(dry.events.is_empty());
+    assert_eq!(doc.export_fm(), empty);
+    let built = run(&mut doc, "apply", steps);
+    assert!(built.ok, "{:?}", built.error);
+    let ids = &built.events[0].changes.created;
+    assert_eq!(ids.len(), 4);
+    let rows = json!(built.results);
+    assert_eq!(rows[4], json!(dry.results)[4]);
+    assert_eq!(rows[4]["placements"], 3);
+    assert_eq!(rows[4]["sources"], 1);
+    assert_eq!(rows[4]["solids"], 3);
+    assert_eq!(
+        rows[4]["geometry"],
+        json!({"vertices":48,"edges":72,"faces":30,
+        "bounds":[[0.0,0.0,3.0],[6.0,4.0,9.25]]})
+    );
+    assert!((rows[4]["area_m2"].as_f64().unwrap() - 141.).abs() < 1e-10);
+    assert!((rows[4]["volume_m3"].as_f64().unwrap() - 15.).abs() < 1e-10);
+    assert_eq!(rows[6]["volume_m3"], Value::Null);
+    assert_eq!(rows[6]["sources"], 2);
+    assert_eq!(rows[6]["geometry"]["edges"], 73);
+
+    let saved = doc.export_fm();
+    let select = json!([{"op":"summarize_objects","targets":{
+        "filter":{"instances_of":{"id":ids[0]}},"expected":3}}]);
+    let check = run(&mut doc, "query", select.clone());
+    assert_eq!(json!(check.results)[0], rows[4]);
+    assert!(check.events.is_empty());
+    let abort = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"translate","target":{"id":ids[1]},"delta":[500,0,0]},
+            {"op":"summarize_objects","targets":[{"id":ids[0]},{"id":ids[0]}]}
+        ]),
+    );
+    let error = abort.error.unwrap();
+    assert_eq!(error.code, "duplicate_target");
+    assert_eq!((error.step, error.item), (Some(1), Some(1)));
+    assert_eq!(doc.export_fm(), saved);
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), empty);
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    assert_eq!(doc.export_fm(), saved);
+    assert_eq!(json!(run(&mut doc, "query", select).results)[0], rows[4]);
+}

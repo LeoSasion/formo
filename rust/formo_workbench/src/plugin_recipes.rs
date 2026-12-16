@@ -125,7 +125,8 @@ mod tests {
             panic!()
         };
         let tools = list["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 18);
+        assert_eq!(tools.len(), 19);
+        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.totals"));
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.snap"));
         assert!(
             tools
@@ -314,7 +315,8 @@ mod live_tests {
         let (revision, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
         let tools = commands["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 18);
+        assert_eq!(tools.len(), 19);
+        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.totals"));
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.snap"));
         assert!(
             tools
@@ -348,6 +350,20 @@ mod live_tests {
         assert_eq!(inspected["results"][0], created["results"][2]);
         assert_eq!(inspected["results"][1]["topology"]["watertight"], true);
         assert_eq!(inspected["revision"], current);
+        let totals = call(
+            json!({"plugin":"formo.inspect.totals","action":"query",
+                "arguments":{"targets":[{"id":id}]}}),
+            current,
+        );
+        assert_eq!(totals["revision"], current);
+        assert_eq!(totals["events"], json!([]));
+        let row = &totals["results"][0];
+        assert_eq!(row["placements"], 1);
+        assert_eq!(row["geometry"], created["results"][2]["geometry"]);
+        assert_eq!(
+            row["volume_m3"],
+            inspected["results"][1]["topology"]["volume_m3"]
+        );
         let rays = call(
             json!({"plugin":"formo.inspect.rays","action":"query",
             "arguments":{"targets":[{"id":id}],"rays":[

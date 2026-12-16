@@ -511,6 +511,9 @@ impl Host for Live<'_> {
                             targets: formo_api::PreviewTargets::Matching { .. },
                             ..
                         }
+                        | formo_api::Step::SummarizeObjects {
+                            targets: formo_api::EditTargets::Matching { .. },
+                        }
                         | formo_api::Step::EditObjects {
                             targets: formo_api::EditTargets::Matching { .. },
                             ..

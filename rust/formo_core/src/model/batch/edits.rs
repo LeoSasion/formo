@@ -255,9 +255,9 @@ impl<H: Host> Batch<'_, H> {
         self.map_selection(targets, duplicate, Self::locate_object)
     }
 
-    fn map_selection<const MIN: usize, T>(
+    pub(super) fn map_selection<const MAX: usize, const MIN: usize, T>(
         &mut self,
-        targets: SelectionTargets<{ formo_api::MAX_ANALYSES }, MIN>,
+        targets: SelectionTargets<MAX, MIN>,
         duplicate: &str,
         mut project: impl FnMut(&mut Self, Object) -> Result<T>,
     ) -> Result<Vec<T>> {

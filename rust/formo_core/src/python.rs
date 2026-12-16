@@ -1052,17 +1052,6 @@ fn qt_world_box(local: &[f32; 6], m: &[f32; 16]) -> Option<[f32; 6]> {
     Some(bounds)
 }
 
-fn include_position<T: Copy + PartialOrd>([lo, hi]: &mut [[T; 3]; 2], p: [T; 3]) {
-    for k in 0..3 {
-        if p[k] < lo[k] {
-            lo[k] = p[k];
-        }
-        if p[k] > hi[k] {
-            hi[k] = p[k];
-        }
-    }
-}
-
 type ModelTotals = ([i64; 4], Vec<i64>, Vec<f64>);
 
 /// Geometry and material quantities for the loose mesh and each instance

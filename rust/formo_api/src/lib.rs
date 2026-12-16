@@ -517,6 +517,12 @@ pub enum Step {
         a: Target,
         b: Target,
     },
+    /// Sum per-placement measures without welding or performing a union.
+    /// Up to 8192 placements per recipe. Each distinct definition and
+    /// orientation in a step uses one of the recipe's 64 analyses.
+    SummarizeObjects {
+        targets: EditTargets,
+    },
     /// All unordered pairs within an inclusive gap, in selection order.
     /// Supply the nonnegative threshold in request units. All objects must be solids.
     CheckClearances {
@@ -719,6 +725,7 @@ impl Step {
                 | Self::FindObjects { .. }
                 | Self::ChangesSince { .. }
                 | Self::Measure { .. }
+                | Self::SummarizeObjects { .. }
                 | Self::ListEdges { .. }
                 | Self::Materials { .. }
                 | Self::Layers { .. }
@@ -1063,6 +1070,18 @@ pub enum Outcome {
         total: usize,
         offset: usize,
         items: Vec<EdgeInfo>,
+    },
+    /// World bounds with additive counts and surface area. Each placement
+    /// is included even when its geometry is shared or overlaps another.
+    Summary {
+        placements: usize,
+        /// Distinct definitions plus independent objects.
+        sources: usize,
+        geometry: Measurement,
+        solids: usize,
+        area_m2: f64,
+        /// Available only when inspect reports a volume for every placement.
+        volume_m3: Option<f64>,
     },
     Inspection {
         id: String,

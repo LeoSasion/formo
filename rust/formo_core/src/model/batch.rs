@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod edits;
+mod summary;
 
 use super::geometry::{placed, point, Orientation, Point};
 use super::placements::Positions;
@@ -118,6 +119,7 @@ pub(super) struct Batch<'a, H> {
     snap_edges_left: usize,
     scan_budget: usize,
     edit_budget: usize,
+    summary_budget: usize,
     fork_budget: usize,
     segments_left: u32,
     exported: bool,
@@ -185,6 +187,7 @@ impl<'a, H: Host> Batch<'a, H> {
             snap_edges_left: formo_api::MAX_SNAP_EDGES,
             scan_budget: 65536,
             edit_budget: formo_api::MAX_OBJECT_EDITS,
+            summary_budget: formo_api::MAX_OBJECT_EDITS,
             fork_budget: 131_072,
             segments_left: 8192,
             exported: false,
@@ -1277,6 +1280,7 @@ impl<'a, H: Host> Batch<'a, H> {
                     items,
                 })
             }
+            Step::SummarizeObjects { targets } => self.summarize(targets),
             Step::Inspect { target } => Ok(self.locate(target)?.inspect()),
             Step::Features { target } => self.locate(target)?.features(),
             Step::Section { target, z } => self.locate(target)?.section(z * scale),

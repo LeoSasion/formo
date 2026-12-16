@@ -97,10 +97,7 @@ impl WireMesh {
     pub(super) fn bounds_of(points: &[Point]) -> [Point; 2] {
         let mut bounds = [points[0]; 2];
         for &point in &points[1..] {
-            for (i, x) in point.into_iter().enumerate() {
-                bounds[0][i] = bounds[0][i].min(x);
-                bounds[1][i] = bounds[1][i].max(x);
-            }
+            crate::include_position(&mut bounds, point);
         }
         bounds
     }

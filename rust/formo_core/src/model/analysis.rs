@@ -273,6 +273,11 @@ impl Located {
         )
     }
 
+    pub fn quantities(&self) -> (f64, Option<f64>) {
+        let t = self.data.topology();
+        (t.area_m2, t.volume_m3)
+    }
+
     pub fn inspect(self) -> Outcome {
         Outcome::Inspection {
             id: self.id,

@@ -20,5 +20,16 @@ pub const OPEN_SOURCE_NOTICES: &str = concat!(
     include_str!("../../../LICENSE")
 );
 
+fn include_position<T: Copy + PartialOrd>([lo, hi]: &mut [[T; 3]; 2], p: [T; 3]) {
+    for k in 0..3 {
+        if p[k] < lo[k] {
+            lo[k] = p[k];
+        }
+        if p[k] > hi[k] {
+            hi[k] = p[k];
+        }
+    }
+}
+
 #[cfg(feature = "python")]
 include!("python.rs");

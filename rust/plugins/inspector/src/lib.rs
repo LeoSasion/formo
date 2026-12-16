@@ -347,6 +347,33 @@ impl Command for Snap {
     }
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TotalsArgs {
+    /// One to 8192 placements or an exact filter in millimetres.
+    targets: formo_plugin_api::EditTargets,
+}
+
+pub struct Totals;
+
+impl Command for Totals {
+    type Arguments = TotalsArgs;
+    const NAME: &'static str = "totals";
+    const DESCRIPTION: &'static str =
+        "Sum object counts, bounds, area and volume in SI units. Up to 64 oriented definitions. Volume is null if any placement is not a solid.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = READ;
+
+    fn plan(args: TotalsArgs) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::SummarizeObjects {
+                targets: args.targets,
+            }],
+        })
+    }
+}
+
 formo_plugin_api::export_plugin!(
     "formo.inspect",
     Solids,
@@ -357,7 +384,8 @@ formo_plugin_api::export_plugin!(
     Edges,
     Bundle,
     Rays,
-    Snap
+    Snap,
+    Totals
 );
 
 #[cfg(test)]
