@@ -275,8 +275,10 @@ class ModelBatch(Command):
             pose = _matrix(*moved) if moved is not None else group.xform
             self.after[group] = (name, pose, paint(material) if repaint else group.material,
                                  layer, private.get(uid, group.mesh), component or group.component)
-        # Changes to the layer controls alone keep cached paint, rows and tags valid.
-        self.keeps_paint = not (self.added or self.created or self.before or self.recolors)
+        # Only pure placement commands can use the menu's partial mesh reply.
+        # A general recipe can move existing groups and create others together.
+        self.moved = self.after.keys() if view.menu and self.attribute == "xform" else ()
+        self.keeps_paint = bool(self.moved) or not (self.added or self.created or self.before or self.recolors)
 
     def _publish_layers(self, scene, *, undo=False):
         for layer, before, after in self.layer_changes:
@@ -750,6 +752,19 @@ def edit_selected_groups(doc, groups, *, layer=None, names=None, material=None, 
     return view.menu_edit(_native.require().model_edit_groups, rows,
                           layer.name if layer is not None else None, names,
                           material.name if material is not None else None)
+
+
+def move_selected_groups(doc, groups, delta, index):
+    """The workbench supplies metres already rounded by the transform tool."""
+    # A moved wall may have a separate cutting object. The general command
+    # owns the resulting host mesh and opening records in that history step.
+    if (index is None or len(index) != len(doc.scene.groups)
+            or any(g.xform is None or not g.uid.isprintable() for g in groups)
+            or openings._marked(doc.scene)):
+        return False
+    view = _LiveScene(doc, None, menu=True)
+    view._index = index
+    return view.menu_edit(_native.require().model_move_groups, [g.uid for g in groups], delta.toTuple())
 
 
 def edit_material_color(doc, name, rgb):

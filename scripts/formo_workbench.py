@@ -1111,11 +1111,17 @@ class Document(GroupEditMixin):
                 or getattr(command, "_history_mesh", None) is not self.scene.mesh
                 or workbench_annotations.cut_planes(self.scene)):
             return None
-        steps = command.commands if isinstance(command, CompoundCommand) else [command]
-        if not steps or not all(isinstance(step, (MoveGroupCommand, RotateGroupCommand,
-                                                  ScaleGroupCommand)) for step in steps):
-            return None
-        ids = {step.group.uid for step in steps}
+        if isinstance(command, workbench_model_api.ModelBatch):
+            if not command.moved:
+                return None
+            groups = command.moved
+        else:
+            steps = command.commands if isinstance(command, CompoundCommand) else [command]
+            if not steps or not all(isinstance(step, (MoveGroupCommand, RotateGroupCommand,
+                                                      ScaleGroupCommand)) for step in steps):
+                return None
+            groups = [step.group for step in steps]
+        ids = {group.uid for group in groups}
         # Image corners are world coordinates, outside the spliced mesh buffers.
         if (not ids.issubset(self.group_sizes) or not ids.isdisjoint(self.reference_image_groups)
                 or workbench_terrain._terrain_groups(self.scene)):
@@ -1124,7 +1130,7 @@ class Document(GroupEditMixin):
             # Both the previously emitted placement and its replacement must
             # be usable. Moving even the sole instance keeps its prototype.
             return ids if ids.issubset(self.instance_placements) and all(
-                self._instance_placement(step.group) is not None for step in steps) else None
+                self._instance_placement(group) is not None for group in groups) else None
         # With no surviving primitives or image assets, a splice costs more
         # than the ordinary complete mesh at both ends of the connection.
         if (self.loose_sizes == (0, 0) and not self.render_textures
@@ -2448,7 +2454,9 @@ class Document(GroupEditMixin):
                           or obj in faces or obj in edges)
 
     def _move(self, args):
-        targets, groups = self._targets(args)
+        index = ({g.uid: g for g in self.scene.groups}
+                 if self.scene.edit_group is None and not args.get("copy") else None)
+        targets, groups = self._targets(args, group_index=index)
         delta = QVector3D(*coordinates(args.get("delta"), 3, "Translation"))
         if delta.length() <= 1e-9:
             raise ValueError("The translation must be non-zero.")
@@ -2464,6 +2472,10 @@ class Document(GroupEditMixin):
             tool._sel_edges = [edge for edge in self.scene.mesh.edges
                                if edge in picked or any(face in picked for face in edge.faces)]
             self._execute(tool._make_copy_builder(self.scene)([delta]))
+            return
+        if (len(groups) == len(targets)
+                and workbench_model_api.move_selected_groups(self, groups, delta, index)):
+            self.scene.select(targets)
             return
         commands = [MoveGroupCommand(group, delta) for group in groups]
         if vertices := self._vertices(targets):

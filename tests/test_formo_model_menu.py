@@ -56,12 +56,13 @@ def test_desktop_group_attributes_and_shared_events_have_the_same_revision(reque
     assert all(g["prototype_id"] == a for g in groups)
 
 
-@pytest.mark.parametrize("op", ["object_rename", "object_batch_rename", "object_layer"])
+@pytest.mark.parametrize("op", ["object_rename", "object_batch_rename", "object_layer", "move"])
 def test_late_menu_failure_never_publishes_or_retries_an_edit(document, monkeypatch, op):
     doc = document
     made = apply(doc, create())
     a, b, c = doc.scene.groups
-    data = {"object_rename": {"id": a.uid, "name": "East"},
+    data = {"move": {"ids": [a.uid, c.uid], "delta": [0.5, 0, 1]},
+            "object_rename": {"id": a.uid, "name": "East"},
             "object_batch_rename": {"names": {a.uid: "East", b.uid: "West"}},
             "object_layer": {"ids": [c.uid, a.uid], "layer": "Plan"}}[op]
     doc.scene.selection.add(c)
@@ -174,7 +175,7 @@ def test_group_menu_does_not_change_hidden_names_or_existing_model_fields_by_acc
     assert second.children[0].name == "Nested" and second.children[0].layer == "Plan"
 
 
-@pytest.mark.parametrize("op", ["object_rename", "object_batch_rename", "object_layer"])
+@pytest.mark.parametrize("op", ["object_rename", "object_batch_rename", "object_layer", "move"])
 @pytest.mark.parametrize("lock", ["object", "layer", "owner"])
 def test_locked_group_in_a_menu_selection_rejects_every_write(document, op, lock):
     doc = document
@@ -189,13 +190,14 @@ def test_locked_group_in_a_menu_selection_rejects_every_write(document, op, lock
         c.owner = Group()
         c.owner.locked = True
     state = doc.history.state
-    original = [(g.name, g.layer) for g in (a, b, c)]
-    data = {"object_rename": {"id": c.uid, "name": "East"},
+    original = [(g.name, g.layer, g.xform.data()) for g in (a, b, c)]
+    data = {"move": {"ids": [a.uid, c.uid], "delta": [0.5, 0, 1]},
+            "object_rename": {"id": c.uid, "name": "East"},
             "object_batch_rename": {"names": {b.uid: "West", c.uid: "East"}},
             "object_layer": {"ids": [a.uid, b.uid, c.uid], "layer": "Plan"}}[op]
     with pytest.raises(ValueError, match="Choose"):
         doc.command({"op": op, **data})
-    assert [(g.name, g.layer) for g in (a, b, c)] == original
+    assert [(g.name, g.layer, g.xform.data()) for g in (a, b, c)] == original
     assert doc.history.state == state and made["revision"] == doc.revision
     assert not poll(doc, doc.revision)["results"][0]["items"]
 
@@ -232,3 +234,128 @@ def test_shared_resource_is_resolved_once_per_step_after_checking_source_access(
     doc.scene.layer("Plan").locked = True
     assert apply(doc, [paint])["error"]["code"] == "locked"
     assert len(calls) == 3
+
+
+@pytest.mark.parametrize("sync", [2, 3])
+def test_moving_placements_keeps_incremental_snapshots_and_matching_events(request_workbench, sync):
+    request = request_workbench
+    desktop = {"X-Formo-Client": "desktop"}
+    doc = request("/api/session?sync=1", {"kind": "new"}, **desktop)
+    route = "/api/session/" + doc["session"]
+    created = request(route + "/model", recipe("apply", create(), doc["revision"]), **desktop)
+    a, b, c = created["events"][0]["changes"]["created"]
+    state = request(route + f"?sync={sync}", **desktop)
+    origin = state["mesh"]["instance_placements"]
+    actions = [{"op": "move", "ids": [c, b, c], "delta": [1.25, -2, .5]},
+               {"op": "undo"}, {"op": "redo"}]
+    revisions = []
+    for cmd in actions:
+        ack = request(route + f"/command?sync={sync}&base=" + state["revision"], cmd, **desktop)
+        state = request(route + f"?sync={sync}", **desktop)
+        assert ack["placement_only"] and "group_splices" not in ack
+        assert ack["mesh"]["triangles"] == ack["mesh"]["edges"] == []
+        assert state["revision"] == ack["revision"]
+        revisions.append(state["revision"])
+        poses = state["mesh"]["instance_placements"]
+        assert ack["mesh"]["instance_placements"] == {b: poses[b], c: poses[c]}
+        assert poses[a] == origin[a]
+        for uid in (b, c):
+            expected = origin[uid][12:15]
+            if cmd["op"] != "undo":
+                expected = [p + d for p, d in zip(expected, actions[0]["delta"], strict=True)]
+            assert poses[uid][12:15] == expected
+    page, = request(route + "/model", query(created["revision"]), **desktop)["results"]
+    assert [event["action"] for event in page["items"]] == ["apply", "undo", "redo"]
+    assert [event["revision"] for event in page["items"]] == revisions
+    assert all(event["changes"]["updated"] == [c, b] for event in page["items"])
+
+
+def test_moved_placement_preserves_rotation_mirror_shared_mesh_and_exact_undo(document, tmp_path):
+    from scripts.formo_workbench import Document
+
+    doc = document
+    apply(doc, create())
+    a, b, c = doc.scene.groups
+    assert apply(doc, [{"op": "rotate_z", "target": {"id": b.uid}, "degrees": 270},
+                       {"op": "mirror", "target": {"id": c.uid}, "axis": "x"}])["ok"]
+    a.xform.translate(.125, -4, 3)
+    b.xform.translate(.25, 2, 3)
+    c.material = {"mat": "Stone", "back": {"layer": "A"}}
+    paint = c.material
+    original = [g.xform for g in (a, b, c)]
+    delta = QVector3D(.125, -2.5, 3.25)
+    transform = QMatrix4x4()
+    transform.translate(delta)
+    expected = [(transform * x).data() for x in original]
+    mesh = a.mesh
+    marker = doc.revision
+    selected = [c.uid, a.uid, b.uid]
+    menu(doc, op="move", ids=[*selected, a.uid], delta=list(delta.toTuple()))
+    assert isinstance(doc.history.undo_stack[-1], ModelBatch)
+    assert doc.scene.selection == {a, b, c}
+    assert [g.xform.data() for g in doc.scene.groups] == expected
+    assert all(g.mesh is mesh for g in (a, b, c)) and c.material is paint
+    assert poll(doc, marker)["results"][0]["items"][0]["changes"]["updated"] == selected
+    menu(doc, op="undo")
+    assert all(g.xform is x for g, x in zip(doc.scene.groups, original, strict=True))
+    menu(doc, op="redo")
+    assert [g.xform.data() for g in doc.scene.groups] == expected
+    assert c.material is paint
+    path = tmp_path / "moved.fm"
+    igz.save_scene(doc.scene, path)
+    reopened = Document(path)
+    try:
+        assert [g.xform.data() for g in reopened.scene.groups] == expected
+        assert [g.uid for g in reopened.scene.groups] == [a.uid, b.uid, c.uid]
+        assert len({g.mesh for g in reopened.scene.groups}) == 1
+    finally:
+        reopened.close()
+
+
+@pytest.mark.parametrize("kind", ["tilted", "scaled", "children", "copy"])
+def test_broader_move_semantics_stay_in_one_workbench_command(document, kind):
+    doc = document
+    apply(doc, create())
+    a, b, c = doc.scene.groups
+    if kind == "tilted":
+        c.xform.rotate(37., 1., 0., 0.)
+    elif kind == "scaled":
+        c.xform.scale(1., 2., 3.)
+    elif kind == "children":
+        c.adopt([Group()])
+    before = [g.xform.data() for g in (a, b, c)]
+    delta = QMatrix4x4()
+    delta.translate(1., 2., 3.)
+    moved = [(delta * g.xform).data() for g in (a, c)]
+    menu(doc, op="move", ids=[a.uid, c.uid], delta=[1., 2., 3.], copy=kind == "copy")
+    assert not isinstance(doc.history.undo_stack[-1], ModelBatch)
+    assert len(doc.history.undo_stack) == 2
+    if kind == "copy":
+        assert len(doc.scene.groups) == 5 and [g.xform.data() for g in (a, b, c)] == before
+    else:
+        assert [g.xform.data() for g in (a, c)] == moved and b.xform.data() == before[1]
+    menu(doc, op="undo")
+    assert [g.xform.data() for g in doc.scene.groups] == before
+
+
+def test_moving_a_wall_with_a_separate_cutting_window_heals_and_restores_its_hole(document):
+    from core import openings
+    from core.history import InsertGroupCommand
+    from tests.test_cut_opening_1272 import _holes, _state, _wall_group, _window
+
+    doc = document
+    wall = _wall_group(at=QVector3D())
+    window = _window()
+    for group in (wall, window):
+        doc._execute(InsertGroupCommand(group))
+    assert openings.made(window)["host"] == wall.uid and _holes(wall.mesh) == 2
+    initial = _state(wall.mesh)
+    menu(doc, op="move", id=wall.uid, delta=[0., 3., 0.])
+    assert not isinstance(doc.history.undo_stack[-1], ModelBatch)
+    assert _holes(wall.mesh) == 0 and openings.made(window)["host"] is None
+    assert openings.made(window)["uid"] == window.uid and openings.wants_opening(window)
+    menu(doc, op="undo")
+    assert _state(wall.mesh) == initial and openings.made(window)["host"] == wall.uid
+    menu(doc, op="redo")
+    assert _holes(wall.mesh) == 0 and openings.made(window)["host"] is None
+    assert openings.made(window)["uid"] == window.uid and openings.wants_opening(window)

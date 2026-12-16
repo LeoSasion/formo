@@ -721,13 +721,16 @@ impl Host for Live<'_> {
 
 /// Trusted menu actions already checked the desktop revision. Pass typed
 /// steps to the same planner, without encoding or echoing a JSON recipe.
-fn menu(mut live: Live<'_>, action: Action, steps: Vec<formo_api::Step>) -> PyResult<()> {
+fn dispatch_menu(mut live: Live<'_>, action: Action, steps: Vec<formo_api::Step>) -> Result<()> {
     let mut request = formo_api::Request::new(action);
     request.base = Some(live.ctx.revision());
     request.steps = steps;
-    super::dispatch(&mut live, Access::OWNER, request)
-        .map_err(|failure| pyo3::exceptions::PyValueError::new_err(failure.message))?;
-    Ok(())
+    super::dispatch(&mut live, Access::OWNER, request).map(|_| ())
+}
+
+fn menu(live: Live<'_>, action: Action, steps: Vec<formo_api::Step>) -> PyResult<()> {
+    dispatch_menu(live, action, steps)
+        .map_err(|failure| pyo3::exceptions::PyValueError::new_err(failure.message))
 }
 
 /// A menu color change is the same document-wide resource edit as a recipe.
@@ -830,6 +833,38 @@ pub(crate) fn model_edit_groups(
         vec![Step::EditObjects { targets, edit }],
     )?;
     Ok(true)
+}
+
+/// Keep general workbench transforms (tilted/scaled matrices, world-space
+/// vertices and managed groups) in their existing command. Only a planning
+/// refusal can return control to it. A commit error is always final.
+#[pyfunction]
+pub(crate) fn model_move_groups(
+    scene: Bound<'_, PyAny>,
+    ids: Vec<String>,
+    delta: [f64; 3],
+) -> PyResult<bool> {
+    use formo_api::{EditTargets, ObjectEdit, Step, Target, MAX_OBJECT_EDITS};
+    if ids.len() > MAX_OBJECT_EDITS || ids.iter().any(|id| !super::batch::valid_id(id)) {
+        return Ok(false);
+    }
+    let targets = EditTargets::Items(ids.into_iter().map(|id| Target::Id { id }).collect());
+    let steps = vec![Step::EditObjects {
+        targets,
+        edit: ObjectEdit::Translate { delta },
+    }];
+    match dispatch_menu(Live::new(scene)?, Action::Apply, steps) {
+        Ok(_) => Ok(true),
+        Err(failure)
+            if matches!(
+                failure.code.as_str(),
+                "placement" | "geometry" | "range" | "precision"
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(failure) => Err(pyo3::exceptions::PyValueError::new_err(failure.message)),
+    }
 }
 
 /// The workbench menu already resolved a single editable selection.
