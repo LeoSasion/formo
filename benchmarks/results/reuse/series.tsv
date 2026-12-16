@@ -611,6 +611,42 @@ graph1-graph2/graph2	graph2	cylinder248.first	1	9	4	5291400	104665088	104669184	
 graph1-graph2/graph2	graph2	cylinder768.sibling	1	9	7	606500	108064768	108068864	-
 graph1-graph2/graph2	graph2	cylinder768.first	1	9	4	651200	108105728	108113920	-
 graph1-graph2/graph2	graph2	cylinder768.sibling.eager	1	9	9	7932000	109142016	109146112	-
+group-menu-1/prior	prior	mixed.layer	1	9	8	9879000	118718464	118743040	-
+group-menu-1/prior	prior	mixed.one	1	9	6	1003700	117673984	118743040	-
+group-menu-1/prior	prior	mixed.many	1	9	7	1131200	117686272	118743040	-
+group-menu-1/prior	prior	array.layer	1	9	1	1629100	120643584	120647680	-
+group-menu-1/prior	prior	array.one	1	9	7	139100	120643584	120647680	-
+group-menu-1/prior	prior	array.many	1	9	2	5415300	120643584	120647680	-
+group-menu-1/prior	prior	small.layer	1	9	6	140300	112615424	120647680	-
+group-menu-1/prior	prior	small.one	1	9	6	98000	112615424	120647680	-
+group-menu-1/prior	prior	small.many	1	9	6	102800	112615424	120647680	-
+group-menu-1/resources	resources	mixed.layer	1	9	2	276900	116371456	117788672	-
+group-menu-1/resources	resources	mixed.one	1	9	8	167800	116391936	117788672	-
+group-menu-1/resources	resources	mixed.many	1	9	5	281400	116412416	117788672	-
+group-menu-1/resources	resources	array.layer	1	9	9	2325400	120786944	120799232	-
+group-menu-1/resources	resources	array.one	1	9	5	231400	120786944	120799232	-
+group-menu-1/resources	resources	array.many	1	9	7	1901500	120807424	120819712	-
+group-menu-1/resources	resources	small.layer	1	9	5	175200	113508352	120819712	-
+group-menu-1/resources	resources	small.one	1	9	8	153800	113508352	120819712	-
+group-menu-1/resources	resources	small.many	1	9	9	164700	113508352	120819712	-
+group-menu-1/rows	rows	mixed.layer	1	9	3	278800	115965952	117460992	-
+group-menu-1/rows	rows	mixed.one	1	9	3	155200	115986432	117460992	-
+group-menu-1/rows	rows	mixed.many	1	9	3	251200	116117504	117460992	-
+group-menu-1/rows	rows	array.layer	1	9	9	2233900	120832000	120840192	-
+group-menu-1/rows	rows	array.one	1	9	8	222200	120832000	120840192	-
+group-menu-1/rows	rows	array.many	1	9	3	1780400	121167872	121176064	-
+group-menu-1/rows	rows	small.layer	1	9	5	169200	114581504	121176064	-
+group-menu-1/rows	rows	small.one	1	9	2	147600	114589696	121176064	-
+group-menu-1/rows	rows	small.many	1	9	4	147900	114589696	121176064	-
+group-menu-1/shared	shared	mixed.layer	1	9	8	299600	117190656	117370880	-
+group-menu-1/shared	shared	mixed.one	1	9	4	156700	117202944	117370880	-
+group-menu-1/shared	shared	mixed.many	1	9	9	287000	117219328	117370880	-
+group-menu-1/shared	shared	array.layer	1	9	1	3515800	120795136	120799232	-
+group-menu-1/shared	shared	array.one	1	9	2	218000	120795136	120799232	-
+group-menu-1/shared	shared	array.many	1	9	9	2517900	120811520	120815616	-
+group-menu-1/shared	shared	small.layer	1	9	3	172000	116617216	120815616	-
+group-menu-1/shared	shared	small.one	1	9	3	139200	116617216	120815616	-
+group-menu-1/shared	shared	small.many	1	9	5	137700	116617216	120815616	-
 history-1/inverse		stdio.one	1	9	9	155100	99688448	99692544	-
 history-1/inverse		stdio.array	1	9	8	3156700	103542784	103546880	-
 history-1/inverse		stdio.resources	1	9	3	278600	103034880	103563264	-

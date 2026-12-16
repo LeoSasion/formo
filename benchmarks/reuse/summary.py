@@ -496,6 +496,7 @@ def menus(folder, dest):
     rows = []
     for path, size, versions in [
         ("layer-menu-1", 9, ("prior", "shared")),
+        ("group-menu-1", 9, ("prior", "shared", "resources", "rows")),
     ]:
         source = folder / path
         if not source.exists():
@@ -585,6 +586,10 @@ def optimization(folder, dest):
             "edits-slots": "accepted",
             "edits-transfer": "accepted",
             "edits-rows": "accepted_stop",
+            "menu-layer-resources": "accepted",
+            "menu-layer-rows": "accepted_stop",
+            "menu-many-resources": "accepted",
+            "menu-many-rows": "accepted_stop",
         }
         decision = decisions[b[primary]["version"]]
         assert a.keys() == b.keys() and primary in a
@@ -753,6 +758,16 @@ def optimization(folder, dest):
                      for name, row in read(path / f"{version}.jsonl").items()} for version in files]
         for old, new in zip(versions, versions[1:]):
             compare(old, new, case)
+    if (path := folder / "group-menu-1").exists():
+        for op in ("layer", "many"):
+            versions = [
+                {key: dict(row, version=f"menu-{op}-{label}")
+                 for key, row in read(path / f"{label}.jsonl").items() if key.endswith("." + op)}
+                for label in ("shared", "resources", "rows")
+            ]
+            for old, new in zip(versions, versions[1:]):
+                assert len(old) == 3 and all(row["journal"] for row in (*old.values(), *new.values()))
+                compare(old, new, f"array.{op}")
     assert rows, "Missing optimization data"
     tsv(dest / "optimization.tsv", "baseline candidate case primary before_ns after_ns "
         "observed_delta_pct baseline_peak_rss_B candidate_peak_rss_B decision accepted_primary_savings_pct", rows)

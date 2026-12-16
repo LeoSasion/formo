@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Group attributes in the workbench, including stable ID order and history."""
+import argparse
+
+from PySide6.QtGui import QMatrix4x4, QVector3D
+
+from core.group import Group
+from core.layers import Layer
+from samples import sample
+from scripts.formo_workbench import Document
+from scripts.workbench_model_api import execute
+
+
+def run(doc, scenario, operation, version, events):
+    scene = doc.scene
+    groups = scene.groups[:]
+    targets = list(reversed(groups[1:]))
+    ids = [g.uid for g in targets]
+    if operation == "one":
+        ids = ids[:1]
+        request = {"op": "object_rename", "id": ids[0], "name": "  楼面  "}
+    elif operation == "many":
+        request = {"op": "object_batch_rename",
+                   "names": {uid: f"  板 {i}  " for i, uid in enumerate(ids)}}
+    else:
+        request = {"op": "object_layer", "layer": "Plan", "ids": [*ids, ids[0]]}
+    original = {g.uid: (g.name, g.layer) for g in groups}
+    expected = original.copy()
+    for i, uid in enumerate(ids):
+        if operation == "layer":
+            expected[uid] = original[uid][0], "Plan"
+        else:
+            expected[uid] = ("楼面" if operation == "one" else f"板 {i}"), original[uid][1]
+    references = [(g, g.uid, g.mesh, g.xform, g.material, g.mesh.faces[0]) for g in groups]
+    loose = scene.mesh.edges[:]
+    initial = doc.history.state
+
+    def menu(command):
+        doc.command(command)
+        doc.api_generation += 1
+        return doc.revision
+
+    def check(applied):
+        assert doc.scene.groups == groups and scene.selection == {groups[0]}
+        assert scene.mesh.edges == loose and all(edge.layer is None for edge in loose)
+        assert all(g.uid == uid and g.mesh is mesh and g.xform is pose and g.material is material
+                   and mesh.faces == [face] for g, uid, mesh, pose, material, face in references)
+        assert {g.uid: (g.name, g.layer) for g in groups} == (expected if applied else original)
+        assert len(doc.history.undo_stack) == int(applied)
+        assert scene.active_layer == "Active"
+
+    def verify(first):
+        check(True)
+        second = menu({"op": "undo"})
+        check(False)
+        third = menu({"op": "redo"})
+        check(True)
+        last = menu({"op": "undo"})
+        check(False)
+        assert doc.history.state == initial
+        if events:
+            result = execute(doc, {"version": 1, "action": "query",
+                                   "steps": [{"op": "changes_since", "since": start}]}, allow_edit=False)
+            assert result["ok"], result.get("error")
+            page, = result["results"]
+            items = page["items"]
+            assert page["next"] == last and not page["more"]
+            assert [e["revision"] for e in items] == [first, second, third, last]
+            assert [e["action"] for e in items] == ["apply", "undo", "redo", "undo"]
+            assert all(e["changes"]["updated"] == ids for e in items)
+            assert not any(e["changes"]["created"] or e["changes"]["removed"] for e in items)
+        return {"groups": len(groups), "targets": len(ids), "edges": len(loose),
+                "active": scene.active_layer, "undo": True, "redo": True}
+
+    start = None
+
+    def prepare():
+        nonlocal start
+        start = doc.revision
+        return request
+
+    result = sample(f"{scenario}.{operation}", menu, verify, setup=prepare, version=version, journal=events)
+    assert "targets" in result
+
+
+def bench(args, scenario, edges, count):
+    doc = Document()
+    try:
+        scene = doc.scene
+        scene.layers.extend([Layer("Active"), Layer("Plan")])
+        scene.active_layer = "Active"
+        for i in range(edges):
+            scene.mesh.add_edge(QVector3D(0, i + 5, 0), QVector3D(1, i + 5, 0))
+        source = Group(name="Base")
+        source.mesh.add_face([QVector3D(x, y, 0) for x, y in [(0, 0), (4, 0), (4, 2), (0, 2)]])
+        source.xform = QMatrix4x4()
+        source.component = True
+        scene.groups.append(source)
+        for i in range(count):
+            group = Group(mesh=source.mesh, name=f"Frame {i}")
+            group.xform = QMatrix4x4()
+            group.xform.translate(i * 5, 0, 0)
+            group.component = True
+            group.layer = "Active" if i % 2 else None
+            scene.groups.append(group)
+        doc.snapshot("check")
+        scene.select([source])
+        for op in ("layer", "one", "many"):
+            run(doc, scenario, op, args.version, args.events)
+    finally:
+        doc.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("version")
+    parser.add_argument("--events", action="store_true")
+    options = parser.parse_args()
+    for spec in [("mixed", 5000, 32), ("array", 0, 1000), ("small", 0, 2)]:
+        bench(options, *spec)

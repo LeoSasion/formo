@@ -429,3 +429,20 @@ python -B benchmarks/reuse/summary.py $out --only index menus
 ```
 
 计时外核对历史、激活状态、图层序列、全部面与边的引用和标记。接入版额外核对一次提交、一次撤销、一次重做、再次撤销产生的四条有序事件。旧菜单在此位置产生事件缺口，单列其成本，不将差值当成等功能优化。
+
+## 工作台对象菜单
+
+[脚本](group_menu.py)调用工作台实际的单次改层、单件改名、批量改名命令。三种规模分别有 32 个目标和 5,000 条额外的散边、1,000 个目标、2 个目标。所有目标共享同一个底座的几何，底座本身不参加编辑。请求按相反顺序给出 ID，改层时额外重复最后一件，改名时需要清除首尾空白。每次检查目标、未选中对象、位置矩阵、材质、网格、散边、选择、当前层与历史，带事件版还检查四次操作各自的 ID 顺序和版本。计时边界同图层菜单。
+
+```powershell
+New-Item -ItemType Directory -Force -Path "$out/group-menu-1" | Out-Null
+$env:FORMO_AUDIT_RUNS = '9'
+# 对照 db6e91b9
+python -B benchmarks/reuse/group_menu.py prior > "$out/group-menu-1/prior.jsonl"
+# 在 2233245a、e213d7ea、689f218a 上依次选择 shared、resources、rows
+$label = 'shared'
+python -B benchmarks/reuse/group_menu.py $label --events > "$out/group-menu-1/$label.jsonl"
+python -B benchmarks/reuse/summary.py $out --only index menus optimization
+```
+
+首版接入后 1,000 件改层比旧菜单慢。主指标为 `array.layer` 和 `array.many`，分开判定。只比较同样能续读四次事件的版本。单件改名仅作观察，不再单独调速。

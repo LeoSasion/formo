@@ -642,3 +642,15 @@ edits-transfer	edits-rows	stdio.explicit	0	458800	400300	12.751	102965248	102088
 edits-transfer	edits-rows	stdio.floor	0	957400	978200	-2.173	102973440	102096896	accepted_stop	-
 edits-transfer	edits-rows	stdio.mixed	0	1933700	1712200	11.455	103665664	102850560	accepted_stop	-
 edits-transfer	edits-rows	stdio.single	0	889400	940500	-5.745	102961152	102080512	accepted_stop	-
+menu-layer-shared	menu-layer-resources	array.layer	1	3515800	2325400	33.859	120799232	120799232	accepted	33.859
+menu-layer-shared	menu-layer-resources	mixed.layer	0	299600	276900	7.577	117370880	117788672	accepted	-
+menu-layer-shared	menu-layer-resources	small.layer	0	172000	175200	-1.860	120815616	120819712	accepted	-
+menu-layer-resources	menu-layer-rows	array.layer	1	2325400	2233900	3.935	120799232	120840192	accepted_stop	3.935
+menu-layer-resources	menu-layer-rows	mixed.layer	0	276900	278800	-0.686	117788672	117460992	accepted_stop	-
+menu-layer-resources	menu-layer-rows	small.layer	0	175200	169200	3.425	120819712	121176064	accepted_stop	-
+menu-many-shared	menu-many-resources	array.many	1	2517900	1901500	24.481	120815616	120819712	accepted	24.481
+menu-many-shared	menu-many-resources	mixed.many	0	287000	281400	1.951	117370880	117788672	accepted	-
+menu-many-shared	menu-many-resources	small.many	0	137700	164700	-19.608	120815616	120819712	accepted	-
+menu-many-resources	menu-many-rows	array.many	1	1901500	1780400	6.369	120819712	121176064	accepted_stop	6.369
+menu-many-resources	menu-many-rows	mixed.many	0	281400	251200	10.732	117788672	117460992	accepted_stop	-
+menu-many-resources	menu-many-rows	small.many	0	164700	147900	10.200	120819712	121176064	accepted_stop	-
