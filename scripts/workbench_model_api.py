@@ -705,6 +705,19 @@ def replay(doc, redo):
     _native.require().model_replay(_LiveScene(doc, None, menu=True), redo)
 
 
+def check_root_groups(doc, groups):
+    """Resolve a layer once for this selection. Check every individual lock."""
+    by_layer = {}
+    view = _LiveScene(doc, None, menu=True)
+    for group in groups:
+        tag = group.layer
+        if tag not in by_layer:
+            visible, locked = view.scene._layer_state(group)
+            by_layer[tag] = visible and not locked
+        if not by_layer[tag] or not view._editable(group):
+            raise ValueError("Choose an editable object.")
+
+
 def edit_selected_groups(doc, groups, *, layer=None, names=None, material=None, index=None):
     """Publish the groups authorized by _targets, _entity or _rename_selection only."""
     scene = doc.scene

@@ -185,12 +185,13 @@ def _material(doc, args):
 
 
 def apply_material(doc, args):
-    material = _material(doc, args)
-    targets, groups = doc._targets(args)
     from scripts import workbench_model_api
 
+    material = _material(doc, args)
+    index = {g.uid: g for g in doc.scene.groups} if doc.scene.edit_group is None else None
+    targets, groups = doc._targets(args, group_index=index)
     if len(groups) != len(targets) or not workbench_model_api.edit_selected_groups(
-            doc, groups, material=material):
+            doc, groups, material=material, index=index):
         doc._execute(CompoundCommand(_paint_commands(targets, groups, material)))
     doc.scene.select(targets)
 

@@ -369,3 +369,25 @@ def test_paint_mixed_loose_and_whole_group_remains_an_atomic_local_edit(document
     assert scene.selection == {a, face}
     menu(doc, op="undo")
     assert a.material is old and "mat" not in face.attrs
+
+
+@pytest.mark.parametrize("block", ["layer", "off", "self", "parent", "hidden"])
+def test_group_paint_checks_same_layer_but_each_owner_and_visibility(document, block):
+    doc = document
+    assert apply(doc, stamp())["ok"]
+    a, b = doc.scene.groups
+    layer = doc.scene.layers[0]
+    layer.locked = block == "layer"
+    layer.visible = block != "off"
+    b.locked, b.hidden = block == "self", block == "hidden"
+    if block == "parent":
+        b.owner = Group()
+        b.owner.locked = True
+    doc.scene.show_hidden_objects = True
+    assert not doc.scene.entity_display_state(b)[1]
+    before = doc.revision
+    original = a.material, b.material
+    with pytest.raises(ValueError, match="editable"):
+        doc.command({"op": "apply_material", "ids": [a.uid, b.uid], "material": "水泥"})
+    assert a.material is original[0] and b.material is original[1]
+    assert doc.revision == before and len(doc.history.undo_stack) == 1

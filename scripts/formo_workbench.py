@@ -2037,15 +2037,28 @@ class Document(GroupEditMixin):
             raise ValueError("Choose an editable object.")
         return entity
 
-    def _targets(self, args, *, allow_hidden=False, allow_locked=False):
+    def _targets(self, args, *, allow_hidden=False, allow_locked=False, group_index=None):
         ids = args.get("ids", [args.get("id")])
         if not isinstance(ids, list) or not ids or any(not isinstance(key, str) for key in ids):
             raise ValueError("Choose one or more editable objects.")
         requested = dict.fromkeys(ids)
-        for group in self.context_groups:
-            if group.uid in requested:
-                requested[group.uid] = group
         scene = self.scene
+        if group_index is None:
+            for group in self.context_groups:
+                if group.uid in requested:
+                    requested[group.uid] = group
+        else:
+            for uid in requested:
+                requested[uid] = group_index.get(uid)
+            # A mesh key may also be a group ID. Keep normal resolution
+            # order for those, nested contexts and exceptional permissions.
+            if (scene.edit_group is None and not allow_hidden and not allow_locked
+                    and len(group_index) == len(scene.groups)
+                    and all(g is not None and not uid.startswith(("face-", "edge-"))
+                            for uid, g in requested.items())):
+                groups = list(requested.values())
+                workbench_model_api.check_root_groups(self, groups)
+                return groups, groups
         if len(requested) >= 256 and allow_hidden is False and allow_locked is False:
             batch = _editable_mesh_targets(self, scene, requested)
             if batch is not None:
