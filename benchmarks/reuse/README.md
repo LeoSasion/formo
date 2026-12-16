@@ -825,3 +825,9 @@ python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only mixed_file
 分别用 `4f11c0b8`（path）、`44e68c48`（index）、`1ec20abe`（root）、`126a709c`（validated）构建 release CLI、工作台扩展、wall 和 inspector 插件。沿用[层级查询](#按层读取嵌套摆放)的工作台文件和环境变量，固定同一份 `FORMO_HIERARCHY_FILE`，`FORMO_AUDIT_RUNS=9`。运行 `python -B benchmarks/reuse/member_queries.py`，标准输出保存到 `member-path-1/<版本>.jsonl`。用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only member_paths optimization` 核对。
 
 主场景 `live.batch` 在工作台内对最后一层 32 根柱连续发出 64 步量测和拓扑检查，一批提交并读完回复。独立核对组 ID、世界坐标、面边点数、实体、面积、体积。边页逐端点对照原始坐标与矩阵的双精度运算，量测对照工作台的单精度世界范围。另测单柱、整层量测、100 根柱的汇总和 12 条边。错层场景先改楼名、读一根柱，再查错层子件，确认返回失败、无结果、无事件、楼名和版本不变。两种 MCP 加测同一输入的四种插件调用。打开文件、预热、心跳、结果验证与回滚后复查均在计时外。
+
+## 汇总整栋或单层
+
+用 `da781e41`（tree）、`2f70a63c`（source）、`157d9bfb`（tuple）分别构建对应的 release CLI、工作台扩展、wall 与 inspector 插件和工作台代码。沿用[子件查询](#按路径检查楼层和子件)的环境变量、输入文件和地址，`FORMO_AUDIT_RUNS=9`。运行 `python -B benchmarks/reuse/assembly_totals.py`，标准输出存为 `assembly-totals-1/<版本>.jsonl`，再用 `python -B benchmarks/reuse/summary.py benchmarks/results/reuse --only assembly_totals optimization` 复核。
+
+主指标 `live.tower` 为同进程工作台调用一次 `summarize_assembly` 汇总 50 层、5,000 根柱的完整时间。对照组 `floor` 直接统计最后一层，`explicit` 逐件传入同层 100 个地址，两者结果必须完全一致。每个入口另测先改名、再连续汇总整栋两次在第三步超出件数上限的整批失败。MCP 还要核验只读 WASM 调用。每组预热一次，九次测量均从发出请求到取得完整回复。打开文件、心跳、独立的逐顶点坐标计算、件数、表面积与体积校验以及错误后复查在计时外。
