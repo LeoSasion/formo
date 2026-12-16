@@ -815,10 +815,17 @@ class _LiveScene:
             return None
         if not self._shareable(group):
             return group.uid, None
-        owner = self._member_meshes.setdefault(group.mesh, group)
+        # All eligible occurrences of this mesh and extension see the same
+        # original top-level definition in this plan. Staged forks are
+        # handled separately by the kernel for every occurrence.
+        source = self._member_meshes.get(group.mesh)
+        if source is None:
+            source = (group, self._prototype_id(group, nested=True))
+            self._member_meshes[group.mesh] = source
+        owner, visible = source
         if owner.ext != group.ext:
             return None
-        return owner.uid, self._prototype_id(group, nested=True)
+        return owner.uid, visible
 
     def _query_group(self, uid):
         return self.index.get(uid) or self._member_groups[uid]
