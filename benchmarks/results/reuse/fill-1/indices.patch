@@ -1,0 +1,210 @@
+diff --git a/rust/formo_core/src/model/profile.rs b/rust/formo_core/src/model/profile.rs
+index 8a00f528..fccc9796 100644
+--- a/rust/formo_core/src/model/profile.rs
++++ b/rust/formo_core/src/model/profile.rs
+@@ -52,7 +52,12 @@ fn self_contact(ring: &[XY], before: usize) -> bool {
+     false
+ }
+
+-fn normalize(ring: &mut Vec<XY>, outer: bool, scale: f64) -> Result<f64> {
++fn normalize(
++    ring: &mut Vec<XY>,
++    outer: bool,
++    scale: f64,
++    source_ids: Option<&mut [i64]>,
++) -> Result<f64> {
+     if ring.len() > 1 && ring.last() == ring.first() {
+         ring.pop();
+     }
+@@ -63,9 +68,11 @@ fn normalize(ring: &mut Vec<XY>, outer: bool, scale: f64) -> Result<f64> {
+             "Every ring needs at least three distinct vertices.",
+         );
+     }
+-    for [x, y] in ring.iter_mut() {
+-        *x = coordinate(*x * scale)?;
+-        *y = coordinate(*y * scale)?;
++    if source_ids.is_none() {
++        for [x, y] in ring.iter_mut() {
++            *x = coordinate(*x * scale)?;
++            *y = coordinate(*y * scale)?;
++        }
+     }
+     let mut area = 0.;
+     let mut fold = n;
+@@ -97,14 +104,27 @@ fn normalize(ring: &mut Vec<XY>, outer: bool, scale: f64) -> Result<f64> {
+     }
+     if (area > 0.) != outer {
+         ring[1..].reverse();
++        if let Some(ids) = source_ids {
++            ids[1..].reverse();
++        }
+     }
+     Ok(if outer { area.abs() } else { -area.abs() })
+ }
+
+-pub(super) fn build(
++pub(super) fn build(vertices: Vec<XY>, holes: Vec<Vec<XY>>, scale: f64) -> Result<WireMesh> {
++    assemble(vertices, holes, scale, None)
++}
++
++struct Source<'a> {
++    wire: &'a WireMesh,
++    rings: Vec<Vec<i64>>,
++}
++
++fn assemble(
+     mut vertices: Vec<XY>,
+     mut holes: Vec<Vec<XY>>,
+     scale: f64,
++    mut source: Option<Source<'_>>,
+ ) -> Result<WireMesh> {
+     let count = vertices.len() + holes.iter().map(Vec::len).sum::<usize>();
+     if holes.len() > MAX_HOLES || count > MAX_CORNERS {
+@@ -113,14 +133,18 @@ pub(super) fn build(
+             "Use at most 512 input corners and 32 holes in a polygon.",
+         );
+     }
+-    let mut area = normalize(&mut vertices, true, scale)?;
++    let mut prepare = |ring: &mut Vec<XY>, i: usize| {
++        let ids = source.as_mut().map(|s| s.rings[i].as_mut_slice());
++        normalize(ring, i == 0, scale, ids)
++    };
++    let mut area = prepare(&mut vertices, 0)?;
+     // Edges have already been checked for contact, so the ring test
+     // cannot hit a boundary. A single point determines containment.
+     let inside = |ring: &[XY], p| planar::inside::<formo_api::Failure>(ring, p, |_, _| Ok(false));
+     for i in 0..holes.len() {
+         let (earlier, tail) = holes.split_at_mut(i);
+         let h = &mut tail[0];
+-        area += normalize(h, false, scale)?;
++        area += prepare(h, i + 1)?;
+         if planar::outlines_meet(&vertices, h, EPS) || !inside(&vertices, h[0])? {
+             return fail("polygon", "Each hole must lie strictly inside the outline.");
+         }
+@@ -138,27 +162,38 @@ pub(super) fn build(
+     for ring in std::iter::once(&vertices).chain(&holes) {
+         let start = points.len();
+         for &[x, y] in ring {
+-            let i = points.len();
+             points.push([x, y, 0.]);
+-            edges.push([
+-                i,
+-                if i + 1 == start + ring.len() {
+-                    start
+-                } else {
+-                    i + 1
+-                },
+-            ]);
+         }
+         rings.push((start..points.len()).collect::<Vec<_>>());
+     }
+
+-    let bounds = WireMesh::bounds_of(&points);
+-    if welds(&points, bounds) {
+-        return fail(
+-            "size",
+-            "Separate polygon vertices beyond the weld tolerance.",
+-        );
+-    }
++    let bounds = if let Some(Source { wire, rings: ids }) = source {
++        // All points came from one validated wire and all cycles were
++        // consumed. Winding changes have kept the source IDs in lockstep.
++        let mut remap = vec![0; wire.points.len()];
++        for (new, old) in ids.into_iter().flatten().enumerate() {
++            debug_assert_eq!(points[new], wire.points[old as usize]);
++            remap[old as usize] = new;
++        }
++        edges.extend(wire.edges.iter().map(|pair| pair.map(|i| remap[i])));
++        wire.bounds
++    } else {
++        for ring in &rings {
++            edges.extend(
++                ring.iter()
++                    .zip(ring.iter().cycle().skip(1))
++                    .map(|(&a, &b)| [a, b]),
++            );
++        }
++        let bounds = WireMesh::bounds_of(&points);
++        if welds(&points, bounds) {
++            return fail(
++                "size",
++                "Separate polygon vertices beyond the weld tolerance.",
++            );
++        }
++        bounds
++    };
+
+     let mut pieces = Vec::new();
+     if !holes.is_empty() {
+@@ -283,7 +318,7 @@ pub(super) fn recover_xy(points: &[[f64; 3]], rings: &[&[u32]]) -> Option<Vec<[u
+
+ /// Fill a set of disjoint cycles without rebuilding the user's edges.
+ /// trace_plan preserves each seed; build validates intersections, containment,
+-/// winding, holes and the triangulation. Match by exact stored coordinates.
++/// winding, holes and the triangulation. Carry original IDs through winding.
+ pub(super) fn fill(source: &WireMesh) -> Result<WireMesh> {
+     if !source.faces.is_empty() || source.points.iter().any(|p| p[2] != 0.) {
+         return fail(
+@@ -299,11 +334,12 @@ pub(super) fn fill(source: &WireMesh) -> Result<WireMesh> {
+         .iter()
+         .map(|pair| pair.map(|i| i as i64))
+         .collect();
+-    let mut rings: Vec<Vec<XY>> = crate::contours::trace_plan(&edges)
+-        .into_iter()
++    let mut indices = crate::contours::trace_plan(&edges);
++    let mut rings: Vec<Vec<XY>> = indices
++        .iter()
+         .map(|ring| {
+-            ring.into_iter()
+-                .map(|i| {
++            ring.iter()
++                .map(|&i| {
+                     let [x, y, _] = source.points[i as usize];
+                     [x, y]
+                 })
+@@ -317,7 +353,7 @@ pub(super) fn fill(source: &WireMesh) -> Result<WireMesh> {
+         );
+     }
+     // A valid outer ring encloses every hole, even if it was drawn last.
+-    let area = |r: &Vec<XY>| {
++    let area = |r: &[XY]| {
+         r.windows(2)
+             .map(|p| twice_area(r[0], p[0], p[1]))
+             .sum::<f64>()
+@@ -331,26 +367,14 @@ pub(super) fn fill(source: &WireMesh) -> Result<WireMesh> {
+         .unwrap()
+         .0;
+     let shell = rings.remove(outer);
+-    let mut mesh = build(shell, rings, 1.)?;
+-    use super::linework::key;
+-    let ids: std::collections::HashMap<_, _> = mesh
+-        .points
+-        .iter()
+-        .enumerate()
+-        .map(|(i, &p)| (key(p), i))
+-        .collect();
+-    let remap: Vec<_> = source
+-        .points
+-        .iter()
+-        .map(|&p| ids.get(&key(p)).copied())
+-        .collect::<Option<_>>()
+-        .ok_or_else(|| formo_api::Failure::new("geometry", "Missing original boundary vertex."))?;
+-    mesh.edges = Cow::Owned(
+-        source
+-            .edges
+-            .iter()
+-            .map(|pair| pair.map(|i| remap[i]))
+-            .collect(),
+-    );
+-    Ok(mesh)
++    indices[..=outer].rotate_right(1);
++    assemble(
++        shell,
++        rings,
++        1.,
++        Some(Source {
++            wire: source,
++            rings: indices,
++        }),
++    )
+ }

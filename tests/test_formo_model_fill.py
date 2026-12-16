@@ -192,3 +192,57 @@ def test_fill_rejects_ambiguous_or_decorated_graphs_without_changes(document, ba
     assert not rejected["ok"] and rejected["error"]["code"] == code, rejected
     assert state == (doc.revision, doc.history.state, group.mesh)
     assert doc.scene.layers == initial_layers and not group.mesh.faces
+
+
+@pytest.mark.parametrize("width,height", [(1, 1), (4, 3), (8, 4)])
+def test_fill_scrambled_cycles_and_reverse_directions_keep_every_connection(document, width, height):
+    # For each topology, reverse selected edges and permute hole and shell seeds.
+    # The face can change winding. Every original edge has a directed identity.
+    shape = _openings(width, height)[0]
+    t = {"ref": "seed"}
+    inspect = {"op": "inspect", "target": t}
+    volume = ((2 * width + 2) * (2 * height + 2) - width * height) / 4
+    before = document.revision
+    for seed in range(32):
+        frame = dict(shuffled(shape, seed), **{"as": "seed"})
+        check = [read(t, 0), read(t, 100)]
+        steps = [frame, *check, fill(t), *check, inspect, *raise_group(t)[1:]]
+        made = apply(document, steps, action="preview", access=False)
+        assert made["ok"], (seed, made.get("error"))
+        data = made["results"]
+        for original, changed in zip(data[1:3], data[4:6], strict=True):
+            assert [dict(row, faces=1) for row in original["items"]] == changed["items"]
+        assert data[6]["topology"]["boundary_edges"] == len(frame["edges"])
+        assert data[6]["topology"]["area_m2"] == pytest.approx(volume * 4)
+        assert data[-1]["topology"]["volume_m3"] == pytest.approx(volume)
+    assert document.revision == before and not document.scene.groups
+
+
+def test_fill_rollback_after_publishing_to_workbench_restores_all_mesh_references(document, monkeypatch):
+    doc = document
+    first = apply(doc, [dict(FRAME, **{"as": "a"}), dict(FRAME, **{"as": "b"})])
+    ids = first["events"][0]["changes"]["created"]
+    groups = list(doc.scene.groups)
+    doc.scene.select([groups[1]])
+    meshes = [g.mesh for g in groups]
+    state = (doc.revision, doc.history.state, doc.scene.version)
+    commands = [step for uid in ids for step in raise_group({"id": uid})]
+    assert apply(doc, commands, action="preview")["ok"]
+    published = []
+    rebind = doc.history._rebind_dimensions
+
+    def interrupted():
+        rebind()
+        published.append([g.mesh for g in groups])
+        raise RuntimeError("injected during publication")
+
+    with monkeypatch.context() as m:
+        m.setattr(doc.history, "_rebind_dimensions", interrupted)
+        failed = apply(doc, commands)
+    assert failed["error"]["code"] == "commit"
+    assert all(a is not b for a, b in zip(published[0], meshes, strict=True))
+    assert (doc.revision, doc.history.state, doc.scene.version) == state
+    assert doc.scene.groups == groups and doc.scene.selection == {groups[1]}
+    assert [g.mesh for g in groups] == meshes
+    assert not failed["results"] and not failed["events"]
+    assert apply(doc, commands)["events"][0]["changes"]["updated"] == ids

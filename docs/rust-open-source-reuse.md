@@ -36,6 +36,8 @@
 
 [按页读取有向边](formo-api.md#按页读取边)已接入。原生与工作台复用[首次出现顺序编号](../rust/formo_core/src/index_order.rs)，从原网格和受检的延迟数组读取端点与邻接。三角投影会加入孔面辅助边且缺少孤边，不能满足这项查询。仅在[统一内核](../rust/formo_core/src/model/edges.rs)计算摆放和弦长。见[复测结果](../benchmarks/results/reuse/README.md#按页读取有向边)。
 
+[线框成面](formo-api.md#线框成面)已复用本仓 [trace_plan](../rust/formo_core/src/contours.rs) 和[带孔轮廓内核](../rust/formo_core/src/model/profile.rs)。前者按拓扑追踪各环，后者复核包含、相交、孔和剖分。复用原组与原边，避免引入另一个拓扑模型。[直接传递索引的候选](../benchmarks/results/reuse/README.md#既有线框成面和拉伸)未降低完整事务耗时，保留首版。
+
 ## 共同的验收边界
 
 - 自由几何允许孤边、开口、非流形及用户分割线。封闭实体另查方向、孔洞、体积、薄体、大坐标和共面。BIM 构件另查宿主、楼层、分类和交付数据。
