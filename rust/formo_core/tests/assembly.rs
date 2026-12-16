@@ -268,3 +268,45 @@ fn assembly_preview_checks_expanded_geometry_and_combined_image_quota_before_com
     assert_eq!(failed.error.unwrap().code, "limit");
     assert_eq!(snapshot(&doc), empty);
 }
+
+#[test]
+fn image_after_summary_still_checks_each_scan_and_tree_quota() {
+    let mut doc = Document::default();
+    let column = json!({"ref":"column"});
+    let created = apply(
+        &mut doc,
+        json!([fixture()[0], fixture()[1],
+            {"op":"place_assembly","name":"Posts","children":[
+                {"op":"place_instances","target":column,
+                 "grid":{"counts":[110,50,1],"spacing":[3000,3000,0]}}
+            ]}
+        ]),
+    );
+    let id = &created["events"][0]["changes"]["created"][1];
+    let root = json!({"id":id});
+    let listing = json!({"op":"list_children","target":root,"limit":1});
+    let rows = json!(run(&mut doc, "query", json!([listing])).results);
+    let path = json!([rows[0]["items"][0]["id"]]);
+    let member = json!({"root_id":id,"path":path});
+    let status = doc.status();
+    let bytes = doc.export_fm();
+    // 11 visits to 5,500 placements fit. Counting the following image
+    // as a separate logical visit must put this recipe over 65,536.
+    for (step, target) in [
+        (json!({"op":"measure","target":root}), root.clone()),
+        (
+            json!({"op":"list_children","target":root,"limit":1,"path":path}),
+            member,
+        ),
+    ] {
+        let mut steps = vec![step; 10];
+        steps.push(json!({"op":"summarize_assembly","target":target}));
+        steps.push(json!({"op":"render_assembly","target":target,"size":128}));
+        let failed = run(&mut doc, "query", Value::Array(steps));
+        assert!(!failed.ok && failed.results.is_empty() && failed.events.is_empty());
+        let reason = failed.error.unwrap();
+        assert_eq!((reason.code.as_str(), reason.step), ("limit", Some(11)));
+        assert_eq!(doc.status(), status);
+        assert_eq!(doc.export_fm(), bytes);
+    }
+}

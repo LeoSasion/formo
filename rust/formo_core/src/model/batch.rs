@@ -133,6 +133,7 @@ pub(super) struct Batch<'a, H> {
     tree_budget: std::cell::Cell<usize>,
     edit_budget: usize,
     summary_budget: usize,
+    next_image: Option<Box<(String, summary::Assembly)>>,
     fork_budget: usize,
     segments_left: u32,
     exported: bool,
@@ -205,6 +206,7 @@ impl<'a, H: Host> Batch<'a, H> {
             tree_budget: std::cell::Cell::new(65536),
             edit_budget: formo_api::MAX_OBJECT_EDITS,
             summary_budget: formo_api::MAX_OBJECT_EDITS,
+            next_image: None,
             fork_budget: 131_072,
             segments_left: 8192,
             exported: false,
@@ -1185,7 +1187,7 @@ impl<'a, H: Host> Batch<'a, H> {
         super::resources::Library::load(self.host, &self.patch.plugin_data, &mut self.data, plugin)
     }
 
-    pub fn step(&mut self, step: Step) -> Result<Outcome> {
+    pub fn step(&mut self, step: Step, next: Option<&Step>) -> Result<Outcome> {
         let scale = self.scale;
         match step {
             Step::Rectangle {
@@ -1492,7 +1494,10 @@ impl<'a, H: Host> Batch<'a, H> {
                 })
             }
             Step::SummarizeObjects { targets } => self.summarize(targets),
-            Step::SummarizeAssembly { target } => self.summarize_assembly(target),
+            Step::SummarizeAssembly { target } => {
+                let image = matches!(next, Some(Step::RenderAssembly { target: other, .. }) if other == &target);
+                self.summarize_assembly(target, image)
+            }
             Step::Inspect { target } => Ok(self.locate(target)?.inspect()),
             Step::Features { target } => self.locate(target)?.features(),
             Step::Section { target, z } => self.locate(target)?.section(z * scale),

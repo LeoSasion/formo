@@ -440,11 +440,15 @@ fn dispatch(host: &mut impl Host, access: Access, request: Request) -> Result<Re
             });
         host.prepare_search(&steps);
         let mut batch = batch::Batch::new(host, unit.metres(), action != Apply);
-        for (index, step) in steps.into_iter().enumerate() {
-            let value = batch.step(step).map_err(|mut error| {
-                error.step = Some(index);
-                error
-            })?;
+        let mut steps = steps.into_iter();
+        for index in 0..steps.len() {
+            let step = steps.next().expect("remaining recipe step");
+            let value = batch
+                .step(step, steps.as_slice().first())
+                .map_err(|mut error| {
+                    error.step = Some(index);
+                    error
+                })?;
             if action != Validate {
                 results.push(value);
             }

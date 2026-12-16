@@ -102,7 +102,7 @@ impl Request {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Target {
     /// Stable, document-local group identifier.

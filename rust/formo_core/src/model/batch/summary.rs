@@ -51,21 +51,21 @@ impl Totals {
 /// the distinct sources afterwards, without looking up each child again.
 /// A single byte per placement preserves depth-first floating-point order.
 #[derive(Default)]
-struct Assembly {
+pub(super) struct Assembly {
     variants: HashMap<String, HashMap<Orientation, u8>>,
     inputs: Vec<Projection>,
     order: Vec<u8>,
     // Only an image needs each translation. Summaries retain one byte per placement.
     origins: Option<Vec<[f64; 3]>>,
-    limit: usize,
+    summary_limit: Option<usize>,
 }
 
 impl Assembly {
     fn include(&mut self, owner: &str, pose: Pose) -> Result<()> {
-        if self.order.len() >= self.limit {
+        if self.order.len() >= self.summary_limit.unwrap_or(formo_api::MAX_OBJECT_EDITS) {
             return fail(
                 "limit",
-                if self.origins.is_some() {
+                if self.summary_limit.is_none() {
                     "Preview up to 8192 placed meshes in an assembly."
                 } else {
                     LIMIT
@@ -204,14 +204,18 @@ impl<'a, H: Host> Batch<'a, H> {
         size: usize,
     ) -> Result<Outcome> {
         self.analysis.reserve_render(size)?;
-        let mut plan = Assembly {
-            origins: Some(Vec::new()),
-            limit: formo_api::MAX_OBJECT_EDITS,
-            ..Default::default()
-        };
-        let Some((id, _)) = self.collect_tree(target.clone(), &mut plan)? else {
-            let part = self.locate(target)?;
-            return super::super::analysis::render_selection(vec![part], view, size);
+        let (id, plan) = if let Some(ready) = self.next_image.take() {
+            *ready
+        } else {
+            let mut plan = Assembly {
+                origins: Some(Vec::new()),
+                ..Default::default()
+            };
+            let Some((id, _)) = self.collect_tree(target.clone(), &mut plan)? else {
+                let part = self.locate(target)?;
+                return super::super::analysis::render_selection(vec![part], view, size);
+            };
+            (id, plan)
         };
         let projections = plan
             .inputs
@@ -223,23 +227,43 @@ impl<'a, H: Host> Batch<'a, H> {
         super::super::analysis::render_assembly(id, &projections, poses, view, size)
     }
 
-    pub(super) fn summarize_assembly(&mut self, target: Target) -> Result<Outcome> {
+    pub(super) fn summarize_assembly(&mut self, target: Target, image: bool) -> Result<Outcome> {
+        let (tree, scan) = (self.tree_budget.get(), self.scan_budget);
         let mut plan = Assembly {
-            limit: self.summary_budget,
+            summary_limit: Some(self.summary_budget),
+            origins: image.then(Vec::new),
             ..Default::default()
         };
-        let Some((_, geometry)) = self.collect_tree(target.clone(), &mut plan)? else {
+        let Some((id, geometry)) = self.collect_tree(target.clone(), &mut plan)? else {
             return self.summarize(EditTargets::Items(vec![target]));
         };
         self.summary_budget -= plan.order.len();
-        let mut quantities = Vec::with_capacity(plan.inputs.len());
-        for source in plan.inputs {
+        // Only the immediately following image of this exact address may
+        // reuse the walk. Charge both logical traversals, including the path
+        // scan. On insufficient budget the second step must fail normally,
+        // at its own index. Projection limits are checked again on render.
+        let walked = tree - self.tree_budget.get();
+        let scanned = scan - self.scan_budget;
+        let share = image && walked <= self.tree_budget.get() && scanned <= self.scan_budget;
+        let inputs = if share {
+            plan.inputs.clone()
+        } else {
+            std::mem::take(&mut plan.inputs)
+        };
+        let mut quantities = Vec::with_capacity(inputs.len());
+        for source in inputs {
             quantities.push(self.locate_projection(source)?.quantities());
         }
         let mut totals = Totals::default();
-        for slot in plan.order {
+        for &slot in &plan.order {
             totals.add(quantities[slot as usize])?;
         }
-        Ok(totals.finish(plan.variants.len(), geometry))
+        let result = totals.finish(plan.variants.len(), geometry);
+        if share {
+            self.tree_budget.set(self.tree_budget.get() - walked);
+            self.scan_budget -= scanned;
+            self.next_image = Some(Box::new((id, plan)));
+        }
+        Ok(result)
     }
 }

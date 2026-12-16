@@ -264,6 +264,7 @@ impl Cache {
 
 /// Geometry and pose suffice for analysis, including a container's own
 /// mesh without pretending that the whole container is an editable leaf.
+#[derive(Clone)]
 pub(super) struct Projection {
     pub id: String,
     pub prototype_id: Option<String>,

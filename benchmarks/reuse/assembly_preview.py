@@ -102,5 +102,35 @@ def run(path):
     routes(exercise, heartbeat=True, document=path, extra_plugins=(os.environ["FORMO_INSPECTOR_WASM"],))
 
 
+def check_walk(path):
+    import cProfile
+    from scripts.formo_workbench import Document
+    from scripts.workbench_model_api import execute, _LiveScene
+
+    doc = Document(path)
+    try:
+        root, = doc.scene.groups
+        target = {"id": root.uid}
+        measure = {"op": "summarize_assembly", "target": target}
+        render = {"op": "render_assembly", "target": target, "size": 256, "view": "iso"}
+        turn = {"op": "rotate", "target": target, "axis": "x", "degrees": 90}
+        for steps in ([measure, render], [measure, turn, render]):
+            probe = cProfile.Profile()
+            probe.enable()
+            result = execute(doc, recipe(steps, "preview", doc.revision), allow_edit=False)
+            probe.disable()
+            assert result["ok"] and not result["events"]
+            count = sum(r.callcount for r in probe.getstats() if r.code == _LiveScene.assembly_mesh.__code__)
+            frame = result["results"][-1]["png_base64"]
+            print(json.dumps({"steps": len(steps), "reads": count,
+                              "image": sha256(b64decode(frame)).hexdigest()}))
+    finally:
+        doc.close()
+
+
 if __name__ == "__main__":
-    run(Path(os.environ["FORMO_HIERARCHY_FILE"]))
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check-walk", action="store_true")
+    main = check_walk if parser.parse_args().check_walk else run
+    main(Path(os.environ["FORMO_HIERARCHY_FILE"]))
