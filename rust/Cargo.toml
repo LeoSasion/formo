@@ -1,6 +1,6 @@
 # The headless tools and public interfaces never link CPython.
 [workspace]
-members = ["formo_api", "formo_plugin_api", "formo_cli", "formo_plugin_host", "plugins/wall", "plugins/inspector", "plugins/levels", "plugins/solids"]
+members = ["formo_api", "formo_plugin_api", "formo_cli", "formo_plugin_host", "plugins/wall", "plugins/inspector", "plugins/levels", "plugins/solids", "plugins/wall_tool"]
 exclude = ["formo_core", "formo_workbench"]
 resolver = "2"
 

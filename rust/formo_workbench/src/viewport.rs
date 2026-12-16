@@ -12,6 +12,9 @@ use serde::{Deserialize, Serialize};
 use crate::app::texture_position::{TextureContext, TexturePointer, TexturePreview};
 use crate::app::appearance::ModelingAids;
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "viewport_plugin.rs"]
+mod plugin;
 #[path = "viewport_texture_position.rs"]
 mod texture_placement;
 #[cfg(not(target_arch = "wasm32"))]
@@ -488,6 +491,8 @@ enum SurfaceAlpha {
 
 #[derive(Default)]
 pub struct ViewportResponse {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) plugin_pointer: Option<formo_plugin_host::Pointer>,
     pub clicked: bool,
     pub(crate) drag_anchor: Option<(Option<String>, ConstructionPoint)>,
     pub(crate) transform_released: bool,
@@ -807,6 +812,8 @@ pub struct Viewport {
     photo: Option<PhotoBackdrop>,
     chinese: bool,
     pub(crate) axis_lock: Option<ModelAxis>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) plugin_input: bool,
     pub(crate) plane_hint: Option<[f32; 3]>,
     pub(crate) rectangle_lock: RectangleLock,
     drag_origin: Option<Pos2>,
@@ -914,6 +921,8 @@ impl Viewport {
             photo: None,
             chinese: false,
             axis_lock: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            plugin_input: false,
             plane_hint: None,
             rectangle_lock: RectangleLock::Free,
             drag_origin: None,
@@ -2828,6 +2837,9 @@ impl Viewport {
             draw_orientation(&painter, frame, cube, self.chinese, &mut self.cube_labels);
         }
         ViewportResponse {
+            #[cfg(not(target_arch = "wasm32"))]
+            plugin_pointer: projection.filter(|_| self.plugin_input)
+                .map(|cursor| self.tool_pointer(cursor, construction)),
             clicked: (clicked || transform_released) && pointer.is_some() || scale_release,
             drag_anchor,
             transform_released: transform_released || scale_release,
@@ -7284,6 +7296,8 @@ mod tests {
             photo: None,
             chinese: false,
             axis_lock: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            plugin_input: false,
             plane_hint: None,
             rectangle_lock: RectangleLock::Free,
             drag_origin: None,
@@ -7387,6 +7401,8 @@ mod tests {
             photo: None,
             chinese: false,
             axis_lock: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            plugin_input: false,
             plane_hint: None,
             rectangle_lock: RectangleLock::Free,
             drag_origin: None,

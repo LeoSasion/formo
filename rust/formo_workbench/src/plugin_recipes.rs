@@ -85,6 +85,19 @@ fn execute(url: &str, request: formo_api::Request) -> Result<Reply, Failure> {
     serde_json::from_slice(&data).map_err(|_| disconnected())
 }
 
+fn settings() -> Result<&'static Providers, Failure> {
+    static CONFIG: OnceLock<Result<Providers, Failure>> = OnceLock::new();
+    CONFIG
+        .get_or_init(Providers::configured)
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+pub(super) fn registry() -> Result<(&'static Registry, bool), Failure> {
+    let providers = settings()?;
+    Ok((&providers.registry, providers.writable))
+}
+
 /// Run guest compilation and recipe generation off the UI thread. Capture
 /// the session URL and displayed base before queuing to prevent retargeting.
 pub(super) fn dispatch(
@@ -97,13 +110,8 @@ pub(super) fn dispatch(
     if input.get("plugin").is_none() {
         return api::fetch(api::json_request(url, input), finish);
     }
-    static CONFIG: OnceLock<Result<Providers, Failure>> = OnceLock::new();
     std::thread::spawn(move || {
-        let plan = CONFIG
-            .get_or_init(Providers::configured)
-            .as_ref()
-            .map_err(Clone::clone)
-            .and_then(|providers| providers.plan(input));
+        let plan = settings().and_then(|providers| providers.plan(input));
         let local = match plan {
             Ok(Plan::Model(body)) => {
                 return api::fetch(
@@ -218,12 +226,13 @@ mod tests {
 }
 
 #[cfg(test)]
-mod live_tests {
+pub(super) mod live_tests {
     use super::*;
 
     // The Python fixture starts an isolated local service and owns teardown.
     // This runs the actual background dispatcher and desktop HTTP transport.
-    fn desktop_session() -> (String, impl Fn(Value, &str) -> Value) {
+    pub(in crate::app::python_console) fn desktop_session()
+    -> (String, impl Fn(Value, &str) -> Value) {
         let port: u16 = std::env::var("FORMO_TEST_LOOPBACK_PORT")
             .unwrap()
             .parse()

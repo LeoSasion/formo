@@ -1057,6 +1057,7 @@ class Document(GroupEditMixin):
             "pane_views": {slot: self.view_ids[view] for slot, view in self.pane_views.items()
                            if view in self.view_ids and view in scene.saved_views},
             "edit_path": [level["group"].name for level in scene._edit_stack],
+            "edit_ids": [level["group"].uid for level in scene._edit_stack],
             "materials": [self.material_assets.row(mat)
                           for mat in scene.materials.values()],
             "can_undo": bool(self.history.undo_stack), "can_redo": bool(self.history.redo_stack),

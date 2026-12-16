@@ -3,6 +3,7 @@
 //! A plugin cannot choose the action, revision, document, file or host grant.
 mod extension;
 mod mesh_packet;
+pub mod tool;
 pub use extension::{Context, Extension, ExtensionResult, Next, Snapshot};
 pub use formo_api::{
     event_page_size, page_size, render_size, Action, AssemblyPart, Axis, BoundsFilter,
@@ -50,6 +51,9 @@ pub struct CommandSpec {
     /// Present only for query-driven commands. Older recipe modules omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_schema: Option<Value>,
+    /// Optional activation settings for a stateful workbench tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_options: Option<Value>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -106,6 +110,11 @@ pub enum Call {
         context: Context,
         arguments: Value,
     },
+    Tool {
+        command: String,
+        context: tool::ToolContext,
+        input: tool::ToolInput,
+    },
     Resume {
         command: String,
         context: Context,
@@ -119,6 +128,7 @@ pub enum Call {
 pub enum Response {
     Manifest { manifest: Manifest },
     Recipe { recipe: Recipe },
+    Tool { output: tool::ToolOutput },
     Read { recipe: Recipe, state: Value },
     Finish { recipe: Recipe, output: Value },
     Error { error: Failure },
@@ -145,6 +155,7 @@ pub trait Command {
             // spent guest fuel rebuilding the same maps and strings.
             input_schema: schemars::schema_for!(Self::Arguments).to_value(),
             output_schema: None,
+            tool_options: None,
         }
     }
 
@@ -180,6 +191,41 @@ pub fn dispatch_recipe(bytes: &[u8], handler: impl FnOnce(Call) -> Response) -> 
     encode_response(call, handler)
 }
 
+#[doc(hidden)]
+pub fn dispatch_tool(bytes: &[u8], handler: impl FnOnce(Call) -> Response) -> Vec<u8> {
+    // Tools that have no query extensions receive small input events, never
+    // snapshots. Avoid linking all model outcome decoders into those guests.
+    #[derive(Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+    enum Input {
+        Describe,
+        Plan {
+            command: String,
+            arguments: Value,
+        },
+        Tool {
+            command: String,
+            context: tool::ToolContext,
+            input: tool::ToolInput,
+        },
+    }
+    let call = match serde_json::from_slice::<Input>(bytes) {
+        Ok(Input::Describe) => Some(Call::Describe),
+        Ok(Input::Plan { command, arguments }) => Some(Call::Plan { command, arguments }),
+        Ok(Input::Tool {
+            command,
+            context,
+            input,
+        }) => Some(Call::Tool {
+            command,
+            context,
+            input,
+        }),
+        Err(_) => None,
+    };
+    encode_response(call, handler)
+}
+
 fn encode_response(call: Option<Call>, handler: impl FnOnce(Call) -> Response) -> Vec<u8> {
     let answer = match call {
         Some(call) => handler(call),
@@ -195,12 +241,18 @@ fn encode_response(call: Option<Call>, handler: impl FnOnce(Call) -> Response) -
 #[macro_export]
 macro_rules! export_plugin {
     ($id:literal, $($cmd:ty),+ $(,)?) => {
-        $crate::export_plugin!(@export dispatch_recipe, $id, [$($cmd),+], []);
+        $crate::export_plugin!(@export dispatch_recipe, $id, [$($cmd),+], [], []);
     };
     ($id:literal, recipes = [$($cmd:ty),* $(,)?], extensions = [$($ext:ty),+ $(,)?] $(,)?) => {
-        $crate::export_plugin!(@export dispatch, $id, [$($cmd),*], [$($ext),+]);
+        $crate::export_plugin!(@export dispatch, $id, [$($cmd),*], [$($ext),+], []);
     };
-    (@export $dispatch:ident, $id:literal, [$($cmd:ty),*], [$($ext:ty),*]) => {
+    ($id:literal, recipes = [$($cmd:ty),* $(,)?], extensions = [], tools = [$($tool:ty),+ $(,)?] $(,)?) => {
+        $crate::export_plugin!(@export dispatch_tool, $id, [$($cmd),*], [], [$($tool),+]);
+    };
+    ($id:literal, recipes = [$($cmd:ty),* $(,)?], extensions = [$($ext:ty),* $(,)?], tools = [$($tool:ty),+ $(,)?] $(,)?) => {
+        $crate::export_plugin!(@export dispatch, $id, [$($cmd),*], [$($ext),*], [$($tool),+]);
+    };
+    (@export $dispatch:ident, $id:literal, [$($cmd:ty),*], [$($ext:ty),*], [$($tool:ty),*]) => {
         #[allow(unused_variables)] // A module can expose either or both protocols.
         pub fn handle(call: $crate::Call) -> $crate::Response {
             let unknown = || $crate::Response::Error {
@@ -210,11 +262,16 @@ macro_rules! export_plugin {
                 $crate::Call::Describe => $crate::Response::Manifest {
                     manifest: $crate::Manifest {
                         version: $crate::ABI_VERSION, id: $id.into(),
-                        commands: vec![$(<$cmd as $crate::Command>::spec(),)* $(<$ext as $crate::Extension>::spec(),)*],
+                        commands: vec![$(<$cmd as $crate::Command>::spec(),)* $(<$ext as $crate::Extension>::spec(),)* $(<$tool as $crate::tool::Tool>::tool_spec(),)*],
                     }
                 },
                 $crate::Call::Plan { command, arguments } => match command.as_str() {
                     $(<$cmd as $crate::Command>::NAME => <$cmd as $crate::Command>::handle(arguments),)*
+                    $(<$tool as $crate::Command>::NAME => <$tool as $crate::Command>::handle(arguments),)*
+                    _ => unknown(),
+                },
+                $crate::Call::Tool { command, context, input } => match command.as_str() {
+                    $(<$tool as $crate::Command>::NAME => <$tool as $crate::tool::Tool>::handle_input(context, input),)*
                     _ => unknown(),
                 },
                 $crate::Call::Start { command, context, arguments } => match command.as_str() {

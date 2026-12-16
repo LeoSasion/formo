@@ -1018,6 +1018,10 @@ impl Workbench {
         self.viewport.rectangle_lock = self.plane.rectangle;
         let copy = self.alternate_mode
             || (self.tool == Tool::Extrude && ui.input(|i| i.modifiers.ctrl));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.viewport.plugin_input = interactive && self.plugin_tool_active() && !self.busy;
+        }
         let response = self.viewport.show_pane(
             ui,
             selection,
@@ -1033,6 +1037,8 @@ impl Workbench {
         {
             self.walkthrough_pane(ui, in_view, interactive, owns_pointer);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        let response = self.plugin_overlay(ui, response, _active);
         if self.follow_me.is_some() && !self.busy {
             self.follow_me_pane(ui, &response, interactive, _active);
         }

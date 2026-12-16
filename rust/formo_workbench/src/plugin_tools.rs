@@ -1,0 +1,633 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Public Rust tools on the desktop. Only the UI thread can forward a
+//! confirmed request, after rechecking the displayed document and revision.
+use super::{model_reply, plugins};
+use crate::{
+    app::{Tool, Workbench},
+    viewport::ViewportResponse,
+};
+use eframe::egui::{self, Context, Key};
+use formo_api::{Failure, Request, Target};
+use formo_plugin_host::{
+    Feedback, Modifiers, Pick, PickKind, Pointer, PointerPhase, ToolContext, ToolEvent, ToolStep,
+};
+use serde::Deserialize;
+use serde_json::Value;
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Launch {
+    tool: String,
+    base: String,
+    #[serde(default = "empty_options")]
+    options: Value,
+}
+
+fn empty_options() -> Value {
+    serde_json::json!({})
+}
+
+enum Frame {
+    Preview(Feedback),
+    Submit(Request),
+    Cancelled,
+}
+
+pub(super) struct Interaction {
+    context: ToolContext,
+    events: SyncSender<ToolEvent>,
+    replies: Receiver<Result<Frame, Failure>>,
+    feedback: Feedback,
+    previous: Option<Pointer>,
+}
+
+impl Interaction {
+    fn start(ctx: &Context, context: ToolContext, launch: Launch) -> Result<Self, Failure> {
+        if launch.base != context.revision {
+            return Err(Failure::new(
+                "conflict",
+                "The displayed model changed. Activate this tool again.",
+            ));
+        }
+        let (events, inbox) = mpsc::sync_channel(32);
+        let (outbox, replies) = mpsc::channel();
+        let ctx = ctx.clone();
+        let origin = context.clone();
+        std::thread::spawn(move || {
+            let send = |event| {
+                let delivered = outbox.send(event).is_ok();
+                ctx.request_repaint();
+                delivered
+            };
+            let run = || -> Result<(), Failure> {
+                let (registry, writable) = plugins::registry()?;
+                let mut tool = registry.activate_tool(
+                    &launch.tool,
+                    origin.clone(),
+                    launch.options,
+                    writable,
+                )?;
+                while send(Ok(Frame::Preview(tool.feedback().clone()))) {
+                    let Ok(event) = inbox.recv() else { break };
+                    match tool.event(&origin, event, writable)? {
+                        ToolStep::Preview => {}
+                        ToolStep::Cancelled => {
+                            send(Ok(Frame::Cancelled));
+                            break;
+                        }
+                        ToolStep::Submit { request, .. } => {
+                            send(Ok(Frame::Submit(request)));
+                            break;
+                        }
+                    }
+                }
+                Ok(())
+            };
+            if let Err(error) = run() {
+                send(Err(error));
+            }
+        });
+        Ok(Self {
+            context,
+            events,
+            replies,
+            feedback: Feedback::default(),
+            previous: None,
+        })
+    }
+
+    fn matches(&self, doc: Option<&str>, revision: Option<&str>, path: &[String]) -> bool {
+        Some(self.context.document_id.as_str()) == doc
+            && Some(self.context.revision.as_str()) == revision
+            && self.context.path == path
+    }
+
+    fn input(&mut self, event: ToolEvent) -> bool {
+        // A stationary pointer must not start an endless repaint/guest loop.
+        if let ToolEvent::Pointer { phase, sample } = &event {
+            if *phase == PointerPhase::Move && self.previous.as_ref() == Some(sample) {
+                return true;
+            }
+            self.previous = Some(*sample.clone());
+        }
+        // A completed worker may close its input before the UI receives the
+        // result. A trailing key-up must not discard the pending submission.
+        !matches!(
+            self.events.try_send(event),
+            Err(mpsc::TrySendError::Full(_))
+        )
+    }
+
+    fn poll(&mut self) -> Result<Option<Request>, Failure> {
+        loop {
+            match self.replies.try_recv() {
+                Ok(Ok(Frame::Preview(feedback))) => self.feedback = feedback,
+                Ok(Ok(Frame::Submit(request))) => return Ok(Some(request)),
+                Ok(Ok(Frame::Cancelled)) => return Err(Failure::new("tool_cancelled", "")),
+                Ok(Err(error)) => return Err(error),
+                Err(TryRecvError::Empty) => return Ok(None),
+                Err(TryRecvError::Disconnected) => {
+                    return Err(Failure::new("tool_closed", "Tool disconnected."));
+                }
+            }
+        }
+    }
+}
+
+fn modifiers(m: egui::Modifiers) -> Modifiers {
+    Modifiers {
+        ctrl: m.ctrl,
+        shift: m.shift,
+        alt: m.alt,
+        command: m.command,
+    }
+}
+
+fn key_event(event: &egui::Event) -> Option<ToolEvent> {
+    match event {
+        egui::Event::Key {
+            key: Key::Escape,
+            pressed: true,
+            ..
+        } => Some(ToolEvent::Cancel),
+        egui::Event::Key {
+            key: Key::Enter,
+            pressed: true,
+            repeat: false,
+            ..
+        } => Some(ToolEvent::Confirm),
+        egui::Event::Key {
+            key,
+            pressed,
+            modifiers: m,
+            repeat,
+            ..
+        } if !repeat || *key == Key::Backspace => Some(ToolEvent::Key {
+            key: key.name().to_owned(),
+            pressed: *pressed,
+            modifiers: modifiers(*m),
+        }),
+        egui::Event::Text(text) if text.len() <= 256 => {
+            Some(ToolEvent::Text { text: text.clone() })
+        }
+        _ => None,
+    }
+}
+
+fn resolve(pick: &mut Pick, path: &[String]) {
+    if pick.kind != PickKind::Group {
+        return;
+    }
+    pick.target = Some(match path.split_first() {
+        None => Target::Id {
+            id: pick.key.clone(),
+        },
+        Some((root, tail)) => Target::Member {
+            root_id: root.clone(),
+            path: tail.iter().cloned().chain([pick.key.clone()]).collect(),
+        },
+    });
+}
+
+fn pointer_events(
+    ctx: &Context,
+    response: ViewportResponse,
+    path: &[String],
+    mut send: impl FnMut(ToolEvent),
+) {
+    let Some(mut sample) = response.plugin_pointer else {
+        return;
+    };
+    if let Some(pick) = sample.hit.as_mut() {
+        resolve(pick, path);
+    }
+    if let Some(pick) = sample.point.as_mut().and_then(|p| p.source.as_mut()) {
+        resolve(pick, path);
+    }
+    let (mods, down, up) = ctx.input(|i| {
+        (
+            modifiers(i.modifiers),
+            i.pointer.primary_pressed(),
+            i.pointer.primary_released(),
+        )
+    });
+    sample.modifiers = mods;
+    if down {
+        send(ToolEvent::pointer(PointerPhase::Press, sample.clone()));
+    }
+    if up {
+        send(ToolEvent::pointer(PointerPhase::Release, sample.clone()));
+    }
+    if response.clicked || (!down && !up) {
+        let phase = if response.clicked {
+            PointerPhase::Click
+        } else {
+            PointerPhase::Move
+        };
+        send(ToolEvent::pointer(phase, sample));
+    }
+}
+
+impl Workbench {
+    pub(super) fn start_plugin_tool(&mut self, ctx: &Context, body: Value) {
+        let start = || {
+            let invalid = || {
+                Failure::new(
+                    "plugin_tool",
+                    "Open a model and supply a registered tool and its options.",
+                )
+            };
+            let launch: Launch = serde_json::from_value(body).map_err(|_| invalid())?;
+            let context = ToolContext {
+                document_id: self.modeling.document_id().ok_or_else(invalid)?.to_owned(),
+                revision: self.modeling.revision().ok_or_else(invalid)?.to_owned(),
+                path: self.python_console.edit_ids.clone(),
+            };
+            if self.edit_path.len() != context.path.len() {
+                return Err(invalid());
+            }
+            Interaction::start(ctx, context, launch)
+        };
+        match start() {
+            Ok(tool) => {
+                self.set_tool(Tool::GuidePoint);
+                self.python_console.open = false;
+                self.python_console.tool = Some(tool);
+            }
+            Err(e) => self.python_console.current.lines.push(e.message),
+        }
+    }
+
+    pub(in crate::app) fn plugin_tool_active(&self) -> bool {
+        self.python_console.tool.is_some()
+    }
+
+    pub(in crate::app) fn end_plugin_tool(&mut self) {
+        if let Some(tool) = self.python_console.tool.take() {
+            let _ = tool.events.try_send(ToolEvent::Deactivate);
+        }
+    }
+
+    pub(in crate::app) fn plugin_snapshot(&mut self, path: Vec<String>, replaced: bool) {
+        self.python_console.edit_ids = path;
+        if self.plugin_tool_active() && (replaced || !self.tool_current()) {
+            self.set_tool(Tool::Select);
+        }
+    }
+
+    fn tool_current(&self) -> bool {
+        self.python_console.tool.as_ref().is_some_and(|tool| {
+            tool.matches(
+                self.modeling.document_id(),
+                self.modeling.revision(),
+                &self.python_console.edit_ids,
+            )
+        })
+    }
+
+    fn send_plugin_input(&mut self, event: ToolEvent) {
+        let ending = matches!(event, ToolEvent::Cancel);
+        if let Some(tool) = self.python_console.tool.as_mut() {
+            if ending {
+                let _ = tool.events.try_send(ToolEvent::Cancel);
+                self.set_tool(Tool::Select);
+            } else if !tool.input(event) {
+                self.set_tool(Tool::Select);
+                self.error = Some("Tool input interrupted. Activate the tool again.".into());
+            }
+        }
+    }
+
+    pub(in crate::app) fn plugin_keyboard(&mut self, ctx: &Context, editing_text: bool) -> bool {
+        if !self.plugin_tool_active() {
+            return false;
+        }
+        if self.closing || self.confirm.is_some() || self.busy || self.document_modal() {
+            self.set_tool(Tool::Select);
+            return false;
+        }
+        if editing_text || self.dialog.is_some() || self.tools_open || egui::Popup::is_any_open(ctx)
+        {
+            return false;
+        }
+        let events: Vec<_> = ctx.input(|i| i.events.iter().filter_map(key_event).collect());
+        for event in events {
+            self.send_plugin_input(event);
+        }
+        true
+    }
+
+    pub(in crate::app) fn plugin_overlay(
+        &self,
+        ui: &egui::Ui,
+        mut response: ViewportResponse,
+        active: bool,
+    ) -> ViewportResponse {
+        if let Some(tool) = &self.python_console.tool {
+            self.viewport.paint_plugin(
+                ui.painter(),
+                &tool.feedback,
+                active,
+                response.plugin_pointer.as_mut(),
+            );
+        }
+        response
+    }
+
+    pub(in crate::app) fn plugin_pointer(&mut self, ctx: &Context, response: ViewportResponse) {
+        if self.busy || self.confirm.is_some() || self.dialog.is_some() || self.tools_open {
+            return;
+        }
+        let path = &self.python_console.edit_ids;
+        let Some(tool) = self.python_console.tool.as_mut() else {
+            return;
+        };
+        let mut ok = true;
+        pointer_events(ctx, response, path, |event| ok &= tool.input(event));
+        if !ok {
+            self.set_tool(Tool::Select);
+            self.error = Some("Tool input queue is full. Activate the tool again.".into());
+        }
+    }
+
+    pub(in crate::app) fn poll_plugin_tool(&mut self, ctx: &Context) {
+        if !self.plugin_tool_active() {
+            return;
+        }
+        if self.busy || !self.tool_current() {
+            self.set_tool(Tool::Select);
+            return;
+        }
+        let outcome = self.python_console.tool.as_mut().unwrap().poll();
+        if matches!(outcome, Ok(None)) {
+            return;
+        }
+        self.set_tool(Tool::Select);
+        let request = match outcome {
+            Ok(Some(req)) => req,
+            Err(error) if !error.message.is_empty() => {
+                self.error = Some(error.message);
+                return;
+            }
+            _ => return,
+        };
+        let Some(url) = self.session_url("model") else {
+            return;
+        };
+        let Ok(body) = serde_json::to_value(request) else {
+            return;
+        };
+        self.begin();
+        self.python_console.waiting = true;
+        let tx = self.python_console.replies.0.clone();
+        let ctx = ctx.clone();
+        plugins::dispatch(url, body, move |result| {
+            if tx.send(result.and_then(model_reply)).is_ok() {
+                ctx.request_repaint();
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::viewport::{Viewport, ViewportTool};
+    use egui::{Event, Pos2, Rect};
+    use serde_json::json;
+    use std::time::Duration;
+
+    fn key(key: Key, pressed: bool) -> Event {
+        Event::Key {
+            key,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+            physical_key: None,
+        }
+    }
+
+    fn frame(
+        view: &mut Viewport,
+        ctx: &Context,
+        raw: Vec<Event>,
+        feedback: &Feedback,
+    ) -> Vec<ToolEvent> {
+        let mut sent = Vec::new();
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(960., 640.))),
+                events: raw,
+                ..Default::default()
+            },
+            |ctx| {
+                sent.clear();
+                ctx.input(|i| sent.extend(i.events.iter().filter_map(key_event)));
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new())
+                    .show(ctx, |ui| {
+                        let mut response = view.show_selection(ui, &[], ViewportTool::GuidePoint);
+                        view.paint_plugin(
+                            ui.painter(),
+                            feedback,
+                            true,
+                            response.plugin_pointer.as_mut(),
+                        );
+                        pointer_events(ctx, response, &[], |event| sent.push(event));
+                    });
+            },
+        );
+        sent
+    }
+
+    fn input(ctx: &Context) -> (Viewport, Vec<ToolEvent>) {
+        let mut view = Viewport::empty(0);
+        view.plugin_input = true;
+        let feedback = Feedback::default();
+        frame(&mut view, ctx, vec![], &feedback);
+        let pos = view.tool_pixel([0.; 3]);
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut sequence = frame(&mut view, ctx, vec![Event::PointerMoved(pos)], &feedback);
+        sequence.extend(frame(&mut view, ctx, vec![button(true)], &feedback));
+        sequence.extend(frame(&mut view, ctx, vec![button(false)], &feedback));
+        let clicks: Vec<_> = sequence
+            .iter()
+            .filter_map(|event| match event {
+                ToolEvent::Pointer {
+                    phase: PointerPhase::Click,
+                    sample,
+                } => Some(sample),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(clicks.len(), 1);
+        assert!(clicks[0].ray.is_some() && clicks[0].hit.is_none());
+        let point = clicks[0].point.as_ref().unwrap();
+        assert_eq!(point.world, [0.; 3]);
+        assert_eq!(point.kind, formo_plugin_host::InferenceKind::Origin);
+        (view, sequence)
+    }
+
+    #[test]
+    fn viewport_distinguishes_handles_snaps_and_picks() {
+        let ctx = Context::default();
+        let (mut view, _) = input(&ctx);
+        let pos = view.tool_pixel([1., 0., 0.]);
+        let mut feedback = Feedback::default();
+        let h = formo_plugin_host::Handle {
+            id: "metric".into(),
+            world: [1., 0., 0.],
+        };
+        feedback.snaps.push(h.clone());
+        let movement = |view: &mut Viewport, feedback: &Feedback| {
+            let events = frame(view, &ctx, vec![Event::PointerMoved(pos)], feedback);
+            let Some(ToolEvent::Pointer { sample, .. }) = events.into_iter().last() else {
+                panic!()
+            };
+            sample
+        };
+        let sample = movement(&mut view, &feedback);
+        let point = sample.point.unwrap();
+        assert_eq!(point.world, h.world);
+        assert_eq!(point.kind, formo_plugin_host::InferenceKind::Custom);
+        assert!(sample.hit.is_none() && sample.handle.is_none());
+        feedback.handles.push(h);
+        assert_eq!(
+            movement(&mut view, &feedback).handle.as_deref(),
+            Some("metric")
+        );
+        let mut picked = Pick {
+            key: "wall".into(),
+            kind: PickKind::Group,
+            target: None,
+        };
+        resolve(&mut picked, &["root".into(), "parent".into()]);
+        assert_eq!(
+            picked.target,
+            Some(Target::Member {
+                root_id: "root".into(),
+                path: vec!["parent".into(), "wall".into()]
+            })
+        );
+    }
+
+    #[test]
+    fn a_trailing_key_release_cannot_discard_a_queued_result() {
+        let (tx, rx) = mpsc::channel();
+        let (sender, inbox) = mpsc::sync_channel(1);
+        drop(inbox);
+        let mut tool = Interaction {
+            context: ToolContext {
+                document_id: "a".into(),
+                revision: "r".into(),
+                path: vec![],
+            },
+            events: sender,
+            replies: rx,
+            feedback: Feedback::default(),
+            previous: None,
+        };
+        let request =
+            serde_json::from_value(json!({"version":1,"action":"apply","base":"r","steps":[]}))
+                .unwrap();
+        tx.send(Ok(Frame::Submit(request))).unwrap();
+        assert!(tool.input(key_event(&key(Key::Enter, false)).unwrap()));
+        assert_eq!(tool.poll().unwrap().unwrap().base.as_deref(), Some("r"));
+        assert!(tool.poll().unwrap().is_none());
+        assert!(!tool.matches(Some("a"), Some("changed"), &[]));
+    }
+
+    #[test]
+    #[ignore = "started by test_formo_rust_tools with a temporary document"]
+    fn live_desktop_tool() {
+        let (base, call) = plugins::live_tests::desktop_session();
+        let read = json!({"version":1,"action":"query","steps":[{"op":"list"}]});
+        let empty = call(read.clone(), &base);
+        let context = ToolContext {
+            document_id: empty["document_id"].as_str().unwrap().into(),
+            revision: base.clone(),
+            path: vec![],
+        };
+        let ctx = Context::default();
+        let (mut view, click) = input(&ctx);
+        let launch = || {
+            let body = super::super::model_input(
+                r#"{"tool":"formo.tools.wall","options":{"name":"绘制墙体"}}"#,
+                Some(&base),
+            )
+            .unwrap();
+            Interaction::start(&ctx, context.clone(), serde_json::from_value(body).unwrap())
+                .unwrap()
+        };
+        let wait = |tool: &mut Interaction| {
+            tool.replies
+                .recv_timeout(Duration::from_secs(15))
+                .unwrap()
+                .unwrap()
+        };
+        let preview = |tool: &mut Interaction| {
+            let Frame::Preview(feedback) = wait(tool) else {
+                panic!("expected a non-mutating preview")
+            };
+            tool.feedback = feedback;
+        };
+        let mut cancelled = launch();
+        preview(&mut cancelled);
+        for event in click.iter().cloned() {
+            assert!(cancelled.input(event));
+            preview(&mut cancelled);
+        }
+        assert!(cancelled.input(key_event(&key(Key::Escape, true)).unwrap()));
+        assert!(matches!(wait(&mut cancelled), Frame::Cancelled));
+        assert_eq!(call(read.clone(), &base), empty);
+
+        let mut tool = launch();
+        preview(&mut tool);
+        for event in click {
+            assert!(tool.input(event));
+            preview(&mut tool);
+        }
+        let pos = view.tool_pixel([1., 0., 0.]);
+        let events = frame(
+            &mut view,
+            &ctx,
+            vec![
+                Event::PointerMoved(pos),
+                key(Key::X, true),
+                Event::Text("3750".into()),
+            ],
+            &tool.feedback,
+        );
+        for event in events {
+            if matches!(&event,ToolEvent::Pointer{sample,..} if Some(&**sample)==tool.previous.as_ref())
+            {
+                continue;
+            }
+            assert!(tool.input(event));
+            preview(&mut tool);
+        }
+        assert_eq!(tool.feedback.segments.len(), 12);
+        assert_eq!(tool.feedback.segments[0], [[0., 0., 0.], [3.75, 0., 0.]]);
+        assert_eq!(call(read.clone(), &base), empty);
+        assert!(tool.input(key_event(&key(Key::Enter, true)).unwrap()));
+        let Frame::Submit(request) = wait(&mut tool) else {
+            panic!()
+        };
+        assert_eq!(request.base.as_deref(), Some(&*base));
+        let made = call(serde_json::to_value(request).unwrap(), &base);
+        assert!(made["ok"].as_bool().unwrap(), "{:?}", made["error"]["code"]);
+        let rev = made["revision"].as_str().unwrap();
+        assert_eq!(made["events"].as_array().unwrap().len(), 1);
+        let undo = call(json!({"version":1,"action":"undo"}), rev);
+        let back = undo["revision"].as_str().unwrap();
+        assert_eq!(call(read, back)["results"], empty["results"]);
+        let redo = call(json!({"version":1,"action":"redo"}), back);
+        assert_eq!(redo["events"][0]["changes"], made["events"][0]["changes"]);
+    }
+}

@@ -2,6 +2,12 @@
 //! Explicitly loaded, import-free WASM recipe providers. Every invocation
 //! starts with a fresh store. No filesystem, networking or scene callbacks.
 mod extension;
+mod tool;
+pub use formo_plugin_api::tool::{
+    Feedback, Handle, InferenceKind, InputPoint, Modifiers, Pick, PickKind, Pointer, PointerPhase,
+    ToolContext, ToolEvent,
+};
+pub use tool::{ToolSession, ToolStep};
 #[cfg(test)]
 mod transfer;
 pub use extension::{Execution, Plan, MAX_READS};
@@ -200,6 +206,11 @@ fn register(
                 .output_schema
                 .as_ref()
                 .is_some_and(|schema| schema["type"] != "object")
+            || spec.tool_options.as_ref().is_some_and(|options| {
+                options["type"] != "object"
+                    || spec.output_schema.is_some()
+                    || !spec.entries.contains(&Entry::Workbench)
+            })
             || spec.entries.is_empty()
             || !spec.permissions.contains(&Capability::ModelRead)
             || spec.permissions.contains(&Capability::ResourceWrite)
@@ -402,6 +413,13 @@ impl Registry {
         let mut tool = json!({"name":name, "description":spec.description,
                    "_meta":{"formo/permissions":spec.permissions,"formo/entries":spec.entries,"formo/abi":ABI_VERSION}});
         tool["inputSchema"] = schema;
+        if let Some(options) = &spec.tool_options {
+            tool["_meta"]["formo/tool"] = if compact {
+                json!(true)
+            } else {
+                json!({"options":options})
+            };
+        }
         if let Some(output) = &spec.output_schema {
             tool["_meta"]["formo/query"] = json!(true);
             if !compact {
@@ -841,6 +859,7 @@ mod tests {
                 permissions: vec![Capability::ModelRead],
                 input_schema: json!({"type":"object"}),
                 output_schema: None,
+                tool_options: None,
             }],
         }
     }

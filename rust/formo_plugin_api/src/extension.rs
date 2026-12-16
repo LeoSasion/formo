@@ -82,6 +82,7 @@ pub trait Extension {
             permissions: Self::PERMISSIONS.to_vec(),
             input_schema: schemars::schema_for!(Self::Arguments).to_value(),
             output_schema: Some(schemars::schema_for!(Self::Output).to_value()),
+            tool_options: None,
         }
     }
 

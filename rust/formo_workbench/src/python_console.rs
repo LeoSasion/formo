@@ -1,5 +1,7 @@
 #[path = "plugin_recipes.rs"]
 mod plugins;
+#[path = "plugin_tools.rs"]
+mod tools;
 
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -36,6 +38,8 @@ pub(super) struct PythonConsole {
     current: Buffer,
     other: Buffer,
     waiting: bool,
+    tool: Option<tools::Interaction>,
+    edit_ids: Vec<String>,
     replies: (Sender<Result<Reply, String>>, Receiver<Result<Reply, String>>),
 }
 
@@ -51,6 +55,8 @@ impl Default for PythonConsole {
                 ..Buffer::default()
             },
             waiting: false,
+            tool: None,
+            edit_ids: Vec::new(),
             replies: mpsc::channel(),
         }
     }
@@ -81,11 +87,12 @@ fn model_reply(bytes: Vec<u8>) -> Result<Reply, String> {
             }
         }
     }
+    let error = response["error"]["message"].as_str().unwrap_or_default().to_owned();
     let refresh = response["events"].as_array().is_some_and(|v| !v.is_empty())
         || response["error"]["code"] == "conflict";
     Ok(Reply {
         output: serde_json::to_string_pretty(&response).map_err(|e| e.to_string())?,
-        refresh, error: String::new(), rolled_back: false, preview,
+        refresh, error, rolled_back: false, preview,
     })
 }
 
@@ -131,7 +138,11 @@ impl Workbench {
                         self.python_console.current.lines.push(reply.output);
                     }
                     if !reply.error.is_empty() {
-                        self.python_console.current.lines.push(reply.error);
+                        if self.python_console.open {
+                            self.python_console.current.lines.push(reply.error);
+                        } else {
+                            self.error = Some(reply.error);
+                        }
                     }
                     if reply.rolled_back {
                         let label = self.t("The modeling transaction was rolled back.", "建模事务已回滚。");
@@ -145,6 +156,7 @@ impl Workbench {
                     }
                 }
                 Err(error) => {
+                    if !self.python_console.open { self.error = Some(error.clone()); }
                     self.python_console.current.lines.push(error);
                     if let Some(url) = self.session_url("") {
                         self.modeling.snapshot(Request::get(url), Update::Resynced, self.client.0.clone(), ctx.clone());
@@ -241,6 +253,10 @@ impl Workbench {
                 let body = json!({"source":source,"token":console.token,"ids":self.selected});
                 ("python-console", body, source)
             };
+            if recipe && body.get("tool").is_some() {
+                self.start_plugin_tool(ctx, body);
+                return;
+            }
             console.current.preview = None;
             console.current.lines.push(format!(">>> {source}"));
             if console.current.lines.len() > 250 {
