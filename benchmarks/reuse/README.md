@@ -664,3 +664,9 @@ python -B "$env:LAB/units/outlinecycles_shadow_test.py"
 使用 `db525a95`（checked）、`c298d198`（ordered）、`dc08222c`（compact）的配套 release CLI、扩展、示例插件和[测量脚本](linework.py)。设置 `FORMO_CLI`、`FORMO_WALL_WASM`、`FORMO_LEVELS_WASM`、`QT_QPA_PLATFORM=offscreen`、`RAYON_NUM_THREADS=1` 和 `FORMO_AUDIT_RUNS=9`。每版独占客户端运行 `python -B benchmarks/reuse/linework.py`，把标准输出保存到 `linework-1/<版本>.jsonl`。三份齐备后执行 `python -B benchmarks/reuse/summary.py <目录> --only linework`。
 
 工作台 `live.grid` 为主指标，包含提交和一次量测。沿两轴各布置 128 个间距 3 m 的站点，形成 508 个顶点和 256 条边。比较五个直接入口与两条真实 WASM 链路。另测单条斜线、4,095 段空间折线、创建盒子后遇到反向重复边的整批回滚。每组 1 次预热，再测 9 次。计时外检查已提交网格、孤边数、版本及原 ID 的撤销、重做和再次撤销。摘要只归一化新分配的对象 ID。
+
+## 按页读取有向边
+
+运行[边查询对照](edge_pages.py)。每版独占客户端，使用对应版本的 release 扩展、CLI 和 WASM，设置 `FORMO_CLI`、`FORMO_WALL_WASM`、`FORMO_INSPECTOR_WASM`、`RAYON_NUM_THREADS=1`、`FORMO_AUDIT_RUNS=9` 和 `QT_QPA_PLATFORM=offscreen`。用 `python -B benchmarks/reuse/edge_pages.py` 将各版输出保留为 `edge-pages-1/<版本>.jsonl`。版本依次为 `5d44e0f0`（rows）、`339d4c3f`（borrow）和 `8fb9bf22`（names）。运行 `python -B benchmarks/reuse/summary.py <目录> --only edge_pages` 复核。
+
+每个会话先建立 768 段圆柱、镜像实例、立方体和 4,095 段折线。主指标 `live.tail` 为工作台读取镜像实例第 2,204 至 2,303 号边的整次调用。另测单盒、一次请求读取 10 页、折线尾页和错误偏移。每组预热 1 次后测 9 次。计时外核对端点、顶点共用、弦长、曲线、隐藏和柔化标记、相邻面数、调用前后的文档版本及撤销。比较各入口的完整结果摘要，仅替换不同文档分配的新对象 ID。

@@ -163,6 +163,7 @@ formo run examples/model/raise-slab.json --open profile.fm --output slab.fm
 | `get_document_data`、`set_document_data` | [随文档保存插件数据](#随文档保存插件数据)，按 `plugin` 名读取或整项替换 `value`。与建模步骤共用预览、权限和历史 |
 | `changes_since` | [按已处理的版本获取后续事件](#按版本读取已提交的变更)。仅在持续会话中使用，分页、失败和过期规则见上文 |
 | `find_objects` | [按条件查找](../examples/model/check-wall.json)。`filter` 至少一个精确条件，`name`、`layer`、`material`、`editable`、`instances_of`、[`origin`](#按世界坐标查找构件)、[`bounds`](#按世界包围盒选择) 中指定的条件须同时满足。共享分页预算，每批扫描上限 65,536 条顶层对象记录。指定 `as` 要求 `offset` 为 0，所有页面中恰好一项匹配。绑定时无匹配返回 `not_found`，匹配多件返回 `ambiguous` 并整批回滚。去掉 `as` 可分页取得候选 ID |
+| `list_edges` | [按原始顺序读取边](#按页读取边)，返回有向端点、弦长、相邻面数和显示标记，支持无面或非流形的叶组 |
 | `measure`、`inspect` | 量测返回顶点、边、面数量及世界坐标包围盒。检查返回边界、孤边、非流形、退化、壳数量、绕向和面积。单一闭合正向实体才给体积。允许报告开放几何，不自动修补 |
 | `select_faces` | 通过 `by` 指定方向或极值，如 `top`、`sides`、`max_x`。返回中心、法线、面积、孔数。命中孔洞面的部分三角形会拒绝。结果用于本次定位，面序号未承诺跨拆面、合面持久 |
 | `features` | 平面区数量、拟合圆柱总数和前 32 个候选。实体另给可用的采样厚度估计。拟合结果不用于反写几何或认定精确曲面 |
@@ -172,6 +173,19 @@ formo run examples/model/raise-slab.json --open profile.fm --output slab.fm
 | `render` | 按需渲染单个对象的 CPU 四视图 PNG，`size` 取 128 至 512，默认 256，每批一幅。仅显示形状。MCP 通过独立图像块返回，结构化字段中的图片字符串置空 |
 | `render_selection` | [将选中的构件画在一张图上](#多构件预览)。按 ID、批内引用或精确筛选传入 `targets`，支持 1 至 64 件，返回有序 `ids`、`view`、`size` 和 `png_base64` |
 | `export_step` | 每批一个单实体，返回 AP214 文本、表示方式、面数和体积。文件以 mm 计量，最大 2 MiB。只交付几何，不携带材质库、图层、历史或 IFC 属性。MCP 不接受服务端文件路径 |
+
+### 按页读取边
+
+运行[管线示例](#自由边与三维折线)后用[边查询配方](../examples/model/check-edges.json)找到对应组，读取原始顶点连接和每段长度。
+
+```sh
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/check-edges.json --open lines.fm
+```
+
+- `target` 接受对象 ID 或批内别名。返回 `kind` 为 `edges` 的一页，附对象 `id`、边的 `total`、从零开始的 `offset` 和有序的 `items`。每页 1 到 100 条，默认 50 条。超出末尾得到空页，整批与其他列表共用 1,024 行请求额度。续读请传同一个 `base`，版本过期需重新定位。
+- `index` 是当前网格里的边序号，`vertices` 是按起终点顺序排列的两个顶点序号。共享定义的不同摆放可以复用局部编号。拆合、拉伸或其他几何编辑可能改变编号，同一配方中也要以当前步骤为准。跨会话引用对象 ID。
+- `start` 和 `end` 为应用当前摆放后的世界坐标，单位米。局部存储值与摆放值按 f64 计算。刚性摆放不改变 `length_m`，它是原始线段的直线长度，曲线组内也只计当前弦长。`curved` 仅表示属于曲线组。`soft` 和 `hidden` 表示边自身的标记。`faces` 表示相邻面的数量，可以是 0、1、2 或更多。查询保留内孔边、用户分割边和孤边，不引入三角化对角线。
+- 支持顶层组、受支持摆放的实例、只读锁定对象和本批新几何。工作台每个叶网格最多 8,192 个顶点、32,768 条边，未建立计划的延迟网格还限制原始点、边、环索引各 32,768 项。暂不展开子组、图片、受管理的开洞或不支持的矩阵。见[跨入口回归](../tests/test_formo_model_edges.py)。
 
 ### 批量净距检查
 

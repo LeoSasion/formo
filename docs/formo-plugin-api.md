@@ -209,6 +209,7 @@ $wallId = $objects.results[0].items[0].id
 
 | 命令 | 参数与结果 |
 |---|---|
+| `formo.inspect.edges` | 传一个对象 `id` 与可选 `offset`、`limit`。[按页读取边](formo-api.md#按页读取边)，含世界坐标、局部顶点编号、弦长、相邻面数和显示标记。仅需 `model_read` |
 | `formo.inspect.solids` | `ids` 依次传 1 至 64 个不同 ID。每项返回边界、孤边、非流形、退化、壳、绕向、面积及可用体积。设置 `include_bounds` 后，每份检查前还返回点边面数量和世界包围盒。允许开放几何 |
 | `formo.inspect.changes` | `since` 为最后处理的版本，`limit` 为可选的页长。通过[统一增量查询](formo-api.md#按版本读取已提交的变更)取得变更事件和续读位置，不访问模型内存、历史栈和文件 |
 | `formo.inspect.preview` | 以 `targets` 指定 1 至 64 件，支持带 `expected` 的筛选，坐标单位为毫米。可选 `view`、`size`。用同一个[多构件预览](formo-api.md#多构件预览)返回 PNG 和有序 ID，只读命令不接受文件路径 |

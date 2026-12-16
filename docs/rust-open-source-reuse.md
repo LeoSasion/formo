@@ -34,6 +34,8 @@
 
 [自由边与三维折线](formo-api.md#自由边与三维折线)已接入。复用 FORMO 的 [WireMesh](../rust/formo_core/src/model/geometry.rs)、[焊点网格](../rust/formo_core/src/weld_cell.rs)和 FM 端点编码。轮廓与线组共用存储精度检查。Sculta 的面投影不能单独表达孤边及其顺序，故将索引保留在原网格，检查时直接提供孤边数。无需引入第二份场景或按交点重建拓扑。见[构造与验证](../rust/formo_core/src/model/linework.rs)和[跨入口对照](../benchmarks/results/reuse/README.md#自由边和轴网)。
 
+[按页读取有向边](formo-api.md#按页读取边)已接入。原生与工作台复用[首次出现顺序编号](../rust/formo_core/src/index_order.rs)，从原网格和受检的延迟数组读取端点与邻接。三角投影会加入孔面辅助边且缺少孤边，不能满足这项查询。仅在[统一内核](../rust/formo_core/src/model/edges.rs)计算摆放和弦长。见[复测结果](../benchmarks/results/reuse/README.md#按页读取有向边)。
+
 ## 共同的验收边界
 
 - 自由几何允许孤边、开口、非流形及用户分割线。封闭实体另查方向、孔洞、体积、薄体、大坐标和共面。BIM 构件另查宿主、楼层、分类和交付数据。
