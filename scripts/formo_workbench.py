@@ -3678,6 +3678,9 @@ class WorkbenchServer(HTTPServer):
         self.web_dir = web_dir
 
     def service_actions(self):
+        # HTTPServer runs this after every request and on idle ticks. Never
+        # block the document thread waiting for a revision or a slow reader.
+        self.bridges.flush_revisions(self.sessions)
         self.video_exports.reap()
         now = monotonic()
         for session, deadline in list(self.web_session_deadlines.items()):
@@ -3703,6 +3706,7 @@ class WorkbenchServer(HTTPServer):
         document.close()
 
     def server_close(self):
+        self.bridges.close()
         super().server_close()
         self.assistant.close()
         try:
@@ -3720,6 +3724,11 @@ class WorkbenchServer(HTTPServer):
         connection, peer = super().get_request()
         connection.settimeout(10)
         return connection, peer
+
+    def shutdown_request(self, request):
+        # A deferred reply owns just the socket, never the request handler.
+        if request not in self.bridges.revision_waits:
+            super().shutdown_request(request)
 
 
 def _compact_json(value):
@@ -3925,6 +3934,16 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             args = json.loads(self._body("application/json", MAX_COMMAND))
             if not isinstance(args, dict):
                 raise ValueError("Expected a workbench tool.")
+            if args.get("tool") == "wait_revision":
+                wait = self.server.bridges.wait_revision(self.server.sessions, token, args)
+                if len(self.server.bridges.revision_waits) >= 16:
+                    self._json({"error": "Too many revision observers."}, HTTPStatus.TOO_MANY_REQUESTS)
+                    return
+                self.close_connection = True
+                self.connection.setblocking(False)
+                self._headers(HTTPStatus.OK, "application/json", 1, Connection="close")
+                self.server.bridges.revision_waits[self.connection] = wait
+                return
             self._json(self.server.bridges.call(self.server.sessions, token, args))
             return
         if parts == ["api", "walkthrough-preferences"]:

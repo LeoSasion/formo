@@ -30,9 +30,31 @@ class Bridge:
             self.save.update(state="error", message="The native workbench did not accept the save in time.")
 
 
+@dataclass(frozen=True)
+class RevisionWait:
+    session: str
+    owner: str
+    observer: int
+    revision: str
+    deadline: float
+
+
+def _observer(args):
+    observer = args.get("observer")
+    if type(observer) is not int or not 0 <= observer < 2**64:
+        raise ValueError("Expected a revision observer ID.")
+    return observer
+
+
 class Bridges:
     def __init__(self):
         self.sessions = {}
+        self.revision_waits = {}
+
+    def close(self):
+        for connection in self.revision_waits:
+            connection.close()
+        self.revision_waits.clear()
 
     def stop(self, session):
         self.sessions.pop(session, None)
@@ -77,7 +99,7 @@ class Bridges:
         return {"active": True, "token": bridge.token,
                 "refresh": doc.revision if bridge.pending_refresh else None}
 
-    def call(self, sessions, token, args):
+    def _bound(self, sessions, token):
         match = next(((session, bridge) for session, bridge in self.sessions.items()
                       if bridge.active() and compare_digest(bridge.token.encode(), token.encode())), None)
         if match is None:
@@ -86,8 +108,59 @@ class Bridges:
         doc = sessions.get(session)
         if doc is None or bridge.document_id != doc.scene.document_id:
             raise KeyError("The bound workbench document has changed.")
+        return session, bridge, doc
+
+    def wait_revision(self, sessions, token, args):
+        session, bridge, doc = self._bound(sessions, token)
+        seen = args.get("seen")
+        if (not isinstance(seen, dict) or seen.get("document_id") != bridge.document_id
+                or doc.scene.edit_group is not None):
+            raise KeyError("The bound workbench document is unavailable.")
+        revision = seen.get("revision")
+        if not isinstance(revision, str) or not 1 <= len(revision) <= 256:
+            raise ValueError("Expected an observed revision.")
+        # Only the desktop heartbeat can extend the grant. Retain neither
+        # credentials nor a document reference while waiting for a change.
+        return RevisionWait(session, bridge.owner, _observer(args), revision, monotonic() + 1)
+
+    def flush_revisions(self, sessions):
+        for connection, wait in list(self.revision_waits.items()):
+            hint = self._revision_hint(sessions, wait)
+            if hint is not None:
+                self._finish(connection, hint)
+
+    def _finish(self, connection, hint):
+        del self.revision_waits[connection]
+        try:
+            with connection:
+                connection.send(hint)
+        except OSError:
+            pass  # A disconnected observer cannot affect the commit.
+
+    def _revision_hint(self, sessions, wait):
+        bridge = self.sessions.get(wait.session)
+        doc = sessions.get(wait.session)
+        if (not bridge or bridge.owner != wait.owner or not bridge.active() or doc is None
+                or bridge.document_id != doc.scene.document_id or doc.scene.edit_group is not None):
+            return b"2"  # End without disclosing successor state.
+        if doc.revision != wait.revision:
+            return b"1"
+        return b"0" if monotonic() >= wait.deadline else None
+
+    def call(self, sessions, token, args):
+        _, bridge, doc = self._bound(sessions, token)
         bridge.expire_queued_save()
         op = args.get("tool")
+        if op == "cancel_revision":
+            observer = _observer(args)
+            for connection, wait in list(self.revision_waits.items()):
+                if wait.owner == bridge.owner and wait.observer == observer:
+                    self._finish(connection, b"2")
+            return {}
+        if op == "revision_head":
+            if doc.scene.edit_group is not None:
+                raise KeyError("The bound workbench document is unavailable.")
+            return {"document_id": bridge.document_id, "revision": doc.revision}
         if op == "document_info":
             return {"document_id": bridge.document_id, "name": doc.name, "dirty": bridge.dirty,
                     "allow_save": bridge.allow_save and bridge.has_path,

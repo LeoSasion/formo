@@ -63,6 +63,10 @@ fn post<T: DeserializeOwned>(body: &Value, timeout: Duration) -> Result<T, Failu
 }
 
 fn post_with<T: DeserializeOwned>(agent: &ureq::Agent, body: &Value) -> Result<T, Failure> {
+    read_response(send(agent, body)?)
+}
+
+fn send(agent: &ureq::Agent, body: &Value) -> Result<ureq::Response, Failure> {
     let port = endpoint(&std::env::var("FORMO_WORKBENCH_MCP_URL").map_err(|_| disconnected())?)?;
     let token = std::env::var("FORMO_WORKBENCH_MCP_TOKEN").map_err(|_| disconnected())?;
     if token.is_empty()
@@ -87,6 +91,10 @@ fn post_with<T: DeserializeOwned>(agent: &ureq::Agent, body: &Value) -> Result<T
     if result.status() != 200 {
         return Err(disconnected());
     }
+    Ok(result)
+}
+
+fn read_response<T: DeserializeOwned>(result: ureq::Response) -> Result<T, Failure> {
     const LIMIT: u64 = 16 * 1024 * 1024;
     // Bound the actual bytes even for chunked responses. Parse the slice
     // once instead of walking the HTTP reader for every JSON byte.
@@ -102,14 +110,42 @@ fn post_with<T: DeserializeOwned>(agent: &ureq::Agent, body: &Value) -> Result<T
     serde_json::from_slice(&bytes).map_err(|_| disconnected())
 }
 
-/// A revision hint reuses the existing scoped metadata read. It cannot
-/// keep the desktop grant alive, save a document or acquire write access.
+// Reuse transport state only. Check endpoint and authorization per request.
+thread_local! {
+    static READER: ureq::Agent = client(Duration::from_secs(2));
+}
+
 pub fn revision() -> Result<crate::session::Head, Failure> {
-    // Reuse transport state only. Check endpoint and authorization per request.
-    thread_local! {
-        static READER: ureq::Agent = client(Duration::from_secs(2));
+    READER.with(|agent| post_with(agent, &json!({"tool":"revision_head"})))
+}
+
+/// Confirm an available observer slot before acknowledging an MCP subscription.
+/// Only headers are immediate. The worker consumes the deferred one-byte body.
+pub fn begin_wait(observer: u64, seen: &crate::session::Head) -> Result<ureq::Response, Failure> {
+    READER.with(|agent| {
+        send(
+            agent,
+            &json!({"tool":"wait_revision","observer":observer,"seen":seen}),
+        )
+    })
+}
+
+pub fn wait_revision(pending: ureq::Response) -> Result<bool, Failure> {
+    let hint: u8 = read_response(pending)?;
+    match hint {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(disconnected()),
     }
-    READER.with(|agent| post_with(agent, &json!({"tool":"document_info"})))
+}
+
+pub fn cancel_revision(observer: u64) {
+    // Best effort. The worker also has a bounded wait if cancellation races
+    // with registration or the endpoint is no longer available.
+    let _ = post::<Value>(
+        &json!({"tool":"cancel_revision","observer":observer}),
+        Duration::from_millis(150),
+    );
 }
 
 pub fn model(request: &Request) -> Result<Reply, Failure> {
@@ -224,7 +260,15 @@ mod tests {
     #[test]
     fn no_implicit_service_or_permission() {
         assert_eq!(tools().count(), 4);
-        for name in ["save_status", "model_schema", "formo_model", "run_python"] {
+        for name in [
+            "save_status",
+            "model_schema",
+            "formo_model",
+            "run_python",
+            "revision_head",
+            "wait_revision",
+            "cancel_revision",
+        ] {
             assert!(call(name, None, true, true).is_none());
         }
         assert_eq!(

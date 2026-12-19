@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Resource notices are wakeups. The transaction journal owns replay."""
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import json
 import os
 from queue import Empty, Queue
 import subprocess
 from threading import Thread
+from types import SimpleNamespace
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 import pytest
 
@@ -157,6 +160,110 @@ def test_bound_session_receives_external_changes_without_a_pending_request(reque
         rpc("resources/read", URI, error=-32002)
         rpc("resources/subscribe", URI, error=-32002)
         assert rpc("ping") == {}
+
+
+def test_deferred_waits_are_bounded_and_do_not_block_workbench_edits(request_workbench):
+    web = request_workbench
+    desktop = {"X-Formo-Client": "desktop"}
+    state = web("/api/session?sync=1", {"kind": "new"}, **desktop)
+    path = "/api/session/" + state["session"]
+    control = path + "/workbench-bridge"
+    grant = web(control, {"action": "start"}, **desktop)
+    endpoint = "/api/workbench-mcp"
+    headers = {"Authorization": "Bearer " + grant["token"], "Content-Type": "application/json"}
+    seen = {key: state[key] for key in ("document_id", "revision")}
+
+    def wait(observer, head=seen):
+        data = json.dumps({"tool": "wait_revision", "seen": head, "observer": observer}).encode()
+        return urlopen(Request(web.base + endpoint, data, headers), timeout=4)
+
+    try:
+        with pytest.raises(HTTPError, match="404") as wrong:
+            wait(1, dict(seen, document_id="unbound"))
+        wrong.value.close()
+        with ExitStack() as stack:
+            env = dict(os.environ, FORMO_WORKBENCH_MCP_URL=web.base + endpoint,
+                       FORMO_WORKBENCH_MCP_TOKEN=grant["token"])
+            rpc, _, _, notices = stack.enter_context(client("--workbench", env=env))
+            assert rpc("ping") == {}
+            # Acknowledged headers confirm registration before the next write.
+            pending = [stack.enter_context(wait(i)) for i in range(16)]
+            with pytest.raises(HTTPError, match="429") as full:
+                wait(16)
+            full.value.close()
+            # Exhaustion must be visible before the subscriber is told to wait.
+            rpc("resources/subscribe", URI, error=-32603)
+            assert web(endpoint, {"tool": "cancel_revision", "observer": 0}, **headers) == {}
+            assert pending[0].read() == b"2"
+            assert rpc("resources/subscribe", URI) == {}
+            pending[1].close()  # A broken reader must not stall the other observers.
+            changed = web(path + "/model", recipe("apply", [BOX], seen["revision"]), **desktop)
+            assert changed["ok"] and len(changed["events"]) == 1
+            assert all(reply.read() == b"1" for reply in pending[2:])
+            assert notices.get(timeout=3) == NOTICE
+            assert rpc("resources/unsubscribe", URI) == {}
+        # A commit in the gap before the next registration is visible too.
+        with wait(17) as late:
+            assert late.read() == b"1"
+        current = dict(seen, revision=changed["revision"])
+        with wait(18, current) as idle:
+            assert idle.read() == b"0"
+        with wait(19, current) as revoked:
+            web(control, {"action": "stop"}, **desktop)
+            assert revoked.read() == b"2"
+    finally:
+        web(control, {"action": "stop"}, **desktop)
+
+
+def test_revision_wait_does_not_renew_or_follow_a_replaced_grant():
+    from scripts.workbench_mcp import Bridges
+
+    bridges = Bridges()
+    doc = SimpleNamespace(scene=SimpleNamespace(document_id="doc", edit_group=None), revision="doc-1")
+    sessions = {"session": doc}
+    grant = bridges.control("session", doc, {"action": "start"})
+    binding = bridges.sessions["session"]
+    heartbeat = binding.last_seen
+    args = {"observer": 7, "seen": {"document_id": "doc", "revision": "doc-1"}}
+    wait = bridges.wait_revision(sessions, grant["token"], args)
+    assert bridges._revision_hint(sessions, wait) is None
+    assert binding.last_seen == heartbeat
+    binding.last_seen -= 13
+    doc.revision = "doc-2"
+    assert bridges._revision_hint(sessions, wait) == b"2"
+    bridges.control("session", doc, {"action": "start"})
+    assert bridges._revision_hint(sessions, wait) == b"2"
+
+
+def test_menu_wakes_bound_mcp_and_entering_group_ends_observation(request_workbench):
+    web = request_workbench
+    desktop = {"X-Formo-Client": "desktop"}
+    state = web("/api/session?sync=1", {"kind": "new"}, **desktop)
+    path = "/api/session/" + state["session"]
+    control = path + "/workbench-bridge"
+    grant = web(control, {"action": "start"}, **desktop)
+    env = dict(os.environ, FORMO_WORKBENCH_MCP_URL=web.base + "/api/workbench-mcp",
+               FORMO_WORKBENCH_MCP_TOKEN=grant["token"])
+    try:
+        with client("--workbench", env=env) as (rpc, model, read, queue):
+            made = web(path + "/model", recipe("apply", [BOX], state["revision"]), **desktop)
+            uid, = made["events"][0]["changes"]["created"]
+            rpc("resources/subscribe", URI)
+            first = read()["revision"]
+            menu = web(path + "/command?base=" + first, {"op": "layer_add", "name": "Walls"}, **desktop)
+            assert queue.get(timeout=4) == NOTICE
+            replay = model(recipe("query", [{"op": "changes_since", "since": first}]))
+            event, = replay["results"][0]["items"]
+            assert event["revision"] == menu["revision"] and event["changes"]["layers_added"] == ["Walls"]
+            web(path + "/command", {"op": "enter_group", "id": uid}, **desktop)
+            rpc("resources/read", URI, error=-32002)
+            rpc("resources/subscribe", URI, error=-32002)
+            web(path + "/command", {"op": "leave_group"}, **desktop)
+            assert rpc("ping") == {} and queue.empty()
+            rpc("resources/subscribe", URI)
+            assert read()["revision"] != first
+    finally:
+        web(control, {"action": "stop"}, **desktop)
 
 
 def test_read_only_rust_observer_recovers_after_cursor_gap_and_reinitialize():

@@ -6,9 +6,10 @@ use crate::print_json;
 use formo_core::model::Document;
 use serde_json::{json, Value};
 use std::{
-    sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender, TryRecvError},
+    hash::{BuildHasher, RandomState},
+    sync::mpsc::{sync_channel, SyncSender, TryRecvError},
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const URI: &str = "formo://model/revision";
@@ -40,17 +41,21 @@ fn notify() -> Result<(), &'static str> {
     )
 }
 
-/// The worker polls only authorized document metadata, never the model.
-/// Confirmed commits interrupt its idle wait. A burst occupies one slot.
-/// End the old worker before acknowledging an unsubscribe.
+/// One outstanding wait covers both local and external commits. A burst
+/// coalesces at the next authorized metadata read, without copying events.
 struct Remote {
+    observer: u64,
     signal: SyncSender<()>,
     worker: JoinHandle<()>,
-    wake_after_reply: bool,
+    start_after_reply: bool,
 }
 
 impl Remote {
-    fn start(mut seen: Head) -> std::io::Result<Self> {
+    fn start(mut seen: Head) -> Result<Self, ()> {
+        // Correlate cancellation only. The bridge independently checks the
+        // calling grant, even when two processes use the same observer ID.
+        let observer = RandomState::new().hash_one(());
+        let mut first = Some(workbench::begin_wait(observer, &seen).map_err(|_| ())?);
         let (tx, rx) = sync_channel(1);
         let worker = thread::Builder::new()
             .name("formo-revision".into())
@@ -59,39 +64,44 @@ impl Remote {
                 if rx.recv().is_err() {
                     return;
                 }
-                let mut pending = false;
-                loop {
-                    if !pending
-                        && matches!(
-                            rx.recv_timeout(Duration::from_millis(250)),
-                            Err(RecvTimeoutError::Disconnected)
-                        )
-                    {
+                let stopped = || matches!(rx.try_recv(), Err(TryRecvError::Disconnected));
+                while !stopped() {
+                    let start = Instant::now();
+                    let pending = first
+                        .take()
+                        .map_or_else(|| workbench::begin_wait(observer, &seen), Ok);
+                    let Ok(changed) = pending.and_then(workbench::wait_revision) else {
+                        return;
+                    };
+                    if !changed {
+                        // The workbench holds idle waits for a second. Do not
+                        // spin against a broken endpoint returning immediately.
+                        if start.elapsed() < Duration::from_millis(250) {
+                            return;
+                        }
+                        continue;
+                    }
+                    if stopped() {
                         return;
                     }
                     let Some(fresh) = head(None) else {
                         return;
                     };
-                    if fresh.document_id != seen.document_id {
+                    if fresh.document_id != seen.document_id || fresh.revision == seen.revision {
                         return;
                     }
-                    pending = match rx.try_recv() {
-                        Err(TryRecvError::Disconnected) => return,
-                        Err(TryRecvError::Empty) => false,
-                        Ok(()) => true,
-                    };
-                    if fresh.revision != seen.revision {
-                        if notify().is_err() {
-                            return;
-                        }
-                        seen = fresh;
+                    if stopped() || notify().is_err() {
+                        return;
                     }
+                    seen = fresh;
                 }
-            })?;
+            })
+            .map_err(|_| ())?;
         Ok(Self {
+            observer,
             signal: tx,
             worker,
-            wake_after_reply: true,
+            start_after_reply: true,
         })
     }
 }
@@ -103,16 +113,13 @@ pub struct Feed {
 }
 
 impl Feed {
-    pub(super) fn committed(&mut self) {
-        if let Some(remote) = &mut self.remote {
-            remote.wake_after_reply = true;
-        }
-    }
-
     pub(super) fn stop(&mut self) {
         self.local = None;
         if let Some(remote) = self.remote.take() {
             drop(remote.signal);
+            if !remote.start_after_reply && !remote.worker.is_finished() {
+                workbench::cancel_revision(remote.observer);
+            }
             let _ = remote.worker.join();
         }
     }
@@ -127,7 +134,7 @@ impl Drop for Feed {
 impl Session {
     pub fn after_reply(&mut self) -> Result<(), &'static str> {
         if let Some(remote) = &mut self.feed.remote {
-            if std::mem::take(&mut remote.wake_after_reply) {
+            if std::mem::take(&mut remote.start_after_reply) {
                 let _ = remote.signal.try_send(());
             }
         } else if let (Some(seen), Some(doc)) = (&mut self.feed.local, &self.local) {
