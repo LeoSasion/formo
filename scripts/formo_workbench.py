@@ -9,6 +9,7 @@ import math
 import mimetypes
 import os
 import shutil
+import socket
 import struct
 import sys
 import tempfile
@@ -3940,6 +3941,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                     self._json({"error": "Too many revision observers."}, HTTPStatus.TOO_MANY_REQUESTS)
                     return
                 self.close_connection = True
+                # The one-byte wakeup follows the headers in a separate write.
+                self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 self.connection.setblocking(False)
                 self._headers(HTTPStatus.OK, "application/json", 1, Connection="close")
                 self.server.bridges.revision_waits[self.connection] = wait
