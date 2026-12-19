@@ -678,7 +678,23 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 28);
+            assert_eq!(registry.tools(entry, true).count(), 29);
+            let features =
+                json!({"action":"query","arguments":{"targets":[{"id":"a"}],"with_handles":true}});
+            let name = "formo.inspect.features";
+            let read = registry.plan(entry, false, name, features.clone()).unwrap();
+            assert!(matches!(
+                read.steps.as_slice(),
+                [formo_api::Step::FeatureReports {
+                    with_handles: true,
+                    ..
+                }]
+            ));
+            let mut write = features;
+            write["action"] = json!("apply");
+            write["base"] = json!("r-7");
+            assert!(matches!(registry.plan(entry, true, name, write),
+                Err(error) if error.code == "permission"));
             let part=registry.plan(entry,false,"formo.inspect.solids",
                 json!({"action":"query","arguments":{"ids":[{"root_id":"block","path":["floor","column"]}],"include_bounds":true}})).unwrap();
             assert!(matches!(part.steps.as_slice(),[

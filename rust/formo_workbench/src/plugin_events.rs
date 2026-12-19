@@ -594,7 +594,11 @@ mod tests {
         let started = wait(&mut watches, &base);
         assert_eq!(started[0]["matched"], 0);
         assert!(started[0].get("plugin").is_none());
-        let steps = json!([{"op":"box","size":[100,200,300]}, {"op":"box","size":[100,200,300],"origin":[400,0,0]}]);
+        let steps = json!([
+            {"op":"box","size":[100,200,300],"as":"column"},
+            {"op":"make_component","target":{"ref":"column"}},
+            {"op":"instance","target":{"ref":"column"},"origin":[400,0,0]}
+        ]);
         assert!(
             call(json!({"version":1,"action":"preview","steps":steps}), &base)["events"]
                 .as_array()
@@ -660,6 +664,20 @@ mod tests {
         assert!(replay[0].get("plugin").is_none());
         assert_eq!(replay[1], both[1]);
         control(&mut watches, cancel.clone(), head);
+        // A placement ID selects the family only when it is its prototype.
+        for (key, matches) in [(&objects[0], 3), (&objects[1], 0)] {
+            control(
+                &mut watches,
+                json!({"observer":OBSERVER,"since":&base,"filter":{"definitions":[key]}}),
+                head,
+            );
+            let page = wait(&mut watches, head);
+            assert_eq!(page.len(), 1);
+            assert_eq!(page[0]["next"], head);
+            assert_eq!(page[0]["matched"], matches);
+            assert_eq!(page[0].get("plugin").is_some(), matches != 0);
+            control(&mut watches, cancel.clone(), head);
+        }
         let before = call(query.clone(), head);
         control(
             &mut watches,

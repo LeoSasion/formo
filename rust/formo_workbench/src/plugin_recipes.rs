@@ -225,6 +225,37 @@ pub(super) fn dispatch(
 }
 
 #[cfg(test)]
+fn assert_example_tools(tools: &[Value]) {
+    assert_eq!(tools.len(), 29);
+    for command in [
+        "formo.example.object_state",
+        "formo.example.recolor",
+        "formo.example.rotate_instances",
+        "formo.example.set_component_height",
+        "formo.inspect.adjacency",
+        "formo.inspect.bundle",
+        "formo.inspect.children",
+        "formo.inspect.classify",
+        "formo.inspect.clearances",
+        "formo.inspect.edges",
+        "formo.inspect.features",
+        "formo.inspect.intersections",
+        "formo.inspect.nearest",
+        "formo.inspect.preview",
+        "formo.inspect.rays",
+        "formo.inspect.sections",
+        "formo.inspect.snap",
+        "formo.inspect.totals",
+        "formo.inspect.trace",
+    ] {
+        assert!(
+            tools.iter().any(|t| t["name"] == command),
+            "missing {command}"
+        );
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -261,45 +292,7 @@ mod tests {
             panic!()
         };
         let tools = list["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 28);
-        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.children"));
-        assert!(
-            tools
-                .iter()
-                .any(|t| t["name"] == "formo.example.object_state")
-        );
-        assert!(
-            tools
-                .iter()
-                .any(|t| t["name"] == "formo.example.set_component_height")
-        );
-        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.totals"));
-        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.snap"));
-        assert!(
-            tools
-                .iter()
-                .any(|t| t["name"] == "formo.example.rotate_instances")
-        );
-        for command in [
-            "formo.inspect.rays",
-            "formo.inspect.trace",
-            "formo.inspect.nearest",
-            "formo.inspect.sections",
-            "formo.inspect.adjacency",
-            "formo.inspect.classify",
-            "formo.inspect.intersections",
-        ] {
-            assert!(tools.iter().any(|t| t["name"] == command));
-        }
-        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.bundle"));
-        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.edges"));
-        assert!(
-            tools
-                .iter()
-                .any(|t| t["name"] == "formo.inspect.clearances")
-        );
-        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.preview"));
-        assert!(tools.iter().any(|t| t["name"] == "formo.example.recolor"));
+        assert_example_tools(tools);
         let source = r#"{"plugin":"formo.example.wall","action":"apply","arguments":{"length_mm":4000,"height_mm":3000,"thickness_mm":200}}"#;
         let input = super::super::model_input(source, Some("doc-7")).unwrap();
         assert!(matches!(providers.plan(input.clone()),Err(e) if e.code=="permission"));
@@ -637,45 +630,7 @@ pub(super) mod live_tests {
         let (revision, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
         let tools = commands["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 28);
-        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.children"));
-        assert!(
-            tools
-                .iter()
-                .any(|t| t["name"] == "formo.example.object_state")
-        );
-        assert!(
-            tools
-                .iter()
-                .any(|t| t["name"] == "formo.example.set_component_height")
-        );
-        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.totals"));
-        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.snap"));
-        assert!(
-            tools
-                .iter()
-                .any(|t| t["name"] == "formo.example.rotate_instances")
-        );
-        for command in [
-            "formo.inspect.rays",
-            "formo.inspect.trace",
-            "formo.inspect.nearest",
-            "formo.inspect.sections",
-            "formo.inspect.adjacency",
-            "formo.inspect.classify",
-            "formo.inspect.intersections",
-        ] {
-            assert!(tools.iter().any(|t| t["name"] == command));
-        }
-        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.bundle"));
-        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.edges"));
-        assert!(
-            tools
-                .iter()
-                .any(|t| t["name"] == "formo.inspect.clearances")
-        );
-        assert!(tools.iter().any(|t| t["name"] == "formo.inspect.preview"));
-        assert!(tools.iter().any(|t| t["name"] == "formo.example.recolor"));
+        assert_example_tools(tools);
         let wall = json!({"plugin":"formo.example.wall","action":"apply",
             "arguments":{"length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let created = call(wall.clone(), &revision);

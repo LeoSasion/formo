@@ -2067,6 +2067,11 @@ fn event_references_are_shared_and_evicted_in_whole_transactions() {
             && Arc::ptr_eq(&items[1].changes, &undo.events[0].changes)
     );
     assert_eq!(items[0].changes.created.len(), 8192);
+    for event in items {
+        assert_eq!(event.changes.reference_count(), 8192);
+        assert_eq!(event.changes.definitions.len(), 1);
+        assert_eq!(&event.changes.definitions[0].prototype_id, id);
+    }
     assert_eq!(items[0].changes.created, items[1].changes.removed);
     let redo = run(&mut doc, "redo", json!([]));
     assert_eq!(
@@ -3688,6 +3693,20 @@ fn shared_height_tracks_each_fork_and_uses_one_history_item() {
         assert!((rows[i]["volume_m3"].as_f64().unwrap() - volume).abs() < 1e-10);
     }
     assert_eq!(resized.events[0].changes.updated.len(), 3);
+    let changes = &resized.events[0].changes;
+    // Each fork kept its own edited shape. Replaying the transaction must
+    // invalidate all three local analyses even when the keys stay in use.
+    assert_eq!(changes.reference_count(), 3);
+    assert_eq!(changes.definitions.len(), 3);
+    for id in ids {
+        let key = changes
+            .definitions
+            .iter()
+            .find(|d| &d.prototype_id == id)
+            .unwrap();
+        assert!(key.geometry && key.membership && !key.placement);
+    }
+    assert_eq!(changes.inverse().definitions, changes.definitions);
     let after = doc.export_fm();
     let mut reopened = Document::from_fm(&after).unwrap();
     assert_eq!(
@@ -4034,6 +4053,12 @@ fn mixed_family_protects_nested_uses_and_replays_successive_owner_splits() {
         assert_eq!(rows[1]["geometry"]["vertices"], 8);
         let split = run(&mut doc, "apply", json!([separate(1), separate(2)]));
         assert!(split.ok, "{:?}", split.error);
+        let definitions = &split.events[0].changes.definitions;
+        assert_eq!(definitions.len(), 3);
+        for (i, key) in definitions.iter().enumerate() {
+            assert_eq!(key.prototype_id, target(i as i32 + 1)["id"]);
+            assert!(key.membership && !key.geometry && !key.placement);
+        }
         let partial = doc.export_fm();
         let paused: Value = serde_json::from_slice(&partial).unwrap();
         let groups = paused["scene"]["groups"].as_array().unwrap();

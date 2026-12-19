@@ -209,7 +209,23 @@ fn full_journal_page_and_rejected_responses_preserve_the_frame() {
         panic!()
     };
     items[0].revision = "r0".into();
-    for bad in [bulk(n + 1), duplicate, polluted, stale] {
+    let mut overflow = page("r2", true);
+    let Outcome::Changes { items, .. } = &mut overflow.results[0] else {
+        panic!()
+    };
+    items[0].changes = Changes {
+        definitions: (0..=formo_api::MAX_EVENT_DEFINITIONS)
+            .map(|i| formo_api::DefinitionChange {
+                prototype_id: format!("{i:032x}"),
+                membership: true,
+                geometry: false,
+                placement: false,
+            })
+            .collect(),
+        ..Default::default()
+    }
+    .into();
+    for bad in [bulk(n + 1), overflow, duplicate, polluted, stale] {
         let e = sub.poll("doc", "r2", true, |_| Ok(bad)).err().unwrap();
         assert_eq!(e.code, "plugin");
         assert_eq!(sub.since(), "r0");

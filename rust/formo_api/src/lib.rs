@@ -1586,15 +1586,17 @@ pub struct Changes {
     pub resource_libraries: Vec<String>,
 }
 
-/// Total reference budget for the committed journal of one open document.
+/// Object and resource references in the committed journal of one open document.
 pub const MAX_EVENT_REFERENCES: usize = 16_384;
+/// Derived family keys have an independent ceiling. Two full batches of
+/// 8192 placements must remain replayable even with membership hints.
+pub const MAX_EVENT_DEFINITIONS: usize = 16_384;
 
 impl Changes {
-    /// Count complete event payload references once per transaction. Both
+    /// Count object and resource references once per transaction. Both
     /// the journal and read-only WASM host use this definition.
     pub fn reference_count(&self) -> usize {
         self.created.len()
-            + self.definitions.len()
             + self.updated.len()
             + self.removed.len()
             + self.materials_added.len()

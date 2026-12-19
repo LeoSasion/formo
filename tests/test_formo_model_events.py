@@ -91,6 +91,11 @@ def test_mcp_reader_resumes_after_a_real_menu_edit_or_a_revision_gap(request_wor
         first, second = received["results"][0]["items"]
         assert first == made["events"][0] and second["action"] == "apply"
         assert second["revision"] == menu["revision"] and second["changes"]["updated"] == [uid]
+        assert second["changes"]["definitions"] == [
+            {"prototype_id": uid, "geometry": False, "membership": True, "placement": False}]
+        by_component = query(origin)
+        by_component["steps"][0]["filter"] = {"definitions": [uid], "origins": ["menu"]}
+        assert agent(by_component)["results"][0]["items"] == [second]
         assert not received["events"] and received["revision"] == menu["revision"]
         assert not request(control, {"action": "poll"}, **desktop)["refresh"]
         assert agent(recipe("undo", base=menu["revision"]))["error"]["code"] == "permission"

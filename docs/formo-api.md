@@ -248,7 +248,7 @@ formo mcp --open wall.fm --allow-save --output copy.fm
  "filter":{"definitions":["顶层原型的对象ID"],"actions":["undo","redo"]}}]}
 ```
 
-每条事件的 `changes.definitions` 按 `prototype_id` 排序，同一键在一笔事务中只列一次。没有涉及组件时省略。每个键占用一个日志引用，撤销和重做沿用同一组失效标记。它们只指导重新读取，不携带网格。新增、更新和移除对象的准确范围继续使用 `created`、`updated` 和 `removed`。
+每条事件的 `changes.definitions` 按 `prototype_id` 排序，同一键在一笔事务中只列一次。没有涉及组件时省略。组件键单独计数，整份日志最多保留 16,384 个键，超出时按整笔事务淘汰。它们不占用原有的 16,384 条对象与资源引用。撤销和重做沿用同一组失效标记。它们只指导重新读取，不携带网格。新增、更新和移除对象的准确范围继续使用 `created`、`updated` 和 `removed`。
 
 | 标记 | 重新读取的范围 |
 |---|---|

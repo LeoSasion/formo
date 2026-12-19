@@ -97,6 +97,7 @@ fn deliver(
         return Ok(reply);
     }
     let mut references = 0;
+    let mut definitions = 0;
     let mut seen = std::collections::HashSet::with_capacity(items.len());
     for (index, event) in items.iter().enumerate() {
         if event.revision.is_empty()
@@ -108,7 +109,10 @@ fn deliver(
             return Err(invalid());
         }
         references += event.changes.reference_count();
-        if references > formo_api::MAX_EVENT_REFERENCES {
+        definitions += event.changes.definitions.len();
+        if references > formo_api::MAX_EVENT_REFERENCES
+            || definitions > formo_api::MAX_EVENT_DEFINITIONS
+        {
             return Err(invalid());
         }
     }
@@ -127,7 +131,8 @@ fn deliver(
     })?;
     // Only the committed page can add fuel. The journal cap also bounds
     // the total callback budget, independent of the requested page length.
-    let budget = CALL_FUEL + references as u64 * 6144;
+    let work = (references + definitions).min(formo_api::MAX_EVENT_REFERENCES);
+    let budget = CALL_FUEL + work as u64 * 6144;
     let response = exchange(&guest.module()?, &bytes, budget)?.response;
     drop(guest.require_loaded()?);
     let data = match response {

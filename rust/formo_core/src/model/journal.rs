@@ -5,13 +5,14 @@ use super::{fail, Result};
 use formo_api::{Action, Changes, Event, EventAction, EventFilter, EventTopic, Failure, Outcome};
 use std::collections::VecDeque;
 
-use formo_api::MAX_EVENT_REFERENCES;
+use formo_api::{MAX_EVENT_DEFINITIONS, MAX_EVENT_REFERENCES};
 const MAX_EVENTS: usize = 64;
 
 #[derive(Default)]
 pub(super) struct Journal {
     records: VecDeque<Record>,
     references: usize,
+    definitions: usize,
 }
 
 struct Record {
@@ -213,9 +214,11 @@ impl Journal {
         {
             self.records.clear();
             self.references = 0;
+            self.definitions = 0;
         }
         let references = event.changes.reference_count();
         self.references += references;
+        self.definitions += event.changes.definitions.len();
         self.records.push_back(Record {
             base,
             event,
@@ -223,9 +226,13 @@ impl Journal {
         });
         // Drop only complete transactions, including the newest one if a
         // single very large edit exceeds the retention budget.
-        while self.records.len() > MAX_EVENTS || self.references > MAX_EVENT_REFERENCES {
+        while self.records.len() > MAX_EVENTS
+            || self.references > MAX_EVENT_REFERENCES
+            || self.definitions > MAX_EVENT_DEFINITIONS
+        {
             let removed = self.records.pop_front().expect("journal over budget");
             self.references -= removed.references;
+            self.definitions -= removed.event.changes.definitions.len();
         }
     }
 

@@ -127,7 +127,8 @@ def test_plugins_see_one_transaction_and_undo_without_capturing_a_document(bound
 
         try:
             tools = rpc("tools/list", {})["tools"]
-            assert len(tools) == (33 if bound else 29)
+            assert len(tools) == (34 if bound else 30)
+            assert "formo.inspect.features" in {t["name"] for t in tools}
             assert "formo.example.rotate_instances" in {t["name"] for t in tools}
             palette = "formo.example.recolor"
             spec = next(t for t in tools if t["name"] == palette)
