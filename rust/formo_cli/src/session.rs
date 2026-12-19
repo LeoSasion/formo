@@ -233,6 +233,9 @@ impl Session {
                     return Some(rpc_response(id, service_result(result)));
                 }
                 let mut result = self.call(name, params["arguments"].to_string().as_bytes());
+                if result.ok && !result.events.is_empty() {
+                    self.feed.committed();
+                }
                 let mut content = vec![Value::Null];
                 for item in &mut result.results {
                     if let formo_api::Outcome::Render { png_base64, .. }

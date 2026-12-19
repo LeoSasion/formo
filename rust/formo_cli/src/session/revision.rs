@@ -6,7 +6,7 @@ use crate::print_json;
 use formo_core::model::Document;
 use serde_json::{json, Value};
 use std::{
-    sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender},
+    sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender, TryRecvError},
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -41,12 +41,12 @@ fn notify() -> Result<(), &'static str> {
 }
 
 /// The worker polls only authorized document metadata, never the model.
-/// A channel disconnect interrupts
-/// its idle wait. End the old worker before acknowledging an unsubscribe.
+/// Confirmed commits interrupt its idle wait. A burst occupies one slot.
+/// End the old worker before acknowledging an unsubscribe.
 struct Remote {
     signal: SyncSender<()>,
     worker: JoinHandle<()>,
-    starting: bool,
+    wake_after_reply: bool,
 }
 
 impl Remote {
@@ -59,17 +59,27 @@ impl Remote {
                 if rx.recv().is_err() {
                     return;
                 }
-                while let Err(RecvTimeoutError::Timeout) =
-                    rx.recv_timeout(Duration::from_millis(250))
-                {
-                    let Some(fresh) = head(None) else {
-                        return;
-                    };
-                    if fresh.document_id != seen.document_id
-                        || !matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty))
+                let mut pending = false;
+                loop {
+                    if !pending
+                        && matches!(
+                            rx.recv_timeout(Duration::from_millis(250)),
+                            Err(RecvTimeoutError::Disconnected)
+                        )
                     {
                         return;
                     }
+                    let Some(fresh) = head(None) else {
+                        return;
+                    };
+                    if fresh.document_id != seen.document_id {
+                        return;
+                    }
+                    pending = match rx.try_recv() {
+                        Err(TryRecvError::Disconnected) => return,
+                        Err(TryRecvError::Empty) => false,
+                        Ok(()) => true,
+                    };
                     if fresh.revision != seen.revision {
                         if notify().is_err() {
                             return;
@@ -81,7 +91,7 @@ impl Remote {
         Ok(Self {
             signal: tx,
             worker,
-            starting: true,
+            wake_after_reply: true,
         })
     }
 }
@@ -93,6 +103,12 @@ pub struct Feed {
 }
 
 impl Feed {
+    pub(super) fn committed(&mut self) {
+        if let Some(remote) = &mut self.remote {
+            remote.wake_after_reply = true;
+        }
+    }
+
     pub(super) fn stop(&mut self) {
         self.local = None;
         if let Some(remote) = self.remote.take() {
@@ -111,8 +127,7 @@ impl Drop for Feed {
 impl Session {
     pub fn after_reply(&mut self) -> Result<(), &'static str> {
         if let Some(remote) = &mut self.feed.remote {
-            if remote.starting {
-                remote.starting = false;
+            if std::mem::take(&mut remote.wake_after_reply) {
                 let _ = remote.signal.try_send(());
             }
         } else if let (Some(seen), Some(doc)) = (&mut self.feed.local, &self.local) {
