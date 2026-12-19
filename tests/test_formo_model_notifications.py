@@ -22,11 +22,13 @@ def client(*flags, env=None):
     cli, _ = binaries()
     with subprocess.Popen([cli, "mcp", *flags], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, env=env) as proc:
-        queue = Queue()
+        queue, replies = Queue(), Queue()
 
         def receive():
             for line in proc.stdout:
-                queue.put(json.loads(line))
+                frame = json.loads(line)
+                # A bound observer can wake while another request is in flight.
+                (replies if "id" in frame else queue).put(frame)
 
         reader = Thread(target=receive, daemon=True)
         reader.start()
@@ -42,7 +44,7 @@ def client(*flags, env=None):
             proc.stdin.flush()
             if notification:
                 return None
-            output = queue.get(timeout=8)
+            output = replies.get(timeout=8)
             assert output.get("id") == serial, output
             if error is not None:
                 assert output["error"]["code"] == error
@@ -89,7 +91,7 @@ def test_native_resource_subscription_preserves_transaction_and_cursor():
         assert rpc("resources/subscribe", URI) == rpc("resources/subscribe", URI) == {}
         assert model(recipe("preview", [BOX], first))["ok"]
         assert not model(recipe("apply", [BOX, wrong], first))["ok"]
-        assert read() == before
+        assert read() == before and queue.empty()
         latest = first
         events = []
         for action, steps in [("apply", [BOX, dict(BOX, origin=[1000, 0, 0])]), ("undo", []), ("redo", [])]:
@@ -214,5 +216,44 @@ def test_replacing_the_document_ends_subscription_without_exposing_its_successor
             rpc("resources/subscribe", URI, error=-32002)
             assert not model(recipe("query"))["ok"]
             assert rpc("resources/unsubscribe", URI) == {}
+    finally:
+        web(control, {"action": "stop"}, **desktop)
+
+
+def test_bound_writer_replays_the_whole_burst_and_rechecks_grants(request_workbench):
+    web = request_workbench
+    desktop = {"X-Formo-Client": "desktop"}
+    state = web("/api/session?sync=1", {"kind": "new"}, **desktop)
+    path = "/api/session/" + state["session"]
+    control = path + "/workbench-bridge"
+    grant = web(control, {"action": "start", "can_model": True, "allow_modeling": True}, **desktop)
+    env = dict(os.environ, FORMO_WORKBENCH_MCP_URL=web.base + "/api/workbench-mcp",
+               FORMO_WORKBENCH_MCP_TOKEN=grant["token"])
+    try:
+        with client("--workbench", "--allow-modeling", env=env) as (rpc, model, read, queue):
+            rpc("resources/subscribe", URI)
+            cursor = first = read()["revision"]
+            history = []
+            for action in ["apply", "undo", "redo", "undo", "redo"]:
+                result = model(recipe(action, [BOX] if action == "apply" else [], cursor))
+                assert result["ok"] and len(result["events"]) == 1
+                cursor = result["revision"]
+                history.extend(result["events"])
+            assert queue.get(timeout=4) == NOTICE
+            replay = model(recipe("query", [{"op": "changes_since", "since": first}]))
+            assert replay["results"] == [{"kind": "changes", "items": history,
+                                          "next": cursor, "more": False}]
+            rpc("resources/unsubscribe", URI)
+            count = 1
+            while not queue.empty():
+                assert queue.get_nowait() == NOTICE
+                count += 1
+            assert count <= len(history)
+            web(control, {"action": "poll", "allow_modeling": False}, **desktop)
+            rpc("resources/subscribe", URI)
+            assert model(recipe("undo", base=cursor))["error"]["code"] == "permission"
+            assert read()["revision"] == cursor
+            with pytest.raises(Empty):
+                queue.get(timeout=.55)
     finally:
         web(control, {"action": "stop"}, **desktop)

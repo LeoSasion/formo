@@ -48,9 +48,21 @@ fn endpoint(url: &str) -> Result<u16, Failure> {
         .ok_or_else(disconnected)
 }
 
+fn client(timeout: Duration) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .try_proxy_from_env(false)
+        .redirects(0)
+        .timeout(timeout)
+        .build()
+}
+
 /// The same scoped, loopback-only transport for every bound tool.
 /// Never follow redirects or expose connection details in error messages.
 fn post<T: DeserializeOwned>(body: &Value, timeout: Duration) -> Result<T, Failure> {
+    post_with(&client(timeout), body)
+}
+
+fn post_with<T: DeserializeOwned>(agent: &ureq::Agent, body: &Value) -> Result<T, Failure> {
     let port = endpoint(&std::env::var("FORMO_WORKBENCH_MCP_URL").map_err(|_| disconnected())?)?;
     let token = std::env::var("FORMO_WORKBENCH_MCP_TOKEN").map_err(|_| disconnected())?;
     if token.is_empty()
@@ -60,11 +72,6 @@ fn post<T: DeserializeOwned>(body: &Value, timeout: Duration) -> Result<T, Failu
     {
         return Err(disconnected());
     }
-    let agent = ureq::AgentBuilder::new()
-        .try_proxy_from_env(false)
-        .redirects(0)
-        .timeout(timeout)
-        .build();
     let result = agent
         .post(&format!("http://127.0.0.1:{port}/api/workbench-mcp"))
         .set("Content-Type", "application/json")
@@ -98,7 +105,11 @@ fn post<T: DeserializeOwned>(body: &Value, timeout: Duration) -> Result<T, Failu
 /// A revision hint reuses the existing scoped metadata read. It cannot
 /// keep the desktop grant alive, save a document or acquire write access.
 pub fn revision() -> Result<crate::session::Head, Failure> {
-    post(&json!({"tool":"document_info"}), Duration::from_secs(2))
+    // Reuse transport state only. Check endpoint and authorization per request.
+    thread_local! {
+        static READER: ureq::Agent = client(Duration::from_secs(2));
+    }
+    READER.with(|agent| post_with(agent, &json!({"tool":"document_info"})))
 }
 
 pub fn model(request: &Request) -> Result<Reply, Failure> {
