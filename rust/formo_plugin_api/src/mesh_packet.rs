@@ -108,10 +108,22 @@ mod tests {
                     Outcome::Meshes {
                         instances: vec![],
                         definitions: vec![graph.clone(), graph.clone()],
+                        attributes: vec![
+                            Default::default(),
+                            formo_api::MeshAttributes {
+                                edges: vec![formo_api::EdgeAttributes {
+                                    edge: 0,
+                                    layer: Some("结构".into()),
+                                    ..Default::default()
+                                }],
+                                ..Default::default()
+                            },
+                        ],
                     },
                     Outcome::Meshes {
                         instances: vec![],
                         definitions: vec![graph],
+                        attributes: vec![],
                     },
                 ],
             },

@@ -9,7 +9,6 @@ use std::collections::BTreeSet;
 #[derive(Clone, Copy)]
 pub(in crate::model) struct Budget {
     bytes: usize,
-    #[cfg(feature = "python")]
     pub(in crate::model) rows: usize,
 }
 
@@ -17,7 +16,6 @@ impl Default for Budget {
     fn default() -> Self {
         Self {
             bytes: 512 * 1024,
-            #[cfg(feature = "python")]
             rows: 1_048_576,
         }
     }
@@ -29,7 +27,6 @@ pub(in crate::model) struct Keys {
     definitions: BTreeSet<String>,
     materials: BTreeSet<String>,
     layers: BTreeSet<String>,
-    #[cfg(feature = "python")]
     pub(in crate::model) meshes: std::collections::HashSet<usize>,
     pub(in crate::model) budget: Budget,
 }
@@ -61,6 +58,44 @@ impl Keys {
 
     pub(in crate::model) fn material(&mut self, name: &str) -> Result<()> {
         self.budget.add(&mut self.materials, name, 1024)
+    }
+
+    pub(in crate::model) fn attributes(&mut self, mesh: &crate::model::Mesh) -> Result<()> {
+        let Some(table) = mesh.attributes() else {
+            return Ok(());
+        };
+        // Tables belong to the document or the staged patch throughout this read.
+        if !self.meshes.insert(std::ptr::from_ref(table) as usize) {
+            return Ok(());
+        }
+        self.budget.rows = self
+            .budget
+            .rows
+            .checked_sub(table.edges.len() + table.faces.len())
+            .ok_or_else(|| formo_api::Failure::new("limit", "Select fewer mesh resource tags."))?;
+        for name in table
+            .edges
+            .iter()
+            .filter_map(|e| e.layer.as_deref())
+            .chain(table.faces.iter().filter_map(|f| f.layer.as_deref()))
+        {
+            self.layer(name)?;
+        }
+        for name in table
+            .edges
+            .iter()
+            .filter_map(|e| e.material.as_deref())
+            .chain(
+                table
+                    .faces
+                    .iter()
+                    .flat_map(|f| [f.material.as_deref(), f.back_material.as_deref()])
+                    .flatten(),
+            )
+        {
+            self.material(name)?;
+        }
+        Ok(())
     }
 
     fn labels(&mut self, layer: Option<&str>, material: Option<&str>) -> Result<()> {
@@ -131,13 +166,20 @@ impl<H: Host> Batch<'_, H> {
                 self.charge_node()?;
                 let item = &node.object;
                 keys.labels(item.layer.as_deref(), item.material.as_deref())?;
-                if let Some(owner) = &item.prototype_id {
-                    keys.owner(Some(owner))?;
-                    let source = self.patch.forks.sources.get(owner).unwrap_or(owner);
-                    if self.creation(source).is_none() {
-                        self.host
-                            .mesh_dependencies(&self.host.root_group(source)?, keys)?;
-                    }
+                keys.owner(item.prototype_id.as_deref())?;
+                let owner = item.prototype_id.as_ref().unwrap_or(&item.id);
+                let source = self.patch.forks.sources.get(owner).unwrap_or(owner);
+                if let Some(mesh) = self
+                    .patch
+                    .definitions
+                    .get(owner)
+                    .or_else(|| self.staged_mesh(source))
+                    .or(node.mesh.as_ref())
+                {
+                    keys.attributes(mesh)?;
+                } else if item.prototype_id.is_some() && self.creation(source).is_none() {
+                    self.host
+                        .mesh_dependencies(&self.host.root_group(source)?, keys)?;
                 }
             }
             return Ok(());
@@ -148,7 +190,18 @@ impl<H: Host> Batch<'_, H> {
         host.check_member(&group)?;
         if path.is_empty() {
             self.charge_node()?;
-            host.mesh_dependencies(&group, keys)?;
+            let owner = root.prototype_id.as_ref().unwrap_or(&root.id);
+            let source = self.patch.forks.sources.get(owner).unwrap_or(owner);
+            if let Some(mesh) = self
+                .patch
+                .definitions
+                .get(owner)
+                .or_else(|| self.staged_mesh(source))
+            {
+                keys.attributes(mesh)?;
+            } else {
+                host.mesh_dependencies(&group, keys)?;
+            }
             return self.descendants(&group, 0, keys);
         }
         let mut first = true;

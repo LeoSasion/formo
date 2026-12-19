@@ -385,6 +385,8 @@ class _MaterialState:
                 return
             for f, _ in cmd._old_faces:
                 self.faces[id(f)] = (f, f.attrs, f.attrs.copy())
+            for f, _ in cmd._old_backs:
+                self.faces[id(f)] = (f, f.attrs, f.attrs.copy())
             for obj, _ in cmd._old_groups or ():
                 self.owners[id(obj)] = (obj, obj.material)
         elif isinstance(cmd, (SetGroupMaterialCommand, SetEdgeMaterialCommand,
@@ -436,6 +438,9 @@ class _MaterialState:
             for f, old in part._old_faces or ():
                 f.attrs.clear()
                 f.attrs.update(old)
+            for f, back in part._old_backs:
+                f.attrs["back"] = back
+            part._old_backs.clear()
             for obj, old in part._old_groups or ():
                 obj.material = old
             # A retry must capture the current recipe and the current
@@ -2423,6 +2428,7 @@ class RestampMaterialCommand(Command):
         self._old_material = None
         self._old_faces: Optional[list] = None   # (face, {key: old value})
         self._old_groups: Optional[list] = None  # (container, old material)
+        self._old_backs = []  # separate reverse stamps in Rust palette transactions
         self._old_target = None   # a renamed-onto entry, put back by undo
         self._meshes: Optional[list] = None      # the ones restamped
 
@@ -2442,7 +2448,7 @@ class RestampMaterialCommand(Command):
         return src is not None and "meta" in src and not src["meta"].get(table)
 
     @staticmethod
-    def _capture_targets(scene, targets):
+    def _capture_targets(scene, targets, *, include_backs=False):
         """Collect each equipped container, face and edge for a set of paint names.
 
         A shared mesh contributes faces once, while its containers can
@@ -2483,6 +2489,14 @@ class RestampMaterialCommand(Command):
                     if key not in found:
                         found.add(key)
                         cmd._meshes.append(mesh)
+                if include_backs and isinstance(back := f.attrs.get("back"), dict):
+                    key = back.get("mat")
+                    cmd = targets.get(key) if isinstance(key, str) else None
+                    if cmd is not None:
+                        cmd._old_backs.append((f, back))
+                        if key not in found:
+                            found.add(key)
+                            cmd._meshes.append(mesh)
         for g in iter_groups(getattr(scene, "kept_components", ())):
             if g.mesh is not loose:
                 meshes[id(g.mesh)] = g.mesh
@@ -2509,12 +2523,15 @@ class RestampMaterialCommand(Command):
             targets = {cmd._name: cmd for cmd in commands}
             for key, cmd in targets.items():
                 cmd._old_material = scene.materials[key]
-            placed = cls._capture_targets(scene, targets)
+            placed = cls._capture_targets(scene, targets, include_backs=True)
         for cmd in reversed(commands) if undo else commands:
             if undo:
                 cmd._restore_paint(scene)
             else:
                 cmd._put_paint(scene, cmd._new.face_attrs())
+            for face, back in cmd._old_backs:
+                # Don't mutate a shared back recipe or lose local UV/finish data.
+                face.attrs["back"] = back if undo else dict(back, color=cmd._new.color)
             # Each changed mesh still receives its serial increment. The
             # hierarchy needs to be marked dirty only once for this batch.
             cmd._count_meshes(scene, placed)

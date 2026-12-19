@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Reopen attachment-free snapshots using one parser for geometry across
 //! hosts. The reconstructed model must also pass a complete encoding check.
+mod attributes;
 mod display;
 use super::{
     batch::name,
@@ -9,7 +10,7 @@ use super::{
     hierarchy::{Container, Pose, MAX_DEPTH},
     Creation, Mesh, Result,
 };
-use crate::jsondoc::{mesh_blocks, Block};
+use crate::jsondoc::{model_mesh_blocks, Block};
 pub(super) use display::{Camera, Views};
 use formo_api::{Failure, Layer, Object, DEFAULT_LAYER};
 use serde::{Deserialize, Serialize};
@@ -289,11 +290,19 @@ fn explicit(block: &Block) -> Result<Mesh> {
     Ok(result)
 }
 
-fn primitive(block: &Block, ext: Option<Extension>) -> Result<Mesh> {
+fn primitive(block: &Block, ext: Option<Extension>, reader: &Reader<'_>) -> Result<Mesh> {
+    let decorated = !block.attrs.is_empty()
+        || !block.edge_materials.is_empty()
+        || !block.layer_names.is_empty();
     let cylinder = match ext {
         Some(Extension::Mesh { mesh: 1, history }) => {
-            return super::topology::restore(explicit(block)?, history)
+            let mut mesh = explicit(block)?;
+            if decorated {
+                mesh.set_attributes(reader.attributes(block)?);
+            }
+            return super::topology::restore(mesh, history);
         }
+        _ if decorated => return Err(unsupported()),
         Some(Extension::Mesh { .. } | Extension::MeshRef { .. }) => return Err(unsupported()),
         Some(Extension::Cylinder { cylinder }) => Some(cylinder),
         None => None,
@@ -385,7 +394,7 @@ impl Reader<'_> {
             let block = self.protos.get(group.proto).ok_or_else(unsupported)?.block;
             let mesh = if let Some(index) = block {
                 let block = self.blocks.get(index).ok_or_else(unsupported)?;
-                let mesh = primitive(block, group.ext)?;
+                let mesh = primitive(block, group.ext, self)?;
                 if let Some(meta) = self.workbench.as_mut() {
                     if mesh.source().is_some() {
                         let [a, b, ..] = block.curves.as_slice() else {
@@ -518,7 +527,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     if bytes.len() > MAX_NATIVE_FILE_BYTES {
         return fail("limit", "Open files larger than 64 MiB in the workbench.");
     }
-    let (text, blocks) = mesh_blocks(bytes).map_err(|_| unsupported())?;
+    let (text, blocks) = model_mesh_blocks(bytes).map_err(|_| unsupported())?;
     let File {
         app_version,
         igz_format,

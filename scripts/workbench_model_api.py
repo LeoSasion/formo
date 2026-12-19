@@ -16,7 +16,7 @@ from core.history import (
 )
 from core.materials import Material
 from formats.igz import _SharedTopology
-from scripts import workbench_terrain
+from scripts import workbench_mesh_attributes, workbench_terrain
 
 
 def _matrix(translation, degrees, mirrored, frame):
@@ -110,15 +110,17 @@ def _new_group(creation, paint, prototype=None):
         return group
     if tag := _source_tag(mesh, shared=group.component):
         group.ext = tag
-    _populate(group.mesh, mesh)
+    _populate(group.mesh, mesh, paint)
     return group
 
 
-def _populate(target, mesh, rims=None, topology=None):
+def _populate(target, mesh, paint, rims=None, topology=None):
     # The live graph is cheaper for small primitives. Use a planned mesh
     # for large wires, with the same topology, drawing, and edit history.
     if "refs" in mesh:
-        return _planned_mesh(target, mesh, rims, topology)
+        return _planned_mesh(target, mesh, paint, rims, topology)
+    if "attributes" in mesh:
+        raise ValueError("Mesh attributes require the indexed transfer.")
     points = [QVector3D(*p) for p in mesh["points"]]
     roles = mesh.get("edge_roles")
     if roles:
@@ -146,7 +148,7 @@ def _populate(target, mesh, rims=None, topology=None):
     return target
 
 
-def _planned_mesh(target, mesh, rims=None, topology=None):
+def _planned_mesh(target, mesh, paint, rims=None, topology=None):
     """Use the same topology plan as indexed geometry loaded from disk."""
     import numpy as np
     from core.mesh import DeferredMesh
@@ -167,6 +169,8 @@ def _planned_mesh(target, mesh, rims=None, topology=None):
         flags = (roles == 0).view(np.uint8)
     mesh.update(meta={}, edges=refs[:2 * ne].reshape(ne, 2), rings=refs[2 * ne:],
                 curves=curves, layers=None, flags=flags, sequential=True)
+    if "attributes" in mesh:
+        workbench_mesh_attributes.install(mesh, mesh.pop("attributes"), paint)
     build = _PlannedPlacement(mesh)
 
     def materialize(m):
@@ -336,7 +340,7 @@ class ModelBatch(Command):
             for uid, data in patch["geometry"].items():
                 if tag := _source_tag(data):
                     sources_after[uid] = tag
-                private[uid] = _populate(Mesh(), data, view.rims.get(uid), view.prism_plans.get(uid))
+                private[uid] = _populate(Mesh(), data, paint, view.rims.get(uid), view.prism_plans.get(uid))
         if "placements" in patch:
             owner, name, layer, degrees, mirrored, frame, positions = patch["placements"]
             prototype = view.index[owner]
@@ -374,7 +378,7 @@ class ModelBatch(Command):
         for key, (source, data) in patch.get("definitions", {}).items():
             from core.mesh import Mesh
             tag = _source_tag(data, shared=True)
-            mesh = _populate(Mesh(), data, view.rims.get(source), view.prism_plans.get(source))
+            mesh = _populate(Mesh(), data, paint, view.rims.get(source), view.prism_plans.get(source))
             replacements[key] = mesh, tag
         if replacements:
             for group, record in zip(self.created, patch["created"], strict=True):
@@ -649,6 +653,7 @@ class _LiveScene:
         self._verified_members = set()
         self._member_groups, self._member_meshes = {}, {}
         self._edge_indices = {}
+        self._attribute_layers = None
         self.rims = {}
         self.prism_plans = {}
         self._endpoints = None
@@ -813,6 +818,9 @@ class _LiveScene:
         item = self.scene.materials.get(name)
         return (item is not None and item.name == name and item.color is not None
                 and item.texture is None)
+
+    def solid_stamp(self, name):
+        return workbench_mesh_attributes.solid_stamp(self.scene.materials, name)
 
     def material(self, name):
         item = self.scene.materials.get(name)
@@ -1085,8 +1093,20 @@ class _LiveScene:
              len(e.faces), bool(e.soft), bool(e.hidden), e.curve is not None)
             for e in mesh.edges[page]]
 
-    def editable_mesh(self, uid, shared=None):
-        """Permit a replacement only when every per-element field can round-trip."""
+    def mesh_attributes(self, uid):
+        group = self._query_group(uid)
+        if not self._valid_projection(uid, group):
+            return None
+        if self._attribute_layers is None:
+            if len(self.scene.layers) > workbench_mesh_attributes.LIMIT:
+                return None
+            self._attribute_layers = {item.name for item in self.scene.layers}
+        if len(self._attribute_layers) != len(self.scene.layers):
+            return None
+        return workbench_mesh_attributes.read(group.mesh, self._attribute_layers, self.scene.materials)
+
+    def editable_topology(self, uid, shared=None):
+        """Check the edit scope. Rust must also validate the original attribute rows."""
         from core.mesh import DeferredMesh
 
         group = self.index[uid]
@@ -1105,14 +1125,8 @@ class _LiveScene:
         mesh = group.mesh
         if type(mesh) is DeferredMesh:
             src = mesh.__dict__["_deferred_source"]
-            if (src["meta"].get("edge_materials") or any(i >= 0 for i in src["face_attr"])
-                    or len(src["edges"]) > 8192 or len(src["rings"]) > 24576):
-                return False
-            plan = lazy_mesh.plan_of(mesh)
-            return all(v is None for v in plan.layer)
-        return (len(mesh.edges) <= 8192 and len(mesh.faces) <= 8192
-                and all(e.layer is None and e.material is None for e in mesh.edges)
-                and all(not f.attrs and not f.interior for f in mesh.faces))
+            return len(src["edges"]) <= 8192 and len(src["rings"]) <= 24576
+        return len(mesh.edges) <= 8192 and len(mesh.faces) <= 8192
 
     def surface(self, uid, topology=False):
         """Borrow the same original ring buffers for projections and exact graph reads."""

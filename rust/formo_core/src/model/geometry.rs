@@ -271,6 +271,21 @@ impl Mesh {
         })
     }
 
+    pub(super) fn attributes(&self) -> Option<&formo_api::MeshAttributes> {
+        self.wire_mesh
+            .as_ref()?
+            .explicit
+            .as_ref()?
+            .attributes
+            .as_deref()
+    }
+
+    pub(super) fn set_attributes(&mut self, attributes: formo_api::MeshAttributes) {
+        let wire = Arc::make_mut(self.wire_mesh.as_mut().expect("explicit mesh"));
+        wire.explicit.as_mut().expect("explicit graph").attributes =
+            (!attributes.is_empty()).then(|| Box::new(attributes));
+    }
+
     pub(super) fn is_explicit(&self) -> bool {
         self.wire_mesh
             .as_ref()

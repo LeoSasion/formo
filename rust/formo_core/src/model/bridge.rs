@@ -379,6 +379,9 @@ fn planned_mesh<'py>(py: Python<'py>, item: &super::Mesh) -> PyResult<Bound<'py,
     mesh.set_item("face_attr", PyArray1::from_vec(py, vec![-1_i32; nf]))?;
     if let Some(graph) = &wire.explicit {
         mesh.set_item("explicit", PyArray1::from_vec(py, graph.flags.clone()))?;
+        if let Some(attributes) = graph.attributes.as_deref() {
+            mesh.set_item("attributes", pythonize(py, attributes)?)?;
+        }
         if !graph.history.is_empty() {
             mesh.set_item("history", pythonize(py, graph.history.as_ref())?)?;
         }
@@ -925,6 +928,7 @@ impl<'py> Host for Live<'py> {
                         }
                         | formo_api::Step::ReadMeshes {
                             targets: formo_api::PreviewTargets::Matching { .. },
+                            ..
                         }
                         | formo_api::Step::IntersectElements {
                             targets: Some(formo_api::PreviewTargets::Matching { .. }),
@@ -1257,6 +1261,16 @@ impl<'py> Host for Live<'py> {
         }
     }
 
+    fn solid_stamp(&self, name: &str) -> Result<bool> {
+        read(self.scene.call_method1("solid_stamp", (name,)))
+    }
+
+    fn mesh_attributes(&self, id: &str) -> Result<formo_api::MeshAttributes> {
+        let data: Option<formo_api::MeshAttributes> =
+            read(self.scene.call_method1("mesh_attributes", (id,)))?;
+        data.ok_or_else(|| Failure::new("limit", "Select fewer attributed elements."))
+    }
+
     fn editable_mesh(
         &self,
         id: &str,
@@ -1266,7 +1280,7 @@ impl<'py> Host for Live<'py> {
         let sharing = scope.map(|s| matches!(s, formo_api::ComponentScope::Definition { .. }));
         let result = self
             .scene
-            .call_method1("editable_mesh", (id, sharing))
+            .call_method1("editable_topology", (id, sharing))
             .map_err(|_| invalid_scene())?;
         if result.is_instance_of::<pyo3::types::PyString>() {
             return super::fail("definition_conflict", "The definition has other uses.");
@@ -1278,7 +1292,14 @@ impl<'py> Host for Live<'py> {
         if let Some(mesh) = staged {
             return Ok(Some(mesh.clone()));
         }
-        self.topology(id)?.editable().map(Some)
+        let mut mesh = self.topology(id)?.editable()?;
+        let attrs = self.mesh_attributes(id)?;
+        if !attrs.is_empty() {
+            let n = mesh.local();
+            super::attributes::check(&attrs, n.edges, n.faces)?;
+            mesh.set_attributes(attrs);
+        }
+        Ok(Some(mesh))
     }
 
     fn topology(&self, id: &str) -> Result<super::topology::Snapshot> {

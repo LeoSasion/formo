@@ -126,7 +126,11 @@ fn cut_at(ring: &[usize], start: usize) -> Vec<usize> {
     ring[next..].iter().chain(&ring[..next]).copied().collect()
 }
 
-fn merge_faces(mesh: &mut MeshTopology, edge: usize) -> Result<Vec<Relation>> {
+fn merge_faces(
+    mesh: &mut MeshTopology,
+    edge: usize,
+    attrs: &mut formo_api::MeshAttributes,
+) -> Result<Vec<Relation>> {
     let seam = pair(get_edge(mesh, edge)?);
     let mut found = Vec::new();
     for (i, rings) in mesh.faces.iter().enumerate() {
@@ -143,6 +147,7 @@ fn merge_faces(mesh: &mut MeshTopology, edge: usize) -> Result<Vec<Relation>> {
         return fail("seam", "Select an edge incident to two faces.");
     };
     let (first, other) = (*first, *other);
+    crate::model::attributes::merge(attrs, edge, first, other)?;
     if a.first() != b.last() || a.last() != b.first() {
         return fail(
             "winding",
@@ -223,11 +228,39 @@ pub(super) fn apply(
     mesh: &mut MeshTopology,
     edit: TopologyEdit,
     scale: f64,
+    attrs: &mut formo_api::MeshAttributes,
 ) -> Result<Vec<Relation>> {
     match edit {
-        TopologyEdit::SplitEdge { edge, parameter } => split_edge(mesh, edge, parameter),
-        TopologyEdit::SplitFace { face, vertices } => split_face(mesh, face, vertices),
-        TopologyEdit::MergeFaces { edge } => merge_faces(mesh, edge),
+        TopologyEdit::SetAttributes { attributes } => {
+            crate::model::attributes::replace(
+                attrs,
+                attributes,
+                mesh.edges.len(),
+                mesh.faces.len(),
+            )?;
+            Ok(Vec::new())
+        }
+        TopologyEdit::SplitEdge { edge, parameter } => {
+            let change = split_edge(mesh, edge, parameter)?;
+            if let Ok(i) = attrs.edges.binary_search_by_key(&edge, |v| v.edge) {
+                attrs.edges.push(formo_api::EdgeAttributes {
+                    edge: mesh.edges.len() - 1,
+                    ..attrs.edges[i].clone()
+                });
+            }
+            Ok(change)
+        }
+        TopologyEdit::SplitFace { face, vertices } => {
+            let change = split_face(mesh, face, vertices)?;
+            if let Ok(i) = attrs.faces.binary_search_by_key(&face, |v| v.face) {
+                attrs.faces.push(formo_api::FaceAttributes {
+                    face: mesh.faces.len() - 1,
+                    ..attrs.faces[i].clone()
+                });
+            }
+            Ok(change)
+        }
+        TopologyEdit::MergeFaces { edge } => merge_faces(mesh, edge, attrs),
         TopologyEdit::ReverseFaces { faces } => {
             if faces.is_empty() || faces.len() > mesh.faces.len() {
                 return fail("face", "Reverse one or more distinct faces.");

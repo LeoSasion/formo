@@ -138,6 +138,7 @@ pub(super) struct Batch<'a, H> {
     snap_points_left: usize,
     snap_edges_left: usize,
     topology_left: usize,
+    attribute_bytes: usize,
     adjacency_left: usize,
     sections: super::topology::SectionBudget,
     intersections: super::topology::IntersectionBudget,
@@ -225,6 +226,7 @@ impl<'a, H: Host> Batch<'a, H> {
             scan_budget: 65536,
             tree_budget: std::cell::Cell::new(65536),
             dependency_budget: Default::default(),
+            attribute_bytes: super::attributes::BUDGET,
             edit_budget: formo_api::MAX_OBJECT_EDITS,
             summary_budget: formo_api::MAX_OBJECT_EDITS,
             next_image: None,
@@ -1145,6 +1147,9 @@ impl<'a, H: Host> Batch<'a, H> {
             };
         }
         let id = &object.id;
+        if let Some(attrs) = self.staged_mesh(id).and_then(Mesh::attributes) {
+            self.check_resource_labels(attrs)?;
+        }
         let mesh = if let Some(record) = self.patch.created.iter_mut().find(|c| c.object.id == *id)
         {
             record
@@ -1187,6 +1192,9 @@ impl<'a, H: Host> Batch<'a, H> {
                         )
                     })?,
                 };
+                if let Some(attrs) = before.attributes() {
+                    self.check_resource_labels(attrs)?;
+                }
                 let mut n = before.local().vertices;
                 if matches!(edit, GeometryEdit::Height(_)) {
                     n /= 2; // Existing top and base share the same profile.
@@ -1226,7 +1234,7 @@ impl<'a, H: Host> Batch<'a, H> {
                     expected,
                     edit,
                     self.scale,
-                    &mut self.topology_left,
+                    (&mut self.topology_left, &mut self.attribute_bytes),
                 )?);
             }
         }
@@ -1251,15 +1259,74 @@ impl<'a, H: Host> Batch<'a, H> {
         super::resources::Library::load(self.host, &self.patch.plugin_data, &mut self.data, plugin)
     }
 
-    pub fn step(&mut self, step: Step, next: Option<&Step>) -> Result<Outcome> {
-        let result = self.execute_step(step, next)?;
-        if self.host.context().has_dimensions {
-            if let Outcome::TopologyChanged { object, change, .. } = &result {
-                let owner = object.prototype_id.as_ref().unwrap_or(&object.id);
-                if self.creation(owner).is_none() {
-                    let map = self.patch.vertex_maps.entry(owner.clone()).or_default();
-                    super::topology::transfer_vertices(map, change)?;
+    /// Resolve resource references against this recipe's effective palette.
+    /// Check the old layers too: a replacement may not evade a lock by clearing it.
+    fn check_resource_labels(&self, table: &formo_api::MeshAttributes) -> Result<()> {
+        let mut keys = std::collections::HashSet::new();
+        for key in table
+            .edges
+            .iter()
+            .filter_map(|e| e.layer.as_deref())
+            .chain(table.faces.iter().filter_map(|f| f.layer.as_deref()))
+        {
+            if keys.insert(key) {
+                self.writable_layer(key)?;
+            }
+        }
+        keys.clear();
+        for key in table
+            .edges
+            .iter()
+            .filter_map(|e| e.material.as_deref())
+            .chain(table.faces.iter().flat_map(|f| {
+                [f.material.as_deref(), f.back_material.as_deref()]
+                    .into_iter()
+                    .flatten()
+            }))
+        {
+            if keys.insert(key) {
+                let material = self.material(key)?.ok_or_else(|| {
+                    Failure::new("missing_material", "Use a named document material.")
+                })?;
+                if material.rgb.is_none()
+                    || (!self.patch.materials.iter().any(|m| m.name == key)
+                        && !self.host.solid_stamp(key)?)
+                {
+                    return fail(
+                        "protected_mesh",
+                        "Element stamps require a solid RGB material.",
+                    );
                 }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn step(&mut self, step: Step, next: Option<&Step>) -> Result<Outcome> {
+        let assigns = matches!(
+            &step,
+            Step::EditTopology {
+                edit: formo_api::TopologyEdit::SetAttributes { .. },
+                ..
+            }
+        );
+        let result = self.execute_step(step, next)?;
+        if let Outcome::TopologyChanged { object, change, .. } = &result {
+            let owner = object.prototype_id.as_ref().unwrap_or(&object.id);
+            if assigns {
+                if let Some(attrs) = self
+                    .patch
+                    .definitions
+                    .get(owner)
+                    .or_else(|| self.staged_mesh(owner))
+                    .and_then(Mesh::attributes)
+                {
+                    self.check_resource_labels(attrs)?;
+                }
+            }
+            if self.host.context().has_dimensions && self.creation(owner).is_none() {
+                let map = self.patch.vertex_maps.entry(owner.clone()).or_default();
+                super::topology::transfer_vertices(map, change)?;
             }
         }
         Ok(result)
@@ -1314,9 +1381,16 @@ impl<'a, H: Host> Batch<'a, H> {
                 name,
                 origin,
                 mesh,
+                attributes,
             } => {
-                let mesh = Mesh::explicit(mesh, scale, &mut Vec::new())?;
+                let mut mesh = Mesh::explicit(mesh, scale, &mut Vec::new())?;
                 let local = mesh.local();
+                if !attributes.is_empty() {
+                    let amount = super::attributes::check(&attributes, local.edges, local.faces)?;
+                    self.check_resource_labels(&attributes)?;
+                    super::attributes::charge(&mut self.attribute_bytes, amount)?;
+                    mesh.set_attributes(attributes);
+                }
                 let count = local.vertices.max(local.edges).max(local.faces);
                 if count > self.segments_left as usize {
                     return fail("limit", GEOMETRY_LIMIT);
@@ -1540,7 +1614,10 @@ impl<'a, H: Host> Batch<'a, H> {
                     geometry,
                 })
             }
-            Step::ReadMeshes { targets } => self.read_meshes(targets),
+            Step::ReadMeshes {
+                targets,
+                with_attributes,
+            } => self.read_meshes(targets, with_attributes),
             Step::Adjacency {
                 target,
                 expected,

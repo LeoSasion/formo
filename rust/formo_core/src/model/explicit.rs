@@ -15,6 +15,9 @@ use std::{borrow::Cow, collections::HashMap};
 #[derive(Clone, Debug, Default, Serialize)]
 pub(super) struct Graph {
     pub flags: Vec<u8>,
+    /// Attributes address the stored directed edge and face lists, never a render mesh.
+    #[serde(skip)]
+    pub attributes: Option<Box<formo_api::MeshAttributes>>,
     #[serde(skip)]
     pub history: std::sync::Arc<Vec<formo_api::TopologyChange>>,
     #[serde(skip)]

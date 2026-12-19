@@ -133,6 +133,9 @@ impl<H: Host> Batch<'_, H> {
                     )
                 })?
         };
+        if let Some(attrs) = mesh.attributes() {
+            self.check_resource_labels(attrs)?;
+        }
         if staged.is_none() {
             let n = mesh.local().vertices;
             if n > self.segments_left as usize {
@@ -147,7 +150,7 @@ impl<H: Host> Batch<'_, H> {
             expected,
             edit,
             self.scale,
-            &mut self.topology_left,
+            (&mut self.topology_left, &mut self.attribute_bytes),
         )?;
         self.replace_definition(members, mesh)?;
         Ok(Outcome::TopologyChanged {

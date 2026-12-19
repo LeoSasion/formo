@@ -115,7 +115,7 @@ impl<H: Host> Batch<'_, H> {
     ) -> Result<Outcome> {
         self.intersections.reserve(pairs.len())?;
         let (instances, definitions) = match targets {
-            Some(t) => self.read_graphs(t)?,
+            Some(t) => self.read_graphs(t, None)?,
             None => (Vec::new(), Vec::new()),
         };
         if expected
@@ -146,7 +146,7 @@ impl<H: Host> Batch<'_, H> {
         let tolerance_m = tolerance.map_or(1e-9, |v| v * self.scale);
         self.sections
             .reserve(targets.requested_count(), planes.len(), tolerance_m)?;
-        let (instances, definitions) = self.read_graphs(targets)?;
+        let (instances, definitions) = self.read_graphs(targets, None)?;
         let items = self
             .sections
             .cut(&instances, &definitions, planes, self.scale, tolerance_m)?;
@@ -165,17 +165,25 @@ impl<H: Host> Batch<'_, H> {
         })
     }
 
-    pub(super) fn read_meshes(&mut self, targets: PreviewTargets) -> Result<Outcome> {
-        let (instances, definitions) = self.read_graphs(targets)?;
+    pub(super) fn read_meshes(
+        &mut self,
+        targets: PreviewTargets,
+        with_attributes: bool,
+    ) -> Result<Outcome> {
+        let mut attributes = Vec::new();
+        let (instances, definitions) =
+            self.read_graphs(targets, with_attributes.then_some(&mut attributes))?;
         Ok(Outcome::Meshes {
             instances,
             definitions,
+            attributes,
         })
     }
 
     fn read_graphs(
         &mut self,
         targets: PreviewTargets,
+        mut properties: Option<&mut Vec<formo_api::MeshAttributes>>,
     ) -> Result<(Vec<MeshInstance>, Vec<MeshTopology>)> {
         if !(1..=MAX_ANALYSES).contains(&targets.requested_count()) {
             return fail("limit", "Read 1 to 64 leaf placements.");
@@ -191,6 +199,31 @@ impl<H: Host> Batch<'_, H> {
                     row.clone()
                 } else {
                     let mesh = batch.read_definition(owner)?;
+                    if let Some(tables) = properties.as_mut() {
+                        let source = batch
+                            .patch
+                            .forks
+                            .sources
+                            .get(owner)
+                            .map_or(owner, String::as_str);
+                        let table = if let Some(staged) = batch
+                            .patch
+                            .definitions
+                            .get(owner)
+                            .or_else(|| batch.staged_mesh(source))
+                        {
+                            staged.attributes().cloned().unwrap_or_default()
+                        } else {
+                            batch.host.mesh_attributes(source)?
+                        };
+                        let cost = crate::model::attributes::cost(
+                            &table,
+                            mesh.graph.edges.len(),
+                            mesh.graph.faces.len(),
+                        )?;
+                        crate::model::attributes::charge(&mut batch.attribute_bytes, cost)?;
+                        tables.push(table);
+                    }
                     let row = (definitions.len(), mesh.stamp());
                     indices.insert(owner.to_owned(), row.clone());
                     definitions.push(mesh.graph);

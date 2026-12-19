@@ -134,6 +134,7 @@ impl Extension for Align {
         Ok(Next::read(
             vec![Step::ReadMeshes {
                 targets: PreviewTargets::Items(targets),
+                with_attributes: false,
             }],
             args,
         ))
@@ -143,6 +144,7 @@ impl Extension for Align {
         let Some(Outcome::Meshes {
             instances,
             definitions,
+            ..
         }) = snapshot.results.pop()
         else {
             return Err(malformed());

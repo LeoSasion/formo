@@ -8,7 +8,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 mod align;
+mod attributes;
 use align::Align;
+use attributes::Attributes;
 
 const ENTRIES: &[Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
 
@@ -102,6 +104,7 @@ fn report(mut snapshot: Snapshot) -> Result<Report, Failure> {
     let Some(Outcome::Meshes {
         instances,
         definitions,
+        ..
     }) = snapshot.results.pop()
     else {
         return Err(malformed());
@@ -139,6 +142,7 @@ impl Extension for Inspect {
         Ok(Next::read(
             vec![Step::ReadMeshes {
                 targets: args.targets,
+                with_attributes: false,
             }],
             (),
         ))
@@ -163,7 +167,13 @@ impl Extension for Fill {
     fn start(_: Context, args: Wires) -> ExtensionResult<Self> {
         let targets =
             PreviewTargets::Items(args.ids.into_iter().map(|id| Target::Id { id }).collect());
-        Ok(Next::read(vec![Step::ReadMeshes { targets }], ()))
+        Ok(Next::read(
+            vec![Step::ReadMeshes {
+                targets,
+                with_attributes: false,
+            }],
+            (),
+        ))
     }
 
     fn resume(context: Context, _: (), snapshot: Snapshot) -> ExtensionResult<Self> {
@@ -199,5 +209,5 @@ impl Extension for Fill {
 formo_plugin_api::export_plugin!(
     "formo.solid",
     recipes = [],
-    extensions = [Inspect, Fill, Align]
+    extensions = [Inspect, Fill, Align, Attributes]
 );

@@ -434,6 +434,40 @@ pub(super) mod live_tests {
             call(check, redo["revision"].as_str().unwrap())["plugin"]["data"],
             after["plugin"]["data"]
         );
+        let current = redo["revision"].as_str().unwrap();
+        let attrs = json!({"plugin":"formo.solid.attributes","action":"query",
+            "arguments":{"targets":[{"id":id}]}});
+        let empty = call(attrs.clone(), current);
+        let report = &empty["plugin"]["data"];
+        assert_eq!(report["definitions"][0]["attributed_edges"], 0);
+        let edit = call(
+            json!({"version":1,"action":"apply","steps":[
+                {"op":"define_material","name":"Rust","rgb":[188,70,26]},
+                {"op":"edit_topology","target":{"id":id},
+                 "expected":report["instances"][0]["handle"],
+                 "edit":{"kind":"set_attributes","attributes":{
+                    "edges":[{"edge":1,"material":"Rust"}],
+                    "faces":[{"face":0,"back_material":"Rust"}]}}}
+            ]}),
+            current,
+        );
+        assert_eq!(edit["events"].as_array().unwrap().len(), 1);
+        let painted = call(attrs.clone(), edit["revision"].as_str().unwrap());
+        let table = &painted["plugin"]["data"]["definitions"][0];
+        assert_eq!(
+            table["edge_materials"],
+            json!([{"name":"Rust","indices":[1]}])
+        );
+        assert_eq!(
+            table["back_materials"],
+            json!([{"name":"Rust","indices":[0]}])
+        );
+        let back = call(
+            json!({"version":1,"action":"undo"}),
+            edit["revision"].as_str().unwrap(),
+        );
+        let restored = call(attrs, back["revision"].as_str().unwrap());
+        assert_eq!(restored["plugin"]["data"], *report);
     }
 
     #[test]

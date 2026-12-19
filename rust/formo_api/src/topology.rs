@@ -97,6 +97,8 @@ pub struct VertexPosition {
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TopologyEdit {
+    /// Replace the listed edge and face records. An index alone clears that record.
+    SetAttributes { attributes: super::MeshAttributes },
     /// Strictly between 0 and 1, measured along the ordered edge.
     SplitEdge { edge: usize, parameter: f64 },
     /// Insert an interior diagonal between two existing outer-loop vertices.

@@ -29,6 +29,7 @@ pub use formo_api::{
     TopologyEdit, Unit, VertexPosition, MAX_BUNDLE_BYTES, MAX_CREATED, MAX_OBJECT_EDITS, MAX_RAYS,
     MAX_RESOURCES, MAX_SNAP_EDGES, MAX_SNAP_POINTS, MAX_STEPS, MAX_SURFACE_HITS,
 };
+pub use formo_api::{EdgeAttributes, FaceAttributes, MeshAttributes, TextureMap};
 #[doc(hidden)]
 pub use mesh_packet::write_call;
 use schemars::JsonSchema;

@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op": "define_material", "name": "陶土", "rgb": [188, 75, 35]},
+    {"op": "define_material", "name": "灰泥", "rgb": [205, 200, 190]},
+    {"op": "define_layer", "name": "封边"},
+    {
+      "op": "build_mesh",
+      "as": "panel",
+      "mesh": {
+        "points": [[0, 0, 0], [1200, 0, 0], [1200, 0, 2400], [0, 0, 2400]],
+        "faces": [[[0, 1, 2, 3]]]
+      },
+      "attributes": {
+        "edges": [{"edge": 0, "layer": "封边", "material": "陶土"}],
+        "faces": [{"face": 0, "material": "陶土", "back_material": "灰泥"}]
+      }
+    },
+    {
+      "op": "edit_topology",
+      "target": {"ref": "panel"},
+      "edit": {"kind": "split_face", "face": 0, "vertices": [0, 2]}
+    },
+    {
+      "op": "edit_topology",
+      "target": {"ref": "panel"},
+      "edit": {
+        "kind": "set_attributes",
+        "attributes": {"faces": [{"face": 1, "material": "灰泥", "double_sided": true}]}
+      }
+    },
+    {"op": "read_meshes", "targets": [{"ref": "panel"}], "with_attributes": true},
+    {"op": "read_dependencies", "targets": [{"ref": "panel"}]}
+  ]
+}

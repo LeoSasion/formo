@@ -97,12 +97,6 @@ pub(super) fn snapshot<'a>(
         xform: Placement,
     }
     #[derive(Serialize)]
-    struct Paint<'a> {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        color: Option<Point>,
-        mat: &'a str,
-    }
-    #[derive(Serialize)]
     struct PaletteEntry<'a> {
         color: Option<Point>,
         name: &'a str,
@@ -203,10 +197,10 @@ pub(super) fn snapshot<'a>(
                 hidden: object.hidden,
                 layer: object.layer.as_deref(),
                 locked: object.locked,
-                material: object.material.as_deref().map(|mat| Paint {
-                    color: color(self.materials[mat]),
-                    mat,
-                }),
+                material: object
+                    .material
+                    .as_deref()
+                    .map(|mat| paint(self.materials, mat)),
                 name: &object.name,
                 proto,
                 uid: &object.id,
@@ -255,7 +249,7 @@ pub(super) fn snapshot<'a>(
                         })
                     });
             }
-            Proto(rims, mesh)
+            Proto(rims, mesh, materials)
         });
     File {
         app_version: workbench.map_or(env!("CARGO_PKG_VERSION"), |m| &m.version),
@@ -298,7 +292,7 @@ pub(super) fn snapshot<'a>(
     }
 }
 
-fn color(rgb: Option<[u8; 3]>) -> Option<Point> {
+pub(super) fn color(rgb: Option<[u8; 3]>) -> Option<Point> {
     rgb.map(|rgb| rgb.map(|v| f64::from(v) / 255.))
 }
 
@@ -315,10 +309,24 @@ where
     }
 }
 
-struct Proto<'a>([u64; 2], Option<&'a Mesh>);
+struct Proto<'a>([u64; 2], Option<&'a Mesh>, &'a Palette);
 
 #[derive(Serialize)]
-struct Edge {
+struct Paint<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color: Option<Point>,
+    mat: &'a str,
+}
+
+fn paint<'a>(palette: &Palette, mat: &'a str) -> Paint<'a> {
+    Paint {
+        color: color(palette[mat]),
+        mat,
+    }
+}
+
+#[derive(Serialize)]
+struct Edge<'a> {
     a: Point,
     b: Point,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -326,11 +334,32 @@ struct Edge {
     #[serde(skip_serializing_if = "Option::is_none")]
     hidden: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    layer: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    material: Option<Paint<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     soft: Option<bool>,
 }
 
 #[derive(Serialize)]
-struct Face<V, H> {
+#[serde(untagged)]
+enum Back<'a> {
+    Mirror(bool),
+    Material(Paint<'a>),
+}
+
+#[derive(Serialize)]
+struct Face<'a, V, H> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    back: Option<Back<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color: Option<Point>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hidden: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    layer: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mat: Option<&'a str>,
     vertices: V,
     #[serde(skip_serializing_if = "Option::is_none")]
     holes: Option<H>,
@@ -345,9 +374,16 @@ impl Serialize for Proto<'_> {
             block.serialize_field("faces", &[] as &[u8])?;
             return block.end();
         };
-        let mesh = mesh.wire();
-        let edges = mesh.edges.iter().enumerate().map(|(i, &[a, b])| {
+        // The graph owns sorted sparse names. Expand stamps from the
+        // current palette exactly once per file definition, including forks.
+        let attrs = mesh.attributes();
+        let mut edge_attrs = attrs.into_iter().flat_map(|a| &a.edges).peekable();
+        let mut face_attrs = attrs.into_iter().flat_map(|a| &a.faces).peekable();
+        let wire = mesh.wire();
+        let mesh = &*wire;
+        let edges = mesh.edges.iter().enumerate().map(move |(i, &[a, b])| {
             let role = mesh.edge_roles.get(i);
+            let attr = edge_attrs.next_if(|a| a.edge == i);
             Edge {
                 a: mesh.points[a],
                 b: mesh.points[b],
@@ -355,16 +391,40 @@ impl Serialize for Proto<'_> {
                     .filter(|&&r| r != 0)
                     .map(|&r| self.0[usize::from(r - 1)]),
                 hidden: (mesh.flags(i) & 2 != 0).then_some(true),
+                layer: attr.and_then(|a| a.layer.as_deref()),
+                material: attr
+                    .and_then(|a| a.material.as_deref())
+                    .map(|mat| paint(self.2, mat)),
                 soft: (mesh.flags(i) & 1 != 0).then_some(true),
             }
         });
         let points = &mesh.points;
-        let faces = mesh.faces.iter().enumerate().map(|(index, indices)| {
+        let faces = mesh.faces.iter().enumerate().map(move |(index, indices)| {
             let inner = mesh.holes_at(index);
+            let attr = face_attrs.next_if(|a| a.face == index);
+            let mat = attr.and_then(|a| a.material.as_deref());
             Face {
-                vertices: Rows(indices.iter().map(|&i| points[i])),
-                holes: (!inner.is_empty())
-                    .then(|| Rows(inner.iter().map(|r| Rows(r.iter().map(|&i| points[i]))))),
+                back: attr.and_then(|a| {
+                    if a.double_sided {
+                        Some(Back::Mirror(true))
+                    } else {
+                        a.back_material
+                            .as_deref()
+                            .map(|m| Back::Material(paint(self.2, m)))
+                    }
+                }),
+                color: mat.and_then(|m| color(self.2[m])),
+                hidden: attr.is_some_and(|a| a.hidden).then_some(true),
+                layer: attr.and_then(|a| a.layer.as_deref()),
+                mat,
+                vertices: Rows(indices.iter().map(move |&i| points[i])),
+                holes: (!inner.is_empty()).then(|| {
+                    Rows(
+                        inner
+                            .iter()
+                            .map(move |r| Rows(r.iter().map(move |&i| points[i]))),
+                    )
+                }),
             }
         });
         let mut block = s.serialize_struct("Proto", 2)?;

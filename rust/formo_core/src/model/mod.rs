@@ -4,6 +4,7 @@
 //! published until the entire ordered recipe has been planned successfully.
 
 mod analysis;
+mod attributes;
 mod batch;
 #[cfg(feature = "python")]
 pub(crate) mod bridge;
@@ -299,8 +300,6 @@ trait Host {
     fn check_member(&self, _group: &Self::Group<'_>) -> Result<()> {
         Ok(())
     }
-    // Native meshes currently store named materials and layers at placement
-    // level. Live host meshes can additionally carry per-face and edge tags.
     fn mesh_dependencies(
         &self,
         _group: &Self::Group<'_>,
@@ -351,6 +350,10 @@ trait Host {
     fn local_measurement(&self, id: &str) -> Result<Measurement>;
     fn edges(&self, id: &str, offset: usize, limit: usize) -> Result<edges::Page>;
     fn topology(&self, id: &str) -> Result<topology::Snapshot>;
+    fn mesh_attributes(&self, id: &str) -> Result<formo_api::MeshAttributes>;
+    fn solid_stamp(&self, _name: &str) -> Result<bool> {
+        Ok(true)
+    }
     fn editable_mesh(
         &self,
         id: &str,

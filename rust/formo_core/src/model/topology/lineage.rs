@@ -253,7 +253,7 @@ pub(in crate::model) fn apply(
     expected: Option<MeshHandle>,
     edit: TopologyEdit,
     scale: f64,
-    budget: &mut usize,
+    (budget, attribute_bytes): (&mut usize, &mut usize),
 ) -> Result<(MeshHandle, TopologyChange)> {
     if mesh.source().is_some() {
         return fail("curve", "Keep analytic curve sources intact.");
@@ -273,7 +273,16 @@ pub(in crate::model) fn apply(
         );
     }
     let input = counts(&snapshot.graph);
-    let mut relations = edit::apply(&mut snapshot.graph, edit, scale)?;
+    let mut attrs = mesh.attributes().cloned().unwrap_or_default();
+    let mut relations = edit::apply(&mut snapshot.graph, edit, scale, &mut attrs)?;
+    if !attrs.is_empty() {
+        let bytes = crate::model::attributes::check(
+            &attrs,
+            snapshot.graph.edges.len(),
+            snapshot.graph.faces.len(),
+        )?;
+        crate::model::attributes::charge(attribute_bytes, bytes)?;
+    }
     let mut ids = Vec::new();
     let mut updated = Mesh::explicit(snapshot.graph, 1., &mut ids)?;
     // A split or a removed seam may change first-use order. Publish the
@@ -320,6 +329,7 @@ pub(in crate::model) fn apply(
     history.extend_from_slice(&snapshot.history[snapshot.history.len() - retained..]);
     history.push(change.clone());
     updated.attach_history(Arc::new(history));
+    updated.set_attributes(attrs);
     *mesh = updated;
     Ok((current, change))
 }

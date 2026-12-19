@@ -5,7 +5,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+mod attributes;
 pub mod discovery;
+pub use attributes::*;
 mod events;
 pub mod viewport;
 pub use events::*;
@@ -399,6 +401,9 @@ pub enum Step {
         #[serde(default)]
         origin: [f64; 3],
         mesh: MeshTopology,
+        /// Indexed against the completed edge list and the original face order.
+        #[serde(default, skip_serializing_if = "MeshAttributes::is_empty")]
+        attributes: MeshAttributes,
     },
     /// A simple XY outline with optional disjoint holes. Each ring is
     /// implicitly closed. Coordinates are relative to the group's origin.
@@ -612,6 +617,8 @@ pub enum Step {
     /// definitions once, with a world transform for each placement.
     ReadMeshes {
         targets: PreviewTargets,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        with_attributes: bool,
     },
     /// Read a bounded neighborhood of original elements on one leaf.
     /// Supply the previous handle when using saved element indices.
@@ -1339,6 +1346,9 @@ pub enum Outcome {
     Meshes {
         instances: Vec<MeshInstance>,
         definitions: Vec<MeshTopology>,
+        /// When requested, one sparse table per definition, including empty ones.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attributes: Vec<MeshAttributes>,
     },
     Object {
         object: Object,

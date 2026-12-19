@@ -282,6 +282,7 @@ mod tests {
             reply.results.push(formo_api::Outcome::Meshes {
                 definitions: vec![],
                 instances: vec![],
+                attributes: vec![],
             });
             Ok(reply)
         });

@@ -357,6 +357,30 @@ impl Host for Document {
         Ok(&self.objects[*index])
     }
 
+    fn mesh_dependencies(
+        &self,
+        group: &&Creation,
+        keys: &mut super::batch::dependencies::Keys,
+    ) -> Result<()> {
+        if let Some(mesh) = group.mesh.as_ref() {
+            keys.attributes(mesh)?;
+        } else if let Some(owner) = group.source_id() {
+            let mesh = self
+                .index
+                .get(owner)
+                .and_then(|&i| self.objects[i].mesh.as_ref())
+                .or_else(|| self.nested.get(owner).map(|definition| &definition.mesh));
+            // A component with children can have an empty local prototype.
+            // Descendants still contribute their own mesh dependencies.
+            match mesh {
+                Some(mesh) => keys.attributes(mesh)?,
+                None if group.container.is_some() => {}
+                None => return Err(super::hierarchy::missing()),
+            }
+        }
+        Ok(())
+    }
+
     fn member_source(&self, group: &&Creation) -> Result<super::hierarchy::MemberSource> {
         let (embedded, mesh, visible) = if let Some(id) = group.source_id() {
             let nested = self.nested.get(id).ok_or_else(super::hierarchy::missing)?;
@@ -500,6 +524,14 @@ impl Host for Document {
 
     fn edges(&self, id: &str, offset: usize, limit: usize) -> Result<super::edges::Page> {
         super::edges::local(self.local_mesh(id)?, offset, limit)
+    }
+
+    fn mesh_attributes(&self, id: &str) -> Result<formo_api::MeshAttributes> {
+        Ok(self
+            .local_mesh(id)?
+            .attributes()
+            .cloned()
+            .unwrap_or_default())
     }
 
     fn topology(&self, id: &str) -> Result<super::topology::Snapshot> {
