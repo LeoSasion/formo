@@ -95,6 +95,12 @@ fn post<T: DeserializeOwned>(body: &Value, timeout: Duration) -> Result<T, Failu
     serde_json::from_slice(&bytes).map_err(|_| disconnected())
 }
 
+/// A revision hint reuses the existing scoped metadata read. It cannot
+/// keep the desktop grant alive, save a document or acquire write access.
+pub fn revision() -> Result<crate::session::Head, Failure> {
+    post(&json!({"tool":"document_info"}), Duration::from_secs(2))
+}
+
 pub fn model(request: &Request) -> Result<Reply, Failure> {
     post(
         &json!({"tool":"formo_model","arguments":request}),

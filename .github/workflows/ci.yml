@@ -164,7 +164,7 @@ jobs:
           cargo test --locked --manifest-path rust/Cargo.toml -p formo_plugin_host --test observers -- --ignored --test-threads=1
           cargo test --locked --manifest-path rust/Cargo.toml -p formo_plugin_host --test tool_replay -- --ignored --skip tool_latency --test-threads=1
           cargo test --locked --manifest-path rust/Cargo.toml -p formo_plugin_host --lib registered_plans -- --ignored
-          python -m pytest -q tests/test_formo_model_api.py tests/test_formo_wasm_plugins.py tests/test_formo_model_topology.py tests/test_formo_rust_sdk.py tests/test_formo_rust_tools.py tests/test_formo_model_events.py tests/test_formo_model_observers.py tests/test_formo_model_spatial.py tests/test_formo_model_sections.py tests/test_formo_model_containment.py tests/test_formo_model_intersections.py tests/test_required_rust_engine.py
+          python -m pytest -q tests/test_formo_model_api.py tests/test_formo_wasm_plugins.py tests/test_formo_model_topology.py tests/test_formo_rust_sdk.py tests/test_formo_rust_tools.py tests/test_formo_model_events.py tests/test_formo_model_notifications.py tests/test_formo_model_observers.py tests/test_formo_model_spatial.py tests/test_formo_model_sections.py tests/test_formo_model_containment.py tests/test_formo_model_intersections.py tests/test_required_rust_engine.py
 
       - name: Test-only dependencies
         # ifcopenshell is the independent IFC reader the export is validated

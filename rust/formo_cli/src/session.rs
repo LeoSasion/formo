@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod discovery;
+mod revision;
+pub(crate) use revision::Head;
 
 use crate::workbench;
 use formo_api::{Action, Failure, Reply, Request, MAX_REQUEST_BYTES};
@@ -16,6 +18,7 @@ pub enum Save {
 
 pub struct Session {
     pub local: Option<Document>,
+    pub feed: revision::Feed,
     pub access: Access,
     pub plugins: Registry,
     pub entry: Entry,
@@ -189,14 +192,22 @@ impl Session {
         let params = &message["params"];
         let result = match message["method"].as_str()? {
             "initialize" => {
+                self.feed.stop();
                 let protocol = params["protocolVersion"]
                     .as_str()
                     .filter(|v| matches!(*v, "2024-11-05" | "2025-03-26" | "2025-06-18"))
                     .unwrap_or("2025-06-18");
-                json!({"protocolVersion":protocol, "capabilities":{"tools":{}},
+                json!({"protocolVersion":protocol, "capabilities":{"tools":{},"resources":{"subscribe":true}},
                     "serverInfo":{"name":"formo","version":env!("CARGO_PKG_VERSION")}})
             }
             "ping" => json!({}),
+            method @ ("resources/list"
+            | "resources/templates/list"
+            | "resources/read"
+            | "resources/subscribe"
+            | "resources/unsubscribe") => {
+                return Some(self.resource(id, method, params));
+            }
             "tools/list" => self.directory(),
             "tools/call" => {
                 let Some(name) = params["name"].as_str() else {

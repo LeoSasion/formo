@@ -20,6 +20,7 @@ const HELP: &str =
 formo stdio [--open input.fm | --workbench]                  one model request per line
 formo mcp [--allow-modeling] [--open input.fm] [--allow-save --output new.fm]
 formo mcp --workbench [--allow-modeling] [--allow-save]
+  Subscribe to formo://model/revision for coalesced revision hints.
   JSON-RPC over stdio, read-only by default. Local save creates one new .fm
   at the specified path. A bound save requests the workbench's current file.
 formo schema [--compact | --op step | --command id.name]
@@ -85,6 +86,7 @@ fn stream(session: &mut Session, rpc: bool, command: &str) -> Result<(), &'stati
         if rpc {
             if let Some(message) = session.rpc(&line) {
                 print_json(&message)?;
+                session.after_reply()?;
             }
         } else {
             print_json(&json!(session.call(command, &line)))?;
@@ -175,6 +177,7 @@ fn run() -> Result<bool, &'static str> {
     }
     let mut session = Session {
         plugins: guest::load(&plugins)?,
+        feed: Default::default(),
         compact,
         entry: if rpc { Entry::Mcp } else { Entry::Cli },
         fresh_run: mode == "run" && !remote,
