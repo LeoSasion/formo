@@ -16,6 +16,16 @@ fn sources(directory: &str, files: &mut Vec<String>) {
 }
 
 fn main() {
+    // Native hosts use the rlib. Without the Python entry point MinGW tries
+    // to export every internal symbol in the unused cdylib and can overflow
+    // the PE ordinal table on debug builds. Do not alter the Python module.
+    if std::env::var_os("CARGO_FEATURE_PYTHON").is_none()
+        && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu")
+    {
+        println!("cargo:rustc-link-arg-cdylib=-Wl,--exclude-all-symbols");
+    }
+
     let mut files = vec![
         "Cargo.toml".to_string(),
         "Cargo.lock".to_string(),
