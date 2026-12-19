@@ -1,117 +1,32 @@
-# Sheet composer — plan C1→C4
+# Qt 图纸排版与比例
 
-*English · [Español](composer-plan.es.md)*
+[English](locales/en/composer-plan.md) · [图层出图](layers.md#图纸与-dxf) · [示例工程](../examples/README.md)
 
-> Print the 3D model as a drawing, at exact scale. The UX reference is the
-> **QGIS print composer** (Marco's choice), not a separate sheet program
-> with its own format (the scope trap); QGIS is a
-> window of the same program whose canvas is a `QGraphicsScene` — exactly
-> the framework we already have underneath. Defined on 2026-08-08.
+在 Qt 客户端打开 **文件 → 图纸排版器**，可以把同一模型的平面、立面、剖面和轴测图排入纸张。图纸和场景随工程保存。下文说明原有 Qt 功能及其比例计算。当前开发计划见[项目路线图](../ROADMAP.md)。
 
-## The idea in one paragraph
+## 创建图纸
 
-A **Composition** is one or more paper pages (A4…A0) with **items**
-on top. The central item is the **ModelView**: a frame that references a
-saved **Scene** (camera + hidden layers — these already exist, Scenes panel) plus
-a **1:N scale**, and it is filled by rendering the model with an orthographic camera
-through the viewer's real pipeline (`render_image`, which already exists). The other
-items (text, title block, image) are pure 2D. Everything is exported to PDF with exact
-physical metrics (`QPdfWriter`) or to the printer. Compositions live
-INSIDE the `.igz`, the way QGIS stores its layouts in the project.
+1. 设置纸张大小、横向或纵向、边距。画布以纸面毫米为单位。
+2. 放置模型视框，选择当前视图、已保存场景或标准视图。使用平行投影时指定比例，例如 1:50、1:100 或自定义值。
+3. 在一页放入多个视框，调整拖动手柄并用参考线对齐。添加标题栏、图片、比例尺、文字、尺寸和视图标题。各视框可以显示不同场景的图层组合。
+4. 按需要导出单张 PDF、每页独立纸张尺寸的多页 PDF，或以模型单位导出 DXF。对照[喷泉示例 PDF](../examples/pileta-fuente-yanque.pdf)检查平面、剖面和细部图。
 
-## The QGIS → FORMO · 方墨 mapping
+## 核对比例
 
-| QGIS | FORMO · 方墨 | where it comes from |
-|---|---|---|
-| Layout | `Composicion` (core/composition.py) | new |
-| `QgsLayoutItemMap` | `MarcoVista` — scene + projection + 1:N scale | new |
-| Map theme | `SavedView` (core/saved_views.py) | ✅ exists |
-| Frame render | `viewport.render_image(w, h, overlays=False)` | ✅ exists (an explicit height gets added) |
-| Page/export | `QPdfWriter` + `QPrinter` | Qt |
-| Editor canvas | `QGraphicsScene` in **millimetres** | Qt |
-| Layout manager | dock with a list of compositions | C2 |
+在 1:N 比例下，纸面高 H 毫米对应的模型高度为 `H × N / 1000` 米。正投影视框的相机距离取模型高度的一半除以半视场角的正切。渲染时宽高比跟随视框。结束后恢复相机、宽高比和图层可见性。
 
-## The sacred maths (the only part that is non-negotiable)
+例如一个边长 1 米的立方体，按 1:100 正投影后在纸上边长应为 **10 毫米**。把 PDF 按 300 dpi 栅格化，边长应约为 `10 × 300 / 25.4 ≈ 118` 像素，原比例检查允许相差 1 像素。打印时选择实际尺寸，关闭自动适应纸张。
 
-Model units: **metres**. Composer canvas units: **millimetres
-of paper**. For a frame of height `H_mm` at scale `1:N`:
+## 输出方式
 
-    model_height_m  = H_mm × N / 1000
-    cam.perspective = False
-    cam.distance    = (model_height_m / 2) / tan(rad(cam.fov_deg) / 2)
-    # because OrbitCamera's parallel projection derives its half-height from
-    # distance·tan(fov/2)  (core/camera.py:56)
-    px = mm / 25.4 × DPI      # frame raster, DPI = 300
+| 输出 | 适合的检查 |
+|---|---|
+| 栅格视框 | 检查材质、阴影和图像。300 dpi 时纸面每毫米约有 11.81 像素 |
+| 矢量视框 | 放大查看可见边、轮廓、切线和填充。图层线宽与剖面线可分别设置 |
+| DXF R12 | 在接收程序中量测模型尺寸，核对图层、线型和剖面填充。PDF 用纸面单位，DXF 使用模型单位 |
 
-and the camera aspect is set to `W_px/H_px` during the render (and restored
-afterwards — the composer render **never** leaves a trace in the viewer
-state: camera, aspect and layer visibility are captured and restored in a
-`try/finally`).
+输出平面图与仰视图时使用精确的 90° 投影，避免轻微倾斜导致墙边出现双线。屏幕辅助叠加与图纸标注分开处理。图纸输出使用视框的尺寸和比例，不依赖当前窗口截图。
 
-**Scale DoD, machine-verifiable:** a 1 m cube at 1:100 must measure
-**10.00 mm** on paper. The test rasterises the exported PDF at 300 dpi and
-counts the inked pixels of the edge: 10 mm × 300/25.4 = **118 px ± 1**. (The
-house has already learned that you measure the final result, not the intermediate step.)
+## 实现与原始验证
 
-## Decision: raster first, HLR later
-
-The frame is filled **as a raster at 300 dpi** through the viewer pipeline (a whole A3
-is ~3500×4900 px — sharp when printed; QGIS rasterises the same way when it
-has to). **Vector** hidden-line removal (the pure line-drawing
-look) is the only hard problem in the project and it is C4: edge projection
-+ occlusion test against the mesh. It blocks nothing: the complete
-municipal workflow works with raster.
-
-## Phases
-
-### C1 — The core *(this session)*
-**Sheet composer** window (File menu), `QGraphicsScene` canvas in mm with one
-page (A4/A3/A2/A1, portrait/landscape, shadow and margin), **one** movable
-`MarcoVista` bound to: the current view, a saved scene or a standard view
-(plan/front/…); scale from a list (1:50/100/200/500/1000 + custom); frame size
-via spinboxes; *Export PDF* button. No persistence or undo yet.
-- **DoD:** the cube test above passes (118 px ± 1 in the PDF); the window
-  opens from the menu and the frame shows the real model; the viewer state
-  is left untouched after every render (same camera/layer fingerprint).
-
-### C2 — Items and persistence
-Multiple `MarcoVista` per page (plan + elevations + iso on one sheet),
-**text**, **image** and **title block** items (label: project/author/date/
-scale/sheet — for the trade it is THE item), resize handles, guides with
-snapping, composition manager (N per document), **persistence in
-the .igz** and undo via Command (house invariant: every mutation goes through a
-Command).
-- **DoD:** closing and reopening the .igz keeps the complete sheet; an
-  A1 sheet with 4 views + title block can be put together without touching code.
-
-### C3 — The drawing style
-A "technical" render mode for the frame: white background, edges only (+ an option for
-white faces), honouring section planes if there are any. Graphic scale bar as an
-item. Automatic frame title ("Plan — 1:100").
-- **DoD:** a printable sheet that a colleague cannot tell apart from a CAD drawing at
-  first glance.
-
-### C4 — The luxury ✅ (2026-08-08)
-EXACT vector HLR (core/hlr.py: per edge, the shadow of each triangle is
-the intersection of 4 linear inequalities in t — no sampling at all; the
-self-occlusion against its own faces is resolved by the epsilon because e(t)≈0 along
-the whole edge), a "vector" frame style (real lines in the PDF: 0
-embedded images), **DXF R12 export of the views in model units
-(formats/dxf_out.py) → a direct bridge to IngeCAD** — verified by opening the DXF
-with IngeCAD's ezdxf: extent 9.144 m, the same number the PDF ink
-measured in the C1 DoD —, sheet renumbering and atlas (all sheets
-in one multi-page PDF, each with its own paper size). The top/bottom views go to TRUE
-90° with up=+Y (the interactive preset stops at 89° because of the lookAt
-singularity; that 1° was drawing double lines 0.5 mm apart on a 3 m plan).
-
-## Known gotchas that apply here
-
-- `QWidget.grab()` does not capture QPainter overlays; the composer uses
-  `render_image`, which does paint them — but **with an explicit height the overlays are
-  skipped** (`overlays=False`): they are calibrated to the widget's aspect and
-  would come out shifted. Dimensions on the sheet are a C3 matter.
-- The interactive "plan" view uses the `top` preset (pitch 89°); the
-  composer brings it to exactly 90° with up=+Y (see C4) — at 89° the floor
-  peeks out below the front and double lines appear on paper.
-- Wayland: the frame render goes through the viewer's own FBO with its
-  depth workaround — do not add another GL path.
+Qt 版本采用 `QGraphicsScene` 画布和 `QPdfWriter`。有关组成和隐藏线计算，见[图纸模型](../core/composition.py)、[隐藏线处理](../core/hlr.py)与 [DXF 写出](../formats/dxf_out.py)。早期 C1–C4 的比例验证中，DXF 回读的 9.144 米范围与按图纸比例换算的 PDF 量测相符。

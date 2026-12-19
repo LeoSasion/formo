@@ -23,7 +23,8 @@ and one transaction history per session.
    [Scoped dependency keys](docs/formo-api.md#读取摆放的间接依赖) cover ancestor placements,
    shared owners, materials and layers. The bound MCP reader now waits for
    external edits without blocking the workbench. Check cancellation and
-   recovery during long-running work.
+   recovery during long-running work. The [milestone review](docs/rust-stage-review.md)
+   covers subscription invalidation, implicit layers and assignment changes.
 2. **[Geometry and spatial queries](docs/formo-api.md#空间查询的身份与边界).** Reuse the kernel's shared definitions,
    snapping, sections and indexes. [Ordered hits and nearest surfaces](docs/formo-api.md#多命中射线与最近表面)
    now return occurrence paths and optional mesh handles. [Plane sections
@@ -33,7 +34,9 @@ and one transaction history per session.
    and coplanar regions with holes. [Feature reports](docs/formo-api.md#批量几何特征)
    reuse local analysis per verified definition and orientation. Workbench
    [dimension endpoints](docs/formo-api.md#保留尺寸端点) follow supported edits,
-   instance forks, history replay and verified FM snapshots.
+   instance forks, history replay and verified FM snapshots. A shared part
+   with no provable successor keeps its dimension endpoint fixed. Native
+   standalone documents still reject dimensions.
 
 ### P0 foundations
 
@@ -67,6 +70,9 @@ There is no separate modeling language on the roadmap.
   and checks scene reuse, frame order and resource limits [offline](benchmarks/results/reuse/sdk-stream-1/README.md).
   Keep actual capture and compositing separate from this milestone. Defer renderer development,
   external AI services, UI work and specialist solar analysis.
+- Keep the basic modeling viewport built in. Plan [replaceable Rust render plugins](docs/render-plugins.md)
+  with shared material and lighting data. Verify provider changes and failure recovery
+  offline before implementing an official renderer through the public SDK.
 - Leave advanced curves and surfaces until the main project is complete.
   Protect existing curve identities, arcs, paths and analytic data throughout.
 - Extend the [tested versioned records](docs/formo-api.md#版本化记录与依赖)
@@ -143,7 +149,12 @@ The core stays a free-form modeller for everyone; BIM is an **optional layer of 
 
 ### Rendering
 
-FORMO · 方墨 does not build its own photorealistic engine: **Blender is the engine**, and FORMO · 方墨 prepares the scene for it. What already works: the **Render tab** renders the current view with your own Blender (Cycles for quality, EEVEE for speed), by day with the sun of the Shadows panel, overcast, or at night with point lights and spots placed on the model; finishes per material (glass, water, metal, gloss…); and a live draft that follows the camera. In the viewport, real **sun shadows** for any place, date and hour.
+The 0.5.8 workflow prepared scenes for the user's Blender installation.
+The Render tab offered Cycles and EEVEE, daylight from the Shadows panel,
+overcast and night settings, point lights, spotlights, material finishes
+and a live draft that followed the camera. The viewport supported sun
+shadows by place, date and time. The [current plan](docs/render-plugins.md)
+allows multiple rendering providers.
 
 The original rendering requests included the following features.
 

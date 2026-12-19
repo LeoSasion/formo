@@ -1,31 +1,26 @@
-# Code of Conduct
+# 社区行为准则
 
-[Bahasa Indonesia](CODE_OF_CONDUCT.id.md)
+[English](docs/locales/en/CODE_OF_CONDUCT.md) · [项目首页](README.md)
 
-## Our pledge
+## 我们的承诺
 
-We pledge to make participation in the FORMO · 方墨 community a respectful, harassment-free experience for everyone — regardless of age, body size, disability, ethnicity, gender identity, level of experience, nationality, personal appearance, race, religion, or sexual orientation.
+我们承诺让每位参与 FORMO · 方墨社区的人都能受到尊重、免受骚扰。无论年龄、体型、残障状况、族裔、性别认同、经验、国籍、外表、种族、宗教或性取向如何，这一承诺都适用。
 
-## Our standards
+## 行为标准
 
-Examples of behavior that contributes to a positive environment:
+我们鼓励成员使用友善、包容的语言，尊重不同的观点与经历，坦然接受建设性的批评，并以项目和社区的共同利益为重。
 
-- Using welcoming and inclusive language.
-- Being respectful of differing viewpoints and experiences.
-- Gracefully accepting constructive criticism.
-- Focusing on what is best for the project and community.
+以下行为不可接受。
 
-Examples of unacceptable behavior:
+- 人身攻击、恶意挑衅或侮辱性言论。
+- 公开或私下骚扰他人。
+- 未经明确许可公开他人的私人信息。
+- 其他在专业环境中可合理认定为不当的行为。
 
-- Personal attacks, trolling, insulting comments.
-- Public or private harassment.
-- Publishing others' private information without explicit permission.
-- Other conduct which could reasonably be considered inappropriate in a professional setting.
+## 报告与处理
 
-## Enforcement
+遇到不当行为时，可通过 `info@ingepresupuestos.com` 向维护者报告。维护者会及时、公正地审查和调查所有投诉，并有义务保护报告人的隐私和安全。
 
-Instances of unacceptable behavior may be reported to the maintainers at `info@ingepresupuestos.com`. All complaints will be reviewed and investigated promptly and fairly. Maintainers are obligated to respect the privacy and security of reporters.
+## 致谢
 
-## Attribution
-
-This Code of Conduct is adapted from the [Contributor Covenant v2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct.html).
+本准则改编自 [Contributor Covenant 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct.html)。

@@ -18,7 +18,7 @@ to check which operations are available.
 
 ## Events, spatial queries and view state
 
-The next two priorities are committed events and geometry queries.
+Committed events and geometry queries remain the highest priorities.
 The host validates a write or history replay before publishing its revision.
 The [journal](../rust/formo_core/src/model/journal.rs) retains one record
 per committed revision. The [observer host](../rust/formo_plugin_host/src/observer.rs)
@@ -32,7 +32,9 @@ keys from the transaction write set. Both keys survive a change of owner.
 definition and resource keys before subscribing. The journal compares them
 with the committed changes, without expanding a resource edit into all its users.
 A bound MCP subscriber waits on an authorized deferred response. The workbench
-keeps handling edits and releases stale readers. A failed delivery leaves the
+keeps handling edits and releases stale readers. Entering group edit ends a
+top-level subscription even if the user leaves the group before the next
+wait. Subscribe again and replay from the last processed revision. A failed delivery leaves the
 original reply and history intact. Resume at the last accepted cursor or take a fresh snapshot
 after a [journal gap](formo-api.md#观察器投递与恢复). Any follow-up edit requires
 a new authorized transaction.
@@ -73,6 +75,21 @@ Actual presentation, renderer and AI service work is deferred.
 Advanced curves and surfaces come last. Preserve current curve identities
 and existing analytic data while migrating the main application.
 
+## Rendering and plugin ownership
+
+The workbench owns the built-in viewport, input and picking. The desktop
+records camera frames today. The future host will composite accepted results
+in that viewport. Modeling must remain available offline if a specialist
+renderer is missing or fails.
+The [rendering plan](render-plugins.md) places specialist rendering behind
+the public Rust SDK. A future bundled renderer and third-party plugins share
+the same scene access, presentation checks and resource limits. Renderers
+may rebuild their own acceleration structures from authorized data.
+The document must retain material bindings, lights and versioned plugin records
+across provider changes. Switching renderers must leave history unchanged.
+The current WASM ABI has no renderer execution kind. The existing Blender
+adapter and offline frame tests do not establish provider interchangeability.
+
 ## Migration contract
 
 Each migrated operation has one production implementation in `formo_core`.
@@ -87,7 +104,7 @@ evolve independently. Unknown requirements must prevent execution. Missing
 plugins must leave ordinary geometry and opaque records usable. A name in a
 manifest never grants access by itself. Tool previews are temporary. Check
 the session, revision and grants again when confirming an edit. The
-[SDK acceptance list](formo-plugin-api.md#交互与拓扑验收清单) tracks work in progress.
+[SDK acceptance list](formo-sdk-acceptance.md) tracks work in progress.
 
 ## Earlier Qt client
 

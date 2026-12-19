@@ -1,46 +1,14 @@
-# Development guide
+# Developing FORMO
 
-## Setup
+The [contribution guide](locales/en/CONTRIBUTING.md) covers setup, examples, tests and review. [简体中文](../CONTRIBUTING.md) is also available.
 
-```bash
-python3 -m venv venv
-source venv/bin/activate          # Linux / macOS
-.\venv\Scripts\Activate         # Windows (PowerShell)
-pip install -r requirements.txt
-python main.py
-```
+| Goal | Guide |
+|---|---|
+| Run the native CLI | [Create a wall and inspect it](locales/en/README.md#build-and-inspect-a-wall) |
+| Write a Rust plugin | [Build and preview a tool](locales/en/CONTRIBUTING.md#writing-a-plugin) · [SDK contract](formo-plugin-api.md) |
+| Work on geometry or transactions | [Architecture](architecture.md) · [Model API](formo-api.md) · [Behavior contracts](../rust/RULES.md) |
+| Run desktop or Web | [Set up the document service](locales/en/CONTRIBUTING.md#document-service) · [Build the client](../rust/formo_workbench/README.md) |
+| Find a feature of the original Qt desktop | [Qt features](locales/en/README.md#qt-features) · [Bundled extensions](plugins.md) |
+| Run checks | [Tests and CI](locales/en/CONTRIBUTING.md#tests-and-ci) · [Interactive testing](../AGENTS.md#interactive-testing) |
 
-Requires Python 3.12+.
-
-## Running tests
-
-```bash
-python scripts/pytest_batches.py -m "not slow" tests   # the fast suite (~8,900 tests; what CI runs)
-python scripts/pytest_batches.py tests                 # everything (~9,700), including the slow fuzz sweeps
-python -m pytest tests/test_materials.py               # one file, or a few, while you work
-```
-
-Run the whole suite through `scripts/pytest_batches.py`, not as one
-`python -m pytest` process. About 170 test files build a main window that
-stays alive until the process ends, so in a single process memory keeps
-growing (past 11 GB a sixth of the way in), and every file that switches the
-theme then repaints all those windows: on macOS such a test took more than
-five minutes, and the run did not finish in over an hour. The script runs
-the theme-switching files each in a process of their own and the rest in
-six batches, prints a `batch i/n` line as each one ends, and sums them up in
-one line at the end; a batch that crashes is reported by name.
-
-Every pull request runs the fast suite. A fix or a feature comes with its
-test — ideally one that fails without the change. A test that paints
-needs a real OpenGL context: guard it with a skip when there is none, or the
-CI runner (no GPU) fails it.
-
-## Style
-
-- PEP 8, 100-character soft limit.
-- All code, comments and commit messages in English.
-- UI strings localized via `i18n/`. Never hardcode user-facing text.
-
-## Submitting changes
-
-See [../CONTRIBUTING.md](../CONTRIBUTING.md).
+See the [Rust migration roadmap](workbench-rust-migration.md) for priorities and the [reuse catalog](rust-open-source-reuse.md) for implementation choices.

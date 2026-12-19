@@ -1,6 +1,6 @@
 # Hatch patterns
 
-The patterns a layer's section cut can be filled with on the sheets (see [Layers](layers.md), section 5). They follow the usual conventions of architectural and technical sections and are drawn from scratch. Every one can be turned, scaled, set on a ground colour and inked in a colour of its own; **Export .pat…** in the hatch picker writes the line patterns to a pattern file other drawing programs open.
+Use the [Layers panel](locales/en/layers.md#5-line-types-and-weights) to choose a pattern for each layer’s section cut on a sheet. The original patterns follow architectural and technical drawing conventions. You can rotate and scale each pattern and choose its background and line colours. **Export .pat…** in the hatch picker writes line patterns to a file other drawing programs can open.
 
 *Density*: how dark the pattern reads. *Lines*: drawn only with lines, so it goes into a `.pat` file; the others (stipples, stones, rounds, waves) are generated. Suggested scale and angle are ×1 and 0° for every pattern: they are drawn at the size a 1:50–1:100 sheet needs.
 

@@ -1,244 +1,88 @@
 # FORMO · 方墨
 
-[Bahasa Indonesia](README.id.md) · [Español](#en-español)
+[English](docs/locales/en/README.md) · [开发与贡献](CONTRIBUTING.md) · [示例工程](examples/README.md) · [开发路线图](docs/workbench-rust-migration.md)
 
-**A free 3D modeler for architecture, engineering and 3D design — draw as if by hand, built natively for Linux.**
+方墨是一款面向建筑与工程设计的三维建模软件。你可以从线和面开始，推拉出墙体，在楼层间复用组件，再量测面积与体积。需要重复建模或批量检查时，可以直接运行 Rust 命令行。
 
-![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)
-![Status: usable](https://img.shields.io/badge/status-usable%20·%200.3.x-brightgreen)
-![Platform: Linux · Windows · macOS](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-informational)
+| 你想做什么 | 从哪里开始 |
+|---|---|
+| 不开窗口，创建并量测一面墙 | [运行第一个模型](#运行第一个模型) |
+| 在桌面或浏览器中编辑 | [启动工作台](#启动工作台) |
+| 开发命令、几何分析插件或交互工具 | [Rust 插件](#rust-插件) |
+| 让 AI 操作打开的文档 | [连接工作台 MCP](docs/formo-api.md#连接正在编辑的文档) |
+| 查找原有桌面功能 | [Qt 客户端](#qt-客户端) |
 
-FORMO · 方墨 brings *push/pull* modeling to Linux — where there is
-almost no native CAD for civil engineers and architects, and for anyone who
-designs in 3D (furniture, objects, scenes, models). It is freeform at the
-core (draw anything, like sketching by hand) with an **optional BIM tagging
-layer** planned on top: mark geometry as `IfcWall` / `IfcSlab` / `IfcColumn`,
-export to IFC, and close the loop **model → tag → quantity takeoff → budget**
-with its sister project [IngePresupuestos](https://ingepresupuestos.com).
+## 运行第一个模型
 
-![FORMO · 方墨 viewport](qa/formo/formo-modeling.png)
+准备稳定版 Rust、Cargo、Git 和系统链接器，在仓库根目录运行以下两条命令。首次构建会下载锁定的依赖。原生命令行直接链接 [`formo_core`](rust/formo_core)，无需 Python、窗口或显卡。
 
-
-## Status
-
-**Usable — real work gets done in it today.** Draw, extrude, edit, paint,
-dimension and annotate; open `.skp` files from 2013 to 2026; tag BIM classes and export IFC quantities; georeference and
-import survey data. FORMO · 方墨 is developed by dogfooding on real engineering
-projects, backed by ~2,000 automated tests, and its geometry engine refuses
-to commit a broken solid (the hermeticity guard) — your quantities stay
-honest. It is still a 0.x: the file format and plugin API may evolve between
-minor versions, and rough edges exist — please
-[report them](https://github.com/ingelibre/ingetrazo/issues).
-
-## Run from source
-
-Install the Rust toolchain and activate a Python virtual environment first.
-
-```bash
-python -m pip install -r requirements.txt maturin
-maturin develop --release -m rust/formo_core/Cargo.toml
-python main.py
+```sh
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/wall.json --output wall.fm
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/check-wall.json --open wall.fm
 ```
 
-## What works today
+请使用尚不存在的输出路径。更换文件名时，两条命令中的 `wall.fm` 要一致。
 
-- **Viewport** — Z-up camera that orbits around the point under the cursor,
-  grid, colored axes, perspective ↔ parallel and two-point perspective,
-  standard views, zoom-extents, hidden-line removal, real-sun shadows. Right-click
-  a face and choose **Align View** to look along its normal, including inside
-  an open group or component (two-point perspective switches to perspective).
-- **Walkthrough** — Position Camera, Walk and Look Around at eye height.
-- **SpaceMouse navigation** — pan, zoom and orbit with a 3Dconnexion 3D
-  mouse on Linux (`spacenavd`), Windows and macOS (3DxWare, with a HIDAPI
-  fallback). Lost connections are retried automatically; navigation pauses
-  while a modal dialog is open on macOS. See [setup](docs/spacemouse.md).
-  Preferences ▸ 3D Mouse controls speed, per-axis inversion and rotation
-  lock. Input is released when another application takes focus. The camera
-  stays upright
-  (no roll), and either of the first two buttons fits the model in view.
-- **Drawing tools** — Line, Rectangle, Rotated Rectangle, Circle, Polygon,
-  Arc (2-point) and 3-Point Arc, with inferencing, snapping, axis locks and a
-  Value Control Box (type exact lengths/coordinates, `200,100` or `200;100`
-  for two values), plus Freehand, Pie, 3D Text and images. **Repeat the last
-  command** with Shift+R or from the right-click menu.
-- **Push/Pull** — robust, watertight extrude / recess / step / through-hole,
-  solid-aware, with a **BIM-grade hermeticity guard** (never commits a broken
-  solid — the difference that makes the geometry valid for quantity takeoff).
-- **Offset** — walls with real thickness from a face outline.
-- **Follow Me** and **Fillet** — sweep a profile along a path; round a corner.
-- **Move, Scale, Flip** — with snap, inference and exact measured input.
-- **Tape Measure & guides** — guide points and lines that every tool snaps
-  to, Push/Pull included (stop a face exactly at a guide's height).
-- **Eraser, Hide/Unhide, Invert Selection, Intersect Faces.**
-- **Solid tools** — Outer Shell, Union, Subtract, Trim, Intersect, Split.
-- **Section planes** — live cuts with section fill.
-- **Groups & components** — isolate geometry, move / explode / edit as a
-  unit, and **copy/paste** with a solid, textured preview under the cursor;
-  pasted component copies share their definition. **Paste in Place**
-  (Ctrl+Alt+V) drops the copy exactly where it was taken — the way to move
-  things into and out of groups without shifting them.
-- **Rotate & Protractor** — plane inference with
-  axis-coloured disc, 15° tick snapping near it, slope input as rise:run
-  (`3:12`), rotate-a-copy (Ctrl), fold-axis by dragging, and angled guide
-  lines that feed the snap engine; a click snapped to a point rotates by the
-  exact angle to it.
-- **Display styles** — Default, Architectural (textures on white), Shaded,
-  Hidden line, Monochrome, Wireframe and X-ray; scenes remember their
-  style and the sheet composer renders each viewport in any of them.
-- **Curved solids** — soft edges: smooth cylinders, curved-surface
-  selection, view-dependent profile/silhouette edges.
-- **Materials** — solid color per face and **textures**
-  (planar projection with real-world tile size), applied with a Paint tool —
-  with a **named material registry**: paint keeps identity, edit-and-restamp
-  updates every use, Model Info reports quantities per material, and exports
-  carry the real names.
-- **Dimensions & leader texts** — static annotations with hidden-line
-  occlusion and styles; texts select by their glyphs, move with the anchor
-  pinned, and edit on double-click. Both come in from `.skp` files.
-- **Side tray** — Entity info, Layers, Scenes, Materials (213 RAL colours and
-  a textured library at real size), **Components** (scale figures, furniture,
-  trees, vehicles, your own face-me PNGs), Dimension style.
-- **`.skp` import** — open `.skp` files natively (double-click too), every
-  era from classic 2013–2020 to current 2021+, with materials, textures,
-  per-side face materials, translucency, layers, scenes, dimensions and
-  leader texts. Pure Python and offline — powered by
-  [OpenSKP](https://github.com/iamahsanmehmood/openskp) (see
-  [Acknowledgements](#acknowledgements)). There is no `.skp` export: to take
-  a model to another program, export COLLADA `.dae`, OBJ or glTF.
-- **Files** — native `.fm` save/open, with legacy `.igz` support (self-contained: textures travel inside
-the document), **import STL (with principal-plane or advanced all-surface
-  coplanar merging), OBJ
-  and COLLADA `.dae`**, **export STL, OBJ,
-  COLLADA and glTF/GLB** (glTF with PBR materials and geolocation; STL
-  goes to a slicer as is — dedicated 3D-printing tools are planned for the
-  future).
-- **Layers & Scenes** — visibility/lock tags (plans emerge from one model)
-  and saved views (camera + per-layer visibility), both imported from `.skp`.
-- **BIM tagging + IFC export** — tag freeform geometry with IFC classes
-  (walls, slabs, columns, ...); tagged objects export to `.ifc` with honest
-  quantities (areas always; volumes only when the object is watertight) —
-  the bridge to [IngePresupuestos](https://ingepresupuestos.com) quantity
-  takeoff.
-- **Geo-referencing** — UTM datum, web basemap tiles, 3D terrain (DEM),
-  traced geo-paths with a live longitudinal profile, survey-point CSV import
-  (total station / GPS), and photogrammetric mesh import (WebODM / ODM).
-- **Sheet composer** — scaled viewports of the model on paper sheets (each
-  in any display style), exact vector hidden-line rendering with three pen
-  weights and section poché, numbered view titles, section marks (where
-  «Corte A-A» was taken), model-anchored dimensions (chains with a stacked
-  total, level marks that read the point's height), detail callouts,
-  title block, vector PDF export, DXF with one layer per line class.
-- **Rust modeling commands and plugins** — use the [v1 API](docs/formo-api.md)
-  for headless recipes, CLI, MCP and workbench transactions. Start new
-  plugin commands with the [Rust WASM SDK](docs/formo-plugin-api.md).
-- **Legacy desktop extensions** — the Python host still discovers tools
-  in the plugins folder during migration. Reference plugins ship
-  with the app: **Model Info** (model statistics), a **Python Console**
-  (live scripting over the open document, undo-integrated), **Solid
-  Inspector**, and two AI plugins — an in-app **AI Assistant** (chat that
-  models for you; Groq/Claude/GPT/Gemini/OpenRouter/DeepSeek/local Ollama)
-  and an **AI Bridge** (drive the live document from Claude Code/Desktop
-  or any MCP client: Python recipes, or named tools for clients that allow
-  no code — scene info, layers, scenes, camera, selection, materials,
-  sheet renders, open/save/import/export). Every AI action is one
-  transactional undo step. The bridge also runs **without a window**
-  (`formo --headless --ai-bridge --open Casa.fm`, or for short
-  `formo --server Casa.fm`) for automation, and documents can be saved
-  as **plain JSON** for clean Git diffs — see
-  [docs/ai-bridge.md](docs/ai-bridge.md). The [Python reference](docs/plugins.md)
-  documents existing extensions. Its APIs and dynamic overrides have no
-  compatibility guarantee.
-- **Undo/redo** — every edit is a single atomic step (console scripts
-  included).
+1. [创建墙体](examples/model/wall.json)用毫米指定尺寸，在一次事务里生成长 4,000、厚 200、高 3,000 的墙体，赋予砖红色材质并检查几何。它是普通实体组，尚未添加 IFC 分类。
+2. [重新检查](examples/model/check-wall.json)按名称和材质找到墙体，量测并选出顶面。检查回复中的 `ok` 是否为 `true`，以及 `volume_m3` 是否接近 **2.4 立方米**。
 
-![Sheet composer: a real ornamental-fountain sheet — front view, 3D, plan and section at 1:40, with dimensions, labels, a reference photo and the title block](docs/images/laminas.jpeg)
+| 命令 | 用途 |
+|---|---|
+| `formo schema` | 查看内置操作和参数。用 `--plugin 路径.wasm` 加载模块后可查看其命令 |
+| `formo stdio` | 在同一文档中连续发送请求。编辑时传入读取到的版本，成功的一批修改可一次撤销 |
+| `formo mcp` | 启动默认只读的无界面会话。连接已授权的工作台文档用 [`formo mcp --workbench`](docs/formo-api.md#连接正在编辑的文档)，建模与保存分别授权 |
 
-## Planned
+原生 `--open` 仅接受[受支持的项目文件](docs/formo-api.md#用原生-rust-打开工作台文件)，不会写回原文件。带附件、贴图、尺寸标注或已保存场景的工程请使用工作台。
 
-Contour lines from terrain · reference axes, room labels and numbered
-legends on sheets · DWG/DXF (with [IngeCAD](https://ingecad.org)) ·
-IFC import · extension manager UI · Flathub packaging.
+## 启动工作台
 
-## Why FORMO · 方墨
+桌面和 Web 客户端共享 Rust 界面与视口。迁移期间，两者都要连接本地文档服务。先按[文档服务环境](CONTRIBUTING.md#文档服务环境)安装依赖和编译扩展。
 
-There was no good native 3D modeller for the civil engineer who works on
-Linux: the usual tools have no Linux build, or are hard to learn. FORMO · 方墨 is
-that missing tool: Linux-first, in Spanish, free software, and designed around the real workflow
-of *tracing over a georeferenced site and tagging what you draw for takeoff*.
+在 Windows 的 PowerShell 中构建桌面程序，然后让服务在这个终端中保持运行。
 
-## Stack
-
-Deliberately minimal — heavy dependencies arrive only when a feature needs them.
-
-| Layer | What we use |
-|-------|-------------|
-| UI | **PySide6 6.11** (Qt 6) |
-| Modeling core | The Python host loads the compiled `formo_core` extension. Native Rust hosts link the same crate directly. Building from source requires the Rust toolchain. |
-| 3D rendering | Qt's bundled OpenGL (`QOpenGLShaderProgram` / `QOpenGLBuffer` / VAO), GLSL 3.30 Core |
-| 3D math | `QMatrix4x4` / `QVector3D` (QtGui) — **no NumPy** |
-| Vertex packing | `array` (Python stdlib) |
-| Snapping / inference | custom (`core/snap.py`) |
-| Tests | pytest |
-
-## Quick start (developers)
-
-```bash
-python3 -m venv venv
-source venv/bin/activate          # Linux / macOS
-# .\venv\Scripts\activate         # Windows
-python -m pip install -r requirements.txt maturin
-maturin develop --release -m rust/formo_core/Cargo.toml
-python main.py
+```powershell
+./scripts/build_formo_workbench.ps1 -Target Desktop -Release
+./.venv/Scripts/python.exe scripts/formo_workbench.py --port 8765
 ```
 
-Developed on **Python 3.14** (3.11+ should work). Run the tests with
-`python scripts/pytest_batches.py -m "not slow" tests` (see
-[CONTRIBUTING.md](CONTRIBUTING.md#tests-and-ci)).
+另开一个 PowerShell 终端，进入同一仓库根目录。使用 Cargo 默认输出目录时，执行下列命令启动工作台。
 
-## Contributing
+```powershell
+./rust/formo_workbench/target/release/formo_workbench.exe
+```
 
-Contributors from anywhere are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md)
-and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). All code, comments and commit
-messages are in **English**; the UI speaks Spanish, English, Brazilian
-Portuguese, Simplified Chinese, Italian, Indonesian, French, German, Polish,
-Russian, Vietnamese, Lao, Thai, Japanese, Korean, Ukrainian, Arabic, Bulgarian,
-Traditional Chinese and Turkish (translations are one
-JSON file each under `i18n/`).
+Web 构建、自定义端口、图形后端诊断和桌面专用功能见[工作台指南](rust/formo_workbench/README.md)。
 
-Turkish users can start with the skippable workspace guide; layouts remain
-available under Window > Workspace. See [Turkish localization](docs/turkish-localization.md)
-for the IFC display-label boundary, scope and validation evidence.
+## Rust 插件
 
-## License
+新插件统一用 Rust 编写。宿主加载明确指定的 WebAssembly 模块。插件可以读取授权范围内的数据、运行自定义算法和提交编辑请求。宿主检查权限与文档版本，并通过[统一建模接口](docs/formo-api.md)提交事务。
 
-[GPL-3.0-or-later](LICENSE) — the same copyleft family as Blender, FreeCAD and
-PrusaSlicer. You are free to use, study, modify and redistribute FORMO · 方墨,
-provided derivative works stay under the same license.
+| 示例 | 可以学到什么 |
+|---|---|
+| [墙体命令](rust/plugins/wall/src/lib.rs) | 将有类型的参数转成一批建模操作 |
+| [几何检查](rust/plugins/solids/src/lib.rs) | 读取拓扑，计算并返回诊断报告 |
+| [交互墙体](rust/plugins/wall_tool/src/lib.rs) | 在桌面采集指针位置和精确尺寸，通过 CLI 和 MCP 传参执行同一命令 |
+| [楼层](rust/plugins/levels/src/lib.rs) | 放置共享组件，在项目中保存插件数据 |
 
-## En español
+从[编译并预览插件](CONTRIBUTING.md#开发-rust-插件)开始。更完整的例子见[公开 SDK](docs/formo-plugin-api.md)。
 
-**FORMO · 方墨** (se lee *in-je-TRA-so*: *inge*niería + *trazo*) es un
-modelador 3D libre para arquitectura,
-ingeniería y diseño 3D, **hecho nativo para Linux** — donde casi no
-hay CAD para nuestra carrera ni para quien diseña en 3D. Es freeform en el núcleo (trazás lo que quieras,
-como dibujando a mano) con una capa **BIM opcional** planeada encima: taggeás la
-geometría como `IfcWall` / `IfcSlab` / `IfcColumn`, exportás a IFC y cerrás el
-loop **modelar → taggear → metrar → presupuestar** junto a
-[IngePresupuestos](https://ingepresupuestos.com).
+## Qt 客户端
 
-**Ya funciona de punta a punta:** dibujás (línea, rectángulo, círculo, arco,
-polígono), extruís con push/pull hermético grado-BIM, hacés muros con espesor
-(offset), movés, agrupás, pintás con colores y texturas, acotás, y exportás a
-STL/OBJ. **Abre archivos `.skp` de forma nativa** (con doble clic),
-de cualquier época (clásico 2013–2020 y actual 2021+), gracias a
-[OpenSKP](https://github.com/iamahsanmehmood/openskp). En
-desarrollo temprano, respaldado por ~870 tests. Software libre GPL-3.0, hecho
-en Perú. Más en [docs/](docs/).
+下列功能属于原有 Qt 桌面客户端。工作台和无界面命令行的支持范围分别见各自文档。
 
----
+![Qt 客户端中的建筑模型](qa/formo/formo-modeling.png)
 
-*FORMO · 方墨 is an independent project, written from scratch and not affiliated
-with any other software vendor; the file formats it reads belong to their
-respective owners. FORMO · 方墨 es un proyecto independiente, escrito desde cero y
-sin relación con otros fabricantes de software; los formatos de archivo que lee
-pertenecen a sus respectivos dueños.*
+- **绘制与编辑**支持线、弧、圆、旋转矩形、捕捉、辅助线、精确尺寸、推拉、偏移、路径扫掠、圆角、剖切与实体操作。
+- **组织模型**可使用组、共享组件、[图层](docs/layers.md)、[项目标签和场景](docs/project-tabs.md)、材质、贴图、尺寸和引线文字。
+- **查看与出图**支持标准视图、漫游、[三维鼠标](docs/spacemouse.md)、阴影、显示样式、[按比例排版](docs/composer-plan.md)、矢量 PDF 和 DXF。
+- **文件交换**可打开 `.fm` 和旧版 `.igz`，通过 [OpenSKP](https://github.com/iamahsanmehmood/openskp) 导入 SketchUp 文件，导入 OBJ、STL 和 COLLADA，导出 OBJ、STL、COLLADA 和 glTF/GLB。
+- **场地与工程量**支持地理定位、地形、测量点、纵断面、BIM 分类和 [IFC 导出](docs/ifc-export.md)。
+- **检查与自动化**包括[模型信息、实体检查与 Blender 渲染](docs/plugins.md)，以及 [Qt 的 AI 面板与本地桥](docs/ai-bridge.md)。
+
+[图纸示例](docs/images/laminas.jpeg) · [启动 Qt 客户端](CONTRIBUTING.md#文档服务环境)
+
+## 项目资料
+
+[项目架构](docs/architecture.md) · [开源技术复用目录](docs/rust-open-source-reuse.md) · [迁移进展](docs/workbench-rust-migration-progress.md) · [性能实测](benchmarks/results/reuse/README.md) · [行为准则](CODE_OF_CONDUCT.md)
+
+方墨是独立项目，采用 [GPL-3.0-or-later](LICENSE) 许可证。依赖与归属见[第三方声明](rust/THIRD_PARTY.txt)。

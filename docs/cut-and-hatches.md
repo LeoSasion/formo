@@ -4,9 +4,10 @@ A guide to how each layer comes out where a section plane cuts it — its
 pen, its material, its masonry drawn brick by brick — and to the line types
 a layer is drawn with, on the sheets, in the DXF and in the 3D view.
 
-The reference for every setting is the [Layers](layers.md) manual (sections
-5, 10 and 11); the [hatch catalogue](hatches.md) shows every pattern with its
-use. The pictures here come from a small example: brick walls with an
+For the individual settings, see [line types and weights](locales/en/layers.md#5-line-types-and-weights),
+[sheets](locales/en/layers.md#10-sheets) and [DXF](locales/en/layers.md#11-dxf).
+The [hatch catalogue](hatches.md) illustrates each pattern and its use.
+The pictures here show brick walls with an
 insulation layer, a concrete slab, a hollow brick partition, timber and a gas
 line, cut by a plan section plane.
 
