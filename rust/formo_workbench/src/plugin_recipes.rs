@@ -785,6 +785,13 @@ pub(super) mod live_tests {
             "formo.inspect.sections",
             json!({"targets":[{"id":id}],"planes":[{"origin":[0,0,1500],"normal":[0,0,7]}]}),
         );
+        let features = read(
+            "feature_reports",
+            "formo.inspect.features",
+            json!({"targets":[{"id":id}],"with_handles":true}),
+        );
+        assert_eq!(features["targets"], section["targets"]);
+        assert_eq!(features["items"][0]["planes"].as_array().unwrap().len(), 6);
         let cut = &section["items"][0]["cuts"][0];
         assert_eq!(cut["segments"].as_array().unwrap().len(), 4);
         assert!((cut["contours"][0]["signed_area_m2"].as_f64().unwrap() - 0.8).abs() < 1e-6);

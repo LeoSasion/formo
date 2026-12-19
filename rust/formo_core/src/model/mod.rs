@@ -219,7 +219,7 @@ struct Patch {
 }
 
 impl Patch {
-    pub fn changes(&self, topology: bool) -> Changes {
+    pub fn changes(&self, topology: bool, nested: &std::collections::HashSet<String>) -> Changes {
         let mut updated: Vec<_> = self.edited.iter().map(|e| e.after.id.clone()).collect();
         if !self.forks.links.is_empty() {
             let explicit: std::collections::HashSet<_> =
@@ -233,6 +233,7 @@ impl Patch {
             );
         }
         let mut changes = Changes {
+            definitions: self.definition_changes(nested),
             created: self.created.iter().map(|c| c.object.id.clone()).collect(),
             updated,
             materials_added: self.materials.iter().map(|m| m.name.clone()).collect(),
@@ -493,11 +494,11 @@ fn dispatch(
             })?;
         }
         if action == Apply {
-            let patch = batch.finish();
+            let (patch, nested) = batch.finish();
             if only_imports && patch.plugin_data.is_empty() {
                 None
             } else {
-                let changes = Arc::new(patch.changes(topology));
+                let changes = Arc::new(patch.changes(topology, &nested));
                 host.commit(patch, &changes)?;
                 Some(changes)
             }

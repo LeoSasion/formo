@@ -30,7 +30,7 @@ def test_both_modules_registered_once_and_only_when_explicit(tmp_path):
     tools = execute_cli([cli, "schema", *flags], None)["tools"]
     reversed_tools = execute_cli([cli, "schema", "--plugin", checker, "--plugin", wall], None)["tools"]
     assert tools == reversed_tools
-    assert len(tools) == 29
+    assert len(tools) == 30
     assert "formo.inspect.children" in {tool["name"] for tool in tools}
     assert "formo.example.object_state" in {tool["name"] for tool in tools}
     assert "formo.example.set_component_height" in {tool["name"] for tool in tools}
@@ -40,7 +40,7 @@ def test_both_modules_registered_once_and_only_when_explicit(tmp_path):
     assert "formo.example.rotate_instances" in {t["name"] for t in tools}
     assert {"formo.inspect.rays", "formo.inspect.trace", "formo.inspect.nearest",
             "formo.inspect.sections", "formo.inspect.adjacency", "formo.inspect.classify",
-            "formo.inspect.intersections"} <= {tool["name"] for tool in tools}
+            "formo.inspect.intersections", "formo.inspect.features"} <= {tool["name"] for tool in tools}
     assert "formo.inspect.bundle" in {tool["name"] for tool in tools}
     assert "formo.inspect.edges" in {tool["name"] for tool in tools}
     assert "formo.example.mirror_instances" in {tool["name"] for tool in tools}

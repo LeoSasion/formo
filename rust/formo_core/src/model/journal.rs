@@ -21,18 +21,73 @@ struct Record {
 }
 
 impl super::Patch {
+    /// Only read the verified write set. The assembly planner has already
+    /// deduplicated all its leaf sources, before native host re-keying.
+    pub(super) fn definition_changes<'a>(
+        &'a self,
+        nested: &'a std::collections::HashSet<String>,
+    ) -> Vec<formo_api::DefinitionChange> {
+        use formo_api::DefinitionChange;
+        let mut keys = std::collections::BTreeMap::new();
+        let mut mark = |id: &'a str, geometry: bool, membership: bool, placement: bool| {
+            let flags = keys.entry(id).or_insert_with(|| DefinitionChange {
+                prototype_id: id.to_owned(),
+                geometry: false,
+                membership: false,
+                placement: false,
+            });
+            flags.geometry |= geometry;
+            flags.membership |= membership;
+            flags.placement |= placement;
+        };
+        for c in &self.created {
+            if let Some(id) = &c.object.prototype_id {
+                mark(id, c.mesh.is_some(), true, false);
+            }
+        }
+        for owner in nested {
+            mark(owner, false, true, false);
+        }
+        for owner in self.definitions.keys() {
+            mark(owner, true, false, false);
+        }
+        for (before, after) in self.forks.links.values() {
+            mark(before, false, true, false);
+            mark(after, false, true, false);
+        }
+        for owner in &self.forks.private {
+            mark(owner, false, true, false);
+        }
+        for edit in &self.edited {
+            let (a, b) = (&edit.before, &edit.after);
+            if a.prototype_id != b.prototype_id {
+                if let Some(old) = &a.prototype_id {
+                    mark(old, false, true, false);
+                }
+                if let Some(new) = &b.prototype_id {
+                    // A group can be edited, then promoted in the same batch.
+                    mark(new, self.geometry.contains_key(new), true, false);
+                }
+            } else if let Some(id) = &b.prototype_id {
+                // Definition edits also include unchanged peers in updated.
+                if edit.repaint || a != b {
+                    mark(id, false, false, true);
+                }
+            }
+        }
+        keys.into_values().collect()
+    }
+
     /// Evaluate the final write set once. A definition with thousands of
     /// occurrences still contributes just one hint per topic.
     pub(super) fn topics(&self, changes: &Changes, topology: bool) -> Vec<EventTopic> {
         use EventTopic::*;
         let new_geometry = self.created.iter().any(|c| c.mesh.is_some());
         let geometry = new_geometry || !self.geometry.is_empty() || !self.definitions.is_empty();
-        let mut definitions = !self.definitions.is_empty()
-            || !self.forks.is_empty()
-            || self
-                .created
-                .iter()
-                .any(|c| c.object.prototype_id.as_ref() == Some(&c.object.id));
+        let definitions = changes
+            .definitions
+            .iter()
+            .any(|d| d.geometry || d.membership);
         let mut placements = !self.created.is_empty() || !self.forks.links.is_empty();
         let mut materials = !self.materials.is_empty()
             || !self.colors.is_empty()
@@ -44,7 +99,6 @@ impl super::Patch {
         for e in &self.edited {
             let (a, b) = (&e.before, &e.after);
             let role = a.prototype_id != b.prototype_id;
-            definitions |= role;
             placements |= role
                 || a.translation != b.translation
                 || a.frame != b.frame
@@ -78,6 +132,7 @@ impl super::Patch {
 struct Selection<'a> {
     filter: &'a EventFilter,
     ids: std::collections::HashSet<&'a str>,
+    definitions: std::collections::HashSet<&'a str>,
 }
 
 impl<'a> Selection<'a> {
@@ -89,15 +144,26 @@ impl<'a> Selection<'a> {
                     .enumerate()
                     .all(|(i, v)| !values[..i].contains(v))
         }
-        if filter.ids.len() > 256 {
-            return fail("limit", "Select at most 256 object IDs for model events.");
+        fn keys(values: &[String]) -> Result<std::collections::HashSet<&str>> {
+            if values.len() > 256 {
+                return fail("limit", "Select at most 256 IDs per event filter field.");
+            }
+            let seen: std::collections::HashSet<_> = values.iter().map(String::as_str).collect();
+            if seen.len() != values.len()
+                || seen.iter().any(|id| {
+                    id.trim().is_empty() || id.len() > 256 || id.chars().any(char::is_control)
+                })
+            {
+                return fail(
+                    "invalid_filter",
+                    "Use distinct valid object or definition IDs.",
+                );
+            }
+            Ok(seen)
         }
-        let ids: std::collections::HashSet<_> = filter.ids.iter().map(String::as_str).collect();
-        if ids.len() != filter.ids.len()
-            || ids.iter().any(|id| {
-                id.trim().is_empty() || id.len() > 256 || id.chars().any(char::is_control)
-            })
-            || !distinct(&filter.actions, 3)
+        let ids = keys(&filter.ids)?;
+        let definitions = keys(&filter.definitions)?;
+        if !distinct(&filter.actions, 3)
             || !distinct(&filter.topics, 9)
             || !distinct(&filter.origins, 2)
         {
@@ -106,7 +172,11 @@ impl<'a> Selection<'a> {
                 "Use distinct event topics, actions, origins and valid top-level IDs.",
             );
         }
-        Ok(Self { filter, ids })
+        Ok(Self {
+            filter,
+            ids,
+            definitions,
+        })
     }
 
     fn matches(&self, event: &Event) -> bool {
@@ -121,6 +191,10 @@ impl<'a> Selection<'a> {
         (f.actions.is_empty() || f.actions.contains(&action))
             && (f.origins.is_empty() || f.origins.contains(&event.origin))
             && (f.topics.is_empty() || f.topics.iter().any(|t| c.topics.contains(t)))
+            && (self.definitions.is_empty()
+                || c.definitions
+                    .iter()
+                    .any(|d| self.definitions.contains(d.prototype_id.as_str())))
             && (self.ids.is_empty()
                 || c.created
                     .iter()

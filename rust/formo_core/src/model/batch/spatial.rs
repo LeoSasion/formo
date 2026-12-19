@@ -24,6 +24,36 @@ impl<H: Host> Batch<'_, H> {
         }
         self.ray_budget -= count;
         self.surface_hits_left -= count * limit;
+        self.project_surfaces(targets, with_handles)
+    }
+
+    pub(super) fn feature_reports(
+        &mut self,
+        targets: PreviewTargets,
+        with_handles: bool,
+    ) -> Result<Outcome> {
+        if !(1..=MAX_ANALYSES).contains(&targets.requested_count()) {
+            return fail("limit", "Select 1 to 64 placements for feature reports.");
+        }
+        let (targets, parts) = self.project_surfaces(targets, with_handles)?;
+        let items = parts
+            .into_iter()
+            .enumerate()
+            .map(|(i, part)| {
+                part.feature_report().map_err(|mut error| {
+                    error.item = Some(i);
+                    error
+                })
+            })
+            .collect::<Result<_>>()?;
+        Ok(Outcome::FeatureReports { targets, items })
+    }
+
+    fn project_surfaces(
+        &mut self,
+        targets: PreviewTargets,
+        with_handles: bool,
+    ) -> Result<(Vec<SurfaceTarget>, Vec<analysis::Located>)> {
         let mut table = Vec::with_capacity(targets.requested_count());
         let mut stamps = HashMap::<String, String>::new();
         let parts = self.map_occurrences(

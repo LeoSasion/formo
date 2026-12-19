@@ -36,6 +36,20 @@ pub enum EventTopic {
     Resources,
 }
 
+/// One conservative invalidation per affected top-level component key.
+/// A split can affect both the previous key and the new key. Flags apply
+/// in both history directions. No nested identities or mesh data are sent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DefinitionChange {
+    pub prototype_id: String,
+    /// The local shape was created or replaced.
+    pub geometry: bool,
+    /// Recheck the family, including newly attached assemblies and forks.
+    pub membership: bool,
+    /// Existing placement state changed without changing its family.
+    pub placement: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct EventFilter {
@@ -54,4 +68,8 @@ pub struct EventFilter {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = 256))]
     pub ids: Vec<String>,
+    /// Match any affected component prototype_id, including a prior owner.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 256))]
+    pub definitions: Vec<String>,
 }

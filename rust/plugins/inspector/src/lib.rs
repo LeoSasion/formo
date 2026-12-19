@@ -440,6 +440,32 @@ impl Command for Trace {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct FeatureArgs {
+    targets: PreviewTargets,
+    #[serde(default)]
+    with_handles: bool,
+}
+
+pub struct Features;
+impl Command for Features {
+    type Arguments = FeatureArgs;
+    const NAME: &'static str = "features";
+    const DESCRIPTION: &'static str = "Estimate planes, cylinders and sampled thickness for selected occurrences in world metres. Fitted regions are not editable face IDs.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = READ;
+    fn plan(args: FeatureArgs) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::FeatureReports {
+                targets: args.targets,
+                with_handles: args.with_handles,
+            }],
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct NearestArgs {
     targets: PreviewTargets,
     #[schemars(length(min = 1, max = 256))]
@@ -682,6 +708,7 @@ formo_plugin_api::export_plugin!(
         Rays,
         Trace,
         Nearest,
+        Features,
         Sections,
         Intersections,
         Adjacency,

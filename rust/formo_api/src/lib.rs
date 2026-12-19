@@ -647,6 +647,12 @@ pub enum Step {
     Features {
         target: Target,
     },
+    /// Read fitted regions in world metres, one report per selected leaf.
+    FeatureReports {
+        targets: PreviewTargets,
+        #[serde(default)]
+        with_handles: bool,
+    },
     /// Measure a horizontal section through a closed shell at a world Z.
     Section {
         target: Target,
@@ -956,6 +962,7 @@ impl Step {
                 | Self::Layers { .. }
                 | Self::Inspect { .. }
                 | Self::Features { .. }
+                | Self::FeatureReports { .. }
                 | Self::Section { .. }
                 | Self::Clearance { .. }
                 | Self::CheckClearances { .. }
@@ -1227,6 +1234,25 @@ pub struct FaceHit {
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct PlaneEstimate {
+    /// Fitted direction in world coordinates. This is not a face handle.
+    pub normal: [f64; 3],
+    pub centroid: [f64; 3],
+    pub area_m2: f64,
+    /// Contributing projection faces, including triangles used for holes.
+    pub faces: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct FeatureReport {
+    #[schemars(length(max = 16))]
+    pub planes: Vec<PlaneEstimate>,
+    #[schemars(length(max = 32))]
+    pub cylinders: Vec<CylinderEstimate>,
+    pub sampled_thickness: Option<ThicknessEstimate>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct CylinderEstimate {
     pub kind: String,
     pub axis: [f64; 3],
@@ -1429,6 +1455,10 @@ pub enum Outcome {
         cylinders: Vec<CylinderEstimate>,
         sampled_thickness: Option<ThicknessEstimate>,
     },
+    FeatureReports {
+        targets: Vec<SurfaceTarget>,
+        items: Vec<FeatureReport>,
+    },
     Section {
         id: String,
         z: f64,
@@ -1529,6 +1559,8 @@ pub struct Changes {
     /// Conservative invalidations for the complete committed transaction.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub topics: Vec<EventTopic>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub definitions: Vec<DefinitionChange>,
     pub created: Vec<String>,
     pub updated: Vec<String>,
     pub removed: Vec<String>,
@@ -1562,6 +1594,7 @@ impl Changes {
     /// the journal and read-only WASM host use this definition.
     pub fn reference_count(&self) -> usize {
         self.created.len()
+            + self.definitions.len()
             + self.updated.len()
             + self.removed.len()
             + self.materials_added.len()
@@ -1578,6 +1611,7 @@ impl Changes {
     pub fn inverse(&self) -> Self {
         Self {
             topics: self.topics.clone(),
+            definitions: self.definitions.clone(),
             created: self.removed.clone(),
             updated: self.updated.clone(),
             removed: self.created.clone(),

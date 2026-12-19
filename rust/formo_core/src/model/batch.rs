@@ -232,8 +232,8 @@ impl<'a, H: Host> Batch<'a, H> {
         }
     }
 
-    pub fn finish(self) -> Patch {
-        self.patch
+    pub fn finish(self) -> (Patch, std::collections::HashSet<String>) {
+        (self.patch, self.nested_sources)
     }
 
     fn id(&self, target: Target) -> Result<String> {
@@ -1610,6 +1610,10 @@ impl<'a, H: Host> Batch<'a, H> {
             }
             Step::Inspect { target } => Ok(self.locate(target)?.inspect()),
             Step::Features { target } => self.locate(target)?.features(),
+            Step::FeatureReports {
+                targets,
+                with_handles,
+            } => self.feature_reports(targets, with_handles),
             Step::Section { target, z } => self.locate(target)?.section(z * scale),
             Step::Clearance { a, b } => self.locate(a)?.clearance(self.locate(b)?),
             Step::CheckClearances {

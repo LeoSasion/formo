@@ -398,8 +398,29 @@ impl Located {
     }
 
     pub fn features(self) -> Result<Outcome> {
+        let report = self.feature_report()?;
+        Ok(Outcome::Features {
+            id: self.id,
+            planar_regions: report.planes.len(),
+            cylinder_count: report.cylinders.len(),
+            cylinders: report.cylinders,
+            sampled_thickness: report.sampled_thickness,
+        })
+    }
+
+    pub fn feature_report(&self) -> Result<formo_api::FeatureReport> {
         let report = features::extract_features(self.face_mesh()?);
-        let cylinder_count = report.cylinders.len();
+        let planes = report
+            .planes
+            .into_iter()
+            .take(16)
+            .map(|item| formo_api::PlaneEstimate {
+                normal: item.normal,
+                centroid: (Vec3::from_array(item.centroid) + self.offset).to_array(),
+                area_m2: item.area,
+                faces: item.face_count,
+            })
+            .collect();
         let cylinders = report
             .cylinders
             .into_iter()
@@ -422,10 +443,8 @@ impl Located {
         } else {
             None
         };
-        Ok(Outcome::Features {
-            id: self.id,
-            planar_regions: report.planes.len(),
-            cylinder_count,
+        Ok(formo_api::FeatureReport {
+            planes,
             cylinders,
             sampled_thickness,
         })

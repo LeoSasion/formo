@@ -239,6 +239,27 @@ formo mcp --open wall.fm --allow-save --output copy.fm
 - 通过工作台菜单撤销或重做统一建模批次时，文档版本只前进一步，也能从这里收到相应事件。工作台用户可以撤销栈顶的 Agent 批次，其他 Agent 不能越过各自的授权和批次归属。若宿主在提交或历史回放完成前失败，文档、游标和两个历史栈保持原状。事务完成后，观察器的投递失败单独处理。`history` 表示没有可用的栈顶批次，`document` 可表示工作台回放时的文档回调失败。
 - 窗口只保留最近 64 个事务，最多 16,384 条对象及资源引用，超出时整笔淘汰。更换文件、重新打开、游标过期或旧工作台操作跳过统一事件时，返回 `resync_required`，此时重新读当前清单。记录不会写入 FM 文件，不改变撤销栈。一条一条启动 `formo run` 会开启不同会话。
 
+### 按组件定义追踪变化
+
+订阅同一组件的摆放时，从 `get`、`list` 或 `find_objects` 的返回对象读取 `prototype_id`。将它放入 `filter.definitions`。例如只读某一组件的撤销和重做记录时，可按撤销、重做操作过滤。
+
+```json
+{"version":1,"action":"query","steps":[{"op":"changes_since","since":"已处理的修订",
+ "filter":{"definitions":["顶层原型的对象ID"],"actions":["undo","redo"]}}]}
+```
+
+每条事件的 `changes.definitions` 按 `prototype_id` 排序，同一键在一笔事务中只列一次。没有涉及组件时省略。每个键占用一个日志引用，撤销和重做沿用同一组失效标记。它们只指导重新读取，不携带网格。新增、更新和移除对象的准确范围继续使用 `created`、`updated` 和 `removed`。
+
+| 标记 | 重新读取的范围 |
+|---|---|
+| `geometry` | 创建或替换局部几何。刷新该定义对应的几何、特征与派生查询 |
+| `membership` | 成员范围或所有权改变，包括新增装配引用和分离。用新修订重新核对相关对象的 `prototype_id`，再用 `instances_of` 查询顶层成员。嵌套内容沿对应根及子路径重读 |
+| `placement` | 原归属下已有摆放的状态发生变化，包括移动、变向、单件改色或改名。结合 `updated` 读取对象。单纯平移可以保留局部特征 |
+
+同批命中多项时合并标记。分离会涉及旧键和新键，先更新成员关系。原型 ID 可能随首件分离而改变，它与拓扑句柄的 `owner` 不可互换。仅按定义筛选不要求事务主题为 `definitions`，例如移动组件会匹配定义键，但不会使共享网格失效。过滤始终返回整笔事务，多字段同时满足时，命中不同条件的可以是不同对象。
+
+此范围覆盖显式组件写入和新装配引用。不会追踪材质库或图层修改的所有间接使用者，也不会为移动容器展开全部嵌套叶件。需要这些变化时还要跟踪对应的资源、容器及路径。切换筛选键后按新范围重取快照并接续游标。见[跨入口、换主件及历史测试](../tests/test_formo_model_definitions.py)。
+
 ### MCP 修订通知
 
 原生 `formo mcp` 支持 [MCP 资源订阅](https://modelcontextprotocol.io/specification/2025-06-18/server/resources)，可与 `--compact` 或 `--workbench` 并用。初始化声明 `resources.subscribe=true`。通过 `resources/list` 发现唯一的 `formo://model/revision`。读取结果中 `contents[0].text` 是 JSON 文本，只有 `document_id` 和 `revision`。资源订阅不授予保存或写模型的权限。
@@ -279,6 +300,7 @@ formo mcp --open wall.fm --allow-save --output copy.fm
 | `actions` | `apply`、`undo`、`redo`。撤销和重做的主题与原变更一致，新增和移除按实际方向列出 |
 | `origins` | `model` 是统一建模调用，`menu` 是接入该记录的工作台菜单。由宿主确定，调用者不能指定提交来源。来源描述入口，不标识用户或插件 |
 | `ids` | 最多 256 个互不相同的顶层对象 ID。每项最多 256 个 UTF-8 字节，不能是空白或含控制字符 |
+| `definitions` | 最多 256 个互不相同的[组件原型 ID](#按组件定义追踪变化)，长度和字符限制与 `ids` 相同。按 `prototype_id` 匹配 |
 
 省略条件或使用空数组均不限制该维度。重复值、非法 ID 或未知字段会被拒绝。过滤只筛选事务。可以读文档的插件仍能看到匹配事务中其他共同变化的对象。不要将过滤条件用作数据隔离策略。
 
@@ -346,7 +368,8 @@ formo mcp --open wall.fm --allow-save --output copy.fm
 | `intersect_planes`、`adjacency` | [任意平面剖切与局部邻接](#任意平面剖切与局部邻接)。支持原边、孔洞、开放面及紧凑量测输出 |
 | `cast_rays` | [用射线拾取面](#用射线拾取面)。按输入顺序返回最近命中或空值，支持带孔面与共享实例 |
 | `select_faces` | 通过 `by` 指定方向或极值，如 `top`、`sides`、`max_x`。返回中心、法线、面积、孔数。命中孔洞面的部分三角形会拒绝。结果用于本次定位，面序号未承诺跨拆面、合面持久 |
-| `features` | 平面区数量、拟合圆柱总数和前 32 个候选。实体另给可用的采样厚度估计。拟合结果不用于反写几何或认定精确曲面 |
+| `features` | 单件平面和拟合圆柱的返回数量（分别至多 16 和 32）、圆柱候选及可用的采样厚度估计 |
+| `feature_reports` | [批量几何特征](#批量几何特征)，含世界坐标下的区域法向、面积、估计中心、拟合圆柱和可选拓扑印记 |
 | `section` | 单实体内部世界高度 `z` 的截面积、周长和环数。避开端面，按实际分段面计算 |
 | `clearance` | 以 `a`、`b` 选两个对象。返回间距和接触估计。薄重叠可能归入 `contact_or_thin_overlap`，回复给出尺度相关阈值。精确干涉审查还需实体布尔 |
 | `check_clearances` | [批量净距检查](#批量净距检查)。对 2 至 64 件实体按 `max_gap` 筛出成对结果和接触估计 |
@@ -404,7 +427,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 
 - 地址从已有顶层组开始，必须给出 1 至 32 个直接子级 ID。请保存完整路径并用 `base` 约束读到的版本。叶件 ID 不能脱离父级使用。同一批内重复查找按每层兄弟节点数计入 65,536 条扫描额度。换错楼层返回 `not_found`，同层有多个符合该 ID 的对象返回 `ambiguous`。
 - `get` 给出该摆放的世界位置、朝向和自身属性。子件始终只读，`editable` 为 `false`，不提供可编辑的顶层原型引用。需要局部坐标和组件标记可用 `list_children`。`measure` 可以量测单件或从这个节点向下的整组。两者都会使用本批前面步骤暂存的根变换。
-- `inspect`、`features`、`section`、`select_faces`、`list_edges`、`export_step` 和 `render` 接受可分析的叶件。双对象净距、`check_clearances`、`cast_rays`、`trace_rays`、`nearest_surfaces`、`classify_points`、`intersect_elements`、`intersect_planes`、`snap_points`、`render_selection` 和 `summarize_objects` 可在显式列表中混用顶层对象和子件。筛选条件仍只查顶层，分析额度、几何和来源校验仍然生效。
+- `inspect`、`features`、`section`、`select_faces`、`list_edges`、`export_step` 和 `render` 接受可分析的叶件。双对象净距、`check_clearances`、`cast_rays`、`trace_rays`、`nearest_surfaces`、`classify_points`、`feature_reports`、`intersect_elements`、`intersect_planes`、`snap_points`、`render_selection` 和 `summarize_objects` 可在显式列表中混用顶层对象和子件。筛选条件仍只查顶层，分析额度、几何和来源校验仍然生效。
 - 写入子件、通过子件复制或修改定义会被拒绝。路径失效时撤回整批，保留版本、选择与历史。参见[原生测试](../rust/formo_core/tests/members.rs)、[工作台和插件测试](../tests/test_formo_model_members.py)、[五入口计时](../benchmarks/results/reuse/README.md#按路径检查楼层和子件)。
 
 ### 量测和移动整栋
@@ -574,6 +597,21 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 需要复核时传 `with_handles: true`，成功时每个目标都带与 [read_meshes](#读取原始网格)一致的 `stamp`。Rust 侧用 `SurfaceTarget::mesh_handle()` 取回句柄。必须同时保存文档、版本与步骤上下文，跨版本再用 [resolve_elements](#局部拓扑编辑与引用) 核实。默认省略印记，目标表索引不跨步骤复用。开启句柄额外消耗拓扑预算，每步按不同定义读取，缺少有效拓扑时整批拒绝。
 
 `targets` 可提供 1 到 64 件的显式列表或带 `expected` 的筛选，规则同[射线拾取](#用射线拾取面)。三种面查询和[点分类](#点与实体的关系)每批共享 256 个探针。多命中、最近面和点分类另共用 1,024 个请求名额，分别按射线数乘每条上限、最近点数、分类点数乘摆放数预扣。无命中也计入。每件仍计入原分析预算。输入不合法、超额或几何不可可靠投影时整批失败，见[跨入口用例](../tests/test_formo_model_spatial.py)。
+
+### 批量几何特征
+
+运行 `formo run examples/model/feature-reports.json`，[示例](../examples/model/feature-reports.json)预览同一圆柱的竖放、转向和镜像。直接命令和只读插件 `formo.inspect.features` 复用同一份 Sculta 提取结果。每件按实际摆放计算世界方向和位置。
+
+```json
+{"version":1,"action":"query","base":"当前修订","steps":[{"op":"feature_reports",
+ "targets":{"filter":{"instances_of":{"id":"摆放ID"}},"expected":3},"with_handles":true}]}
+```
+
+- `targets` 也可传由顶层 ID 或嵌套路径组成的显式列表。1 至 64 个叶件，每件按完整逻辑用量扣减共享分析额度。重复摆放地址、错误数量和预算不足均拒绝。模型可以保留孤边，本项分析要求选中件有面且不含游离边。
+- 返回 `feature_reports.targets` 与 `items` 一一对应，地址表包含完整路径和不透明的几何归属。设置 `with_handles=true` 额外读取当前原始拓扑并附加印记。引用时保留外层文档和修订。批内查询看见先前已暂存的编辑。
+- `planes` 最多 16 个区域。面积按平方米，`centroid` 为区域估计中心，单位米，可能位于孔内。世界方向 `normal` 不带长度单位。Sculta 排除已计为圆柱的片区，按面积筛选和排序。面积阈值取投影网格总表面积的十万分之一与 10⁻¹⁰ 平方米中的较大值。
+- `cylinders` 最多 32 个拟合区域。轴向、世界中心、米制半径和高度、圆弧覆盖角度与单件 `features` 使用同一口径。两类区域的 `faces` 都计投影网格的面片，带孔原面可能分成多片。列表截取后的长度不能用于推断全部原面数。拟合区域没有可直接编辑的原面索引，需用[射线或最近表面](#多命中射线与最近表面)重新定位。
+- `sampled_thickness` 只有在通过单壳实体检查且采样有效时返回米制估计值和样本数。开放面仍能报告平面，厚度为 `null`。此估计不能证明全局最小壁厚或工程合规。
 
 ### 原边、构造线和面求交
 
