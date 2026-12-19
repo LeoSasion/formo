@@ -8,8 +8,8 @@
 |---|---|---|---|
 | [桌面瞬时观察器](formo-plugin-api.md#桌面瞬时观察器) | 活动建模窗格的六个主题可独立授权，合并高频更新 | [回放与过期响应](../rust/formo_workbench/src/plugin_views.rs)、[真实 WASM 权限和快照](../rust/formo_plugin_host/tests/views.rs)、[原始数据](../benchmarks/results/reuse/sdk-view-events-1/README.md) | 非活动窗格后台分发 |
 | [桌面文档生命周期](formo-plugin-api.md#桌面文档生命周期) | 顶层绑定开始、切换、替换、关闭和进入子层级可用 | [独立授权及撤销](../rust/formo_plugin_host/tests/lifecycle.rs)、[工作台投递](../rust/formo_workbench/src/plugin_lifecycle.rs)及[计时](../benchmarks/results/reuse/sdk-lifecycle-1/README.md) | 非活动项目后台监听。进程退出前的通知只尽力投递 |
-| 事件与订阅 | 事务过滤、桌面只读订阅、[MCP 修订提示](formo-api.md#mcp-修订通知)和按页查询可用 | [菜单来源、撤销重做、续读与缺口](../tests/test_formo_model_events.py)、[Model Info 回放](../tests/test_formo_model_observers.py)和[取消、撤权、错配及超额拒绝](../rust/formo_plugin_host/tests/observers.rs) | 材质与图层的间接依赖、外部编辑的低延迟投递。后续写入须在独立授权下防止循环 |
-| 空间查询 | 部分可用 | [射线](formo-api.md#用射线拾取面)、[捕捉](formo-api.md#捕捉原始边和顶点)、[多命中与最近面](formo-api.md#多命中射线与最近表面)、[原边剖切与邻接](formo-api.md#任意平面剖切与局部邻接)、[按摆放判定点与实体的关系](formo-api.md#点与实体的关系)、[原边和面求交](formo-api.md#原边构造线和面求交)和净距 | 按[身份与边界](formo-api.md#空间查询的身份与边界)继续验证容器和间接依赖变化 |
+| 事件与订阅 | 事务过滤、桌面只读订阅、[MCP 修订提示](formo-api.md#mcp-修订通知)和按页查询可用 | [菜单来源、撤销重做、续读与缺口](../tests/test_formo_model_events.py)、[Model Info 回放](../tests/test_formo_model_observers.py)和[取消、撤权、错配及超额拒绝](../rust/formo_plugin_host/tests/observers.rs) | [间接依赖和外部提示](../benchmarks/results/reuse/sdk-dependencies-1/README.md)已验证。继续核对长任务取消与因果去重，后续写入须在独立授权下防止循环 |
+| 空间查询 | 部分可用 | [射线](formo-api.md#用射线拾取面)、[捕捉](formo-api.md#捕捉原始边和顶点)、[多命中与最近面](formo-api.md#多命中射线与最近表面)、[原边剖切与邻接](formo-api.md#任意平面剖切与局部邻接)、[按摆放判定点与实体的关系](formo-api.md#点与实体的关系)、[原边和面求交](formo-api.md#原边构造线和面求交)和净距 | 按[身份与边界](formo-api.md#空间查询的身份与边界)继续验证尺寸锚点和嵌套引用 |
 | [持续会话](viewport-presentation.md#持续视口会话) | 已交付 Rust 类型和离线宿主逻辑 | [480 个投影标记、1,024 次快速改机位和工作台历史](../benchmarks/results/reuse/sdk-stream-1/README.md)覆盖画质转换、同视图帧序、合并、任务取消、授权与内存限额 | 实际场景依赖解析、任务运行时、传输和合成后置。实机单独测输入与画面延迟、交互流畅度和吞吐 |
 | 原位显示 | 接口可用，离线通过 | [视口图像契约](viewport-presentation.md)和[离线验收记录](../benchmarks/results/reuse/sdk-viewport-1/README.md)覆盖投影、像素、授权和资源释放 | 实际捕获、回看及合成后置。暂不接渲染器与 AI 服务 |
 | 原始几何和拓扑读取 | 可用 | [read_meshes](formo-api.md#读取原始网格) 保留原始环、边序、软边、隐藏边、变换与共享来源。[实例和延迟计划测试](../tests/test_formo_model_topology.py) | 补角点 UV、解析参数、面属性和环级引用 |
@@ -36,6 +36,8 @@
 [剖切和邻接](../tests/test_formo_model_sections.py)用同一个带孔楼板验证跨入口原图、FM 重开和有向环。在一个事务中先拆面，再按剖切来源拆边，旧句柄被拒后核对回滚。镜像实例、嵌套路径、孤边和多面共边均保留独立来源。[原生用例](../rust/formo_core/tests/sections.rs)另测翘曲面、极值方向和单位换算。
 
 [点与实体的关系](../tests/test_formo_model_containment.py)已用带洞平台和开放面核对批量查询、边界距离、不可判定原因、按需句柄与精简量测。三个方向、镜像、棱台和大坐标分别对照三维绕数、解析轮廓或最近表面。共享定义改高、分离、失败、撤销重做及 FM 重开后复核结果。见[跨入口测量](../benchmarks/results/reuse/sdk-containment-1/README.md)。
+
+[按摆放读取依赖](../tests/test_formo_model_dependencies.py)核对父容器、嵌入路径、面与边的资源、同一网格的独立摆放、文件重开、晚步失败和撤销重做。[跨进程修订](../tests/test_formo_model_notifications.py)覆盖外部提交、订阅名额用尽、撤权、切文档和退出顶层编辑。工作台只保留有限等待，空页正常推进游标。延迟看[完整分布](../benchmarks/results/reuse/sdk-dependencies-1/README.md)。
 
 [组件定义增量事件与几何特征](../tests/test_formo_model_definitions.py)核对单次更新 5,001 件、分离前后两个原型键、嵌套摆放、孔洞、同批改高后重新查询、镜像及换向、回滚、历史和 FM 重开。通过 [Inspector](formo-api.md#批量几何特征)和 [Model Info](formo-api.md#按组件定义追踪变化)对照直接结果。缓存只复用经过核验的几何及方向，世界坐标按每件重新计算。
 

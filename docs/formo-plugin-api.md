@@ -72,6 +72,8 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 
 [桌面分发](../rust/formo_workbench/src/plugin_events.rs)最多保留 4 个后台工作线程，已取消但还在等待响应的线程也占名额。每个订阅相邻两次读取的启动间隔至少 50 ms。空闲时不会反复查询。收到的第一条回执报告游标，之后只显示有匹配项的通知。自定义数据超过 16 KiB 时控制台标记 `output_omitted`，可用同一游标单独查询。取消、撤权、卸载、关闭或切换文档时丢弃未交付结果。退出模型顶层时须重新订阅。当前不持久化订阅。原生 MCP 可订阅[修订提示](formo-api.md#mcp-修订通知)，收到后由客户端携带自己的游标调用 `formo.info.activity`。提示不执行插件，不传递视口或模型内容。
 
+[按选择增量更新](formo-api.md#读取摆放的间接依赖)先调用 `formo.inspect.dependencies`，保存结果中的 `affected` 和回复修订。把 `affected` 放入 `formo.info.activity` 或 `formo.inspect.changes` 的 `filter`。Rust 插件可以使用 `Step::ReadDependencies`、`EventDependencies` 与 `EventFilter::affected`。键会随选择、成员和属性变化，命中后要重新读取依赖。正式回放依旧使用处理过的游标。命令模式已扩充，宿主与示例 WASM 应从同一套 SDK 重新编译。
+
 [组件定义订阅](formo-api.md#按组件定义追踪变化)允许在 `filter.definitions` 传入顶层 `prototype_id` 列表。Observer 接收的 `event.changes.definitions` 按键合并几何、成员和单件属性变化。首件分离后要重读受影响的摆放与定义关系。订阅尽量只携带关心的键和游标，遇到空页也按宿主的 `next` 前进。跨入口对照见[定义与特征测试](../tests/test_formo_model_definitions.py)。
 
 [宿主](../rust/formo_plugin_host/src/observer.rs)在事务外读取。插件不能指定另一种查询或伪造文档和权限。每个非空页独立执行一次。对象与资源引用、组件定义提示分别最多 16,384 条。燃料按二者合计数计费，最多计 16,384 条，每条 6,144，基础 2,000 万，总上限 120,663,296。请求与响应各限 1 MiB。失败时不推进订阅游标。可缩小每页事务数后重试，单笔过大时改读授权快照。见[宿主测试](../rust/formo_plugin_host/tests/observers.rs)、[跨入口测试](../tests/test_formo_model_observers.py)及[大事务实测](../benchmarks/results/reuse/sdk-events-1/README.md)。
@@ -537,6 +539,7 @@ $wallId = $objects.results[0].items[0].id
 | `formo.inspect.totals` | 传 `targets` [汇总选中构件](formo-api.md#汇总选中构件)，可按含 ID 或[叶件地址](formo-api.md#按路径检查楼层和子件)的列表、或带 `expected` 的顶层筛选条件选择 1 至 8,192 件，筛选坐标用毫米。也可改传 `assembly` 指定一座楼或一个楼层，例如 `{"assembly":{"id":"0100000000000001"}}`。[整组汇总](formo-api.md#汇总整栋或单层)会计入容器自有网格。两种参数互斥。体积不完整时返回 `null`。仅需 `model_read` |
 | `formo.inspect.snap` | 以 `targets`、毫米制 `points` 和 `tolerance` [批量捕捉](formo-api.md#捕捉原始边和顶点)。可选 `feature` 和 `include_hidden`。返回米制位置、距离、边与可选顶点编号。仅需 `model_read` |
 | `formo.inspect.trace` | 提供 `targets`、`rays`、可选 `limit` 和 `with_handles`，按距离列出[所有原面命中](formo-api.md#多命中射线与最近表面)的总数及前若干项。毫米输入，米制返回，仅需 `model_read` |
+| `formo.inspect.dependencies` | 传入 `targets` 的 1 至 64 个显式摆放或嵌套路径。返回可直接传给观察器的[依赖键](formo-api.md#读取摆放的间接依赖)，只读 `model_read` |
 | `formo.inspect.features` | 在 `targets` 中指定 1 到 64 个叶件或带数量保护的筛选。按需用 `with_handles` 同时取得印记。返回[平面区域、拟合圆柱与采样厚度](formo-api.md#批量几何特征)，世界坐标米制。只读 `model_read` |
 | `formo.inspect.intersections` | 输入 `pairs` 和可选 `targets`、`expected`，按[原边、构造线和面求交](formo-api.md#原边构造线和面求交)。毫米输入，输出世界米制点、区间、共面区域及精度说明。仅需 `model_read`。每次最多 128 对，直接建模命令每批最多 256 对。多个只读请求请固定相同的 `base` 和目标句柄 |
 | `formo.inspect.sections` | 给出 `targets`、`planes` 和可选 `tolerance`，按[原图剖切](formo-api.md#任意平面剖切与局部邻接)。毫米输入，返回世界米制交点、原边、面弦和可确定的环。仅需数量、长度和面积时可选 `output: "measures"`。仅需 `model_read` |
@@ -599,6 +602,6 @@ ABI v2 使用 UTF-8 JSON 与可选的原始网格数据块。WASM 导出 `memory
 | 捕捉、拾取、选择 | 支持按对象 ID、摆放原点、世界包围盒和几何方向查询。[嵌套组](formo-api.md#量测和移动整栋)可按完整包围盒选取整组，也能[按路径检查叶件](formo-api.md#按路径检查楼层和子件)。可批量发送世界射线拾取面，或按世界坐标捕捉原始端点、中点和线段。活动工具能给出临时手柄，其他模块可按显式授权提供[独立候选](#独立拾取与捕捉提供器) | 对照 [434 至 475 行](../views/extension_api.py#L434)，按帧缓存候选、优先级、撤销和失效。删除仍需用户对具体动作确认 |
 | 文件格式、导入导出 | 原生 CLI 可新建 FM，按请求导出 STEP | 对照 [add_file_opener](../views/extension_api.py#L476)。仅传宿主授权的数据流。格式转换先校验再提交，报告缺失字段和损失 |
 | 文档数据、资源类型与资源包 | [插件公开记录](#保存楼层表和楼板)已按模块授权，支持[升级和依赖验证](#升级旧楼层表)，与摆放一起预览、提交、撤销和重做。已有材质与图层的查询、创建和引用，支持[纯色改色](#更新一批纯色材质)与[批量锁层](#锁定已审核的楼层) | 对照 [119 至 217 行](../views/extension_api.py#L119)。已支持[资源包和冲突策略](#导入和导出标准层资源)。待接入面向业务的提供器与跨模块协作 |
-| 文档变更与关闭 | 写入和撤销重做返回批次事件，插件、CLI、MCP、桌面可按版本读取连续记录。断线可续读，重开、记录淘汰或版本有缺口时需重新同步 | 对照 [147 至 170 行](../views/extension_api.py#L147)。桌面[异步订阅](#只读模型观察器)已接入，[原文档结束通知](#桌面文档生命周期)已验收，[跨进程修订提示](formo-api.md#mcp-修订通知)和组件定义过滤已接入。其他外部变更的低延迟投递留待[后续验收](formo-sdk-acceptance.md#事件与空间查询验收) |
+| 文档变更与关闭 | 写入和撤销重做返回批次事件，插件、CLI、MCP、桌面可按版本读取连续记录。断线可续读，重开、记录淘汰或版本有缺口时需重新同步 | 对照 [147 至 170 行](../views/extension_api.py#L147)。桌面[异步订阅](#只读模型观察器)已接入，[原文档结束通知](#桌面文档生命周期)已验收，[跨进程修订提示](formo-api.md#mcp-修订通知)和组件定义过滤已接入。[工作台外部提交的唤醒及按依赖回读](formo-sdk-acceptance.md#事件与空间查询验收)已验证 |
 
 优先扩展共享的命令、资源和事件协议。若后续需要更丰富的跨组件调用，再按实测评估 WIT。当前没有引入第二个插件宿主、外部 CAD 会话或动态原生第三方插件。

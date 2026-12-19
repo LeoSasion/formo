@@ -28,8 +28,12 @@ save their own cursors. Native MCP can [subscribe to a revision URI](formo-api.m
 These hints can coalesce. Only the journal determines which transactions
 are new. [Shared component events](formo-api.md#按组件定义追踪变化) derive their
 keys from the transaction write set. Both keys survive a change of owner.
-A failed delivery leaves the original reply and
-history intact. Resume at the last accepted cursor or take a fresh snapshot
+[Dependency reads](formo-api.md#读取摆放的间接依赖) collect a selection's root,
+definition and resource keys before subscribing. The journal compares them
+with the committed changes, without expanding a resource edit into all its users.
+A bound MCP subscriber waits on an authorized deferred response. The workbench
+keeps handling edits and releases stale readers. A failed delivery leaves the
+original reply and history intact. Resume at the last accepted cursor or take a fresh snapshot
 after a [journal gap](formo-api.md#观察器投递与恢复). Any follow-up edit requires
 a new authorized transaction.
 
