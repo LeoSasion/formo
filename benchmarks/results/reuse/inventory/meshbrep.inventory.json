@@ -1,0 +1,30 @@
+{
+  "project": "neoscad/meshbrep",
+  "commit": "27cfbf86d9b1b862ec5ca0f88438f7bbd2e06208",
+  "date": "2026-10-09T20:54:07-06:00",
+  "lock_sha256": "e9ce1e34046593b94eaa3f882257a7d927463309d328d1948900137bdad07c0c",
+  "notice_sha256": {
+    "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+    "LICENSE-MIT": "8f70cb0d1994ec6645ba5b6627d54a97a06313172db6751497b40c9272e13579"
+  },
+  "packages": [
+    {
+      "name": "meshbrep",
+      "dir": ".",
+      "version": "0.4.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "libm ^0.2.16"
+      ],
+      "internal_direct": [],
+      "rs": 27,
+      "lines": 20702,
+      "test_attributes": 60
+    }
+  ],
+  "outside_workspace": {
+    "rs": 0,
+    "lines": 0,
+    "test_attributes": 0
+  }
+}

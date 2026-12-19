@@ -1,0 +1,21 @@
+[package]
+name = "formo_plugin_api"
+version = "2.0.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+formo_api.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+postcard = { version = "=1.1.3", default-features = false, features = ["use-std"] }
+
+# Borrow the host's argument span inside recipe WASMs. Native hosts keep
+# their usual serde_json::Value semantics and validate every plan.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+serde_json = { workspace = true, features = ["raw_value"] }
+
+[dev-dependencies]
+serde_json = { workspace = true, features = ["raw_value"] }

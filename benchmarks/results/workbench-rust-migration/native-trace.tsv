@@ -1,0 +1,1400 @@
+追踪入口	会话 action	命令	所在阶段	原生函数或方法	调用位置	调用作用域	涉及样本	调用总数
+command		circle	command	JunctionIndex.__new__	core/topology.py:1778	sweep_tjunctions	11	11
+command		circle	command	JunctionIndex.scan	core/topology.py:1804	sweep_tjunctions	11	11
+command		circle	command	Outline2D.__new__	core/edits.py:301	_cycle_within_loop	11	11
+command		circle	command	Outline2D.__new__	core/edits.py:310	_cycle_touches_loop	11	11
+command		circle	command	Outline2D.contains_all	core/edits.py:302	_cycle_within_loop	11	11
+command		circle	command	PlanBoxes.__new__	core/edits.py:237	_Nearby.__init__	11	11
+command		circle	command	PlanBoxes.pick	core/edits.py:259	_Nearby._pick	11	944
+command		circle	command	arrangement_cycles	core/arrangement.py:153	_arrange	11	11
+command		circle	command	arrangement_graph_rows	core/arrangement.py:100	_split_graph	11	11
+command		circle	command	checkpoint_positions	core/mesh.py:1332	Mesh._capture_state	1	1
+command		circle	command	curve_partitions	core/mesh.py:594	Mesh.resplit_curves	11	22
+command		circle	command	heal_face_geometry	core/topology.py:2359	_heal_geometry	11	11
+command		circle	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	11	2832
+command		circle	command	qt_matching_hypot	core/_native.py:100	_probe_hypot	1	1
+command		circle	command	segment_approach	core/topology.py:282	segment_intersection	11	1056
+command		circle	command	tag_curve_paths	core/mesh.py:549	Mesh.tag_curves	11	11
+command		circle	command	touching_boxes	core/topology.py:2300	_heal_partners	11	11
+command		component_split	command	weld_cells	core/mesh.py:776	Mesh.bulk_weld	1	2
+command		component_split	command	welded_boundaries	core/mesh.py:929	Mesh.add_faces_welded	1	2
+command		component_unique	command	WeldedPointIndex.edge_rows	core/group.py:949	_transformed_mesh_walk	1	1
+command		component_unique	command	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	1	1
+command		cut	command	mesh_debris	core/mesh.py:689	Mesh.purge_debris	1	1
+command		dimension_add	command	dimension_rows	core/dimension.py:297	_project	2	8
+command		dimension_add	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	2	4
+command		draw_curve	command	JunctionIndex.__new__	core/topology.py:1778	sweep_tjunctions	1	1
+command		draw_curve	command	JunctionIndex.scan	core/topology.py:1804	sweep_tjunctions	1	1
+command		draw_curve	command	PlanBoxes.__new__	core/edits.py:237	_Nearby.__init__	1	1
+command		draw_curve	command	PlanBoxes.pick	core/edits.py:259	_Nearby._pick	1	4
+command		draw_curve	command	arrangement_cycles	core/arrangement.py:153	_arrange	1	1
+command		draw_curve	command	arrangement_graph_rows	core/arrangement.py:100	_split_graph	1	1
+command		draw_curve	command	curve_partitions	core/mesh.py:594	Mesh.resplit_curves	1	2
+command		draw_curve	command	heal_face_geometry	core/topology.py:2359	_heal_geometry	1	1
+command		draw_curve	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	1	12
+command		draw_curve	command	segment_approach	core/topology.py:282	segment_intersection	1	6
+command		draw_curve	command	tag_curve_paths	core/mesh.py:549	Mesh.tag_curves	1	1
+command		draw_curve	command	touching_boxes	core/topology.py:2300	_heal_partners	1	1
+command		enter_group	command	WeldedPointIndex.edge_rows	core/group.py:949	_transformed_mesh_walk	2	2
+command		enter_group	command	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	2	2
+command		erase	command	JunctionIndex.__new__	core/topology.py:1778	sweep_tjunctions	1	1
+command		erase	command	JunctionIndex.scan	core/topology.py:1804	sweep_tjunctions	1	1
+command		erase	command	SegmentFaces.__new__	core/history.py:1239	EraseSelectionCommand.do.<locals>._dying_faces	2	2
+command		erase	command	SegmentFaces.faces	core/history.py:1240	EraseSelectionCommand.do.<locals>._dying_faces	2	4
+command		erase	command	heal_face_geometry	core/topology.py:2359	_heal_geometry	2	2
+command		erase	command	mesh_debris	core/mesh.py:689	Mesh.purge_debris	2	2
+command		flip	command	first_rounded_points	tools/flip.py:79	flip_command	1	1
+command		flip	command	motion_plan	core/mesh.py:1476	Mesh.move_vertices	1	2
+command		flip	command	warped_faces	core/topology.py:2001	_warped_faces	1	1
+command		follow_me	command	JunctionIndex.__new__	core/topology.py:1778	sweep_tjunctions	4	4
+command		follow_me	command	JunctionIndex.candidates	core/topology.py:1819	sweep_tjunctions	1	4
+command		follow_me	command	JunctionIndex.scan	core/topology.py:1804	sweep_tjunctions	4	5
+command		follow_me	command	OrientationTris.__new__	core/orient.py:475	_face_side_states	4	4
+command		follow_me	command	OrientationTris.classify	core/orient.py:506	_face_side_states	4	5
+command		follow_me	command	face_incidence	core/orient.py:357	_face_incidence	4	4
+command		follow_me	command	incoherent_shell_components	core/orient.py:282	_coherent_shells	4	4
+command		follow_me	command	sweep_project	core/sweep.py:283	_sweep	5	5
+command		follow_me	command	sweep_wall_indices	core/sweep.py:317	_sweep_walls	5	5
+command		follow_me	command	triangulate_faces	core/orient.py:155	triangulate_face_indices	4	4
+command		follow_me	command	weld_cells	core/mesh.py:776	Mesh.bulk_weld	5	5
+command		follow_me	command	welded_boundaries	core/mesh.py:929	Mesh.add_faces_welded	5	5
+command		leave_group	command	WeldedPointIndex.edge_rows	core/group.py:949	_transformed_mesh_walk	2	2
+command		leave_group	command	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	2	2
+command		leave_group	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	2	24
+command		line	command	JunctionIndex.__new__	core/topology.py:1778	sweep_tjunctions	27	27
+command		line	command	JunctionIndex.scan	core/topology.py:1804	sweep_tjunctions	27	27
+command		line	command	Outline2D.__new__	core/topology.py:416	_strictly_inside_2d	20	40
+command		line	command	Outline2D.__new__	core/topology.py:450	loop_inside_face	20	40
+command		line	command	Outline2D.contains	core/topology.py:416	_strictly_inside_2d	20	40
+command		line	command	Outline2D.contains_all	core/topology.py:452	loop_inside_face	20	40
+command		line	command	PlanBoxes.__new__	core/edits.py:237	_Nearby.__init__	31	31
+command		line	command	PlanBoxes.pick	core/edits.py:259	_Nearby._pick	31	102
+command		line	command	arrangement_cycles	core/arrangement.py:153	_arrange	27	27
+command		line	command	arrangement_graph_rows	core/arrangement.py:100	_split_graph	27	27
+command		line	command	covering_faces	core/history.py:6866	_plane_owners	27	27
+command		line	command	heal_face_geometry	core/topology.py:2359	_heal_geometry	27	27
+command		line	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	11	44
+command		line	command	segment_contacts	core/topology.py:339	_edge_contacts	20	20
+command		line	command	touching_boxes	core/topology.py:2300	_heal_partners	27	27
+command		line	command	triangulate_faces	core/orient.py:155	triangulate_face_indices	27	27
+command		make_group	command	GroupCutQuery.__new__	core/history.py:5433	MakeGroupCommand._take_off_loose	2	2
+command		make_group	command	GroupCutQuery.faces	core/history.py:5446	MakeGroupCommand._take_off_loose	2	2
+command		make_group	command	GroupCutQuery.free_edges	core/history.py:5449	MakeGroupCommand._take_off_loose	2	2
+command		make_group	command	checkpoint_positions	core/history.py:5446	MakeGroupCommand._take_off_loose	2	2
+command		make_group	command	mesh_debris	core/mesh.py:689	Mesh.purge_debris	2	2
+command		make_group	command	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	2	2
+command		move	command	JunctionIndex.__new__	core/topology.py:1778	sweep_tjunctions	1	4
+command		move	command	JunctionIndex.scan	core/topology.py:1804	sweep_tjunctions	1	4
+command		move	command	OrientationTris.__new__	core/orient.py:475	_face_side_states	1	4
+command		move	command	OrientationTris.classify	core/orient.py:506	_face_side_states	1	4
+command		move	command	PlanBoxes.__new__	core/edits.py:237	_Nearby.__init__	1	4
+command		move	command	PlanBoxes.pick	core/edits.py:259	_Nearby._pick	1	16
+command		move	command	UvTransform.__new__	core/group.py:436	_UvTransform.__init__	2	3
+command		move	command	UvTransform.numbers	core/group.py:454	_UvTransform.__call__	2	3
+command		move	command	face_incidence	core/orient.py:357	_face_incidence	1	4
+command		move	command	heal_face_geometry	core/topology.py:2359	_heal_geometry	1	4
+command		move	command	incoherent_shell_components	core/orient.py:282	_coherent_shells	1	4
+command		move	command	mesh_debris	core/mesh.py:689	Mesh.purge_debris	1	2
+command		move	command	motion_plan	core/mesh.py:1476	Mesh.move_vertices	4	10
+command		move	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	1	22
+command		move	command	segment_approach	core/topology.py:282	segment_intersection	1	3
+command		move	command	segment_contacts	core/topology.py:339	_edge_contacts	1	15
+command		move	command	texture_axes	core/texture.py:277	_planar_axes	1	2
+command		move	command	touching_boxes	core/topology.py:2300	_heal_partners	1	4
+command		move	command	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+command		move	command	warped_faces	core/topology.py:2001	_warped_faces	1	1
+command		push_pull	command	JunctionIndex.__new__	core/topology.py:1778	sweep_tjunctions	15	16
+command		push_pull	command	JunctionIndex.scan	core/topology.py:1804	sweep_tjunctions	15	16
+command		push_pull	command	OrientationTris.__new__	core/orient.py:475	_face_side_states	15	16
+command		push_pull	command	OrientationTris.classify	core/orient.py:506	_face_side_states	15	17
+command		push_pull	command	Outline2D.__new__	core/topology.py:450	loop_inside_face	2	2
+command		push_pull	command	Outline2D.contains_all	core/topology.py:452	loop_inside_face	2	2
+command		push_pull	command	ParityTris.from_face_triangles	core/cap_rebuild.py:270	RebuildCache.packed	1	1
+command		push_pull	command	ParityTris.outside_jittered	core/orient.py:448	ray_parity_outside	1	192
+command		push_pull	command	ParityTris.rust_index	core/orient.py:444	ray_parity_outside	1	192
+command		push_pull	command	PlaneEdges.__new__	core/cap_rebuild.py:486	_edges_on_plane	1	1
+command		push_pull	command	PlaneEdges.__new__	core/cap_rebuild.py:501	_rims_on_plane	1	1
+command		push_pull	command	PlaneEdges.candidates	core/cap_rebuild.py:489	_edges_on_plane	1	48
+command		push_pull	command	PlaneEdges.candidates	core/cap_rebuild.py:504	_rims_on_plane	1	48
+command		push_pull	command	PlaneFaces.__new__	core/cap_rebuild.py:233	RebuildCache.plane_faces	1	1
+command		push_pull	command	PlaneFaces.candidates	core/cap_rebuild.py:223	RebuildCache.coplanar	1	48
+command		push_pull	command	PlaneFaces.covering	core/cap_rebuild.py:531	_shadowed_faces	1	49
+command		push_pull	command	PushEdgeBoxes.__new__	core/topology.py:838	classify_push_edge	16	26
+command		push_pull	command	PushEdgeBoxes.hits	core/topology.py:846	classify_push_edge	16	3104
+command		push_pull	command	arrangement_cycles	core/arrangement.py:153	_arrange	1	48
+command		push_pull	command	arrangement_graph_rows	core/arrangement.py:100	_split_graph	1	48
+command		push_pull	command	checkpoint_positions	core/mesh.py:1332	Mesh._capture_state	4	4
+command		push_pull	command	face_incidence	core/orient.py:357	_face_incidence	15	16
+command		push_pull	command	incoherent_shell_components	core/orient.py:282	_coherent_shells	15	16
+command		push_pull	command	motion_plan	core/mesh.py:1476	Mesh.move_vertices	5	9
+command		push_pull	command	plane_crease_mask	core/cap_rebuild.py:362	_union_outline	1	48
+command		push_pull	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	10	1888
+command		push_pull	command	push_lateral_limit	core/orient.py:65	push_lateral_limit	2	5
+command		push_pull	command	pushpull_isolated_prism_levels	tools/pushpull.py:3217	PushPullTool._mutate_inner	5	5
+command		push_pull	command	pushpull_isolated_prism_levels	tools/pushpull.py:3234	PushPullTool._mutate_inner	5	5
+command		push_pull	command	pushpull_protected_risers	core/history.py:4809	run_stitch	9	9
+command		push_pull	command	triangulate_faces	core/orient.py:155	triangulate_face_indices	15	16
+command		rectangle	command	JunctionIndex.__new__	core/topology.py:1778	sweep_tjunctions	1	1
+command		rectangle	command	JunctionIndex.scan	core/topology.py:1804	sweep_tjunctions	1	1
+command		rectangle	command	LayerSegments.__new__	core/layers.py:1765	_BeforeGeometry.lines	1	1
+command		rectangle	command	LayerSegments.boundary	core/layers.py:1842	_face_is_new	1	2
+command		rectangle	command	LayerSegments.sources	core/layers.py:1779	_BeforeGeometry._sources	1	8
+command		rectangle	command	Outline2D.__new__	core/edits.py:301	_cycle_within_loop	1	1
+command		rectangle	command	Outline2D.__new__	core/edits.py:310	_cycle_touches_loop	1	1
+command		rectangle	command	Outline2D.contains_all	core/edits.py:302	_cycle_within_loop	1	1
+command		rectangle	command	PlanBoxes.__new__	core/edits.py:237	_Nearby.__init__	1	1
+command		rectangle	command	PlanBoxes.pick	core/edits.py:259	_Nearby._pick	1	4
+command		rectangle	command	arrangement_cycles	core/arrangement.py:153	_arrange	1	1
+command		rectangle	command	arrangement_graph_rows	core/arrangement.py:100	_split_graph	1	1
+command		rectangle	command	covering_faces	core/history.py:6866	_plane_owners	1	1
+command		rectangle	command	heal_face_geometry	core/topology.py:2359	_heal_geometry	1	1
+command		rectangle	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	1	8
+command		rectangle	command	segment_approach	core/topology.py:282	segment_intersection	1	4
+command		rectangle	command	touching_boxes	core/topology.py:2300	_heal_partners	1	1
+command		rectangle	command	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	2
+command		redo	command	LayerSegments.__new__	core/layers.py:1765	_BeforeGeometry.lines	3	3
+command		redo	command	LayerSegments.boundary	core/layers.py:1842	_face_is_new	1	2
+command		redo	command	LayerSegments.sources	core/layers.py:1779	_BeforeGeometry._sources	3	10
+command		redo	command	SegmentFaces.__new__	core/history.py:1239	EraseSelectionCommand.do.<locals>._dying_faces	1	1
+command		redo	command	SegmentFaces.faces	core/history.py:1240	EraseSelectionCommand.do.<locals>._dying_faces	1	1
+command		redo	command	WeldedPointIndex.edge_rows	core/group.py:949	_transformed_mesh_walk	2	2
+command		redo	command	heal_face_geometry	core/topology.py:2359	_heal_geometry	1	1
+command		redo	command	mesh_debris	core/mesh.py:689	Mesh.purge_debris	1	1
+command		redo	command	motion_plan	core/mesh.py:1476	Mesh.move_vertices	2	2
+command		redo	command	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	3	6
+command		redo	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	2	24
+command		redo	command	revise_import	core/history.py:5137	SnapshotImport._update_lists	2	2
+command		redo	command	triangulate_faces	core/orient.py:155	triangulate_face_indices	9	21
+command		rotate	command	UvTransform.__new__	core/group.py:436	_UvTransform.__init__	1	1
+command		rotate	command	UvTransform.numbers	core/group.py:454	_UvTransform.__call__	1	1
+command		rotate	command	motion_plan	core/mesh.py:1476	Mesh.move_vertices	1	2
+command		rotate	command	warped_faces	core/topology.py:2001	_warped_faces	1	1
+command		rotated_rectangle	command	JunctionIndex.__new__	core/topology.py:1778	sweep_tjunctions	2	2
+command		rotated_rectangle	command	JunctionIndex.scan	core/topology.py:1804	sweep_tjunctions	2	2
+command		rotated_rectangle	command	PlanBoxes.__new__	core/edits.py:237	_Nearby.__init__	2	2
+command		rotated_rectangle	command	PlanBoxes.pick	core/edits.py:259	_Nearby._pick	2	8
+command		rotated_rectangle	command	heal_face_geometry	core/topology.py:2359	_heal_geometry	2	2
+command		rotated_rectangle	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	2	16
+command		rotated_rectangle	command	qt_matching_hypot	core/_native.py:100	_probe_hypot	1	1
+command		rotated_rectangle	command	segment_approach	core/topology.py:282	segment_intersection	2	9
+command		rotated_rectangle	command	touching_boxes	core/topology.py:2300	_heal_partners	2	2
+command		scale	command	motion_plan	core/mesh.py:1476	Mesh.move_vertices	1	2
+command		scale	command	warped_faces	core/topology.py:2001	_warped_faces	1	1
+command		scene_add	command	folder_links	core/scene_folders.py:55	parent_map	1	1
+command		scene_folder_delete	command	folder_links	core/scene_folders.py:55	parent_map	1	1
+command		scene_move	command	folder_links	core/scene_folders.py:55	parent_map	1	1
+command		scene_tree_move	command	folder_links	core/scene_folders.py:55	parent_map	2	2
+command		set_north	command	utm_project	georef/datum.py:73	utm_forward	1	1
+command		site_location	command	utm_project	georef/datum.py:73	utm_forward	1	2
+command		solid_text_edit	command	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	1	4
+command		terrain_contours	command	weld_cells	core/mesh.py:776	Mesh.bulk_weld	1	1
+command		terrain_contours	command	welded_boundaries	core/mesh.py:929	Mesh.add_faces_welded	1	1
+command		terrain_drape	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	1	14
+command		terrain_drape	command	terrain_faces	core/terrain_mesh.py:335	_Ground.__init__	1	1
+command		terrain_drape	command	terrain_intersections	core/terrain_mesh.py:516	_Ground.cut_segment	1	3
+command		terrain_drape	command	terrain_projections	core/terrain_mesh.py:482	_Ground.insert_point	1	5
+command		terrain_drape	command	terrain_projections	core/terrain_mesh.py:532	_Ground.cut_segment	1	3
+command		terrain_grid	command	weld_cells	core/mesh.py:776	Mesh.bulk_weld	1	1
+command		terrain_grid	command	welded_boundaries	core/mesh.py:929	Mesh.add_faces_welded	1	1
+command		terrain_profile_add	command	export_triangle_positions	formats/meshexport.py:81	export_triangle_batches	1	1
+command		terrain_profile_add	command	first_use_objects	formats/meshexport.py:78	export_triangle_batches	1	1
+command		terrain_profile_add	command	profile_cells	georef/photomesh.py:220	PhotoMesh._profile_heights	2	2
+command		terrain_profile_add	command	profile_stations	georef/profile.py:139	_profile_samples	2	2
+command		terrain_use_selection	command	export_quad_positions	formats/meshexport.py:83	export_triangle_batches	1	1
+command		terrain_use_selection	command	first_use_objects	formats/meshexport.py:78	export_triangle_batches	1	1
+command		undo	command	mesh_debris	core/mesh.py:689	Mesh.purge_debris	1	1
+command		undo	command	motion_plan	core/mesh.py:1476	Mesh.move_vertices	2	2
+command		undo	command	revise_import	core/history.py:5137	SnapshotImport._update_lists	2	2
+contours			contours	clip_section_heights	scripts/workbench_terrain.py:210	_contour_levels	7	7
+contours			contours	export_triangle_positions	formats/meshexport.py:81	export_triangle_batches	1	1
+contours			contours	first_use_objects	formats/meshexport.py:78	export_triangle_batches	1	1
+contours			contours	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	2
+export			export	ObjMesh.__new__	formats/obj.py:37	save_obj	1	1
+export			export	ObjMesh.add_corners	formats/obj.py:46	save_obj.<locals>.flush	1	1
+export			export	ObjMesh.write	formats/obj.py:145	save_obj	1	1
+export			export	binary_facets	formats/stl.py:372	save_stl	1	1
+export			export	dae_indices	formats/dae.py:394	save_dae.<locals>.geometry	1	2
+export			export	dae_indices	formats/dae.py:395	save_dae.<locals>.geometry	1	2
+export			export	export_quad_positions	formats/meshexport.py:83	export_triangle_batches	1	1
+export			export	first_use_objects	formats/meshexport.py:78	export_triangle_batches	1	1
+export			export	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	1	272
+export			export	strict_polygons	formats/dae.py:138	_face_rows	1	1
+export			export	texture_axes	core/texture.py:277	_planar_axes	2	3
+export			export	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	1
+glb			glb	gltf_primitive	formats/gltf.py:364	save_glb.<locals>._primitives	1	6
+glb			glb	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	(empty)		http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	67	67
+http	(empty)		snapshot	clip_hatch_marks	core/hatches.py:1173	hatch_lines	10	35
+http	(empty)		snapshot	dimension_rows	core/dimension.py:297	_project	3	3
+http	(empty)		snapshot	display_section_edges	scripts/workbench_annotations.py:434	clip	2	2
+http	(empty)		snapshot	display_section_triangles	scripts/workbench_annotations.py:400	clip	2	2
+http	(empty)		snapshot	ordered_chain	core/edits.py:921	_curve_walk	2	2
+http	(empty)		snapshot	placement_bounds	scripts/formo_workbench.py:1368	Document.snapshot.<locals>.bounds_at	58	58
+http	(empty)		snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	67	233
+http	(empty)		snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	39	47
+http	(empty)		snapshot	regular_curve	core/curve_segments.py:144	_read_curve	2	2
+http	(empty)		snapshot	section_loop_rows	core/hlr.py:612	section_loops	1	1
+http	(empty)		snapshot	section_nesting	core/section.py:672	_fill_groups	1	1
+http	(empty)		snapshot	section_triangle_points	scripts/workbench_annotations.py:396	clip	2	2
+http	(empty)		snapshot	section_triangles	core/section.py:711	_group_triangles	1	1
+http	(empty)		snapshot	sheet_dimension_bounds	scripts/workbench_sheets.py:175	Sheets.summary	2	2
+http	(empty)		snapshot	stable_layer_rows	core/hlr.py:638	closing_tags	1	1
+http	(empty)		snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	187	357
+http	(empty)		snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	55	220
+http	(empty)		snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	187	366
+http	<root>		contours	clip_section_heights	scripts/workbench_terrain.py:210	_contour_levels	1	1
+http	<root>		contours	export_triangle_positions	formats/meshexport.py:81	export_triangle_batches	1	1
+http	<root>		contours	first_use_objects	formats/meshexport.py:78	export_triangle_batches	1	1
+http	<root>		http	json_mesh_blocks	formats/igz.py:1592	_parse_native	1	1
+http	<root>		http	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	2	6
+http	<root>		http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	91	91
+http	<root>		snapshot	clip_hatch_marks	core/hatches.py:1173	hatch_lines	82	246
+http	<root>		snapshot	dimension_rows	core/dimension.py:297	_project	2	2
+http	<root>		snapshot	placement_bounds	scripts/formo_workbench.py:1368	Document.snapshot.<locals>.bounds_at	36	72
+http	<root>		snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	93	368
+http	<root>		snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	19	21
+http	<root>		snapshot	planned_topology	core/lazy_mesh.py:74	plan	113	390
+http	<root>		snapshot	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	39	302
+http	<root>		snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	149	425
+http	<root>		snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	92	365
+http	<root>		snapshot	texture_axes	core/texture.py:277	_planar_axes	1	6
+http	<root>		snapshot	texture_cutout	core/texture.py:104	_decoded_has_cutout	2	2
+http	<root>		snapshot	texture_triangle	scripts/formo_workbench.py:1093	Document.snapshot.<locals>.apply_texture	1	146
+http	<root>		snapshot	texture_triangle_dots	scripts/formo_workbench.py:1090	Document.snapshot.<locals>.apply_texture	1	2
+http	<root>		snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	149	428
+http	<root>		snapshot	weld_points	core/lazy_mesh.py:52	weld	146	445
+http	bim		http	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	6	8
+http	bim		http	shell_closed	core/bim.py:198	_measure_shell	10	13
+http	bim		http	shell_totals	core/bim.py:206	_measure_shell	10	13
+http	bim-delivery		http	shell_closed	core/bim.py:198	_measure_shell	10	50
+http	bim-delivery		http	shell_totals	core/bim.py:206	_measure_shell	10	50
+http	bim-export		http	ifc_body	formats/ifc.py:164	_brep	2	3
+http	bim-export		http	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	1	1
+http	bim-export		http	shell_closed	core/bim.py:198	_measure_shell	4	5
+http	bim-export		http	shell_totals	core/bim.py:206	_measure_shell	4	5
+http	command	animation_settings	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	animation_settings	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	animation_settings	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	animation_settings	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	animation_settings	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	annotation_style	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	2	2
+http	command	annotation_style	snapshot	dimension_rows	core/dimension.py:297	_project	2	2
+http	command	annotation_style	snapshot	display_section_edges	scripts/workbench_annotations.py:434	clip	1	1
+http	command	annotation_style	snapshot	display_section_triangles	scripts/workbench_annotations.py:400	clip	1	1
+http	command	annotation_style	snapshot	hatch_crossings	core/section.py:749	_hatch_hits	1	7
+http	command	annotation_style	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	2	8
+http	command	annotation_style	snapshot	section_loop_rows	core/hlr.py:612	section_loops	1	1
+http	command	annotation_style	snapshot	section_nesting	core/section.py:672	_fill_groups	1	1
+http	command	annotation_style	snapshot	section_triangle_points	scripts/workbench_annotations.py:396	clip	1	1
+http	command	annotation_style	snapshot	section_triangles	core/section.py:711	_group_triangles	1	1
+http	command	annotation_style	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	8
+http	command	annotation_style	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	2	8
+http	command	annotation_style	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	8
+http	command	appearance_set	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	5	5
+http	command	appearance_set	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	5	20
+http	command	appearance_set	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	5	20
+http	command	appearance_set	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	5	20
+http	command	appearance_set	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	5	20
+http	command	apply_material	command	owns_paint_targets	core/history.py:1740	_dirty_group_chunks	1	1
+http	command	apply_material	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	2	2
+http	command	apply_material	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	2	8
+http	command	apply_material	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	8
+http	command	apply_material	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	2	8
+http	command	apply_material	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	9
+http	command	arc3	command	JunctionIndex.__new__	core/topology.py:1778	sweep_tjunctions	4	4
+http	command	arc3	command	JunctionIndex.scan	core/topology.py:1804	sweep_tjunctions	4	4
+http	command	arc3	command	PlanBoxes.__new__	core/edits.py:237	_Nearby.__init__	4	4
+http	command	arc3	command	PlanBoxes.pick	core/edits.py:259	_Nearby._pick	4	34
+http	command	arc3	command	arrangement_cycles	core/arrangement.py:153	_arrange	4	4
+http	command	arc3	command	arrangement_graph_rows	core/arrangement.py:100	_split_graph	4	4
+http	command	arc3	command	curve_partitions	core/mesh.py:594	Mesh.resplit_curves	4	10
+http	command	arc3	command	heal_face_geometry	core/topology.py:2359	_heal_geometry	4	4
+http	command	arc3	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	4	123
+http	command	arc3	command	qt_matching_hypot	core/_native.py:100	_probe_hypot	3	3
+http	command	arc3	command	segment_approach	core/topology.py:282	segment_intersection	4	30
+http	command	arc3	command	tag_curve_paths	core/mesh.py:549	Mesh.tag_curves	4	4
+http	command	arc3	snapshot	ordered_chain	core/edits.py:921	_curve_walk	4	5
+http	command	arc3	snapshot	regular_curve	core/curve_segments.py:144	_read_curve	4	5
+http	command	bevel	command	tag_curve_paths	core/mesh.py:549	Mesh.tag_curves	1	1
+http	command	bevel	command	weld_cells	core/mesh.py:776	Mesh.bulk_weld	2	2
+http	command	bevel	command	welded_boundaries	core/mesh.py:929	Mesh.add_faces_welded	2	2
+http	command	bevel	snapshot	ordered_chain	core/edits.py:921	_curve_walk	1	2
+http	command	bevel	snapshot	regular_curve	core/curve_segments.py:144	_read_curve	1	2
+http	command	bevel	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	2
+http	command	bevel	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	2
+http	command	bim_select	command	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	1	1
+http	command	bim_select	command	shell_closed	core/bim.py:198	_measure_shell	1	1
+http	command	bim_select	command	shell_totals	core/bim.py:206	_measure_shell	1	1
+http	command	bim_select	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	1
+http	command	bim_select	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	1
+http	command	bim_tag	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	3	3
+http	command	bim_tag	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	3	12
+http	command	bim_tag	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	6	15
+http	command	bim_tag	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	3	12
+http	command	bim_tag	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	6	15
+http	command	bim_untag	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	bim_untag	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	bim_untag	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	bim_untag	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	bim_untag	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	change_axes	command	weld_cells	core/mesh.py:776	Mesh.bulk_weld	1	1
+http	command	change_axes	command	welded_boundaries	core/mesh.py:929	Mesh.add_faces_welded	1	1
+http	command	change_axes	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	change_axes	snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	1	16
+http	command	change_axes	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	2
+http	command	change_axes	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	1
+http	command	circle	command	JunctionIndex.__new__	core/topology.py:1778	sweep_tjunctions	3	3
+http	command	circle	command	JunctionIndex.scan	core/topology.py:1804	sweep_tjunctions	3	3
+http	command	circle	command	OrientationTris.__new__	core/orient.py:475	_face_side_states	1	1
+http	command	circle	command	OrientationTris.classify	core/orient.py:506	_face_side_states	1	1
+http	command	circle	command	Outline2D.__new__	core/edits.py:301	_cycle_within_loop	3	3
+http	command	circle	command	Outline2D.__new__	core/edits.py:310	_cycle_touches_loop	3	3
+http	command	circle	command	Outline2D.__new__	core/topology.py:450	loop_inside_face	1	1
+http	command	circle	command	Outline2D.contains_all	core/edits.py:302	_cycle_within_loop	3	3
+http	command	circle	command	Outline2D.contains_all	core/topology.py:452	loop_inside_face	1	1
+http	command	circle	command	PlanBoxes.__new__	core/edits.py:237	_Nearby.__init__	3	3
+http	command	circle	command	PlanBoxes.pick	core/edits.py:259	_Nearby._pick	3	60
+http	command	circle	command	arrangement_cycles	core/arrangement.py:153	_arrange	3	3
+http	command	circle	command	arrangement_graph_rows	core/arrangement.py:100	_split_graph	3	3
+http	command	circle	command	covering_faces	core/history.py:6866	_plane_owners	1	1
+http	command	circle	command	curve_partitions	core/mesh.py:594	Mesh.resplit_curves	3	8
+http	command	circle	command	face_incidence	core/orient.py:357	_face_incidence	1	1
+http	command	circle	command	heal_face_geometry	core/topology.py:2359	_heal_geometry	3	3
+http	command	circle	command	incoherent_shell_components	core/orient.py:282	_coherent_shells	1	1
+http	command	circle	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	3	166
+http	command	circle	command	segment_approach	core/topology.py:282	segment_intersection	3	60
+http	command	circle	command	tag_curve_paths	core/mesh.py:549	Mesh.tag_curves	3	3
+http	command	circle	command	touching_boxes	core/topology.py:1652	_footprint_matches	2	2
+http	command	circle	command	touching_boxes	core/topology.py:2300	_heal_partners	3	3
+http	command	circle	command	touching_boxes	core/topology.py:2329	_partial_partners	2	2
+http	command	circle	command	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	2
+http	command	circle	snapshot	ordered_chain	core/edits.py:921	_curve_walk	3	4
+http	command	circle	snapshot	regular_curve	core/curve_segments.py:144	_read_curve	3	4
+http	command	circle	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	3	3
+http	command	circle	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	3	3
+http	command	component_place	command	weld_cells	core/mesh.py:776	Mesh.bulk_weld	2	2
+http	command	component_place	command	weld_points	core/lazy_mesh.py:52	weld	2	2
+http	command	component_place	command	welded_boundaries	core/mesh.py:929	Mesh.add_faces_welded	2	2
+http	command	component_place	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	6	6
+http	command	component_place	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	4	16
+http	command	component_place	snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	6	13
+http	command	component_place	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	6	28
+http	command	component_place	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	4	16
+http	command	component_place	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	6	22
+http	command	copy	command	WeldedPointIndex.edge_rows	core/group.py:949	_transformed_mesh_walk	1	1
+http	command	copy	command	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	1	1
+http	command	copy	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	copy	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	copy	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	5
+http	command	copy	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	copy	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	5
+http	command	curve_segments	command	mesh_debris	core/mesh.py:689	Mesh.purge_debris	1	1
+http	command	curve_segments	command	ordered_chain	core/edits.py:921	_curve_walk	2	2
+http	command	curve_segments	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	1	17
+http	command	curve_segments	command	regular_curve	core/curve_segments.py:144	_read_curve	2	2
+http	command	curve_segments	snapshot	ordered_chain	core/edits.py:921	_curve_walk	1	1
+http	command	curve_segments	snapshot	regular_curve	core/curve_segments.py:144	_read_curve	1	1
+http	command	cut	command	SegmentFaces.__new__	core/history.py:1239	EraseSelectionCommand.do.<locals>._dying_faces	1	1
+http	command	cut	command	SegmentFaces.faces	core/history.py:1240	EraseSelectionCommand.do.<locals>._dying_faces	1	1
+http	command	cut	command	WeldedPointIndex.edge_rows	core/group.py:949	_transformed_mesh_walk	1	1
+http	command	cut	command	heal_face_geometry	core/topology.py:2359	_heal_geometry	1	1
+http	command	cut	command	mesh_debris	core/mesh.py:689	Mesh.purge_debris	1	2
+http	command	cut	command	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	1	1
+http	command	cut	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	1
+http	command	cut	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	1
+http	command	cut	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	1
+http	command	cut_opening	command	JunctionIndex.__new__	core/topology.py:1778	sweep_tjunctions	1	4
+http	command	cut_opening	command	JunctionIndex.scan	core/topology.py:1804	sweep_tjunctions	1	4
+http	command	cut_opening	command	OrientationTris.__new__	core/orient.py:475	_face_side_states	1	4
+http	command	cut_opening	command	OrientationTris.classify	core/orient.py:506	_face_side_states	1	4
+http	command	cut_opening	command	PlanBoxes.__new__	core/edits.py:237	_Nearby.__init__	1	4
+http	command	cut_opening	command	PlanBoxes.pick	core/edits.py:259	_Nearby._pick	1	16
+http	command	cut_opening	command	face_incidence	core/orient.py:357	_face_incidence	1	4
+http	command	cut_opening	command	heal_face_geometry	core/topology.py:2359	_heal_geometry	1	4
+http	command	cut_opening	command	incoherent_shell_components	core/orient.py:282	_coherent_shells	1	4
+http	command	cut_opening	command	mesh_debris	core/mesh.py:689	Mesh.purge_debris	1	1
+http	command	cut_opening	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	1	14
+http	command	cut_opening	command	qt_matching_hypot	core/_native.py:100	_probe_hypot	1	1
+http	command	cut_opening	command	segment_approach	core/topology.py:282	segment_intersection	1	3
+http	command	cut_opening	command	segment_contacts	core/topology.py:339	_edge_contacts	1	15
+http	command	cut_opening	command	touching_boxes	core/topology.py:2300	_heal_partners	1	4
+http	command	cut_opening	command	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	cut_opening	snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	1	1
+http	command	cut_opening	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	2
+http	command	cut_opening	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	2
+http	command	delete	command	mesh_debris	core/mesh.py:689	Mesh.purge_debris	7	7
+http	command	delete	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	delete	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	delete	snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	6	6
+http	command	delete	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	7	10
+http	command	delete	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	delete	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	7	10
+http	command	delivery_object_set	command	shell_closed	core/bim.py:198	_measure_shell	1	1
+http	command	delivery_object_set	command	shell_totals	core/bim.py:206	_measure_shell	1	1
+http	command	delivery_object_set	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	1
+http	command	delivery_object_set	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	1
+http	command	delivery_project_set	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	1
+http	command	delivery_project_set	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	1
+http	command	demo	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	demo	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	2	8
+http	command	demo	snapshot	planned_topology	core/lazy_mesh.py:74	plan	2	8
+http	command	demo	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	8
+http	command	demo	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	2	8
+http	command	demo	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	8
+http	command	demo	snapshot	weld_points	core/lazy_mesh.py:52	weld	2	8
+http	command	dimension_add	command	dimension_rows	core/dimension.py:297	_project	2	2
+http	command	dimension_add	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	2	16
+http	command	dimension_add	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	2	2
+http	command	dimension_add	snapshot	dimension_rows	core/dimension.py:297	_project	2	2
+http	command	dimension_add	snapshot	display_section_edges	scripts/workbench_annotations.py:434	clip	1	1
+http	command	dimension_add	snapshot	display_section_triangles	scripts/workbench_annotations.py:400	clip	1	1
+http	command	dimension_add	snapshot	hatch_crossings	core/section.py:749	_hatch_hits	1	7
+http	command	dimension_add	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	2	8
+http	command	dimension_add	snapshot	section_loop_rows	core/hlr.py:612	section_loops	1	1
+http	command	dimension_add	snapshot	section_nesting	core/section.py:672	_fill_groups	1	1
+http	command	dimension_add	snapshot	section_triangle_points	scripts/workbench_annotations.py:396	clip	1	1
+http	command	dimension_add	snapshot	section_triangles	core/section.py:711	_group_triangles	1	1
+http	command	dimension_add	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	8
+http	command	dimension_add	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	2	8
+http	command	dimension_add	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	8
+http	command	edge_soften	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	2
+http	command	edge_soften	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	2
+http	command	enter_group	command	WeldedPointIndex.edge_rows	core/group.py:949	_transformed_mesh_walk	5	5
+http	command	enter_group	command	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	5	5
+http	command	enter_group	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	6	6
+http	command	enter_group	snapshot	dimension_rows	core/dimension.py:297	_project	2	2
+http	command	enter_group	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	3	3
+http	command	enter_group	snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	2	2
+http	command	enter_group	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	21	33
+http	command	enter_group	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	5	20
+http	command	enter_group	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	21	40
+http	command	erase	command	JunctionIndex.__new__	core/topology.py:1778	sweep_tjunctions	2	2
+http	command	erase	command	JunctionIndex.scan	core/topology.py:1804	sweep_tjunctions	2	2
+http	command	erase	command	OrientationTris.__new__	core/orient.py:475	_face_side_states	1	1
+http	command	erase	command	OrientationTris.classify	core/orient.py:506	_face_side_states	1	2
+http	command	erase	command	SegmentFaces.__new__	core/history.py:1239	EraseSelectionCommand.do.<locals>._dying_faces	2	2
+http	command	erase	command	SegmentFaces.faces	core/history.py:1240	EraseSelectionCommand.do.<locals>._dying_faces	2	26
+http	command	erase	command	face_incidence	core/orient.py:357	_face_incidence	1	1
+http	command	erase	command	heal_face_geometry	core/topology.py:2359	_heal_geometry	2	2
+http	command	erase	command	incoherent_shell_components	core/orient.py:282	_coherent_shells	1	1
+http	command	erase	command	mesh_debris	core/mesh.py:689	Mesh.purge_debris	3	3
+http	command	erase	command	touching_boxes	core/topology.py:2300	_heal_partners	2	2
+http	command	erase	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	erase	snapshot	ordered_chain	core/edits.py:921	_curve_walk	1	2
+http	command	erase	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	3
+http	command	erase	snapshot	regular_curve	core/curve_segments.py:144	_read_curve	1	2
+http	command	erase	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	4	7
+http	command	erase	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	erase	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	4	7
+http	command	explode	command	MergeBoxes.__new__	core/history.py:6421	_merge_overlapping_planes	1	1
+http	command	explode	command	MergeBoxes.candidates	core/history.py:6428	_merge_overlapping_planes	1	1
+http	command	explode	command	weld_cells	core/mesh.py:776	Mesh.bulk_weld	1	1
+http	command	explode	command	welded_boundaries	core/mesh.py:929	Mesh.add_faces_welded	1	1
+http	command	explode	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	1
+http	command	explode	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	1
+http	command	extrude	command	import_changes	core/history.py:5123	SnapshotImport.do	17	35
+http	command	extrude	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	17	136
+http	command	extrude	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	extrude	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	17	28
+http	command	extrude	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	17	21
+http	command	extrude	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	extrude	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	17	28
+http	command	flip	command	WeldedPointIndex.edge_rows	core/group.py:949	_transformed_mesh_walk	1	1
+http	command	flip	command	motion_plan	core/mesh.py:1476	Mesh.move_vertices	2	2
+http	command	flip	command	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	1	1
+http	command	flip	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	2	3
+http	command	flip	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	2
+http	command	flip	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	3
+http	command	guide_line	snapshot	ordered_chain	core/edits.py:921	_curve_walk	1	2
+http	command	guide_line	snapshot	regular_curve	core/curve_segments.py:144	_read_curve	1	2
+http	command	guide_line	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	1
+http	command	guide_line	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	1
+http	command	guide_point	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	guide_point	snapshot	ordered_chain	core/edits.py:921	_curve_walk	1	2
+http	command	guide_point	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	4	7
+http	command	guide_point	snapshot	regular_curve	core/curve_segments.py:144	_read_curve	1	2
+http	command	guide_point	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	5	8
+http	command	guide_point	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	guide_point	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	5	11
+http	command	label_add	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	label_add	snapshot	dimension_rows	core/dimension.py:297	_project	1	1
+http	command	label_add	snapshot	display_section_edges	scripts/workbench_annotations.py:434	clip	1	1
+http	command	label_add	snapshot	display_section_triangles	scripts/workbench_annotations.py:400	clip	1	1
+http	command	label_add	snapshot	hatch_crossings	core/section.py:749	_hatch_hits	1	7
+http	command	label_add	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	label_add	snapshot	section_loop_rows	core/hlr.py:612	section_loops	1	1
+http	command	label_add	snapshot	section_nesting	core/section.py:672	_fill_groups	1	1
+http	command	label_add	snapshot	section_triangle_points	scripts/workbench_annotations.py:396	clip	1	1
+http	command	label_add	snapshot	section_triangles	core/section.py:711	_group_triangles	1	1
+http	command	label_add	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	label_add	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	label_add	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	label_edit	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	label_edit	snapshot	dimension_rows	core/dimension.py:297	_project	1	1
+http	command	label_edit	snapshot	display_section_edges	scripts/workbench_annotations.py:434	clip	1	1
+http	command	label_edit	snapshot	display_section_triangles	scripts/workbench_annotations.py:400	clip	1	1
+http	command	label_edit	snapshot	hatch_crossings	core/section.py:749	_hatch_hits	1	7
+http	command	label_edit	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	label_edit	snapshot	section_loop_rows	core/hlr.py:612	section_loops	1	1
+http	command	label_edit	snapshot	section_nesting	core/section.py:672	_fill_groups	1	1
+http	command	label_edit	snapshot	section_triangle_points	scripts/workbench_annotations.py:396	clip	1	1
+http	command	label_edit	snapshot	section_triangles	core/section.py:711	_group_triangles	1	1
+http	command	label_edit	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	label_edit	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	label_edit	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	layer_active	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	layer_active	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	layer_active	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	layer_active	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	layer_active	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	layer_add	contours	clip_section_heights	scripts/workbench_terrain.py:210	_contour_levels	1	1
+http	command	layer_add	contours	export_triangle_positions	formats/meshexport.py:81	export_triangle_batches	1	1
+http	command	layer_add	contours	first_use_objects	formats/meshexport.py:78	export_triangle_batches	1	1
+http	command	layer_add	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	6	6
+http	command	layer_add	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	7	25
+http	command	layer_add	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	7	25
+http	command	layer_add	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	6	24
+http	command	layer_add	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	7	25
+http	command	layer_color	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	layer_color	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	layer_color	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	layer_color	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	layer_color	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	layer_drafting	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	2	2
+http	command	layer_drafting	snapshot	clip_hatch_marks	core/hatches.py:1173	hatch_lines	2	16
+http	command	layer_drafting	snapshot	display_section_edges	scripts/workbench_annotations.py:434	clip	2	2
+http	command	layer_drafting	snapshot	display_section_triangles	scripts/workbench_annotations.py:400	clip	2	2
+http	command	layer_drafting	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	2	8
+http	command	layer_drafting	snapshot	section_loop_rows	core/hlr.py:612	section_loops	2	2
+http	command	layer_drafting	snapshot	section_nesting	core/section.py:672	_fill_groups	2	2
+http	command	layer_drafting	snapshot	section_triangle_points	scripts/workbench_annotations.py:396	clip	2	2
+http	command	layer_drafting	snapshot	section_triangles	core/section.py:711	_group_triangles	2	2
+http	command	layer_drafting	snapshot	stable_layer_rows	core/hlr.py:638	closing_tags	2	2
+http	command	layer_drafting	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	8
+http	command	layer_drafting	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	2	8
+http	command	layer_drafting	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	8
+http	command	layer_lock	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	layer_lock	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	layer_lock	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	layer_lock	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	layer_lock	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	layer_rename	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	layer_rename	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	layer_rename	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	layer_rename	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	layer_rename	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	3
+http	command	layer_visible	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	3	3
+http	command	layer_visible	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	4	13
+http	command	layer_visible	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	3	12
+http	command	layer_visible	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	3	12
+http	command	layer_visible	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	3	10
+http	command	leave_all_groups	command	WeldedPointIndex.edge_rows	core/group.py:949	_transformed_mesh_walk	1	1
+http	command	leave_all_groups	command	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	1	1
+http	command	leave_all_groups	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	leave_all_groups	snapshot	dimension_rows	core/dimension.py:297	_project	1	1
+http	command	leave_all_groups	snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	2	3
+http	command	leave_all_groups	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	2
+http	command	leave_all_groups	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	3
+http	command	leave_group	command	WeldedPointIndex.edge_rows	core/group.py:949	_transformed_mesh_walk	1	1
+http	command	leave_group	command	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	1	1
+http	command	leave_group	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	2	2
+http	command	leave_group	snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	4	7
+http	command	leave_group	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	5	5
+http	command	leave_group	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	leave_group	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	5	8
+http	command	line	command	JunctionIndex.__new__	core/topology.py:1778	sweep_tjunctions	9	9
+http	command	line	command	JunctionIndex.scan	core/topology.py:1804	sweep_tjunctions	9	9
+http	command	line	command	OrientationTris.__new__	core/orient.py:475	_face_side_states	1	1
+http	command	line	command	OrientationTris.classify	core/orient.py:506	_face_side_states	1	2
+http	command	line	command	Outline2D.__new__	core/edits.py:372	_cycle_partially_covers_hole	3	3
+http	command	line	command	Outline2D.__new__	core/topology.py:416	_strictly_inside_2d	4	8
+http	command	line	command	Outline2D.__new__	core/topology.py:450	loop_inside_face	4	8
+http	command	line	command	Outline2D.contains	core/topology.py:416	_strictly_inside_2d	4	8
+http	command	line	command	Outline2D.contains_all	core/topology.py:452	loop_inside_face	4	8
+http	command	line	command	PlanBoxes.__new__	core/edits.py:237	_Nearby.__init__	23	23
+http	command	line	command	PlanBoxes.pick	core/edits.py:259	_Nearby._pick	23	57
+http	command	line	command	arrangement_cycles	core/arrangement.py:153	_arrange	6	6
+http	command	line	command	arrangement_graph_rows	core/arrangement.py:100	_split_graph	6	6
+http	command	line	command	covering_faces	core/history.py:6866	_plane_owners	6	6
+http	command	line	command	face_incidence	core/orient.py:357	_face_incidence	1	1
+http	command	line	command	heal_face_geometry	core/topology.py:2359	_heal_geometry	9	9
+http	command	line	command	incoherent_shell_components	core/orient.py:282	_coherent_shells	1	1
+http	command	line	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	16	48
+http	command	line	command	qt_matching_hypot	core/_native.py:100	_probe_hypot	3	3
+http	command	line	command	segment_approach	core/topology.py:282	segment_intersection	11	15
+http	command	line	command	segment_contacts	core/topology.py:339	_edge_contacts	4	4
+http	command	line	command	touching_boxes	core/topology.py:2300	_heal_partners	9	9
+http	command	line	command	triangulate_faces	core/orient.py:155	triangulate_face_indices	6	7
+http	command	line	command	warped_faces	core/topology.py:252	is_planar	1	1
+http	command	line	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	2
+http	command	line	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	12	12
+http	command	line	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	12	14
+http	command	make_group	command	GroupCutQuery.__new__	core/history.py:5433	MakeGroupCommand._take_off_loose	6	6
+http	command	make_group	command	GroupCutQuery.faces	core/history.py:5446	MakeGroupCommand._take_off_loose	6	6
+http	command	make_group	command	GroupCutQuery.free_edges	core/history.py:5449	MakeGroupCommand._take_off_loose	6	6
+http	command	make_group	command	checkpoint_positions	core/history.py:5446	MakeGroupCommand._take_off_loose	6	6
+http	command	make_group	command	mesh_debris	core/mesh.py:689	Mesh.purge_debris	6	6
+http	command	make_group	command	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	6	6
+http	command	make_group	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	6	9
+http	command	make_group	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	6	6
+http	command	make_group	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	6	10
+http	command	material_edit	command	owns_paint_targets	core/history.py:1740	_dirty_group_chunks	1	1
+http	command	material_edit	command	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	1
+http	command	material_edit	command	tint_rgba	core/texture.py:674	colorize_image	1	1
+http	command	material_edit	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	4	4
+http	command	material_edit	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	4	16
+http	command	material_edit	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	5	18
+http	command	material_edit	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	4	17
+http	command	material_edit	snapshot	swatch_bytes	scripts/workbench_materials.py:38	_rgba	1	1
+http	command	material_edit	snapshot	texture_axes	core/texture.py:277	_planar_axes	3	18
+http	command	material_edit	snapshot	texture_cutout	core/texture.py:104	_decoded_has_cutout	3	3
+http	command	material_edit	snapshot	texture_triangle	scripts/formo_workbench.py:1093	Document.snapshot.<locals>.apply_texture	2	292
+http	command	material_edit	snapshot	texture_triangle_dots	scripts/formo_workbench.py:1090	Document.snapshot.<locals>.apply_texture	2	50
+http	command	material_edit	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	5	20
+http	command	modeling_aids	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	modeling_aids	snapshot	display_section_edges	scripts/workbench_annotations.py:434	clip	1	1
+http	command	modeling_aids	snapshot	display_section_triangles	scripts/workbench_annotations.py:400	clip	1	1
+http	command	modeling_aids	snapshot	hatch_crossings	core/section.py:749	_hatch_hits	1	7
+http	command	modeling_aids	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	modeling_aids	snapshot	section_loop_rows	core/hlr.py:612	section_loops	1	1
+http	command	modeling_aids	snapshot	section_nesting	core/section.py:672	_fill_groups	1	1
+http	command	modeling_aids	snapshot	section_triangle_points	scripts/workbench_annotations.py:396	clip	1	1
+http	command	modeling_aids	snapshot	section_triangles	core/section.py:711	_group_triangles	1	1
+http	command	modeling_aids	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	1
+http	command	modeling_aids	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	modeling_aids	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	move	command	WeldedPointIndex.edge_rows	core/group.py:949	_transformed_mesh_walk	1	1
+http	command	move	command	motion_plan	core/mesh.py:1476	Mesh.move_vertices	16	40
+http	command	move	command	motion_targets	core/history.py:4153	_motion_targets	4	4
+http	command	move	command	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	1	1
+http	command	move	command	warped_faces	core/topology.py:2001	_warped_faces	3	3
+http	command	move	command	warped_faces	core/topology.py:252	is_planar	1	4
+http	command	move	http	triangulate_faces	core/orient.py:155	triangulate_face_indices	5	8
+http	command	move	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	8	8
+http	command	move	snapshot	display_section_edges	scripts/workbench_annotations.py:434	clip	1	1
+http	command	move	snapshot	display_section_triangles	scripts/workbench_annotations.py:400	clip	1	1
+http	command	move	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	9	32
+http	command	move	snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	9	11
+http	command	move	snapshot	section_triangle_points	scripts/workbench_annotations.py:396	clip	1	1
+http	command	move	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	14	37
+http	command	move	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	8	32
+http	command	move	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	14	41
+http	command	object_batch_rename	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	object_batch_rename	snapshot	placement_bounds	scripts/formo_workbench.py:1368	Document.snapshot.<locals>.bounds_at	1	1
+http	command	object_batch_rename	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	2
+http	command	object_batch_rename	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	1
+http	command	object_hide	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	3	3
+http	command	object_hide	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	4	13
+http	command	object_hide	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	3	12
+http	command	object_hide	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	3	12
+http	command	object_hide	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	3	9
+http	command	object_layer	contours	clip_section_heights	scripts/workbench_terrain.py:210	_contour_levels	1	1
+http	command	object_layer	contours	export_triangle_positions	formats/meshexport.py:81	export_triangle_batches	1	1
+http	command	object_layer	contours	first_use_objects	formats/meshexport.py:78	export_triangle_batches	1	1
+http	command	object_layer	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	2	2
+http	command	object_layer	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	3	9
+http	command	object_layer	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	3	9
+http	command	object_layer	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	2	8
+http	command	object_layer	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	3	9
+http	command	object_lock	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	2	2
+http	command	object_lock	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	2	8
+http	command	object_lock	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	8
+http	command	object_lock	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	2	8
+http	command	object_lock	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	8
+http	command	object_rename	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	object_rename	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	object_rename	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	object_rename	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	object_rename	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	object_show	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	object_show	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	object_show	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	object_show	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	object_show	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	object_unlock	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	object_unlock	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	object_unlock	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	object_unlock	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	object_unlock	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	offset	command	JunctionIndex.__new__	core/topology.py:1778	sweep_tjunctions	1	1
+http	command	offset	command	JunctionIndex.scan	core/topology.py:1804	sweep_tjunctions	1	1
+http	command	offset	command	Outline2D.__new__	core/topology.py:450	loop_inside_face	1	1
+http	command	offset	command	Outline2D.contains_all	core/topology.py:452	loop_inside_face	1	1
+http	command	offset	command	arrangement_cycles	core/arrangement.py:153	_arrange	2	2
+http	command	offset	command	arrangement_graph_rows	core/arrangement.py:100	_split_graph	2	2
+http	command	offset	command	earcut_rows	core/triangulate.py:103	earcut	1	1
+http	command	offset	command	heal_face_geometry	core/topology.py:2359	_heal_geometry	1	1
+http	command	offset	command	offset_contacts	tools/offset.py:682	_place_holes	2	2
+http	command	offset	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	1	16
+http	command	offset	command	qt_matching_hypot	core/_native.py:100	_probe_hypot	1	1
+http	command	offset	command	touching_boxes	core/topology.py:2300	_heal_partners	1	1
+http	command	offset	command	touching_boxes	core/topology.py:2329	_partial_partners	1	1
+http	command	offset	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	1
+http	command	offset	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	1
+http	command	paste	command	checkpoint_positions	core/mesh.py:1332	Mesh._capture_state	1	1
+http	command	paste	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	1	578
+http	command	paste	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	paste	snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	1	1
+http	command	paste	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	3
+http	command	paste	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	2
+http	command	paste_in_place	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	1	4
+http	command	paste_in_place	snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	1	1
+http	command	paste_in_place	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	1
+http	command	paste_in_place	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	2
+http	command	photo_save	command	PhotoFrame.place	core/photo_match.py:469	_place	2	2
+http	command	photo_save	command	photo_frame	core/photo_match.py:454	_solve	2	2
+http	command	photo_save	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	2	2
+http	command	photo_save	snapshot	PhotoFrame.place	core/photo_match.py:469	_place	1	1
+http	command	photo_save	snapshot	photo_frame	core/photo_match.py:454	_solve	1	1
+http	command	photo_save	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	2	8
+http	command	photo_save	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	8
+http	command	photo_save	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	2	8
+http	command	photo_save	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	8
+http	command	polygon	command	JunctionIndex.__new__	core/topology.py:1778	sweep_tjunctions	1	1
+http	command	polygon	command	JunctionIndex.scan	core/topology.py:1804	sweep_tjunctions	1	1
+http	command	polygon	command	Outline2D.__new__	core/edits.py:301	_cycle_within_loop	1	1
+http	command	polygon	command	Outline2D.__new__	core/edits.py:310	_cycle_touches_loop	1	1
+http	command	polygon	command	Outline2D.contains_all	core/edits.py:302	_cycle_within_loop	1	1
+http	command	polygon	command	PlanBoxes.__new__	core/edits.py:237	_Nearby.__init__	1	1
+http	command	polygon	command	PlanBoxes.pick	core/edits.py:259	_Nearby._pick	1	6
+http	command	polygon	command	arrangement_cycles	core/arrangement.py:153	_arrange	1	1
+http	command	polygon	command	arrangement_graph_rows	core/arrangement.py:100	_split_graph	1	1
+http	command	polygon	command	curve_partitions	core/mesh.py:594	Mesh.resplit_curves	1	2
+http	command	polygon	command	heal_face_geometry	core/topology.py:2359	_heal_geometry	1	1
+http	command	polygon	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	1	18
+http	command	polygon	command	qt_matching_hypot	core/_native.py:100	_probe_hypot	1	1
+http	command	polygon	command	segment_approach	core/topology.py:282	segment_intersection	1	6
+http	command	polygon	command	tag_curve_paths	core/mesh.py:549	Mesh.tag_curves	1	1
+http	command	polygon	command	touching_boxes	core/topology.py:2300	_heal_partners	1	1
+http	command	polygon	snapshot	ordered_chain	core/edits.py:921	_curve_walk	1	1
+http	command	polygon	snapshot	regular_curve	core/curve_segments.py:144	_read_curve	1	1
+http	command	polygon	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	1
+http	command	polygon	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	1
+http	command	push_pull	command	JunctionIndex.__new__	core/topology.py:1778	sweep_tjunctions	5	5
+http	command	push_pull	command	JunctionIndex.scan	core/topology.py:1804	sweep_tjunctions	5	5
+http	command	push_pull	command	OrientationTris.__new__	core/orient.py:475	_face_side_states	5	5
+http	command	push_pull	command	OrientationTris.classify	core/orient.py:506	_face_side_states	5	5
+http	command	push_pull	command	PushEdgeBoxes.__new__	core/topology.py:838	classify_push_edge	5	9
+http	command	push_pull	command	PushEdgeBoxes.hits	core/topology.py:846	classify_push_edge	5	36
+http	command	push_pull	command	face_incidence	core/orient.py:357	_face_incidence	5	5
+http	command	push_pull	command	incoherent_shell_components	core/orient.py:282	_coherent_shells	5	5
+http	command	push_pull	command	motion_plan	core/mesh.py:1476	Mesh.move_vertices	1	1
+http	command	push_pull	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	4	32
+http	command	push_pull	command	pushpull_isolated_prism_levels	tools/pushpull.py:3217	PushPullTool._mutate_inner	1	1
+http	command	push_pull	command	pushpull_isolated_prism_levels	tools/pushpull.py:3234	PushPullTool._mutate_inner	1	1
+http	command	push_pull	command	pushpull_protected_risers	core/history.py:4809	run_stitch	4	4
+http	command	push_pull	command	qt_matching_hypot	core/_native.py:100	_probe_hypot	1	1
+http	command	push_pull	command	triangulate_faces	core/orient.py:155	triangulate_face_indices	5	5
+http	command	push_pull	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	push_pull	snapshot	dimension_rows	core/dimension.py:297	_project	1	1
+http	command	push_pull	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	5	5
+http	command	push_pull	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	5	8
+http	command	rectangle	command	JunctionIndex.__new__	core/topology.py:1778	sweep_tjunctions	34	34
+http	command	rectangle	command	JunctionIndex.scan	core/topology.py:1804	sweep_tjunctions	34	34
+http	command	rectangle	command	OrientationTris.__new__	core/orient.py:475	_face_side_states	1	1
+http	command	rectangle	command	OrientationTris.classify	core/orient.py:506	_face_side_states	1	2
+http	command	rectangle	command	Outline2D.__new__	core/edits.py:301	_cycle_within_loop	3	3
+http	command	rectangle	command	Outline2D.__new__	core/edits.py:310	_cycle_touches_loop	3	3
+http	command	rectangle	command	Outline2D.contains_all	core/edits.py:302	_cycle_within_loop	3	3
+http	command	rectangle	command	PlanBoxes.__new__	core/edits.py:237	_Nearby.__init__	34	34
+http	command	rectangle	command	PlanBoxes.pick	core/edits.py:259	_Nearby._pick	34	136
+http	command	rectangle	command	arrangement_cycles	core/arrangement.py:153	_arrange	3	3
+http	command	rectangle	command	arrangement_graph_rows	core/arrangement.py:100	_split_graph	3	3
+http	command	rectangle	command	covering_faces	core/history.py:6866	_plane_owners	2	2
+http	command	rectangle	command	curve_partitions	core/mesh.py:594	Mesh.resplit_curves	1	2
+http	command	rectangle	command	face_incidence	core/orient.py:357	_face_incidence	1	1
+http	command	rectangle	command	heal_face_geometry	core/topology.py:2359	_heal_geometry	34	34
+http	command	rectangle	command	incoherent_shell_components	core/orient.py:282	_coherent_shells	1	1
+http	command	rectangle	command	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	34	293
+http	command	rectangle	command	qt_matching_hypot	core/_native.py:100	_probe_hypot	18	18
+http	command	rectangle	command	segment_approach	core/topology.py:282	segment_intersection	34	136
+http	command	rectangle	command	touching_boxes	core/topology.py:2300	_heal_partners	34	34
+http	command	rectangle	command	touching_boxes	core/topology.py:2329	_partial_partners	1	1
+http	command	rectangle	command	triangulate_faces	core/orient.py:155	triangulate_face_indices	3	3
+http	command	rectangle	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	4	4
+http	command	rectangle	snapshot	ordered_chain	core/edits.py:921	_curve_walk	1	1
+http	command	rectangle	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	13	23
+http	command	rectangle	snapshot	regular_curve	core/curve_segments.py:144	_read_curve	1	1
+http	command	rectangle	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	34	49
+http	command	rectangle	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	4	16
+http	command	rectangle	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	34	61
+http	command	redo	command	JunctionIndex.__new__	core/topology.py:1778	sweep_tjunctions	1	1
+http	command	redo	command	JunctionIndex.scan	core/topology.py:1804	sweep_tjunctions	1	1
+http	command	redo	command	SegmentFaces.__new__	core/history.py:1239	EraseSelectionCommand.do.<locals>._dying_faces	2	2
+http	command	redo	command	SegmentFaces.faces	core/history.py:1240	EraseSelectionCommand.do.<locals>._dying_faces	2	26
+http	command	redo	command	WeldedPointIndex.edge_rows	core/group.py:949	_transformed_mesh_walk	2	2
+http	command	redo	command	heal_face_geometry	core/topology.py:2359	_heal_geometry	2	2
+http	command	redo	command	mesh_debris	core/mesh.py:689	Mesh.purge_debris	8	9
+http	command	redo	command	motion_plan	core/mesh.py:1476	Mesh.move_vertices	3	7
+http	command	redo	command	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	2	2
+http	command	redo	command	owns_paint_targets	core/history.py:1740	_dirty_group_chunks	4	4
+http	command	redo	command	revise_import	core/history.py:5137	SnapshotImport._update_lists	4	6
+http	command	redo	command	touching_boxes	core/topology.py:2300	_heal_partners	1	1
+http	command	redo	command	utm_project	georef/datum.py:73	utm_forward	1	1
+http	command	redo	command	weld_cells	core/mesh.py:776	Mesh.bulk_weld	1	1
+http	command	redo	command	welded_boundaries	core/mesh.py:929	Mesh.add_faces_welded	1	1
+http	command	redo	contours	clip_section_heights	scripts/workbench_terrain.py:210	_contour_levels	2	2
+http	command	redo	contours	export_triangle_positions	formats/meshexport.py:81	export_triangle_batches	2	2
+http	command	redo	contours	first_use_objects	formats/meshexport.py:78	export_triangle_batches	2	2
+http	command	redo	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	46	46
+http	command	redo	snapshot	PhotoFrame.place	core/photo_match.py:469	_place	1	1
+http	command	redo	snapshot	clip_hatch_marks	core/hatches.py:1173	hatch_lines	1	8
+http	command	redo	snapshot	clip_section_edge_planes	scripts/workbench_annotations.py:461	clip	1	6
+http	command	redo	snapshot	clip_section_rings	core/hlr.py:547	_clip_rings	1	5
+http	command	redo	snapshot	clip_section_triangles	core/hlr.py:506	_whole_chords	1	5
+http	command	redo	snapshot	dimension_rows	core/dimension.py:297	_project	5	5
+http	command	redo	snapshot	display_section_edges	scripts/workbench_annotations.py:434	clip	4	4
+http	command	redo	snapshot	display_section_triangles	scripts/workbench_annotations.py:400	clip	4	4
+http	command	redo	snapshot	hatch_crossings	core/section.py:749	_hatch_hits	2	14
+http	command	redo	snapshot	inch_parts	core/units.py:138	_inch_label	1	1
+http	command	redo	snapshot	ordered_chain	core/edits.py:921	_curve_walk	5	7
+http	command	redo	snapshot	photo_frame	core/photo_match.py:454	_solve	1	1
+http	command	redo	snapshot	placement_bounds	scripts/formo_workbench.py:1368	Document.snapshot.<locals>.bounds_at	1	1
+http	command	redo	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	55	188
+http	command	redo	snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	19	38
+http	command	redo	snapshot	regular_curve	core/curve_segments.py:144	_read_curve	5	7
+http	command	redo	snapshot	section_loop_rows	core/hlr.py:612	section_loops	4	5
+http	command	redo	snapshot	section_nesting	core/section.py:672	_fill_groups	4	4
+http	command	redo	snapshot	section_triangle_points	scripts/workbench_annotations.py:396	clip	4	4
+http	command	redo	snapshot	section_triangles	core/section.py:711	_group_triangles	4	4
+http	command	redo	snapshot	sheet_dimension_bounds	scripts/workbench_sheets.py:175	Sheets.summary	2	3
+http	command	redo	snapshot	stable_layer_rows	core/hlr.py:638	closing_tags	1	1
+http	command	redo	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	83	216
+http	command	redo	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	43	173
+http	command	redo	snapshot	texture_axes	core/texture.py:277	_planar_axes	3	18
+http	command	redo	snapshot	texture_triangle	scripts/formo_workbench.py:1093	Document.snapshot.<locals>.apply_texture	2	158
+http	command	redo	snapshot	texture_triangle_dots	scripts/formo_workbench.py:1090	Document.snapshot.<locals>.apply_texture	3	52
+http	command	redo	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	83	225
+http	command	rotate	command	WeldedPointIndex.edge_rows	core/group.py:949	_transformed_mesh_walk	1	1
+http	command	rotate	command	motion_plan	core/mesh.py:1476	Mesh.move_vertices	5	6
+http	command	rotate	command	motion_targets	core/history.py:4153	_motion_targets	2	2
+http	command	rotate	command	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	1	1
+http	command	rotate	command	warped_faces	core/topology.py:2001	_warped_faces	2	2
+http	command	rotate	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	4	4
+http	command	rotate	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	5	18
+http	command	rotate	snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	1	1
+http	command	rotate	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	5	18
+http	command	rotate	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	5	20
+http	command	rotate	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	5	20
+http	command	scale	command	motion_plan	core/mesh.py:1476	Mesh.move_vertices	4	4
+http	command	scale	command	motion_targets	core/history.py:4153	_motion_targets	2	2
+http	command	scale	command	warped_faces	core/topology.py:2001	_warped_faces	2	2
+http	command	scale	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	scale	snapshot	dimension_rows	core/dimension.py:297	_project	1	1
+http	command	scale	snapshot	display_section_edges	scripts/workbench_annotations.py:434	clip	1	1
+http	command	scale	snapshot	display_section_triangles	scripts/workbench_annotations.py:400	clip	1	1
+http	command	scale	snapshot	hatch_crossings	core/section.py:749	_hatch_hits	1	7
+http	command	scale	snapshot	ordered_chain	core/edits.py:921	_curve_walk	1	1
+http	command	scale	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	2	5
+http	command	scale	snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	1	1
+http	command	scale	snapshot	regular_curve	core/curve_segments.py:144	_read_curve	1	1
+http	command	scale	snapshot	section_loop_rows	core/hlr.py:612	section_loops	1	1
+http	command	scale	snapshot	section_nesting	core/section.py:672	_fill_groups	1	1
+http	command	scale	snapshot	section_triangle_points	scripts/workbench_annotations.py:396	clip	1	1
+http	command	scale	snapshot	section_triangles	core/section.py:711	_group_triangles	1	1
+http	command	scale	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	4	7
+http	command	scale	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	2	8
+http	command	scale	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	4	8
+http	command	scale_exact	command	motion_plan	core/mesh.py:1476	Mesh.move_vertices	2	2
+http	command	scale_exact	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	3	3
+http	command	scale_exact	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	3	3
+http	command	scale_exact	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	3	3
+http	command	scene_add	contours	clip_section_heights	scripts/workbench_terrain.py:210	_contour_levels	1	1
+http	command	scene_add	contours	export_triangle_positions	formats/meshexport.py:81	export_triangle_batches	1	1
+http	command	scene_add	contours	first_use_objects	formats/meshexport.py:78	export_triangle_batches	1	1
+http	command	scene_add	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	7	7
+http	command	scene_add	snapshot	dimension_rows	core/dimension.py:297	_project	1	1
+http	command	scene_add	snapshot	display_section_edges	scripts/workbench_annotations.py:434	clip	1	1
+http	command	scene_add	snapshot	display_section_triangles	scripts/workbench_annotations.py:400	clip	1	1
+http	command	scene_add	snapshot	hatch_crossings	core/section.py:749	_hatch_hits	1	7
+http	command	scene_add	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	9	30
+http	command	scene_add	snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	2	2
+http	command	scene_add	snapshot	section_loop_rows	core/hlr.py:612	section_loops	1	1
+http	command	scene_add	snapshot	section_nesting	core/section.py:672	_fill_groups	1	1
+http	command	scene_add	snapshot	section_triangle_points	scripts/workbench_annotations.py:396	clip	1	1
+http	command	scene_add	snapshot	section_triangles	core/section.py:711	_group_triangles	1	1
+http	command	scene_add	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	9	30
+http	command	scene_add	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	7	28
+http	command	scene_add	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	9	28
+http	command	scene_delete	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	scene_delete	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	scene_delete	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	scene_delete	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	scene_delete	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	3
+http	command	scene_move	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	scene_move	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	scene_move	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	scene_move	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	scene_move	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	3
+http	command	scene_rename	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	scene_rename	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	scene_rename	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	scene_rename	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	2	8
+http	command	scene_rename	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	3
+http	command	scene_show	contours	clip_section_heights	scripts/workbench_terrain.py:210	_contour_levels	1	1
+http	command	scene_show	contours	export_triangle_positions	formats/meshexport.py:81	export_triangle_batches	1	1
+http	command	scene_show	contours	first_use_objects	formats/meshexport.py:78	export_triangle_batches	1	1
+http	command	scene_show	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	6	6
+http	command	scene_show	snapshot	dimension_rows	core/dimension.py:297	_project	1	1
+http	command	scene_show	snapshot	display_section_edges	scripts/workbench_annotations.py:434	clip	1	1
+http	command	scene_show	snapshot	display_section_triangles	scripts/workbench_annotations.py:400	clip	1	1
+http	command	scene_show	snapshot	hatch_crossings	core/section.py:749	_hatch_hits	1	7
+http	command	scene_show	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	9	28
+http	command	scene_show	snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	3	3
+http	command	scene_show	snapshot	section_loop_rows	core/hlr.py:612	section_loops	1	1
+http	command	scene_show	snapshot	section_nesting	core/section.py:672	_fill_groups	1	1
+http	command	scene_show	snapshot	section_triangle_points	scripts/workbench_annotations.py:396	clip	1	1
+http	command	scene_show	snapshot	section_triangles	core/section.py:711	_group_triangles	1	1
+http	command	scene_show	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	10	28
+http	command	scene_show	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	6	24
+http	command	scene_show	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	10	28
+http	command	scene_update	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	scene_update	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	scene_update	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	scene_update	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	scene_update	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	3
+http	command	section_box_add	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	section_box_add	snapshot	clip_section_edge_planes	scripts/workbench_annotations.py:461	clip	1	6
+http	command	section_box_add	snapshot	clip_section_triangles	core/hlr.py:506	_whole_chords	1	5
+http	command	section_box_add	snapshot	display_section_edges	scripts/workbench_annotations.py:434	clip	1	1
+http	command	section_box_add	snapshot	display_section_triangles	scripts/workbench_annotations.py:400	clip	1	1
+http	command	section_box_add	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	section_box_add	snapshot	section_triangle_points	scripts/workbench_annotations.py:396	clip	1	1
+http	command	section_box_add	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	section_box_add	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	section_box_add	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	section_box_delete	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	section_box_delete	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	section_box_delete	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	section_box_delete	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	section_box_delete	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	section_box_edit	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	3	3
+http	command	section_box_edit	snapshot	clip_section_edge_planes	scripts/workbench_annotations.py:461	clip	2	12
+http	command	section_box_edit	snapshot	clip_section_rings	core/hlr.py:547	_clip_rings	2	10
+http	command	section_box_edit	snapshot	clip_section_triangles	core/hlr.py:506	_whole_chords	2	10
+http	command	section_box_edit	snapshot	display_section_edges	scripts/workbench_annotations.py:434	clip	2	2
+http	command	section_box_edit	snapshot	display_section_triangles	scripts/workbench_annotations.py:400	clip	2	2
+http	command	section_box_edit	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	3	12
+http	command	section_box_edit	snapshot	section_loop_rows	core/hlr.py:612	section_loops	2	4
+http	command	section_box_edit	snapshot	section_nesting	core/section.py:672	_fill_groups	2	2
+http	command	section_box_edit	snapshot	section_triangle_points	scripts/workbench_annotations.py:396	clip	2	2
+http	command	section_box_edit	snapshot	section_triangles	core/section.py:711	_group_triangles	2	2
+http	command	section_box_edit	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	3	12
+http	command	section_box_edit	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	3	12
+http	command	section_box_edit	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	3	12
+http	command	section_enable	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	2	2
+http	command	section_enable	snapshot	clip_hatch_marks	core/hatches.py:1173	hatch_lines	1	1
+http	command	section_enable	snapshot	dimension_rows	core/dimension.py:297	_project	1	1
+http	command	section_enable	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	2	8
+http	command	section_enable	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	8
+http	command	section_enable	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	2	8
+http	command	section_enable	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	8
+http	command	section_fill	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	section_fill	snapshot	display_section_edges	scripts/workbench_annotations.py:434	clip	1	1
+http	command	section_fill	snapshot	display_section_triangles	scripts/workbench_annotations.py:400	clip	1	1
+http	command	section_fill	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	section_fill	snapshot	section_loop_rows	core/hlr.py:612	section_loops	1	1
+http	command	section_fill	snapshot	section_nesting	core/section.py:672	_fill_groups	1	1
+http	command	section_fill	snapshot	section_triangle_points	scripts/workbench_annotations.py:396	clip	1	1
+http	command	section_fill	snapshot	section_triangles	core/section.py:711	_group_triangles	1	1
+http	command	section_fill	snapshot	stable_layer_rows	core/hlr.py:638	closing_tags	1	1
+http	command	section_fill	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	section_fill	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	section_fill	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	section_place	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	4	4
+http	command	section_place	snapshot	display_section_edges	scripts/workbench_annotations.py:434	clip	4	4
+http	command	section_place	snapshot	display_section_triangles	scripts/workbench_annotations.py:400	clip	4	4
+http	command	section_place	snapshot	hatch_crossings	core/section.py:749	_hatch_hits	3	21
+http	command	section_place	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	3	12
+http	command	section_place	snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	1	2
+http	command	section_place	snapshot	section_loop_rows	core/hlr.py:612	section_loops	3	3
+http	command	section_place	snapshot	section_nesting	core/section.py:672	_fill_groups	3	3
+http	command	section_place	snapshot	section_triangle_points	scripts/workbench_annotations.py:396	clip	4	4
+http	command	section_place	snapshot	section_triangles	core/section.py:711	_group_triangles	3	3
+http	command	section_place	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	4	14
+http	command	section_place	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	3	12
+http	command	section_place	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	4	13
+http	command	section_reverse	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	section_reverse	snapshot	display_section_edges	scripts/workbench_annotations.py:434	clip	1	1
+http	command	section_reverse	snapshot	display_section_triangles	scripts/workbench_annotations.py:400	clip	1	1
+http	command	section_reverse	snapshot	hatch_crossings	core/section.py:749	_hatch_hits	1	7
+http	command	section_reverse	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	section_reverse	snapshot	section_loop_rows	core/hlr.py:612	section_loops	1	1
+http	command	section_reverse	snapshot	section_nesting	core/section.py:672	_fill_groups	1	1
+http	command	section_reverse	snapshot	section_triangle_points	scripts/workbench_annotations.py:396	clip	1	1
+http	command	section_reverse	snapshot	section_triangles	core/section.py:711	_group_triangles	1	1
+http	command	section_reverse	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	section_reverse	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	section_reverse	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	selection_expand	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	4	16
+http	command	sheet_add	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	6	6
+http	command	sheet_add	snapshot	clip_hatch_marks	core/hatches.py:1173	hatch_lines	1	1
+http	command	sheet_add	snapshot	dimension_rows	core/dimension.py:297	_project	1	1
+http	command	sheet_add	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	6	24
+http	command	sheet_add	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	6	24
+http	command	sheet_add	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	6	24
+http	command	sheet_add	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	6	24
+http	command	sheet_add_baseline	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	sheet_add_baseline	snapshot	dimension_rows	core/dimension.py:297	_project	1	1
+http	command	sheet_add_baseline	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	sheet_add_baseline	snapshot	sheet_dimension_bounds	scripts/workbench_sheets.py:175	Sheets.summary	1	2
+http	command	sheet_add_baseline	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	sheet_add_baseline	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	sheet_add_baseline	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	sheet_add_dimension	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	2	2
+http	command	sheet_add_dimension	snapshot	dimension_rows	core/dimension.py:297	_project	1	1
+http	command	sheet_add_dimension	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	2	8
+http	command	sheet_add_dimension	snapshot	sheet_dimension_bounds	scripts/workbench_sheets.py:175	Sheets.summary	2	2
+http	command	sheet_add_dimension	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	8
+http	command	sheet_add_dimension	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	2	8
+http	command	sheet_add_dimension	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	8
+http	command	sheet_add_text	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	sheet_add_text	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	sheet_add_text	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	sheet_add_text	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	sheet_add_text	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	sheet_edit_item	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	4	4
+http	command	sheet_edit_item	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	4	16
+http	command	sheet_edit_item	snapshot	sheet_dimension_bounds	scripts/workbench_sheets.py:175	Sheets.summary	1	1
+http	command	sheet_edit_item	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	4	16
+http	command	sheet_edit_item	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	4	16
+http	command	sheet_edit_item	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	4	16
+http	command	sheet_move	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	sheet_move	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	sheet_move	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	sheet_move	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	sheet_move	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	sheet_place	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	4	4
+http	command	sheet_place	snapshot	clip_hatch_marks	core/hatches.py:1173	hatch_lines	1	1
+http	command	sheet_place	snapshot	dimension_rows	core/dimension.py:297	_project	1	1
+http	command	sheet_place	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	4	16
+http	command	sheet_place	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	4	16
+http	command	sheet_place	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	4	16
+http	command	sheet_place	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	4	16
+http	command	sheet_print	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	sheet_print	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	sheet_print	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	sheet_print	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	sheet_print	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	sheet_settings	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	sheet_settings	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	sheet_settings	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	sheet_settings	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	sheet_settings	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	site_location	command	utm_factors	georef/datum.py:94	utm_inverse	1	4
+http	command	site_location	command	utm_project	georef/datum.py:73	utm_forward	2	9
+http	command	site_location	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	site_location	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	site_location	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	site_location	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	site_location	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	site_path	command	utm_factors	georef/datum.py:94	utm_inverse	1	3
+http	command	site_path	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	site_path	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	site_path	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	site_path	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	site_path	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	site_point	command	utm_factors	georef/datum.py:94	utm_inverse	1	1
+http	command	site_point	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	site_point	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	site_point	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	site_point	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	site_point	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	solid_inspector_repair	command	OrientationTris.__new__	core/orient.py:475	_face_side_states	1	1
+http	command	solid_inspector_repair	command	OrientationTris.classify	core/orient.py:506	_face_side_states	1	1
+http	command	solid_inspector_repair	command	face_incidence	core/orient.py:357	_face_incidence	1	1
+http	command	solid_inspector_repair	command	incoherent_shell_components	core/orient.py:282	_coherent_shells	1	1
+http	command	solid_inspector_repair	command	mesh_debris	core/mesh.py:689	Mesh.purge_debris	2	3
+http	command	solid_inspector_repair	command	qt_matching_hypot	core/_native.py:100	_probe_hypot	1	1
+http	command	solid_inspector_repair	command	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	1
+http	command	solid_inspector_repair	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	2	2
+http	command	solid_inspector_repair	snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	2	2
+http	command	solid_inspector_repair	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	3
+http	command	solid_inspector_repair	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	2
+http	command	solid_operation	command	fusion_area	formats/fuse.py:35	_newell	6	72
+http	command	solid_operation	command	fusion_neighbours	formats/fuse.py:125	_adjacent_faces	6	8
+http	command	solid_operation	command	fusion_shapes	formats/fuse.py:43	_shape_rows	6	8
+http	command	solid_operation	command	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	6	8
+http	command	solid_operation	command	shell_closed	core/solids.py:441	_need_solid	8	15
+http	command	solid_operation	command	solid_ring_edits	core/solids.py:421	_drop_collinear	6	8
+http	command	solid_operation	command	solid_shell	core/solids.py:445	_need_solid	8	15
+http	command	solid_operation	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	6	9
+http	command	solid_operation	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	6	6
+http	command	solid_operation	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	6	9
+http	command	solid_text_place	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	solid_text_place	snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	1	1
+http	command	solid_text_place	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	1
+http	command	solid_text_place	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	6
+http	command	style_apply	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	style_apply	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	style_apply	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	style_apply	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	style_apply	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	terrain_deform	command	motion_plan	core/mesh.py:1476	Mesh.move_vertices	1	1
+http	command	terrain_deform	command	terrain_lifts	core/terrain_mesh.py:248	deform_offsets	1	1
+http	command	terrain_deform	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	1
+http	command	terrain_deform	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	1
+http	command	terrain_deform	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	1
+http	command	terrain_grid	command	weld_cells	core/mesh.py:776	Mesh.bulk_weld	1	1
+http	command	terrain_grid	command	welded_boundaries	core/mesh.py:929	Mesh.add_faces_welded	1	1
+http	command	terrain_grid	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	1
+http	command	terrain_grid	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	1
+http	command	terrain_grid	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	1
+http	command	terrain_height	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	1
+http	command	terrain_height	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	1
+http	command	terrain_height	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	2
+http	command	terrain_points	command	survey_delaunay	core/terrain_build.py:95	delaunay	1	1
+http	command	terrain_points	command	weld_cells	core/mesh.py:776	Mesh.bulk_weld	1	1
+http	command	terrain_points	command	welded_boundaries	core/mesh.py:929	Mesh.add_faces_welded	1	1
+http	command	terrain_points	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	2
+http	command	terrain_points	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	1
+http	command	terrain_points	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	3
+http	command	terrain_profile_add	command	profile_cells	georef/photomesh.py:220	PhotoMesh._profile_heights	2	2
+http	command	terrain_profile_add	command	profile_stations	georef/profile.py:139	_profile_samples	2	2
+http	command	terrain_profile_add	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	terrain_profile_add	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	2	6
+http	command	terrain_profile_add	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	6
+http	command	terrain_profile_add	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	terrain_profile_add	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	6
+http	command	terrain_settings	contours	clip_section_heights	scripts/workbench_terrain.py:210	_contour_levels	1	1
+http	command	terrain_settings	contours	export_triangle_positions	formats/meshexport.py:81	export_triangle_batches	1	1
+http	command	terrain_settings	contours	first_use_objects	formats/meshexport.py:78	export_triangle_batches	1	1
+http	command	terrain_settings	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	2	2
+http	command	terrain_settings	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	2	10
+http	command	terrain_settings	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	10
+http	command	terrain_settings	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	2	8
+http	command	terrain_settings	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	10
+http	command	terrain_stamp	command	terrain_faces	core/terrain_mesh.py:335	_Ground.__init__	1	2
+http	command	terrain_stamp	command	terrain_intersections	core/terrain_mesh.py:516	_Ground.cut_segment	1	4
+http	command	terrain_stamp	command	terrain_projections	core/terrain_mesh.py:532	_Ground.cut_segment	1	4
+http	command	terrain_stamp	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	1
+http	command	terrain_stamp	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	1
+http	command	terrain_stamp	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	2
+http	command	texture_position	command	owns_paint_targets	core/history.py:1740	_dirty_group_chunks	2	2
+http	command	texture_position	command	texture_axes	core/texture.py:277	_planar_axes	4	4
+http	command	texture_position	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	4	4
+http	command	texture_position	snapshot	texture_axes	core/texture.py:277	_planar_axes	2	2
+http	command	texture_position	snapshot	texture_triangle_dots	scripts/formo_workbench.py:1090	Document.snapshot.<locals>.apply_texture	4	8
+http	command	texture_position	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	4	4
+http	command	undo	command	mesh_debris	core/mesh.py:689	Mesh.purge_debris	3	3
+http	command	undo	command	motion_plan	core/mesh.py:1476	Mesh.move_vertices	5	9
+http	command	undo	command	owns_paint_targets	core/history.py:1740	_dirty_group_chunks	4	4
+http	command	undo	command	revise_import	core/history.py:5137	SnapshotImport._update_lists	4	6
+http	command	undo	command	weld_cells	core/mesh.py:776	Mesh.bulk_weld	1	1
+http	command	undo	command	welded_boundaries	core/mesh.py:929	Mesh.add_faces_welded	1	1
+http	command	undo	contours	clip_section_heights	scripts/workbench_terrain.py:210	_contour_levels	2	2
+http	command	undo	contours	export_triangle_positions	formats/meshexport.py:81	export_triangle_batches	2	2
+http	command	undo	contours	first_use_objects	formats/meshexport.py:78	export_triangle_batches	2	2
+http	command	undo	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	69	69
+http	command	undo	snapshot	clip_section_edge_planes	scripts/workbench_annotations.py:461	clip	2	12
+http	command	undo	snapshot	clip_section_rings	core/hlr.py:547	_clip_rings	1	5
+http	command	undo	snapshot	clip_section_triangles	core/hlr.py:506	_whole_chords	2	10
+http	command	undo	snapshot	dimension_rows	core/dimension.py:297	_project	6	6
+http	command	undo	snapshot	display_section_edges	scripts/workbench_annotations.py:434	clip	7	7
+http	command	undo	snapshot	display_section_triangles	scripts/workbench_annotations.py:400	clip	7	7
+http	command	undo	snapshot	hatch_crossings	core/section.py:749	_hatch_hits	4	28
+http	command	undo	snapshot	ordered_chain	core/edits.py:921	_curve_walk	6	8
+http	command	undo	snapshot	placement_bounds	scripts/formo_workbench.py:1368	Document.snapshot.<locals>.bounds_at	14	14
+http	command	undo	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	85	290
+http	command	undo	snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	15	19
+http	command	undo	snapshot	regular_curve	core/curve_segments.py:144	_read_curve	6	8
+http	command	undo	snapshot	section_loop_rows	core/hlr.py:612	section_loops	6	7
+http	command	undo	snapshot	section_nesting	core/section.py:672	_fill_groups	6	6
+http	command	undo	snapshot	section_triangle_points	scripts/workbench_annotations.py:396	clip	7	7
+http	command	undo	snapshot	section_triangles	core/section.py:711	_group_triangles	6	6
+http	command	undo	snapshot	sheet_dimension_bounds	scripts/workbench_sheets.py:175	Sheets.summary	2	2
+http	command	undo	snapshot	stable_layer_rows	core/hlr.py:638	closing_tags	1	1
+http	command	undo	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	127	340
+http	command	undo	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	70	277
+http	command	undo	snapshot	texture_axes	core/texture.py:277	_planar_axes	4	14
+http	command	undo	snapshot	texture_triangle	scripts/formo_workbench.py:1093	Document.snapshot.<locals>.apply_texture	2	292
+http	command	undo	snapshot	texture_triangle_dots	scripts/formo_workbench.py:1090	Document.snapshot.<locals>.apply_texture	3	6
+http	command	undo	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	127	349
+http	command	units_set	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	2	2
+http	command	units_set	snapshot	dimension_rows	core/dimension.py:297	_project	1	1
+http	command	units_set	snapshot	inch_parts	core/units.py:138	_inch_label	1	1
+http	command	units_set	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	2	8
+http	command	units_set	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	8
+http	command	units_set	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	2	8
+http	command	units_set	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	8
+http	command	watermark_delete	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	command	watermark_delete	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	1	4
+http	command	watermark_delete	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	1	4
+http	command	watermark_delete	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	command	watermark_delete	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	4
+http	command	watermark_move	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	2	2
+http	command	watermark_move	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	2	8
+http	command	watermark_move	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	8
+http	command	watermark_move	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	2	8
+http	command	watermark_move	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	8
+http	command	watermark_update	http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	3	3
+http	command	watermark_update	snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	4	14
+http	command	watermark_update	snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	4	13
+http	command	watermark_update	snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	3	12
+http	command	watermark_update	snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	4	14
+http	component-preview		http	weld_points	core/lazy_mesh.py:52	weld	2	2
+http	component-preview		snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	2	2
+http	component-preview		snapshot	planned_topology	core/lazy_mesh.py:74	plan	2	2
+http	component-preview		snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	4
+http	component-preview		snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	2
+http	component-preview		snapshot	weld_points	core/lazy_mesh.py:52	weld	2	4
+http	download		save	IgzPlanEncoder.__new__	formats/igz_stream.py:36	SaveStream.__init__	14	14
+http	download		save	first_use_objects	formats/igz.py:603	_pack_geometry	14	14
+http	entity-properties		http	ordered_chain	core/edits.py:921	_curve_walk	3	3
+http	entity-properties		http	regular_curve	core/curve_segments.py:144	_read_curve	3	3
+http	export-glb		glb	gltf_primitive	formats/gltf.py:364	save_glb.<locals>._primitives	5	10
+http	export-glb		glb	texture_axes	core/texture.py:277	_planar_axes	3	26
+http	export-glb		glb	triangulate_faces	core/orient.py:155	triangulate_face_indices	5	8
+http	export-model		export	binary_facets	formats/stl.py:372	save_stl	1	1
+http	export-model		export	qt_matching_hypot	core/_native.py:100	_probe_hypot	1	1
+http	export-model		export	triangulate_faces	core/orient.py:155	triangulate_face_indices	1	1
+http	export-vector		http	HlrOccluders.__new__	core/hlr.py:1109	hlr_drawing	2	2
+http	export-vector		http	HlrOccluders.profile_flags	core/hlr.py:1123	hlr_drawing	2	2
+http	export-vector		http	HlrOccluders.visible_spans	core/hlr.py:1114	hlr_drawing	2	2
+http	export-vector		http	drawing_spans	core/hlr.py:1115	hlr_drawing	2	2
+http	export-vector		http	faces_view	core/vista_caras.py:282	_face_geometry_native	1	1
+http	export-vector		http	merge_collinear	core/hlr.py:924	_merge_collinear	2	2
+http	export-vector		http	qt_matching_hypot	core/_native.py:100	_probe_hypot	1	1
+http	export-vector		http	segment_geometry	core/hlr.py:1118	hlr_drawing	2	2
+http	export-vector		http	triangulate_faces	core/hlr.py:288	collect_geometry	2	2
+http	export-vector		http	visible_parts	core/vista_caras.py:517	_visible_parts_native	1	1
+http	follow-me-preview		http	sweep_project_preview	core/sweep.py:281	_sweep	1	1
+http	import-model		http	JunctionIndex.corners	core/make_faces.py:124	_Sorted._query	1	4
+http	import-model		http	JunctionIndex.from_corners	core/make_faces.py:120	_Sorted.__init__	1	1
+http	import-model		http	arrangement_cycles	core/arrangement.py:153	_arrange	1	2
+http	import-model		http	arrangement_graph_rows	core/arrangement.py:100	_split_graph	1	2
+http	import-model		http	fusion_neighbours	formats/fuse.py:125	_adjacent_faces	2	4
+http	import-model		http	fusion_shapes	formats/fuse.py:43	_shape_rows	2	4
+http	import-model		http	import_changes	core/history.py:5123	SnapshotImport.do	4	12
+http	import-model		http	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	2	4
+http	import-model		http	plane_corner_updates	core/make_faces.py:169	_snap_to_vertices	1	1
+http	import-model		http	smooth_edge_indices	formats/fuse.py:541	_smooth_indices	2	4
+http	import-model		http	survey_runs	formats/dxf_in.py:337	_Bucket.measure_runs	2	4
+http	import-model		http	weld_cells	core/mesh.py:776	Mesh.bulk_weld	2	4
+http	import-model		snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	4	20
+http	import-model		snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	2	2
+http	import-model		snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	4	21
+http	import-model		snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	4	16
+http	import-model		snapshot	texture_axes	core/texture.py:277	_planar_axes	1	6
+http	import-model		snapshot	texture_triangle	scripts/formo_workbench.py:1093	Document.snapshot.<locals>.apply_texture	1	12
+http	import-model		snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	4	21
+http	layer-pattern-import		http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	2	2
+http	layer-pattern-import		snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	2	8
+http	layer-pattern-import		snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	2	8
+http	layer-pattern-import		snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	2	8
+http	layer-pattern-import		snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	8
+http	materials		http	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	647
+http	open		http	PhotoFrame.place	core/photo_match.py:469	_place	1	1
+http	open		http	json_mesh_blocks	formats/igz.py:1592	_parse_native	1	1
+http	open		http	photo_frame	core/photo_match.py:454	_solve	1	1
+http	open		http	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	2	12
+http	open		http	utm_project	georef/datum.py:73	utm_forward	1	1
+http	open		http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	12	12
+http	open		snapshot	PhotoFrame.place	core/photo_match.py:469	_place	1	1
+http	open		snapshot	dimension_rows	core/dimension.py:297	_project	2	2
+http	open		snapshot	inch_parts	core/units.py:138	_inch_label	1	1
+http	open		snapshot	ordered_chain	core/edits.py:921	_curve_walk	2	3
+http	open		snapshot	photo_frame	core/photo_match.py:454	_solve	1	1
+http	open		snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	14	48
+http	open		snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	5	7
+http	open		snapshot	placement_triangles	scripts/formo_workbench.py:271	_plain_placement	2	2
+http	open		snapshot	planned_topology	core/lazy_mesh.py:74	plan	17	50
+http	open		snapshot	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	9	71
+http	open		snapshot	regular_curve	core/curve_segments.py:144	_read_curve	2	3
+http	open		snapshot	sheet_dimension_bounds	scripts/workbench_sheets.py:175	Sheets.summary	1	1
+http	open		snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	23	59
+http	open		snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	11	44
+http	open		snapshot	texture_axes	core/texture.py:277	_planar_axes	3	8
+http	open		snapshot	texture_triangle_dots	scripts/formo_workbench.py:1090	Document.snapshot.<locals>.apply_texture	5	20
+http	open		snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	22	55
+http	open		snapshot	weld_points	core/lazy_mesh.py:52	weld	17	55
+http	open		snapshot	workbench_placement_points	scripts/formo_workbench.py:273	_plain_placement	2	2
+http	photo-import		http	PhotoFrame.place	core/photo_match.py:469	_place	1	2
+http	photo-import		http	photo_frame	core/photo_match.py:454	_solve	1	1
+http	photo-match		http	PhotoFrame.place	core/photo_match.py:469	_place	2	2
+http	photo-match		http	photo_frame	core/photo_match.py:454	_solve	2	2
+http	recovery		http	WeldedPointIndex.edge_rows	core/group.py:949	_transformed_mesh_walk	1	1
+http	recovery		http	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	1	1
+http	render-scene		snapshot	dimension_rows	core/dimension.py:297	_project	1	1
+http	render-scene		snapshot	display_section_edges	scripts/workbench_annotations.py:434	clip	1	1
+http	render-scene		snapshot	display_section_triangles	scripts/workbench_annotations.py:400	clip	1	1
+http	render-scene		snapshot	hatch_crossings	core/section.py:749	_hatch_hits	1	7
+http	render-scene		snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	7	28
+http	render-scene		snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	4	131
+http	render-scene		snapshot	section_loop_rows	core/hlr.py:612	section_loops	1	1
+http	render-scene		snapshot	section_nesting	core/section.py:672	_fill_groups	1	1
+http	render-scene		snapshot	section_triangle_points	scripts/workbench_annotations.py:396	clip	1	1
+http	render-scene		snapshot	section_triangles	core/section.py:711	_group_triangles	1	1
+http	render-scene		snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	9	31
+http	render-scene		snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	7	28
+http	render-scene		snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	9	27
+http	site-convert		http	utm_factors	georef/datum.py:94	utm_inverse	2	2
+http	site-convert		http	utm_project	georef/datum.py:73	utm_forward	2	2
+http	site-preview		http	utm_project	georef/datum.py:73	utm_forward	1	1
+http	solid-check		http	shell_closed	core/bim.py:198	_measure_shell	6	6
+http	solid-check		http	shell_totals	core/bim.py:206	_measure_shell	6	6
+http	solid-inspector		http	face_incidence	core/orient.py:357	_face_incidence	2	2
+http	solid-inspector		http	shell_closed	plugins/solid_inspector.py:211	_check_skin	2	2
+http	solid-inspector		http	skin_moments	plugins/solid_inspector.py:196	_check_skin	2	2
+http	solid-inspector		http	triangulate_faces	core/orient.py:155	triangulate_face_indices	2	2
+http	solid-inspector		http	winding_conflicts	core/orient.py:908	_incoherent_edges	2	2
+http	solid-text-preview		http	glyph_wall_seams	core/text3d.py:197	_solid_from_rings	1	2
+http	solid-text-preview		http	ordered_region_plan	core/mesh.py:1039	Mesh.add_ordered_faces	1	2
+http	terrain-import		contours	clip_section_heights	scripts/workbench_terrain.py:210	_contour_levels	3	3
+http	terrain-import		contours	export_triangle_positions	formats/meshexport.py:81	export_triangle_batches	3	3
+http	terrain-import		contours	first_use_objects	formats/meshexport.py:78	export_triangle_batches	3	3
+http	terrain-import		http	survey_delaunay	core/terrain_build.py:95	delaunay	3	3
+http	terrain-import		http	utm_factors	georef/datum.py:94	utm_inverse	1	1
+http	terrain-import		http	utm_project	georef/datum.py:73	utm_forward	1	1
+http	terrain-import		http	weld_cells	core/mesh.py:776	Mesh.bulk_weld	3	3
+http	terrain-import		http	welded_boundaries	core/mesh.py:929	Mesh.add_faces_welded	3	3
+http	terrain-import		http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	1	1
+http	terrain-import		snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	3	7
+http	terrain-import		snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	3	7
+http	terrain-import		snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	1	4
+http	terrain-import		snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	3	7
+http	terrain-profile		http	profile_cells	georef/photomesh.py:220	PhotoMesh._profile_heights	1	1
+http	terrain-profile		http	profile_stations	georef/profile.py:139	_profile_samples	1	1
+http	terrain-profile-csv		http	profile_cells	georef/photomesh.py:220	PhotoMesh._profile_heights	1	1
+http	terrain-profile-csv		http	profile_stations	georef/profile.py:139	_profile_samples	1	1
+http	texture-position		http	texture_axes	core/texture.py:277	_planar_axes	4	4
+http	unit-preview		http	inch_parts	core/units.py:138	_inch_label	1	1
+http	watermark-import		http	workbench_geometry_json	scripts/formo_workbench.py:2962	_snapshot_json	2	2
+http	watermark-import		snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	4	12
+http	watermark-import		snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	4	10
+http	watermark-import		snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	2	8
+http	watermark-import		snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	4	12
+save			save	IgzPlanEncoder.__new__	formats/igz_stream.py:36	SaveStream.__init__	6	6
+save			save	first_use_indices	formats/igz.py:685	_plan_vertex_indices	3	6
+save			save	first_use_indices	formats/igz.py:718	_pack_plan	3	6
+save			save	first_use_objects	formats/igz.py:603	_pack_geometry	3	6
+snapshot			contours	clip_section_heights	scripts/workbench_terrain.py:210	_contour_levels	5	5
+snapshot			contours	export_quad_positions	formats/meshexport.py:83	export_triangle_batches	5	5
+snapshot			contours	first_use_objects	formats/meshexport.py:78	export_triangle_batches	5	5
+snapshot			snapshot	PhotoFrame.place	core/photo_match.py:469	_place	7	8
+snapshot			snapshot	clip_hatch_marks	core/hatches.py:1173	hatch_lines	4	12
+snapshot			snapshot	dimension_rows	core/dimension.py:297	_project	9	9
+snapshot			snapshot	display_section_edges	scripts/workbench_annotations.py:434	clip	1	1
+snapshot			snapshot	display_section_triangles	scripts/workbench_annotations.py:400	clip	1	1
+snapshot			snapshot	earcut_rows	core/triangulate.py:103	earcut	7	7
+snapshot			snapshot	folder_links	core/scene_folders.py:55	parent_map	9	9
+snapshot			snapshot	ordered_chain	core/edits.py:921	_curve_walk	39	57
+snapshot			snapshot	photo_frame	core/photo_match.py:454	_solve	7	8
+snapshot			snapshot	placement_bounds	scripts/formo_workbench.py:1368	Document.snapshot.<locals>.bounds_at	4	4
+snapshot			snapshot	placement_bounds	scripts/formo_workbench.py:1431	Document.snapshot	156	341
+snapshot			snapshot	placement_bounds	scripts/formo_workbench.py:1433	Document.snapshot	39	69
+snapshot			snapshot	placement_triangles	scripts/formo_workbench.py:271	_plain_placement	35	46
+snapshot			snapshot	planned_topology	core/lazy_mesh.py:74	plan	53	135
+snapshot			snapshot	probe_neighbour	core/mesh.py:457	Mesh._probe_neighbours	1	22
+snapshot			snapshot	regular_curve	core/curve_segments.py:144	_read_curve	38	55
+snapshot			snapshot	section_loop_rows	core/hlr.py:612	section_loops	1	1
+snapshot			snapshot	section_triangle_points	scripts/workbench_annotations.py:396	clip	1	1
+snapshot			snapshot	surface_paint	scripts/formo_workbench.py:166	face_paint	301	466
+snapshot			snapshot	swatch_bytes	scripts/workbench_materials.py:37	_rgba	55	220
+snapshot			snapshot	texture_axes	core/texture.py:277	_planar_axes	17	34
+snapshot			snapshot	texture_cutout	core/texture.py:104	_decoded_has_cutout	2	2
+snapshot			snapshot	texture_triangle	scripts/formo_workbench.py:1093	Document.snapshot.<locals>.apply_texture	2	16
+snapshot			snapshot	texture_triangle_dots	scripts/formo_workbench.py:1090	Document.snapshot.<locals>.apply_texture	16	136
+snapshot			snapshot	triangulate_faces	core/orient.py:155	triangulate_face_indices	279	457
+snapshot			snapshot	weld_points	core/lazy_mesh.py:52	weld	53	138
+snapshot			snapshot	workbench_placement_points	scripts/formo_workbench.py:273	_plain_placement	70	84

@@ -760,6 +760,10 @@ impl Workbench {
         self.cancel_transform();
         self.pending_gesture = None;
         self.error = Some(error);
+        self.resync_model(ctx);
+    }
+
+    fn resync_model(&mut self, ctx: &Context) {
         if let Some(session) = &self.session {
             self.busy = true;
             self.modeling.snapshot(
@@ -831,7 +835,7 @@ impl Workbench {
                                 continue;
                             }
                             #[cfg(not(target_arch = "wasm32"))]
-                            self.before_project_snapshot(&snapshot);
+                            self.before_project_snapshot(&snapshot, &update);
                             #[cfg(target_arch = "wasm32")]
                             self.heading_fonts.request(ctx, &snapshot);
                             self.apply_snapshot(snapshot, update, render);
@@ -1083,6 +1087,8 @@ impl Workbench {
             matches!(update, Update::Edited { line: true, .. }) && snapshot.selected.is_some();
         let changed_context = self.edit_path != snapshot.edit_path
             || matches!(update, Update::Context { .. } | Update::OutlinerPicked);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.plugin_snapshot(snapshot.edit_ids, replaced);
         self.edit_path = snapshot.edit_path;
         let exists = |id: &String| {
             self.objects
@@ -1259,6 +1265,8 @@ impl Workbench {
     }
 
     fn set_tool(&mut self, tool: Tool) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.end_plugin_tool();
         #[cfg(not(target_arch = "wasm32"))]
         self.stop_tracing();
         self.north.cancel();
@@ -2273,6 +2281,10 @@ impl Workbench {
             .memory(|memory| memory.focused())
             .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some());
         #[cfg(not(target_arch = "wasm32"))]
+        if self.plugin_keyboard(ctx, editing_text) {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         self.walkthrough_keyboard(
             ctx,
             !editing_text && !self.document_modal() && !self.delivery.modal()
@@ -2746,12 +2758,20 @@ impl eframe::App for Workbench {
         self.delivery_received(ctx);
         self.poll_presentation(ctx);
         if self.presentation_ui(ctx, render) {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.poll_plugin_observers(ctx);
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.plugin_tool_active() {
+                self.set_tool(Tool::Select);
+            }
             tool_cursor::set(ctx, None);
             #[cfg(windows)]
             self.discard_ndof_motion();
             return;
         }
         self.keyboard(ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_plugin_tool(ctx);
         self.header(ctx);
         let mut cursor = None;
         if !self.sheet_workspace(ctx) {
@@ -2809,6 +2829,7 @@ impl eframe::App for Workbench {
             self.local_mcp_dialog(ctx);
             self.python_console_dialog(ctx);
             self.poll_assistant(ctx);
+            self.poll_plugin_observers(ctx);
         }
         self.about_dialog(ctx);
         self.poll_bevel(ctx);

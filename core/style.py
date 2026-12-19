@@ -323,6 +323,8 @@ def ground_enabled(style) -> bool:
 def _clamped(raw, default: float, bounds: tuple) -> float:
     """A number from a dict, kept in ``bounds``; anything malformed (a
     hand-edited document) falls back to ``default``."""
+    if raw is None:
+        return default
     try:
         v = float(raw)
     except (TypeError, ValueError):

@@ -43,19 +43,9 @@ fn intervals(rings: &Rings, [ox, oy, dx, dy]: ProjectedLine) -> Vec<f64> {
 fn clip(a: &Rings, b: &Rings, pa: ProjectedLine, pb: ProjectedLine) -> Vec<Interval> {
     let xs = intervals(a, pa);
     let ys = intervals(b, pb);
-    let (mut i, mut j) = (0, 0);
-    let mut out = Vec::new();
-    while i + 1 < xs.len() && j + 1 < ys.len() {
-        // Keep the first value at ties, including the sign of zero, like
-        // Python's max/min on the two endpoint parameters.
-        let lo = if ys[j] > xs[i] { ys[j] } else { xs[i] };
-        let hi = if ys[j + 1] < xs[i + 1] { ys[j + 1] } else { xs[i + 1] };
-        if hi > lo {
-            out.push((lo, hi));
-        }
-        if xs[i + 1] < ys[j + 1] { i += 2; } else { j += 2; }
-    }
-    out
+    crate::intervals::common(xs.as_chunks::<2>().0, ys.as_chunks::<2>().0, |x| x)
+        .filter_map(|[lo, hi]| (hi > lo).then_some((lo, hi)))
+        .collect()
 }
 
 fn cross(a: &Face, b: &Face, h: Hypot, min_len: f64, out: &mut Vec<Segment>) {

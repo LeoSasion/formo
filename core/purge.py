@@ -200,6 +200,9 @@ def used_materials(scene) -> set[str]:
             name = f.attrs.get("mat")
             if name:
                 used.add(name)
+            back = f.attrs.get("back")
+            if isinstance(back, dict) and back.get("mat"):
+                used.add(back["mat"])
         for edge in mesh.edges:
             if edge.material and edge.material.get("mat"):
                 used.add(edge.material["mat"])

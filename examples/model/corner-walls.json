@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op": "box", "as": "start", "name": "墙 A", "size": [4000, 200, 3000]},
+    {"op": "make_component", "target": {"ref": "start"}},
+    {"op": "instance", "as": "turn", "name": "墙 B", "target": {"ref": "start"}, "origin": [4000, 200, 0]},
+    {"op": "rotate_z", "target": {"ref": "turn"}, "degrees": 90},
+    {"op": "instance", "as": "parallel", "name": "墙 C", "target": {"ref": "turn"}, "origin": [6500, 200, 0]},
+    {"op": "measure", "target": {"ref": "turn"}},
+    {"op": "select_faces", "target": {"ref": "turn"}, "by": "max_x"},
+    {"op": "clearance", "a": {"ref": "turn"}, "b": {"ref": "parallel"}},
+    {"op": "section", "target": {"ref": "turn"}, "z": 1500},
+    {"op": "list"}
+  ]
+}

@@ -1,0 +1,20 @@
+输入	每版样本	起点批次	L218b 最快毫秒	首轮批次	D220a 最快毫秒	次轮批次	D220b 最快毫秒	首轮差值%	次轮差值%	起点至次轮差值%
+pick-96	36	targetTriples	14.4965	targetTriples	5.5322	targetTriples	4.5095	61.84	18.49	68.89
+pickwarm-96	36	targetTriples	13.9578	targetTriples	4.7062	targetTriples	3.8229	66.28	18.77	72.61
+picklayer-56	36	targetTriples	6.7172	targetTriples	2.2713	targetTriples	2.0303	66.19	10.61	69.77
+pickonly-96	36	targetTriples	4.4891	targetTriples	1.8245	targetTriples	1.544	59.36	15.37	65.61
+pickowner-56	36	targetTriples	6.991	targetTriples	2.7189	targetTriples	2.4311	61.11	10.59	65.23
+pickdeny-56	36	targetTriples	4.7917	targetTriples	6.5353	targetTriples	6.3094	-36.39	3.46	-31.67
+picksparse-96	36	targetTriples	0.6262	targetTriples	0.6538	targetTriples	0.7036	-4.41	-7.62	-12.36
+picktiny-56	36	targetTriples	0.1719	targetTriples	0.174	targetTriples	0.1726	-1.22	0.8	-0.41
+deleteblock-96	12	targetTriples	68.1335	targetTriples	60.2308	targetTriples	57.5891	11.6	4.39	15.48
+deletestripe-96	12	targetTriples	33.2935	targetTriples	35.9694	targetTriples	30.1656	-8.04	16.14	9.39
+deletemix-96	12	targetTriples	43.4556	targetTriples	38.2031	targetTriples	39.5845	12.09	-3.62	8.91
+deletefree-64	12	targetTriples	23.7396	targetTriples	21.6223	targetTriples	21.1556	8.92	2.16	10.88
+deletefringe-96	12	targetTriples	26.3768	targetTriples	26.549	targetTriples	25.3738	-0.65	4.43	3.8
+boundall-64	24	targetTriples	9.6545	targetTriples	7.1013	targetTriples	6.7291	26.45	5.24	30.3
+deleteblock-12	24	targetTriples	7.5793	targetTriples	8.3324	targetTriples	7.0426	-9.94	15.48	7.08
+bulk-96	12	targetTriples	334.4003	targetTriples	331.2085	targetTriples	324.8624	0.95	1.92	2.85
+bulklayer-36	12	targetTriples	77.29050000000001	targetTriples	75.68730000000001	targetTriples	74.1143	2.07	2.08	4.11
+bulkowner-36	12	targetTriples	77.7359	targetTriples	74.1512	targetTriples	74.54100000000001	4.61	-0.53	4.11
+bulkstripe-56	12	targetTriples	138.205	targetTriples	136.76190000000003	targetTriples	136.2192	1.04	0.4	1.44

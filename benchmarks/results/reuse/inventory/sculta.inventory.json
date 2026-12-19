@@ -1,0 +1,146 @@
+{
+  "project": "wrong-nebula/sculta",
+  "commit": "bdf85539a2b458ba50e2acd92ec8a15d3bbc048b",
+  "date": "2026-12-15T00:12:09+09:00",
+  "lock_sha256": "43f2affb1a50227bdcfc322a3ebcc9cfaf004c8aafb627ef39d0a226b000c20d",
+  "notice_sha256": {
+    "LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+  },
+  "packages": [
+    {
+      "name": "sculta-cad",
+      "dir": "crates/sculta-cad",
+      "version": "0.1.0",
+      "license": "GPL-3.0-or-later",
+      "external_direct": [
+        "serde ^1.0",
+        "serde_json ^1.0",
+        "smallvec ^1.13",
+        "thiserror ^2.0"
+      ],
+      "internal_direct": [
+        "sculta-core",
+        "sculta-lang"
+      ],
+      "rs": 10,
+      "lines": 6001,
+      "test_attributes": 11
+    },
+    {
+      "name": "sculta-cli",
+      "dir": "crates/sculta-cli",
+      "version": "0.4.8-dev",
+      "license": "GPL-3.0-or-later",
+      "external_direct": [
+        "serde_json ^1.0"
+      ],
+      "internal_direct": [
+        "sculta-core",
+        "sculta-lang"
+      ],
+      "rs": 12,
+      "lines": 1942,
+      "test_attributes": 26
+    },
+    {
+      "name": "sculta-core",
+      "dir": "crates/sculta-core",
+      "version": "0.4.8-dev",
+      "license": "GPL-3.0-or-later",
+      "external_direct": [
+        "serde ^1.0",
+        "serde_json ^1.0",
+        "smallvec ^1.16",
+        "thiserror ^2.0"
+      ],
+      "internal_direct": [],
+      "rs": 60,
+      "lines": 54653,
+      "test_attributes": 288
+    },
+    {
+      "name": "sculta-lang",
+      "dir": "crates/sculta-lang",
+      "version": "0.4.8-dev",
+      "license": "GPL-3.0-or-later",
+      "external_direct": [],
+      "internal_direct": [
+        "sculta-core"
+      ],
+      "rs": 33,
+      "lines": 13150,
+      "test_attributes": 219
+    },
+    {
+      "name": "sculta-mcp",
+      "dir": "crates/sculta-mcp",
+      "version": "0.4.8-dev",
+      "license": "GPL-3.0-or-later",
+      "external_direct": [
+        "serde_json ^1.0"
+      ],
+      "internal_direct": [
+        "sculta-core",
+        "sculta-lang"
+      ],
+      "rs": 2,
+      "lines": 2159,
+      "test_attributes": 23
+    },
+    {
+      "name": "sculta-print",
+      "dir": "crates/sculta-print",
+      "version": "0.4.2",
+      "license": "GPL-3.0-or-later",
+      "external_direct": [
+        "serde ^1.0",
+        "serde_json ^1.0",
+        "thiserror ^2.0"
+      ],
+      "internal_direct": [
+        "sculta-core",
+        "sculta-lang"
+      ],
+      "rs": 12,
+      "lines": 16055,
+      "test_attributes": 93
+    },
+    {
+      "name": "sculta-server",
+      "dir": "crates/sculta-server",
+      "version": "0.4.8-dev",
+      "license": "GPL-3.0-or-later",
+      "external_direct": [
+        "serde_json ^1"
+      ],
+      "internal_direct": [
+        "sculta-core",
+        "sculta-lang"
+      ],
+      "rs": 1,
+      "lines": 857,
+      "test_attributes": 6
+    },
+    {
+      "name": "sculta-wasm",
+      "dir": "crates/sculta-wasm",
+      "version": "0.4.8-dev",
+      "license": "GPL-3.0-or-later",
+      "external_direct": [
+        "serde_json ^1"
+      ],
+      "internal_direct": [
+        "sculta-core",
+        "sculta-lang"
+      ],
+      "rs": 1,
+      "lines": 921,
+      "test_attributes": 2
+    }
+  ],
+  "outside_workspace": {
+    "rs": 0,
+    "lines": 0,
+    "test_attributes": 0
+  }
+}

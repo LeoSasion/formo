@@ -1,0 +1,22 @@
+验证单元	核验功能	生产状态	对应现有内核入口或模块	核验记录	严格匹配	原函数覆盖行数	新增留出	扰动	模糊	影子调用	影子差异	桥版本标识	录制 SHA256	自动微测版本
+storedxyz	历史坐标对照	已接入	PositionSnapshot	recovery.md	1206	7	48	50	4781	1003	0	4f682641d6bc5c18	be0949c91bc238b2850a0cd3e791aaba13b1a942bd52f39c84e4880dfc91cd89	同版
+trimrows	孤边重叠裁剪	已接入	orphan_trims	recovery.md	2066	113	45	50	4302	1862	0	82cddf8b6245bf37	172c73f844ec0cf2b30da4bbf42872bf135fd57097168730ad0809b6617ba5a3	同版
+planready	可绘范围与标记	已接入	drawing_extent / drawing_marked	snapshots.md	1671	13	49	100	7504	1266	0	4cf8db0ef83fdf2c	4b8ef80389bca2e39b502e778fe9649f9a0445efc6bbfa0405a9b46063e570c5	同版
+shiftrows	平移几何	已接入	TranslatedDrawing / PlacementSnapshot	snapshots.md	2217	21	45	50	6255	2015	0	9c205078936b83d5	1cdd07bca229442e4ed7566a2b95120bad537a57583262e3230925d1c2bf4c9c	同版
+clipruns	剖面连续区段	已接入	workbench_section_strokes / workbench_section_surfaces	sections.md	2305	16	44	50	8341	2103	0	7d9f760dadcdac99	e901d8c3b5be6d44292465e811bb45c8a63bbc021a59eec17753abde5a44ccb5	同版
+planrows	矢量摆放的输入次序	已接入	HlrPlanBatch	vectors.md	1274	26	50	50	7595	1064	0	fcc8c9518d234799	d486f3cc43b5270d1018147a18c8172e79857c40aa5d3af0ba168a0b02fd477d	同版
+inkgroups	按层收集矢量行	已接入	dxf_layer_rows	vector-cuts.md	983	12	43	50	6943	779	0	151dcea59ecf0002	7df3297e7aee1acd3dabbffde365ec213d1113bae418ccf3d72d46703b3abb7e	同版
+solidrows	剖切填充条带	已接入	fill_quads	vector-cuts.md	1131	16	45	50	6847	929	0	7e9e5f383b35c18f	00a4f71191235bff331ebb4aab0cf4969e58ae9f5394de51be5cc908b95cd7ed	同版
+flatrows	共面编辑法线	已接入	flat_face_normals	flat.md	2135	24	45	50	6095	1931	0	f28664678364b903	4107577b08e162ac459b8b953af9fe0bcacccb06c933f644c28e38945baaf501	同版
+editgroups	批量改名的权限	已接入	rename_permissions	rename.md	1305	16	50	50	1600	1097	0	a59cc17207bd2ea6	16f345f75a1afc88e0c5b899ab8718b419d001e709b6cf87289f7b598a6f8d3b	早期版本，另有独立复测
+dxfrows	DXF 图元与格式	已接入	dxf_entities / dxf_format	dxf-output.md	439	18	46	50	3135	221	0	9233997d79daff58	dc29533aad91ed0674a23da50a2c0e0aba791a441d7e1b88e7e02b66752efe29	同版
+toursteps	相机帧时间及视图序号	已接入	camera_frames	camera.md	2872	20	49	50	4936	14360	0	6b20ae852a9ce2b6	3f7c7dd0b72c603b8e51e87d54aef8ef95003f5c3a1bb89e06beae5ccd3342e9	同版
+orbitmix	相机过渡与角度	已接入	camera_values / camera_ease / camera_turn	camera.md	4519	24	81	150	4967	4067	0	6b5a1ade6e95d693	ca3e63cf0a553588bb27396a7e1ce089f7971a75827fa61eaf796d2d6f855470	同版
+exportuv	平面与仿射贴图投影	已接入	texture_export_uvs	uv.md	688	26	92	100	5425	264	0	de190396afc31c54	2133b3eafdeb1d0c18c1468f1b874ff9fed97ec19e4d35da339813d79ab9b501	同版
+objindex	OBJ 纹理索引	已接入	obj.rs	uv.md	614	15	32	50	1826	413	0	7f33b5c4d5b95807	d1c88cd7b9693ea1a2bc92c902ac05d5396bbe909b3614ae868f2a4bcd4b5586	同版
+roompairs	房间重叠候选	已接入	MeetingBoxes	ifc-checks.md	1207	10	28	50	2224	1006	0	9c547945a9527e2b	3ffe1142fabf6c02fd9dbcfd26ee704b1a6dca8712c7b60ecf1ffeb4508d3f67	同版
+ifckey	IFC 重复签名	已接入	delivery_signature / delivery_live_corners	ifc-checks.md	670	20	43	50	4530	466	0	068a30cb57731c6e	1cd89527cfe553fb8084d8bae323d7bf23c1916d714ffcff9bdf3bc625d7ee8a	同版
+meshflags	编辑回复可见性	已接入	mesh_display_flags	edit-replies.md	1368	20	50	50	4320	1145	0	e3392ef5fe398dcc	4d34bf7d9414bdfbaef6ff293e7806fd83123eef96260b52c283d3dbf27c749a	早期版本，另有独立复测
+reviewtree	审核文档可直接编码条件	已接入	igz_review_ready	review.md	171	28	0	0	0	159	0	b6eb4caa4aa5ea18	d9ae3ca427397c7350c24ea8c29a4cf2782add3212ae614188104f01e5cf469f	同版
+igztags	保存时的 IFC 属性索引	已接入	igz_tag_indices	storage.md	435	17	50	50	3588	228	0	8268370616d2c199	ad62d0682c82c77ec51e5809127531340498d952d3ffd4d65daa75876dc21a13	同版
+edgepack	IGZ 边信息	仅验证，未合入	仅实验版 igz_edge_columns	storage.md	412	33	50	50	2707	205	0	388abd3560844c8c	d27179236716cf7c918079f6328cf42c0b9653f5d56079a35d2ef1b8e4d551f4	同版

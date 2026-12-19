@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "action": "query",
+  "unit": "mm",
+  "steps": [
+    {
+      "op": "check_clearances",
+      "targets": { "filter": { "layer": "Layer 0" }, "expected": 3 },
+      "max_gap": 100,
+      "limit": 20
+    }
+  ]
+}

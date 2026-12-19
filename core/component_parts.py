@@ -175,6 +175,65 @@ def share_parts(groups, group, proto) -> list:
     return undo
 
 
+def transfer_dimensions(scene, parts, shared):
+    """Rebind sibling copies only through a proven, surviving source part.
+
+    share_parts creates new placement objects even for a simple move. A
+    mesh can occur several times, so its identity alone is insufficient.
+    Keep the pre-edit endpoint state for the history command's undo.
+    """
+    if not shared or not scene.dimensions:
+        return []
+    import logging
+    from core.dimension import VertexAnchor
+
+    old_children = dict(shared)
+    saved = []
+
+    def only(items, mesh):
+        candidates = [child for child in (items or ()) if child.mesh is mesh]
+        return candidates[0] if len(candidates) == 1 else None
+
+    def successor(anchor, level):
+        chain = list(anchor.chain)
+        parent, old = chain[level:level + 2]
+        source = only(parts.kids, old.mesh)
+        if (source is None or only(parts.group.children, old.mesh) is not source
+                or only(old_children[parent], old.mesh) is not old):
+            return None
+        for i in range(level + 1, len(chain)):
+            child = chain[i]
+            if i > level + 1 and only(anchor.chain[i - 1].children, child.mesh) is not child:
+                return None
+            new = only(chain[i - 1].children, child.mesh)
+            if new is None or (i == level + 1 and new.uid != child.uid):
+                return None
+            chain[i] = new
+        result = VertexAnchor(anchor.vertex, anchor.mesh, chain)
+        return result if result.alive(scene) else None
+
+    for dim in scene.dimensions:
+        for which in ("a", "b"):
+            anchor = getattr(dim, "anchor_" + which)
+            if anchor is None:
+                continue
+            for i, parent in enumerate(anchor.chain[:-1]):
+                if parent not in old_children:
+                    continue
+                saved.append((dim, which, dim.endpoint_state(which)))
+                new = successor(anchor, i)
+                if new is None:
+                    logging.getLogger(__name__).warning("Ambiguous component dimension endpoint %s kept static", which)
+                    point = anchor.position()
+                    if point is None:
+                        point = getattr(dim, "_" + which)
+                    dim.restore_endpoint(which, (None, [], point))
+                else:
+                    dim.restore_endpoint(which, (new, [new], new.position()))
+                break
+    return saved
+
+
 def close_definition(scene, share) -> bool:
     """Leave without the undo history (the scene alone: tests, the AI
     bridge): the mesh goes back into the definition, the parts into its
@@ -190,5 +249,6 @@ def close_definition(scene, share) -> bool:
         scene.restore_sharing(group, proto, xform)
     parts.settle()
     if moved:
-        share_parts(scene.groups, group, proto)
+        shared = share_parts(scene.groups, group, proto)
+        transfer_dimensions(scene, parts, shared)
     return edited or moved

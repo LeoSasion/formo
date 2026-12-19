@@ -7,14 +7,15 @@ import pytest
 from PySide6.QtCore import QBuffer
 from PySide6.QtGui import QImage, qRgba
 
+from core import texture
 from formats import skp_openskp as skp
 
 
 @pytest.fixture(autouse=True)
 def _empty_cache():
-    skp._colorize_cache.clear()
+    texture._colorize_cache.clear()
     yield
-    skp._colorize_cache.clear()
+    texture._colorize_cache.clear()
 
 
 def _image(red=150):
@@ -29,14 +30,14 @@ def _image(red=150):
 
 
 def test_key_includes_image_color_and_mode(monkeypatch):
-    original = skp._colorize_image
+    original = texture.colorize_image
     calls = []
 
     def counted(*args):
         calls.append(args)
         return original(*args)
 
-    monkeypatch.setattr(skp, "_colorize_image", counted)
+    monkeypatch.setattr(texture, "colorize_image", counted)
     cases = [(_image(), (20, 180, 30), 0), (_image(), (20, 180, 30), 1),
              (_image(), (120, 20, 30), 0), (_image(170), (20, 180, 30), 0)]
     for data, color, mode in cases:
@@ -54,7 +55,7 @@ def test_materials_reuse_pixels_without_changing_filenames(tmp_path, monkeypatch
                                      colorized=True, colorize_type=1, name=f"m{mid}")
                  for mid in (1, 2)}
     monkeypatch.setattr(skp, "_texture_dir", lambda _: tmp_path)
-    original = skp._colorize_image
+    original = texture.colorize_image
     expected = original(data, (20, 180, 30), 1)
     calls = []
 
@@ -62,7 +63,7 @@ def test_materials_reuse_pixels_without_changing_filenames(tmp_path, monkeypatch
         calls.append(1)
         return original(*args)
 
-    monkeypatch.setattr(skp, "_colorize_image", counted)
+    monkeypatch.setattr(texture, "colorize_image", counted)
     for _ in range(2):
         attrs, _ = skp._material_attrs(SimpleNamespace(materials_by_id=materials), "a.skp")
         assert attrs[1]["texture"]["path"].endswith("1_texture.png")
@@ -79,12 +80,58 @@ def test_failures_are_retried_and_results_have_a_byte_budget(monkeypatch):
         calls.append(data)
         return data if data == b"bad" else b"result:" + data
 
-    monkeypatch.setattr(skp, "_colorize_image", colorize)
-    monkeypatch.setattr(skp, "_COLORIZE_CACHE_LIMIT", 16)
+    monkeypatch.setattr(texture, "colorize_image", colorize)
+    monkeypatch.setattr(texture, "_COLORIZE_CACHE_LIMIT", 16)
     for _ in range(2):
         assert skp._cached_colorize(b"bad", (1, 2, 3), 0) == b"bad"
     assert calls == [b"bad", b"bad"]
     for data in (b"a", b"b", b"a", b"c", b"b", b"too large to retain"):
         assert skp._cached_colorize(data, (1, 2, 3), 0) == b"result:" + data
-        assert sum(map(len, skp._colorize_cache.values())) <= 16
+        assert sum(map(len, texture._colorize_cache.values())) <= 16
     assert calls[2:] == [b"a", b"b", b"c", b"b", b"too large to retain"]
+
+
+def test_tint_reuses_encoded_pixels_across_editor_and_import(tmp_path, monkeypatch):
+    monkeypatch.setenv("INGETRAZO_TEXTURE_CACHE", str(tmp_path / "target"))
+    path = tmp_path / "stone.png"
+    data = _image()
+    path.write_bytes(data)
+    original = texture.colorize_image
+    calls = []
+
+    def counted(*args):
+        calls.append(1)
+        return original(*args)
+
+    monkeypatch.setattr(texture, "colorize_image", counted)
+    expected = skp._cached_colorize(data, (255, 0, 0), 1)
+    base = {"path": str(path), "sw": 2., "sh": .75}
+    first = texture.tinted_texture(base, (1., 0., 0.), 1)
+    target = tmp_path / "target" / "tinted"
+    output, = target.iterdir()
+    assert output.read_bytes() == expected
+    output.unlink()
+    second = texture.tinted_texture(dict(base, sw=4.), (1., 0., 0.), 1)
+    assert output.read_bytes() == expected
+    assert first["path"] == second["path"]
+    assert first["sw"] == 2. and second["sw"] == 4.
+    assert first["tint"] is not second["tint"]
+    assert calls == [1]
+    path.write_bytes(_image(15))
+    texture.tinted_texture(base, (1., 0., 0.), 1)
+    assert calls == [1, 1]
+
+
+def test_identical_looking_target_levels_keep_array_precision(monkeypatch):
+    import numpy as np
+    data = _image()
+    calls = []
+
+    def convert(*args):
+        calls.append(1)
+        return b"pixels"
+
+    monkeypatch.setattr(texture, "colorize_image", convert)
+    skp._cached_colorize(data, (43, 15, 255), 1)
+    skp._cached_colorize(data, np.array([43, 15, 255], dtype=np.float32), 1)
+    assert calls == [1, 1]

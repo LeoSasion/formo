@@ -5,6 +5,7 @@ use numpy::PyReadonlyArray2;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use rayon::prelude::*;
+use std::cmp::Ordering;
 
 type Point = [f64; 3];
 type Bounds = (Point, Point);
@@ -13,7 +14,7 @@ type Bounds = (Point, Point);
 #[pyclass(frozen)]
 pub struct JunctionIndex {
     points: Vec<Point>,
-    axes: [Vec<(f64, usize)>; 3],
+    axes: [Axis; 3],
     tolerance: f64,
     sum_order: usize,
 }
@@ -30,14 +31,31 @@ impl JunctionIndex {
             return Err(PyValueError::new_err("expected a finite nonnegative tolerance"));
         }
         let points = super::rows3(&points);
-        let axes = std::array::from_fn(|k| {
-            let mut axis: Vec<_> = points.iter().enumerate()
-                .filter(|(_, p)| p.iter().all(|x| x.is_finite()))
-                .map(|(i, p)| (p[k], i)).collect();
-            axis.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-            axis
-        });
+        // Stitching orders the resulting IDs itself. Keep its existing
+        // in-place sort, without paying for stable ties on all three axes.
+        let axes = build_axes(&points, false);
         Ok(Self { points, axes, tolerance, sum_order })
+    }
+
+    /// Make Faces has points but no shared vertex IDs until the split.
+    /// Construct this way to keep input order among equal coordinates.
+    #[staticmethod]
+    fn from_corners(py: Python<'_>, points: Vec<Point>, tolerance: f64) -> PyResult<Self> {
+        if !tolerance.is_finite() || tolerance < 0.0 {
+            return Err(PyValueError::new_err("expected a finite nonnegative tolerance"));
+        }
+        if points.iter().flatten().any(|x| !x.is_finite()) {
+            return Err(PyValueError::new_err("Non-finite corner"));
+        }
+        let axes = py.detach(|| build_axes(&points, true));
+        Ok(Self { points, axes, tolerance, sum_order: 0 })
+    }
+
+    /// Rows examined and accepted IDs, in the order used for the first split.
+    #[pyo3(signature = (a, b, *, omit_endpoints=false))]
+    fn corners(&self, a: Point, b: Point, omit_endpoints: bool) -> PyResult<(usize, Vec<usize>)> {
+        corner_rows(&self.points, &self.axes, a, b, self.tolerance, omit_endpoints)
+            .map_err(PyValueError::new_err)
     }
 
     /// Ordered (edge row, vertices) chains. No rejected pairs cross into Python.
@@ -82,25 +100,10 @@ impl JunctionIndex {
         }
         let lo: Point = std::array::from_fn(|k| min[k] - self.tolerance);
         let hi: Point = std::array::from_fn(|k| max[k] + self.tolerance);
-        let slice = |k: usize| {
-            let axis = &self.axes[k];
-            let start = axis.partition_point(|&(x, _)| x < lo[k]);
-            let end = axis.partition_point(|&(x, _)| x <= hi[k]);
-            &axis[start..end]
-        };
         // Visit only the shortest of the three axis intervals. The other
         // coordinates must still pass their exact inclusive box bounds.
-        let mut near = slice(0);
         let endpoint_count = 1 + usize::from(i != j);
-        for k in 1..3 {
-            if near.len() <= endpoint_count {
-                return None;
-            }
-            let other = slice(k);
-            if other.len() < near.len() {
-                near = other;
-            }
-        }
+        let near = narrowest(&self.axes, lo, hi, endpoint_count);
         Some(near.iter().filter_map(move |&(_, k)| {
             let p = self.points[k];
             (k != i && k != j && (0..3).all(|d| p[d] >= lo[d] && p[d] <= hi[d])).then_some(k)
@@ -140,5 +143,92 @@ impl JunctionIndex {
         }
         hits.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         hits.into_iter().map(|(_, row)| row).collect()
+    }
+}
+
+type Axis = Vec<(f64, usize)>;
+
+fn build_axes(points: &[Point], stable: bool) -> [Axis; 3] {
+    std::array::from_fn(|k| {
+        let mut axis: Axis = points.iter().enumerate()
+            .filter(|(_, p)| p.iter().all(|x| x.is_finite()))
+            .map(|(i, p)| (p[k], i)).collect();
+        if stable {
+            // Python sorted treats positive and negative zero as ties.
+            axis.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal));
+        } else {
+            axis.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        }
+        axis
+    })
+}
+
+fn narrowest(axes: &[Axis; 3], lo: Point, hi: Point, skip: usize) -> &[(f64, usize)] {
+    let slice = |k: usize| {
+        let axis = &axes[k];
+        let start = axis.partition_point(|&(x, _)| x < lo[k]);
+        let end = axis.partition_point(|&(x, _)| x <= hi[k]);
+        &axis[start..end]
+    };
+    let mut near = slice(0);
+    for k in 1..3 {
+        if near.len() <= skip {
+            return &[];
+        }
+        let other = slice(k);
+        if other.len() < near.len() {
+            near = other;
+        }
+    }
+    near
+}
+
+fn corner_rows(
+    points: &[Point],
+    axes: &[Axis; 3],
+    a: Point,
+    b: Point,
+    eps: f64,
+    omit_endpoints: bool,
+) -> Result<(usize, Vec<usize>), &'static str> {
+    if !a.iter().chain(&b).all(|x| x.is_finite()) {
+        return Err("Non-finite edge");
+    }
+    let lo: Point = std::array::from_fn(|k| a[k].min(b[k]) - eps);
+    let hi: Point = std::array::from_fn(|k| a[k].max(b[k]) + eps);
+    let window = narrowest(axes, lo, hi, 0);
+    let rows = window
+        .iter()
+        .filter_map(|&(_, k)| {
+            let p = points[k];
+            if omit_endpoints && (p == a || p == b) {
+                return None;
+            }
+            (0..3).all(|d| p[d] >= lo[d] && p[d] <= hi[d]).then_some(k)
+        })
+        .collect();
+    Ok((window.len(), rows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_axis_breaks_ties_and_preserves_order_at_signed_zero() {
+        let points = [[0., 2., 0.], [-0., 1., 0.], [0., 1., 0.]];
+        let axes = build_axes(&points, true);
+        let rows = |skip| corner_rows(&points, &axes, points[0], points[1], 0., skip);
+        assert_eq!(rows(false), Ok((3, vec![0, 1, 2])));
+        assert_eq!(rows(true), Ok((3, vec![])));
+    }
+
+    #[test]
+    fn inclusive_slab_and_nonfinite_edge() {
+        let a = [0.; 3];
+        let points = [[0., 1e-4, 0.], [0., -1e-4, 0.], [0., 1.01e-4, 0.]];
+        let axes = build_axes(&points, true);
+        assert_eq!(corner_rows(&points, &axes, a, a, 1e-4, true), Ok((2, vec![1, 0])));
+        assert!(corner_rows(&points, &axes, a, [f64::NAN, 0., 1.], 0., false).is_err());
     }
 }

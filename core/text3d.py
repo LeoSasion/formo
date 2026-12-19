@@ -158,6 +158,7 @@ def _solid_from_rings(rings, scale: float, y_min: float,
         # changes (only the front moves out).
         return QVector3D(x * scale, side_y - thickness, (y - y_min) * scale)
 
+    regions = []
     for outer, holes in _group_rings(rings):
         # Windings are set ANALYTICALLY — no orient_outward pass. Its parity
         # probe samples the face centroid, which falls OFF the material on
@@ -170,34 +171,35 @@ def _solid_from_rings(rings, scale: float, y_min: float,
             outer = outer[::-1]
         holes = [h if _ring_area(h) < 0 else h[::-1] for h in holes]  # CW
 
-        front_outer = [V(x, y, 0.0) for x, y in outer]
-        front_holes = [[V(x, y, 0.0) for x, y in h] for h in holes]
-        mesh.add_face(front_outer, hole_loops=front_holes or None)
+        front = [[V(x, y, 0.0) for x, y in ring] for ring in (outer, *holes)]
+        regions.append((front[0], front[1:], None, ()))
         if thickness <= 1e-9:
             continue
-        back_outer = [V(x, y, thickness) for x, y in outer[::-1]]
-        back_holes = [[V(x, y, thickness) for x, y in h[::-1]] for h in holes]
-        mesh.add_face(back_outer, hole_loops=back_holes or None)
-        for ring_pts in ([outer] + holes):
-            n = len(ring_pts)
-            for i in range(n):
-                x0, y0 = ring_pts[i]
-                x1, y1 = ring_pts[(i + 1) % n]
-                mesh.add_face([V(x0, y0, 0.0), V(x0, y0, thickness),
-                               V(x1, y1, thickness), V(x1, y1, 0.0)])
+        back = [[V(x, y, thickness) for x, y in ring] for ring in (outer, *holes)]
+        regions.append((back[0][::-1], [h[::-1] for h in back[1:]], None, ()))
+        # A wall shares the exact corners of its two caps. Submit all faces
+        # of the letter in the order in which they first register vertices.
+        for near, far in zip(front, back):
+            for i in range(len(near)):
+                j = (i + 1) % len(near)
+                regions.append(([near[i], far[i], far[j], near[j]], (), None, ()))
+
+    mesh.add_regions(lambda: iter(regions), strict=True)
 
     # The walls are one quad per outline segment, so the flattened curves of
     # a glyph leave vertical seams along the thickness. Soften wall-to-wall
     # seams at a shallow dihedral (the push/pull curve-facet rule) so the
     # sides read smooth; the front/back outlines (~90°) stay visible.
-    for e in mesh.edges:
-        if len(e.faces) != 2:
-            continue
-        n1 = e.faces[0].normal()
-        n2 = e.faces[1].normal()
-        if (abs(n1.y()) < 0.5 and abs(n2.y()) < 0.5
-                and QVector3D.dotProduct(n1, n2) > 0.85):
-            e.soft = True
+    pairs = [e for e in mesh.edges if len(e.faces) == 2]
+    if pairs:
+        from core._native import native, qt_hypot
+        rows = {face: i for i, face in enumerate(mesh.faces)}
+        soft = native.glyph_wall_seams(
+            [[v.position.toTuple() for v in f.loop] for f in mesh.faces],
+            [(rows[e.faces[0]], rows[e.faces[1]]) for e in pairs],
+            qt_hypot(calibrate=len(mesh.faces) >= 512), qt_vector=QVector3D)
+        for i in soft:
+            pairs[i].soft = True
     return mesh
 
 
@@ -234,14 +236,14 @@ def build_text_letters(text: str, font_family: str = "", bold: bool = False,
     The whole line is shaped once, including kerning, font fallback and
     ligatures. Shared glyphs belong to their first character's mesh.
     """
-    rings, _layout_h = _rings(text, font_family, bold, italic)
+    paths = _shaped_paths(text, font_family, bold, italic)
+    glyphs = [(i, _path_rings(paths[i])) for i in sorted(paths)]
+    rings = [ring for _, glyph in glyphs for ring in glyph]
     if not rings:
         return []
     scale, y_min = _block_scale(rings, height)
-    paths = _shaped_paths(text, font_family, bold, italic)
     letters: list = []
-    for i in sorted(paths):
-        glyph = _path_rings(paths[i])
+    for i, glyph in glyphs:
         if not glyph:
             continue
         mesh = _solid_from_rings(glyph, scale, y_min, thickness)
@@ -291,11 +293,14 @@ def letters_fingerprint(children) -> str:
     import hashlib
     import json
     parts: list = []
+    # The JSON payload is part of the on-disk fingerprint. Most newly
+    # generated letters have no painted faces at all.
+    plain = json.dumps(dict(color=None, mat=None, texture=False, back=False), sort_keys=True)
     for k in children:
         m = k.mesh
         cloud = sorted((round(v.position.x(), 4), round(v.position.y(), 4),
                         round(v.position.z(), 4)) for v in m.vertices)
-        paint = sorted(json.dumps({
+        paint = sorted(plain if not f.attrs else json.dumps({
             "color": [round(float(c), 3) for c in f.attrs["color"]]
             if f.attrs.get("color") is not None else None,
             "mat": f.attrs.get("mat"),

@@ -14,7 +14,7 @@ class ClipboardMixin:
     """Copy, cut and the prototype chunks a clip carries."""
 
     # ---- Copy / paste -------------------------------------------------------
-    def copy_selection(self) -> bool:
+    def copy_selection(self, *, publish=True) -> bool:
         """Copy the selected faces, edges and groups into the clipboard (as
         positions, with a reference corner). Returns False if nothing is
         selected."""
@@ -96,8 +96,9 @@ class ClipboardMixin:
             self.clipboard["edge_materials"] = edge_materials
         # Also on the system clipboard, so another FORMO · 方墨 window can
         # paste it (issue #76); encoded only if that window asks.
-        from formats import clip as clip_transfer
-        clip_transfer.publish(self.clipboard)
+        if publish:
+            from formats import clip as clip_transfer
+            clip_transfer.publish(self.clipboard)
         return True
 
     def _seed_proto_chunk(self, mesh, src_group) -> None:

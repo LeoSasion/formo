@@ -32,7 +32,12 @@ tool should be able to measure aligned (as it does now), but also linear»).
 """
 from __future__ import annotations
 
+import numpy as np
 from PySide6.QtGui import QMatrix4x4, QVector3D
+
+from core._native import qt_hypot, require
+
+from core.mesh import DeferredMesh, Mesh
 
 
 #: Holds an endpoint remembers (see Dimension._live).
@@ -63,7 +68,7 @@ class VertexAnchor:
             m = QMatrix4x4(x) if m is None else m * x
         return m
 
-    def alive(self, scene=None) -> bool:
+    def alive(self, scene=None, roots=None) -> bool:
         """Whether the hold still means something: the mesh registers this
         very vertex (not erased, not welded into another one), something
         references it, and — given the scene — the mesh is still part of
@@ -89,7 +94,14 @@ class VertexAnchor:
             # cleared), leaving swaps it back. Read through the chain, the
             # old mesh would land a placement off (#621).
             return False
-        return self.chain[0] in (getattr(scene, "groups", None) or ())
+        if roots is None:
+            roots = getattr(scene, "groups", None) or ()
+        return self.chain[0] in roots and self.attached_path()
+
+    def attached_path(self):
+        """Every hop must still belong to the same placement tree."""
+        return len(self.chain) < 2 or all(
+            child in (parent.children or ()) for parent, child in zip(self.chain, self.chain[1:]))
 
     def last_position(self):
         """Where the vertex stood when the hold died, in world
@@ -122,7 +134,6 @@ def _may_hold(mesh, local: QVector3D, tol: float) -> bool:
     from its source positions, without building a single Python object:
     asking its registry built the whole mesh, and resolving one anchor on a
     3 400-placement model built all 164 of them (2 s on opening a sheet)."""
-    from core.mesh import DeferredMesh
     if type(mesh) is not DeferredMesh:
         return True
     d = mesh.__dict__
@@ -134,16 +145,21 @@ def _may_hold(mesh, local: QVector3D, tol: float) -> bool:
         return False
     box = d.get("_anchor_box")
     if box is None:
-        import numpy as np
         a = np.asarray(pos, dtype=np.float64)
-        box = d["_anchor_box"] = (a.min(axis=0), a.max(axis=0))
+        if a.ndim == 2 and a.shape[1] == 3 and np.isfinite(a).all():
+            lo, hi = require().placement_bounds(a)
+            box = tuple(lo + hi)
+        else:
+            # Preserve the shape errors and NaN propagation of extension data.
+            box = a.min(axis=0).tolist() + a.max(axis=0).tolist()
+        d["_anchor_box"] = box
     # The weld can move a point by its own resolution: a margin of a few.
     pad = 4.0 * tol
-    p = (local.x(), local.y(), local.z())
-    lo, hi = box
-    if any(p[i] < lo[i] - pad or p[i] > hi[i] + pad for i in range(3)):
+    p = local.toTuple()
+    if (p[0] < box[0] - pad or p[0] > box[3] + pad or
+            p[1] < box[1] - pad or p[1] > box[4] + pad or
+            p[2] < box[2] - pad or p[2] > box[5] + pad):
         return False
-    import numpy as np
     a = np.asarray(pos, dtype=np.float64)
     near = np.all(np.abs(a - np.array(p)) <= pad, axis=1)
     return bool(near.any())
@@ -162,7 +178,9 @@ def _placements_with_inverses(scene) -> list:
     for g in getattr(scene, "groups", None) or ():
         if getattr(g, "billboard", False):
             continue
-        for placed, m in iter_placements(g):
+        placements = (iter_placements(g) if getattr(g, "children", None)
+                      else ((g, getattr(g, "xform", None)),))
+        for placed, m in placements:
             if m is None:
                 out.append((g, placed, None))
                 continue
@@ -171,6 +189,51 @@ def _placements_with_inverses(scene) -> list:
                 out.append((g, placed, inv))
     scene.__dict__["_anchor_placements"] = (key, out)
     return out
+
+
+def _possible_anchor_rows(mesh, local):
+    """Conservative filter only. The real lookup decides identity and distance."""
+    from core.mesh import _KEY_SCALE
+
+    rows = require().registered_rows([p.toTuple() for p in local], mesh._registry, _KEY_SCALE)
+    return range(len(local)) if rows is None else rows
+
+
+def _anchor_placements(placements, point, tol):
+    """Visit in document order. Never preflight a deferred registry."""
+    i = 0
+    while i < len(placements):
+        g, placed, inv = placements[i]
+        mesh = placed.mesh
+        # A deferred mesh can be materialized by the first possible match.
+        # Re-check its type on the next placement before choosing the batch.
+        if type(mesh) is DeferredMesh:
+            local = point if inv is None else inv.map(point)
+            if _may_hold(mesh, local, tol):
+                yield g, placed, local
+            i += 1
+            continue
+        end = i + 1
+        # Reading vars(mesh) materializes a dictionary on each independent
+        # instance. Only a run of placements can use the registry batch.
+        if (i and type(mesh) is Mesh and end < len(placements)
+                and placements[end][1].mesh is mesh and "vertex_at" not in vars(mesh)):
+            end += 1
+            while end < len(placements) and placements[end][1].mesh is mesh:
+                end += 1
+        if end - i >= 16:
+            local = [point if matrix is None else matrix.map(point)
+                     for _, _, matrix in placements[i:end]]
+            for row in _possible_anchor_rows(mesh, local):
+                g, placed, _ = placements[i + row]
+                yield g, placed, local[row]
+        else:
+            yield g, placed, point if inv is None else inv.map(point)
+            if end > i + 1:
+                for j in range(i + 1, end):
+                    g, placed, inv = placements[j]
+                    yield g, placed, point if inv is None else inv.map(point)
+        i = end
 
 
 def resolve_vertex_anchor(scene, point: QVector3D, tol: float = 1e-4):
@@ -185,8 +248,6 @@ def resolve_vertex_anchor(scene, point: QVector3D, tol: float = 1e-4):
     say the vertex may be there (:func:`_may_hold`)."""
 
     def hit(mesh, local):
-        if not _may_hold(mesh, local, tol):
-            return None
         v = mesh.vertex_at(local)
         if v is None or (v.position - local).length() > tol:
             return None
@@ -204,11 +265,11 @@ def resolve_vertex_anchor(scene, point: QVector3D, tol: float = 1e-4):
     # open group's, which the loop below finds with its chain — held as
     # loose, the anchor was dead from birth (#621).
     loose = getattr(scene, "loose_mesh", scene.mesh)
-    v = hit(loose, QVector3D(point))
+    point = QVector3D(point)
+    v = hit(loose, point) if _may_hold(loose, point, tol) else None
     if v is not None:
         return VertexAnchor(v, loose, ())
-    for g, placed, inv in _placements_with_inverses(scene):
-        local = QVector3D(point) if inv is None else inv.map(QVector3D(point))
+    for g, placed, local in _anchor_placements(_placements_with_inverses(scene), point, tol):
         v = hit(placed.mesh, local)
         if v is not None:
             return VertexAnchor(v, placed.mesh, _chain_to(g, placed))
@@ -247,6 +308,21 @@ _LINEAR_MIN_DEG = 15.0
 _ALIGNED_CONE_DEG = 20.0
 
 
+def _project(rows):
+    # Don't pay for a 7,000-vector calibration on a single tool query.
+    h = qt_hypot(calibrate=len(rows) >= 256)
+    return require().dimension_rows(rows, h, qt_vector=QVector3D)
+
+
+def dimension_geometry(scene):
+    """Read each endpoint once, after following any changed vertex holds."""
+    if not scene.dimensions:
+        return
+    rows = [dim._layout_row() for dim in scene.dimensions]
+    for dim, (a, b, _, _), (value, _, p, q, _) in zip(scene.dimensions, rows, _project(rows)):
+        yield dim, value, [a, b], [p, q]
+
+
 def _linear_frame(a: QVector3D, b: QVector3D, axis: str | None):
     """``(u, e)`` for a linear dimension along ``axis``: ``u`` the axis and
     ``e`` the extension-line direction — square to ``u``, in the plane of
@@ -256,15 +332,9 @@ def _linear_frame(a: QVector3D, b: QVector3D, axis: str | None):
     u = _AXIS_VECTORS.get(axis)
     if u is None:
         return None
-    ab = b - a
-    length = ab.length()
-    if length < 1e-9:
-        return None
-    d = ab / length
-    e = d - u * QVector3D.dotProduct(d, u)
-    if e.length() < 1e-6:
-        return None
-    return u, e / e.length()
+    row = a.toTuple(), b.toTuple(), (0., 0., 0.), u.toTuple()
+    e = _project([row])[0][4]
+    return None if e is None else (u, QVector3D(*e))
 
 
 class Dimension:
@@ -313,6 +383,29 @@ class Dimension:
         if holds is None:
             holds = self._holds = {"a": [], "b": []}
         return holds[which]
+
+    def endpoint_state(self, which):
+        return getattr(self, "anchor_" + which), self._holds[which][:], getattr(self, "_" + which)
+
+    def restore_endpoint(self, which, state):
+        anchor, holds, point = state
+        setattr(self, "anchor_" + which, anchor)
+        self._holds[which][:] = holds
+        setattr(self, "_" + which, point)
+
+    def bound_hold(self, which, scene, roots):
+        """Read the oldest living hold without binding to another vertex."""
+        current = getattr(self, "anchor_" + which)
+        for hold in (*self._holds[which], current):
+            if hold is None or not hold.alive():
+                continue
+            if not hold.chain:
+                if hold.mesh is scene.loose_mesh:
+                    return hold
+            elif (hold.mesh is hold.chain[-1].mesh
+                  and roots.get(hold.chain[0].uid) is hold.chain[0] and hold.attached_path()):
+                return hold
+        return None
 
     def _live(self, which: str) -> QVector3D:
         holds = self._holds_of(which)
@@ -366,6 +459,9 @@ class Dimension:
         last = holds[-1] if holds else anchor
         frozen = getattr(self, "_" + which)
         if last is not None:
+            if len(last.chain) > 1 and not last.attached_path():
+                # A removed child cannot be replaced by a coincident sibling.
+                return None
             spot = last.last_position()
             if spot is not None and (spot - frozen).lengthSquared() > 1e-12:
                 found = resolve_vertex_anchor(scene, spot)
@@ -399,7 +495,7 @@ class Dimension:
         self._hold("a", resolve_vertex_anchor(scene, self._a))
         self._hold("b", resolve_vertex_anchor(scene, self._b))
 
-    def refresh_anchors(self, scene) -> None:
+    def refresh_anchors(self, scene, roots=None) -> None:
         """Re-take a hold that died — the vertex changed meshes — from the
         vertex now standing at the endpoint; the history calls this after
         every command, so a group made and scaled in one breath still
@@ -409,9 +505,9 @@ class Dimension:
             anchor = getattr(self, "anchor_" + which)
             if anchor is None and not self._holds_of(which):
                 continue
-            if any(h.alive(scene) for h in self._holds_of(which)):
+            if any(h.alive(scene, roots) for h in self._holds_of(which)):
                 continue
-            if anchor is not None and anchor.alive(scene):
+            if anchor is not None and anchor.alive(scene, roots):
                 continue
             self._hold(which, self._resolve_again(which, scene))
 
@@ -433,13 +529,15 @@ class Dimension:
             return self.text.replace("<>", measured)
         return measured
 
+    def _layout_row(self):
+        a, b = self.a, self.b
+        u = _AXIS_VECTORS.get(self.axis)
+        return a.toTuple(), b.toTuple(), self.offset.toTuple(), None if u is None else u.toTuple()
+
     def value(self) -> float:
         """Measured length (metres): the segment's, or — linear — its extent
         along the axis."""
-        frame = _linear_frame(self.a, self.b, self.axis)
-        if frame is not None:
-            return abs(QVector3D.dotProduct(self.b - self.a, frame[0]))
-        return (self.b - self.a).length()
+        return _project([self._layout_row()])[0][0]
 
     def label(self) -> str:
         from core.units import fmt_len
@@ -450,18 +548,7 @@ class Dimension:
         removed: the geometry may have turned under an anchored dimension
         since it was placed, and the extension lines must stay square to
         the line (the line itself is parallel to a–b whatever the offset)."""
-        frame = _linear_frame(self.a, self.b, self.axis)
-        if frame is not None:
-            # Linear: only the pull along the extension direction counts.
-            e = frame[1]
-            return e * QVector3D.dotProduct(self.offset, e)
-        ab = self.b - self.a
-        length = ab.length()
-        if length < 1e-9:
-            return QVector3D(self.offset)
-        dir_ = ab / length
-        along = QVector3D.dotProduct(self.offset, dir_)
-        return self.offset - dir_ * along
+        return QVector3D(*_project([self._layout_row()])[0][1])
 
     # 17.10.26 BastelBaus
     # quick adder, later should be speed optimized
@@ -478,14 +565,8 @@ class Dimension:
         the offset. Linear: each endpoint pushed along the extension
         direction until both sit on one line parallel to the axis — the one
         through ``a + offset``."""
-        frame = _linear_frame(self.a, self.b, self.axis)
-        if frame is not None:
-            _u, e = frame
-            t_a = QVector3D.dotProduct(self.offset, e)
-            t_b = t_a - QVector3D.dotProduct(self.b - self.a, e)
-            return self.a + e * t_a, self.b + e * t_b
-        off = self.perpendicular_offset()
-        return self.a + off, self.b + off
+        _, _, p, q, _ = _project([self._layout_row()])[0]
+        return QVector3D(*p), QVector3D(*q)
 
     def midpoint(self) -> QVector3D:
         ap, bp = self.line_points()
@@ -522,14 +603,8 @@ class Dimension:
         """Offset placing the dimension line through ``cursor`` while staying
         parallel to ``a``–``b``: the component of ``cursor − a`` perpendicular
         to the segment direction."""
-        ab = b - a
-        length = ab.length()
-        if length < 1e-9:
-            return cursor - a
-        dir_ = ab / length
-        to_cursor = cursor - a
-        along = QVector3D.dotProduct(to_cursor, dir_)
-        return to_cursor - dir_ * along
+        row = a.toTuple(), b.toTuple(), (cursor - a).toTuple(), None
+        return QVector3D(*_project([row])[0][1])
 
     @staticmethod
     def placement_for_cursor(a: QVector3D, b: QVector3D,

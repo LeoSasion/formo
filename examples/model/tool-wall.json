@@ -1,0 +1,18 @@
+{
+  "action": "preview",
+  "arguments": {
+    "name": "绘制墙体",
+    "start_mm": [
+      0,
+      0,
+      0
+    ],
+    "end_mm": [
+      3750,
+      0,
+      0
+    ],
+    "thickness_mm": 200,
+    "height_mm": 3000
+  }
+}

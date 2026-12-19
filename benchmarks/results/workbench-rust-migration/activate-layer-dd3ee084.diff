@@ -1,0 +1,636 @@
+diff --git a/core/history.py b/core/history.py
+--- a/core/history.py
++++ b/core/history.py
+@@ -25,6 +25,8 @@
+ from collections import Counter
+ from pathlib import Path as _Path
+ from typing import Iterable, Optional
++
++from core.layers import DrawingLayers
+ 
+ _PERF = bool(_os.environ.get("INGETRAZO_PERF"))
+ _perf_file = None
+@@ -315,16 +317,17 @@
+                   extra=type(cmd).__name__)
+         self.last_rejected = None
+         before = getattr(self.scene, "content_version", None)
+-        objs_before = self._objects_before()
++        objs_before = self._objects_before(cmd)
+         from core import openings
+         openings_before = openings.records(self.scene)
+         try:
+-            if (type(cmd) in (MoveVerticesCommand, EraseSelectionCommand, SnapshotImport)
+-                    or getattr(cmd, "uses_rollback_snapshot", False)):
+-                cmd.do(self.scene, _rollback_snapshot=snapshot)
+-            else:
+-                cmd.do(self.scene)
+-            self._tag_new_objects(objs_before)
++            with DrawingLayers(self.scene, objs_before, self._tag_new_objects) as drawing:
++                if (type(cmd) in (MoveVerticesCommand, EraseSelectionCommand, SnapshotImport)
++                        or getattr(cmd, "uses_rollback_snapshot", False)):
++                    cmd.do(self.scene, _rollback_snapshot=snapshot)
++                else:
++                    cmd.do(self.scene)
++            self._tag_new_objects(drawing.before)
+         except CommandRejected as exc:
+             self.scene.mesh.restore_state(snapshot)
+             self.scene.version += 1
+@@ -443,24 +446,37 @@
+             return False
+         cmd = self.redo_stack.pop()
+         before = getattr(self.scene, "content_version", None)
+-        objs_before = self._objects_before()
++        objs_before = self._objects_before(cmd)
+ 
+         def again():
+             cmd.do(self.scene)
+             for f in getattr(cmd, "_followers", None) or ():
+                 f.do(self.scene)
+-        self._in_command_mesh(cmd, again)
++        with DrawingLayers(self.scene, objs_before, self._tag_new_objects) as drawing:
++            self._in_command_mesh(cmd, again)
+         self._keep_paint_cv(cmd, before)
+-        self._tag_new_objects(objs_before)
++        self._tag_new_objects(drawing.before)
+         self.undo_stack.append(cmd)
+         self._rebind_dimensions()
+         return True
+ 
+-    def _objects_before(self):
++    @staticmethod
++    def _edits_layer_settings(cmd):
++        # Require a declaration on the actual command. A subclass, a
++        # replaced do method or a follower can create geometry as well.
++        return (vars(type(cmd)).get("edits_layer_settings", False)
++                and "do" not in vars(cmd) and not getattr(cmd, "_followers", None))
++
++    def _objects_before(self, cmd=None):
+         """The objects in the document before a command runs. With no
+         layer active only the guides, dimensions and texts (they go to
+         their automatic layers), so the default case never walks the
+         groups."""
++        # Layer controls never draw. When going from the default to an
++        # active layer, auto_ids lacks all loose geometry and groups. Do
++        # not mistake those existing objects for newly drawn objects.
++        if self._edits_layer_settings(cmd):
++            return None
+         from core.layers import (DEFAULT_LAYER, active_layer, auto_ids,
+                                  object_ids)
+         if active_layer(self.scene) == DEFAULT_LAYER:
+@@ -1320,6 +1336,7 @@
+     selection, as the panel does."""
+ 
+     keeps_paint = True
++    edits_layer_settings = True
+ 
+     def __init__(self, names, on: bool) -> None:
+         self._names = list(names)
+@@ -4833,10 +4850,32 @@
+         self.edited = edited
+         self.inner = list(inner)
+         self._before = None
++        self._layers = None
++
++    @classmethod
++    def _activation(cls, commands):
++        for cmd in commands:
++            if isinstance(cmd, CompoundCommand):
++                state = cls._activation(cmd.commands)
++                if state is not None:
++                    return state
++            elif (History._edits_layer_settings(cmd)
++                  and getattr(cmd, "op", None) == "layer_active"):
++                return cmd.before
++        return None
+ 
+     def do(self, scene) -> None:
+         if self._before is None:
+             self._before = self.proto.capture_state()
++            # Unlike a definition with parts, a plain instance only replays
++            # the geometry. Retain both ends of a layer switch as well.
++            start = self._activation(self.inner)
++            if start is not None:
++                from core.layers import layer_state
++                self._layers = start, layer_state(scene)
++        elif self._layers is not None:
++            from core.layers import apply_layer_state
++            apply_layer_state(scene, self._layers[1])
+         scene.share_back(self.group, self.proto, self.xform, self.edited)
+         scene.version += 1
+ 
+@@ -4845,6 +4884,9 @@
+         self.proto.note_rewound()
+         self.group.mesh = self.proto
+         self.group.xform = self.xform
++        if self._layers is not None:
++            from core.layers import apply_layer_state
++            apply_layer_state(scene, self._layers[0])
+         scene.version += 1
+ 
+ 
+diff --git a/core/layers.py b/core/layers.py
+--- a/core/layers.py
++++ b/core/layers.py
+@@ -15,6 +15,7 @@
+ from __future__ import annotations
+ 
+ import re
++from contextvars import ContextVar
+ 
+ DEFAULT_LAYER = "Layer 0"
+ 
+@@ -1286,10 +1287,45 @@
+             ly.folder = folder or None
+ 
+ 
++# A command can switch layers between two drawings, including inside
++# nested script commands. Keep each assignment local to its document
++# and command. Pure layer controls have no pending drawings.
++_drawing = ContextVar("drawing_layers", default=None)
++
++
++class DrawingLayers:
++    def __init__(self, scene, before, assign):
++        self.scene = scene
++        self.before = before
++        self.assign = assign
++        # A component replay temporarily binds scene.mesh to a private
++        # working copy. Layer boundaries must still inspect the same loose
++        # geometry as they did before the command started.
++        self.loose = _loose_mesh(scene) if before is not None else None
++
++    def __enter__(self):
++        self.token = _drawing.set(self)
++        return self
++
++    def __exit__(self, *exc):
++        _drawing.reset(self.token)
++        self.scene = self.assign = self.loose = self.token = None
++
++
++def _changing_layer(scene):
++    drawing = _drawing.get()
++    if drawing is not None and drawing.scene is scene and drawing.before is not None:
++        drawing.assign(drawing.before)
++        # Capture all geometry before the next drawing. The default-layer
++        # shortcut records only guides and annotations.
++        drawing.before = object_ids(scene)
++
++
+ def set_visible(scene, names, on: bool) -> bool:
+     """Show or hide the layers ``names``. Returns True when that hid the
+     active layer, which then gives way to the default layer (new objects
+     must never be drawn straight into hiding)."""
++    _changing_layer(scene)
+     for name in names:
+         ly = scene.layer(name)
+         if ly is not None:
+@@ -1300,6 +1336,7 @@
+ def set_locked(scene, names, on: bool) -> bool:
+     """Lock or unlock the layers ``names``; like :func:`set_visible`,
+     True when that locked the active layer."""
++    _changing_layer(scene)
+     for name in names:
+         ly = scene.layer(name)
+         if ly is not None:
+@@ -1310,6 +1347,7 @@
+ def isolate(scene, names) -> bool:
+     """Show only the layers ``names`` (and the default layer: it holds the
+     insides of every object, so hiding it would empty the visible ones)."""
++    _changing_layer(scene)
+     keep = set(names) | {DEFAULT_LAYER}
+     for ly in scene.layers:
+         ly.visible = ly.name in keep
+@@ -1354,6 +1392,7 @@
+     """Make ``name`` the layer new objects go to — shown and unlocked, as a
+     layer you are about to draw on has to be. ``None`` or the default
+     layer: back to the default."""
++    _changing_layer(scene)
+     if not name or name == DEFAULT_LAYER or scene.layer(name) is None:
+         scene.active_layer = None
+         return
+@@ -1374,6 +1413,7 @@
+ def apply_layer_state(scene, state: dict) -> None:
+     """Put back a :func:`layer_state`. Layers made since keep theirs, and a
+     layer deleted since is simply not there to restore."""
++    _changing_layer(scene)
+     for ly in scene.layers:
+         saved = state.get("layers", {}).get(ly.name)
+         if saved is not None:
+@@ -1550,6 +1590,9 @@
+ 
+ def _loose_mesh(scene):
+     """The scene's loose mesh (never an open group's), or None."""
++    drawing = _drawing.get()
++    if drawing is not None and drawing.scene is scene and drawing.loose is not None:
++        return drawing.loose
+     try:
+         mesh = getattr(scene, "loose_mesh", None)
+     except Exception:  # noqa: BLE001 — a stub scene must not break tagging
+diff --git a/scripts/formo_workbench.py b/scripts/formo_workbench.py
+--- a/scripts/formo_workbench.py
++++ b/scripts/formo_workbench.py
+@@ -434,6 +434,7 @@
+     """Keep layer names and assignments consistent with the edit history."""
+ 
+     keeps_paint = True
++    edits_layer_settings = True
+ 
+     def __init__(self, op, name, new_name=None, locked=None, color=None):
+         self.op, self.name, self.new_name, self.locked = op, name, new_name, locked
+diff --git a/tests/test_workbench_layer_activation.py b/tests/test_workbench_layer_activation.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_workbench_layer_activation.py
+@@ -0,0 +1,230 @@
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""Activating a drawing layer never reassigns existing objects."""
++import pytest
++from PySide6.QtGui import QVector3D as V
++
++from core import layers
++from core.group import Group
++from core.mesh import Mesh
++from core.scene import Scene
++from formats import igz
++from scripts import formo_workbench as wb
++
++
++def document():
++    doc = wb.Document()
++    scene = doc.scene
++    scene.layers.extend([layers.Layer("East"), layers.Layer("West")])
++    scene.mesh.add_face([V(), V(3, 0, 0), V(3, 4, 0)])
++    scene.mesh.add_edge(V(0, 7, 0), V(5, 7, 0))
++    scene.mesh.edges[-1].layer = "West"
++    part = Mesh()
++    part.add_edge(V(), V(0, 0, 3))
++    scene.groups.append(Group(part, name="Existing"))
++    return doc
++
++
++def labels(scene):
++    return tuple(layers.layer_of(e) for collection in
++                 (scene.mesh.faces, scene.mesh.edges, scene.groups) for e in collection)
++
++
++@pytest.mark.parametrize("visible,locked", [(True, False), (False, False), (True, True)])
++def test_activate_only_changes_the_layer_controls(visible, locked):
++    doc = document()
++    try:
++        scene = doc.scene
++        target = scene.layer("East")
++        target.visible, target.locked = visible, locked
++        before = labels(scene)
++        entities = scene.mesh.faces + scene.mesh.edges + scene.groups
++        state = doc.history.state
++        doc.command({"op": "layer_active", "layer": "East"})
++        assert layers.active_layer(scene) == "East" and target.visible and not target.locked
++        assert labels(scene) == before
++        for _ in range(3):
++            doc.command({"op": "undo"})
++            assert doc.history.state == state and layers.active_layer(scene) == layers.DEFAULT_LAYER
++            assert (target.visible, target.locked) == (visible, locked)
++            assert labels(scene) == before
++            doc.command({"op": "redo"})
++            assert labels(scene) == before and layers.active_layer(scene) == "East"
++            assert scene.mesh.faces + scene.mesh.edges + scene.groups == entities
++        doc.command({"op": "layer_active", "layer": "West"})
++        assert labels(scene) == before and layers.active_layer(scene) == "West"
++        doc.command({"op": "layer_active", "layer": layers.DEFAULT_LAYER})
++        assert labels(scene) == before and layers.active_layer(scene) == layers.DEFAULT_LAYER
++    finally:
++        doc.close()
++
++
++def test_only_geometry_drawn_after_activation_inherits_it(tmp_path):
++    doc = document()
++    try:
++        scene = doc.scene
++        before = labels(scene)
++        doc.command({"op": "layer_active", "layer": "East"})
++        doc.command({"op": "rectangle", "start": [10, 10, 0], "end": [13, 12, 0]})
++        assert sorted(layers.layer_of(f) for f in scene.mesh.faces) == ["East", layers.DEFAULT_LAYER]
++        assert sum(layers.layer_of(e) == "East" for e in scene.mesh.edges) == 4
++        assert layers.layer_of(scene.groups[0]) == layers.DEFAULT_LAYER
++        created = labels(scene)
++        doc.command({"op": "undo"})
++        assert labels(scene) == before
++        doc.command({"op": "undo"})
++        assert labels(scene) == before and layers.active_layer(scene) == layers.DEFAULT_LAYER
++        doc.command({"op": "redo"})
++        assert labels(scene) == before
++        doc.command({"op": "redo"})
++        assert labels(scene) == created
++        path = tmp_path / "layers.igz"
++        igz.save_scene(scene, path)
++        restored = Scene()
++        igz.load_into(restored, path)
++        assert layers.active_layer(restored) == "East"
++        for old, new in ((scene.mesh.faces, restored.mesh.faces),
++                         (scene.mesh.edges, restored.mesh.edges), (scene.groups, restored.groups)):
++            assert sorted(map(layers.layer_of, old)) == sorted(map(layers.layer_of, new))
++    finally:
++        doc.close()
++
++
++def test_showing_a_stale_active_layer_does_not_reassign_geometry():
++    doc = document()
++    try:
++        scene = doc.scene
++        scene.active_layer = "East"
++        scene.layer("East").visible = False
++        assert layers.active_layer(scene) == layers.DEFAULT_LAYER
++        before = labels(scene)
++        doc.command({"op": "layer_visible", "layer": "East", "visible": True})
++        assert labels(scene) == before
++    finally:
++        doc.close()
++
++
++def test_layer_command_subclasses_that_draw_still_get_layer_assignment():
++    class Draw(wb.EditLayerCommand):
++        def do(self, scene):
++            super().do(scene)
++            self.new_edge = scene.mesh.add_edge(V(7, 0, 0), V(7, 5, 0))
++
++    doc = document()
++    try:
++        layers.set_active(doc.scene, "East")
++        old = doc.scene.mesh.edges[0]
++        cmd = Draw("layer_add", "South")
++        doc._execute(cmd)
++        assert layers.layer_of(old) == layers.DEFAULT_LAYER
++        assert layers.layer_of(cmd.new_edge) == "East"
++    finally:
++        doc.close()
++
++
++@pytest.mark.parametrize("nested", [False, True])
++def test_a_script_drawing_across_layer_changes_obeys_each_boundary(nested):
++    from core.history import AddEdgeCommand, CompoundCommand
++
++    doc = document()
++    try:
++        scene = doc.scene
++        before = labels(scene)
++        edges = [AddEdgeCommand(V(x, 0, 0), V(x, 2, 0)) for x in range(11, 15)]
++        mid = [edges[1], wb.EditLayerCommand("layer_active", "West"), edges[2]]
++        cmd = CompoundCommand([
++            edges[0], wb.EditLayerCommand("layer_active", "East"),
++            *([CompoundCommand(mid)] if nested else mid),
++            wb.EditLayerCommand("layer_active", layers.DEFAULT_LAYER), edges[3],
++        ])
++        doc._execute(cmd)
++        after = labels(scene)
++        for _ in range(3):
++            assert [layers.layer_of(e.edge) for e in edges] == [
++                layers.DEFAULT_LAYER, "East", "West", layers.DEFAULT_LAYER]
++            assert labels(scene) == after
++            doc.command({"op": "undo"})
++            assert labels(scene) == before
++            assert layers.active_layer(scene) == layers.DEFAULT_LAYER
++            doc.command({"op": "redo"})
++    finally:
++        doc.close()
++
++
++def test_script_can_activate_and_draw_in_one_step():
++    from core.history import AddEdgeCommand
++
++    class ActivateAndDraw(wb.EditLayerCommand):
++        def do(self, scene):
++            super().do(scene)
++            self.segment = AddEdgeCommand(V(12, 0, 0), V(12, 5, 0))
++            self.segment.do(scene)
++
++        def undo(self, scene):
++            self.segment.undo(scene)
++            super().undo(scene)
++
++    doc = document()
++    try:
++        scene = doc.scene
++        before = labels(scene)
++        cmd = ActivateAndDraw("layer_active", "East")
++        doc._execute(cmd)
++        for _ in range(2):
++            assert layers.layer_of(cmd.segment.edge) == "East"
++            assert layers.layer_of(scene.groups[0]) == layers.DEFAULT_LAYER
++            assert layers.layer_of(scene.mesh.faces[0]) == layers.DEFAULT_LAYER
++            doc.command({"op": "undo"})
++            assert labels(scene) == before
++            doc.command({"op": "redo"})
++    finally:
++        doc.close()
++
++
++def test_showing_an_inactive_hidden_layer_mid_command():
++    from core.history import AddEdgeCommand, CompoundCommand, SetLayersVisibleCommand
++
++    doc = document()
++    try:
++        scene = doc.scene
++        scene.active_layer = "East"
++        scene.layer("East").visible = False
++        before = labels(scene)
++        edge = AddEdgeCommand(V(7, 3, 0), V(7, 4, 0))
++        doc._execute(CompoundCommand([SetLayersVisibleCommand(["East"], True), edge]))
++        assert layers.layer_of(edge.edge) == "East"
++        doc.command({"op": "undo"})
++        assert labels(scene) == before
++    finally:
++        doc.close()
++
++
++def test_failed_layer_batch_does_not_capture_following_drawing():
++    from core.history import AddEdgeCommand, Command, CommandRejected, CompoundCommand
++
++    class Reject(Command):
++        def do(self, scene):
++            raise CommandRejected("Rejected after layer switch")
++
++        def undo(self, scene):
++            raise AssertionError("a rejected step has no undo")
++
++    doc = document()
++    try:
++        scene = doc.scene
++        before = labels(scene)
++        cmd = CompoundCommand([
++            wb.EditLayerCommand("layer_active", "East"),
++            AddEdgeCommand(V(7, 3, 0), V(7, 4, 0)),
++            wb.EditLayerCommand("layer_active", "West"), Reject(),
++        ])
++        assert not doc.history.execute(cmd)
++        assert labels(scene) == before
++        assert layers.active_layer(scene) == layers.DEFAULT_LAYER
++        layers.set_active(scene, "East")
++        fresh = AddEdgeCommand(V(17, 3, 0), V(17, 4, 0))
++        doc._execute(fresh)
++        assert layers.layer_of(fresh.edge) == "East"
++        doc.command({"op": "undo"})
++        assert labels(scene) == before
++    finally:
++        doc.close()
+diff --git a/rust/RULES.md b/rust/RULES.md
+new file mode 100644
+--- /dev/null
++++ b/rust/RULES.md
+@@ -0,0 +1,5 @@
++# Port rules
++
++Behavior the port must keep exactly, learned from corrections. Every agent prompt rust-anything writes includes these rules. Edit them by hand, or add one with `rust-anything rules --add`.
++
++- 切换活动图层只影响此后绘制的新对象，已有面、边和组的图层归属在切换、撤销、重做和保存重开后均应保持不变。
+diff --git a/tests/test_component_layer_activation.py b/tests/test_component_layer_activation.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_component_layer_activation.py
+@@ -0,0 +1,146 @@
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""Closing a shared component coalesces edits, including the active layer."""
++from contextlib import contextmanager
++
++import pytest
++from PySide6.QtGui import QMatrix4x4, QVector3D as V
++
++from core import layers
++from core.group import Group
++from core.history import CompoundCommand
++from scripts import formo_workbench as wb
++
++
++@contextmanager
++def session(kind):
++    doc = wb.Document()
++    try:
++        scene = doc.scene
++        scene.layers.extend([layers.Layer("East"), layers.Layer("West")])
++        scene.layer("East").visible = False
++        scene.layer("East").locked = True
++        scene.mesh.add_face([V(), V(3, 0, 0), V(0, 3, 0)])
++        scene.mesh.edges[0].layer = "West"
++        first = Group(name="First")
++        first.mesh.add_face([V(), V(3, 0, 0), V(0, 3, 0)])
++        other = Group(first.mesh, name="Other")
++        other.layer = "West"
++        for group, x in ((first, 15.), (other, 25.)):
++            group.xform = QMatrix4x4()
++            group.xform.translate(x, 0., 0.)
++        scene.groups.extend([first, other])
++        if kind != "plain":
++            child = Group(name="Part")
++            child.mesh.add_face([V(), V(3, 0, 0), V(0, 3, 0)])
++            copy = Group(child.mesh, name="Part")
++            for parent, part in ((first, child), (other, copy)):
++                part.xform = QMatrix4x4()
++                parent.children.append(part)
++
++        def command(op, **args):
++            doc.command(dict(op=op, **args))
++            return doc.snapshot("s")
++
++        doc.snapshot("s")
++        command("enter_group", id=first.uid)
++        if kind == "nested":
++            command("enter_group", id=first.children[0].uid)
++        yield doc, command
++    finally:
++        doc.close()
++
++
++def labels(s):
++    return tuple(layers.layer_of(obj) for coll in
++                 (s.loose_mesh.faces, s.loose_mesh.edges, s.groups) for obj in coll)
++
++
++def draw(command):
++    command("rectangle", start=[40, 10, 0], end=[43, 12, 0])
++
++
++@pytest.mark.parametrize("kind", ["plain", "parts", "nested"])
++@pytest.mark.parametrize("early", [True, False])
++def test_component_edit_keeps_existing_objects_on_their_layers(kind, early):
++    with session(kind) as (doc, command):
++        scene = doc.scene
++        original = labels(scene)
++        before = layers.layer_state(scene)
++        if not early:
++            draw(command)
++        command("layer_active", layer="East")
++        if early:
++            draw(command)
++        command("leave_all_groups")
++        after = layers.layer_state(scene)
++        assert labels(scene) == original
++        assert layers.active_layer(scene) == "East"
++        assert len(doc.history.undo_stack) == 1
++        for _ in range(2):
++            command("undo")
++            assert labels(scene) == original
++            assert layers.layer_state(scene) == before
++            command("redo")
++            assert labels(scene) == original
++            assert layers.layer_state(scene) == after
++        draw(command)
++        assert layers.layer_of(scene.mesh.faces[-1]) == "East"
++        assert sum(layers.layer_of(e) == "East" for e in scene.mesh.edges) == 4
++        command("undo")
++        assert labels(scene) == original
++        command("undo")
++        draw(command)
++        assert layers.layer_of(scene.mesh.faces[-1]) == layers.DEFAULT_LAYER
++        assert all(layers.layer_of(e) != "East" for e in scene.mesh.edges)
++
++
++@pytest.mark.parametrize("kind", ["plain", "parts"])
++def test_coalesced_layer_changes_keep_the_first_and_last_state(kind):
++    with session(kind) as (doc, command):
++        scene = doc.scene
++        original = labels(scene)
++        before = layers.layer_state(scene)
++        edit = wb.EditLayerCommand
++        doc._execute(CompoundCommand([
++            CompoundCommand([edit("layer_active", "West")]),
++            edit("layer_active", "East"),
++        ]))
++        draw(command)
++        command("leave_all_groups")
++        command("undo")
++        assert layers.layer_state(scene) == before
++        command("redo")
++        assert labels(scene) == original
++        assert layers.active_layer(scene) == "East"
++        assert scene.layer("East").visible and not scene.layer("East").locked
++
++
++def test_layer_change_in_a_closed_group_replays_on_the_loose_mesh():
++    from core.history import AddEdgeCommand
++
++    doc = wb.Document()
++    try:
++        scene = doc.scene
++        scene.layers.append(layers.Layer("East"))
++        scene.mesh.add_face([V(), V(3, 0, 0), V(0, 3, 0)])
++        group = Group(name="Single")
++        group.mesh.add_edge(V(), V(5, 0, 0))
++        scene.groups.append(group)
++        old = labels(scene)
++
++        doc.snapshot("s")
++        doc.command(dict(op="enter_group", id=group.uid))
++        doc._execute(CompoundCommand([
++            wb.EditLayerCommand("layer_active", "East"),
++            AddEdgeCommand(V(), V(3, 1, 0)),
++        ]))
++        doc.command(dict(op="leave_all_groups"))
++        assert labels(scene) == old
++        doc.command(dict(op="undo"))
++        assert labels(scene) == old
++        doc.command(dict(op="redo"))
++        assert len(group.mesh.edges) == 2
++        assert layers.active_layer(scene) == "East"
++        assert labels(scene) == old
++    finally:
++        doc.close()

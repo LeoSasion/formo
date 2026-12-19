@@ -62,6 +62,26 @@ def _inside(local, d, lo, hi) -> bool:
 _ANNOTATION_KINDS = frozenset({"Dimension", "TextLabel", "Guide", "GeoPoint"})
 
 
+_VISIBILITY_HOOKS = frozenset({
+    "entity_visible", "_visible_layer_state", "entity_hidden", "_object_hidden",
+    "_visible_mesh_layer", "_open_group_layer",
+    "_face_hidden", "outside_section_box", "similar_hidden", "_layer_state", "layer",
+})
+
+
+def default_visibility(scene):
+    """Custom predicates may edit the source during a geometry walk."""
+    from core.style import Style
+
+    return (type(scene) is Scene and _VISIBILITY_HOOKS.isdisjoint(vars(scene))
+            and type(scene.display_style) is Style and type(scene.display_style.show_guides) is bool
+            and type(scene.section_boxes) is list and type(scene.show_section_cuts) is bool
+            and type(scene._edit_stack) is list and type(scene.hide_similar_components) is bool
+            and type(scene.layers) is list
+            and all(type(layer) is _layers.Layer and type(layer.name) is str
+                    and type(layer.visible) is bool for layer in scene.layers))
+
+
 @dataclass
 class Scene:
     #: Runtime document lifetime, never persisted or restored by undo.
@@ -378,7 +398,8 @@ class Scene:
         whether the hidden-things view is on."""
         return self._object_hidden(entity) or self._face_hidden(entity)
 
-    def entity_visible(self, entity) -> bool:
+    def _visible_layer_state(self, entity) -> tuple[bool, bool]:
+        """Layer visibility and lock, after excluding undrawn entities."""
         # A hidden thing is gone from every consumer that asks this —
         # render, pick, snap, bounds, export — whatever its layer says.
         # The hidden-things view does NOT change that: it draws them as a
@@ -386,12 +407,103 @@ class Scene:
         if not getattr(self.display_style, "show_guides", True):
             from core.guide import Guide
             if isinstance(entity, Guide):
-                return False
+                return False, False
         if self.entity_hidden(entity) or self.similar_hidden(entity):
-            return False
+            return False, False
         if self.outside_section_box(entity):
-            return False
-        return self._layer_state(entity)[0]
+            return False, False
+        return self._layer_state(entity)
+
+    def entity_visible(self, entity) -> bool:
+        return self._visible_layer_state(entity)[0]
+
+    def visible_faces(self, faces, *, include_interior=True):
+        """Filter one read-only pass in input order, sharing each layer check.
+
+        Ordinary mesh faces have only a per-face hide flag and a layer.
+        While editing, even two untagged faces can follow different layers
+        depending on which mesh they belong to. Ask individually there.
+        """
+        if self._edit_stack or type(self) is not Scene or "entity_visible" in vars(self):
+            if not include_interior:
+                faces = (f for f in faces if not f.interior)
+            yield from filter(self.entity_visible, faces)
+            return
+        visible = {}
+        untagged = None
+        for face in faces:
+            if not include_interior and face.interior:
+                continue
+            if type(face) is not Face:
+                if self.entity_visible(face):
+                    yield face
+                continue
+            if not face.attrs:
+                if untagged is None:
+                    name = _layers.DEFAULT_LAYER
+                    if name not in visible:
+                        visible[name] = self.entity_visible(face)
+                    untagged = visible[name]
+                if untagged:
+                    yield face
+                continue
+            if self._face_hidden(face):
+                continue
+            name = _layers.layer_of(face)
+            if type(name) is not str:
+                if self.entity_visible(face):
+                    yield face
+                continue
+            if name not in visible:
+                visible[name] = self.entity_visible(face)
+            if visible[name]:
+                yield face
+
+    def _visible_mesh_layer(self):
+        """One pass over root geometry. Return a layer or None if hidden.
+
+        A layer is shared only for ordinary mesh entities and groups. Editing an
+        instance changes the layer inherited by untagged entities.
+        """
+        from core.group import Group
+
+        cache = {}
+        check = self.entity_visible
+        default = _layers.DEFAULT_LAYER
+
+        def visible_layer(entity):
+            if type(entity) is Face:
+                attrs = entity.attrs
+                if type(attrs) is not dict:
+                    return _layers.layer_of(entity) if check(entity) else None
+                if attrs and attrs.get("hidden"):
+                    return None
+                name = _layers.layer_of(entity) if attrs else default
+            elif type(entity) is Edge:
+                name = entity.layer or default
+            elif type(entity) is Group and not self._edit_stack:
+                if entity.hidden:
+                    return None
+                name = entity.layer or default
+            else:
+                return _layers.layer_of(entity) if check(entity) else None
+            if type(name) is not str:
+                return name if check(entity) else None
+            if name not in cache:
+                cache[name] = check(entity)
+            return name if cache[name] else None
+
+        return visible_layer
+
+    def entity_display_state(self, entity) -> tuple[bool, bool]:
+        """Visibility and editability of drawn geometry, in one layer lookup.
+
+        Ghosts can be selectable without being visible. Their callers still
+        need entity_selectable. A visible entity has passed all its checks
+        except the locks on the layer and the owning object.
+        """
+        visible, locked = self._visible_layer_state(entity)
+        return visible, visible and not locked and not self.entity_locked(entity)
 
     def outside_section_box(self, entity) -> bool:
         """Whether the section box cutting now leaves this annotation out —
@@ -723,7 +835,7 @@ class Scene:
         from core.group import transformed_mesh
         inverse, ok = xform.inverted()
         local = transformed_mesh(edited, inverse if ok else xform)
-        proto.restore_state(local.capture_state())
+        proto.adopt_geometry(local)
         # A face reversed in the session was counted on the world copy, and
         # a reversed loop is all the definition's chunk could not see.
         proto.note_rewound()
@@ -783,11 +895,14 @@ class Scene:
             yield from g.mesh.edges
 
     def render_faces(self):
-        for f in self.loose_mesh.faces:
-            if self.entity_visible(f):
-                yield f
-        for g, _m in self.placements():
-            yield from g.mesh.faces
+        from itertools import chain
+
+        def batches():
+            yield (f for f in self.loose_mesh.faces if self.entity_visible(f))
+            for g, _m in self.placements():
+                yield g.mesh.faces
+
+        return chain.from_iterable(batches())
 
     # ---- Mutations ----------------------------------------------------------
     def add_edge(self, a: QVector3D, b: QVector3D) -> Edge:
@@ -1173,3 +1288,36 @@ class Scene:
         self._bounds_cache = (self.version, ((minx, miny, minz),
                                              (maxx, maxy, maxz)), content)
         return QVector3D(minx, miny, minz), QVector3D(maxx, maxy, maxz)
+
+
+# Even a method on the scene class may have been replaced by a plugin.
+_GROUP_READS = {name: getattr(Scene, name) for name in (*_VISIBILITY_HOOKS, "entity_locked")}
+
+
+_GROUP_LAYER = _layers.layer_of
+
+
+def _standard_layer_access(scene):
+    """Layer flags can be read as a batch only with the original hooks."""
+    return (Scene.__getattribute__ is object.__getattribute__
+            and _layers.layer_of is _GROUP_LAYER
+            and _layers.Layer.__getattribute__ is object.__getattribute__
+            and not {"locked", "visible", "name"}.intersection(vars(_layers.Layer))
+            and default_visibility(scene) and "entity_locked" not in vars(scene)
+            and all(getattr(Scene, name) is fn for name, fn in _GROUP_READS.items())
+            and all(type(layer.locked) is bool for layer in scene.layers))
+
+
+def standard_group_access(scene):
+    """Only plain root groups can be checked before validating each name."""
+    return _standard_layer_access(scene) and not scene._edit_stack
+
+
+_DISPLAY_STATE = Scene.entity_display_state
+
+
+def standard_mesh_access(scene):
+    """An active mesh has no annotations, group owners or similar instances."""
+    return (_standard_layer_access(scene)
+            and Scene.entity_display_state is _DISPLAY_STATE
+            and "entity_display_state" not in vars(scene))

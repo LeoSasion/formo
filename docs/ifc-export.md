@@ -5,7 +5,9 @@ File > Export > IFC offers **IFC4** (the unchanged default) and
 STEP files. The existing translated IFC4/All files filters are retained;
 the new technical schema label is the same in every language.
 
-The Python API remains backward compatible:
+The transitional workbench writer currently uses these internal calls.
+The migration preserves the default schema, identifiers, geometry and
+exported relationships. Python call signatures are outside the plugin contract.
 
 ```python
 from formats.ifc import save_ifc

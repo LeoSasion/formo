@@ -172,41 +172,56 @@ def face_set_volume(faces):
     closure = every edge of the set borders exactly two faces of the set.
 
     The tetrahedra are measured from the set's own first vertex and
-    accumulated in Python floats (double precision). Summing from the
+    accumulated in double precision. Summing from the
     world origin in ``QVector3D`` (single precision) instead makes the
     terms cancel out for geometry far from the origin — a column that
     reads exactly at the origin is already wrong by percent at 300 m
     and meaningless at kilometres (#1221). For a closed set the sum is
     the same from any reference point, so the set's own vertex costs
     nothing and keeps every term the size of the set itself."""
-    faces = list(faces)
+    return _measure_shell(list(faces), area=False)[1]
+
+
+def _measure_shell(faces, *, area=True, calibrate=False):
+    """Read each placement once. Preserve open/empty and duplicate face uses."""
+    from core._native import native, qt_hypot
+    from core.mesh import Face
+
     if not faces:
-        return None
-    fset = set(faces)
-    counts: dict = {}
-    for f in faces:
-        for lp in (f.loop, *f.hole_loops):
-            n = len(lp)
-            for i in range(n):
-                key = frozenset((id(lp[i]), id(lp[(i + 1) % n])))
-                counts[key] = counts.get(key, 0) + 1
-    if any(c != 2 for c in counts.values()):
-        return None
-    total = 0.0
-    ref = None
-    for f in faces:
-        for t0, t1, t2 in f.triangulate():
-            if ref is None:
-                ref = (t0.x(), t0.y(), t0.z())
-            ax, ay, az = t0.x() - ref[0], t0.y() - ref[1], t0.z() - ref[2]
-            bx, by, bz = t1.x() - ref[0], t1.y() - ref[1], t1.z() - ref[2]
-            cx, cy, cz = t2.x() - ref[0], t2.y() - ref[1], t2.z() - ref[2]
-            total += (
-                ax * (by * cz - bz * cy)
-                - ay * (bx * cz - bz * cx)
-                + az * (bx * cy - by * cx)
-            ) / 6.0
-    return abs(total)
+        return 0, None
+    # The public API has always required hashable faces. An incidence may
+    # occur twice even when both uses have the same face identity.
+    mesh_faces = all(type(f) is Face for f in faces)
+    if not mesh_faces:
+        set(faces)
+    rings = [loop for f in faces for loop in (f.loop, *f.hole_loops)]
+    closed = native.shell_closed(rings)
+    if not closed and not area:
+        return None, None
+    if mesh_faces:
+        from core.orient import _face_shape, _project_faces
+
+        hypot = qt_hypot(calibrate=calibrate or len(faces) >= 512)
+        projection = _project_faces(faces) if closed and hypot is None else None
+        areas, vectors, volume = native.shell_totals(
+            [_face_shape(f) for f in faces], closed, hypot, projection)
+        if not area:
+            return None, volume
+        if vectors:
+            return sum(0.5 * QVector3D(*p).length() for p in vectors), volume
+        return sum(areas), volume
+
+    # Custom providers own their tessellation and may use double precision.
+    total = face_set_area(faces) if area else None
+    if not closed:
+        return total, None
+    import numpy as np
+
+    triangles = np.asarray(
+        [[(p.x(), p.y(), p.z()) for p in (a, b, c)]
+         for f in faces for a, b, c in f.triangulate()],
+        dtype=np.float64).reshape(-1, 3, 3)
+    return total, native.shell_volume(triangles)
 
 
 def _group_signature(g, base=None) -> tuple:
@@ -256,15 +271,16 @@ def _moved_faces(faces, m) -> list:
     """``faces`` mapped through ``m`` into a mesh of their own, welded so a
     closed set stays closed for :func:`face_set_volume`."""
     from core.mesh import Mesh
+
+    def regions():
+        for face in faces:
+            yield ([m.map(v.position) for v in face.loop],
+                   [[m.map(v.position) for v in ring] for ring in face.hole_loops],
+                   face.attrs.copy(), ())
+
     out = Mesh()
-    moved = []
-    for f in faces:
-        nf = out.add_face([m.map(v) for v in f.vertices],
-                          [[m.map(v) for v in h] for h in f.holes] or None)
-        if nf is not None:
-            nf.attrs.update(f.attrs)
-            moved.append(nf)
-    return moved
+    out.add_regions(regions, strict=True)
+    return out.faces
 
 
 def _face_tags_in(mesh, memo, seen) -> dict:
@@ -313,6 +329,23 @@ def collect_objects(scene, memo: dict | None = None) -> list[dict]:
     group's object while its :func:`_group_signature` is unchanged, so an
     edit re-measures only what it touched (#857: 238 rebar bars took 25 s
     each time); entries no longer in the model are dropped from it."""
+    return _collect_objects(scene, memo, labels=False)
+
+
+def delivery_labels(scene):
+    """Re-read the workbench object list after checking this same geometry.
+
+    Object identity and delivery metadata use the owning group or the
+    tag on the first face. Keep the grouping rules in one place.
+    """
+    return _collect_objects(scene, None, labels=True)
+
+
+def _label(tag, **source):
+    return {"class": tag.get("class", ""), "name": tag.get("name", ""), **source}
+
+
+def _collect_objects(scene, memo, *, labels):
     out: list[dict] = []
     by_id: dict = {}
     for f in scene.loose_mesh.faces:
@@ -321,12 +354,16 @@ def collect_objects(scene, memo: dict | None = None) -> list[dict]:
             by_id.setdefault(tag.get("id"), (tag, []))[1].append(f)
     for obj_id, (tag, faces) in sorted(by_id.items(),
                                        key=lambda kv: kv[0] or 0):
+        if labels:
+            out.append(_label(tag, faces=faces))
+            continue
+        area, volume = _measure_shell(faces, calibrate=len(by_id) >= 128)
         out.append({
             "key": ("faces", obj_id),
             "class": tag.get("class", ""),
             "name": tag.get("name", ""),
-            "area": face_set_area(faces),
-            "volume": face_set_volume(faces),
+            "area": area,
+            "volume": volume,
             "faces": faces,
         })
     seen = set()
@@ -341,12 +378,16 @@ def collect_objects(scene, memo: dict | None = None) -> list[dict]:
                     found.items(), key=lambda kv: kv[0] or 0):
                 if m is not None:
                     faces = _moved_faces(faces, m)
+                if labels:
+                    out.append(_label(ftag, faces=faces, owner=g))
+                    continue
+                area, volume = _measure_shell(faces, calibrate=len(found) >= 128)
                 out.append({
                     "key": ("group-faces", id(g), obj_id),
                     "class": ftag.get("class", ""),
                     "name": ftag.get("name", ""),
-                    "area": face_set_area(faces),
-                    "volume": face_set_volume(faces),
+                    "area": area,
+                    "volume": volume,
                     "faces": faces,
                     "owner": g,
                     "tag_id": obj_id,
@@ -362,13 +403,19 @@ def collect_objects(scene, memo: dict | None = None) -> list[dict]:
                 continue
         # Quantities are world-space, and a component's nested placements
         # are part of the object being measured.
+        # A group carries its label directly, without building its
+        # transformed geometry a second time.
+        if labels:
+            out.append(_label(tag, group=g))
+            continue
         faces = _tagged_group_faces(g, base)
+        area, volume = _measure_shell(faces)
         obj = {
             "key": ("group", id(g)),
             "class": tag.get("class", ""),
             "name": tag.get("name", ""),
-            "area": face_set_area(faces),
-            "volume": face_set_volume(faces),
+            "area": area,
+            "volume": volume,
             # Consumers must use the same placed geometry as the quantities;
             # g.mesh alone loses instance transforms and nested placements.
             "faces": faces,
@@ -457,7 +504,7 @@ def _face_width_height(f):
     return max(us) - min(us), max(zs) - min(zs)
 
 
-def class_quantities(ifc_class: str, faces):
+def class_quantities(ifc_class: str, faces, *, _totals=None, _spans=None):
     """Standard per-class BaseQuantities from freeform geometry, honestly:
     every value is measured off the tagged faces (volume only when the set
     is watertight on its own), named as the IFC4 ``Qto_*`` sets so any
@@ -473,11 +520,19 @@ def class_quantities(ifc_class: str, faces):
     unit = METRADO_UNIT.get(ifc_class, "m2")
     if not faces:
         return QSET_NAMES.get(ifc_class, "BaseQuantities"), [], (None, unit)
-    volume = face_set_volume(faces)
+    # Collection/export can supply values measured from exactly this placement
+    # during the same read. None is a valid volume for an open surface.
+    if _totals is None:
+        total, volume = _measure_shell(faces)
+    else:
+        total, volume = _totals
     closed = volume is not None
-    total = face_set_area(faces)
-    dx, dy, dz = _extents(faces)
-    big = max(faces, key=lambda f: f.area())
+    if ifc_class in ("IfcWall", "IfcRoof", "IfcStair", "IfcRamp", "IfcColumn",
+                     "IfcBeam", "IfcFooting", "IfcPile", "IfcMember", "IfcRailing",
+                     "IfcReinforcingBar", "IfcSpace"):
+        dx, dy, dz = _extents(faces) if _spans is None else _spans
+    if ifc_class in ("IfcWall", "IfcSlab", "IfcDoor", "IfcWindow"):
+        big = max(faces, key=lambda f: f.area())
     entries: list[tuple[str, str, float]] = []
 
     def add(kind, name, value):
@@ -581,6 +636,15 @@ def class_quantities(ifc_class: str, faces):
     return QSET_NAMES.get(ifc_class, "BaseQuantities"), entries, (metrado, unit)
 
 
+_SHELL_READS = face_set_volume, class_quantities, _measure_shell, _extents
+
+
+def standard_room_quantities():
+    """An extension can replace either measurement independently."""
+    return (face_set_volume is _SHELL_READS[0] and class_quantities is _SHELL_READS[1]
+            and _measure_shell is _SHELL_READS[2] and _extents is _SHELL_READS[3])
+
+
 def object_matches(obj: dict, query: str = "",
                    classes: set | None = None) -> bool:
     """Whether a takeoff object passes the BIM panel's filters: its class
@@ -599,13 +663,14 @@ def object_matches(obj: dict, query: str = "",
         obj.get("outline") or ""))
 
 
-def object_metrado(obj: dict) -> tuple:
+def object_metrado(obj: dict, *, _from_collection=False) -> tuple:
     """``(metrado, unit)`` of a takeoff object — the class's budget
     measure — kept on the object, so a memoised one reuses it."""
     if "metrado" not in obj:
         # object_faces: world space, as PR #984 measures a placed group.
-        obj["metrado"] = class_quantities(obj["class"],
-                                          object_faces(obj))[2]
+        totals = (obj["area"], obj["volume"]) if _from_collection else None
+        obj["metrado"] = class_quantities(obj["class"], object_faces(obj),
+                                           _totals=totals)[2]
     return obj["metrado"]
 
 
@@ -618,7 +683,7 @@ def quantities_csv(scene, objects: list | None = None) -> str:
     panel shows; ``None``: every object of the model."""
     lines = ["class,name,metrado,unit,area_m2,volume_m3"]
     for obj in collect_objects(scene) if objects is None else objects:
-        metrado, unit = object_metrado(obj)
+        metrado, unit = object_metrado(obj, _from_collection=objects is None)
         met = "" if metrado is None else f"{metrado:.4f}"
         vol = "" if obj["volume"] is None else f"{obj['volume']:.4f}"
         name = (obj["name"] or "").replace('"', "'")

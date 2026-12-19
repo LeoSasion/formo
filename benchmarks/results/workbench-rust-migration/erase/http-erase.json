@@ -1,0 +1,68 @@
+{
+  "source": "0dcb80c6754ee592",
+  "protocol": 3,
+  "results": {
+    "grid": {
+      "states": [
+        [
+          21,
+          57
+        ],
+        [
+          25,
+          61
+        ],
+        [
+          21,
+          57
+        ]
+      ],
+      "runs": 25
+    },
+    "outer": {
+      "states": [
+        [
+          0,
+          7
+        ],
+        [
+          2,
+          8
+        ],
+        [
+          0,
+          7
+        ]
+      ],
+      "runs": 1
+    },
+    "hole": {
+      "states": [
+        [
+          1,
+          7
+        ],
+        [
+          2,
+          8
+        ],
+        [
+          1,
+          7
+        ]
+      ],
+      "runs": 1
+    }
+  },
+  "json_replies": {
+    "open": 54,
+    "layer_active": 27,
+    "line": 25,
+    "snapshot": 27,
+    "selection_expand": 25,
+    "delete": 27,
+    "undo": 27,
+    "redo": 27
+  },
+  "files_reopened": 81
+}

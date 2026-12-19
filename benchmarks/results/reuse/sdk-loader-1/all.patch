@@ -1,0 +1,54 @@
+--- a/rust/formo_plugin_api/src/lib.rs
++++ b/rust/formo_plugin_api/src/lib.rs
+@@ -158,28 +158,7 @@
+ #[doc(hidden)]
+ pub fn dispatch(bytes: &[u8], handler: impl FnOnce(Call) -> Response) -> Vec<u8> {
+-    encode_response(serde_json::from_slice(bytes).ok(), handler)
+-}
+-
+-#[doc(hidden)]
+-pub fn dispatch_recipe(bytes: &[u8], handler: impl FnOnce(Call) -> Response) -> Vec<u8> {
+-    // A recipe-only guest has no reason to decode arbitrary query results.
+-    #[derive(Deserialize)]
+-    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+-    enum RecipeCall {
+-        Describe,
+-        Plan { command: String, arguments: Value },
+-    }
+-    let call = match serde_json::from_slice::<RecipeCall>(bytes) {
+-        Ok(RecipeCall::Describe) => Some(Call::Describe),
+-        Ok(RecipeCall::Plan { command, arguments }) => Some(Call::Plan { command, arguments }),
+-        _ => None,
+-    };
+-    encode_response(call, handler)
+-}
+-
+-fn encode_response(call: Option<Call>, handler: impl FnOnce(Call) -> Response) -> Vec<u8> {
+-    let answer = match call {
+-        Some(call) => handler(call),
+-        None => Response::Error {
++    let answer = match serde_json::from_slice(bytes) {
++        Ok(call) => handler(call),
++        Err(_) => Response::Error {
+             error: Failure::new("plugin_call", "Invalid plugin call."),
+         },
+@@ -193,10 +172,7 @@
+ macro_rules! export_plugin {
+     ($id:literal, $($cmd:ty),+ $(,)?) => {
+-        $crate::export_plugin!(@export dispatch_recipe, $id, [$($cmd),+], []);
++        $crate::export_plugin!($id, recipes = [$($cmd),+], extensions = []);
+     };
+-    ($id:literal, recipes = [$($cmd:ty),* $(,)?], extensions = [$($ext:ty),+ $(,)?] $(,)?) => {
+-        $crate::export_plugin!(@export dispatch, $id, [$($cmd),*], [$($ext),+]);
+-    };
+-    (@export $dispatch:ident, $id:literal, [$($cmd:ty),*], [$($ext:ty),*]) => {
++    ($id:literal, recipes = [$($cmd:ty),* $(,)?], extensions = [$($ext:ty),* $(,)?] $(,)?) => {
+         #[allow(unused_variables)] // A module can expose either or both protocols.
+         pub fn handle(call: $crate::Call) -> $crate::Response {
+@@ -243,5 +219,5 @@
+             pub extern "C" fn formo_call_v1() -> u64 {
+                 DATA.with_borrow_mut(|data| {
+-                    *data = $crate::$dispatch(data, super::handle);
++                    *data = $crate::dispatch(data, super::handle);
+                     ((data.as_ptr() as u64) << 32) | data.len() as u64
+                 })

@@ -37,9 +37,7 @@ from core.history import (
 )
 from core.topology import (
     _PLANAR_TOLERANCE,
-    _on_segment_2d,
     _point_in_face_solid,
-    _strictly_inside_2d,
     face_exists,
     find_chord_split,
     find_cycles_through,
@@ -126,8 +124,8 @@ def plan_edge_commands(
         # far wider than the welding tolerance); the plan's own edits still
         # go to the full lists. Inside the Plaza's 25 797-face group every
         # stroke tested every edge and face — ~1 s each (09-10).
-        new_segments, edge_cuts = plan_edge_split(
-            near.edges(simulated, a, b), a, b)
+        nearby_edges = near.edges(simulated, a, b)
+        new_segments, edge_cuts = plan_edge_split(nearby_edges, a, b)
 
         # Replace each crossed existing edge with its two sub-edges.
         for edge, point in edge_cuts.items():
@@ -184,8 +182,11 @@ def plan_edge_commands(
 
         # Add the new segment's pieces (welding duplicates), auto-facing.
         for sa, sb in new_segments:
-            already = find_duplicate_edge(near.edges(simulated, sa, sb),
-                                          sa, sb)
+            # Only an uncut stroke still has the same search window and
+            # the same set of live edges as the original split query.
+            candidates = (nearby_edges if not edge_cuts and sa is a and sb is b
+                          else near.edges(simulated, sa, sb))
+            already = find_duplicate_edge(candidates, sa, sb)
             # Always emit the add: AddEdgeCommand welds, so a duplicate is a
             # no-op, but face detection below must still run (drawing over an
             # existing edge can still close a new face).
@@ -225,59 +226,47 @@ class _PlanEdges(list):
             self._graph = None      # built again at the next question
 
 
+def _outer_rows(item):
+    # A row can be a proxy for its point. Keep the points alive until the
+    # comparison ends, and read both endpoints before calling either reader.
+    if hasattr(item, "vertices"):
+        pts = item.vertices
+        return (pts, tuple(p.toTuple() for p in pts)) if pts else None
+    a, b = item.a, item.b
+    try:
+        return (a, b), (a.toTuple(), b.toTuple())
+    except StopIteration as exc:
+        # Match a reader raising StopIteration inside the original generator.
+        raise RuntimeError("generator raised StopIteration") from exc
+
+
+def _coordinate_bounds(rows):
+    # Preserve the winning objects, including repeated references to a NaN.
+    xs, ys, zs = zip(*rows)
+    return (min(xs), min(ys), min(zs), max(xs), max(ys), max(zs))
+
+
+def _item_box(item):
+    # A piece inserted after the initial batch needs its public Python tuple.
+    outer = _outer_rows(item)
+    return _coordinate_bounds(outer[1]) if outer is not None else (0.0,) * 6
+
+
 class _Nearby:
-    """Box filter for the planner's searches. Every edge and face is boxed
-    once per plan, in one NumPy array (the plan's own simulated pieces are
-    boxed on first sight); a search then gets, in their original order, only
-    those whose box, grown by a margin far beyond the 0.1 mm welding
-    tolerance, reaches the segment. Anything that can cross, contain or
-    duplicate the segment is kept, so the plan is the one the full lists
-    give (tests/test_planner_box_filter.py)."""
+    """A plan-local cache of object bounds. Keep only items whose boxes
+    reach the search window, in their current order. The margin is much
+    wider than the 0.1 mm welding tolerance."""
 
     def __init__(self, edges, faces) -> None:
-        import numpy as np
-        self._np = np
-        self._items: list = []
-        self._row: dict = {}
-        rows = []
-        for e in edges:
-            self._row[id(e)] = len(self._items)
-            self._items.append(e)
-            a, b = e.a, e.b
-            ax, ay, az, bx, by, bz = a.x(), a.y(), a.z(), b.x(), b.y(), b.z()
-            rows.append((min(ax, bx), min(ay, by), min(az, bz),
-                         max(ax, bx), max(ay, by), max(az, bz)))
-        for f in faces:
-            self._row[id(f)] = len(self._items)
-            self._items.append(f)
-            rows.append(self._points_box(f.vertices))
-        self._arr = (np.asarray(rows, dtype=np.float64) if rows
-                     else np.zeros((0, 6)))
-        self._extra: dict = {}
+        from core._native import native
+        self._index = native.PlanBoxes.capture(
+            [*edges, *faces], self, _item_box, _outer_rows, _coordinate_bounds)
 
-    @staticmethod
-    def _points_box(pts):
-        xs = [p.x() for p in pts]
-        ys = [p.y() for p in pts]
-        zs = [p.z() for p in pts]
-        if not xs:
-            return (0.0,) * 6
-        return (min(xs), min(ys), min(zs), max(xs), max(ys), max(zs))
-
-    def _box(self, item):
-        hit = self._extra.get(id(item))
-        if hit is not None and hit[0] is item:
-            return hit[1]
-        pts = item.vertices if hasattr(item, "vertices") else (item.a, item.b)
-        box = self._points_box(pts)
-        self._extra[id(item)] = (item, box)
-        return box
+    _box = staticmethod(_item_box)
 
     @staticmethod
     def _window(pts):
-        xs = [p.x() for p in pts]
-        ys = [p.y() for p in pts]
-        zs = [p.z() for p in pts]
+        xs, ys, zs = zip(*(p.toTuple() for p in pts))
         lo = (min(xs), min(ys), min(zs))
         hi = (max(xs), max(ys), max(zs))
         # 1 cm, plus a relative term for coordinates far from the origin
@@ -287,30 +276,7 @@ class _Nearby:
                 hi[0] + m, hi[1] + m, hi[2] + m)
 
     def _pick(self, items, pts):
-        np = self._np
-        w = self._window(pts)
-        arr = self._arr
-        mask = ((arr[:, 3] >= w[0]) & (arr[:, 0] <= w[3])
-                & (arr[:, 4] >= w[1]) & (arr[:, 1] <= w[4])
-                & (arr[:, 5] >= w[2]) & (arr[:, 2] <= w[5]))
-        known = self._items
-        # Boxed at the start (kept alive in ``known``, so an id is never
-        # reused): the mask says. The plan's own new pieces are boxed here.
-        # The set work runs in C; only the hits and the new pieces reach
-        # Python, and the result keeps the order of ``items``.
-        keep = {id(known[r]) for r in np.flatnonzero(mask)}
-        ids = list(map(id, items))
-        new = set(ids).difference(self._row)
-        if new:
-            for it in items:
-                if id(it) in new:
-                    x0, y0, z0, x1, y1, z1 = self._box(it)
-                    if (x1 >= w[0] and x0 <= w[3] and y1 >= w[1]
-                            and y0 <= w[4] and z1 >= w[2] and z0 <= w[5]):
-                        keep.add(id(it))
-        if not keep:
-            return []
-        return [it for it, i in zip(items, ids) if i in keep]
+        return self._index.pick(items, self._window(pts), self._box)
 
     def edges(self, edges, a, b):
         return self._pick(edges, (a, b))
@@ -350,31 +316,24 @@ def _cycle_within_loop(face, loop, cycle) -> bool:
     for p in cycle:
         if abs(QVector3D.dotProduct(normal, p - origin)) > _PLANAR_TOLERANCE:
             return False
+    from core._native import native
     proj = _loop_projection(face)
-    poly = [proj(v) for v in loop]
-    n = len(poly)
-    for p in cycle:
-        q = proj(p)
-        if _strictly_inside_2d(q, poly):
-            continue
-        if not any(_on_segment_2d(q, poly[i], poly[(i + 1) % n])
-                   for i in range(n)):
-            return False
-    return True
+    outline = native.Outline2D([proj(v) for v in loop])
+    return outline.contains_all([proj(p) for p in cycle], boundary=True)
 
 
 def _cycle_touches_loop(face, loop, cycle) -> bool:
     """Some cycle vertex lies on ``loop``'s boundary (vertex or edge)."""
+    from core._native import native
     proj = _loop_projection(face)
     poly = [proj(v) for v in loop]
-    n = len(poly)
+    outline = native.Outline2D(poly)
     corners = {(round(x, 6), round(y, 6)) for x, y in poly}
     for p in cycle:
         q = proj(p)
         if (round(q[0], 6), round(q[1], 6)) in corners:
             return True
-        if any(_on_segment_2d(q, poly[i], poly[(i + 1) % n])
-               for i in range(n)):
+        if outline.touches(q):
             return True
     return False
 
@@ -429,10 +388,11 @@ def _cycle_partially_covers_hole(faces, cycle) -> bool:
     """
     shell = Face(list(cycle))
     proj = _loop_projection(shell)
-    poly = [proj(v) for v in cycle]
+    from core._native import native
+    outline = native.Outline2D([proj(v) for v in cycle])
     for f in faces:
         for hole in f.holes:
-            if not any(_strictly_inside_2d(proj(v), poly) for v in hole):
+            if not outline.contains_any([proj(v) for v in hole]):
                 continue
             if _cycle_within_loop(shell, cycle, hole):
                 continue  # the hole sits wholly inside the cycle
@@ -964,27 +924,28 @@ def _order_chain(chain, seed):
     the k/n marks land where users expect them. The orientation matters: a
     facet's own ``v0→v1`` may run against the walk, and a mark measured
     along the wrong way lands mirrored inside the facet."""
+    ordered, vertices = _curve_walk(chain, seed)
+    return list(zip(ordered, vertices, vertices[1:]))
+
+
+def _curve_walk(chain, seed):
+    """Ordered edges and one continuous vertex run, including both ends."""
     if len(chain) <= 1:
         e = chain[0]
-        return [(e, e.v0, e.v1)]
-    by_vertex: dict = {}
-    for e in chain:
-        for v in (e.v0, e.v1):
-            by_vertex.setdefault(id(v), (v, []))[1].append(e)
-    ends = [v for v, es in by_vertex.values() if len(es) == 1]
-    v = ends[0] if ends else seed.v0
-    ordered, seen = [], set()
-    while True:
-        nxt = next((e for e in by_vertex[id(v)][1] if id(e) not in seen), None)
-        if nxt is None:
-            break
-        seen.add(id(nxt))
-        w = nxt.other(v)
-        ordered.append((nxt, v, w))
-        v = w
-        if len(ordered) == len(chain):
-            break
-    return ordered
+        return [e], [e.v0, e.v1]
+    from core._native import native
+
+    # Object identity, including repeated occurrences of a single edge,
+    # determines incidence. The sign retains the orientation of each step.
+    rows = [(id(e), id(e.v0), id(e.v1)) for e in chain]
+    order = native.ordered_chain(rows, id(getattr(seed, "v0", None)))
+    if order is None:
+        raise KeyError(id(seed.v0))
+    ordered = [chain[abs(slot) - 1] for slot in order]
+    first = ordered[0]
+    vertices = [first.v0 if order[0] > 0 else first.v1]
+    vertices.extend(e.v1 if slot > 0 else e.v0 for e, slot in zip(ordered, order))
+    return ordered, vertices
 
 
 def soften_targets(mesh, entities) -> list:

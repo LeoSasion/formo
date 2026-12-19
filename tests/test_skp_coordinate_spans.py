@@ -97,3 +97,31 @@ def test_adjacent_range_stops_do_not_imply_adjacent_strided_rows():
         expected = np.asarray([p for r in rings for p in r], np.float32)
         actual = flatten_rings(rings, sum(map(len, rings)))
         assert actual.tobytes() == expected.tobytes()
+
+
+
+def test_ordered_builder_borrows_only_a_single_compatible_span(monkeypatch):
+    coordinates = np.arange(36, dtype=np.float32).reshape(-1, 3)
+    coordinates[3, 0] = -0.
+    rows = PointRows(coordinates)
+    pieces = [rows[2:5], rows[5:8]]
+    borrowed = flatten_rings(pieces, 6, borrow=True)
+    assert np.shares_memory(borrowed, coordinates)
+    assert not borrowed.flags.writeable
+    assert borrowed.tobytes() == coordinates[2:8].tobytes()
+    assert not np.shares_memory(flatten_rings(pieces, 6), coordinates)
+    for source in (coordinates[:, ::-1], coordinates.astype(">f4"),
+                   coordinates.astype("f8")):
+        converted = flatten_rings([PointRows(source)], len(source), borrow=True)
+        assert converted.flags.c_contiguous and converted.flags.aligned
+        assert converted.dtype == np.float32 and np.array_equal(converted, source)
+        assert not np.shares_memory(converted, source)
+    reordered = [rows[1:4][::-1], rows[7:10]]
+    expected = np.asarray([p for r in reordered for p in r], np.float32)
+    monkeypatch.setattr(PointRows, "__iter__", lambda self: pytest.fail("expanded packed corners"))
+    assert flatten_rings(reordered, 6, borrow=True).tobytes() == expected.tobytes()
+    scene = Scene()
+    skp.apply_payload(scene, {"groups": [{"faces": [(r, [], {}) for r in pieces],
+                                           "soft_edges": []}]})
+    assert [v.position.toTuple() for v in scene.groups[0].mesh.vertices] == [
+        tuple(p) for p in coordinates[2:8].tolist()]

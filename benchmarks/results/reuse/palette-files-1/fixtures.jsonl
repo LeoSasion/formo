@@ -1,0 +1,3 @@
+{"fixture": "single", "sha256": "02a4b916e898cdb9dee5b62ee05c5a60909e90b7b1c4ec9171f81fdd98f455da", "encoded": "964fa54b02ff6e1fd5b6ccd331b27e29dd790800e6ed1e6adcb48aa0cfc904fd", "bytes": 5414132, "verified": true}
+{"fixture": "facade", "sha256": "2da617652e32b1e3ab4f12a2ffea612a3d30e2f795d85ecce0d799646e779a54", "encoded": "ff64c22852e99badfa071e26fdb69f6c9ca02a4317808483c353b6dab3b891ec", "bytes": 5494659, "verified": true}
+{"fixture": "catalog", "sha256": "55d44c0835afa32f96cdd32ab37fc808b25d283c91e780128530a8e4d457cd79", "encoded": "c717983369b72c62ad2309c5adb8a493aad0314aa11d6b6a9c3eed6166f7c9d8", "bytes": 5720447, "verified": true}

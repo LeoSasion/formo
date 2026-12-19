@@ -1,0 +1,152 @@
+{
+  "sawhorse": {
+    "origin": "sawhorse3d/sawhorse",
+    "commit": "33e84f58dfd69d9b4b906111655eebeba2a13e3e",
+    "directory": "crates",
+    "suites": [
+      {
+        "args": "--workspace",
+        "suffix": ""
+      }
+    ],
+    "deps": [
+      "sawhorse-kernel = { path = \"../../src/sawhorse/crates/kernel\" }",
+      "sawhorse-inference = { path = \"../../src/sawhorse/crates/inference\" }",
+      "sawhorse-tessellate = { path = \"../../src/sawhorse/crates/tessellate\" }"
+    ]
+  },
+  "openskp": {
+    "origin": "iamahsanmehmood/openskp",
+    "commit": "2ab050e6bd2f4c4f47e34554c716ea161d722f57",
+    "directory": "packages/rust",
+    "suites": [
+      {
+        "args": "--lib --tests",
+        "suffix": ""
+      }
+    ],
+    "deps": [
+      "openskp = {path=\"../../src/openskp/packages/rust\"}"
+    ]
+  },
+  "manifold-rust": {
+    "origin": "larsbrubaker/manifold-rust",
+    "commit": "0ea2b7f52391e499447c3e26a41c5d830b50eed2",
+    "directory": ".",
+    "suites": [
+      {
+        "args": "-p manifold-rust --lib --tests",
+        "suffix": ""
+      }
+    ]
+  },
+  "meshbrep": {
+    "origin": "neoscad/meshbrep",
+    "commit": "27cfbf86d9b1b862ec5ca0f88438f7bbd2e06208",
+    "directory": ".",
+    "suites": [
+      {
+        "args": "--workspace",
+        "suffix": ""
+      }
+    ],
+    "deps": [
+      "meshbrep = { path = \"../../src/meshbrep\" }",
+      "manifold-rust = { version = \"=0.16.0\", default-features = false }"
+    ]
+  },
+  "cadr": {
+    "origin": "ml-rust/cadr",
+    "commit": "1f5587dcdc16818e7a1b23b121c8b5034360e71a",
+    "directory": ".",
+    "suites": [
+      {
+        "args": "--workspace",
+        "suffix": ""
+      }
+    ],
+    "deps": [
+      "cadr-brep = { path = \"../../src/cadr/crates/cadr-brep\" }",
+      "cadr-hlr = { path = \"../../src/cadr/crates/cadr-hlr\" }",
+      "cadr-constraints = { path = \"../../src/cadr/crates/cadr-constraints\" }",
+      "numr = { version = \"=1.1.0\", default-features = false }"
+    ]
+  },
+  "BIMCraft": {
+    "origin": "IPedrax/BIMCraft",
+    "commit": "59b9c9b6265d4d59e5aefaf8dcb5c8f3561a65e1",
+    "directory": ".",
+    "suites": [
+      {
+        "args": "-p bimcraft-core --lib --tests",
+        "suffix": ""
+      }
+    ],
+    "deps": [
+      "bimcraft-core = { path=\"../../src/BIMCraft/crates/core\" }"
+    ]
+  },
+  "acadrust": {
+    "origin": "hakanaktt/acadrust",
+    "commit": "c8a735f96c6e27c13cb0a7860d3364f8298fa100",
+    "directory": ".",
+    "suites": [
+      {
+        "args": "--lib --tests",
+        "suffix": ""
+      }
+    ],
+    "deps": [
+      "acadrust = {path=\"../../src/acadrust\"}"
+    ]
+  },
+  "solidcraft": {
+    "origin": "tangency-labs/solidcraft",
+    "commit": "e6ac67a307d64e61ff51151fa52d86aae4bb387c",
+    "directory": ".",
+    "suites": [
+      {
+        "args": "-p craft-plugin -p solidcraft-mcp-server --lib --tests",
+        "suffix": ""
+      },
+      {
+        "args": "-p craft-plugin-wasm --lib --tests",
+        "suffix": "-wasm"
+      }
+    ],
+    "deps": [
+      "craft-plugin = { path=\"../../src/solidcraft/crates/craft-plugin\" }",
+      "craft-plugin-wasm = { path=\"../../src/solidcraft/crates/craft-plugin-wasm\" }",
+      "solidcraft-engine = { path=\"../../src/solidcraft/crates/engine\" }",
+      "solidcraft-engine-app = { path=\"../../src/solidcraft/crates/engine-app\" }",
+      "solidcraft-mcp = { path=\"../../src/solidcraft/crates/mcp\" }",
+      "solidcraft-control = { path=\"../../src/solidcraft/crates/control\" }",
+      "wat = \"1\"",
+      "[patch.crates-io]",
+      "ecolor = { path=\"../../src/solidcraft/vendor/egui/crates/ecolor\" }",
+      "eframe = { path=\"../../src/solidcraft/vendor/egui/crates/eframe\" }",
+      "egui = { path=\"../../src/solidcraft/vendor/egui/crates/egui\" }",
+      "egui-wgpu = { path=\"../../src/solidcraft/vendor/egui/crates/egui-wgpu\" }",
+      "egui-winit = { path=\"../../src/solidcraft/vendor/egui/crates/egui-winit\" }",
+      "egui_glow = { path=\"../../src/solidcraft/vendor/egui/crates/egui_glow\" }",
+      "emath = { path=\"../../src/solidcraft/vendor/egui/crates/emath\" }",
+      "epaint = { path=\"../../src/solidcraft/vendor/egui/crates/epaint\" }",
+      "epaint_default_fonts = { path=\"../../src/solidcraft/vendor/egui/crates/epaint_default_fonts\" }",
+      "winit = {path=\"../../src/solidcraft/vendor/winit\"}"
+    ]
+  },
+  "sculta": {
+    "origin": "wrong-nebula/sculta",
+    "commit": "bdf85539a2b458ba50e2acd92ec8a15d3bbc048b",
+    "directory": ".",
+    "suites": [
+      {"args": "--workspace", "suffix": ""}
+    ]
+  },
+  "clipper2-rust": {
+    "origin": "larsbrubaker/clipper2-rust",
+    "commit": "78a87755ee510ea4a7b67fcb174ecb0dddc392e1",
+    "directory": ".",
+    "suites": []
+  }
+}

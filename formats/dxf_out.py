@@ -11,6 +11,9 @@ orthographic view, not paper.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
+import io
+import os
 from pathlib import Path
 
 
@@ -52,6 +55,31 @@ def _nearest_aci(rgb) -> int:
     return best
 
 
+def _write_block(stream, name, rows, shape, crlf):
+    """Write complete numeric rows in bounded blocks, or leave a live reader alone."""
+    import numpy as np
+    from core._native import native
+
+    if (type(rows) is not np.ndarray or type(name) is not str
+            or rows.shape[1:] != shape or rows.dtype != np.float64
+            or not rows.flags.c_contiguous or not rows.flags.aligned
+            or type(stream) is not io.TextIOWrapper):
+        return False
+    # Replace non-ASCII exactly as the file does, after layer grouping.
+    # Includes lone surrogates which do not fit into a Rust str.
+    if not name.isascii():
+        name = name.encode("ascii", "replace").decode("ascii")
+    # Only the workbench's own write-through buffer accepts bytes directly.
+    # The public writer keeps its stream's encoding and newline semantics.
+    binary = stream.write_through and type(stream.buffer) is io.BytesIO
+    write = stream.buffer.write if binary else stream.write
+    size = max(1, 1048576 // (len(name) + 256))
+    for start in range(0, len(rows), size):
+        chunk = rows[start:start+size]
+        write(native.dxf_entities(name, chunk.reshape(len(chunk), -1), crlf=crlf, binary=binary))
+    return True
+
+
 def save_dxf_lines(path: str | Path, segments, layer: str = "VISTA") -> int:
     """Write ``segments`` — an iterable of (x0, y0, x1, y1) in metres —
     as LINE entities on ``layer``. Returns the number of lines written."""
@@ -81,6 +109,23 @@ def save_dxf_layers(path: str | Path, groups, solids=(), texts=()) -> int:
     filled cuts and the grounds under the hatches. ``texts`` — ``(layer, x,
     y, height, degrees, text)`` — go out as TEXT entities centred on their
     point: the words a line type writes along its lines."""
+    return _write_layers(lambda: open(path, "w", encoding="ascii", errors="replace"),
+                         groups, solids, texts)
+
+
+def dxf_bytes(groups, solids=(), texts=()) -> bytes:
+    """Encode a workbench reply with the file writer's exact newline and ASCII rules."""
+    # The core can emit CRLF with the group codes, avoiding another
+    # full scan and copy of millions of numeric lines on Windows.
+    with io.BytesIO() as buf, io.TextIOWrapper(
+            buf, encoding="ascii", errors="replace", newline="", write_through=True) as stream:
+        _write_layers(lambda: nullcontext(stream), groups, solids, texts, crlf=os.linesep == "\r\n")
+        stream.flush()
+        return buf.getvalue()
+
+
+def _write_layers(destination, groups, solids, texts, *, crlf=False):
+    # A file is opened only after validating the layer and line type tables.
     names: dict = {}
     colors: dict = {}
     own: dict = {}
@@ -104,8 +149,12 @@ def save_dxf_layers(path: str | Path, groups, solids=(), texts=()) -> int:
     table.update(own)
     used = [lt for lt in table if lt in names.values()]
     n = 0
-    with open(path, "w", encoding="ascii", errors="replace") as f:
-        w = f.write
+    with destination() as f:
+        def w(text):
+            return f.write(text.replace("\n", "\r\n"))
+
+        if not crlf:
+            w = f.write
         w("0\nSECTION\n2\nTABLES\n")
         if used:
             # In drawing units (metres at 1:1; the CAD's LTSCALE adapts
@@ -125,27 +174,31 @@ def save_dxf_layers(path: str | Path, groups, solids=(), texts=()) -> int:
               f"6\n{ltype}\n")
         w("0\nENDTAB\n0\nENDSEC\n")
         w("0\nSECTION\n2\nENTITIES\n")
+        from core._native import native
+        solid_record = native.dxf_format(True).format
         for layer, quads, _rgb in solids:
             name = _layer_name(layer)
+            if _write_block(f, name, quads, (4, 2), crlf):
+                continue
+            # A generator can raise, mutate the following row or expose
+            # values with a custom __format__. Preserve each unpack/write.
             for (ax, ay), (bx, by), (cx, cy), (dx, dy) in quads:
-                w(f"0\nSOLID\n8\n{name}\n"
-                  f"10\n{ax:.9g}\n20\n{ay:.9g}\n30\n0\n"
-                  f"11\n{bx:.9g}\n21\n{by:.9g}\n31\n0\n"
-                  f"12\n{cx:.9g}\n22\n{cy:.9g}\n32\n0\n"
-                  f"13\n{dx:.9g}\n23\n{dy:.9g}\n33\n0\n")
+                w(solid_record(name, ax, ay, bx, by, cx, cy, dx, dy))
         for layer, x, y, height, angle, words in texts:
             name = _layer_name(layer)
             words = str(words).replace("\n", " ")
             w(f"0\nTEXT\n8\n{name}\n10\n{x:.9g}\n20\n{y:.9g}\n30\n0\n"
               f"40\n{height:.9g}\n1\n{words}\n50\n{angle:.6g}\n"
               f"72\n1\n11\n{x:.9g}\n21\n{y:.9g}\n31\n0\n73\n2\n")
+        line_record = native.dxf_format(False).format
         for group in groups:
             layer, segments = group[0], group[1]
             name = _layer_name(layer)
+            if _write_block(f, name, segments, (4,), crlf):
+                n += len(segments)
+                continue
             for x0, y0, x1, y1 in segments:
-                w(f"0\nLINE\n8\n{name}\n"
-                  f"10\n{x0:.9g}\n20\n{y0:.9g}\n30\n0\n"
-                  f"11\n{x1:.9g}\n21\n{y1:.9g}\n31\n0\n")
+                w(line_record(name, x0, y0, x1, y1))
                 n += 1
         w("0\nENDSEC\n0\nEOF\n")
     return n

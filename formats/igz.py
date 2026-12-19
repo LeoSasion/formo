@@ -68,6 +68,7 @@ show the faces untextured.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 from types import SimpleNamespace
 import math
@@ -81,9 +82,61 @@ from PySide6.QtGui import QMatrix4x4, QVector3D
 
 from core.dimension import Dimension
 from core.group import Group
-from core.mesh import Mesh
+from core.mesh import Face, Mesh
 from georef.datum import SceneDatum
 from georef.geopath import GeoPath
+
+
+class _SharedTopology(str):
+    """One immutable copy of an ordered component history in the live host."""
+
+    __slots__ = ()
+
+    @classmethod
+    def freeze(cls, rows):
+        if isinstance(rows, cls):
+            return rows
+        return cls(json.dumps(rows, ensure_ascii=False, separators=(",", ":"), sort_keys=True))
+
+
+def _stored_ext(ext, proto, shared):
+    # Never let an unrelated extension, or a non-component, become an alias.
+    history = ext.get("formo.topology.v1") if isinstance(ext, dict) else None
+    if isinstance(history, _SharedTopology):
+        ext = dict(ext)
+        if (proto is not None and "formo.topology.ref.v1" not in ext
+                and shared.get(proto) == history):
+            ext.pop("formo.topology.v1")
+            ext["formo.topology.ref.v1"] = proto
+        else:
+            if proto is not None:
+                shared.setdefault(proto, history)
+            ext["formo.topology.v1"] = json.loads(history)
+    return json.loads(json.dumps(ext, default=str))
+
+
+def _loaded_ext(raw, shared):
+    ext = raw["ext"]
+    if (not raw.get("component") or raw.get("xform") is None or "proto" not in raw
+            or type(ext.get("formo.mesh.v1")) is not int or ext["formo.mesh.v1"] != 1):
+        return ext
+    proto = int(raw["proto"])
+    if "formo.topology.ref.v1" in ext:
+        key = ext["formo.topology.ref.v1"]
+        if (type(key) is not int or key != proto or key not in shared
+                or "formo.topology.v1" in ext):
+            raise ValueError("The topology reference does not belong to this component.")
+        ext = dict(ext)
+        ext.pop("formo.topology.ref.v1")
+        ext["formo.topology.v1"] = shared[key]
+    elif isinstance(ext.get("formo.topology.v1"), list) and ext["formo.topology.v1"]:
+        history = _SharedTopology.freeze(ext["formo.topology.v1"])
+        first = shared.setdefault(proto, history)
+        # Preserve an inconsistent inline record for validation. Never
+        # silently replace it with the first placement's history.
+        ext = dict(ext)
+        ext["formo.topology.v1"] = first if first == history else history
+    return ext
 
 
 PLAIN_FORMAT = 1        # bare JSON document (no images to carry)
@@ -515,6 +568,31 @@ def _bulk_sized(n_edges: int, n_faces: int) -> bool:
     return n_edges + n_faces * 4 >= _BULK_MIN
 
 
+_MIN_IFC_TABLE = 256
+_ATTR_READERS = _attrs_key, _face_attrs_json
+_ATTR_SLOTS = {key: vars(Face).get(key) for key in ("attrs", "loop", "hole_loops")}
+
+
+def _simple_ifc_table(faces):
+    """Return the first-use table and indices for a block's initial plain faces."""
+    from types import MemberDescriptorType
+
+    key, attrs = _ATTR_READERS
+    slots = vars(Face)
+    if (type(faces) is not list or len(faces) < _MIN_IFC_TABLE
+            or "__getattribute__" in slots or "__getattr__" in slots
+            or any(type(slot) is not MemberDescriptorType or slots.get(k) is not slot
+                   for k, slot in _ATTR_SLOTS.items())
+            or _attrs_key is not key or _face_attrs_json is not attrs):
+        return None
+    from core._native import native
+    packed = native.igz_tag_indices(faces, Face)
+    if packed is None or len(packed[1]) < _MIN_IFC_TABLE:
+        return None
+    first, indices = packed
+    return [attrs(faces[i]) for i in first], indices
+
+
 def _pack_geometry(mesh, sink: dict) -> dict:
     """Write ``mesh`` as a format-3 geometry block into ``sink`` (member
     name → bytes) and return its JSON side.
@@ -525,6 +603,7 @@ def _pack_geometry(mesh, sink: dict) -> dict:
     vertices. Holes nested in a bigger hole are dropped here, where the
     JSON reader drops them (:func:`core.topology._maximal_holes`)."""
     import numpy as np
+    from struct import Struct
     from core.topology import _maximal_holes
 
     edges = mesh.edges
@@ -534,12 +613,35 @@ def _pack_geometry(mesh, sink: dict) -> dict:
         corners.append(e.v1)
     ring_sizes: list = []
     ring_counts: list = []
-    face_attr: list = []
+    face_attr: list | np.ndarray = []
     table: list = []
     table_index: dict = {}
+    # Many imported meshes alternate between a small set of named colours.
+    # JSON remains the authority on a miss (and for every other attribute).
+    pack_rgb = Struct("ddd").pack
+    palette = {}
     previous_color = previous_mat = None
     previous_index = -1
-    for f in mesh.faces:
+    faces = mesh.faces
+    plain = _simple_ifc_table(faces)
+    if plain is not None:
+        table, indices = plain
+        n = len(indices)
+        if n < len(faces):
+            # Later metadata can refer to an earlier entry. Rebuild only
+            # the distinct JSON keys before invoking any live readers.
+            table_index = {_attrs_key(attrs): i for i, attrs in enumerate(table)}
+            face_attr = indices.tolist()
+        else:
+            face_attr = indices
+        faces = iter(faces)
+        ring_counts = [1] * n
+        for _ in range(n):
+            loop = next(faces).loop
+            ring_sizes.append(len(loop))
+            corners.extend(loop)
+
+    for f in faces:
         loop = f.loop
         holes = f.hole_loops or ()
         if len(holes) > 1:
@@ -556,7 +658,7 @@ def _pack_geometry(mesh, sink: dict) -> dict:
         if not raw:
             face_attr.append(-1)
             continue
-        color = mat = remember_color = None
+        color = mat = remember_color = shade = None
         if type(raw) is dict and len(raw) == 2:
             color, mat = raw.get("color"), raw.get("mat")
         if (type(color) in (list, tuple) and len(color) == 3
@@ -569,9 +671,14 @@ def _pack_geometry(mesh, sink: dict) -> dict:
                     and b is previous_color[2]):
                 face_attr.append(previous_index)
                 continue
-            attrs = {"color": list(color), "mat": mat}
             if type(r) is float and type(g) is float and type(b) is float:
+                shade = mat, pack_rgb(r, g, b)
+                known = palette.get(shade)
+                if known is not None:
+                    face_attr.append(known)
+                    continue
                 remember_color = (r, g, b)
+            attrs = {"color": list(color), "mat": mat}
         else:
             attrs = _face_attrs_json(f)
         k = -1
@@ -584,14 +691,22 @@ def _pack_geometry(mesh, sink: dict) -> dict:
         face_attr.append(k)
         if remember_color is not None:
             previous_color, previous_mat, previous_index = remember_color, mat, k
+            if len(palette) < 4096:
+                palette[shade] = k
 
     # Number the vertex objects by first appearance.
     from core._native import native
 
-    ids = np.fromiter(map(id, corners), dtype=np.uint64, count=len(corners))
-    first, index = native.first_use_indices(ids.view(np.int64), None)
-    pos = np.array([corners[i].position.toTuple() for i in first.tolist()],
-                   dtype=np.float32).reshape(-1, 3)
+    from core.mesh import packed_vertex_rows
+
+    packed = packed_vertex_rows(corners) if len(corners) >= 1024 else None
+    if packed is None:
+        first, index = native.first_use_objects(corners)
+        pos = np.array([corners[i].position.toTuple() for i in first.tolist()],
+                       dtype=np.float32).reshape(-1, 3)
+    else:
+        xyz, index = packed
+        pos = xyz.astype(np.float32)
     if not np.isfinite(pos).all():
         raise NonFiniteDocumentError("geometry")
 
@@ -608,7 +723,10 @@ def _pack_geometry(mesh, sink: dict) -> dict:
     curves = layers = None
     layer_table: list = []
     layer_index: dict = {}
+    painted: list = []
     for i, e in enumerate(edges):
+        if e.material:
+            painted.append(e)
         if e.soft:
             flags[i] |= 1
         if e.hidden:
@@ -631,9 +749,8 @@ def _pack_geometry(mesh, sink: dict) -> dict:
     if layers is not None:
         arrays["edge_layer"] = layers
     meta = _write_geometry(arrays, table, layer_table, sink)
-    painted = [_edge_json(edge) for edge in edges if edge.material]
     if painted:
-        meta["edge_materials"] = painted
+        meta["edge_materials"] = [_edge_json(edge) for edge in painted]
     return meta
 
 
@@ -678,6 +795,7 @@ def _pack_plan(mesh, plan, sink: dict) -> dict:
     (``plan``, core.lazy_mesh), from its arrays: the same point numbering,
     rings, attribute and layer tables, flags — the same bytes."""
     import numpy as np
+    from core._native import native
     from core.lazy_mesh import maximal_rings
 
     src = mesh.__dict__["_deferred_source"]
@@ -685,34 +803,39 @@ def _pack_plan(mesh, plan, sink: dict) -> dict:
     corners = np.concatenate([plan.edges.reshape(-1), corners_v]) \
         if len(plan.edges) else corners_v
     order, index = _plan_vertex_indices(corners, len(plan.pos))
-    pos = plan.pos[order].astype(np.float32).reshape(-1, 3)
+    pos = plan.pos.take(order, axis=0).astype(np.float32).reshape(-1, 3)
     if not np.isfinite(pos).all():
         raise NonFiniteDocumentError("geometry")
     # The attribute table, renumbered in the order faces first use it.
     raw = src["meta"].get("face_attrs") or []
-    fa_src = np.asarray(src["face_attr"], dtype=np.int64)
+    fa_src = np.ascontiguousarray(src["face_attr"], dtype=np.int64)
     table: list = []
     table_index: dict = {}
-    remap: dict = {}
-    if len(fa_src):
-        u, firsts = np.unique(fa_src, return_index=True)
-        for k in u[np.argsort(firsts, kind="stable")].tolist():
-            attrs = _face_attrs_from_json(raw[k]) if k >= 0 else None
-            js = _face_attrs_json(SimpleNamespace(attrs=attrs)) \
-                if attrs else None
-            if js:
-                key = _attrs_key(js)
-                t = table_index.get(key)
-                if t is None:
-                    t = table_index[key] = len(table)
-                    table.append(js)
-                remap[k] = t
-            else:
-                remap[k] = -1
-    keys = np.array(sorted(remap), dtype=np.int64)
-    vals = np.array([remap[k] for k in keys.tolist()], dtype=np.int32)
-    face_attr = vals[np.searchsorted(keys, fa_src)] if len(fa_src) else \
-        np.zeros(0, dtype=np.int32)
+    # Number the source rows once in face order. Distinct source records
+    # may still collapse to the same canonical attributes on export.
+    # Reserve slot zero for absent attributes. A sparse/invalid source
+    # still goes through the original table lookup in first-use order.
+    last = int(fa_src.max(initial=-1))
+    if last + 2 <= len(fa_src):
+        slots = np.maximum(fa_src, -1)
+        slots += 1
+        first, uses = native.first_use_indices(slots, last + 2)
+    else:
+        first, uses = native.first_use_indices(fa_src, None)
+    remap = []
+    for k in fa_src[first].tolist():
+        attrs = _face_attrs_from_json(raw[k]) if k >= 0 else None
+        js = _face_attrs_json(SimpleNamespace(attrs=attrs)) if attrs else None
+        if not js:
+            remap.append(-1)
+            continue
+        key = _attrs_key(js)
+        t = table_index.get(key)
+        if t is None:
+            t = table_index[key] = len(table)
+            table.append(js)
+        remap.append(t)
+    face_attr = np.asarray(remap, dtype=np.int32)[uses]
     ne = len(plan.edges)
     arrays = {
         "pos": pos,
@@ -720,7 +843,7 @@ def _pack_plan(mesh, plan, sink: dict) -> dict:
         "rings": index[2 * ne:],
         "ring_sizes": np.asarray(sizes, dtype=np.int32),
         "ring_counts": np.asarray(counts, dtype=np.int32),
-        "face_attr": face_attr.astype(np.int32),
+        "face_attr": face_attr,
     }
     flags = (plan.soft.astype(np.uint8) | (plan.hidden.astype(np.uint8) << 1))
     arrays["edge_flags"] = flags
@@ -768,7 +891,10 @@ def save_scene(scene, path: Path, thumbnail: bytes | None = None,
     if fmt not in SAVE_FORMATS:
         raise ValueError(f"unknown save format {fmt!r}; "
                          f"one of {', '.join(SAVE_FORMATS)}")
-    plain = fmt == "json"
+    return _serialize_scene(scene, path, thumbnail, progress, fmt == "json")
+
+
+def _serialize_scene(scene, path, thumbnail, progress, plain, *, review=None):
     import gc
 
     # Mass object construction ahead, as in load_into and
@@ -780,13 +906,13 @@ def save_scene(scene, path: Path, thumbnail: bytes | None = None,
     _gc_was_enabled = gc.isenabled()
     gc.disable()
     try:
-        return _save_scene_inner(scene, path, thumbnail, progress, plain)
+        return _save_scene_inner(scene, path, thumbnail, progress, plain, review=review)
     finally:
         if _gc_was_enabled:
             gc.enable()
 
 
-def _save_scene_inner(scene, path: Path, thumbnail, progress, plain) -> dict:
+def _save_scene_inner(scene, path: Path, thumbnail, progress, plain, *, review=None):
     if progress:
         progress(0.1, "Serializing geometry…")
     # Decided BEFORE anything is serialized: a large document writes its
@@ -799,16 +925,40 @@ def _save_scene_inner(scene, path: Path, thumbnail, progress, plain) -> dict:
             return _save_document(scene, path, large=True, stream=stream,
                                   thumbnail=thumbnail, progress=progress)
     return _save_document(scene, path, large=False, thumbnail=thumbnail,
-                          progress=progress, plain=plain)
+                          progress=progress, plain=plain, review=review)
+
+
+def _unpainted_plan(mesh, plan):
+    """A small JSON block that only needs coordinates and edge flags."""
+    if plan is None:
+        return False
+    ne, nf = len(plan.edges), plan.nfaces
+    if _bulk_sized(ne, nf):
+        return False
+    src = mesh.__dict__["_deferred_source"]
+    indices = src["face_attr"]
+    return (not src["meta"].get("edge_materials")
+            and plan.curve.count(None) == ne and plan.layer.count(None) == ne
+            and len(indices) == nf and (not nf or max(indices.tolist()) < 0))
 
 
 def _save_document(scene, path, *, large, stream=None, thumbnail=None,
-                   progress=None, plain=False):
+                   progress=None, plain=False, review=None):
+    from core.lazy_mesh import plan_of
+
     # Accept a Scene or a bare Mesh (the M1 read-compat path feeds a Mesh).
     mesh = scene.mesh if hasattr(scene, "mesh") else scene
     geom = stream if large else None
 
     def mesh_json(mesh):
+        if stream is not None and _unpainted_plan(mesh, plan := plan_of(mesh)):
+            try:
+                return stream.unpainted(plan)
+            except ValueError as error:
+                if str(error) != "non-finite small mesh":
+                    raise
+                where = _non_finite_where(_plan_json(mesh, plan))
+                raise NonFiniteDocumentError(where) from None
         block = _mesh_json(mesh, geom)
         if stream is not None:
             _, missing = _pack_textures(block, blobs=stream.blobs, resolved=stream.resolved)
@@ -827,13 +977,14 @@ def _save_document(scene, path, *, large, stream=None, thumbnail=None,
         payload["ifc_project"] = dict(scene.ifc_project)
     groups = getattr(scene, "groups", None)
     kept = getattr(scene, "kept_components", None)
+    proto_index: dict = {}
     if groups or kept:
         # Component prototypes: each shared instance mesh is written ONCE —
         # including the ones only NESTED placements reference, which is what
         # keeps a component's internal repetition (the hedge: 9600 faces
         # placed 48 times) from being written out 48 times over.
-        proto_index: dict = {}
         protos: list = []
+        histories = {}
 
         def _entry(g):
             xf = getattr(g, "xform", None)
@@ -881,7 +1032,8 @@ def _save_document(scene, path, *, large, stream=None, thumbnail=None,
             if getattr(g, "ext", None):
                 # Extensions' parameters for this container (JSON-safe by
                 # contract); older readers ignore the key.
-                entry["ext"] = json.loads(json.dumps(g.ext, default=str))
+                entry["ext"] = _stored_ext(g.ext, entry.get("proto") if entry.get("component") else None,
+                                          histories)
             if getattr(g, "uid", None):
                 # The identity a scene's hidden-object list names.
                 entry["uid"] = g.uid
@@ -932,11 +1084,13 @@ def _save_document(scene, path, *, large, stream=None, thumbnail=None,
     folders = getattr(scene, "layer_folders", None)
     if folders:
         payload["layer_folders"] = list(folders)
-    from core.layers import folder_parent
-    parents = {f: folder_parent(scene, f) for f in folders or ()
-               if folder_parent(scene, f)}
-    if parents:
-        payload["layer_folder_parents"] = parents
+        from core.layers import folder_links, folders_of
+        # Inferred folders participate in resolution, but only explicitly
+        # listed folders have their own parent written to this IGZ field.
+        links = folder_links(scene, folders_of(scene), query=folders)
+        parents = {f: links[f] for f in folders if links[f]}
+        if parents:
+            payload["layer_folder_parents"] = parents
     own_lines = getattr(scene, "line_types", None)
     if own_lines:
         payload["line_types"] = {
@@ -964,11 +1118,10 @@ def _save_document(scene, path, *, large, stream=None, thumbnail=None,
     # The Scenes tab's folders (#1158). Older readers ignore both keys and
     # the "folder" of each scene: the scenes show as one flat list there.
     from core import scene_folders as SF
-    scene_folders = SF.folders_of(scene)
+    scene_folders = SF.relationships(scene)
     if scene_folders:
-        payload["scene_folders"] = scene_folders
-        parents = {f: SF.folder_parent(scene, f) for f in scene_folders
-                   if SF.folder_parent(scene, f)}
+        payload["scene_folders"] = list(scene_folders)
+        parents = {f: parent for f, parent in scene_folders.items() if parent}
         if parents:
             payload["scene_folder_parents"] = parents
     comps = getattr(scene, "compositions", None)
@@ -979,15 +1132,8 @@ def _save_document(scene, path, *, large, stream=None, thumbnail=None,
         payload["sheet_folders"] = [f.to_dict() for f in sheet_folders]
     dims = getattr(scene, "dimensions", None)
     if dims:
-        payload["dimensions"] = [
-            {"a": [d.a.x(), d.a.y(), d.a.z()],
-             "b": [d.b.x(), d.b.y(), d.b.z()],
-             "offset": [d.offset.x(), d.offset.y(), d.offset.z()],
-             **({"axis": d.axis} if getattr(d, "axis", None) else {}),
-             **({"layer": d.layer} if getattr(d, "layer", None) else {}),
-             **({"text": d.text} if getattr(d, "text", None) else {})}
-            for d in dims
-        ]
+        from formats.igz_dimensions import DimensionBindings
+        payload["dimensions"] = DimensionBindings(scene, proto_index).write_all(dims)
     mats = getattr(scene, "materials", None)
     if mats:
         payload["materials"] = [m.to_dict() for m in mats.values()]
@@ -1145,6 +1291,15 @@ def _save_document(scene, path, *, large, stream=None, thumbnail=None,
     try:
         if large:
             doc = stream.document(data)
+        elif review is not None and not blobs:
+            from core._native import native
+            if _plain_review(scene) and native.igz_review_ready(data):
+                # The save tree is still live. Encode it now, with collection
+                # deferred and before any reader or observer can run.
+                return review(data)
+            # The review hashes parsed JSON values. Preserve JSON key
+            # coercion, duplicate keys and validation without a file round trip.
+            return json.dumps(data, separators=(",", ":"), allow_nan=False)
         else:
             doc = json.dumps(data, indent=2, allow_nan=False)
     except ValueError:
@@ -1561,14 +1716,15 @@ def _parse_native(raw: bytes):
     return data
 
 
-def _parse_document(read, pump=None):
+def _parse_document(read, pump=None, *, mesh_blocks=True):
     """The tree of the document ``read()`` returns the bytes of (read in the
     worker too: inflating is most of the wait)."""
     def work():
         raw = read()
-        data = _parse_native(raw)
-        if data is not None:
-            return data
+        if mesh_blocks:
+            data = _parse_native(raw)
+            if data is not None:
+                return data
         text = raw.decode("utf-8")
         del raw
         return json.loads(text, parse_constant=_note_constant)
@@ -1597,14 +1753,15 @@ def _read_member_flat(archive, name):
     return buf
 
 
-def _read_document(path: Path, pump=None):
+def _read_document(path: Path, pump=None, *, mesh_blocks=True):
     """``(data, archive)`` for a document of either shape — the archive is
     ``None`` for a plain-JSON one, and stays open while the caller extracts
-    embedded images."""
+    embedded images. Set mesh_blocks=False when the consumer needs the
+    saved JSON tree itself, before mesh arrays are prepared for loading."""
     with path.open("rb") as f:
         if f.read(len(_ZIP_MAGIC)) != _ZIP_MAGIC:
             f.seek(0)
-            return _parse_document(f.read, pump), None
+            return _parse_document(f.read, pump, mesh_blocks=mesh_blocks), None
     import zipfile
     from core import zip_limits
     archive = zipfile.ZipFile(path)
@@ -1613,7 +1770,7 @@ def _read_document(path: Path, pump=None):
         # this archive: one check covers them all.
         zip_limits.check(archive, path.name)
         data = _parse_document(lambda: _read_member_flat(archive, _DOC_ENTRY),
-                               pump)
+                               pump, mesh_blocks=mesh_blocks)
     except KeyError:
         archive.close()
         raise ValueError(
@@ -1622,6 +1779,42 @@ def _read_document(path: Path, pump=None):
         archive.close()
         raise
     return data, archive
+
+
+_SAVE_REVIEW = save_scene, _read_document, _write_atomic
+
+
+def _plain_review(scene):
+    """Reading an ordinary empty sheet list cannot mutate the save tree."""
+    from core.scene import Scene
+    if (type(scene) is not Scene or Scene.__getattribute__ is not object.__getattribute__
+            or "compositions" in vars(Scene)):
+        return False
+    sheets = vars(scene).get("compositions")
+    return type(sheets) is list and not sheets
+
+
+@contextmanager
+def _review_document(scene, path, *, encode):
+    """Yield canonical review bytes with any checked archive open for hashing."""
+    save, read, write = _SAVE_REVIEW
+    if save_scene is save and _read_document is read and _write_atomic is write:
+        result = _serialize_scene(scene, path, None, None, False, review=encode)
+        if isinstance(result, bytes):
+            yield result, None
+            return
+        if isinstance(result, str):
+            yield encode(json.loads(result, parse_constant=_note_constant)), None
+            return
+    else:
+        # A custom writer or reader can observe or change the on-disk file.
+        save_scene(scene, path)
+    data, archive = _read_document(path, mesh_blocks=False)
+    try:
+        yield encode(data), archive
+    finally:
+        if archive is not None:
+            archive.close()
 
 
 def _read_members(archive, names: list) -> dict:
@@ -1991,6 +2184,7 @@ def _load_into_inner(scene, path: Path, progress=None, *, embedded_only=False) -
                  "Building geometry…")
             last = _time.monotonic()
     legacy_group_index = 0
+    histories = {}
     namespace = UUID(scene.ifc_namespace)
     from core.image_plane import ImagePlane
 
@@ -2018,7 +2212,7 @@ def _load_into_inner(scene, path: Path, progress=None, *, embedded_only=False) -
         if isinstance(raw.get("text3d"), dict):
             group.text3d = dict(raw["text3d"])
         if isinstance(raw.get("ext"), dict):
-            group.ext = raw["ext"]
+            group.ext = _loaded_ext(raw, histories)
         if raw.get("hidden"):
             group.hidden = True
         if raw.get("locked"):
@@ -2091,6 +2285,7 @@ def _load_into_inner(scene, path: Path, progress=None, *, embedded_only=False) -
     # are identical entry for entry, so an entry equal to one already read
     # is dropped; two dimensions that differ in anything both stay.
     seen_dims: set = set()
+    bindings = None
     for raw in payload.get("dimensions", []):
         key = json.dumps(raw, sort_keys=True, default=str)
         if key in seen_dims:
@@ -2100,7 +2295,10 @@ def _load_into_inner(scene, path: Path, progress=None, *, embedded_only=False) -
             QVector3D(*raw["a"]), QVector3D(*raw["b"]),
             QVector3D(*raw["offset"]), layer=raw.get("layer") or None,
             text=raw.get("text") or None, axis=raw.get("axis") or None)
-        dim.bind(scene)         # the vertex at that spot is the one snapped to
+        if bindings is None:
+            from formats.igz_dimensions import DimensionBindings
+            bindings = DimensionBindings(scene, {id(m): i for i, m in enumerate(proto_meshes)})
+        bindings.bind(dim, raw)
         scene.dimensions.append(dim)
 
     # A document from before the ends could be chosen drew oblique ticks:
@@ -2232,6 +2430,9 @@ def _load_into_inner(scene, path: Path, progress=None, *, embedded_only=False) -
         _release_in_steps(data, lambda: tick(0.98, "Finishing…"))
     data = payload = None
     scene.version += 1
+    if bindings is not None:
+        for dim in bindings.legacy:
+            dim._legacy_dimension_version = scene.version
 
 
 _matrix_rows = itemgetter(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15)
@@ -2608,8 +2809,10 @@ def _geometry_arrays(meta, blob: bytes) -> dict:
         size = count * np.dtype(dtype).itemsize
         if offset + size > len(blob):
             raise bad(name)
-        out[name] = np.frombuffer(blob, dtype=dtype, count=count,
-                                  offset=offset).reshape(shape)
+        array = np.frombuffer(blob, dtype=dtype, count=count, offset=offset).reshape(shape)
+        # Our writer aligns each block to eight bytes. An imported block
+        # can be byte-packed, but native array views require aligned data.
+        out[name] = array if array.flags.aligned else array.copy()
     for name in ("pos", "edges", "rings", "ring_sizes", "ring_counts",
                  "face_attr", "edge_flags"):
         if name not in out:
@@ -2654,6 +2857,95 @@ def _document_geometry_arrays(meta, geom: dict) -> dict:
     return _geometry_arrays(meta, blob)
 
 
+class _PlannedPlacement:
+    """The identical plan-to-mesh walk for closed JSON and binary groups."""
+
+    __slots__ = ("source", "fallback")
+
+    def __init__(self, source, fallback=None):
+        # The binary callback originally captured the array references at
+        # load time. Keep them even if the source dict later changes.
+        self.source = source if fallback is None else source.copy()
+        self.fallback = fallback
+
+    def __call__(self, mesh, plan):
+        source = self.source
+        if self.fallback is not None:
+            import numpy as np
+            from core import mesh as _mesh_mod
+
+            # Rust and NumPy may quantize points outside this range differently.
+            if np.abs(source["pos"]).max() >= 2**63 / _mesh_mod._KEY_SCALE:
+                self.fallback(mesh)
+                return
+        _build_planned_geometry(mesh, source["meta"], plan, source["face_attr"])
+        mesh._chunk_dirty = True
+        # The bulk builder mutates once for each nonempty entity array.
+        mesh._mut_serial += (1 if self.fallback is None and source["sequential"] else
+                             bool(len(source["edges"])) + bool(len(source["counts"])))
+
+
+def _drawing_check(hypot, min_area):
+    """Preflight a deferred read without invoking the builder's callbacks."""
+    from numpy import ndarray
+    from core import _native, lazy_mesh, mesh as _mesh_mod
+
+    limit = float(lazy_mesh._weld_limit(_mesh_mod._KEY_SCALE))
+    snapshot_type = _native.native.PlacementSnapshot
+
+    def drawing_for(mesh):
+        data = mesh.__dict__
+        builder = data.get("_deferred_build_from_plan")
+        plan = data.get("_deferred_plan")
+        if (type(builder) is not _PlannedPlacement or type(plan) is not lazy_mesh.Plan
+                or type(plan.extra) is not dict):
+            return None
+        drawing = plan.extra.get("workbench_drawing")
+        if type(drawing) is not snapshot_type:
+            return None
+        # Even an empty custom list can change another group on extend.
+        for name in ("vertices", "edges", "faces"):
+            items = data.get(name)
+            if type(items) is not list or items:
+                return None
+        if (type(data.get("_registry")) is not dict or data["_registry"]
+                or type(data.get("_mut_serial")) is not int):
+            return None
+        src = builder.source
+        if type(src) is not dict:
+            return None
+        meta = src.get("meta")
+        if type(meta) is not dict:
+            return None
+        for key in meta:
+            if type(key) is not str:
+                return None
+            if key == "face_attrs" or key == "edge_materials":
+                items = meta[key]
+                if items is not None and (type(items) is not list or items):
+                    return None
+        binary = builder.fallback is not None
+        if binary:
+            pos = src.get("pos")
+            if type(pos) is not ndarray or not pos.size:
+                return None
+            extent = _native.native.drawing_extent(src, False)
+            if extent is None or extent >= limit:
+                return None
+        elif type(src.get("sequential")) is not bool:
+            return None
+        if binary or not src["sequential"]:
+            for name in ("edges", "counts"):
+                array = src.get(name)
+                if type(array) is not ndarray or array.ndim == 0:
+                    return None
+        if drawing.fits_mesh(plan.__dict__, src.get("face_attr"), hypot, min_area, limit):
+            return drawing
+        return None
+
+    return drawing_for
+
+
 def _load_geometry(mesh, meta, geom: dict) -> None:
     """Rebuild a mesh from its format-3 block — the same weld and the same
     bulk edge/face creation as the JSON path, fed from arrays."""
@@ -2690,6 +2982,13 @@ def _load_geometry(mesh, meta, geom: dict) -> None:
         rings = rings[np.repeat(keep_r, sizes)]
         sizes, counts = sizes[keep_r], counts[~face_bad]
         face_attr = face_attr[~face_bad]
+        # Bounds and both welders read the whole position array. Retain
+        # points referenced by surviving records, in their original order.
+        used = np.zeros(len(pos), dtype=bool)
+        used[edges] = True
+        used[rings] = True
+        remap = np.cumsum(used, dtype=np.int64) - 1
+        pos, edges, rings = pos[used], remap[edges], remap[rings]
     if not len(pos) or not (len(edges) or len(counts)):
         return
     if curves is not None and curves.size:
@@ -2702,23 +3001,13 @@ def _load_geometry(mesh, meta, geom: dict) -> None:
         _build_geometry(mesh, meta, pos, edges, flags, curves, layers,
                         rings, sizes, counts, face_attr)
 
-    def build_from_plan(mesh, plan):
-        # Out-of-range coordinates can quantize differently in the Rust
-        # preview and NumPy builder. Leave their handling to the old path.
-        if np.abs(pos).max() >= 2**63 / _mesh_mod._KEY_SCALE:
-            build(mesh)
-            return
-        _build_planned_geometry(mesh, meta, plan, face_attr)
-        mesh._chunk_dirty = True
-        mesh._mut_serial += bool(len(edges)) + bool(len(counts))
-
+    source = dict(meta=meta, pos=pos, edges=edges, flags=flags,
+                  curves=curves, layers=layers, rings=rings, sizes=sizes,
+                  counts=counts, face_attr=face_attr)
+    planned = None if has_bad_points else _PlannedPlacement(source, build)
     if not (_native.wanted()
-            and _mesh_mod.DeferredMesh.defer(
-                mesh, build, len(counts),
-                dict(meta=meta, pos=pos, edges=edges, flags=flags,
-                     curves=curves, layers=layers, rings=rings, sizes=sizes,
-                     counts=counts, face_attr=face_attr),
-                build_from_plan=None if has_bad_points else build_from_plan)):
+            and _mesh_mod.DeferredMesh.defer(mesh, build, len(counts), source,
+                                             build_from_plan=planned)):
         build(mesh)
 
 

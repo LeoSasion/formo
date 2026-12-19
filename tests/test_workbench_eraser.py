@@ -1,12 +1,108 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Qt eraser strokes retain their mode, topology and single undo boundary."""
 import pytest
+from PySide6.QtGui import QVector3D
 
+from core.group import Group
+from core.layers import Layer
 from scripts.formo_workbench import DEMO, Document
 
 
 def _mesh(doc):
     return doc.snapshot("test")["mesh"]
+
+
+def _segments(doc, curve_ids):
+    result = []
+    for i, curve in enumerate(curve_ids):
+        edge = doc.scene.mesh.add_edge(QVector3D(i, 0, 0), QVector3D(i + 1, 0, 0))
+        edge.curve = curve
+        result.append(edge)
+    _mesh(doc)
+    return result
+
+
+def test_eraser_checks_only_requested_edges_and_rechecks_after_layer_lock(monkeypatch):
+    doc = Document()
+    try:
+        scene = doc.scene
+        layer = Layer("Frame")
+        scene.layers.append(layer)
+        edges = _segments(doc, [None] * 128)
+        edges[-1].layer = layer.name
+        ids = [doc.edge_ids[edges[i]] for i in (100, -1, 100)]
+        checked = []
+        display_state = scene.entity_display_state
+
+        def spy(edge):
+            checked.append(edge)
+            return display_state(edge)
+
+        monkeypatch.setattr(scene, "entity_display_state", spy)
+        layer.locked = True
+        with pytest.raises(ValueError):
+            doc.command(dict(op="erase", mode="hide", ids=ids))
+        assert not any(e.hidden for e in edges)
+        assert not doc.history.undo_stack
+        assert set(checked) == {edges[100], edges[-1]}
+        checked.clear()
+        layer.locked = False
+        doc.command(dict(op="erase", mode="hide", ids=ids))
+        assert len(checked) == 2
+        assert doc.history.undo_stack[-1].entities == [edges[100], edges[-1]]
+    finally:
+        doc.close()
+
+
+def test_eraser_expands_each_curve_at_first_hit_and_preserves_segment_order(monkeypatch):
+    doc = Document()
+    try:
+        edges = _segments(doc, [0, 1, None, 0, 1, 1, 0])
+        ids = [doc.edge_ids[edges[i]] for i in (4, 2, 3, 5, 0, 4)]
+        locked = Layer("Fixed")
+        doc.scene.layers.append(locked)
+        locked.locked = True
+        edges[1].layer = locked.name
+        monkeypatch.setattr(doc.scene.mesh, "curve_edges", lambda _: pytest.fail("per-hit curve scan"))
+        doc.command(dict(op="erase", mode="soften", ids=ids))
+        assert doc.history.undo_stack[-1].edges == [edges[i] for i in (4, 5, 2, 0, 3, 6)]
+        assert not edges[1].soft
+        doc.command(dict(op="undo"))
+        assert not any(e.soft for e in edges)
+        # A topology erasure acts on the whole curve, including its
+        # non-pickable members, as long as the requested segment is editable.
+        doc.command(dict(op="erase", ids=ids[:1]))
+        assert doc.scene.mesh.edges == [edges[i] for i in (0, 2, 3, 6)]
+        doc.command(dict(op="undo"))
+        assert doc.scene.mesh.edges == edges
+    finally:
+        doc.close()
+
+
+def test_eraser_keeps_edge_priority_and_rejects_stale_restore_ids():
+    doc = Document()
+    try:
+        edge, other = _segments(doc, [None, None])
+        key = doc.edge_ids[edge]
+        group = Group(name="Duplicate")
+        group.uid = key
+        doc.scene.groups.append(group)
+        doc.command(dict(op="erase", mode="hide", ids=[key]))
+        assert edge.hidden and not group.hidden
+        _mesh(doc)
+        seam = doc.restore_edge_ids[edge]
+        doc.command(dict(op="erase", mode="restore", ids=[seam]))
+        assert not edge.hidden
+        other.soft = True
+        _mesh(doc)
+        assert doc.restore_edge_ids[edge] == seam
+        with pytest.raises(ValueError):
+            doc.command(dict(op="erase", mode="restore", ids=[doc.restore_edge_ids[other], seam]))
+        assert other.soft and len(doc.history.undo_stack) == 2
+        doc.command(dict(op="undo"))
+        assert edge.hidden and other.soft
+    finally:
+        doc.close()
 
 
 @pytest.mark.parametrize("mode,flag", [("hide", "hidden"), ("soften", "soft")])
@@ -82,7 +178,6 @@ def test_eraser_deletes_annotations_only_on_plain_strokes_and_undo_restores_both
 
 
 def test_eraser_geo_paths_skip_profiles_and_keep_the_same_target_through_undo():
-    from PySide6.QtGui import QVector3D
     from georef.geopath import GeoPath
 
     doc = Document()

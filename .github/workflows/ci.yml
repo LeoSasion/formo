@@ -38,7 +38,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
       - run: cargo test --locked --manifest-path rust/formo_workbench/Cargo.toml
+      - name: Exercise the desktop WASM host with both real plugins
+        shell: pwsh
+        run: |
+          cargo build --locked --manifest-path rust/Cargo.toml --release -p formo_wall -p formo_inspector --target wasm32-unknown-unknown
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:FORMO_WALL_WASM = (Resolve-Path rust/target/wasm32-unknown-unknown/release/formo_wall.wasm).Path
+          $env:FORMO_INSPECTOR_WASM = (Resolve-Path rust/target/wasm32-unknown-unknown/release/formo_inspector.wasm).Path
+          cargo test --locked --manifest-path rust/formo_workbench/Cargo.toml --lib plugins::tests -- --include-ignored --test-threads=1
 
   workbench-web:
     name: Workbench Web release (WASM)
@@ -132,6 +142,30 @@ jobs:
           python -m pip install --quiet maturin
           maturin build --release -m rust/formo_core/Cargo.toml -o "$RUNNER_TEMP/wheels"
           python -m pip install "$RUNNER_TEMP"/wheels/formo_core-*.whl
+
+      - name: Native model API, CLI, MCP and WASM guest
+        if: matrix.shard == 0
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo test --locked --manifest-path rust/formo_core/Cargo.toml --no-default-features -- --test-threads=1
+          cargo test --locked --manifest-path rust/Cargo.toml --workspace -- --test-threads=1
+          cargo build --locked --manifest-path rust/Cargo.toml --release -p formo
+          cargo build --locked --manifest-path rust/Cargo.toml --release -p formo_wall -p formo_inspector -p formo_levels -p formo_solids -p formo_wall_tool -p formo_survey -p formo_model_info --target wasm32-unknown-unknown
+          export FORMO_CLI="$PWD/rust/target/release/formo"
+          export FORMO_WALL_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_wall.wasm"
+          export FORMO_INSPECTOR_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_inspector.wasm"
+          export FORMO_LEVELS_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_levels.wasm"
+          export FORMO_SOLIDS_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_solids.wasm"
+          export FORMO_INFO_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_model_info.wasm"
+          export FORMO_SURVEY_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_survey.wasm"
+          export FORMO_WALL_TOOL_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_wall_tool.wasm"
+          cargo test --locked --manifest-path rust/Cargo.toml -p formo_plugin_host --test observers -- --ignored --test-threads=1
+          cargo test --locked --manifest-path rust/Cargo.toml -p formo_plugin_host --test tool_replay -- --ignored --skip tool_latency --test-threads=1
+          cargo test --locked --manifest-path rust/Cargo.toml -p formo_plugin_host --lib registered_plans -- --ignored
+          python -m pytest -q tests/test_formo_model_api.py tests/test_formo_wasm_plugins.py tests/test_formo_model_topology.py tests/test_formo_rust_sdk.py tests/test_formo_rust_tools.py tests/test_formo_model_events.py tests/test_formo_model_notifications.py tests/test_formo_model_observers.py tests/test_formo_model_spatial.py tests/test_formo_model_sections.py tests/test_formo_model_containment.py tests/test_formo_model_intersections.py tests/test_formo_model_definitions.py tests/test_formo_model_dependencies.py tests/test_required_rust_engine.py
+          python -m pytest -q tests/test_formo_model_stage_review.py tests/test_formo_model_attributes.py tests/test_formo_model_attribute_plugin.py tests/test_formo_model_dimension_anchors.py tests/test_formo_model_dimension_files.py
 
       - name: Test-only dependencies
         # ifcopenshell is the independent IFC reader the export is validated

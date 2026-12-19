@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "action": "query",
+  "unit": "mm",
+  "steps": [
+    {"op": "find_objects", "filter": {"name": "甲座"}, "as": "tower"},
+    {"op": "list_children", "target": {"ref": "tower"}},
+    {"op": "list_children", "target": {"ref": "tower"}, "path": ["0200000000000002"]},
+    {"op": "list_children", "target": {"ref": "tower"}, "path": ["0200000000000001"], "offset": 1, "limit": 1}
+  ]
+}

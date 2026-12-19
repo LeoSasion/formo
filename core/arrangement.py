@@ -96,77 +96,22 @@ def _point_in_polygon(p, poly: list) -> bool:
 
 # ---- Arrangement -----------------------------------------------------------
 
-def _build_graph(segments_2d):
-    """Split all segments at intersections and return ``(coords, adjacency)``:
-    ``coords`` maps a vertex key to its (x, y); ``adjacency`` maps a key to the
-    set of neighbour keys (undirected, deduplicated, no self-loops)."""
+def _split_graph(segments_2d):
     rows = _native.require().arrangement_graph_rows(
         segments_2d, _TOL, _ON_SEG, _EPS)
     keys = [(int(x), int(y)) for (x, y), _, _ in rows]
-    coords = {key: point for key, (_, point, _) in zip(keys, rows)}
-    adj = {key: {keys[i] for i in neighbours}
-           for key, (_, _, neighbours) in zip(keys, rows)}
-    return coords, adj
+    points = [p for _, p, _ in rows]
+    return keys, points, ({keys[i] for i in ns} for _, _, ns in rows)
 
 
-def _prune_dangling(adj):
-    """Iteratively drop degree-1 vertices (and their edges): a dangling chain
-    borders no face, so it must not appear in a traced loop."""
-    changed = True
-    while changed:
-        changed = False
-        for k in list(adj.keys()):
-            if len(adj[k]) == 1:
-                (other,) = tuple(adj[k])
-                adj[other].discard(k)
-                del adj[k]
-                changed = True
-            elif len(adj[k]) == 0:
-                del adj[k]
-                changed = True
+def _build_graph(segments_2d):
+    """Keyed view of the complete split graph, before leaf removal."""
+    keys, points, rings = _split_graph(segments_2d)
+    return dict(zip(keys, points)), dict(zip(keys, rings))
 
 
-def _trace_faces(coords, adj) -> list:
-    """Trace every face as a vertex-key loop via the next-edge-clockwise rule.
-    Bounded faces come out CCW; the unbounded face comes out CW."""
-    # Sort each vertex's neighbours by angle (ascending).
-    order: dict = {}
-    for k, nbrs in adj.items():
-        kx, ky = coords[k]
-        order[k] = sorted(
-            nbrs, key=lambda m: math.atan2(coords[m][1] - ky, coords[m][0] - kx)
-        )
-
-    def next_he(u, v):
-        # Arriving at v from u: take the neighbour of v just clockwise from u.
-        ring = order[v]
-        idx = ring.index(u)
-        return ring[idx - 1]  # previous in CCW-sorted == clockwise next
-
-    visited: set = set()
-    loops = []
-    for u in adj:
-        for v in adj[u]:
-            if (u, v) in visited:
-                continue
-            loop = []
-            cu, cv = u, v
-            while (cu, cv) not in visited:
-                visited.add((cu, cv))
-                loop.append(cu)
-                cu, cv = cv, next_he(cu, cv)
-                if len(loop) > 100000:  # pathological guard
-                    break
-            if len(loop) >= 3:
-                loops.append(loop)
-    return loops
-
-
-def _arrange(segments_3d, origin, normal):
-    """Shared core: project, split, and trace. Returns
-    ``(coords, full_adj, faces_xy, to3d)`` where ``full_adj`` is the split edge
-    graph *before* dangling pruning and ``faces_xy`` is ``[(outer, [holes])]`` in
-    plane coords. ``coords``/``faces_xy`` are empty when there's nothing to do."""
+def _arrange(segments_3d, origin, normal, *, with_edges=False):
+    """Project, split, trace. Keep split edges only for a full rebuild."""
     u, v = plane_basis(normal)
 
     def to2d(p):
@@ -182,14 +127,13 @@ def _arrange(segments_3d, origin, normal):
         if (pa[0] - pb[0]) ** 2 + (pa[1] - pb[1]) ** 2 > _TOL * _TOL:
             segs.append((pa, pb))
     if not segs:
-        return {}, {}, [], to3d
+        return [], [], to3d
 
-    coords, full_adj = _build_graph(segs)
-    adj = {k: set(ns) for k, ns in full_adj.items()}  # copy; prune the copy
-    _prune_dangling(adj)
-    loops = _trace_faces(coords, adj)
-    faces_xy = _classify(loops, coords)
-    return coords, full_adj, faces_xy, to3d
+    # Preserve the current interpreter's set order and atan2, while keeping
+    # the adjacency and cycle walk in one native call.
+    edges, points, loops = _native.require().arrangement_trace(
+        segs, _TOL, _ON_SEG, _EPS, with_edges, math)
+    return edges, _classify(loops, points), to3d
 
 
 def _classify(loops, coords) -> list:
@@ -263,7 +207,7 @@ def planar_arrangement(segments_3d, origin: QVector3D, normal: QVector3D) -> lis
     """Rebuild minimal faces from coplanar ``segments_3d`` (list of
     ``(QVector3D, QVector3D)``). Returns ``[(outer_loop, [hole_loops]), …]`` with
     every loop a list of ``QVector3D`` on the plane."""
-    _coords, _adj, faces_xy, to3d = _arrange(segments_3d, origin, normal)
+    _, faces_xy, to3d = _arrange(segments_3d, origin, normal)
     return [
         ([to3d(p) for p in outer], [[to3d(p) for p in h] for h in holes])
         for outer, holes in faces_xy
@@ -274,16 +218,8 @@ def planar_rebuild(segments_3d, origin: QVector3D, normal: QVector3D):
     """Full planar rebuild: returns ``(edges_3d, faces_3d)`` where ``edges_3d`` is
     the complete split edge set (so nothing is lost, including spurs) and
     ``faces_3d`` is ``[(outer, [holes])]`` — exactly what the command re-adds."""
-    coords, full_adj, faces_xy, to3d = _arrange(segments_3d, origin, normal)
-    edges = []
-    seen = set()
-    for k, nbrs in full_adj.items():
-        for m in nbrs:
-            key = frozenset((k, m))
-            if key in seen:
-                continue
-            seen.add(key)
-            edges.append((to3d(coords[k]), to3d(coords[m])))
+    split, faces_xy, to3d = _arrange(segments_3d, origin, normal, with_edges=True)
+    edges = [(to3d(a), to3d(b)) for a, b in split]
     faces = [
         ([to3d(p) for p in outer], [[to3d(p) for p in h] for h in holes])
         for outer, holes in faces_xy

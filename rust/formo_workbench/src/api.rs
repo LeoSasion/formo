@@ -220,6 +220,9 @@ pub(crate) struct Snapshot {
     pub site: crate::app::site::Snapshot,
     #[serde(default)]
     pub edit_path: Vec<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(default)]
+    pub edit_ids: Vec<String>,
     #[serde(default)]
     pub editable_edges: Option<Vec<String>>,
     #[serde(default)]
@@ -430,6 +433,11 @@ pub(crate) struct ModelingApi {
 }
 
 impl ModelingApi {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn document_id(&self) -> Option<&str> {
+        self.document_id.as_deref()
+    }
+
     pub fn revision(&self) -> Option<&str> {
         self.revision.as_deref()
     }

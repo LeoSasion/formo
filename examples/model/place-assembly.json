@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op": "box", "as": "column", "name": "柱样", "size": [1000, 2000, 3000]},
+    {"op": "make_component", "target": {"ref": "column"}},
+    {"op": "rotate", "target": {"ref": "column"}, "axis": "z", "degrees": 90},
+    {"op": "define_layer", "name": "主体"},
+    {"op": "activate_layer", "name": "主体"},
+    {
+      "op": "place_assembly", "as": "building", "name": "乙座", "origin": [10000, 20000, 0],
+      "children": [
+        {
+          "op": "group", "name": "首层", "origin": [1000, 0, 0],
+          "children": [
+            {"op": "place_instances", "target": {"ref": "column"}, "names": ["西柱", "东柱"],
+             "grid": {"spacing": [4000, 0, 0], "counts": [2, 1, 1]}}
+          ]
+        },
+        {
+          "op": "group", "name": "二层", "origin": [0, 0, 5000],
+          "children": [
+            {"op": "instance", "target": {"ref": "column"}, "origin": [2000, 0, 0]}
+          ]
+        }
+      ]
+    },
+    {"op": "measure", "target": {"ref": "building"}},
+    {"op": "mirror", "target": {"ref": "building"}, "axis": "x", "at": 0},
+    {"op": "list_children", "target": {"ref": "building"}},
+    {"op": "measure", "target": {"ref": "building"}}
+  ]
+}

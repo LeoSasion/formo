@@ -450,3 +450,64 @@ def test_a_polyface_written_twice_leaves_no_double_faces(tmp_path):
                           for v in f.loop) for f in mesh.faces]
     assert len(outlines) == 11                 # the shared wall counts once
     assert len(set(outlines)) == len(outlines)
+
+def test_survey_runs_preserve_double_bounds_and_separate_paths():
+    import numpy as np
+    from core._native import require
+
+    rows = [(4_382_140.125, 1., 0.), (4_382_140.126, 2., 1.),
+            (-30., 3., 2.), (-30., 0., 1.), (-50., 1., 1.)]
+    points, starts, low, high = require().survey_runs(rows, [2, 0, 3], .001)
+    assert points.dtype == np.float64
+    np.testing.assert_array_equal(points, np.array(rows) * .001)
+    np.testing.assert_array_equal(starts, [0, 2, 3])
+    np.testing.assert_array_equal(low, points.min(axis=0))
+    np.testing.assert_array_equal(high, points.max(axis=0))
+    for sizes in ([4], [-1, 6], [2**63 - 1] * 3):
+        with pytest.raises(ValueError, match="complete XYZ runs"):
+            require().survey_runs(rows, sizes, 1.)
+
+
+def test_shared_line_then_curve_preserves_the_curve_id(tmp_path):
+    doc = _doc()
+    msp = doc.modelspace()
+    msp.add_line((0, 0), (2, 0))
+    msp.add_lwpolyline([(0, 0, 0.), (2, 0, .4), (4, 0, 0.)], format="xyb")
+    msp.add_line((2, 0), (0, 0))
+    scene, _ = _load(tmp_path, doc)
+    edges = scene.groups[0].mesh.edges
+    assert len(edges) > 2
+    assert edges[0].curve is not None
+    assert {edge.curve for edge in edges} == {edges[0].curve}
+
+def test_dxf_stitch_uses_raw_seeds_and_keeps_partial_registration(monkeypatch):
+    from types import SimpleNamespace
+    from core import history
+    from core.mesh import Mesh
+    from formats.dxf_in import _stitch_loops
+
+    mesh = Mesh()
+    # Points on opposite sides of the grid boundary probe the same vertex.
+    def point(x, y):
+        return SimpleNamespace(x=x, y=y, z=0.)
+
+    loops = [[point(.000049, 0), point(10, 0), point(0, 2)],
+             [point(30, 0), point(float("nan"), 0), point(40, 0)],
+             [point(.000051, 0), point(0, 2), point(-2, 0)]]
+    seen = []
+    monkeypatch.setattr(history, "run_stitch", lambda m, seed, faces, **kw:
+                        seen.append((m, seed, faces, kw)))
+    _stitch_loops(mesh, loops, 1., (0., 0., 0.))
+    assert len(mesh.faces) == 2
+    assert mesh.faces[0].loop[0] is mesh.faces[1].loop[0]
+    assert [v.position.x() for v in mesh.vertices][-2:] == [30., -2.]
+    seed = {(0., 0., 0.), (.0001, 0., 0.), (10., 0., 0.), (0., 2., 0.), (-2., 0., 0.)}
+    assert seen == [(mesh, seed, set(mesh.faces), {"coplanar_merge": True})]
+
+def test_survey_stitch_keys_match_corner_rounding():
+    from core._native import require
+    from core.topology import _key
+    from PySide6.QtGui import QVector3D
+
+    rows = [(x / 32., -x / 32., -.00001) for x in range(-47, 48, 2)]
+    assert require().fusion_keys(rows) == [_key(QVector3D(*p)) for p in rows]

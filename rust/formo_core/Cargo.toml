@@ -3,18 +3,33 @@ name = "formo_core"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "Native kernels for FORMO · 方墨's heavy computations (optional: Python falls back)"
+description = "Required native modeling and geometry kernels for FORMO · 方墨"
 publish = false
 
 [lib]
 name = "formo_core"
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["python"]
+python = ["dep:numpy", "dep:pyo3", "dep:pythonize", "dep:rayon"]
 
 [dependencies]
-numpy = "0.29"
-pyo3 = { version = "0.29", features = ["extension-module", "abi3-py310"] }
-rayon = "1.12.0"
-i_overlay = "9.1"
+formo_api = { path = "../formo_api" }
+sculta-core = { git = "https://github.com/wrong-nebula/sculta.git", rev = "bdf85539a2b458ba50e2acd92ec8a15d3bbc048b" }
+meshbrep = "=0.4.0"
+indexmap = "2.15"
+base64 = "0.22"
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+uuid = { version = "1", features = ["v4", "v5"] }
+pythonize = { version = "0.29", optional = true }
+numpy = { version = "0.29", optional = true }
+pyo3 = { version = "0.29", features = ["extension-module", "abi3-py310"], optional = true }
+rayon = { version = "1.12.0", optional = true }
+i_overlay = "=9.1.0"
+robust = "=1.2.0"
 
 [profile.release]
 opt-level = 3

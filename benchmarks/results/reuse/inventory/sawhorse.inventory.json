@@ -1,0 +1,201 @@
+{
+  "project": "sawhorse3d/sawhorse",
+  "commit": "33e84f58dfd69d9b4b906111655eebeba2a13e3e",
+  "date": "2026-12-14T15:10:29-08:00",
+  "lock_sha256": "351f9e770b99ad20bdbc3d4ecc7ac4bdacc6eec0590d25e7dab09cca4fa411d0",
+  "notice_sha256": {
+    "LICENSE-APACHE": "13dd21405e1b73cbbdbaa61d2e957c0427e6e6bb0c500e4b3ae58a651c086292",
+    "LICENSE-MIT": "e5f21ea4de5733495d6632a1d131e555a7b79d6cf3c0ca3c5120ae5915f58ac0",
+    "docs/THIRD-PARTY.md": "bc9a15962e47c20c6dc78e68e3d1030f78cfe831bda0b346a36bcc7f766fcaf0",
+    "plugins/cabinet-generator/LICENSE": "ed7e8e30d1635624d62d11c2513387c076657411d1fff62645e010362c1b741d",
+    "plugins/model-report/LICENSE": "ed7e8e30d1635624d62d11c2513387c076657411d1fff62645e010362c1b741d",
+    "plugins/shelf-pin-holes/LICENSE": "ed7e8e30d1635624d62d11c2513387c076657411d1fff62645e010362c1b741d"
+  },
+  "packages": [
+    {
+      "name": "sawhorse-cli",
+      "dir": "crates/cli",
+      "version": "0.1.0-alpha.7",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde ^1",
+        "serde_json ^1"
+      ],
+      "internal_direct": [
+        "sawhorse-kernel",
+        "sawhorse-shz"
+      ],
+      "rs": 3,
+      "lines": 600,
+      "test_attributes": 8
+    },
+    {
+      "name": "sawhorse-export",
+      "dir": "crates/export",
+      "version": "0.1.0-alpha.7",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "crc32fast ^1.5",
+        "flate2 ^1.1",
+        "glam ^0.34",
+        "serde ^1",
+        "serde_json ^1",
+        "thiserror ^2",
+        "zip ^8"
+      ],
+      "internal_direct": [
+        "sawhorse-inference",
+        "sawhorse-kernel",
+        "sawhorse-tessellate"
+      ],
+      "rs": 15,
+      "lines": 7784,
+      "test_attributes": 55
+    },
+    {
+      "name": "sawhorse-import",
+      "dir": "crates/import",
+      "version": "0.1.0-alpha.7",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "glam ^0.34",
+        "quick-xml ^0.39",
+        "serde ^1",
+        "serde_json ^1",
+        "thiserror ^2",
+        "threemf ^0.8",
+        "zip ^8"
+      ],
+      "internal_direct": [
+        "sawhorse-kernel"
+      ],
+      "rs": 11,
+      "lines": 4163,
+      "test_attributes": 32
+    },
+    {
+      "name": "sawhorse-inference",
+      "dir": "crates/inference",
+      "version": "0.1.0-alpha.7",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "glam ^0.34",
+        "serde ^1",
+        "serde_json ^1"
+      ],
+      "internal_direct": [
+        "sawhorse-kernel",
+        "sawhorse-tessellate"
+      ],
+      "rs": 10,
+      "lines": 6604,
+      "test_attributes": 65
+    },
+    {
+      "name": "sawhorse-kernel",
+      "dir": "crates/kernel",
+      "version": "0.1.0-alpha.7",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "arbitrary ^1.5",
+        "cavalier_contours ^0.9",
+        "glam ^0.34",
+        "manifold-rust =0.16.0",
+        "robust ^1.2",
+        "serde ^1",
+        "serde_json ^1",
+        "slotmap ^1.1",
+        "thiserror ^2"
+      ],
+      "internal_direct": [
+        "sawhorse-tessellate"
+      ],
+      "rs": 89,
+      "lines": 81035,
+      "test_attributes": 692
+    },
+    {
+      "name": "sawhorse-mcp",
+      "dir": "crates/mcp",
+      "version": "0.1.0-alpha.7",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde ^1",
+        "serde_json ^1"
+      ],
+      "internal_direct": [
+        "sawhorse-export",
+        "sawhorse-kernel",
+        "sawhorse-shz"
+      ],
+      "rs": 9,
+      "lines": 5616,
+      "test_attributes": 67
+    },
+    {
+      "name": "sawhorse-shz",
+      "dir": "crates/shz",
+      "version": "0.1.0-alpha.7",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde ^1",
+        "serde_json ^1",
+        "thiserror ^2",
+        "zip ^8"
+      ],
+      "internal_direct": [
+        "sawhorse-export",
+        "sawhorse-import",
+        "sawhorse-kernel"
+      ],
+      "rs": 2,
+      "lines": 2529,
+      "test_attributes": 31
+    },
+    {
+      "name": "sawhorse-tessellate",
+      "dir": "crates/tessellate",
+      "version": "0.1.0-alpha.7",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "earcut ^0.4.11",
+        "glam ^0.34",
+        "i_overlay ^9.0",
+        "robust ^1.2",
+        "thiserror ^2"
+      ],
+      "internal_direct": [],
+      "rs": 2,
+      "lines": 3897,
+      "test_attributes": 49
+    },
+    {
+      "name": "sawhorse-wasm",
+      "dir": "crates/wasm-api",
+      "version": "0.1.0-alpha.7",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "console_error_panic_hook ^0.1",
+        "glam ^0.34",
+        "serde ^1",
+        "serde_json ^1",
+        "wasm-bindgen ^0.2"
+      ],
+      "internal_direct": [
+        "sawhorse-export",
+        "sawhorse-import",
+        "sawhorse-inference",
+        "sawhorse-kernel",
+        "sawhorse-shz"
+      ],
+      "rs": 3,
+      "lines": 4109,
+      "test_attributes": 35
+    }
+  ],
+  "outside_workspace": {
+    "rs": 12,
+    "lines": 4459,
+    "test_attributes": 139
+  }
+}

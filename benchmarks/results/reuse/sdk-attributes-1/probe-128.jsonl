@@ -1,0 +1,6 @@
+{"case":"local.geometry","calls":1,"values":{"placements":64,"definitions":1,"edges":385,"faces":128},"samples":[{"ns":1927600,"stable":true}],"before":{"peak_rss":24723456,"rss":24719360},"after":{"peak_rss":25214976,"rss":25210880}}
+{"case":"local.attributes","calls":1,"values":{"placements":64,"definitions":1,"edges":385,"faces":128},"samples":[{"ns":3203400,"stable":true}],"before":{"peak_rss":25223168,"rss":25219072},"after":{"peak_rss":25518080,"rss":25513984}}
+{"case":"local.dependencies","calls":1,"values":{"placements":64,"definitions":1,"edges":385,"faces":128},"samples":[{"ns":361300,"stable":true}],"before":{"peak_rss":25518080,"rss":25513984},"after":{"peak_rss":25518080,"rss":25513984}}
+{"case":"local.plugin","calls":1,"values":{"rejected":"plugin_budget","placements":64,"faces":128},"samples":[{"ns":5084900,"stable":true}],"before":{"peak_rss":25518080,"rss":25513984},"after":{"peak_rss":25518080,"rss":25513984}}
+{"case":"local.edit_check_undo_check","calls":1,"values":{"placements":64,"edits":1,"reads":2,"undo":1},"samples":[{"ns":5877600,"stable":true}],"before":{"peak_rss":25518080,"rss":25513984},"after":{"peak_rss":26337280,"rss":26333184}}
+{"process": "native", "series": "local", "after": {"peak_rss": 20553728, "rss": 18178048}}

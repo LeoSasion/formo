@@ -39,6 +39,7 @@ from pathlib import Path
 
 from PySide6.QtGui import QMatrix4x4, QVector3D
 
+from core._native import native
 from core.texture import fit_uv_affine, projection_basis
 from formats.skp_consumption import SoftSegments
 from formats.skp_coordinates import PointRows as _PointRows
@@ -287,82 +288,39 @@ def _texture_dir(skp_path) -> Path:
         return Path(tempfile.mkdtemp(prefix="formo-skp-tex-"))
 
 
-
-
-
-
 # The colourize maths moved to core.texture (the material editor needs it
 # too); these names stay as the importer's local spelling.
-from core.texture import colorize_image as _colorize_image  # noqa: E402
+from core.texture import _cached_colorize  # noqa: E402
 from core.texture import hls_to_rgb as _hls_to_rgb  # noqa: E402,F401
 from core.texture import rgb_to_hls as _rgb_to_hls  # noqa: E402,F401
 
 
-# Keep only compressed results, not source images or full-resolution arrays.
-# Imports may run in workers; protect accounting, not the expensive transform.
-from collections import OrderedDict  # noqa: E402
-from threading import Lock  # noqa: E402
-
-_COLORIZE_CACHE_LIMIT = 32 * 1024 * 1024
-_colorize_cache = OrderedDict()
-_colorize_cache_lock = Lock()
-
-
-def _cached_colorize(data, color, ctype):
-    """Reuse exact colourized bytes across materials and repeated imports."""
-    import hashlib
-
-    try:
-        key = (hashlib.sha256(data).digest(), tuple(color[:3]), ctype)
-        with _colorize_cache_lock:
-            cached = _colorize_cache.get(key)
-            if cached is not None:
-                _colorize_cache.move_to_end(key)
-                return cached
-    except (TypeError, ValueError):
-        return _colorize_image(data, color, ctype)
-    result = _colorize_image(data, color, ctype)
-    # The transform returns its input on failure. Retrying must remain possible.
-    if result is not data and len(result) <= _COLORIZE_CACHE_LIMIT:
-        with _colorize_cache_lock:
-            _colorize_cache[key] = result
-            _colorize_cache.move_to_end(key)
-            size = sum(len(value) for value in _colorize_cache.values())
-            while size > _COLORIZE_CACHE_LIMIT or len(_colorize_cache) > 128:
-                _, removed = _colorize_cache.popitem(last=False)
-                size -= len(removed)
-    return result
-
-
-def _needs_tint(data, declared_rgb) -> bool:
+def _needs_tint(data, declared_rgb, samples=None) -> bool:
     """Whether a colourized-flagged texture actually needs re-tinting: only
     when the declared material colour differs from the image's (alpha-
     weighted) average — i.e. the user really recoloured it. The legacy
     format flags more materials than were ever tinted."""
     if not data or declared_rgb is None:
         return False
-    from PySide6.QtGui import QImage
-    img = QImage.fromData(data)
-    if img.isNull():
+    # Shared OpenSKP textures live for the duration of this import.
+    # Keep their average, never a decision about a particular color.
+    reuse = samples is not None and type(data) is bytes
+    avg = samples.get(data) if reuse else None
+    if avg is None:
+        from PySide6.QtGui import QImage
+        img = QImage.fromData(data)
+        if img.isNull():
+            return False
+        img = img.convertToFormat(QImage.Format_ARGB32)
+        small = img.scaled(16, 16).convertToFormat(QImage.Format_RGBA8888)
+        _, sr, sg, sb, sa = native.texture_sample(bytes(small.constBits()))
+        avg = (sr / sa, sg / sa, sb / sa) if sa else ()
+        if reuse:
+            samples[data] = avg
+    if not avg:
         return False
-    img = img.convertToFormat(QImage.Format_ARGB32)
-    small = img.scaled(16, 16)
-    sr = sg = sb = sa = 0
-    for y in range(small.height()):
-        for x in range(small.width()):
-            c = small.pixelColor(x, y)
-            a = c.alpha()
-            sr += c.red() * a
-            sg += c.green() * a
-            sb += c.blue() * a
-            sa += a
-    if sa == 0:
-        return False
-    avg = (sr / sa, sg / sa, sb / sa)
     d = max(abs(avg[i] - declared_rgb[i]) for i in range(3))
     return d > 24.0
-
-
 
 
 def _tile_size(width, height):
@@ -413,6 +371,7 @@ def _material_attrs(model, skp_path):
     (one dict per named material, `.igz`-shaped)."""
     attrs: dict = {}
     tex_dir = None
+    samples = {}
     for mid, mat in (getattr(model, "materials_by_id", None) or {}).items():
         tex = getattr(mat, "texture", None)
         if tex is not None and getattr(tex, "data", None):
@@ -427,7 +386,7 @@ def _material_attrs(model, skp_path):
             safe = (tex.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
             data = tex.data
             if getattr(mat, "colorized", False) and \
-                    _needs_tint(data, getattr(mat, "color", None)):
+                    _needs_tint(data, getattr(mat, "color", None), samples):
                 # Colourized copy ("[Name]1"): the stored image is SHARED
                 # with the source material — re-tint it toward the material
                 # colour (the .skp shift/tint) and keep it under its own
@@ -441,9 +400,17 @@ def _material_attrs(model, skp_path):
                 safe = f"{mid}_{safe or 'material.png'}"
             img = tex_dir / (safe or f"material_{mid}.png")
             try:
-                if img.exists() and img.stat().st_size != len(data):
+                try:
+                    size = img.stat().st_size
+                except FileNotFoundError:
+                    size = None
+                if size is not None and size != len(data):
                     img = tex_dir / f"{mid}_{img.name}"
-                if not img.exists() or img.stat().st_size != len(data):
+                    try:
+                        size = img.stat().st_size
+                    except FileNotFoundError:
+                        size = None
+                if size != len(data):
                     img.write_bytes(data)
             except OSError:
                 img = None

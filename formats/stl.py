@@ -24,27 +24,198 @@ _MAX_FLOAT32 = 3.4028234663852886e38
 _BATCH_SIZE = 4096
 
 
-def _faces(scene):
-    """Every renderable face in WORLD space: loose mesh + groups. Component
-    instances share a prototype mesh in local coordinates, so their faces
-    come from a transformed copy."""
-    if hasattr(scene, "render_faces"):
-        groups = getattr(scene, "groups", [])
+def _sources(scene, group_visible=None, *, local=None):
+    """Run of loose faces or a placement, in render order.
+
+    With no root matrices render_faces exposes every local mesh separately.
+    A preflight can choose that walk without building the deferred groups.
+    """
+    if not hasattr(scene, "render_faces"):
+        yield (scene.mesh.faces if hasattr(scene, "mesh") else scene.faces), None
+        return
+    groups = getattr(scene, "groups", [])
+    if local is None:
         if not any(getattr(g, "xform", None) is not None for g in groups):
-            yield from scene.render_faces()
+            yield scene.render_faces(), None
             return
-        from core.group import world_mesh
-        for f in scene.loose_mesh.faces:
-            if scene.entity_visible(f):
-                yield f
+    elif local:
+        from core.mesh import DeferredMesh
+        yield (f for f in scene.loose_mesh.faces if scene.entity_visible(f)), None
+        for g, _ in scene.placements():
+            if type(g.mesh) is DeferredMesh:
+                yield None, g
+            else:
+                yield g.mesh.faces, None
+        return
+    yield (f for f in scene.loose_mesh.faces if scene.entity_visible(f)), None
+    if group_visible is None:
         for g in groups:
-            if not scene.entity_visible(g) or getattr(g, "billboard", False):
+            if scene.entity_visible(g) and not getattr(g, "billboard", False):
+                yield None, g
+        return
+    # The caller verified ordinary groups. An untagged root shares a
+    # layer decision, but its own hide flag still takes precedence.
+    untagged = None
+    for g in groups:
+        if g.hidden or g.billboard:
+            continue
+        if not g.layer:
+            if untagged is None:
+                untagged = bool(group_visible(g))
+            if untagged:
+                yield None, g
+        elif group_visible(g):
+            yield None, g
+
+
+def _faces(scene):
+    """Every renderable world-space face, including component instances."""
+    from core.group import world_mesh
+    for faces, group in _sources(scene):
+        yield from faces if group is None else world_mesh(group).faces
+
+
+def _placed_runs(scene, hypot, min_area, drawings, local):
+    import sys
+    from core import mesh
+    from core._native import native
+    from core.group import bulk_export_triangles, repeated_part, world_mesh
+
+    # The caller checked the source objects. Neither cache survives an export.
+    templates = {}
+    bulk = {}
+    scale = mesh._KEY_SCALE
+    tol2 = (10. ** -mesh._KEY_DECIMALS) ** 2
+    batch = None
+
+    def finish():
+        xyz, rings, faces, *_ = batch.take()
+        indices, _, _ = native.triangulate_faces(
+            xyz, [0, *rings], [0, *faces], sys.version_info >= (3, 12),
+            hypot, None, probes=False, min_area=min_area)
+        return xyz[indices]
+
+    group_visible = None if scene._edit_stack else scene._visible_mesh_layer()
+    for faces, g in _sources(scene, group_visible, local=local):
+        if g is not None and g.xform is not None:
+            part = templates.get(g.mesh)
+            if part is None:
+                part = repeated_part(g.mesh, templates)
+            if part:
+                if batch is None:
+                    batch = native.HlrPlanBatch(0, 0, 0)
+                if part.append(batch, g.xform.data(), scale, tol2, include_edges=False) is not None:
+                    continue
+        if batch is not None:
+            yield True, finish()
+            batch = None
+        if g is None:
+            yield False, faces
+        elif type(g.mesh) is mesh.DeferredMesh:
+            yield native.PlacementSnapshot, drawings[g.mesh]
+        else:
+            packed = (bulk_export_triangles(g, hypot, min_area, bulk)
+                      if g.xform is not None else None)
+            if packed is not None:
+                yield True, packed
+            else:
+                yield False, world_mesh(g).faces
+    if batch is not None:
+        yield True, finish()
+
+
+def _placement_order(scene, hypot, min_area, drawings):
+    """True for a nested local walk, False for roots, None for a live read.
+
+    A later plugin can edit an earlier face while it is pending. Keep
+    the original 4096-face blocks in that case. Check types before
+    touching containers, even on a hidden component.
+    """
+    from PySide6.QtGui import QMatrix4x4
+    from core.group import Group
+    from core.mesh import DeferredMesh, Mesh, plain_mesh_rows
+
+    groups = scene.groups
+    if type(groups) is not list:
+        return None
+    placed = False
+    for g in groups:
+        if type(g) is not Group:
+            return None
+        if g.xform is not None:
+            placed = True
+    if not placed and ("render_faces" in vars(scene) or "placements" in vars(scene)
+                       or not any(type(g.mesh) is DeferredMesh for g in groups)):
+        return None
+    loose = scene.loose_mesh
+    if type(loose) is not Mesh:
+        return None
+    sources = {loose}
+    drawing_for = None
+    branches = set()
+    pending = [groups]
+    while pending:
+        for g in pending.pop():
+            if (type(g) is not Group or type(g.children) is not list
+                    or type(g.hidden) is not bool or type(g.billboard) is not bool
+                    or (g.layer is not None and type(g.layer) is not str)):
+                return None
+            if g.hidden or g.billboard:
                 continue
-            yield from world_mesh(g).faces
-    elif hasattr(scene, "mesh"):
-        yield from scene.mesh.faces
-    else:
-        yield from scene.faces
+            if g.children:
+                if placed or id(g.children) in branches:
+                    return None
+                branches.add(id(g.children))
+                pending.append(g.children)
+            if g.xform is not None and (type(g.xform) is not QMatrix4x4 or g.xform.__dict__):
+                return None
+            if type(g.mesh) is Mesh:
+                sources.add(g.mesh)
+            elif type(g.mesh) is DeferredMesh and g.xform is None:
+                if g.mesh not in drawings:
+                    if drawing_for is None:
+                        from formats.igz import _drawing_check
+                        drawing_for = _drawing_check(hypot, min_area)
+                    drawing = drawing_for(g.mesh)
+                    if drawing is not None:
+                        drawings[g.mesh] = drawing
+                    elif scene.entity_visible(g):
+                        return None
+            elif scene.entity_visible(g):
+                return None
+    if not all(plain_mesh_rows(m, placement=True) for m in sources):
+        return None
+    return not placed and bool(branches or scene._edit_stack)
+
+
+def _triangle_batches(scene, hypot):
+    from itertools import chain, groupby
+    from operator import itemgetter
+    from .meshexport import _MIN_TRI_AREA, export_triangle_batches
+
+    from core.scene import default_visibility
+    from core._native import native
+
+    # A later visibility callback can still edit an earlier loose face
+    # while it is pending in a 4096-face block.
+    drawings = {}
+    local = None
+    if hypot is not None and default_visibility(scene):
+        local = _placement_order(scene, hypot, _MIN_TRI_AREA, drawings)
+    if local is None:
+        yield from export_triangle_batches(_faces(scene))
+        return
+    # Keep small adjacent meshes together. A packed instance must not move
+    # ahead of the loose or ordinary faces that preceded it.
+    runs = _placed_runs(scene, hypot, _MIN_TRI_AREA, drawings, local)
+    for packed, parts in groupby(runs, itemgetter(0)):
+        rows = map(itemgetter(1), parts)
+        if packed is native.PlacementSnapshot:
+            yield native.PlacementSnapshot.triangle_positions(list(rows))
+        elif packed:
+            yield from rows
+        else:
+            yield from export_triangle_batches(chain.from_iterable(rows))
 
 
 def iter_triangles(scene):
@@ -81,6 +252,50 @@ def _non_degenerate(triangle) -> bool:
              ab[2] * ac[0] - ab[0] * ac[2],
              ab[0] * ac[1] - ab[1] * ac[0])
     return math.hypot(*cross) > 1e-12
+
+
+def _binary_chunks(path, count, scale, progress, box):
+    """Read up to the next callback, weld in batches of accepted triangles."""
+    import numpy as np
+    from core._native import require
+
+    decode = require().binary_stl_points
+    step = max(count // 100, 1)
+    next_tick = 1
+    limit = 3 * _BATCH_SIZE
+    parts, buffered = [], 0
+    with path.open("rb") as source:
+        source.seek(_BINARY_HEADER_SIZE)
+        index = 0
+        while index < count:
+            take = min(_BATCH_SIZE, count - index)
+            if progress is not None:
+                take = min(take, next_tick - index)
+            size = take * _BINARY_TRIANGLE_SIZE
+            data = source.read(size)
+            points, bounds = decode(data, scale)
+            if len(data) != size:
+                raise ValueError("STL binary facet data is truncated")
+            if bounds is not None:
+                box.add(*bounds[0])
+                box.add(*bounds[1])
+            # Degenerate records do not consume space in a weld batch.
+            # Preserve the old split even across progress callbacks.
+            need = limit - buffered
+            if len(points) >= need:
+                yield np.concatenate([*parts, points[:need]]) if parts else points
+                parts.clear()
+                buffered = 0
+                points = points[need:]
+            if len(points):
+                parts.append(points)
+                buffered += len(points)
+            index += take
+            if progress is not None and index == next_tick:
+                _tick(progress, 0.05 + 0.65 * index / count, "Reading file…")
+                next_tick += step
+    if parts:
+        yield np.concatenate(parts) if len(parts) > 1 else parts[0]
 
 
 def _ascii_stl(path: Path, scale: float, progress, file_size: int):
@@ -216,45 +431,31 @@ def _parse_stl_inner(path: Path, progress=None, scale: float = 1.0,
     from core.mesh import Mesh
     from formats.recenter import Bounds
     target = Mesh()
-    batch = []
     # The triangles wait in double precision until the whole file is
     # measured: a file in survey coordinates must move near the origin
     # BEFORE its first vertex turns single precision in the mesh.
     chunks: list = []
     box = Bounds()
 
-    def flush_batch():
-        if not batch:
-            return
-        positions = np.asarray(batch, dtype=np.float64).reshape(-1, 3)
-        box.add_array(positions)
-        chunks.append(positions)
-        batch.clear()
-
     if binary:
-        with path.open("rb") as source:
-            source.seek(_BINARY_HEADER_SIZE)
-            for index in range(count):
-                record = source.read(_BINARY_TRIANGLE_SIZE)
-                if len(record) != _BINARY_TRIANGLE_SIZE:
-                    raise ValueError("STL binary facet data is truncated")
-                data = struct.unpack("<12fH", record)
-                triangle = tuple(
-                    _scaled_point(data[i:i + 3], scale) for i in (3, 6, 9))
-                if _non_degenerate(triangle):
-                    batch.append(triangle)
-                    if len(batch) >= _BATCH_SIZE:
-                        flush_batch()
-                if index % max(count // 100, 1) == 0:
-                    _tick(progress, 0.05 + 0.65 * (index + 1) /
-                          max(count, 1), "Reading file…")
+        chunks.extend(_binary_chunks(path, count, scale, progress, box))
     else:
+        batch = []
+
+        def flush_batch():
+            if not batch:
+                return
+            positions = np.asarray(batch, dtype=np.float64).reshape(-1, 3)
+            box.add_array(positions)
+            chunks.append(positions)
+            batch.clear()
+
         for triangle in _ascii_stl(path, scale, progress, size):
             if _non_degenerate(triangle):
                 batch.append(triangle)
                 if len(batch) >= _BATCH_SIZE:
                     flush_batch()
-    flush_batch()
+        flush_batch()
 
     offset = box.offset()
     if report is not None:
@@ -321,16 +522,20 @@ def save_stl(scene, path, unit: str = "m") -> None:
     from core._native import native, qt_hypot
 
     scale = 1.0 / STL_UNITS[unit]
-    tris = list(iter_triangles(scene))
     hypot = qt_hypot()
+    # Collect packed coordinates before opening the destination. A malformed
+    # face must not truncate an existing file, and the count goes first.
+    batches = list(_triangle_batches(scene, hypot))
     with open(Path(path), "wb") as f:
         f.write("FORMO · 方墨 STL export".encode("utf-8").ljust(80, b"\x00"))  # 80-byte header
-        f.write(struct.pack("<I", len(tris)))
-        for start in range(0, len(tris), _BATCH_SIZE):
-            batch = tris[start:start + _BATCH_SIZE]
-            points = np.fromiter((c for tri in batch for p in tri for c in p.toTuple()),
-                                 dtype=np.float32, count=9 * len(batch)).reshape(-1, 3, 3)
-            normals = None
-            if hypot is None:
-                normals = np.asarray([_normal(*tri).toTuple() for tri in batch], dtype=np.float32)
-            f.write(native.binary_facets(points, scale, hypot, normals))
+        f.write(struct.pack("<I", sum(map(len, batches))))
+        for batch in batches:
+            for start in range(0, len(batch), _BATCH_SIZE):
+                points = batch[start:start + _BATCH_SIZE].astype(np.float32, copy=False)
+                normals = None
+                if hypot is None:
+                    normals = np.asarray([
+                        _normal(*(QVector3D(*p) for p in tri)).toTuple()
+                        for tri in points.tolist()
+                    ], dtype=np.float32)
+                f.write(native.binary_facets(points, scale, hypot, normals))

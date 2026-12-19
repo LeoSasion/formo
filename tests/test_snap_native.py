@@ -156,7 +156,8 @@ def test_nearby_loose_edges_python_only(monkeypatch):
 from PySide6.QtGui import QVector3D  # noqa: E402
 
 from core import snap as snapmod  # noqa: E402
-from core.topology import _SPLIT_TOLERANCE, segment_intersection  # noqa: E402
+from core.topology import _SPLIT_TOLERANCE  # noqa: E402
+from tests.segment_reference import segment_intersection  # noqa: E402
 
 needs_hits = pytest.mark.skipif(
     mod is None or not hasattr(mod, "segment_hits")

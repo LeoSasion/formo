@@ -1481,12 +1481,12 @@ class CotaItem:
             return f"{d / 1000:.3f} km"
         return format_length(d, units, n, show)
 
-    def label(self) -> str:
+    def label(self, *, measured: str | None = None) -> str:
         """Custom text when set — with ``<>`` standing for the measured
         value (the usual convention) — else the measurement itself."""
-        if self.text:
-            return self.text.replace("<>", self.auto_label())
-        return self.auto_label()
+        if measured is None:
+            measured = self.auto_label()
+        return self.text.replace("<>", measured) if self.text else measured
 
 
 @dataclass

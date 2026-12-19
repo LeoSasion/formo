@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op": "cylinder", "as": "c", "name": "圆柱", "radius": 1000, "height": 2000, "segments": 768, "origin": [2000, 3000, -1000]},
+    {"op": "inspect", "target": {"ref": "c"}},
+    {"op": "export_step", "target": {"ref": "c"}, "representation": "analytic_cylinder"}
+  ]
+}

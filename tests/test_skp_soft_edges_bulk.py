@@ -151,3 +151,114 @@ def test_noisy_segments_match_final_lookup_without_changing_other_flags():
             soften(mesh, vertices, edges, segments, lambda: None)
             meshes.append([(e.soft, e.hidden, e.curve, e.layer) for e in mesh.edges])
         assert meshes[0] == meshes[1]
+
+
+def test_native_endpoint_index_keeps_float_equality_and_unbounded_list_integers():
+    from core._native import require
+
+    m, tiny = 2.**-24, 2.**-150
+    infinity, nan = float("inf"), float("nan")
+    lookup = require().WeldedPointIndex([
+        (1. + m, 1. + 3 * m, 0.), (0., 0., 0.), (-tiny, tiny, 0.),
+        (nan, 1., 2.), (infinity, 1., 2.), (1.e308, 1., 2.), (2.**53, 0., 0.)])
+    assert lookup.endpoints([
+        [(1., 1. + 4 * m, 0.), (1. + m, 1. + 3 * m, 0.)],
+        [(-0., 0., 0.), (-tiny, tiny, 0.)],
+        [(nan, 1., 2.), (infinity, 1., 2.)],
+        [(2**53 + 1, 0., 0.), (2**53, 0., 0.)],
+        [(2**1024, 1., 2.), (-2**1024, 1., 2.)],
+    ]) == [0, -1, 2, -1, -1, 5, -1, 6, -1, -1]
+
+
+def test_packed_soft_segments_respect_tick_boundaries_and_final_registry(monkeypatch):
+    from formats.skp_consumption import SoftSegments
+
+    payload = _payload()
+    original = payload["groups"][0]["soft_edges"]
+    # Boundaries cross a read-only, unaligned input and a reversed slice.
+    pairs = np.asarray(original * 16, dtype=np.float32)
+    first = pairs[:4050]
+    view = np.ndarray(first.shape, np.float32,
+                      buffer=bytearray(first.nbytes + 1), offset=1)
+    view[:] = first
+    packed = SoftSegments()
+    for part in (view, pairs[4050:4096], pairs[:0], pairs[4096:][::-1]):
+        packed.add(part)
+    before = [a.tobytes() for a in packed.chunks]
+    snapshots = []
+
+    for lookup in (_reference_soften, skp._soften_bulk_edges):
+        mesh = Mesh()
+        rows = payload["groups"][0]["faces"]
+        xyz = [p for outer, _, _ in rows for p in outer]
+        sizes = [len(outer) for outer, _, _ in rows]
+        vs, ids = mesh.bulk_weld(xyz)
+        edges = {}
+        mesh.add_faces_welded(vs, ids, sizes, [1] * len(sizes), edge_map=edges)
+        at_tick = []
+
+        def record():
+            at_tick.append(tuple(e.soft for e in mesh.edges))
+
+        if lookup is skp._soften_bulk_edges:
+            def fail(_):
+                raise AssertionError("Packed edges should not expand to Python tuples")
+            monkeypatch.setattr(SoftSegments, "__iter__", fail)
+        lookup(mesh, vs, edges, packed, record)
+        assert len(at_tick) == (len(packed) + 4095) // 4096
+        record()
+        snapshots.append(at_tick)
+    assert snapshots[0] == snapshots[1]
+    assert [a.tobytes() for a in packed.chunks] == before
+
+
+
+def test_small_parts_keep_seams_empty_rings_and_partial_point_registration():
+    a, b, c, d = (0., 0., 0.), (1., 0., 0.), (1., 1., 0.), (0., 1., 0.)
+    unused = (3., 2., 1.)
+    faces = [
+        ([a, b, c], [[]], {"mat": "Panel"}),
+        ([], [], {"empty": True}),
+        ([unused, (float("nan"), 0., 0.), a], [], None),
+        ([c, d, a], [], {"mat": "Panel"}),
+    ]
+    # The shared coplanar seam must stay hard. Older lists can carry a
+    # fourth value after xyz. Duplicated and reversed marks are idempotent.
+    flags = [(a + (4,), b + (5,)), (b, a), (b, b)]
+    scene = Scene()
+    skp.apply_payload(scene, {"groups": [
+        {"name": "Panels", "faces": faces, "soft_edges": flags}]})
+    mesh = scene.groups[0].mesh
+    assert [v.position.toTuple() for v in mesh.vertices] == [a, b, c, unused, d]
+    assert not mesh.vertices[3].edges
+    assert [f.attrs for f in mesh.faces] == [faces[i][2] for i in (0, 1, 3)]
+    assert mesh.faces[0].hole_loops == [[]]
+    assert mesh.faces[1].loop == []
+    assert [e.soft for e in mesh.edges] == [True, False, False, False, False]
+    assert mesh.edges[2].faces == [mesh.faces[0], mesh.faces[-1]]
+    assert mesh._mut_serial == 4 + 6
+
+
+
+def test_ordered_group_reuses_first_edge_rows_and_resolves_late_cells():
+    a = (-4e-5, -0., 0.)
+    b = (5.1e-5, 0., 0.)
+    c = (14.9e-5, 0., 0.)
+    y, z = (0., 2., 0.), (0., 0., 2.)
+    mesh = Mesh()
+    points = [a, y, z, b, y, z, c, y, z]
+    index = mesh.add_ordered_faces(points, [3] * 3, [1] * 3, [None] * 3, with_index=True)
+    pairs = [(a, y), (y, a), (a, a), (y, b), (a, c), (z, c)]
+    # Every pair contains a double that is not exactly representable as
+    # a float32. Resolve those through the registry without rounding first.
+    assert index.edge_rows(pairs) == [-1] * len(pairs)
+    packed = np.asarray(pairs, np.float32)
+    assert index.edge_rows(packed.tolist()) == [0, 0, -2, -1, -2, 4]
+    assert index.edge_rows(packed) == [0, 0, -2, -1, -2, 4]
+    scene = Scene()
+    skp.apply_payload(scene, {"groups": [{"faces": [([p, y, z], [], None) for p in (a, b, c)],
+                                          "soft_edges": [(b, y)]}]})
+    actual = scene.groups[0].mesh
+    assert [e.soft for e in actual.edges] == [False, False, False, True, False]
+    assert actual.edges[0].faces == actual.faces[:2]
+    assert actual.edges[3].faces == actual.faces[-1:]

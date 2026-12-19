@@ -12,10 +12,11 @@ it to the built mesh, index for index."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import numpy as np
 
-from core import mesh as _mesh
+from core import _native, mesh as _mesh
 
 
 @dataclass
@@ -43,27 +44,14 @@ def weld(pos: np.ndarray, sequential: bool = False):
     mesh, as positions instead of vertices (same order: the vertex list).
     ``sequential``: in the order :meth:`Mesh.vertex` called point by point
     makes them instead — the same vertices, each where its point comes."""
-    vpos, ids, origin = _weld(pos)
-    if sequential and len(vpos):
-        order = np.argsort(origin, kind="stable")
-        rank = np.empty_like(order)
-        rank[order] = np.arange(len(order))
-        vpos, ids = vpos[order], rank[ids]
-    return vpos, ids
-
-
-def _weld(pos: np.ndarray):
-    """``(vpos, point_ids, origin)`` — the weld, and the input point each
-    vertex was made at."""
-    from core._native import require
-
     pos = np.ascontiguousarray(pos, dtype=np.float32)
+    sequential = bool(sequential)
     if not len(pos):
-        return (np.zeros((0, 3)), np.empty(0, dtype=np.int64),
-                np.empty(0, dtype=np.int64))
-    vpos, ids, origin = require().weld_points(
-        pos, _mesh._KEY_SCALE, (10.0 ** -_mesh._KEY_DECIMALS) ** 2)
-    return vpos.astype(np.float64), ids, origin
+        return np.zeros((0, 3)), np.empty(0, dtype=np.int64)
+    vpos, ids, _ = _native.require().weld_points(
+        pos, _mesh._KEY_SCALE, (10.0 ** -_mesh._KEY_DECIMALS) ** 2,
+        sequential=sequential)
+    return vpos.astype(np.float64), ids
 
 
 def plan(pos, edges, flags, curves, layers, layer_names, rings, sizes,
@@ -71,8 +59,6 @@ def plan(pos, edges, flags, curves, layers, layer_names, rings, sizes,
     """The built mesh of a format-3 block (already cleared of non-finite
     points), as :class:`Plan`. ``sequential``: built by the per-entity
     walk (vertices in the order each one's point comes)."""
-    from core._native import native
-
     vpos, inverse = weld(pos, sequential)
     if edges.dtype.kind not in "iu" or rings.dtype.kind not in "iu":
         raise ValueError("deferred mesh vertex indices must be integers")
@@ -80,15 +66,22 @@ def plan(pos, edges, flags, curves, layers, layer_names, rings, sizes,
     def i64(rows):
         return np.ascontiguousarray(rows, dtype=np.int64)
 
-    sizes, counts = i64(sizes), i64(counts)
-    all_edges, soft, hidden, curve, layer_ids, corners, ef_start, ef_face = (
-        native.planned_topology(
+    packed = None
+    if curves is None and layers is None:
+        packed = _native.native.planned_i32_topology(
+            inverse, edges, rings, sizes, counts, flags)
+    if packed is not None:
+        sizes, counts, topology = packed
+    else:
+        # Keep NumPy's conversion and aliasing rules for other layouts.
+        sizes, counts = i64(sizes), i64(counts)
+        topology = _native.native.planned_topology(
             inverse, i64(edges), i64(rings), sizes, counts,
             np.ascontiguousarray(flags, dtype=np.uint8) if flags is not None else None,
             i64(curves) if curves is not None else None,
             i64(layers) if layers is not None else None,
         )
-    )
+    all_edges, soft, hidden, curve, layer_ids, corners, ef_start, ef_face = topology
     if curve is None:
         curve = [None] * len(all_edges)
     layer = ([None] * len(all_edges) if layer_ids is None else
@@ -113,22 +106,49 @@ def plan_of(mesh) -> Plan | None:
     return hit
 
 
-def drawing_source(mesh):
-    """A deferred mesh's exact drawable topology and face attribute rows."""
+@lru_cache(maxsize=1)
+def _weld_limit(scale):
+    # Keep the NumPy scalar. Rounding to float32 during this comparison
+    # affects doubles just below the last admissible cell.
+    return np.nextafter(np.float32(2**63 / scale), np.float32(0))
+
+
+def drawing_plan(mesh, *, simple_rings=False) -> Plan | None:
+    """Return topology only within the editable builder's weld range.
+
+    A cached plan from another reader is not proof that the source passed
+    this check. NumPy and Rust can quantize out-of-range points differently.
+    """
     if type(mesh) is not _mesh.DeferredMesh:
         return None
     source = mesh.__dict__.get("_deferred_source")
     if source is None:
         return None
-    points = source["pos"]
-    extent = max(float(points.max(initial=0.0)), -float(points.min(initial=0.0)))
-    # The editable builder also guards the range of its weld-cell integers.
-    limit = 2**63 / _mesh._KEY_SCALE
-    if not np.isfinite(extent) or extent >= np.nextafter(np.float32(limit), np.float32(0)):
+    extent = _native.native.drawing_extent(source, simple_rings)
+    if extent is None or extent >= _weld_limit(_mesh._KEY_SCALE):
         return None
-    topology = plan_of(mesh)
+    return plan_of(mesh)
+
+
+def placement_snapshot(plan, hypot, min_area):
+    """Reuse the exact positions and triangles behind the workbench reply."""
+    # Keep geometry only. The binding compares every input array, including
+    # the sign of zero, before it reuses the immutable snapshot.
+    previous = plan.extra.get("workbench_drawing")
+    drawing = _native.native.placement_snapshot(
+        plan.pos, plan.edges, plan.corners, plan.ring_sizes, plan.ring_counts,
+        hypot, min_area, previous)
+    if previous is not drawing:
+        plan.extra["workbench_drawing"] = drawing
+    return drawing
+
+
+def drawing_source(mesh):
+    """A deferred mesh's exact drawable topology and face attribute rows."""
+    topology = drawing_plan(mesh)
     if topology is None:
         return None
+    source = mesh.__dict__["_deferred_source"]
     table = source["meta"].get("face_attrs") or []
     empty = {}
     return topology, [table[i] if i >= 0 else empty for i in source["face_attr"].tolist()]

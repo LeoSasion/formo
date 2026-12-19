@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "unit": "mm",
+  "action": "preview",
+  "steps": [
+    {"op":"polygon", "as":"slab", "name":"带洞平台",
+     "vertices":[[0,0],[6000,0],[6000,4000],[0,4000]],
+     "holes":[[[2000,1000],[2000,3000],[4000,3000],[4000,1000]]]},
+    {"op":"extrude", "target":{"ref":"slab"}, "height":250},
+    {"op":"rectangle", "as":"sheet", "size":[6000,4000]},
+    {"op":"classify_points", "targets":[{"ref":"slab"},{"ref":"sheet"}],
+     "with_handles":true, "tolerance":0.01,
+     "points":[[1000,2000,125],[3000,2000,125],[2000,2000,125],[1000,2000,250.005]]},
+    {"op":"intersect_planes", "targets":[{"ref":"slab"}],
+     "planes":[{"origin":[0,0,125],"normal":[0,0,1]}], "output":"measures"}
+  ]
+}

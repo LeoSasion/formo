@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "unit": "mm",
+  "action": "apply",
+  "steps": [
+    {
+      "op": "polygon",
+      "as": "floor",
+      "name": "双天井楼板",
+      "origin": [1000, -2000, 3000],
+      "vertices": [[0, 0], [8000, 0], [8000, 3000], [5000, 3000], [5000, 6000], [0, 6000]],
+      "holes": [
+        [[1000, 1000], [2000, 1000], [2000, 2000], [1000, 2000]],
+        [[3000, 4000], [3000, 5000], [4000, 5000], [4000, 4000]]
+      ]
+    },
+    {"op": "extrude", "target": {"ref": "floor"}, "height": 250},
+    {"op": "measure", "target": {"ref": "floor"}},
+    {"op": "inspect", "target": {"ref": "floor"}},
+    {"op": "select_faces", "target": {"ref": "floor"}, "by": "top"},
+    {"op": "section", "target": {"ref": "floor"}, "z": 3125}
+  ]
+}

@@ -1,0 +1,14 @@
+baseline tests/test_workbench_layer_activation.py 18 failed, 2 passed, 1 warning in 2.87s
+layer tests/test_workbench_layer_activation.py 20 passed, 1 warning in 2.84s
+baseline tests/test_material_transaction_rollback.py 26 failed in 0.94s
+material tests/test_material_transaction_rollback.py 26 passed, 1 warning in 2.67s
+baseline tests/test_layer_guides.py 205 passed in 15.58s
+Combined corrections
+layer tests/test_workbench_layer_activation.py 46 passed in 1.36s
+layer tests/test_layer_guides.py 205 passed in 15.31s
+<tmp>\layer 144 batches 2448 drawings 432 undo/redo 1f10cbc315f61d9d
+<tmp>\layer 96 sessions 288 reopened 762b3d5173e34b10
+<tmp>\baseline <tmp>\layer 96 48 expected corrections ff4c8f3d5728c00e
+activate-layer-dd3ee084.diff 86181b09509560197a059ebffc50d1c763fb0d99b34a8bdb11c4c6b1f5f847b3
+material-rollback-dd3ee084.diff 5c7422f8c08b913e572ded30130e18e40b22c1ea2ae75c5d19cc2613f3d71e36
+material-after-layer.diff 20ba62fb80d9138c08995462cf7dbbe4b5ac88f01f8a2e233fff809a6acd8cd4

@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op": "rectangle", "as": "panel", "name": "板", "size": [4000, 2000]},
+    {"op": "make_component", "target": {"ref": "panel"}},
+    {"op": "place_instances", "target": {"ref": "panel"},
+     "origins": [[5000, 0, 0], [10000, 0, 0]], "first_as": "middle", "last_as": "last"},
+    {"op": "edit_topology", "target": {"ref": "middle"},
+     "scope": {"kind": "definition", "expected": 3},
+     "edit": {"kind": "split_face", "face": 0, "vertices": [0, 2]}},
+    {"op": "edit_topology", "target": {"ref": "middle"},
+     "scope": {"kind": "instance"},
+     "edit": {"kind": "merge_faces", "edge": 4}},
+    {"op": "read_meshes", "targets": [{"ref": "panel"}, {"ref": "middle"}, {"ref": "last"}]}
+  ]
+}

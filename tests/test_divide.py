@@ -145,3 +145,33 @@ def test_the_undo_stack_is_capped():
     for i in range(6, 10):
         hist.execute(AddEdgeCommand(V(i, 0), V(i + 1, 0)))
     assert len(hist.undo_stack) == 7
+
+
+def test_walk_keeps_edge_identity_and_first_direction_at_a_branch():
+    from core.edits import _order_chain
+    from core.mesh import Edge, Vertex
+
+    a, b, c, d = (Vertex(V(i, 0)) for i in range(4))
+    x, y, z = Edge(a, b), Edge(c, b), Edge(b, d)
+    # The first endpoint comes from the first row, independent of the seed.
+    assert _order_chain([x, y, z], z) == [(x, a, b), (y, b, c)]
+    assert _order_chain([z, x, y], x) == [(z, d, b), (x, b, a)]
+    assert _order_chain([x, x], x) == [(x, a, b)]
+    other = Edge(a, b)
+    assert _order_chain([x, other], other) == [(x, a, b), (other, b, a)]
+
+
+def test_walk_starts_at_seed_vertex_for_a_loop_even_when_not_its_first_edge():
+    import pytest
+    from core.edits import _order_chain
+    from core.mesh import Edge, Vertex
+
+    a, b, c, d = (Vertex(V(i, 0)) for i in range(4))
+    x, y, z = Edge(a, b), Edge(c, b), Edge(c, a)
+    assert _order_chain([x, y, z], z) == [(y, c, b), (x, b, a), (z, a, c)]
+    assert _order_chain([Edge(a, a), x, y], y)[0][1] is c
+    with pytest.raises(KeyError) as caught:
+        _order_chain([x, y, z], Edge(d, d))
+    assert caught.value.args == (id(d),)
+    with pytest.raises(IndexError):
+        _order_chain([], x)

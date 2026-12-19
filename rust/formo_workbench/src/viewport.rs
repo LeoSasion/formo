@@ -12,6 +12,11 @@ use serde::{Deserialize, Serialize};
 use crate::app::texture_position::{TextureContext, TexturePointer, TexturePreview};
 use crate::app::appearance::ModelingAids;
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "viewport_plugin.rs"]
+mod plugin;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use plugin::ToolProjection;
 #[path = "viewport_texture_position.rs"]
 mod texture_placement;
 #[cfg(not(target_arch = "wasm32"))]
@@ -59,6 +64,11 @@ mod boxes;
 pub(crate) use boxes::SectionBoxFrame;
 #[path = "viewport_capture.rs"]
 mod capture;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "viewport_snapshot.rs"]
+mod snapshot;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use snapshot::ObservedFrame;
 #[path = "viewport_contours.rs"]
 mod contours;
 #[path = "viewport_guide_circle.rs"]
@@ -488,6 +498,10 @@ enum SurfaceAlpha {
 
 #[derive(Default)]
 pub struct ViewportResponse {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) plugin_pointer: Option<formo_plugin_host::Pointer>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) plugin_projection: Option<ToolProjection>,
     pub clicked: bool,
     pub(crate) drag_anchor: Option<(Option<String>, ConstructionPoint)>,
     pub(crate) transform_released: bool,
@@ -807,6 +821,10 @@ pub struct Viewport {
     photo: Option<PhotoBackdrop>,
     chinese: bool,
     pub(crate) axis_lock: Option<ModelAxis>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) plugin_input: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    recording: snapshot::Recorder,
     pub(crate) plane_hint: Option<[f32; 3]>,
     pub(crate) rectangle_lock: RectangleLock,
     drag_origin: Option<Pos2>,
@@ -914,6 +932,10 @@ impl Viewport {
             photo: None,
             chinese: false,
             axis_lock: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            plugin_input: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            recording: snapshot::Recorder::default(),
             plane_hint: None,
             rectangle_lock: RectangleLock::Free,
             drag_origin: None,
@@ -1720,7 +1742,7 @@ impl Viewport {
         self.last_rect = rect;
         let bounds = self.geometry.bounds;
         let cube = OrientationCube::in_rect(rect);
-        let mut frame = self.camera.frame(rect, bounds);
+        let (mut frame, mut _matrices) = self.camera.draw_frame(rect, bounds);
         let (focused, positioned, press_origin, shift, primary_down, middle_down, middle_active) =
             ui.input(|input| {
                 let pointer = &input.pointer;
@@ -1855,7 +1877,7 @@ impl Viewport {
                 };
                 self.camera.orbit(rect, bounds, frame, drag, pivot);
             }
-            frame = self.camera.frame(rect, bounds);
+            (frame, _matrices) = self.camera.draw_frame(rect, bounds);
         }
         let window_tool = !self.locked && matches!(tool, ViewportTool::ZoomWindow);
         if window_tool {
@@ -1879,7 +1901,7 @@ impl Viewport {
                     let fraction = (area.width() / rect.width()).max(area.height() / rect.height());
                     self.camera.zoom_about(rect, bounds, fraction.max(0.04), None);
                     self.wheel_focus = None;
-                    frame = self.camera.frame(rect, bounds);
+                    (frame, _matrices) = self.camera.draw_frame(rect, bounds);
                 }
             } else if primary_down {
                 zoom_box = response
@@ -1916,7 +1938,7 @@ impl Viewport {
             self.camera.look_at(side);
             self.camera.keep_height(height);
             self.wheel_focus = None;
-            frame = self.camera.frame(rect, bounds);
+            (frame, _matrices) = self.camera.draw_frame(rect, bounds);
         }
         if !self.locked
             && focused
@@ -1944,7 +1966,7 @@ impl Viewport {
                 self.camera
                     .recenter(frame, ray, self.geometry.surface_at(ray));
                 self.wheel_focus = None;
-                frame = self.camera.frame(rect, bounds);
+                (frame, _matrices) = self.camera.draw_frame(rect, bounds);
             } else {
                 self.last_middle_click = Some((time, pointer));
             }
@@ -1985,7 +2007,7 @@ impl Viewport {
                 .or_else(|| self.zoom_focus(frame, ray));
             self.camera.zoom_about(rect, bounds, zoom_factor, focus);
             self.wheel_focus = focus;
-            frame = self.camera.frame(rect, bounds);
+            (frame, _matrices) = self.camera.draw_frame(rect, bounds);
         }
 
         match cursor {
@@ -2402,6 +2424,25 @@ impl Viewport {
             Some(aspect) if photo.is_none() => draw_camera_frame(&painter, rect, aspect),
             _ => rect,
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let origin = ui.ctx().viewport_rect().min;
+            self.recording.record(
+                &self.camera,
+                frame,
+                _matrices,
+                snapshot::Regions {
+                    pass: ui.ctx().cumulative_pass_nr(),
+                    display,
+                    pane: canvas,
+                    viewport: rect,
+                    frame: composition_rect,
+                    clip: painter.clip_rect(),
+                    dpi: ui.ctx().pixels_per_point(),
+                    window_origin: [origin.x, origin.y],
+                },
+            );
+        }
         if let Some(guide) = self.camera.lens.composition_guide {
             crate::app::composition_guides::paint(
                 &painter,
@@ -2828,6 +2869,11 @@ impl Viewport {
             draw_orientation(&painter, frame, cube, self.chinese, &mut self.cube_labels);
         }
         ViewportResponse {
+            #[cfg(not(target_arch = "wasm32"))]
+            plugin_pointer: projection.filter(|_| self.plugin_input)
+                .map(|cursor| self.tool_pointer(cursor, construction)),
+            #[cfg(not(target_arch = "wasm32"))]
+            plugin_projection: projection.filter(|_| self.plugin_input).map(ToolProjection::capture),
             clicked: (clicked || transform_released) && pointer.is_some() || scale_release,
             drag_anchor,
             transform_released: transform_released || scale_release,
@@ -3136,6 +3182,10 @@ impl Camera {
     }
 
     fn frame(&self, rect: Rect, bounds: Bounds) -> Frame {
+        self.draw_frame(rect, bounds).0
+    }
+
+    fn draw_frame(&self, rect: Rect, bounds: Bounds) -> (Frame, (Mat4, Mat4, f32)) {
         let (eye, right, up) = self.view_axes();
         let aspect = rect.width() / rect.height();
         let distance = if self.is_perspective() || self.home_distance.is_some() {
@@ -3159,13 +3209,14 @@ impl Camera {
             let w = h * aspect;
             Mat4::orthographic_rh(-w, w, -h, h, near, far)
         };
-        Frame {
+        let shifted = lens_shift * projection;
+        let frame = Frame {
             eye,
             eye_position,
             right,
             up,
             perspective: self.is_perspective(),
-            transform: lens_shift * projection * view,
+            transform: shifted * view,
             ndc_shift: 2.0 * shift,
             ray_scale: Vec2::new(projection.x_axis.x.recip(), projection.y_axis.y.recip()),
             near,
@@ -3176,7 +3227,8 @@ impl Camera {
                 distance * 0.78,
                 distance + bounds.radius() * 0.95,
             ],
-        }
+        };
+        (frame, (view, shifted, far))
     }
 
     fn clipping(&self, distance: f32, bounds: Bounds) -> (f32, f32) {
@@ -3398,12 +3450,18 @@ fn draw_path(
     }
 }
 
-fn draw_camera_frame(painter: &egui::Painter, canvas: Rect, aspect: f32) -> Rect {
+fn camera_frame_rect(canvas: Rect, aspect: f32) -> Option<Rect> {
     if !aspect.is_finite() || aspect <= 0.0 {
-        return canvas;
+        return None;
     }
     let width = canvas.width().min(canvas.height() * aspect) * 0.89;
-    let frame = Rect::from_center_size(canvas.center(), Vec2::new(width, width / aspect));
+    Some(Rect::from_center_size(canvas.center(), Vec2::new(width, width / aspect)))
+}
+
+fn draw_camera_frame(painter: &egui::Painter, canvas: Rect, aspect: f32) -> Rect {
+    let Some(frame) = camera_frame_rect(canvas, aspect) else {
+        return canvas;
+    };
     let shade = Color32::from_black_alpha(28);
     for [left, top, right, bottom] in [
         [canvas.left(), canvas.top(), canvas.right(), frame.top()],
@@ -7284,6 +7342,10 @@ mod tests {
             photo: None,
             chinese: false,
             axis_lock: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            plugin_input: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            recording: snapshot::Recorder::default(),
             plane_hint: None,
             rectangle_lock: RectangleLock::Free,
             drag_origin: None,
@@ -7387,6 +7449,10 @@ mod tests {
             photo: None,
             chinese: false,
             axis_lock: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            plugin_input: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            recording: snapshot::Recorder::default(),
             plane_hint: None,
             rectangle_lock: RectangleLock::Free,
             drag_origin: None,

@@ -1,0 +1,33 @@
+{
+  "project": "iamahsanmehmood/openskp",
+  "commit": "2ab050e6bd2f4c4f47e34554c716ea161d722f57",
+  "date": "2026-12-15T21:44:57+05:00",
+  "lock_sha256": "55063e343104c04b201129512abdad23e9f4e2810062545fa7e488c48dc5e5ed",
+  "notice_sha256": {
+    "LICENSE": "7c70ac0b7916390744a5f6361c59008cada08149a54348530b767953e050dbc6",
+    "packages/cpp/LICENSE": "7c70ac0b7916390744a5f6361c59008cada08149a54348530b767953e050dbc6",
+    "packages/dart/LICENSE": "7c70ac0b7916390744a5f6361c59008cada08149a54348530b767953e050dbc6",
+    "packages/dart_fragments/LICENSE": "7c70ac0b7916390744a5f6361c59008cada08149a54348530b767953e050dbc6",
+    "packages/python/LICENSE": "7c70ac0b7916390744a5f6361c59008cada08149a54348530b767953e050dbc6",
+    "packages/rust/LICENSE": "7c70ac0b7916390744a5f6361c59008cada08149a54348530b767953e050dbc6",
+    "packages/typescript/LICENSE": "7c70ac0b7916390744a5f6361c59008cada08149a54348530b767953e050dbc6"
+  },
+  "packages": [
+    {
+      "name": "openskp",
+      "dir": "packages/rust",
+      "version": "1.9.0",
+      "license": "MIT",
+      "external_direct": [],
+      "internal_direct": [],
+      "rs": 162,
+      "lines": 86539,
+      "test_attributes": 912
+    }
+  ],
+  "outside_workspace": {
+    "rs": 1,
+    "lines": 41,
+    "test_attributes": 0
+  }
+}

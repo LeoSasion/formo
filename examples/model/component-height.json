@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "unit": "mm",
+  "action": "apply",
+  "steps": [
+    {"op":"cylinder","as":"column","radius":200,"height":2800,"segments":768},
+    {"op":"make_component","target":{"ref":"column"}},
+    {"op":"place_instances","target":{"ref":"column"},
+     "origins":[[4000,0,0],[8000,0,0]],"first_as":"middle","last_as":"last"},
+    {"op":"set_component_height","target":{"ref":"middle"},"expected":3,"height":3250},
+    {"op":"make_unique","target":{"ref":"last"}},
+    {"op":"set_component_height","target":{"ref":"last"},"expected":1,"height":4000},
+    {"op":"summarize_objects","targets":[{"ref":"column"},{"ref":"middle"},{"ref":"last"}]}
+  ]
+}

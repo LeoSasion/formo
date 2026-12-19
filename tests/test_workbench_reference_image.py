@@ -46,14 +46,18 @@ def test_reference_image_respects_nested_placement_without_topology():
     group.xform = QMatrix4x4()
     group.xform.translate(2, 3, 5)
     doc.scene.groups.append(group)
-    [image] = doc.snapshot("test")["mesh"]["reference_images"]
+    snapshot = doc.snapshot("test")
+    [image] = snapshot["mesh"]["reference_images"]
     assert image["corners"][0] == (3, 5, 8)
+    assert snapshot["objects"][0]["bounds"] == [[3, 5, 8], [7, 5, 10]]
     command = MoveGroupCommand(group, QVector3D(4, 2, 1))
     doc._execute(command)
     assert doc.transformed_groups(command, placements_only=True) is None
     assert doc.transformed_groups(command) is None
-    [image] = doc.snapshot("test")["mesh"]["reference_images"]
+    snapshot = doc.snapshot("test")
+    [image] = snapshot["mesh"]["reference_images"]
     assert image["corners"][0] == (7, 7, 9)
+    assert snapshot["objects"][0]["bounds"] == [[7, 7, 9], [11, 7, 11]]
 
 
 def test_reference_image_rejects_unuploaded_material_paths():

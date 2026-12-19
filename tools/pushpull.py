@@ -65,8 +65,8 @@ from core.history import (
     translate_points,
 )
 from core.arrangement import _interior_point, _point_in_polygon, plane_basis
-from core.orient import (_ray_triangle, is_closed, orient_outward,
-                         orient_outward_each)
+from core.orient import (is_closed, orient_outward, orient_outward_each,
+                         push_lateral_limit)
 from core.cap_rebuild import (
     RebuildCache,
     _canon_loop,
@@ -1961,14 +1961,23 @@ class PushPullTool(Tool):
              else self.base_face.normal()).normalized()
         anchor = (self._anchor if self._anchor is not None
                   else self.base_face.centroid())
-        base_xy = _project_loop_2d(self.base_face.vertices, n)
+        loop3 = self.base_face.vertices
+        base_xy = _project_loop_2d(loop3, n)
+        # This pass and the lateral tests below examine the same geometry.
+        # Preserve the original normal for triangulation; the parallel test
+        # uses an additional Qt normalization which can change the low bits.
+        lateral_normals = {}
         for g in scene.faces:
             if g is self.base_face:
                 continue
-            gn = g.normal().normalized()
-            if abs(QVector3D.dotProduct(gn, n)) < 0.999:
+            normal = g.normal()
+            alignment = abs(QVector3D.dotProduct(normal.normalized(), n))
+            if not g.interior and not alignment > 0.999:
+                lateral_normals[id(g)] = normal
+            if alignment < 0.999:
                 continue  # not parallel
-            dist = QVector3D.dotProduct(anchor - g.centroid(), n)
+            center = g.centroid()
+            dist = QVector3D.dotProduct(anchor - center, n)
             if dist <= 1e-6:
                 continue  # coplanar or on the outward side
             # A blocker stands behind the WHOLE base. The wall a door is
@@ -1976,10 +1985,11 @@ class PushPullTool(Tool):
             # a fraction of a millimetre out of true towards the room, its
             # centroid read the wall as a blocker 0.04 mm deep and the push
             # into the wall did nothing (#1076).
-            if min(QVector3D.dotProduct(v - g.centroid(), n)
-                   for v in self.base_face.vertices) <= _STITCH_TOL:
+            if min(QVector3D.dotProduct(v - center, n)
+                   for v in loop3) <= _STITCH_TOL:
                 continue
-            back_loop = [v - n * dist for v in self.base_face.vertices]
+            shift = n * dist
+            back_loop = [v - shift for v in loop3]
             if loop_inside_face(g, back_loop):
                 continue  # a through-hole target, not a blocker
             if not _loops_overlap_2d(base_xy, _project_loop_2d(g.vertices, n)):
@@ -2007,7 +2017,8 @@ class PushPullTool(Tool):
                 for g in ed.faces:
                     if g is self.base_face or g.interior:
                         continue
-                    gn = g.normal().normalized()
+                    normal = lateral_normals.get(id(g))
+                    gn = (normal if normal is not None else g.normal()).normalized()
                     if abs(QVector3D.dotProduct(gn, n)) > 0.999:
                         continue  # parallel/coplanar: not a lateral wall
                     lean = QVector3D.dotProduct(direction, gn)
@@ -2024,11 +2035,10 @@ class PushPullTool(Tool):
         # base loop and take the first crossing of any non-parallel boundary
         # face. Parallel faces are the blocker/through logic above; interior
         # partitions are not boundary and don't end the solid.
-        loop3 = self.base_face.vertices
         u, w = plane_basis(n)
         origin3 = loop3[0]
-        loop_xy = [(QVector3D.dotProduct(p - origin3, u),
-                    QVector3D.dotProduct(p - origin3, w)) for p in loop3]
+        loop_xy = [(QVector3D.dotProduct(delta, u), QVector3D.dotProduct(delta, w))
+                   for delta in (p - origin3 for p in loop3)]
         ip_xy = _interior_point(loop_xy)
         ip3 = origin3 + u * ip_xy[0] + w * ip_xy[1]
         samples = [ip3]
@@ -2036,39 +2046,33 @@ class PushPullTool(Tool):
             samples.append(p + (ip3 - p) * 1e-3)
             mid = (p + loop3[(i + 1) % len(loop3)]) * 0.5
             samples.append(mid + (ip3 - mid) * 1e-3)
-        lateral = None
         # A ray along ±n meets a face only inside the face's shadow on the
         # base plane: a face whose shadow box misses the samples' box cannot
         # be crossed, and is not triangulated. Every face of the mesh was
         # (~1.9 s pressing a face inside a 9 674-face group of the Plaza,
         # night of 18-11); the answer is the same.
-        su = [QVector3D.dotProduct(q - origin3, u) for q in samples]
-        sw = [QVector3D.dotProduct(q - origin3, w) for q in samples]
+        relative = [q - origin3 for q in samples]
+        su = [QVector3D.dotProduct(q, u) for q in relative]
+        sw = [QVector3D.dotProduct(q, w) for q in relative]
         pad = 1e-6 + 1e-9 * max(abs(c) for c in su + sw)
         su0, su1 = min(su) - pad, max(su) + pad
         sw0, sw1 = min(sw) - pad, max(sw) + pad
-        for g in scene.faces:
-            if g is self.base_face or g.interior:
-                continue
-            gu = [QVector3D.dotProduct(v.position - origin3, u) for v in g.loop]
-            if not gu or min(gu) > su1 or max(gu) < su0:
-                continue
-            gw = [QVector3D.dotProduct(v.position - origin3, w) for v in g.loop]
-            if min(gw) > sw1 or max(gw) < sw0:
-                continue
-            if abs(QVector3D.dotProduct(g.normal().normalized(), n)) > 0.999:
-                continue  # parallel: blocker/through logic owns it
-            for tri in g.triangulate():
-                for q in samples:
-                    t = _ray_triangle(q, direction, tri)
-                    if t is not None and t > 1e-4 and (
-                            lateral is None or t < lateral):
-                        lateral = t
+
+        def candidates():
+            for g in scene.faces:
+                normal = lateral_normals.get(id(g))
+                if normal is None:
+                    continue
+                gu = [QVector3D.dotProduct(v.position - origin3, u) for v in g.loop]
+                if not gu or min(gu) > su1 or max(gu) < su0:
+                    continue
+                gw = [QVector3D.dotProduct(v.position - origin3, w) for v in g.loop]
+                if min(gw) > sw1 or max(gw) < sw0:
+                    continue
+                yield from g.triangulate(normal) if type(g) is MeshFace else g.triangulate()
+
+        lateral = push_lateral_limit(samples, direction, candidates())
         if lateral is not None:
-            # Unlike a parallel blocker (face lands flush on face and
-            # dissolves), the lateral contact is an edge-on graze — landing
-            # exactly there degenerates the swept walls. Stop a hair short.
-            lateral = max(lateral - 1e-3, 0.0)
             if self._limit_in is None or lateral < self._limit_in:
                 self._limit_in = lateral
 
@@ -2967,7 +2971,7 @@ class PushPullTool(Tool):
     #: on a push that would otherwise do nothing at all.
     _CLAMP_TRIES = 6
 
-    def _mutate_or_top_out(self, scene) -> None:
+    def _mutate_or_top_out(self, scene, *, before=None) -> None:
         """Commit the push; if the guard refuses the dragged distance, commit
         the furthest one it accepts instead.
 
@@ -2981,7 +2985,12 @@ class PushPullTool(Tool):
         no-op. Bisection finds a closer height than the old sampling did — it
         converges on the true limit rather than on wherever the cursor
         happened to be."""
-        self._mutate(scene)
+        # Only this first attempt is known to start at the history snapshot.
+        # Retries, extra faces and previews keep their own recovery points.
+        if before is None:
+            self._mutate(scene)
+        else:
+            self._mutate(scene, before=before)
         if not self._refused:
             return
         target = self._target_mesh(scene)
@@ -3008,7 +3017,7 @@ class PushPullTool(Tool):
         self._mutate(scene)
         self._topped_out = True
 
-    def _mutate(self, scene, preview: bool = False) -> None:
+    def _mutate(self, scene, preview: bool = False, *, before=None) -> None:
         """Apply the push and stitch watertight, with a **BIM-grade refusal
         guard**: a push on a closed solid must leave a closed solid (or collapse
         it flat). If the operation would leave the mesh cracked — an ill-defined
@@ -3041,8 +3050,9 @@ class PushPullTool(Tool):
                         if base_tag is not None or base_paint else None)
         curve_runs = (self._curve_runs(mesh, self.base_face)
                       if self.base_face is not None else [])
-        guard = (mesh.capture_state()
-                 if is_closed(mesh) and not _mesh_is_flat(mesh) else None)
+        guard = None
+        if is_closed(mesh) and not _mesh_is_flat(mesh):
+            guard = before if before is not None else mesh.capture_state()
         fp_before = self._mesh_fingerprint(mesh) if guard is not None else None
         self._cracks_before = None
         self._mutate_inner(scene, preview)
@@ -3165,11 +3175,13 @@ class PushPullTool(Tool):
         a smooth cylinder while its circle outline (and a polygon's flat sides,
         which meet at a real angle) stay visible. Topology-free: only the render
         flag changes."""
+        # Topology and positions are stable during this pass only. A facet
+        # often participates in several seams of the rebuilt cylinder.
+        cache = RebuildCache()
         for e in mesh.edges:
             if e in before_edges or e.soft or len(e.faces) != 2:
                 continue
-            d = QVector3D.dotProduct(e.faces[0].normal().normalized(),
-                                     e.faces[1].normal().normalized())
+            d = QVector3D.dotProduct(cache.normal(e.faces[0]), cache.normal(e.faces[1]))
             if self._CURVE_FACET_COS < d < 0.99995:
                 e.soft = True
 
@@ -3200,9 +3212,18 @@ class PushPullTool(Tool):
         if (self._prism_cap and not self._keep_base
                 and not self._cap_passes_a_wall_vertex(scene, face, d)):
             prism = None
-            if normal.x() == normal.y() == 0 and len(scene.mesh.faces) == len(face.loop) + 2:
+            if len(scene.mesh.faces) == len(face.loop) + 2:
                 from core._native import native
-                prism = native.pushpull_isolated_prism_levels(scene.mesh, face)
+                if normal.x() == normal.y() == 0:
+                    levels = native.pushpull_isolated_prism_levels
+                    level_args = ()
+                    prism = levels(scene.mesh, face)
+                if prism is None and len(face.loop) >= 141:
+                    # Use the same signed axis for both checks. The two
+                    # tagged rims can be on any working plane.
+                    levels = native.pushpull_cylinder_levels
+                    level_args = (normal.toTuple(),)
+                    prism = levels(scene.mesh, face, *level_args)
             translate_points(scene, {_key(p) for p in self._cap_positions},
                              shift)
             seed = list(self._cap_positions) + [p + normal * d
@@ -3219,12 +3240,12 @@ class PushPullTool(Tool):
             if not _mesh_is_flat(scene.mesh):
                 isolated_stretch = False
                 if prism is not None:
-                    after = native.pushpull_isolated_prism_levels(scene.mesh, face)
+                    after = levels(scene.mesh, face, *level_args)
                     if after is not None:
-                        old_z, base_z = prism
-                        new_z, after_base_z = after
-                        isolated_stretch = (after_base_z == base_z
-                                            and (new_z - base_z) * (old_z - base_z) > 0)
+                        old, base = prism
+                        new, after_base = after
+                        isolated_stretch = (after_base == base
+                                            and (new - base) * (old - base) > 0)
                 # A verified isolated prism stretched without crossing its
                 # other cap needs no plane rebuild. That rebuild would treat
                 # shallow, genuine folds as seams on a common plane.
@@ -3538,7 +3559,7 @@ class PushPullTool(Tool):
         # place inside this loop (rebuilds remove + add), so identity-keyed
         # entries stay valid. Without it each plane visit re-ran Newell over
         # the whole mesh — 76k normals per drag frame on the barbecue.
-        cache = RebuildCache()
+        cache = RebuildCache(op_rims)
         # The shape of each face, by identity, for the same reason: every
         # plane that changed read the shape of EVERY face of the mesh to
         # tell the user's own faces from the op's — 78 000 shapes for one
@@ -3597,7 +3618,7 @@ class PushPullTool(Tool):
             # scans narrow to them instead of walking the whole group.
             cache.seed_faces = set(fresh)
             planes: dict = {}
-            for origin, plane_n in seam_planes(mesh, fresh):
+            for origin, plane_n in seam_planes(mesh, fresh, cache):
                 planes.setdefault(plane_key(origin, plane_n)[0],
                                   (origin, plane_n))
             for origin, plane_n in crack_planes(mesh, _faces_window(fresh)):

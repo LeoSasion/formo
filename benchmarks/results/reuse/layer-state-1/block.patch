@@ -1,0 +1,27 @@
+diff --git a/rust/formo_core/src/model/bridge.rs b/rust/formo_core/src/model/bridge.rs
+index 7276fd22..c382274d 100644
+--- a/rust/formo_core/src/model/bridge.rs
++++ b/rust/formo_core/src/model/bridge.rs
+@@ -440,7 +440,6 @@ impl Host for Live<'_> {
+         limit: usize,
+         mut visit: impl FnMut(super::batch::Candidate<'_>) -> Result<()>,
+     ) -> Result<usize> {
+-        const BLOCK: usize = 512;
+         let count: usize = self
+             .scene
+             .call_method0("group_count")
+@@ -486,9 +485,11 @@ impl Host for Live<'_> {
+             .as_ref()
+             .filter(|slot| slot.get().is_none() && bytes <= MAX_BYTES && count <= budget / 2)
+             .map(|_| Vec::with_capacity(count));
+-        for start in (0..count).step_by(BLOCK) {
+-            let end = count.min(start + BLOCK);
+-            let rows: Vec<Row> = if fields == [false, true, false, true, false, false] {
++        let permissions = fields == [false, true, false, true, false, false];
++        let block = if permissions { 2048 } else { 512 };
++        for start in (0..count).step_by(block) {
++            let end = count.min(start + block);
++            let rows: Vec<Row> = if permissions {
+                 // The source editability mask is independent of staged
+                 // state. Only ID, layer and intrinsic restrictions cross.
+                 let compact: Vec<(String, Option<String>, bool)> = self

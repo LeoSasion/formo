@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "unit": "mm",
+  "action": "apply",
+  "steps": [
+    {"op": "find_objects", "filter": {"name": "中庭楼板", "layer": "二层"}, "as": "source"},
+    {"op": "make_component", "target": {"ref": "source"}},
+    {"op": "define_layer", "name": "三层"},
+    {"op": "activate_layer", "name": "三层"},
+    {"op": "instance", "target": {"ref": "source"}, "origin": [0, 0, 6400], "as": "third"},
+    {"op": "paint", "target": {"ref": "third"}, "material": "浅灰"},
+    {"op": "define_layer", "name": "四层"},
+    {"op": "activate_layer", "name": "四层"},
+    {"op": "instance", "target": {"ref": "third"}, "origin": [0, 0, 9600], "as": "fourth"},
+    {"op": "paint", "target": {"ref": "fourth"}, "material": "浅灰"},
+    {"op": "activate_layer", "name": "二层"},
+    {"op": "find_objects", "filter": {"instances_of": {"ref": "fourth"}}},
+    {"op": "inspect", "target": {"ref": "fourth"}},
+    {"op": "select_faces", "target": {"ref": "fourth"}, "by": "top"}
+  ]
+}

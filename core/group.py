@@ -17,8 +17,10 @@ import itertools
 import struct
 import sys
 import uuid
+from functools import cache
 from threading import Lock
 
+from core import _native, mesh as _mesh
 from core.mesh import Mesh
 
 _counter = itertools.count(1)
@@ -390,21 +392,19 @@ def _implicit_uvw(face, tex, minv):
             gv.x(), gv.y(), gv.z(), float(cv)]
 
 
-def _remap_uvws(mesh, m, faces=None) -> None:
+def _remap_uvws(mesh, m, faces=None) -> bool:
     """Rewrite each face's world→UV affine map (``uvw``) so that evaluating
     it at the TRANSFORMED positions reproduces the prototype's UVs:
     g' = L⁻ᵀ·g, c' = c − g'·t. A face still on the implicit planar
     projection gets that projection materialised first (at its
     pre-transform pose), so it turns WITH the geometry instead of being
     re-projected onto the turned face. ``faces`` limits it to those faces
-    of the mesh (loose geometry, where only part of the mesh moved)."""
+    of the mesh (loose geometry, where only part of the mesh moved).
+    Return whether the transform wrote any face attributes."""
     minv, ok = m.inverted()
     if not ok:
-        return
-    # The two matrices read once for the whole mesh, not twice per face:
-    # each ``np_affine`` builds numpy arrays, and the 480 textured faces of
-    # an undo on Marco's plaza spent ~14 ms there alone (20-11).
-    affine = None
+        return False
+    projection = None
     for f in (mesh.faces if faces is None else faces):
         t = f.attrs.get("texture") if f.attrs else None
         uvw = t.get("uvw") if t else None
@@ -412,32 +412,63 @@ def _remap_uvws(mesh, m, faces=None) -> None:
             uvw = _implicit_uvw(f, t, minv) if t else None
             if uvw is None:
                 continue
+        if projection is None:
+            projection = _UvTransform(m, minv)
+        f.attrs["texture"] = {**t, "uvw": projection(uvw)}
+    return projection is not None
+
+
+class _UvTransform:
+    """One inverse and one translation per mapping, in binary64.
+
+    Keep the matrix scalars for nonstandard numbers and for NumPy range
+    errors. Both use the same Rust expression. Publish each face before
+    reading the next one, including a repeated face in a partial edit.
+    """
+
+    def __init__(self, m, minv, affine=None):
+        from core._native import native
+
         if affine is None:
-            affine = (np_affine(minv)[0], np_affine(m)[1])
-        f.attrs["texture"] = {**t, "uvw": _remapped_uvw(uvw, m, minv,
-                                                         affine)}
+            self.linear = np_affine(minv)[0]
+            self.translation = np_affine(m)[1]
+        else:
+            self._supplied(affine)
+            return
+        self.mapping = native.UvTransform((*self.linear.ravel(), *self.translation))
+
+    def _supplied(self, affine):
+        import numpy as np
+
+        from core._native import native
+
+        self.linear, (tx, ty, tz) = affine
+        self.translation = tx, ty, tz
+        # A caller may supply a larger matrix or an object with overloaded
+        # indexing. Only a plain 3 by 3 array is safe to flatten in advance.
+        self.mapping = None
+        if (type(self.linear) is np.ndarray and self.linear.shape == (3, 3)
+                and self.linear.dtype == np.float64
+                and all(type(x) is np.float64 for x in self.translation)):
+            self.mapping = native.UvTransform((*self.linear.ravel(), tx, ty, tz))
+
+    def __call__(self, uvw):
+        result = self.mapping.numbers(uvw) if self.mapping is not None else None
+        if result is not None:
+            return result
+        from core._native import native
+
+        result = list(uvw)
+        for base in (0, 4):
+            gx, gy, gz, c = uvw[base:base + 4]
+            result[base:base + 4] = native.UvTransform.scalar_row(
+                self.linear, self.translation, (gx, gy, gz, c))
+        return result
 
 
 def _remapped_uvw(uvw, m, minv, affine=None) -> list:
-    """The 8-number ``uvw`` map re-fitted for geometry mapped through ``m``
-    (``minv`` its inverse): g' = L⁻ᵀ·g, c' = c − g'·t for the U and the V
-    rows. The matrices are read through ``data()`` (:func:`np_affine`),
-    never as ``m(row, col)``: that call is gone from some PySide6 builds
-    (Qt 6.10 raises "object is not callable", #1405). ``affine`` is
-    ``(linear part of minv, translation of m)`` when the caller already
-    read them for a whole mesh."""
-    if affine is None:
-        affine = (np_affine(minv)[0], np_affine(m)[1])
-    lin, (tx, ty, tz) = affine
-    new = list(uvw)
-    for base in (0, 4):
-        gx, gy, gz, c = uvw[base:base + 4]
-        gpx = float(lin[0, 0] * gx + lin[1, 0] * gy + lin[2, 0] * gz)
-        gpy = float(lin[0, 1] * gx + lin[1, 1] * gy + lin[2, 1] * gz)
-        gpz = float(lin[0, 2] * gx + lin[1, 2] * gy + lin[2, 2] * gz)
-        new[base:base + 4] = [gpx, gpy, gpz,
-                              float(c - (gpx * tx + gpy * ty + gpz * tz))]
-    return new
+    """Refit an eight-number UV map, reading matrices via data() (#1405)."""
+    return _UvTransform(m, minv, affine)(uvw)
 
 
 def world_mesh(group, placements=None) -> Mesh:
@@ -465,23 +496,83 @@ def world_mesh(group, placements=None) -> Mesh:
 
 def _bulk_placement_rows(src, matrix, *, joined=False):
     """Positions in the edge-then-face order used to weld an instance."""
+    local = _local_bulk_stream(src, _is_mirror(matrix))
+    ordered, boundary, sizes, counts = _map_bulk_stream(local, matrix)
+    return ordered[:boundary], ordered[boundary:], sizes, counts
+
+
+def _local_bulk_stream(src, mirror, *, plain=False):
     import numpy as np
     from core.topology import _maximal_holes
 
-    mirror = _is_mirror(matrix)
-    edge_points = [v.position.toTuple() for e in src.edges for v in (e.v0, e.v1)]
-    face_points, sizes, counts = [], [], []
+    # One conversion per endpoint object, retaining the precise edge-then-
+    # face stream, including unused wires and vertices outside the registry.
+    if plain:
+        rows = [v for e in src.edges for v in (e.v0, e.v1)]
+    else:
+        ids = {}
+        rows = [ids.setdefault(v, len(ids)) for e in src.edges for v in (e.v0, e.v1)]
+    boundary = len(rows)
+    sizes, counts = [], []
     for face in src.faces:
-        outer, holes = face.vertices, face.holes
+        holes = face.hole_loops
         if len(holes) > 1:
-            holes = _maximal_holes(holes)
+            positions = face.holes
+            original = {id(ring): loop for ring, loop in zip(positions, holes)}
+            holes = [original[id(ring)] for ring in _maximal_holes(positions)]
         counts.append(1 + len(holes))
-        for ring in (outer, *holes):
+        for ring in (face.loop, *holes):
             sizes.append(len(ring))
-            face_points.extend(p.toTuple() for p in _ring(ring, mirror))
+            ring = _ring(ring, mirror)
+            if plain:
+                rows.extend(ring)
+            else:
+                rows.extend(ids.setdefault(v, len(ids)) for v in ring)
 
-    edges, faces = _map_placement_rows(edge_points, face_points, matrix, joined)
-    return edges, faces, sizes, counts
+    if plain:
+        # STL checked identity equality on the whole stream before
+        # starting. The editable mapper needs custom hash and equality.
+        first, rows_index = _native.native.first_use_objects(rows)
+        unique = (rows[i] for i in first.tolist())
+    else:
+        unique = ids
+        rows_index = np.asarray(rows, np.intp)
+    points = np.asarray([v.position.toTuple() for v in unique], np.float64).reshape(-1, 3)
+    return points, rows_index, boundary, sizes, counts
+
+
+def _map_bulk_stream(local, matrix):
+    points, rows, boundary, sizes, counts = local
+    if matrix is not None:
+        rot, trans = np_affine(matrix)
+        points = points @ rot.T + trans
+    return points[rows], boundary, sizes, counts
+
+
+def bulk_export_triangles(group, hypot, min_area, templates):
+    """STL adapter for an already checked plain, transformed placement.
+
+    Match transformed_mesh, including mirrored loops, outermost holes,
+    edge-first snapping and the float32 store before measuring area.
+    """
+    src = group.mesh
+    if not src.faces or not _uses_bulk_transform(len(src.edges), len(src.faces)):
+        return None
+    import numpy as np
+
+    # Keep at most one local stream per winding, even with a long list
+    # of unrelated prototypes.
+    mirror = _is_mirror(group.xform)
+    hit = templates.get(mirror)
+    if hit is not None and hit[0] is src:
+        local = hit[1]
+    else:
+        local = _local_bulk_stream(src, mirror, plain=True)
+        templates[mirror] = src, local
+    ordered, boundary, sizes, counts = _map_bulk_stream(local, group.xform)
+    return _native.native.placed_triangle_positions(
+        ordered.astype(np.float32), boundary, sizes, counts, _mesh._KEY_SCALE,
+        (10.0 ** -_mesh._KEY_DECIMALS) ** 2, hypot, min_area)
 
 
 def _map_placement_rows(edges, faces, matrix, joined):
@@ -516,7 +607,8 @@ def _merged_placements(group, placements=None) -> Mesh:
         edge_flags.extend((e.soft, e.curve, None, e.hidden,
                            copy.deepcopy(e.material) if e.material else None)
                           for e in src.edges)
-        attrs.extend(transformed_attrs(face.attrs, m)
+        mapped = _TransformedAttrs(m) if m is not None else None
+        attrs.extend(mapped(face.attrs)
                      if face.attrs and m is not None
                      else (dict(face.attrs) if face.attrs else None)
                      for face in src.faces)
@@ -578,18 +670,25 @@ class DrawingPlanCache:
             self._bytes += size
 
 
+@cache
+def _drawing_arrays():
+    """Load the array modules once, only when a drawing needs them."""
+    import numpy as np
+    from core import lazy_mesh
+    return np, lazy_mesh
+
+
 def drawing_world_plan(group, placements, owner, cache=None):
     """Array topology and source attributes for vector drawing.
 
     The small single-placement copy has its own sequential weld and edge
     insertion order. Classic groups keep their original edge layers.
     """
-    import numpy as np
-    from core.lazy_mesh import drawing_source, maximal_rings, plan
+    np, lazy = _drawing_arrays()
 
     nested = bool(group.children)
     if not nested:
-        local = drawing_source(group.mesh)
+        local = lazy.drawing_source(group.mesh)
         if group.xform is None:
             return (*local, None) if local is not None else None
         if local is None:
@@ -603,7 +702,7 @@ def drawing_world_plan(group, placements, owner, cache=None):
     rows, attributes, owners = [], [], []
     for placement, matrix, layer in placements:
         src = placement.mesh
-        source = drawing_source(src) if nested else local
+        source = lazy.drawing_source(src) if nested else local
         if source is None:
             face_attrs = [face.attrs for face in src.faces]
         else:
@@ -640,7 +739,7 @@ def drawing_world_plan(group, placements, owner, cache=None):
                 dtype=np.uint8, count=len(src.edges)))
         else:
             topology, _ = source
-            corners, ring_sizes, ring_counts = maximal_rings(topology)
+            corners, ring_sizes, ring_counts = lazy.maximal_rings(topology)
             if _is_mirror(matrix):
                 ends = np.cumsum(ring_sizes)
                 starts = ends - ring_sizes
@@ -657,7 +756,7 @@ def drawing_world_plan(group, placements, owner, cache=None):
     n_edge_pts = sum(map(len, edge_parts))
     points = (np.concatenate(edge_parts + face_parts) if edge_parts
               else np.empty((0, 3)))
-    topology = plan(
+    topology = lazy.plan(
         points, np.arange(n_edge_pts, dtype=np.int64).reshape(-1, 2),
         np.concatenate(flags) if flags else np.empty(0, dtype=np.uint8),
         None, None, [],
@@ -798,17 +897,15 @@ def _ring(points, mirror: bool):
 
 def transformed_mesh(src: Mesh, m) -> Mesh:
     """A DEEP copy of ``src`` with every position mapped through ``m``,
-    carrying face attrs, soft/curve flags and re-fitted texture UV maps.
+    carrying face attrs, edge layers, soft/curve flags and re-fitted texture UV maps.
 
     A mirror keeps each face's front the front, as a mirrored placement draws
     it (``Viewport._instance_chunk``): opening one for editing showed every
     face the other way round.
 
-    Big meshes go through one vectorized ``bulk_weld`` pass (same recipe as
-    the ``.igz`` loader): the per-entity ``add_face``/``add_edge`` walk froze
-    the UI for ~16 s copying a 17k-face plant group (piscina report) — and
-    ran TWICE, once at copy and once per paste stamp. Small meshes keep the
-    plain walk (the bulk pass's fixed cost loses there)."""
+    Large meshes go through the edge-first bulk plan used for .igz files.
+    Small meshes keep their original face-first weld order and single-
+    precision mapping, using the ordered plan for their boundaries."""
     if not _uses_bulk_transform(len(src.edges), len(src.faces)):
         return _transformed_mesh_walk(src, m)
     import numpy as np
@@ -817,7 +914,7 @@ def transformed_mesh(src: Mesh, m) -> Mesh:
     edge_points, face_points, sizes, counts = _bulk_placement_rows(src, m, joined=True)
     n_edge_pts = len(edge_points)
     vobjs, inverse = new.bulk_weld(np.concatenate((edge_points, face_points)))
-    flags = [(e.soft, e.curve, None, e.hidden,
+    flags = [(e.soft, e.curve, e.layer, e.hidden,
               copy.deepcopy(e.material) if e.material else None) for e in src.edges]
     emap = None
     if n_edge_pts:
@@ -832,35 +929,148 @@ def transformed_mesh(src: Mesh, m) -> Mesh:
     return new
 
 
-def _transformed_mesh_walk(src: Mesh, m) -> Mesh:
-    """Sequential per-entity copy — exact semantics for small meshes."""
+class _MappedVertices(dict):
+    """One single-precision mapping per used vertex, including detached loops."""
+
+    def __init__(self, matrix):
+        super().__init__()
+        if matrix is None:
+            from PySide6.QtGui import QVector3D
+            self.map_point = QVector3D
+        else:
+            self.map_point = matrix.map
+
+    def __missing__(self, v):
+        self[v] = point = self.map_point(v.position)
+        return point
+
+
+def _drawing_template(src, sizes):
+    """Snapshot local input only. The actual weld belongs to each placement."""
     from PySide6.QtGui import QVector3D
+    if (type(src.vertices) is not list
+            or any(type(v) is not _mesh.Vertex or type(v.position) is not QVector3D
+                   or v.position.__dict__ for v in src.vertices)
+            or any(type(f) is not _mesh.Face or type(f.attrs) is not dict for f in src.faces)
+            or any(type(e) is not _mesh.Edge for e in src.edges)):
+        return None
+    ids = {v: i for i, v in enumerate(src.vertices)}
+    try:
+        corners = [ids[v] for f in src.faces for v in f.loop]
+        edges = [(ids[e.v0], ids[e.v1]) for e in src.edges]
+    except KeyError:
+        return None
+    return _native.native.HlrPart.from_rows(
+        [v.position.toTuple() for v in src.vertices], corners, sizes, edges)
+
+
+def _drawing_sizes(src):
+    if (not src.faces or _uses_bulk_transform(len(src.edges), len(src.faces))
+            or any(e.soft or e.hidden or e.curve is not None or e.material or e.layer
+                   for e in src.edges)
+            or any(not f.loop or f.hole_loops or f.attrs.get("texture")
+                   or f.attrs.get("hidden") for f in src.faces)):
+        return None
+    sizes = [len(face.loop) for face in src.faces]
+    if len(src.vertices) > sum(sizes) + 2 * len(src.edges):
+        return None
+    return sizes
+
+
+def template_source(src):
+    """Can the next placement run without changing any earlier template?"""
+    return (type(src.faces) is list and type(src.edges) is list
+            and not _uses_bulk_transform(len(src.edges), len(src.faces))
+            and _mesh.plain_mesh_rows(src, placement=True)
+            and all(type(v) is _mesh.Vertex for v in src.vertices))
+
+
+def repeated_part(src, templates):
+    """Prepare a plain shared mesh on its second occurrence in one drawing."""
+    if src not in templates:
+        templates[src] = None
+        return None
+    template = templates[src]
+    if template is None:
+        sizes = _drawing_sizes(src)
+        template = _drawing_template(src, sizes) if sizes else None
+        templates[src] = template or False
+    return template or None
+
+
+def drawing_part(group):
+    """Draw a small plain instance without allocating an editable copy.
+
+    Use exactly the face-first order and Qt point mapping of
+    _transformed_mesh_walk. Other placements still require their hole
+    filtering, curve splits, soft edge incidence or texture remapping.
+    """
+    src = group.mesh
+    if group.xform is None or group.children or type(src) is not Mesh:
+        return None
+    sizes = _drawing_sizes(src)
+    if not sizes:
+        return None
+    mirror = _is_mirror(group.xform)
+    # Read each vertex exactly once. Shared coordinates appear both in
+    # multiple face rings and as endpoints of the original edges.
+    transform = group.xform.map
+    world = {v: transform(v.position).toTuple() for v in src.vertices}
+    try:
+        points = [world[v] for face in src.faces for v in _ring(face.loop, mirror)]
+        edges = [(world[e.v0], world[e.v1]) for e in src.edges]
+    except KeyError:  # A detached loop needs the walk's lazy mapping.
+        return None
+    result = _native.native.drawing_part(
+        points, sizes, edges, _mesh._KEY_SCALE, (10.0 ** -_mesh._KEY_DECIMALS) ** 2)
+    if result is None:
+        return None
+    return result[0], result[1], sizes
+
+
+def _transformed_mesh_walk(src: Mesh, m) -> Mesh:
+    """Small parts weld faces in order before adding any loose wires."""
     new = Mesh()
     mirror = _is_mirror(m)
+    world = _MappedVertices(m)
 
-    def W(p) -> QVector3D:
-        return m.map(p)
-
-    for f in src.faces:
-        try:
-            nf = new.add_face([W(v) for v in _ring(f.vertices, mirror)],
-                              [[W(v) for v in _ring(h, mirror)]
-                               for h in f.holes] or None)
-        except Exception:  # noqa: BLE001 — degenerate under the transform
-            continue
-        if f.attrs:
-            nf.attrs.update(dict(f.attrs))
-    for e in src.edges:
-        v0, v1 = new.vertex_at(W(e.a)), new.vertex_at(W(e.b))
-        ne = (new.find_edge(v0, v1)
-              if v0 is not None and v1 is not None else None)
-        if ne is None:
+    def regions():
+        for f in src.faces:
             try:
-                ne = new.add_edge(W(e.a), W(e.b))
-            except Exception:  # noqa: BLE001
+                outer = [world[v] for v in _ring(f.loop, mirror)]
+                holes = ([[world[v] for v in _ring(h, mirror)] for h in f.hole_loops]
+                         if f.hole_loops else ())
+            except Exception:  # noqa: BLE001 — degenerate under the transform
                 continue
+            yield outer, holes, f.attrs, ()
+
+    index = new.add_regions(regions, with_index=bool(src.edges))
+    if index is None:
+        rows = [-1] * len(src.edges)
+    else:
+        xyz = {v: p.toTuple() for v, p in world.items()}
+        ends = [(xyz[e.v0], xyz[e.v1]) if e.v0 in xyz and e.v1 in xyz
+                else (world[e.v0].toTuple(), world[e.v1].toTuple()) for e in src.edges]
+        rows = index.edge_rows(ends)
+    for e, row in zip(src.edges, rows):
+        if row >= 0:
+            ne = new.edges[row]
+        else:
+            # Loose wires can introduce more vertices. Resolve those and
+            # collapsed or nearby endpoints in the live registry.
+            a, b = world[e.v0], world[e.v1]
+            v0, v1 = new.vertex_at(a), new.vertex_at(b)
+            ne = (new.find_edge(v0, v1)
+                  if v0 is not None and v1 is not None else None)
+            if ne is None:
+                try:
+                    ne = new.add_edge(a, b)
+                except Exception:  # noqa: BLE001
+                    continue
         ne.soft = e.soft
         ne.curve = e.curve
+        if e.layer is not None:
+            ne.layer = e.layer
         if e.material:
             ne.material = copy.deepcopy(e.material)
     new.resplit_curves()
@@ -868,21 +1078,46 @@ def _transformed_mesh_walk(src: Mesh, m) -> Mesh:
     return new
 
 
+class _TransformedAttrs:
+    """Copy face attrs for a single placement. Only explicit UV maps move.
+
+    Do not materialise implicit projections here. A singular transform
+    still returns independent attribute dictionaries with the old texture.
+    """
+    def __init__(self, matrix):
+        self.matrix = matrix
+        self._projection = None
+        self._loaded = False
+
+    def __call__(self, attrs):
+        out = dict(attrs) if attrs else {}
+        texture = self.projected(out.get("texture"))
+        if texture is not None:
+            out["texture"] = texture
+        return out
+
+    def projected(self, t):
+        """Return a new fitted texture, or None to retain the source."""
+        uvw = t.get("uvw") if t else None
+        if not uvw or len(uvw) != 8:
+            return None
+        if not self._loaded:
+            minv, ok = self.matrix.inverted()
+            if ok:
+                self._projection = _UvTransform(self.matrix, minv)
+                self._numbers = self._projection.mapping.numbers
+            self._loaded = True
+        if self._projection is None:
+            return None
+        row = self._numbers(uvw)
+        if row is None:
+            row = self._projection(uvw)
+        return {**t, "uvw": row}
+
+
 def transformed_attrs(attrs, m) -> dict:
-    """A copy of face ``attrs`` with the texture's world→UV affine map
-    (``uvw``) re-fitted for geometry mapped through ``m`` — the single-face
-    analogue of :func:`_remap_uvws` (g' = L⁻ᵀ·g, c' = c − g'·t). Used when a
-    transform duplicates loose faces (rotate-a-copy)."""
-    out = dict(attrs) if attrs else {}
-    t = out.get("texture")
-    uvw = t.get("uvw") if t else None
-    if not uvw or len(uvw) != 8:
-        return out
-    minv, ok = m.inverted()
-    if not ok:
-        return out
-    out["texture"] = {**t, "uvw": _remapped_uvw(uvw, m, minv)}
-    return out
+    """Carry one copy of the explicit map when duplicating loose faces."""
+    return _TransformedAttrs(m)(attrs)
 
 
 def translated_attrs(attrs, delta) -> dict:

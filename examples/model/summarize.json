@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op":"polygon", "as":"slab", "name":"中庭楼板", "origin":[0,0,3000],
+     "vertices":[[0,0],[6000,0],[6000,4000],[0,4000]],
+     "holes":[[[2000,1000],[2000,3000],[4000,3000],[4000,1000]]]},
+    {"op":"extrude", "target":{"ref":"slab"}, "height":250},
+    {"op":"make_component", "target":{"ref":"slab"}},
+    {"op":"place_instances", "target":{"ref":"slab"},
+     "grid":{"origin":[0,0,6000],"counts":[1,1,2],"spacing":[0,0,3000]},
+     "first_as":"middle", "last_as":"top"},
+    {"op":"summarize_objects", "targets":{"filter":{"instances_of":{"ref":"slab"}},"expected":3}},
+    {"op":"linework", "name":"基准线", "as":"axis", "points":[[-500,0,0],[6500,0,0]]},
+    {"op":"summarize_objects", "targets":[{"ref":"slab"},{"ref":"middle"},{"ref":"top"},{"ref":"axis"}]}
+  ]
+}

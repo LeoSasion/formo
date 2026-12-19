@@ -1,0 +1,19 @@
+[package]
+name = "formo_inspector"
+version = "1.0.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+formo_plugin_api.workspace = true
+serde.workspace = true
+schemars.workspace = true
+
+[build-dependencies]
+formo_plugin_api.workspace = true
+serde.workspace = true
+schemars.workspace = true

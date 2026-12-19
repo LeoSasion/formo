@@ -1,0 +1,590 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The only plugin path to the model is a bounded sequence of authorized queries
+//! followed by a single checked request. No callback can run after that request.
+use super::{encode_call, exchange, invalid, invoke, Entry, Guest, Invocation, CALL_FUEL};
+use formo_api::{Action, Failure, PluginResult, Reply, Request, MAX_STEPS, VERSION};
+use formo_plugin_api::{Call, CommandSpec, Context, Recipe, Response, Snapshot};
+
+pub const MAX_READS: usize = 4;
+
+pub enum Plan<'a> {
+    Model(Request),
+    Extension(Execution<'a>),
+}
+
+pub struct Execution<'a> {
+    pub(super) guest: &'a Guest,
+    pub(super) spec: &'a CommandSpec,
+    pub(super) output: &'a jsonschema::Validator,
+    pub(super) entry: Entry,
+    pub(super) invocation: Invocation,
+}
+
+impl Execution<'_> {
+    pub fn action(&self) -> Action {
+        self.invocation.action
+    }
+
+    /// Only an isolated one-shot local file may supply its initial revision.
+    /// Every stateful or live write needs the caller's explicit base.
+    pub fn run(
+        self,
+        initial: Option<String>,
+        mut execute: impl FnMut(Request) -> Result<Reply, Failure>,
+    ) -> Result<Reply, Failure> {
+        if self.spec.execution == formo_plugin_api::ExecutionKind::Observer {
+            return self.observe(execute);
+        }
+        let Self {
+            guest,
+            spec,
+            output,
+            entry,
+            invocation,
+        } = self;
+        // The four callbacks share the original total budget. Only a
+        // host-provided mesh can borrow fuel from later callbacks.
+        let mut remaining = MAX_READS as u64 * CALL_FUEL;
+        run_protocol(
+            &guest.manifest.id,
+            (spec, output),
+            entry,
+            invocation,
+            initial,
+            |request| {
+                drop(guest.require_loaded()?);
+                execute(request)
+            },
+            |call| {
+                let module = guest.module()?;
+                let Call::Resume { ref snapshot, .. } = call else {
+                    return invoke(&module, call);
+                };
+                let work = snapshot
+                    .results
+                    .iter()
+                    .map(|result| match result {
+                        formo_api::Outcome::Meshes {
+                            definitions,
+                            attributes,
+                            ..
+                        } => {
+                            definitions.iter().map(graph_work).sum::<usize>()
+                                + attributes.iter().map(attribute_work).sum::<usize>()
+                        }
+                        _ => 0,
+                    })
+                    .sum::<usize>();
+                let packet = exchange(&module, &encode_call(call)?, read_fuel(work, remaining))?;
+                remaining -= packet.fuel;
+                drop(guest.require_loaded()?);
+                Ok(packet.response)
+            },
+        )
+    }
+}
+
+// Share a fixed total budget. A dense sheet can contain far more loop
+// work than point rows suggest. Only host-produced definitions count,
+// never the number of occurrences, plugin arguments or private state.
+fn graph_work(mesh: &formo_api::MeshTopology) -> usize {
+    let corners = mesh.faces.iter().flatten().map(Vec::len).sum::<usize>();
+    mesh.points.len().max(corners.div_ceil(3))
+}
+
+// Named rows are decoded from the JSON header, then grouped by layer
+// and by front/back material. Count the actual returned rows once per
+// definition, with the same per-call ceiling and shared total as geometry.
+fn attribute_work(table: &formo_api::MeshAttributes) -> usize {
+    (table.edges.len() + table.faces.len()) * 8
+}
+
+fn read_fuel(work: usize, remaining: u64) -> u64 {
+    let extra = (work as u64).saturating_mul(8192).min(CALL_FUEL * 2);
+    (CALL_FUEL + extra).min(remaining)
+}
+
+fn run_protocol(
+    owner: &str,
+    (spec, output_contract): (&CommandSpec, &jsonschema::Validator),
+    entry: Entry,
+    invocation: Invocation,
+    initial: Option<String>,
+    mut execute: impl FnMut(Request) -> Result<Reply, Failure>,
+    mut send: impl FnMut(Call) -> Result<Response, Failure>,
+) -> Result<Reply, Failure> {
+    let Invocation {
+        action,
+        base,
+        arguments,
+    } = invocation;
+    let context = Context { entry, action };
+    let mut base = base.or(initial);
+    if action == Action::Apply && base.is_none() {
+        return Err(Failure::new(
+            "base_required",
+            "Supply the observed revision in base.",
+        ));
+    }
+    let command = &spec.name;
+    let mut response = send(Call::Start {
+        command: command.clone(),
+        context,
+        arguments,
+    })?;
+    let mut reads = 0;
+    let mut steps_left = MAX_STEPS;
+    let mut doc = None;
+    loop {
+        match response {
+            Response::Read { recipe, state } => {
+                if reads == MAX_READS {
+                    return Err(Failure::new(
+                        "plugin_budget",
+                        "Use at most four read batches per invocation.",
+                    ));
+                }
+                reads += 1;
+                let request = request(
+                    owner,
+                    spec,
+                    entry,
+                    Action::Query,
+                    base.clone(),
+                    recipe,
+                    &mut steps_left,
+                )?;
+                let count = request.steps.len();
+                let reply = execute(request)?;
+                if !reply.ok {
+                    return Ok(reply);
+                }
+                if reply.version != VERSION
+                    || reply.results.len() != count
+                    || reply.document_id.is_empty()
+                    || reply.revision.is_empty()
+                    || !reply.events.is_empty()
+                    || reply.plugin.is_some()
+                    || reply.error.is_some()
+                {
+                    return Err(invalid());
+                }
+                if base.as_ref().is_some_and(|b| b != &reply.revision)
+                    || doc.as_ref().is_some_and(|id| id != &reply.document_id)
+                {
+                    return Err(Failure::new(
+                        "conflict",
+                        "Plugin read crossed a document revision.",
+                    ));
+                }
+                base = Some(reply.revision.clone());
+                doc = Some(reply.document_id.clone());
+                response = send(Call::Resume {
+                    command: command.clone(),
+                    context,
+                    state,
+                    snapshot: Snapshot {
+                        document_id: reply.document_id,
+                        revision: reply.revision,
+                        results: reply.results,
+                    },
+                })?;
+            }
+            Response::Finish { recipe, output } => {
+                let Some(document_id) = doc else {
+                    return Err(invalid());
+                };
+                let revision = base.ok_or_else(invalid)?;
+                if !output_contract.is_valid(&output) {
+                    return Err(Failure::new(
+                        "plugin_output",
+                        "The extension result does not match its declared output schema.",
+                    ));
+                }
+                let request = request(
+                    owner,
+                    spec,
+                    entry,
+                    action,
+                    Some(revision.clone()),
+                    recipe,
+                    &mut steps_left,
+                )?;
+                let mut reply = if request.steps.is_empty() && action != Action::Apply {
+                    Reply::empty(&document_id, &revision)
+                } else {
+                    execute(request)?
+                };
+                if reply.ok && action != Action::Validate {
+                    reply.plugin = Some(PluginResult {
+                        command: format!("{owner}.{}", spec.name),
+                        source_revision: revision,
+                        data: output,
+                    });
+                }
+                return Ok(reply);
+            }
+            Response::Error { error } => return Err(error),
+            _ => return Err(invalid()),
+        }
+    }
+}
+
+fn request(
+    owner: &str,
+    spec: &CommandSpec,
+    entry: Entry,
+    action: Action,
+    base: Option<String>,
+    recipe: Recipe,
+    steps_left: &mut usize,
+) -> Result<Request, Failure> {
+    if !spec.permits_for(owner, entry, &recipe)
+        || action == Action::Query && recipe.steps.iter().any(formo_api::Step::writes)
+    {
+        return Err(Failure::new(
+            "permission",
+            "The extension exceeded its declared capabilities.",
+        ));
+    }
+    *steps_left = steps_left.checked_sub(recipe.steps.len()).ok_or_else(|| {
+        Failure::new(
+            "plugin_budget",
+            "Use at most 256 steps across all reads and final edits.",
+        )
+    })?;
+    Ok(Request {
+        version: VERSION,
+        action,
+        base,
+        unit: recipe.unit,
+        steps: recipe.steps,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use formo_api::{Step, Unit};
+    use formo_plugin_api::Capability;
+    use serde_json::{json, Value};
+
+    #[test]
+    #[ignore = "requires FORMO_SOLIDS_WASM"]
+    fn unloading_during_an_authorized_read_cannot_resume_or_submit() {
+        let reg = crate::Registry::load(&[std::env::var_os("FORMO_SOLIDS_WASM").unwrap().into()])
+            .unwrap();
+        let Plan::Extension(command) = reg
+            .prepare(
+                Entry::Workbench,
+                true,
+                "formo.solid.fill",
+                json!({"action":"apply","base":"rev1","arguments":{"ids":["sheet"]}}),
+            )
+            .unwrap()
+        else {
+            panic!()
+        };
+        let mut count = 0;
+        let result = command.run(None, |request| {
+            count += 1;
+            assert_eq!(request.action, Action::Query);
+            reg.unload("formo.solid").unwrap();
+            let mut reply = Reply::empty("doc", "rev1");
+            reply.results.push(formo_api::Outcome::Meshes {
+                definitions: vec![],
+                instances: vec![],
+                attributes: vec![],
+            });
+            Ok(reply)
+        });
+        assert!(matches!(result,Err(e) if e.code=="plugin_unloaded"));
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn reading_more_geometry_cannot_increase_the_total_budget() {
+        let cap = MAX_READS as u64 * CALL_FUEL;
+        assert_eq!(read_fuel(0, cap), CALL_FUEL);
+        assert_eq!(read_fuel(4096, cap), CALL_FUEL + 4096 * 8192);
+        assert_eq!(read_fuel(usize::MAX, cap), 3 * CALL_FUEL);
+        assert_eq!(read_fuel(4096, 12), 12);
+        assert_eq!(read_fuel(1, 0), 0);
+        let mut sheet = formo_api::MeshTopology {
+            points: vec![[0.; 3]; 57 * 57],
+            faces: vec![vec![vec![0, 1, 2, 3]]; 56 * 56],
+            ..Default::default()
+        };
+        assert_eq!(graph_work(&sheet), 4182);
+        assert_eq!(read_fuel(graph_work(&sheet), cap), 54258944);
+        sheet.faces.clear();
+        assert_eq!(graph_work(&sheet), 3249);
+        let mut attrs = formo_api::MeshAttributes::default();
+        assert_eq!(attribute_work(&attrs), 0);
+        attrs.edges.push(Default::default());
+        attrs.faces.push(Default::default());
+        assert_eq!(attribute_work(&attrs), 16);
+        assert_eq!(read_fuel(attribute_work(&attrs), 500), 500);
+    }
+
+    fn spec() -> CommandSpec {
+        CommandSpec {
+            name: "diagnose".into(),
+            execution: formo_plugin_api::ExecutionKind::Extension,
+            description: "inspect".into(),
+            entries: vec![Entry::Workbench],
+            permissions: vec![Capability::ModelRead, Capability::ModelWrite],
+            input_schema: json!({"type":"object"}),
+            output_schema: Some(json!({"type":"object"})),
+            tool: None,
+        }
+    }
+
+    fn command(spec: &CommandSpec) -> (&CommandSpec, &jsonschema::Validator) {
+        static OUTPUT: std::sync::LazyLock<jsonschema::Validator> =
+            std::sync::LazyLock::new(|| {
+                jsonschema::validator_for(&json!({"type":"object"})).unwrap()
+            });
+        (spec, &OUTPUT)
+    }
+
+    fn invocation() -> Invocation {
+        Invocation {
+            action: Action::Apply,
+            base: Some("rev1".into()),
+            arguments: json!({}),
+        }
+    }
+
+    fn recipe() -> Recipe {
+        Recipe {
+            unit: Unit::M,
+            steps: Vec::new(),
+        }
+    }
+
+    fn read() -> Response {
+        Response::Read {
+            recipe: recipe(),
+            state: Value::Null,
+        }
+    }
+
+    fn finish(output: Value) -> Response {
+        Response::Finish {
+            recipe: recipe(),
+            output,
+        }
+    }
+
+    #[test]
+    fn preflight_never_mutates_even_for_a_writer_and_never_forges_a_grant() {
+        let mut left = MAX_STEPS;
+        let mut spec = spec();
+        let write = || Recipe {
+            unit: Unit::M,
+            steps: vec![Step::Rectangle {
+                alias: None,
+                name: None,
+                origin: [0.; 3],
+                size: [1.; 2],
+            }],
+        };
+        let denied = run_protocol(
+            "a",
+            command(&spec),
+            Entry::Workbench,
+            invocation(),
+            None,
+            |_| panic!("write during query"),
+            |_| {
+                Ok(Response::Read {
+                    recipe: write(),
+                    state: Value::Null,
+                })
+            },
+        )
+        .unwrap_err();
+        assert_eq!(denied.code, "permission");
+        assert_eq!(
+            request(
+                "a",
+                &spec,
+                Entry::Mcp,
+                Action::Apply,
+                None,
+                write(),
+                &mut left
+            )
+            .unwrap_err()
+            .code,
+            "permission"
+        );
+        spec.permissions.pop();
+        assert_eq!(
+            request(
+                "a",
+                &spec,
+                Entry::Workbench,
+                Action::Preview,
+                None,
+                write(),
+                &mut left
+            )
+            .unwrap_err()
+            .code,
+            "permission"
+        );
+        assert_eq!(left, MAX_STEPS);
+        spec.permissions.push(Capability::ModelWrite);
+        left = 1;
+        request(
+            "a",
+            &spec,
+            Entry::Workbench,
+            Action::Apply,
+            None,
+            write(),
+            &mut left,
+        )
+        .unwrap();
+        assert_eq!(
+            request(
+                "a",
+                &spec,
+                Entry::Workbench,
+                Action::Apply,
+                None,
+                write(),
+                &mut left
+            )
+            .unwrap_err()
+            .code,
+            "plugin_budget"
+        );
+    }
+
+    #[test]
+    fn repeated_reads_pin_both_identity_and_revision_and_stop_before_the_write() {
+        for (doc, rev, code, count) in [
+            ("doc2", "rev1", "conflict", 2),
+            ("doc1", "rev2", "conflict", 2),
+            ("doc1", "rev1", "plugin_budget", MAX_READS),
+        ] {
+            let mut reads = 0;
+            let err = run_protocol(
+                "a",
+                command(&spec()),
+                Entry::Workbench,
+                invocation(),
+                None,
+                |q| {
+                    reads += 1;
+                    assert_eq!(q.action, Action::Query);
+                    assert_eq!(q.base.as_deref(), Some("rev1"));
+                    Ok(if reads == 1 {
+                        Reply::empty("doc1", "rev1")
+                    } else {
+                        Reply::empty(doc, rev)
+                    })
+                },
+                |_| Ok(read()),
+            )
+            .unwrap_err();
+            assert_eq!(reads, count);
+            assert_eq!(err.code, code);
+        }
+    }
+
+    #[test]
+    fn invalid_nested_result_blocks_the_whole_edit_recipe() {
+        let mut spec = spec();
+        spec.output_schema = Some(json!({
+            "type":"object","additionalProperties":false,"required":["issues"],
+            "properties":{"issues":{"type":"array","items":{"$ref":"#/$defs/Issue"}}},
+            "$defs":{"Issue":{"type":"object","required":["edge"],"properties":{"edge":{"type":"integer","minimum":0}}}}
+        }));
+        let contracts = super::super::Contract::compile(&spec).unwrap();
+        let output = contracts.output.as_ref().unwrap();
+        for (value, valid) in [
+            (json!({"issues":[{"edge":1}]}), true),
+            (json!({"issues":[{"edge":-1}]}), false),
+            (json!({"issues":[{"edge":"bad"}]}), false),
+            (json!({"issues":[],"other":1}), false),
+            (json!({}), false),
+        ] {
+            let mut actions = Vec::new();
+            let result = run_protocol(
+                "a",
+                (&spec, output),
+                Entry::Workbench,
+                invocation(),
+                None,
+                |q| {
+                    actions.push(q.action);
+                    Ok(Reply::empty("doc1", "rev1"))
+                },
+                |call| {
+                    Ok(if matches!(call, Call::Start { .. }) {
+                        read()
+                    } else {
+                        Response::Finish {
+                            output: value.clone(),
+                            recipe: Recipe {
+                                unit: Unit::M,
+                                steps: vec![Step::Box {
+                                    alias: None,
+                                    name: None,
+                                    origin: [0.; 3],
+                                    size: [1.; 3],
+                                }],
+                            },
+                        }
+                    })
+                },
+            );
+            if valid {
+                assert_eq!(result.unwrap().plugin.unwrap().data, value);
+                assert_eq!(actions, [Action::Query, Action::Apply]);
+            } else {
+                assert_eq!(result.unwrap_err().code, "plugin_output");
+                assert_eq!(actions, [Action::Query]);
+            }
+        }
+    }
+
+    #[test]
+    fn malformed_finish_cannot_commit() {
+        let no_read = run_protocol(
+            "a",
+            command(&spec()),
+            Entry::Workbench,
+            invocation(),
+            None,
+            |_| panic!("missing read"),
+            |_| Ok(finish(json!({}))),
+        )
+        .unwrap_err();
+        assert_eq!(no_read.code, "plugin");
+        let result = run_protocol(
+            "a",
+            command(&spec()),
+            Entry::Workbench,
+            invocation(),
+            None,
+            |q| {
+                assert_eq!(q.action, Action::Query);
+                Ok(Reply::empty("doc1", "rev1"))
+            },
+            |call| {
+                Ok(if matches!(call, Call::Start { .. }) {
+                    read()
+                } else {
+                    finish(json!([]))
+                })
+            },
+        )
+        .unwrap_err();
+        assert_eq!(result.code, "plugin_output");
+    }
+}

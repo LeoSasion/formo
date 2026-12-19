@@ -1,0 +1,140 @@
+diff --git a/core/history.py b/core/history.py
+--- a/core/history.py
++++ b/core/history.py
+@@ -744,19 +744,21 @@
+             ids = seg_index.faces(edge.v0.position.toTuple(), edge.v1.position.toTuple())
+             return [indexed_faces[i] for i in ids]
+ 
+-        dead_faces: set[int] = set()
+-
+-        def _index_merge(f, sources) -> None:
++        dead_faces: set[Face] = set()
++
++        def _index_merge(merged, sources) -> None:
+             nonlocal selected_face_pack
+-            if seg_index is not None:
+-                seg_index.insert(len(indexed_faces), [v.position.toTuple() for v in f.loop])
+-                indexed_faces.append(f)
+-            else:
+-                # Until the first cascade, indexed_faces holds no references.
+-                # A new merge can reuse a discarded intermediate face's id.
+-                dead_faces.discard(id(f))
++            if seg_index is None:
++                # The first cascade will index just the live faces. Drop the
++                # old packing, without retaining temporary merged faces.
+                 selected_face_pack = None
+-            dead_faces.update(id(old) for old in sources)
++                return
++            # Stacked faces keep one input and its existing index row.
++            # Only retire rows for faces actually removed by the merge.
++            dead_faces.update(f for f in sources if f is not merged)
++            if merged not in sources:
++                seg_index.insert(len(indexed_faces), [v.position.toTuple() for v in merged.loop])
++                indexed_faces.append(merged)
+ 
+         rebuild_planes: list = []
+         across: list = []
+@@ -823,7 +825,7 @@
+             if merged is None:
+                 # Cascade: the edge and every face bounding it (a face can't
+                 # outlive a bounding edge) go away.
+-                dying = [f for f in _seg_faces(edge) if id(f) not in dead_faces]
++                dying = [f for f in _seg_faces(edge) if f not in dead_faces]
+                 # A hole is not a boundary the face dies with — the face
+                 # CAN outlive a hole edge, as the same face with the
+                 # opening filled in. Erasing one edge of a hole (an offset
+@@ -833,7 +835,7 @@
+                 # from every surviving face that wears this segment only
+                 # as a hole edge; the hole's other edges stay as lines.
+                 for f in faces:
+-                    if id(f) in dead_faces or f in dying:
++                    if f in dead_faces or f in dying:
+                         continue
+                     for hole in list(f.hole_loops):
+                         if _loop_has_segment(hole, edge.v0, edge.v1) \
+@@ -841,7 +843,7 @@
+                                     f.loop, edge.v0, edge.v1):
+                             m.remove_hole(f, hole)
+                 for f in dying:
+-                    dead_faces.add(id(f))
++                    dead_faces.add(f)
+                     m.remove_face(f)
+                     scene.selection.discard(f)
+                 m.remove_edge(edge)
+diff --git a/tests/test_erase_stacked_faces.py b/tests/test_erase_stacked_faces.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_erase_stacked_faces.py
+@@ -0,0 +1,64 @@
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""A stacked-face merge keeps one input; a later erase must still see it."""
++import pytest
++from PySide6.QtGui import QVector3D as V
++
++from core.history import EraseSelectionCommand, History
++from core.scene import Scene
++
++
++def _square(low, high):
++    return [V(low, low, 0), V(high, low, 0), V(high, high, 0), V(low, high, 0)]
++
++
++def _edge(mesh, a, b):
++    return mesh.find_edge(mesh.vertex_at(a), mesh.vertex_at(b))
++
++
++@pytest.mark.parametrize("indexed", [False, True], ids=["merge-first", "index-first"])
++@pytest.mark.parametrize("next_edge", ["none", "outer", "hole"])
++def test_surviving_face_remains_live_in_the_segment_index(indexed, next_edge):
++    scene = Scene()
++    mesh = scene.mesh
++    hist = History(scene)
++    outer = _square(0, 4)
++    inner = _square(1, 2)
++    lower = mesh.add_face(outer, [inner])
++    upper = mesh.add_face(outer, [inner])
++    lower.attrs = {"material": "brick"}
++    request = []
++    if indexed:
++        # An unrelated boundary forces the lazy index to be built first.
++        other = _square(6, 7)
++        mesh.add_face(other)
++        request.append(_edge(mesh, *other[:2]))
++    request.append(_edge(mesh, *outer[:2]))
++    if next_edge == "outer":
++        request.append(_edge(mesh, *outer[1:3]))
++    elif next_edge == "hole":
++        request.append(_edge(mesh, *inner[:2]))
++    original = mesh.capture_state()
++
++    def check():
++        if next_edge == "outer":
++            assert not mesh.faces
++        else:
++            assert mesh.faces == [lower]
++            assert lower.attrs == {"material": "brick"}
++            assert len(lower.hole_loops) == (1 if next_edge == "none" else 0)
++        if next_edge != "none":
++            assert request[-1] not in mesh.edges
++        for face in mesh.faces:
++            for loop in [face.loop, *face.hole_loops]:
++                for u, v in zip(loop, loop[1:] + loop[:1]):
++                    edge = mesh.find_edge(u, v)
++                    assert edge is not None and edge.faces == [face]
++        assert all(f in mesh.faces for e in mesh.edges for f in e.faces)
++
++    assert hist.execute(EraseSelectionCommand(request))
++    check()
++    for _ in range(2):
++        assert hist.undo() and mesh.capture_state() == original
++        assert mesh.faces[:2] == [lower, upper]
++        assert hist.redo()
++        check()
+diff --git a/rust/RULES.md b/rust/RULES.md
+--- a/rust/RULES.md
++++ b/rust/RULES.md
+@@ -3,3 +3,4 @@
+ Behavior the port must keep exactly, learned from corrections. Every agent prompt rust-anything writes includes these rules. Edit them by hand, or add one with `rust-anything rules --add`.
+ 
+ - 批量删除边时，已经合并出来且仍在网格中的面必须按当前边界参与后续删除，撤销恢复删除前的网格，重做得到与首次删除一致的几何。
++- 删除完全重合的面所共用的边时，保留的原面仍然是有效面，继续删相邻边时按实际边界删除它，撤销和重做都不得留下缺边的面。

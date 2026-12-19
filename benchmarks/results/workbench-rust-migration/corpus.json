@@ -1,0 +1,2448 @@
+{
+ "base": "dd3ee08465f6594484164d5e25d95022fe6eb7d6",
+ "sources": {
+  "A": "3226cde6517cb649",
+  "N143k": "0dcb80c6754ee592"
+ },
+ "stats": {
+  "documents": 15,
+  "replies": 128,
+  "saves": 43,
+  "members": 268,
+  "payload_bytes": 627749422,
+  "sha256": "e7de92d1e4923140d6b985e9a1b93e1f34659257d7af3351fe755a6880863792"
+ },
+ "models": {
+  "examples/arco-yanque.igz": {
+   "input": "a0b400068b1d39907bc798d30513bca6bab8d5d320a999090c3107654b59457a",
+   "replies": {
+    "open": [
+     "dd323a92ef3f6a067aaa8fc9c724d284c508834097d0c6e099ba7ec6f80d4704",
+     16131526,
+     30,
+     26880,
+     23594
+    ],
+    "reloaded": [
+     "10b7f7dda700893a43de9abb6b6faf690a9dce34e980d331692ec9e5245a8b86",
+     16131522,
+     30,
+     26880,
+     23594
+    ],
+    "enter_group": [
+     "015458fb994e7d024921e1e96b5c99329f5c7b5bcb2c942b58ff77d23d38f011",
+     11839157,
+     1,
+     26880,
+     23594
+    ],
+    "recovery": [
+     "c6c071e16a5124aa90b4f5f0f4e422a9acb99c923dd67fda1f32d7549a0de8a0",
+     16131522,
+     30,
+     26880,
+     23594
+    ],
+    "leave_group": [
+     "2bdb99422c32402124919a57b7ea85bd782fc87df2b7195ca172f0d842f39a34",
+     16131526,
+     30,
+     26880,
+     23594
+    ],
+    "move": [
+     "11d34c02e812c3ef20fafbbb4751ee12e889da3ea835dd04d3ad5888db6e610b",
+     16131643,
+     30,
+     26880,
+     23594
+    ],
+    "undo": [
+     "be3e78dcc53ef1e386b134f19a31a5e90f6801289259010596563b5b957b6c8e",
+     16131589,
+     30,
+     26880,
+     23594
+    ],
+    "redo": [
+     "6c0c8f68f7d93d72a51b9776085f9eddeb1e0788e037ec7d2d7dd17404af67e7",
+     16131643,
+     30,
+     26880,
+     23594
+    ],
+    "after-edit": [
+     "a1a0d171254bf30b4a88f3e703a9740b30b8af1d16bbf8e17c419b9ca032fd43",
+     16131578,
+     30,
+     26880,
+     23594
+    ]
+   },
+   "saves": {
+    "reloaded": [
+     [
+      "document.json",
+      382261,
+      "78d0fdb75b36c1188787145140719ab256bfaa93ba6221507340caa381309805"
+     ],
+     [
+      "geom/0.bin",
+      23224,
+      "469fe10170bcab56625390f2afc076c78f77d860292d6e883574afec9f5ed149"
+     ],
+     [
+      "geom/1.bin",
+      23224,
+      "93325b29bbfb7f87942a84041540d99ed07e28d9360778fa356694a0cc9f092f"
+     ],
+     [
+      "geom/10.bin",
+      24480,
+      "e66aea8938bad42c3eadd46c139f58353a560aea686e39e0296d4463482e89ef"
+     ],
+     [
+      "geom/11.bin",
+      17280,
+      "8bf10e339b1078c9b73428edd4bd160777205ccaa5c2aa294d06815437ac9279"
+     ],
+     [
+      "geom/12.bin",
+      41840,
+      "5e649167ee444a70742285ac215c0ec57b95d8c1b1dc5664acccd3f7cd75f8c0"
+     ],
+     [
+      "geom/13.bin",
+      41840,
+      "5e361ca94b8ba21d0d4900ec6919689912c55c90afcec9c0f13332a2e7c06e80"
+     ],
+     [
+      "geom/14.bin",
+      41840,
+      "effaa16c3337b95811aafa6254e0821f35768dac2fd7f16c7036bbfb27cb3a4f"
+     ],
+     [
+      "geom/15.bin",
+      41840,
+      "8aac1031b66282e32abddec79e432a1d1bc40b1a9ea02a6d63b2f3be7c6b8f70"
+     ],
+     [
+      "geom/2.bin",
+      14160,
+      "e1a314dafb60cfb6d94e3acee4677e272c2cc700421edb5a1648efd0ab78b708"
+     ],
+     [
+      "geom/3.bin",
+      74256,
+      "02adf56df4ac54d1cf502c35f9c2bdbd51d54b720f57865cf064d3ff3c8cab09"
+     ],
+     [
+      "geom/4.bin",
+      14160,
+      "d7507da4d496da99e6ad1b5df5862a83ca064aaffbe87a2ad83c5ae4b54a7bfc"
+     ],
+     [
+      "geom/5.bin",
+      74256,
+      "d6e43f0206a7410f72ad0f3b0c4fae5f394d3b0d84c144c61c48c17d00cf3307"
+     ],
+     [
+      "geom/6.bin",
+      65520,
+      "a7277083b217530f7618ce792de1a9b7a13d869eb232c61233930c21f2f0f23a"
+     ],
+     [
+      "geom/7.bin",
+      104472,
+      "c8d509168fc43141572c77ff10c26dfa2e03595934b24f65be499ab8514148e5"
+     ],
+     [
+      "geom/8.bin",
+      14112,
+      "7b65574413fce1c03c42ec3e57deed0fa1c24ad60accddea2c234111443a6c7d"
+     ],
+     [
+      "geom/9.bin",
+      65520,
+      "65e1b3fec6c44a7cccc8b1c0aebe1f3422ea7c99a7d057b139aa6f6ec86352de"
+     ],
+     [
+      "textures/094b75c1cd4cbc76-sillar.jpg",
+      31170,
+      "14b6b8656b1a17e008e29e438151979b732e833db4c0d0b6aecb481f4ad3e07c"
+     ],
+     [
+      "textures/20ab5ab3c79d5dd5-campesiono.png",
+      524659,
+      "650cd70288d3b9589e4f2263eda39c40d70e57b0a4d336ccfa55a3f317e0d912"
+     ],
+     [
+      "textures/36b67d5c80406c8a-Metal_10_1K_alb.png",
+      1972638,
+      "7804c330296c61775f525beb8cab70bf0a352d8ac22f2fe9ac1cf3ca44cb1a0d"
+     ],
+     [
+      "textures/928cd77719565dde-sumari.png",
+      389645,
+      "f8c694e25a390d31d9711e22bfca7a265b09def6dc35cf9caa6501ad8918241b"
+     ],
+     [
+      "textures/c22505bbcba47c47-toro.png",
+      166846,
+      "d6ca066a60b596f13cb617a2f7ee3267ee1f9a0789c9052b9a0ca6ca7c82df7d"
+     ],
+     [
+      "textures/ea4d38dd30369ad3-concrete_smooth.png",
+      19989,
+      "0a8b529dc85842c9b67f55ce1500403e8d27074ae0bef60c270da4516c09ce2e"
+     ]
+    ],
+    "recovery": [
+     [
+      "document.json",
+      382261,
+      "78d0fdb75b36c1188787145140719ab256bfaa93ba6221507340caa381309805"
+     ],
+     [
+      "geom/0.bin",
+      23224,
+      "469fe10170bcab56625390f2afc076c78f77d860292d6e883574afec9f5ed149"
+     ],
+     [
+      "geom/1.bin",
+      23224,
+      "93325b29bbfb7f87942a84041540d99ed07e28d9360778fa356694a0cc9f092f"
+     ],
+     [
+      "geom/10.bin",
+      24480,
+      "e66aea8938bad42c3eadd46c139f58353a560aea686e39e0296d4463482e89ef"
+     ],
+     [
+      "geom/11.bin",
+      17280,
+      "8bf10e339b1078c9b73428edd4bd160777205ccaa5c2aa294d06815437ac9279"
+     ],
+     [
+      "geom/12.bin",
+      41840,
+      "5e649167ee444a70742285ac215c0ec57b95d8c1b1dc5664acccd3f7cd75f8c0"
+     ],
+     [
+      "geom/13.bin",
+      41840,
+      "5e361ca94b8ba21d0d4900ec6919689912c55c90afcec9c0f13332a2e7c06e80"
+     ],
+     [
+      "geom/14.bin",
+      41840,
+      "effaa16c3337b95811aafa6254e0821f35768dac2fd7f16c7036bbfb27cb3a4f"
+     ],
+     [
+      "geom/15.bin",
+      41840,
+      "8aac1031b66282e32abddec79e432a1d1bc40b1a9ea02a6d63b2f3be7c6b8f70"
+     ],
+     [
+      "geom/2.bin",
+      14160,
+      "e1a314dafb60cfb6d94e3acee4677e272c2cc700421edb5a1648efd0ab78b708"
+     ],
+     [
+      "geom/3.bin",
+      74256,
+      "02adf56df4ac54d1cf502c35f9c2bdbd51d54b720f57865cf064d3ff3c8cab09"
+     ],
+     [
+      "geom/4.bin",
+      14160,
+      "d7507da4d496da99e6ad1b5df5862a83ca064aaffbe87a2ad83c5ae4b54a7bfc"
+     ],
+     [
+      "geom/5.bin",
+      74256,
+      "d6e43f0206a7410f72ad0f3b0c4fae5f394d3b0d84c144c61c48c17d00cf3307"
+     ],
+     [
+      "geom/6.bin",
+      65520,
+      "a7277083b217530f7618ce792de1a9b7a13d869eb232c61233930c21f2f0f23a"
+     ],
+     [
+      "geom/7.bin",
+      104472,
+      "c8d509168fc43141572c77ff10c26dfa2e03595934b24f65be499ab8514148e5"
+     ],
+     [
+      "geom/8.bin",
+      14112,
+      "7b65574413fce1c03c42ec3e57deed0fa1c24ad60accddea2c234111443a6c7d"
+     ],
+     [
+      "geom/9.bin",
+      65520,
+      "65e1b3fec6c44a7cccc8b1c0aebe1f3422ea7c99a7d057b139aa6f6ec86352de"
+     ],
+     [
+      "textures/094b75c1cd4cbc76-sillar.jpg",
+      31170,
+      "14b6b8656b1a17e008e29e438151979b732e833db4c0d0b6aecb481f4ad3e07c"
+     ],
+     [
+      "textures/20ab5ab3c79d5dd5-campesiono.png",
+      524659,
+      "650cd70288d3b9589e4f2263eda39c40d70e57b0a4d336ccfa55a3f317e0d912"
+     ],
+     [
+      "textures/36b67d5c80406c8a-Metal_10_1K_alb.png",
+      1972638,
+      "7804c330296c61775f525beb8cab70bf0a352d8ac22f2fe9ac1cf3ca44cb1a0d"
+     ],
+     [
+      "textures/928cd77719565dde-sumari.png",
+      389645,
+      "f8c694e25a390d31d9711e22bfca7a265b09def6dc35cf9caa6501ad8918241b"
+     ],
+     [
+      "textures/c22505bbcba47c47-toro.png",
+      166846,
+      "d6ca066a60b596f13cb617a2f7ee3267ee1f9a0789c9052b9a0ca6ca7c82df7d"
+     ],
+     [
+      "textures/ea4d38dd30369ad3-concrete_smooth.png",
+      19989,
+      "0a8b529dc85842c9b67f55ce1500403e8d27074ae0bef60c270da4516c09ce2e"
+     ]
+    ],
+    "after-edit": [
+     [
+      "document.json",
+      382440,
+      "049a89c90c923368b826f5c93020707dc9e34c7a955710e710cbbfe1ca1401e0"
+     ],
+     [
+      "geom/0.bin",
+      23224,
+      "469fe10170bcab56625390f2afc076c78f77d860292d6e883574afec9f5ed149"
+     ],
+     [
+      "geom/1.bin",
+      23224,
+      "93325b29bbfb7f87942a84041540d99ed07e28d9360778fa356694a0cc9f092f"
+     ],
+     [
+      "geom/10.bin",
+      24480,
+      "e66aea8938bad42c3eadd46c139f58353a560aea686e39e0296d4463482e89ef"
+     ],
+     [
+      "geom/11.bin",
+      17280,
+      "8bf10e339b1078c9b73428edd4bd160777205ccaa5c2aa294d06815437ac9279"
+     ],
+     [
+      "geom/12.bin",
+      41840,
+      "5e649167ee444a70742285ac215c0ec57b95d8c1b1dc5664acccd3f7cd75f8c0"
+     ],
+     [
+      "geom/13.bin",
+      41840,
+      "5e361ca94b8ba21d0d4900ec6919689912c55c90afcec9c0f13332a2e7c06e80"
+     ],
+     [
+      "geom/14.bin",
+      41840,
+      "effaa16c3337b95811aafa6254e0821f35768dac2fd7f16c7036bbfb27cb3a4f"
+     ],
+     [
+      "geom/15.bin",
+      41840,
+      "8aac1031b66282e32abddec79e432a1d1bc40b1a9ea02a6d63b2f3be7c6b8f70"
+     ],
+     [
+      "geom/2.bin",
+      14160,
+      "e1a314dafb60cfb6d94e3acee4677e272c2cc700421edb5a1648efd0ab78b708"
+     ],
+     [
+      "geom/3.bin",
+      74256,
+      "02adf56df4ac54d1cf502c35f9c2bdbd51d54b720f57865cf064d3ff3c8cab09"
+     ],
+     [
+      "geom/4.bin",
+      14160,
+      "d7507da4d496da99e6ad1b5df5862a83ca064aaffbe87a2ad83c5ae4b54a7bfc"
+     ],
+     [
+      "geom/5.bin",
+      74256,
+      "d6e43f0206a7410f72ad0f3b0c4fae5f394d3b0d84c144c61c48c17d00cf3307"
+     ],
+     [
+      "geom/6.bin",
+      65520,
+      "a7277083b217530f7618ce792de1a9b7a13d869eb232c61233930c21f2f0f23a"
+     ],
+     [
+      "geom/7.bin",
+      104472,
+      "c8d509168fc43141572c77ff10c26dfa2e03595934b24f65be499ab8514148e5"
+     ],
+     [
+      "geom/8.bin",
+      14112,
+      "7b65574413fce1c03c42ec3e57deed0fa1c24ad60accddea2c234111443a6c7d"
+     ],
+     [
+      "geom/9.bin",
+      65520,
+      "65e1b3fec6c44a7cccc8b1c0aebe1f3422ea7c99a7d057b139aa6f6ec86352de"
+     ],
+     [
+      "textures/094b75c1cd4cbc76-sillar.jpg",
+      31170,
+      "14b6b8656b1a17e008e29e438151979b732e833db4c0d0b6aecb481f4ad3e07c"
+     ],
+     [
+      "textures/20ab5ab3c79d5dd5-campesiono.png",
+      524659,
+      "650cd70288d3b9589e4f2263eda39c40d70e57b0a4d336ccfa55a3f317e0d912"
+     ],
+     [
+      "textures/36b67d5c80406c8a-Metal_10_1K_alb.png",
+      1972638,
+      "7804c330296c61775f525beb8cab70bf0a352d8ac22f2fe9ac1cf3ca44cb1a0d"
+     ],
+     [
+      "textures/928cd77719565dde-sumari.png",
+      389645,
+      "f8c694e25a390d31d9711e22bfca7a265b09def6dc35cf9caa6501ad8918241b"
+     ],
+     [
+      "textures/c22505bbcba47c47-toro.png",
+      166846,
+      "d6ca066a60b596f13cb617a2f7ee3267ee1f9a0789c9052b9a0ca6ca7c82df7d"
+     ],
+     [
+      "textures/ea4d38dd30369ad3-concrete_smooth.png",
+      19989,
+      "0a8b529dc85842c9b67f55ce1500403e8d27074ae0bef60c270da4516c09ce2e"
+     ]
+    ]
+   }
+  },
+  "examples/banca-pergola-yanque.igz": {
+   "input": "24b814ee07c6bc0178e2ce4c4d739d54ff98457e1ae8fcacedf595d0c3988d6c",
+   "replies": {
+    "open": [
+     "5ad1091d2a3452ae93eb1114d653a81cf442f12965f0ea545910388310d5d2e9",
+     1080157,
+     9,
+     458,
+     449
+    ],
+    "reloaded": [
+     "fe37f23602ac80ef54b53ff3c9d38ea7898041df3d5171cfad8587f2b57dc1a6",
+     1080144,
+     9,
+     458,
+     449
+    ],
+    "enter_group": [
+     "e6965b0faef434f153eca81fafd781bc8e200ec159b25b36c1952bb3f7503ff4",
+     769123,
+     1,
+     482,
+     473
+    ],
+    "recovery": [
+     "aab2acc79473d35f9ec8128748270b12144a04b3594222a5ab3abf0695536cf7",
+     1080144,
+     9,
+     458,
+     449
+    ],
+    "leave_group": [
+     "7c1f1dcae5c6dae3f704059051db5de2e56ebd16fed8bf6c9633758c631a0a19",
+     1080157,
+     9,
+     458,
+     449
+    ],
+    "move": [
+     "8c105012b29070f3c63aa60307c0b06ccc7ab908cfcdbee1b933083d48166bfb",
+     1080264,
+     9,
+     458,
+     449
+    ],
+    "undo": [
+     "b4adb02f0f49ab819e82024c5c09b80edec58dc1c9689264749ded91244bfec5",
+     1080220,
+     9,
+     458,
+     449
+    ],
+    "redo": [
+     "43a8686deff8e821e4ab1d10fb32706ff35e8c3933229cf7316f477605c84322",
+     1080264,
+     9,
+     458,
+     449
+    ],
+    "after-edit": [
+     "2e2e811f9369fba08138900d64a7c7faa01a1a80cb23c31c37af528aabbc0eaa",
+     1080190,
+     9,
+     458,
+     449
+    ]
+   },
+   "saves": {
+    "reloaded": [
+     [
+      "document.json",
+      399648,
+      "68048812128bd1ddd8233b2283d6f31ea9572a1ad13e806a801652f922a0d8ae"
+     ],
+     [
+      "textures/3c7fd1a55c44e5a4-beech.jpg",
+      41699,
+      "c6df15b4d2d346f31982d62307662e7cffed3ef391e6296eeb6386913b45d7f4"
+     ],
+     [
+      "textures/928cd77719565dde-sumari.png",
+      389645,
+      "f8c694e25a390d31d9711e22bfca7a265b09def6dc35cf9caa6501ad8918241b"
+     ],
+     [
+      "textures/ae1ad9f06706c193-metal_dark.png",
+      1331,
+      "d0b86ccb4da60c1473129b0e17a3935137c153697567cd73c74dacebe68c2794"
+     ],
+     [
+      "textures/ea4d38dd30369ad3-concrete_smooth.png",
+      19989,
+      "0a8b529dc85842c9b67f55ce1500403e8d27074ae0bef60c270da4516c09ce2e"
+     ]
+    ],
+    "recovery": [
+     [
+      "document.json",
+      399648,
+      "68048812128bd1ddd8233b2283d6f31ea9572a1ad13e806a801652f922a0d8ae"
+     ],
+     [
+      "textures/3c7fd1a55c44e5a4-beech.jpg",
+      41699,
+      "c6df15b4d2d346f31982d62307662e7cffed3ef391e6296eeb6386913b45d7f4"
+     ],
+     [
+      "textures/928cd77719565dde-sumari.png",
+      389645,
+      "f8c694e25a390d31d9711e22bfca7a265b09def6dc35cf9caa6501ad8918241b"
+     ],
+     [
+      "textures/ae1ad9f06706c193-metal_dark.png",
+      1331,
+      "d0b86ccb4da60c1473129b0e17a3935137c153697567cd73c74dacebe68c2794"
+     ],
+     [
+      "textures/ea4d38dd30369ad3-concrete_smooth.png",
+      19989,
+      "0a8b529dc85842c9b67f55ce1500403e8d27074ae0bef60c270da4516c09ce2e"
+     ]
+    ],
+    "after-edit": [
+     [
+      "document.json",
+      400177,
+      "79d6b70c43e9c2d3db511520556d34326e4d3668a1ca64ec287a9637ad4143be"
+     ],
+     [
+      "textures/3c7fd1a55c44e5a4-beech.jpg",
+      41699,
+      "c6df15b4d2d346f31982d62307662e7cffed3ef391e6296eeb6386913b45d7f4"
+     ],
+     [
+      "textures/928cd77719565dde-sumari.png",
+      389645,
+      "f8c694e25a390d31d9711e22bfca7a265b09def6dc35cf9caa6501ad8918241b"
+     ],
+     [
+      "textures/ae1ad9f06706c193-metal_dark.png",
+      1331,
+      "d0b86ccb4da60c1473129b0e17a3935137c153697567cd73c74dacebe68c2794"
+     ],
+     [
+      "textures/ea4d38dd30369ad3-concrete_smooth.png",
+      19989,
+      "0a8b529dc85842c9b67f55ce1500403e8d27074ae0bef60c270da4516c09ce2e"
+     ]
+    ]
+   }
+  },
+  "examples/capas-prueba.igz": {
+   "input": "1cb89613a3d86f3a904f215aac81533a2080ea51355040be66b4a6270bd5a645",
+   "replies": {
+    "open": [
+     "a3d10c1d35c2ca5b0d2c2a3d0b5ecfc6ff47bca91b1857e4f67c17ab0520022c",
+     101658,
+     22,
+     242,
+     244
+    ],
+    "reloaded": [
+     "c36c036ccc04ad98457e4a6a5a39648a1adeddc7af0e35715cd49e41f8d3b850",
+     101653,
+     22,
+     242,
+     244
+    ],
+    "enter_group": [
+     "777f271b68dc64aa74ff22bb1f365528f530fa51f190ee28ebb4fd1c097bcc6c",
+     96166,
+     6,
+     242,
+     244
+    ],
+    "recovery": [
+     "0be9ce6603e9336f34d55d90fe55085a1e9f97cc8bdf45674f1b425453dc7de4",
+     101653,
+     22,
+     242,
+     244
+    ],
+    "leave_group": [
+     "0957e8058736378c4ee47dc1cec7f0c18da5fc82af9de1f68f0826c8ad0f3c37",
+     101658,
+     22,
+     242,
+     244
+    ],
+    "move": [
+     "e2627e667879c6c89989b0e69da6c4b9f290386838a83e4315ca85420d597fe0",
+     101813,
+     22,
+     242,
+     244
+    ],
+    "undo": [
+     "6a3e4af32cdf6f54b5214d2e191703780807b75ee708ab604d2d74a3ad5f6a41",
+     101689,
+     22,
+     242,
+     244
+    ],
+    "redo": [
+     "61bd72d95aad2847b1843bc45cd8ead94d72163be812ec4cb6ecfee42671b996",
+     101813,
+     22,
+     242,
+     244
+    ],
+    "after-edit": [
+     "727def001b213b506fdec9b2bbf062dfd1b9150a9d5641296670f35f2d57ac17",
+     101779,
+     22,
+     242,
+     244
+    ]
+   },
+   "saves": {
+    "reloaded": [
+     [
+      "document.json",
+      137270,
+      "57f7182e331cf0c65c193bc83c80963a23643c502e972c6e1c13c9b4fcbcaa9f"
+     ]
+    ],
+    "recovery": [
+     [
+      "document.json",
+      137270,
+      "57f7182e331cf0c65c193bc83c80963a23643c502e972c6e1c13c9b4fcbcaa9f"
+     ]
+    ],
+    "after-edit": [
+     [
+      "document.json",
+      137637,
+      "9f49d68b2a2da15b6c183a3df2a3b7ce8ab63e303e7c2fd9392f8b6076e4da9f"
+     ]
+    ]
+   }
+  },
+  "examples/luminaria-solar-yanque.igz": {
+   "input": "8ea07abd9b79f06de82c18a1a856861f15b160237893d2a602bb528b5e4b1c58",
+   "replies": {
+    "open": [
+     "f478d543d5b69864bff056930b388560e0203bdbe5c0be5bb310b355d6a132e3",
+     2802070,
+     60,
+     5586,
+     3000
+    ],
+    "reloaded": [
+     "858277b96ec0abf94a1c32a7f78a1b9fb5728f0af30c29ce7bf20b3dfdfdfe9d",
+     2802055,
+     60,
+     5586,
+     3000
+    ],
+    "enter_group": [
+     "647dcd01c16f89cf9ac15011b248c18f0707b5b82cb9223333d44cb082390d4a",
+     2587733,
+     1,
+     5586,
+     3000
+    ],
+    "recovery": [
+     "67effd7489b50788e7e0767726077bcf01ad3bd8b903c1cb63b841f3d636d042",
+     2802055,
+     60,
+     5586,
+     3000
+    ],
+    "leave_group": [
+     "154ebb0baf35e7bec5e0b9570bfb01fd9d9a2279a3eb0dbbc142da8fae669b22",
+     2802070,
+     60,
+     5586,
+     3000
+    ],
+    "move": [
+     "11486d245629cc643845bd2b07c0788e58495ed1c3c96ac9d10a2c81c830fcae",
+     2802187,
+     60,
+     5586,
+     3000
+    ],
+    "undo": [
+     "31ce9fbdd988953ebae9581f0f2b0364590c29dc3cabc4b7edf9013358d19818",
+     2802133,
+     60,
+     5586,
+     3000
+    ],
+    "redo": [
+     "b61482675575a71257ca8bbc752a7c81958ea6666ae42b137e34d2b039163eb0",
+     2802187,
+     60,
+     5586,
+     3000
+    ],
+    "after-edit": [
+     "de0c1419074949d0c203e0a84caeb68a6fc91656eb4a69061183a52fd9d18d55",
+     2802111,
+     60,
+     5586,
+     3000
+    ]
+   },
+   "saves": {
+    "reloaded": [
+     [
+      "document.json",
+      3571670,
+      "fdd6e9ee23c3f404b2953dedb5953bd0012f89623781726f6859c98c731ed5af"
+     ],
+     [
+      "textures/928cd77719565dde-sumari.png",
+      389645,
+      "f8c694e25a390d31d9711e22bfca7a265b09def6dc35cf9caa6501ad8918241b"
+     ]
+    ],
+    "recovery": [
+     [
+      "document.json",
+      3571670,
+      "fdd6e9ee23c3f404b2953dedb5953bd0012f89623781726f6859c98c731ed5af"
+     ],
+     [
+      "textures/928cd77719565dde-sumari.png",
+      389645,
+      "f8c694e25a390d31d9711e22bfca7a265b09def6dc35cf9caa6501ad8918241b"
+     ]
+    ],
+    "after-edit": [
+     [
+      "document.json",
+      3572211,
+      "e0d8c862816865314b4d829bc5d3d992126e55ebd0c679018853403b34b8b30c"
+     ],
+     [
+      "textures/928cd77719565dde-sumari.png",
+      389645,
+      "f8c694e25a390d31d9711e22bfca7a265b09def6dc35cf9caa6501ad8918241b"
+     ]
+    ]
+   }
+  },
+  "examples/pestanas-prueba.igz": {
+   "input": "2e6f60c45f14064acdc475505d3227b37920d06de341dae29e83a7c32a3ee30a",
+   "replies": {
+    "open": [
+     "e486c0df8471847e519355549e37c420b757a51c65881b82d5e4a6d752dc2254",
+     39159,
+     19,
+     40,
+     39
+    ],
+    "reloaded": [
+     "1a0ba6c4032b7dc2288f9ab26778992d1f889e6aa1c73d3c56ca3a1b8dc5bbd6",
+     39151,
+     19,
+     40,
+     39
+    ]
+   },
+   "saves": {
+    "reloaded": [
+     [
+      "document.json",
+      21885,
+      "70c57b3e9930879fc9a2aaf506fefb9a5cb96bb07d25c9ba10c458b6473de4d3"
+     ]
+    ]
+   }
+  },
+  "examples/pileta-fuente-yanque.igz": {
+   "input": "b09df79be7caa0dbfb5467588b28ddc84dd41ff5fa6843f0673ba8ead36a9bc1",
+   "replies": {
+    "open": [
+     "77b876a1d9520eaed7bab2e2df383a201a22039f3fc506f59fa441b6e3dd744b",
+     15465614,
+     39,
+     34570,
+     5084
+    ],
+    "reloaded": [
+     "b3db93d22bfcf7de90826db69b744fd06b9ee472bcb7190baae44fb2d368b887",
+     15465601,
+     39,
+     34570,
+     5084
+    ],
+    "enter_group": [
+     "9b016913c2da2e5e2afa028f9fb163109c52cfe399586e42fde8b32d46dc3e8b",
+     21413198,
+     1,
+     77082,
+     5084
+    ],
+    "recovery": [
+     "87c049e4db2d5f82b28227f45231979a71e3145f3a650ef8f59fd90c808e21b0",
+     15465601,
+     39,
+     34570,
+     5084
+    ],
+    "leave_group": [
+     "4f5608cf2a537ec3437010662b8da3e04c34ccd9f7c64fa4d97759d7d47a09c3",
+     15465614,
+     39,
+     34570,
+     5084
+    ],
+    "move": [
+     "1ef5d2a87191c395bcac041b1ba0e4897d79ce936de7b6968d6b36b89d08aebe",
+     15465645,
+     39,
+     34570,
+     5084
+    ],
+    "undo": [
+     "0f0badbbd67fa4cf281c5941dfa749aa8f23008c21c3ad351f8e6b033bed1658",
+     15465677,
+     39,
+     34570,
+     5084
+    ],
+    "redo": [
+     "c784fe38e2a56eec54a4cfbe6d4b2c3c4c3f563e78846ca8bdd774e43d0d3f02",
+     15465645,
+     39,
+     34570,
+     5084
+    ],
+    "after-edit": [
+     "5c267c42c6e5b69a73cec2881380ac16cb19d36b4579d157880bf3d514eecb1c",
+     15465571,
+     39,
+     34570,
+     5084
+    ]
+   },
+   "saves": {
+    "reloaded": [
+     [
+      "document.json",
+      114908,
+      "66490e84fc67833f221818c17a01d82f9ecbc67ff5ded927e6eb1261a6a2d6b6"
+     ],
+     [
+      "geom/0.bin",
+      444048,
+      "c3d49d8dad774dd05fa1b2d8b7105e9835c376d57eda234748280be78032ac65"
+     ],
+     [
+      "geom/1.bin",
+      30648,
+      "9f4e8aa2b7a4d2a85f31c5bb199b543e8e6e44ceec837743cb5efac38164ea29"
+     ],
+     [
+      "geom/10.bin",
+      25080,
+      "acf694490ec3c5e31a5bee8262ed531248e28246e21c8e823aac09075a3a7bc3"
+     ],
+     [
+      "geom/11.bin",
+      22312,
+      "8b6f0b462fe276fb64f1a57510d337900e2a15d85648a4478e8a7321c174c8f9"
+     ],
+     [
+      "geom/12.bin",
+      16728,
+      "a764e00e60048dc8bc4ab34c94b03bc05bc5f352124c793c26e44f71f4cc993d"
+     ],
+     [
+      "geom/13.bin",
+      13016,
+      "fd93901ec44302831a751314fb76392c83c88c29ea5fcebfc266dfb2af717272"
+     ],
+     [
+      "geom/14.bin",
+      13016,
+      "c5a59f5cd807c23f130945acfd47a02984096971bca3ab9ebff6b82b9cf90773"
+     ],
+     [
+      "geom/15.bin",
+      16728,
+      "a764e00e60048dc8bc4ab34c94b03bc05bc5f352124c793c26e44f71f4cc993d"
+     ],
+     [
+      "geom/16.bin",
+      22312,
+      "8b6f0b462fe276fb64f1a57510d337900e2a15d85648a4478e8a7321c174c8f9"
+     ],
+     [
+      "geom/17.bin",
+      25080,
+      "acf694490ec3c5e31a5bee8262ed531248e28246e21c8e823aac09075a3a7bc3"
+     ],
+     [
+      "geom/18.bin",
+      75192,
+      "e04517c31d1fe3576566a0a5388c29a0411b401b7ae179e046b3b27e72e3d2c3"
+     ],
+     [
+      "geom/19.bin",
+      25544,
+      "011f9964b0f4517d158e1492d027f6cc5b267b684f4998d1959f5c3753409435"
+     ],
+     [
+      "geom/2.bin",
+      136440,
+      "9c05a592af7fd2bbcbbf705e6a9910cd6b1eb2e02348d4b5ffe190dd625993a0"
+     ],
+     [
+      "geom/20.bin",
+      20904,
+      "500998b8e545827873b4260b9b304871ad06327ddc2ec593505308a94a319e5f"
+     ],
+     [
+      "geom/21.bin",
+      16968,
+      "47ed2f6fee272ae7117115295381221e08fbcf5a578d7d01380c3703a9160b5a"
+     ],
+     [
+      "geom/22.bin",
+      100248,
+      "a2809ca613716b6b39a253f2bab8b57362b29a457c496d8b63e4750f7013c3ba"
+     ],
+     [
+      "geom/23.bin",
+      16728,
+      "0f4b8aceb8895d4a4c8ae49fdf33bd50efefb57febcb949029108540da1041aa"
+     ],
+     [
+      "geom/24.bin",
+      35752,
+      "9a2299f0778b1d6422a4524562bdd0e3027608f9dce6063e074d7757c0ed8d51"
+     ],
+     [
+      "geom/25.bin",
+      13016,
+      "fd93901ec44302831a751314fb76392c83c88c29ea5fcebfc266dfb2af717272"
+     ],
+     [
+      "geom/26.bin",
+      13016,
+      "c5a59f5cd807c23f130945acfd47a02984096971bca3ab9ebff6b82b9cf90773"
+     ],
+     [
+      "geom/27.bin",
+      107672,
+      "19ac9d1d13eaa6e1335547245f53dd5002189543f0142024645ceb940012c6cd"
+     ],
+     [
+      "geom/28.bin",
+      107672,
+      "19ac9d1d13eaa6e1335547245f53dd5002189543f0142024645ceb940012c6cd"
+     ],
+     [
+      "geom/3.bin",
+      16968,
+      "47ed2f6fee272ae7117115295381221e08fbcf5a578d7d01380c3703a9160b5a"
+     ],
+     [
+      "geom/4.bin",
+      35752,
+      "9a2299f0778b1d6422a4524562bdd0e3027608f9dce6063e074d7757c0ed8d51"
+     ],
+     [
+      "geom/5.bin",
+      20904,
+      "500998b8e545827873b4260b9b304871ad06327ddc2ec593505308a94a319e5f"
+     ],
+     [
+      "geom/6.bin",
+      25544,
+      "011f9964b0f4517d158e1492d027f6cc5b267b684f4998d1959f5c3753409435"
+     ],
+     [
+      "geom/7.bin",
+      16728,
+      "0f4b8aceb8895d4a4c8ae49fdf33bd50efefb57febcb949029108540da1041aa"
+     ],
+     [
+      "geom/8.bin",
+      100248,
+      "a2809ca613716b6b39a253f2bab8b57362b29a457c496d8b63e4750f7013c3ba"
+     ],
+     [
+      "geom/9.bin",
+      75192,
+      "e04517c31d1fe3576566a0a5388c29a0411b401b7ae179e046b3b27e72e3d2c3"
+     ],
+     [
+      "textures/b307e18de460e81b-water_calm.png",
+      161217,
+      "b08819a8aa62863432096354b8c7755d99bf8e712d4bee167cf59d5ee5d5108f"
+     ],
+     [
+      "textures/fd36615edd9d43dc-sumari.png",
+      388518,
+      "b8b82821942d2ccb0b860f9ee3feb29de4eb15bfa8949d10844b11a39dc789e6"
+     ]
+    ],
+    "recovery": [
+     [
+      "document.json",
+      114908,
+      "66490e84fc67833f221818c17a01d82f9ecbc67ff5ded927e6eb1261a6a2d6b6"
+     ],
+     [
+      "geom/0.bin",
+      444048,
+      "c3d49d8dad774dd05fa1b2d8b7105e9835c376d57eda234748280be78032ac65"
+     ],
+     [
+      "geom/1.bin",
+      30648,
+      "9f4e8aa2b7a4d2a85f31c5bb199b543e8e6e44ceec837743cb5efac38164ea29"
+     ],
+     [
+      "geom/10.bin",
+      25080,
+      "acf694490ec3c5e31a5bee8262ed531248e28246e21c8e823aac09075a3a7bc3"
+     ],
+     [
+      "geom/11.bin",
+      22312,
+      "8b6f0b462fe276fb64f1a57510d337900e2a15d85648a4478e8a7321c174c8f9"
+     ],
+     [
+      "geom/12.bin",
+      16728,
+      "a764e00e60048dc8bc4ab34c94b03bc05bc5f352124c793c26e44f71f4cc993d"
+     ],
+     [
+      "geom/13.bin",
+      13016,
+      "fd93901ec44302831a751314fb76392c83c88c29ea5fcebfc266dfb2af717272"
+     ],
+     [
+      "geom/14.bin",
+      13016,
+      "c5a59f5cd807c23f130945acfd47a02984096971bca3ab9ebff6b82b9cf90773"
+     ],
+     [
+      "geom/15.bin",
+      16728,
+      "a764e00e60048dc8bc4ab34c94b03bc05bc5f352124c793c26e44f71f4cc993d"
+     ],
+     [
+      "geom/16.bin",
+      22312,
+      "8b6f0b462fe276fb64f1a57510d337900e2a15d85648a4478e8a7321c174c8f9"
+     ],
+     [
+      "geom/17.bin",
+      25080,
+      "acf694490ec3c5e31a5bee8262ed531248e28246e21c8e823aac09075a3a7bc3"
+     ],
+     [
+      "geom/18.bin",
+      75192,
+      "e04517c31d1fe3576566a0a5388c29a0411b401b7ae179e046b3b27e72e3d2c3"
+     ],
+     [
+      "geom/19.bin",
+      25544,
+      "011f9964b0f4517d158e1492d027f6cc5b267b684f4998d1959f5c3753409435"
+     ],
+     [
+      "geom/2.bin",
+      136440,
+      "9c05a592af7fd2bbcbbf705e6a9910cd6b1eb2e02348d4b5ffe190dd625993a0"
+     ],
+     [
+      "geom/20.bin",
+      20904,
+      "500998b8e545827873b4260b9b304871ad06327ddc2ec593505308a94a319e5f"
+     ],
+     [
+      "geom/21.bin",
+      16968,
+      "47ed2f6fee272ae7117115295381221e08fbcf5a578d7d01380c3703a9160b5a"
+     ],
+     [
+      "geom/22.bin",
+      100248,
+      "a2809ca613716b6b39a253f2bab8b57362b29a457c496d8b63e4750f7013c3ba"
+     ],
+     [
+      "geom/23.bin",
+      16728,
+      "0f4b8aceb8895d4a4c8ae49fdf33bd50efefb57febcb949029108540da1041aa"
+     ],
+     [
+      "geom/24.bin",
+      35752,
+      "9a2299f0778b1d6422a4524562bdd0e3027608f9dce6063e074d7757c0ed8d51"
+     ],
+     [
+      "geom/25.bin",
+      13016,
+      "fd93901ec44302831a751314fb76392c83c88c29ea5fcebfc266dfb2af717272"
+     ],
+     [
+      "geom/26.bin",
+      13016,
+      "c5a59f5cd807c23f130945acfd47a02984096971bca3ab9ebff6b82b9cf90773"
+     ],
+     [
+      "geom/27.bin",
+      107672,
+      "19ac9d1d13eaa6e1335547245f53dd5002189543f0142024645ceb940012c6cd"
+     ],
+     [
+      "geom/28.bin",
+      107672,
+      "19ac9d1d13eaa6e1335547245f53dd5002189543f0142024645ceb940012c6cd"
+     ],
+     [
+      "geom/3.bin",
+      16968,
+      "47ed2f6fee272ae7117115295381221e08fbcf5a578d7d01380c3703a9160b5a"
+     ],
+     [
+      "geom/4.bin",
+      35752,
+      "9a2299f0778b1d6422a4524562bdd0e3027608f9dce6063e074d7757c0ed8d51"
+     ],
+     [
+      "geom/5.bin",
+      20904,
+      "500998b8e545827873b4260b9b304871ad06327ddc2ec593505308a94a319e5f"
+     ],
+     [
+      "geom/6.bin",
+      25544,
+      "011f9964b0f4517d158e1492d027f6cc5b267b684f4998d1959f5c3753409435"
+     ],
+     [
+      "geom/7.bin",
+      16728,
+      "0f4b8aceb8895d4a4c8ae49fdf33bd50efefb57febcb949029108540da1041aa"
+     ],
+     [
+      "geom/8.bin",
+      100248,
+      "a2809ca613716b6b39a253f2bab8b57362b29a457c496d8b63e4750f7013c3ba"
+     ],
+     [
+      "geom/9.bin",
+      75192,
+      "e04517c31d1fe3576566a0a5388c29a0411b401b7ae179e046b3b27e72e3d2c3"
+     ],
+     [
+      "textures/b307e18de460e81b-water_calm.png",
+      161217,
+      "b08819a8aa62863432096354b8c7755d99bf8e712d4bee167cf59d5ee5d5108f"
+     ],
+     [
+      "textures/fd36615edd9d43dc-sumari.png",
+      388518,
+      "b8b82821942d2ccb0b860f9ee3feb29de4eb15bfa8949d10844b11a39dc789e6"
+     ]
+    ],
+    "after-edit": [
+     [
+      "document.json",
+      115063,
+      "81a16ec0da13fce123f3f14af5c0a185b04d9c9d453c43028c0c334327d79c16"
+     ],
+     [
+      "geom/0.bin",
+      444048,
+      "c3d49d8dad774dd05fa1b2d8b7105e9835c376d57eda234748280be78032ac65"
+     ],
+     [
+      "geom/1.bin",
+      30648,
+      "9f4e8aa2b7a4d2a85f31c5bb199b543e8e6e44ceec837743cb5efac38164ea29"
+     ],
+     [
+      "geom/10.bin",
+      25080,
+      "acf694490ec3c5e31a5bee8262ed531248e28246e21c8e823aac09075a3a7bc3"
+     ],
+     [
+      "geom/11.bin",
+      22312,
+      "8b6f0b462fe276fb64f1a57510d337900e2a15d85648a4478e8a7321c174c8f9"
+     ],
+     [
+      "geom/12.bin",
+      16728,
+      "a764e00e60048dc8bc4ab34c94b03bc05bc5f352124c793c26e44f71f4cc993d"
+     ],
+     [
+      "geom/13.bin",
+      13016,
+      "fd93901ec44302831a751314fb76392c83c88c29ea5fcebfc266dfb2af717272"
+     ],
+     [
+      "geom/14.bin",
+      13016,
+      "c5a59f5cd807c23f130945acfd47a02984096971bca3ab9ebff6b82b9cf90773"
+     ],
+     [
+      "geom/15.bin",
+      16728,
+      "a764e00e60048dc8bc4ab34c94b03bc05bc5f352124c793c26e44f71f4cc993d"
+     ],
+     [
+      "geom/16.bin",
+      22312,
+      "8b6f0b462fe276fb64f1a57510d337900e2a15d85648a4478e8a7321c174c8f9"
+     ],
+     [
+      "geom/17.bin",
+      25080,
+      "acf694490ec3c5e31a5bee8262ed531248e28246e21c8e823aac09075a3a7bc3"
+     ],
+     [
+      "geom/18.bin",
+      75192,
+      "e04517c31d1fe3576566a0a5388c29a0411b401b7ae179e046b3b27e72e3d2c3"
+     ],
+     [
+      "geom/19.bin",
+      25544,
+      "011f9964b0f4517d158e1492d027f6cc5b267b684f4998d1959f5c3753409435"
+     ],
+     [
+      "geom/2.bin",
+      136440,
+      "9c05a592af7fd2bbcbbf705e6a9910cd6b1eb2e02348d4b5ffe190dd625993a0"
+     ],
+     [
+      "geom/20.bin",
+      20904,
+      "500998b8e545827873b4260b9b304871ad06327ddc2ec593505308a94a319e5f"
+     ],
+     [
+      "geom/21.bin",
+      16968,
+      "47ed2f6fee272ae7117115295381221e08fbcf5a578d7d01380c3703a9160b5a"
+     ],
+     [
+      "geom/22.bin",
+      100248,
+      "a2809ca613716b6b39a253f2bab8b57362b29a457c496d8b63e4750f7013c3ba"
+     ],
+     [
+      "geom/23.bin",
+      16728,
+      "0f4b8aceb8895d4a4c8ae49fdf33bd50efefb57febcb949029108540da1041aa"
+     ],
+     [
+      "geom/24.bin",
+      35752,
+      "9a2299f0778b1d6422a4524562bdd0e3027608f9dce6063e074d7757c0ed8d51"
+     ],
+     [
+      "geom/25.bin",
+      13016,
+      "fd93901ec44302831a751314fb76392c83c88c29ea5fcebfc266dfb2af717272"
+     ],
+     [
+      "geom/26.bin",
+      13016,
+      "c5a59f5cd807c23f130945acfd47a02984096971bca3ab9ebff6b82b9cf90773"
+     ],
+     [
+      "geom/27.bin",
+      107672,
+      "19ac9d1d13eaa6e1335547245f53dd5002189543f0142024645ceb940012c6cd"
+     ],
+     [
+      "geom/28.bin",
+      107672,
+      "19ac9d1d13eaa6e1335547245f53dd5002189543f0142024645ceb940012c6cd"
+     ],
+     [
+      "geom/3.bin",
+      16968,
+      "47ed2f6fee272ae7117115295381221e08fbcf5a578d7d01380c3703a9160b5a"
+     ],
+     [
+      "geom/4.bin",
+      35752,
+      "9a2299f0778b1d6422a4524562bdd0e3027608f9dce6063e074d7757c0ed8d51"
+     ],
+     [
+      "geom/5.bin",
+      20904,
+      "500998b8e545827873b4260b9b304871ad06327ddc2ec593505308a94a319e5f"
+     ],
+     [
+      "geom/6.bin",
+      25544,
+      "011f9964b0f4517d158e1492d027f6cc5b267b684f4998d1959f5c3753409435"
+     ],
+     [
+      "geom/7.bin",
+      16728,
+      "0f4b8aceb8895d4a4c8ae49fdf33bd50efefb57febcb949029108540da1041aa"
+     ],
+     [
+      "geom/8.bin",
+      100248,
+      "a2809ca613716b6b39a253f2bab8b57362b29a457c496d8b63e4750f7013c3ba"
+     ],
+     [
+      "geom/9.bin",
+      75192,
+      "e04517c31d1fe3576566a0a5388c29a0411b401b7ae179e046b3b27e72e3d2c3"
+     ],
+     [
+      "textures/b307e18de460e81b-water_calm.png",
+      161217,
+      "b08819a8aa62863432096354b8c7755d99bf8e712d4bee167cf59d5ee5d5108f"
+     ],
+     [
+      "textures/fd36615edd9d43dc-sumari.png",
+      388518,
+      "b8b82821942d2ccb0b860f9ee3feb29de4eb15bfa8949d10844b11a39dc789e6"
+     ]
+    ]
+   },
+   "upload": [
+    "ValueError",
+    "Save the referenced pictures inside the IGZ before uploading."
+   ]
+  },
+  "qa/foldline/Courtyard Pavilion.igz": {
+   "input": "c63b32c0880a9201a313ea8fae3660dcedda109afb257ae60eb69280cf369b4f",
+   "replies": {
+    "open": [
+     "4df5dd5f33fa4b57c1de7574843c1142950ff1813327e86af0f2ba325579be02",
+     187189,
+     4,
+     420,
+     416
+    ],
+    "reloaded": [
+     "8b56b5854e7b2694491887c7484a6b2a88bb196681273e3fd718fb88f6286f55",
+     187178,
+     4,
+     420,
+     416
+    ],
+    "enter_group": [
+     "8120d1298eb64be6784efe668e442485f4b10cf3a73eeca55d71d39599c6b959",
+     198324,
+     18,
+     420,
+     416
+    ],
+    "recovery": [
+     "46a232992dbb0b60fa478be2b8715e5dd01fe749477fa5e981d83084490f951d",
+     187178,
+     4,
+     420,
+     416
+    ],
+    "leave_group": [
+     "f17c364fb6427d25a3ded8ecd3bbecd0f9b7b7616a4ed77b4e4ef61a3d18e7e3",
+     187189,
+     4,
+     420,
+     416
+    ],
+    "move": [
+     "61c9890fafeea442f635bf4760c8a768dae28e094b74998f1c947fedd8cdadfa",
+     187279,
+     4,
+     420,
+     416
+    ],
+    "undo": [
+     "e427f9aeaa23c7f5e5603ce239d4b26115330095a6239d8e337bdad9b588d550",
+     187308,
+     4,
+     420,
+     416
+    ],
+    "redo": [
+     "ccfc51210b58bbaee97e0387a5ee888397b082ef78b527deb54cc78f378433e1",
+     187279,
+     4,
+     420,
+     416
+    ],
+    "after-edit": [
+     "9dcda3cc86fde2c45fea563ca9f5bd34710d22b0f62d3b2b2bb9c5d90bd6a328",
+     187239,
+     4,
+     420,
+     416
+    ]
+   },
+   "saves": {
+    "reloaded": [
+     [
+      "document.json",
+      263386,
+      "a65bb429ffd14110494b4495ef63159fa61c133be5158b83bd721daf14c306ba"
+     ]
+    ],
+    "recovery": [
+     [
+      "document.json",
+      263386,
+      "a65bb429ffd14110494b4495ef63159fa61c133be5158b83bd721daf14c306ba"
+     ]
+    ],
+    "after-edit": [
+     [
+      "document.json",
+      263705,
+      "1d1e33c4d77a307ca876a99955315e1a795f667a85f0324672e50ac1a14a38a6"
+     ]
+    ]
+   }
+  },
+  "resources/components/abedul.igz": {
+   "input": "8116190f1791e1a63f880f27ac873561d21077c38186cafac181ec34369c1ab8",
+   "replies": {
+    "open": [
+     "c14044d7503e7ee1e69bd2b1d249346e142a34a9f7b5c16703f543fcd797047b",
+     3333596,
+     1,
+     6167,
+     10359
+    ],
+    "reloaded": [
+     "b645e91603948b746a3aa9139b270b45cf2d4115300e3d76768bd8d7f4846ffc",
+     3333597,
+     1,
+     6167,
+     10359
+    ],
+    "enter_group": [
+     "aeee931945e1ca2ab8c81ee857eab606c0ab22df9ecd6a985a1aca6e38e84083",
+     7812884,
+     5220,
+     6167,
+     10359
+    ],
+    "recovery": [
+     "8118adb5ed1c8261a967076972003cadb09a5f1f5b8da798a16b95cc048419d0",
+     3333597,
+     1,
+     6167,
+     10359
+    ],
+    "leave_group": [
+     "8a7c1cf152ca4539162cc9154bae85a1680ff93b0e60df079959f57448dd2520",
+     3333596,
+     1,
+     6167,
+     10359
+    ],
+    "move": [
+     "1edc28746556bd7729d784d8853b97e655e6245ad81dfbda20f02b1c896f3846",
+     3325036,
+     1,
+     6167,
+     10359
+    ],
+    "undo": [
+     "4f9c96d3a5ab419e31c31afcf2e47d7e0176c21794df636e50fb8f5f1c832ac1",
+     3335136,
+     1,
+     6167,
+     10359
+    ],
+    "redo": [
+     "3f91fa4cd1172bc85ea934790e325ab0b97b92ce2d6a239135b0ad7f494e2821",
+     3325036,
+     1,
+     6167,
+     10359
+    ],
+    "after-edit": [
+     "f37dc0499285f9d57d6136ad3bb78033fbd2a7c31ad738cb5163081c464f93ff",
+     3325008,
+     1,
+     6167,
+     10359
+    ]
+   },
+   "saves": {
+    "reloaded": [
+     [
+      "document.json",
+      7215911,
+      "5f4516eeb4a2cda7ae6a79c116d3041ce82affc8124e6306ab60a42599bb36be"
+     ],
+     [
+      "textures/a375cbca1d32f31b-trunk.png",
+      3677,
+      "f30825f8d23d4e211a0a4c2e442fca809a8b759d10fd2888cb9c303f822cbbc7"
+     ]
+    ],
+    "recovery": [
+     [
+      "document.json",
+      7215911,
+      "5f4516eeb4a2cda7ae6a79c116d3041ce82affc8124e6306ab60a42599bb36be"
+     ],
+     [
+      "textures/a375cbca1d32f31b-trunk.png",
+      3677,
+      "f30825f8d23d4e211a0a4c2e442fca809a8b759d10fd2888cb9c303f822cbbc7"
+     ]
+    ],
+    "after-edit": [
+     [
+      "document.json",
+      7206762,
+      "4c6a6204bb14e17e1afe62f0936bd1c6f437d3cd9536e3993f4b7491ff25efeb"
+     ],
+     [
+      "textures/a375cbca1d32f31b-trunk.png",
+      3677,
+      "f30825f8d23d4e211a0a4c2e442fca809a8b759d10fd2888cb9c303f822cbbc7"
+     ]
+    ]
+   }
+  },
+  "resources/components/arbol.igz": {
+   "input": "05f8774352313c67fa7fce98b28ccfdaf437c7b9958e8f6e0f4c7552b51cc7f0",
+   "replies": {
+    "open": [
+     "91c6c7075f24c867b085806d23b2bd6bd530b8c4daf8be78fbdef52919f16b35",
+     1748503,
+     1,
+     3327,
+     5129
+    ],
+    "reloaded": [
+     "03c6a881bc30318d74d4c19ea97c082ad63f252882b4e4ac64b81a8e5cb4262f",
+     1748505,
+     1,
+     3327,
+     5129
+    ],
+    "enter_group": [
+     "d50a499456400dfd6d1a9b1dafb845c21875a0ba55db3f9e356344e0623628c3",
+     4338617,
+     3093,
+     3327,
+     5129
+    ],
+    "recovery": [
+     "cd8c304ba641a2efef691c1468139401feb29291be0ed22f1d0085ef30b6c9b4",
+     1748505,
+     1,
+     3327,
+     5129
+    ],
+    "leave_group": [
+     "83b459539cd1f783743a8de32d41cd9ce47cd8220aaf7773083618a89152be1d",
+     1748503,
+     1,
+     3327,
+     5129
+    ],
+    "move": [
+     "43a6ec6bf5e932b22fca4141521f0468459eda28061515bf1d538c9416cb0b81",
+     1746089,
+     1,
+     3327,
+     5129
+    ],
+    "undo": [
+     "69f19122602e0c17d3221d323d9155f9a27dbb40d4574e9e00448c4bec813a93",
+     1748318,
+     1,
+     3327,
+     5129
+    ],
+    "redo": [
+     "fee5309d000152f147aba73006bd343f295e3ae101eaba66f13229f13c1dde81",
+     1746089,
+     1,
+     3327,
+     5129
+    ],
+    "after-edit": [
+     "a10be46d33d73cdcdd147b1886f6d9486f89093aa9584237090438ec9856607a",
+     1746062,
+     1,
+     3327,
+     5129
+    ]
+   },
+   "saves": {
+    "reloaded": [
+     [
+      "document.json",
+      4040498,
+      "cb483a6de697dc8349b11991ce67f2540bd9a1030a8938e29dd678183033c690"
+     ]
+    ],
+    "recovery": [
+     [
+      "document.json",
+      4040498,
+      "cb483a6de697dc8349b11991ce67f2540bd9a1030a8938e29dd678183033c690"
+     ]
+    ],
+    "after-edit": [
+     [
+      "document.json",
+      4037729,
+      "f45ed0fe2d93de13a801b6ac7e9bde08c42845fb44388cc48afd733ded8d4b79"
+     ]
+    ]
+   }
+  },
+  "resources/components/banco.igz": {
+   "input": "e2cef4a883d8a93230cf6860b0095db53508ca68acdd9087692fa636b38c877f",
+   "replies": {
+    "open": [
+     "5adc34342373c383fc3fd532122a2db85318e22fc8d06ea6545abd4fbda3dd36",
+     1413992,
+     1,
+     4554,
+     140
+    ],
+    "reloaded": [
+     "8cc282b7f3ab05e5e921b278b418aeff0df933b03f0a311b57984cfb473459cc",
+     1413994,
+     1,
+     4554,
+     140
+    ],
+    "enter_group": [
+     "5c2daf4ea6b56d962979b57fd7dd1478247dc3310827a94b810ae43ab23ab498",
+     2800475,
+     1053,
+     4554,
+     140
+    ],
+    "recovery": [
+     "501966f39b52cdfb1d86bb8144dedcdfdc25397124d08322e0b302e3236cdf89",
+     1413994,
+     1,
+     4554,
+     140
+    ],
+    "leave_group": [
+     "bf63a46028b1cd5cb13b691b6b5c03046561f4ebfaa298e24cec909e2785759c",
+     1413992,
+     1,
+     4554,
+     140
+    ],
+    "move": [
+     "6f03bffcf26e54278fed19ff19a11139f37c50f9de3857b0d7f046d5d92bcdfe",
+     1408625,
+     1,
+     4577,
+     140
+    ],
+    "undo": [
+     "304707d62c0e9a84a358190c0d863338cfdfef6c75c6cc05e172c7018db3b613",
+     1422265,
+     1,
+     4577,
+     140
+    ],
+    "redo": [
+     "40b114ea18b3c2efc4163f2029a33d69ecb165d749c7f97386e886393ce6a7bc",
+     1408625,
+     1,
+     4577,
+     140
+    ],
+    "after-edit": [
+     "637f61390e9e2185b54c73cbe8ec436c3a874977d9c9863c84e89d0d07320cc1",
+     1408598,
+     1,
+     4577,
+     140
+    ]
+   },
+   "saves": {
+    "reloaded": [
+     [
+      "document.json",
+      2424659,
+      "cee481e9678c35c21d6a1901cf157fb45e6bbf7fc9495ef42a639dc7578ed295"
+     ]
+    ],
+    "recovery": [
+     [
+      "document.json",
+      2424659,
+      "cee481e9678c35c21d6a1901cf157fb45e6bbf7fc9495ef42a639dc7578ed295"
+     ]
+    ],
+    "after-edit": [
+     [
+      "document.json",
+      2412202,
+      "a62a6636e97f670352403f444b0e66aa6ba609b8b6a0c44f89d40e5cda98a947"
+     ]
+    ]
+   }
+  },
+  "resources/components/chica.igz": {
+   "input": "42e7db533d7e7934a46aba98742e2074d0b0e68d4b190736027ffad30783d1db",
+   "replies": {
+    "open": [
+     "1eb946f6ea762a132c328dd385a1e696ffae7bf389c0a61d57b1ff1d923eaa98",
+     9093294,
+     1,
+     15943,
+     1443
+    ],
+    "reloaded": [
+     "aa87d47a9d74d98840abb787b33c4f04526dd1a480c51ed2b68bf156a9346d42",
+     9093296,
+     1,
+     15943,
+     1443
+    ],
+    "enter_group": [
+     "2fc29c70fdfa426949533accdcb451ef91ed19370e077a250914bd158766fed6",
+     22188912,
+     15477,
+     15943,
+     1443
+    ],
+    "recovery": [
+     "085521c9dd3be51d0abcb6fe90ab5f1ec249c99eda8212597262f5bc84d41fea",
+     9093296,
+     1,
+     15943,
+     1443
+    ],
+    "leave_group": [
+     "654ecfa9719fa3a250554ede42aafa9c1d6cb27cd1d8c53f122804fc885075de",
+     9093294,
+     1,
+     15943,
+     1443
+    ],
+    "move": [
+     "d7f4481276df92776c5f1f765e7110a5b0c5218feaaff23cadd1b0fe1cdce866",
+     9066327,
+     1,
+     15943,
+     1443
+    ],
+    "undo": [
+     "a9ce71f55deed546eb58c754c278f6723e619037d44859c1bbf6fee1c7d84f4e",
+     9092329,
+     1,
+     15943,
+     1443
+    ],
+    "redo": [
+     "e57f888eef37f16357ba838abc67e87c681c0b6dc984f6fd8a63abc65ca66ee9",
+     9066327,
+     1,
+     15943,
+     1443
+    ],
+    "after-edit": [
+     "d6fc2a49e236cd40df8ac2c5d1a1dd7df3f32f26ba08c9a664e4bdef075d8f8f",
+     9066300,
+     1,
+     15943,
+     1443
+    ]
+   },
+   "saves": {
+    "reloaded": [
+     [
+      "document.json",
+      4577616,
+      "c9d742123bf7bd3c3e349dce21fe7b4ba45e23470b7c8b928c5c6e8863a80ca6"
+     ],
+     [
+      "geom/0.bin",
+      692112,
+      "01ee2189697a2184f492622d1c0d916621f8a88eb40007c3c029c7d531013c99"
+     ],
+     [
+      "textures/175f0a5d792e95c0-Girl_Standing_111.jpg",
+      20655,
+      "f54895b99c5b23de90e3cc49d79ff44fecddd60f5d561fd67c0c58b04915e19a"
+     ],
+     [
+      "textures/21481b76b4092e46-Girl_Standing_122.jpg",
+      6348,
+      "6251b8357a2873a2609135d5b5947e4ddca2c5a047f4a11a89a9d2cdf9c28f41"
+     ],
+     [
+      "textures/3a52fc348dba7b8d-Girl_Standing_123.jpg",
+      6779,
+      "8ff45c3a8a961c1cf61120baf80e3c350fb418aeff63b244915b833e2eb2b2a2"
+     ],
+     [
+      "textures/40d475818ec23fea-Girl_Standing_109.jpg",
+      13227,
+      "396c6838066fa09551830131df282d2317f40c27a9ac10cdc0170675bdede219"
+     ],
+     [
+      "textures/430ab58723859767-Girl_Standing_110.jpg",
+      10387,
+      "4dd25f003d0ee6808a36fa3d8eb1c5e11904cd231f3b38487287d9e9fc33cd9b"
+     ],
+     [
+      "textures/5bed250f41b32ef2-Girl_Standing_120.jpg",
+      18187,
+      "c70d337f9b6203cc788eff4970cac680bc6300e06842b96be84a72c81d604110"
+     ],
+     [
+      "textures/7e10475c45d9b2a7-Girl_Standing_108.jpg",
+      53166,
+      "06571fae085286ec5244febed4be6339284c147f4614b350435ea07963f3dddf"
+     ],
+     [
+      "textures/bcdcbf8cfd759e70-Girl_Standing_107.jpg",
+      9963,
+      "9ec22b3c1736fce09d5d57286f953d38a5051579b7249f485e8c2c4a94594d9f"
+     ],
+     [
+      "textures/cbdf7faee690a5a3-Girl_Standing_118.jpg",
+      31389,
+      "16b1df3d2ea7b2ab86b64fae0ec741f73cb001377314210c035db9c6604958e0"
+     ]
+    ],
+    "recovery": [
+     [
+      "document.json",
+      4577616,
+      "c9d742123bf7bd3c3e349dce21fe7b4ba45e23470b7c8b928c5c6e8863a80ca6"
+     ],
+     [
+      "geom/0.bin",
+      692112,
+      "01ee2189697a2184f492622d1c0d916621f8a88eb40007c3c029c7d531013c99"
+     ],
+     [
+      "textures/175f0a5d792e95c0-Girl_Standing_111.jpg",
+      20655,
+      "f54895b99c5b23de90e3cc49d79ff44fecddd60f5d561fd67c0c58b04915e19a"
+     ],
+     [
+      "textures/21481b76b4092e46-Girl_Standing_122.jpg",
+      6348,
+      "6251b8357a2873a2609135d5b5947e4ddca2c5a047f4a11a89a9d2cdf9c28f41"
+     ],
+     [
+      "textures/3a52fc348dba7b8d-Girl_Standing_123.jpg",
+      6779,
+      "8ff45c3a8a961c1cf61120baf80e3c350fb418aeff63b244915b833e2eb2b2a2"
+     ],
+     [
+      "textures/40d475818ec23fea-Girl_Standing_109.jpg",
+      13227,
+      "396c6838066fa09551830131df282d2317f40c27a9ac10cdc0170675bdede219"
+     ],
+     [
+      "textures/430ab58723859767-Girl_Standing_110.jpg",
+      10387,
+      "4dd25f003d0ee6808a36fa3d8eb1c5e11904cd231f3b38487287d9e9fc33cd9b"
+     ],
+     [
+      "textures/5bed250f41b32ef2-Girl_Standing_120.jpg",
+      18187,
+      "c70d337f9b6203cc788eff4970cac680bc6300e06842b96be84a72c81d604110"
+     ],
+     [
+      "textures/7e10475c45d9b2a7-Girl_Standing_108.jpg",
+      53166,
+      "06571fae085286ec5244febed4be6339284c147f4614b350435ea07963f3dddf"
+     ],
+     [
+      "textures/bcdcbf8cfd759e70-Girl_Standing_107.jpg",
+      9963,
+      "9ec22b3c1736fce09d5d57286f953d38a5051579b7249f485e8c2c4a94594d9f"
+     ],
+     [
+      "textures/cbdf7faee690a5a3-Girl_Standing_118.jpg",
+      31389,
+      "16b1df3d2ea7b2ab86b64fae0ec741f73cb001377314210c035db9c6604958e0"
+     ]
+    ],
+    "after-edit": [
+     [
+      "document.json",
+      4577910,
+      "66142567ed52bc91c645beddd09363303a8973b193bc1cddd36a71ba6910a319"
+     ],
+     [
+      "geom/0.bin",
+      692112,
+      "eef52ad31d9109ebb24d71bd03fb6ecbab096376c8c01775d23b17db26741d49"
+     ],
+     [
+      "textures/175f0a5d792e95c0-Girl_Standing_111.jpg",
+      20655,
+      "f54895b99c5b23de90e3cc49d79ff44fecddd60f5d561fd67c0c58b04915e19a"
+     ],
+     [
+      "textures/21481b76b4092e46-Girl_Standing_122.jpg",
+      6348,
+      "6251b8357a2873a2609135d5b5947e4ddca2c5a047f4a11a89a9d2cdf9c28f41"
+     ],
+     [
+      "textures/3a52fc348dba7b8d-Girl_Standing_123.jpg",
+      6779,
+      "8ff45c3a8a961c1cf61120baf80e3c350fb418aeff63b244915b833e2eb2b2a2"
+     ],
+     [
+      "textures/40d475818ec23fea-Girl_Standing_109.jpg",
+      13227,
+      "396c6838066fa09551830131df282d2317f40c27a9ac10cdc0170675bdede219"
+     ],
+     [
+      "textures/430ab58723859767-Girl_Standing_110.jpg",
+      10387,
+      "4dd25f003d0ee6808a36fa3d8eb1c5e11904cd231f3b38487287d9e9fc33cd9b"
+     ],
+     [
+      "textures/5bed250f41b32ef2-Girl_Standing_120.jpg",
+      18187,
+      "c70d337f9b6203cc788eff4970cac680bc6300e06842b96be84a72c81d604110"
+     ],
+     [
+      "textures/7e10475c45d9b2a7-Girl_Standing_108.jpg",
+      53166,
+      "06571fae085286ec5244febed4be6339284c147f4614b350435ea07963f3dddf"
+     ],
+     [
+      "textures/bcdcbf8cfd759e70-Girl_Standing_107.jpg",
+      9963,
+      "9ec22b3c1736fce09d5d57286f953d38a5051579b7249f485e8c2c4a94594d9f"
+     ],
+     [
+      "textures/cbdf7faee690a5a3-Girl_Standing_118.jpg",
+      31389,
+      "16b1df3d2ea7b2ab86b64fae0ec741f73cb001377314210c035db9c6604958e0"
+     ]
+    ]
+   }
+  },
+  "resources/components/fuente.igz": {
+   "input": "bfc2ce52e58c65d87718aed723c70ed6f92db2d147e049bd4867f53085d8bc07",
+   "replies": {
+    "open": [
+     "5c21a1489e5f368061d124f6f8c24fc9101d73040c0930bc2e0f0764f404e364",
+     5884371,
+     1,
+     10176,
+     428
+    ],
+    "reloaded": [
+     "9367f27de75bb34a983a22dae3670336e4bd2ad559f715b904def3f16ab7e2fe",
+     5884372,
+     1,
+     10176,
+     428
+    ],
+    "enter_group": [
+     "e8eef5db38fb8daec6cd0c0c598af503c5195caf15036ba0f2555cf59f34cdd6",
+     10521370,
+     4437,
+     10176,
+     428
+    ],
+    "recovery": [
+     "3c9e323044b671d8174b2abb2a85b4bb2b9a7c7e31b97d5035f3104e0dbdbec2",
+     5884372,
+     1,
+     10176,
+     428
+    ],
+    "leave_group": [
+     "4e36f8d495f5d0b9431e0f7f7d7b889c9242c43d3c605c4f473472804853f47f",
+     5884371,
+     1,
+     10176,
+     428
+    ],
+    "move": [
+     "8e6a5ac0485a6f9e294cb74266bff9d7862d4a8096c86bd1e046355d612031de",
+     5869176,
+     1,
+     10175,
+     428
+    ],
+    "undo": [
+     "890ea5664e2f94f5aefa13249e2c8ef2b0374c897568b6539065f6ec4b492c73",
+     5883934,
+     1,
+     10175,
+     428
+    ],
+    "redo": [
+     "9e13f84dcc7635c8d7f16cea19e2076851ee5f46d3a3a1baaff6a876e47ab0f5",
+     5869176,
+     1,
+     10175,
+     428
+    ],
+    "after-edit": [
+     "54e68c5699a06081e9b08d55060d45b4616923ffcff7246c74ff1935d58883c3",
+     5869148,
+     1,
+     10175,
+     428
+    ]
+   },
+   "saves": {
+    "reloaded": [
+     [
+      "document.json",
+      8500144,
+      "30fadaeee53c9b6a4d13e2acaf085dfcc2694bb25874294c80c4a0e046524a12"
+     ],
+     [
+      "textures/01b76c2e79c62893-white-marble.jpg",
+      28925,
+      "da7edfd6f59906c10058147818b3cb013b988e184b4bae00affa021278f098c1"
+     ],
+     [
+      "textures/46cf068905d4c7f4-swimming-pool-top-cyan.jpg",
+      52607,
+      "daf240390858da109e78324df8ae197ca3661c75b26d8f82dea4cc451116676d"
+     ]
+    ],
+    "recovery": [
+     [
+      "document.json",
+      8500144,
+      "30fadaeee53c9b6a4d13e2acaf085dfcc2694bb25874294c80c4a0e046524a12"
+     ],
+     [
+      "textures/01b76c2e79c62893-white-marble.jpg",
+      28925,
+      "da7edfd6f59906c10058147818b3cb013b988e184b4bae00affa021278f098c1"
+     ],
+     [
+      "textures/46cf068905d4c7f4-swimming-pool-top-cyan.jpg",
+      52607,
+      "daf240390858da109e78324df8ae197ca3661c75b26d8f82dea4cc451116676d"
+     ]
+    ],
+    "after-edit": [
+     [
+      "document.json",
+      8482244,
+      "37c5544e183e86c5df837757c720405d2987b18989a621300c62cbe8b6d17681"
+     ],
+     [
+      "textures/01b76c2e79c62893-white-marble.jpg",
+      28925,
+      "da7edfd6f59906c10058147818b3cb013b988e184b4bae00affa021278f098c1"
+     ],
+     [
+      "textures/46cf068905d4c7f4-swimming-pool-top-cyan.jpg",
+      52607,
+      "daf240390858da109e78324df8ae197ca3661c75b26d8f82dea4cc451116676d"
+     ]
+    ]
+   }
+  },
+  "resources/components/pickup.igz": {
+   "input": "6572be0c56869b3262a28ede7f9d9f0102136e588982a153ff7b606dba67ad84",
+   "replies": {
+    "open": [
+     "85a87e425cc595db1997959b0d9b3575194e2cdfa46fa020439c5229bf3ed83d",
+     2401215,
+     1,
+     5486,
+     1387
+    ],
+    "reloaded": [
+     "c059f99e7b09246070adce6b7fdedb02671bcca9ff5b8ef0d5bbccf486b2f45f",
+     2401216,
+     1,
+     5486,
+     1387
+    ],
+    "enter_group": [
+     "d8b41dbea3557d8e7e9b4f8fe725e1d29774006d89d259f8aab57bb7faae9f7e",
+     4425833,
+     2185,
+     5486,
+     1387
+    ],
+    "recovery": [
+     "2f7fc550fdecd302244ea0e3bacdbe38c1282b2f3373f060257f7097a7fff40f",
+     2401216,
+     1,
+     5486,
+     1387
+    ],
+    "leave_group": [
+     "35b91b82fbcb3318c0a38f60aac2e75f36d2225fd10af6951c7d05b008ba557d",
+     2401215,
+     1,
+     5486,
+     1387
+    ],
+    "move": [
+     "967d8ef077e14eaf4a59d99b0bbf29455bad6b1a40ac889d95a729da37cc8f94",
+     2393525,
+     1,
+     5487,
+     1387
+    ],
+    "undo": [
+     "59673e3336ac96fc36a050a33a352202466c517b2977733219b0f84b8b44dab0",
+     2400940,
+     1,
+     5487,
+     1387
+    ],
+    "redo": [
+     "84cad755803ab293d8be14a2c1337492661dd6151901580d9b148f41fbaf583f",
+     2393525,
+     1,
+     5487,
+     1387
+    ],
+    "after-edit": [
+     "112f9c7d67cd0844d9750799fc435e7ed4731e61ff0fea1889217ea150ae108b",
+     2393497,
+     1,
+     5487,
+     1387
+    ]
+   },
+   "saves": {
+    "reloaded": [
+     [
+      "document.json",
+      3563908,
+      "819b2dd4288c9278c6426da4ed7084cccead9e304d8e6c73e2b64b7fdf442556"
+     ],
+     [
+      "textures/d7d2e96f3223a02a-texturePickup.jpg",
+      65699,
+      "d13c28e8827f7481dee69ac7357d09b09a2ea5ee196cbb3f44acd0eebe5a0f60"
+     ]
+    ],
+    "recovery": [
+     [
+      "document.json",
+      3563908,
+      "819b2dd4288c9278c6426da4ed7084cccead9e304d8e6c73e2b64b7fdf442556"
+     ],
+     [
+      "textures/d7d2e96f3223a02a-texturePickup.jpg",
+      65699,
+      "d13c28e8827f7481dee69ac7357d09b09a2ea5ee196cbb3f44acd0eebe5a0f60"
+     ]
+    ],
+    "after-edit": [
+     [
+      "document.json",
+      3555725,
+      "19182f12937a6a0bf00b06c2a80074ceb63467f38c4c16a4e352d08907f42333"
+     ],
+     [
+      "textures/d7d2e96f3223a02a-texturePickup.jpg",
+      65699,
+      "d13c28e8827f7481dee69ac7357d09b09a2ea5ee196cbb3f44acd0eebe5a0f60"
+     ]
+    ]
+   }
+  },
+  "resources/components/sofa.igz": {
+   "input": "2593d09d691bf9f85445c9031ba596ee20d3673d15cf820d9dee344148382ccb",
+   "replies": {
+    "open": [
+     "380b68b227b25b996c1bf5f77093cfe3a27cbc5d39acadb84bce9cc27a462f8d",
+     3312196,
+     1,
+     10507,
+     1693
+    ],
+    "reloaded": [
+     "acde6080d8888407f80365b5692550a34ffbcf85213d39678d34f97b812635c2",
+     3312199,
+     1,
+     10507,
+     1693
+    ],
+    "enter_group": [
+     "99cb6819a1774e67c0ae8ba39ce0fb9fe69bfd6e6bdb9f9313974d08b36e1236",
+     9909679,
+     8276,
+     10507,
+     1693
+    ],
+    "recovery": [
+     "b6de81fdcd0422fb5e22be9f6fc794d463712c5b2b0164928fe75b499df8fe94",
+     3312199,
+     1,
+     10507,
+     1693
+    ],
+    "leave_group": [
+     "ea34aab1ac4ee5dbcf8c5e3b2283ac3fe8302526fe9e8ba64c90f3dfc917760d",
+     3312196,
+     1,
+     10507,
+     1693
+    ],
+    "move": [
+     "4a52735cf6c32812c8712a2cca999cfa49c01575d1347838c1ed868a38caacef",
+     3289368,
+     1,
+     10507,
+     1693
+    ],
+    "undo": [
+     "685774573510a81d2bdc41bab8ec0c9986ec4170cc089dd940b578d363f5af56",
+     3310715,
+     1,
+     10507,
+     1693
+    ],
+    "redo": [
+     "5fee22539cc5516a36d2561dcc15e1492a4a6c6eeda5693afe10ed4548c80838",
+     3289368,
+     1,
+     10507,
+     1693
+    ],
+    "after-edit": [
+     "8f15a18dd130a85234f9a118999416226eca7f86e3e55ec13b0296d1b53462a8",
+     3289342,
+     1,
+     10507,
+     1693
+    ]
+   },
+   "saves": {
+    "reloaded": [
+     [
+      "document.json",
+      721,
+      "b575cfaaccc45e9e6d5c82b051524a4a6eb905720442cb41b0feb2456db19139"
+     ],
+     [
+      "geom/0.bin",
+      407904,
+      "e9b24e522e0764e07fc88f972d38912a82c4e04c84a21f7cca90fe09f71908c8"
+     ]
+    ],
+    "recovery": [
+     [
+      "document.json",
+      721,
+      "b575cfaaccc45e9e6d5c82b051524a4a6eb905720442cb41b0feb2456db19139"
+     ],
+     [
+      "geom/0.bin",
+      407904,
+      "e9b24e522e0764e07fc88f972d38912a82c4e04c84a21f7cca90fe09f71908c8"
+     ]
+    ],
+    "after-edit": [
+     [
+      "document.json",
+      797,
+      "18439a184f5e6eea7719ffbdb280b59e42d0c1a955f8aae124da09d34161ab54"
+     ],
+     [
+      "geom/0.bin",
+      407904,
+      "815b80ec208b0a400ca4de24319cb567906f822dd4da36a594fb74ece572b73e"
+     ]
+    ]
+   }
+  },
+  "resources/components/suv.igz": {
+   "input": "14d11d724f1db9bc56576736c80d8c6f71769e0e089b55acbcee7f0cde40bf04",
+   "replies": {
+    "open": [
+     "4744583ad13c9bc95836c41cb695e3f8ca6ee7315bc02c6fa3f042d0f4e3cf9c",
+     2585054,
+     1,
+     5934,
+     1595
+    ],
+    "reloaded": [
+     "cd9f691e7c4e236929a983cb45bb8f3ac76b017b978ebb85d8fd9680a3c5039a",
+     2585058,
+     1,
+     5934,
+     1595
+    ],
+    "enter_group": [
+     "1a6c8ec4d55adb3bb8bcbb7983249c753a4a1a84b54f4de2c9986a0813f3738f",
+     4721609,
+     2524,
+     5934,
+     1595
+    ],
+    "recovery": [
+     "d07617e9f78b2efaa093c4c023780d8b7438581a5c9459585ec2d7a0627cae73",
+     2585058,
+     1,
+     5934,
+     1595
+    ],
+    "leave_group": [
+     "a10497d2560f3d3e19c1e43e21df39b1fcc74fbb16d14283515f71730ea7446a",
+     2585054,
+     1,
+     5934,
+     1595
+    ],
+    "move": [
+     "ff47cdfcb5963dc19036a9381405849a46d5b97bb01b4e9fc34c923f266297e4",
+     2579465,
+     1,
+     5934,
+     1595
+    ],
+    "undo": [
+     "624e81f233cbee44fb3cf105f6f7e50931c9e51f11638114e19239178d5d2e99",
+     2585382,
+     1,
+     5934,
+     1595
+    ],
+    "redo": [
+     "c1075df35aea25453c939a5e8f19d03fbd4671020baa3c5d02972d7ab46d5104",
+     2579465,
+     1,
+     5934,
+     1595
+    ],
+    "after-edit": [
+     "76fa9c8aebd00e7494666a1ea29307ebe698647b0318652706f03119c4b471d3",
+     2579440,
+     1,
+     5934,
+     1595
+    ]
+   },
+   "saves": {
+    "reloaded": [
+     [
+      "document.json",
+      3981744,
+      "e319ea52ada34c97e4b3005f947ddcaed1a1eb79fdfea33c9e1126b25fae3af9"
+     ],
+     [
+      "textures/137281d4d9d04767-handle.png",
+      1346,
+      "826d71766d0ec1a8dcdf0238440d7741cc38c305b96296a70e813d4ffadc8d5c"
+     ],
+     [
+      "textures/36cbe88db2828924-texture.jpg",
+      75962,
+      "e7cb8f4093b67d160825ae5e610ed62ab4e9fd109c9f7edab333d2f8d3a49066"
+     ]
+    ],
+    "recovery": [
+     [
+      "document.json",
+      3981744,
+      "e319ea52ada34c97e4b3005f947ddcaed1a1eb79fdfea33c9e1126b25fae3af9"
+     ],
+     [
+      "textures/137281d4d9d04767-handle.png",
+      1346,
+      "826d71766d0ec1a8dcdf0238440d7741cc38c305b96296a70e813d4ffadc8d5c"
+     ],
+     [
+      "textures/36cbe88db2828924-texture.jpg",
+      75962,
+      "e7cb8f4093b67d160825ae5e610ed62ab4e9fd109c9f7edab333d2f8d3a49066"
+     ]
+    ],
+    "after-edit": [
+     [
+      "document.json",
+      3976117,
+      "8a0387ed0acf1bee402e8cd96f037f0cc32e55eaf57f80540c620ff445a7f6df"
+     ],
+     [
+      "textures/137281d4d9d04767-handle.png",
+      1346,
+      "826d71766d0ec1a8dcdf0238440d7741cc38c305b96296a70e813d4ffadc8d5c"
+     ],
+     [
+      "textures/36cbe88db2828924-texture.jpg",
+      75962,
+      "e7cb8f4093b67d160825ae5e610ed62ab4e9fd109c9f7edab333d2f8d3a49066"
+     ]
+    ]
+   }
+  }
+ }
+}

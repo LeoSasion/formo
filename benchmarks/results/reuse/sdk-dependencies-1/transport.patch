@@ -1,0 +1,21 @@
+diff --git a/scripts/formo_workbench.py b/scripts/formo_workbench.py
+index d00af37f..919a83b0 100644
+--- a/scripts/formo_workbench.py
++++ b/scripts/formo_workbench.py
+@@ -3935,14 +3935,14 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
+             args = json.loads(self._body("application/json", MAX_COMMAND))
+             if not isinstance(args, dict):
+                 raise ValueError("Expected a workbench tool.")
++            # Header and body typically travel in separate small writes.
++            self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+             if args.get("tool") == "wait_revision":
+                 wait = self.server.bridges.wait_revision(self.server.sessions, token, args)
+                 if len(self.server.bridges.revision_waits) >= 16:
+                     self._json({"error": "Too many revision observers."}, HTTPStatus.TOO_MANY_REQUESTS)
+                     return
+                 self.close_connection = True
+-                # The one-byte wakeup follows the headers in a separate write.
+-                self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                 self.connection.setblocking(False)
+                 self._headers(HTTPStatus.OK, "application/json", 1, Connection="close")
+                 self.server.bridges.revision_waits[self.connection] = wait

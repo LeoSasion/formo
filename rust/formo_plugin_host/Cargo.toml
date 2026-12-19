@@ -1,0 +1,17 @@
+[package]
+name = "formo_plugin_host"
+version = "2.0.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Explicit FORMO WASM command registration and planning for native hosts"
+
+[dependencies]
+formo_api.workspace = true
+formo_plugin_api.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Validate declarations offline. Never resolve external files or URLs.
+jsonschema = { version = "=0.66.1", default-features = false }
+# Use an interpreter loop when the target/profile cannot optimize tail calls.
+wasmi = { version = "2", default-features = false, features = ["std", "validate", "auto-dispatch"] }

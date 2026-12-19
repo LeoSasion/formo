@@ -329,7 +329,7 @@ def _triangle_uvws(tris, uvs):
     return uvw, ok
 
 
-#: Above this many edges the O(E) Python soften pass is skipped — imports
+#: Above this many edges the O(E) smoothing pass is skipped — imports
 #: this big are decimated component sources or one-off references anyway.
 _SOFTEN_EDGE_CAP = 500_000
 
@@ -344,11 +344,11 @@ def build_mesh(batches, progress=None):
     mesh = Mesh()
     flat_parts = []
     attrs_list = []
+    material_runs = []
     total = sum(len(t) for t, _u, _r in batches) or 1
     done = 0
     for tris, uvs, (tex_path, rgba, opacity) in batches:
         flat_parts.append(tris.reshape(-1, 3))
-        base = None
         if tex_path is None:
             color = ([float(c) for c in rgba[:3]] if rgba else None)
             base = {}
@@ -359,6 +359,7 @@ def build_mesh(batches, progress=None):
             if opacity is not None:
                 base["opacity"] = opacity
             attrs_list.extend([dict(base) if base else None] * len(tris))
+            material_runs.append((len(attrs_list), base, None))
         else:
             # glTF counts V from the top of the image; the viewport, like
             # OBJ and COLLADA, from the bottom (#1141).
@@ -376,6 +377,9 @@ def build_mesh(batches, progress=None):
                 if a is not None and opacity is not None:
                     a["opacity"] = opacity
                 attrs_list.append(a)
+            # Only valid maps receive this image. Different UVs on the
+            # same image do not define a material boundary.
+            material_runs.append((len(attrs_list), {"texture": {"path": tex_path}}, okm))
         done += len(tris)
         if progress is not None:
             # The DAE/OBJ importers' wording: already in every catalog.
@@ -384,18 +388,20 @@ def build_mesh(batches, progress=None):
         raise ValueError("No triangle geometry found in the glTF file")
     flat = np.concatenate(flat_parts, axis=0)
     # Quantize like the interactive weld tolerance so shared corners merge.
-    vobjs, inverse = mesh.bulk_weld(np.asarray(flat, dtype=np.float64))
+    vobjs, inverse, positions = mesh.bulk_weld(
+        np.asarray(flat, dtype=np.float64), with_positions=True)
     n_faces = len(flat) // 3
     if progress is not None:
         progress(0.75, "Building the model…")
-    mesh.add_faces_welded(vobjs, inverse,
-                          np.full(n_faces, 3, dtype=np.int64),
-                          np.ones(n_faces, dtype=np.int64),
-                          attrs_list)
+    sizes = np.full(n_faces, 3, dtype=np.int64)
+    _, offsets, incidents = mesh.add_faces_welded(
+        vobjs, inverse, sizes, np.ones(n_faces, dtype=np.int64),
+        attrs_list, with_incidence=True)
     if len(mesh.edges) <= _SOFTEN_EDGE_CAP:
         if progress is not None:
             progress(0.9, "Smoothing edges…")
-        soften_smooth_edges(mesh)
+        soften_smooth_edges(mesh, welded=(positions, inverse, sizes, offsets, incidents,
+                                         material_runs))
     _hide_cutout_card_edges(mesh)
     return mesh
 

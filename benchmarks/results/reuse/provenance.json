@@ -1,0 +1,55 @@
+{
+  "registry": [
+    {
+      "package": "manifold-rust-0.16.0",
+      "vcs": "f43ec62dec5e596a9c273efea008561b6bf7942a",
+      "sha256": "b8be215b39d5e9c27ab5831c4b4f3d126e8b113e9e13d42c1e055ccc448ce34a",
+      "source_files": 127
+    },
+    {
+      "package": "manifold-rust-0.19.8",
+      "vcs": "ef509740417235bec45e73d2305cf806bce00607",
+      "sha256": "581bc53a6ec394eadd1a5fa5b79a67c74d445beab5024353aac2d407335e059c",
+      "source_files": 160,
+      "checkout": "0ea2b7f52391e499447c3e26a41c5d830b50eed2",
+      "changed": [
+        {
+          "file": "src/lib.rs",
+          "only_checkout": "#![forbid(unsafe_code)]"
+        }
+      ]
+    },
+    {
+      "package": "clipper2-rust-1.3.0",
+      "vcs": "b4c1457afa2e0cb282374caaa39d1c3d0f662c64",
+      "sha256": "c7c3c3fe8e9bfa8c206b418cfd99bb0e47ae6125b7370a0efeb6958514dd82e2",
+      "source_files": 26
+    },
+    {
+      "package": "clipper2-rust-2.0.2",
+      "vcs": "78a87755ee510ea4a7b67fcb174ecb0dddc392e1",
+      "sha256": "a819bf1ac62433c3cafaa74a58450ddc961539fc17f6a380c7977c68f0660ca5",
+      "source_files": 36,
+      "checkout": "78a87755ee510ea4a7b67fcb174ecb0dddc392e1",
+      "changed": []
+    },
+    {
+      "package": "meshbrep-0.4.0",
+      "vcs": "27cfbf86d9b1b862ec5ca0f88438f7bbd2e06208",
+      "sha256": "29dab895ece5c66a315fba07749fb6a18acbb43e30c8458f35b3a6044ee70ec4",
+      "source_files": 21,
+      "checkout": "27cfbf86d9b1b862ec5ca0f88438f7bbd2e06208",
+      "changed": []
+    }
+  ],
+  "python_openskp": {
+    "commit": "c0bbeaa62191d776ea25e979555c5d6c464d54fa",
+    "matched": 59
+  },
+  "manifold_test_data": "ce50d78021d64507f89e8c9fc2c2e51018117857",
+  "fixtures": {
+    "formo": "ad017ec94c3767019708e618896f5c709767f10c38c9ab5d792733bffde9bbeb",
+    "drawings": "62f915834c1d45e7e026efeae624ac11756fa632ab0194786a13debceeec2813",
+    "skp": "a19de467229a2008f1d4e06e3c5d6e762293731132b80f07d9ffcf20edf6e652"
+  }
+}

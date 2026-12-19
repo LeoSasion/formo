@@ -1,0 +1,63 @@
+diff --git a/rust/formo_core/src/model/bridge.rs b/rust/formo_core/src/model/bridge.rs
+index 25bf0033..ceef23f8 100644
+--- a/rust/formo_core/src/model/bridge.rs
++++ b/rust/formo_core/src/model/bridge.rs
+@@ -273,7 +273,7 @@ fn only_poses(patch: &Patch) -> bool {
+         })
+ }
+
+-fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>> {
++fn live_patch<'py>(py: Python<'py>, patch: &Patch, menu_turn: bool) -> PyResult<Bound<'py, PyAny>> {
+     use pyo3::types::{PyDict, PyList};
+
+     // Small groups cost less as editable records. This is a choice of
+@@ -355,7 +355,20 @@ fn live_patch<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>
+     // The workbench already holds the original objects. Only pass the
+     // fields needed to publish the planned edit. It retains the exact
+     // original transform/paint objects for rollback and for unchanged fields.
+-    if only_poses(patch) {
++    if menu_turn && only_poses(patch) {
++        // Copy the same signed permutation as the FM writer, so the
++        // workbench can construct each matrix without rotating it again.
++        let turns = PyList::new(
++            py,
++            patch.edited.iter().map(|change| {
++                let item = &change.after;
++                let [x, y, z] = item.translation.expect("checked pose");
++                let [a, b, c, d] = Orientation::from(item).columns();
++                (&item.id, a, c, x, b, d, y, z)
++            }),
++        )?;
++        data.set_item("turns", turns)?;
++    } else if only_poses(patch) {
+         let poses = PyList::new(
+             py,
+             patch.edited.iter().map(|change| {
+@@ -724,7 +737,7 @@ impl Host for Live<'_> {
+             ));
+         }
+         let py = self.scene.py();
+-        let data = live_patch(py, &patch).map_err(|_| invalid_scene())?;
++        let data = live_patch(py, &patch, self.menu_turn.is_some()).map_err(|_| invalid_scene())?;
+         let changes =
+             Py::new(py, ModelChanges(super::Receipt::new(changes))).map_err(|_| invalid_scene())?;
+         self.scene
+diff --git a/scripts/workbench_model_api.py b/scripts/workbench_model_api.py
+index 83e4f6f0..a6635163 100644
+--- a/scripts/workbench_model_api.py
++++ b/scripts/workbench_model_api.py
+@@ -253,7 +253,13 @@ class ModelBatch(Command):
+             self.created.append(group)
+         self.before, self.after = {}, {}
+         self.attribute = view.attribute
+-        if "poses" in patch:
++        if "turns" in patch:
++            self.attribute = "xform"
++            for uid, a, c, x, b, d, y, z in patch["turns"]:
++                group = view.index[uid]
++                self.before[group] = group.xform
++                self.after[group] = QMatrix4x4(a, c, 0., x, b, d, 0., y, 0., 0., 1., z, 0., 0., 0., 1.)
++        elif "poses" in patch:
+             self.attribute = "xform"
+             for uid, xyz, degrees, reflected in patch["poses"]:
+                 group = view.index[uid]

@@ -1,0 +1,45 @@
+{
+  "test": "tests/test_rotate_verts_preview.py",
+  "platform": "offscreen",
+  "before": "cd5ef587",
+  "after": "64106436",
+  "comparison": "Python adapter and compiled extension",
+  "runs": [
+    {
+      "adapter": "before",
+      "passed": 9,
+      "failed": 10
+    },
+    {
+      "adapter": "after",
+      "passed": 9,
+      "failed": 10
+    }
+  ],
+  "failed_in_both": [
+    "tests/test_rotate_verts_preview.py::test_a_turn_lands_where_a_typed_turn_does[30.0-loose]",
+    "tests/test_rotate_verts_preview.py::test_a_turn_lands_where_a_typed_turn_does[30.0-group]",
+    "tests/test_rotate_verts_preview.py::test_a_turn_lands_where_a_typed_turn_does[-112.5-loose]",
+    "tests/test_rotate_verts_preview.py::test_a_turn_lands_where_a_typed_turn_does[-112.5-group]",
+    "tests/test_rotate_verts_preview.py::test_a_turn_lands_where_a_typed_turn_does[90.0-loose]",
+    "tests/test_rotate_verts_preview.py::test_a_turn_lands_where_a_typed_turn_does[90.0-group]",
+    "tests/test_rotate_verts_preview.py::test_a_cancel_leaves_the_model[loose]",
+    "tests/test_rotate_verts_preview.py::test_a_cancel_leaves_the_model[group]",
+    "tests/test_rotate_verts_preview.py::test_the_bent_faces_and_edges_are_drawn_turned",
+    "tests/test_rotate_verts_preview.py::test_copy_mode_draws_the_bent_faces_at_rest"
+  ],
+  "after_observed": {
+    "test": "tests/test_rotate_verts_preview.py::test_a_turn_lands_where_a_typed_turn_does[30.0-loose]",
+    "context": true,
+    "valid": false,
+    "program": false,
+    "renderer": null
+  },
+  "broader_after": {
+    "files": 28,
+    "passed": 315,
+    "skipped": 1,
+    "xfailed": 1,
+    "failed": 10
+  }
+}

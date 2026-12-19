@@ -1,0 +1,4 @@
+{"action": "hide", "model": true, "capture": 0, "edges": 5000, "targets": 32}
+{"action": "show", "model": true, "capture": 0, "edges": 5000, "targets": 32}
+{"action": "lock", "model": true, "capture": 0, "edges": 5000, "targets": 32}
+{"action": "unlock", "model": true, "capture": 0, "edges": 5000, "targets": 32}

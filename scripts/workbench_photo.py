@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 import re
+import struct
 import tempfile
 from uuid import uuid4
 
@@ -23,8 +24,52 @@ PHOTO_SUFFIXES = {".jpeg", ".jpg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
 _CACHE_PREFIX = re.compile(r"^(?:[a-f0-9]{16}-)+")
 
 
+def calibration_key(pm):
+    """Only the numeric inputs to a saved photo's camera fit.
+
+    Workbench snapshots may outlive in-place changes to individual control
+    points. Preserve signs of zero. A user-defined numeric object or iterable
+    must be read by the solver itself and cannot safely be memoized.
+    """
+    if (type(pm) is not photo_match.PhotoMatch or type(pm.width_px) is not int
+            or type(pm.height_px) is not int or type(pm.use_exif_focal) is not bool):
+        return None
+    pair = (tuple, list)
+    for lines in (pm.x_lines, pm.y_lines):
+        if type(lines) not in pair or len(lines) != 2:
+            return None
+    lines = (*pm.x_lines, *pm.y_lines)
+    for line in lines:
+        if type(line) not in pair or len(line) != 2:
+            return None
+    points = (*lines[0], *lines[1], *lines[2], *lines[3], pm.origin, pm.scale_point)
+    focal = pm.exif_focal_35 if pm.use_exif_focal and pm.exif_focal_35 is not None else 0.
+    values = []
+    for point in points:
+        if type(point) not in pair or len(point) != 2:
+            return None
+        values.extend(point)
+    values.extend((pm.scale_length, focal))
+    numeric = (float, int)
+    for value in values:
+        if type(value) not in numeric:
+            return None
+    try:
+        return pm.width_px, pm.height_px, struct.pack("=22d", *values)
+    except (OverflowError, struct.error):
+        return None
+
+
 def photo_name(pm):
-    return _CACHE_PREFIX.sub("", Path(pm.path).name) or "Photo"
+    path = pm.path
+    if type(path) is str:
+        return _photo_name(path)
+    return _photo_name.__wrapped__(path)
+
+
+@lru_cache(maxsize=256)
+def _photo_name(path):
+    return _CACHE_PREFIX.sub("", Path(path).name) or "Photo"
 
 
 def info(pm):
@@ -34,10 +79,7 @@ def info(pm):
 
 def camera_state(pm, *, snap=False):
     camera = OrbitCamera()
-    solved = photo_match.solve_match(pm)
-    if snap:
-        photo_match.snap_scale_to_axis(pm, solved)
-        solved = photo_match.solve_match(pm)
+    solved = photo_match.solve_match(pm, snap=snap)
     photo_match.apply_to_camera(solved, pm.aspect, camera,
                                 max(pm.width_px, pm.aspect), max(pm.height_px, 1))
     fitted = {

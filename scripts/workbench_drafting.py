@@ -4,6 +4,7 @@ from copy import copy
 from functools import lru_cache
 import json
 from math import isfinite
+from struct import pack
 
 from core import hatches, layers
 from core.history import Command
@@ -27,20 +28,37 @@ def _swatch(key):
     return hatches.hatch_lines(key, [SWATCH_RING])
 
 
-def layer_snapshot(layer, forms):
+def _preview(pattern, form, previews):
+    # The swatch always uses the same ring and paper scale, without a
+    # cut mode. Only the pattern, size and angle affect a plain swatch.
+    # Keep the cache local to one snapshot. A change to the pattern
+    # library must be visible even when the layer itself hasn't changed.
+    if (previews is None or not form or form["offset"] is not None
+            or form["families"] is not None):
+        return hatches.hatch_lines(pattern, [SWATCH_RING], form)[:800]
+    key = pattern, pack("=dd", form["angle"], form["scale"])
+    preview = previews.get(key)
+    if preview is None:
+        preview = previews[key] = hatches.hatch_lines(pattern, [SWATCH_RING], form)[:800]
+    # Each reply owns its list. The enclosed segments are immutable tuples.
+    return preview.copy()
+
+
+def layer_snapshot(layer, forms, previews=None):
     pattern = layer.hatch
-    lines = hatches.hatch_lines(pattern, [SWATCH_RING], forms.get(layer.name)) if pattern else []
+    lines = _preview(pattern, forms.get(layer.name), previews) if pattern else []
     return {"name": layer.name, "visible": layer.visible, "locked": layer.locked,
             "rgba": [round(c * 255) for c in layers.layer_rgba(layer)],
             "custom_color": layer.color is not None,
             "drafting": {"linetype": layer.linetype, "lineweight": layer.lineweight,
                          "hatch": pattern, "hatch_angle": layer.hatch_angle,
-                         "hatch_scale": layer.hatch_scale, "hatch_preview": lines[:800]}}
+                         "hatch_scale": layer.hatch_scale, "hatch_preview": lines}}
 
 
 def layer_snapshots(scene):
     forms = layers.cut_hatch_forms(scene)
-    return [layer_snapshot(layer, forms) for layer in scene.layers]
+    previews = {}
+    return [layer_snapshot(layer, forms, previews) for layer in scene.layers]
 
 
 @lru_cache(maxsize=1)

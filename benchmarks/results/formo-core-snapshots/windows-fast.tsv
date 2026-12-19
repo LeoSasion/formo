@@ -1,0 +1,62 @@
+功能	输入	数据组	每版进程	预热	进程内重复	历史起点	历史采纳一	历史采纳二	最快T0毫秒	最快T1毫秒	最快T2毫秒	最快两轮节省%	历史判定	最快值按8%划分	已采纳但最快值较慢	来源	数据行从1
+实时静帧回放	clockstill-6000	clockCalls	14	1	7	M177f	M177f	M177f	1.1377	1.1377	1.1377	0.0	停止	停止	无	cam-decisions.tsv	1
+动画帧计划	tour-48	cameraGuard	12	1	4	M177f	P182d	P182e	18.7277	9.0439	7.3259	60.882	达到 8%	达到 8%	无	cam-decisions.tsv	2
+动画帧计划	tour-48	cameraGuard	12	1	4	P182d	P182e	P182f	9.0439	7.3259	7.8171	13.565	达到 8%	达到 8%	第2轮	cam-decisions.tsv	3
+动画帧计划	tour-48	cameraViews	16	1	4	P182e	P182f	P182g	9.003	9.2013	8.6603	3.807	停止	停止	第1轮	cam-decisions.tsv	4
+工作台交付快照	roomsreportplacedv2-12	deliveryValid	14	1	2	I186d	W187f	W187h	66.5397	58.9144	48.5871	26.98	达到 8%	达到 8%	无	delivery-decisions.tsv	1
+普通排线 DXF 导出	dxfplainhatch-12	dxfFiles	10	1	2	S177a	Q178a	Q178b	56.1271	48.95	30.105	46.363	达到 8%	达到 8%	无	dxf-decisions.tsv	1
+普通排线 DXF 导出	dxfplainhatch-12	dxfCache	12	1	2	Q178a	Q178b	Q178c	49.2761	28.9536	25.2962	48.664	达到 8%	达到 8%	无	dxf-decisions.tsv	2
+普通排线 DXF 导出	dxfplainhatch-12	dxfWire	12	1	3	Q178b	Q178c	Q178d	29.5849	26.1966	20.2359	31.601	达到 8%	达到 8%	无	dxf-decisions.tsv	3
+普通排线 DXF 导出	dxfplainhatch-12	dxfCRLF	12	1	3	Q178c	Q178d	Q178e	25.4516	20.937	18.2432	28.322	达到 8%	达到 8%	无	dxf-decisions.tsv	4
+普通排线 DXF 导出	dxfplainhatch-12	dxfRings	12	1	3	Q178d	Q178e	Q178f	21.2176	18.5515	16.4678	22.386	达到 8%	达到 8%	无	dxf-decisions.tsv	5
+普通排线 DXF 导出	dxfplainhatch-12	dxfRaw	14	1	3	Q178e	Q178f	Q178g	18.0971	16.4998	15.0927	16.602	达到 8%	达到 8%	无	dxf-decisions.tsv	6
+工作台编辑回复可见性	wireerase-56	editRights	12	0	1	R185b	V188a	V188b	1573.3651	1482.022	1494.9809	4.982	停止	停止	第2轮	edit-flags-decisions.tsv	1
+工作台连续编辑投影	wireerase-56	editPlanes	12	0	1	V188b	Z192a	Z192b	1398.7201	1071.1097	1017.7495	27.237	达到 8%	达到 8%	无	edit-projection-decisions.tsv	1
+可编辑网格检查	inklayercollect-24	meshGuards	10	1	3	J169a	J169b	J169c	7.4291	6.9435	6.4343	13.391	达到 8%	达到 8%	无	editable-decisions.tsv	1
+可编辑网格检查	inklayercollect-24	meshGuards	10	1	3	J169b	J169c	J169d	6.9435	6.4343	6.415	7.611	停止	停止	无	editable-decisions.tsv	2
+撤销后重做删边	erasecycle-56	eraseOfficial	10	1	2	S176c	E176a	E176b	125.4097	91.8885	83.7257	33.238	达到 8%	达到 8%	无	erase-decisions.tsv	1
+撤销后重做删边	erasecycle-56	eraseOfficial	10	1	2	E176a	E176b	E176b	91.8885	83.7257	83.7257	8.883	停止	达到 8%	无	erase-decisions.tsv	2
+平面修复	erasecycle-36	flatStages	12	1	3	D181x	D181a	D181b	356.9164	267.8152	157.0559	55.996	达到 8%	达到 8%	无	flat-decisions.tsv	1
+平面修复	erasecycle-36	flatWindow	12	1	3	D181a	D181b	D181c	300.5413	170.9198	146.5885	51.225	达到 8%	达到 8%	无	flat-decisions.tsv	2
+平面修复	erasecycle-36	flatHeal	12	1	3	D181b	D181c	D181d	149.3352	134.1745	93.3245	37.507	达到 8%	达到 8%	无	flat-decisions.tsv	3
+平面修复	erasecycle-36	flatCoverage	14	1	3	D181c	D181d	D181e	148.6724	103.319	100.2215	32.589	达到 8%	达到 8%	无	flat-decisions.tsv	4
+平面修复	erasecycle-36	flatCoverage	14	1	3	D181d	D181e	D181f	103.319	100.2215	93.6972	9.313	停止	达到 8%	无	flat-decisions.tsv	5
+重复 IFC 对象判断	roomsempty-20	ifcSigns	14	1	3	I186d	K190a	K190b	13.8738	12.5684	9.295	33.003	达到 8%	达到 8%	无	ifc-decisions.tsv	1
+重复 IFC 对象判断	roomsempty-20	ifcBounds	12	1	3	K190a	K190b	K190b	12.6865	9.3902	9.3902	25.983	达到 8%	达到 8%	无	ifc-decisions.tsv	2
+重复 IFC 对象判断	roomsempty-20	ifcBounds	12	1	3	K190b	K190b	K190b	9.3902	9.3902	9.3902	0.0	停止	停止	无	ifc-decisions.tsv	3
+GLB 导出	exportglb-96	paintGuard	10	1	3	S177a	M177a	M177b	76.1045	72.6893	69.4439	8.752	达到 8%	达到 8%	无	paint-decisions.tsv	1
+GLB 导出	exportglb-96	paintGuard	10	1	3	M177a	M177b	M177c	72.6893	69.4439	59.3203	18.392	达到 8%	达到 8%	无	paint-decisions.tsv	2
+GLB 导出	exportglb-96	paintGuard	10	1	3	M177b	M177c	M177d	69.4439	59.3203	55.2469	20.444	达到 8%	达到 8%	无	paint-decisions.tsv	3
+GLB 导出	exportglb-96	paintBlocks	10	1	3	M177c	M177d	M177e	59.4105	54.6692	53.4542	10.026	达到 8%	达到 8%	无	paint-decisions.tsv	4
+GLB 导出	exportglb-96	paintBlocks	10	1	3	M177d	M177e	M177f	54.6692	53.4542	51.8339	5.186	停止	停止	无	paint-decisions.tsv	5
+批量改名	renamelayers-10000	renameGuard	10	1	3	S177a	R179a	R179b	45.9307	31.7672	16.8262	63.366	达到 8%	达到 8%	无	rename-decisions.tsv	1
+批量改名	renamelayers-10000	renameGuard	10	1	3	R179a	R179b	R179c	31.7672	16.8262	16.6152	47.697	达到 8%	达到 8%	无	rename-decisions.tsv	2
+批量改名	renamelayers-10000	renameOnce	14	1	3	R179b	R179c	R179c	16.9924	17.0575	17.0575	-0.383	停止	停止	第1轮	rename-decisions.tsv	3
+首次从工作台导出独立组件	exportstldeck-10000	reuseFirst	12	0	1	B173e	T174b	T174c	223.5299	55.1624	53.0968	76.246	达到 8%	达到 8%	无	retained-decisions.tsv	1
+首次从工作台导出独立组件	exportstldeck-10000	reuseFirst	12	0	1	T174b	T174c	T174d	55.1624	53.0968	43.4866	21.166	停止	达到 8%	无	retained-decisions.tsv	2
+IFC 模型审核指纹	digest-26	reviewTrees	16	1	2	F194a	F197a	F197b	73.7245	58.266	27.8937	62.165	达到 8%	达到 8%	无	review-decisions.tsv	1
+房间几何检查	rooms-12	roomsFirst	12	1	3	R185b	I186a	I186b	97.1933	14.4171	13.119	86.502	达到 8%	达到 8%	无	room-decisions.tsv	1
+房间几何检查	rooms-12	roomsPacked	14	1	3	I186a	I186b	I186c	13.7346	12.8141	11.8003	14.083	达到 8%	达到 8%	无	room-decisions.tsv	2
+单组件世界坐标	exportstlmove-96	placedPlain	10	1	3	F163i	G164d	G164e	50.7993	36.2592	35.255	30.599	达到 8%	达到 8%	无	stl-decisions.tsv	1
+单组件世界坐标	exportstlmove-96	placedPlain	10	1	3	G164d	G164e	G164f	36.2592	35.255	34.6116	4.544	停止	停止	无	stl-decisions.tsv	2
+多组件世界坐标	exportstlmany-32	placedPlain	10	1	3	F163i	G164d	G164e	44.8697	18.4394	12.4849	72.175	达到 8%	达到 8%	无	stl-decisions.tsv	3
+多组件世界坐标	exportstlmany-32	placedPlain	10	1	3	G164d	G164e	G164f	18.4394	12.4849	11.8874	35.533	达到 8%	达到 8%	无	stl-decisions.tsv	4
+多组件世界坐标	exportstlmany-32	placedPlain	10	1	3	G164e	G164f	G164g	12.4849	11.8874	11.6223	6.909	达到 8%	停止	无	stl-decisions.tsv	5
+小型共享实例	exportstldeckshared-10000	sharedPlain	10	1	2	G164g	G165a	G165a	242.427	33.4189	33.4189	86.215	达到 8%	达到 8%	无	stl-decisions.tsv	6
+小型共享实例	exportstldeckshared-10000	sharedPlain+templatesPlain+sharedReverse	40	1	2	G165a	G165a	G165c	33.4189	33.4189	27.4267	17.931	达到 8%	达到 8%	无	stl-decisions.tsv	7
+小型共享实例	exportstldeckshared-10000	templatesPlain	10	1	2	G165a	G165c	G165d	33.8652	27.4267	23.0321	31.989	达到 8%	达到 8%	无	stl-decisions.tsv	8
+小型共享实例	exportstldeckshared-10000	templatesPlain	10	1	2	G165c	G165d	G165e	27.4267	23.0321	19.0136	30.675	达到 8%	达到 8%	无	stl-decisions.tsv	9
+小型共享实例	exportstldeckshared-10000	templatesPlain	10	1	2	G165d	G165e	G165f	23.0321	19.0136	17.2917	24.923	达到 8%	达到 8%	无	stl-decisions.tsv	10
+小型共享实例	exportstldeckshared-10000	streamPlain	10	1	2	G165e	G165f	G165g	20.118	17.131	15.7804	21.561	达到 8%	达到 8%	无	stl-decisions.tsv	11
+小型共享实例	exportstldeckshared-10000	sharedRoot	10	1	2	G165f	G165g	G165h	16.6702	15.7874	14.3607	13.854	达到 8%	达到 8%	无	stl-decisions.tsv	12
+小型共享实例	exportstldeckshared-10000	sharedLast	12	1	2	G165g	G165h	G165h	16.2797	14.2616	14.2616	12.396	达到 8%	达到 8%	无	stl-decisions.tsv	13
+小型共享实例	exportstldeckshared-10000	sharedLast	12	1	2	G165h	G165h	G165h	14.2616	14.2616	14.2616	0.0	停止	停止	无	stl-decisions.tsv	14
+IGZ 面属性表	store-36	storagePrefix	14	1	3	D207a	T206b	T206c	28.0849	17.7403	17.0703	39.219	达到 8%	达到 8%	无	storage-decisions.tsv	1
+IGZ 面属性表	store-36	storagePrefix	14	1	3	T206b	T206c	T208a	17.7403	17.0703	16.1281	9.088	停止	达到 8%	无	storage-decisions.tsv	2
+共享组件可见性	vectorshared-10000	templateSafe	10	1	1	B173b	B173c	B173d	27.7924	22.4988	22.0928	20.508	达到 8%	达到 8%	无	templates-decisions.tsv	1
+共享组件可见性	vectorshared-10000	templateDefault	12	1	1	B173c	B173d	B173e	22.8157	22.3472	21.1133	7.462	停止	停止	无	templates-decisions.tsv	2
+GLB 全贴图导出	exportglbtexture-24	uvTile	14	1	4	M177f	U184a	U184b	21.6059	21.3967	19.9263	7.774	停止	停止	无	uv-decisions.tsv	1
+OBJ 全贴图导出	exportobjtexture-48	uvObject	12	1	3	M177f	U184b	U184c	68.9509	63.2996	55.1017	20.086	达到 8%	达到 8%	无	uv-decisions.tsv	2
+OBJ 全贴图导出	exportobjtexture-48	uvSeams	12	1	3	U184b	U184c	U184d	62.1397	55.8519	47.1031	24.198	达到 8%	达到 8%	无	uv-decisions.tsv	3
+OBJ 全贴图导出	exportobjtexture-48	uvSeams	12	1	3	U184c	U184d	U184e	55.8519	47.1031	46.2915	17.117	达到 8%	达到 8%	无	uv-decisions.tsv	4
+OBJ 全贴图导出	exportobjtexture-48	uvDirect	14	1	3	U184d	U184e	U184f	44.8512	44.418	40.9077	8.792	达到 8%	达到 8%	无	uv-decisions.tsv	5

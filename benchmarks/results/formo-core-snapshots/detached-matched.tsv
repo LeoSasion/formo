@@ -1,0 +1,13 @@
+输入	每版样本	起点批次	D220c 最快毫秒	首轮批次	D220d 最快毫秒	次轮批次	S221a 最快毫秒	首轮差值%	次轮差值%	起点至次轮差值%
+deleteblock-96	12	freeTriples	55.263	freeTriples	53.9417	freeTriples	55.6165	2.39	-3.1	-0.64
+deleteblock-64	24	freeTriples	32.7877	freeTriples	32.5619	freeTriples	33.0773	0.69	-1.58	-0.88
+deleteblock-32	24	freeTriples	11.3142	freeTriples	12.5121	freeTriples	12.7045	-10.59	-1.54	-12.29
+deleteblock-12	24	freeTriples	8.3546	freeTriples	8.1422	freeTriples	7.7762	2.54	4.5	6.92
+deletemix-96	12	freeTriples	38.1597	freeTriples	39.1976	freeTriples	38.3394	-2.72	2.19	-0.47
+deletestripe-96	12	freeTriples	30.4696	freeTriples	31.2699	freeTriples	30.7764	-2.63	1.58	-1.01
+deletefringe-96	12	freeTriples	25.486	freeTriples	24.4301	freeTriples	24.7936	4.14	-1.49	2.72
+deletefree-64	12	freeTriples	19.9808	freeTriples	19.9825	freeTriples	19.9334	-0.01	0.25	0.24
+bulk-96	12	freeTriples	319.632	freeTriples	318.2234	freeTriples	311.8748	0.44	2.0	2.43
+bulk-32	12	freeTriples	63.114200000000004	freeTriples	61.7751	freeTriples	62.370400000000004	2.12	-0.96	1.18
+bulklayer-36	12	freeTriples	74.10069999999999	freeTriples	75.4019	freeTriples	74.482	-1.76	1.22	-0.51
+bulkowner-36	12	freeTriples	71.0549	freeTriples	74.36080000000001	freeTriples	71.7615	-4.65	3.5	-0.99

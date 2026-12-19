@@ -8,9 +8,11 @@ T-junctions/spurs, doubled lines, and a hole nested in its ring — plus the
 """
 from __future__ import annotations
 
+import pytest
 from PySide6.QtGui import QVector3D as V
 
-from core.arrangement import planar_arrangement
+from core import _native
+from core.arrangement import planar_arrangement, planar_rebuild
 from core.history import AddEdgeCommand, History, RebuildPlanarFacesCommand
 from core.scene import Scene
 
@@ -98,6 +100,39 @@ def test_open_loop_makes_no_face():
     assert planar_arrangement(segs, O, N) == []
 
 
+def test_tied_rays_keep_the_seed_order_after_pruning():
+    neighbours = [[5, 2, 1, 3, 6], [0, 2], [0, 1], [4, 0], [3, 5], [0, 4], [0]]
+    fans = [[(v, -0.0 if j % 2 else 0.0) for j, v in enumerate(row)]
+            for row in neighbours]
+    assert _native.require().arrangement_cycles(fans) == [
+        [0, 5, 4, 3, 0, 1, 2], [0, 2, 1], [0, 3, 4, 5]]
+
+
+@pytest.mark.parametrize('fans', [
+    [[(0, 0.)]], [[(1, 0.)]], [[(1, 0.)], []],
+    [[(1, 0.)], [(0, 0.), (0, -0.)]],
+    [[(1, 0.)], [(2, 0.)], [(0, 0.)]],
+    [[(1, 0.)], [(0, float('nan'))]],
+])
+def test_invalid_adjacency_has_no_partial_cycles(fans):
+    with pytest.raises(ValueError, match='Invalid graph'):
+        _native.require().arrangement_cycles(fans)
+
+
+def test_full_rebuild_keeps_long_spurs_and_independent_positions():
+    segs = _loop([(0, 0), (4, 0), (4, 4), (0, 4)])
+    segs += _loop([(1, 1), (3, 1), (3, 3), (1, 3)])
+    segs += [(V(-i, 0, 0), V(-i-1, 0, 0)) for i in range(1024)]
+    edges, faces = planar_rebuild(iter(segs), O, N)
+    assert len(edges) == len(segs)
+    assert faces == planar_arrangement(segs, O, N)
+    assert [len(holes) for _, holes in faces] == [0, 1]
+    assert all(p.x() >= 0 for outer, _ in faces for p in outer)
+    pts = [p for pair in edges for p in pair]
+    pts += [p for outer, holes in faces for ring in (outer, *holes) for p in ring]
+    assert len({id(p) for p in pts}) == len(pts)
+
+
 # ---- the command -----------------------------------------------------------
 
 def _flat_scene(segments):
@@ -130,6 +165,21 @@ def test_command_undo_restores_raw_edges():
     hist.undo()
     assert len(scene.faces) == 0
     assert len(scene.mesh.edges) == before
+
+
+def test_command_redo_keeps_nested_holes_and_branch():
+    segs = _loop([(0, 0), (7, 0), (7, 7), (0, 7)])
+    segs += _loop([(1, 1), (2, 1), (2, 2), (1, 2)])
+    segs += [(V(), V(-1, 0, 0)), (V(-1, 0, 0), V(-2, 0, 0))]
+    scene, history = _flat_scene(segs)
+    history.execute(RebuildPlanarFacesCommand())
+    assert sorted(len(f.holes) for f in scene.faces) == [0, 1]
+    assert len(scene.mesh.edges) == len(segs)
+    history.undo()
+    assert not scene.faces
+    history.redo()
+    assert sorted(len(f.holes) for f in scene.faces) == [0, 1]
+    assert len(scene.mesh.edges) == len(segs)
 
 
 def test_command_skips_non_flat_mesh():

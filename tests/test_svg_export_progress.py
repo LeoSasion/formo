@@ -23,7 +23,8 @@ from PySide6.QtWidgets import QApplication              # noqa: E402
 
 from core import progress as P                         # noqa: E402
 from core import vista_caras as VC                      # noqa: E402
-from core.vista_caras import FaceFill                   # noqa: E402
+from core.vista_caras import FaceFill
+from tests import vista_reference as reference                   # noqa: E402
 from tests.test_view_faces_cost import _scene           # noqa: E402
 from views import export_svg_dialog as D                # noqa: E402
 
@@ -39,13 +40,11 @@ def _faces(n=300):
 # ---- The visible faces say how far they have come --------------------------
 
 def test_the_visible_faces_tell_how_far_they_have_come(monkeypatch):
-    from core import _native
-    monkeypatch.setattr(_native, "native", None)      # the Python pass's own
     monkeypatch.setattr(P, "REPORT_EVERY", 0.0)
     told = []
-    plain = VC._visible_parts(_faces())
+    plain = reference._visible_parts_py(_faces())
     with P.reporting(told.append):
-        reported = VC._visible_parts(_faces())
+        reported = reference._visible_parts_py(_faces())
     assert P._report is None
     assert len(set(told)) > 100
     assert told == sorted(told)
@@ -56,18 +55,16 @@ def test_the_visible_faces_tell_how_far_they_have_come(monkeypatch):
 
 
 def test_a_report_that_raises_stops_the_work_there(monkeypatch):
-    from core import _native
-    monkeypatch.setattr(_native, "native", None)      # counts _take_away
     monkeypatch.setattr(P, "REPORT_EVERY", 0.0)
     done = []
-    real = VC._take_away
+    real = reference._take_away
 
     def counted(visible, covers):
         done.append(1)
         return real(visible, covers)
 
-    monkeypatch.setattr(VC, "_take_away", counted)
-    VC._visible_parts(_faces())
+    monkeypatch.setattr(reference, "_take_away", counted)
+    reference._visible_parts_py(_faces())
     whole = len(done)
     done.clear()
 
@@ -80,7 +77,7 @@ def test_a_report_that_raises_stops_the_work_there(monkeypatch):
 
     with pytest.raises(Enough):
         with P.reporting(stop):
-            VC._visible_parts(_faces())
+            reference._visible_parts_py(_faces())
     assert P._report is None
     assert 0 < len(done) < 0.5 * whole
 
@@ -112,13 +109,10 @@ def test_every_stretch_of_the_work_is_heard(monkeypatch):
     _sunny(scene)
     with P.reporting(lambda done: None):
         VC.view_faces(scene, cam, shadows=True)
-    # Gathering, cutting down (the Python pass or the Rust engine's
-    # batches), the shadows — and the grid, when the Python pass runs.
+    # Gathering, occlusion batches and shadows.
     assert {"view_faces", "_cast_shadows"} <= set(heard)
     assert any(name.startswith("_visible_parts") for name in heard)
     from core import _native
-    if _native.native is None:
-        assert "__init__" in heard
     # And the hidden lines drawn over them (8.7 s of the plaza's export
     # after the faces, with nothing said).
     from core.hlr import hlr_drawing

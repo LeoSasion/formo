@@ -22,12 +22,17 @@ files.
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
+from functools import lru_cache
+import math
 import re
 from pathlib import Path
+from threading import Lock
 
-from PySide6.QtGui import QVector3D
+from PySide6.QtGui import QImage, QVector3D
 
+from core._native import native
 from core.triangulate import plane_axes
 
 
@@ -90,6 +95,15 @@ _DIGEST_PREFIX = re.compile(r"^(?:[0-9a-f]{16}-)+")
 NAME_LIMIT = 64     # characters kept of an image name inside the cache
 
 
+def _decoded_has_cutout(img) -> bool:
+    """Keep DAE and SKP cutout decisions on the same 32×32 nearest sample."""
+    # An unreadable (null) QImage has no alpha channel either.
+    if not img.hasAlphaChannel():
+        return False
+    alpha = img.scaled(32, 32).convertToFormat(QImage.Format.Format_Alpha8)
+    return native.texture_cutout(bytes(alpha.constBits()))
+
+
 def image_has_cutout(path, cache={}) -> bool:
     """Whether the image carries REAL transparency (some pixels see-through)
     — the signature of a photo sprite (a person, a tree, a raschel mesh)
@@ -99,19 +113,7 @@ def image_has_cutout(path, cache={}) -> bool:
     cached = cache.get(path)
     if cached is not None:
         return cached
-    from PySide6.QtCore import Qt
-    from PySide6.QtGui import QImage
-    img = QImage(str(path))
-    ok = False
-    if not img.isNull() and img.hasAlphaChannel():
-        small = img.scaled(32, 32, Qt.IgnoreAspectRatio, Qt.FastTransformation)
-        for yy in range(small.height()):
-            for xx in range(small.width()):
-                if small.pixelColor(xx, yy).alpha() < 32:
-                    ok = True
-                    break
-            if ok:
-                break
+    ok = _decoded_has_cutout(QImage(str(path)))
     cache[path] = ok
     return ok
 
@@ -175,6 +177,9 @@ def is_image_file(path) -> bool:
     return False
 
 
+_safe_basename = lru_cache(maxsize=256)(texture_file_name)
+
+
 def cache_image(data: bytes, name: str, subdir: str) -> Path:
     """Store ``data`` in the texture cache under ``subdir`` and return its
     path. **Content-addressed**: the file name carries a hash of the bytes, so
@@ -184,11 +189,15 @@ def cache_image(data: bytes, name: str, subdir: str) -> Path:
     lands on the same file instead of a longer one."""
     import hashlib
     digest = hashlib.sha1(data).hexdigest()[:16]
-    safe = texture_file_name(name)
+    safe = _safe_basename(name) if type(name) is str else texture_file_name(name)
     out = texture_cache_root() / subdir / f"{digest}-{safe}"
     try:
-        out.parent.mkdir(parents=True, exist_ok=True)
-        if not out.exists() or out.stat().st_size != len(data):
+        try:
+            size = out.stat().st_size
+        except FileNotFoundError:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            size = None
+        if size != len(data):
             out.write_bytes(data)
         return out
     except OSError:
@@ -213,9 +222,9 @@ class Texture:
 
 
 #: |Z × n| below which the .skp projection maps a face with the world axes
-#: (X, ±Y) instead of the cross product — measured, see
+#: (±X, Y) instead of the cross product — measured, see
 #: :func:`projection_basis`.
-VERTICAL_TOLERANCE = 1e-3
+VERTICAL_TOLERANCE = native.TEXTURE_VERTICAL_TOLERANCE
 
 
 def projection_basis(normal) -> tuple[tuple[float, float, float],
@@ -240,42 +249,37 @@ def projection_basis(normal) -> tuple[tuple[float, float, float],
     points along +Y however small ε is, for ``(0, ε, 1)`` along −X. The .skp
     reference resolves that with a tolerance, measured (2026-09-04) on
     faces tilted by ε from 1e-10 to 1e-2: the world axes
-    ``(X, ±Y)`` while ``|Z × n| < 1e-3`` (the sine of the tilt), the cross
+    ``(±X, Y)`` while ``|Z × n| < 1e-3`` (the sine of the tilt), the cross
     product from 1.0001e-3 up. The same tolerance here keeps a horizontal
     face whose normal carries float noise — up to 6e-4 on the small faces
     of Marco's pool — projected the way the .skp reference projects the
     plane it reads back from the file; with the old 1e-9 every such face came out
     turned 90°."""
-    nx, ny, nz = float(normal[0]), float(normal[1]), float(normal[2])
-    ln = (nx * nx + ny * ny + nz * nz) ** 0.5
-    if ln > 1e-30:
-        nx, ny, nz = nx / ln, ny / ln, nz / ln
-    xx, xy = -ny, nx                      # Z × n
-    lx = (xx * xx + xy * xy) ** 0.5
-    if lx < VERTICAL_TOLERANCE:
-        # Measured, not derived: a face looking DOWN gets (−X, +Y), the
-        # 180° turn of the upward (X, Y) — not the (X, −Y) mirror the
-        # reader assumed. Every underside of the pool (slabs, benches,
-        # countertops) came out upside-down until measurement said so.
-        return ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)) if nz > 0 \
-            else ((-1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
-    xx, xy = xx / lx, xy / lx
-    return (xx, xy, 0.0), (-nz * xy, nz * xx, nx * xy - ny * xx)   # n × xr
+    return native.texture_basis(float(normal[0]), float(normal[1]), float(normal[2]))
 
 
 def projection_axes(normal, rot: float = 0.0) -> tuple[QVector3D, QVector3D]:
     """:func:`projection_basis` as ``QVector3D`` axes, turned in-plane by
     ``rot`` degrees (the .skp texture rotation)."""
-    n = QVector3D(normal)
-    xr, yr = projection_basis((n.x(), n.y(), n.z()))
-    u_axis, v_axis = QVector3D(*xr), QVector3D(*yr)
-    if rot:
-        import math
-        a = math.radians(rot)
-        cos_a, sin_a = math.cos(a), math.sin(a)
-        u_axis, v_axis = (u_axis * cos_a + v_axis * sin_a,
-                          v_axis * cos_a - u_axis * sin_a)
-    return u_axis, v_axis
+    return _planar_axes(normal, rot, 1., 1.)
+
+
+def _rotation(rot):
+    if not rot:
+        return None
+    a = math.radians(rot)
+    return math.cos(a), math.sin(a)
+
+
+def _planar_axes(normal, rot, sw, sh):
+    n = normal if type(normal) is QVector3D else QVector3D(normal)
+    turn = _rotation(rot)
+    if type(sw) not in (float, int) or type(sh) not in (float, int):
+        # Preserve the vector overload and errors for non-scalar arguments.
+        u, v = native.texture_axes(n.toTuple(), turn)
+        return QVector3D(*u) / sw, QVector3D(*v) / sh
+    u, v = native.texture_axes(n.toTuple(), turn, sw, sh)
+    return QVector3D(*u), QVector3D(*v)
 
 
 def planar_uv(normal: QVector3D, positions, sw: float, sh: float,
@@ -387,6 +391,63 @@ def affine_uv(uvw, positions):
     return out
 
 
+_ORIGINAL_PLANAR = planar_uv
+_ORIGINAL_AFFINE = affine_uv
+_ORIGINAL_AXES = projection_axes
+_ORIGINAL_TURN = _planar_axes
+_VECTOR_READER = QVector3D.__getattribute__
+_VECTOR_TUPLE = QVector3D.toTuple
+_VECTOR_DOT = QVector3D.dotProduct
+_VECTOR_XYZ = QVector3D.x, QVector3D.y, QVector3D.z
+
+
+@lru_cache(maxsize=1)
+def _uv_dot_mode():
+    """Check dot products independently of Qt's length and normalization."""
+    import numpy as np
+
+    a, b = np.random.default_rng(28177).normal(size=(2, 96, 3)).astype(np.float32)
+    a[0] = [1. + 2.**-23, -1., 0.]
+    b[0] = [1. - 2.**-23, 1., 0.]
+    expect = np.array([QVector3D.dotProduct(QVector3D(*p), QVector3D(*q))
+                       for p, q in zip(a.tolist(), b.tolist())], np.float32)
+    for mode in ("msvc", "libc++"):
+        if native.qt_dot_rows(a, b, mode).tobytes() == expect.tobytes():
+            return mode
+    return None
+
+
+def _triangle_uvs(triangles, normal, sw, sh, rot, uvw, *, obj=None, append=None):
+    """Project ordinary corners. OBJ can consume a complete flat face directly."""
+    if append is None:
+        project = native.texture_export_uvs if obj is None else obj.projected_indices
+        args = triangles, QVector3D
+    else:
+        project = obj.add_projected
+        args = triangles, QVector3D, *append
+    if (type(triangles) is not list or not triangles
+            or QVector3D.__getattribute__ is not _VECTOR_READER
+            or QVector3D.toTuple is not _VECTOR_TUPLE):
+        return None
+    if uvw is not None:
+        if (type(uvw) not in (list, tuple) or len(uvw) != 8 or affine_uv is not _ORIGINAL_AFFINE
+                or any(type(x) is not float for x in uvw)
+                or (QVector3D.x, QVector3D.y, QVector3D.z) != _VECTOR_XYZ):
+            return None
+        return project(*args, affine=uvw)
+    if (type(sw) is not float or type(sh) is not float or type(rot) is not float
+            or type(normal) is not QVector3D or normal.__dict__
+            or planar_uv is not _ORIGINAL_PLANAR or projection_axes is not _ORIGINAL_AXES
+            or _planar_axes is not _ORIGINAL_TURN or QVector3D.dotProduct is not _VECTOR_DOT
+            or not math.isfinite(rot)):
+        return None
+    mode = _uv_dot_mode()
+    if mode is None:
+        return None
+    frame = normal.toTuple(), _rotation(rot), sw, sh, mode
+    return project(*args, planar=frame)
+
+
 def face_uv_axes(tex: dict, normal):
     """The affine world→UV map a textured face renders with, as
     ``(gu, cu, gv, cv)``: ``u = gu·p + cu`` and ``v = gv·p + cv`` at any
@@ -408,10 +469,9 @@ def face_uv_axes(tex: dict, normal):
     if uvw:
         return (QVector3D(uvw[0], uvw[1], uvw[2]), float(uvw[3]),
                 QVector3D(uvw[4], uvw[5], uvw[6]), float(uvw[7]))
-    u_axis, v_axis = projection_axes(normal, float(tex.get("rot", 0.0) or 0.0))
-    sw = tex.get("sw", 1.0) or 1.0
-    sh = tex.get("sh", 1.0) or 1.0
-    return (u_axis / sw, 0.0, v_axis / sh, 0.0)
+    u, v = _planar_axes(normal, float(tex.get("rot", 0.0) or 0.0),
+                        tex.get("sw", 1.0) or 1.0, tex.get("sh", 1.0) or 1.0)
+    return (u, 0.0, v, 0.0)
 
 
 def placement_of(tex: dict, normal) -> tuple[float, float, float] | None:
@@ -591,7 +651,7 @@ def uv_reference_points(points, normal=None):
 # image toward it. Two modes, and they are genuinely different pictures:
 # ``SHIFT`` moves every pixel by the delta between the image average and the
 # target (the stone keeps its veining, moved in tone), ``TINT`` replaces hue
-# and saturation outright and keeps only the per-pixel lightness.
+# directly while moving both saturation and lightness by the image delta.
 #
 # This lived in ``formats.skp_openskp`` when the only caller was the .skp
 # import. It is engine, not import: the material editor tints from here too,
@@ -599,7 +659,6 @@ def uv_reference_points(points, normal=None):
 
 COLORIZE_SHIFT = 0
 COLORIZE_TINT = 1
-_COLORIZE_TILE_PIXELS = 256 * 1024
 
 
 def rgb_to_hls(rgb):
@@ -661,35 +720,20 @@ def colorize_image(data, target_rgb, ctype=COLORIZE_SHIFT):
             return data
         img = img.convertToFormat(QImage.Format.Format_RGBA8888)
         w, h = img.width(), img.height()
-        buf = np.frombuffer(img.constBits(), dtype=np.uint8,
-                            count=h * img.bytesPerLine())
-        px = buf.reshape(h, img.bytesPerLine())[:, : w * 4].reshape(h, w, 4)
-        rgb = px[..., :3].astype(np.float64) / 255.0
-        alpha = px[..., 3]
-        vis = alpha > 0
-        avg = rgb[vis].mean(axis=0) if vis.any() else rgb.mean(axis=(0, 1))
-        h0, l0, s0 = rgb_to_hls(avg.reshape(1, 3))
-        ht, lt, st = rgb_to_hls(
-            np.array([[c / 255.0 for c in target_rgb[:3]]]))
-        # Keep the original whole-image reduction (including summation order),
-        # but bound the elementwise HLS intermediates on large texture images.
-        del vis
-        result = np.empty((h * w, 4), dtype=np.uint8)
-        flat = rgb.reshape(-1, 3)
-        for start in range(0, h * w, _COLORIZE_TILE_PIXELS):
-            end = start + _COLORIZE_TILE_PIXELS
-            hue, lum, sat = rgb_to_hls(flat[start:end])
-            if ctype == 1:
-                hue = np.full_like(hue, float(ht[0]))
-            else:
-                hue = (hue + (float(ht[0]) - float(h0[0]))) % 1.0
-            sat = np.clip(sat + (float(st[0]) - float(s0[0])), 0.0, 1.0)
-            lum = np.clip(lum + (float(lt[0]) - float(l0[0])), 0.0, 1.0)
-            result[start:end, :3] = np.clip(
-                hls_to_rgb(hue, lum, sat) * 255.0 + 0.5, 0, 255).astype(np.uint8)
-        result[:, 3] = alpha.reshape(-1)
-        del rgb, flat
-        tinted = QImage(result.tobytes(), w, h, w * 4,
+        # Select the target color with the original array dtype rules
+        # (some importers supply float32 channels). The byte image is
+        # reduced and recolored inside formo_core in a single call.
+        target = rgb_to_hls(np.array([[c / 255.0 for c in target_rgb[:3]]]))
+        target_hls = tuple(float(value[0]) for value in target)
+        pixels = img.constBits()
+        stride = img.bytesPerLine()
+        if stride == w * 4:
+            rgba = bytes(pixels[:h * stride])
+        else:
+            rgba = np.frombuffer(pixels, dtype=np.uint8, count=h * stride).reshape(
+                h, stride)[:, :w * 4].tobytes()
+        result = native.tint_rgba(rgba, target_hls, bool(ctype == 1))
+        tinted = QImage(result, w, h, w * 4,
                         QImage.Format.Format_RGBA8888)
         qbuf = QBuffer()
         qbuf.open(QBuffer.OpenModeFlag.WriteOnly)
@@ -697,6 +741,42 @@ def colorize_image(data, target_rgb, ctype=COLORIZE_SHIFT):
         return bytes(qbuf.data())
     except Exception:
         return data
+
+# Keep only compressed results, not source images or full-resolution arrays.
+# Imports may run in workers; protect accounting, not the expensive transform.
+_COLORIZE_CACHE_LIMIT = 32 * 1024 * 1024
+_colorize_cache = OrderedDict()
+_colorize_cache_lock = Lock()
+
+
+def _cached_colorize(data, color, ctype):
+    """Reuse exact colourized bytes across materials and repeated imports."""
+    import hashlib
+
+    try:
+        # A float32 triplet can equal an integer triplet but round
+        # differently in the target HLS conversion.
+        rgb = tuple(color[:3])
+        key = (hashlib.sha256(data).digest(), rgb, tuple(map(type, rgb)), ctype)
+        with _colorize_cache_lock:
+            cached = _colorize_cache.get(key)
+            if cached is not None:
+                _colorize_cache.move_to_end(key)
+                return cached
+    except (TypeError, ValueError):
+        return colorize_image(data, color, ctype)
+    result = colorize_image(data, color, ctype)
+    # The transform returns its input on failure. Retrying must remain possible.
+    if result is not data and len(result) <= _COLORIZE_CACHE_LIMIT:
+        with _colorize_cache_lock:
+            _colorize_cache[key] = result
+            _colorize_cache.move_to_end(key)
+            size = sum(len(value) for value in _colorize_cache.values())
+            while size > _COLORIZE_CACHE_LIMIT or len(_colorize_cache) > 128:
+                _, removed = _colorize_cache.popitem(last=False)
+                size -= len(removed)
+    return result
+
 
 def tinted_texture(tex: dict, color, ctype: int = COLORIZE_SHIFT) -> dict:
     """A copy of the ``attrs["texture"]`` dict *tex*, re-tinted toward
@@ -726,7 +806,7 @@ def tinted_texture(tex: dict, color, ctype: int = COLORIZE_SHIFT) -> dict:
         return dict(tex)
     rgb255 = tuple(int(round(max(0.0, min(1.0, c)) * 255.0))
                    for c in tuple(color)[:3])
-    out = colorize_image(data, rgb255, ctype)
+    out = _cached_colorize(data, rgb255, ctype)
     if out is data:                       # colorize failed: leave it alone
         return dict(tex)
     try:

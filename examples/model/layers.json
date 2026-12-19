@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op": "box", "as": "base", "name": "底座", "size": [6000, 1200, 250]},
+    {"op": "define_layer", "name": "一层"},
+    {"op": "activate_layer", "name": "一层"},
+    {"op": "box", "as": "column", "name": "柱 A", "origin": [400, 400, 250], "size": [400, 400, 3000]},
+    {"op": "make_component", "target": {"ref": "column"}},
+    {"op": "instance", "as": "second", "target": {"ref": "column"}, "origin": [5200, 400, 250], "name": "柱 B"},
+    {"op": "define_layer", "name": "待复核"},
+    {"op": "assign_layer", "target": {"ref": "second"}, "layer": "待复核"},
+    {"op": "find_objects", "filter": {"layer": "Layer 0"}},
+    {"op": "layers"},
+    {"op": "list"}
+  ]
+}

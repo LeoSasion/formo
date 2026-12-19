@@ -1,0 +1,12 @@
+输入	每版有效样本数	起点批次	F214f 最快毫秒	采用版批次	T215a 最快毫秒	节省%	逐组不慢组数	摘要前16位
+regions-64	24	traceJoin	55.0372	traceJoin	52.7201	4.2101	17	1c241323cb375d06
+edgesfull-48	24	traceAngle	45.0837	traceAngle	42.0484	6.7326	21	28a370d3f250bb1b
+cross-48	24	traceAngle	23.7729	traceAngle	21.5201	9.4763	22	38c4174dc2a87cc5
+rings-16	24	traceAngle	12.4849	traceJoin	11.2717	9.7173	19	123ad1a4ee088b97
+branches-3072	24	traceAngle	12.2217	traceAngle	10.8141	11.5172	21	77d2276b70391dff
+spokes-192	24	traceJoin	2.6699	traceAngle	2.5171	5.7231	19	4c0e5d6ac592b29a
+regions-1	24	traceJoin	0.8507	traceAngle	0.7763	8.7457	21	28547461ad79ea21
+drawmake-32	24	traceJoin	54.2456	traceAngle	51.6236	4.8336	15	f4ee413c26ec4e8a
+importmake-32	24	traceJoin	54.8487	traceJoin	52.8117	3.7139	11	b823216c8476d19f
+drawhist-32	24	traceJoin	107.6939	traceJoin	106.6686	0.9521	11	db51b9ddd18678e3
+drawhist-64	24	traceAngle	310.459	traceAngle	297.4449	4.1919	15	8d400c8d6f600183

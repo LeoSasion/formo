@@ -1,0 +1,13 @@
+起点	版本	换行	补丁数	应用	撤回
+A	A144k	LF	1	通过	通过
+A	A144k	CRLF	1	通过	通过
+A	A145s	LF	1	通过	通过
+A	A145s	CRLF	1	通过	通过
+A	A145k	LF	2	通过	通过
+A	A145k	CRLF	2	通过	通过
+N143k	E144k	LF	1	通过	通过
+N143k	E144k	CRLF	1	通过	通过
+N143k	E145s	LF	1	通过	通过
+N143k	E145s	CRLF	1	通过	通过
+N143k	E145k	LF	2	通过	通过
+N143k	E145k	CRLF	2	通过	通过

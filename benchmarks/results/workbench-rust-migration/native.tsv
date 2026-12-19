@@ -1,0 +1,84 @@
+导出	类型	lib.rs 注册符号	直接属性引用数	Python 位置及作用域	同名字符串（含能力检查）
+arrangement_graph_rows	fn	arrangement::arrangement_graph_rows	1	core/arrangement.py:103 _build_graph	
+plane_crease_mask	fn	cap_rebuild::plane_crease_mask	1	core/cap_rebuild.py:327 _union_outline	
+coplanar_face_rows	fn	cap_rebuild::coplanar_face_rows	1	core/cap_rebuild.py:827 _coplanar_faces	
+pushpull_protected_risers	fn	pushpull_folds::pushpull_protected_risers	1	core/history.py:4272 run_stitch	
+pushpull_region_crosses_fold	fn	pushpull_folds::pushpull_region_crosses_fold	1	core/history.py:4303 run_stitch	
+pushpull_isolated_prism_levels	fn	pushpull_folds::pushpull_isolated_prism_levels	2	tools/pushpull.py:3205 PushPullTool._mutate_inner | tools/pushpull.py:3222 PushPullTool._mutate_inner	
+merge_collinear	fn	hlr_merge::merge_collinear	1	core/hlr.py:882 _merge_collinear	
+hidden_line_runs	fn	hlr_hidden::hidden_line_runs	1	core/hlr.py:850 _drop_hidden_under_visible	
+drawing_spans	fn	hlr_spans::drawing_spans	1	core/hlr.py:1073 hlr_drawing	
+segment_geometry	fn	hlr_spans::segment_geometry	1	core/hlr.py:1076 hlr_drawing	
+clip_section_triangles	fn	hlr_section::clip_section_triangles	4	core/hlr.py:359 clip_to_section | core/hlr.py:481 corner_lines | core/hlr.py:534 section_rings | scripts/workbench_terrain.py:214 contours	
+clip_section_edges	fn	hlr_section::clip_section_edges	4	core/hlr.py:360 clip_to_section | core/hlr.py:361 clip_to_section | core/hlr.py:462 _clip_to_planes | core/hlr.py:488 corner_lines	
+clip_section_triangle_planes	fn	hlr_section::clip_section_triangle_planes	2	core/hlr.py:454 _clip_to_planes | scripts/workbench_annotations.py:387 clip	
+clip_section_edge_planes	fn	hlr_section::clip_section_edge_planes	4	core/hlr.py:455 _clip_to_planes | core/hlr.py:456 _clip_to_planes | scripts/workbench_annotations.py:402 clip | scripts/workbench_annotations.py:423 clip	
+clip_section_rings	fn	hlr_section::clip_section_rings	1	core/hlr.py:509 _clip_rings	
+section_loop_rows	fn	hlr_section::section_loop_rows	1	core/hlr.py:572 section_loops	
+stable_layer_rows	fn	hlr_section::stable_layer_rows	3	core/hlr.py:427 _sort_section_data | core/hlr.py:541 section_rings | core/hlr.py:596 closing_tags	
+drawing_edge_rows	fn	hlr_mesh::drawing_edge_rows	1	core/hlr.py:214 collect_geometry.eat_plan	
+touching_boxes	fn	touching_boxes	4	core/intersect.py:149 _touching_rows | core/topology.py:1681 _footprint_matches | core/topology.py:2317 _heal_partners | core/topology.py:2346 _partial_partners	
+face_crossings	fn	intersect::face_crossings	1	core/intersect.py:103 _crossings	
+clip_projected_crossings	fn	intersect::clip_projected_crossings	1	core/intersect.py:121 _crossings	
+face_incidence	fn	orientation::face_incidence	1	core/orient.py:327 _face_incidence	
+incoherent_shell_components	fn	orientation::incoherent_shell_components	1	core/orient.py:252 _coherent_shells	
+erase_face_rows	fn	segment_faces::erase_face_rows	1	core/history.py:707 EraseSelectionCommand.do	
+orientation_probe	fn	orientation_probe	1	core/orient.py:534 _face_probe	
+occlusion_unit_rays	fn	occlusion::occlusion_unit_rays	1	views/viewport/_support.py:1518 _unit_rays	
+occlusion_span	fn	occlusion_span	0		views/viewport/_support.py:693
+occlusion_span_rows	fn	occlusion_span_rows	1	views/viewport/occlusion.py:443 OcclusionMixin._occluded_many_now	
+face_geometry	fn	face_geometry	3	views/array_bake.py:183 _geometry | views/array_bake.py:891 bake_built | views/viewport/chunks.py:189 ChunkCacheMixin._seed_tris_native	
+shade_factors	fn	draw_bake::shade_factors	1	views/array_bake.py:310 shade_factors	
+draw_buffers	fn	draw_bake::draw_buffers	1	views/array_bake.py:683 _bake_arrays	
+heal_face_geometry	fn	heal_face_geometry	1	core/topology.py:2376 _heal_geometry	
+triangulate_faces	fn	triangulate_faces	2	core/hlr.py:264 collect_geometry | core/orient.py:160 triangulate_face_indices	
+covering_triangles	fn	covering_triangles	2	core/history.py:6178 _coverage_hits | core/history.py:6187 _point_in_tri	
+qt_vector_probe	fn	qt_vector_probe	1	core/_native.py:100 _probe_hypot	core/_native.py:75
+qt_dot_rows	fn	qt_dot_rows	1	views/array_bake.py:300 _dot_rows	
+weld_points	fn	weld_points	1	core/lazy_mesh.py:64 _weld	
+planned_topology	fn	mesh_plan::planned_topology	1	core/lazy_mesh.py:85 plan	
+first_use_indices	fn	mesh_plan::first_use_indices	2	formats/igz.py:592 _pack_geometry | formats/igz.py:672 _plan_vertex_indices	
+nested_hole_faces	fn	mesh_plan::nested_hole_faces	1	core/lazy_mesh.py:150 maximal_rings	
+binary_facets	fn	stl::binary_facets	1	formats/stl.py:336 save_stl	
+json_mesh_blocks	fn	json_mesh_blocks	1	formats/igz.py:1548 _parse_native	
+workbench_geometry_json	fn	workbench_geometry_json::workbench_geometry_json	1	scripts/formo_workbench.py:2681 _open_snapshot_json	
+boxes_near_px	fn	boxes_near_px	1	views/viewport/picking.py:941 PickingMixin._placements_under_px	views/viewport/picking.py:938
+points_near_px	fn	points_near_px	3	views/viewport/_support.py:1347 _px_near | views/viewport/_support.py:1350 _px_near | views/viewport/_support.py:1353 _px_near	views/viewport/_support.py:1339
+segment_distances	fn	segment_distances	3	core/edge_grid.py:212 _native_pass | core/edge_grid.py:231 segment_distances | views/viewport/snapping.py:511 SnappingMixin._nearby_loose_edges	core/edge_grid.py:196
+px_near_sorted	fn	snap::px_near_sorted	1	tools/pushpull.py:2363 PushPullTool._infer_reference_distance	tools/pushpull.py:393
+segment_hits	fn	snap::segment_hits	2	core/snap.py:1506 _pair_meetings | core/snap.py:1624 _hits_match	core/snap.py:1572
+qt_px_near	fn	snap::qt_px_near	3	core/snap_batch.py:153 _px_match | core/snap_batch.py:234 EdgeBatch._near | core/snap_batch.py:259 EdgeBatch.segments_near	
+snap_on_segment	fn	snap::snap_on_segment	1	core/snap_batch.py:284 EdgeBatch.on_segment	
+snap_ext_maybe	fn	snap::snap_ext_maybe	1	core/snap_batch.py:292 EdgeBatch.extension_maybe	
+snap_line_hits	fn	snap::snap_line_hits	1	core/snap_batch.py:305 EdgeBatch.line_hits	
+snap_feet_near	fn	snap::snap_feet_near	1	core/snap_batch.py:318 EdgeBatch.feet_near	core/snap_batch.py:91
+ray_dot3_probe	fn	rays::ray_dot3_probe	2	views/viewport/_support.py:1864 _mt_pick_mode | views/viewport/_support.py:1865 _mt_pick_mode	views/viewport/_support.py:1816
+ray_tris	fn	rays::ray_tris	3	views/viewport/_support.py:1722 _moller_trumbore | views/viewport/_support.py:1964 _mt_sample_match | views/viewport/occlusion.py:480 OcclusionMixin._occluded_many_now	views/viewport/_support.py:1814
+ray_face_min	fn	rays::ray_face_min	3	views/viewport/_support.py:1977 _mt_sample_match | views/viewport/_support.py:1981 _mt_sample_match | views/viewport/picking.py:2010 PickingMixin._ray_pass_native.run	views/viewport/_support.py:1815
+nearest_within	fn	nearest_within	1	views/viewport/_support.py:1404 _nearest_within	views/viewport/_support.py:1403
+project_px	fn	project_px	1	views/viewport/projection.py:808 ProjectionMixin._project_px	views/viewport/projection.py:802
+marquee_box_sides	fn	marquee_box_sides	0		tools/select.py:411
+qt_world_boxes	fn	qt_world_boxes	2	views/viewport/instancing.py:873 InstancingMixin._batch_pool_boxes | views/viewport/instancing.py:1216 InstancingMixin._inst_pool_moved	core/_native.py:115
+edge_grid_bins	fn	edge_grid_bins	1	core/edge_grid.py:111 EdgeGrid._bin_native	core/edge_grid.py:104
+ray_boxes_meet	fn	pick::ray_boxes_meet	1	views/viewport/_support.py:560 _boxes_meet_native	views/viewport/_support.py:551
+edge_grid_near	fn	pick::edge_grid_near	1	core/edge_grid.py:166 EdgeGrid._near_native	core/edge_grid.py:162
+placed_pick_geometry	fn	placed_pick_geometry	1	views/viewport/chunks.py:1778 ChunkCacheMixin._instance_chunk	
+visible_parts	fn	visible_parts	1	core/vista_caras.py:686 _visible_parts_native	core/vista_caras.py:666
+earcut	fn	earcut_indices	1	core/triangulate.py:473 earcut	core/triangulate.py:471
+faces_view	fn	faces_view	1	core/vista_caras.py:310 _face_geometry_native	core/vista_caras.py:230
+preview_faces_bake	fn	preview_faces_bake	1	views/viewport/render.py:3357 RenderMixin._bake_preview_faces_native	views/viewport/render.py:3581
+preview_sweep_bake	fn	preview_sweep_bake	2	views/viewport/render.py:3479 RenderMixin._bake_preview_sweeps_native | views/viewport/render.py:3500 RenderMixin._bake_preview_sweep_arrays_native	views/viewport/render.py:3582
+textured_faces_bake	fn	textured_faces_bake	1	views/viewport/chunks.py:278 ChunkCacheMixin._seed_textured_native	views/viewport/chunks.py:233 | views/viewport/render.py:3596
+preview_sweep_lines	fn	preview_sweep_lines	2	views/viewport/render.py:74 _sweep_lines_match | views/viewport/render.py:3525 RenderMixin._preview_lines_native	views/viewport/render.py:3521 | views/viewport/render.py:3594
+HlrOccluders	class	HlrOccluders	1	core/hlr.py:1067 hlr_drawing	
+JunctionIndex	class	junction::JunctionIndex	1	core/topology.py:1807 sweep_tjunctions	
+ParityTris	class	ParityTris	3	core/cap_rebuild.py:235 RebuildCache.packed | core/cap_rebuild.py:563 rebuild_plane | core/orient.py:342 _PackedTris.rust_index	
+OrientationTris	class	orientation::OrientationTris	1	core/orient.py:444 _face_side_states	
+SegmentFaces	class	segment_faces::SegmentFaces	1	core/history.py:743 EraseSelectionCommand.do._seg_faces	
+OcclusionSpanIndex	class	occlusion::OcclusionSpanIndex	1	views/viewport/occlusion.py:402 OcclusionMixin._occluded_many_now	
+ObjMesh	class	obj::ObjMesh	1	formats/obj.py:38 save_obj	
+RayFaceHits	class	rays::RayFaceHits	1	views/viewport/picking.py:2002 PickingMixin._ray_pass_native	
+GlReplay	class	GlReplay	1	views/viewport/instancing.py:2063 InstancingMixin._gl_replay	views/viewport/instancing.py:2059
+InstanceProto	class	InstanceProto	2	views/viewport/_support.py:305 _inst_proto_of | views/viewport/picking.py:439 PickingMixin._static_occluders.proto	
+InstanceSet	class	InstanceSet	2	views/viewport/picking.py:326 PickingMixin._pick_instance_set | views/viewport/picking.py:455 PickingMixin._static_occluders	views/viewport/picking.py:298 | views/viewport/picking.py:385 | views/viewport/picking.py:427
+MovePreview	class	MovePreview	2	views/viewport/render.py:3383 RenderMixin._bake_preview_moved_native | views/viewport/render.py:3448 RenderMixin._pack_moved	views/viewport/render.py:3380

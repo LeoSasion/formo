@@ -1,0 +1,98 @@
+--- a/rust/formo_plugin_api/src/lib.rs
++++ b/rust/formo_plugin_api/src/lib.rs
+@@ -192,39 +192,4 @@
+ }
+
+-#[doc(hidden)]
+-pub fn dispatch_tool(bytes: &[u8], handler: impl FnOnce(Call) -> Response) -> Vec<u8> {
+-    // Tools that have no query extensions receive small input events, never
+-    // snapshots. Avoid linking all model outcome decoders into those guests.
+-    #[derive(Deserialize)]
+-    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+-    enum Input {
+-        Describe,
+-        Plan {
+-            command: String,
+-            arguments: Value,
+-        },
+-        Tool {
+-            command: String,
+-            context: tool::ToolContext,
+-            input: tool::ToolInput,
+-        },
+-    }
+-    let call = match serde_json::from_slice::<Input>(bytes) {
+-        Ok(Input::Describe) => Some(Call::Describe),
+-        Ok(Input::Plan { command, arguments }) => Some(Call::Plan { command, arguments }),
+-        Ok(Input::Tool {
+-            command,
+-            context,
+-            input,
+-        }) => Some(Call::Tool {
+-            command,
+-            context,
+-            input,
+-        }),
+-        Err(_) => None,
+-    };
+-    encode_response(call, handler)
+-}
+-
+ fn encode_response(call: Option<Call>, handler: impl FnOnce(Call) -> Response) -> Vec<u8> {
+     let answer = match call {
+@@ -246,7 +211,4 @@
+     ($id:literal, recipes = [$($cmd:ty),* $(,)?], extensions = [$($ext:ty),+ $(,)?] $(,)?) => {
+         $crate::export_plugin!(@export dispatch, $id, [$($cmd),*], [$($ext),+], []);
+-    };
+-    ($id:literal, recipes = [$($cmd:ty),* $(,)?], extensions = [], tools = [$($tool:ty),+ $(,)?] $(,)?) => {
+-        $crate::export_plugin!(@export dispatch_tool, $id, [$($cmd),*], [], [$($tool),+]);
+     };
+     ($id:literal, recipes = [$($cmd:ty),* $(,)?], extensions = [$($ext:ty),* $(,)?], tools = [$($tool:ty),+ $(,)?] $(,)?) => {
+--- a/rust/formo_plugin_api/src/tool.rs
++++ b/rust/formo_plugin_api/src/tool.rs
+@@ -13,5 +13,5 @@
+     pub revision: String,
+     /// Stable group IDs from the root to the active editing context.
+-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    #[serde(default)]
+     pub path: Vec<String>,
+ }
+@@ -26,10 +26,4 @@
+ }
+
+-impl Modifiers {
+-    fn empty(&self) -> bool {
+-        *self == Self::default()
+-    }
+-}
+-
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+ #[serde(rename_all = "snake_case")]
+@@ -58,5 +52,4 @@
+     pub kind: PickKind,
+     /// Present when the host can resolve a complete placement path.
+-    #[serde(skip_serializing_if = "Option::is_none")]
+     pub target: Option<Target>,
+ }
+@@ -91,7 +84,5 @@
+     pub normal: Point,
+     pub kind: InferenceKind,
+-    #[serde(skip_serializing_if = "Option::is_none")]
+     pub source: Option<Pick>,
+-    #[serde(skip_serializing_if = "Option::is_none")]
+     pub edge: Option<[Point; 2]>,
+ }
+@@ -102,13 +93,8 @@
+     /// Logical pixels in the viewport.
+     pub screen: [f64; 2],
+-    #[serde(skip_serializing_if = "Modifiers::empty")]
+     pub modifiers: Modifiers,
+-    #[serde(skip_serializing_if = "Option::is_none")]
+     pub ray: Option<ModelRay>,
+-    #[serde(skip_serializing_if = "Option::is_none")]
+     pub hit: Option<Pick>,
+-    #[serde(skip_serializing_if = "Option::is_none")]
+     pub point: Option<InputPoint>,
+-    #[serde(skip_serializing_if = "Option::is_none")]
+     pub handle: Option<String>,
+ }

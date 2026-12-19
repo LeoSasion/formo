@@ -1,0 +1,296 @@
+stage	file	line	column	lint	message
+A	draw_bake.rs	86	1	clippy::too_many_arguments	this function has too many arguments (9/7)
+A	gltape.rs	39	38	clippy::manual_contains	using `contains()` instead of `iter().any()` is more efficient
+A	hlr.rs	67	16	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	hlr.rs	77	16	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	hlr.rs	145	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	hlr.rs	145	27	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	hlr.rs	153	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	hlr.rs	218	21	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+A	hlr.rs	425	18	clippy::needless_range_loop	the loop variable `i` is used to index `a`
+A	hlr.rs	439	18	clippy::needless_range_loop	the loop variable `i` is only used to index `a`
+A	hlr_hidden.rs	74	29	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	hlr_merge.rs	194	16	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	instances.rs	183	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	instances.rs	315	21	clippy::manual_range_contains	manual `RangeInclusive::contains` implementation
+A	instances.rs	338	5	clippy::too_many_arguments	this function has too many arguments (8/7)
+A	instances.rs	357	20	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	instances.rs	505	8	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	instances.rs	548	16	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	instances.rs	824	16	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	instances.rs	851	20	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	instances.rs	903	1	clippy::non_canonical_partial_ord_impl	non-canonical implementation of `partial_cmp` on an `Ord` type
+A	instances.rs	950	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	instances.rs	961	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	instances.rs	992	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	junction.rs	126	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	lib.rs	179	10	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+A	lib.rs	241	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+A	lib.rs	336	5	clippy::too_many_arguments	this function has too many arguments (8/7)
+A	lib.rs	647	8	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+A	lib.rs	658	22	clippy::chunks_exact_to_as_chunks	using `chunks_exact` with a constant chunk size
+A	lib.rs	783	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+A	lib.rs	875	63	clippy::chunks_exact_to_as_chunks	using `chunks_exact_mut` with a constant chunk size
+A	lib.rs	877	61	clippy::chunks_exact_to_as_chunks	using `chunks_exact_mut` with a constant chunk size
+A	lib.rs	915	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+A	lib.rs	969	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+A	lib.rs	978	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+A	lib.rs	995	12	clippy::manual_contains	using `contains()` instead of `iter().any()` is more efficient
+A	lib.rs	1073	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+A	lib.rs	1120	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+A	lib.rs	1129	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+A	lib.rs	1195	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+A	lib.rs	1355	41	clippy::len_zero	length comparison to zero
+A	lib.rs	1596	12	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+A	lib.rs	1629	5	clippy::too_many_arguments	this function has too many arguments (8/7)
+A	lib.rs	1910	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+A	lib.rs	1919	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+A	lib.rs	1995	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+A	lib.rs	2197	8	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+A	mesh_plan.rs	42	1	clippy::too_many_arguments	this function has too many arguments (9/7)
+A	mesh_plan.rs	169	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+A	occlusion.rs	191	8	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	occlusion.rs	249	12	clippy::manual_range_contains	manual `RangeInclusive::contains` implementation
+A	occlusion.rs	268	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+A	occlusion.rs	333	8	clippy::manual_contains	using `contains()` instead of `iter().any()` is more efficient
+A	occlusion.rs	353	8	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	occlusion.rs	372	8	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	occlusion.rs	381	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+A	orientation.rs	148	5	clippy::too_many_arguments	this function has too many arguments (8/7)
+A	orientation.rs	184	32	clippy::chunks_exact_to_as_chunks	using `chunks_exact` with a constant chunk size
+A	parity.rs	252	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	parity.rs	257	13	clippy::manual_range_contains	manual `RangeInclusive::contains` implementation
+A	pick.rs	58	16	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+A	rays.rs	110	21	clippy::manual_range_contains	manual `RangeInclusive::contains` implementation
+A	rays.rs	291	8	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+A	snap.rs	75	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	snap.rs	340	24	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	snap.rs	401	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+A	snap.rs	406	13	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+A	visible.rs	315	28	clippy::unnecessary_map_or	this `map_or` can be simplified
+A	visible.rs	356	16	clippy::unnecessary_map_or	this `map_or` can be simplified
+L141q	draw_bake.rs	86	1	clippy::too_many_arguments	this function has too many arguments (9/7)
+L141q	gltape.rs	39	38	clippy::manual_contains	using `contains()` instead of `iter().any()` is more efficient
+L141q	hlr.rs	67	16	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	hlr.rs	77	16	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	hlr.rs	145	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	hlr.rs	145	27	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	hlr.rs	153	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	hlr.rs	218	21	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	hlr.rs	425	18	clippy::needless_range_loop	the loop variable `i` is used to index `a`
+L141q	hlr.rs	439	18	clippy::needless_range_loop	the loop variable `i` is only used to index `a`
+L141q	hlr_hidden.rs	74	29	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	hlr_merge.rs	194	16	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	instances.rs	183	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	instances.rs	315	21	clippy::manual_range_contains	manual `RangeInclusive::contains` implementation
+L141q	instances.rs	338	5	clippy::too_many_arguments	this function has too many arguments (8/7)
+L141q	instances.rs	357	20	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	instances.rs	505	8	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	instances.rs	548	16	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	instances.rs	824	16	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	instances.rs	851	20	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	instances.rs	903	1	clippy::non_canonical_partial_ord_impl	non-canonical implementation of `partial_cmp` on an `Ord` type
+L141q	instances.rs	950	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	instances.rs	961	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	instances.rs	992	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	junction.rs	129	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	lib.rs	342	10	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	lib.rs	404	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	lib.rs	499	5	clippy::too_many_arguments	this function has too many arguments (8/7)
+L141q	lib.rs	861	8	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	lib.rs	872	22	clippy::chunks_exact_to_as_chunks	using `chunks_exact` with a constant chunk size
+L141q	lib.rs	1039	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	lib.rs	1131	63	clippy::chunks_exact_to_as_chunks	using `chunks_exact_mut` with a constant chunk size
+L141q	lib.rs	1133	61	clippy::chunks_exact_to_as_chunks	using `chunks_exact_mut` with a constant chunk size
+L141q	lib.rs	1202	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	lib.rs	1259	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+L141q	lib.rs	1268	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	lib.rs	1285	12	clippy::manual_contains	using `contains()` instead of `iter().any()` is more efficient
+L141q	lib.rs	1363	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	lib.rs	1489	1	clippy::too_many_arguments	this function has too many arguments (12/7)
+L141q	lib.rs	1502	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	lib.rs	1571	44	clippy::chunks_exact_to_as_chunks	using `chunks_exact_mut` with a constant chunk size
+L141q	lib.rs	1606	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	lib.rs	1735	10	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	lib.rs	1786	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	lib.rs	1946	41	clippy::len_zero	length comparison to zero
+L141q	lib.rs	2187	12	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	lib.rs	2220	5	clippy::too_many_arguments	this function has too many arguments (8/7)
+L141q	lib.rs	2501	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+L141q	lib.rs	2510	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	lib.rs	2586	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	lib.rs	2662	5	clippy::needless_question_mark	enclosing `Ok` and `?` operator are unneeded
+L141q	lib.rs	2810	8	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	membership.rs	26	34	clippy::needless_borrows_for_generic_args	the borrowed expression implements the required traits
+L141q	mesh_plan.rs	308	1	clippy::too_many_arguments	this function has too many arguments (10/7)
+L141q	mesh_plan.rs	403	1	clippy::too_many_arguments	this function has too many arguments (9/7)
+L141q	mesh_plan.rs	493	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	mesh_plan.rs	506	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	mesh_plan.rs	557	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	mesh_plan.rs	564	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	mesh_plan.rs	659	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+L141q	mesh_plan.rs	703	1	clippy::too_many_arguments	this function has too many arguments (9/7)
+L141q	occlusion.rs	191	8	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	occlusion.rs	249	12	clippy::manual_range_contains	manual `RangeInclusive::contains` implementation
+L141q	occlusion.rs	268	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+L141q	occlusion.rs	333	8	clippy::manual_contains	using `contains()` instead of `iter().any()` is more efficient
+L141q	occlusion.rs	353	8	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	occlusion.rs	372	8	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	occlusion.rs	381	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	orientation.rs	169	5	clippy::too_many_arguments	this function has too many arguments (9/7)
+L141q	orientation.rs	214	36	clippy::chunks_exact_to_as_chunks	using `chunks_exact` with a constant chunk size
+L141q	parity.rs	252	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	parity.rs	257	13	clippy::manual_range_contains	manual `RangeInclusive::contains` implementation
+L141q	pick.rs	58	16	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	rays.rs	110	21	clippy::manual_range_contains	manual `RangeInclusive::contains` implementation
+L141q	rays.rs	291	8	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+L141q	section_fill.rs	151	10	clippy::chunks_exact_to_as_chunks	using `chunks_exact` with a constant chunk size
+L141q	section_fill.rs	174	5	clippy::needless_question_mark	enclosing `Ok` and `?` operator are unneeded
+L141q	snap.rs	75	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	snap.rs	435	24	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	snap.rs	496	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+L141q	snap.rs	501	13	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+L141q	sweep.rs	197	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+L141q	texture.rs	145	28	clippy::if_same_then_else	this `if` has identical blocks
+L141q	visible.rs	315	28	clippy::unnecessary_map_or	this `map_or` can be simplified
+L141q	visible.rs	356	16	clippy::unnecessary_map_or	this `map_or` can be simplified
+Q142k	draw_bake.rs	86	1	clippy::too_many_arguments	this function has too many arguments (9/7)
+Q142k	gltape.rs	39	38	clippy::manual_contains	using `contains()` instead of `iter().any()` is more efficient
+Q142k	hlr.rs	67	16	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	hlr.rs	77	16	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	hlr.rs	145	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	hlr.rs	145	27	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	hlr.rs	153	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	hlr.rs	218	21	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142k	hlr.rs	425	18	clippy::needless_range_loop	the loop variable `i` is used to index `a`
+Q142k	hlr.rs	439	18	clippy::needless_range_loop	the loop variable `i` is only used to index `a`
+Q142k	hlr_hidden.rs	74	29	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	hlr_merge.rs	194	16	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	instances.rs	183	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	instances.rs	315	21	clippy::manual_range_contains	manual `RangeInclusive::contains` implementation
+Q142k	instances.rs	338	5	clippy::too_many_arguments	this function has too many arguments (8/7)
+Q142k	instances.rs	357	20	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	instances.rs	505	8	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	instances.rs	548	16	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	instances.rs	824	16	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	instances.rs	851	20	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	instances.rs	903	1	clippy::non_canonical_partial_ord_impl	non-canonical implementation of `partial_cmp` on an `Ord` type
+Q142k	instances.rs	950	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	instances.rs	961	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	instances.rs	992	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	junction.rs	158	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	lib.rs	350	10	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142k	lib.rs	412	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142k	lib.rs	507	5	clippy::too_many_arguments	this function has too many arguments (8/7)
+Q142k	lib.rs	887	8	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142k	lib.rs	898	22	clippy::chunks_exact_to_as_chunks	using `chunks_exact` with a constant chunk size
+Q142k	lib.rs	1067	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142k	lib.rs	1159	63	clippy::chunks_exact_to_as_chunks	using `chunks_exact_mut` with a constant chunk size
+Q142k	lib.rs	1161	61	clippy::chunks_exact_to_as_chunks	using `chunks_exact_mut` with a constant chunk size
+Q142k	lib.rs	1236	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142k	lib.rs	1303	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+Q142k	lib.rs	1312	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142k	lib.rs	1329	12	clippy::manual_contains	using `contains()` instead of `iter().any()` is more efficient
+Q142k	lib.rs	1407	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142k	lib.rs	1564	1	clippy::too_many_arguments	this function has too many arguments (12/7)
+Q142k	lib.rs	1930	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142k	lib.rs	2090	41	clippy::len_zero	length comparison to zero
+Q142k	lib.rs	2331	12	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142k	lib.rs	2364	5	clippy::too_many_arguments	this function has too many arguments (8/7)
+Q142k	lib.rs	2645	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+Q142k	lib.rs	2654	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142k	lib.rs	2730	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142k	lib.rs	2975	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142k	mesh_plan.rs	363	1	clippy::too_many_arguments	this function has too many arguments (10/7)
+Q142k	mesh_plan.rs	468	1	clippy::too_many_arguments	this function has too many arguments (9/7)
+Q142k	mesh_plan.rs	817	1	clippy::too_many_arguments	this function has too many arguments (9/7)
+Q142k	occlusion.rs	191	8	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	occlusion.rs	249	12	clippy::manual_range_contains	manual `RangeInclusive::contains` implementation
+Q142k	occlusion.rs	268	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+Q142k	occlusion.rs	333	8	clippy::manual_contains	using `contains()` instead of `iter().any()` is more efficient
+Q142k	occlusion.rs	353	8	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	occlusion.rs	372	8	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	occlusion.rs	381	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142k	orientation.rs	169	5	clippy::too_many_arguments	this function has too many arguments (9/7)
+Q142k	parity.rs	252	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	parity.rs	257	13	clippy::manual_range_contains	manual `RangeInclusive::contains` implementation
+Q142k	pick.rs	58	16	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142k	rays.rs	110	21	clippy::manual_range_contains	manual `RangeInclusive::contains` implementation
+Q142k	rays.rs	291	8	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142k	snap.rs	75	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	snap.rs	449	24	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	snap.rs	510	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+Q142k	snap.rs	515	13	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142k	sweep.rs	197	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+Q142k	visible.rs	315	28	clippy::unnecessary_map_or	this `map_or` can be simplified
+Q142k	visible.rs	356	16	clippy::unnecessary_map_or	this `map_or` can be simplified
+Q142m	draw_bake.rs	86	1	clippy::too_many_arguments	this function has too many arguments (9/7)
+Q142m	gltape.rs	39	38	clippy::manual_contains	using `contains()` instead of `iter().any()` is more efficient
+Q142m	hlr.rs	67	16	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	hlr.rs	77	16	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	hlr.rs	145	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	hlr.rs	145	27	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	hlr.rs	153	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	hlr.rs	218	21	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142m	hlr.rs	425	18	clippy::needless_range_loop	the loop variable `i` is used to index `a`
+Q142m	hlr.rs	439	18	clippy::needless_range_loop	the loop variable `i` is only used to index `a`
+Q142m	hlr_hidden.rs	74	29	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	hlr_merge.rs	194	16	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	instances.rs	183	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	instances.rs	315	21	clippy::manual_range_contains	manual `RangeInclusive::contains` implementation
+Q142m	instances.rs	338	5	clippy::too_many_arguments	this function has too many arguments (8/7)
+Q142m	instances.rs	357	20	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	instances.rs	505	8	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	instances.rs	548	16	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	instances.rs	824	16	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	instances.rs	851	20	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	instances.rs	903	1	clippy::non_canonical_partial_ord_impl	non-canonical implementation of `partial_cmp` on an `Ord` type
+Q142m	instances.rs	950	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	instances.rs	961	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	instances.rs	992	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	junction.rs	158	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	lib.rs	350	10	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142m	lib.rs	412	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142m	lib.rs	507	5	clippy::too_many_arguments	this function has too many arguments (8/7)
+Q142m	lib.rs	887	8	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142m	lib.rs	898	22	clippy::chunks_exact_to_as_chunks	using `chunks_exact` with a constant chunk size
+Q142m	lib.rs	1067	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142m	lib.rs	1159	63	clippy::chunks_exact_to_as_chunks	using `chunks_exact_mut` with a constant chunk size
+Q142m	lib.rs	1161	61	clippy::chunks_exact_to_as_chunks	using `chunks_exact_mut` with a constant chunk size
+Q142m	lib.rs	1236	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142m	lib.rs	1303	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+Q142m	lib.rs	1312	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142m	lib.rs	1329	12	clippy::manual_contains	using `contains()` instead of `iter().any()` is more efficient
+Q142m	lib.rs	1407	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142m	lib.rs	1564	1	clippy::too_many_arguments	this function has too many arguments (12/7)
+Q142m	lib.rs	1930	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142m	lib.rs	2090	41	clippy::len_zero	length comparison to zero
+Q142m	lib.rs	2331	12	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142m	lib.rs	2364	5	clippy::too_many_arguments	this function has too many arguments (8/7)
+Q142m	lib.rs	2645	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+Q142m	lib.rs	2654	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142m	lib.rs	2730	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142m	lib.rs	2975	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142m	mesh_plan.rs	363	1	clippy::too_many_arguments	this function has too many arguments (10/7)
+Q142m	mesh_plan.rs	468	1	clippy::too_many_arguments	this function has too many arguments (9/7)
+Q142m	mesh_plan.rs	817	1	clippy::too_many_arguments	this function has too many arguments (9/7)
+Q142m	occlusion.rs	191	8	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	occlusion.rs	249	12	clippy::manual_range_contains	manual `RangeInclusive::contains` implementation
+Q142m	occlusion.rs	268	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+Q142m	occlusion.rs	333	8	clippy::manual_contains	using `contains()` instead of `iter().any()` is more efficient
+Q142m	occlusion.rs	353	8	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	occlusion.rs	372	8	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	occlusion.rs	381	6	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142m	orientation.rs	169	5	clippy::too_many_arguments	this function has too many arguments (9/7)
+Q142m	parity.rs	252	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	parity.rs	257	13	clippy::manual_range_contains	manual `RangeInclusive::contains` implementation
+Q142m	pick.rs	58	16	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142m	rays.rs	110	21	clippy::manual_range_contains	manual `RangeInclusive::contains` implementation
+Q142m	rays.rs	291	8	clippy::type_complexity	very complex type used. Consider factoring parts into `type` definitions
+Q142m	snap.rs	75	12	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	snap.rs	449	24	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	snap.rs	510	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+Q142m	snap.rs	515	13	clippy::neg_cmp_op_on_partial_ord	the use of negated comparison operators on partially ordered types produces code that is hard to read and refactor, please consider using the `partial_cmp` method instead, to make it clear that the two values could be incomparable
+Q142m	sweep.rs	197	1	clippy::too_many_arguments	this function has too many arguments (8/7)
+Q142m	visible.rs	315	28	clippy::unnecessary_map_or	this `map_or` can be simplified
+Q142m	visible.rs	356	16	clippy::unnecessary_map_or	this `map_or` can be simplified

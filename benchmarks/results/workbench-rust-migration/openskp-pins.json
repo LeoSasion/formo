@@ -1,0 +1,48 @@
+{
+ "stage": "N143k",
+ "source": "0dcb80c6754ee592",
+ "tests": {
+  "tests/test_openskp_compat.py": "3d99d1419b2d5e1c1d584c3d967e92d396c1b2199282801f2e7c9390ee803cc3",
+  "tests/test_skp_adapter_consumption.py": "17b9ab5693c04130c7c1068efb25cec6d1e6100daa3b5e493643e0f86639faa0",
+  "tests/test_skp_adapter_gc.py": "6a327b24fc97e0d7acd3569bb56e9d5684c8699ee5a8d4ab65db8ea93ecada0c",
+  "tests/test_skp_adapter_lifetime.py": "fabdd8ac17bf32b830b757c02a097cf33e60a2cb7f82bace8723b2a129e1c7f6",
+  "tests/test_skp_apply_progress_787.py": "7fc6dbc2351884857e5e819f327b8c60d1d72ffb8383e9601275615a0625da8c",
+  "tests/test_skp_backend.py": "31e8a3a8b29ddd185c8e5cbe78f33968acabbba454b38ca31de393195f7b91df",
+  "tests/test_skp_colorize_cache.py": "f0bf5e663d8f0bfc4c1b8306f00de31bc18f846b26e7672b44c8e6607800aacc",
+  "tests/test_skp_coordinate_spans.py": "7fa1acbe8f128ee70fb8d5451f84fc2f0300b79de48ab661a82d9fadc1433ea4",
+  "tests/test_skp_diff.py": "6f2230eeb268f24449a22a6ddcb4ecc746d25a81cb03b3d6fe4be4d27f2c55f2",
+  "tests/test_skp_export.py": "443f34086073433f9a64659380a8d25bc9cbf22989c0cbfe1b36bf728772bdcf",
+  "tests/test_skp_export_loose_edges.py": "0216a19135d201b047a09ce62530a7b7bb8732a3bfe2c0b9b85e4264cdb2800b",
+  "tests/test_skp_geometry_cache.py": "296b8c23cdf086672730d8ea766b9129f1b73a94046099e924c0b88eacd46bb7",
+  "tests/test_skp_image_bounds.py": "1b58cddf238aa3bb67df6fa276bfa186e5315891a44f73aa50856ea0460747b5",
+  "tests/test_skp_import_groups.py": "ac2e602bd56cbec0cc83d6e25c4c575ff982b241828768520aa95ec8ace48a49",
+  "tests/test_skp_kinds_1029.py": "615c90955fda8e1fcae828660fe1f0ea101cc338b8e1a893f0928f20486fd878",
+  "tests/test_skp_layer_visibility.py": "c7797299e9cf188ceb72cadc066346753cf8811bcfba8571f659050bfa0e2b08",
+  "tests/test_skp_mirrored_1045.py": "78436af1905de5f9a2f2b1b99e3119774fe98d5f61635c735dbb036fb9de45e7",
+  "tests/test_skp_nested_parts_866.py": "347b38c53b9a1e6c5d09dbc9f74c2a7faa7dd2baf86351efa7e55975fa8b568e",
+  "tests/test_skp_out_classic_child.py": "079c207ab1005c9389d5b145b7bac2770d7a5293ea6a540dbd31c1dae3874829",
+  "tests/test_skp_packed_points.py": "c654161902e95d495b58d4b1f4355defa5e49789f02efea56adfbfcfde794a01",
+  "tests/test_skp_payload_ownership.py": "388bb16c9ac56161ca436e4a55e430e1a9d8980143c9df9d7d53d228c2721c37",
+  "tests/test_skp_raw_parse_gc.py": "b941227414a0afdcff079ac3eeafd5d084b47ae099707679fb0785cbaca16b2e",
+  "tests/test_skp_shared_nested_parts.py": "3bfbbf71cd0fc100e6138d242fccf6b1a71a609d3695836650d78877b97a288c",
+  "tests/test_skp_soft_edges_bulk.py": "0faf28d6cabc4498bd963fa6eb5faa9042d59f5cca3d2c71ef9e1a96104e69bf"
+ },
+ "rows": [
+  {
+   "pin": "requirements.txt",
+   "release": "c0bbeaa62191d776ea25e979555c5d6c464d54fa",
+   "version": "1.4.0",
+   "tree_sha256": "95ccb3eb1d79aeec36dff52dfd7e38d34230a4b0c68982febb6e8f5d59c1d90c",
+   "modules": 59,
+   "passed": 238
+  },
+  {
+   "pin": ".github/workflows/build-windows.yml",
+   "release": "291700bc213655a00461838de71e5f206311e619",
+   "version": "1.3.0",
+   "tree_sha256": "8ebaea5425b2bbf43d345c0090e2a08f3cd59515a5d6beb3a0b5de82e927961a",
+   "modules": 57,
+   "passed": 238
+  }
+ ]
+}

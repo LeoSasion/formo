@@ -6,6 +6,7 @@ use std::{
 };
 
 use eframe::egui::{self, Align2, Context, FontId, Key, Rect, RichText, Ui, Vec2};
+use formo_plugin_host::lifecycle::Phase;
 use serde_json::json;
 
 use super::{
@@ -16,6 +17,22 @@ use crate::{
     api::{self, PickedFile, Request, Snapshot, Update, same_file},
     chrome::{self, INK, LINE, MUTED},
 };
+
+fn binding_end(switching: bool, closing: bool, replacing: bool, left_root: bool) -> Option<Phase> {
+    if switching {
+        Some(if closing {
+            Phase::Closed
+        } else {
+            Phase::Switched
+        })
+    } else if replacing {
+        Some(Phase::Replaced)
+    } else if left_root {
+        Some(Phase::LeftRoot)
+    } else {
+        None
+    }
+}
 
 struct Project {
     session: String,
@@ -139,6 +156,15 @@ impl Projects {
 mod recovery_tests {
     use super::*;
     use crate::app::document_preferences::SavePreferences;
+
+    #[test]
+    fn active_document_lifetime_ends_only_at_an_accepted_transition() {
+        assert_eq!(binding_end(false, false, false, false), None);
+        assert_eq!(binding_end(false, false, false, true), Some(Phase::LeftRoot));
+        assert_eq!(binding_end(false, false, true, true), Some(Phase::Replaced));
+        assert_eq!(binding_end(true, false, true, false), Some(Phase::Switched));
+        assert_eq!(binding_end(true, true, true, false), Some(Phase::Closed));
+    }
 
     #[test]
     fn recovery_interval_runs_from_the_first_change_and_rearms_on_preference_change() {
@@ -265,7 +291,23 @@ impl Workbench {
         );
     }
 
-    pub(super) fn before_project_snapshot(&mut self, snapshot: &Snapshot) {
+    pub(super) fn before_project_snapshot(&mut self, snapshot: &Snapshot, update: &Update) {
+        // The incoming snapshot is accepted. Capture the previous displayed
+        // identity before ModelingApi::applied installs its replacement.
+        let switching = self
+            .session
+            .as_ref()
+            .is_some_and(|s| *s != snapshot.session);
+        let replacing = self.modeling.document_id() != snapshot.document_id.as_deref()
+            || matches!(update, Update::Demo | Update::Replaced | Update::Opened);
+        if let Some(phase) = binding_end(
+            switching,
+            matches!(self.projects.change, Change::Switch { closing: true, .. }),
+            replacing,
+            !snapshot.edit_path.is_empty(),
+        ) {
+            self.finish_plugin_observers(phase);
+        }
         let Some(session) = self
             .session
             .clone()
@@ -381,6 +423,7 @@ impl Workbench {
         if let Some(project) = self.projects.inactive.last() {
             self.switch_project(ctx, project.session.clone(), true, false);
         } else if let Some(session) = self.session.clone() {
+            self.finish_plugin_observers(Phase::Closed);
             self.discard_active_project();
             self.delete_project(&session);
             self.session = None;
@@ -412,6 +455,7 @@ impl Workbench {
         {
             self.switch_project(ctx, project.session.clone(), false, true);
         } else {
+            self.finish_plugin_observers(Phase::Closed);
             for project in &self.projects.inactive {
                 self.delete_project(&project.session);
             }

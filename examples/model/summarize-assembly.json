@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "action": "query",
+  "unit": "mm",
+  "steps": [
+    {"op": "summarize_assembly", "target": {"id": "0100000000000001"}},
+    {"op": "summarize_assembly", "target": {"root_id": "0100000000000001", "path": ["0200000000000002"]}}
+  ]
+}

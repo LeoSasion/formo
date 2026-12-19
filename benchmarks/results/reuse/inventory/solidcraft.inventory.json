@@ -1,0 +1,1623 @@
+{
+  "project": "tangency-labs/solidcraft",
+  "commit": "e6ac67a307d64e61ff51151fa52d86aae4bb387c",
+  "date": "2026-12-15T18:08:39Z",
+  "lock_sha256": "ce2c9cdc988477911863d35262564d31a3293522c9530503cc649d106dac1181",
+  "notice_sha256": {
+    ".agents/skills/LICENSE-tstack": "8095f9a9f97d074131f6a2ce09b952d12c18b36f09f4e5df0517c4e64e82c851",
+    "LICENSE-APACHE": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+    "LICENSE-BRAND": "9a1421b1e7edd22f8cb2e699a3128db60b7dabd2f47c6f3672c85bd038204139",
+    "LICENSE-MIT": "1a26c1e94401d5d221896c74dd1c58d227edc64516da95aaac6f675567c8af63",
+    "NOTICE": "ae5dd323836a3a0f5bcad42ad0ad54525c0e1570bfb94c800726c12730aef288",
+    "THIRD-PARTY-LICENSES.txt": "d52a44b4fac7db6820f473a749fb8197515f9a6a216e898277f553d53da26f77",
+    "crates/feature-mesh-fit/src/untessellator/LICENSE-MIT": "0120f1a3394e0323a43ed456eea7201a8c1ddf2ae16279011f7b76d27c16b33f",
+    "crates/feature-mesh-fit/src/untessellator/LICENSE-UNTESSELLATOR": "960fba8a782374d0f4fd0b27b266bcd236beedbe10d5d93c2808a4e0ccc4b401",
+    "solidcore/LICENSE": "83ab8ebac4587a65c32ed2dbdba3c00a86c315a6562929ddff3ec17a175e6065",
+    "solidcore/NOTICE": "0ea978784861608c59b14206699d1df081af02bb4e25223a9730caf7ad62da15",
+    "solidcore/crates/solidcore/LICENSE": "a2553752ed447e1147617c1b0bc46775232bbc2c9bf4654516721f9d488191d2",
+    "solidcore/crates/solidcore/NOTICE": "7f317085c559d36039b479dfc899c8111940862471ae8042b4b0434ed3e5a55c",
+    "tests/ssi-corpus/LICENSE-APACHE": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+    "tests/ssi-corpus/LICENSE-MIT": "1a26c1e94401d5d221896c74dd1c58d227edc64516da95aaac6f675567c8af63",
+    "vendor/egui/LICENSE-APACHE": "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90",
+    "vendor/egui/LICENSE-MIT": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c",
+    "vendor/occt-capi/licenses/LICENSE_LGPL_21.txt": "e237fa56668030e928551ddd60f05df5fe957f75eab874bbd017e085ed722e7c",
+    "vendor/winit/LICENSE": "6dc0e068dcf3a5bc8e054205b85b7720e1d49265bbc64bf515d2cf79197df69a"
+  },
+  "packages": [
+    {
+      "name": "craft-plugin",
+      "dir": "crates/craft-plugin",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "image ^0.25",
+        "naga ^30",
+        "schemars ^1.2",
+        "semver ^1",
+        "serde ^1",
+        "serde_json ^1",
+        "thiserror ^2",
+        "url ^2.5"
+      ],
+      "internal_direct": [],
+      "rs": 17,
+      "lines": 9464,
+      "test_attributes": 150
+    },
+    {
+      "name": "craft-plugin-wasm",
+      "dir": "crates/craft-plugin-wasm",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "cap-std ^4",
+        "log ^0.4",
+        "serde_json ^1",
+        "wasmtime ^48.0.8"
+      ],
+      "internal_direct": [
+        "craft-plugin"
+      ],
+      "rs": 8,
+      "lines": 7374,
+      "test_attributes": 117
+    },
+    {
+      "name": "craft-script",
+      "dir": "crates/script",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "rhai ^1.27",
+        "serde ^1",
+        "serde_json ^1"
+      ],
+      "internal_direct": [],
+      "rs": 7,
+      "lines": 2249,
+      "test_attributes": 43
+    },
+    {
+      "name": "solidcraft",
+      "dir": "apps/solidcraft",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "block2 ^0.6",
+        "eframe ^0.37",
+        "egui ^0.37",
+        "embed-resource ^3.0.11",
+        "hidapi ^2.6.7",
+        "hidapi ^2.6.7",
+        "interprocess ^2.4",
+        "keyring ^3.6",
+        "libc ^0.2",
+        "log ^0.4",
+        "muda ^0.21.2",
+        "objc2 ^0.6",
+        "objc2-app-kit ^0.3",
+        "objc2-foundation ^0.3",
+        "pollster ^0.4",
+        "quick-xml ^0.41",
+        "raw-window-handle ^0.6",
+        "raw-window-handle ^0.6",
+        "raw-window-handle ^0.6",
+        "rfd ^0.17",
+        "ron ^0.12",
+        "rustix ^1",
+        "rustls ^0.23",
+        "serde ^1",
+        "serde_json ^1",
+        "signal-hook ^0.4.5",
+        "smed-client ^0.2.1",
+        "ureq ^3.4",
+        "windows-sys ^0.61",
+        "winit ^0.30",
+        "winit ^0.30",
+        "winit ^0.30",
+        "winreg ^0.56",
+        "x11rb ^0.13",
+        "zbus ^5"
+      ],
+      "internal_direct": [
+        "solidcraft-3dx-client",
+        "solidcraft-bookmarks",
+        "solidcraft-cli",
+        "solidcraft-control",
+        "solidcraft-engine",
+        "solidcraft-engine-app",
+        "solidcraft-gpu",
+        "solidcraft-look",
+        "solidcraft-space-mouse",
+        "solidcraft-theme",
+        "solidcraft-ui-egui",
+        "solidcraft-ui-text",
+        "solidcraft-viewport",
+        "solidcraft-viewport-gpu",
+        "solidcraft-window-gpu"
+      ],
+      "rs": 37,
+      "lines": 22506,
+      "test_attributes": 310
+    },
+    {
+      "name": "solidcraft-3dx-client",
+      "dir": "crates/threedx-client",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [],
+      "internal_direct": [],
+      "rs": 3,
+      "lines": 381,
+      "test_attributes": 5
+    },
+    {
+      "name": "solidcraft-bookmarks",
+      "dir": "crates/bookmarks",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "objc2 ^0.6",
+        "objc2-foundation ^0.3",
+        "sha2 ^0.10"
+      ],
+      "internal_direct": [],
+      "rs": 3,
+      "lines": 341,
+      "test_attributes": 6
+    },
+    {
+      "name": "solidcraft-cadmpeg",
+      "dir": "crates/cadmpeg",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "cadmpeg-core =0.7.3",
+        "cadmpeg-ir =0.7.3",
+        "cadmpeg-registry =0.7.3",
+        "serde_json ^1",
+        "thiserror ^2"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "solidcore-cadir",
+        "solidcraft-color",
+        "solidcraft-doc",
+        "solidcraft-geom",
+        "solidcraft-kernel",
+        "solidcraft-profile"
+      ],
+      "rs": 15,
+      "lines": 7129,
+      "test_attributes": 67
+    },
+    {
+      "name": "solidcraft-cli",
+      "dir": "apps/solidcraft-cli",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "log ^0.4",
+        "serde ^1",
+        "serde_json ^1",
+        "signal-hook ^0.4.5"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "solidcraft-engine",
+        "solidcraft-engine-app",
+        "solidcraft-exchange",
+        "solidcraft-gpu",
+        "solidcraft-kernel-probe",
+        "solidcraft-mcp",
+        "solidcraft-viewport",
+        "solidcraft-viewport-gpu"
+      ],
+      "rs": 54,
+      "lines": 20643,
+      "test_attributes": 291
+    },
+    {
+      "name": "solidcraft-color",
+      "dir": "crates/color",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [],
+      "internal_direct": [],
+      "rs": 7,
+      "lines": 390,
+      "test_attributes": 8
+    },
+    {
+      "name": "solidcraft-control",
+      "dir": "crates/control",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "getrandom ^0.3",
+        "serde ^1",
+        "serde_json ^1"
+      ],
+      "internal_direct": [],
+      "rs": 8,
+      "lines": 5852,
+      "test_attributes": 65
+    },
+    {
+      "name": "solidcraft-control-egui",
+      "dir": "crates/control-egui",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "egui ^0.37",
+        "image ^0.25",
+        "serde_json ^1"
+      ],
+      "internal_direct": [
+        "solidcraft-control"
+      ],
+      "rs": 3,
+      "lines": 363,
+      "test_attributes": 6
+    },
+    {
+      "name": "solidcraft-derive",
+      "dir": "crates/derive",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "proc-macro2 ^1",
+        "quote ^1",
+        "syn ^2"
+      ],
+      "internal_direct": [],
+      "rs": 2,
+      "lines": 663,
+      "test_attributes": 4
+    },
+    {
+      "name": "solidcraft-design-preview",
+      "dir": "crates/design-preview",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde ^1",
+        "serde_json ^1",
+        "zip ^9"
+      ],
+      "internal_direct": [],
+      "rs": 4,
+      "lines": 1043,
+      "test_attributes": 15
+    },
+    {
+      "name": "solidcraft-display-units",
+      "dir": "crates/display-units",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [],
+      "internal_direct": [],
+      "rs": 1,
+      "lines": 127,
+      "test_attributes": 6
+    },
+    {
+      "name": "solidcraft-doc",
+      "dir": "crates/doc",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "getrandom ^0.2",
+        "log ^0.4",
+        "serde ^1",
+        "serde_json ^1",
+        "sha2 ^0.10",
+        "thiserror ^2",
+        "web-time ^1"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "solidcraft-color",
+        "solidcraft-derive",
+        "solidcraft-feature-cam",
+        "solidcraft-feature-cell-grid",
+        "solidcraft-feature-drawing",
+        "solidcraft-feature-fabrication",
+        "solidcraft-feature-forms",
+        "solidcraft-feature-frames",
+        "solidcraft-feature-holes",
+        "solidcraft-feature-mesh-fit",
+        "solidcraft-feature-plastic",
+        "solidcraft-feature-route",
+        "solidcraft-feature-shaft-spline",
+        "solidcraft-feature-sheet-metal",
+        "solidcraft-feature-weld",
+        "solidcraft-format",
+        "solidcraft-geom",
+        "solidcraft-image-orientation",
+        "solidcraft-kernel",
+        "solidcraft-profile",
+        "solidcraft-render",
+        "solidcraft-sketch",
+        "solidcraft-viewport"
+      ],
+      "rs": 1033,
+      "lines": 342730,
+      "test_attributes": 3164
+    },
+    {
+      "name": "solidcraft-dynamics",
+      "dir": "crates/dynamics",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde ^1",
+        "thiserror ^2"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "solidcraft-geom",
+        "solidcraft-kernel-api"
+      ],
+      "rs": 13,
+      "lines": 5856,
+      "test_attributes": 78
+    },
+    {
+      "name": "solidcraft-engine",
+      "dir": "crates/engine",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "backtrace ^0.3",
+        "crc32fast ^1.5",
+        "flate2 ^1",
+        "image ^0.25",
+        "log ^0.4",
+        "png ^0.18.1",
+        "resvg ^0.50",
+        "rustc-demangle ^0.1",
+        "rustls ^0.23",
+        "schemars ^1.2",
+        "semver ^1",
+        "serde ^1",
+        "serde_json ^1",
+        "serde_path_to_error ^0.1",
+        "sha2 ^0.10",
+        "thiserror ^2",
+        "tiny-skia ^0.12",
+        "toml ^1",
+        "toml_edit ^0.25",
+        "ureq ^3.4",
+        "web-time ^1"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "craft-plugin",
+        "craft-plugin-wasm",
+        "craft-script",
+        "solidcraft-bookmarks",
+        "solidcraft-color",
+        "solidcraft-control",
+        "solidcraft-doc",
+        "solidcraft-dynamics",
+        "solidcraft-feature-cell-grid",
+        "solidcraft-feature-contact",
+        "solidcraft-feature-drawing",
+        "solidcraft-feature-fabrication",
+        "solidcraft-feature-forms",
+        "solidcraft-feature-frames",
+        "solidcraft-feature-holes",
+        "solidcraft-feature-mesh-fit",
+        "solidcraft-feature-plastic",
+        "solidcraft-feature-route",
+        "solidcraft-feature-shaft-spline",
+        "solidcraft-feature-weld",
+        "solidcraft-geom",
+        "solidcraft-icon-svg",
+        "solidcraft-io",
+        "solidcraft-kernel",
+        "solidcraft-panel-layout",
+        "solidcraft-profile",
+        "solidcraft-render",
+        "solidcraft-sketch",
+        "solidcraft-ui-text",
+        "solidcraft-viewport",
+        "solidcraft-views"
+      ],
+      "rs": 1043,
+      "lines": 822735,
+      "test_attributes": 13862
+    },
+    {
+      "name": "solidcraft-engine-app",
+      "dir": "crates/engine-app",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [],
+      "internal_direct": [
+        "solidcraft-engine",
+        "solidcraft-engine-cam"
+      ],
+      "rs": 1,
+      "lines": 97,
+      "test_attributes": 1
+    },
+    {
+      "name": "solidcraft-engine-cam",
+      "dir": "crates/engine-cam",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde_json ^1"
+      ],
+      "internal_direct": [
+        "solidcraft-engine",
+        "solidcraft-feature-cam",
+        "solidcraft-kernel",
+        "solidcraft-sketch"
+      ],
+      "rs": 1,
+      "lines": 430,
+      "test_attributes": 0
+    },
+    {
+      "name": "solidcraft-exchange",
+      "dir": "crates/exchange",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde ^1",
+        "serde_json ^1",
+        "thiserror ^2"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "solidcraft-doc",
+        "solidcraft-geom",
+        "solidcraft-io",
+        "solidcraft-kernel"
+      ],
+      "rs": 20,
+      "lines": 3773,
+      "test_attributes": 30
+    },
+    {
+      "name": "solidcraft-feature-cam",
+      "dir": "crates/feature-cam",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "thiserror ^2"
+      ],
+      "internal_direct": [
+        "cad-geom"
+      ],
+      "rs": 1,
+      "lines": 888,
+      "test_attributes": 7
+    },
+    {
+      "name": "solidcraft-feature-cell-grid",
+      "dir": "crates/feature-cell-grid",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde ^1",
+        "thiserror ^2"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "solidcraft-geom",
+        "solidcraft-kernel",
+        "solidcraft-kernel-api",
+        "solidcraft-math"
+      ],
+      "rs": 29,
+      "lines": 12333,
+      "test_attributes": 239
+    },
+    {
+      "name": "solidcraft-feature-contact",
+      "dir": "crates/feature-contact",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "solidcraft-kernel",
+        "solidcraft-math"
+      ],
+      "rs": 4,
+      "lines": 1294,
+      "test_attributes": 26
+    },
+    {
+      "name": "solidcraft-feature-drawing",
+      "dir": "crates/feature-drawing",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "thiserror ^2"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "solidcraft-geom",
+        "solidcraft-kernel-api",
+        "solidcraft-math"
+      ],
+      "rs": 28,
+      "lines": 3626,
+      "test_attributes": 86
+    },
+    {
+      "name": "solidcraft-feature-fabrication",
+      "dir": "crates/feature-fabrication",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde ^1",
+        "thiserror ^2"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "solidcraft-feature-holes",
+        "solidcraft-kernel",
+        "solidcraft-kernel-api",
+        "solidcraft-math"
+      ],
+      "rs": 23,
+      "lines": 12274,
+      "test_attributes": 198
+    },
+    {
+      "name": "solidcraft-feature-forms",
+      "dir": "crates/feature-forms",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde ^1",
+        "thiserror ^2"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "solidcraft-geom",
+        "solidcraft-kernel",
+        "solidcraft-kernel-api"
+      ],
+      "rs": 27,
+      "lines": 9378,
+      "test_attributes": 66
+    },
+    {
+      "name": "solidcraft-feature-frames",
+      "dir": "crates/feature-frames",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde ^1",
+        "thiserror ^2"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "solidcraft-kernel",
+        "solidcraft-kernel-api",
+        "solidcraft-math"
+      ],
+      "rs": 21,
+      "lines": 5654,
+      "test_attributes": 105
+    },
+    {
+      "name": "solidcraft-feature-holes",
+      "dir": "crates/feature-holes",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde ^1",
+        "thiserror ^2"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "solidcraft-geom",
+        "solidcraft-kernel",
+        "solidcraft-math"
+      ],
+      "rs": 20,
+      "lines": 6069,
+      "test_attributes": 73
+    },
+    {
+      "name": "solidcraft-feature-mesh-fit",
+      "dir": "crates/feature-mesh-fit",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "rayon ^1.12",
+        "serde ^1",
+        "thiserror ^2"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "solidcraft-kernel",
+        "solidcraft-kernel-api",
+        "solidcraft-math"
+      ],
+      "rs": 26,
+      "lines": 11547,
+      "test_attributes": 31
+    },
+    {
+      "name": "solidcraft-feature-plastic",
+      "dir": "crates/feature-plastic",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "thiserror ^2"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "solidcraft-feature-sheet-metal",
+        "solidcraft-geom",
+        "solidcraft-kernel",
+        "solidcraft-math"
+      ],
+      "rs": 11,
+      "lines": 8592,
+      "test_attributes": 63
+    },
+    {
+      "name": "solidcraft-feature-route",
+      "dir": "crates/feature-route",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "solidcraft-math"
+      ],
+      "rs": 3,
+      "lines": 3269,
+      "test_attributes": 54
+    },
+    {
+      "name": "solidcraft-feature-shaft-spline",
+      "dir": "crates/feature-shaft-spline",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde ^1",
+        "thiserror ^2"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "solidcraft-kernel",
+        "solidcraft-kernel-api",
+        "solidcraft-math"
+      ],
+      "rs": 40,
+      "lines": 21544,
+      "test_attributes": 148
+    },
+    {
+      "name": "solidcraft-feature-sheet-metal",
+      "dir": "crates/feature-sheet-metal",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde ^1",
+        "thiserror ^2"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "solidcraft-kernel",
+        "solidcraft-math"
+      ],
+      "rs": 25,
+      "lines": 11513,
+      "test_attributes": 130
+    },
+    {
+      "name": "solidcraft-feature-weld",
+      "dir": "crates/feature-weld",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde ^1",
+        "thiserror ^2"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "solidcraft-geom",
+        "solidcraft-kernel",
+        "solidcraft-math"
+      ],
+      "rs": 16,
+      "lines": 8079,
+      "test_attributes": 132
+    },
+    {
+      "name": "solidcraft-format",
+      "dir": "crates/format",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "crc32fast ^1.5",
+        "serde_json ^1",
+        "sha2 ^0.10",
+        "zip ^9"
+      ],
+      "internal_direct": [],
+      "rs": 7,
+      "lines": 2481,
+      "test_attributes": 20
+    },
+    {
+      "name": "solidcraft-geom",
+      "dir": "crates/geom",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde ^1",
+        "thiserror ^2",
+        "unicode-general-category ^1"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-mesh",
+        "cad-values",
+        "solidcore-nurbs",
+        "solidcraft-kernel-api",
+        "solidcraft-math"
+      ],
+      "rs": 82,
+      "lines": 32999,
+      "test_attributes": 498
+    },
+    {
+      "name": "solidcraft-gpu",
+      "dir": "crates/gpu",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "log ^0.4",
+        "pollster ^0.4",
+        "rayon ^1.12",
+        "robust ^1.2",
+        "robust ^1.2",
+        "serde ^1",
+        "sha2 ^0.10",
+        "thiserror ^2",
+        "wgpu ^30",
+        "wgpu ^30",
+        "wgpu ^30"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "solidcraft-color",
+        "solidcraft-geom",
+        "solidcraft-kernel-api",
+        "solidcraft-render",
+        "solidcraft-viewport",
+        "solidcraft-viewport-gpu"
+      ],
+      "rs": 135,
+      "lines": 47668,
+      "test_attributes": 400
+    },
+    {
+      "name": "solidcraft-icon-svg",
+      "dir": "crates/icon-svg",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "tiny-skia ^0.12"
+      ],
+      "internal_direct": [],
+      "rs": 1,
+      "lines": 504,
+      "test_attributes": 2
+    },
+    {
+      "name": "solidcraft-image-orientation",
+      "dir": "crates/image-orientation",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "image ^0.25",
+        "png ^0.18.1"
+      ],
+      "internal_direct": [],
+      "rs": 2,
+      "lines": 366,
+      "test_attributes": 5
+    },
+    {
+      "name": "solidcraft-io",
+      "dir": "crates/io",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "cavalier_contours ^0.9.0",
+        "chardetng ^0.1",
+        "ciborium ^0.2",
+        "coset ^0.4",
+        "ed25519-dalek ^2.1",
+        "encoding_rs ^0.8",
+        "flate2 ^1.1",
+        "gerber_parser ^0.5.0",
+        "gethostname ^1",
+        "gltf ^1.4",
+        "log ^0.4",
+        "pdf-writer ^0.15",
+        "pgp =0.21.1",
+        "png ^0.18.1",
+        "quick-xml ^0.41",
+        "rustix ^1",
+        "ruzstd ^0.9",
+        "same-file ^1.0.6",
+        "serde ^1",
+        "serde_bytes ^0.11",
+        "serde_json ^1",
+        "sha2 ^0.10",
+        "sha2 ^0.10",
+        "sysinfo ^0.40.1",
+        "tempfile ^3.27",
+        "thiserror ^2",
+        "tiny-skia ^0.12",
+        "trash ^5.2.9",
+        "unicode-normalization ^0.1.26",
+        "unicode-properties ^0.1.5",
+        "zip ^9"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "solidcraft-cadmpeg",
+        "solidcraft-color",
+        "solidcraft-doc",
+        "solidcraft-feature-forms",
+        "solidcraft-feature-holes",
+        "solidcraft-feature-weld",
+        "solidcraft-format",
+        "solidcraft-geom",
+        "solidcraft-kernel",
+        "solidcraft-profile",
+        "solidcraft-sketch"
+      ],
+      "rs": 111,
+      "lines": 96906,
+      "test_attributes": 1476
+    },
+    {
+      "name": "solidcraft-kernel",
+      "dir": "crates/kernel",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "log ^0.4",
+        "serde ^1"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "solidcore-nurbs",
+        "solidcraft-kernel-api",
+        "solidcraft-kernel-solidcore"
+      ],
+      "rs": 66,
+      "lines": 20668,
+      "test_attributes": 102
+    },
+    {
+      "name": "solidcraft-kernel-api",
+      "dir": "crates/kernel-api",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde ^1",
+        "thiserror ^2"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-mesh",
+        "cad-refusals",
+        "cad-values",
+        "solidcore-failure",
+        "solidcore-nurbs",
+        "solidcore-record",
+        "solidcore-weld-values"
+      ],
+      "rs": 59,
+      "lines": 13802,
+      "test_attributes": 38
+    },
+    {
+      "name": "solidcraft-kernel-probe",
+      "dir": "crates/kernel-probe",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [],
+      "internal_direct": [
+        "solidcraft-kernel-api"
+      ],
+      "rs": 1,
+      "lines": 709,
+      "test_attributes": 3
+    },
+    {
+      "name": "solidcraft-kernel-services",
+      "dir": "crates/kernel/services",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "thiserror ^2"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-mesh",
+        "cad-values",
+        "solidcore-ops",
+        "solidcore-record",
+        "solidcore-tess",
+        "solidcraft-kernel-api",
+        "solidcraft-math"
+      ],
+      "rs": 6,
+      "lines": 949,
+      "test_attributes": 5
+    },
+    {
+      "name": "solidcraft-kernel-solidcore",
+      "dir": "crates/kernel-solidcore",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "flate2 ^1.1",
+        "log ^0.4",
+        "rayon ^1.12",
+        "serde ^1",
+        "serde_json ^1",
+        "sha2 ^0.10",
+        "spade ^2.15",
+        "sysinfo ^0.40.1",
+        "thiserror ^2",
+        "web-time ^1"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "occt-capi",
+        "solidcore-nurbs",
+        "solidcore-ops",
+        "solidcore-par",
+        "solidcore-record",
+        "solidcore-step",
+        "solidcore-tess",
+        "solidcraft-geom",
+        "solidcraft-kernel-api",
+        "solidcraft-kernel-services",
+        "solidcraft-math",
+        "solidcraft-profile",
+        "solidcraft-smlib"
+      ],
+      "rs": 259,
+      "lines": 154629,
+      "test_attributes": 2118
+    },
+    {
+      "name": "solidcraft-look",
+      "dir": "crates/look",
+      "version": "0.65.0",
+      "license": "(MIT OR Apache-2.0) AND LicenseRef-SolidCraft-Brand AND OFL-1.1",
+      "external_direct": [
+        "egui ^0.37",
+        "log ^0.4",
+        "toml ^1"
+      ],
+      "internal_direct": [
+        "solidcraft-color",
+        "solidcraft-theme",
+        "solidcraft-ui-kit"
+      ],
+      "rs": 9,
+      "lines": 1106,
+      "test_attributes": 23
+    },
+    {
+      "name": "solidcraft-math",
+      "dir": "crates/math",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "either ^1",
+        "memchr ^2",
+        "num-traits ^0.2",
+        "serde ^1",
+        "serde ^1",
+        "smallvec ^1",
+        "syn ^2",
+        "syn ^3"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values"
+      ],
+      "rs": 1,
+      "lines": 40,
+      "test_attributes": 0
+    },
+    {
+      "name": "solidcraft-mcp",
+      "dir": "crates/mcp",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde_json ^1"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "solidcraft-control",
+        "solidcraft-engine",
+        "solidcraft-mcp-server",
+        "solidcraft-viewport",
+        "solidcraft-viewport-gpu"
+      ],
+      "rs": 19,
+      "lines": 21226,
+      "test_attributes": 285
+    },
+    {
+      "name": "solidcraft-mcp-server",
+      "dir": "crates/mcp-server",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde_json ^1"
+      ],
+      "internal_direct": [],
+      "rs": 6,
+      "lines": 3591,
+      "test_attributes": 34
+    },
+    {
+      "name": "solidcraft-panel-layout",
+      "dir": "crates/panel-layout",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "schemars ^1.2",
+        "serde ^1",
+        "serde_json ^1",
+        "thiserror ^2"
+      ],
+      "internal_direct": [],
+      "rs": 6,
+      "lines": 6700,
+      "test_attributes": 3
+    },
+    {
+      "name": "solidcraft-profile",
+      "dir": "crates/profile",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde_json ^1",
+        "web-time ^1"
+      ],
+      "internal_direct": [],
+      "rs": 2,
+      "lines": 843,
+      "test_attributes": 11
+    },
+    {
+      "name": "solidcraft-quicklook",
+      "dir": "apps/solidcraft-quicklook",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "block2 ^0.6",
+        "objc2 ^0.6",
+        "objc2-app-kit ^0.3",
+        "objc2-core-foundation ^0.3",
+        "objc2-core-graphics ^0.3",
+        "objc2-foundation ^0.3",
+        "objc2-metal ^0.3",
+        "objc2-quartz-core ^0.3",
+        "objc2-quick-look-thumbnailing ^0.3",
+        "objc2-quick-look-ui ^0.3"
+      ],
+      "internal_direct": [
+        "solidcraft-design-preview"
+      ],
+      "rs": 4,
+      "lines": 641,
+      "test_attributes": 0
+    },
+    {
+      "name": "solidcraft-render",
+      "dir": "crates/render",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "image ^0.25",
+        "moxcms ^0.8.1",
+        "png ^0.18.1",
+        "rayon ^1.12",
+        "robust ^1.2",
+        "serde ^1",
+        "serde_json ^1",
+        "sha2 ^0.10",
+        "sysinfo ^0.40.1",
+        "web-time ^1",
+        "weezl ^0.1.12"
+      ],
+      "internal_direct": [
+        "cad-values",
+        "solidcraft-color",
+        "solidcraft-geom",
+        "solidcraft-image-orientation",
+        "solidcraft-kernel-api",
+        "solidcraft-viewport"
+      ],
+      "rs": 167,
+      "lines": 65771,
+      "test_attributes": 941
+    },
+    {
+      "name": "solidcraft-sketch",
+      "dir": "crates/sketch",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "harfrust ^0.12",
+        "serde ^1",
+        "sha2 ^0.10",
+        "thiserror ^2",
+        "ttf-parser ^0.25",
+        "unicode-bidi ^0.3",
+        "winreg ^0.56"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "solidcraft-geom",
+        "solidcraft-kernel"
+      ],
+      "rs": 83,
+      "lines": 79983,
+      "test_attributes": 950
+    },
+    {
+      "name": "solidcraft-smlib",
+      "dir": "crates/smlib",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "log ^0.4",
+        "serde_json ^1"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "solidcore",
+        "solidcore-ops",
+        "solidcore-record",
+        "solidcraft-geom",
+        "solidcraft-kernel-services",
+        "solidcraft-profile"
+      ],
+      "rs": 59,
+      "lines": 29518,
+      "test_attributes": 340
+    },
+    {
+      "name": "solidcraft-space-mouse",
+      "dir": "crates/space-mouse",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde ^1"
+      ],
+      "internal_direct": [],
+      "rs": 5,
+      "lines": 3504,
+      "test_attributes": 90
+    },
+    {
+      "name": "solidcraft-testkit",
+      "dir": "crates/testkit",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "rustix ^1"
+      ],
+      "internal_direct": [],
+      "rs": 1,
+      "lines": 340,
+      "test_attributes": 1
+    },
+    {
+      "name": "solidcraft-theme",
+      "dir": "crates/theme",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "egui ^0.37",
+        "serde ^1",
+        "serde_json ^1"
+      ],
+      "internal_direct": [
+        "solidcraft-color"
+      ],
+      "rs": 3,
+      "lines": 3237,
+      "test_attributes": 23
+    },
+    {
+      "name": "solidcraft-ui-egui",
+      "dir": "crates/ui-egui",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "arboard ^3.6",
+        "ed25519-dalek ^2.1",
+        "egui ^0.37",
+        "egui-wgpu ^0.37",
+        "flate2 ^1.1",
+        "fontdb ^0.24",
+        "getrandom ^0.2",
+        "image ^0.25",
+        "log ^0.4",
+        "minisign-verify ^0.3",
+        "nix ^0.31",
+        "pollster ^0.4",
+        "semver ^1",
+        "serde ^1",
+        "serde_json ^1",
+        "serde_json ^1",
+        "sha2 ^0.10",
+        "tiny-skia ^0.12",
+        "ttf-parser ^0.25",
+        "web-time ^1",
+        "winreg ^0.56",
+        "zip ^9"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-values",
+        "craft-plugin",
+        "solidcraft-bookmarks",
+        "solidcraft-color",
+        "solidcraft-control",
+        "solidcraft-control-egui",
+        "solidcraft-engine",
+        "solidcraft-engine-app",
+        "solidcraft-feature-cell-grid",
+        "solidcraft-feature-drawing",
+        "solidcraft-feature-forms",
+        "solidcraft-feature-frames",
+        "solidcraft-feature-weld",
+        "solidcraft-gpu",
+        "solidcraft-kernel",
+        "solidcraft-look",
+        "solidcraft-space-mouse",
+        "solidcraft-theme",
+        "solidcraft-ui-intent",
+        "solidcraft-ui-kit",
+        "solidcraft-ui-registry",
+        "solidcraft-ui-text",
+        "solidcraft-ui-text-macros",
+        "solidcraft-viewport",
+        "solidcraft-viewport-egui",
+        "solidcraft-viewport-gpu",
+        "solidcraft-views",
+        "solidcraft-window-gpu"
+      ],
+      "rs": 795,
+      "lines": 769894,
+      "test_attributes": 11348
+    },
+    {
+      "name": "solidcraft-ui-intent",
+      "dir": "crates/ui-intent",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "schemars ^1.2",
+        "serde ^1",
+        "serde_json ^1",
+        "thiserror ^2"
+      ],
+      "internal_direct": [],
+      "rs": 28,
+      "lines": 3992,
+      "test_attributes": 51
+    },
+    {
+      "name": "solidcraft-ui-kit",
+      "dir": "crates/ui-kit",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "arboard ^3.6",
+        "egui ^0.37",
+        "egui-wgpu ^0.37",
+        "image ^0.25",
+        "log ^0.4",
+        "muda ^0.21.2",
+        "serde ^1",
+        "serde_json ^1",
+        "tiny-skia ^0.12",
+        "web-time ^1"
+      ],
+      "internal_direct": [
+        "solidcraft-color",
+        "solidcraft-icon-svg",
+        "solidcraft-panel-layout",
+        "solidcraft-space-mouse",
+        "solidcraft-theme",
+        "solidcraft-ui-intent",
+        "solidcraft-ui-registry",
+        "solidcraft-ui-text",
+        "solidcraft-viewport-egui",
+        "solidcraft-viewport-gpu",
+        "solidcraft-window-gpu"
+      ],
+      "rs": 172,
+      "lines": 101136,
+      "test_attributes": 806
+    },
+    {
+      "name": "solidcraft-ui-registry",
+      "dir": "crates/ui-registry",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "egui ^0.37"
+      ],
+      "internal_direct": [],
+      "rs": 1,
+      "lines": 195,
+      "test_attributes": 6
+    },
+    {
+      "name": "solidcraft-ui-text",
+      "dir": "crates/ui-text",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "flate2 ^1.1",
+        "log ^0.4",
+        "serde_json ^1",
+        "sys-locale ^0.3.2",
+        "unicode-bidi ^0.3"
+      ],
+      "internal_direct": [],
+      "rs": 4,
+      "lines": 1418,
+      "test_attributes": 26
+    },
+    {
+      "name": "solidcraft-ui-text-macros",
+      "dir": "crates/ui-text-macros",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "proc-macro2 ^1",
+        "quote ^1",
+        "serde_json ^1",
+        "syn ^2"
+      ],
+      "internal_direct": [],
+      "rs": 1,
+      "lines": 400,
+      "test_attributes": 6
+    },
+    {
+      "name": "solidcraft-viewport",
+      "dir": "crates/viewport",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "image ^0.25",
+        "serde ^1",
+        "serde_json ^1"
+      ],
+      "internal_direct": [
+        "cad-geom",
+        "cad-mesh",
+        "cad-values",
+        "solidcraft-color"
+      ],
+      "rs": 19,
+      "lines": 7351,
+      "test_attributes": 123
+    },
+    {
+      "name": "solidcraft-viewport-egui",
+      "dir": "crates/viewport-egui",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "egui ^0.37",
+        "egui-wgpu ^0.37",
+        "log ^0.4",
+        "wgpu ^30"
+      ],
+      "internal_direct": [
+        "solidcraft-viewport-gpu"
+      ],
+      "rs": 2,
+      "lines": 476,
+      "test_attributes": 2
+    },
+    {
+      "name": "solidcraft-viewport-gpu",
+      "dir": "crates/viewport-gpu",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "log ^0.4",
+        "pollster ^0.4",
+        "serde ^1",
+        "thiserror ^2",
+        "wgpu ^30",
+        "wgpu ^30",
+        "wgpu ^30"
+      ],
+      "internal_direct": [
+        "cad-mesh",
+        "cad-values",
+        "solidcraft-color",
+        "solidcraft-viewport"
+      ],
+      "rs": 26,
+      "lines": 22387,
+      "test_attributes": 174
+    },
+    {
+      "name": "solidcraft-views",
+      "dir": "crates/views",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "schemars ^1.2",
+        "serde ^1",
+        "serde_json ^1"
+      ],
+      "internal_direct": [
+        "solidcraft-viewport"
+      ],
+      "rs": 4,
+      "lines": 3568,
+      "test_attributes": 70
+    },
+    {
+      "name": "solidcraft-web",
+      "dir": "apps/solidcraft-web",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "eframe ^0.37",
+        "egui ^0.37",
+        "js-sys ^0.3",
+        "log ^0.4",
+        "percent-encoding ^2",
+        "serde ^1",
+        "serde_json ^1",
+        "sha2 ^0.10",
+        "url ^2",
+        "wasm-bindgen ^0.2",
+        "wasm-bindgen-futures ^0.4",
+        "web-sys ^0.3"
+      ],
+      "internal_direct": [
+        "solidcraft-control",
+        "solidcraft-engine",
+        "solidcraft-engine-app",
+        "solidcraft-look",
+        "solidcraft-ui-egui",
+        "solidcraft-ui-text",
+        "solidcraft-viewport-gpu"
+      ],
+      "rs": 23,
+      "lines": 8914,
+      "test_attributes": 98
+    },
+    {
+      "name": "solidcraft-window-gpu",
+      "dir": "crates/window-gpu",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "egui ^0.37",
+        "egui-wgpu ^0.37",
+        "egui-winit ^0.37",
+        "log ^0.4",
+        "pollster ^0.4",
+        "thiserror ^2",
+        "web-time ^1",
+        "wgpu ^30",
+        "winit ^0.30"
+      ],
+      "internal_direct": [],
+      "rs": 5,
+      "lines": 3418,
+      "test_attributes": 30
+    },
+    {
+      "name": "ui-kit-gallery",
+      "dir": "apps/ui-kit-gallery",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "eframe ^0.37",
+        "eframe ^0.37",
+        "egui ^0.37",
+        "log ^0.4",
+        "serde_json ^1",
+        "serde_json ^1",
+        "wasm-bindgen ^0.2",
+        "wasm-bindgen-futures ^0.4",
+        "web-sys ^0.3"
+      ],
+      "internal_direct": [
+        "solidcraft-look",
+        "solidcraft-theme",
+        "solidcraft-ui-intent",
+        "solidcraft-ui-kit",
+        "solidcraft-ui-text"
+      ],
+      "rs": 14,
+      "lines": 3597,
+      "test_attributes": 9
+    },
+    {
+      "name": "xtask",
+      "dir": "xtask",
+      "version": "0.65.0",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "flate2 ^1.1",
+        "object ^0.40",
+        "png ^0.18.1",
+        "proc-macro2 ^1",
+        "quick-xml ^0.41",
+        "resvg ^0.50",
+        "serde ^1",
+        "serde_json ^1",
+        "sha2 ^0.10",
+        "syn ^2",
+        "toml ^1",
+        "wit-component ^0.254",
+        "zip ^9"
+      ],
+      "internal_direct": [],
+      "rs": 61,
+      "lines": 34395,
+      "test_attributes": 409
+    }
+  ],
+  "outside_workspace": {
+    "rs": 3466,
+    "lines": 2941245,
+    "test_attributes": 18124
+  }
+}

@@ -6,6 +6,7 @@ from __future__ import annotations
 import struct
 import math
 
+import numpy as np
 import pytest
 from PySide6.QtGui import QVector3D
 
@@ -137,6 +138,105 @@ def test_degenerate_facets_are_skipped(tmp_path):
     stl_format.load_stl(scene, path)
 
     assert len(scene.mesh.faces) == 1
+
+
+@pytest.mark.parametrize("progress", [False, True])
+def test_binary_keeps_accepted_batch_boundaries_and_survey_precision(
+        tmp_path, monkeypatch, progress):
+    from core.mesh import Mesh
+
+    origin = 8_000_000.
+    scale = 0.0254
+    valid = [((x, origin, -100.), (x+1., origin, -100.), (x, origin+1., -100.))
+             for x in (origin + i * 2. for i in range(4103))]
+    # This point must affect neither the box nor the 4096-triangle split.
+    flat = ((-1e8, 0., 0.),) * 3
+    triangles = valid[:6] + [flat] * 29 + valid[6:4095] + [flat] * 10 + valid[4095:]
+    path = tmp_path / "survey.stl"
+    _binary(path, triangles)
+    batches = []
+    insert = Mesh.add_faces_bulk
+
+    def capture(self, positions, sizes, rings):
+        batches.append(positions.copy())
+        return insert(self, positions, sizes, rings)
+
+    monkeypatch.setattr(Mesh, "add_faces_bulk", capture)
+    ticks = []
+    report = {}
+    mesh = stl_format.parse_stl(
+        path, scale=scale, report=report,
+        progress=(lambda f, m: ticks.append((f, m))) if progress else None)
+    assert len(mesh.faces) == len(valid)
+    assert [len(chunk) // 3 for chunk in batches] == [4096, 7]
+    points = np.asarray(valid).reshape(-1, 3) * scale
+    offset = tuple(float(int(v)) for v in points.min(axis=0))
+    assert report["offset"] == offset
+    assert np.array_equal(np.concatenate(batches), points - offset)
+    if progress:
+        n = len(triangles)
+        expected = [(0.02, "Reading file…")]
+        expected += [(0.05 + 0.65 * (i + 1) / n, "Reading file…")
+                     for i in range(0, n, n // 100)]
+        assert ticks == expected + [(1., "Done")]
+
+
+def test_binary_progress_can_cancel_before_bad_following_record(tmp_path):
+    path = tmp_path / "cancel.stl"
+    ok = ((0., 0., 0.), (1., 0., 0.), (0., 1., 0.))
+    bad = ((math.inf, 0., 0.),) + ok[1:]
+    _binary(path, [ok, bad] + [ok] * 250)
+
+    def cancel(fraction, message):
+        if fraction > 0.05:
+            raise RuntimeError("cancelled")
+
+    with pytest.raises(RuntimeError, match="cancelled"):
+        stl_format.parse_stl(path, progress=cancel)
+    with pytest.raises(ValueError, match="coordinate outside"):
+        stl_format.parse_stl(path)
+
+
+def test_native_binary_stl_checks_records_in_file_order():
+    from core._native import require
+
+    decode = require().binary_stl_points
+    bad = struct.pack("<12fH", 0, 0, 0, math.nan, *([0.] * 8), 0)
+    for value in (0., -1., math.inf, math.nan):
+        with pytest.raises(ValueError, match="positive finite"):
+            decode(bad, value)
+    with pytest.raises(ValueError, match="coordinate outside"):
+        decode(bytes(50) + bad + b"x", 1.)
+    with pytest.raises(ValueError, match="truncated"):
+        decode(bytes(51), 1.)
+    with pytest.raises(TypeError, match="bytes"):
+        decode({"$bytes": [], "extra": 1}, 1.)
+    points, bounds = decode(b"", 1.)
+    assert points.shape == (0, 3) and bounds is None
+
+
+def test_native_binary_stl_hypot_cutoff_and_ignored_normal():
+    from core._native import require
+
+    decode = require().binary_stl_points
+    for b, c in [((1., 0., 0.), (0., 1., 0.)),
+                 ((2., -7., 3.), (-1., 2., 1.))]:
+        xyz = ((-0., 0., 0.), b, c)
+        data = struct.pack("<12fH", math.nan, math.inf, -math.inf, *xyz[0], *b, *c, 65535)
+        root = math.sqrt(1.e-12 / math.hypot(*np.cross(b, c)))
+        outcomes = set()
+        for i in range(-5, 6):
+            scale = root
+            for _ in range(abs(i)):
+                scale = math.nextafter(scale, math.inf if i > 0 else 0.)
+            points = tuple(stl_format._scaled_point(p, scale) for p in xyz)
+            keep = stl_format._non_degenerate(points)
+            outcomes.add(keep)
+            got, bounds = decode(data, scale)
+            assert (bounds is not None) == keep
+            assert got.shape == ((3, 3) if keep else (0, 3))
+            assert got.tobytes() == (np.asarray(points).tobytes() if keep else b"")
+        assert outcomes == {True, False}
 
 
 @pytest.mark.parametrize("scale", [0, -1, float("inf"), float("nan")])

@@ -1,0 +1,82 @@
+{
+  "r2004_short_header_trailer": {
+    "path": "src/acadrust/tests/r2004_short_header_trailer.dwg",
+    "size": 1568298,
+    "sha256": "68e8e17d03dd5e79662de93fe60ea538392f063c45e90e13aeea03ea00f526f3"
+  },
+  "lookup": {
+    "path": "src/acadrust/tests/fixtures/dynamic-blocks/lookup.dwg",
+    "size": 40492,
+    "sha256": "290a8696fff1328f29769dda2c5106fdc9b1f7373d010790271606dbf008df69"
+  },
+  "dimassoc-perpendicular": {
+    "path": "src/acadrust/tests/fixtures/associative/dimassoc-perpendicular.dwg",
+    "size": 34161,
+    "sha256": "427fcb07c4034bc8319efaa7ed5a39a25bc8f8a7fde5461d1c57fbce1acb8790"
+  },
+  "annotative_2018": {
+    "path": "src/acadrust/tests/fixtures/issue177/annotative_2018.dwg",
+    "size": 36054,
+    "sha256": "4ee26a8efba4bb582df6400dbb7676f323058593f7e9e496f56ebed1b6cfdcb5"
+  },
+  "ac1015_ansi_936_cif": {
+    "path": "src/acadrust/tests/fixtures/legacy_escapes/ac1015_ansi_936_cif.dwg",
+    "size": 5410,
+    "sha256": "7137ffa6195e0d87691c571a249ee9e49d8944c63943aab01ce1f3972725ea64"
+  },
+  "ac1015_ansi_936_mif": {
+    "path": "src/acadrust/tests/fixtures/legacy_escapes/ac1015_ansi_936_mif.dwg",
+    "size": 5412,
+    "sha256": "f4537f02af5259b37dccfcfea9a532733090595d05066846f56cfcf157f63ef5"
+  },
+  "oda_r13": {
+    "path": "src/acadrust/tests/fixtures/proxy_r13_r14/oda_r13.dwg",
+    "size": 19491,
+    "sha256": "22d8b006c644a07b8fd300ca2e06fc78afc5b9cd9d33bbab2f58f3c15c8e29b4"
+  },
+  "oda_r14": {
+    "path": "src/acadrust/tests/fixtures/proxy_r13_r14/oda_r14.dwg",
+    "size": 19574,
+    "sha256": "dc429385de4423e861b49ad453c6813da8409482c8b21393c6d4f46ea470f53b"
+  },
+  "viewport-status-flags": {
+    "path": "src/acadrust/tests/fixtures/viewport-status-flags/viewport-status-flags.dwg",
+    "size": 20969,
+    "sha256": "946c40ed1bde5d156847b88bf9f7686420c84acca621a34ca239a77b53aecc36"
+  },
+  "native-geometry": {
+    "path": "src/acadrust/tests/fixtures/r12/cad-created/native-geometry.dxf",
+    "size": 8927,
+    "sha256": "261d25325963476aea4ac125a4496107b98793bbfd9676e7bce4d6c5514c3c17"
+  },
+  "reference-angle-units": {
+    "path": "src/acadrust/tests/fixtures/viewports/reference-angle-units.dxf",
+    "size": 332,
+    "sha256": "cf74c6ac182902bbbb07b289b3ef4712e7951be52bd67f47f81afb730045463e"
+  },
+  "escaped_ac1015": {
+    "path": "src/acadrust/tests/issue260/escaped_ac1015.dxf",
+    "size": 44414,
+    "sha256": "f98f7da74c73d3fb2a25f7893fe81dd9c98609acdc5b523b3fb8b745b60780bb"
+  },
+  "cn_layout": {
+    "path": "fixtures/drawings/cn_layout.dxf",
+    "size": 73185,
+    "sha256": "4c80075d4aacdbf28b79045d12211853e84c982634983b0edecb1954d4bce168"
+  },
+  "cn_legacy": {
+    "path": "fixtures/drawings/cn_legacy.dxf",
+    "size": 46448,
+    "sha256": "90643eeb75357e1aeed67c3cc477ff93ab28a13f41628e4f0a3231f5a27d55b6"
+  },
+  "libre_legacy": {
+    "path": "fixtures/drawings/libre_legacy.dwg",
+    "size": 20620,
+    "sha256": "702318252c172a7d24b8d4ba8c1ecd6ac8df3ea3ece8b380a8dbbb545978337e"
+  },
+  "short_header": {
+    "path": "fixtures/drawings/short_header.dwg",
+    "size": 48,
+    "sha256": "ce16a328ca2dd32e5d198ba426cbefee5e70c40365672f8b601f7add215a042f"
+  }
+}

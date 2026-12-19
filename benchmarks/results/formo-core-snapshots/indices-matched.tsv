@@ -1,0 +1,12 @@
+输入	每版样本	起点批次	C219a 最快毫秒	首轮批次	L218a 最快毫秒	次轮批次	L218b 最快毫秒	首轮差值%	次轮差值%	起点至次轮差值%
+indexsmallv3-10000	48	lazyTriples	85.5249	lazyConfirm	80.5779	lazyConfirm	82.132	5.78	-1.93	3.97
+indexbinaryv3-10000	72	lazyConfirm	3.8129	lazyTriples	3.7872	lazyConfirm	3.1329	0.67	17.28	17.83
+indexlargev3-10000	72	lazyConfirm	7.4306	lazyConfirm	7.4332	lazyTriples	6.9368	-0.03	6.68	6.65
+indexsmall-800	72	lazyTriples	10.682	lazyConfirm	10.6723	lazyTriples	10.615	0.09	0.54	0.63
+smallv3-10000	24	lazyTriples	390.8031	lazyTriples	385.2543	lazyTriples	383.82	1.42	0.37	1.79
+binaryv3-10000	48	lazyConfirm	18.9682	lazyTriples	18.5651	lazyConfirm	18.148	2.13	2.25	4.32
+largev3-10000	48	lazyConfirm	27.3331	lazyConfirm	26.5709	lazyConfirm	26.7483	2.79	-0.67	2.14
+small-800	48	lazyTriples	82.8986	lazyConfirm	83.8712	lazyTriples	85.5103	-1.17	-1.95	-3.15
+sharedv3-1000	48	lazyTriples	12.5097	lazyTriples	12.4028	lazyTriples	12.3919	0.85	0.09	0.94
+binaryedit-10000	24	lazyTriples	83.8678	lazyTriples	84.2475	lazyTriples	81.3651	-0.45	3.42	2.98
+largeedit-10000	24	lazyTriples	91.9914	lazyTriples	89.8514	lazyTriples	91.9614	2.33	-2.35	0.03

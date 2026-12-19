@@ -1,0 +1,76 @@
+{
+ "before": {
+  "functions": 71,
+  "classes": 12,
+  "attribute_refs": 122,
+  "symbols": 81,
+  "only_views": 26,
+  "modules": 337,
+  "commands": 144,
+  "actions": 68,
+  "rust_strings": 136,
+  "summary_all": {
+   "packages": 1,
+   "source_files": 404,
+   "test_files": 1059,
+   "ui_files": 0,
+   "loc": 196224,
+   "units": 10,
+   "ready": 5,
+   "caution": 1,
+   "blocked": 4,
+   "keep": 0,
+   "parse_errors": 0
+  },
+  "summary_workbench": {
+   "packages": 1,
+   "source_files": 240,
+   "test_files": 1059,
+   "ui_files": 0,
+   "loc": 97938,
+   "units": 7,
+   "ready": 4,
+   "caution": 0,
+   "blocked": 3,
+   "keep": 0,
+   "parse_errors": 0
+  }
+ },
+ "after": {
+  "functions": 176,
+  "classes": 25,
+  "attribute_refs": 266,
+  "symbols": 196,
+  "only_views": 26,
+  "modules": 337,
+  "commands": 144,
+  "actions": 68,
+  "rust_strings": 136,
+  "summary_all": {
+   "packages": 1,
+   "source_files": 404,
+   "test_files": 1139,
+   "ui_files": 0,
+   "loc": 197387,
+   "units": 10,
+   "ready": 5,
+   "caution": 1,
+   "blocked": 4,
+   "keep": 0,
+   "parse_errors": 0
+  },
+  "summary_workbench": {
+   "packages": 1,
+   "source_files": 240,
+   "test_files": 1139,
+   "ui_files": 0,
+   "loc": 99088,
+   "units": 7,
+   "ready": 4,
+   "caution": 0,
+   "blocked": 3,
+   "keep": 0,
+   "parse_errors": 0
+  }
+ }
+}

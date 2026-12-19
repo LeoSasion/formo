@@ -1,0 +1,41 @@
+diff --git a/rust/formo_plugin_host/src/lib.rs b/rust/formo_plugin_host/src/lib.rs
+index e9ae598d..1d28a56e 100644
+--- a/rust/formo_plugin_host/src/lib.rs
++++ b/rust/formo_plugin_host/src/lib.rs
+@@ -215,6 +215,13 @@ impl Registry {
+         })
+     }
+
++    fn command(&self, entry: Entry, name: &str) -> Option<(&Guest, &CommandSpec)> {
++        let &(i, j) = self.names.get(name)?;
++        let guest = &self.guests[i];
++        let spec = &guest.manifest.commands[j];
++        spec.entries.contains(&entry).then_some((guest, spec))
++    }
++
+     pub fn plan(
+         &self,
+         entry: Entry,
+@@ -228,12 +235,7 @@ impl Registry {
+                 "This command was not registered for this entry.",
+             )
+         };
+-        let &(i, j) = self.names.get(name).ok_or_else(unavailable)?;
+-        let guest = &self.guests[i];
+-        let spec = &guest.manifest.commands[j];
+-        if !spec.entries.contains(&entry) {
+-            return Err(unavailable());
+-        }
++        let (guest, spec) = self.command(entry, name).ok_or_else(unavailable)?;
+         let call: Invocation = serde_json::from_value(value).map_err(|_| {
+             Failure::new(
+                 "plugin_arguments",
+@@ -287,7 +289,6 @@ impl Registry {
+
+     /// Use the entry-filtered registry for both listings and exact lookups.
+     pub fn tool(&self, entry: Entry, writable: bool, name: &str) -> Option<Value> {
+-        self.commands(entry)
+-            .find(|(id, _)| *id == name)
++        self.command(entry, name)
+             .map(|(_, spec)| Self::definition(name, spec, writable, false))
+     }

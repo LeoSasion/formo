@@ -78,7 +78,7 @@ def valid_value(typ, value):
                              value >= 0 if typ in ("IfcAreaMeasure", "IfcRatioMeasure") else True)
 
 
-def project_issues(scene, objects):
+def project_issues(scene, objects, *, _space_ids=None):
     """Required inputs and referential integrity; no implicit defaults."""
     from core.turkiye_delivery import metadata
     p = scene.ifc_project
@@ -199,7 +199,7 @@ def project_issues(scene, objects):
                 continue
             if not valid_value(typ, value):
                 add(f"{kind}.{field}", "Required spatial value or documented conditional exception")
-    spaces = {object_key(scene, o): o for o in objects if o["class"] == "IfcSpace"}
+    spaces = {object_key(scene, o, _space_ids): o for o in objects if o["class"] == "IfcSpace"}
     room_numbers = set()
     for obj in objects:
         data = metadata(obj)
@@ -224,9 +224,19 @@ def project_issues(scene, objects):
     return errors
 
 
-def object_key(scene, obj):
+def object_key(scene, obj, cache=None):
     from core.ifc_identity import object_identity, stable_guid
-    return stable_guid(scene.ifc_namespace, "element", *object_identity(obj))
+    namespace = scene.ifc_namespace
+    parts = object_identity(obj)
+    # The report and label reads can see different tags or a new namespace.
+    # Share only immutable text keys within this snapshot. Structured legacy
+    # tokens keep their JSON semantics (including integer vs boolean).
+    if cache is None or not all(type(p) is str or p is None for p in parts):
+        return stable_guid(namespace, "element", *parts)
+    key = (namespace, *parts)
+    if key not in cache:
+        cache[key] = stable_guid(namespace, "element", *parts)
+    return cache[key]
 
 
 def bounds(obj):
@@ -235,7 +245,93 @@ def bounds(obj):
         max(p[i] for p in points) for i in range(3))
 
 
-def geometry_checks(scene, objects):
+_ORIGINAL_BOUNDS = bounds
+
+
+def _plain_spaces(spaces):
+    """A live vertex reader may move a later room on every access."""
+    from types import MethodDescriptorType
+    from PySide6.QtGui import QVector3D
+    from core.mesh import Face, Vertex, standard_solid_reads
+
+    if bounds is not _ORIGINAL_BOUNDS or not standard_solid_reads():
+        return False
+    if not all(type(axis) is MethodDescriptorType for axis in
+               (QVector3D.x, QVector3D.y, QVector3D.z)):
+        return False
+    for obj in spaces:
+        if (type(obj) is not dict or any(type(k) is not str for k in obj)
+                or type(obj.get("name")) is not str or type(obj.get("faces")) is not list
+                or not obj["faces"]):
+            return False
+        for face in obj["faces"]:
+            if (type(face) is not Face or type(getattr(face, "loop", None)) is not list
+                    or not face.loop or type(getattr(face, "hole_loops", None)) is not list
+                    or face.hole_loops):
+                return False
+            for v in face.loop:
+                if (type(v) is not Vertex or type(getattr(v, "position", None)) is not QVector3D
+                        or v.position.__dict__):
+                    return False
+    return True
+
+
+def _room_pairs(spaces, boxes=None):
+    """Yield only potential intersections in the order used by the report."""
+    if not spaces:
+        return
+    from core._native import native
+
+    if boxes is None and not _plain_spaces(spaces):
+        # An extension may supply positions whose coordinates change on
+        # each access. Read the next box after the previous solid check.
+        for i, a in enumerate(spaces):
+            al, ah = bounds(a)
+            for b in spaces[i + 1:]:
+                bl, bh = bounds(b)
+                if native.MeetingBoxes.room_pair((al, ah), (bl, bh)):
+                    yield a, b
+        return
+
+    if boxes is None:
+        vertices, ends = [], []
+        for space in spaces:
+            for face in space["faces"]:
+                vertices.extend(face.loop)
+            ends.append(len(vertices))
+        n = len(vertices)
+        rows = native.drawing_mesh_rows(vertices, n, n)[0]
+        boxes = native.MeetingBoxes.from_outer_rows(rows, ends)
+    for i, a in enumerate(spaces):
+        for j in boxes.rooms_after(i):
+            yield a, spaces[j]
+
+
+def _duplicate_signature(obj):
+    """Preserve the textual duplicate key for both mesh and extension input."""
+    from core._native import native
+
+    if _plain_spaces((obj,)):
+        rows = [[v.position.toTuple() for v in face.loop] for face in obj["faces"]]
+        result = native.delivery_signature(rows)
+        if result is not None:
+            return obj["class"], result
+    return _live_signature(obj)
+
+
+def _live_signature(obj):
+    from core._native import native
+    # Some providers expose Decimal, wider floats, or coordinates that
+    # change after each read. Keep each call to __round__ in input order.
+    coords = native.delivery_live_corners(
+        ((round(v.position.x(), 7), round(v.position.y(), 7), round(v.position.z(), 7))
+         for v in face.loop) for face in obj["faces"])
+    return obj["class"], repr(coords)
+
+
+def geometry_checks(scene, objects, *, _snapshot=False):
+    """Only the current workbench snapshot owns fresh, verified quantities."""
+    from core import bim
     from core.bim import face_set_volume, class_quantities
     from core.turkiye_delivery import metadata
     results = {k: [] for k in ("duplicates", "space_closed", "space_overlap", "storeys", "areas", "materials")}
@@ -243,18 +339,27 @@ def geometry_checks(scene, objects):
     spatial = scene.ifc_project.get("spatial", {})
     floors = {n.get("id"): n for n in spatial.get("storeys", [])}
     spaces = []
+    room_low, room_high = [], []
     floor_areas = {}
     for obj in objects:
         name = obj["name"]
-        coords = sorted(tuple(sorted((round(v.position.x(), 7), round(v.position.y(), 7),
-            round(v.position.z(), 7)) for v in f.loop)) for f in obj["faces"])
-        signature = (obj["class"], repr(coords))
+        outer = None
+        if _snapshot:
+            from core._native import native
+            shape = native.delivery_shape([[v.position.toTuple() for v in face.loop] for face in obj["faces"]])
+            if shape is None:
+                signature = _live_signature(obj)
+            else:
+                key, outer = shape
+                signature = obj["class"], key
+        else:
+            signature = _duplicate_signature(obj)
         if signature in signatures:
             results["duplicates"].append(f"{name} / {signatures[signature]}")
         signatures[signature] = name
         data = metadata(obj)
         floor = floors.get(data.get("storey_id"))
-        low, high = bounds(obj)
+        low, high = bounds(obj) if outer is None else outer
         if obj["class"] == "IfcCovering" and data.get("layer"):
             layer = data["layer"]
             axis = {"AXIS1": 0, "AXIS2": 1, "AXIS3": 2}.get(layer.get("axis"))
@@ -273,11 +378,27 @@ def geometry_checks(scene, objects):
             if low[2] < floor["elevation"] - 0.05 or (above and low[2] >= above[0] + 0.05):
                 results["storeys"].append(name)
         if obj["class"] == "IfcSpace":
-            if not face_set_volume(obj["faces"]):
+            share = _snapshot or (_plain_spaces((obj,)) and bim.standard_room_quantities())
+            if share:
+                # The delivery bound reads outer loops only. Holes require
+                # the full quantity traversal even for ordinary vertices.
+                faces = obj["faces"]
+                spans = tuple(b - a for a, b in zip(low, high))
+                totals = (obj["area"], obj["volume"]) if _snapshot else bim._measure_shell(faces)
+                volume = totals[1]
+            else:
+                volume = face_set_volume(obj["faces"])
+            if not volume:
                 results["space_closed"].append(name)
             else:
                 spaces.append(obj)
-            _q, entries, _measure = class_quantities("IfcSpace", obj["faces"])
+                if _snapshot:
+                    room_low.append(low)
+                    room_high.append(high)
+            if share:
+                _, entries, _ = class_quantities("IfcSpace", faces, _totals=totals, _spans=spans)
+            else:
+                _, entries, _ = class_quantities("IfcSpace", obj["faces"])
             area = next((v for _, key, v in entries if key == "NetFloorArea"), 0)
             key = data.get("storey_id")
             floor_areas[key] = floor_areas.get(key, 0) + area
@@ -307,16 +428,17 @@ def geometry_checks(scene, objects):
                 raise ValueError("Room mesh cannot be checked by the solid kernel")
             solids[key] = man
         return solids[key]
-    for i, a in enumerate(spaces):
-        al, ah = bounds(a)
-        for b in spaces[i + 1:]:
-            bl, bh = bounds(b)
-            if all(min(ah[k], bh[k]) - max(al[k], bl[k]) > 1e-6 for k in range(3)):
-                try:
-                    if (solid(a) ^ solid(b)).volume() > 1e-7:
-                        results["space_overlap"].append(a["name"] + " / " + b["name"])
-                except (ValueError, RuntimeError) as exc:
-                    results["space_overlap"].append(str(exc))
+    boxes = None
+    if _snapshot and spaces:
+        import numpy as np
+        from core._native import native
+        boxes = native.MeetingBoxes(np.asarray(room_low), np.asarray(room_high))
+    for a, b in _room_pairs(spaces, boxes):
+        try:
+            if (solid(a) ^ solid(b)).volume() > 1e-7:
+                results["space_overlap"].append(a["name"] + " / " + b["name"])
+        except (ValueError, RuntimeError) as exc:
+            results["space_overlap"].append(str(exc))
     for uid, area in floor_areas.items():
         floor = floors.get(uid, {})
         expected = floor.get("psets", {}).get("Qto_BuildingStoreyBaseQuantities", {}).get("NetFloorArea")
@@ -325,41 +447,53 @@ def geometry_checks(scene, objects):
     return results
 
 
+def _review_bytes(scene, data):
+    # The direct path may share nested dictionaries with the scene.
+    payload = data["scene"].copy()
+    # Standard and saved-view sheets do not reference the live camera.
+    if not any(f.view_key == "__current__" for c in scene.compositions for f in c.frames):
+        payload.pop("camera", None)
+    if "ifc_project" in payload:
+        project = payload["ifc_project"].copy()
+        for key in ("review", "documents", "validator"):
+            project.pop(key, None)
+        payload["ifc_project"] = project
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+
+
 def model_fingerprint(scene):
     """Hash document content without review/receipts/camera (no scene mutation)."""
     from formats import igz
     with tempfile.TemporaryDirectory(prefix="formo-fingerprint-") as folder:
         path = Path(folder) / "model.igz"
-        igz.save_scene(scene, path)
-        data, archive = igz._read_document(path)
-        try:
-            payload = data["scene"]
-            # A sheet referencing the live camera changes when that camera
-            # moves. Standard/saved-view sheets are independent of it.
-            if not any(f.view_key == "__current__" for c in scene.compositions for f in c.frames):
-                payload.pop("camera", None)
-            project = payload.get("ifc_project", {})
-            for key in ("review", "documents", "validator"):
-                project.pop(key, None)
-            digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
-                                                ensure_ascii=True).encode())
-            if archive:
+
+        def encode(data):
+            return _review_bytes(scene, data)
+
+        with igz._review_document(scene, path, encode=encode) as (encoded, archive):
+            digest = hashlib.sha256(encoded)
+            if archive is not None:
                 for name in sorted(archive.namelist()):
-                    if name != "document.json":
-                        digest.update(name.encode()); digest.update(archive.read(name))
+                    if name != igz._DOC_ENTRY:
+                        digest.update(name.encode())
+                        digest.update(archive.read(name))
             return digest.hexdigest()
-        finally:
-            if archive:
-                archive.close()
 
 
 def evaluate(scene, base_report, *, file_size=None, pdfs=None, schema_evidence=None):
     """EK-9 rows, automated facts plus separately identified human review."""
     from core.bim import collect_objects
+    return evaluate_objects(scene, base_report, collect_objects(scene), file_size=file_size,
+                            pdfs=pdfs, schema_evidence=schema_evidence)
+
+
+def evaluate_objects(scene, base_report, objects, *, file_size=None, pdfs=None, schema_evidence=None,
+                     _snapshot=False, _space_ids=None):
+    """Evaluate a complete collection from this model, never a UI selection."""
     from core.turkiye_delivery import metadata
-    objects = collect_objects(scene)
-    issues = base_report["issues"] + project_issues(scene, objects)
-    geometry = geometry_checks(scene, objects)
+    issues = base_report["issues"] + project_issues(scene, objects, _space_ids=_space_ids)
+    geometry = (geometry_checks(scene, objects, _snapshot=True) if _snapshot
+                else geometry_checks(scene, objects))
     p = scene.ifc_project
     review = p.get("review", {})
     definition = specification()["quality"]["MM" if p.get("filename", {}).get("discipline") == "MM" else "OTHER"]

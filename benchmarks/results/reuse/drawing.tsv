@@ -1,0 +1,17 @@
+case	read_differences	after_defpoints	dxf_self	dxf_independent	dwg_self	dwg_independent	python_path_ns	rust_read_ns
+ac1015_ansi_936_cif	layers			layers		layers	15968600	432000
+ac1015_ansi_936_mif	cn_texts, layers	cn_texts		cn_texts, layers		cn_texts, layers	16420400	424800
+annotative_2018							34745100	949900
+cn_layout							12905800	1264700
+cn_legacy							10550700	871300
+dimassoc-perpendicular							32079100	922000
+escaped_ac1015	layers			layers		layers	9193200	663100
+libre_legacy							27727200	648300
+lookup	layers			layers		layers	39518700	1296800
+native-geometry	layers			layers		layers	2439600	365700
+oda_r13	layers, model	model		layers, model		layers, model	29146900	840700
+oda_r14	layers, model	model	model, unknown	layers, model		layers, model	30099800	728900
+r2004_short_header_trailer	layers			layers		layers	27101700	867000
+reference-angle-units	layers			layers		layers	1061000	209800
+short_header	DwgBridgeError / IO error: failed to fill whole buffer	DwgBridgeError / IO error: failed to fill whole buffer	skipped	skipped	skipped	skipped	7124000	27600
+viewport-status-flags	layers			layers		layers	26705900	912600

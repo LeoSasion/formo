@@ -28,6 +28,7 @@ ROOT = Path(SPECPATH).resolve()
 # ── Bundled assets — destinations MIRROR the repo layout ─────────────────────
 datas = [
     ("LICENSE", "."),
+    ("rust/THIRD_PARTY.txt", "."),
     ('resources/shaders/*.vert',   'resources/shaders'),
     ('resources/shaders/*.frag',   'resources/shaders'),
     # edges.geom: missing from 0.6.3, the view went blank with line types (#1541).

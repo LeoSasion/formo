@@ -1,0 +1,13 @@
+diff --git a/rust/formo_cli/src/output.rs b/rust/formo_cli/src/output.rs
+index 1f8039e7..7a19db2f 100644
+--- a/rust/formo_cli/src/output.rs
++++ b/rust/formo_cli/src/output.rs
+@@ -59,7 +59,7 @@ impl Write for LimitedFile<'_> {
+ pub fn model(path: &Path, doc: &Document, limit: usize) -> io::Result<usize> {
+     publish(path, |file| {
+         let mut writer = BufWriter::with_capacity(
+-            128 * 1024,
++            512 * 1024,
+             LimitedFile {
+                 file,
+                 limit,

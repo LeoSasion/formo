@@ -1,0 +1,31 @@
+case	read_differences	reencode_differences	warnings	python_read_ns	rust_read_ns
+annotation_layers_legacy	dimensions	owned_dimensions, texts	0	691700	129900
+annotation_layers_vff	dimensions, materials, owned_dimensions	open_existing		1608600	188500
+classic_face_text_anchors_2017		texts	0	964400	147800
+classic_scenes_2018		edges, local_inches, loose, pages, soft, vertices	0	28411300	10511000
+coedge_orientation_regression	materials	open_existing		456125500	260867400
+components			0	663400	120000
+dimension_vectors	dimensions	owned_dimensions	0	581700	111400
+edge_flags		edges, local_inches, loose, soft, uv, vertices	0	647600	133800
+formo_export		definitions, edges, groups, instances, loose, origin_inches, uv, vertices	2	6543300	2934200
+formo_mirror_3	face_tags	edges, local_inches, loose, vertices	0	610200	109600
+formo_mirror_4096	face_tags	edges, local_inches, loose, vertices	0	24157100	4631000
+groups_only			0	582800	95200
+instance_scale_term_2021	materials	open_existing		1363000	204800
+instance_scale_term_v6		edges, origin_inches, vertices	0	698600	116100
+nested		edges, local_inches, loose, vertices	0	988300	214600
+nesting_2017			0	643900	125700
+nesting_2021	materials	open_existing		1341800	188700
+scene_without_camera_2021	materials	open_existing		1243600	150500
+sdk_colorized_textures_2018		uv	3	722800	137600
+sdk_colorized_textures_2021	materials	open_existing		1712700	232200
+sdk_saved_leaderless_text_edges_2020		edges, local_inches, loose, texts, vertices	0	694100	114100
+sdk_saved_tag_line_styles_2019	SkpParseError / ok		0	434200	137900
+sdk_scene_hidden_back_uv_2017			0	1076900	179900
+sdk_scene_hidden_back_uv_2021	materials	open_existing		1783300	305200
+text_labels_2018		edges, local_inches, loose, texts, vertices	0	785300	200700
+text_labels_2027	materials	open_existing		3061900	387100
+textures		uv	0	636000	106400
+truncated	SkpParseError / SkpParseError	skipped		372800	34400
+vff_face_text_anchors_2025	materials	open_existing		1676300	238600
+zero_material_custom_layer_v18			0	462900	108700

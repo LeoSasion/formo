@@ -137,41 +137,78 @@ def _copy_faces(faces):
 
 
 def reversed_faces(mesh) -> list:
-    """The faces of a closed mesh whose front looks inward: exactly the ones
-    :func:`core.orient.orient_outward` would turn. Asked on a copy, so
-    inspecting never changes the model. An open mesh has no inside, so
-    nothing on it is reversed."""
+    """Asking which faces would turn must never change the model."""
+    return _check_skin(mesh, measure=False)[0]
+
+
+def _check_skin(mesh, *, measure):
+    """The sign of each closed piece and the volume of the entire skin
+    have different origins, precisions and reduction orders. Both can
+    consume one ordered triangulation. Only suspects need ray tests.
+    """
     from core.orient import (_face_components, _incoherent_edges, is_closed,
-                             orient_outward)
-    if not is_closed(mesh):
-        return []
-    # The parity pass costs seconds on thousands of faces, and almost every
-    # piece is fine: one whose shared edges all agree and whose signed
-    # volume is positive already looks out. Only the others are asked.
-    pieces: dict = {}
-    for f, c in _face_components(mesh).items():
-        pieces.setdefault(c, []).append(f)
-    suspect = []
-    for faces in pieces.values():
+                             orient_outward, triangulate_face_indices, _face_shape)
+    from core._native import native, qt_hypot
+    from core.mesh import Face
+
+    # The volume request already verified exactly two live faces per edge.
+    if not measure and not is_closed(mesh):
+        return [], None
+    components = _face_components(mesh)
+    pieces = {}
+    for face, c in components.items():
+        pieces.setdefault(c, []).append(face)
+    suspect = set()
+    active = {}
+    for c, faces in pieces.items():
         skin = [f for f in faces if _live(f)]
-        if _incoherent_edges(skin) or _signed_volume(skin) <= 0.0:
-            suspect.extend(faces)
-    if not suspect:
-        return []
-    copy, origin = _copy_faces(suspect)
-    return [origin[id(g)] for g in orient_outward(copy)]
+        if not skin or _incoherent_edges(skin):
+            suspect.add(c)
+        else:
+            active[c] = len(active)
 
+    live = [f for f in components if _live(f)]
+    ordinary = len(components) == len(mesh.faces) and all(type(f) is Face for f in live)
+    # Keep face order even when components are interleaved. A conflicting
+    # piece can still contribute to the reported volume after a parity check.
+    selected = (live if (measure and ordinary) or not suspect
+                else [f for f in live if components[f] in active])
+    volume = None
+    if selected:
+        if suspect and measure and ordinary:
+            for f in selected:
+                active.setdefault(components[f], len(active))
+        labels = [active[components[f]] for f in selected]
+        if ordinary:
+            shapes = {f: _face_shape(f) for f in selected}
+            coords, rows, counts, _ = triangulate_face_indices(
+                shapes, calibrate=len(selected) >= 512)
+            triangles = coords[rows]
+            counts = counts.tolist()
+        else:
+            # A custom face provider owns its tessellation.
+            import numpy as np
+            faces = [list(f.triangulate()) for f in selected]
+            counts = list(map(len, faces))
+            triangles = np.asarray(
+                [[(p.x(), p.y(), p.z()) for p in tri] for part in faces for tri in part],
+                dtype=np.float32).reshape(-1, 3, 3)
+        wrong, volume = native.skin_moments(
+            triangles, counts, labels, qt_hypot(calibrate=False), qt_vector=QVector3D)
+        suspect.update(c for c, index in active.items() if wrong[index])
 
-def _signed_volume(faces) -> float:
-    """Signed volume of ``faces`` as wound (positive = looking out). The
-    partitions are skipped: they are not skin."""
-    total = 0.0
-    for f in faces:
-        if not _live(f):
-            continue
-        for a, b, c in f.triangulate():
-            total += QVector3D.dotProduct(a, QVector3D.crossProduct(b, c))
-    return total / 6.0
+    if suspect:
+        # Include the partitions of a suspect component in the copy.
+        copy, origin = _copy_faces([f for c, faces in pieces.items() if c in suspect for f in faces])
+        turned = [origin[id(g)] for g in orient_outward(copy)]
+        if turned:
+            return turned, None
+    if not measure or not live:
+        return [], None
+    if not ordinary:
+        return [], bim.face_set_volume([f for f in mesh.faces if _live(f)])
+    rings = [loop for f in live for loop in (f.loop, *f.hole_loops)]
+    return [], volume if native.shell_closed(rings) else None
 
 
 def inspect_mesh(mesh) -> dict:
@@ -195,13 +232,7 @@ def inspect_mesh(mesh) -> dict:
 
     watertight = (not stray and not open_borders and not over
                   and bool(mesh.faces))
-    turned = reversed_faces(mesh)
-    volume = None
-    if watertight and not turned:
-        # A reversed face makes the signed sum lie (a 2 m cube with its
-        # top turned reads 2.667 m³), so a volume is only given once
-        # every face looks out.
-        volume = bim.face_set_volume([f for f in mesh.faces if _live(f)])
+    turned, volume = _check_skin(mesh, measure=watertight)
 
     return {
         "faces": len(mesh.faces),

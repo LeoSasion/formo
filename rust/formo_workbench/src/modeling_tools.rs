@@ -344,6 +344,11 @@ impl Workbench {
     }
 
     pub(super) fn accept_viewport(&mut self, ctx: &Context, response: ViewportResponse) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.plugin_tool_active() {
+            self.plugin_pointer(ctx, response);
+            return;
+        }
         if self.follow_me.is_some() {
             return;
         }

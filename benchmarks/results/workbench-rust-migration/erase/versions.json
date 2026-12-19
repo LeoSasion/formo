@@ -1,0 +1,83 @@
+{
+  "A": {
+    "base": "A",
+    "source_sha256": {
+      "core/history.py": "ed2b7a7c657f588f9740890b341be9d2e3a842e97e880662801fbc45a26587b4"
+    }
+  },
+  "A144k": {
+    "base": "A",
+    "parent": "A",
+    "patch": "boundary-dd3ee084.diff",
+    "patch_sha256": "1d9adffbf3516de6f1cd53adee1d02f2e7bc7c88974b43fcbef8747328a3592c",
+    "source_sha256": {
+      "core/history.py": "9ad1377bdb639701c11904f1c7f3a4eb54295b708d7fc758cc1f203791523700",
+      "rust/RULES.md": "a3d2be4e09b7b9d514cb2f6a008be893d98a65f567552adf2e054f4312053958",
+      "tests/test_erase_face_lifetime.py": "559131f051daeffcaa2ea69ad3e063f410aa8ad25ee428eb0b6a120834146d2f"
+    }
+  },
+  "A145k": {
+    "base": "A",
+    "parent": "A144k",
+    "patch": "stacked-after-A144k.diff",
+    "patch_sha256": "8751a68d75463d71c3d2c686866f188e043bc02f67b7f9e37c90e1b648dab417",
+    "source_sha256": {
+      "core/history.py": "bd544d62cd6d86abdb9d068144b51824782ad806934eb5036e1556f84995c3c9",
+      "rust/RULES.md": "31574d81562ac5ebbba6f8d898071973a26dc68bb50d01a55ddcbeebab4b5ea4",
+      "tests/test_erase_face_lifetime.py": "559131f051daeffcaa2ea69ad3e063f410aa8ad25ee428eb0b6a120834146d2f",
+      "tests/test_erase_stacked_faces.py": "6ee37f7c9e6cb45cdf228c1eda10ec55f5a74fd94604f7e9ebd42725e1e9c57f"
+    }
+  },
+  "A145s": {
+    "base": "A",
+    "parent": "A",
+    "patch": "stacked-dd3ee084.diff",
+    "patch_sha256": "2f798986da0df3e5b4a6155ecf7f08829c6686b64497ba8f8ae9530f3ee4b42f",
+    "source_sha256": {
+      "core/history.py": "474acc096cfad9408a7c094eb177fcc57e6c120df292f54e7d7194642bd68777",
+      "rust/RULES.md": "11a8de5a047c24214c611cf5182e00c0ad496410e8fa97477f794ea8ec2a146e",
+      "tests/test_erase_stacked_faces.py": "6ee37f7c9e6cb45cdf228c1eda10ec55f5a74fd94604f7e9ebd42725e1e9c57f"
+    }
+  },
+  "E144k": {
+    "base": "N143k",
+    "parent": "N143k",
+    "patch": "boundary-N143k.diff",
+    "patch_sha256": "739c415738bcc8b5b35b8198f009a26c28f248bf796032f5b5388d7bfebd76de",
+    "source_sha256": {
+      "core/history.py": "562b663cbe49159952ce992cc6172daa7e3ee9aa8bcad88a0f76f5fd4e0e505b",
+      "rust/RULES.md": "695107acf7e924632157f8b33cb13fa79370a9057e559a1e0fe35ba5a9514e14",
+      "tests/test_erase_face_lifetime.py": "559131f051daeffcaa2ea69ad3e063f410aa8ad25ee428eb0b6a120834146d2f"
+    }
+  },
+  "E145k": {
+    "base": "N143k",
+    "parent": "E144k",
+    "patch": "stacked-after-E144k.diff",
+    "patch_sha256": "51d8fa3ed3440f2a187342308ff5213013f612c52347f7ae8504951a67ae4c4b",
+    "source_sha256": {
+      "core/history.py": "8142ad1d15bfced3e7167fe03406eacf55bafa1f0f805fab0527133f3f2020e7",
+      "rust/RULES.md": "b4088ad0f158324551adb13554634be8814aee62b001a7544e8594b510fe6db5",
+      "tests/test_erase_face_lifetime.py": "559131f051daeffcaa2ea69ad3e063f410aa8ad25ee428eb0b6a120834146d2f",
+      "tests/test_erase_stacked_faces.py": "6ee37f7c9e6cb45cdf228c1eda10ec55f5a74fd94604f7e9ebd42725e1e9c57f"
+    }
+  },
+  "E145s": {
+    "base": "N143k",
+    "parent": "N143k",
+    "patch": "stacked-N143k.diff",
+    "patch_sha256": "710d75fbd838be10f894bdefc85f7ee2d0fec5fcc7d38cb96ebb052331304aef",
+    "source_sha256": {
+      "core/history.py": "1fb28ed7c965f9b29d1fa18748cf359c9f618109581f48bb6a370c8282b2bdb7",
+      "rust/RULES.md": "114df41bea2266bbd5e56bd011b524dfc95e1a69b596b311dddf33ef120f6f90",
+      "tests/test_erase_stacked_faces.py": "6ee37f7c9e6cb45cdf228c1eda10ec55f5a74fd94604f7e9ebd42725e1e9c57f"
+    }
+  },
+  "N143k": {
+    "base": "N143k",
+    "source_sha256": {
+      "core/history.py": "c7d27b7719bff113cb6077eed02227fabe137b127c4af61965d17d5c62de9a41",
+      "rust/RULES.md": "e3de6ca2dc67f8affdfac769daf2bd020345a01c775f82fc9a00d74ede7f99a8"
+    }
+  }
+}

@@ -219,14 +219,30 @@ def test_orient_outward_same_result(monkeypatch, seed):
     production = orient.ray_parity_outside
     production_batch = orient._face_side_states
 
-    def reference_batch(faces, boundary, seed, packed, comp_idx, fidx, all_tris, _cache):
-        rng = random.Random(seed)
-        probes = {}
+    def reference_batch(faces, boundary, seed, packed, comp_idx, fidx, all_tris, _cache,
+                        *, batches=None):
         active = np.isin(packed.face_idx, [fidx[f] for f in boundary])
         comps = comp_idx[packed.face_idx]
-        return [orient._face_side_state(f, boundary, rng, packed=packed,
-                    mask=active & (comps == comp_idx[fidx[f]]), skip=fidx[f],
-                    probes=probes, all_tris=all_tris) for f in faces]
+        states = []
+        pos = 0
+        for size in batches if batches is not None else [len(faces)]:
+            rng = random.Random(seed)
+            for face in faces[pos:pos + size]:
+                normal, point = orient._face_probe(face, all_tris[face])
+                if normal.length() < 1e-9:
+                    states.append(None)
+                    continue
+                i = fidx[face]
+                kw = dict(packed=packed, mask=active & (comps == comp_idx[i]), skip=i)
+                if _reference_outside(point, normal, None, rng, **kw):
+                    states.append("outward")
+                elif _reference_outside(point, -normal, None, rng, **kw):
+                    states.append("inward")
+                else:
+                    states.append("interior")
+            pos += size
+        assert pos == len(faces)
+        return states
 
     for use in (False, True):
         m = _solid_mesh(random.Random(seed))
@@ -292,3 +308,96 @@ def test_rays_starting_on_and_just_off_a_face():
         assert got == want, (back, want, got)
         checked += 1
     assert checked > 300
+
+
+def test_shell_batches_restart_the_stream_even_after_skipped_and_back_probes():
+    def slab(z):
+        return [(QVector3D(-4, -4, z), QVector3D(4, -4, z), QVector3D(0, 4, z))]
+
+    packed = orient._pack_lists([[], slab(1), slab(-1), []])
+    index = _native.native.OrientationTris(packed.a, packed.e1, packed.e2,
+                                          packed.face_idx, [0, 0, 0, 3])
+    probes = [(0, (0, 0, 0), (0, 0, 0)), (3, (0, 0, 1), (0, 0, 0)),
+              (0, (0, 0, 1), (0, 0, 0)), (0, (0, 0, 1), (0, 0, 2))]
+    active = np.ones(4, dtype=bool)
+    words = random.Random(31).randbytes(192 * 4)
+    calls = []
+
+    def rays(normal, draws):
+        calls.append(tuple(draws))
+        return orient._qt_jittered_rays(normal, draws)
+
+    one = index.classify(probes, active, words, orient._JITTER, None, rays)
+    draws = list(calls)
+    calls.clear()
+    result = index.classify(probes + probes, active, words, orient._JITTER, None,
+                            rays, batches=[4, 0, 4])
+    assert result == one * 2 == [None, "outward", "interior", "outward"] * 2
+    assert calls == draws * 2
+    for sizes in ([3], [4, 1], [2, 2], [2**63, 2**63]):
+        with pytest.raises((ValueError, OverflowError)):
+            index.classify(probes, active, words, orient._JITTER, None, rays, batches=sizes)
+
+
+def test_eighteen_shells_use_one_native_query(monkeypatch):
+    from core.mesh import Mesh
+    mesh = Mesh()
+    turned = []
+    for i in range(18):
+        sites = [QVector3D(x + i * 3, y, z) for z in (0, 1)
+                 for x, y in ((0, 0), (1, 0), (1, 1), (0, 1))]
+        for indices in [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4),
+                        (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]:
+            loop = [sites[k] for k in indices]
+            face = mesh.add_face(loop[::-1] if i % 2 else loop)
+            if i % 2:
+                turned.append(face)
+    seen = []
+    batch = orient._face_side_states
+
+    def capture(faces, *args, **kwargs):
+        seen.append(kwargs.get("batches"))
+        return batch(faces, *args, **kwargs)
+
+    monkeypatch.setattr(orient, "_face_side_states", capture)
+    assert orient.orient_outward(mesh) == turned
+    assert seen == [[6] * 18]
+
+
+def test_orientation_draws_preserve_every_bit_and_reject_short_or_long_blocks():
+    packed = orient._pack_lists([[], [
+        (QVector3D(-4, -4, 1), QVector3D(4, -4, 1), QVector3D(0, 4, 1)),
+    ]])
+    index = _native.native.OrientationTris(
+        packed.a, packed.e1, packed.e2, packed.face_idx, [0, 0])
+    probes = [(0, (0, 0, 1), (0, 0, 2))]
+    active = np.ones(2, dtype=bool)
+    calls = []
+
+    def rays(normal, draws):
+        calls.append(tuple(draws))
+        return orient._qt_jittered_rays(normal, draws)
+
+    for seed in (0, 1, 2**64 - 1, 2**153 + 3):
+        rng = random.Random(seed)
+        expected = [tuple(rng.random() for _ in range(12))]
+        words = random.Random(seed).randbytes(192)
+        calls.clear()
+        assert index.classify(probes, active, words, orient._JITTER, None, rays) == ["outward"]
+        assert calls == expected
+    # A lone set bit belongs to one of the 27 retained or five discarded
+    # bits of the first word, or the 26 retained or six discarded of the next.
+    for bit in range(64):
+        words = (1 << bit).to_bytes(8, "little") * 24
+        if bit < 32:
+            value = 0.0 if bit < 5 else 2.0 ** (bit - 32)
+        else:
+            value = 0.0 if bit < 38 else 2.0 ** (bit - 91)
+        calls.clear()
+        assert index.classify(probes, active, words, orient._JITTER, None, rays) == ["outward"]
+        assert calls == [(value,) * 12]
+    calls.clear()
+    for size in (0, 95, 96, 191, 193, 384):
+        with pytest.raises(ValueError, match="invalid orientation probes, mask or random stream"):
+            index.classify(probes, active, bytes(size), orient._JITTER, None, rays)
+    assert calls == []

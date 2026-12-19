@@ -27,13 +27,13 @@ def _editable(scene, obj):
     return scene.entity_visible(obj) and scene.entity_selectable(obj)
 
 
-def _targets(doc, obj):
+def _targets(doc, obj, groups, by_tag):
     if "group" in obj:
-        return [obj["group"].uid] if obj["group"] in doc.context_groups else []
+        return [obj["group"].uid] if obj["group"] in groups else []
     if "owner" in obj:
         if doc.scene.edit_group is not obj["owner"]:
             return []
-        faces = _object_faces(doc.scene.mesh, obj["tag_id"])
+        return by_tag.get(obj["tag_id"], [])
     elif doc.scene.edit_group is None:
         faces = obj["faces"]
     else:
@@ -44,19 +44,46 @@ def _targets(doc, obj):
 def snapshot(doc):
     scene = doc.scene
     settings = units.model_units_of(scene)
-    tags = {group.uid: _tag_info(group.ifc) for group in doc.context_groups if group.ifc}
-    tags.update((ident, _tag_info(face.attrs["ifc"])) for face, ident in doc.face_ids.items()
-                if face.attrs.get("ifc"))
+    groups = doc.context_groups
+    tags = {group.uid: _tag_info(group.ifc) for group in groups if group.ifc}
+    for face, ident in doc.face_ids.items():
+        tag = face.attrs.get("ifc")
+        if tag:
+            tags[ident] = _tag_info(tag)
     rows = []
-    for obj in bim.collect_objects(scene, doc.bim_memo):
-        takeoff, unit = bim.object_metrado(obj)
-        area = takeoff if takeoff is not None and unit == "m2" else obj["area"]
+    objects = bim.collect_objects(scene, doc.bim_memo)
+    by_tag = {}
+    if scene.edit_group is not None and any(
+            obj.get("owner") is scene.edit_group for obj in objects):
+        # Object geometry can be a world-space copy. IDs belong to live edit
+        # faces in mesh order, not necessarily the order of the ID table.
+        for face in scene.mesh.faces:
+            if face in doc.face_ids:
+                tag = (face.attrs.get("ifc") or {}).get("id")
+                by_tag.setdefault(tag, []).append(doc.face_ids[face])
+    context = set(groups)
+    # Repeated components use identical quantities. Labels depend on the
+    # model's unit and locale settings, so share them only in this response.
+    area_labels = {}
+    volume_labels = {None: "—"}
+    for obj in objects:
+        area = obj["area"]
+        # Only a square-metre takeoff can override the displayed surface.
+        # Volume, length, mass and unit counts are computed on export.
+        if bim.METRADO_UNIT.get(obj["class"], "m2") == "m2":
+            takeoff, _ = bim.object_metrado(obj, _from_collection=True)
+            if takeoff is not None:
+                area = takeoff
         volume = obj["volume"]
+        if area not in area_labels:
+            area_labels[area] = units.fmt_area_with(area, settings)
+        if volume not in volume_labels:
+            volume_labels[volume] = units.fmt_volume_with(volume, settings)
         rows.append({"id": _object_id(obj), "name": obj["name"] or obj["class"],
                      "class": obj["class"], "area": area, "surface_area": obj["area"],
-                     "volume": volume, "area_label": units.fmt_area_with(area, settings),
-                     "volume_label": units.fmt_volume_with(volume, settings) if volume is not None else "—",
-                     "targets": _targets(doc, obj)})
+                     "volume": volume, "area_label": area_labels[area],
+                     "volume_label": volume_labels[volume],
+                     "targets": _targets(doc, obj, context, by_tag)})
     return {"classes": bim.IFC_CLASSES, "objects": rows, "tags": tags}
 
 

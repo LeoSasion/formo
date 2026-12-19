@@ -1,0 +1,20 @@
+{"version": "api25", "shape": "slab-grid", "run": 0, "apply_us": 1388, "editable_us": 7130, "collector_intervals": [[1492, 1, 5130], [7042, 1, 0]]}
+{"version": "api25", "shape": "slab-grid", "run": 1, "apply_us": 579, "editable_us": 5716, "collector_intervals": [[979, 1, 4542]]}
+{"version": "api25", "shape": "slab-grid", "run": 2, "apply_us": 560, "editable_us": 5561, "collector_intervals": [[915, 1, 4463]]}
+{"version": "api25", "shape": "slab-grid", "run": 3, "apply_us": 500, "editable_us": 5292, "collector_intervals": [[857, 1, 4258]]}
+{"version": "api25", "shape": "slab-flat", "run": 0, "apply_us": 954, "editable_us": 6475, "collector_intervals": [[1172, 1, 4757], [6394, 1, 0]]}
+{"version": "api25", "shape": "slab-flat", "run": 1, "apply_us": 928, "editable_us": 5962, "collector_intervals": [[1290, 1, 4252], [5912, 1, 0]]}
+{"version": "api25", "shape": "slab-flat", "run": 2, "apply_us": 912, "editable_us": 6187, "collector_intervals": [[1272, 1, 4552], [6134, 1, 0]]}
+{"version": "api25", "shape": "slab-flat", "run": 3, "apply_us": 925, "editable_us": 5915, "collector_intervals": [[1266, 1, 4259], [5856, 1, 0]]}
+{"version": "api25", "shape": "slab512", "run": 0, "apply_us": 1035, "editable_us": 7820, "collector_intervals": [[1151, 1, 5007], [6601, 1, 0], [7033, 1, 0], [7297, 1, 0], [7591, 1, 0]]}
+{"version": "api25", "shape": "slab512", "run": 1, "apply_us": 1127, "editable_us": 7253, "collector_intervals": [[1403, 1, 4270], [6170, 1, 0], [6475, 1, 0], [6694, 1, 0], [7014, 1, 0]]}
+{"version": "api25", "shape": "slab512", "run": 2, "apply_us": 1034, "editable_us": 7415, "collector_intervals": [[1281, 1, 4595], [6349, 1, 0], [6737, 1, 0], [6904, 1, 0], [7180, 1, 0]]}
+{"version": "api25", "shape": "slab512", "run": 3, "apply_us": 1028, "editable_us": 7077, "collector_intervals": [[1277, 1, 4332], [6115, 1, 0], [6421, 1, 0], [6588, 1, 0], [6867, 1, 0]]}
+{"version": "api25", "shape": "slab256", "run": 0, "apply_us": 609, "editable_us": 6381, "collector_intervals": [[891, 1, 4862], [6117, 1, 0]]}
+{"version": "api25", "shape": "slab256", "run": 1, "apply_us": 589, "editable_us": 6373, "collector_intervals": [[942, 1, 4844], [6099, 1, 11]]}
+{"version": "api25", "shape": "slab256", "run": 2, "apply_us": 526, "editable_us": 5640, "collector_intervals": [[847, 1, 4235], [5380, 1, 0]]}
+{"version": "api25", "shape": "slab256", "run": 3, "apply_us": 508, "editable_us": 5669, "collector_intervals": [[833, 1, 4279], [5403, 1, 0]]}
+{"version": "api25", "shape": "cylinder768", "run": 0, "apply_us": 528, "editable_us": 7139, "collector_intervals": [[654, 1, 4204], [5294, 1, 0], [5713, 1, 0], [6097, 1, 0], [6205, 1, 0], [6417, 1, 0], [6687, 1, 0], [6958, 1, 0]]}
+{"version": "api25", "shape": "cylinder768", "run": 1, "apply_us": 481, "editable_us": 7232, "collector_intervals": [[649, 1, 4187], [5315, 1, 0], [5750, 1, 0], [6116, 1, 0], [6272, 1, 1], [6462, 1, 0], [6753, 1, 0], [7034, 1, 0]]}
+{"version": "api25", "shape": "cylinder768", "run": 2, "apply_us": 539, "editable_us": 7362, "collector_intervals": [[729, 1, 4347], [5532, 1, 0], [5974, 1, 0], [6338, 1, 0], [6460, 1, 0], [6639, 1, 0], [6915, 1, 0], [7183, 1, 0]]}
+{"version": "api25", "shape": "cylinder768", "run": 3, "apply_us": 491, "editable_us": 7279, "collector_intervals": [[663, 1, 4346], [5466, 1, 0], [5894, 1, 0], [6277, 1, 0], [6394, 1, 0], [6577, 1, 0], [6841, 1, 0], [7085, 1, 0]]}

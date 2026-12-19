@@ -1,0 +1,130 @@
+[
+ {
+  "stage": "A",
+  "source": "3226cde6517cb649",
+  "python": "3.12.10",
+  "numpy": "2.5.5",
+  "platform": "win32",
+  "default_bits": 64,
+  "sum_bits": 64,
+  "results": {
+   "native": {
+    "matched_calls": 36,
+    "digest": "64daf202e4bafbe245a0ed770f07fb1197814f86db9b9a7a9ab32aedfa5a3833",
+    "failed": 0,
+    "first_error": null
+   },
+   "i64": {
+    "matched_calls": 36,
+    "digest": "64daf202e4bafbe245a0ed770f07fb1197814f86db9b9a7a9ab32aedfa5a3833",
+    "failed": 0,
+    "first_error": null
+   },
+   "strided_i32": {
+    "matched_calls": 36,
+    "digest": "64daf202e4bafbe245a0ed770f07fb1197814f86db9b9a7a9ab32aedfa5a3833",
+    "failed": 0,
+    "first_error": null
+   },
+   "regular": {
+    "matched_calls": 36,
+    "digest": "8019dda6b6691c579e3a24bd306cee72a864edadd096b6797f4f9c3600a9a60c",
+    "failed": 0,
+    "first_error": null
+   },
+   "empty": {
+    "matched_calls": 36,
+    "digest": "ca9686f8c9ec69496a0f18ae55344efbd4d246ff44a21a91700377eba7cccdef",
+    "failed": 0,
+    "first_error": null
+   }
+  }
+ },
+ {
+  "stage": "L141q",
+  "source": "0dcb80c6754ee592",
+  "python": "3.12.10",
+  "numpy": "2.5.5",
+  "platform": "win32",
+  "default_bits": 64,
+  "sum_bits": 64,
+  "results": {
+   "native": {
+    "matched_calls": 36,
+    "digest": "64daf202e4bafbe245a0ed770f07fb1197814f86db9b9a7a9ab32aedfa5a3833",
+    "failed": 0,
+    "first_error": null
+   },
+   "i64": {
+    "matched_calls": 36,
+    "digest": "64daf202e4bafbe245a0ed770f07fb1197814f86db9b9a7a9ab32aedfa5a3833",
+    "failed": 0,
+    "first_error": null
+   },
+   "strided_i32": {
+    "matched_calls": 0,
+    "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "failed": 36,
+    "first_error": [
+     "'ndarray' object is not an instance of 'ndarray'",
+     [
+      "while processing 'keys'"
+     ]
+    ]
+   },
+   "regular": {
+    "matched_calls": 36,
+    "digest": "8019dda6b6691c579e3a24bd306cee72a864edadd096b6797f4f9c3600a9a60c",
+    "failed": 0,
+    "first_error": null
+   },
+   "empty": {
+    "matched_calls": 36,
+    "digest": "ca9686f8c9ec69496a0f18ae55344efbd4d246ff44a21a91700377eba7cccdef",
+    "failed": 0,
+    "first_error": null
+   }
+  }
+ },
+ {
+  "stage": "N143k",
+  "source": "0dcb80c6754ee592",
+  "python": "3.12.10",
+  "numpy": "2.5.5",
+  "platform": "win32",
+  "default_bits": 64,
+  "sum_bits": 64,
+  "results": {
+   "native": {
+    "matched_calls": 36,
+    "digest": "64daf202e4bafbe245a0ed770f07fb1197814f86db9b9a7a9ab32aedfa5a3833",
+    "failed": 0,
+    "first_error": null
+   },
+   "i64": {
+    "matched_calls": 36,
+    "digest": "64daf202e4bafbe245a0ed770f07fb1197814f86db9b9a7a9ab32aedfa5a3833",
+    "failed": 0,
+    "first_error": null
+   },
+   "strided_i32": {
+    "matched_calls": 36,
+    "digest": "64daf202e4bafbe245a0ed770f07fb1197814f86db9b9a7a9ab32aedfa5a3833",
+    "failed": 0,
+    "first_error": null
+   },
+   "regular": {
+    "matched_calls": 36,
+    "digest": "8019dda6b6691c579e3a24bd306cee72a864edadd096b6797f4f9c3600a9a60c",
+    "failed": 0,
+    "first_error": null
+   },
+   "empty": {
+    "matched_calls": 36,
+    "digest": "ca9686f8c9ec69496a0f18ae55344efbd4d246ff44a21a91700377eba7cccdef",
+    "failed": 0,
+    "first_error": null
+   }
+  }
+ }
+]

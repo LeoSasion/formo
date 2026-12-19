@@ -1,0 +1,13 @@
+running 10 tests
+test tests::test_incircle ... ok
+test tests::test_incircle_fixtures ... ok
+test tests::test_insphere ... ok
+test tests::test_insphere_fixtures ... ok
+test tests::test_issue48_a ... ok
+test tests::test_issue48_b ... ok
+test tests::test_orient2d ... ok
+test tests::test_orient2d_fixtures ... ok
+test tests::test_orient3d ... ok
+test tests::test_orient3d_fixtures ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s

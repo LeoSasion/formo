@@ -1,0 +1,1049 @@
+{
+  "worker_after_timeout": {
+    "executable": "isolated CPython 3.12.10",
+    "role": "scripts.workbench_sheets --raster-worker",
+    "start_s": 151.854,
+    "parent_active": false,
+    "window": false,
+    "cpu": 1.656,
+    "alive_s_after_test": 610.92
+  },
+  "first_attempt_batches": [
+    {
+      "batch": 0,
+      "code": 1,
+      "seconds": 189.426
+    },
+    {
+      "batch": 1,
+      "code": 0,
+      "seconds": 36.386
+    },
+    {
+      "batch": 2,
+      "code": 0,
+      "seconds": 80.826
+    },
+    {
+      "batch": 3,
+      "code": 0,
+      "seconds": 10.379
+    },
+    {
+      "batch": 4,
+      "code": 0,
+      "seconds": 17.955
+    },
+    {
+      "batch": 5,
+      "code": 0,
+      "seconds": 19.666
+    },
+    {
+      "batch": 6,
+      "code": 0,
+      "seconds": 20.164
+    },
+    {
+      "batch": 7,
+      "code": 0,
+      "seconds": 20.541
+    },
+    {
+      "batch": 8,
+      "code": 0,
+      "seconds": 29.953
+    },
+    {
+      "batch": 9,
+      "code": 0,
+      "seconds": 25.607
+    },
+    {
+      "batch": 10,
+      "code": 0,
+      "seconds": 42.808
+    },
+    {
+      "batch": 11,
+      "code": 0,
+      "seconds": 72.153
+    },
+    {
+      "batch": 12,
+      "code": 0,
+      "seconds": 20.495
+    },
+    {
+      "batch": 13,
+      "code": 0,
+      "seconds": 15.461
+    },
+    {
+      "batch": 14,
+      "code": 0,
+      "seconds": 58.881
+    },
+    {
+      "batch": 15,
+      "code": 0,
+      "seconds": 18.29
+    },
+    {
+      "batch": 16,
+      "code": 0,
+      "seconds": 13.43
+    },
+    {
+      "batch": 17,
+      "code": 0,
+      "seconds": 22.06
+    },
+    {
+      "batch": 18,
+      "code": 0,
+      "seconds": 25.078
+    },
+    {
+      "batch": 19,
+      "code": 0,
+      "seconds": 1.698
+    }
+  ],
+  "contexts": {
+    "314+IFC": [
+      {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility",
+        "written_during_batch": 104.105
+      }
+    ],
+    "311+IFC": [
+      {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility",
+        "written_during_batch": 154.361
+      }
+    ],
+    "312+IFC-first": [
+      {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility",
+        "written_during_batch": 153.801
+      }
+    ],
+    "312+IFC-repeat": [
+      {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility",
+        "written_during_batch": 147.467
+      }
+    ],
+    "311-standard": [
+      {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility",
+        "written_during_batch": 161.433
+      }
+    ],
+    "312-standard": [
+      {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility",
+        "written_during_batch": 163.685
+      }
+    ],
+    "314-standard": [
+      {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility",
+        "written_during_batch": 104.449
+      }
+    ],
+    "00-E145k": [
+      {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility",
+        "written_during_batch": 7.563
+      }
+    ],
+    "01-A": [
+      {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility",
+        "written_during_batch": 7.794
+      }
+    ],
+    "02-A": [
+      {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility",
+        "written_during_batch": 6.968
+      }
+    ],
+    "03-E145k": [
+      {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility",
+        "written_during_batch": 6.113
+      }
+    ],
+    "04-E145k": [
+      {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility",
+        "written_during_batch": 6.907
+      }
+    ],
+    "05-A": [
+      {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility",
+        "written_during_batch": 6.824
+      }
+    ]
+  },
+  "isolated": [
+    {
+      "id": 0,
+      "stage": "E145k",
+      "python": "3.12.10",
+      "source": "0dcb80c6754ee592",
+      "seconds": 20.124,
+      "rc": 0,
+      "summary": "1 passed in 19.72s"
+    },
+    {
+      "id": 1,
+      "stage": "A",
+      "python": "3.12.10",
+      "source": "3226cde6517cb649",
+      "seconds": 20.09,
+      "rc": 0,
+      "summary": "1 passed in 19.70s"
+    },
+    {
+      "id": 2,
+      "stage": "A",
+      "python": "3.12.10",
+      "source": "3226cde6517cb649",
+      "seconds": 19.513,
+      "rc": 0,
+      "summary": "1 passed in 19.13s"
+    },
+    {
+      "id": 3,
+      "stage": "E145k",
+      "python": "3.12.10",
+      "source": "0dcb80c6754ee592",
+      "seconds": 12.586,
+      "rc": 1,
+      "summary": "1 failed in 12.07s"
+    },
+    {
+      "id": 4,
+      "stage": "E145k",
+      "python": "3.12.10",
+      "source": "0dcb80c6754ee592",
+      "seconds": 18.819,
+      "rc": 0,
+      "summary": "1 passed in 18.46s"
+    },
+    {
+      "id": 5,
+      "stage": "A",
+      "python": "3.12.10",
+      "source": "3226cde6517cb649",
+      "seconds": 19.572,
+      "rc": 0,
+      "summary": "1 passed in 19.19s"
+    }
+  ],
+  "first_attempt_failure": [
+    "........................................................................ [ 16%]",
+    "........................................................................ [ 32%]",
+    ".................................................s...................... [ 48%]",
+    "........................................................................ [ 64%]",
+    "........................................................................ [ 80%]",
+    "...............F........................................................ [ 96%]",
+    "..............                                                           [100%]",
+    "================================== FAILURES ===================================",
+    "________ test_legacy_raster_sheet_opens_and_can_be_converted_undoably _________",
+    "tests\\test_workbench_sheets.py:332: in test_legacy_raster_sheet_opens_and_can_be_converted_undoably",
+    "    raster = request(route + f\"/sheet-preview?sheet={sheet['id']}&raster=1\")",
+    "             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+    "tests\\test_formo_workbench.py:918: in request",
+    "    with urlopen(query, timeout=15) as response:",
+    "         ^^^^^^^^^^^^^^^^^^^^^^^^^^",
+    "urllib\\request.py:215: in urlopen",
+    "    ???",
+    "urllib\\request.py:515: in open",
+    "    ???",
+    "urllib\\request.py:532: in _open",
+    "    ???",
+    "urllib\\request.py:492: in _call_chain",
+    "    ???",
+    "urllib\\request.py:1373: in http_open",
+    "    ???",
+    "urllib\\request.py:1348: in do_open",
+    "    ???",
+    "http\\client.py:1430: in getresponse",
+    "    ???",
+    "http\\client.py:331: in begin",
+    "    ???",
+    "http\\client.py:292: in _read_status",
+    "    ???",
+    "socket.py:720: in readinto",
+    "    ???",
+    "E   TimeoutError: timed out",
+    "---------------------------- Captured stdout setup ----------------------------",
+    "http://127.0.0.1:50755",
+    "",
+    "=========================== short test summary info ===========================",
+    "FAILED tests/test_workbench_sheets.py::test_legacy_raster_sheet_opens_and_can_be_converted_undoably",
+    "SKIPPED [1] tests\\test_workbench_delivery.py:130: External veraPDF CLI required for independent ZIP validation",
+    "1 failed, 444 passed, 1 skipped in 188.94s (0:03:08)"
+  ],
+  "isolated_capability_failure": [
+    "F                                                                        [100%]",
+    "================================== FAILURES ===================================",
+    "________ test_legacy_raster_sheet_opens_and_can_be_converted_undoably _________",
+    "tests\\test_workbench_sheets.py:330: in test_legacy_raster_sheet_opens_and_can_be_converted_undoably",
+    "    assert available == (sys.platform == \"win32\")",
+    "E   AssertionError: assert False == ('win32' == 'win32'",
+    "E     ",
+    "E       win32)",
+    "---------------------------- Captured stdout setup ----------------------------",
+    "http://127.0.0.1:51646",
+    "",
+    "=========================== short test summary info ===========================",
+    "FAILED tests/test_workbench_sheets.py::test_legacy_raster_sheet_opens_and_can_be_converted_undoably",
+    "1 failed in 12.07s"
+  ],
+  "probes": [
+    {
+      "index": 0,
+      "stage": "A",
+      "python": "3.12.10",
+      "source": "3226cde6517cb649",
+      "available": true,
+      "seconds": 3.2899,
+      "waits": [
+        [
+          8,
+          0,
+          3.2833
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 1,
+      "stage": "E145k",
+      "python": "3.12.10",
+      "source": "0dcb80c6754ee592",
+      "available": true,
+      "seconds": 2.5602,
+      "waits": [
+        [
+          8,
+          0,
+          2.5538
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 2,
+      "stage": "E145k",
+      "python": "3.12.10",
+      "source": "0dcb80c6754ee592",
+      "available": true,
+      "seconds": 2.9332,
+      "waits": [
+        [
+          8,
+          0,
+          2.9284
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 3,
+      "stage": "A",
+      "python": "3.12.10",
+      "source": "3226cde6517cb649",
+      "available": true,
+      "seconds": 2.6026,
+      "waits": [
+        [
+          8,
+          0,
+          2.5968
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 4,
+      "stage": "A",
+      "python": "3.12.10",
+      "source": "3226cde6517cb649",
+      "available": true,
+      "seconds": 2.6522,
+      "waits": [
+        [
+          8,
+          0,
+          2.6452
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 5,
+      "stage": "E145k",
+      "python": "3.12.10",
+      "source": "0dcb80c6754ee592",
+      "available": true,
+      "seconds": 2.8797,
+      "waits": [
+        [
+          8,
+          0,
+          2.8749
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 6,
+      "stage": "E145k",
+      "python": "3.12.10",
+      "source": "0dcb80c6754ee592",
+      "available": true,
+      "seconds": 3.4111,
+      "waits": [
+        [
+          8,
+          0,
+          3.406
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 7,
+      "stage": "A",
+      "python": "3.12.10",
+      "source": "3226cde6517cb649",
+      "available": true,
+      "seconds": 2.6438,
+      "waits": [
+        [
+          8,
+          0,
+          2.6387
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 8,
+      "stage": "A",
+      "python": "3.12.10",
+      "source": "3226cde6517cb649",
+      "available": true,
+      "seconds": 2.1185,
+      "waits": [
+        [
+          8,
+          0,
+          2.1136
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 9,
+      "stage": "E145k",
+      "python": "3.12.10",
+      "source": "0dcb80c6754ee592",
+      "available": true,
+      "seconds": 2.2344,
+      "waits": [
+        [
+          8,
+          0,
+          2.2295
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 10,
+      "stage": "E145k",
+      "python": "3.12.10",
+      "source": "0dcb80c6754ee592",
+      "available": true,
+      "seconds": 2.0812,
+      "waits": [
+        [
+          8,
+          0,
+          2.0765
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 11,
+      "stage": "A",
+      "python": "3.12.10",
+      "source": "3226cde6517cb649",
+      "available": true,
+      "seconds": 1.8297,
+      "waits": [
+        [
+          8,
+          0,
+          1.8248
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 12,
+      "stage": "A",
+      "python": "3.12.10",
+      "source": "3226cde6517cb649",
+      "available": true,
+      "seconds": 1.9798,
+      "waits": [
+        [
+          8,
+          0,
+          1.9752
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 13,
+      "stage": "E145k",
+      "python": "3.12.10",
+      "source": "0dcb80c6754ee592",
+      "available": true,
+      "seconds": 1.9892,
+      "waits": [
+        [
+          8,
+          0,
+          1.984
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 14,
+      "stage": "E145k",
+      "python": "3.12.10",
+      "source": "0dcb80c6754ee592",
+      "available": true,
+      "seconds": 2.0559,
+      "waits": [
+        [
+          8,
+          0,
+          2.0512
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 15,
+      "stage": "A",
+      "python": "3.12.10",
+      "source": "3226cde6517cb649",
+      "available": true,
+      "seconds": 1.9691,
+      "waits": [
+        [
+          8,
+          0,
+          1.9635
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 16,
+      "stage": "A",
+      "python": "3.12.10",
+      "source": "3226cde6517cb649",
+      "available": true,
+      "seconds": 1.8533,
+      "waits": [
+        [
+          8,
+          0,
+          1.8486
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 17,
+      "stage": "E145k",
+      "python": "3.12.10",
+      "source": "0dcb80c6754ee592",
+      "available": true,
+      "seconds": 2.113,
+      "waits": [
+        [
+          8,
+          0,
+          2.1081
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 18,
+      "stage": "E145k",
+      "python": "3.12.10",
+      "source": "0dcb80c6754ee592",
+      "available": true,
+      "seconds": 1.9749,
+      "waits": [
+        [
+          8,
+          0,
+          1.9699
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 19,
+      "stage": "A",
+      "python": "3.12.10",
+      "source": "3226cde6517cb649",
+      "available": true,
+      "seconds": 2.1533,
+      "waits": [
+        [
+          8,
+          0,
+          2.1484
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 20,
+      "stage": "A",
+      "python": "3.12.10",
+      "source": "3226cde6517cb649",
+      "available": true,
+      "seconds": 2.1408,
+      "waits": [
+        [
+          8,
+          0,
+          2.1358
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 21,
+      "stage": "E145k",
+      "python": "3.12.10",
+      "source": "0dcb80c6754ee592",
+      "available": true,
+      "seconds": 2.1376,
+      "waits": [
+        [
+          8,
+          0,
+          2.1329
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 22,
+      "stage": "E145k",
+      "python": "3.12.10",
+      "source": "0dcb80c6754ee592",
+      "available": true,
+      "seconds": 2.0173,
+      "waits": [
+        [
+          8,
+          0,
+          2.0126
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    },
+    {
+      "index": 23,
+      "stage": "A",
+      "python": "3.12.10",
+      "source": "3226cde6517cb649",
+      "available": true,
+      "seconds": 2.1371,
+      "waits": [
+        [
+          8,
+          0,
+          2.1323
+        ],
+        [
+          null,
+          0,
+          0.0
+        ]
+      ],
+      "context": {
+        "vendor": "VMware, Inc.",
+        "renderer": "Gallium 0.4 on llvmpipe (LLVM 3.6, 256 bits)",
+        "version": "3.0 Mesa 11.2.2",
+        "software": "yes",
+        "platform": "windows",
+        "fallback": "compatibility"
+      }
+    }
+  ]
+}

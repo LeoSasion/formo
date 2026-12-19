@@ -1,0 +1,16 @@
+{"version": "api25", "shape": "slab-grid", "run": 0, "apply_us": 1332, "editable_us": 7811, "collector_intervals": [[1431, 1, 5752], [7659, 1, 0]]}
+{"version": "api25", "shape": "slab-grid", "run": 1, "apply_us": 602, "editable_us": 5950, "collector_intervals": [[1027, 1, 4734]]}
+{"version": "api25", "shape": "slab-grid", "run": 2, "apply_us": 584, "editable_us": 6513, "collector_intervals": [[939, 1, 5369]]}
+{"version": "api25", "shape": "slab-grid", "run": 3, "apply_us": 507, "editable_us": 5640, "collector_intervals": [[900, 1, 4568]]}
+{"version": "api25", "shape": "slab-flat", "run": 0, "apply_us": 933, "editable_us": 7392, "collector_intervals": [[1136, 1, 5680], [7301, 1, 0]]}
+{"version": "api25", "shape": "slab-flat", "run": 1, "apply_us": 1266, "editable_us": 8616, "collector_intervals": [[1678, 1, 6426], [8547, 1, 0]]}
+{"version": "api25", "shape": "slab-flat", "run": 2, "apply_us": 960, "editable_us": 7078, "collector_intervals": [[1347, 1, 5305], [7020, 1, 0]]}
+{"version": "api25", "shape": "slab-flat", "run": 3, "apply_us": 1017, "editable_us": 7439, "collector_intervals": [[1409, 1, 5593], [7376, 1, 0]]}
+{"version": "api25", "shape": "slab512", "run": 0, "apply_us": 1084, "editable_us": 8795, "collector_intervals": [[1207, 1, 5681], [7406, 1, 0], [7896, 1, 0], [8113, 1, 0], [8530, 1, 1]]}
+{"version": "api25", "shape": "slab512", "run": 1, "apply_us": 1065, "editable_us": 8209, "collector_intervals": [[1366, 1, 5102], [6991, 1, 0], [7358, 1, 0], [7635, 1, 0], [7960, 1, 0]]}
+{"version": "api25", "shape": "slab512", "run": 2, "apply_us": 1015, "editable_us": 7680, "collector_intervals": [[1286, 1, 4932], [6676, 1, 0], [7002, 1, 0], [7178, 1, 0], [7464, 1, 0]]}
+{"version": "api25", "shape": "slab512", "run": 3, "apply_us": 1041, "editable_us": 8564, "collector_intervals": [[1290, 1, 5661], [7468, 1, 0], [7838, 1, 0], [8023, 1, 0], [8310, 1, 0]]}
+{"version": "api25", "shape": "slab256", "run": 0, "apply_us": 565, "editable_us": 6728, "collector_intervals": [[829, 1, 5193], [6449, 1, 0]]}
+{"version": "api25", "shape": "slab256", "run": 1, "apply_us": 562, "editable_us": 7391, "collector_intervals": [[965, 1, 5759], [7120, 1, 0]]}
+{"version": "api25", "shape": "slab256", "run": 2, "apply_us": 563, "editable_us": 6619, "collector_intervals": [[917, 1, 5103], [6356, 1, 0]]}
+{"version": "api25", "shape": "slab256", "run": 3, "apply_us": 569, "editable_us": 6575, "collector_intervals": [[926, 1, 5052], [6313, 1, 0]]}

@@ -50,7 +50,8 @@ def _reference(lat, lon, alt=0, north=0):
     return SceneDatum(lat, lon, alt=alt, north=north)
 
 
-def convert(scene, spec):
+def _coordinates(scene, spec):
+    """Validate one survey input. Only previews need a new UTM anchor."""
     if not isinstance(spec, dict):
         raise ValueError("Enter site coordinates.")
     mode = spec.get("mode")
@@ -61,7 +62,7 @@ def convert(scene, spec):
     if mode == "local":
         position = QVector3D(*_values(values, [(-1e8, 1e8, "X"), (-1e8, 1e8, "Y"), (-1e8, 1e8, "Z")]))
         if datum is None:
-            return {"local": position.toTuple()}
+            return position, None, None, None
         lat, lon, altitude = (datum.lat, datum.lon, datum.alt + position.z()) if not position.x() and not position.y() else datum.local_to_geodetic(position)
         lat, lon = _latlon([lat, lon])
     elif mode == "utm":
@@ -79,10 +80,17 @@ def convert(scene, spec):
         raise ValueError("Choose local metres, WGS 84 or UTM.")
     if altitude is None:
         altitude = (datum.alt if datum is not None else 0.0) if spec.get("altitude") is None else _number(spec["altitude"], -1e5, 1e5, "Altitude")
-    here = _reference(lat, lon, altitude)
-    easting, northing, _ = here.local_to_utm(QVector3D())
     if position is None and datum is not None:
         position = datum.geodetic_to_local(lat, lon, altitude)
+    return position, lat, lon, altitude
+
+
+def convert(scene, spec):
+    position, lat, lon, altitude = _coordinates(scene, spec)
+    if lat is None:
+        return {"local": position.toTuple()}
+    here = _reference(lat, lon, altitude)
+    easting, northing, _ = here.local_to_utm(QVector3D())
     return {"lat": lat, "lon": lon, "altitude": altitude, "zone": here.zone, "northern": here.northern,
             "easting": easting, "northing": northing,
             "local": position.toTuple() if position is not None else None}
@@ -162,6 +170,17 @@ def _capture(args, datum):
     return layer
 
 
+def _enough_points(points, closed):
+    # Count after conversion to local float32, including the Z component.
+    required = 3 if closed else 2
+    seen = set()
+    for p in points:
+        seen.add(p.toTuple())
+        if len(seen) == required:
+            return True
+    return False
+
+
 def command(doc, args):
     scene = doc.scene
     op = args["op"]
@@ -178,8 +197,8 @@ def command(doc, args):
         x, y = _values(args.get("xy"), [(-1e8, 1e8, "X"), (-1e8, 1e8, "Y")])
         target = QVector3D(x, y, path.points[node].z())
         if target != path.points[node]:
-            points = [target if i == node else p for i, p in enumerate(path.points)]
-            if len({p.toTuple() for p in points}) < (3 if path.closed else 2):
+            points = (target if i == node else p for i, p in enumerate(path.points))
+            if not _enough_points(points, path.closed):
                 raise ValueError("Keep distinct path points.")
             doc._execute(MoveGeoPathNodeCommand(path, node, target))
         return
@@ -202,10 +221,9 @@ def command(doc, args):
     specs = [args.get("position")] if op == "site_point" else args.get("points")
     if not isinstance(specs, list) or not 1 <= len(specs) <= 1000:
         raise ValueError("Enter surveyed coordinates.")
-    positions = [convert(scene, spec).get("local") for spec in specs]
-    if any(position is None for position in positions):
+    points = [_coordinates(scene, spec)[0] for spec in specs]
+    if any(position is None for position in points):
         raise ValueError("Set a project location before adding geographic points.")
-    points = [QVector3D(*position) for position in positions]
     name = args.get("name", "")
     if not isinstance(name, str) or len(name) > 120:
         raise ValueError("Enter a name up to 120 characters.")
@@ -213,7 +231,7 @@ def command(doc, args):
         doc._execute(AddGeoPointsCommand([GeoPoint(points[0], name.strip())]))
     else:
         closed = args.get("closed", False)
-        if type(closed) is not bool or len(set(map(tuple, positions))) < (3 if closed else 2):
+        if type(closed) is not bool or not _enough_points(points, closed):
             raise ValueError("Choose two distinct path points, or three for a closed boundary.")
         doc._execute(AddGeoPathCommand(GeoPath(points, closed=closed, name=name.strip(), uid=uuid4().hex)))
 

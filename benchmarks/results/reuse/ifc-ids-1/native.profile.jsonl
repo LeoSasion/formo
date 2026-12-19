@@ -1,0 +1,4 @@
+{"case": "rooms-26", "calls": {"object_key": 1352, "stable_guid": 676, "object_identity": 1352}, "values": {"items": 676, "digest": "05501eaccc0d25fb6478eabbb6865223484fd47cd78509aa826e3d65f17f90d1"}}
+{"case": "placed-21", "calls": {"object_key": 882, "stable_guid": 441, "object_identity": 882}, "values": {"items": 441, "digest": "383e7577414929fe4fef547f3df8202e8f64a3b25ffbabad2e293cbc83bd0d34"}}
+{"case": "mixed-10", "calls": {"object_key": 106, "stable_guid": 100, "object_identity": 106}, "values": {"items": 100, "digest": "13aaddf415039615fcffd9a9cb7ed41a2253a2262946811c26bf4fe76fc96b06"}}
+{"case": "rooms-1", "calls": {"object_key": 2, "stable_guid": 1, "object_identity": 2}, "values": {"items": 1, "digest": "920fbb820320346436ae3ccc800cbde5a1e7ea648708e843a0b1870828318f8d"}}

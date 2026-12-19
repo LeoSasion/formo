@@ -4,6 +4,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from tempfile import TemporaryFile
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -893,16 +894,24 @@ def request_workbench(tmp_path):
     (tmp_path / "index.html").write_text("Workbench test", encoding="utf-8")
     args = [sys.executable, str(ROOT / "scripts/formo_workbench.py"), "--port", "0",
             "--web-dir", str(tmp_path), "--ready-file", str(ready)]
-    with subprocess.Popen(args, cwd=ROOT, stderr=subprocess.PIPE) as proc:
+    # The single-threaded server logs before replying. An unread pipe
+    # can fill during a long desktop session and stall the next request.
+    with TemporaryFile() as diagnostics, subprocess.Popen(args, cwd=ROOT, stderr=diagnostics) as proc:
         try:
             deadline = time.monotonic() + 15
-            while not ready.exists():
+            while True:
+                try:
+                    base = ready.read_text(encoding="ascii").strip()
+                    break
+                except (FileNotFoundError, PermissionError) as exc:
+                    # Windows can expose the name while the server still
+                    # holds the handle for its atomic rename.
+                    if time.monotonic() >= deadline:
+                        pytest.fail(f"The workbench URL was not readable: {exc}")
                 if proc.poll() is not None:
-                    pytest.fail(proc.stderr.read().decode(errors="replace"))
-                if time.monotonic() >= deadline:
-                    pytest.fail("The workbench did not start")
+                    diagnostics.seek(0)
+                    pytest.fail(diagnostics.read().decode(errors="replace"))
                 time.sleep(0.02)
-            base = ready.read_text(encoding="ascii").strip()
 
             def request(path, data=None, mime="application/json", **headers):
                 if isinstance(data, dict):
@@ -920,6 +929,19 @@ def request_workbench(tmp_path):
         finally:
             proc.terminate()
             proc.wait(5)
+
+
+def test_workbench_keeps_replying_after_many_model_requests(request_workbench):
+    request = request_workbench
+    headers = {"X-Formo-Client": "desktop"}
+    state = request("/api/session?sync=1", {"kind": "new"}, **headers)
+    path = "/api/session/" + state["session"] + "/model"
+    body = {"version": 1, "action": "query", "steps": [{"op": "list"}]}
+    # More access log output than the default Windows child pipe holds.
+    for _ in range(80):
+        reply = request(path, body, **headers)
+        assert reply["ok"] and reply["revision"] == state["revision"]
+        assert not reply["results"][0]["items"]
 
 
 def test_native_workbench_mcp_binds_document_and_completes_current_file_save(request_workbench):
@@ -991,7 +1013,7 @@ def test_native_workbench_mcp_binds_document_and_completes_current_file_save(req
                                 "FORMO_WORKBENCH_MCP_TOKEN": token})
     tools, scenes = [json.loads(line)["result"] for line in stdio.stdout.splitlines()]
     assert {entry["name"] for entry in tools["tools"]} == {
-        "document_info", "query_model", "list_scenes", "save_document"}
+        "document_info", "query_model", "list_scenes", "save_document", "formo_model"}
     assert json.loads(scenes["content"][0]["text"]) == call("list_scenes")
 
     assert not request(route, {"action": "stop"}, **desktop)["active"]

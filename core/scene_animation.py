@@ -32,6 +32,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from core import _native
+
 #: The defaults: two seconds to glide, one to stay on each scene in a run.
 DEFAULT_TRANSITION = 2.0
 DEFAULT_PAUSE = 1.0
@@ -138,20 +140,43 @@ class Pose:
                 and self.two_point == other.two_point)
 
 
+_POSE_DEFAULTS = Pose.fov_deg, Pose.perspective, Pose.two_point
+_POSE_INIT = Pose.__init__
+_POSE_NEW = Pose.__new__
+_POSE_VIEW = vars(Pose)["of_view"]
+
+
+def plan_pose_type():
+    """An extension may add fields while constructing intermediate poses."""
+    if (Pose.__init__ is not _POSE_INIT or Pose.__new__ is not _POSE_NEW
+            or vars(Pose).get("of_view") is not _POSE_VIEW):
+        return None
+    return plain_pose_type()
+
+
+def plain_pose_type():
+    """Class attributes and position descriptors can supply live values."""
+    if Pose.__getattribute__ is not object.__getattribute__:
+        return None
+    fields = vars(Pose)
+    if ("target" in fields or "distance" in fields or "yaw" in fields or "pitch" in fields
+            or fields.get("fov_deg") is not _POSE_DEFAULTS[0]
+            or fields.get("perspective") is not _POSE_DEFAULTS[1]
+            or fields.get("two_point") is not _POSE_DEFAULTS[2]):
+        return None
+    return Pose
+
+
 def ease(u: float) -> float:
     """Gentle start and stop: 0 → 0, 1 → 1, flat at both ends."""
     u = max(0.0, min(1.0, u))
-    return 0.5 - 0.5 * math.cos(math.pi * u)
+    return _native.native.camera_ease(math.pi * u)
 
 
 def turn(a: float, b: float) -> float:
     """The short way from angle ``a`` to angle ``b`` (radians, −π…π]."""
-    d = math.fmod(b - a, 2.0 * math.pi)
-    if d > math.pi:
-        d -= 2.0 * math.pi
-    elif d <= -math.pi:
-        d += 2.0 * math.pi
-    return d
+    # Subtract integer angles before crossing as a double.
+    return _native.native.camera_turn(b - a)
 
 
 def between(a: Pose, b: Pose, u: float) -> Pose:
@@ -161,17 +186,7 @@ def between(a: Pose, b: Pose, u: float) -> Pose:
         return b
     if u <= 0.0:
         return a
-    lerp = lambda x, y: x + (y - x) * u           # noqa: E731
-    target = tuple(lerp(x, y) for x, y in zip(a.target, b.target))
-    da, db = max(a.distance, 1e-9), max(b.distance, 1e-9)
-    distance = math.exp(lerp(math.log(da), math.log(db)))
-    yaw = a.yaw + turn(a.yaw, b.yaw) * u
-    # On the way: parallel only between two parallel scenes, two-point
-    # only between two two-point ones.
-    perspective = a.perspective or b.perspective
-    two_point = a.two_point and b.two_point
-    return Pose(target, distance, yaw, lerp(a.pitch, b.pitch),
-                lerp(a.fov_deg, b.fov_deg), perspective, two_point)
+    return Pose(*_native.native.camera_values(a, b, u, plain_pose_type()))
 
 
 def glide(a: Pose, b: Pose, seconds: float, t: float) -> Pose:
@@ -258,11 +273,20 @@ def video_frame_count(count: int, transition: float, pause: float,
 def video_at(poses: list, transition: float, pause: float, t: float) -> tuple:
     """The pose ``t`` seconds into the video and the index of the scene
     whose layers and style show then (the last one reached)."""
+    return next(video_poses(poses, transition, pause, (t,)))
+
+
+def video_poses(poses, transition, pause, times):
+    """Sample a fixed list of scenes. Materialize the run on its first use."""
     if not poses:
         raise ValueError("a video needs at least one scene")
     pause = max(0.0, pause)
-    if t < pause or len(poses) == 1:
-        return poses[0], 0
-    run = Run(poses[0], poses[1:], transition, pause, loop=False)
-    pose, reached = run.at(t - pause)
-    return pose, reached + 1
+    run = None
+    for t in times:
+        if t < pause or len(poses) == 1:
+            yield poses[0], 0
+            continue
+        if run is None:
+            run = Run(poses[0], poses[1:], transition, pause, loop=False)
+        pose, reached = run.at(t - pause)
+        yield pose, reached + 1

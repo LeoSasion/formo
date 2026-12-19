@@ -22,7 +22,7 @@ from IngePresupuestos' ``latlon_a_utm``; the inverse is the standard Snyder
 Transverse Mercator expansion. Both round-trip to well under a millimetre at
 city scale (see ``tests/test_datum.py``).
 
-No external dependencies — plain ``math``, so it runs anywhere PySide6 does.
+The numerical series use FORMO's required ``formo_core`` extension.
 """
 from __future__ import annotations
 
@@ -31,14 +31,11 @@ from dataclasses import dataclass
 
 from PySide6.QtGui import QVector3D
 
+from core._native import native
 
-# WGS84 ellipsoid + UTM constants.
-_A = 6378137.0                 # semi-major axis
-_F = 1 / 298.257223563         # flattening
-_E2 = _F * (2 - _F)            # first eccentricity squared
-_EP2 = _E2 / (1 - _E2)         # second eccentricity squared
-_K0 = 0.9996                   # UTM scale factor
-_FALSE_EASTING = 500000.0
+
+# WGS84 and projection constants are shared by both series in formo_core.
+_K0, _FALSE_EASTING, _MERIDIAN_SCALE, _P2, _P4, _P6, _P8 = native.utm_constants()
 _FALSE_NORTHING = 10000000.0   # applied in the southern hemisphere
 
 
@@ -47,9 +44,18 @@ def zone_for_lon(lon: float) -> int:
     return int((lon + 180) / 6) + 1
 
 
+def _meridian_radians(zone: int) -> float:
+    return math.radians((zone - 1) * 6 - 180 + 3)
+
+
+_MERIDIANS = tuple(_meridian_radians(z) for z in range(1, 61))
+
+
 def _lon0(zone: int) -> float:
     """Central-meridian longitude of ``zone`` in radians."""
-    return math.radians((zone - 1) * 6 - 180 + 3)
+    if type(zone) is int and 1 <= zone <= 60:
+        return _MERIDIANS[zone - 1]
+    return _meridian_radians(zone)
 
 
 def utm_forward(lat: float, lon: float, zone: int) -> tuple[float, float]:
@@ -62,20 +68,9 @@ def utm_forward(lat: float, lon: float, zone: int) -> tuple[float, float]:
     """
     latr = math.radians(lat)
     lonr = math.radians(lon)
-    n = _A / math.sqrt(1 - _E2 * math.sin(latr) ** 2)
-    t = math.tan(latr) ** 2
-    c = _EP2 * math.cos(latr) ** 2
-    a = math.cos(latr) * (lonr - _lon0(zone))
-    m = _A * ((1 - _E2 / 4 - 3 * _E2**2 / 64 - 5 * _E2**3 / 256) * latr
-              - (3 * _E2 / 8 + 3 * _E2**2 / 32 + 45 * _E2**3 / 1024) * math.sin(2 * latr)
-              + (15 * _E2**2 / 256 + 45 * _E2**3 / 1024) * math.sin(4 * latr)
-              - (35 * _E2**3 / 3072) * math.sin(6 * latr))
-    easting = (_K0 * n * (a + (1 - t + c) * a**3 / 6
-               + (5 - 18 * t + t**2 + 72 * c - 58 * _EP2) * a**5 / 120)
-               + _FALSE_EASTING)
-    northing = _K0 * (m + n * math.tan(latr) * (a**2 / 2
-               + (5 - t + 9 * c + 4 * c**2) * a**4 / 24
-               + (61 - 58 * t + t**2 + 600 * c - 330 * _EP2) * a**6 / 720))
+    if math.isinf(latr):
+        math.sin(latr)  # Preserve the domain error before evaluating the zone.
+    easting, northing = native.utm_project(latr, lonr, _lon0(zone))
     if lat < 0:
         northing += _FALSE_NORTHING
     return easting, northing
@@ -87,25 +82,19 @@ def utm_inverse(easting: float, northing: float, zone: int,
     x = easting - _FALSE_EASTING
     y = northing if northern else northing - _FALSE_NORTHING
     m = y / _K0
-    mu = m / (_A * (1 - _E2 / 4 - 3 * _E2**2 / 64 - 5 * _E2**3 / 256))
-    e1 = (1 - math.sqrt(1 - _E2)) / (1 + math.sqrt(1 - _E2))
+    # Survey rasters can supply numpy.float32 scalars. Their additions,
+    # powers and divisions round in the input type, even though the
+    # trigonometry and ellipsoid coefficients use Python doubles.
+    mu = m / _MERIDIAN_SCALE
     phi1 = (mu
-            + (3 * e1 / 2 - 27 * e1**3 / 32) * math.sin(2 * mu)
-            + (21 * e1**2 / 16 - 55 * e1**4 / 32) * math.sin(4 * mu)
-            + (151 * e1**3 / 96) * math.sin(6 * mu)
-            + (1097 * e1**4 / 512) * math.sin(8 * mu))
-    c1 = _EP2 * math.cos(phi1) ** 2
-    t1 = math.tan(phi1) ** 2
-    n1 = _A / math.sqrt(1 - _E2 * math.sin(phi1) ** 2)
-    r1 = _A * (1 - _E2) / (1 - _E2 * math.sin(phi1) ** 2) ** 1.5
-    d = x / (n1 * _K0)
-    lat = phi1 - (n1 * math.tan(phi1) / r1) * (
-        d**2 / 2
-        - (5 + 3 * t1 + 10 * c1 - 4 * c1**2 - 9 * _EP2) * d**4 / 24
-        + (61 + 90 * t1 + 298 * c1 + 45 * t1**2 - 252 * _EP2 - 3 * c1**2) * d**6 / 720)
-    lon = _lon0(zone) + (
-        d - (1 + 2 * t1 + c1) * d**3 / 6
-        + (5 - 2 * c1 + 28 * t1 - 3 * c1**2 + 8 * _EP2 + 24 * t1**2) * d**5 / 120) / math.cos(phi1)
+            + _P2 * math.sin(2 * mu)
+            + _P4 * math.sin(4 * mu)
+            + _P6 * math.sin(6 * mu)
+            + _P8 * math.sin(8 * mu))
+    scale, slope, b4, b6, b3, b5, cosine = native.utm_factors(phi1)
+    d = x / scale
+    lat = phi1 - slope * (d**2 / 2 - b4 * d**4 / 24 + b6 * d**6 / 720)
+    lon = _lon0(zone) + (d - b3 * d**3 / 6 + b5 * d**5 / 120) / cosine
     return math.degrees(lat), math.degrees(lon)
 
 

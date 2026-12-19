@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op": "box", "as": "slab", "name": "标准楼板", "size": [6000, 4000, 250]},
+    {"op": "make_component", "target": {"ref": "slab"}}
+  ]
+}

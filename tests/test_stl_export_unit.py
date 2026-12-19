@@ -67,6 +67,15 @@ def test_exported_in_mm_and_imported_as_mm_keeps_the_size(tmp_path):
     assert w == pytest.approx(0.015, rel=1e-5)
 
 
+def _supply_records(monkeypatch, triangles):
+    """Inject after the area filter so the binary writer also sees slivers."""
+    import numpy as np
+    from formats import meshexport
+
+    points = np.asarray([[p.toTuple() for p in tri] for tri in triangles], dtype=np.float32)
+    monkeypatch.setattr(meshexport, "export_triangle_batches", lambda faces: iter([points]))
+
+
 @pytest.mark.parametrize("use_qt_normals", [False, True])
 def test_stl_batches_keep_the_exact_qt_records(tmp_path, monkeypatch, use_qt_normals):
     from core import _native
@@ -76,7 +85,7 @@ def test_stl_batches_keep_the_exact_qt_records(tmp_path, monkeypatch, use_qt_nor
         (V(-1, -3, 0), V(2, 0, -1), V(3, -1, 5)),
         (V(0, 0, 0), V(1e-7, 0, 0), V(0, 1e-7, 0)),
     ]
-    monkeypatch.setattr(stl_format, "iter_triangles", lambda scene: iter(triangles))
+    _supply_records(monkeypatch, triangles)
     monkeypatch.setattr(stl_format, "_BATCH_SIZE", 2)
     if use_qt_normals:
         monkeypatch.setattr(_native, "qt_hypot", lambda: None)
@@ -94,7 +103,7 @@ def test_stl_batches_keep_the_exact_qt_records(tmp_path, monkeypatch, use_qt_nor
 
 def test_stl_batch_rejects_scaling_past_float32(tmp_path, monkeypatch):
     triangles = [(V(3.4e38, 0, 0), V(0, 1, 0), V(0, 0, 1))]
-    monkeypatch.setattr(stl_format, "iter_triangles", lambda scene: iter(triangles))
+    _supply_records(monkeypatch, triangles)
 
     with pytest.raises(ValueError, match="outside the supported range"):
         stl_format.save_stl(_part(), tmp_path / "overflow.stl", "mm")
@@ -121,3 +130,66 @@ def test_the_menu_asks_and_defaults_to_millimetres(tmp_path, monkeypatch):
     finally:
         win._saved_version = win.viewport.scene.version
         win.close()
+
+
+@pytest.mark.parametrize("calibrated", [True, False])
+def test_batch_geometry_matches_individual_stl_records(tmp_path, monkeypatch, calibrated):
+    from core import _native
+    from core.group import Group
+    from PySide6.QtGui import QMatrix4x4
+
+    sc = _part()
+    group = Group(name="perforated plate")
+    group.mesh.add_face([V(0, 0, 0), V(5, 0, 0), V(5, 6, 0), V(0, 6, 0)],
+                        [[V(1, 1, 0), V(1, 3, 0), V(2, 3, 0), V(2, 1, 0)]])
+    group.mesh.add_face([V(7, 0, 0), V(7, 0, 2), V(9, 1, 2), V(10, 1, 1), V(9, 1, 0)])
+    group.xform = QMatrix4x4()
+    group.xform.rotate(23, 1, 2, 3)
+    group.xform.scale(-0.5, 1.25, 3.5)
+    sc.groups.append(group)
+    if not calibrated:
+        monkeypatch.setattr(_native, "qt_hypot", lambda **kw: None)
+    triangles = list(stl_format.iter_triangles(sc))
+    assert len(triangles) >= 12
+    expected = b"".join(
+        struct.pack("<12fH", *stl_format._normal(*tri).toTuple(),
+                    *(c * 1000 for p in tri for c in p.toTuple()), 0)
+        for tri in triangles)
+    monkeypatch.setattr(stl_format, "_BATCH_SIZE", 3)
+    path = tmp_path / "plate.stl"
+    stl_format.save_stl(sc, path, "mm")
+    assert path.read_bytes()[80:] == struct.pack("<I", len(triangles)) + expected
+
+
+def test_triangulation_error_preserves_existing_file(tmp_path):
+    from types import SimpleNamespace
+
+    class Unreadable:
+        def triangulate(self):
+            raise ValueError("broken fixture")
+
+    path = tmp_path / "original.stl"
+    path.write_bytes(b"keep me")
+    with pytest.raises(ValueError, match="broken fixture"):
+        stl_format.save_stl(SimpleNamespace(faces=[*_part().mesh.faces, Unreadable()]), path)
+    assert path.read_bytes() == b"keep me"
+
+
+def test_render_order_and_dynamic_visibility_during_iteration():
+    from core.group import Group
+
+    scene = _part()
+    mesh = scene.mesh
+    first = mesh.faces[0]
+    second = mesh.add_face([V(1, 0, 0), V(2, 0, 0), V(1, 1, 0)])
+    group = Group(name="nested")
+    child = Group(name="child")
+    a = group.mesh.add_face([V(2, 0, 0), V(3, 0, 0), V(2, 1, 0)])
+    b = child.mesh.add_face([V(4, 0, 0), V(5, 0, 0), V(4, 1, 0)])
+    group.children = [child]
+    scene.groups.append(group)
+    assert list(stl_format._faces(scene)) == [first, second, a, b]
+    faces = scene.render_faces()
+    assert next(faces) is first
+    second.attrs["hidden"] = True
+    assert list(faces) == [a, b]

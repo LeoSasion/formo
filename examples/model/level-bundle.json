@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "action": "apply",
+  "steps": [
+    {
+      "op": "put_resources",
+      "plugin": "formo.levels",
+      "items": [
+        {
+          "ref": {
+            "type_key": "formo.levels:level",
+            "resource_id": "标准层",
+            "version": "1"
+          },
+          "data_base64": "eyJoZWlnaHRfbW0iOjMyMDB9",
+          "dependencies": [
+            {
+              "type_key": "formo.levels:profile",
+              "resource_id": "窗框",
+              "version": "2"
+            },
+            {
+              "type_key": "formo.levels:material",
+              "resource_id": "青砖",
+              "version": "1"
+            }
+          ]
+        },
+        {
+          "ref": {
+            "type_key": "formo.levels:profile",
+            "resource_id": "窗框",
+            "version": "2"
+          },
+          "data_base64": "eyJ3aWR0aF9tbSI6MTIwMCwiaGVpZ2h0X21tIjoxNjAwfQ==",
+          "dependencies": [
+            {
+              "type_key": "formo.levels:material",
+              "resource_id": "青砖",
+              "version": "1"
+            }
+          ]
+        },
+        {
+          "ref": {
+            "type_key": "formo.levels:material",
+            "resource_id": "青砖",
+            "version": "1"
+          },
+          "data_base64": "eyJyZ2IiOlsxMjAsMTM1LDE0Nl19",
+          "dependencies": []
+        }
+      ]
+    },
+    {
+      "op": "export_resource_bundle",
+      "plugin": "formo.levels",
+      "root": {
+        "type_key": "formo.levels:level",
+        "resource_id": "标准层"
+      }
+    }
+  ]
+}

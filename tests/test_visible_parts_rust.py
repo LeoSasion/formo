@@ -15,12 +15,10 @@ import pytest
 from core import _native, progress as P
 from core import vista_caras as VC
 from core.vista_caras import FaceFill
+from tests import vista_reference as reference
 from tests.test_view_faces_cost import _scene, _square
 
-native = _native.available()
-pytestmark = pytest.mark.skipif(
-    native is None or not hasattr(native, "visible_parts"),
-    reason="Rust engine without visible_parts")
+native = _native.require()
 
 #: Areas agree to this (m²): both passes round to a grid of 1e-11 of the
 #: drawing's unit, so a face's area moves by that times its perimeter — a
@@ -48,7 +46,7 @@ def _canon(out):
 def _both(faces):
     rust = VC._visible_parts_native([FaceFill(**vars(f)) for f in faces],
                                     native)
-    py = VC._visible_parts_py([FaceFill(**vars(f)) for f in faces])
+    py = reference._visible_parts_py([FaceFill(**vars(f)) for f in faces])
     return rust, py
 
 
@@ -131,20 +129,20 @@ def test_the_pass_reports_how_far_it_has_come_and_stops_when_told(monkeypatch):
                                      native)
 
 
-def test_view_faces_goes_through_the_engine_when_it_is_on(monkeypatch):
+def test_visible_parts_requires_the_engine(monkeypatch):
     called = []
     real = VC._visible_parts_native
 
-    def spy(faces, mod):
+    def spy(faces, mod, projection=None):
         called.append(len(faces))
-        return real(faces, mod)
+        return real(faces, mod, projection)
 
     monkeypatch.setattr(VC, "_visible_parts_native", spy)
-    monkeypatch.setattr(_native, "native", native)
     VC._visible_parts(_faces(np.random.default_rng(1), 20))
     assert called == [22]                  # 20 tiles, the floor, the roof
-    monkeypatch.setattr(_native, "native", None)
-    VC._visible_parts(_faces(np.random.default_rng(1), 20))
+    monkeypatch.setattr(_native, "_module", None)
+    with pytest.raises(ImportError, match="formo_core"):
+        VC._visible_parts(_faces(np.random.default_rng(1), 20))
     assert called == [22]
 
 
@@ -167,7 +165,7 @@ def test_a_hair_is_nothing_to_the_engine():
                           extra={"near": (0.0, 0.0, 5.0)}))
     rust = VC._visible_parts_native([FaceFill(**vars(f)) for f in faces],
                                     native)
-    py = VC._visible_parts_py([FaceFill(**vars(f)) for f in faces])
+    py = reference._visible_parts_py([FaceFill(**vars(f)) for f in faces])
     # Python kept the hair (last, nearest); the engine did not …
     assert any(f.depth == -5.0 for f in py)
     assert not any(f.depth == -5.0 for f in rust)

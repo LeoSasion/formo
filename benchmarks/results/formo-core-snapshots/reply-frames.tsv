@@ -1,0 +1,26 @@
+输入	对照	回复数	字节完全相同	A 字节	交付版字节	差异帧从0及字段
+smallv3-10000	first	2	2	32745874	32745874	—
+sharedv3-10000	first	2	2	17034257	17034257	—
+largev3-10000	first	2	2	19930510	19930510	—
+binaryv3-10000	first	2	2	19930512	19930512	—
+binaryedit-10000	first	4	4	40842460	40842460	—
+multilevelv3-5000	first	2	2	14109947	14109947	—
+wallsv3-64	first	2	2	9208226	9208226	—
+grid-32	first	14	12	14493535	14493535	6 mesh | 8 mesh
+grid-64	first	14	12	57301535	57301879	6 mesh | 8 mesh
+history-64	first	6	6	23335183	23335183	—
+targetcold-64	first	5	3	10630019	10630019	3 selected,selection | 4 selected,selection
+targets-64	first	4	2	6385390	6385390	2 selected,selection | 3 selected,selection
+small-10000	first	1	1	16372876	16372876	—
+shared-10000	first	1	1	7895568	7895568	—
+largeedit-10000	first	4	4	40842456	40842456	—
+line-32	first	4	4	3758016	3758016	—
+line-64	first	4	4	14846336	14846336	—
+grid-64	replica	14	12	57301879	57301535	6 mesh | 8 mesh
+grid-32	replica	14	12	14493879	14493535	6 mesh | 8 mesh
+targetcold-64	replica	5	3	10630019	10630019	3 selected,selection | 4 selected,selection
+targets-64	replica	4	2	6385390	6385390	2 selected,selection | 3 selected,selection
+grid-64	fixed	14	14	57301535	57301535	—
+grid-32	fixed	14	14	14493535	14493535	—
+targetcold-64	fixed	5	5	10630019	10630019	—
+targets-64	fixed	4	4	6385390	6385390	—

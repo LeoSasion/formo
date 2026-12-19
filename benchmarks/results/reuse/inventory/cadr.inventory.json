@@ -1,0 +1,143 @@
+{
+  "project": "ml-rust/cadr",
+  "commit": "1f5587dcdc16818e7a1b23b121c8b5034360e71a",
+  "date": "2026-12-10T03:00:03Z",
+  "lock_sha256": "ee9b4c1ac44485b9d6328bbd4d569cd145755600a595ea91ae9676f0c79746f9",
+  "notice_sha256": {
+    "LICENSE": "f839e8be5fcce887d75ffce0eaeb8de5b69dd520ccb70a44fb30a5fd90feb444"
+  },
+  "packages": [
+    {
+      "name": "cadr",
+      "dir": ".",
+      "version": "0.6.5",
+      "license": "Apache-2.0",
+      "external_direct": [],
+      "internal_direct": [
+        "cadr-brep",
+        "cadr-constraints",
+        "cadr-hlr",
+        "cadr-mesh",
+        "cadr-nurbs",
+        "cadr-predicates",
+        "cadr-subd"
+      ],
+      "rs": 2,
+      "lines": 142,
+      "test_attributes": 0
+    },
+    {
+      "name": "cadr-brep",
+      "dir": "crates/cadr-brep",
+      "version": "0.6.5",
+      "license": "Apache-2.0",
+      "external_direct": [
+        "rayon ^1.12",
+        "thiserror ^2.0"
+      ],
+      "internal_direct": [
+        "cadr-nurbs",
+        "cadr-predicates"
+      ],
+      "rs": 45,
+      "lines": 63296,
+      "test_attributes": 200
+    },
+    {
+      "name": "cadr-constraints",
+      "dir": "crates/cadr-constraints",
+      "version": "0.6.5",
+      "license": "Apache-2.0",
+      "external_direct": [
+        "numr ^1.1",
+        "thiserror ^2.0"
+      ],
+      "internal_direct": [],
+      "rs": 6,
+      "lines": 4457,
+      "test_attributes": 18
+    },
+    {
+      "name": "cadr-hlr",
+      "dir": "crates/cadr-hlr",
+      "version": "0.6.5",
+      "license": "Apache-2.0",
+      "external_direct": [
+        "thiserror ^2.0"
+      ],
+      "internal_direct": [
+        "cadr-brep",
+        "cadr-nurbs",
+        "cadr-predicates"
+      ],
+      "rs": 6,
+      "lines": 7803,
+      "test_attributes": 24
+    },
+    {
+      "name": "cadr-mesh",
+      "dir": "crates/cadr-mesh",
+      "version": "0.6.5",
+      "license": "Apache-2.0",
+      "external_direct": [
+        "thiserror ^2.0"
+      ],
+      "internal_direct": [
+        "cadr-brep",
+        "cadr-nurbs",
+        "cadr-predicates"
+      ],
+      "rs": 8,
+      "lines": 8649,
+      "test_attributes": 17
+    },
+    {
+      "name": "cadr-nurbs",
+      "dir": "crates/cadr-nurbs",
+      "version": "0.6.5",
+      "license": "Apache-2.0",
+      "external_direct": [
+        "numr ^1.1",
+        "thiserror ^2.0"
+      ],
+      "internal_direct": [],
+      "rs": 8,
+      "lines": 6251,
+      "test_attributes": 28
+    },
+    {
+      "name": "cadr-predicates",
+      "dir": "crates/cadr-predicates",
+      "version": "0.6.5",
+      "license": "Apache-2.0",
+      "external_direct": [
+        "thiserror ^2.0"
+      ],
+      "internal_direct": [],
+      "rs": 5,
+      "lines": 4282,
+      "test_attributes": 17
+    },
+    {
+      "name": "cadr-subd",
+      "dir": "crates/cadr-subd",
+      "version": "0.6.5",
+      "license": "Apache-2.0",
+      "external_direct": [
+        "thiserror ^2.0"
+      ],
+      "internal_direct": [
+        "cadr-brep",
+        "cadr-nurbs"
+      ],
+      "rs": 4,
+      "lines": 1006,
+      "test_attributes": 4
+    }
+  ],
+  "outside_workspace": {
+    "rs": 0,
+    "lines": 0,
+    "test_attributes": 0
+  }
+}

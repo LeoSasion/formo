@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "unit": "mm",
+  "action": "apply",
+  "steps": [
+    {
+      "op": "linework", "as": "pipes", "name": "管线中心线", "origin": [500, 2000, 0],
+      "points": [[0, 0, 0], [2000, 0, 0], [2000, 0, 3500], [2000, 1500, 0],
+                 [500, -500, 0], [500, 500, 0]],
+      "edges": [[2, 1], [0, 1], [1, 3], [4, 5]]
+    },
+    {"op": "measure", "target": {"ref": "pipes"}},
+    {"op": "inspect", "target": {"ref": "pipes"}}
+  ]
+}

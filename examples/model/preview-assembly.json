@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "action": "query",
+  "unit": "mm",
+  "steps": [
+    {"op": "summarize_assembly", "target": {"id": "0100000000000001"}},
+    {"op": "render_assembly", "target": {"id": "0100000000000001"}, "view": "iso", "size": 512}
+  ]
+}

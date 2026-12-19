@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op": "set_material_color", "name": "砖红", "rgb": [141, 58, 42]},
+    {"op": "materials"}
+  ]
+}

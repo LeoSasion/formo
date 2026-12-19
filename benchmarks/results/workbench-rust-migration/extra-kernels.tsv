@@ -1,0 +1,60 @@
+入口	变动	静态	宿主调用	正常返回	抛错	模块顶层	函数体	观察到的宿主调用点	测试或收集阶段
+fusion_key	新增	有宿主引用	36	36	0	0	36	formats/fuse.py:31 _key	tests/test_fuse.py::test_fusion_key_precision_and_unrounded_areas
+projected_on_segment	新增	有宿主引用	0	0	0	0	0		
+shell_volume	新增	有宿主引用	2	2	0	0	2	core/bim.py:224 _measure_shell	tests/test_bim_shell_measurements.py::test_first_triangle_is_reference_not_first_face
+solid_triangles	新增	有宿主引用	0	0	0	0	0		
+sweep_preview_walls	新增	有宿主引用	4	4	0	0	4	core/sweep.py:315 _sweep_walls	tests/test_sweep_wall_indices.py::test_projection_returns_ordered_loops_with_one_cap_per_hole
+terrain_weight	新增	有宿主引用	6	4	2	0	6	core/terrain_mesh.py:208 falloff	tests/test_terrain_mesh.py::test_falloff_is_full_at_the_centre_and_level_at_the_rim | tests/test_terrain_surface.py::test_brush_api_checks_integer_radius_before_converting_to_double | tests/test_terrain_surface.py::test_native_brush_includes_threshold_and_preserves_local_order
+texture_basis	新增	有宿主引用	11	11	0	0	11	core/texture.py:258 projection_basis	tests/test_texture_projection_native.py::test_normal_uses_three_indexed_values_and_the_tiny_vector_cutoff | tests/test_textures.py::test_projection_basis_snaps_to_the_world_axes_like_the_skp_format
+utm_constants	新增	有宿主引用	18	18	0	18	0	georef/datum.py:38 <module>	<collection> | tests/test_cap_rebuild.py::test_plane_crease_mask_matches_inclusive_segment_limits | tests/test_coplanar_merge.py::test_two_coplanar_squares_merge_into_one_face | tests/test_edge_grid_native.py::test_the_bins_are_numpys | tests/test_erase_batches.py::test_native_erase_query_keeps_its_order_without_holding_mesh_rows | tests/test_erase_leaves_no_orphan_vertices.py::test_erasing_a_loose_line_leaves_nothing_behind | tests/test_erase_one_coplanar_edge.py::test_erasing_one_side_of_an_inner_rectangle_keeps_the_other_three | tests/test_fuse.py::test_grid_fuses_to_one_face | tests/test_hlr_perspective.py::test_a_cube_shows_its_three_faces_nine_edges | tests/test_intersect_native.py::test_same_pairs_as_numpy | tests/test_intersection_snap_pairs.py::test_the_nearest_visible_crossing_is_the_one_every_pair_gave | tests/test_offset_edges.py::test_offset_chain_slides_an_open_L_either_way
+GlReplay	原有	仅旧视图	0	0	0	0	0		
+InstanceProto	原有	仅旧视图	0	0	0	0	0		
+InstanceSet	原有	仅旧视图	0	0	0	0	0		
+MovePreview	原有	仅旧视图	0	0	0	0	0		
+OcclusionSpanIndex	原有	仅旧视图	0	0	0	0	0		
+RayFaceHits	原有	仅旧视图	0	0	0	0	0		
+boxes_near_px	原有	仅旧视图	0	0	0	0	0		
+clip_projected_crossings	原有	有宿主引用	4	4	0	0	4	core/intersect.py:121 _crossings	tests/test_intersect_native.py::test_intersect_faces_same_segments
+clip_section_triangle_planes	原有	有宿主引用	73	73	0	0	73	core/hlr.py:482 _clip_to_planes	tests/test_hlr_native.py::test_native_draws_what_python_draws | tests/test_hlr_section_cap.py::test_a_hollow_wall_keeps_its_hole_see_through | tests/test_hlr_section_cap.py::test_an_edge_on_cut_draws_its_open_silhouette | tests/test_hlr_section_cap.py::test_the_cover_does_not_depend_on_the_fill_mode | tests/test_hlr_section_cap.py::test_the_poche_hides_the_board_behind_the_cut | tests/test_sections.py::test_hlr_view_honours_the_active_section
+coplanar_face_rows	原有	有宿主引用	29	29	0	0	29	core/cap_rebuild.py:908 _coplanar_faces	tests/test_cap_rebuild.py::test_apply_rebuild_noop_on_stable_plane | tests/test_cap_rebuild.py::test_apply_rebuild_reports_replaced_face_objects | tests/test_cap_rebuild.py::test_cap_with_hole_keeps_the_hole | tests/test_cap_rebuild.py::test_concave_L_cap_rejects_notch_phantom | tests/test_cap_rebuild.py::test_coplanar_table_is_reused_across_planes_until_scope_changes | tests/test_cap_rebuild.py::test_plain_prism_cap_is_one_face | tests/test_cap_rebuild.py::test_pushed_prism_cap_rebuild_matches_committed_face
+covering_triangles	原有	有宿主引用	0	0	0	0	0		
+draw_buffers	原有	仅旧视图	0	0	0	0	0		
+drawing_edge_rows	原有	有宿主引用	45	45	0	0	45	core/hlr.py:218 collect_geometry.<locals>.eat_plan	tests/test_deferred_mesh.py::test_repeated_folded_drawing_updates_layers_and_visibility | tests/test_deferred_mesh.py::test_vector_drawing_keeps_prototypes_deferred_through_first_edit
+earcut	原有	无直接引用	0	0	0	0	0		
+edge_grid_bins	原有	有宿主引用	31	31	0	0	31	core/edge_grid.py:111 EdgeGrid._bin_native	tests/test_edge_grid_native.py::test_the_bins_are_numpys | tests/test_edge_grid_native.py::test_the_hover_grid_answers_as_before
+edge_grid_near	原有	有宿主引用	820	820	0	0	820	core/edge_grid.py:166 EdgeGrid._near_native	tests/test_edge_grid_native.py::test_the_bins_are_numpys | tests/test_edge_grid_native.py::test_the_hover_grid_answers_as_before
+erase_face_rows	原有	无直接引用	0	0	0	0	0		
+face_crossings	原有	有宿主引用	18	18	0	0	18	core/intersect.py:103 _crossings	tests/test_intersect_faces.py::test_a_hole_interrupts_the_crossing | tests/test_intersect_faces.py::test_coplanar_faces_do_not_cross | tests/test_intersect_faces.py::test_nearly_parallel_faces_do_not_divide_by_zero | tests/test_intersect_faces.py::test_two_crossing_squares_meet_on_one_segment | tests/test_intersect_faces.py::test_with_model_and_everything_selected_still_cuts | tests/test_intersect_faces.py::test_with_model_splits_the_loose_faces_a_group_runs_through | tests/test_intersect_faces.py::test_with_model_two_groups_leave_the_edges_outside_them | tests/test_intersect_faces.py::test_with_selection_ignores_what_is_not_selected | tests/test_intersect_native.py::test_intersect_faces_same_segments
+face_geometry	原有	仅旧视图	0	0	0	0	0		
+hidden_line_runs	原有	有宿主引用	96	96	0	0	96	core/hlr.py:892 _drop_hidden_under_visible	tests/test_hlr_native.py::test_native_draws_what_python_draws
+marquee_box_sides	原有	无直接引用	0	0	0	0	0		
+nearest_within	原有	仅旧视图	0	0	0	0	0		
+nested_hole_faces	原有	有宿主引用	6	6	0	0	6	core/lazy_mesh.py:149 maximal_rings	tests/test_deferred_mesh.py::test_saving_a_lazy_document_is_byte_identical
+occlusion_span	原有	无直接引用	0	0	0	0	0		
+occlusion_span_rows	原有	仅旧视图	0	0	0	0	0		
+occlusion_unit_rays	原有	仅旧视图	0	0	0	0	0		
+orientation_probe	原有	有宿主引用	0	0	0	0	0		
+placed_pick_geometry	原有	仅旧视图	0	0	0	0	0		
+points_near_px	原有	仅旧视图	0	0	0	0	0		
+preview_faces_bake	原有	仅旧视图	0	0	0	0	0		
+preview_sweep_bake	原有	仅旧视图	0	0	0	0	0		
+preview_sweep_lines	原有	仅旧视图	0	0	0	0	0		
+project_px	原有	仅旧视图	0	0	0	0	0		
+pushpull_region_crosses_fold	原有	有宿主引用	0	0	0	0	0		
+px_near_sorted	原有	有宿主引用	372	372	0	0	372	tools/pushpull.py:2367 PushPullTool._infer_reference_distance	tests/test_pushpull_edge_midpoint_863.py::test_a_corner_still_wins_and_a_quarter_point_is_no_midpoint | tests/test_pushpull_edge_midpoint_863.py::test_a_few_pixels_off_the_midpoint_still_reads_it | tests/test_pushpull_edge_midpoint_863.py::test_the_push_stops_level_with_an_edge_midpoint | tests/test_pushpull_measures_from_the_click.py::test_a_pull_clicked_near_a_slab_corner_follows_the_cursor | tests/test_pushpull_measures_from_the_click.py::test_a_ring_pulled_one_metre_rises_one_metre | tests/test_pushpull_prism_rest_index.py::test_an_edit_during_the_drag_ends_the_kept_index | tests/test_pushpull_prism_rest_index.py::test_at_rest_the_pick_index_is_the_one_a_rebuild_makes | tests/test_pushpull_prism_rest_index.py::test_releasing_the_drag_gives_the_typed_push | tests/test_pushpull_prism_rest_index.py::test_the_cap_slides_back_to_its_very_starting_bits | tests/test_pushpull_prism_rest_index.py::test_the_drag_infers_what_rebuilding_the_index_infers | tests/test_pushpull_reference_continuity_839.py::test_a_far_face_still_engages_however_far_from_the_cap | tests/test_pushpull_reference_continuity_839.py::test_a_second_drag_after_cancel_follows_the_cursor | tests/test_pushpull_reference_continuity_839.py::test_a_steady_inward_push_never_jumps_back_to_its_side_faces | tests/test_pushpull_reference_continuity_839.py::test_cancel_restores_the_original_closed_box | tests/test_pushpull_reference_continuity_839.py::test_deliberate_reference_alignment_still_engages | tests/test_pushpull_reference_continuity_839.py::test_typed_distance_keeps_its_exact_value | tests/test_pushpull_reference_visibility.py::test_a_corner_behind_geometry_no_longer_pins_the_push | tests/test_pushpull_reference_visibility.py::test_a_corner_on_the_cut_side_of_a_section_plane_is_not_a_reference | tests/test_pushpull_reference_visibility.py::test_an_edge_reference_hidden_behind_geometry_is_skipped | tests/test_pushpull_reference_visibility.py::test_xray_and_wireframe_snap_through_the_lid | tests/test_pushpull_scan_native.py::test_ties_go_to_the_first_mesh_then_the_first_row
+qt_dot_rows	原有	仅旧视图	0	0	0	0	0		
+qt_px_near	原有	有宿主引用	0	0	0	0	0		
+qt_vector_probe	原有	无直接引用	0	0	0	0	0		
+qt_world_boxes	原有	仅旧视图	0	0	0	0	0		
+ray_boxes_meet	原有	仅旧视图	0	0	0	0	0		
+ray_dot3_probe	原有	仅旧视图	0	0	0	0	0		
+ray_face_min	原有	仅旧视图	0	0	0	0	0		
+ray_tris	原有	仅旧视图	0	0	0	0	0		
+segment_distances	原有	有宿主引用	321	321	0	0	321	core/edge_grid.py:212 _native_pass | core/edge_grid.py:231 segment_distances	tests/test_pushpull_prism_rest_index.py::test_an_edit_during_the_drag_ends_the_kept_index | tests/test_pushpull_prism_rest_index.py::test_at_rest_the_pick_index_is_the_one_a_rebuild_makes | tests/test_pushpull_prism_rest_index.py::test_releasing_the_drag_gives_the_typed_push | tests/test_pushpull_prism_rest_index.py::test_the_cap_slides_back_to_its_very_starting_bits | tests/test_pushpull_prism_rest_index.py::test_the_drag_infers_what_rebuilding_the_index_infers
+segment_hits	原有	有宿主引用	323	323	0	0	323	core/snap.py:1503 _pair_meetings | core/snap.py:1614 _hits_match	tests/test_intersection_snap_pairs.py::test_the_nearest_visible_crossing_is_the_one_every_pair_gave | tests/test_snap_native.py::test_pair_meetings_same_engine_or_not_on_trial_or_not
+shade_factors	原有	仅旧视图	0	0	0	0	0		
+snap_ext_maybe	原有	有宿主引用	0	0	0	0	0		
+snap_feet_near	原有	有宿主引用	0	0	0	0	0		
+snap_line_hits	原有	有宿主引用	0	0	0	0	0		
+snap_on_segment	原有	有宿主引用	0	0	0	0	0		
+textured_faces_bake	原有	仅旧视图	0	0	0	0	0		

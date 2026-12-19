@@ -169,16 +169,12 @@ class FilletPlan:
         return self.strips + self.patches
 
 
-def _section_offsets(w1, w2, radius, segments):
+def _section_offsets(w1, w2, radius, segments, alpha, tangent, sections):
     """Points of the perpendicular section relative to a point on the edge:
     the arc of ``radius`` tangent to both faces, ``segments`` spans from
     the tangent point on f1 to the one on f2. Also returns ``t`` (tangent
     distance) and the centre offset."""
-    cos_a = max(-1.0, min(1.0, QVector3D.dotProduct(w1, w2)))
-    alpha = math.acos(cos_a)                     # angle between the faces' inward dirs
-    if alpha < math.radians(MIN_ANGLE_DEG) or alpha > math.pi - math.radians(MIN_ANGLE_DEG):
-        return None
-    t = radius / math.tan(alpha / 2.0)
+    t = radius / tangent
     c_off = (w1 + w2) * (radius / math.sin(alpha))
     T1 = w1 * t
     T2 = w2 * t
@@ -188,10 +184,16 @@ def _section_offsets(w1, w2, radius, segments):
     if a is None or b is None:
         return None
     phi = math.acos(max(-1.0, min(1.0, QVector3D.dotProduct(a, _unit(rb)))))
-    pts = []
-    for k in range(segments + 1):
-        ang = phi * k / segments
-        pts.append(c_off + (a * math.cos(ang) + b * math.sin(ang)) * radius)
+    samples = sections.get(phi)
+    if samples is None:
+        samples = []
+        for k in range(segments + 1):
+            angle = phi * k / segments
+            samples.append((math.cos(angle), math.sin(angle)))
+        # A plan has one segment count. Limit reuse to common corner angles.
+        if len(sections) < 16:
+            sections[phi] = samples
+    pts = [c_off + (a * ca + b * sa) * radius for ca, sa in samples]
     return t, c_off, pts
 
 
@@ -310,6 +312,7 @@ def plan_fillet(mesh, edges, radius: float, segments: int = 8,
     circular = abs(profile - CIRCULAR) < 1e-9
     segments = max(int(segments), 1)
     rounds: dict[int, _EdgeRound] = {}
+    sections_by_angle = {}
     for e in edges:
         faces = list(e.faces)
         if len(faces) != 2:
@@ -327,8 +330,9 @@ def plan_fillet(mesh, edges, radius: float, segments: int = 8,
                 or alpha > math.pi - math.radians(MIN_ANGLE_DEG)):
             return tr("The faces meet too flat or too sharp to round.")
         t = _tangent_distance(radius, alpha, measure)
-        arc_radius = t * math.tan(alpha / 2.0)
-        sec = _section_offsets(w1, w2, arc_radius, segments)
+        tangent = math.tan(alpha / 2.0)
+        arc_radius = t * tangent
+        sec = _section_offsets(w1, w2, arc_radius, segments, alpha, tangent, sections_by_angle)
         if sec is None:
             return tr("The faces meet too flat or too sharp to round.")
         t, c_off, offsets = sec
@@ -361,6 +365,8 @@ def plan_fillet(mesh, edges, radius: float, segments: int = 8,
 
     from core.topology import _point_in_face_solid
 
+    projections = {}
+
     def set_replacement(face, v, pts, r=None):
         """Record the points replacing ``v`` in ``face``; False on a
         conflict, the string "outside" when a point falls off the face (the
@@ -373,7 +379,7 @@ def plan_fillet(mesh, edges, radius: float, segments: int = 8,
             mid = (r.edge.v0.position + r.edge.v1.position) * 0.5
             p = pts[0]
             q = p + ((mid - p) - w * r.t) * 1e-3
-            if not _point_in_face_solid(face, q):
+            if not _point_in_face_solid(face, q, projections=projections):
                 return "outside"
         key = (id(face), id(v))
         cur = replace.get(key)
@@ -1131,50 +1137,43 @@ def _corner_patch(group, sections, radius, segments, profile=None,
     if len(arcs) != 3:
         return None, None
 
-    def f(i):
-        return math.sin(i * math.pi / (2.0 * n))
+    # The same three weights recur in every interior row.
+    weights = ([math.sin(i * math.pi / (2.0 * n)) for i in range(n)]
+               if not drawn and n >= 3 else ())
     e = 2.0 / _exponent(profile) if profile is not None else 0.0
-    grid: dict[tuple[int, int], QVector3D] = {}
+    points: list[QVector3D] = []
     for i in range(n + 1):
         for j in range(n + 1 - i):
             k = n - i - j
             if k == 0:                      # A→B edge: i = n..0, j = 0..n
-                grid[(i, j)] = arcs["ab"][j]
+                point = arcs["ab"][j]
             elif i == 0:                    # B→C edge: j = n..0
-                grid[(i, j)] = arcs["bc"][k]
+                point = arcs["bc"][k]
             elif j == 0:                    # A→C edge: i = n..0
-                grid[(i, j)] = arcs["ac"][k]
+                point = arcs["ac"][k]
             elif drawn:
                 ab, bc, ac = arcs["ab"], arcs["bc"], arcs["ac"]
                 rows = (_lerp(ac[n - i], ab[n - i], j / (n - i)),
                         _lerp(bc[n - j], ab[j], i / (n - j)),
                         _lerp(bc[k], ac[k], i / (n - k)))
-                grid[(i, j)] = (rows[0] + rows[1] + rows[2]) / 3.0
+                point = (rows[0] + rows[1] + rows[2]) / 3.0
             elif profile is not None:
-                wa, wb, wc = f(i), f(j), f(k)
+                wa, wb, wc = weights[i], weights[j], weights[k]
                 ln = math.sqrt(wa * wa + wb * wb + wc * wc)
-                grid[(i, j)] = (centre + (c12 - centre) * (wa / ln) ** e
-                                + (c23 - centre) * (wb / ln) ** e
-                                + (c31 - centre) * (wc / ln) ** e)
+                point = (centre + (c12 - centre) * (wa / ln) ** e
+                         + (c23 - centre) * (wb / ln) ** e
+                         + (c31 - centre) * (wc / ln) ** e)
             else:
-                dirn = _unit(ea * f(i) + eb * f(j) + ec * f(k))
-                grid[(i, j)] = centre + dirn * radius
-    tris = []
-    sign = group[0].sign
-    for i in range(n):
-        for j in range(n - i):
-            tris.append(_oriented([grid[(i, j)], grid[(i + 1, j)], grid[(i, j + 1)]],
-                                  centre, sign))
-            if i + j + 1 < n:
-                tris.append(_oriented([grid[(i + 1, j)], grid[(i + 1, j + 1)],
-                                       grid[(i, j + 1)]], centre, sign))
-    soft = []
-    for (i, j), p in grid.items():
-        for di, dj in ((1, 0), (0, 1), (-1, 1)):
-            q = grid.get((i + di, j + dj))
-            if q is not None:
-                soft.append((p, q))
-    return tris, soft
+                dirn = _unit(ea * weights[i] + eb * weights[j] + ec * weights[k])
+                point = centre + dirn * radius
+            points.append(point)
+
+    from core._native import native, qt_hypot
+    triangles, seams = native.bevel_patch(
+        n, [p.toTuple() for p in points], centre.toTuple(), group[0].sign,
+        qt_hypot(calibrate=n >= 128), qt_vector=QVector3D)
+    return ([[points[a], points[b], points[c]] for a, b, c in triangles],
+            [(points[a], points[b]) for a, b in seams])
 
 
 def apply_fillet(mesh, plan: FilletPlan) -> None:
@@ -1186,15 +1185,17 @@ def apply_fillet(mesh, plan: FilletPlan) -> None:
     for e in plan.removed_edges:
         if not e.faces:
             mesh.remove_edge(e)
-    for loop, holes, attrs, interior in plan.rebuilt:
-        face = mesh.add_face(loop, holes)
-        face.attrs = dict(attrs)
-        face.interior = interior
-    attrs = plan.face_attrs.get("strip", {})
-    for loop in plan.new_faces:
-        face = mesh.add_face(loop)
-        if attrs:
-            face.attrs = dict(attrs)
+    def regions():
+        for loop, holes, attrs, _ in plan.rebuilt:
+            yield loop, holes or (), attrs, ()
+        strip = plan.face_attrs.get("strip", {})
+        for loop in plan.new_faces:
+            yield loop, (), strip, ()
+
+    start = len(mesh.faces)
+    mesh.add_regions(regions, strict=True)
+    for i, (_, _, _, interior) in enumerate(plan.rebuilt):
+        mesh.faces[start + i].interior = interior
     for p, q, flags in plan.flags:
         a, b = mesh.vertex_at(p), mesh.vertex_at(q)
         e = mesh.find_edge(a, b) if (a is not None and b is not None) else None
@@ -1205,5 +1206,4 @@ def apply_fillet(mesh, plan: FilletPlan) -> None:
         e = mesh.find_edge(a, b) if (a is not None and b is not None) else None
         if e is not None:
             e.soft = True
-    for pts in plan.curves:
-        mesh.tag_curve(pts, closed=False)
+    mesh.tag_curves(plan.curves, closed=False)

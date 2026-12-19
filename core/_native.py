@@ -65,18 +65,18 @@ _hypot = _UNSET
 def qt_hypot(*, calibrate=True):
     """The formula that reproduces this Qt's ``QVector3D::length()`` bit for
     bit — tried on a fixed sample against Qt itself, once — or ``None``:
-    the kernels that go through QVector3D arithmetic then stay in Python."""
+    Qt then supplies platform-specific quantities to the native kernels."""
     global _hypot
     if _hypot is _UNSET:
         if not calibrate:
             return None
         _hypot = None
         mod = available()
-        if mod is not None and hasattr(mod, "qt_vector_probe"):
+        if mod is not None:
             try:
                 _hypot = _probe_hypot(mod)
-            except Exception as exc:  # noqa: BLE001 — then Python
-                log.warning("QVector3D probe failed, using Python: %s", exc)
+            except Exception as exc:  # noqa: BLE001 — no matching native formula
+                log.warning("QVector3D probe failed, using Qt arithmetic: %s", exc)
     return _hypot
 
 
@@ -90,18 +90,17 @@ def _probe_hypot(mod):
                                                 size=(3000, 1)),
         np.round(rng.normal(size=(1000, 3)) * 4) / 2,
     ]).astype(np.float32)
-    qt_len = []
-    qt_nrm = []
-    for row in rows.tolist():
-        vector = QVector3D(*row)
-        qt_len.append(vector.length())
-        qt_nrm.append(list(vector.normalized().toTuple()))
-    for name in _HYPOTS:
-        ln, nz, _u, _v = mod.qt_vector_probe(rows, name)
-        if ln.tolist() == qt_len and nz.tolist() == qt_nrm:
-            return name
-    log.info("No native formula matches this Qt's QVector3D length")
-    return None
+    reference = []
+    # Keep only a small batch of temporary Python xyz lists. The full
+    # ordered comparison still uses all 7,000 deterministic rows.
+    for start in range(0, len(rows), 512):
+        for row in rows[start:start + 512].tolist():
+            vector = QVector3D(*row)
+            reference.append((vector.length(), vector.normalized().toTuple()))
+    match = mod.qt_matching_hypot(rows, reference, _HYPOTS)
+    if match is None:
+        log.info("No native formula matches this Qt's QVector3D length")
+    return match
 
 
 _world_boxes = None

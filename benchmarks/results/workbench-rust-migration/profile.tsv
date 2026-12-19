@@ -1,0 +1,151 @@
+负载	文件	行号	函数	次数	包含子调用 ms	自身 ms	调用者
+grid_before	scripts/formo_workbench.py	847	snapshot	14	1092.4015	113.5699	run | init
+grid_before	scripts/formo_workbench.py	1	<module>	1	1047.4538	0.8302	
+grid_before	scripts/formo_workbench.py	2288	command	13	419.8916	0.2951	run | init
+grid_before	scripts/formo_workbench.py	1357	_execute	3	299.8988	0.0224	_line | _erase | _push_pull
+grid_before	scripts/formo_workbench.py	485	execute	3	299.8764	1.0395	_execute
+grid_before	core/history.py	306	execute	3	298.7907	2.4569	execute
+grid_before	scripts/formo_workbench.py	137	editable_edge	27472	219.2803	10.2964	snapshot
+grid_before	scripts/formo_workbench.py	1526	_line	1	186.939	0.206	command
+grid_before	core/scene.py	466	entity_selectable	42909	184.8603	50.97	editable_edge | object_state | _erase | <genexpr> | snapshot
+grid_before	scripts/workbench_vector.py	1	<module>	1	182.5614	0.1041	
+grid_before	scripts/formo_workbench.py	190	placement_triangles	15	181.8953	10.7878	snapshot | add_mesh
+grid_before	core/scene.py	381	entity_visible	46057	167.3649	36.7345	editable_edge | <genexpr> | _erase | add_mesh | <genexpr>
+grid_before	core/history.py	4588	do	2	167.0659	1.5755	execute | again
+grid_before	core/scene.py	313	_layer_state	88966	160.7171	48.3978	entity_selectable | entity_visible
+grid_before	core/profile_edges.py	1	<module>	1	143.0056	0.0116	
+grid_before	core/arrangement.py	294	coplanar_plane	13324	132.8372	91.0708	snapshot | _append_flat_curve_rebuild | _on_one_plane
+grid_before	core/history.py	678	do	2	108.1735	1.2679	execute | again
+grid_before	core/history.py	6380	do	1	107.2229	7.7535	do
+grid_before	scripts/formo_workbench.py	912	object_state	13321	101.6836	11.8377	snapshot
+grid_before	core/topology.py	2388	heal_overlapping_faces	3	99.7793	2.4584	do | do
+grid_before	scripts/formo_workbench.py	2675	_compact_json	12	95.8401	0.1077	run
+grid_before	scripts/formo_workbench.py	945	add_face	14344	95.7675	47.3368	snapshot | add_mesh
+grid_before	scripts/formo_workbench.py	1630	_erase	1	91.1373	1.1765	command
+grid_before	scripts/formo_workbench.py	1740	_push_pull	1	88.319	0.1263	command
+grid_before	scripts/formo_workbench.py	160	_placement_indices	14	77.5351	3.0338	placement_triangles
+large-5000	scripts/formo_workbench.py	1	<module>	1	634.959	0.6672	
+large-5000	benchmarks/workbench/ui/scene_scale_fixture.py	95	write_fixture	1	597.0278	1.4934	<module>
+large-5000	scripts/formo_workbench.py	847	snapshot	1	404.2664	0.6143	<module>
+large-5000	scripts/formo_workbench.py	1156	add_placement	8	382.3375	0.2938	snapshot
+large-5000	scripts/formo_workbench.py	1111	add_mesh	8	381.8547	8.2161	add_placement
+large-5000	core/mesh.py	1908	get	8	179.1933	0.11	add_mesh
+large-5000	core/mesh.py	1955	_materialize	8	179.0774	0.0507	get
+large-5000	formats/igz.py	2382	build	8	179.0166	2.4766	_materialize
+large-5000	formats/igz.py	2524	_load_mesh_json	8	163.2429	23.4856	build
+large-5000	core/profile_edges.py	1	<module>	1	118.9818	0.0135	
+large-5000	scripts/formo_workbench.py	528	__init__	1	96.088	0.1062	<module>
+large-5000	formats/igz.py	1662	load_into	1	94.6459	2.4845	__init__
+large-5000	formats/igz.py	1807	_load_into_inner	1	92.0384	0.3466	load_into
+large-5000	core/mesh.py	776	bulk_weld	8	66.5301	22.2398	_load_mesh_json
+large-5000	core/scene.py	381	entity_visible	25015	64.2054	18.5813	add_mesh | <genexpr> | _calibrate_placements | snapshot
+large-5000	formats/igz.py	1997	_group_from	8	61.959	0.1293	_load_into_inner
+large-5000	formats/igz.py	2344	_load_mesh	9	61.7642	0.3264	_group_from | _load_into_inner
+large-5000	formats/igz.py	2392	_json_arrays	8	59.5293	26.8509	_load_mesh
+large-5000	scripts/formo_workbench.py	190	placement_triangles	9	58.6091	3.5082	add_mesh | snapshot
+large-5000	scripts/formo_workbench.py	986	add_edge	20000	54.4443	42.8786	add_mesh
+large-5000	scripts/workbench_appearance.py	1	<module>	1	53.3434	0.0972	
+large-5000	views/viewport/__init__.py	1	<module>	1	51.4993	0.5125	
+large-5000	scripts/workbench_components.py	1	<module>	1	44.8003	0.2681	
+large-5000	scripts/workbench_bim.py	1	<module>	1	31.9909	0.0338	
+large-5000	scripts/formo_workbench.py	945	add_face	5000	30.6933	20.6599	add_mesh
+multilevel-5000	scripts/formo_workbench.py	1	<module>	1	625.2155	0.604	
+multilevel-5000	scripts/formo_workbench.py	847	snapshot	1	322.0208	5.4399	<module>
+multilevel-5000	scripts/formo_workbench.py	1156	add_placement	10	228.6068	5.8265	snapshot
+multilevel-5000	scripts/formo_workbench.py	1111	add_mesh	5010	205.9708	14.322	add_placement
+multilevel-5000	benchmarks/workbench/ui/scene_scale_fixture.py	95	write_fixture	1	199.0224	0.3423	<module>
+multilevel-5000	core/profile_edges.py	1	<module>	1	112.234	0.0394	
+multilevel-5000	scripts/formo_workbench.py	986	add_edge	20000	65.6393	40.1328	add_mesh
+multilevel-5000	scripts/formo_workbench.py	945	add_face	5000	63.6534	38.6256	add_mesh
+multilevel-5000	core/scene.py	381	entity_visible	20031	60.0098	17.9037	add_mesh | snapshot | _calibrate_placements | _instance_placement | <genexpr>
+multilevel-5000	scripts/formo_workbench.py	528	__init__	1	57.953	0.1044	<module>
+multilevel-5000	formats/igz.py	1662	load_into	1	56.6334	0.3472	__init__
+multilevel-5000	formats/igz.py	1807	_load_into_inner	1	56.111	0.469	load_into
+multilevel-5000	scripts/workbench_appearance.py	1	<module>	1	50.5593	0.1065	
+multilevel-5000	views/viewport/__init__.py	1	<module>	1	48.6764	0.5279	
+multilevel-5000	scripts/workbench_components.py	1	<module>	1	46.323	0.3394	
+multilevel-5000	scripts/workbench_bim.py	1	<module>	1	36.8769	0.0371	
+multilevel-5000	formats/igz.py	1997	_group_from	5010	33.3208	15.2538	_load_into_inner | <genexpr>
+multilevel-5000	core/group.py	1125	placement_points	10	32.8075	16.3851	snapshot
+multilevel-5000	core/group.py	203	adopt	10	31.7826	0.8861	_group_from
+multilevel-5000	views/outliner.py	1	<module>	1	31.7384	1.6728	
+multilevel-5000	formats/igz.py	2040	<genexpr>	5010	30.8743	1.1756	adopt
+multilevel-5000	scripts/formo_workbench.py	2679	_open_snapshot_json	1	30.4316	0.0753	<module>
+multilevel-5000	scripts/workbench_vector.py	1	<module>	1	28.0056	0.065	
+multilevel-5000	tools/place_group.py	1	<module>	1	26.8064	0.0242	
+multilevel-5000	tools/base.py	1	<module>	1	25.6787	0.9335	
+shared-5000	scripts/formo_workbench.py	1	<module>	1	645.3914	0.6394	
+shared-5000	scripts/formo_workbench.py	847	snapshot	1	307.4719	29.2008	<module>
+shared-5000	benchmarks/workbench/ui/scene_scale_fixture.py	95	write_fixture	1	179.3636	3.4456	<module>
+shared-5000	core/profile_edges.py	1	<module>	1	124.0588	0.0129	
+shared-5000	core/group.py	313	frame_axes	5001	54.6341	31.9869	snapshot
+shared-5000	scripts/formo_workbench.py	528	__init__	1	51.6123	0.7991	<module>
+shared-5000	scripts/workbench_appearance.py	1	<module>	1	49.8412	0.1067	
+shared-5000	formats/igz.py	1662	load_into	1	49.6514	0.2582	__init__
+shared-5000	formats/igz.py	1807	_load_into_inner	1	49.278	2.2578	load_into
+shared-5000	scripts/formo_workbench.py	716	_calibrate_placements	1	48.475	3.2632	snapshot
+shared-5000	views/viewport/__init__.py	1	<module>	1	47.7742	0.4569	
+shared-5000	core/scene.py	466	entity_selectable	15000	46.1448	16.7303	snapshot | object_state | _prototype_candidates
+shared-5000	scripts/workbench_components.py	1	<module>	1	44.8604	0.2426	
+shared-5000	scripts/formo_workbench.py	828	_prototype_candidates	1	40.8417	8.131	snapshot
+shared-5000	core/scene.py	381	entity_visible	15005	40.5156	12.1081	snapshot | _calibrate_placements | _prototype_candidates | add_mesh | <genexpr>
+shared-5000	core/group_scale.py	24	group_scale	5000	34.1666	4.5196	snapshot
+shared-5000	scripts/workbench_bim.py	1	<module>	1	34.0219	0.033	
+shared-5000	core/group.py	706	visible_placements	10000	31.4925	12.1894	_calibrate_placements
+shared-5000	scripts/formo_workbench.py	2679	_open_snapshot_json	1	29.2597	0.0194	<module>
+shared-5000	scripts/formo_workbench.py	2684	encode_object	2	29.2226	2.7237	_open_snapshot_json
+shared-5000	views/outliner.py	1	<module>	1	29.0755	1.2144	
+shared-5000	scripts/workbench_vector.py	1	<module>	1	28.0334	0.0634	
+shared-5000	formats/igz.py	1997	_group_from	5000	27.5624	13.9442	_load_into_inner
+shared-5000	tools/place_group.py	1	<module>	1	26.7836	0.0217	
+shared-5000	core/group_scale.py	29	<genexpr>	20000	26.3928	21.1443	group_scale
+small-5000	scripts/formo_workbench.py	847	snapshot	1	1302.2637	40.9515	<module>
+small-5000	scripts/formo_workbench.py	1156	add_placement	5000	769.3638	13.0519	snapshot
+small-5000	benchmarks/workbench/ui/scene_scale_fixture.py	95	write_fixture	1	707.3931	5.1206	<module>
+small-5000	scripts/formo_workbench.py	1111	add_mesh	5000	700.7583	24.4731	add_placement
+small-5000	scripts/formo_workbench.py	1	<module>	1	663.2887	0.7392	
+small-5000	scripts/formo_workbench.py	528	__init__	1	285.1857	3.4427	<module>
+small-5000	formats/igz.py	1662	load_into	1	280.4105	3.3127	__init__
+small-5000	formats/igz.py	1807	_load_into_inner	1	276.9789	3.3123	load_into
+small-5000	scripts/formo_workbench.py	190	placement_triangles	5001	269.3694	21.0387	add_mesh | snapshot
+small-5000	scripts/formo_workbench.py	202	_prepare_placement_mesh	5000	263.0661	32.4521	snapshot
+small-5000	core/mesh.py	1908	get	5000	261.6848	10.5809	add_mesh
+small-5000	core/mesh.py	1955	_materialize	5000	250.4562	5.8006	get
+small-5000	scripts/formo_workbench.py	215	build	5000	242.6886	4.794	_materialize
+small-5000	formats/igz.py	2756	_build_planned_geometry	5000	237.8946	89.894	build
+small-5000	formats/igz.py	1997	_group_from	5000	225.5644	18.1451	_load_into_inner
+small-5000	scripts/formo_workbench.py	160	_placement_indices	5000	206.1064	73.0304	placement_triangles
+small-5000	core/lazy_mesh.py	116	drawing_source	5000	203.7171	27.2773	_prepare_placement_mesh
+small-5000	formats/igz.py	2344	_load_mesh	5001	194.5215	17.6132	_group_from | _load_into_inner
+small-5000	core/lazy_mesh.py	100	plan_of	5000	154.6606	7.1944	drawing_source
+small-5000	formats/igz.py	2392	_json_arrays	5000	150.5845	69.0979	_load_mesh
+small-5000	core/lazy_mesh.py	69	plan	5000	145.3634	26.2985	plan_of
+small-5000	core/profile_edges.py	1	<module>	1	117.9707	0.0122	
+small-5000	core/scene.py	381	entity_visible	34096	112.2875	32.0173	add_mesh | <genexpr> | snapshot | _calibrate_placements
+small-5000	core/orient.py	122	triangulate_face_indices	5000	90.761	28.5856	_placement_indices
+small-5000	core/lazy_mesh.py	41	weld	5000	86.1045	22.058	plan
+walls-64	scripts/formo_workbench.py	1	<module>	1	649.6214	0.6195	
+walls-64	scripts/formo_workbench.py	847	snapshot	1	268.8029	1.0507	<module>
+walls-64	benchmarks/workbench/modeling_http.py	96	fixture	1	244.0902	6.1519	<module>
+walls-64	scripts/formo_workbench.py	1156	add_placement	68	242.3205	0.4251	snapshot
+walls-64	scripts/formo_workbench.py	1111	add_mesh	68	241.2669	6.3803	add_placement
+walls-64	core/profile_edges.py	1	<module>	1	111.5124	0.0137	
+walls-64	scripts/formo_workbench.py	190	placement_triangles	69	79.009	5.8425	add_mesh | snapshot
+walls-64	scripts/workbench_appearance.py	1	<module>	1	57.8316	0.2165	
+walls-64	core/mesh.py	1908	get	68	56.4482	0.4101	add_mesh
+walls-64	core/mesh.py	1955	_materialize	68	56.0243	0.1432	get
+walls-64	scripts/formo_workbench.py	215	build	68	55.8477	0.2873	_materialize
+walls-64	views/viewport/__init__.py	1	<module>	1	55.5789	0.5803	
+walls-64	formats/igz.py	2756	_build_planned_geometry	68	55.5604	15.2762	build
+walls-64	core/scene.py	381	entity_visible	17830	49.3545	13.9797	add_mesh | <genexpr> | snapshot | _calibrate_placements
+walls-64	scripts/workbench_components.py	1	<module>	1	45.0302	0.2637	
+walls-64	scripts/formo_workbench.py	160	_placement_indices	68	40.0671	2.3997	placement_triangles
+walls-64	scripts/formo_workbench.py	945	add_face	5970	37.1637	14.8823	add_mesh
+walls-64	core/orient.py	122	triangulate_face_indices	68	36.5242	3.6624	_placement_indices
+walls-64	scripts/workbench_bim.py	1	<module>	1	36.1402	0.0452	
+walls-64	scripts/workbench_vector.py	1	<module>	1	34.5878	0.0948	
+walls-64	views/outliner.py	1	<module>	1	31.0071	1.4196	
+walls-64	scripts/formo_workbench.py	986	add_edge	11744	30.9635	23.3261	add_mesh
+walls-64	core/_native.py	65	qt_hypot	69	28.2607	0.2832	triangulate_face_indices | _calibrate_placements
+walls-64	scripts/workbench_site.py	1	<module>	1	27.9957	0.1269	
+walls-64	core/_native.py	83	_probe_hypot	1	27.9768	13.2588	qt_hypot

@@ -413,3 +413,32 @@ def test_a_text_from_an_older_document_keeps_its_back_face_on_re_edit():
         g, text_params("A", "Sans", height=0.25, thickness=0.02)))
     ys = placement_points(g)[:, 1]
     assert abs(float(ys.max()) - 0.05) < 1e-6
+
+
+def test_text_block_shares_layout_and_outlines(monkeypatch):
+    from core import text3d
+    layout = text3d._shaped_paths
+    seen = []
+
+    def shape(*args):
+        seen.append(args)
+        return layout(*args)
+
+    monkeypatch.setattr(text3d, "_shaped_paths", shape)
+    children = text3d.build_text_letters("ABA 88", height=.25, thickness=.05)
+    assert [name for name, _ in children] == list("ABA88")
+    assert len(seen) == 1
+    assert all(m.faces for _, m in children)
+
+
+def test_glyph_seams_keep_caps_and_backtracking_edges_sharp():
+    from core._native import native, qt_hypot
+    wall = [(0, 0, 0), (0, 1, 0), (0, 1, 1), (0, 0, 1)]
+    cap = [(0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1)]
+    loops = [wall, wall[1:] + wall[:1], wall[::-1], cap, cap]
+    for h in (qt_hypot(), None):
+        soft = native.glyph_wall_seams(
+            loops, [(0, 1), (0, 2), (0, 3), (3, 4)], h, qt_vector=QVector3D)
+        assert soft == [0]
+        with pytest.raises(ValueError, match="glyph adjacency"):
+            native.glyph_wall_seams(loops, [(0, 5)], h, qt_vector=QVector3D)

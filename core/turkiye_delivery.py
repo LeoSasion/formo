@@ -170,8 +170,17 @@ def object_issues(obj, schema="IFC4X3_ADD2", required=True):
 def check_scene(scene, objects=None):
     from core.bim import collect_objects
     objects = collect_objects(scene) if objects is None else objects
-    issues = []
     project = scene.ifc_project
+    report = field_report(project, objects)
+    if project.get("delivery_version") == 2:
+        from core.delivery_workflow import evaluate
+        return evaluate(scene, report)
+    return report
+
+
+def field_report(project, objects):
+    """Check object fields without collecting a second copy of the model."""
+    issues = []
     for field in ("name", "project_type"):
         if not isinstance(project.get(field), str) or not project[field].strip():
             issues.append({"object": "IfcProject", "class": "IfcProject", "field": field,
@@ -189,9 +198,6 @@ def check_scene(scene, objects=None):
                           "Spatial container names/properties and full storey hierarchy",
                           "EK-8 geometry development level", "EK-9 delivery forms",
                           "Legal applicability and source separator discrepancy"]}
-    if project.get("delivery_version") == 2:
-        from core.delivery_workflow import evaluate
-        return evaluate(scene, report)
     return report
 
 

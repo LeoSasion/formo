@@ -181,18 +181,61 @@ class PhotoMesh:
         index = self._ensure_index()
         if index is None:
             return None
-        cells, starts, (minx, miny, cell, nx, ny) = index
-
-        i = int((x - minx) // cell)
-        j = int((y - miny) // cell)
-        if not (0 <= i < nx and 0 <= j < ny):
+        cells, starts, grid = index
+        c = self._plan_cell(x, y, grid)
+        if c == -1:
             return None
-        c = j * nx + i
         candidates = cells[starts[c]:starts[c + 1]]
         if candidates.size == 0:
             return None
+        result = self._intersections(candidates, x, y)
+        if result is None:
+            return None
+        inside, z = result
+        return float(z[inside].max())
 
-        import numpy as np
+    @staticmethod
+    def _plan_cell(x, y, grid):
+        minx, miny, cell, nx, ny = grid
+        i = int((x - minx) // cell)
+        j = int((y - miny) // cell)
+        return j * nx + i if 0 <= i < nx and 0 <= j < ny else -1
+
+    def _profile_heights(self, xy):
+        """Sample local points together. Preserve scalar precision and hit order."""
+        from core._native import native
+
+        heights = [None] * len(xy)
+        index = self._ensure_index()
+        if index is None:
+            return heights
+        cells, starts, grid = index
+        keys = [self._plan_cell(x, y, grid) for x, y in xy]
+        # QVector3D supplies exact float32 positions. A Python float in
+        # subtraction follows the vertex array's precision in NumPy.
+        dtype = self.vertices.dtype
+        coords = np.asarray(xy, dtype=dtype if dtype.kind == "f" else np.float64)
+        begin = 0
+        while begin < len(keys):
+            begin, rays, ids = native.profile_cells(cells, starts, keys, begin, 65536)
+            if not len(ids):
+                continue
+            x, y = coords[rays].T
+            result = self._intersections(ids, x, y)
+            if result is None:
+                continue
+            inside, z = result
+            slots, hits = rays[inside].tolist(), z[inside]
+            # Keep the same maximum as height_at, even at a shared edge
+            # or a sign change between otherwise equal zero elevations.
+            head = 0
+            for tail in range(1, len(slots) + 1):
+                if tail == len(slots) or slots[tail] != slots[head]:
+                    heights[slots[head]] = float(hits[head] if tail == head + 1 else hits[head:tail].max())
+                    head = tail
+        return heights
+
+    def _intersections(self, candidates, x, y):
 
         tri = self.triangles[candidates]
         a = self.vertices[tri[:, 0]]
@@ -218,7 +261,7 @@ class PhotoMesh:
             return None
 
         z = a[:, 2] + u * (b[:, 2] - a[:, 2]) + v * (cv[:, 2] - a[:, 2])
-        return float(z[inside].max())
+        return inside, z
 
     def _ensure_index(self):
         """Build (once) a uniform plan grid binning triangles into cells.
@@ -345,7 +388,15 @@ class PhotoMeshSampler:
         to be in use — the exact kind of silent inconsistency that puts an
         undefendable column of numbers into a deliverable.
         """
-        z = self.mesh.height_at(point.x(), point.y())
+        return self._absolute(self.mesh.height_at(point.x(), point.y()))
+
+    def _profile_elevations(self, points):
+        # A point is rounded to the model's float32 frame before testing
+        # the surface. Keep the unrounded coordinates in the profile.
+        local = self.mesh._profile_heights(np.asarray(points, dtype=np.float32).tolist())
+        return [self._absolute(z) for z in local]
+
+    def _absolute(self, z):
         if z is None:
             return None
         return z + float(getattr(self.datum, "alt", 0.0) or 0.0)

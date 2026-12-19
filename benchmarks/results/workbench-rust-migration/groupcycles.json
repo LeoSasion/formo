@@ -1,0 +1,23 @@
+{
+ "stages": [
+  "A",
+  "F99c",
+  "N143k"
+ ],
+ "cases": 128,
+ "states": 1408,
+ "steps": [
+  "initial",
+  "grouped",
+  "exploded",
+  "undo_explode",
+  "undo_group",
+  "redo_group",
+  "redo_explode",
+  "undo_explode_2",
+  "undo_group_2",
+  "redo_group_2",
+  "redo_explode_2"
+ ],
+ "sha256": "f17b538336acda7b116eb1319189e64f95914ec463979187e5cdf528aab60969"
+}

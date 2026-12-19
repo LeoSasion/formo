@@ -1,0 +1,310 @@
+{
+  "project": "IPedrax/BIMCraft",
+  "commit": "59b9c9b6265d4d59e5aefaf8dcb5c8f3561a65e1",
+  "date": "2026-12-14T15:39:00-03:00",
+  "lock_sha256": "363ff171ca0ce5050caec42355cfa173ba990168bdb3fa587a5c225633bfcadf",
+  "notice_sha256": {
+    "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+    "LICENSE-MIT": "af6cacabef37fa9a7091d5f854387e9b59e92ff9b4d4a328730dda8c1ddece29",
+    "NOTICE": "4d162f9ce0c2958b26b78a96e63e3c6bec041b314157800d67cd560f1f394c5c",
+    "crates/rvt/LICENSE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+    "crates/rvt/NOTICE": "c619a2742c978a13a5e9e47020ce10af14aa881c6798da6285feb0f3d8c1e2c6"
+  },
+  "packages": [
+    {
+      "name": "bimcraft",
+      "dir": "apps/bimcraft",
+      "version": "1.0.0-pre.1",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "cap ^0.1",
+        "eframe ^0.36",
+        "fmv-macos-events =0.1.0",
+        "log ^0.4",
+        "rfd ^0.18",
+        "serde_json ^1",
+        "sysinfo ^0.40"
+      ],
+      "internal_direct": [
+        "bimcraft-assistant",
+        "bimcraft-core",
+        "bimcraft-cowork",
+        "bimcraft-dwg",
+        "bimcraft-geofetch",
+        "bimcraft-i18n",
+        "bimcraft-plugin",
+        "bimcraft-pyaddins",
+        "bimcraft-rvt",
+        "bimcraft-ui-egui",
+        "bimcraft-update"
+      ],
+      "rs": 5,
+      "lines": 1535,
+      "test_attributes": 19
+    },
+    {
+      "name": "bimcraft-assistant",
+      "dir": "crates/assistant",
+      "version": "1.0.0-pre.1",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "ring ^0.17",
+        "serde_json ^1",
+        "tempfile ^3",
+        "ureq ^3"
+      ],
+      "internal_direct": [
+        "bimcraft-core"
+      ],
+      "rs": 15,
+      "lines": 3639,
+      "test_attributes": 63
+    },
+    {
+      "name": "bimcraft-cli",
+      "dir": "apps/bimcraft-cli",
+      "version": "1.0.0-pre.1",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "cap ^0.1",
+        "serde_json ^1",
+        "sysinfo ^0.40"
+      ],
+      "internal_direct": [
+        "bimcraft-core",
+        "bimcraft-dwg",
+        "bimcraft-plugin",
+        "bimcraft-pyaddins",
+        "bimcraft-rvt"
+      ],
+      "rs": 8,
+      "lines": 3090,
+      "test_attributes": 49
+    },
+    {
+      "name": "bimcraft-core",
+      "dir": "crates/core",
+      "version": "1.0.0-pre.1",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "crs-definitions ^0.6",
+        "encoding_rs ^0.8",
+        "flate2 ^1",
+        "getrandom ^0.4",
+        "hayro ^0.10",
+        "jpeg-encoder ^0.7",
+        "krilla ^0.8.2",
+        "laz ^0.14",
+        "proj4rs ^0.3",
+        "quick-xml ^0.41",
+        "rayon ^1.12",
+        "ring ^0.17",
+        "roxmltree ^0.21",
+        "rustix ^1.1.5",
+        "serde ^1",
+        "serde_json ^1",
+        "tempfile ^3",
+        "tiny-skia ^0.11",
+        "ttf-parser ^0.25",
+        "zip ^9.9",
+        "zune-core ^0.5",
+        "zune-jpeg ^0.5",
+        "zune-jpegxl ^0.5"
+      ],
+      "internal_direct": [
+        "bimcraft-i18n"
+      ],
+      "rs": 507,
+      "lines": 343842,
+      "test_attributes": 4445
+    },
+    {
+      "name": "bimcraft-cowork",
+      "dir": "crates/cowork",
+      "version": "1.0.0-pre.1",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "flate2 ^1",
+        "ring ^0.17",
+        "serde_json ^1"
+      ],
+      "internal_direct": [
+        "bimcraft-core"
+      ],
+      "rs": 11,
+      "lines": 5029,
+      "test_attributes": 42
+    },
+    {
+      "name": "bimcraft-dwg",
+      "dir": "crates/dwg",
+      "version": "1.0.0-pre.1",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "acadrust =0.6.9"
+      ],
+      "internal_direct": [
+        "bimcraft-core"
+      ],
+      "rs": 2,
+      "lines": 722,
+      "test_attributes": 10
+    },
+    {
+      "name": "bimcraft-geofetch",
+      "dir": "crates/geofetch",
+      "version": "1.0.0-pre.1",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "png ^0.17",
+        "ring ^0.17",
+        "serde_json ^1",
+        "ureq ^3"
+      ],
+      "internal_direct": [
+        "bimcraft-core"
+      ],
+      "rs": 7,
+      "lines": 1749,
+      "test_attributes": 30
+    },
+    {
+      "name": "bimcraft-i18n",
+      "dir": "crates/i18n",
+      "version": "1.0.0-pre.1",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "proc-macro2 ^1",
+        "syn ^2"
+      ],
+      "internal_direct": [],
+      "rs": 4,
+      "lines": 800,
+      "test_attributes": 10
+    },
+    {
+      "name": "bimcraft-plugin",
+      "dir": "crates/plugin",
+      "version": "1.0.0-pre.1",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "base64 ^0.22",
+        "ring ^0.17",
+        "serde ^1",
+        "serde_json ^1",
+        "wasmi ^2.0.5",
+        "zip ^9.9"
+      ],
+      "internal_direct": [
+        "bimcraft-core",
+        "bimcraft-update"
+      ],
+      "rs": 10,
+      "lines": 5291,
+      "test_attributes": 70
+    },
+    {
+      "name": "bimcraft-plugin-sdk",
+      "dir": "crates/plugin-sdk",
+      "version": "1.0.0-pre.1",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde_json ^1"
+      ],
+      "internal_direct": [],
+      "rs": 1,
+      "lines": 288,
+      "test_attributes": 0
+    },
+    {
+      "name": "bimcraft-pyaddins",
+      "dir": "crates/pyaddins",
+      "version": "1.0.0-pre.1",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "serde_json ^1",
+        "trash ^5"
+      ],
+      "internal_direct": [
+        "bimcraft-core"
+      ],
+      "rs": 8,
+      "lines": 2256,
+      "test_attributes": 33
+    },
+    {
+      "name": "bimcraft-rvt",
+      "dir": "crates/rvt",
+      "version": "1.0.0-pre.1",
+      "license": "Apache-2.0",
+      "external_direct": [
+        "cfb ^0.17",
+        "flate2 ^1",
+        "memchr ^2",
+        "serde_json ^1"
+      ],
+      "internal_direct": [
+        "bimcraft-core"
+      ],
+      "rs": 55,
+      "lines": 20616,
+      "test_attributes": 285
+    },
+    {
+      "name": "bimcraft-ui-egui",
+      "dir": "crates/ui-egui",
+      "version": "1.0.0-pre.1",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "bytemuck ^1",
+        "eframe ^0.36",
+        "egui ^0.36",
+        "egui-winit ^0.36",
+        "hidapi ^2.6.7",
+        "log ^0.4",
+        "pollster ^1",
+        "quick-xml ^0.41",
+        "rayon ^1.12",
+        "resvg ^0.45.1",
+        "rfd ^0.18",
+        "serde ^1",
+        "serde_json ^1",
+        "softbuffer ^0.4",
+        "sys-locale ^0.3"
+      ],
+      "internal_direct": [
+        "bimcraft-assistant",
+        "bimcraft-core",
+        "bimcraft-cowork",
+        "bimcraft-i18n",
+        "bimcraft-plugin",
+        "bimcraft-pyaddins",
+        "bimcraft-update"
+      ],
+      "rs": 398,
+      "lines": 217238,
+      "test_attributes": 2766
+    },
+    {
+      "name": "bimcraft-update",
+      "dir": "crates/update",
+      "version": "1.0.0-pre.1",
+      "license": "MIT OR Apache-2.0",
+      "external_direct": [
+        "ring ^0.17",
+        "semver ^1",
+        "serde_json ^1",
+        "ureq ^3"
+      ],
+      "internal_direct": [],
+      "rs": 11,
+      "lines": 4283,
+      "test_attributes": 120
+    }
+  ],
+  "outside_workspace": {
+    "rs": 437,
+    "lines": 93727,
+    "test_attributes": 1229
+  }
+}

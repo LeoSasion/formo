@@ -1,0 +1,26 @@
+类别	标题	文件	行号	数字锚点	git 原文 SHA256	历史观测	本次处理	相关负载或验证
+建模与编辑	早期 0.5.9	motor-rust.md	47	112 s	92af72d82a543296aafcb975ee92763b6f6ca6b7695f88143eb4291b7eaf7fff	旧版 8,000 交点记录为 112 秒，包含焊接退化导致的回滚	用新用例拆开查询、切段与失败恢复。此次相交基准没有复建当时的完整旧场景	meetgrid-512 meetnearcmd-256
+建模与编辑	旧面覆盖	workbench-plane-coverage.md	9	1,050,632	6e769f6b2e90751b608d78d03252ce517e3ac656a6bc89fbb6020f526f38ea8b	1,025 个候选曾触发 1,050,632 次点测	保留先前的批量查询，在同一轮廓上复用三角形及归属索引	line-64
+建模与编辑	消除重叠	workbench-heal-snapshot.md	14	41.49	a817e3bb09264741edc36854833c1079160f3b34c2276d90cd605dff7e3b5f83	1,024 面擦边的命令与快照中位数分别从 71.51、46.43 降至 41.49、22.96 毫秒	拆开看几何命令、回复和编码，检查删除后的邻面顺序	grid-32 deletestripe-96
+建模与编辑	画线重建	workbench-line-rebuild.md	13	290.61	c61c47b6db1cc601cde83c75ab24472e1f852cc4bcd8e69fab2cc7299541e5f1	4,096 面画线命令曾从 532.61 降到 290.61 毫秒	区分画线命令和推拉、擦边、画线各带历史的整段总时	line-64 grid-64
+建模与编辑	快照垃圾回收	workbench-snapshot-gc.md	7	19.11	014d14eef594d5143cdf4597242e4958d0e28543a2bbd5a2a1ff4c96c7fd48c7	4,096 面快照的中位回收耗时曾从 0.10 升到 19.11 毫秒	在记录完整耗时的同时独立追踪回收。区分预先回收、自然触发与实际回复	archive-gc anchor-natural
+建模与编辑	通信与预览	workbench-modeling.md	3	9,818	168c0d2da6c6716e6b61701b01031d739a1745d40af00c683b29d82510bb724d	68 组中移动单组，HTTP 正文从 4,575,977 降至 9,818 字节	保留局部回复和原协议，分别测生产请求头与诊断头	http
+建模与编辑	全组移动	workbench-group-translation.md	13	1,472	56769f8811835228d77946f0e093bc7a19a62fb073627a77c3aa9992dc0acffd	68 组桌面确认中位数曾从 211.13 降至 45.95 毫秒，确认正文 1,472 字节	保留确认条件，验证完整回复、位姿与普通移动的区分	http client-decode
+建模与编辑	历史回归	workbench-regressions.md	12	203.83	cba53e33312c1d1d9a0ddec58af24ecf3964844e74ee4e4f432c2b433424ad6f	三版对照中桌面大型全组确认中位数为 294.22、283.14、203.83 毫秒	沿用同配置交错顺序。客户端忙状态、HTTP 完成与命令耗时有不同终点	http
+建模与编辑	连接开销	workbench-settled.md	7	14.10	ee6af5c87955ae70bdcf53afb1f24b159eed4f2045f32749950f1b050cac2fb4	在新建连接的三组移动测量中，连接耗时中位数由 6.79 增到 14.10 毫秒	不从一个回环 HTTP 耗时直接推断内核占比，另看本地命令和快照	http grid-32
+打开、协议与内存	服务端首快照	workbench-server-first-snapshot.md	7	172.36	44d5434ed999694baf1ad8e67591f2ec56f072c6cb9d528cf430ea982977bd8a	旧版 18 个进程的快照中位数为 172.36 毫秒，编码为 54.84 毫秒	分别优化首次物化、轮廓与编码，保留新进程开档测量	wallsv3-64 deck-5000
+打开、协议与内存	真实客户端规模	workbench-scene-scale-real-baseline.md	28	21.82	26e094ad94290d3dbd7dada7da3747478a787502b04b7530282027c332fdce95	RTX Web 的 10 万独立小网格单次首帧为 21.82 秒	保留独立、少量大组、多层和共享四种布局。这里复查服务端	smallv3-10000 multilevelv3-5000
+打开、协议与内存	独立小网格	workbench-small-mesh-cold.md	3	20.80	88278ad840c4dd77e714ada36e214d26b22749234cfaa83078c66fc4e4781688	历史交付桌面与 Web 首帧中位数分别为 20.80、20.06 秒	相同规模验证上传、解析、首快照和编码，不计 GPU	scale deck-memory
+打开、协议与内存	共享原型协议	workbench-shared-prototype-snapshot.md	12	66,855,155	a80b89859123c37b2925d13e257c4a6786e1b9e15d6ec3f647b737405d8e165d	10 万共享实例正文从 157,213,435 降至 66,855,155 字节	独立记录共享实例的响应体和原型展开结果	scale client-decode
+打开、协议与内存	原型位姿	workbench-shared-prototype-pose.md	28	32,000,000	9162a7855f4f0f5c9c048aec4c1ea43f2654fa52ab383b0140655b7fac61ef21	原有的一万例全组确认取消 32,000,000 字节的世界坐标位姿基准副本	保留确认与补丁规则，核查原型和位姿展开次序	http client-decode
+打开、协议与内存	启动内存	workbench-startup-memory.md	3	133.96	1c5da2cb421820b7b01a60acdd41583825b820e0c88ccc045d3cc2ca5b36c096	上次三个冷进程的桌面工作集因版本而异，交付候选为 133.96 MiB	另测服务进程的打开前后占用，不能据此推断桌面显存	deck-memory
+客户端与平台边界	离屏规模	workbench-scene-scale-baseline.md	21	140.053	45fe5ece8128f1de723c5ee3bc2d15e0a7168ab3ff898f0c46081035a55fa455	10 万小网格 WARP 模型 pass 中位数 140.053 毫秒	保留为软件渲染基线。无本轮硬件结论	
+客户端与平台边界	场景基础设施	workbench-scene-infrastructure.md	10	27,211,648	a38282260ef1431d1072f857efc3e509ea81d0ce65e3383f633915f167056a40	10 万共享实例的首帧几何写入从 53,611,336 降至 27,211,648 字节	服务端按相同几何验证协议。显卡上的写入仍由视口管理	client-decode
+客户端与平台边界	面拾取	workbench-scene-picking.md	12	4,633.80	a122e25eb15271280cedf7e99740416ebee899677e46f25bdad67ae42ed3f6cf	原序块层级把指定的 CPU 合成射线总时从 7,322.27 降至 4,633.80 毫秒	客户端的面拾取与服务端校验编辑权限分开。后者只按命中检查	targetcold-64 targets-64
+客户端与平台边界	共享面缓冲	workbench-shared-prototype-gpu.md	12	90.50	fdd4abee63af80a13e9a0ad9c37f614ec891119c481d697bff8881dd7a2162c3	10 万共享实例就绪到首帧中位数曾由 124.10 降至 90.50 毫秒	检查服务端可复用的原型和顺序，保持 GPU 资源策略	client-decode
+客户端与平台边界	视锥剔除	workbench-frustum.md	3	0.48%	2779fa052b156f5e2e2d0c280e54ec3fc5754da2383b76a11a6363fc9644ba2c	历史两轮桌面与 Web 模型 pass 收益仅 0.48% 与 0.14%	沿用原绘制路径，不将该实验计入迁移收益	
+客户端与平台边界	会话并行	workbench-web-session-parallel.md	3	12.88%	1934a1abc0ad3133ce6d0028854b8d18ec83c7e040bc9e5e9ad98aed22c7e072	历史 Web 导航到首次拖动减少 12.88%	保留会话请求和设备初始化重叠的时序	
+客户端与平台边界	响应与绘制	workbench-web-response-to-paint.md	32	147.30	ba3672830db40a686fde891ddf8e0f4110b92061684fa91c22d183ad47429971	回复投递到消费帧开始由 147.30 降至 0.20 毫秒	本次服务端回复和 Rust 解码验证都不测浏览器帧队列	client-decode
+客户端与平台边界	浏览器载模	workbench-web-model-open.md	11	844.25	bab6eae9d84a32c65b051df7391fe422db5b7e57298ffaaa3ab0b379c8593d97	历史 16 对冷启动首帧中位数由 885.50 降至 844.25 毫秒	只在相同模型、相同请求范围内比较本次打开耗时	wallsv3-64
+客户端与平台边界	首帧与单组移动	workbench-web-first-paint.md	7	227.80	161451da27d30044be0b34153cf0862718b4d97cb9a27a3d1bb783ecda64d4db	20 个新进程复测的单组移动 P95 由 246.20 降到 227.80 毫秒	单列首次和连续请求，报告 P95 和配对方向	http
+客户端与平台边界	悬停尾延迟	workbench-web-hover-tail.md	3	2.20	0374c7154b830770e051fc21294228d24c368bd85c4ec06b327d1a5c97aa1258	原先 2.00 到 2.20 毫秒的回调 P95 差异未定位到可修复路径	不把悬停和拾取的变化归到服务端建模命令	

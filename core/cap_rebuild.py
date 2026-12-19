@@ -79,9 +79,14 @@ class RebuildCache:
     __slots__ = ("tris", "norm", "cent", "token", "_packed", "_comp",
                  "_comp_arrays", "_comp_token", "seed_faces", "_scope",
                  "_scope_token", "dropped", "_part", "_part_token",
-                 "_part_next", "_part_live", "_coplanar")
+                 "_part_next", "_part_live", "_coplanar", "_shadowed",
+                 "_plane_edges", "_plane_faces", "_rims", "_rim_table")
 
-    def __init__(self) -> None:
+    def __init__(self, rims=None) -> None:
+        # Push/Pull owns these position copies for the entire operation.
+        # A rebuilt mesh invalidates its live edges but not this original rim.
+        self._rims = rims
+        self._rim_table = None
         #: Outlines (3D segment pairs) of the strips a rebuild found inside
         #: the solid and dropped (issue #94): the planes beside them must be
         #: looked at again when a seam is left there — see
@@ -109,6 +114,9 @@ class RebuildCache:
         self._scope: Optional[tuple] = None
         self._scope_token = -1
         self._coplanar = None
+        self._shadowed = None
+        self._plane_edges = None
+        self._plane_faces = None
 
     def components(self, mesh) -> dict:
         """Face → edge-connected component label, recomputed when the mesh
@@ -131,17 +139,19 @@ class RebuildCache:
         :meth:`components` walked every edge of the group, eleven times for
         one push in a 9 674-face group of the Plaza whose pushed solid held
         ~320 faces (night of 19-11)."""
+        live = self.live_faces(mesh)
+        self._part_next = _flood_components(roots, live, self._part,
+                                            self._part_next)
+        return self._part
+
+    def live_faces(self, mesh):
+        """The face identity set common to component and fresh-face checks."""
         if self._part_token != self.token:
             self._part = {}
             self._part_token = self.token
             self._part_next = 0
-            self._part_live = None
-        live = self._part_live
-        if live is None:
-            live = self._part_live = set(mesh.faces)
-        self._part_next = _flood_components(roots, live, self._part,
-                                            self._part_next)
-        return self._part
+            self._part_live = set(mesh.faces)
+        return self._part_live
 
     def scope(self, mesh):
         """``(faces, edges)`` of the solids the operation is working in, or
@@ -209,8 +219,33 @@ class RebuildCache:
         old = self._coplanar
         if old is not None and old[0] is faces and old[1] == key:
             return old[2]
-        result = _coplanar_faces(faces, origin, normal, self)
+        normals, centers, table = self.plane_faces(faces)
+        rows = table.candidates(origin.toTuple(), normal.toTuple(), _ON_PLANE)
+        result = _checked_rows(rows, faces, normals, centers, origin, normal)
         self._coplanar = (faces, key, result)
+        return result
+
+    def plane_faces(self, faces):
+        saved = self._plane_faces
+        if saved is None or saved[0] is not faces or saved[1] != self.token:
+            normals = [self.normal(f) for f in faces]
+            centers = [self.centroid(f) for f in faces]
+            table = _native.require().PlaneFaces([n.toTuple() for n in normals],
+                                                 [c.toTuple() for c in centers])
+            self._plane_faces = faces, self.token, normals, centers, table
+        else:
+            _, _, normals, centers, table = saved
+        return normals, centers, table
+
+    def shadowed(self, faces, fresh):
+        """A kept push tests each new wall on its own plane. All the
+        planes being rebuilt ask the same question until a face changes."""
+        key = (self.token, frozenset(fresh))
+        old = self._shadowed
+        if old is not None and old[0] is faces and old[1] == key:
+            return old[2]
+        result = _shadowed_faces(faces, fresh, self)
+        self._shadowed = (faces, key, result)
         return result
 
     def packed(self, mesh, shadowed, want=None, comp=None):
@@ -368,7 +403,7 @@ def _union_outline(solid_regions_xy, keep_segs=None) -> list:
 
     # Trace the surviving directed edges into closed loops, choosing at each
     # junction the next edge *clockwise* from the arrival direction — the same
-    # DCEL rule as ``core.arrangement._trace_faces``. An arbitrary choice can
+    # DCEL rule as ``formo_core.arrangement_cycles``. An arbitrary choice can
     # thread straight through a crease junction and pinch the two faces it
     # should separate into one self-touching outline (the Ctrl-stack belt bug).
     nbrs: dict = defaultdict(set)
@@ -442,6 +477,73 @@ def _union_outline(solid_regions_xy, keep_segs=None) -> list:
     return result
 
 
+def _edges_on_plane(edges, origin, normal, cache=None):
+    """Keep the rebuild scope order and recheck uncertain bounds with Qt."""
+    old = cache._plane_edges if cache is not None else None
+    if old is not None and old[0] is edges and old[1] == cache.token:
+        index = old[2]
+    else:
+        index = _native.require().PlaneEdges([(e.a.toTuple(), e.b.toTuple()) for e in edges])
+        if cache is not None:
+            cache._plane_edges = (edges, cache.token, index)
+    rows = index.candidates(origin.toTuple(), normal.toTuple(), _ON_PLANE)
+    return [edges[i] for i, certain in rows
+            if certain or (_on_plane(edges[i].a, origin, normal)
+                           and _on_plane(edges[i].b, origin, normal))]
+
+
+def _rims_on_plane(pairs, origin, normal, cache=None):
+    bound = cache is not None and cache._rims is pairs
+    if not bound:
+        pairs = list(pairs)
+    table = cache._rim_table if bound else None
+    if table is None:
+        table = _native.require().PlaneEdges([(a.toTuple(), b.toTuple()) for a, b in pairs])
+        if bound:
+            cache._rim_table = table
+    for i, certain in table.candidates(origin.toTuple(), normal.toTuple(), _ON_PLANE):
+        a, b = pairs[i]
+        if certain or (_on_plane(a, origin, normal) and _on_plane(b, origin, normal)):
+            yield a, b
+
+
+def _shadowed_faces(scope_faces, fresh_set, cache=None):
+    """Kept walls whose centre is covered by an old coplanar face."""
+    shadowed: set = set()
+    if not fresh_set:
+        return shadowed
+    if cache is None:
+        cache = RebuildCache()
+    normals, centers, table = cache.plane_faces(scope_faces)
+    for f in fresh_set:
+        if f.interior:
+            continue
+        fn = cache.normal(f)
+        fc = cache.centroid(f)
+        fu, fv = plane_basis(fn)
+
+        def fto2d(p, fc=fc, fu=fu, fv=fv):
+            d = p - fc
+            return (QVector3D.dotProduct(d, fu), QVector3D.dotProduct(d, fv))
+
+        # Covering includes the tolerance endpoints, coplanarity excludes
+        # them. Use Qt to decide only the candidates near either threshold.
+        for i, winding in table.covering(fc.toTuple(), fn.toTuple(), _ON_PLANE):
+            g = scope_faces[i]
+            if g is f or g in fresh_set:
+                continue
+            if not winding and (abs(QVector3D.dotProduct(normals[i], fn)) < 0.999
+                                or abs(QVector3D.dotProduct(centers[i] - fc, fn)) > _ON_PLANE):
+                continue
+            if _point_in_polygon((0.0, 0.0), [fto2d(p) for p in g.vertices]) \
+                    and not any(_point_in_polygon((0.0, 0.0),
+                                                  [fto2d(p) for p in h])
+                                for h in g.holes):
+                shadowed.add(f)
+                break
+    return shadowed
+
+
 def rebuild_plane(mesh, origin: QVector3D, normal: QVector3D,
                   fresh=(), keep_mode: bool = False,
                   removing: bool = True, op=None,
@@ -484,14 +586,11 @@ def rebuild_plane(mesh, origin: QVector3D, normal: QVector3D,
     def to3d(xy):
         return origin + u * xy[0] + v * xy[1]
 
-    segs = [
-        (e.a, e.b)
-        for e in scope_edges
-        if _on_plane(e.a, origin, normal) and _on_plane(e.b, origin, normal)
-    ]
-    if len(segs) < 3:
+    plane_edges = _edges_on_plane(scope_edges, origin, normal, cache)
+    if len(plane_edges) < 3:
         return None
 
+    segs = [(e.a, e.b) for e in plane_edges]
     regions_3d = planar_arrangement(segs, origin, normal)
     if not regions_3d:
         return None
@@ -517,34 +616,12 @@ def rebuild_plane(mesh, origin: QVector3D, normal: QVector3D,
     #   pair must keep cancelling (two crossings = no boundary) — the original
     #   "cancel in pairs" doctrine — while a quad over an interior partner is
     #   the only crossing left there and must count.
-    fresh_set = {f for f in fresh if f in mesh.faces}
-    shadowed: set = set()
-    for f in (fresh_set if keep_mode else ()):
-        if f.interior:
-            continue
-        fn = f.normal().normalized() if cache is None else cache.normal(f)
-        fc = f.centroid() if cache is None else cache.centroid(f)
-        fu, fv = plane_basis(fn)
-
-        def fto2d(p, fc=fc, fu=fu, fv=fv):
-            d = p - fc
-            return (QVector3D.dotProduct(d, fu), QVector3D.dotProduct(d, fv))
-
-        for g in scope_faces:
-            if g is f or g in fresh_set:
-                continue
-            gn = g.normal().normalized() if cache is None else cache.normal(g)
-            if abs(QVector3D.dotProduct(gn, fn)) < 0.999:
-                continue
-            gc = g.centroid() if cache is None else cache.centroid(g)
-            if abs(QVector3D.dotProduct(gc - fc, fn)) > _ON_PLANE:
-                continue
-            if _point_in_polygon((0.0, 0.0), [fto2d(p) for p in g.vertices]) \
-                    and not any(_point_in_polygon((0.0, 0.0),
-                                                  [fto2d(p) for p in h])
-                                for h in g.holes):
-                shadowed.add(f)
-                break
+    live = mesh.faces if cache is None else cache.live_faces(mesh)
+    fresh_set = {f for f in fresh if f in live}
+    shadowed = set()
+    if keep_mode:
+        shadowed = (_shadowed_faces(scope_faces, fresh_set) if cache is None
+                    else cache.shadowed(scope_faces, fresh_set))
     # Pack the counted triangles ONCE per plane. Each region's two parity
     # queries used to hand ``ray_parity_outside`` the raw triangle lists,
     # which re-packed the whole mesh per call — on an imported 3k-face
@@ -595,8 +672,16 @@ def rebuild_plane(mesh, origin: QVector3D, normal: QVector3D,
     # side — the sweep envelops old boundary faces that still miscount); a
     # Ctrl push never declares (it removes nothing and its quads are
     # divisions).
-    fresh_cover_polys = [_proj_poly(f, forward) for f, forward in _coplanar_faces(
-        [f for f in fresh_set if not f.interior], origin, normal, cache)]
+    # The plane query already answered for every live face in scope.
+    # A push that joins solids can still supply fresh rows outside it.
+    on_plane = dict(plane_faces)
+    if scope is not None:
+        outside = fresh_set.difference(scope_faces)
+        if outside:
+            on_plane.update(_coplanar_faces([f for f in outside if not f.interior],
+                                              origin, normal, cache))
+    fresh_cover_polys = [_proj_poly(f, on_plane[f]) for f in fresh_set
+                         if not f.interior and f in on_plane]
     fresh_polys = [] if keep_mode else fresh_cover_polys
     # An OUTWARD push whose side lands back to back on a boundary face — the
     # riser a step's pulled-up square rises against: the old face and the
@@ -624,9 +709,8 @@ def rebuild_plane(mesh, origin: QVector3D, normal: QVector3D,
     # second part's top pulled up against it (or the first part's wall
     # pushed out over it).
     partition_segs = [
-        (to2d(e.a), to2d(e.b)) for e in scope_edges
-        if any(f.interior and f not in fresh_set for f in e.faces)
-        and _on_plane(e.a, origin, normal) and _on_plane(e.b, origin, normal)]
+        (to2d(e.a), to2d(e.b)) for e in plane_edges
+        if any(f.interior and f not in fresh_set for f in e.faces)]
 
     def _meets_partition(outer_xy, holes_xy) -> bool:
         for loop in (outer_xy, *holes_xy):
@@ -738,9 +822,8 @@ def rebuild_plane(mesh, origin: QVector3D, normal: QVector3D,
     # semantics for direct callers.
     op_rim_segs: list = []
     if op is not None:
-        for a3, b3 in op:
-            if _on_plane(a3, origin, normal) and _on_plane(b3, origin, normal):
-                op_rim_segs.append((to2d(a3), to2d(b3)))
+        for a3, b3 in _rims_on_plane(op, origin, normal, cache):
+            op_rim_segs.append((to2d(a3), to2d(b3)))
 
     def _on_op_rim(e) -> bool:
         ea, eb = to2d(e.a), to2d(e.b)
@@ -776,9 +859,7 @@ def rebuild_plane(mesh, origin: QVector3D, normal: QVector3D,
                      and _on_plane(b, origin, normal)
                      for a, b in keep_edges)
                  else [])
-    for e in scope_edges:
-        if not (_on_plane(e.a, origin, normal) and _on_plane(e.b, origin, normal)):
-            continue
+    for e in plane_edges:
         if any(abs(QVector3D.dotProduct(_fnormal(f), normal)) < 0.999
                for f in e.faces):
             keep_segs.append((to2d(e.a), to2d(e.b)))
@@ -827,6 +908,10 @@ def _coplanar_faces(faces, origin, normal, cache=None):
     candidates = _native.require().coplanar_face_rows(
         [n.toTuple() for n in normals], [c.toTuple() for c in centers],
         origin.toTuple(), normal.toTuple(), _ON_PLANE)
+    return _checked_rows(candidates, faces, normals, centers, origin, normal)
+
+
+def _checked_rows(candidates, faces, normals, centers, origin, normal):
     result = []
     for i, winding in candidates:
         if winding == 0:
@@ -1042,22 +1127,22 @@ def _off_plane(face, origin, normal) -> float:
                for lp in (face.loop, *face.hole_loops) for v in lp)
 
 
-def _drops_its_neighbour(f, nf, g) -> bool:
+def _drops_its_neighbour(f, nf, g, cache) -> bool:
     """Whether the plane read off the op's face ``f`` would leave part of
     its bigger coplanar neighbour ``g`` off the plane, while ``g``'s own
     normal through ``f`` keeps both on it: one plane drawn a hair out of
     true, not two planes (#1076)."""
     half = _ON_PLANE / 2
-    gn = g.normal().normalized()
+    gn = cache.normal(g)
     if QVector3D.dotProduct(nf, gn) ** 2 < _HAIR_COS2:
         return False                    # two planes, not one out of true
-    oc = f.centroid()
+    oc = cache.centroid(f)
     if _off_plane(g, oc, nf) <= half:
         return False                    # the op's plane already holds it
     return _off_plane(g, oc, gn) <= half and _off_plane(f, oc, gn) <= half
 
 
-def seam_planes(mesh, new_faces) -> list:
+def seam_planes(mesh, new_faces, cache=None) -> list:
     """Representative ``(origin, normal)`` for each plane where one of this
     operation's ``new_faces`` ended up coplanar-edge-adjacent to another face —
     the seams and overlaps a naive extrude leaves behind: a strip stacked on an
@@ -1076,11 +1161,14 @@ def seam_planes(mesh, new_faces) -> list:
     on-plane tolerance a few metres away, the far half of its outline fell
     out of the arrangement, and the whole floor went as «not traced» --
     the push refused, more often the bigger the model (#1076)."""
+    if cache is None:
+        cache = RebuildCache()
+    live = cache.live_faces(mesh)
     seen: dict = {}
     for f in new_faces:
-        if f not in mesh.faces:
+        if f not in live:
             continue
-        nf = f.normal().normalized()
+        nf = cache.normal(f)
         for lp in (f.loop, *f.hole_loops):
             n = len(lp)
             for i in range(n):
@@ -1090,15 +1178,14 @@ def seam_planes(mesh, new_faces) -> list:
                 for g in e.faces:
                     if g is f:
                         continue
-                    if abs(QVector3D.dotProduct(
-                            nf, g.normal().normalized())) > 0.999:
-                        key, origin, cn = plane_key(f.centroid(), nf)
+                    if abs(QVector3D.dotProduct(nf, cache.normal(g))) > 0.999:
+                        key, origin, cn = plane_key(cache.centroid(f), nf)
                         if key in seen and seen[key][0]:
                             continue        # already corrected from a big face
                         if g.area() > f.area() and _drops_its_neighbour(
-                                f, nf, g):
+                                f, nf, g, cache):
                             # Its normal, through the op's own face.
-                            _, origin, cn = plane_key(f.centroid(),
+                            _, origin, cn = plane_key(cache.centroid(f),
                                                       g.normal())
                             seen[key] = (True, origin, cn)
                         elif key not in seen:

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op": "rectangle", "as": "w", "name": "外墙", "size": [4000, 200]},
+    {"op": "extrude", "target": {"ref": "w"}, "height": 3000},
+    {"op": "define_material", "name": "砖红", "rgb": [188, 73, 52]},
+    {"op": "paint", "target": {"ref": "w"}, "material": "砖红"},
+    {"op": "measure", "target": {"ref": "w"}},
+    {"op": "inspect", "target": {"ref": "w"}}
+  ]
+}

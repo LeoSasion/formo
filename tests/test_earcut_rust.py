@@ -16,10 +16,9 @@ import pytest
 
 from core import _native
 from core import triangulate as T
+from tests.earcut_reference import earcut_py
 
-native = _native.available()
-pytestmark = pytest.mark.skipif(native is None or not hasattr(native, "earcut"),
-                                reason="Rust engine without earcut")
+native = _native.require()
 
 
 def _both(points, holes=None):
@@ -27,9 +26,11 @@ def _both(points, holes=None):
                          list(holes or []))
     # The Python port works on Python floats (its ``_sign`` subtracts
     # booleans, which NumPy's refuse): hand it those, as every caller does.
-    py = T.earcut_py([(float(x), float(y)) for x, y in points],
+    py = earcut_py([(float(x), float(y)) for x, y in points],
                      list(holes or []))
-    return [tuple(t) for t in rust.tolist()], py
+    rows = [tuple(t) for t in rust.tolist()]
+    assert T.earcut(points, holes) == rows
+    return rows, py
 
 
 def _star(rng, n, r0=1.0, r1=3.0, cx=0.0, cy=0.0):
@@ -83,25 +84,38 @@ def test_the_degenerate_cases_recover_the_same_way():
         assert rust == py, (points, holes)
 
 
-def test_triangulate_goes_through_the_engine_when_it_is_on(monkeypatch):
+def test_triangulate_goes_through_the_required_engine(monkeypatch):
     from PySide6.QtGui import QVector3D as V
     called = []
-    real = native.earcut
+    real = native.earcut_rows
 
     class Spy:
         def __getattr__(self, name):
             return getattr(native, name)
 
-        def earcut(self, pts, holes):
+        def earcut_rows(self, pts, holes):
             called.append(len(pts))
             return real(pts, holes)
 
-    monkeypatch.setattr(_native, "native", Spy())
+    monkeypatch.setattr(_native, "_module", Spy())
     outer = [V(0, 0, 0), V(4, 0, 0), V(4, 4, 0), V(0, 4, 0)]
     hole = [V(1, 1, 0), V(1, 3, 0), V(3, 3, 0), V(3, 1, 0)]
     tris = T.triangulate(outer, [hole])
     assert called == [8] and len(tris) == 8
     # A convex face without holes fans in Python: no call.
     assert len(T.triangulate(outer)) == 2 and called == [8]
-    monkeypatch.setattr(_native, "native", None)
-    assert T.triangulate(outer, [hole]) == tris and called == [8]
+    monkeypatch.setattr(_native, "_module", None)
+    with pytest.raises(ImportError, match="formo_core"):
+        T.triangulate(outer, [hole])
+
+
+def test_earcut_input_shape_and_offsets():
+    xy = np.array([[0., 0.], [1., 0.], [1., 1.], [0., 1.]])
+    assert np.array_equal(native.earcut(xy[::-1]), native.earcut(xy[::-1].copy()))
+    assert native.earcut(xy[:0]).shape == (0, 3)
+    for holes in ([5], [4], [2, 1], [3, 3]):
+        with pytest.raises(ValueError, match="hole offsets"):
+            native.earcut(xy, holes)
+    for invalid in (xy[:, :1], xy.T):
+        with pytest.raises(ValueError, match="earcut points"):
+            native.earcut(invalid)

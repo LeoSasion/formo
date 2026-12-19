@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "action": "preview",
+  "unit": "mm",
+  "steps": [
+    {"op": "cylinder", "as": "column", "radius": 400, "height": 3000, "segments": 96},
+    {"op": "make_component", "target": {"ref": "column"}},
+    {"op": "instance", "as": "beam", "target": {"ref": "column"}, "origin": [5000, 0, 0]},
+    {"op": "instance", "as": "mirror", "target": {"ref": "column"}, "origin": [9000, 0, 0]},
+    {"op": "rotate", "target": {"ref": "beam"}, "axis": "y", "degrees": 90},
+    {"op": "mirror", "target": {"ref": "mirror"}, "axis": "x"},
+    {"op": "feature_reports", "targets": [{"ref": "column"}, {"ref": "beam"}, {"ref": "mirror"}], "with_handles": true}
+  ]
+}

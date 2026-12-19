@@ -1,0 +1,63 @@
+分派	功能组	整组进度	计算和状态边界	仍由服务端负责	后续取舍	关联批次	模块	总入口数	观测入口数	正常返回入口数	命令期见原生	仅快照见原生	其他阶段见原生	未观测入口名	全部入口名
+命令	组内编辑与选择	部分	入组所需几何规划与可绘轮廓。对象身份和权限在服务端	按当前上下文校验对象、切换编辑层级并管理选择	先把组内外可编辑判定的结果复用于同一修订	7、9、18	core/scene.py	5	5	5	3	1	0		enter_group leave_group leave_all_groups outliner_pick_group selection_expand
+命令	平面轮廓与绘制	部分	线段相交、环追踪、覆盖与属性来源、三角化	管理画线拆边、属性继承、形状参数和落图	一起传递边界索引和环，核对共享边及用户分缝	8、27–30、45、66–68、84–85	core/edits.py	7	7	7	7	0	0		rectangle rotated_rectangle line circle polygon arc3 draw_curve
+命令	辅助线与捕捉设置	尚未	设置、参考线和历史仍由服务端执行。捕捉几何另有原生查询	保存参考点、参考线、参考圆和绘图设置	优先控制快照大小，保持参考线自动归层	69、69 补测	scripts/formo_workbench.py	4	4	4	0	1	2		guide_circle guide_point guide_line modeling_aids
+命令	轴与真北	部分	变换及重排所需的网格规划。真北设置仍为文档属性	管理坐标轴、子组关系和项目方向	保留镜像、公用定义与组轴的联动	24–26	core/group.py	2	2	2	2	0	0		change_axes set_north
+命令	跟随路径	部分	扫掠与壁面索引、投影及缝合查询	选择路径及截面、组织扫掠结果和回滚	先验证有孔与急弯轮廓的属性和顺序	62–63、67	scripts/workbench_followme.py	1	1	1	1	0	0		follow_me
+命令	轮廓偏移	部分	点环关系、接触与孔归属	管理面环对应和偏移后的拓扑	按一份轮廓共用局部坐标	65–66	tools/offset.py	1	1	1	1	0	0		offset
+命令	倒角	部分	边界求交、圆角预览和局部几何	选择相邻边、参数与生成面	用冷提交与连续预览两个场景分别验收	70–71	core/fillet.py	1	1	1	1	0	0		bevel
+命令	擦除与删除	部分	批量边匹配、面轮廓查询、悬空对象规划	发布拓扑修改、清理悬空对象并维护撤销	相邻面与边的移除顺序必须稳定	31–33、98	core/mesh.py	2	2	2	2	0	0		erase delete
+命令	拉伸与推拉	部分	侧壁划分、折叠限制、共面筛选与平面重建	识别操作区域、重建共面关系和保留底面	保留底面、近共面、穿墙和撤销逐例比较	43、44、50、140	tools/pushpull.py	2	2	2	2	0	0		extrude push_pull
+命令	变换	部分	顶点重排、移动规划、纹理基底、平面判定	管理编辑上下文、纹理、组轴与历史	只对连续数据移交变换，保留对象绑定	25、26、35–37、42	core/history.py	5	5	5	5	0	0		rotate scale scale_exact flip move
+命令	布尔实体	部分	闭壳验证、布尔输入整理和结果边来源。布尔求解用 Manifold3D	验证操作数、调用 Manifold3D、恢复来源属性	避免从求解器输出还原多份临时列表	59–61	core/solids.py	1	1	1	1	0	0		solid_operation
+命令	材质与纹理	部分	UV 基底、颜色变换、取样与图像透明度	持有材质库、纹理钉点、对象正反面及贴图引用	图像字节整批传入。文档端保留有序登记与失败恢复	4、5、26、38–41、81–83、119–124	scripts/workbench_materials.py	4	4	4	3	0	0		place_image texture_position apply_material material_edit
+命令	曲线与边	部分	曲线识别、重分段、接缝平面与边标记查询	保持曲线身份、重分段、合并和软化规则	保留分段身份与编辑前后历史	45、46、67–68	core/curve_segments.py	3	3	3	1	1	0		join_segments curve_segments edge_soften
+命令	BIM 标签	部分	清单所需体积、面积和壳体计算。标签关联由文档管理	绑定构件标识、标签、分类和选择	优先避免反复解析同一批标签目标	56–58	scripts/workbench_bim.py	3	3	3	1	0	2		bim_tag bim_untag bim_select
+命令	交付与对象属性	尚未	项目字段、对象元数据与校验由服务端管理	项目字段、交付元数据与标识	继续复用已有计量结果	56–58	scripts/workbench_delivery.py	2	2	2	1	1	0		delivery_project_set delivery_object_set
+命令	样式与水印	尚未	样式与水印顺序、资源管理和命令仍在服务端	维护样式、水印、次序和外部图像	元数据操作避免复制网格	127–128	scripts/workbench_appearance.py	6	6	6	0	0	5		style_apply style_mix appearance_set watermark_update watermark_delete watermark_move
+命令	组件与组	部分	有序焊接、组装、候选面筛选与纹理变换	保留实例、共享定义和父子关系	先稳定组件间共享身份及撤销重做再动所有权	6、10、23、24、131–137	core/group.py	9	9	9	5	0	0		component_place component_unique component_replace component_split component_parts_visible make_group explode component_make group_reparent
+命令	文字实体	部分	字形侧壁索引与几何拼装。字体轮廓来自 fontTools	管理字体、文字轮廓与实体归属	保留字体读取与缺字反馈	73	scripts/workbench_solid_text.py	2	2	2	1	0	1		solid_text_place solid_text_edit
+命令	地形	部分	三角网、等高线、压平、贴地、局部高度与剖面	管理来源、高程、采样、雕刻和版本失效	按地形修订复用采样索引	47–49、86–88、106–108	scripts/workbench_terrain.py	11	11	11	8	1	1		terrain_settings terrain_use_selection terrain_profile_add terrain_profile_remove terrain_grid terrain_deform terrain_stamp terrain_drape terrain_height terrain_contours terrain_points
+命令	剖面与剖切盒	部分	交线、端帽、父环、孔洞与排线	维护剖面对象、开关、显示及图层材质	保留双面材质与可见性	75–80	scripts/workbench_annotations.py	11	11	11	0	0	7		section_place section_enable section_reverse section_rename section_delete section_move section_fill section_frame section_box_add section_box_edit section_box_delete
+命令	尺寸和标注	部分	锚点候选、尺寸线投影与英寸格式化	维护尺寸、锚点、引线与文字样式	独立原型与高度共享场景分开测量	94–96	scripts/workbench_annotations.py	9	9	9	1	0	3		dimension_add dimension_edit dimension_delete dimension_move label_add label_edit label_delete label_move annotation_style
+命令	对象树	尚未	名称、锁定、变层和选择规则仍由文档持有	实体名称、层次、锁定与权限	按请求核对权限，避免整树重复遍历	7、18	scripts/workbench_entities.py	7	7	7	0	0	7		object_batch_rename object_hide object_show object_lock object_unlock object_rename object_layer
+命令	图层	部分	几何归层查询、图案裁剪与目录关系。活动层切换归文档	图层身份、活动层和绘图属性，图案裁剪用 Rust	区分设置与绘制，保持已有对象归属	7、34、独立修复、100、113–114	core/layers.py	7	7	7	0	0	7		layer_add layer_rename layer_visible layer_lock layer_active layer_color layer_drafting
+命令	开洞	部分	墙体几何、闭壳与批量采样	管理开口所在墙体及洞口归属	持久标识和跨墙重建先保持在文档	74	scripts/workbench_entities.py	1	1	1	1	0	0		cut_opening
+命令	实体诊断	部分	绕向、体积和闭合性检验	诊断报告、修复和回滚	继续以实际修复后拓扑和历史验收	72	scripts/workbench_solid_inspector.py	1	1	1	1	0	0		solid_inspector_repair
+命令	地理定位	部分	WGS84 投影和测线点位解算	位置参考、路线、地理坐标和场地数据	避免本地向量和地理坐标的重复往返	105、109–110	scripts/workbench_site.py	5	5	5	3	0	0		site_location site_point site_path site_path_move model_info_clear_location
+命令	渲染设置	保留适配	Blender 宿主参数及任务接口	Blender 场景光照选项	仅在独立数值热点有实测收益后考虑拆出	保留宿主	scripts/workbench_blender.py	1	1	1	0	0	0		blender_lighting
+命令	场景与动画	部分	有序目录解析及保存照片的相机解算。动画编排仍为服务端职责	保存场景次序、文件夹和过渡参数	失效限定到变化的文件夹或相机	111、115–116、118	scripts/formo_workbench.py	11	11	11	4	0	5		scene_add scene_update scene_show scene_rename scene_move scene_delete scene_folder_add scene_folder_rename scene_folder_delete scene_tree_move animation_settings
+命令	单位	尚未	单位设置和解析由文档持有，分数格式化可复用原生实现	单位、格式和解析规则	不把轻量设置推到跨语言接口	104	scripts/formo_workbench.py	1	1	1	0	0	1		units_set
+命令	照片匹配	部分	标定基底、朝向、眼点与比例	设置照片位置与相机信息	吸附前后共享镜头基底，变化的控制点需重新定位	112	scripts/workbench_photo.py	1	1	1	1	0	0		photo_save
+命令	剪贴板	部分	粘贴引用使用网格规划、纹理变换和对象重排	复制引用、选择与粘贴位置	保留宿主剪贴板及粘贴后的身份映射	9、23–26	scripts/formo_workbench.py	4	4	4	4	0	0		copy cut paste paste_in_place
+命令	文档与历史	部分	有序成员差异、临时坐标与部分拓扑快照	管理场景替换、回滚、命令及撤销重做栈	撤销栈仍由服务端持有。按命令迁入可重放变更集	9、26、97、99、130、134、140	core/history.py	4	4	4	2	0	1		undo redo new demo
+命令	图纸	部分	图框范围与可用格点搜索	图纸、视图、尺寸、文字和打印设置。摘要复用保存场景的名称索引	保持单位、自动编号和文字编辑	101–103	scripts/workbench_sheets.py	10	10	10	0	0	9		sheet_add sheet_print sheet_move sheet_settings sheet_place sheet_add_text sheet_add_dimension sheet_add_baseline sheet_edit_item sheet_remove_item
+会话 action	会话管理	保留适配	服务生命周期、心跳及名称	管理会话生命周期、心跳与名称	保留会话协议与所有权	保留宿主	scripts/formo_workbench.py	3	3	3	0	0	0		retire heartbeat saved-name
+会话 action	快照与命令入口	部分	几何投影、显示计划和回复编码	会话、修订、协议协商、错误恢复与回复生成	将本次修订内重复编码和列表装配作为下一步依据	1–10	scripts/formo_workbench.py	2	2	2	1	0	1		(empty) command
+会话 action	工程载入与保存	部分	受支持的 JSON 与二进制网格解码、延迟拓扑和写出块	持有工程对象、资源与归档生命周期	原有历史格式、资源和异常路径须能重开	6、10、38–41、115、117、141	formats/igz.py	3	3	3	0	0	3		download recovery open
+会话 action	导入	部分	STL、GLB、OBJ 等格式的几何解码或装配、SKP 边标记及 DXF 焊点	格式选择、伴随文件、进度、取消和装配	保留第三方格式库、伴随文件处理和取消	11–17、19–22、92–93、97、125–126、140	scripts/workbench_imports.py	4	4	4	0	0	1		import-prepare import-companions import-cancel import-model
+会话 action	材质、样式与贴图	部分	颜色采样、透明度检测和贴图解算	材质引用、资源解码和纹理位置	按文件内容与资源引用管理失效	119–124、127–128	scripts/workbench_materials.py	5	5	5	0	0	2		materials appearance watermark-import watermark-image material-texture
+会话 action	BIM 查询和导出	部分	体积、壳几何与 IFC 图元行	解析分类、计量、属性和导出选项	由 IfcOpenShell 创建与验证实体	56–58	scripts/workbench_bim.py	2	2	2	0	0	2		bim bim-export
+会话 action	交付	保留适配	交付清单、校验与打包依赖宿主文件接口	校验、清单、资源打包与交付	保持现有文件格式	56–58	scripts/workbench_delivery.py	3	3	3	0	0	1		bim-delivery bim-delivery-package bim-delivery-zip
+会话 action	场景与 Blender	保留适配	渲染任务交接和外部输出	管理渲染偏好、外部任务与文件交接	继续用宿主接口	保留宿主	scripts/workbench_blender.py	3	3	3	0	0	0		blender-config blender-render blender-output
+会话 action	地形	部分	测量数据三角化和沿路径高程	坐标选择、地形构造、剖面采样及输出	同时验证稀疏与密集的测线	47–49、106–108	scripts/workbench_terrain.py	3	3	3	0	0	3		terrain-import terrain-profile terrain-profile-csv
+会话 action	图层图案	部分	图案与多环裁剪。文件选择与图案登记在宿主	保存填充图案与导入资源，复用预览和 Rust 裁剪	同次回复共享图案几何	113–114	scripts/workbench_drafting.py	1	1	1	0	0	1		layer-pattern-import
+会话 action	组件查询与预览	部分	预览几何的延迟网格与三角化	组件列表、部件、预览与缩略图	索引、部件读取和缩略图存储由服务端管理	6、23、24	scripts/workbench_components.py	4	4	4	0	0	1		components component-parts component-thumbnail component-preview
+会话 action	模型及实体信息	部分	几何量、曲线和轮廓判断	实体检索、选择约束与属性元数据	避免每项属性重复读取同一对象	7、18、45	scripts/workbench_entities.py	2	2	2	0	0	1		model-info entity-properties
+会话 action	文字实体	部分	字形网格和壁面生成	管理字体参数、轮廓和文字预览	字体发现与宿主依赖保留	73	scripts/workbench_solid_text.py	2	2	2	0	0	1		solid-text solid-text-preview
+会话 action	粘贴预览	部分	组件几何变换和显示所需三角化	解析已复制的对象并返回显示数据	先复用已确认的组件几何	23–26	scripts/formo_workbench.py	1	1	1	0	0	0		paste-preview
+会话 action	动画计划	尚未	帧参数、过渡及时间线由服务端编排	组织过渡、帧与导出参数	复用已有相机数据并保留输出次序	111	scripts/formo_workbench.py	1	1	1	0	0	0		animation-plan
+会话 action	单位	部分	英寸分数约分及格式化	格式预览、单位设置及默认值	保留项目单位规则和本地化字符串	104	scripts/formo_workbench.py	3	3	3	0	0	1		unit-values unit-preview unit-defaults
+会话 action	场地数据	部分	坐标投影和路径坐标换算	坐标转换、搜索和外部地图资源	地图服务、网络、凭据由宿主负责	105、109–110	scripts/workbench_site.py	4	4	4	0	0	2		site-convert site-search site-preview site-overlays
+会话 action	实体诊断	部分	闭壳、绕向、体积和内外判断	汇总错误并定位实体	批量处理多壳，保留问题对象定位	72	scripts/workbench_solid_inspector.py	1	1	1	0	0	1		solid-inspector
+会话 action	路径跟随预览	部分	截面投影与扫掠规划	读取所选轮廓、组织扫掠预览	预览和正式提交复用相同数值规则	62	scripts/workbench_followme.py	1	1	1	0	0	1		follow-me-preview
+会话 action	倒角预览	部分	圆角与角部几何	选择倒角目标、生成预览	用冷启动和连续编辑分别检查	71	scripts/formo_workbench.py	1	1	1	0	0	0		bevel-preview
+会话 action	闭壳验证	部分	壳体拓扑和体积	判定是否具备运算条件	保持验证失败时不修改输入	56、60	scripts/workbench_solids.py	1	1	1	0	0	1		solid-check
+会话 action	曲线预览	部分	曲线识别及有序段计算	候选段、方向与链验证	预览和正式命令保留相同分段规则	45、46	scripts/formo_workbench.py	1	1	1	0	0	0		join-preview
+会话 action	模型导出	部分	OBJ、STL、GLB 写出及 DAE 索引规划	选择范围、格式、文件、单位和材质选项	浮点格式化与宿主资源写出按完整负载取舍	51–55	scripts/workbench_exchange.py	3	3	3	0	0	2		export-glb export-model exchange-preferences
+会话 action	图纸	部分	图框范围与布局查询，矢量图元复用隐线内核	预览、图集、系统打印和能力协商	打印、格式库与系统能力由宿主管理	101–103	scripts/workbench_sheets.py	5	5	5	0	0	0		sheet-preview sheet-export sheet-export-set sheet-system-print sheet-capabilities
+会话 action	矢量图	部分	隐线、投影遮挡、裁剪及四点纹理投影	视图参数、图层、样式与文件输出	保留进度回调与输出次序	89–91、138–139	scripts/workbench_vector.py	1	1	1	0	0	1		export-vector
+会话 action	自动化与扩展	保留适配	宿主桥、控制台和扩展调用	保留宿主 API、Python 控制台与外部集成	维持宿主 ABI 与用户脚本兼容	保留宿主	scripts/formo_workbench.py	3	3	3	0	0	0		workbench-bridge python-console assistant
+会话 action	照片匹配	部分	标定与相机摆放	照片资源和相机匹配	保留图像读取和 EXIF 解释	112	scripts/workbench_photo.py	3	3	3	0	0	2		photo-import photo-match photo-image
+会话 action	渲染快照	部分	按指定场景投影和几何编码	生成指定场景的相机和网格	按修订复用可见网格	1–5	scripts/formo_workbench.py	1	1	1	0	1	0		render-scene
+会话 action	纹理位置	部分	纹理坐标、方向和基底变换	读取纹理坐标与钉点	保留钉点输入、尺寸与图片资源	82–83	scripts/workbench_texture_position.py	1	1	1	0	0	1		texture-position

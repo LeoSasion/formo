@@ -28,26 +28,10 @@ from pathlib import Path
 
 from PySide6.QtGui import QMatrix4x4, QVector3D
 
+from formats.fuse import _add_fused
 from formats.meshexport import export_triangles
 
 _NS = "{http://www.collada.org/2005/11/COLLADASchema}"
-
-def _add_fused(mesh, fused) -> None:
-    """Add ``fuse_coplanar_loops`` output to ``mesh``, falling back to a
-    region's original loops when the fused polygon is rejected."""
-    for outer, holes, attrs, originals in fused:
-        try:
-            f = mesh.add_face(outer, holes or None)
-            if attrs:
-                f.attrs.update(attrs)
-        except Exception:  # noqa: BLE001 — irregular region: keep its pieces
-            for pts in originals:
-                try:
-                    f = mesh.add_face(pts)
-                    if attrs:
-                        f.attrs.update(attrs)
-                except Exception:  # noqa: BLE001
-                    continue
 
 
 # Imports up to this many polygons get the full editable-import pipeline
@@ -137,23 +121,31 @@ def _ncname(text: str) -> str:
     return out
 
 
-def _convex(pts, normal) -> bool:
-    """Whether the polygon turns the same way, and really turns, at every
-    corner. Many COLLADA readers fan-triangulate a ``<polylist>`` from its
-    first vertex, which is only right for strictly convex polygons: a
-    concave face would fold, and a corner on a straight edge (a point along
-    a mitred or subdivided edge) makes zero-area slivers that other
-    programs refuse (#314). Those faces go out as triangles instead."""
-    from PySide6.QtGui import QVector3D
-    n = len(pts)
-    for i in range(n):
-        a, b, c = pts[i - 1], pts[i], pts[(i + 1) % n]
-        # Twice the corner triangle's signed area; below 2 × 0.001 mm² the
-        # corner is straight (meshexport's _MIN_TRI_AREA).
-        if QVector3D.dotProduct(QVector3D.crossProduct(b - a, c - b),
-                                normal) < 2e-9:
-            return False
-    return True
+def _face_rows(scene, mesh, smoother):
+    """Choose COLLADA polylist or triangles without changing paint order."""
+    from itertools import islice
+    from core._native import native, qt_hypot
+    from core.mesh import Face as MeshFace
+
+    visible = (f for f in mesh.faces if scene.entity_visible(f) and len(f.loop) >= 3)
+    while faces := list(islice(visible, 4096)):
+        # A hole always requires an explicit triangulation.
+        plain = [face for face in faces if not face.hole_loops]
+        rings = [[p.toTuple() for p in face.vertices] for face in plain]
+        h = qt_hypot(calibrate=len(plain) >= 4096)
+        derive = h is not None and all(type(f) is MeshFace for f in plain)
+        normals = None if derive else [smoother.flat(face).toTuple() for face in plain]
+        turns, generated = native.strict_polygons(rings, normals, h, qt_vector=QVector3D)
+        if generated is not None:
+            for face, normal in zip(plain, generated, strict=True):
+                smoother._flat[face] = QVector3D(*normal)
+        rows = zip(turns, rings, strict=True)
+        for face in faces:
+            if face.hole_loops:
+                yield face, None
+            else:
+                convex, xyz = next(rows)
+                yield face, xyz if convex else None
 
 
 def _matrix_text(m) -> str:
@@ -196,6 +188,8 @@ def save_dae(scene, path, project_name: str = "FORMO · 方墨 model") -> None:
     """
     import shutil
     from datetime import datetime, timezone
+    from functools import lru_cache
+    from core._native import native
 
     from core.group import effective_material
     from core.materials import effective_attrs
@@ -243,12 +237,16 @@ def save_dae(scene, path, project_name: str = "FORMO · 方墨 model") -> None:
             info["mat"] = attrs["mat"]
         return key, info, tex if key[0] == "tex" else None
 
-    def face_uvs(face, tex, pts):
+    def face_uvs(normal, tex, pts):
         uvw = tex.get("uvw")
         if uvw:
             return affine_uv(uvw, pts)
-        return planar_uv(face.normal(), pts, tex.get("sw", 1.0) or 1.0,
+        return planar_uv(normal, pts, tex.get("sw", 1.0) or 1.0,
                          tex.get("sh", 1.0) or 1.0, float(tex.get("rot", 0.0)))
+
+    @lru_cache(maxsize=4096)
+    def decimal(value):
+        return f"{value:.6f}"
 
     def geometry(mesh, name: str, paint=None):
         """``(geom_id, bindings)`` for ``mesh`` (written once per mesh and
@@ -266,21 +264,32 @@ def save_dae(scene, path, project_name: str = "FORMO · 方墨 model") -> None:
         uvs: list = []
         uidx: dict = {}
 
-        def nj(v) -> int:
-            k = (round(v.x(), 6), round(v.y(), 6), round(v.z(), 6))
-            i = nidx.get(k)
+        # Shared corners often occur unchanged in several faces. Keep
+        # decimal equality, first appearance and signed-zero spelling in
+        # the output tables. Limit the exact-coordinate lookup to a block.
+        exact_normals = {}
+        exact_positions = {}
+
+        def index_xyz(coords, exact, indices, values) -> int:
+            i = exact.get(coords)
+            if i is not None:
+                return i
+            x, y, z = coords
+            k = (round(x, 6), round(y, 6), round(z, 6))
+            i = indices.get(k)
             if i is None:
-                i = nidx[k] = len(normals)
-                normals.append(k)
+                i = indices[k] = len(values)
+                values.append(k)
+            if len(exact) == 8192:
+                exact.clear()
+            exact[coords] = i
             return i
 
-        def pi(p) -> int:
-            k = (round(p.x(), 6), round(p.y(), 6), round(p.z(), 6))
-            i = pidx.get(k)
-            if i is None:
-                i = pidx[k] = len(positions)
-                positions.append(k)
-            return i
+        def nj(v):
+            return index_xyz(v.toTuple(), exact_normals, nidx, normals)
+
+        def pi(p):
+            return index_xyz(p.toTuple(), exact_positions, pidx, positions)
 
         def ui(uv) -> int:
             k = (round(uv[0], 6), round(uv[1], 6))
@@ -292,35 +301,47 @@ def save_dae(scene, path, project_name: str = "FORMO · 方墨 model") -> None:
 
         # key -> {"poly": (vcounts, tokens), "tri": tokens}
         prims: dict = {}
-        for face in mesh.faces:
-            if not scene.entity_visible(face) or len(face.loop) < 3:
-                continue
-            attrs = (effective_attrs(face.attrs, paint) or {}) if paint else face.attrs
-            key, info, tex = face_key(attrs)
-            mat_id(key, info)
+        default_surface = None
+        for face, ring in _face_rows(scene, mesh, smoother):
+            # A placement has a single container paint. Default faces
+            # inherit the same material and reference the same output list.
+            if not face.attrs and default_surface is not None:
+                slot, tex = default_surface
+            else:
+                attrs = (effective_attrs(face.attrs, paint) or {}) if paint else face.attrs
+                key, info, tex = face_key(attrs)
+                mat_id(key, info)
+                if key not in prims:
+                    prims[key] = {"vc": [], "poly": [], "tri": [], "runs": []}
+                slot = prims[key]
+                if not face.attrs:
+                    default_surface = slot, tex
             n = smoother.flat(face)
             corners = smoother.corners(face)
             flat_i = nj(n)
 
-            def ni_at(p):
-                c = corners.get(p.toTuple())
-                return nj(c) if c is not None else flat_i
-            slot = prims.setdefault(key, {"vc": [], "poly": [], "tri": [],
-                                          "runs": []})
-            if face.hole_loops or not _convex(face.vertices, n):
+            if ring is None:
                 tris_of_face = list(export_triangles(face, n))
                 slot["runs"].append(len(tris_of_face))
                 for tri in tris_of_face:
                     pts = list(tri)
-                    uv = face_uvs(face, tex, pts) if tex is not None else None
+                    uv = face_uvs(n, tex, pts) if tex is not None else None
                     for k, p in enumerate(pts):
-                        slot["tri"] += [pi(p), ni_at(p)] + ([ui(uv[k])] if uv else [])
+                        c = corners.get(p.toTuple()) if corners else None
+                        slot["tri"].extend((pi(p), nj(c) if c is not None else flat_i))
+                        if uv:
+                            slot["tri"].append(ui(uv[k]))
             else:
-                pts = face.vertices
-                uv = face_uvs(face, tex, pts) if tex is not None else None
-                slot["vc"].append(len(pts))
-                for k, p in enumerate(pts):
-                    slot["poly"] += [pi(p), ni_at(p)] + ([ui(uv[k])] if uv else [])
+                # Reuse exactly the coordinates tested for strict turns.
+                uv = face_uvs(n, tex, face.vertices) if tex is not None else None
+                slot["vc"].append(len(ring))
+                tokens = slot["poly"]
+                for k, xyz in enumerate(ring):
+                    tokens.append(index_xyz(xyz, exact_positions, pidx, positions))
+                    c = corners.get(xyz) if corners else None
+                    tokens.append(nj(c) if c is not None else flat_i)
+                    if uv:
+                        tokens.append(ui(uv[k]))
         lines: list = []
         soft: list = []
         for e in mesh.edges:
@@ -339,7 +360,9 @@ def save_dae(scene, path, project_name: str = "FORMO · 方墨 model") -> None:
         out: list[str] = [f'<geometry id="{gid}" name="{_xml_escape(_ncname(name))}"><mesh>']
 
         def source(sid, data, params):
-            flat = " ".join(f"{c:.6f}" for t in data for c in t)
+            # Zero is deliberately uncached: -0.0 and 0.0 compare equal
+            # but have different spellings in a COLLADA float_array.
+            flat = " ".join(decimal(c) if c else f"{c:.6f}" for t in data for c in t)
             out.append(
                 f'<source id="{gid}-{sid}"><float_array id="{gid}-{sid}-array" '
                 f'count="{len(data) * len(params)}">{flat}</float_array>'
@@ -368,17 +391,17 @@ def save_dae(scene, path, project_name: str = "FORMO · 方墨 model") -> None:
             if slot["vc"]:
                 out.append(f'<polylist material="{sym}" count="{len(slot["vc"])}">'
                            + inputs + "<vcount>"
-                           + " ".join(map(str, slot["vc"])) + "</vcount><p>"
-                           + " ".join(map(str, slot["poly"])) + "</p></polylist>")
+                           + native.dae_indices(slot["vc"]) + "</vcount><p>"
+                           + native.dae_indices(slot["poly"]) + "</p></polylist>")
             if slot["tri"]:
                 count = len(slot["tri"]) // (3 * stride)
                 out.append(f'<triangles material="{sym}" count="{count}">'
-                           + inputs + "<p>" + " ".join(map(str, slot["tri"]))
+                           + inputs + "<p>" + native.dae_indices(slot["tri"])
                            + "</p></triangles>")
         if lines:
             out.append(f'<lines count="{len(lines) // 2}">'
                        f'<input semantic="VERTEX" source="#{gid}-vtx" offset="0"/>'
-                       "<p>" + " ".join(map(str, lines)) + "</p></lines>")
+                       "<p>" + native.dae_indices(lines) + "</p></lines>")
         # Which edges are soft (smoothed): other importers re-smooth on their own;
         # FORMO · 方墨's importer restores them exactly from here.
         soft_idx = [(pidx.get((round(a.x(), 6), round(a.y(), 6), round(a.z(), 6))),
@@ -391,7 +414,7 @@ def save_dae(scene, path, project_name: str = "FORMO · 方墨 model") -> None:
         if soft_idx or runs:
             out.append(f'<extra><technique profile="{_STRUCTURED_PROFILE}">'
                        + (f"<soft>{' '.join(soft_idx)}</soft>" if soft_idx else "")
-                       + "".join(f'<faces material="{sym}">{" ".join(map(str, r))}</faces>'
+                       + "".join(f'<faces material="{sym}">{native.dae_indices(r)}</faces>'
                                  for sym, r in runs)
                        + "</technique></extra>")
         out.append("</mesh></geometry>")
@@ -1009,20 +1032,9 @@ def _image_has_cutout(dae: _Dae, path: str) -> bool:
     cached = dae._img_alpha.get(path)
     if cached is not None:
         return cached
-    from PySide6.QtCore import Qt
     from PySide6.QtGui import QImage
-    img = QImage(path)
-    ok = False
-    if not img.isNull() and img.hasAlphaChannel():
-        small = img.scaled(32, 32, Qt.IgnoreAspectRatio,
-                           Qt.FastTransformation)
-        for yy in range(small.height()):
-            for xx in range(small.width()):
-                if small.pixelColor(xx, yy).alpha() < 32:
-                    ok = True
-                    break
-            if ok:
-                break
+    from core.texture import _decoded_has_cutout
+    ok = _decoded_has_cutout(QImage(path))
     dae._img_alpha[path] = ok
     return ok
 
@@ -2012,8 +2024,7 @@ def _load_dae_inner(scene, path, progress=None):
                 zpts = [dae.to_zup(p) for p in loop]
                 raw.append((zpts, _face_attrs(zpts, color, tex)))
             target = Mesh()
-            for item in fuse_coplanar_loops(raw):
-                _add_fused(target, [item])
+            _add_fused(target, fuse_coplanar_loops(raw))
             soften_smooth_edges(target)
             return target
 
@@ -2112,8 +2123,7 @@ def _load_dae_inner(scene, path, progress=None):
                 zpts = [dae.to_zup(p) for p in loop]
                 raw.append((zpts, _face_attrs(zpts, color, tex)))
             target = Mesh()
-            for item in fuse_coplanar_loops(raw):
-                _add_fused(target, [item])
+            _add_fused(target, fuse_coplanar_loops(raw))
             soften_smooth_edges(target)
             if target.faces:
                 g = Group(target, name=name)
@@ -2153,11 +2163,7 @@ def _load_dae_inner(scene, path, progress=None):
         tick(0.5, "Merging coplanar faces…")
         fused = fuse_coplanar_loops(raw)
         target = Mesh()
-        n = max(len(fused), 1)
-        for k, item in enumerate(fused):
-            if progress is not None and k % 8192 == 0:
-                tick(0.6 + 0.3 * k / n, "Building the model…")
-            _add_fused(target, [item])
+        _add_fused(target, fused, tick if progress is not None else None)
         tick(0.92, "Smoothing edges…")
         soften_smooth_edges(target)
         scene.groups.append(Group(target, name=Path(path).stem))

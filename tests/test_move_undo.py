@@ -74,8 +74,13 @@ def test_plain_move_reuses_the_rollback_snapshot(monkeypatch):
     move = MoveVerticesCommand([V(0, 0), V(2, 0), V(2, 2), V(0, 2)],
                                QVector3D(0, 10, 0))
     assert hist.execute(move)
-    assert len(snapshots) == 2
+    assert len(snapshots) == 1
     assert move._before is snapshots[0]
+    assert move._after == capture_state()
+    assert move._after["edge_state"] is move._before["edge_state"]
+    assert move._after["vpos"] is not move._before["vpos"]
     assert (0.0, 10.0) in _positions(scene)
     hist.undo()
     assert (0.0, 0.0) in _positions(scene)
+    assert hist.redo() and move._after == capture_state()
+    assert len(snapshots) == 1

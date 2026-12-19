@@ -14,8 +14,11 @@
 //! [`Bail`]: the caller reads the whole document the old way, so a document
 //! never opens differently (or fails differently) because of this file.
 
+#[cfg(feature = "python")]
 use rayon::prelude::*;
 use std::collections::HashMap;
+
+pub(crate) mod proof;
 
 /// Something this reader does not take; the old parser decides.
 #[derive(Debug)]
@@ -46,6 +49,8 @@ pub struct Block {
     pub layers: Vec<i32>,
     /// Layer names as they are spelled in the document, quotes included.
     pub layer_names: Vec<Vec<u8>>,
+    /// Ordinal and original JSON of painted edges in native model files.
+    pub edge_materials: Vec<(usize, Vec<u8>)>,
     pub sizes: Vec<i64>,
     pub counts: Vec<i64>,
     pub face_attr: Vec<i64>,
@@ -103,7 +108,8 @@ fn next_structural(d: &[u8], mut i: usize) -> usize {
     while let Some(c) = d.get(i..i + 8) {
         let w = u64::from_le_bytes(c.try_into().unwrap());
         let b = w | (L * 0x20); // [ ] to { }
-        let m = zero(w ^ (L * b'"' as u64)) | zero(b ^ (L * b'{' as u64)) | zero(b ^ (L * b'}' as u64));
+        let m =
+            zero(w ^ (L * b'"' as u64)) | zero(b ^ (L * b'{' as u64)) | zero(b ^ (L * b'}' as u64));
         if m != 0 {
             return i + (m.trailing_zeros() / 8) as usize;
         }
@@ -141,7 +147,8 @@ fn skip_value(d: &[u8], mut i: usize) -> R<usize> {
         }
         _ => {
             let s = i;
-            while i < d.len() && !matches!(d[i], b',' | b']' | b'}' | b' ' | b'\n' | b'\r' | b'\t') {
+            while i < d.len() && !matches!(d[i], b',' | b']' | b'}' | b' ' | b'\n' | b'\r' | b'\t')
+            {
                 i += 1;
             }
             if i == s {
@@ -207,7 +214,10 @@ impl Walker<'_> {
                     if ws(d, v + 1) != end - 1 {
                         let first = this.is_none();
                         let n = *this.get_or_insert_with(|| {
-                            self.spans.push(Span { edges: None, faces: None });
+                            self.spans.push(Span {
+                                edges: None,
+                                faces: None,
+                            });
                             self.spans.len() - 1
                         });
                         if is_e {
@@ -358,7 +368,13 @@ fn flag(d: &[u8], i: usize) -> R<(bool, usize)> {
     }
 }
 
-fn parse_edges(d: &[u8], s: usize, b: &mut Block, names: &mut HashMap<Vec<u8>, i32>) -> R<()> {
+fn parse_edges(
+    d: &[u8],
+    s: usize,
+    b: &mut Block,
+    names: &mut HashMap<Vec<u8>, i32>,
+    edge_materials: bool,
+) -> R<()> {
     let mut i = ws(d, s + 1);
     loop {
         i = ws(d, expect(d, i, b'{')?);
@@ -409,6 +425,11 @@ fn parse_edges(d: &[u8], s: usize, b: &mut Block, names: &mut HashMap<Vec<u8>, i
                             .map_err(|_| Bail)?;
                         end = e;
                     }
+                }
+                b"\"material\"" if edge_materials => {
+                    bit = 64;
+                    end = skip_value(d, v)?;
+                    b.edge_materials.push((b.flags.len(), d[v..end].to_vec()));
                 }
                 b"\"layer\"" => {
                     bit = 32;
@@ -565,8 +586,23 @@ fn parse_faces(d: &[u8], s: usize, b: &mut Block) -> R<()> {
 
 /// The document with every mesh block's arrays taken out (`"_njb": n` left
 /// in each: its number in the second value), and those blocks.
+#[cfg(feature = "python")]
 pub fn mesh_blocks(d: &[u8]) -> R<(Vec<u8>, Vec<Block>)> {
-    let mut w = Walker { d, spans: Vec::new(), edits: Vec::new() };
+    // The Python array tuple has no edge paint table. Preserve its fallback
+    // to the full document loader whenever a painted edge is encountered.
+    read_mesh_blocks(d, false)
+}
+
+pub(crate) fn model_mesh_blocks(d: &[u8]) -> R<(Vec<u8>, Vec<Block>)> {
+    read_mesh_blocks(d, true)
+}
+
+fn read_mesh_blocks(d: &[u8], edge_materials: bool) -> R<(Vec<u8>, Vec<Block>)> {
+    let mut w = Walker {
+        d,
+        spans: Vec::new(),
+        edits: Vec::new(),
+    };
     let mut i = ws(d, 0);
     if at(d, i)? != b'{' {
         return Err(Bail);
@@ -591,14 +627,18 @@ pub fn mesh_blocks(d: &[u8]) -> R<(Vec<u8>, Vec<Block>)> {
     if ws(d, i + 1) != d.len() {
         return Err(Bail);
     }
-    let blocks = w
-        .spans
-        .par_iter()
+    // The standalone host links this same reader without the Python host's
+    // parallel scheduler. Both paths return blocks in file order.
+    #[cfg(feature = "python")]
+    let spans = w.spans.par_iter();
+    #[cfg(not(feature = "python"))]
+    let spans = w.spans.iter();
+    let blocks = spans
         .map(|sp| {
             let mut b = Block::default();
             if let Some((s, _)) = sp.edges {
                 let mut names = HashMap::new();
-                parse_edges(d, s, &mut b, &mut names)?;
+                parse_edges(d, s, &mut b, &mut names, edge_materials)?;
             }
             if let Some((s, _)) = sp.faces {
                 parse_faces(d, s, &mut b)?;
@@ -619,4 +659,15 @@ pub fn mesh_blocks(d: &[u8]) -> R<(Vec<u8>, Vec<Block>)> {
     }
     out.extend_from_slice(&d[at_..]);
     Ok((out, blocks))
+}
+
+#[cfg(test)]
+#[test]
+fn painted_edges_require_a_reader_with_an_edge_material_table() {
+    let document = br#"{"scene":{"protos":[{"edges":[{"a":[0,0,0],"b":[1,0,0],
+        "material":{"color":[1,0,0],"mat":"Red"}}],"faces":[]}]}}"#;
+    assert!(read_mesh_blocks(document, false).is_err());
+    let (_, blocks) = model_mesh_blocks(document).unwrap();
+    assert_eq!(blocks[0].edge_materials.len(), 1);
+    assert_eq!(blocks[0].edge_materials[0].0, 0);
 }

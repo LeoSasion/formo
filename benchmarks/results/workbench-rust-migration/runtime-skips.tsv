@@ -1,0 +1,33 @@
+批次	来源	模块	源行	pytest报告跳过数	补齐依赖后执行数	pytest原因
+0	缺少 IfcOpenShell	tests/test_workbench_bim.py	70	1	1	could not import 'ifcopenshell': No module named 'ifcopenshell'
+1	缺少 IfcOpenShell	tests/test_delivery_workflow.py	67	1	1	could not import 'ifcopenshell': No module named 'ifcopenshell'
+1	缺少 IfcOpenShell	tests/test_delivery_workflow.py	157	1	1	could not import 'ifcopenshell': No module named 'ifcopenshell'
+1	缺少 IfcOpenShell	tests/test_delivery_workflow.py	182	1	1	could not import 'ifcopenshell': No module named 'ifcopenshell'
+1	缺少 IfcOpenShell	tests/test_delivery_workflow.py	200	1	1	could not import 'ifcopenshell': No module named 'ifcopenshell'
+2	缺少 IfcOpenShell	tests/test_ifc43_export.py	78	2	2	could not import 'ifcopenshell': No module named 'ifcopenshell'
+2	缺少 IfcOpenShell	tests/test_ifc43_export.py	107	2	2	could not import 'ifcopenshell': No module named 'ifcopenshell'
+2	缺少 IfcOpenShell	tests/test_ifc43_export.py	128	2	2	could not import 'ifcopenshell': No module named 'ifcopenshell'
+2	缺少 IfcOpenShell	tests/test_ifc43_export.py	137	4	4	could not import 'ifcopenshell': No module named 'ifcopenshell'
+2	缺少 IfcOpenShell	tests/test_ifc43_export.py	29	32	32	could not import 'ifcopenshell': No module named 'ifcopenshell'
+5	缺少 IfcOpenShell	tests/test_ifc_identity.py	210	1	1	could not import 'ifcopenshell': No module named 'ifcopenshell'
+5	缺少 IfcOpenShell	tests/test_bim_reinforcing_bar.py	66	2	2	could not import 'ifcopenshell': No module named 'ifcopenshell'
+6	缺少 IfcOpenShell	tests/test_ifc_owner_history.py	15	1	10	could not import 'ifcopenshell': No module named 'ifcopenshell'
+7	缺少 IfcOpenShell	tests/test_ifc_validation.py	19	1	4	could not import 'ifcopenshell': No module named 'ifcopenshell'
+14	缺少 IfcOpenShell	tests/test_turkiye_delivery.py	221	1	1	could not import 'ifcopenshell': No module named 'ifcopenshell'
+14	缺少 IfcOpenShell	tests/test_turkiye_delivery.py	236	1	1	could not import 'ifcopenshell': No module named 'ifcopenshell'
+14	缺少 IfcOpenShell	tests/test_turkiye_delivery.py	253	1	1	could not import 'ifcopenshell': No module named 'ifcopenshell'
+14	缺少 IfcOpenShell	tests/test_turkiye_delivery.py	285	1	1	could not import 'ifcopenshell': No module named 'ifcopenshell'
+14	缺少 IfcOpenShell	tests/test_turkiye_delivery.py	306	2	2	could not import 'ifcopenshell': No module named 'ifcopenshell'
+14	缺少 IfcOpenShell	tests/test_turkiye_delivery.py	53	15	15	could not import 'ifcopenshell': No module named 'ifcopenshell'
+0	三环境共有	tests/test_workbench_delivery.py	130	1	0	External veraPDF CLI required for independent ZIP validation
+1	三环境共有	tests/test_malloc_arenas.py	15	1	0	glibc only
+1	三环境共有	tests/test_malloc_arenas.py	32	1	0	glibc only
+3	三环境共有	tests/test_ifc_bridge.py	78	1	0	IngePresupuestos checkout not present
+12	三环境共有	tests/test_extension_sky_override.py	13	1	0	no OpenGL context on this platform
+12	三环境共有	tests/test_extension_sky_override.py	27	1	0	no OpenGL context on this platform
+13	三环境共有	tests/test_dwg_bridge.py	84	1	0	LibreDWG bundle not present
+14	三环境共有	tests/test_mirrored_instances_draw.py	41	1	0	no OpenGL context on this platform
+17	三环境共有	tests/test_delete_paste_keep_rows.py	281	1	0	no OpenGL context on this platform
+18	三环境共有	tests/test_crash_log_paths.py	43	1	0	running as a user that writes anywhere
+18	三环境共有	tests/test_delivery_package.py	81	1	0	Set INGETRAZO_TEST_VERAPDF to exercise the external PDF/A validator
+18	三环境共有	tests/test_delivery_package.py	100	1	0	Set INGETRAZO_TEST_VERAPDF for the full delivery integration test

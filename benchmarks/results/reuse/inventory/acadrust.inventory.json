@@ -1,0 +1,58 @@
+{
+  "project": "hakanaktt/acadrust",
+  "commit": "c8a735f96c6e27c13cb0a7860d3364f8298fa100",
+  "date": "2026-12-15T22:17:05+03:00",
+  "lock_sha256": "36b2f0e6675ef6c2ff546fd40cebc846048183e29c3761a564f99f163c8767a5",
+  "notice_sha256": {
+    "LICENSE": "9e83d639d5f01d42bd019923d48cc485155f10d20c81f6294902976fe2715fca",
+    "THIRD_PARTY_NOTICES.md": "1d2aefa0d656aafe286d8601a35d078ddc43bbae72bd40706e3adc8bb57aa9c2",
+    "tests/fixtures/ac1006/LICENSE": "e0f4de2914135294c34ae30aa3487c797a2d2ae575f3efb5789eb427990b2a48",
+    "tests/fixtures/dynamic-blocks/LICENSE": "4ab9f4b6fa9796739b367c859f46a783d5d3ea612b101323bf7b94a975e04882",
+    "tests/fixtures/dynamic-properties/LICENSE": "4ab9f4b6fa9796739b367c859f46a783d5d3ea612b101323bf7b94a975e04882"
+  },
+  "packages": [
+    {
+      "name": "acadrust",
+      "dir": ".",
+      "version": "0.6.9",
+      "license": "MPL-2.0",
+      "external_direct": [
+        "anyhow ^1.0",
+        "bitflags ^2.4",
+        "byteorder ^1.5",
+        "earcut ^0.4.11",
+        "encoding_rs ^0.8",
+        "flate2 ^1.0",
+        "foldhash ^0.2",
+        "fontdue ^0.9",
+        "image ^0.25",
+        "indexmap ^2.0",
+        "itoa ^1",
+        "memchr ^2",
+        "memmap2 ^0.9",
+        "nom ^7.1",
+        "oem_cp ^2.1",
+        "once_cell ^1.19",
+        "pollster ^0.4",
+        "quick-xml ^0.36",
+        "rayon ^1",
+        "ryu ^1",
+        "serde ^1",
+        "serde_json ^1",
+        "thiserror ^2",
+        "web-time ^1",
+        "wgpu ^30",
+        "whichever ^0.7"
+      ],
+      "internal_direct": [],
+      "rs": 975,
+      "lines": 512001,
+      "test_attributes": 4872
+    }
+  ],
+  "outside_workspace": {
+    "rs": 0,
+    "lines": 0,
+    "test_attributes": 0
+  }
+}

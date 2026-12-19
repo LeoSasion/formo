@@ -103,3 +103,39 @@ def test_erasing_a_face_takes_its_corners():
         EraseSelectionCommand(list(m.edges), [m.faces[0]]))
     assert m.faces == []
     assert m.vertices == []
+
+
+def test_only_displaced_entries_pruned_do_not_dirty_the_mesh():
+    from core.mesh import Vertex
+
+    mesh = Scene().mesh
+    live = mesh.add_edge(V(0, 0), V(1, 0)).v0
+    other = Vertex(live.position)
+    mesh._displaced.update({1: [other], 2: [live, other, live]})
+    serial = mesh._mut_serial
+    mesh._chunk_dirty = False
+    assert mesh.purge_debris() == (0, 0)
+    assert mesh._displaced == {2: [live, live]}
+    assert not mesh._chunk_dirty and mesh._mut_serial == serial
+
+
+def test_debris_is_compacted_by_identity_even_for_repeated_unhashable_points():
+    from core.mesh import Vertex, Face
+
+    class EqualVertex(Vertex):
+        def __eq__(self, other):
+            raise AssertionError("must compare by identity")
+
+    mesh = Scene().mesh
+    live, extra, lost = (EqualVertex(V(0, 0)) for _ in range(3))
+    mesh.vertices.extend((live, extra, live, extra))
+    mesh.faces.append(Face([], [[live]]))
+    mesh._registry.update({1: extra, 2: live, 3: lost, 4: extra})
+    mesh._displaced.update({1: [extra, lost], 2: [lost, live]})
+    listed = mesh.vertices
+    serial = mesh._mut_serial
+    mesh._chunk_dirty = False
+    assert mesh.purge_debris() == (1, 3)
+    assert mesh.vertices is listed and listed == [live, live]
+    assert mesh._registry == {2: live} and mesh._displaced == {2: [live]}
+    assert mesh._chunk_dirty and mesh._mut_serial == serial + 1

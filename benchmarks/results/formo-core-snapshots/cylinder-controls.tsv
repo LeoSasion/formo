@@ -1,0 +1,9 @@
+输入	测量批次	版本	扩展指纹	交错组数	预热	进程内重复	有效样本数	最快毫秒	对起点节省%	逐组最快不慢数	组序从0	重复序从0	所在组系统占用%	摘要前16位
+pushcircle-512	cylControls	P217b	c25f883c818fa0d5	12	0	1	12	80.1511	0.0	12	5	0	9.54	00bdcc5534c91315
+pushcircle-512	cylControls	C219a	8d4daeaac6153390	12	0	1	12	83.0403	-3.6	5	4	0	11.62	00bdcc5534c91315
+pushcircle-64	cylControls	P217b	c25f883c818fa0d5	12	0	1	12	49.3607	0.0	12	1	0	8.58	786b295d1114b3d9
+pushcircle-64	cylControls	C219a	8d4daeaac6153390	12	0	1	12	49.667	-0.62	5	4	0	9.07	786b295d1114b3d9
+pushcap-512	cylControls	P217b	c25f883c818fa0d5	12	0	1	12	36.6085	0.0	12	10	0	11.32	8e09489d27e8d4cf
+pushcap-512	cylControls	C219a	8d4daeaac6153390	12	0	1	12	34.9707	4.47	5	9	0	9.77	8e09489d27e8d4cf
+pushcapkeep-128	cylControls	P217b	c25f883c818fa0d5	12	0	1	12	64.3185	0.0	12	3	0	10.78	baa05ebb84514abd
+pushcapkeep-128	cylControls	C219a	8d4daeaac6153390	12	0	1	12	65.5127	-1.86	8	3	0	10.78	baa05ebb84514abd

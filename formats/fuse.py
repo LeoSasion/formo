@@ -18,24 +18,31 @@ ever merges what it can prove clean.
 """
 from __future__ import annotations
 
+from itertools import chain, islice
 import math
 
+import numpy as np
 from PySide6.QtGui import QVector3D
+
+from core import _native
 
 
 def _key(p: QVector3D):
-    return (round(p.x(), 4), round(p.y(), 4), round(p.z(), 4))
+    return _native.require().fusion_key(p.toTuple())
 
 
 def _newell(pts) -> QVector3D:
-    n = QVector3D(0.0, 0.0, 0.0)
-    m = len(pts)
-    for i in range(m):
-        a, b = pts[i], pts[(i + 1) % m]
-        n += QVector3D((a.y() - b.y()) * (a.z() + b.z()),
-                       (a.z() - b.z()) * (a.x() + b.x()),
-                       (a.x() - b.x()) * (a.y() + b.y()))
-    return n
+    return QVector3D(*_native.require().fusion_area([p.toTuple() for p in pts]))
+
+
+def _shape_rows(loops):
+    """Bound temporary point copies, keeping the original loops for editing."""
+    shape = _native.require().fusion_shapes
+    source = ((pts, attrs) for pts, attrs in loops if len(pts) >= 3)
+    while batch := list(islice(source, 4096)):
+        rows = shape([[v.toTuple() for v in pts] for pts, _ in batch])
+        for (pts, attrs), (area, keys) in zip(batch, rows):
+            yield pts, attrs, QVector3D(*area), keys
 
 
 def _freeze_attr(value):
@@ -56,6 +63,10 @@ def _freeze_attr(value):
 def _attrs_sig(attrs):
     if not attrs:
         return (None, None, ())
+    # An unpainted OBJ panel often carries just its group. Keep the
+    # ordinary extra-attribute signature without sorting a single field.
+    if len(attrs) == 1 and SMOOTH_KEY in attrs:
+        return (None, None, ((SMOOTH_KEY, _freeze_attr(attrs[SMOOTH_KEY])),))
     c = attrs.get("color")
     t = attrs.get("texture")
     tsig = None
@@ -104,6 +115,15 @@ def _sig_compatible(a, b) -> bool:
     return bool(ua and ub and _uvw_close(ua, ub))
 
 
+def _adjacent_faces(faces):
+    """Yield exactly two uses in first-edge order. Collapsed edges do not
+    participate in region growth, even if traversed twice."""
+    if len(faces) < 2:
+        return ()
+    corners = [i for face in faces for i in face[5]]
+    return _native.require().fusion_neighbours(corners, [len(face[5]) for face in faces])
+
+
 def fuse_coplanar_loops(loops, cos_tol: float = 0.99999,
                         principal_planes: bool = False):
     """``loops``: list of ``(pts, attrs_dict_or_None)`` polygons (triangles or
@@ -125,16 +145,16 @@ def fuse_coplanar_loops(loops, cos_tol: float = 0.99999,
     # in the render (the mottled front/back patchwork) and their 4-faces
     # edges block every merge. The copy carrying a material wins.
     seen_tris: dict = {}
-    for pts, attrs in loops:
-        if len(pts) < 3:
-            continue
-        n = _newell(pts)
+    ids = {}
+    for pts, attrs, n, keys in _shape_rows(loops):
         ln = n.length()
         if ln < 1e-10:
             continue                      # degenerate sliver
-        entry = (pts, attrs, n / ln, _attrs_sig(attrs))
+        # Use the same rounded corner IDs for adjacency and region boundaries.
+        ring = [ids.setdefault(key, len(ids)) for key in keys]
+        entry = (pts, attrs, n / ln, _attrs_sig(attrs), keys, ring)
         if len(pts) == 3:
-            tkey = frozenset(_key(p) for p in pts)
+            tkey = frozenset(keys)
             prev = seen_tris.get(tkey)
             if prev is None:
                 seen_tris[tkey] = len(faces)
@@ -153,23 +173,12 @@ def fuse_coplanar_loops(loops, cos_tol: float = 0.99999,
             i = parent[i]
         return i
 
-    edge_map: dict = {}
-    for i, (pts, _a, _n, _s) in enumerate(faces):
-        m = len(pts)
-        for k in range(m):
-            e = frozenset((_key(pts[k]), _key(pts[(k + 1) % m])))
-            if len(e) == 2:
-                edge_map.setdefault(e, []).append(i)
-
     def on_principal_plane(normal):
         return max(abs(normal.x()), abs(normal.y()),
                    abs(normal.z())) >= 1.0 - 1e-7
 
     root_sig = [f[3] for f in faces]
-    for idxs in edge_map.values():
-        if len(idxs) != 2:
-            continue                      # boundary or non-manifold junction
-        i, j = idxs
+    for i, j in _adjacent_faces(faces):
         if principal_planes and not (
                 on_principal_plane(faces[i][2])
                 and on_principal_plane(faces[j][2])):
@@ -188,8 +197,8 @@ def fuse_coplanar_loops(loops, cos_tol: float = 0.99999,
         parent[rj] = ri
 
     regions: dict = {}
-    for i in range(len(faces)):
-        regions.setdefault(find(i), []).append(faces[i][:3])
+    for i, face in enumerate(faces):
+        regions.setdefault(find(i), []).append(face)
 
     out: list = []
     for region in regions.values():
@@ -197,8 +206,45 @@ def fuse_coplanar_loops(loops, cos_tol: float = 0.99999,
         if fused is not None:
             out.append(fused)
         else:
-            out.extend((pts, [], attrs, [pts]) for pts, attrs, _n in region)
+            out.extend((pts, [], attrs, [pts]) for pts, attrs, *_ in region)
     return out
+
+
+_REGION_BATCH = 8192
+
+
+def _add_fused(mesh, fused, progress=None) -> None:
+    """Append fused polygons in source order, keeping the original progress points."""
+    for start in range(0, len(fused), _REGION_BATCH):
+        if progress is not None:
+            progress(0.6 + 0.3 * start / len(fused), "Building the model…")
+        batch = fused[start:start + _REGION_BATCH]
+        mesh.add_regions(batch.__iter__)
+
+
+def _edge_rows(edges):
+    """Index only endpoints participating in the flag transfer."""
+    ids = {}
+    pairs = [(ids.setdefault(e.v0, len(ids)), ids.setdefault(e.v1, len(ids)))
+             for e in edges]
+    return [v.position.toTuple() for v in ids], pairs
+
+
+def _transfer_edge_flags(old, new):
+    from operator import attrgetter
+    from core.mesh import EDGE_FLAG_DEFAULTS, EDGE_FLAG_NAMES, stamp_edge_flags
+
+    # STL commonly supplies only plain edges. Newly built edges already
+    # carry exactly those defaults. With any flags, keep *all* sources in
+    # order: the last duplicate can clear an earlier flag.
+    read_flags = attrgetter(*EDGE_FLAG_NAMES)
+    if not new or all(read_flags(e) == EDGE_FLAG_DEFAULTS for e in old):
+        return
+    sources = _native.require().fusion_edge_sources(*_edge_rows(old), *_edge_rows(new))
+    for edge, source in zip(new, sources):
+        if source >= 0:
+            # stamp_edge_flags copies mutable material directly to its new owner.
+            stamp_edge_flags(edge, read_flags(old[source]))
 
 
 def simplify_mesh(mesh, max_angle_degrees: float = 0.0,
@@ -216,7 +262,7 @@ def simplify_mesh(mesh, max_angle_degrees: float = 0.0,
     if not mesh.faces:
         return 0
 
-    from core.mesh import Mesh, edge_flags, stamp_edge_flags
+    from core.mesh import Mesh
 
     original_count = len(mesh.faces)
     loops = []
@@ -232,45 +278,36 @@ def simplify_mesh(mesh, max_angle_degrees: float = 0.0,
     fused = fuse_coplanar_loops(
         loops, cos_tol=cos_tol, principal_planes=principal_planes)
     simplified = Mesh()
-    for outer, holes, attrs, originals in fused:
-        try:
-            face = simplified.add_face(outer, holes or None)
-            if attrs:
-                face.attrs.update(attrs)
-        except Exception:  # noqa: BLE001 — preserve irregular source regions
-            for points in originals:
-                try:
-                    face = simplified.add_face(points)
-                    if attrs:
-                        face.attrs.update(attrs)
-                except Exception:  # noqa: BLE001
-                    continue
+    welded = None
+    if not holed_faces and 0 < len(fused) <= _REGION_BATCH:
+        welded = simplified.add_regions(fused.__iter__, retain_plain=True)
+    else:
+        _add_fused(simplified, fused)
     for face in holed_faces:
         rebuilt = simplified.add_face(face.vertices, face.holes)
         rebuilt.attrs.update(face.attrs)
         rebuilt.interior = face.interior
 
-    def edge_key(edge):
-        return frozenset((_key(edge.a), _key(edge.b)))
-
-    original_flags = {edge_key(edge): edge_flags(edge) for edge in mesh.edges}
-    for edge in simplified.edges:
-        flags = original_flags.get(edge_key(edge))
-        if flags is not None:
-            stamp_edge_flags(edge, flags)
+    _transfer_edge_flags(mesh.edges, simplified.edges)
 
     while True:
         collapsed = False
         for vertex in list(simplified.vertices):
             if simplified.collapsible_vertex(vertex):
                 simplified.collapse_vertex(vertex)
+                welded = None
                 collapsed = True
                 break
         if not collapsed:
             break
 
-    soften_smooth_edges(simplified)
-    mesh.restore_state(simplified.capture_state())
+    if welded is not None:
+        points, corners, sizes, offsets, uses = welded
+        welded = (np.asarray(points, np.float32), np.asarray(corners, np.int64),
+                  np.asarray(sizes, np.int64), np.asarray(offsets, np.int64),
+                  np.asarray(uses, np.int64), [(len(sizes), None, None)])
+    soften_smooth_edges(simplified, welded=welded)
+    mesh.adopt_geometry(simplified)
     return max(original_count - len(mesh.faces), 0)
 
 
@@ -278,55 +315,14 @@ def _trace_region(loops):
     """One connected coplanar region → ``(outer, holes, attrs)`` or ``None``
     when its boundary isn't cleanly traceable."""
     if len(loops) == 1:
-        pts, attrs, _n = loops[0]
+        pts, attrs = loops[0][:2]
         return (pts, [], attrs, [pts])
-    # Boundary edges appear exactly once across the region's loops.
-    count: dict = {}
-    pos: dict = {}
-    for pts, _a, _n in loops:
-        m = len(pts)
-        for k in range(m):
-            ka, kb = _key(pts[k]), _key(pts[(k + 1) % m])
-            if ka == kb:
-                continue
-            e = frozenset((ka, kb))
-            count[e] = count.get(e, 0) + 1
-            pos.setdefault(ka, pts[k])
-            pos.setdefault(kb, pts[(k + 1) % m])
-    boundary = [e for e, c in count.items() if c == 1]
-    if not boundary or any(c > 2 for c in count.values()):
-        return None                       # non-manifold inside the plane
-    adj: dict = {}
-    for e in boundary:
-        a, b = tuple(e)
-        adj.setdefault(a, []).append(b)
-        adj.setdefault(b, []).append(a)
-    if any(len(v) != 2 for v in adj.values()):
-        return None                       # touching contours — keep triangles
-    # Walk the boundary into closed loops.
-    unvisited = set(boundary)
-    traced: list = []
-    while unvisited:
-        e0 = next(iter(unvisited))
-        start, cur = tuple(e0)
-        unvisited.discard(e0)
-        walk = [start, cur]
-        while True:
-            a, b = adj[cur]
-            nxt = b if a == walk[-2] else a
-            edge = frozenset((cur, nxt))
-            if edge not in unvisited:
-                break
-            unvisited.discard(edge)
-            if nxt == start:
-                break
-            walk.append(nxt)
-            cur = nxt
-        if walk[-1] == start:
-            walk.pop()
-        if len(walk) < 3:
-            return None
-        traced.append([QVector3D(pos[k]) for k in walk])
+    indices = _native.require().fusion_contours(
+        [row[5] for row in loops], [key for row in loops for key in row[4]])
+    if not indices:
+        return None                       # retain irregular source polygons
+    points = [p for row in loops for p in row[0]]
+    traced = [[QVector3D(points[i]) for i in cycle] for cycle in indices]
     # Largest loop is the outer contour; orient it with the region's normal,
     # holes against it (the triangulator's convention for nested loops).
     n_ref = loops[0][2]
@@ -340,7 +336,7 @@ def _trace_region(loops):
         if QVector3D.dotProduct(hn, n_ref) > 0:
             lp = list(reversed(lp))
         holes.append(lp)
-    return (outer, holes, loops[0][1], [pts for pts, _a, _n in loops])
+    return (outer, holes, loops[0][1], [face[0] for face in loops])
 
 
 def _smooth_sig(attrs):
@@ -360,9 +356,11 @@ def _smooth_sig(attrs):
 #: to the import — :func:`drop_smoothing_groups` clears it before the model
 #: is anyone's to edit or save.
 SMOOTH_KEY = "_s"
+_GROUP_CREASE = 0.17
+_SHALLOW_COS = 0.85
 
 
-def soften_by_smoothing_group(mesh, crease_cos: float = 0.17) -> None:
+def soften_by_smoothing_group(mesh, crease_cos: float = _GROUP_CREASE) -> None:
     """Soften the edges the FILE itself calls smooth.
 
     An OBJ groups its faces with ``s`` statements: everything inside one
@@ -381,21 +379,16 @@ def soften_by_smoothing_group(mesh, crease_cos: float = 0.17) -> None:
     and they alone drew three thousand lines across one model's face. Where
     the normal means nothing, the file's word is all there is — take it.
     """
-    for e in mesh.edges:
-        if e.soft or len(e.faces) != 2:
-            continue
-        f0, f1 = e.faces
-        if f0 is f1 or not f0.attrs or not f1.attrs:
-            continue
-        g = f0.attrs.get(SMOOTH_KEY)
-        if not g or g != f1.attrs.get(SMOOTH_KEY):
-            continue
-        if _smooth_sig(f0.attrs) != _smooth_sig(f1.attrs):
-            continue
-        n0, n1 = f0.normal(), f1.normal()
-        if n0.length() < 1e-9 or n1.length() < 1e-9 or \
-                abs(QVector3D.dotProduct(n0, n1)) > crease_cos:
-            e.soft = True
+    _soften_edges(mesh, None, crease_cos)
+
+
+def soften_obj_edges(mesh) -> None:
+    """Reference and part imports soften either by group or by angle.
+
+    Both rules use the same adjacent faces and image/colour boundary.
+    A small editable import only honours the groups declared in the file.
+    """
+    _soften_edges(mesh, _SHALLOW_COS, _GROUP_CREASE)
 
 
 def drop_smoothing_groups(mesh) -> None:
@@ -405,25 +398,108 @@ def drop_smoothing_groups(mesh) -> None:
             f.attrs.pop(SMOOTH_KEY, None)
 
 
-def soften_smooth_edges(mesh, cos_threshold: float = 0.85) -> None:
+def soften_smooth_edges(mesh, cos_threshold: float = _SHALLOW_COS, *, welded=None) -> None:
     """Mark edges between two same-material faces meeting at a shallow
     dihedral as soft (hidden in the render) — the classic import smoothing.
     Curved facades read smooth, plane-bucket seams disappear, while real
-    corners (90° walls) and material boundaries stay visible."""
-    normals = {}
+    corners (90° walls) and material boundaries stay visible.
+
+    A fresh single-batch importer without holes may pass its welded positions,
+    corner ids, outer loop sizes, the two incidence arrays returned by
+    add_faces_welded and runs of common materials. They are valid only
+    until the first mesh edit."""
+    if welded is None:
+        _soften_edges(mesh, cos_threshold, None)
+        return
+
+    points, corners, sizes, offsets, uses, runs = welded
+    edge_ids = np.flatnonzero(np.diff(offsets) == 2)
+    if not len(edge_ids):
+        return
+    starts = offsets[edge_ids]
+    left, right = uses[starts], uses[starts + 1]
+    # Invalid UV mappings have the same empty attributes as unpainted
+    # faces. Opacity alone is a nonempty attribute set in _smooth_sig.
+    keep = left != right
+    if len(runs) > 1 or (runs[0][2] is not None and not runs[0][2].all()):
+        ids = {None: 0}
+        materials = np.zeros(len(sizes), dtype=np.int64)
+        start = 0
+        for end, attrs, valid in runs:
+            material = ids.setdefault(_smooth_sig(attrs), len(ids))
+            if valid is None:
+                materials[start:end] = material
+            else:
+                materials[start:end][valid] = material
+            start = end
+        keep &= materials[left] == materials[right]
+    if not keep.all():
+        edge_ids = edge_ids[keep]
+        if not len(edge_ids):
+            return
+        left, right = left[keep], right[keep]
+    pairs = np.column_stack((left, right))
+    selected = _smooth_indices(points, corners, sizes, pairs, cos_threshold)
+    for i in edge_ids[selected].tolist():
+        mesh.edges[i].soft = True
+
+
+def _soften_edges(mesh, angle, crease):
+    """Collect same-material neighbours and classify their welded loops once."""
+    faces = {}
+    edges, pairs = [], []
+    groups = [] if crease is not None else None
     for e in mesh.edges:
-        if len(e.faces) != 2:
+        if len(e.faces) != 2 or (angle is None and e.soft):
             continue
         f0, f1 = e.faces
         if f0 is f1:
             continue
-        if _smooth_sig(f0.attrs) != _smooth_sig(f1.attrs):
-            continue                      # material boundary: keep the line
-        n0 = normals.get(id(f0))
-        if n0 is None:
-            n0 = normals[id(f0)] = f0.normal()
-        n1 = normals.get(id(f1))
-        if n1 is None:
-            n1 = normals[id(f1)] = f1.normal()
-        if abs(QVector3D.dotProduct(n0, n1)) > cos_threshold:
-            e.soft = True
+        if groups is not None:
+            group = f0.attrs.get(SMOOTH_KEY) if f0.attrs else None
+            shared = bool(group and f1.attrs and group == f1.attrs.get(SMOOTH_KEY))
+            if angle is None and not shared:
+                continue
+        a = faces.get(f0)
+        if a is None:
+            a = faces[f0] = (len(faces), _smooth_sig(f0.attrs))
+        b = faces.get(f1)
+        if b is None:
+            b = faces[f1] = (len(faces), _smooth_sig(f1.attrs))
+        if a[1] != b[1]:
+            continue
+        edges.append(e)
+        pairs.extend((a[0], b[0]))
+        if groups is not None:
+            groups.append(shared)
+    if not edges:
+        return
+    sizes = np.fromiter((len(f.loop) for f in faces), dtype=np.int64, count=len(faces))
+    count = int(sizes.sum())
+    if len(mesh.vertices) <= count:
+        vertices = {v: i for i, v in enumerate(mesh.vertices)}
+        loops = chain.from_iterable(f.loop for f in faces)
+        corners = np.fromiter(map(vertices.__getitem__, loops),
+                              dtype=np.int64, count=count)
+    else:
+        # Sparse smoothing groups need only their own referenced vertices.
+        vertices = {}
+        corners = np.fromiter((vertices.setdefault(v, len(vertices))
+                               for f in faces for v in f.loop),
+                              dtype=np.int64, count=count)
+    pairs = np.asarray(pairs, dtype=np.int64).reshape(-1, 2)
+    points = np.asarray([v.position.toTuple() for v in vertices],
+                        dtype=np.float32).reshape(-1, 3)
+    selected = _smooth_indices(points, corners, sizes, pairs, angle, groups, crease)
+    for i in selected.tolist():
+        edges[i].soft = True
+
+
+def _smooth_indices(points, corners, sizes, pairs, angle, groups=None, crease=None):
+    # A first-time Qt probe costs more than the arithmetic on a small mesh.
+    # Use a previous calibration if present, otherwise let Qt supply it.
+    hypot = _native.qt_hypot(calibrate=len(sizes) >= 16_384)
+    return _native.require().smooth_edge_indices(
+        points, corners, sizes, pairs, math.inf if angle is None else angle, hypot,
+        groups=None if groups is None else np.asarray(groups, dtype=bool),
+        crease=math.inf if crease is None else crease, qt_vector=QVector3D)

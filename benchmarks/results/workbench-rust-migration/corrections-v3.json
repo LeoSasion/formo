@@ -1,0 +1,322 @@
+{
+ "stage": "N143k",
+ "source": "0dcb80c6754ee592",
+ "archives": {
+  "face": {
+   "before": [
+    {
+     "members": [
+      [
+       "document.json",
+       13919,
+       "44a91240b41ba93493be93aca7373b9b9c6d262916de18645da087f203cb88b4"
+      ],
+      [
+       "textures/10526e9c3516c08c-sample.png",
+       97,
+       "9e337fb8aea00f6f339af7b5ecbcb5367bb6cda0424d6ef0d6cac44bfd19487b"
+      ]
+     ],
+     "reopened": "db00f095ad852d45a023f1c5b3bc657f5c31e768609850485458cbd9c64fe530"
+    },
+    {
+     "members": [
+      [
+       "document.json",
+       13919,
+       "44a91240b41ba93493be93aca7373b9b9c6d262916de18645da087f203cb88b4"
+      ],
+      [
+       "textures/10526e9c3516c08c-sample.png",
+       97,
+       "9e337fb8aea00f6f339af7b5ecbcb5367bb6cda0424d6ef0d6cac44bfd19487b"
+      ]
+     ],
+     "reopened": "db00f095ad852d45a023f1c5b3bc657f5c31e768609850485458cbd9c64fe530"
+    }
+   ],
+   "after": [
+    {
+     "members": [
+      [
+       "document.json",
+       13919,
+       "44a91240b41ba93493be93aca7373b9b9c6d262916de18645da087f203cb88b4"
+      ],
+      [
+       "textures/10526e9c3516c08c-sample.png",
+       97,
+       "9e337fb8aea00f6f339af7b5ecbcb5367bb6cda0424d6ef0d6cac44bfd19487b"
+      ]
+     ],
+     "reopened": "db00f095ad852d45a023f1c5b3bc657f5c31e768609850485458cbd9c64fe530"
+    },
+    {
+     "members": [
+      [
+       "document.json",
+       13919,
+       "44a91240b41ba93493be93aca7373b9b9c6d262916de18645da087f203cb88b4"
+      ],
+      [
+       "textures/10526e9c3516c08c-sample.png",
+       97,
+       "9e337fb8aea00f6f339af7b5ecbcb5367bb6cda0424d6ef0d6cac44bfd19487b"
+      ]
+     ],
+     "reopened": "db00f095ad852d45a023f1c5b3bc657f5c31e768609850485458cbd9c64fe530"
+    }
+   ]
+  },
+  "edge": {
+   "before": [
+    {
+     "members": [
+      [
+       "document.json",
+       13920,
+       "07ef425a0c43c10868f1ae823d06ec03c97b324ad2494f4632e4f00a1de609e6"
+      ],
+      [
+       "textures/10526e9c3516c08c-sample.png",
+       97,
+       "9e337fb8aea00f6f339af7b5ecbcb5367bb6cda0424d6ef0d6cac44bfd19487b"
+      ]
+     ],
+     "reopened": "3d0a93311784ab159704cb361fe8d107627b2cafe829c34c17a04baa118126cb"
+    },
+    {
+     "members": [
+      [
+       "document.json",
+       13920,
+       "07ef425a0c43c10868f1ae823d06ec03c97b324ad2494f4632e4f00a1de609e6"
+      ],
+      [
+       "textures/10526e9c3516c08c-sample.png",
+       97,
+       "9e337fb8aea00f6f339af7b5ecbcb5367bb6cda0424d6ef0d6cac44bfd19487b"
+      ]
+     ],
+     "reopened": "3d0a93311784ab159704cb361fe8d107627b2cafe829c34c17a04baa118126cb"
+    }
+   ],
+   "after": [
+    {
+     "members": [
+      [
+       "document.json",
+       13920,
+       "07ef425a0c43c10868f1ae823d06ec03c97b324ad2494f4632e4f00a1de609e6"
+      ],
+      [
+       "textures/10526e9c3516c08c-sample.png",
+       97,
+       "9e337fb8aea00f6f339af7b5ecbcb5367bb6cda0424d6ef0d6cac44bfd19487b"
+      ]
+     ],
+     "reopened": "3d0a93311784ab159704cb361fe8d107627b2cafe829c34c17a04baa118126cb"
+    },
+    {
+     "members": [
+      [
+       "document.json",
+       13920,
+       "07ef425a0c43c10868f1ae823d06ec03c97b324ad2494f4632e4f00a1de609e6"
+      ],
+      [
+       "textures/10526e9c3516c08c-sample.png",
+       97,
+       "9e337fb8aea00f6f339af7b5ecbcb5367bb6cda0424d6ef0d6cac44bfd19487b"
+      ]
+     ],
+     "reopened": "3d0a93311784ab159704cb361fe8d107627b2cafe829c34c17a04baa118126cb"
+    }
+   ]
+  },
+  "container": {
+   "before": [
+    {
+     "members": [
+      [
+       "document.json",
+       13924,
+       "0d4f3654f0f8d5904f39c5aaf4f9c4c11d81ff74394177dcf617eb4269f3434c"
+      ],
+      [
+       "textures/10526e9c3516c08c-sample.png",
+       97,
+       "9e337fb8aea00f6f339af7b5ecbcb5367bb6cda0424d6ef0d6cac44bfd19487b"
+      ]
+     ],
+     "reopened": "9afe8086a7fed3da44809dd3fff222fa4c824055870b49f150842c59b80118a3"
+    },
+    {
+     "members": [
+      [
+       "document.json",
+       13924,
+       "0d4f3654f0f8d5904f39c5aaf4f9c4c11d81ff74394177dcf617eb4269f3434c"
+      ],
+      [
+       "textures/10526e9c3516c08c-sample.png",
+       97,
+       "9e337fb8aea00f6f339af7b5ecbcb5367bb6cda0424d6ef0d6cac44bfd19487b"
+      ]
+     ],
+     "reopened": "9afe8086a7fed3da44809dd3fff222fa4c824055870b49f150842c59b80118a3"
+    }
+   ],
+   "after": [
+    {
+     "members": [
+      [
+       "document.json",
+       13924,
+       "0d4f3654f0f8d5904f39c5aaf4f9c4c11d81ff74394177dcf617eb4269f3434c"
+      ],
+      [
+       "textures/10526e9c3516c08c-sample.png",
+       97,
+       "9e337fb8aea00f6f339af7b5ecbcb5367bb6cda0424d6ef0d6cac44bfd19487b"
+      ]
+     ],
+     "reopened": "9afe8086a7fed3da44809dd3fff222fa4c824055870b49f150842c59b80118a3"
+    },
+    {
+     "members": [
+      [
+       "document.json",
+       13924,
+       "0d4f3654f0f8d5904f39c5aaf4f9c4c11d81ff74394177dcf617eb4269f3434c"
+      ],
+      [
+       "textures/10526e9c3516c08c-sample.png",
+       97,
+       "9e337fb8aea00f6f339af7b5ecbcb5367bb6cda0424d6ef0d6cac44bfd19487b"
+      ]
+     ],
+     "reopened": "9afe8086a7fed3da44809dd3fff222fa4c824055870b49f150842c59b80118a3"
+    }
+   ]
+  },
+  "kept_edge": {
+   "before": [
+    {
+     "members": [
+      [
+       "document.json",
+       13924,
+       "27e0b57bea7a47ca6ce4979128685e6a5f3599596a59bc7e64100ec6fcf96af0"
+      ],
+      [
+       "textures/10526e9c3516c08c-sample.png",
+       97,
+       "9e337fb8aea00f6f339af7b5ecbcb5367bb6cda0424d6ef0d6cac44bfd19487b"
+      ]
+     ],
+     "reopened": "cafbaaf1a57af508204bee83cf2ae95c0cd400a9d01e2b3245d8a0fd36f28d1d"
+    },
+    {
+     "members": [
+      [
+       "document.json",
+       13924,
+       "27e0b57bea7a47ca6ce4979128685e6a5f3599596a59bc7e64100ec6fcf96af0"
+      ],
+      [
+       "textures/10526e9c3516c08c-sample.png",
+       97,
+       "9e337fb8aea00f6f339af7b5ecbcb5367bb6cda0424d6ef0d6cac44bfd19487b"
+      ]
+     ],
+     "reopened": "cafbaaf1a57af508204bee83cf2ae95c0cd400a9d01e2b3245d8a0fd36f28d1d"
+    }
+   ],
+   "after": [
+    {
+     "members": [
+      [
+       "document.json",
+       13924,
+       "27e0b57bea7a47ca6ce4979128685e6a5f3599596a59bc7e64100ec6fcf96af0"
+      ],
+      [
+       "textures/10526e9c3516c08c-sample.png",
+       97,
+       "9e337fb8aea00f6f339af7b5ecbcb5367bb6cda0424d6ef0d6cac44bfd19487b"
+      ]
+     ],
+     "reopened": "cafbaaf1a57af508204bee83cf2ae95c0cd400a9d01e2b3245d8a0fd36f28d1d"
+    },
+    {
+     "members": [
+      [
+       "document.json",
+       13924,
+       "27e0b57bea7a47ca6ce4979128685e6a5f3599596a59bc7e64100ec6fcf96af0"
+      ],
+      [
+       "textures/10526e9c3516c08c-sample.png",
+       97,
+       "9e337fb8aea00f6f339af7b5ecbcb5367bb6cda0424d6ef0d6cac44bfd19487b"
+      ]
+     ],
+     "reopened": "cafbaaf1a57af508204bee83cf2ae95c0cd400a9d01e2b3245d8a0fd36f28d1d"
+    }
+   ]
+  }
+ },
+ "fields": [
+  "fault",
+  "requests",
+  "conflicts",
+  "objects",
+  "triangles",
+  "edges",
+  "materials",
+  "undo_depth"
+ ],
+ "cases": [
+  [
+   "face",
+   18,
+   2,
+   4,
+   5,
+   15,
+   3,
+   2
+  ],
+  [
+   "edge",
+   18,
+   2,
+   4,
+   5,
+   15,
+   3,
+   2
+  ],
+  [
+   "container",
+   18,
+   2,
+   4,
+   5,
+   15,
+   3,
+   2
+  ],
+  [
+   "kept_edge",
+   18,
+   2,
+   4,
+   5,
+   15,
+   3,
+   2
+  ]
+ ]
+}

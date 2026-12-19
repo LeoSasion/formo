@@ -11,14 +11,14 @@ use numpy::{
 };
 use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
 use rayon::prelude::*;
 
 use crate::hlr_merge::{cell_key, neighbours};
+use crate::segment::crossing;
 use crate::weld::CellHasher;
 
 type Point = [f64; 3];
-type GeometryRows<'py> = (Bound<'py, PyArray3<f64>>, Bound<'py, PyArray1<usize>>);
+pub(crate) type GeometryRows<'py> = (Bound<'py, PyArray3<f64>>, Bound<'py, PyArray1<usize>>);
 const EPS: f64 = 1e-9;
 const CLIP_CHUNK: usize = 4096;
 
@@ -26,15 +26,10 @@ fn distance([x, y, z]: Point, [nx, ny, nz, offset]: [f64; 4]) -> f64 {
     x * nx + y * ny + z * nz - offset
 }
 
-fn crossing(a: Point, b: Point, da: f64, db: f64) -> Point {
-    let t = da / (da - db);
-    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
-}
-
 #[derive(Default)]
-struct ClipRows {
-    flat: Vec<f64>,
-    rows: Vec<usize>,
+pub(crate) struct ClipRows {
+    pub(crate) flat: Vec<f64>,
+    pub(crate) rows: Vec<usize>,
 }
 
 impl ClipRows {
@@ -48,7 +43,7 @@ impl ClipRows {
         self.rows.append(&mut other.rows);
     }
 
-    fn into_python(self, py: Python<'_>, width: usize) -> PyResult<GeometryRows<'_>> {
+    pub(crate) fn into_python(self, py: Python<'_>, width: usize) -> PyResult<GeometryRows<'_>> {
         Ok((
             PyArray1::from_vec(py, self.flat).reshape([self.rows.len(), width, 3])?,
             PyArray1::from_vec(py, self.rows),
@@ -127,6 +122,79 @@ pub(crate) fn clip_section_triangles<'py>(
     Ok((kept.into_python(py, 3)?, chords.into_python(py, 2)?))
 }
 
+// Each vertex is hidden on a prefix of the nondecreasing levels.
+// A triangle crosses exactly where some, but not all, vertices are hidden.
+fn crossed_heights(row: &[f64; 9], levels: &[f64]) -> std::ops::Range<usize> {
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    for p in row.as_chunks::<3>().0 {
+        // Non-finite x/y make the normal's dot product NaN. A NaN
+        // distance never passes the strict 'hidden' test.
+        let z = distance(*p, [0., 0., 1., 0.]);
+        let z = if z.is_nan() { f64::NEG_INFINITY } else { z };
+        lo = lo.min(z);
+        hi = hi.max(z);
+    }
+    let first = levels.partition_point(|&h| lo - h > EPS);
+    let end = first + levels[first..].partition_point(|&h| hi - h > EPS);
+    first..end
+}
+
+/// Intersect a set of horizontal planes with one terrain in triangle order.
+/// Keep duplicate heights separate: two contours can have different ink
+/// even if their heights coincide after subtracting the local altitude.
+#[pyfunction(signature = (triangles, heights, *, nonzero=false))]
+pub(crate) fn clip_section_heights<'py>(
+    py: Python<'py>,
+    triangles: PyReadonlyArray3<'py, f64>,
+    heights: PyReadonlyArray1<'py, f64>,
+    nonzero: bool,
+) -> PyResult<Vec<GeometryRows<'py>>> {
+    if triangles.shape()[1..] != [3, 3] || !triangles.is_c_contiguous() || !triangles.is_aligned() {
+        return Err(PyValueError::new_err(
+            "expected C-order (N, 3, 3) triangles",
+        ));
+    }
+    if !heights.is_c_contiguous() || !heights.is_aligned() {
+        return Err(PyValueError::new_err("expected contiguous heights"));
+    }
+    let levels = heights.as_slice()?;
+    if levels.len() > 2001 || !levels.is_sorted() || !levels.iter().all(|v| v.is_finite()) {
+        return Err(PyValueError::new_err(
+            "expected up to 2001 sorted finite heights",
+        ));
+    }
+    let triangles = triangles.as_slice()?.as_chunks::<9>().0;
+    let cuts = py.detach(|| {
+        let mut kept = ClipRows::default();
+        let mut cuts: Vec<_> = (0..levels.len()).map(|_| ClipRows::default()).collect();
+        for (row, tri) in triangles.iter().enumerate() {
+            for i in crossed_heights(tri, levels) {
+                let out = &mut cuts[i];
+                let start = out.flat.len();
+                clip_triangles(
+                    std::iter::once((row, tri)),
+                    [0., 0., 1., levels[i]],
+                    true,
+                    &mut kept,
+                    out,
+                );
+                // A plane through one vertex can have two identical
+                // intersections. Rendering omits just these zero-length
+                // segments. Keep the original row IDs on all others.
+                if nonzero && out.flat.len() == start + 6
+                    && out.flat[start..start + 3] == out.flat[start + 3..]
+                {
+                    out.flat.truncate(start);
+                    out.rows.pop();
+                }
+            }
+        }
+        cuts
+    });
+    cuts.into_iter().map(|c| c.into_python(py, 2)).collect()
+}
+
 fn clip_triangle_chunk(
     triangles: &[[f64; 9]],
     start: usize,
@@ -158,6 +226,15 @@ pub(crate) fn clip_section_triangle_planes<'py>(
     triangles: PyReadonlyArray3<'py, f64>,
     planes: Vec<[f64; 4]>,
 ) -> PyResult<(GeometryRows<'py>, Vec<GeometryRows<'py>>)> {
+    let (kept, chords) = triangle_planes(py, &triangles, planes)?;
+    Ok((kept.into_python(py, 3)?, chords))
+}
+
+pub(crate) fn triangle_planes<'py>(
+    py: Python<'py>,
+    triangles: &PyReadonlyArray3<'py, f64>,
+    planes: Vec<[f64; 4]>,
+) -> PyResult<(ClipRows, Vec<GeometryRows<'py>>)> {
     if triangles.shape()[1..] != [3, 3] || !triangles.is_c_contiguous() {
         return Err(PyValueError::new_err("expected C-order (N, 3, 3) triangles"));
     }
@@ -189,7 +266,40 @@ pub(crate) fn clip_section_triangle_planes<'py>(
         .into_iter()
         .map(|cut| cut.into_python(py, 2))
         .collect::<PyResult<_>>()?;
-    Ok((kept.into_python(py, 3)?, chords))
+    Ok((kept, chords))
+}
+
+type DisplayTriangles<'py> = (Vec<usize>, GeometryRows<'py>, Vec<GeometryRows<'py>>);
+
+/// For workbench replies the original dictionary can be referenced directly
+/// unless clipping changed a coordinate. Chord rows stay in input order.
+#[pyfunction]
+pub(crate) fn display_section_triangles<'py>(
+    py: Python<'py>,
+    triangles: PyReadonlyArray3<'py, f64>,
+    planes: Vec<[f64; 4]>,
+) -> PyResult<DisplayTriangles<'py>> {
+    let (kept, chords) = triangle_planes(py, &triangles, planes)?;
+    let original = triangles.as_slice()?.as_chunks::<9>().0;
+    let delta = py.detach(|| {
+        let mut delta = ClipRows::default();
+        for (i, (tri, &src)) in kept
+            .flat
+            .as_chunks::<9>()
+            .0
+            .iter()
+            .zip(&kept.rows)
+            .enumerate()
+        {
+            // Same equality as numpy.array_equal: signed zero matches, NaN never does.
+            if tri != &original[src] {
+                delta.flat.extend(tri);
+                delta.rows.push(i);
+            }
+        }
+        delta
+    });
+    Ok((kept.rows, delta.into_python(py, 3)?, chords))
 }
 
 fn clip_edge_chunk(edges: &[[f64; 6]], start: usize, planes: &[[f64; 4]]) -> ClipRows {
@@ -241,6 +351,14 @@ pub(crate) fn clip_section_edge_planes<'py>(
         return Err(PyValueError::new_err("expected C-order (N, 2, 3) edges"));
     }
     let edges = edges.as_slice()?.as_chunks::<6>().0;
+    edge_planes(py, edges, planes)?.into_python(py, 2)
+}
+
+pub(crate) fn edge_planes<'py>(
+    py: Python<'py>,
+    edges: &[[f64; 6]],
+    planes: Vec<[f64; 4]>,
+) -> PyResult<ClipRows> {
     let kept = py.detach(|| {
         if planes.len() <= 1 || edges.len() <= CLIP_CHUNK {
             return clip_edge_chunk(edges, 0, &planes);
@@ -257,7 +375,32 @@ pub(crate) fn clip_section_edge_planes<'py>(
         }
         kept
     });
-    kept.into_python(py, 2)
+    Ok(kept)
+}
+
+/// Endpoint bits after all planes, relative to the uncut source edge.
+pub(crate) fn edge_caps(line: &[f64; 6], src: &[f64; 6]) -> u8 {
+    u8::from(line[..3] == src[..3]) | (u8::from(line[3..] == src[3..]) << 1)
+}
+
+#[pyfunction]
+pub(crate) fn display_section_edges<'py>(
+    py: Python<'py>,
+    edges: Vec<[Point; 2]>,
+    planes: Vec<[f64; 4]>,
+) -> PyResult<(GeometryRows<'py>, Vec<u8>)> {
+    let original = edges.as_flattened().as_flattened().as_chunks::<6>().0;
+    let kept = edge_planes(py, original, planes)?;
+    let bits = py.detach(|| {
+        kept.flat
+            .as_chunks::<6>()
+            .0
+            .iter()
+            .zip(&kept.rows)
+            .map(|(line, &i)| edge_caps(line, &original[i]))
+            .collect()
+    });
+    Ok((kept.into_python(py, 2)?, bits))
 }
 
 type ClippedRings<'py> = (
@@ -467,47 +610,88 @@ pub(crate) fn section_loop_rows<'py>(
     ))
 }
 
-type LayerRows<'py> = (Option<Bound<'py, PyArray1<usize>>>, Vec<usize>);
-
-/// Stable layer blocks in first-seen order. None means that the input
-/// already has that order. Python's dictionary retains key equality.
+/// Pack the three corners of each display triangle once. Plane clipping,
+/// UV interpolation and the cut box all read the same position buffer.
 #[pyfunction]
-pub(crate) fn stable_layer_rows<'py>(
+pub(crate) fn section_triangle_points(
+    py: Python<'_>,
+    triangles: Vec<[Point; 3]>,
+) -> PyResult<Bound<'_, PyArray3<f64>>> {
+    let count = triangles.len();
+    PyArray1::from_vec(py, triangles.into_flattened().into_flattened()).reshape([count, 3, 3])
+}
+
+fn uv_system(src: &[f64; 9], cut: &[f64; 9]) -> ([f64; 4], [f64; 6]) {
+    let delta = |o: usize| [src[o] - src[0], src[o + 1] - src[1], src[o + 2] - src[2]];
+    let ab = delta(3);
+    let ac = delta(6);
+    let n = crate::hlr_merge::cross(ab, ac).map(f64::abs);
+    // np.argmax selects the first maximum and stops at the first NaN.
+    let mut largest = 0;
+    for k in 1..3 {
+        if !n[largest].is_nan() && (n[k].is_nan() || n[k] > n[largest]) {
+            largest = k;
+        }
+    }
+    let [i, j] = match largest {
+        0 => [1, 2],
+        1 => [0, 2],
+        _ => [0, 1],
+    };
+    (
+        [ab[i], ac[i], ab[j], ac[j]],
+        [
+            cut[i] - src[i],
+            cut[i + 3] - src[i],
+            cut[i + 6] - src[i],
+            cut[j] - src[j],
+            cut[j + 3] - src[j],
+            cut[j + 6] - src[j],
+        ],
+    )
+}
+
+type SectionSystems<'py> = (Bound<'py, PyArray3<f64>>, Bound<'py, PyArray3<f64>>);
+
+/// Drop the dominant axis for the best conditioned projection. Front
+/// and back UVs share each solve, including its singularity decision.
+#[pyfunction]
+pub(crate) fn section_uv_systems<'py>(
     py: Python<'py>,
-    tags: PyReadonlyArray1<'py, Py<PyAny>>,
-) -> PyResult<LayerRows<'py>> {
-    let mut groups: Vec<Vec<usize>> = Vec::new();
-    let ids = PyDict::new(py);
-    let mut previous_ptr = std::ptr::null_mut();
-    let mut previous = 0;
-    let mut reordered = false;
-
-    for (row, tag) in tags.as_array().iter().enumerate() {
-        let ptr = tag.as_ptr();
-        let group = if ptr == previous_ptr {
-            previous
-        } else {
-            let tag = tag.bind(py);
-            if let Some(group) = ids.get_item(tag)? {
-                group.extract()?
-            } else {
-                let group = groups.len();
-                ids.set_item(tag, group)?;
-                groups.push(Vec::new());
-                group
-            }
-        };
-        reordered |= group < previous;
-        groups[group].push(row);
-        previous = group;
-        previous_ptr = ptr;
+    source: PyReadonlyArray3<'py, f64>,
+    patches: PyReadonlyArray3<'py, f64>,
+    pairs: Vec<[usize; 2]>,
+) -> PyResult<SectionSystems<'py>> {
+    if source.shape()[1..] != [3, 3]
+        || patches.shape()[1..] != [3, 3]
+        || !source.is_c_contiguous()
+        || !patches.is_c_contiguous()
+    {
+        return Err(PyValueError::new_err(
+            "expected C-order (N, 3, 3) triangles",
+        ));
     }
-
-    let mut offsets = Vec::with_capacity(groups.len() + 1);
-    offsets.push(0);
-    for group in &groups {
-        offsets.push(offsets.last().unwrap() + group.len());
+    let source = source.as_slice()?.as_chunks::<9>().0;
+    let patches = patches.as_slice()?.as_chunks::<9>().0;
+    if pairs
+        .iter()
+        .any(|&[i, j]| i >= source.len() || j >= patches.len())
+    {
+        return Err(PyValueError::new_err("invalid section texture row"));
     }
-    let order = reordered.then(|| PyArray1::from_vec(py, groups.into_iter().flatten().collect()));
-    Ok((order, offsets))
+    let count = pairs.len();
+    let (matrix, rhs) = py.detach(|| {
+        let mut matrix = Vec::with_capacity(count * 4);
+        let mut rhs = Vec::with_capacity(count * 6);
+        for [i, j] in pairs {
+            let (m, b) = uv_system(&source[i], &patches[j]);
+            matrix.extend(m);
+            rhs.extend(b);
+        }
+        (matrix, rhs)
+    });
+    Ok((
+        PyArray1::from_vec(py, matrix).reshape([count, 2, 2])?,
+        PyArray1::from_vec(py, rhs).reshape([count, 2, 3])?,
+    ))
 }

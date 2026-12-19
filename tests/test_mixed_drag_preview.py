@@ -7,7 +7,7 @@ buffers as in a groups preview, what rides the drag is baked once beside
 them, and the faces it bends are drawn by the tool. Nothing is mutated
 until the commit, which lands exactly where a typed operation lands, in
 one undo step; a cancel leaves everything as it was. Where the vertex
-part cannot preview (a soft edge riding, no engine, a group open around
+part cannot preview (a soft edge riding, no array bake, a group open around
 it: a group holding objects is always placed by a matrix, and the vertex
 preview leaves those to the live drag), the whole drag stays live — never
 half of it. Each frame of a mixed drag re-walked the whole
@@ -406,15 +406,23 @@ def test_a_soft_edge_riding_keeps_the_whole_drag_live(win, tool_name):
 
 
 @pytest.mark.parametrize("tool_name", ["move", "rotate", "scale"])
-def test_no_engine_keeps_the_whole_drag_live(win, monkeypatch, tool_name):
-    """Without the engine (Python only) nothing previews: the live drag,
-    for the whole selection."""
-    monkeypatch.setattr(_native, "native", None)
+def test_preview_refusal_keeps_the_whole_drag_live(win, monkeypatch, tool_name):
+    """A viewport without the array bake still moves the whole selection."""
+    from views import array_bake
+
     vp, objs = _scene(win, "loose")
+    start = _model(vp, objs)
+    # Only the preview capability is optional. Mesh editing uses formo_core.
+    monkeypatch.setattr(array_bake, "can_bake_built", lambda mesh, min_faces=None: False)
     tool = _grab(win, vp, objs, tool_name)
     assert not tool._vp_preview
     _no_preview_state(vp)
+    _hover(vp, tool, tool_name, 1.0)
+    moved = _model(vp, objs)
+    assert moved[0] != start[0] and moved[3] != start[3]
     tool.on_cancel(vp)
+    _no_preview_state(vp)
+    _close(_model(vp, objs), start)
 
 
 @pytest.mark.parametrize("tool_name", ["move", "rotate", "scale"])

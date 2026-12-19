@@ -1,0 +1,24 @@
+diff --git a/rust/formo_core/src/model/fm.rs b/rust/formo_core/src/model/fm.rs
+index ff7b6229..708dfc0a 100644
+--- a/rust/formo_core/src/model/fm.rs
++++ b/rust/formo_core/src/model/fm.rs
+@@ -211,7 +211,18 @@ pub(super) fn encode(
+ }
+
+ fn color(rgb: Option<[u8; 3]>) -> Option<Point> {
+-    rgb.map(|rgb| rgb.map(|v| f64::from(v) / 255.))
++    // IGZ stores channels as fractions. Keep exactly the same division
++    // for every byte, including in repeated container stamps.
++    static CHANNEL: [f64; 256] = {
++        let mut values = [0.; 256];
++        let mut i = 0;
++        while i < values.len() {
++            values[i] = i as f64 / 255.;
++            i += 1;
++        }
++        values
++    };
++    rgb.map(|rgb| rgb.map(|v| CHANNEL[v as usize]))
+ }
+
+ /// The iterators hold slices, never a cloned scene. Serde borrows the

@@ -2,6 +2,11 @@
 
 *English · [Español](ai-bridge.es.md)*
 
+This page describes the original desktop bridge. For new modeling tools use
+the [native Rust CLI and MCP interface](formo-api.md) and the
+[Rust plugin SDK](formo-plugin-api.md). The workbench and native host execute
+versioned recipes through `formo_core`.
+
 FORMO · 方墨 can be driven by an AI agent (Claude Code, Claude
 Desktop) through the [Model Context Protocol](https://modelcontextprotocol.io):
 the agent draws, queries and **sees** the model live — and every action it

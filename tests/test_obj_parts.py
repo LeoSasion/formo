@@ -108,3 +108,29 @@ def test_blender_bookkeeping_leaves_the_part_names():
     assert _tidy_blender_name("Sphere.021_Sphere.005") == "Sphere"
     assert _tidy_blender_name("left_leg") == "left_leg"   # not Blender's
     assert _tidy_blender_name("seat") == "seat"
+
+
+def test_obj_softens_by_angle_only_on_reference_and_part_paths(tmp_path, monkeypatch):
+    from formats import dae
+    from formats.fuse import SMOOTH_KEY
+
+    panel = ("v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 -1 0.2\n"
+             "s off\nf 1 2 3\nf 2 1 4")
+
+    def check(mesh, soft):
+        edge, = [e for e in mesh.edges if len(e.faces) == 2]
+        assert edge.soft is soft
+        assert all(SMOOTH_KEY not in f.attrs for f in mesh.faces)
+
+    scene = Scene()
+    load_obj(scene, _write(tmp_path, panel))
+    check(scene.mesh, False)
+    scene = Scene()
+    load_obj(scene, _write(tmp_path, "g panel\n" + panel +
+                           "\ng back\ns 2\nf 1 2 3\nf 2 1 4"))
+    for part in scene.groups[0].children:
+        check(part.mesh, True)
+    monkeypatch.setattr(dae, "_MAX_FUSE_LOOPS", 1)
+    scene = Scene()
+    load_obj(scene, _write(tmp_path, panel))
+    check(scene.groups[0].mesh, True)

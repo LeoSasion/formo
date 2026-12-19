@@ -3,7 +3,8 @@
 """Portable image layers belonging to a display style, not model geometry."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
+from functools import cached_property
 import math
 from uuid import uuid4
 
@@ -34,7 +35,26 @@ class Watermark:
     def create(cls, name: str, image: str) -> "Watermark":
         return cls(uuid4().hex, name, image)
 
+    @cached_property
+    def _scalar_fields(self):
+        # The normal frozen record has only immutable values. Extensions
+        # with added or mutable fields still require a recursive copy.
+        if type(self) is not Watermark:
+            return None
+        # Normal dataclass initialization already stored the fields in order.
+        fields = vars(self)
+        row = (fields.copy() if tuple(fields) == _FIELDS
+               else {key: getattr(self, key) for key in _FIELDS})
+        if not all(type(v) in _SCALARS for v in row.values()):
+            return None
+        if not self.create_mask:
+            row.pop("create_mask")
+        return row
+
     def to_dict(self) -> dict:
+        row = self._scalar_fields
+        if row is not None:
+            return row.copy()
         out = asdict(self)
         if not self.create_mask:
             out.pop("create_mask")
@@ -57,6 +77,10 @@ class Watermark:
             keep_aspect=bool(raw.get("keep_aspect", True)),
             create_mask=bool(raw.get("create_mask", False)),
         )
+
+
+_FIELDS = tuple(field.name for field in fields(Watermark))
+_SCALARS = (str, bool, int, float)
 
 
 def load_watermarks(raw) -> list[Watermark]:

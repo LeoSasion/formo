@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "action": "apply",
+  "steps": [
+    {"op": "set_layer_state", "name": "一层", "locked": true},
+    {"op": "set_layer_state", "name": "待复核", "locked": true},
+    {"op": "layers", "limit": 64}
+  ]
+}

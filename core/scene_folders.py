@@ -19,6 +19,8 @@ runs these helpers and keeps the undo.
 """
 from __future__ import annotations
 
+from core._native import native
+
 
 def folders_of(scene) -> list[str]:
     """The folder names, in order: the ones the document lists, then any a
@@ -26,28 +28,45 @@ def folders_of(scene) -> list[str]:
     out = [f for f in getattr(scene, "scene_folders", None) or ()
            if isinstance(f, str) and f]
     out = list(dict.fromkeys(out))
+    known = set(out)
     for v in getattr(scene, "saved_views", None) or ():
-        if v.folder and v.folder not in out:
-            out.append(v.folder)
+        name = v.folder
+        if name and name not in (known if isinstance(name, str) else out):
+            out.append(name)
+            if isinstance(name, str):
+                known.add(name)
     return out
+
+
+def parent_map(names, parents, *, query=()):
+    """Resolved parents for the known names, plus optional lookup keys.
+
+    Map names to row numbers here. The native resolver sees only those
+    indices and -1 for a missing parent. A lookup key absent from the
+    document may itself have a parent, but can't be one.
+    """
+    if not parents:
+        return dict.fromkeys([*names, *query] if query else names)
+    index = {name: i for i, name in enumerate(names)}
+    if query:
+        names = [*names, *(name for name in query if name not in index)]
+    raw = list(map(parents.get, names))
+    links = [index.get(p, -1) if p else -1 for p in raw]
+    kept = native.folder_links(links)
+    return {name: p if slot >= 0 else None
+            for name, p, slot in zip(names, raw, kept, strict=True)}
+
+
+def relationships(scene) -> dict[str, str | None]:
+    """The ordered scene folder names and their visible parents."""
+    return parent_map(folders_of(scene), getattr(scene, "scene_folder_parents", None))
 
 
 def folder_parent(scene, name: str) -> str | None:
     """The folder ``name`` sits in, or ``None`` at the top. A parent that
     is gone, or one that would close a loop, counts as the top."""
-    parents = getattr(scene, "scene_folder_parents", None) or {}
-    known = set(folders_of(scene))
-    parent = parents.get(name)
-    if not parent or parent not in known or parent == name:
-        return None
-    seen = {name}
-    up = parent
-    while up is not None:
-        if up in seen:
-            return None
-        seen.add(up)
-        up = parents.get(up) if parents.get(up) in known else None
-    return parent
+    parents = getattr(scene, "scene_folder_parents", None)
+    return parent_map(folders_of(scene), parents, query=(name,))[name]
 
 
 def folder_of(scene, view) -> str | None:
@@ -55,30 +74,50 @@ def folder_of(scene, view) -> str | None:
     return view.folder if view.folder in folders_of(scene) else None
 
 
-def subfolders(scene, name: str | None, deep: bool = False) -> list[str]:
-    """The folders directly in ``name`` (``None``: the top) — or, ``deep``,
-    at any depth."""
-    out = [f for f in folders_of(scene) if folder_parent(scene, f) == name]
+def children_by_parent(names, links) -> dict:
+    """Group by resolved parent in display order, including repeated rows."""
+    children = {}
+    for name in names:
+        children.setdefault(links[name], []).append(name)
+    return children
+
+
+def descendants(children, name, deep):
+    """Direct children first, followed by each child's subtree in order."""
+    level = children.get(name, ())
+    out = list(level)
     if deep:
-        for f in list(out):
-            out += subfolders(scene, f, deep=True)
+        for folder in level:
+            out.extend(descendants(children, folder, True))
     return out
+
+
+def subfolders(scene, name: str | None, deep: bool = False) -> list[str]:
+    """The folders directly in ``name`` or, when deep, at any depth."""
+    links = relationships(scene)
+    return descendants(children_by_parent(links, links), name, deep)
 
 
 def scenes_in(scene, name: str | None) -> list:
     """The scenes directly in ``name`` (``None``: the top), in order."""
-    return [v for v in scene.saved_views if folder_of(scene, v) == name]
+    return [v for v in scene.saved_views if (v.folder or None) == name]
 
 
 def tree_order(scene) -> list:
     """Every scene, read from top to bottom: in each level the subfolders
     first (with all they hold), then its scenes."""
-    out: list = []
+    links = relationships(scene)
+    children = children_by_parent(links, links)
+    held = {}
+    # Every non-empty folder named by a saved view is in folders_of.
+    for view in scene.saved_views:
+        held.setdefault(view.folder or None, []).append(view)
+    out = []
 
     def level(name) -> None:
-        for f in subfolders(scene, name):
+        for f in children.get(name, ()):
             level(f)
-        out.extend(scenes_in(scene, name))
+        out.extend(held.get(name, ()))
     level(None)
     return out
 
@@ -86,7 +125,8 @@ def tree_order(scene) -> list:
 def sync_order(scene) -> None:
     """``scene.saved_views`` in the tree's order (the same list object)."""
     order = tree_order(scene)
-    if [id(v) for v in order] != [id(v) for v in scene.saved_views]:
+    if len(order) != len(scene.saved_views) or any(
+            a is not b for a, b in zip(order, scene.saved_views)):
         scene.saved_views[:] = order
 
 
@@ -189,8 +229,7 @@ def move_rows(scene, views, folders, folder: str | None,
         if before is not None and any(v is before for v in rest):
             at = next(i for i, v in enumerate(rest) if v is before)
         else:
-            mine = [i for i, v in enumerate(rest)
-                    if folder_of(scene, v) == folder]
+            mine = [i for i, v in enumerate(rest) if (v.folder or None) == folder]
             at = mine[-1] + 1 if mine else len(rest)
         rest[at:at] = moving
         scene.saved_views[:] = rest

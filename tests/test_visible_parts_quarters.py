@@ -21,11 +21,9 @@ import pytest
 from core import _native
 from core import vista_caras as VC
 from core.vista_caras import FaceFill
+from tests import vista_reference as reference
 
-native = _native.available()
-pytestmark = pytest.mark.skipif(
-    native is None or not hasattr(native, "visible_parts"),
-    reason="Rust engine without visible_parts")
+native = _native.require()
 
 
 def _square(x, y, s):
@@ -65,7 +63,7 @@ def _key(out):
 
 
 def test_a_face_under_hundreds_of_covers_comes_out_whole_as_python_has_it():
-    py = VC._visible_parts_py(_scene())
+    py = reference._visible_parts_py(_scene())
     rust = VC._visible_parts_native(_scene(), native)
     assert len(rust) == len(py)
     ground_py = [f for f in py if f.depth == 0.0]

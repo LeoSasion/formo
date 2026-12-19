@@ -1,0 +1,14 @@
+输入	每版样本	起点批次	R216c 最快毫秒	首轮批次	P217a 最快毫秒	次轮批次	P217b 最快毫秒	首轮差值%	次轮差值%	起点至次轮差值%
+opening-256	48	planVerify	96.818	planPairs	89.5399	planPairs	87.4768	7.52	2.3	9.65
+openingmany-64	24	planPairs	197.7224	planPairs	188.1445	planPairs	187.4687	4.84	0.36	5.19
+openingdoor-64	24	planPairs	42.1337	planPairs	40.7696	planPairs	39.5667	3.24	2.95	6.09
+opening-1	48	planPairs	6.7822	planPairs	8.2241	planPairs	7.1703	-21.26	12.81	-5.72
+openingheal-64	24	planPairs	10.7685	planPairs	10.8329	planPairs	10.5079	-0.6	3.0	2.42
+openingpanel-8	24	planPairs	1.1373	planPairs	1.1364	planPairs	1.1267	0.08	0.85	0.93
+planread-64	24	planPairs	12.7909	planPairs	8.7285	planPairs	7.4403	31.76	14.76	41.83
+plancopy-32	24	planPairs	2.9364	planPairs	1.9508	planPairs	1.6156	33.56	17.18	44.98
+planread-2	24	planPairs	5.1591	planPairs	3.8539	planPairs	3.3298	25.3	13.6	35.46
+drawhist-32	24	planPairs	108.6692	planPairs	108.0206	planPairs	107.71109999999999	0.6	0.29	0.88
+wall-256	24	planVerify	177.35410000000002	planVerify	170.6368	planVerify	167.5378	3.79	1.82	5.53
+wallmany-64	24	planPairs	224.6076	planPairs	215.95479999999998	planPairs	211.6872	3.85	1.98	5.75
+tagcircle-512	48	planPairs	36.4912	planPairs	36.5423	planPairs	37.1211	-0.14	-1.58	-1.73

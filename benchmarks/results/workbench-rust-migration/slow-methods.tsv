@@ -1,0 +1,8 @@
+case	stage	function	processes	status	python_calls	rust_calls	whole_call_ms	body_ms	residual_ms	residual_per_call_ns	empty_residual_per_call_ns	source	timed_build
+photofit-1536	A	(all)	8	no_calls	0.0	0.0	0.000000	0.000000				3226cde6517cb649	f63ca97eecf5125c
+photofit-1536	N143k	PhotoFrame.place	8	matched	1536.0	1536.0	0.874500	0.273800	0.601300	391.47	166.46	0dcb80c6754ee592	86247d612a823757
+photofit-1536	N143k	(all)	8	matched	1536.0	1536.0	0.874500	0.273800	0.601300	391.47	166.46	0dcb80c6754ee592	86247d612a823757
+latticeoverlap-14	A	(all)	8	no_calls	0.0	0.0	0.000000	0.000000				3226cde6517cb649	f63ca97eecf5125c
+latticeoverlap-14	N143k	MergeBoxes.__new__	8	matched	1.0	1.0	0.013150	0.000200	0.013000	13000.00	168.06	0dcb80c6754ee592	86247d612a823757
+latticeoverlap-14	N143k	MergeBoxes.candidates	8	matched	14.0	14.0	0.009350	0.001300	0.008150	582.14	161.41	0dcb80c6754ee592	86247d612a823757
+latticeoverlap-14	N143k	(all)	8	matched	15.0	15.0	0.022550	0.001500	0.021200	1413.33	161.85	0dcb80c6754ee592	86247d612a823757

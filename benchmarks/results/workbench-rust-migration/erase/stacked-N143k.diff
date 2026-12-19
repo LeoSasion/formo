@@ -1,0 +1,126 @@
+diff --git a/core/history.py b/core/history.py
+--- a/core/history.py
++++ b/core/history.py
+@@ -1251,16 +1251,19 @@
+                 endpoints[xyz] = m.vertex_at(QVector3D(*xyz))
+             return endpoints[xyz]
+ 
+-        def _index_face(f) -> None:
++        dead_faces: set[int] = set()
++
++        def _index_merge(f, sources) -> None:
+             nonlocal selected_face_pack
+             endpoints.clear()
+-            if seg_index is not None:
++            if seg_index is None:
++                selected_face_pack = None
++            elif f not in sources:
+                 seg_index.insert(len(indexed_faces), [v.position.toTuple() for v in f.loop])
+                 indexed_faces.append(f)
+-            else:
+-                # A merge changed the face order and created a new loop.
+-                selected_face_pack = None
+-        dead_faces: set = set()
++            # A stacked pair keeps one of the source faces and its index row.
++            dead_faces.update(id(old) for old in sources if old is not f)
++
+         rebuild_planes: list = []
+         across: list = []
+         detached = set()
+@@ -1301,8 +1304,7 @@
+                         if planar else ())
+                 merged = m.dissolve_coplanar_region(faces, keep=keep)
+                 if merged is not None:
+-                    dead_faces.update(id(f) for f in faces)
+-                    _index_face(merged)
++                    _index_merge(merged, faces)
+                 elif planar:
+                     # The union isn't simple: drop the edge and let the
+                     # plane rebuild below re-derive the regions.
+@@ -1323,8 +1325,7 @@
+                 if pair is not None:
+                     merged = m.dissolve_coplanar_region(pair)
+                 if merged is not None:
+-                    dead_faces.update(id(f) for f in pair)
+-                    _index_face(merged)
++                    _index_merge(merged, pair)
+                     across.extend(f for f in faces if f not in pair)
+                     m.remove_edge(edge, _detached=detached)
+             if merged is None:
+diff --git a/tests/test_erase_stacked_faces.py b/tests/test_erase_stacked_faces.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_erase_stacked_faces.py
+@@ -0,0 +1,64 @@
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""A stacked-face merge keeps one input; a later erase must still see it."""
++import pytest
++from PySide6.QtGui import QVector3D as V
++
++from core.history import EraseSelectionCommand, History
++from core.scene import Scene
++
++
++def _square(low, high):
++    return [V(low, low, 0), V(high, low, 0), V(high, high, 0), V(low, high, 0)]
++
++
++def _edge(mesh, a, b):
++    return mesh.find_edge(mesh.vertex_at(a), mesh.vertex_at(b))
++
++
++@pytest.mark.parametrize("indexed", [False, True], ids=["merge-first", "index-first"])
++@pytest.mark.parametrize("next_edge", ["none", "outer", "hole"])
++def test_surviving_face_remains_live_in_the_segment_index(indexed, next_edge):
++    scene = Scene()
++    mesh = scene.mesh
++    hist = History(scene)
++    outer = _square(0, 4)
++    inner = _square(1, 2)
++    lower = mesh.add_face(outer, [inner])
++    upper = mesh.add_face(outer, [inner])
++    lower.attrs = {"material": "brick"}
++    request = []
++    if indexed:
++        # An unrelated boundary forces the lazy index to be built first.
++        other = _square(6, 7)
++        mesh.add_face(other)
++        request.append(_edge(mesh, *other[:2]))
++    request.append(_edge(mesh, *outer[:2]))
++    if next_edge == "outer":
++        request.append(_edge(mesh, *outer[1:3]))
++    elif next_edge == "hole":
++        request.append(_edge(mesh, *inner[:2]))
++    original = mesh.capture_state()
++
++    def check():
++        if next_edge == "outer":
++            assert not mesh.faces
++        else:
++            assert mesh.faces == [lower]
++            assert lower.attrs == {"material": "brick"}
++            assert len(lower.hole_loops) == (1 if next_edge == "none" else 0)
++        if next_edge != "none":
++            assert request[-1] not in mesh.edges
++        for face in mesh.faces:
++            for loop in [face.loop, *face.hole_loops]:
++                for u, v in zip(loop, loop[1:] + loop[:1]):
++                    edge = mesh.find_edge(u, v)
++                    assert edge is not None and edge.faces == [face]
++        assert all(f in mesh.faces for e in mesh.edges for f in e.faces)
++
++    assert hist.execute(EraseSelectionCommand(request))
++    check()
++    for _ in range(2):
++        assert hist.undo() and mesh.capture_state() == original
++        assert mesh.faces[:2] == [lower, upper]
++        assert hist.redo()
++        check()
+diff --git a/rust/RULES.md b/rust/RULES.md
+--- a/rust/RULES.md
++++ b/rust/RULES.md
+@@ -4,3 +4,4 @@
+ 
+ - 切换活动图层只影响此后绘制的新对象，已有面、边和组的图层归属在切换、撤销、重做和保存重开后均应保持不变。
+ - 全局材质编辑或重做中途失败时，恢复材质登记表及原有次序、所有已改的面、边和组的原属性及贴图引用，保留原撤销与重做位置。
++- 删除完全重合的面所共用的边时，保留的原面仍然是有效面，继续删相邻边时按实际边界删除它，撤销和重做都不得留下缺边的面。

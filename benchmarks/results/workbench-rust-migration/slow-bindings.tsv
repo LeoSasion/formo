@@ -1,0 +1,74 @@
+case	stage	function	processes	status	python_calls	rust_calls	whole_call_ms	body_ms	residual_ms	residual_per_call_ns	empty_residual_per_call_ns	source	timed_build
+archiverestore-56	A	(all)	8	no_calls	0.0	0.0	0.000000	0.000000			126.08	3226cde6517cb649	180a07af9b0f5a9f
+archiverestore-56	N143k	(all)	8	no_calls	0.0	0.0	0.000000	0.000000			125.22	0dcb80c6754ee592	b9ec67ef9aee4c5a
+photofit-1536	A	(all)	8	no_calls	0.0	0.0	0.000000	0.000000			123.94	3226cde6517cb649	180a07af9b0f5a9f
+photofit-1536	N143k	photo_frame	8	matched	1536.0	1536.0	0.449300	0.060850	0.388150	252.70	126.00	0dcb80c6754ee592	b9ec67ef9aee4c5a
+photofit-1536	N143k	(all)	8	matched	1536.0	1536.0	0.449300	0.060850	0.388150	252.70	126.00	0dcb80c6754ee592	b9ec67ef9aee4c5a
+photosnap-512	A	(all)	8	no_calls	0.0	0.0	0.000000	0.000000			122.04	3226cde6517cb649	180a07af9b0f5a9f
+photosnap-512	N143k	photo_frame	8	matched	512.0	512.0	0.183850	0.020650	0.164250	320.80	125.95	0dcb80c6754ee592	b9ec67ef9aee4c5a
+photosnap-512	N143k	(all)	8	matched	512.0	512.0	0.183850	0.020650	0.164250	320.80	125.95	0dcb80c6754ee592	b9ec67ef9aee4c5a
+panel-1	A	(all)	8	no_calls	0.0	0.0	0.000000	0.000000			128.55	3226cde6517cb649	180a07af9b0f5a9f
+panel-1	N143k	ordered_region_plan	8	matched	64.0	64.0	0.213500	0.118200	0.091550	1430.47	126.37	0dcb80c6754ee592	b9ec67ef9aee4c5a
+panel-1	N143k	(all)	8	matched	64.0	64.0	0.213500	0.118200	0.091550	1430.47	126.37	0dcb80c6754ee592	b9ec67ef9aee4c5a
+anchoradddistinct-800	A	(all)	8	no_calls	0.0	0.0	0.000000	0.000000			123.94	3226cde6517cb649	180a07af9b0f5a9f
+anchoradddistinct-800	N143k	dimension_rows	8	matched	1.0	1.0	0.024650	0.010850	0.014000	14000.00	126.29	0dcb80c6754ee592	b9ec67ef9aee4c5a
+anchoradddistinct-800	N143k	probe_neighbour	8	matched	1600.0	1600.0	7.217750	1.437800	5.776200	3610.12	126.29	0dcb80c6754ee592	b9ec67ef9aee4c5a
+anchoradddistinct-800	N143k	(all)	8	matched	1601.0	1601.0	7.252650	1.449150	5.790200	3616.61	126.29	0dcb80c6754ee592	b9ec67ef9aee4c5a
+anchoraddlazydistinct-800	A	(all)	8	no_calls	0.0	0.0	0.000000	0.000000			125.19	3226cde6517cb649	180a07af9b0f5a9f
+anchoraddlazydistinct-800	N143k	dimension_rows	8	matched	1.0	1.0	0.027400	0.011600	0.016050	16050.00	129.34	0dcb80c6754ee592	b9ec67ef9aee4c5a
+anchoraddlazydistinct-800	N143k	probe_neighbour	8	matched	6.0	6.0	0.023100	0.010300	0.012400	2066.67	129.34	0dcb80c6754ee592	b9ec67ef9aee4c5a
+anchoraddlazydistinct-800	N143k	(all)	8	matched	7.0	7.0	0.050400	0.021750	0.028100	4014.29	129.34	0dcb80c6754ee592	b9ec67ef9aee4c5a
+latticeoverlap-14	A	arrangement_graph_rows	8	matched	1.0	1.0	0.112550	0.065650	0.044150	44150.00	121.62	3226cde6517cb649	180a07af9b0f5a9f
+latticeoverlap-14	A	covering_triangles	8	matched	1.0	1.0	0.017950	0.011600	0.006100	6100.00	121.62	3226cde6517cb649	180a07af9b0f5a9f
+latticeoverlap-14	A	qt_vector_probe	8	matched	2.0	2.0	0.866900	0.702700	0.146250	73125.00	121.62	3226cde6517cb649	180a07af9b0f5a9f
+latticeoverlap-14	A	triangulate_faces	8	matched	1.0	1.0	0.033450	0.017750	0.016000	16000.00	121.62	3226cde6517cb649	180a07af9b0f5a9f
+latticeoverlap-14	A	(all)	8	matched	5.0	5.0	1.033700	0.806400	0.213100	42620.00	121.62	3226cde6517cb649	180a07af9b0f5a9f
+latticeoverlap-14	N143k	arrangement_cycles	8	matched	1.0	1.0	0.029300	0.015150	0.013600	13600.00	125.38	0dcb80c6754ee592	b9ec67ef9aee4c5a
+latticeoverlap-14	N143k	arrangement_graph_rows	8	matched	1.0	1.0	0.083850	0.053900	0.031200	31200.00	125.38	0dcb80c6754ee592	b9ec67ef9aee4c5a
+latticeoverlap-14	N143k	covering_faces	8	matched	1.0	1.0	0.059100	0.045250	0.012900	12900.00	125.38	0dcb80c6754ee592	b9ec67ef9aee4c5a
+latticeoverlap-14	N143k	qt_matching_hypot	8	matched	1.0	1.0	0.301200	0.045150	0.256000	256000.00	125.38	0dcb80c6754ee592	b9ec67ef9aee4c5a
+latticeoverlap-14	N143k	triangulate_faces	8	matched	1.0	1.0	0.455550	0.435750	0.018850	18850.00	125.38	0dcb80c6754ee592	b9ec67ef9aee4c5a
+latticeoverlap-14	N143k	weld_cells	8	matched	1.0	1.0	0.176050	0.042800	0.132250	132250.00	125.38	0dcb80c6754ee592	b9ec67ef9aee4c5a
+latticeoverlap-14	N143k	welded_boundaries	8	matched	1.0	1.0	0.013500	0.009050	0.004200	4200.00	125.38	0dcb80c6754ee592	b9ec67ef9aee4c5a
+latticeoverlap-14	N143k	(all)	8	matched	7.0	7.0	1.130600	0.650300	0.472350	67478.57	125.38	0dcb80c6754ee592	b9ec67ef9aee4c5a
+lattice-512	A	(all)	8	no_calls	0.0	0.0	0.000000	0.000000			125.31	3226cde6517cb649	180a07af9b0f5a9f
+lattice-512	N143k	checkpoint_positions	8	matched	1.0	1.0	0.369450	0.362650	0.006950	6950.00	125.12	0dcb80c6754ee592	b9ec67ef9aee4c5a
+lattice-512	N143k	weld_cells	8	matched	1.0	1.0	0.298200	0.267750	0.031850	31850.00	125.12	0dcb80c6754ee592	b9ec67ef9aee4c5a
+lattice-512	N143k	welded_boundaries	8	matched	1.0	1.0	0.053050	0.048250	0.004800	4800.00	125.12	0dcb80c6754ee592	b9ec67ef9aee4c5a
+lattice-512	N143k	(all)	8	matched	3.0	3.0	0.722500	0.680500	0.043950	14650.00	125.12	0dcb80c6754ee592	b9ec67ef9aee4c5a
+handoffscript-34	A	(all)	8	no_calls	0.0	0.0	0.000000	0.000000			126.01	3226cde6517cb649	180a07af9b0f5a9f
+handoffscript-34	N143k	checkpoint_positions	8	matched	2.0	2.0	0.275300	0.258950	0.014350	7175.00	123.82	0dcb80c6754ee592	b9ec67ef9aee4c5a
+handoffscript-34	N143k	import_changes	8	matched	2.0	2.0	0.017400	0.010700	0.007000	3500.00	123.82	0dcb80c6754ee592	b9ec67ef9aee4c5a
+handoffscript-34	N143k	(all)	8	matched	4.0	4.0	0.292200	0.269950	0.021650	5412.50	123.82	0dcb80c6754ee592	b9ec67ef9aee4c5a
+handoff-54	A	(all)	8	no_calls	0.0	0.0	0.000000	0.000000			124.66	3226cde6517cb649	180a07af9b0f5a9f
+handoff-54	N143k	checkpoint_positions	8	matched	2.0	2.0	0.642750	0.632150	0.010550	5275.00	126.45	0dcb80c6754ee592	b9ec67ef9aee4c5a
+handoff-54	N143k	import_changes	8	matched	2.0	2.0	0.016200	0.010200	0.006000	3000.00	126.45	0dcb80c6754ee592	b9ec67ef9aee4c5a
+handoff-54	N143k	probe_neighbour	8	matched	8.0	8.0	0.018450	0.010500	0.007800	975.00	126.45	0dcb80c6754ee592	b9ec67ef9aee4c5a
+handoff-54	N143k	(all)	8	matched	12.0	12.0	0.682000	0.652100	0.026900	2241.67	126.45	0dcb80c6754ee592	b9ec67ef9aee4c5a
+celltraceprobenear-1800	A	(all)	8	no_calls	0.0	0.0	0.000000	0.000000			127.47	3226cde6517cb649	180a07af9b0f5a9f
+celltraceprobenear-1800	N143k	probe_neighbour	8	matched	1800.0	1800.0	1.840800	1.581200	0.265450	147.47	124.31	0dcb80c6754ee592	b9ec67ef9aee4c5a
+celltraceprobenear-1800	N143k	(all)	8	matched	1800.0	1800.0	1.840800	1.581200	0.265450	147.47	124.31	0dcb80c6754ee592	b9ec67ef9aee4c5a
+anchoraddgap-600	A	(all)	8	no_calls	0.0	0.0	0.000000	0.000000			123.17	3226cde6517cb649	180a07af9b0f5a9f
+anchoraddgap-600	N143k	dimension_rows	8	matched	1.0	1.0	0.023350	0.010450	0.012900	12900.00	126.72	0dcb80c6754ee592	b9ec67ef9aee4c5a
+anchoraddgap-600	N143k	probe_neighbour	8	matched	6.0	6.0	0.021700	0.017450	0.004300	716.67	126.72	0dcb80c6754ee592	b9ec67ef9aee4c5a
+anchoraddgap-600	N143k	registered_rows	8	matched	2.0	2.0	0.116800	0.053650	0.058050	29025.00	126.72	0dcb80c6754ee592	b9ec67ef9aee4c5a
+anchoraddgap-600	N143k	(all)	8	matched	9.0	9.0	0.162400	0.081200	0.076350	8483.33	126.72	0dcb80c6754ee592	b9ec67ef9aee4c5a
+camerareplycold-96	A	(all)	8	no_calls	0.0	0.0	0.000000	0.000000			124.29	3226cde6517cb649	180a07af9b0f5a9f
+camerareplycold-96	N143k	clip_hatch_marks	8	matched	3.0	3.0	0.035000	0.022600	0.012300	4100.00	123.26	0dcb80c6754ee592	b9ec67ef9aee4c5a
+camerareplycold-96	N143k	photo_frame	8	matched	96.0	96.0	0.058100	0.003950	0.054100	563.54	123.26	0dcb80c6754ee592	b9ec67ef9aee4c5a
+camerareplycold-96	N143k	(all)	8	matched	99.0	99.0	0.093750	0.026550	0.066750	674.24	123.26	0dcb80c6754ee592	b9ec67ef9aee4c5a
+handoff-5	A	(all)	8	no_calls	0.0	0.0	0.000000	0.000000			125.73	3226cde6517cb649	180a07af9b0f5a9f
+handoff-5	N143k	import_changes	8	matched	2.0	2.0	0.010700	0.007400	0.003300	1650.00	123.17	0dcb80c6754ee592	b9ec67ef9aee4c5a
+handoff-5	N143k	probe_neighbour	8	matched	8.0	8.0	0.014600	0.010300	0.004200	525.00	123.17	0dcb80c6754ee592	b9ec67ef9aee4c5a
+handoff-5	N143k	(all)	8	matched	10.0	10.0	0.025150	0.017700	0.007400	740.00	123.17	0dcb80c6754ee592	b9ec67ef9aee4c5a
+guardreject-56	A	(all)	8	no_calls	0.0	0.0	0.000000	0.000000			123.84	3226cde6517cb649	180a07af9b0f5a9f
+guardreject-56	N143k	checkpoint_positions	8	matched	1.0	1.0	0.333150	0.325550	0.007300	7300.00	124.55	0dcb80c6754ee592	b9ec67ef9aee4c5a
+guardreject-56	N143k	probe_neighbour	8	matched	2.0	2.0	0.024600	0.010350	0.013950	6975.00	124.55	0dcb80c6754ee592	b9ec67ef9aee4c5a
+guardreject-56	N143k	(all)	8	matched	3.0	3.0	0.357650	0.335900	0.021350	7116.67	124.55	0dcb80c6754ee592	b9ec67ef9aee4c5a
+gradesingle-100	A	(all)	8	no_calls	0.0	0.0	0.000000	0.000000			126.53	3226cde6517cb649	180a07af9b0f5a9f
+gradesingle-100	N143k	profile_point	8	matched	1.0	1.0	0.009000	0.000700	0.008300	8300.00	126.20	0dcb80c6754ee592	b9ec67ef9aee4c5a
+gradesingle-100	N143k	(all)	8	matched	1.0	1.0	0.009000	0.000700	0.008300	8300.00	126.20	0dcb80c6754ee592	b9ec67ef9aee4c5a
+graderead-100	A	(all)	8	no_calls	0.0	0.0	0.000000	0.000000			126.71	3226cde6517cb649	180a07af9b0f5a9f
+graderead-100	N143k	profile_cells	8	matched	1.0	1.0	0.047200	0.037500	0.009900	9900.00	122.47	0dcb80c6754ee592	b9ec67ef9aee4c5a
+graderead-100	N143k	profile_stations	8	matched	1.0	1.0	0.029000	0.003100	0.025900	25900.00	122.47	0dcb80c6754ee592	b9ec67ef9aee4c5a
+graderead-100	N143k	(all)	8	matched	2.0	2.0	0.076200	0.040700	0.035500	17750.00	122.47	0dcb80c6754ee592	b9ec67ef9aee4c5a

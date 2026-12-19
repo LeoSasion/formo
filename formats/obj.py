@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 
 from PySide6.QtGui import QVector3D
 
-from .meshexport import (SmoothNormals, export_triangles,
+from .meshexport import (SmoothNormals, _texture_path, painted_triangles,
                          material_key, world_faces_painted)
 
 # Cream painted on faces with no material colour (mirrors the viewport default).
@@ -30,51 +30,39 @@ def save_obj(scene, path) -> None:
     across soft edges, so curved surfaces open round, and the face's own
     flat normal everywhere else."""
     import shutil
-    import numpy as np
     from core._native import require
-    from core.texture import affine_uv, planar_uv
+    from core.texture import _triangle_uvs, affine_uv, planar_uv
 
     path = Path(path)
     geometry = require().ObjMesh()
-    uvs: list[tuple[float, float]] = []
-    uvindex: dict[tuple, int] = {}
     positions = []
     normals = []
     texture_indices = []
     material_indices = []
 
     def flush() -> None:
-        geometry.add_triangles(np.asarray(positions, dtype=np.float32),
-                               np.asarray(normals, dtype=np.float32),
-                               texture_indices, material_indices)
+        geometry.add_corners(positions, normals, texture_indices, material_indices)
         positions.clear()
         normals.clear()
         texture_indices.clear()
         material_indices.clear()
-
-    def uvidx(uv) -> int:
-        key = (round(uv[0], 6), round(uv[1], 6))
-        i = uvindex.get(key)
-        if i is None:
-            uvs.append((uv[0], uv[1]))
-            i = uvindex[key] = len(uvs)
-        return i
 
     # Order materials by their first emitted triangle.
     materials: dict[tuple, dict] = {}
     groups: dict[tuple, int] = {}
     # Every face as it SHOWS: the paint of a group or component reaches the
     # faces inside that wear the default material, as in the viewport.
+    paths = {}
     smoother = SmoothNormals()
-    for face, attrs in world_faces_painted(scene):
+    for face, attrs, triangles in painted_triangles(world_faces_painted(scene), smoother):
         tex = attrs.get("texture") or {}
-        key = material_key(attrs, with_opacity=False)
+        key = material_key(attrs, with_opacity=False, paths=paths)
         flat = smoother.flat(face)
         flat_xyz = flat.toTuple()
         smooth = smoother.corners(face)
         textured = bool(tex.get("path"))
         if textured:
-            src = Path(tex["path"])
+            src = _texture_path(tex["path"], paths)
             materials.setdefault(key, {"color": (1.0, 1.0, 1.0),
                                        "map": src.name, "src": src})
             sw = tex.get("sw", 1.0) or 1.0
@@ -88,20 +76,41 @@ def save_obj(scene, path) -> None:
         if attrs.get("mat") and "mat" not in materials[key]:
             materials[key]["mat"] = attrs["mat"]
 
-        for tri in export_triangles(face, flat):
-            corners = [p.toTuple() for p in tri]
+        if not triangles:
+            continue
+        group = groups.setdefault(key, len(groups))
+        flat_row = (flat_xyz,) * 3
+        projections = None
+        if textured and not smooth:
+            # Pending live corners must keep their first-use order. Submit a
+            # whole face only if there is no earlier batch waiting to flush.
+            direct = (not material_indices and type(flat) is QVector3D and not flat.__dict__
+                      and type(triangles) is list and len(triangles) <= 4096)
+            rows = _triangle_uvs(triangles, flat, sw, sh, rot, uvw, obj=geometry,
+                                 append=(flat_xyz, group) if direct else None)
+            if direct:
+                if rows:
+                    continue
+            elif rows is not None:
+                projections = iter(rows)
+        for tri in triangles:
+            a, b, c = tri
+            corners = (a.toTuple(), b.toTuple(), c.toTuple())
             positions.extend(corners)
             if smooth:
                 normals.extend(smooth.get(p, flat).toTuple() for p in corners)
             else:
-                normals.extend((flat_xyz,) * 3)
+                normals.extend(flat_row)
             if textured:
-                pts = list(tri)
-                uv = affine_uv(uvw, pts) if uvw else planar_uv(flat, pts, sw, sh, rot)
-                texture_indices.extend(uvidx(uv[k]) for k in range(3))
+                if projections is not None:
+                    texture_indices.extend(next(projections))
+                else:
+                    pts = list(tri)
+                    uv = affine_uv(uvw, pts) if uvw else planar_uv(flat, pts, sw, sh, rot)
+                    texture_indices.extend(geometry.uv_index(uv[k]) for k in range(3))
             else:
                 texture_indices.extend((0, 0, 0))
-            material_indices.append(groups.setdefault(key, len(groups)))
+            material_indices.append(group)
             if len(material_indices) == 4096:
                 flush()
     if material_indices:
@@ -140,7 +149,7 @@ def save_obj(scene, path) -> None:
                 m.write(f"map_Kd {mat['map']}\n")
             m.write("\n")
 
-    geometry.write(path, mtl_path.name, [matname[k] for k in keys], uvs)
+    geometry.write_indexed(path, mtl_path.name, [matname[k] for k in keys])
 
 
 # ---- Import --------------------------------------------------------------------
@@ -514,7 +523,7 @@ def _load_obj_inner(scene, path, progress=None, scale: float = 1.0,
     # Group (isolated mesh, coplanar triangles fast-fused into clean facade
     # polygons + smooth edges softened — the classic import look) so drawing
     # beside them never scans their triangles — see formats/dae.py.
-    from formats.dae import _MAX_FUSE_LOOPS, _add_fused
+    from formats.dae import _MAX_FUSE_LOOPS
     from formats.fuse import (SMOOTH_KEY, drop_smoothing_groups,
                               soften_by_smoothing_group)
     pieces: dict = {}
@@ -535,20 +544,15 @@ def _load_obj_inner(scene, path, progress=None, scale: float = 1.0,
     if len(pending) > _MAX_FUSE_LOOPS:
         from core.group import Group
         from core.mesh import Mesh
-        from formats.fuse import fuse_coplanar_loops, soften_smooth_edges
+        from formats.fuse import _add_fused, fuse_coplanar_loops, soften_obj_edges
         target = Mesh()
         raw = [(loop, _face_attrs(mat, loop, loop_uv, sm))
                for loop, mat, loop_uv, sm, _piece in pending]
         tick(0.5, "Merging coplanar faces…")
         fused = fuse_coplanar_loops(raw)
-        n = max(len(fused), 1)
-        for k, item in enumerate(fused):
-            if progress is not None and k % 8192 == 0:
-                tick(0.6 + 0.3 * k / n, "Building the model…")
-            _add_fused(target, [item])
+        _add_fused(target, fused, tick if progress is not None else None)
         tick(0.92, "Smoothing edges…")
-        soften_by_smoothing_group(target)
-        soften_smooth_edges(target)
+        soften_obj_edges(target)
         drop_smoothing_groups(target)
         scene.groups.append(Group(target))
         scene.version += 1
@@ -619,9 +623,9 @@ def _pieces_group(stem: str, pieces: dict, face_attrs, tick):
     from PySide6.QtGui import QMatrix4x4
     from core.group import Group
     from core.mesh import Mesh
-    from formats.dae import _add_fused
-    from formats.fuse import (drop_smoothing_groups, fuse_coplanar_loops,
-                              soften_by_smoothing_group, soften_smooth_edges)
+    from formats.fuse import (
+        _add_fused, drop_smoothing_groups, fuse_coplanar_loops, soften_obj_edges,
+    )
 
     kids = []
     n = max(len(pieces), 1)
@@ -633,8 +637,7 @@ def _pieces_group(stem: str, pieces: dict, face_attrs, tick):
         _add_fused(mesh, fuse_coplanar_loops(raw))
         if not mesh.faces:
             continue
-        soften_by_smoothing_group(mesh)
-        soften_smooth_edges(mesh)
+        soften_obj_edges(mesh)
         drop_smoothing_groups(mesh)
         kid = Group(mesh, name=_piece_name(key, k))
         kid.xform = QMatrix4x4()

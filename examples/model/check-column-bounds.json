@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "unit": "mm",
+  "action": "query",
+  "steps": [
+    {
+      "op": "find_objects",
+      "filter": {
+        "layer": "东区",
+        "bounds": {"relation": "intersects", "min": [3000, -77000, 7400], "max": [101000, 1000, 7400]}
+      },
+      "offset": 137,
+      "limit": 3
+    },
+    {
+      "op": "find_objects",
+      "filter": {
+        "name": "圆柱",
+        "bounds": {"relation": "contains", "min": [56100, -20000, 7250], "max": [56125, -20000, 7350]}
+      },
+      "as": "post"
+    },
+    {"op": "measure", "target": {"ref": "post"}},
+    {
+      "op": "find_objects",
+      "filter": {
+        "instances_of": {"ref": "post"},
+        "bounds": {"relation": "inside", "min": [55000, -21000, 5900], "max": [57000, -19000, 8900]}
+      },
+      "limit": 1
+    }
+  ]
+}

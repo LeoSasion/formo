@@ -9,7 +9,7 @@ import numpy as np
 
 from core import units
 from core._native import require
-from core.dimension import Dimension
+from core.dimension import Dimension, dimension_geometry
 from core.history import (AddDimensionCommand, AddTextLabelCommand, Command,
                           CompoundCommand, DeleteDimensionsCommand,
                           DeleteSectionPlanesCommand, DeleteTextLabelsCommand,
@@ -25,7 +25,7 @@ from core.modeling_style import modeling_color
 from core.layers import DEFAULT_LAYER
 from core.saved_views import section_state
 from core.section import (FILL_PATTERNS, SectionBox, SectionPlane, cut_planes, effective_fill,
-                          fill_triangles, hatch_segments, layer_fills, next_symbol)
+                          fill_triangles, hatched_fill, layer_fills, next_symbol)
 from core.textlabel import TextLabel
 from scripts.workbench_drafting import number
 
@@ -93,14 +93,14 @@ def snapshot(doc, unit_settings):
         color = [45, 55, 75]
     dimensions = []
     labels = []
-    for dim in scene.dimensions:
+    for dim, value, anchors, line in dimension_geometry(scene):
         ident = _id(doc, dim, "dimension")
-        measured = units.localized(units.format_length(dim.value(), unit, precision, show_unit), unit_settings)
-        dimensions.append({"id": ident, "anchors": [dim.a.toTuple(), dim.b.toTuple()],
-                           "line": [point.toTuple() for point in dim.line_points()],
+        visible, editable = scene.entity_display_state(dim)
+        measured = units.localized(units.format_length(value, unit, precision, show_unit), unit_settings)
+        dimensions.append({"id": ident, "anchors": anchors, "line": line,
                            "label": dim.display_text(measured), "measured": measured,
-                           "text": dim.text or "", "visible": scene.entity_visible(dim),
-                           "editable": scene.entity_selectable(dim)})
+                           "text": dim.text or "", "visible": visible,
+                           "editable": editable if visible else scene.entity_selectable(dim)})
     for label in scene.text_labels:
         ident = _id(doc, label, "label")
         labels.append({"id": ident, "anchor": label.anchor.toTuple(),
@@ -374,49 +374,124 @@ def _section_command(scene, op, args, point, direction, name):
     return DeleteSectionPlanesCommand([plane])
 
 
+def _ring_segments(rings):
+    """Close each ring in place in the combined segment array."""
+    points = np.concatenate([ring for ring, _ in rings])
+    ends = np.cumsum([len(ring) for ring, _ in rings])
+    segments = np.empty((len(points), 2, 3), dtype=points.dtype)
+    segments[:, 0] = points
+    segments[:-1, 1] = points[1:]
+    segments[ends - 1, 1] = points[np.r_[0, ends[:-1]]]
+    return segments
+
+
+def _indexed_strokes(native, edges, equations):
+    """Only allocate edge dictionaries outside complete placement runs."""
+    rows, extra, (patches, positions), caps = native.workbench_section_strokes(edges, equations)
+    for segment, pos, mask in zip(patches.tolist(), positions.tolist(), caps):
+        item = rows[pos]
+        if type(item) is tuple:
+            _, owner, styles = item
+            edge = {"points": segment, **styles[1], "object": owner}
+        else:
+            edge = {**item, "points": segment}
+        if mask != 3:
+            edge["caps"] = [bool(mask & 1), bool(mask & 2)]
+        rows[pos] = edge
+    return type(edges)(True, rows, extra) if extra is not None else rows
+
+
 def clip(scene, triangles, edges):
     """Cut pickable geometry and add section fills and their visible outlines."""
     planes = cut_planes(scene)
     if not planes or (not triangles and not edges):
         return triangles, edges
+    from operator import itemgetter
     native = require()
-    source_points = np.asarray([tri["points"] for tri in triangles], dtype=np.float64).reshape(-1, 3, 3)
+    equations = [_section_equation(plane) for plane in planes]
+    points = itemgetter("points")
+    indexed = getattr(triangles, "extra", None) is not None
+    if not indexed:
+        # Dense inputs already have one dictionary per primitive. Keep
+        # their array adapter and avoid building a second owner table.
+        source_points = native.section_triangle_points(list(map(points, triangles)))
+        sources, (patches, updated), chords = native.display_section_triangles(
+            source_points, equations)
+        clipped_triangles = [triangles[i] for i in sources]
+        extra = None
+    else:
+        source_points, selected, chords = native.workbench_section_surfaces(triangles, equations)
+        clipped_triangles, extra, (patches, updated), sources = selected
     source_tags = np.asarray([tri.pop("_section_layer", DEFAULT_LAYER) for tri in triangles],
                              dtype=object) if uses_layer_fills(scene) else None
-    equations = [_section_equation(plane) for plane in planes]
-    (points, indices), chords = native.clip_section_triangle_planes(source_points, equations)
-    clipped_triangles = []
-    for points_row, index in zip(points, indices):
-        tri = triangles[index]
-        if np.array_equal(points_row, source_points[index]):
-            clipped_triangles.append(tri)
+    textured = []
+    targets = []
+    for row, (pos, patch_points) in enumerate(zip(updated.tolist(), patches.tolist())):
+        tri = clipped_triangles[pos]
+        if type(tri) is tuple:
+            _, owner, styles = tri
+            clipped_triangles[pos] = {"points": patch_points, **styles[0], "object": owner}
             continue
-        ret = {**tri, "points": points_row.tolist()}
-        if "uv" in tri:
-            ret["uv"] = _remap_uv(source_points[index], tri["uv"], points_row)
+        ret = {**tri, "points": patch_points}
         back = tri.get("back")
-        if isinstance(back, dict) and "uv" in back:
-            ret["back"] = {**back, "uv": _remap_uv(source_points[index], back["uv"], points_row)}
-        clipped_triangles.append(ret)
-    original_edges = np.asarray([edge["points"] for edge in edges], dtype=np.float64).reshape(-1, 2, 3)
-    clipped_edges, edge_indices = native.clip_section_edge_planes(original_edges, equations)
-    original_ends = np.all(clipped_edges == original_edges[edge_indices], axis=2).tolist()
-    visible_edges = [{**edges[i], "points": segment, **({"caps": ends} if not all(ends) else {})}
-                     for segment, i, ends in zip(clipped_edges.tolist(), edge_indices, original_ends)]
+        if "uv" in tri or (isinstance(back, dict) and "uv" in back):
+            # Indexed selections return one source per patch. Dense
+            # selections return one per output triangle, splits included.
+            textured.append((sources[row if indexed else pos], row))
+            targets.append(ret)
+        clipped_triangles[pos] = ret
+    if textured:
+        matrices, rhs = native.section_uv_systems(source_points, patches, textured)
+        solved = _uv_solutions(matrices, rhs)
+        packed = isinstance(solved, np.ndarray)
+        sides, positions = [], []
+        for i, tri in enumerate(targets):
+            valid = packed or solved[i] is not None
+            if "uv" in tri and valid:
+                sides.append(tri)
+                positions.append(i)
+            back = tri.get("back")
+            if isinstance(back, dict) and "uv" in back:
+                tri["back"] = dict(back)
+                if valid:
+                    sides.append(tri["back"])
+                    positions.append(i)
+        if sides:
+            # One indexed gather for both sides, including repeated rows.
+            _remap_uvs(sides, solved[positions] if packed else
+                       np.asarray([solved[i] for i in positions]))
+    # Retained placements stay indexed through JSON encoding. Do not
+    # expand a whole placement to patch an unrelated ordinary dictionary.
+    if extra is not None:
+        clipped_triangles = type(triangles)(False, clipped_triangles, extra)
+    if getattr(edges, "extra", None) is None:
+        original_edges = list(map(points, edges))
+        (clipped_edges, edge_indices), caps = native.display_section_edges(original_edges, equations)
+        visible_edges = []
+        for segment, i, mask in zip(clipped_edges.tolist(), edge_indices.tolist(), caps):
+            edge = {**edges[i], "points": segment}
+            if mask != 3:
+                edge["caps"] = [bool(mask & 1), bool(mask & 2)]
+            visible_edges.append(edge)
+    else:
+        visible_edges = _indexed_strokes(native, edges, equations)
     cut_ink = [round(channel * 255) for channel in modeling_color(scene.display_style, "section_cut")]
     ring_chords = {}
     if len(planes) > 1:
-        for plane, rings in section_rings(source_points, planes):
-            ring_chords[id(plane)] = (np.concatenate([
-                np.stack([ring, np.roll(ring, -1, axis=0)], axis=1) for ring, _ in rings]), None)
+        # Only the first plane cut the entire original mesh.
+        whole_chords = {0: chords[0][0]}
+        patterns = [effective_fill(plane, scene.display_style)[0] for plane in planes]
+        if any(pattern != "none" for pattern in patterns):
+            for plane, rings in section_rings(source_points, planes, whole_chords=whole_chords):
+                ring_chords[id(plane)] = (_ring_segments(rings), None)
         if source_tags is not None:
             for plane, rings in section_rings(source_points, planes, source_tags):
                 if effective_fill(plane, scene.display_style)[0] == "layers":
-                    ring_chords[id(plane)] = (np.concatenate([
-                        np.stack([ring, np.roll(ring, -1, axis=0)], axis=1) for ring, _ in rings]),
-                        [tag for ring, tag in rings for _ in ring])
+                    ring_chords[id(plane)] = (_ring_segments(rings),
+                                              [tag for ring, tag in rings for _ in ring])
         visible_edges.extend(_line(segment, cut_ink, section_cut=True)
-                             for segment in corner_lines(source_points, planes).tolist())
+                             for segment in corner_lines(
+                                 source_points, planes, whole_chords=whole_chords).tolist())
     for i, (plane, (segments, chord_rows)) in enumerate(zip(planes, chords)):
         others = [eq for j, eq in enumerate(equations) if j != i]
         if others:
@@ -431,18 +506,38 @@ def clip(scene, triangles, edges):
     return clipped_triangles, visible_edges
 
 
-def _remap_uv(source, uv, clipped):
-    ab, ac = source[1:] - source[0]
-    cross = np.cross(ab, ac)
-    # Dropping the normal's dominant axis keeps the interpolation well conditioned.
-    axes = [axis for axis in range(3) if axis != int(np.argmax(np.abs(cross)))]
-    matrix = np.stack([ab[axes], ac[axes]], axis=1)
+def _uv_solutions(matrices, rhs):
+    """A singular source keeps its own UVs. Split only a failed batch."""
     try:
-        relative = np.linalg.solve(matrix, (clipped[:, axes] - source[0, axes]).T).T
+        solved = np.linalg.solve(matrices, rhs)
     except np.linalg.LinAlgError:
-        return uv
-    attrs = np.asarray(uv, dtype=np.float64)
-    return (attrs[0] + relative @ (attrs[1:] - attrs[0])).tolist()
+        if len(matrices) == 1:
+            return [None]
+        half = len(matrices) // 2
+        return [*_uv_solutions(matrices[:half], rhs[:half]),
+                *_uv_solutions(matrices[half:], rhs[half:])]
+    return solved.swapaxes(1, 2)
+
+
+def _remap_uvs(sides, coords):
+    """Resolve both materials together, keeping their original row order."""
+    try:
+        attrs = np.asarray([side["uv"] for side in sides], dtype=np.float64)
+    except ValueError:
+        # Different attribute widths cannot be stacked in a single array.
+        if len(sides) == 1:
+            raise
+        mid = len(sides) // 2
+        _remap_uvs(sides[:mid], coords[:mid])
+        _remap_uvs(sides[mid:], coords[mid:])
+        return
+    base = attrs[:, :1]
+    delta = attrs[:, 1:] - base
+    relative = coords
+    mapped = ((relative @ delta[..., None])[..., 0] if delta.ndim == 2
+              else relative @ delta)
+    for side, uv in zip(sides, (base + mapped).tolist()):
+        side["uv"] = uv
 
 
 def _line(segment, ink, decorative=False, *, section_cut=False):
@@ -461,8 +556,10 @@ def _add_fill(scene, plane, segments, tags, triangles, edges):
         lines = None
         if pattern in ("hatch", "cross"):
             base = tuple(value + (1.0 - value) * 0.78 for value in color)
-            lines = hatch_segments(segments, plane.normal, spacing, pattern == "cross")
-        fills = [(fill_triangles(segments, plane.normal), base, lines, color)]
+            pieces, lines = hatched_fill(segments, plane.normal, spacing, pattern == "cross")
+        else:
+            pieces = fill_triangles(segments, plane.normal)
+        fills = [(pieces, base, lines, color)]
     for pieces, base, lines, ink in fills:
         rgba = [round(255 * value) for value in base] + [255]
         triangles.extend({"points": tri, "color": rgba, "object": None, "back": True}

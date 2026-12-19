@@ -221,3 +221,58 @@ def test_compressed_ids_roundtrip_with_independent_ifc_implementation(tmp_path):
     assert len(model.by_type("IfcWall")) == 2
     for root in model.by_type("IfcRoot"):
         assert len(guid.expand(root.GlobalId)) == 32
+
+
+def test_uuid5_semantic_keys_match_pre_migration_files():
+    from core.ifc_identity import compressed_guid, document_guids, stable_guid
+
+    def reference(value):
+        chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$"
+        return "".join(chars[(value.int >> (6 * i)) & 63] for i in range(21, -1, -1))
+
+    ns = uuid.NAMESPACE_DNS
+    guid = document_guids(ns.hex)
+    for parts in [
+        ("element", "group", "中文⚡🧱\u007f"), ("element", "faces", None, ("legacy", 42)),
+        ("element", "faces", "主人", "a\"\\\n\x00"), ("spatial", "a/b", "c"),
+        ("spatial", "a", "b/c"), ("quantities", "\ud800"), ("project",),
+    ]:
+        key = json.dumps(parts, ensure_ascii=True, separators=(",", ":"))
+        expected = reference(uuid.uuid5(ns, key))
+        assert guid(*parts) == stable_guid(str(ns), *parts) == expected
+    for bit in range(128):
+        value = uuid.UUID(int=1 << bit)
+        assert compressed_guid(value) == reference(value)
+    with pytest.raises(ValueError):
+        stable_guid("invalid", "project")
+
+
+def test_delivery_keys_recheck_the_actual_ownership_and_namespace():
+    from core.bim import collect_objects
+    from core.delivery_workflow import object_key
+
+    cache = {}
+    scene = _scene("group-faces")
+    obj = collect_objects(scene)[0]
+    owner = obj["owner"]
+    tag = obj["faces"][0].attrs["ifc"]
+    seen = set()
+
+    def check():
+        expected = object_key(scene, obj)
+        assert object_key(scene, obj, cache) == expected
+        assert expected not in seen
+        seen.add(expected)
+
+    check()
+    owner.uid = "a" * 16
+    check()
+    scene.ifc_namespace = "b" * 32
+    check()
+    tag["uid"] = "c" * 32
+    check()
+    tag["uid"] = None
+    check()
+    tag["id"] = True
+    check()
+    assert len(cache) == 4

@@ -26,6 +26,7 @@ Qt types appear while reading the scene and camera.
 from __future__ import annotations
 
 import math
+from itertools import chain
 
 import numpy as np
 
@@ -66,6 +67,9 @@ def _to_cam(points: np.ndarray, eye, right, up, fwd) -> np.ndarray:
 
 # ── Scene collection ────────────────────────────────────────────────────────
 
+_tick = _progress.tick
+
+
 def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
     """World-space triangles (T,3,3) and edge segments (E,2,3) of every
     visible, non-billboard entity; instance groups are baked through their
@@ -89,8 +93,9 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
     import sys
 
     from core._native import qt_hypot
-    from core.group import (DrawingPlanCache, drawing_world_plan,
-                            visible_placements, world_mesh)
+    from core import mesh as _mesh
+    from core.group import (DrawingPlanCache, Group, drawing_part, drawing_world_plan,
+                            repeated_part, template_source, visible_placements, world_mesh)
     from core.layers import DEFAULT_LAYER, layer_of
     from core.profile_edges import edge_normal_sign
 
@@ -105,7 +110,6 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
         getattr(scene, "__dict__", {})["_drawing_world_plans"] = cache
     qt_normals, qt_projection = [], []
     if hypot is None:
-        from PySide6.QtGui import QVector3D
         from core.mesh import Face, Vertex
         from core.triangulate import plane_axes
 
@@ -119,10 +123,21 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
                 qt_projection.append((QVector3D.dotProduct(p, u),
                                       QVector3D.dotProduct(p, v)))
 
-    def eat_mesh(mesh, visible, owner=DEFAULT_LAYER, owners=None):
+    def eat_mesh(mesh, visible, owner=DEFAULT_LAYER, owners=None, *, loose=False):
         points, hard, soft, adjacent, signs = [], [], [], [], []
+        # A listener can move a vertex as we walk. Preserve the original
+        # first-read timing for those calls and other custom sources.
+        indexed = (type(mesh) is _mesh.Mesh
+                   and type(mesh.faces) is list and type(mesh.edges) is list
+                   and len(mesh.faces) + len(mesh.edges) >= 128
+                   and stable() and _mesh.plain_mesh_rows(mesh))
+        tagged = indexed and loose and not scene._edit_stack
+        if tagged:
+            visible = scene._visible_mesh_layer()
         point_offset = ring_starts[-1]
+        first_face = len(face_starts) - 1
         windings = {}
+        pairs = []
         face_rows = {}
         vertex_positions = {}
 
@@ -133,58 +148,147 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
             return xyz
 
         for i, face in enumerate(mesh.faces):
-            _progress.tick()
-            if not visible(face):
+            if not indexed:
+                _progress.tick()
+            shown = visible(face)
+            if not shown:
                 continue
             face_rows[face] = len(face_starts) - 1
             if layers:
-                own = layer_of(face)
+                own = shown if tagged else layer_of(face)
                 face_l.append(own if own != DEFAULT_LAYER else (
                     owners[i] if owners is not None else owner))
-            rings = (face.loop, *(h for h in face.hole_loops if len(h) >= 3))
+            rings = ((face.loop, *(h for h in face.hole_loops if len(h) >= 3))
+                     if face.hole_loops else (face.loop,))
             if hypot is None:
                 project_face(face.normal(), [[vertex.position for vertex in r]
                                              for r in rings])
             for ring in rings:
-                points.extend(map(position, ring))
+                points.extend(ring if indexed else map(position, ring))
                 ring_starts.append(point_offset + len(points))
             face_starts.append(len(ring_starts) - 1)
         for e in mesh.edges:
-            if getattr(e, "hidden", False) or not visible(e):
+            hidden = e.hidden if indexed else getattr(e, "hidden", False)
+            if hidden or not (shown := visible(e)):
                 continue
             if layers:
-                own = layer_of(e)
+                own = shown if tagged else layer_of(e)
                 tag = own if own != DEFAULT_LAYER else owner
-            if getattr(e, "soft", False):
-                fs = [face_rows[f] for f in e.faces if f in face_rows]
-                if not fs:
-                    continue
-                soft.append((position(e.v0), position(e.v1)))
-                adjacent.append((fs[0], fs[1] if len(fs) > 1 else -1))
-                signs.append(edge_normal_sign(e, windings) if len(fs) > 1 else 1)
+            is_soft = e.soft if indexed else getattr(e, "soft", False)
+            if is_soft:
+                if indexed and len(e.faces) == 2:
+                    a = face_rows.get(e.faces[0], -1)
+                    b = face_rows.get(e.faces[1], -1)
+                    if a < 0:
+                        if b < 0:
+                            continue
+                        a, b = b, -1
+                else:
+                    fs = [face_rows[f] for f in e.faces if f in face_rows]
+                    if not fs:
+                        continue
+                    a, b = fs[0], fs[1] if len(fs) > 1 else -1
+                row = (a, b)
+                adjacent.append(row)
+                if indexed:
+                    soft.extend((e.v0, e.v1))
+                    if b < 0 or len(e.faces) != 2:
+                        pairs.append((a - first_face, -1))
+                    else:
+                        pairs.append((a - first_face, b - first_face) if first_face else row)
+                else:
+                    soft.append((position(e.v0), position(e.v1)))
+                    signs.append(edge_normal_sign(e, windings) if b >= 0 else 1)
                 if layers:
                     soft_l.append(tag)
             else:
-                hard.append((position(e.v0), position(e.v1)))
+                if indexed:
+                    hard.extend((e.v0, e.v1))
+                else:
+                    hard.append((position(e.v0), position(e.v1)))
                 if layers:
                     hard_l.append(tag)
 
-        point_parts.append(np.asarray(points, dtype=np.float32).reshape(-1, 3))
-        hard_parts.append(np.asarray(hard, dtype=np.float64).reshape(-1, 2, 3))
-        soft_parts.append(np.asarray(soft, dtype=np.float64).reshape(-1, 2, 3))
+        if indexed:
+            # Number by first appearance, including detached face vertices
+            # and loose wires. Keep face corners single and edges double.
+            start = len(points)
+            end = start + len(hard)
+            points.extend(hard)
+            points.extend(soft)
+            winding = None
+            if pairs:
+                first_ring = face_starts[first_face]
+                if first_face:
+                    winding = ([i - point_offset for i in ring_starts[first_ring:]],
+                               [i - first_ring for i in face_starts[first_face:]], pairs, hypot)
+                else:
+                    winding = (ring_starts, face_starts, pairs, hypot)
+            corners, lines, curves, signs = require().drawing_mesh_rows(
+                points, start, end, winding)
+            point_parts.append(corners)
+            hard_parts.append(lines)
+            soft_parts.append(curves)
+        else:
+            point_parts.append(np.fromiter(chain.from_iterable(points), np.float32,
+                                           count=3 * len(points)).reshape(-1, 3))
+            for target, edges in ((hard_parts, hard), (soft_parts, soft)):
+                scalars = chain.from_iterable(chain.from_iterable(edges))
+                target.append(np.fromiter(scalars, np.float64,
+                                          count=6 * len(edges)).reshape(-1, 2, 3))
         adjacent_parts.append(np.asarray(adjacent, dtype=np.int64).reshape(-1, 2))
         sign_parts.append(np.asarray(signs, dtype=np.int8))
 
-    def eat_plan(plan, attributes, owners, owner):
-        def visible_face(attrs):
-            _progress.tick()
-            return not attrs.get("hidden")
+    # A contiguous run of array placements can share one point and edge
+    # buffer. Drain before another geometry source to keep exact face,
+    # layer and normal order, even with mixed editable and deferred groups.
+    batch = None
 
-        visible = np.fromiter(map(visible_face, attributes), dtype=bool,
-                              count=len(attributes))
-        face_offsets = np.concatenate(([0], np.cumsum(plan.ring_counts)))
-        ring_offsets = np.concatenate(([0], np.cumsum(plan.ring_sizes)))
-        points = plan.pos.astype(np.float32)
+    def flush_plans():
+        nonlocal batch
+        if batch is None:
+            return
+        points, rings, faces, hard, soft, adjacent, signs = batch.take()
+        point_parts.append(points)
+        ring_starts.extend(rings)
+        face_starts.extend(faces)
+        hard_parts.append(hard)
+        soft_parts.append(soft)
+        adjacent_parts.append(adjacent)
+        sign_parts.append(signs)
+        batch = None
+
+    def drawing_batch():
+        nonlocal batch
+        if batch is None:
+            batch = require().HlrPlanBatch(
+                ring_starts[-1], len(ring_starts) - 1, len(face_starts) - 1)
+        return batch
+
+    def eat_plan(plan, attributes, owners, owner):
+        if (len(attributes) >= 128 and _progress._report is None
+                and _progress.tick is _tick):
+            mask = bytes([not attrs.get("hidden") for attrs in attributes])
+        else:
+            # A callback may cancel the export or change the next row.
+            flags = []
+            for attrs in attributes:
+                _progress.tick()
+                flags.append(not attrs.get("hidden"))
+            mask = bytes(flags)
+        edge_key = (hypot, mask)
+        saved = plan.extra.get("drawing_edges")
+        missing = saved is None or saved[0] != edge_key
+        if missing and not require().drawing_marked(plan.soft, plan.hidden):
+            # No soft normals or hidden rows. None denotes every edge in
+            # its existing order, including free wires with no faces.
+            saved = plan.extra["drawing_edges"] = (edge_key, None)
+            missing = False
+        if missing or hypot is None:
+            visible = np.frombuffer(mask, dtype=bool)
+            face_offsets = np.concatenate(([0], np.cumsum(plan.ring_counts)))
+            ring_offsets = np.concatenate(([0], np.cumsum(plan.ring_sizes)))
+            points = plan.pos.astype(np.float32)
         qt_reverse = None
         if hypot is None:
             def ring_vectors(row):
@@ -208,35 +312,29 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
                                    if plan.ring_sizes[row] >= 3]
                 project_face(ring_normal(outer), rings)
 
-        edge_key = (hypot, visible.tobytes())
-        saved = plan.extra.get("drawing_edges")
-        if saved is None or saved[0] != edge_key:
+        if missing:
             edges = require().drawing_edge_rows(
                 points, (plan.corners, ring_offsets, face_offsets),
                 (plan.edges, plan.ef_start, plan.ef_face, plan.soft, plan.hidden),
                 visible, hypot, qt_reverse)
             saved = plan.extra["drawing_edges"] = (edge_key, edges)
-        hard_rows, soft_rows, adjacent, signs = saved[1]
-        remap = np.empty(len(visible) + 1, dtype=np.int64)
-        remap[:-1] = np.cumsum(visible) + len(face_starts) - 2
-        remap[-1] = -1
-        adjacent_parts.append(remap[adjacent])
-        hard_parts.append(plan.pos[plan.edges[hard_rows]])
-        soft_parts.append(plan.pos[plan.edges[soft_rows]])
-        sign_parts.append(signs)
-
-        ring_faces = np.repeat(np.arange(len(visible)), plan.ring_counts)
-        outer = np.arange(len(ring_faces)) == face_offsets[ring_faces]
-        keep = visible[ring_faces] & (outer | (plan.ring_sizes >= 3))
-        point_parts.append(points[plan.corners[np.repeat(keep, plan.ring_sizes)]])
-        ring_starts.extend((ring_starts[-1] + np.cumsum(plan.ring_sizes[keep])).tolist())
-        keep_counts = np.bincount(ring_faces[keep], minlength=len(visible))[visible]
-        face_starts.extend((face_starts[-1] + np.cumsum(keep_counts)).tolist())
+        drawing_batch().append(
+            plan.pos, (plan.corners, plan.ring_sizes, plan.ring_counts),
+            plan.edges, mask, saved[1])
         if layers:
-            for i in np.flatnonzero(visible):
-                own = attributes[i].get("layer") or DEFAULT_LAYER
-                inherited = owner if owners is None else owners[i]
-                face_l.append(own if own != DEFAULT_LAYER else inherited)
+            for i, draw in enumerate(mask):
+                if draw:
+                    own = attributes[i].get("layer") or DEFAULT_LAYER
+                    inherited = owner if owners is None else owners[i]
+                    face_l.append(own if own != DEFAULT_LAYER else inherited)
+            if saved[1] is None:
+                if owners is None:
+                    hard_l.extend(tag if tag and tag != DEFAULT_LAYER else owner
+                                  for tag in plan.layer)
+                else:
+                    hard_l.extend([owner] * len(plan.edges))
+                return
+            hard_rows, soft_rows = saved[1][:2]
             if owners is None:
                 for rows, tags in ((hard_rows, hard_l), (soft_rows, soft_l)):
                     edge_layers = (plan.layer[i] or DEFAULT_LAYER for i in rows.tolist())
@@ -245,30 +343,112 @@ def collect_geometry(scene, layers: bool = False, *, arrays: bool = False):
                 hard_l.extend([owner] * len(hard_rows))
                 soft_l.extend([owner] * len(soft_rows))
 
-    eat_mesh(scene.loose_mesh, visible=scene.entity_visible)
+    from PySide6.QtGui import QMatrix4x4, QVector3D
+    from core.scene import default_visibility
+
+    def stable():
+        return (hypot is not None and _progress._report is None
+                and _progress.tick is _tick and default_visibility(scene))
+
+    eat_mesh(scene.loose_mesh, visible=scene.entity_visible, loose=True)
+    templates = {} if type(scene.groups) is list and not scene._edit_stack and stable() else None
+    root_layers = None
     for group in scene.groups:
-        if not scene.entity_visible(group) or getattr(group, "billboard", False):
-            continue
-        owner = layer_of(group) if layers else DEFAULT_LAYER
+        # A callback on another placement can also move this prototype.
+        # Discard previous rows before touching any such provider.
+        ordinary = (templates is not None and type(group) is Group
+                    and type(group.mesh) is _mesh.Mesh and type(group.xform) is QMatrix4x4
+                    and not group.xform.__dict__ and type(group.children) is list
+                    and not group.children and type(group.hidden) is bool
+                    and type(group.billboard) is bool
+                    and (group.layer is None or type(group.layer) is str))
+        if ordinary and not templates and (scene._edit_stack or not stable()):
+            templates = None
+            ordinary = False
+        if not ordinary:
+            root_layers = None
+            if templates:
+                templates.clear()
+            if not scene.entity_visible(group) or getattr(group, "billboard", False):
+                continue
+            owner = layer_of(group) if layers else DEFAULT_LAYER
+        else:
+            if group.hidden or group.billboard:
+                continue
+            if root_layers is None:
+                root_layers = scene._visible_mesh_layer()
+                untagged = False
+            if group.layer:
+                owner = root_layers(group)
+            else:
+                if untagged is False:
+                    untagged = root_layers(group)
+                owner = untagged
+            if owner is None:
+                continue
+            template = templates.get(group.mesh)
+            if template is None:
+                if group.mesh not in templates and not template_source(group.mesh):
+                    templates.clear()
+                    root_layers = None
+                else:
+                    template = repeated_part(group.mesh, templates)
+            if template:
+                n_edges = template.append(drawing_batch(), group.xform.data(),
+                                          _mesh._KEY_SCALE, (10.0 ** -_mesh._KEY_DECIMALS) ** 2)
+                if n_edges is not None:
+                    if layers:
+                        for face in group.mesh.faces:
+                            own = layer_of(face)
+                            face_l.append(own if own != DEFAULT_LAYER else owner)
+                        hard_l.extend([owner] * n_edges)
+                    continue
         placements = (list(visible_placements(scene, group, with_layer=True))
                       if group.children else None)
         planned = drawing_world_plan(group, placements, owner, cache)
         if planned is not None:
             eat_plan(*planned, owner)
+            continue
+        flush_plans()
+        if hypot is not None and (part := drawing_part(group)) is not None:
+            points, hard, sizes = part
+            # One outer ring per face. There are no soft edges or hidden
+            # faces in this plan. Still notify once per source face.
+            for face, size in zip(group.mesh.faces, sizes, strict=True):
+                _progress.tick()
+                ring_starts.append(ring_starts[-1] + size)
+                face_starts.append(len(ring_starts) - 1)
+                if layers:
+                    own = layer_of(face)
+                    face_l.append(own if own != DEFAULT_LAYER else owner)
+            point_parts.append(points)
+            hard_parts.append(hard)
+            if layers:
+                hard_l.extend([owner] * len(hard))
         else:
             mesh = world_mesh(group) if group.xform is not None else group.mesh
             eat_mesh(mesh, visible=lambda e: not scene.entity_hidden(e), owner=owner)
+    flush_plans()
     coords = np.concatenate(point_parts)
     projection = (np.asarray(qt_projection, dtype=np.float64).reshape(-1, 2)
                   if hypot is None else None)
-    indices, counts, probes = require().triangulate_faces(
+    adjacent = np.concatenate(adjacent_parts)
+    # Drawing needs no orientation probes. Only the two faces bordering
+    # a soft edge will contribute normals to the silhouette pass.
+    normals = (np.empty((len(face_starts) - 1, 3), dtype=np.float32)
+               if hypot is not None and len(adjacent) else None)
+    indices, counts, _ = require().triangulate_faces(
         coords, ring_starts, face_starts, sys.version_info >= (3, 12),
-        hypot, projection)
+        hypot, projection, probes=False, normals=normals)
     tri = coords[indices].astype(np.float64)
-    normals = qt_normals if hypot is None else [probe[0] for probe in probes]
-    norm = np.asarray([*normals, (np.nan,) * 3], dtype=np.float64)
-    soft_norm = norm[np.concatenate(adjacent_parts)]
-    soft_norm[:, 1] *= np.concatenate(sign_parts)[:, None]
+    if len(adjacent):
+        norm = np.empty((len(face_starts), 3), dtype=np.float64)
+        norm[:-1] = qt_normals if hypot is None else normals
+        norm[-1] = np.nan  # Index -1 denotes a missing second face.
+        soft_norm = norm[adjacent]
+        soft_norm[:, 1] *= np.concatenate(sign_parts)[:, None]
+    else:
+        soft_norm = np.empty((0, 2, 3), dtype=np.float64)
     hard = np.concatenate(hard_parts)
     soft = np.concatenate(soft_parts)
     tri_l = (np.repeat(np.asarray(face_l, dtype=object), counts.astype(np.intp))
@@ -437,7 +617,7 @@ def _layer_groups(tags, order, offsets):
         yield tags[order[lo]], order[lo:hi]
 
 
-def _clip_to_planes(geometry, planes, tags=None):
+def _clip_to_planes(geometry, planes, tags=None, *, whole_chords=None):
     """Clip geometry and earlier chords through each plane in order."""
     tris, hard, soft, soft_n = geometry
     ttags, htags, stags = tags if tags is not None else (None, None, None)
@@ -463,22 +643,36 @@ def _clip_to_planes(geometry, planes, tags=None):
         cuts = np.concatenate((cuts, chords))
         if htags is not None:
             cut_tags = np.concatenate((cut_tags[cut_rows], ttags[chord_rows]))
+    # Only the first plane sees the whole model in its original order.
+    # Later batches cut triangles already clipped by previous planes.
+    if tags is None and whole_chords is not None:
+        whole_chords[0] = chord_batches[0][0]
     if len(planes) > 1:
-        corners = corner_lines(geometry[0], planes)
+        corners = corner_lines(geometry[0], planes, whole_chords=whole_chords)
         cuts = np.concatenate((cuts, corners))
         if cut_tags is not None:
             cut_tags = np.concatenate((cut_tags, [None] * len(corners)))
     return (tris, hard, soft, soft_n), (htags, stags), cuts, cut_tags
 
 
-def corner_lines(tris, planes):
+def _whole_chords(triangles, equation, i, cache):
+    """Untagged cuts through the original array, shared within one clip only."""
+    if cache is not None and i in cache:
+        return cache[i]
+    _, (chords, _) = require().clip_section_triangles(triangles, equation, True)
+    if cache is not None:
+        cache[i] = chords
+    return chords
+
+
+def corner_lines(tris, planes, *, whole_chords=None):
     """Lines where two cutting planes meet inside material."""
     from core.section import plane_pair_line
     out = []
     native = require()
     equations = [_section_equation(p) for p in planes]
     for i, a in enumerate(planes[:-1]):
-        _, (chords, _) = native.clip_section_triangles(tris, equations[i], True)
+        chords = _whole_chords(tris, equations[i], i, whole_chords)
         for j in range(i + 1, len(planes)):
             lines = plane_pair_line(a, planes[j], chords)
             if lines is None:
@@ -502,10 +696,19 @@ def _clip_rings(rings, planes):
     for plane in planes:
         n = np.array([plane.normal.x(), plane.normal.y(), plane.normal.z()])
         c = float(n @ [plane.point.x(), plane.point.y(), plane.point.z()])
-        starts = offsets.tolist()
-        # Preserve NumPy's per-ring projection, including near the cut.
-        distances = np.concatenate([points[lo:hi] @ n - c
-                                    for lo, hi in zip(starts, starts[1:])])
+        # A signed unit axis has just one contributing term. With a
+        # nonzero offset even the sign of an exact zero is independent
+        # of the dot product's reduction order. Sloped cuts still use
+        # each ring's original matrix shape for NumPy/BLAS rounding.
+        if (c != 0. and math.isfinite(c) and points.dtype == np.float64
+                and np.count_nonzero(n) == 1 and abs(n).max() == 1.
+                and np.isfinite(points).all()):
+            axis = np.argmax(abs(n))
+            distances = points[:, axis] * n[axis] - c
+        else:
+            starts = offsets.tolist()
+            distances = np.concatenate([points[lo:hi] @ n - c
+                                        for lo, hi in zip(starts, starts[1:])])
         points, offsets, kept = native.clip_section_rings(points, offsets, distances)
         tags = [tags[i] for i in kept.tolist()]
         if not tags:
@@ -515,7 +718,7 @@ def _clip_rings(rings, planes):
             for lo, hi, tag in zip(starts, starts[1:], tags)]
 
 
-def section_rings(tris, planes, tags=None) -> list:
+def section_rings(tris, planes, tags=None, *, whole_chords=None) -> list:
     """``[(plane, [(ring, layer), ...])]``: each cutting plane's closed
     section rings (:func:`section_loops` of its chords through the WHOLE
     model), each ring clipped by the other planes. The cut of one plane is
@@ -531,11 +734,13 @@ def section_rings(tris, planes, tags=None) -> list:
     tags, (tris,) = _sort_section_data(tags, tris)
     tris = np.ascontiguousarray(tris)
     for i, plane in enumerate(planes):
-        _, (chords, rows) = native.clip_section_triangles(
-            tris, _section_equation(plane), True)
         if tags is None:
+            chords = _whole_chords(tris, _section_equation(plane), i, whole_chords)
             rings = [(ring, None) for ring in section_loops(chords)]
         else:
+            # Tags sort triangles into a different row order.
+            _, (chords, rows) = native.clip_section_triangles(
+                tris, _section_equation(plane), True)
             ring_tags = np.fromiter(closing_tags(chords, tags[rows]), dtype=object,
                                     count=len(chords))
             order, offsets = native.stable_layer_rows(ring_tags)
@@ -572,10 +777,12 @@ def section_loops(cut_edges, tol: float | None = None,
     indices, offsets, chord_rows = require().section_loop_rows(
         edges, tol, 1.0 / tol, members is not None)
     cuts = offsets.tolist()
-    points = edges.reshape(-1, 3)
+    # The gather owns a copy. The individual rings are disjoint and
+    # share neither endpoints nor storage with the supplied chords.
+    points = edges.reshape(-1, 3)[indices]
     loops = []
     for lo, hi in zip(cuts, cuts[1:]):
-        loops.append(points[indices[lo:hi]])
+        loops.append(points[lo:hi])
         if members is not None:
             members.append(chord_rows[lo:hi].tolist())
     return loops
@@ -889,10 +1096,13 @@ def _merge_collinear(segs, world, kinds, tol: float, tags=None):
 def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
                 fills: bool = True, caps: bool = True,
                 hidden: bool = False, layers: bool = False,
-                depth_layers=None) -> HlrDrawing:
+                depth_layers=None, *, rings_only=False) -> HlrDrawing:
     """The full line drawing of *scene* under *camera* (parallel): visible
     segments classified as edge / profile / cut, plus the section-cut
     rings to fill. :func:`hlr_view` is the segments-only view of this.
+
+    A fill-only pass (rings_only=True) stops after projecting the
+    rings. It has no line segments to occlude or merge.
 
     Profiles: soft edges where the surface turns away from the
     eye (and open boundaries), and hard edges with the background on one
@@ -958,8 +1168,9 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
         whole_tris = geometry[0]
         tags = (ttags, htags, stags) if htags is not None else None
         whole_tags = np.asarray(ttags, dtype=object) if tags is not None else None
+        whole_chords = {} if tags is None and (fills or caps) else None
         (tris, hard, soft, soft_n), (htags, stags), cut_edges, cut_tags = (
-            _clip_to_planes(geometry, planes, tags))
+            _clip_to_planes(geometry, planes, tags, whole_chords=whole_chords))
     _e, _r, _u, fwd = camera_basis(camera)
 
     def empty_drawing():
@@ -1025,7 +1236,8 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
     cap_list: list = []                 # (P, Q, abg, lower, upper)
     cap_eps = 0.0
     rings = (section_rings(whole_tris, planes,
-                           whole_tags if htags is not None else None)
+                           whole_tags if htags is not None else None,
+                           whole_chords=whole_chords)
              if planes and len(cut_edges) and (fills or caps) else [])
     if rings:
         zs = np.concatenate([A[:, 2], B[:, 2]])
@@ -1062,6 +1274,13 @@ def hlr_drawing(scene, camera, geometry=None, profiles: bool = True,
                              np.ascontiguousarray(cap_Q), abg.tolist(),
                              cap_P.min(axis=0).tolist(),
                              cap_P.max(axis=0).tolist()))
+
+    if rings_only:
+        drawing = empty_drawing()
+        drawing.loops = loops
+        drawing.loop_layers = loop_tags
+        drawing.loop_depths = loop_depths if depth_layers else None
+        return drawing
 
     native = require()
     occ = native.HlrOccluders(np.ascontiguousarray(TC)) if TC is not None else None

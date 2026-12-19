@@ -67,6 +67,21 @@ impl V3 {
     }
 }
 
+// Qt returns a float dot product. Bound the error even if its compiler fuses
+// products and sums; at the predicate boundary the caller uses Qt itself.
+pub(crate) fn dot_with_error(a: (f32, f32, f32), b: (f32, f32, f32)) -> (f64, f64) {
+    let x = f64::from(a.0) * f64::from(b.0);
+    let y = f64::from(a.1) * f64::from(b.1);
+    let z = f64::from(a.2) * f64::from(b.2);
+    let magnitude = x.abs() + y.abs() + z.abs();
+    let error = if magnitude.is_finite() && magnitude < f64::from(f32::MAX) {
+        magnitude * 1e-6 + 1e-37
+    } else {
+        f64::INFINITY
+    };
+    (x + y + z, error)
+}
+
 #[inline]
 pub fn length(v: V3, h: Hypot) -> f32 {
     hypot3([v.0, v.1, v.2], h)
@@ -146,6 +161,80 @@ pub(crate) fn normalized_with_length(v: V3, len: f32) -> V3 {
     }
 }
 
+/// The editing plane for a polygon with four or more corners. Pick
+/// the farthest direction, then the widest triangle, with the first
+/// occurrence winning both ties. Unlike a display outline, a collapsed
+/// polygon must fail, and even the direction is computed in f64.
+pub(crate) fn fold_planar(points: &[[f32; 3]], tolerance: f64, line_gap: f64) -> bool {
+    let Some(&first) = points.first() else { return false; };
+    let a = first.map(f64::from);
+    if !a.iter().all(|x| x.is_finite()) {
+        return false;
+    }
+    let relative = |p: &[f32; 3]| -> [f64; 3] {
+        std::array::from_fn(|j| f64::from(p[j]) - a[j])
+    };
+    let squared = |[x, y, z]: [f64; 3]| x * x + y * y + z * z;
+    let mut farthest = 0.0;
+    let mut u = [0.; 3];
+    for p in &points[1..] {
+        let d = relative(p);
+        let size = squared(d);
+        if size > farthest {
+            farthest = size;
+            u = d;
+        }
+    }
+    let [ux, uy, uz] = u;
+    let mut best = 0.;
+    let mut normal = [0.; 3];
+    for v in points {
+        let [x, y, z] = relative(v);
+        let cross = [uy * z - uz * y, uz * x - ux * z, ux * y - uy * x];
+        let size = squared(cross);
+        if size > best {
+            best = size;
+            normal = cross;
+        }
+    }
+    let length = best.sqrt();
+    if !(length > 1e-6 || length > line_gap * farthest.sqrt()) {
+        return false;
+    }
+    let [nx, ny, nz] = normal.map(|v| v / length);
+    points.iter().map(relative).all(|[x, y, z]|
+        (nx * x + ny * y + nz * z).abs() <= tolerance)
+}
+
+/// Workbench outline eligibility, in outer-then-hole order. As in
+/// arrangement.coplanar_plane, the first direction and first normal win,
+/// even when Qt normalizes a short vector to zero. Degeneracies are planar.
+pub(crate) fn outline_planar(points: &[V3], h: Option<Hypot>) -> Option<bool> {
+    if points.len() < 3 {
+        return Some(true);
+    }
+    let o = points[0];
+    // A constant component proves planarity without knowing Qt's length
+    // formula. Leave other cold, uncalibrated planes to the Qt predicate.
+    if points.iter().all(|p| p.2 == o.2)
+        || points.iter().all(|p| p.0 == o.0)
+        || points.iter().all(|p| p.1 == o.1)
+    {
+        return Some(true);
+    }
+    let h = h?;
+    let unit = |v| {
+        let len = length(v, h);
+        (f64::from(len) > 1e-6).then(|| normalized_with_length(v, len))
+    };
+    let deltas = || points[1..].iter().map(|p| p.sub(o));
+    let Some(direction) = deltas().find_map(unit) else { return Some(true) };
+    let Some(normal) = deltas().find_map(|v| unit(direction.cross(v, h))) else {
+        return Some(true);
+    };
+    Some(!deltas().any(|v| f64::from(normal.dot(v, h).abs()) > 1e-4))
+}
+
 /// `core.triangulate.plane_axes`.
 pub fn plane_axes(normal: V3, h: Hypot) -> (V3, V3) {
     let n = normalized(normal, h);
@@ -158,366 +247,6 @@ pub fn plane_axes(normal: V3, h: Hypot) -> (V3, V3) {
     let u = normalized(u, h);
     let v = normalized(n.cross(u, h), h);
     (u, v)
-}
-
-// ---- earcut: core.triangulate's Mapbox port, node for node ---------------
-
-struct Node {
-    i: usize,
-    x: f64,
-    y: f64,
-    prev: usize,
-    next: usize,
-    steiner: bool,
-}
-
-struct Ring {
-    n: Vec<Node>,
-}
-
-impl Ring {
-    fn node(&mut self, i: usize, x: f64, y: f64) -> usize {
-        let k = self.n.len();
-        self.n.push(Node { i, x, y, prev: k, next: k, steiner: false });
-        k
-    }
-    fn insert(&mut self, i: usize, x: f64, y: f64, last: Option<usize>) -> usize {
-        let k = self.node(i, x, y);
-        if let Some(l) = last {
-            let ln = self.n[l].next;
-            self.n[k].next = ln;
-            self.n[k].prev = l;
-            self.n[ln].prev = k;
-            self.n[l].next = k;
-        }
-        k
-    }
-    fn remove(&mut self, k: usize) {
-        let (p, nx) = (self.n[k].prev, self.n[k].next);
-        self.n[nx].prev = p;
-        self.n[p].next = nx;
-    }
-    #[inline]
-    fn area(&self, p: usize, q: usize, r: usize) -> f64 {
-        let (p, q, r) = (&self.n[p], &self.n[q], &self.n[r]);
-        (q.y - p.y) * (r.x - q.x) - (q.x - p.x) * (r.y - q.y)
-    }
-    #[inline]
-    fn equals(&self, a: usize, b: usize) -> bool {
-        self.n[a].x == self.n[b].x && self.n[a].y == self.n[b].y
-    }
-    fn build_ring(&mut self, pts: &[(f64, f64)], idxs: &[usize], want_ccw: bool) -> Option<usize> {
-        let m = idxs.len();
-        let mut s = 0.0f64;
-        for k in 0..m {
-            let a = pts[idxs[k]];
-            let b = pts[idxs[(k + 1) % m]];
-            s += (b.0 - a.0) * (a.1 + b.1);
-        }
-        let clockwise = s > 0.0;
-        let mut last: Option<usize> = None;
-        if clockwise != want_ccw {
-            for &i in idxs {
-                last = Some(self.insert(i, pts[i].0, pts[i].1, last));
-            }
-        } else {
-            for &i in idxs.iter().rev() {
-                last = Some(self.insert(i, pts[i].0, pts[i].1, last));
-            }
-        }
-        if let Some(l) = last {
-            if self.equals(l, self.n[l].next) {
-                self.remove(l);
-                last = Some(self.n[l].next);
-            }
-        }
-        last
-    }
-    fn filter_points(&mut self, start: usize, end: Option<usize>) -> usize {
-        let mut end = end.unwrap_or(start);
-        let mut p = start;
-        loop {
-            let mut again = false;
-            let (pp, pn) = (self.n[p].prev, self.n[p].next);
-            if !self.n[p].steiner && (self.equals(p, pn) || self.area(pp, p, pn) == 0.0) {
-                self.remove(p);
-                p = self.n[p].prev;
-                end = p;
-                if p == self.n[p].next {
-                    break;
-                }
-                again = true;
-            } else {
-                p = pn;
-            }
-            if !again && p == end {
-                break;
-            }
-        }
-        end
-    }
-    fn is_ear(&self, ear: usize) -> bool {
-        let (a, b, c) = (self.n[ear].prev, ear, self.n[ear].next);
-        if self.area(a, b, c) >= 0.0 {
-            return false;
-        }
-        let (ax, bx, cx) = (self.n[a].x, self.n[b].x, self.n[c].x);
-        let (ay, by, cy) = (self.n[a].y, self.n[b].y, self.n[c].y);
-        let x0 = py_min3(ax, bx, cx);
-        let y0 = py_min3(ay, by, cy);
-        let x1 = py_max3(ax, bx, cx);
-        let y1 = py_max3(ay, by, cy);
-        let mut p = self.n[c].next;
-        while p != a {
-            let (px, py) = (self.n[p].x, self.n[p].y);
-            if x0 <= px && px <= x1 && y0 <= py && py <= y1
-                && point_in_triangle(ax, ay, bx, by, cx, cy, px, py)
-                && self.area(self.n[p].prev, p, self.n[p].next) >= 0.0
-            {
-                return false;
-            }
-            p = self.n[p].next;
-        }
-        true
-    }
-    fn earcut_linked(&mut self, ear: Option<usize>, tris: &mut Vec<[usize; 3]>, pass: u8) {
-        let Some(mut ear) = ear else { return };
-        let mut stop = ear;
-        while self.n[ear].prev != self.n[ear].next {
-            let prev = self.n[ear].prev;
-            let nxt = self.n[ear].next;
-            if self.is_ear(ear) {
-                tris.push([self.n[prev].i, self.n[ear].i, self.n[nxt].i]);
-                self.remove(ear);
-                ear = self.n[nxt].next;
-                stop = self.n[nxt].next;
-                continue;
-            }
-            ear = nxt;
-            if ear == stop {
-                if pass == 0 {
-                    let f = self.filter_points(ear, None);
-                    self.earcut_linked(Some(f), tris, 1);
-                } else if pass == 1 {
-                    let f = self.filter_points(ear, None);
-                    let e = self.cure_local_intersections(f, tris);
-                    self.earcut_linked(Some(e), tris, 2);
-                } else if pass == 2 {
-                    self.split_earcut(ear, tris);
-                }
-                return;
-            }
-        }
-    }
-    fn cure_local_intersections(&mut self, start: usize, tris: &mut Vec<[usize; 3]>) -> usize {
-        let mut start = start;
-        let mut p = start;
-        loop {
-            let a = self.n[p].prev;
-            let b = self.n[self.n[p].next].next;
-            let pn = self.n[p].next;
-            if !self.equals(a, b) && self.intersects(a, p, pn, b)
-                && self.locally_inside(a, b) && self.locally_inside(b, a)
-            {
-                tris.push([self.n[a].i, self.n[p].i, self.n[b].i]);
-                self.remove(p);
-                let pn2 = self.n[p].next;
-                self.remove(pn2);
-                p = b;
-                start = b;
-            }
-            p = self.n[p].next;
-            if p == start {
-                break;
-            }
-        }
-        self.filter_points(p, None)
-    }
-    fn split_earcut(&mut self, start: usize, tris: &mut Vec<[usize; 3]>) {
-        let mut a = start;
-        loop {
-            let mut b = self.n[self.n[a].next].next;
-            while b != self.n[a].prev {
-                if self.n[a].i != self.n[b].i && self.is_valid_diagonal(a, b) {
-                    let c = self.split_polygon(a, b);
-                    let an = self.n[a].next;
-                    let a2 = self.filter_points(a, Some(an));
-                    let cn = self.n[c].next;
-                    let c2 = self.filter_points(c, Some(cn));
-                    self.earcut_linked(Some(a2), tris, 0);
-                    self.earcut_linked(Some(c2), tris, 0);
-                    return;
-                }
-                b = self.n[b].next;
-            }
-            a = self.n[a].next;
-            if a == start {
-                break;
-            }
-        }
-    }
-    fn leftmost(&self, start: usize) -> usize {
-        let mut p = start;
-        let mut l = start;
-        loop {
-            let (px, py, lx, ly) = (self.n[p].x, self.n[p].y, self.n[l].x, self.n[l].y);
-            if px < lx || (px == lx && py < ly) {
-                l = p;
-            }
-            p = self.n[p].next;
-            if p == start {
-                break;
-            }
-        }
-        l
-    }
-    fn find_hole_bridge(&self, hole: usize, outer: usize) -> Option<usize> {
-        let mut p = outer;
-        let (hx, hy) = (self.n[hole].x, self.n[hole].y);
-        let mut qx = f64::NEG_INFINITY;
-        let mut m: Option<usize> = None;
-        loop {
-            let pn = self.n[p].next;
-            let (px, py, nx, ny) = (self.n[p].x, self.n[p].y, self.n[pn].x, self.n[pn].y);
-            if hy <= py && hy >= ny && ny != py {
-                let x = px + (hy - py) * (nx - px) / (ny - py);
-                if hx >= x && x > qx {
-                    qx = x;
-                    m = Some(if px < nx { p } else { pn });
-                    if x == hx {
-                        return m;
-                    }
-                }
-            }
-            p = pn;
-            if p == outer {
-                break;
-            }
-        }
-        let mut m = m?;
-        let stop = m;
-        let (mx, my) = (self.n[m].x, self.n[m].y);
-        let mut tan_min = f64::INFINITY;
-        let mut p = m;
-        loop {
-            let (px, py) = (self.n[p].x, self.n[p].y);
-            if hx >= px && px >= mx && hx != px
-                && point_in_triangle(
-                    if hy < my { hx } else { qx }, hy, mx, my,
-                    if hy < my { qx } else { hx }, hy, px, py)
-            {
-                let tan = (hy - py).abs() / (hx - px);
-                if self.locally_inside(p, hole)
-                    && (tan < tan_min
-                        || (tan == tan_min
-                            && (px > self.n[m].x
-                                || (px == self.n[m].x && self.sector_contains(m, p)))))
-                {
-                    m = p;
-                    tan_min = tan;
-                }
-            }
-            p = self.n[p].next;
-            if p == stop {
-                break;
-            }
-        }
-        Some(m)
-    }
-    fn sector_contains(&self, m: usize, p: usize) -> bool {
-        self.area(self.n[m].prev, m, self.n[p].prev) < 0.0
-            && self.area(self.n[p].next, m, self.n[m].next) < 0.0
-    }
-    fn locally_inside(&self, a: usize, b: usize) -> bool {
-        let (ap, an) = (self.n[a].prev, self.n[a].next);
-        if self.area(ap, a, an) < 0.0 {
-            self.area(a, b, an) >= 0.0 && self.area(a, ap, b) >= 0.0
-        } else {
-            self.area(a, b, ap) < 0.0 || self.area(a, an, b) < 0.0
-        }
-    }
-    fn middle_inside(&self, a: usize, b: usize) -> bool {
-        let mut p = a;
-        let mut inside = false;
-        let px = (self.n[a].x + self.n[b].x) / 2.0;
-        let py = (self.n[a].y + self.n[b].y) / 2.0;
-        loop {
-            let pn = self.n[p].next;
-            let (x, y, nx, ny) = (self.n[p].x, self.n[p].y, self.n[pn].x, self.n[pn].y);
-            if ((y > py) != (ny > py)) && ny != y && px < (nx - x) * (py - y) / (ny - y) + x {
-                inside = !inside;
-            }
-            p = pn;
-            if p == a {
-                break;
-            }
-        }
-        inside
-    }
-    fn is_valid_diagonal(&self, a: usize, b: usize) -> bool {
-        let (an, ap, bn, bp) = (self.n[a].next, self.n[a].prev, self.n[b].next, self.n[b].prev);
-        self.n[an].i != self.n[b].i
-            && self.n[ap].i != self.n[b].i
-            && !self.intersects_polygon(a, b)
-            && ((self.locally_inside(a, b)
-                && self.locally_inside(b, a)
-                && self.middle_inside(a, b)
-                && (self.area(ap, a, bp) != 0.0 || self.area(a, bp, b) != 0.0))
-                || (self.equals(a, b)
-                    && self.area(ap, a, an) > 0.0
-                    && self.area(bp, b, bn) > 0.0))
-    }
-    fn on_segment(&self, p: usize, q: usize, r: usize) -> bool {
-        let (p, q, r) = (&self.n[p], &self.n[q], &self.n[r]);
-        py_max2(p.x, r.x) >= q.x && q.x >= py_min2(p.x, r.x)
-            && py_max2(p.y, r.y) >= q.y && q.y >= py_min2(p.y, r.y)
-    }
-    fn intersects(&self, p1: usize, q1: usize, p2: usize, q2: usize) -> bool {
-        let o1 = sign(self.area(p1, q1, p2));
-        let o2 = sign(self.area(p1, q1, q2));
-        let o3 = sign(self.area(p2, q2, p1));
-        let o4 = sign(self.area(p2, q2, q1));
-        if o1 != o2 && o3 != o4 {
-            return true;
-        }
-        (o1 == 0 && self.on_segment(p1, p2, q1))
-            || (o2 == 0 && self.on_segment(p1, q2, q1))
-            || (o3 == 0 && self.on_segment(p2, p1, q2))
-            || (o4 == 0 && self.on_segment(p2, q1, q2))
-    }
-    fn intersects_polygon(&self, a: usize, b: usize) -> bool {
-        let mut p = a;
-        let (ai, bi) = (self.n[a].i, self.n[b].i);
-        loop {
-            let pn = self.n[p].next;
-            let (pi, pni) = (self.n[p].i, self.n[pn].i);
-            if pi != ai && pni != ai && pi != bi && pni != bi && self.intersects(p, pn, a, b) {
-                return true;
-            }
-            p = pn;
-            if p == a {
-                break;
-            }
-        }
-        false
-    }
-    fn split_polygon(&mut self, a: usize, b: usize) -> usize {
-        let (ai, ax, ay) = (self.n[a].i, self.n[a].x, self.n[a].y);
-        let (bi, bx, by) = (self.n[b].i, self.n[b].x, self.n[b].y);
-        let a2 = self.node(ai, ax, ay);
-        let b2 = self.node(bi, bx, by);
-        let an = self.n[a].next;
-        let bp = self.n[b].prev;
-        self.n[a].next = b;
-        self.n[b].prev = a;
-        self.n[a2].next = an;
-        self.n[an].prev = a2;
-        self.n[b2].next = a2;
-        self.n[a2].prev = b2;
-        self.n[bp].next = b2;
-        self.n[b2].prev = bp;
-        b2
-    }
 }
 
 /// CPython's `sum()` of floats (3.12+): Neumaier's compensated sum, the
@@ -544,102 +273,7 @@ pub fn py_sum<I: Iterator<Item = f64>>(xs: I, compensated: bool) -> f64 {
     f
 }
 
-// Python's min/max keep the FIRST of equal values and compare with `<`/`>`.
-#[inline]
-fn py_min2(a: f64, b: f64) -> f64 {
-    if b < a { b } else { a }
-}
-#[inline]
-fn py_max2(a: f64, b: f64) -> f64 {
-    if b > a { b } else { a }
-}
-#[inline]
-fn py_min3(a: f64, b: f64, c: f64) -> f64 {
-    py_min2(py_min2(a, b), c)
-}
-#[inline]
-fn py_max3(a: f64, b: f64, c: f64) -> f64 {
-    py_max2(py_max2(a, b), c)
-}
-
-#[inline]
-fn sign(x: f64) -> i8 {
-    (x > 0.0) as i8 - (x < 0.0) as i8
-}
-
-#[inline]
-#[allow(clippy::too_many_arguments)]
-fn point_in_triangle(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, px: f64, py: f64) -> bool {
-    (cx - px) * (ay - py) - (ax - px) * (cy - py) >= 0.0
-        && (ax - px) * (by - py) - (bx - px) * (ay - py) >= 0.0
-        && (bx - px) * (cy - py) - (cx - px) * (by - py) >= 0.0
-}
-
-/// `core.triangulate.earcut`.
-pub fn earcut(pts: &[(f64, f64)], holes: &[usize]) -> Vec<[usize; 3]> {
-    let mut r = Ring { n: Vec::with_capacity(pts.len() * 2) };
-    let outer_len = if holes.is_empty() { pts.len() } else { holes[0] };
-    let idxs: Vec<usize> = (0..outer_len).collect();
-    let mut tris = Vec::new();
-    let Some(mut outer) = r.build_ring(pts, &idxs, true) else { return tris };
-    if r.n[outer].next == r.n[outer].prev {
-        return tris;
-    }
-    if !holes.is_empty() {
-        let mut queue = Vec::new();
-        for k in 0..holes.len() {
-            let start = holes[k];
-            let end = if k + 1 < holes.len() { holes[k + 1] } else { pts.len() };
-            let idxs: Vec<usize> = (start..end).collect();
-            let h = r.build_ring(pts, &idxs, false).expect("a hole has corners");
-            if h == r.n[h].next {
-                r.n[h].steiner = true;
-            }
-            queue.push(r.leftmost(h));
-        }
-        queue.sort_by(|&a, &b| {
-            (r.n[a].x, r.n[a].y)
-                .partial_cmp(&(r.n[b].x, r.n[b].y))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        for hole in queue {
-            if let Some(bridge) = r.find_hole_bridge(hole, outer) {
-                let br = r.split_polygon(bridge, hole);
-                let brn = r.n[br].next;
-                r.filter_points(br, Some(brn));
-                let bn = r.n[bridge].next;
-                outer = r.filter_points(bridge, Some(bn));
-            }
-        }
-    }
-    r.earcut_linked(Some(outer), &mut tris, 0);
-    tris
-}
-
-/// `core.triangulate.is_convex`.
-fn is_convex(poly: &[(f64, f64)]) -> bool {
-    let n = poly.len();
-    if n < 4 {
-        return true;
-    }
-    let mut s = 0i8;
-    for i in 0..n {
-        let (o, a, b) = (poly[i], poly[(i + 1) % n], poly[(i + 2) % n]);
-        let cr = (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0);
-        if cr > 1e-9 {
-            if s < 0 {
-                return false;
-            }
-            s = 1;
-        } else if cr < -1e-9 {
-            if s > 0 {
-                return false;
-            }
-            s = -1;
-        }
-    }
-    true
-}
+pub(crate) use crate::triangulation::{projected_triangles, Triangles};
 
 /// One face's geometry. `rings`: its rings as vertex indices, outer first.
 pub struct FaceGeom {
@@ -655,22 +289,24 @@ pub struct FaceGeom {
     pub tris_unit: Option<Triangles>,
 }
 
-pub(crate) enum Triangles {
-    Empty,
-    One([u32; 3]),
-    Two([[u32; 3]; 2]),
-    Many(Vec<[u32; 3]>),
+/// Workbench drawing uses the mesh exporter's 3D area, not the projected area.
+pub(crate) fn triangle_area(corners: [[f32; 3]; 3]) -> f64 {
+    // Promote before subtracting, just as the export filter does.
+    let [a, b, c] = corners.map(|v| v.map(f64::from));
+    let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    let x = ab[1] * ac[2] - ab[2] * ac[1];
+    let y = ab[2] * ac[0] - ab[0] * ac[2];
+    let z = ab[0] * ac[1] - ab[1] * ac[0];
+    0.5 * (x * x + y * y + z * z).sqrt()
 }
 
-impl Triangles {
-    pub(crate) fn as_slice(&self) -> &[[u32; 3]] {
-        match self {
-            Self::Empty => &[],
-            Self::One(tri) => std::slice::from_ref(tri),
-            Self::Two(tris) => tris,
-            Self::Many(tris) => tris,
-        }
-    }
+pub(crate) fn retained_triangle(points: &[V3], tri: [u32; 3], minimum: f64) -> bool {
+    let corners = tri.map(|i| {
+        let V3(x, y, z) = points[i as usize];
+        [x, y, z]
+    });
+    triangle_area(corners) >= minimum
 }
 
 pub(crate) fn triangles(pos: &[V3], rings: &[&[u32]], normal: V3, h: Hypot) -> Triangles {
@@ -689,58 +325,33 @@ pub(crate) fn triangles(pos: &[V3], rings: &[&[u32]], normal: V3, h: Hypot) -> T
     })
 }
 
-pub(crate) fn projected_triangles(
-    rings: &[&[u32]], proj: impl Fn(u32) -> (f64, f64),
-) -> Triangles {
-    let outer = rings[0];
-    let m = outer.len();
-    if m < 3 {
-        return Triangles::Empty;
-    }
-    let holes = rings[1..].iter().copied().filter(|r| r.len() >= 3);
-    let no_holes = holes.clone().next().is_none();
-    let mut pts = if no_holes {
-        match *outer {
-            [a, b, c] => return Triangles::One([a, b, c]),
-            [a, b, c, d] => {
-                let projected = [proj(a), proj(b), proj(c), proj(d)];
-                if is_convex(&projected) {
-                    return Triangles::Two([[a, b, c], [a, c, d]]);
-                }
-                projected.to_vec()
-            }
-            _ => {
-                let projected: Vec<_> = outer.iter().map(|&i| proj(i)).collect();
-                if is_convex(&projected) {
-                    return Triangles::Many(outer[1..].windows(2)
-                        .map(|p| [outer[0], p[0], p[1]]).collect());
-                }
-                projected
-            }
+fn newell_terms(points: impl Iterator<Item = V3> + Clone) -> impl Iterator<Item = [f64; 3]> {
+    points.clone().zip(points.clone().skip(1).chain(points.take(1))).map(|(a, b)| {
+        let (x0, y0, z0) = (a.0 as f64, a.1 as f64, a.2 as f64);
+        let (x1, y1, z1) = (b.0 as f64, b.1 as f64, b.2 as f64);
+        [(y0 - y1) * (z0 + z1), (z0 - z1) * (x0 + x1), (x0 - x1) * (y0 + y1)]
+    })
+}
+
+/// core.triangulate._newell adds one rounded Qt vector per edge. Its
+/// winding decision must keep that order even far from the origin.
+pub(crate) fn region_area(points: &[[f32; 3]]) -> [f32; 3] {
+    let mut n = [0_f32; 3];
+    for term in newell_terms(points.iter().map(|&[x, y, z]| V3(x, y, z))) {
+        for i in 0..3 {
+            n[i] += term[i] as f32;
         }
-    } else {
-        outer.iter().map(|&i| proj(i)).collect()
-    };
-    let mut master: Vec<u32> = outer.to_vec();
-    let mut hole_idx = Vec::new();
-    for hr in holes {
-        hole_idx.push(master.len());
-        master.extend_from_slice(hr);
-        pts.extend(hr.iter().map(|&i| proj(i)));
     }
-    Triangles::Many(earcut(&pts, &hole_idx).into_iter()
-        .map(|t| [master[t[0]], master[t[1]], master[t[2]]]).collect())
+    n
 }
 
 pub(crate) fn newell(points: impl Iterator<Item = V3> + Clone) -> V3 {
     // Face._newell: doubles over the float32 positions.
     let (mut nx, mut ny, mut nz) = (0.0f64, 0.0f64, 0.0f64);
-    for (c, n) in points.clone().zip(points.clone().skip(1).chain(points.take(1))) {
-        let (x0, y0, z0) = (c.0 as f64, c.1 as f64, c.2 as f64);
-        let (x1, y1, z1) = (n.0 as f64, n.1 as f64, n.2 as f64);
-        nx += (y0 - y1) * (z0 + z1);
-        ny += (z0 - z1) * (x0 + x1);
-        nz += (x0 - x1) * (y0 + y1);
+    for [x, y, z] in newell_terms(points) {
+        nx += x;
+        ny += y;
+        nz += z;
     }
     V3(nx as f32, ny as f32, nz as f32)
 }
@@ -759,8 +370,12 @@ fn loop_centroid(points: impl ExactSizeIterator<Item = V3> + Clone, compensated:
 }
 
 pub(crate) fn mesh_normal(outer: &[V3], h: Hypot) -> V3 {
+    loop_normal(outer.iter().copied(), h)
+}
+
+pub(crate) fn loop_normal(outer: impl ExactSizeIterator<Item = V3> + Clone, h: Hypot) -> V3 {
     if outer.len() >= 3 {
-        let raw = newell(outer.iter().copied());
+        let raw = newell(outer);
         mesh_normal_from_newell(raw, length(raw, h))
     } else {
         V3(0.0, 0.0, 1.0)
@@ -833,7 +448,55 @@ pub fn face_geometry(pos: &[V3], rings: &[&[u32]], h: Hypot, compensated: bool) 
 
 #[cfg(test)]
 mod tests {
-    use super::{length, Hypot, V3};
+    use super::{fold_planar, length, outline_planar, triangle_area, Hypot, V3};
+
+    #[test]
+    fn edit_plane_is_not_the_display_plane() {
+        assert!(!fold_planar(&[[0.; 3]; 4], 1e-3, 1e-5));
+        let mut q = [[0., 0., 0.], [2., 0., 0.], [0., 1., 0.], [0.5, 0.25, 1. / 1024.]];
+        let height = f64::from(q[3][2]);
+        assert!(fold_planar(&q, height, 1e-5));
+        assert!(!fold_planar(&q, height.next_down(), 1e-5));
+        q[3][2] = f32::NAN;
+        assert!(!fold_planar(&q, f64::INFINITY, 1e-5));
+    }
+
+    #[test]
+    fn outline_checks_all_rings_in_order() {
+        let mut pts = [V3(0., 0., 0.), V3(1., 0., 0.), V3(0., 1., 0.), V3(0.2, 0.2, 0.)];
+        assert_eq!(outline_planar(&pts, None), Some(true));
+        pts[3].2 = 1e-4;
+        assert_eq!(outline_planar(&pts, None), None);
+        for h in [Hypot::LibStdCxx, Hypot::Msvc, Hypot::LibCxx] {
+            let mut face = pts;
+            assert_eq!(outline_planar(&face, Some(h)), Some(true));
+            face[3].2 = 1e-4_f32.next_up();
+            assert_eq!(outline_planar(&face, Some(h)), Some(false));
+            face[1].0 = 2e-6;
+            assert_eq!(outline_planar(&face, Some(h)), Some(true));
+        }
+    }
+
+    #[test]
+    fn outline_uses_the_first_cross_even_for_three_corners() {
+        let pts = [V3(0., 0., 0.), V3(4096., 3072., 0.), V3(0., 0., 1.)];
+        assert_eq!(outline_planar(&pts, Some(Hypot::Msvc)), Some(true));
+        assert_eq!(outline_planar(&pts, Some(Hypot::LibStdCxx)), Some(true));
+        // FMA leaves a non-zero z component in the very first cross.
+        assert_eq!(outline_planar(&pts, Some(Hypot::LibCxx)), Some(false));
+    }
+
+    #[test]
+    fn drawing_area_preserves_winding_and_sliver_threshold() {
+        let a = [0., 0., 0.];
+        let b = [0., 0., 1.];
+        let c = [2e-9f32, 0., 1.];
+        let d = [c[0].next_up(), 0., 1.];
+        assert!(triangle_area([a, b, c]) < 1e-9);
+        assert!(triangle_area([a, b, d]) >= 1e-9);
+        assert_eq!(triangle_area([a, d, b]), triangle_area([a, b, d]));
+        assert_eq!(triangle_area([a, b, b]), 0.);
+    }
 
     #[test]
     fn libcxx_matches_arm64_qt_bits() {

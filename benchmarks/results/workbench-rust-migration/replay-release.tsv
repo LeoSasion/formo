@@ -1,0 +1,180 @@
+回放	N143k命令	N143k退出码	N143k秒	E145k命令	E145k退出码	E145k秒
+actions_replay	actions_replay A N143k	0	3.462	actions_replay A E145k	0	2.915
+anchorcells_replay	anchorcells_replay N143k	0	0.55	anchorcells_replay E145k	0	0.588
+anchors_replay	anchors_replay A N143k	0	3.834	anchors_replay A E145k	0	3.578
+archive_replay	archive_replay P79i N143k	0	5.264	archive_replay P79i E145k	0	4.505
+arrangement_replay	arrangement_replay N143k	0	2.759	arrangement_replay E145k	0	2.868
+assembly_replay	assembly_replay N143k	0	1.521	assembly_replay E145k	0	1.644
+bevel_replay	bevel_replay A N143k	0	5.627	bevel_replay A E145k	0	5.548
+bim_replay	bim_replay A N143k	0	8.058	bim_replay A E145k	0	7.643
+breprows_replay	breprows_replay N143k	0	0.234	breprows_replay E145k	0	0.239
+bundle_replay	bundle_replay A N143k	0	11.355	bundle_replay A E145k	0	10.816
+camera_frames_replay	camera_frames_replay A N143k	0	4.688	camera_frames_replay A E145k	0	4.342
+catalog_replay	catalog_replay A N143k	0	5.947	catalog_replay A E145k	0	5.355
+catalogrows_replay	catalogrows_replay N143k	0	0.209	catalogrows_replay E145k	0	0.215
+celltrace_replay	celltrace_replay A N143k	0	0.916	celltrace_replay A E145k	0	0.904
+chainage_replay	chainage_replay N143k	0	0.302	chainage_replay E145k	0	0.292
+chip_replay	chip_replay A N143k	0	3.367	chip_replay A E145k	0	3.612
+coat_guard_replay	coat_guard_replay M121k N143k	0	3.705	coat_guard_replay M121k E145k	0	3.132
+coatbug	coatbug N143k	0	1.372	coatbug E145k	0	1.307
+colorsample_replay	colorsample_replay N143k	0	0.108	colorsample_replay E145k	0	0.104
+contacts_replay	contacts_replay A N143k	0	4.318	contacts_replay A E145k	0	4.084
+contour_replay	contour_replay A N143k	0	1.822	contour_replay A E145k	0	1.814
+corners_replay	corners_replay N143k	0	0.175	corners_replay E145k	0	0.17
+crossings3d_replay	crossings3d_replay N143k	0	0.358	crossings3d_replay E145k	0	0.35
+curve_replay	curve_replay A N143k	0	4.919	curve_replay A E145k	0	4.758
+curvebatch_replay	curvebatch_replay N143k	0	0.958	curvebatch_replay E145k	0	0.93
+curveparts_replay	curveparts_replay N143k	0	0.074	curveparts_replay E145k	0	0.076
+curveplane_replay	curveplane_replay N143k	0	0.319	curveplane_replay E145k	0	0.366
+cutbasis_replay	cutbasis_replay N143k	0	0.304	cutbasis_replay E145k	0	0.269
+cutouts_replay	cutouts_replay A N143k	0	2.211	cutouts_replay A E145k	0	2.15
+cutpatch_replay	cutpatch_replay N143k	0	0.231	cutpatch_replay E145k	0	0.243
+cutselect_replay	cutselect_replay N143k	0	1.155	cutselect_replay E145k	0	1.25
+daetext_replay	daetext_replay N143k	0	0.162	daetext_replay E145k	0	0.169
+debris_replay	debris_replay N143k	0	0.32	debris_replay E145k	0	0.292
+deck_replay	deck_replay A N143k	0	9.881	deck_replay A E145k	0	9.89
+delete_replay	delete_replay A N143k	0	4.993	delete_replay A E145k	0	5.064
+diamond_replay	diamond_replay A N143k	0	3.226	diamond_replay A E145k	0	3.318
+dimrows_replay	dimrows_replay N143k	0	0.455	dimrows_replay E145k	0	0.455
+dispatch_replay	dispatch_replay A N143k	0	2.865	dispatch_replay A E145k	0	2.754
+displayrows_replay	displayrows_replay N143k	0	0.243	displayrows_replay E145k	0	0.215
+drawrings_replay	drawrings_replay N143k	0	0.264	drawrings_replay E145k	0	0.248
+drop_replay	drop_replay A P79i N143k	0	8.121	drop_replay A P79i E145k	0	8.341
+dxf_replay	dxf_replay A N143k	0	6.246	dxf_replay A E145k	0	7.492
+dye_replay	dye_replay A N143k	0	18.587	dye_replay A E145k	0	19.781
+ear_replay	ear_replay A N143k	0	1.035	ear_replay A E145k	0	1.033
+edgeflags_replay	edgeflags_replay N143k	0	0.369	edgeflags_replay E145k	0	0.364
+edgeorigin_replay	edgeorigin_replay N143k	0	0.997	edgeorigin_replay E145k	0	1.021
+edgewalk_replay	edgewalk_replay N143k	0	0.359	edgewalk_replay E145k	0	0.356
+eraser_replay	eraser_replay N143k	0	4.009	eraser_replay E145k	0	4.002
+eraserows_replay	eraserows_replay N143k	0	0.27	eraserows_replay E145k	0	0.266
+export_replay	export_replay A N143k	0	5.189	export_replay A E145k	0	5.449
+flipkeys_replay	flipkeys_replay N143k	0	0.312	flipkeys_replay E145k	0	0.308
+folder_replay	folder_replay A N143k	0	3.876	folder_replay A E145k	0	3.657
+folderlinks_replay	folderlinks_replay N143k	0	0.139	folderlinks_replay E145k	0	0.145
+foldplanes_replay	foldplanes_replay N143k	0	0.251	foldplanes_replay E145k	0	0.256
+follow_replay	follow_replay A N143k	0	7.204	follow_replay A E145k	0	7.307
+frameslot_replay	frameslot_replay A N143k	0	1.798	frameslot_replay A E145k	0	1.914
+fusekeys_replay	fusekeys_replay N143k	0	0.534	fusekeys_replay E145k	0	0.555
+fusion_replay	fusion_replay N143k	0	1.186	fusion_replay E145k	0	1.404
+glb_replay	glb_replay N143k	0	1.962	glb_replay E145k	0	2.237
+glbstream_replay	glbstream_replay N143k	0	0.226	glbstream_replay E145k	0	0.248
+glyphwalls_replay	glyphwalls_replay N143k	0	0.296	glyphwalls_replay E145k	0	0.351
+grade_replay	grade_replay A N143k	0	4.969	grade_replay A E145k	0	5.005
+group_replay	group_replay N143k	0	4.308	group_replay E145k	0	4.539
+groupcut_replay	groupcut_replay N143k	0	0.306	groupcut_replay E145k	0	0.323
+guard_replay	guard_replay P79i N143k	0	2.555	guard_replay P79i E145k	0	2.379
+guardcoords_replay	guardcoords_replay N143k	0	0.522	guardcoords_replay E145k	0	0.479
+guide_replay	guide_replay A N143k	0	3.171	guide_replay A E145k	0	3.036
+handoff_replay	handoff_replay F99c N143k	0	6.991	handoff_replay F99c E145k	0	6.981
+hatchhits_replay	hatchhits_replay N143k	0	0.515	hatchhits_replay E145k	0	0.517
+heights_replay	heights_replay N143k --nonzero	0	0.458	heights_replay E145k --nonzero	0	0.484
+holemeet_replay	holemeet_replay N143k	0	0.41	holemeet_replay E145k	0	0.404
+inchparts_replay	inchparts_replay N143k	0	0.132	inchparts_replay E145k	0	0.128
+indexed_replay	indexed_replay N143k	0	0.264	indexed_replay E145k	0	0.261
+ink_replay	ink_replay A N143k	0	6.822	ink_replay A E145k	0	7.449
+inkparts_replay	inkparts_replay A N143k	0	4.651	inkparts_replay A E145k	0	4.774
+inspect_replay	inspect_replay A N143k	0	4.625	inspect_replay A E145k	0	4.676
+lacquer_replay	lacquer_replay A N143k	0	13.816	lacquer_replay A E145k	0	13.836
+landbrush_replay	landbrush_replay N143k	0	0.349	landbrush_replay E145k	0	0.296
+landcut_replay	landcut_replay N143k	0	0.201	landcut_replay E145k	0	0.199
+landpick_replay	landpick_replay N143k	0	0.294	landpick_replay E145k	0	0.31
+lateral_replay	lateral_replay N143k	0	0.344	lateral_replay E145k	0	0.32
+lattice_replay	lattice_replay A N143k	0	6.492	lattice_replay A E145k	0	6.393
+layer_controls_replay	layer_controls_replay L80k N143k	0	3.49	layer_controls_replay L80k E145k	0	2.903
+layer_nested	layer_nested N143k	0	1.286	layer_nested E145k	0	1.292
+layer_nested_replay	layer_nested_replay N143k	0	1.77	layer_nested_replay E145k	0	1.781
+layer_replay	layer_replay A N143k	0	4.689	layer_replay A E145k	0	4.561
+layer_transition	layer_transition N143k	0	1.332	layer_transition E145k	0	1.4
+layercells_replay	layercells_replay N143k	0	0.24	layercells_replay E145k	0	0.245
+layerexact_replay	layerexact_replay N143k	0	0.116	layerexact_replay E145k	0	0.118
+layermatch_replay	layermatch_replay N143k	0	0.213	layermatch_replay E145k	0	0.223
+length_replay	length_replay A N143k	0	0.497	length_replay A E145k	0	0.507
+look_replay	look_replay A N143k	0	3.76	look_replay A E145k	0	3.626
+looppoints_replay	looppoints_replay N143k	0	0.718	looppoints_replay E145k	0	0.732
+loose_replay	loose_replay A N143k	0	5.909	loose_replay A E145k	0	4.995
+make_faces_replay	make_faces_replay N143k	0	2.147	make_faces_replay E145k	0	1.948
+mark_replay	mark_replay A N143k	0	1.142	mark_replay A E145k	0	1.095
+marksmeta_replay	marksmeta_replay A N143k	0	3.79	marksmeta_replay A E145k	0	3.278
+material_failure_replay	material_failure_replay A N143k	0	3.281	material_failure_replay A E145k	0	2.945
+mergeboxes_replay	mergeboxes_replay N143k	0	0.19	mergeboxes_replay E145k	0	0.189
+motion_replay	motion_replay N143k	0	2.51	motion_replay E145k	0	2.518
+moveset_replay	moveset_replay N143k	0	0.229	moveset_replay E145k	0	0.223
+native_replay	native_replay N143k	0	0.398	native_replay E145k	0	0.399
+offset_replay	offset_replay A N143k	0	9.712	offset_replay A E145k	0	9.226
+opening_replay	opening_replay A N143k	0	9.662	opening_replay A E145k	0	9.171
+ordered_replay	ordered_replay N143k	0	1.842	ordered_replay E145k	0	1.748
+paint_replay	paint_replay A N143k	0	5.809	paint_replay A E145k	0	5.597
+palette_replay	palette_replay A N143k	0	6.151	palette_replay A E145k	0	5.698
+panel_replay	panel_replay A N143k	0	4.848	panel_replay A E145k	0	4.58
+paper_replay	paper_replay A N143k	0	3.233	paper_replay A E145k	0	3.071
+parts_replay	parts_replay A N143k	0	5.508	parts_replay A E145k	0	5.454
+patchgrid_replay	patchgrid_replay N143k	0	0.321	patchgrid_replay E145k	0	0.361
+photo_replay	photo_replay A N143k	0	3.809	photo_replay A E145k	0	3.902
+photocore_replay	photocore_replay N143k	0	0.276	photocore_replay E145k	0	0.283
+pin_replay	pin_replay A N143k	0	3.83	pin_replay A E145k	0	3.931
+pinquad_replay	pinquad_replay N143k	0	0.182	pinquad_replay E145k	0	0.194
+plane_tables_replay	plane_tables_replay N143k	0	0.329	plane_tables_replay E145k	0	0.354
+planeedges_replay	planeedges_replay N143k	0	0.254	planeedges_replay E145k	0	0.29
+planpick_replay	planpick_replay N143k	0	0.832	planpick_replay E145k	0	0.882
+plantext_replay	plantext_replay N143k	0	0.247	plantext_replay E145k	0	0.254
+poche_replay	poche_replay A N143k	0	1.993	poche_replay A E145k	0	2.021
+probecells_replay	probecells_replay N143k	0	0.399	probecells_replay E145k	0	0.394
+profile_cache_replay	profile_cache_replay A N143k	0	11.554	profile_cache_replay A E145k	0	11.39
+profile_callback_replay	profile_callback_replay A N143k	0	0.583	profile_callback_replay A E145k	0	0.534
+push_replay	push_replay A N143k	0	30.054	push_replay A E145k	0	28.222
+pushbox_replay	pushbox_replay N143k	0	0.26	pushbox_replay E145k	0	0.209
+region_replay	region_replay N143k	0	1.317	region_replay E145k	0	0.785
+removerows_replay	removerows_replay N143k	0	1.069	removerows_replay E145k	0	0.763
+reproject_replay	reproject_replay C68f N143k	0	7.08	reproject_replay C68f E145k	0	4.566
+restamp_replay	restamp_replay A N143k	0	4.854	restamp_replay A E145k	0	3.544
+restorepoints_replay	restorepoints_replay N143k	0	0.636	restorepoints_replay E145k	0	0.601
+ringfit_replay	ringfit_replay N143k	0	0.363	ringfit_replay E145k	0	0.336
+ringowners_replay	ringowners_replay N143k	0	1.869	ringowners_replay E145k	0	1.813
+save_replay	save_replay A N143k	0	4.32	save_replay A E145k	0	4.267
+saved_camera_replay	saved_camera_replay A N143k	0	3.863	saved_camera_replay A E145k	0	3.594
+scope_replay	scope_replay N143k	0	4.92	scope_replay E145k	0	4.351
+sculpt_replay	sculpt_replay A N143k	0	7.194	sculpt_replay A E145k	0	6.668
+section_replay	section_replay A N143k	0	5.503	section_replay A E145k	0	5.216
+segment_replay	segment_replay N143k	0	0.338	segment_replay E145k	0	0.335
+selection_replay	selection_replay A N143k	0	4.746	selection_replay A E145k	0	4.386
+sheetbounds_replay	sheetbounds_replay N143k	0	0.184	sheetbounds_replay E145k	0	0.16
+simplify_replay	simplify_replay N143k	0	3.1	simplify_replay E145k	0	2.85
+site_replay	site_replay A N143k	0	4.942	site_replay A E145k	0	4.963
+skincheck_replay	skincheck_replay N143k	0	0.319	skincheck_replay E145k	0	0.306
+skpflags_replay	skpflags_replay N143k	0	1.511	skpflags_replay E145k	0	1.419
+skpsmall_replay	skpsmall_replay N143k	0	3.681	skpsmall_replay E145k	0	3.5
+smoothangle_replay	smoothangle_replay N143k	0	0.642	smoothangle_replay E145k	0	0.637
+solid_replay	solid_replay A N143k	0	6.167	solid_replay A E145k	0	5.911
+solid_shell_replay	solid_shell_replay N143k	0	0.91	solid_shell_replay E145k	0	0.815
+solidin_replay	solidin_replay N143k	0	0.38	solidin_replay E145k	0	0.362
+stlread_replay	stlread_replay N143k	0	0.314	stlread_replay E145k	0	0.304
+straight_replay	straight_replay N143k	0	0.462	straight_replay E145k	0	0.462
+strictloop_replay	strictloop_replay N143k	0	0.202	strictloop_replay E145k	0	0.189
+survey_replay	survey_replay A N143k	0	6.149	survey_replay A E145k	0	6.004
+surveyheight_replay	surveyheight_replay A N143k	0	2.116	surveyheight_replay A E145k	0	2.007
+surveykeys_replay	surveykeys_replay N143k	0	0.435	surveykeys_replay E145k	0	0.373
+surveyruns_replay	surveyruns_replay N143k	0	0.263	surveyruns_replay E145k	0	0.228
+swatch_replay	swatch_replay A N143k	0	11.909	swatch_replay A E145k	0	11.876
+sweepproject_replay	sweepproject_replay N143k	0	0.452	sweepproject_replay E145k	0	0.496
+sweepwalls_replay	sweepwalls_replay N143k	0	0.38	sweepwalls_replay E145k	0	0.374
+tagcurve_replay	tagcurve_replay N143k	0	2.288	tagcurve_replay E145k	0	2.292
+target_replay	target_replay N143k	0	1.955	target_replay E145k	0	1.805
+text_replay	text_replay A N143k	0	7.696	text_replay A E145k	0	7.688
+tin_replay	tin_replay N143k	0	0.416	tin_replay E145k	0	0.426
+tintpixels_replay	tintpixels_replay N143k	0	0.293	tintpixels_replay E145k	0	0.312
+transform_replay	transform_replay M121k N143k	0	4.392	transform_replay M121k E145k	0	4.333
+turns_replay	turns_replay N143k	0	0.313	turns_replay E145k	0	0.303
+unpack_replay	unpack_replay F99c N143k	0	6.32	unpack_replay F99c E145k	0	6.292
+utm_replay	utm_replay A N143k	0	0.845	utm_replay A E145k	0	0.839
+utmcore_replay-utmfactors	utmcore_replay N143k utmfactors	0	0.18	utmcore_replay E145k utmfactors	0	0.179
+utmcore_replay-utmproject	utmcore_replay N143k utmproject	0	0.147	utmcore_replay E145k utmproject	0	0.143
+uv_replay	uv_replay A N143k	0	5.561	uv_replay A E145k	0	5.56
+uvbasis_replay-all	uvbasis_replay N143k all	0	0.182	uvbasis_replay E145k all	0	0.191
+uvbasis_replay-basis	uvbasis_replay N143k basis	0	0.182	uvbasis_replay E145k basis	0	0.183
+uvcarry_replay	uvcarry_replay N143k	0	0.28	uvcarry_replay E145k	0	0.295
+uvwire_replay	uvwire_replay N143k	0	0.333	uvwire_replay E145k	0	0.329
+walkcells_replay	walkcells_replay N143k	0	0.12	walkcells_replay E145k	0	0.127
+weave_replay	weave_replay A N143k	0	7.802	weave_replay A E145k	0	8.037
+weldcells_replay	weldcells_replay N143k	0	0.426	weldcells_replay E145k	0	0.451
+weldrings_replay	weldrings_replay N143k	0	0.942	weldrings_replay E145k	0	0.988

@@ -15,15 +15,38 @@ struct Status {
     #[serde(default)]
     command: Vec<String>,
     request: Option<String>,
+    refresh: Option<String>,
 }
 
 type Reply = (String, Result<Status, String>);
+
+/// Use the companion built with this desktop. The separate service command
+/// remains available to development builds without the native CLI.
+fn connection_command(
+    cli: Option<&std::path::Path>,
+    service: &[String],
+    modeling: bool,
+    save: bool,
+) -> Vec<String> {
+    let Some(path) = cli.and_then(|p| p.to_str()) else {
+        return service.to_vec();
+    };
+    let mut args = vec![path.to_owned(), "mcp".to_owned(), "--workbench".to_owned()];
+    if modeling {
+        args.push("--allow-modeling".to_owned());
+    }
+    if save {
+        args.push("--allow-save".to_owned());
+    }
+    args
+}
 
 pub(super) struct LocalMcp {
     open: bool,
     owner: Option<String>,
     status: Option<Status>,
     allow_save: bool,
+    allow_modeling: bool,
     waiting: bool,
     poll_at: f64,
     saving: Option<String>,
@@ -40,6 +63,7 @@ impl Default for LocalMcp {
             owner: None,
             status: None,
             allow_save: false,
+            allow_modeling: false,
             waiting: false,
             poll_at: 0.0,
             saving: None,
@@ -62,6 +86,13 @@ impl Workbench {
     fn local_mcp_send(&mut self, ctx: &Context, session: &str, action: &str, result: Option<bool>) {
         let ctx = ctx.clone();
         let url = format!("{}/api/session/{session}/workbench-bridge", self.endpoint);
+        let can_model = !self.busy
+            && self.confirm.is_none()
+            && self.edit_path.is_empty()
+            && self.pending_gesture.is_none()
+            && self.transform_preview.is_none()
+            && (self.local_mcp.open || !self.document_modal())
+            && self.session.as_deref() == Some(session);
         let can_save = !self.busy
             && self.confirm.is_none()
             && self.edit_path.is_empty()
@@ -72,6 +103,8 @@ impl Workbench {
             url,
             json!({
                 "action":action, "allow_save":self.local_mcp.allow_save,
+                "allow_modeling":self.local_mcp.allow_modeling, "can_model":can_model,
+                "revision":self.modeling.revision(),
                 "has_path":self.document_path.is_some(), "dirty":self.dirty && result != Some(true),
                 "can_save":can_save, "request":self.local_mcp.saving, "ok":result,
             }),
@@ -107,6 +140,15 @@ impl Workbench {
             match result {
                 Ok(mut status) if status.active => {
                     let request = status.request.take();
+                    if let Some(revision) = status.refresh.as_deref()
+                        && self.session.as_ref() == Some(&session)
+                        && !self.busy
+                        && self.modeling.revision() != Some(revision)
+                    {
+                        self.cancel_transform();
+                        self.pending_gesture = None;
+                        self.resync_model(ctx);
+                    }
                     self.local_mcp.status = Some(status);
                     if let Some(request) = request {
                         self.local_mcp.saving = Some(request);
@@ -124,10 +166,12 @@ impl Workbench {
                     }
                 }
                 Ok(_) => {
+                    self.local_mcp.allow_modeling = false;
                     self.local_mcp.status = None;
                     self.local_mcp.owner = None;
                 }
                 Err(error) => {
+                    self.local_mcp.allow_modeling = false;
                     self.local_mcp.error = Some(error);
                     self.local_mcp.status = None;
                     self.local_mcp.owner = None;
@@ -136,6 +180,7 @@ impl Workbench {
         }
         if let Some(owner) = self.local_mcp.owner.clone() {
             if self.session.as_ref() != Some(&owner) {
+                self.local_mcp.allow_modeling = false;
                 self.local_mcp_send(ctx, &owner, "stop", None);
                 self.local_mcp.owner = None;
                 self.local_mcp.status = None;
@@ -166,6 +211,10 @@ impl Workbench {
             "Allow agents to save the current project",
             "允许代理保存当前工程",
         );
+        let edit_label = self.t(
+            "Allow agents to model and undo their own batches",
+            "允许代理建模和撤销自己的批次",
+        );
         let response = chrome::modal(ctx, "local-mcp", |ui| {
             ui.set_width(chrome::dialog_width(ctx, 530.0));
             chrome::dialog_title(ui, self.t("Local MCP Connection", "MCP 本机连接"));
@@ -185,9 +234,16 @@ impl Workbench {
                 self.document_path.is_some(),
                 egui::Checkbox::new(&mut self.local_mcp.allow_save, label),
             );
+            if ui
+                .checkbox(&mut self.local_mcp.allow_modeling, edit_label)
+                .changed()
+            {
+                self.local_mcp.poll_at = 0.0;
+                ctx.request_repaint();
+            }
             ui.label(self.t(
-                "Clients can query model information and saved scenes.",
-                "客户端可查询模型信息和已保存场景。",
+                "Queries and previews are read-only. Saving requires separate permission.",
+                "查询和预览不会修改文档。保存需单独授权。",
             ));
             if let Some(error) = &self.local_mcp.error {
                 ui.label(error);
@@ -221,9 +277,21 @@ impl Workbench {
         }
         if copy
             && let Some(status) = &self.local_mcp.status
-            && let (Some((command, arguments)), Some(token)) =
-                (status.command.split_first(), status.token.as_ref())
+            && let Some(token) = status.token.as_ref()
         {
+            let cli = std::env::current_exe()
+                .ok()
+                .map(|p| p.with_file_name(format!("formo{}", std::env::consts::EXE_SUFFIX)))
+                .filter(|p| p.is_file());
+            let invocation = connection_command(
+                cli.as_deref(),
+                &status.command,
+                self.local_mcp.allow_modeling,
+                self.local_mcp.allow_save,
+            );
+            let Some((command, arguments)) = invocation.split_first() else {
+                return;
+            };
             let config = json!({"mcpServers":{"formo-workbench":{
                 "command":command, "args":arguments, "env":{
                     "FORMO_WORKBENCH_MCP_URL": format!("{}/api/workbench-mcp", self.endpoint),
@@ -232,6 +300,29 @@ impl Workbench {
         }
         if close || response.should_close() {
             self.local_mcp.open = false;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::connection_command;
+    use std::path::Path;
+
+    #[test]
+    fn copied_config_is_limited_to_explicit_grants() {
+        let fallback = vec!["service".to_owned()];
+        for modeling in [false, true] {
+            for save in [false, true] {
+                let cmd = connection_command(Some(Path::new("host")), &fallback, modeling, save);
+                assert_eq!(&cmd[..3], &["host", "mcp", "--workbench"]);
+                assert_eq!(cmd.iter().any(|s| s == "--allow-modeling"), modeling);
+                assert_eq!(cmd.iter().any(|s| s == "--allow-save"), save);
+                assert_eq!(
+                    connection_command(None, &fallback, modeling, save),
+                    fallback
+                );
+            }
         }
     }
 }

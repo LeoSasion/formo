@@ -34,20 +34,72 @@ def scoped_scene(doc, ids):
         placed = copy(group)
         placed.material = group.material or paint
         snapshot.groups.append(placed)
+
+    pending = []
+    # A dense selection can rule out all soft writes by scanning the
+    # published edges once. Sparse ones should visit only incident edges.
+    mesh = original.mesh
+    hard_only = set()
+    if len(targets) * 8 >= max(len(mesh.faces), len(mesh.edges)) and not any(
+            e.soft for e in mesh.edges):
+        hard_only.update(mesh.faces)
+    may_be_soft = {}
+
+    def regions():
+        for face in pending:
+            # Each new face already owns an independent empty dictionary.
+            attrs = deepcopy(effective_attrs(face.attrs, paint)) if face.attrs or paint else None
+            yield face.vertices, face.holes if face.hole_loops else (), attrs, ()
+
+    def append_face(target):
+        face = snapshot.mesh.add_face(target.vertices, target.holes)
+        if target.attrs or paint:
+            face.attrs = deepcopy(effective_attrs(target.attrs, paint))
+
+    def flush():
+        if not pending:
+            return
+        # An interleaved selection has already published some edges. Keep
+        # short runs with those individual writes, without repeatedly
+        # setting up an incremental bulk weld for just a few faces.
+        if snapshot.mesh.edges and len(pending) < 32:
+            for face in pending:
+                append_face(face)
+        else:
+            snapshot.mesh.add_regions(regions, strict=True)
+        pending.clear()
+
     for target in targets:
+        if hard_only and target in hard_only:
+            pending.append(target)
+            continue
         if isinstance(target, Group):
             continue
         if isinstance(target, Edge):
+            flush()
             edge = snapshot.mesh.add_edge(target.a, target.b)
             edge.soft, edge.hidden = target.soft, target.hidden
             continue
-        face = snapshot.mesh.add_face(target.vertices, target.holes)
-        face.attrs = deepcopy(effective_attrs(target.attrs, paint))
+        soft = []
         for loop in (target.loop, *target.hole_loops):
             for a, b in zip(loop, (*loop[1:], loop[0])):
+                if a not in may_be_soft:
+                    may_be_soft[a] = any(e.soft for e in a.edges)
+                if not may_be_soft[a]:
+                    continue
                 source = next((edge for edge in a.edges if edge.other(a) is b), None)
                 if source is not None and source.soft:
-                    snapshot.mesh.add_edge(a.position, b.position).soft = True
+                    soft.append((a.position, b.position))
+        if not soft:
+            pending.append(target)
+            continue
+        # Explicit edge writes must be interleaved with face creation. A
+        # later neighbouring cell can change where a soft endpoint welds.
+        flush()
+        append_face(target)
+        for a, b in soft:
+            snapshot.mesh.add_edge(a, b).soft = True
+    flush()
     return snapshot
 
 
