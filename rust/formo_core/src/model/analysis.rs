@@ -48,7 +48,7 @@ pub(super) struct Surface {
     picking: OnceLock<Arc<picking::Index>>,
     // Same scope and lifetime as the verified orientation-specific projection.
     // No world offset, document identifier, or caller-selected handle is cached.
-    features: OnceLock<Arc<features::MeshFeatures>>,
+    features: OnceLock<Arc<formo_api::FeatureReport>>,
     bounds: OnceLock<Aabb>,
     work: usize,
     cylinder: Option<Cylinder>,
@@ -415,29 +415,41 @@ impl Located {
 
     pub fn feature_report(&self) -> Result<formo_api::FeatureReport> {
         let mesh = self.face_mesh()?;
-        let report = self
+        let local = self
             .data
             .features
-            .get_or_init(|| Arc::new(features::extract_features(mesh)));
+            .get_or_init(|| Arc::new(self.local_features(mesh)));
+        let mut report = local.as_ref().clone();
+        for plane in &mut report.planes {
+            plane.centroid = (Vec3::from_array(plane.centroid) + self.offset).to_array();
+        }
+        for cylinder in &mut report.cylinders {
+            cylinder.center = (Vec3::from_array(cylinder.center) + self.offset).to_array();
+        }
+        Ok(report)
+    }
+
+    fn local_features(&self, mesh: &PolyMesh) -> formo_api::FeatureReport {
+        let report = features::extract_features(mesh);
         let planes = report
             .planes
-            .iter()
+            .into_iter()
             .take(16)
             .map(|item| formo_api::PlaneEstimate {
                 normal: item.normal,
-                centroid: (Vec3::from_array(item.centroid) + self.offset).to_array(),
+                centroid: item.centroid,
                 area_m2: item.area,
                 faces: item.face_count,
             })
             .collect();
         let cylinders = report
             .cylinders
-            .iter()
+            .into_iter()
             .take(32)
             .map(|item| CylinderEstimate {
-                kind: item.kind.clone(),
+                kind: item.kind,
                 axis: item.axis,
-                center: (Vec3::from_array(item.center) + self.offset).to_array(),
+                center: item.center,
                 radius_m: item.radius,
                 height_m: item.height,
                 arc_degrees: item.arc_deg,
@@ -445,18 +457,18 @@ impl Located {
             })
             .collect();
         let sampled_thickness = if self.data.topology().volume_m3.is_some() {
-            report.wall_thickness.as_ref().map(|v| ThicknessEstimate {
+            report.wall_thickness.map(|v| ThicknessEstimate {
                 min_m: v.min,
                 samples: v.samples,
             })
         } else {
             None
         };
-        Ok(formo_api::FeatureReport {
+        formo_api::FeatureReport {
             planes,
             cylinders,
             sampled_thickness,
-        })
+        }
     }
 
     pub fn faces(self, by: FaceFilter, offset: usize, limit: usize) -> Result<Outcome> {
