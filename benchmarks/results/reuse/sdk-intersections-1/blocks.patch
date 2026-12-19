@@ -1,0 +1,67 @@
+--- a/rust/formo_core/src/model/topology/intersections/faces.rs
++++ b/rust/formo_core/src/model/topology/intersections/faces.rs
+@@ -18 +18,9 @@
+-use std::collections::HashSet;
++use std::{cell::OnceCell, collections::HashSet};
++
++/// Each span includes the incoming edge, also at the start of a hole.
++struct Block {
++    previous: usize,
++    ring: usize,
++    range: std::ops::Range<usize>,
++    bounds: Aabb,
++}
+@@ -28,0 +37 @@
++    blocks: OnceCell<Vec<Block>>,
+@@ -79,0 +89 @@
++            blocks: OnceCell::new(),
+@@ -92,0 +103,25 @@
++    }
++
++    fn blocks(&self) -> &[Block] {
++        self.blocks.get_or_init(|| {
++            const N: usize = 32;
++            let mut blocks = Vec::new();
++            for (ring, indices) in self.rings.iter().enumerate() {
++                let mut previous = *indices.last().unwrap();
++                for (k, chunk) in indices.chunks(N).enumerate() {
++                    let mut bounds = Aabb::empty();
++                    for &id in std::iter::once(&previous).chain(chunk) {
++                        bounds.include(Vec3::from_array(self.points[id]));
++                    }
++                    let start = k * N;
++                    blocks.push(Block {
++                        previous,
++                        ring,
++                        range: start..start + chunk.len(),
++                        bounds,
++                    });
++                    previous = *chunk.last().unwrap();
++                }
++            }
++            blocks
++        })
+@@ -115,2 +150,2 @@
+-        for ring in &self.rings {
+-            let mut a = self.points[*ring.last().unwrap()];
++        let mut scan = |prev: usize, ids: &[usize]| {
++            let mut a = self.points[prev];
+@@ -118 +153 @@
+-            for &i in ring {
++            for &i in ids {
+@@ -133,0 +169,15 @@
++            false
++        };
++        if self.points.len() >= 128 && p[other_axis] == q[other_axis] {
++            // A segment strictly on one side has no parity event. Keep
++            // equality to include contacts at a block boundary.
++            for block in self.blocks() {
++                if block.bounds.min.to_array()[other_axis] <= p[other_axis]
++                    && p[other_axis] <= block.bounds.max.to_array()[other_axis]
++                    && scan(block.previous, &self.rings[block.ring][block.range.clone()])
++                {
++                    return true;
++                }
++            }
++        } else if self.rings.iter().any(|r| scan(*r.last().unwrap(), r)) {
++            return true;

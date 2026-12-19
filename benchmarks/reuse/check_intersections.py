@@ -9,7 +9,7 @@ CASES = {"pierce1", "pierce128", "chords16", "separate", "cap", "guides128"}
 ROUTES = {"bound.direct", "bound.plugin", "stdio.direct", "mcp.direct", "mcp.plugin",
           "http.direct", "live.direct"}
 PRIMARY = "bound.direct.pierce128"
-SERIES = ("shared", "parity")
+SERIES = ("shared", "parity", "blocks")
 
 
 def check_fuel(folder):

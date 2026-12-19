@@ -6,9 +6,11 @@
 
 ## 统一接口和复用审计
 
-[已提交事件](formo-api.md#观察器投递与恢复)已接入主题、操作、来源和对象过滤。[公开观察器](formo-plugin-api.md#只读模型观察器)可在桌面按需订阅，CLI 和 MCP 按页读取。绑定工作台统计 5,001 个摆放的 20 笔事件，最快整次从 9.2447 降到 8.5185 ms，节省 7.86%，该项停止调优。其他样本有变慢，见[原始记录及差异](../benchmarks/results/reuse/sdk-events-1/README.md)。[桌面瞬时观察器](formo-plugin-api.md#桌面瞬时观察器)已完成六主题授权、合并、过期响应丢弃及[工作台历史隔离验证](../benchmarks/results/reuse/sdk-view-events-1/README.md)。[桌面文档生命周期](formo-plugin-api.md#桌面文档生命周期)已按活动绑定区分切换、替换、关闭和进入子层级，真实 WASM 单次订阅含两次通知的最快整次为 0.5027 至 1.0139 毫秒。[原始数据](../benchmarks/results/reuse/sdk-lifecycle-1/README.md)未包含窗口调度。跨进程主动通知与非活动项目监听仍待补。
+[已提交事件](formo-api.md#观察器投递与恢复)已接入主题、操作、来源和对象过滤。[公开观察器](formo-plugin-api.md#只读模型观察器)可在桌面按需订阅，CLI 和 MCP 按页读取。绑定工作台统计 5,001 个摆放的 20 笔事件，最快整次从 9.2447 降到 8.5185 ms，节省 7.86%，该项停止调优。其他样本有变慢，见[原始记录及差异](../benchmarks/results/reuse/sdk-events-1/README.md)。[桌面瞬时观察器](formo-plugin-api.md#桌面瞬时观察器)已完成六主题授权、合并、过期响应丢弃及[工作台历史隔离验证](../benchmarks/results/reuse/sdk-view-events-1/README.md)。[桌面文档生命周期](formo-plugin-api.md#桌面文档生命周期)已按活动绑定区分切换、替换、关闭和进入子层级，真实 WASM 单次订阅含两次通知的最快整次为 0.5027 至 1.0139 毫秒。[原始数据](../benchmarks/results/reuse/sdk-lifecycle-1/README.md)未包含窗口调度。[MCP 修订提示](formo-api.md#mcp-修订通知)已接通。绑定工作台的同一 MCP 写入两件至 Model Info 读完变更，最快整次 205.5296 → 2.5641 → 2.4639 毫秒。末轮节省 3.91%，停止调优。工作台从另一入口提交时仍需等待下一次检查，实测最快 204.5823 毫秒。见[三版 81 个样本](../benchmarks/results/reuse/sdk-notifications-1/README.md)。非活动项目监听与按定义维护依赖仍待补。
 
 [持续视口](viewport-presentation.md#持续视口会话)已交付 Rust 接口及离线宿主校验。96 次请求仅首次要求场景快照，其余 95 次使用复用指令。480 个标记每轴最大显示误差 0.499878 物理像素。真实工作台模型在切换模拟来源前后命中、撤销及重做一致。[离线记录](../benchmarks/results/reuse/sdk-stream-1/README.md)不代表实时帧率。真实采集、场景传输、渲染和合成仍未接入。
+
+[构造线、原边和面求交](formo-api.md#原边构造线和面求交)已覆盖孤立点、重合区间、带孔共面区域及无法判定原因。两件 768 段共享圆柱，128 对穿面查询从绑定 MCP 最快整次 4.5579 降到 2.8771 毫秒。分块候选 2.9744 毫秒，末轮认可收益 0%，保留上一版。Inspector 通过直接解码参数将 128 对构造线降至预算内，原生上限 256 对。见[七条调用路径、阶段记录及插件预算](../benchmarks/results/reuse/sdk-intersections-1/README.md)。
 
 [逐件点分类](formo-api.md#点与实体的关系)已接入 Inspector、工作台、CLI 和 MCP，支持内外、带原面来源的边界与无法判定原因。对两个 768 段共享圆柱查询 128 个点，绑定 MCP 最快整次 12.2333 → 2.2636 → 2.2131 毫秒。末轮节省 2.23%，停止本项调优。水平剖切可按需只取数量和量测，结果体 726 字节，完整图 240,725 字节。见[全部 1,458 次样本、内存和变慢项](../benchmarks/results/reuse/sdk-containment-1/README.md)。
 

@@ -24,7 +24,9 @@ The [journal](../rust/formo_core/src/model/journal.rs) retains one record
 per committed revision. The [observer host](../rust/formo_plugin_host/src/observer.rs)
 delivers filtered pages outside that transaction. The desktop coalesces
 wakeups and advances only after successful processing. CLI and MCP consumers
-save their own cursors. A failed delivery leaves the original reply and
+save their own cursors. Native MCP can [subscribe to a revision URI](formo-api.md#mcp-修订通知).
+These hints can coalesce. Only the journal determines which transactions
+are new. A failed delivery leaves the original reply and
 history intact. Resume at the last accepted cursor or take a fresh snapshot
 after a [journal gap](formo-api.md#观察器投递与恢复). Any follow-up edit requires
 a new authorized transaction.
@@ -35,6 +37,9 @@ occurrence. [Plane sections and adjacency](formo-api.md#任意平面剖切与局
 use original edges and loop order. Both return handles for later checks.
 [Point classification](formo-api.md#点与实体的关系) distinguishes solid boundaries,
 interior, exterior and indeterminate cases per occurrence.
+[Pairwise intersections](formo-api.md#原边构造线和面求交) use original edges and
+face loops, including holes. Use both revision and mesh handles when
+referring back to an occurrence.
 The workbench owns screen-space ranking and clipping of pointer
 candidates. A bounding box overlap alone cannot establish a geometric hit.
 

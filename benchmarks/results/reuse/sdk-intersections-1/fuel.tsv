@@ -1,0 +1,17 @@
+plan	case	calibration_ns	trial	valid	fuel	memory	normal
+value	plan.pierce1	2249700	7	9	1069423	1245184	ok
+value	plan.guides1	1898600	5	9	909011	1245184	ok
+value	plan.pierce64	3338600	2	9	9813066	1310720	ok
+value	plan.guides64	3305300	4	9	12305269	1310720	ok
+value	plan.pierce128	4780400	6	9	18663788	1441792	ok
+value	plan.guides128	4566100	3	9	23900070	1441792	plugin_budget
+value	plan.pierce256	6756500	8	9	36390426	1638400	plugin_budget
+value	plan.guides256	6773000	5	9	47075063	1703936	plugin_budget
+raw	plan.pierce1	2206100	3	9	944928	1245184	ok
+raw	plan.guides1	2000000	4	9	818283	1245184	ok
+raw	plan.pierce64	3072500	2	9	7013661	1245184	ok
+raw	plan.guides64	3006000	2	9	9173687	1245184	ok
+raw	plan.pierce128	3809400	7	9	13174251	1245184	ok
+raw	plan.guides128	3874500	7	9	17655331	1245184	ok
+raw	plan.pierce256	5356500	8	9	25498818	1310720	plugin_budget
+raw	plan.guides256	5580600	2	9	34622843	1310720	plugin_budget

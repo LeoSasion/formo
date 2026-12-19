@@ -311,3 +311,40 @@ fn invalid_pair_failure_indices_and_limits_rollback_the_batch() {
         assert_eq!(doc.status().revision, rev);
     }
 }
+
+#[test]
+fn cap_boundary_contacts_on_ring_start_and_block_seams() {
+    let mut doc = Document::default();
+    let created = send(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"cylinder","radius":1000,"height":1000,"as":"c","segments":193},
+            {"op":"read_meshes","targets":[{"ref":"c"}]}
+        ]),
+    );
+    assert!(created.ok);
+    let mesh = serde_json::to_value(&created.results[1]).unwrap();
+    let source = &mesh["definitions"][0];
+    let vertices = source["faces"][0][0].as_array().unwrap();
+    assert_eq!(vertices.len(), 193);
+    let mut probes = Vec::new();
+    for id in vertices {
+        let p = &source["points"][id.as_u64().unwrap() as usize];
+        probes.push(json!([face(0), {"kind":"line","points":[[p[0],p[1],2.],[p[0],p[1],-1.]]}]));
+    }
+    let req = json!({"version":1,"unit":"m","action":"query","steps":[{
+        "op":"intersect_elements","targets":[{"id":mesh["instances"][0]["handle"]["path"][0]}],
+        "pairs":probes
+    }]});
+    let reply = doc.execute_json(Access::READ, &serde_json::to_vec(&req).unwrap());
+    assert!(reply.ok, "{:?}", reply.error);
+    let result = serde_json::to_value(&reply.results[0]).unwrap();
+    for (k, id) in vertices.iter().enumerate() {
+        assert_eq!(
+            result["items"][k]["points"][0],
+            source["points"][id.as_u64().unwrap() as usize],
+            "{k}"
+        );
+    }
+}

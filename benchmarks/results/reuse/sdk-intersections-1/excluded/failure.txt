@@ -1,0 +1,2 @@
+mcp.plugin.guides128
+AssertionError: {'code': 'plugin_budget', 'message': 'The plugin exhausted its execution budget. Reduce the input or use a compact recipe.'}

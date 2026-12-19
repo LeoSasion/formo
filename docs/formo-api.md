@@ -239,6 +239,29 @@ formo mcp --open wall.fm --allow-save --output copy.fm
 - 通过工作台菜单撤销或重做统一建模批次时，文档版本只前进一步，也能从这里收到相应事件。工作台用户可以撤销栈顶的 Agent 批次，其他 Agent 不能越过各自的授权和批次归属。若宿主在提交或历史回放完成前失败，文档、游标和两个历史栈保持原状。事务完成后，观察器的投递失败单独处理。`history` 表示没有可用的栈顶批次，`document` 可表示工作台回放时的文档回调失败。
 - 窗口只保留最近 64 个事务，最多 16,384 条对象及资源引用，超出时整笔淘汰。更换文件、重新打开、游标过期或旧工作台操作跳过统一事件时，返回 `resync_required`，此时重新读当前清单。记录不会写入 FM 文件，不改变撤销栈。一条一条启动 `formo run` 会开启不同会话。
 
+### MCP 修订通知
+
+原生 `formo mcp` 支持 [MCP 资源订阅](https://modelcontextprotocol.io/specification/2025-06-18/server/resources)，可与 `--compact` 或 `--workbench` 并用。初始化声明 `resources.subscribe=true`。通过 `resources/list` 发现唯一的 `formo://model/revision`。读取结果中 `contents[0].text` 是 JSON 文本，只有 `document_id` 和 `revision`。资源订阅不授予保存或写模型的权限。
+
+初始化后可按下列顺序开始订阅及读取。示例每行是一条独立请求。
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"resources/subscribe","params":{"uri":"formo://model/revision"}}
+{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"formo://model/revision"}}
+```
+
+收到的通知只有 URI。订阅生效后，即使客户端没有正在等待的请求，也可能收到这类消息。用 JSON-RPC 的 `id` 区分响应和异步通知。
+
+```json
+{"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"uri":"formo://model/revision"}}
+```
+
+1. 第一次连接先订阅，再以读到的修订为 `base` 取得授权范围的快照。冲突时重读。已有可信游标的客户端在订阅后立即补读一次，覆盖断开期间或建立订阅前的提交。
+2. 用上次处理成功的游标调用 `changes_since` 或 [Model Info](formo-plugin-api.md#只读模型观察器)。持续处理到 `more=false`，空页也要按 `next` 前进。读取期间又收到提示时再检查一次。提示允许合并，不能凭通知次数推进游标。打开会话或授权范围变化、返回 `resync_required` 时重新取得授权快照。
+3. 结束时发送 `resources/unsubscribe`，参数与订阅相同。重复订阅不会叠加读取线程，重复取消也安全。重新初始化会取消旧订阅。无效 URI 和不可用的绑定返回 `-32002`。
+
+[原生实现](../rust/formo_cli/src/session/revision.rs)在独立文档回复发出后检查修订。绑定工作台时，只有显式订阅才启动一个读取线程。当前 MCP 写入产生已提交事件后会唤醒它，外部编辑通过每次空闲 250 毫秒后的 `document_info` 检查发现。唤醒队列只有一个位置，每次读取都复核工作台授权，不保活桌面连接。撤权、文档替换或元数据读取失败（含 2 秒超时）会终止线程，不发送后继文档信息。临时断连后客户端应重新订阅并补读。对长时间静默的连接也应定期核对修订。见[跨进程测试](../tests/test_formo_model_notifications.py)和[实测边界](../benchmarks/results/reuse/sdk-notifications-1/README.md)。
+
 ### 观察器投递与恢复
 
 建模接口和 `formo.inspect.changes` 共用可选的 [EventFilter](../rust/formo_api/src/events.rs)。[公开 Rust 观察器](formo-plugin-api.md#只读模型观察器)复用同一查询。示例从已处理到的修订继续读，最多检查 16 个事务。
@@ -265,7 +288,7 @@ formo mcp --open wall.fm --allow-save --output copy.fm
 
 **游标跟随已检查的范围。** 例如从修订 R0 开始只关注材质，每页检查两笔。R1、R2 只移动对象，R3 修改材质。第一页返回空列表、`next=R2`、`more=true`，第二页才收到 R3。这里用 R0 等代表不透明游标。改变筛选范围或授权时，要为新增范围重新取快照，不能靠旧游标追溯此前略过的对象。
 
-**已接入的生命周期。** 原生桌面按显示版本变化触发后台补读，每个订阅同时只处理一页。收到空页时也按 `next` 前进。版本冲突保留原游标并等待显示新修订。会话变化、切换文档、退出顶层编辑范围、关闭、撤权或卸载时停用原订阅。超出保留范围会停止并报告 `resync_required`。CLI 和 MCP 由调用方保存游标并按需查询。见[回放测试](../tests/test_formo_model_observers.py)。
+**已接入的生命周期。** 原生桌面按显示版本变化触发后台补读，每个订阅同时只处理一页。收到空页时也按 `next` 前进。版本冲突保留原游标并等待显示新修订。会话变化、切换文档、退出顶层编辑范围、关闭、撤权或卸载时停用原订阅。超出保留范围会停止并报告 `resync_required`。CLI 和 MCP 由调用方保存游标并按需查询，原生 MCP 还可[订阅更新提示](#mcp-修订通知)。见[回放测试](../tests/test_formo_model_observers.py)。
 
 原生桌面的[瞬时观察器](formo-plugin-api.md#桌面瞬时观察器)按当前授权接收选择、工具、相机、指针、活动场景和环境。它使用独立的窗格版本与序号，只读当前状态，不向日志写入事件。[文档生命周期](formo-plugin-api.md#桌面文档生命周期)独立授权，绑定结束时不写历史或向旧插件发送下一文档的信息。CLI 与 MCP 继续使用事务游标。
 
