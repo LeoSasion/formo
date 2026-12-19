@@ -9,7 +9,7 @@
 | [桌面瞬时观察器](formo-plugin-api.md#桌面瞬时观察器) | 活动建模窗格的六个主题可独立授权，合并高频更新 | [回放与过期响应](../rust/formo_workbench/src/plugin_views.rs)、[真实 WASM 权限和快照](../rust/formo_plugin_host/tests/views.rs)、[原始数据](../benchmarks/results/reuse/sdk-view-events-1/README.md) | 非活动窗格后台分发 |
 | [桌面文档生命周期](formo-plugin-api.md#桌面文档生命周期) | 顶层绑定开始、切换、替换、关闭和进入子层级可用 | [独立授权及撤销](../rust/formo_plugin_host/tests/lifecycle.rs)、[工作台投递](../rust/formo_workbench/src/plugin_lifecycle.rs)及[计时](../benchmarks/results/reuse/sdk-lifecycle-1/README.md) | 非活动项目后台监听。进程退出前的通知只尽力投递 |
 | 事件与订阅 | 事务过滤、桌面只读订阅、[MCP 修订提示](formo-api.md#mcp-修订通知)和按页查询可用 | [菜单来源、撤销重做、续读与缺口](../tests/test_formo_model_events.py)、[Model Info 回放](../tests/test_formo_model_observers.py)和[取消、撤权、错配及超额拒绝](../rust/formo_plugin_host/tests/observers.rs) | [间接依赖和外部提示](../benchmarks/results/reuse/sdk-dependencies-1/README.md)已验证。继续核对长任务取消与因果去重，后续写入须在独立授权下防止循环 |
-| 空间查询 | 部分可用 | [射线](formo-api.md#用射线拾取面)、[捕捉](formo-api.md#捕捉原始边和顶点)、[多命中与最近面](formo-api.md#多命中射线与最近表面)、[原边剖切与邻接](formo-api.md#任意平面剖切与局部邻接)、[按摆放判定点与实体的关系](formo-api.md#点与实体的关系)、[原边和面求交](formo-api.md#原边构造线和面求交)和净距 | 按[身份与边界](formo-api.md#空间查询的身份与边界)继续验证尺寸锚点和嵌套引用 |
+| 空间查询 | 部分可用 | [射线](formo-api.md#用射线拾取面)、[捕捉](formo-api.md#捕捉原始边和顶点)、[多命中与最近面](formo-api.md#多命中射线与最近表面)、[原边剖切与邻接](formo-api.md#任意平面剖切与局部邻接)、[按摆放判定点与实体的关系](formo-api.md#点与实体的关系)、[原边和面求交](formo-api.md#原边构造线和面求交)和净距 | 按[身份与边界](formo-api.md#空间查询的身份与边界)继续验证嵌套写入和元素属性 |
 | [持续会话](viewport-presentation.md#持续视口会话) | 已交付 Rust 类型和离线宿主逻辑 | [480 个投影标记、1,024 次快速改机位和工作台历史](../benchmarks/results/reuse/sdk-stream-1/README.md)覆盖画质转换、同视图帧序、合并、任务取消、授权与内存限额 | 实际场景依赖解析、任务运行时、传输和合成后置。实机单独测输入与画面延迟、交互流畅度和吞吐 |
 | 原位显示 | 接口可用，离线通过 | [视口图像契约](viewport-presentation.md)和[离线验收记录](../benchmarks/results/reuse/sdk-viewport-1/README.md)覆盖投影、像素、授权和资源释放 | 实际捕获、回看及合成后置。暂不接渲染器与 AI 服务 |
 | 原始几何和拓扑读取 | 可用 | [read_meshes](formo-api.md#读取原始网格) 保留原始环、边序、软边、隐藏边、变换与共享来源。[实例和延迟计划测试](../tests/test_formo_model_topology.py) | 补角点 UV、解析参数、面属性和环级引用 |
@@ -17,7 +17,8 @@
 | 独立算法 | 可用，范围有限 | [检查插件](../rust/plugins/solids/src/lib.rs) 自行统计边的使用和方向，用独立 XY 闭合线框完成成面修复。[跨入口验收](../tests/test_formo_rust_sdk.py) | [相邻面方向修复](formo-plugin-api.md#基于相邻关系的局部修复)已接入。补内面、整体朝向和体积等原有检查范围 |
 | 有状态工具 | 可用，范围有限 | [墙体插件](../rust/plugins/wall_tool/src/lib.rs) 同时提供交互和显式参数调用。[桌面事件与无界面对照](../tests/test_formo_rust_tools.py)、[独立状态、失焦、卸载和撤权](formo-plugin-api.md#桌面插件管理) 和[独立拾取与捕捉](formo-plugin-api.md#独立拾取与捕捉提供器) | 暂停和恢复、重载、后台取消 |
 | 插件协议 | 可用 | [ABI v2](formo-plugin-api.md#协议版本与执行类型) 显式声明类型、两项版本、命令授权和输入输出。校验由原生宿主执行 | [五模块启动、命令发现和结果校验成本](../benchmarks/results/reuse/sdk-protocol-2/README.md)。持续核对离线解析与兼容性 |
-| 局部拓扑引用与变更 | 可用，限支持的顶层叶组 | [拆边、拆合面、移点、翻面](formo-api.md#局部拓扑编辑与引用)、[来源追踪、失效、歧义和双向重开](../tests/test_formo_model_edit_topology.py) | 当前只保存有限变更链。补属性、标注与 BIM 关系 |
+| 局部拓扑引用与变更 | 可用，限支持的顶层叶组 | [拆边、拆合面、移点、翻面](formo-api.md#局部拓扑编辑与引用)、[来源追踪、失效、歧义和双向重开](../tests/test_formo_model_edit_topology.py) | 当前只保存有限变更链。补元素属性、轮廓转换与 BIM 关系 |
+| [顶点尺寸](formo-api.md#保留尺寸端点) | 工作台和绑定入口可用，限可证明的对应关系 | [显式拓扑、同批改高、定义与私有分支、WASM 命令、故障回滚](../tests/test_formo_model_dimension_anchors.py)及[重合件、嵌套路径、损坏引用和文件往返](../tests/test_formo_model_dimension_files.py) | 原生独立文档仍拒绝实际标注。带锚点的线框成面和轮廓拉伸仍拒绝，不能靠坐标替代身份 |
 | 组件写范围 | 可用 | [分离单件、整份定义、撤销重做和重开](../tests/test_formo_model_component_topology.py)、[MCP 插件与直接命令](../benchmarks/results/reuse/sdk-components-1/README.md) | 直接编辑嵌套叶件仍被拒绝。定义重新归属时无法证明来源的旧句柄返回 `stale` |
 | 持久化 | 可用，范围有限 | [版本化数据](formo-api.md#版本化记录与依赖)、[资源及依赖](formo-api.md#插件资源库与资源包) 共用历史。[缺失、重装、受损输入、回滚与中断恢复](../tests/test_formo_record_versions.py) | 扩展到后台任务取消、文件替换中断和更多实际插件 |
 

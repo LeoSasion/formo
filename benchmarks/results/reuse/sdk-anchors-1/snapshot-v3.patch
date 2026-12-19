@@ -1,0 +1,18 @@
+diff --git a/scripts/workbench_model_api.py b/scripts/workbench_model_api.py
+index c68d5476..45c48a04 100644
+--- a/scripts/workbench_model_api.py
++++ b/scripts/workbench_model_api.py
+@@ -575,7 +575,12 @@ class ModelBatch(Command):
+         endpoints = [(dim, which, _endpoint_state(dim, which))
+                      for dim in scene.dimensions for which in ("a", "b")]
+         if self.attribute == "topology":
+-            states = {g: (g.mesh, g.ext) for g in self.before}
++            # Reuse the exact snapshot already owned by this command if
++            # every live reference still agrees with it. A different write
++            # outside this command must also survive a failed replay.
++            states = self.after if history.undo_stack and history.undo_stack[-1] is self else self.before
++            if any(g.mesh is not mesh or g.ext is not ext for g, (mesh, ext) in states.items()):
++                states = {g: (g.mesh, g.ext) for g in self.before}
+         elif self.attribute is None:
+             states = {g: _fields(g) for g in self.before}
+         else:

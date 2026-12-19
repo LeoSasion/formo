@@ -14,6 +14,8 @@
 
 **状态按具体功能记录。** 候选表示尚待核查。已审计表示已追踪源码、许可和失败边界。已实测须能复现本地运行并指出未通过项。已接入须有正式调用入口及对应验收。某项通过不代表整个库可替代 FORMO。
 
+[工作台尺寸端点](formo-api.md#保留尺寸端点)复用内核[拓扑来源](../rust/formo_core/src/model/topology/lineage.rs)、原有棱柱顺序验证、[顶点持有关系](../core/dimension.py)和文档命名空间。文件地址由适配层按现有有向边保存。第三方几何库无法判断两个重合摆放中哪一个持有标注，保留文档自己的身份与历史。未引入新依赖。见[回归与实测](../benchmarks/results/reuse/sdk-anchors-1/README.md)。
+
 [间接依赖](formo-api.md#读取摆放的间接依赖)复用现有的分层路径、定义归属迁移和提交日志。读取时去重依赖键，提交时保留原有变化集，避免另建一套会随重做和分离失效的全局反向索引。工作台通知复用锁定的 ureq 和当前串行回环服务。最多 16 个待唤醒连接，等待期间继续接收建模请求。未增加外部服务或依赖。见[源码、实测和未采用方案](../benchmarks/results/reuse/sdk-dependencies-1/README.md)。
 
 [组件增量事件](formo-api.md#按组件定义追踪变化)复用提交前已核验的写入集、分离前后的归属以及装配规划收集的定义键。全局重扫无法还原上一步的归属，也会重复访问未改动的几何。[批量几何特征](formo-api.md#批量几何特征)复用 [Sculta 提取器](https://github.com/wrong-nebula/sculta/blob/bdf85539a2b458ba50e2acd92ec8a15d3bbc048b/crates/sculta-core/src/features.rs#L1320)和已有摆放投影、方向变换、完整性与来源检查。单件接口仅返回平面数量，不提供区域量测。上游面积阈值和排序会截断结果，拟合区域也没有可直接编辑的原面身份。插件应按需要重新拾取和核验拓扑。已接入公开 Inspector。缓存按朝向保留局部报告，中心与引用按摆放生成，参见[首次查询、重复读取和改高后重读的实测](../benchmarks/results/reuse/sdk-definitions-1/README.md)。

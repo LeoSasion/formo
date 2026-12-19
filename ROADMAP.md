@@ -31,8 +31,9 @@ and one transaction history per session.
    [Point classification](docs/formo-api.md#点与实体的关系) reports the relation to each solid.
    [Pairwise intersections](docs/formo-api.md#原边构造线和面求交) retain point contacts, closed spans
    and coplanar regions with holes. [Feature reports](docs/formo-api.md#批量几何特征)
-   reuse local analysis per verified definition and orientation. Next, verify
-   dimension anchors across staged geometry edits and history replay.
+   reuse local analysis per verified definition and orientation. Workbench
+   [dimension endpoints](docs/formo-api.md#保留尺寸端点) follow supported edits,
+   instance forks, history replay and verified FM snapshots.
 
 ### P0 foundations
 
@@ -40,7 +41,8 @@ and one transaction history per session.
    supports local edits on independent groups, a selected instance or
    [a counted shared definition](examples/model/component-topology.json).
    FM preserves a bounded history of splits, merges and private forks.
-   Extend these paths to attributes and dimension anchors. Preserve
+   Extend these paths to per-element attributes, profile conversions
+   and dimension support in native files. Preserve
    open surfaces, holes, loose edges, non-manifold junctions and shared definitions.
 2. **Custom interactive tools.** Build on the public wall tool. Keep picking,
    inference, numeric input, handles and previews separate from the final
