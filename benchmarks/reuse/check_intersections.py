@@ -9,7 +9,30 @@ CASES = {"pierce1", "pierce128", "chords16", "separate", "cap", "guides128"}
 ROUTES = {"bound.direct", "bound.plugin", "stdio.direct", "mcp.direct", "mcp.plugin",
           "http.direct", "live.direct"}
 PRIMARY = "bound.direct.pierce128"
-SERIES = ("shared",)
+SERIES = ("shared", "parity")
+
+
+def check_fuel(folder):
+    cases = {f"plan.{op}{n}" for n in [1, 64, 128, 256] for op in ("guides", "pierce")}
+    lengths = {}
+    rows = []
+    for stage in ("value", "raw"):
+        records = read(folder / f"{stage}-fuel.jsonl")
+        assert records.keys() == cases
+        for name, row in records.items():
+            values = row["values"]
+            assert lengths.setdefault(name, (values["input_bytes"], values["reply_bytes"])) == (
+                values["input_bytes"], values["reply_bytes"])
+            assert values["normal_limit"] == 20_000_000 and values["test_limit"] == 80_000_000
+            over = values["fuel"] > values["normal_limit"]
+            assert over == (name.endswith("256") or (stage == "value" and name == "plan.guides128"))
+            assert values["normal_error"] == ("plugin_budget" if over else None)
+            assert all(s["fuel"] == values["fuel"] for s in row["samples"])
+            ns, trial, valid = fastest(row)
+            assert valid == 9 and ns > 0
+            rows.append([stage, name, ns, trial, valid, values["fuel"], values["linear_memory"],
+                         values["normal_error"] or "ok"])
+    return rows
 
 
 def check(folder):
@@ -55,6 +78,8 @@ if __name__ == "__main__":
     parser.add_argument("--write", action="store_true")
     args = parser.parse_args()
     series = check(args.folder)
+    fuel = check_fuel(args.folder)
     if args.write:
+        tsv(args.folder / "fuel.tsv", "plan case calibration_ns trial valid fuel memory normal", fuel)
         tsv(args.folder / "series.tsv", "series case fastest_ns trial valid scope", series)
     print(len(series), "series,", sum(row[4] for row in series), "valid trials")

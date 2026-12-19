@@ -96,25 +96,40 @@ impl Face {
     /// half-open parity test on the original edge endpoints, never the
     /// rounded coordinates of an interpolated hit.
     fn pierced(&self, line: Line, along: usize) -> bool {
+        let [p, q] = line.p;
+        let k = (along + 2) % 3;
+        // For a guide parallel to a projected axis the determinant has
+        // only one term. Only its sign is used, so compare coordinates.
+        if p[k] == q[k] {
+            let sign = (q[along] - p[along]).signum();
+            self.parity(line, k, |a| (p[k] - a[k]) * sign)
+        } else {
+            self.parity(line, k, |a| side(line.p, a, (along + 1) % 3))
+        }
+    }
+
+    fn parity(&self, line: Line, other_axis: usize, height: impl Fn(Point) -> f64) -> bool {
         let straddles = |a: f64, b: f64| a == 0. || b == 0. || (a > 0.) != (b > 0.);
         let [p, q] = line.p;
         let mut inside = false;
-        for [a, b] in self.edges() {
-            let x = side(line.p, a, (along + 1) % 3);
-            let y = side(line.p, b, (along + 1) % 3);
-            if !straddles(x, y) {
-                continue;
-            }
-            let det = orient(p, q, a, b);
-            if det == 0. {
-                if straddles(
-                    side(line.p, a, (along + 2) % 3),
-                    side(line.p, b, (along + 2) % 3),
-                ) {
-                    return true;
+        for ring in &self.rings {
+            let mut a = self.points[*ring.last().unwrap()];
+            let mut x = height(a);
+            for &i in ring {
+                let b = self.points[i];
+                let y = height(b);
+                if straddles(x, y) {
+                    let det = orient(p, q, a, b);
+                    if det == 0. {
+                        if straddles(side(line.p, a, other_axis), side(line.p, b, other_axis)) {
+                            return true;
+                        }
+                    } else if (x > 0.) != (y > 0.) && (det > 0.) == (y > 0.) {
+                        inside = !inside;
+                    }
                 }
-            } else if (x > 0.) != (y > 0.) && (det > 0.) == (y > 0.) {
-                inside = !inside;
+                a = b;
+                x = y;
             }
         }
         inside
