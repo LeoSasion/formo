@@ -263,6 +263,8 @@ formo mcp --open wall.fm --allow-save --output copy.fm
 
 ### 读取摆放的间接依赖
 
+组已明确分层时，未单独标层的边或面仍依赖 `Layer 0`。只有所有相关摆放及边面都已显式分层，依赖结果才可省略默认层。拓扑编辑同时检查原层与目标层，清空标记也要通过默认层的可见和未锁定检查。仅调整边面用料或层标记的提交、撤销和重做也会发布 `materials` 或 `layers` 主题。主题表示有关联的修改，资源表是否变化仍以事件中的具体键为准。
+
 `read_dependencies` 从本步看到的对象状态生成一组可直接传给 `changes_since.filter.affected` 的键。工作台、命令行、MCP 和 [Inspector](formo-plugin-api.md) 使用同一个内核。以下请求中的 ID 需要替换为当前文档的实际 ID。
 
 ```json
@@ -297,6 +299,8 @@ formo mcp --open wall.fm --allow-save --output copy.fm
 ### MCP 修订通知
 
 原生 `formo mcp` 支持 [MCP 资源订阅](https://modelcontextprotocol.io/specification/2025-06-18/server/resources)，可与 `--compact` 或 `--workbench` 并用。初始化声明 `resources.subscribe=true`。通过 `resources/list` 发现唯一的 `formo://model/revision`。读取结果中 `contents[0].text` 是 JSON 文本，只有 `document_id` 和 `revision`。资源订阅不授予保存或写模型的权限。
+
+进入组编辑会结束原顶层文档订阅，即使在两次等待之间立即退出也要重新订阅。工作台用私有作用域代次核验，公开资源仍只返回文档标识和修订。恢复时从上次已处理的修订续读，遇到缺口则刷新授权范围。
 
 初始化后可按下列顺序开始订阅及读取。示例每行是一条独立请求。
 

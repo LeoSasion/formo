@@ -24,6 +24,12 @@
 - Tie active tools and background work to the plugin, document, session, revision and current grants. Keep transient state separate from history. Release it on cancellation, invalidation or failure. Check the binding again before publishing changes.
 - Version plugin data by namespace and schema. Preserve unknown records, resources and usable geometry when plugins are missing, disabled or incompatible. Apply migrations and dependent edits in one validated, undoable transaction. Keep the original data on failure.
 
+## Stage reviews
+
+- After each major milestone, review the changes since the last verified baseline and trace affected production callers across the kernel, SDK and hosts. Before retiring the Python runtime, audit the integrated application, including real runtime dependencies, file recovery, entry permissions and history.
+- Rank findings by impact and evidence. Record the affected path, trigger, reproduction or remaining uncertainty and a regression check. Resolve confirmed risks to model data, reference identity, authorization, rollback and architecture before expanding the affected feature. Keep ordinary tuning and unverified concerns in the migration plan.
+- Verify that each operation still uses one authoritative document, transaction and history through the shared Rust kernel. Check for duplicated calculations, avoidable full-model transfers, unnecessary copies and unbounded work. Verify behavior across affected entry points before claiming performance gains.
+
 ## Open-source reuse for Rust
 
 - Before adding or migrating a calculation, check `formo_core` and the [Rust 开源技术复用目录](docs/rust-open-source-reuse.md). Prefer existing code that passes correctness, performance, maintainability and license review. Record any gaps and trade-offs before implementing a specialized algorithm. Update the catalog when adopting or retiring a dependency.

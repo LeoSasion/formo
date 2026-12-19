@@ -6,6 +6,8 @@
 
 ## 统一接口和复用审计
 
+[阶段审查与合并验收](rust-stage-review.md)覆盖 `061d909f` 后的资源依赖、外部修订提示、尺寸持久化和边面属性。重点回归共享组件的尺寸引用、独立背面材质、默认层保护、订阅失效和批量属性预算。Python 退出前仍需做完整集成审计。
+
 [已提交事件](formo-api.md#观察器投递与恢复)已接入主题、操作、来源和对象过滤。[公开观察器](formo-plugin-api.md#只读模型观察器)可在桌面按需订阅，CLI 和 MCP 按页读取。绑定工作台统计 5,001 个摆放的 20 笔事件，最快整次从 9.2447 降到 8.5185 ms，节省 7.86%，该项停止调优。其他样本有变慢，见[原始记录及差异](../benchmarks/results/reuse/sdk-events-1/README.md)。[桌面瞬时观察器](formo-plugin-api.md#桌面瞬时观察器)已完成六主题授权、合并、过期响应丢弃及[工作台历史隔离验证](../benchmarks/results/reuse/sdk-view-events-1/README.md)。[桌面文档生命周期](formo-plugin-api.md#桌面文档生命周期)已按活动绑定区分切换、替换、关闭和进入子层级，真实 WASM 单次订阅含两次通知的最快整次为 0.5027 至 1.0139 毫秒。[原始数据](../benchmarks/results/reuse/sdk-lifecycle-1/README.md)未包含窗口调度。[MCP 修订提示](formo-api.md#mcp-修订通知)已接通。绑定工作台的同一 MCP 写入两件至 Model Info 读完变更，最快整次 205.5296 → 2.5641 → 2.4639 毫秒。末轮节省 3.91%，停止调优。当时从另一入口提交仍需等待下一次检查，实测最快 204.5823 毫秒。见[旧版 81 个样本](../benchmarks/results/reuse/sdk-notifications-1/README.md)。
 
 [组件定义事件](formo-api.md#按组件定义追踪变化)已覆盖几何、成员和摆放属性，单次更新 5,001 件同源组件只发一份定义提示。组件键独立限额，放置 8,192 件再撤销仍可回放两笔。[Inspector 批量特征](formo-api.md#批量几何特征)复用 Sculta 和已有的投影缓存。独立 MCP 通过插件读取 8 个共享圆柱，重复查询的最快整次为 71.6743 → 1.0942 → 0.9871 毫秒，末轮节省 9.79%，停止调优。新建后首次读为 75.2682 → 11.4409 毫秒。详见[原始测量、回归及限制](../benchmarks/results/reuse/sdk-definitions-1/README.md)。
