@@ -659,6 +659,9 @@ impl<'a, H: Host> Batch<'a, H> {
             if let Some(current) = self.patch.definitions.get(owner).cloned() {
                 self.patch.definitions.insert(root.clone(), current);
             }
+            if let Some(map) = self.patch.vertex_maps.get(owner).cloned() {
+                self.patch.vertex_maps.insert(root.clone(), map);
+            }
             self.patch.forks.sources.insert(root.clone(), source);
             let members: std::collections::HashSet<_> = peers.iter().map(String::as_str).collect();
             for c in &mut self.patch.created {
@@ -1249,6 +1252,20 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     pub fn step(&mut self, step: Step, next: Option<&Step>) -> Result<Outcome> {
+        let result = self.execute_step(step, next)?;
+        if self.host.context().has_dimensions {
+            if let Outcome::TopologyChanged { object, change, .. } = &result {
+                let owner = object.prototype_id.as_ref().unwrap_or(&object.id);
+                if self.creation(owner).is_none() {
+                    let map = self.patch.vertex_maps.entry(owner.clone()).or_default();
+                    super::topology::transfer_vertices(map, change)?;
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    fn execute_step(&mut self, step: Step, next: Option<&Step>) -> Result<Outcome> {
         let scale = self.scale;
         match step {
             Step::Rectangle {

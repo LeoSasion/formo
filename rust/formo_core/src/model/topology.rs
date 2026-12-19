@@ -11,7 +11,9 @@ mod edit;
 mod lineage;
 use super::{fail, geometry::Mesh, Result};
 use formo_api::{Failure, MeshTopology};
-pub(super) use lineage::{apply, handle, resolve, restore, surface_target, Snapshot};
+pub(super) use lineage::{
+    apply, handle, resolve, restore, surface_target, transfer_vertices, Snapshot,
+};
 
 fn invalid() -> Failure {
     Failure::new("geometry", "Cannot read a consistent indexed mesh.")

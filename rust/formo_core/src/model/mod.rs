@@ -120,6 +120,8 @@ struct Context {
     /// Names only. Never copy or invalidate every object on a layer toggle.
     pub blocked_layers: std::collections::HashSet<String>,
     pub editing_group: bool,
+    /// The live document holds vertex references outside the recipe.
+    pub has_dimensions: bool,
 }
 
 impl Context {
@@ -195,6 +197,10 @@ struct LayerChange {
 
 #[derive(Clone, Debug, Default, Serialize)]
 struct Patch {
+    /// Source ordinal to current ordinal per final owner, transaction-local.
+    /// Independent of the bounded history persisted with an explicit graph.
+    #[serde(skip)]
+    vertex_maps: std::collections::BTreeMap<String, Arc<Vec<u16>>>,
     #[serde(skip)]
     geometry: std::collections::BTreeMap<String, GeometryChange>,
     // Final shared definitions, including forks created after a resize.

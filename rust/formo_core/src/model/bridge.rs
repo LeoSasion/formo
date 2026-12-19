@@ -585,6 +585,13 @@ fn live_patch<'py>(
         }
         data.set_item("definitions", definitions)?;
     }
+    if !patch.vertex_maps.is_empty() {
+        let maps = PyDict::new(py);
+        for (owner, indices) in &patch.vertex_maps {
+            maps.set_item(owner, numpy::PyArray1::from_slice(py, indices.as_slice()))?;
+        }
+        data.set_item("vertex_maps", maps)?;
+    }
     if !patch.forks.is_empty() {
         data.set_item("forks", pythonize(py, &patch.forks)?)?;
     }
@@ -1134,7 +1141,14 @@ impl<'py> Host for Live<'py> {
 
     fn profile(&self, id: &str, want_wire: bool) -> Result<Option<super::Mesh>> {
         type Profile = (Vec<[f64; 3]>, Vec<[usize; 2]>, Vec<Vec<usize>>);
-        let record: Option<Profile> = read(self.scene.call_method1("profile", (id, want_wire)))?;
+        let source = self
+            .scene
+            .call_method1("profile", (id, want_wire))
+            .map_err(|_| invalid_scene())?;
+        if source.is_instance_of::<pyo3::types::PyString>() {
+            return super::fail("protected_mesh", "Cannot remap anchored profile vertices.");
+        }
+        let record: Option<Profile> = depythonize(&source).map_err(|_| invalid_scene())?;
         let Some((points, edges, rings)) = record else {
             return Ok(None);
         };

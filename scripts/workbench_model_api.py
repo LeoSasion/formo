@@ -242,6 +242,49 @@ def _restore(group, state):
      group.ext, group.hidden, group.locked) = state
 
 
+def _dimension_transfers(view, patch, private, replacements, after, attribute):
+    """Prepare both sides of each affected hold before publishing a mesh."""
+    from core.dimension import VertexAnchor
+
+    maps = patch.get("vertex_maps", {})
+    by_mesh = {mesh: maps.get(uid) for uid, mesh in private.items()}
+    by_mesh.update((mesh, maps.get(owner)) for owner, (mesh, _) in replacements.items())
+    indices = {}
+    for group, endpoints in view.bound_endpoints().items():
+        if group not in after:
+            continue
+        mesh = after[group][0 if attribute == "topology" else 4]
+        if mesh is group.mesh:
+            continue
+        # Copies preserve vertex order. Ordered prism validation proves the
+        # same first-use order on a height change. Explicit edits use the
+        # kernel's composition of every permutation in this transaction.
+        transfer = by_mesh[mesh]
+        source = group.mesh
+        if source not in indices:
+            indices[source] = {v: i for i, v in enumerate(source.vertices)}
+        if len(indices[source]) != (len(mesh.vertices) if transfer is None else len(transfer)):
+            raise ValueError("Incomplete dimension vertex correspondence.")
+        for dim, which, anchor in endpoints:
+            i = indices[source][anchor.vertex]
+            v = mesh.vertices[i if transfer is None else int(transfer[i])]
+            new = VertexAnchor(v, mesh, anchor.chain)
+            if not new.alive():
+                raise ValueError("The replacement vertex cannot hold a dimension.")
+            yield dim, which, _endpoint_state(dim, which), new
+
+
+def _endpoint_state(dim, which):
+    return getattr(dim, "anchor_" + which), dim._holds[which][:], getattr(dim, "_" + which)
+
+
+def _restore_endpoint(dim, which, state):
+    anchor, holds, point = state
+    setattr(dim, "anchor_" + which, anchor)
+    dim._holds[which][:] = holds
+    setattr(dim, "_" + which, point)
+
+
 class ModelBatch(Command):
     """Keep real object references on the workbench's one existing history stack."""
 
@@ -419,6 +462,10 @@ class ModelBatch(Command):
                 ext = _copy_source(ext)
             self.after[group] = (name, pose, paint(material) if repaint else group.material,
                                  layer, mesh, owner is not None or group.component, ext, hidden, locked)
+        self.endpoints = ()
+        if view.scene.dimensions and (private or replacements):
+            self.endpoints = tuple(_dimension_transfers(view, patch, private, replacements,
+                                                        self.after, self.attribute))
         # Only pure placement commands can use the menu's partial mesh reply.
         # A general recipe can move existing groups and create others together.
         self.moved = self.after.keys() if view.menu and self.attribute == "xform" else ()
@@ -462,6 +509,12 @@ class ModelBatch(Command):
             if self.attribute in ("hidden", "layer") and not rollback:
                 from core.history import _dirty_group_chunks
                 _dirty_group_chunks(scene)
+
+        if not rollback:
+            for dim, which, before, target in self.endpoints:
+                # Evaluate the final pose only after all transforms have been installed.
+                state = before if rows is self.before else (target, [target], target.position())
+                _restore_endpoint(dim, which, state)
 
     def do(self, scene):
         if self.added.keys() & scene.materials.keys():
@@ -517,6 +570,10 @@ class ModelBatch(Command):
         active = scene.active_layer
         version = scene.version
         selection = scene.selection.copy()
+        # History refresh also touches formerly dead holds on other dimensions.
+        # This temporary snapshot lives only until publication finishes.
+        endpoints = [(dim, which, _endpoint_state(dim, which))
+                     for dim in scene.dimensions for which in ("a", "b")]
         if self.attribute == "topology":
             states = {g: (g.mesh, g.ext) for g in self.before}
         elif self.attribute is None:
@@ -544,6 +601,8 @@ class ModelBatch(Command):
             if registry is not None:
                 registry.restore(scene)
             self._publish(scene, states, rollback=True)
+            for dim, which, state in endpoints:
+                _restore_endpoint(dim, which, state)
             for key in self.added:
                 scene.materials.pop(key, None)
             scene.materials.update(old)
@@ -592,6 +651,7 @@ class _LiveScene:
         self._edge_indices = {}
         self.rims = {}
         self.prism_plans = {}
+        self._endpoints = None
         self._unseen = None
         self._shared = None
 
@@ -610,7 +670,29 @@ class _LiveScene:
                 "namespace": self.scene.ifc_namespace,
                 "active_layer": self.active,
                 "blocked_layers": [item.name for item in self.scene.layers if not item.visible or item.locked],
-                "editing_group": self.scene.edit_group is not None}
+                "editing_group": self.scene.edit_group is not None,
+                "has_dimensions": bool(self.scene.dimensions)}
+
+    def bound_endpoints(self):
+        """Index current holds once for this request, without resolving by coordinates."""
+        if self._endpoints is None:
+            self._endpoints = {}
+            for dim in self.scene.dimensions:
+                for which in ("a", "b"):
+                    current = getattr(dim, "anchor_" + which)
+                    for hold in (*dim._holds[which], current):
+                        if hold is None or not hold.alive():
+                            continue
+                        if not hold.chain:
+                            if hold.mesh is self.scene.loose_mesh:
+                                break
+                            continue
+                        root = hold.chain[0]
+                        if hold.mesh is hold.chain[-1].mesh and self.index.get(root.uid) is root:
+                            if len(hold.chain) == 1:
+                                self._endpoints.setdefault(hold.chain[0], []).append((dim, which, hold))
+                            break
+        return self._endpoints
 
     @staticmethod
     def _plain(group):
@@ -780,6 +862,8 @@ class _LiveScene:
         group = self.index[uid]
         if group.ext or _placement(group) is None or not self._independent(group):
             return None
+        if self.scene.dimensions and group in self.bound_endpoints():
+            return "anchored_profile"
         mesh = group.mesh
         expected = 0 if want_wire else 1
         if type(mesh) is DeferredMesh:
@@ -1029,10 +1113,6 @@ class _LiveScene:
         elif not self._independent(group):
             return False
         mesh = group.mesh
-        for d in self.scene.dimensions:
-            if any(anchor is not None and anchor.mesh is mesh
-                   for anchor in (getattr(d, "anchor_a", None), getattr(d, "anchor_b", None))):
-                return False
         if type(mesh) is DeferredMesh:
             src = mesh.__dict__["_deferred_source"]
             if (src["meta"].get("edge_materials") or any(i >= 0 for i in src["face_attr"])

@@ -47,6 +47,7 @@ impl Default for Document {
                 active_layer: None,
                 blocked_layers: Default::default(),
                 editing_group: false,
+                has_dimensions: false,
             },
             objects: Vec::new(),
             shared: Default::default(),

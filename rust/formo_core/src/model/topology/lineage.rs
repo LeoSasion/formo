@@ -324,6 +324,46 @@ pub(in crate::model) fn apply(
     Ok((current, change))
 }
 
+/// Compose only changes produced in this batch. File history may already
+/// contain older permutations and may truncate before the recipe ends.
+pub(in crate::model) fn transfer_vertices(
+    map: &mut Arc<Vec<u16>>,
+    change: &TopologyChange,
+) -> Result<()> {
+    let n = change.input[0];
+    let invalid = || {
+        Failure::new(
+            "protected_mesh",
+            "Cannot transfer dimension vertices uniquely.",
+        )
+    };
+    let mut step: Vec<_> = (0..n).map(|i| i as u16).collect();
+    for link in &change.relations {
+        if link.source.kind == ElementKind::Vertex {
+            let [v] = link.targets.as_slice() else {
+                return Err(invalid());
+            };
+            *step.get_mut(link.source.index).ok_or_else(invalid)? =
+                u16::try_from(*v).map_err(|_| invalid())?;
+        }
+    }
+    let mut seen = vec![false; change.output[0]];
+    for &v in &step {
+        let used = seen.get_mut(usize::from(v)).ok_or_else(invalid)?;
+        if std::mem::replace(used, true) {
+            return Err(invalid());
+        }
+    }
+    if map.is_empty() {
+        *map = Arc::new(step);
+    } else {
+        for v in Arc::make_mut(map) {
+            *v = *step.get(usize::from(*v)).ok_or_else(invalid)?;
+        }
+    }
+    Ok(())
+}
+
 pub(in crate::model) fn resolve(
     current: &MeshHandle,
     snapshot: &Snapshot,
@@ -422,4 +462,72 @@ pub(in crate::model) fn resolve(
         }
     }
     Ok(rows)
+}
+
+#[cfg(test)]
+mod vertex_transfer_tests {
+    use super::*;
+
+    fn split() -> TopologyChange {
+        TopologyChange {
+            input: [3, 2, 0],
+            output: [4, 3, 0],
+            relations: vec![
+                Relation {
+                    source: Element {
+                        kind: ElementKind::Edge,
+                        index: 0,
+                    },
+                    targets: vec![0, 2],
+                },
+                Relation {
+                    source: Element {
+                        kind: ElementKind::Vertex,
+                        index: 1,
+                    },
+                    targets: vec![2],
+                },
+                Relation {
+                    source: Element {
+                        kind: ElementKind::Vertex,
+                        index: 2,
+                    },
+                    targets: vec![3],
+                },
+            ],
+            before: String::new(),
+            after: String::new(),
+            graph: String::new(),
+            fork: None,
+        }
+    }
+
+    #[test]
+    fn compose_uses_the_last_ordinal_and_keeps_the_sibling_map() {
+        let mut a = Arc::default();
+        transfer_vertices(&mut a, &split()).unwrap();
+        let b = a.clone();
+        let mut next = split();
+        next.input = next.output;
+        next.output[0] += 1;
+        next.relations[1].source.index = 3;
+        next.relations[1].targets = vec![4];
+        transfer_vertices(&mut a, &next).unwrap();
+        assert_eq!(&*a, &[0, 3, 4]);
+        assert_eq!(&*b, &[0, 2, 3]);
+    }
+
+    #[test]
+    fn reject_removed_ambiguous_merged_and_unknown_destinations() {
+        for targets in [vec![], vec![1, 2], vec![0], vec![4]] {
+            let mut change = split();
+            change.relations[1].targets = targets;
+            let mut map = Arc::default();
+            assert_eq!(
+                transfer_vertices(&mut map, &change).unwrap_err().code,
+                "protected_mesh"
+            );
+            assert!(map.is_empty());
+        }
+    }
 }
