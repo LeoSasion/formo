@@ -137,10 +137,12 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/inspect-topology.json --open examples/model/assembly.fm --plugin rust/target/wasm32-unknown-unknown/release/formo_solids.wasm --command formo.solid.inspect
 ```
 
-* 通过 `export_plugin!("formo.solid", recipes = [], extensions = [Inspect, Fill, Align]);` 注册。每个 [Extension](../rust/formo_plugin_api/src/extension.rs) 声明入口、权限、输入、临时状态与输出类型。宿主发布输入模式，完整发现还会发布 `outputSchema` 和 `_meta["formo/execution"] = "extension"`。
+* 通过 `export_plugin!("formo.solid", recipes = [], extensions = [Inspect, Fill, Align, Attributes]);` 注册。每个 [Extension](../rust/formo_plugin_api/src/extension.rs) 声明入口、权限、输入、临时状态与输出类型。宿主发布输入模式，完整发现还会发布 `outputSchema` 和 `_meta["formo/execution"] = "extension"`。
 * `start` 接收实际入口、动作和参数，返回 `Next::read(steps, state)`。宿主执行只读步骤。第一次查询确定文档和版本，后续读取与最终提交均绑定同一版本。传空步骤可只取版本。持续会话的提交需由调用者传 `base`，本机一次性文件命令可使用刚打开的版本。
 * `resume` 收到状态及本次 `Snapshot`，可继续读取或通过 `Next::report`、`Next::finish` 结束。最多四次批读，含最终提交总计不超过 256 步。读取和写入逐步校验权限。失败回执不含插件数据或暂存结果。成功时 `plugin.command` 标识来源，`plugin.source_revision` 标识诊断所见版本，`plugin.data` 为插件定义的对象。验证模式省略数据。
 * `formo.solid.inspect` 用[原始环及边](formo-api.md#读取原始网格)在插件内统计孤边、单侧边、非流形边和方向冲突。每个来源计算一次。该报告不证明有体积、所有法线朝外或不存在内部面。它只覆盖旧检查器的一部分功能。
+* `formo.solid.attributes` 仅需 `model_read`。按 `targets` 读取[原始属性](formo-api.md#原始边和面属性)，在 [Rust 插件内](../rust/plugins/solids/src/attributes.rs)按定义、图层和三种材质位置分组。每份结果列出原始下标、隐藏边面、双面和受保护项。按 `source_revision` 与实例句柄复核。可见的空白行不代表继承后没有材质。工作台、CLI 和两种 MCP 共用该命令，见[验收](../tests/test_formo_model_attribute_plugin.py)。
+* `Step::ReadMeshes` 显式选用 `with_attributes` 后，FMG1 的 JSON 头部按定义携带稀疏表，原始几何仍使用二进制区。可通过 `MeshAttributes`、`EdgeAttributes`、`FaceAttributes` 构建，或用 `TopologyEdit::SetAttributes` 替换整行。宿主和插件需使用同一版 SDK 编译。插件最多汇总 1,024 行，实际还受 1 MiB、内存及燃料约束。宿主按每条实际返回的属性行计 8 个工作量单位，和几何一起在四次恢复调用间分配。每次最多 6,000 万、合计最多 8,000 万燃料。共享摆放不重复分配。见[有界读取实测](../benchmarks/results/reuse/sdk-attributes-1/README.md)。
 * `formo.solid.fill` 处理已有独立 XY 线框。先检查局部平面和顶点度数，再由 `formo_core` 做精确成面校验。在桌面配方窗口可输入 `{"plugin":"formo.solid.fill","action":"preview","arguments":{"ids":["替换为线框组ID"]}}`。只读授权可预览，提交需要建模授权。多线框中有一条自交时，整个事务失败。成功时一次撤销全部修复。
 * [实测](../benchmarks/results/reuse/sdk-transfer-3/README.md)与[跨入口回归](../tests/test_formo_rust_sdk.py)覆盖桌面会话、CLI、独立及绑定 MCP、文件重开和高分段曲面。未加载插件时仍可用常规命令读取原有形体。
 

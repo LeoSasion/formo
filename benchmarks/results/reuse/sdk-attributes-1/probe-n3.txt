@@ -1,0 +1,7 @@
+{"case":"bound.geometry","calls":1,"values":{"placements":64,"definitions":1,"edges":97,"faces":32},"samples":[{"ns":2196800,"stable":true}],"before":{"peak_rss":27537408,"rss":27533312},"after":{"peak_rss":27836416,"rss":27832320}}
+{"case":"bound.attributes","calls":1,"values":{"placements":64,"definitions":1,"edges":97,"faces":32},"samples":[{"ns":3395800,"stable":true}],"before":{"peak_rss":27836416,"rss":27832320},"after":{"peak_rss":27901952,"rss":27897856}}
+{"case":"bound.dependencies","calls":1,"values":{"placements":64,"definitions":1,"edges":97,"faces":32},"samples":[{"ns":1287500,"stable":true}],"before":{"peak_rss":27901952,"rss":27897856},"after":{"peak_rss":27901952,"rss":27897856}}
+{"case":"bound.plugin","calls":1,"values":{"placements":64,"definitions":1,"edges":97,"faces":32},"samples":[{"ns":6647000,"stable":true}],"before":{"peak_rss":27901952,"rss":27897856},"after":{"peak_rss":27901952,"rss":27897856}}
+{"case":"bound.edit_check_undo_check","calls":1,"values":{"placements":64,"edits":1,"reads":2,"undo":1},"samples":[{"ns":8260200,"stable":true}],"before":{"peak_rss":27906048,"rss":27901952},"after":{"peak_rss":28397568,"rss":28393472}}
+{"process": "native", "series": "bound", "after": {"peak_rss": 20512768, "rss": 17674240}}
+{"process": "server", "series": "bound", "after": {"peak_rss": 104009728, "rss": 103845888}}

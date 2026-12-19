@@ -14,6 +14,8 @@
 
 **状态按具体功能记录。** 候选表示尚待核查。已审计表示已追踪源码、许可和失败边界。已实测须能复现本地运行并指出未通过项。已接入须有正式调用入口及对应验收。某项通过不代表整个库可替代 FORMO。
 
+[边面属性](formo-api.md#原始边和面属性)复用 `formo_core` 的[有序拓扑与来源链](../rust/formo_core/src/model/topology/lineage.rs)、[原生 FM 解析](../rust/formo_core/src/model/fm_input/attributes.rs)、工作台延迟网格和原有材质事务。复用 [FMG1](../rust/formo_plugin_api/src/mesh_packet.rs) 的几何传输，稀疏属性进入消息头。通用网格库没有本项目的双面材质引用、图层权限和实例编辑范围，保留这些校验在内核中。未增加第三方依赖。测量覆盖 64 个摆放共享 513 条属性，暂不另设属性二进制格式。见[原始记录](../benchmarks/results/reuse/sdk-attributes-1/README.md)。
+
 [工作台尺寸端点](formo-api.md#保留尺寸端点)复用内核[拓扑来源](../rust/formo_core/src/model/topology/lineage.rs)、原有棱柱顺序验证、[顶点持有关系](../core/dimension.py)和文档命名空间。文件地址由适配层按现有有向边保存。第三方几何库无法判断两个重合摆放中哪一个持有标注，保留文档自己的身份与历史。未引入新依赖。见[回归与实测](../benchmarks/results/reuse/sdk-anchors-1/README.md)。
 
 [间接依赖](formo-api.md#读取摆放的间接依赖)复用现有的分层路径、定义归属迁移和提交日志。读取时去重依赖键，提交时保留原有变化集，避免另建一套会随重做和分离失效的全局反向索引。工作台通知复用锁定的 ureq 和当前串行回环服务。最多 16 个待唤醒连接，等待期间继续接收建模请求。未增加外部服务或依赖。见[源码、实测和未采用方案](../benchmarks/results/reuse/sdk-dependencies-1/README.md)。

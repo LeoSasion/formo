@@ -77,6 +77,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 * 先保留指定边，再按面、环、角点次序补上缺少的边。复用跨面的共同边，允许无邻面、开放边或三面及以上共边。不会自动求交、拆分、合面或从线框生成面。程序化轮廓仍用 `polygon`，纯线框成面走 `fill_profile`。显式网格不接受专用于棱柱或轮廓的调高和拉伸。
 * `soft` 与 `hidden` 是补边完成后的边下标。曲线分组缺少解析来源时不能靠 `curved` 还原，当前拒绝非空列表。按边首次使用顺序重新编号顶点。以同批 [read_meshes](#读取原始网格) 返回的图为准。
 * 使用模型存储精度和既有焊接容差。所有环与外环平面的偏差须在 0.1 mm 以内。每面总共至多 512 个角点和 32 个孔。每份网格最多 8,192 个点、边、面和等价三角形，另受整批额度限制。
+* 可选的 [attributes](#原始边和面属性) 指定边和面的图层、正背面及边材质、隐藏面和双面显示。
 * 文件使用现有点、边和面环，在组的扩展字典保留 `formo.mesh.v1` 标记。缺失创建插件也可读取图形。原生读回核对边、面、属性和完整文档，不把损坏的旧棱柱降级为网格。参见[双向重开与历史回归](../tests/test_formo_model_build_mesh.py)。
 
 ## 线框成面
@@ -524,9 +525,30 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 * `instances` 按选择顺序返回 `object`、`axes` 与指向 `definitions` 的下标 `definition`。局部顶点经矩阵左乘后加 `object.translation` 得世界坐标，缺省平移为零，长度为米。Rust 可调用 `MeshInstance::world_point`。
 * 每份定义的 `points` 是原始局部点，`edges` 是按建模顺序排列的两个端点下标，`faces` 每面首环为外轮廓，随后为各孔洞。相邻点和首尾点构成有向边。可按无向边汇总邻接面，允许没有邻面、一面或多于两面。可选的 `soft`、`hidden`、`curved` 均为边下标列表。
 * 下标从零开始，仅在当前版本和结果范围内有效。定义上限为 8,192 点、32,768 边、8,192 面及 32,768 个面环顶点。每批按点数加两倍边数再加面环顶点数累计，最多 131,072。超过额度返回 `limit`，不会截断或提交前面的步骤。
-* 这里没有三角化或强制补面。返回对象级图层和材质引用，`handle` 可用于[编辑与追踪局部引用](#局部拓扑编辑与引用)。面级 UV 和解析参数尚待补全。参见[回归](../tests/test_formo_model_topology.py)和[插件内自主诊断](formo-plugin-api.md#让插件读取拓扑并返回诊断)。
+* 这里没有三角化或强制补面。返回对象级图层和材质引用，`handle` 可用于[编辑与追踪局部引用](#局部拓扑编辑与引用)。按需读取[原始边和面属性](#原始边和面属性)。逐角点 UV 和解析参数尚待补全。参见[回归](../tests/test_formo_model_topology.py)和[插件内自主诊断](formo-plugin-api.md#让插件读取拓扑并返回诊断)。
 
 [事件游标](#按版本读取已提交的变更)与几何查询共用当前文档修订。[视口原位图像契约](viewport-presentation.md)另设视图版本，模型请求不能取得捕获、展示或联网授权。
+
+### 原始边和面属性
+
+[可运行配方](../examples/model/mesh-attributes.json)构建一块 1.2 × 2.4 米的板，在底边指定封边层和陶土材质，正反面分别用陶土与灰泥。沿对角线拆开后，只把第二个面的两侧改成灰泥。整批成功一次撤销。
+
+```sh
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/mesh-attributes.json
+```
+
+在 `read_meshes` 显式指定 `with_attributes: true`。回复中 `attributes` 与 `definitions` 一一对应。没有属性的定义对应 `{}`，共享件沿用 `instances[].definition`，同一定义只传一份。省略开关时没有这张表。使用返回的完整实例句柄、修订和局部序号定位，不从显示网格取下标。
+
+| 表 | 输入和返回 |
+|---|---|
+| `edges` | `edge` 为补边后的原始序号。可设 `material` 和 `layer`。软边和隐藏边仍在拓扑图上 |
+| `faces` | `face` 为面序号。可设 `layer`、正面 `material`、`hidden`，背面可选择单独的 `back_material` 或 `double_sided: true` 跟随正面 |
+| 只读字段 | `protected: true` 表示有当前写入路径无法保留的数据。工作台可返回 `texture` 和 `back_texture` 中有效的 `sw`、`sh`（米）、原始 `rot` 和可选的八个 `uvw` 系数。这里只提供局部贴图映射，不包含文件地址、附件内容、业务私有字段或逐角点 UV |
+
+* 按序号严格递增传行，允许稀疏。只写已登记且颜色可用 8 位 RGB 无损表达的纯色材质和可写的普通图层。使用默认层时省略 `layer`。同批定义的资源可以直接引用。属性行的保守编码估算在整批内累计限 2 MiB，仍须满足当前入口的消息上限。
+* `build_mesh` 将 `attributes` 放在与 `mesh` 同一级，每行至少设置一项。局部写入用 `edit_topology` 的 `edit: {"kind":"set_attributes","attributes":{"faces":[{"face":0}]}}`。只替换列出的**整行**。仅给序号清空该行，不列出的行保持原样。没有实际变化返回 `unchanged`。旧层和新层都要可写，不能通过清空绕过锁定。
+* 拆边、拆面时两个结果继承原来的行。新对角线无附加属性。翻面保留正反面各自字段。合面要求两面的行相同且公共边没有独立属性，否则返回 `attribute_conflict`。合并后其余行与原始边面一起重排。存在只读数据时整份网格拒绝此类编辑，返回 `protected_mesh`。
+* 通过 [read_dependencies](#读取摆放的间接依赖) 获取同批可见的图层及正面、背面、边材质键。改色后按修订重新读取。支持显式网格的纯色属性随 FM 保存和重开。独立原生文档仍拒绝需要纹理附件的文件。见[建模与恢复回归](../tests/test_formo_model_attributes.py)、[原生 FM 校验](../rust/formo_core/tests/fm_attributes.rs)和[公开插件](formo-plugin-api.md#让插件读取拓扑并返回诊断)。
 
 ### 局部拓扑编辑与引用
 
@@ -542,6 +564,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 
 | `edit.kind` | 调用约定 |
 |---|---|
+| `set_attributes` | `attributes` 按[稀疏行](#原始边和面属性)替换指定边或面的附加属性 |
 | `split_edge` | `edge` 是原始边序号，`parameter` 是沿该边的开区间 (0, 1) 参数。更新使用该边的每个外环和孔环，保留软边及隐藏标志。孤边和多面共边也可拆分 |
 | `split_face` | `face` 与 `vertices:[a,b]` 指定外环两点，插入面内对角线。完整孔环归入相应子面。接触边界中途的顶点、切孔、穿出凹面或重复已有边都会失败 |
 | `merge_faces` | `edge` 必须由且仅由两个共面外环反向使用。只消去指定的公共边 |
@@ -842,7 +865,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 ```
 
 - 输入为已有材质的准确名称和 0 至 255 的三个整数通道。颜色按 8 位 RGB 比较，同色请求保留原有高精度值。找不到材质时返回 `missing_material`。贴图和无色材质返回 `material_color`。后续步骤看到更新后的颜色，任一失败会中止整批。
-- 修改资源会影响所有使用它的摆放，包括隐藏或锁定的摆放。组和图层本身的保护状态保持原样。工作台按原有规则同时更新散面、已放置组内的面、组和边，保留透明度、背面、局部贴图坐标和未摆放定义的处理范围。涉及替换贴图、改名、透明度或选区着色的菜单编辑继续由专用编辑器处理。
+- 修改资源会影响所有使用它的摆放，包括隐藏或锁定的摆放。组和图层本身的保护状态保持原样。工作台同时更新散面、已放置组内的面、组和边。正面与单独指定的背面分别按名称匹配，保留背面其他字段、透明度、局部贴图坐标和未摆放定义的处理范围。涉及替换贴图、改名、透明度或选区着色的菜单编辑继续由专用编辑器处理。
 - 同批多次修改以最后一次为准。事件 `changes.materials_updated` 只列已有材质的净变化，按名称去重排序，查看器应刷新引用它们的对象。新建后改色只列入 `materials_added`。仅改资源不重复列出对象 ID，撤销、重做仍按一个历史项执行。详见[工作台与文件测试](../tests/test_formo_model_color.py)。
 
 ### 给构件分层

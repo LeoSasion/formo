@@ -1,0 +1,12 @@
+64 64
+{"case":"local.geometry","calls":1,"values":{"placements":64,"definitions":1,"edges":193,"faces":64},"samples":[{"ns":1277200,"stable":true}],"before":{"peak_rss":22761472,"rss":22757376},"after":{"peak_rss":23138304,"rss":23134208}}
+{"case":"local.attributes","calls":1,"values":{"placements":64,"definitions":1,"edges":193,"faces":64},"samples":[{"ns":1745600,"stable":true}],"before":{"peak_rss":23142400,"rss":23138304},"after":{"peak_rss":23314432,"rss":23310336}}
+{"case":"local.dependencies","calls":1,"values":{"placements":64,"definitions":1,"edges":193,"faces":64},"samples":[{"ns":221000,"stable":true}],"before":{"peak_rss":23314432,"rss":23310336},"after":{"peak_rss":23314432,"rss":23310336}}
+AssertionError {'code': 'plugin_budget', 'message': 'The plugin exhausted its execution budget. Reduce the input or use a compact recipe.'}
+64 32
+{"case":"local.geometry","calls":1,"values":{"placements":64,"definitions":1,"edges":97,"faces":32},"samples":[{"ns":1076300,"stable":true}],"before":{"peak_rss":23322624,"rss":23281664},"after":{"peak_rss":23437312,"rss":23433216}}
+{"case":"local.attributes","calls":1,"values":{"placements":64,"definitions":1,"edges":97,"faces":32},"samples":[{"ns":1220400,"stable":true}],"before":{"peak_rss":23437312,"rss":23433216},"after":{"peak_rss":23465984,"rss":23461888}}
+{"case":"local.dependencies","calls":1,"values":{"placements":64,"definitions":1,"edges":97,"faces":32},"samples":[{"ns":252800,"stable":true}],"before":{"peak_rss":23465984,"rss":23461888},"after":{"peak_rss":23465984,"rss":23461888}}
+{"case":"local.plugin","calls":1,"values":{"placements":64,"definitions":1,"edges":97,"faces":32},"samples":[{"ns":4285100,"stable":true}],"before":{"peak_rss":23465984,"rss":23461888},"after":{"peak_rss":23465984,"rss":23461888}}
+{"case":"local.edit_check_undo_check","calls":1,"values":{"placements":64,"edits":1,"reads":2,"undo":1},"samples":[{"ns":2709500,"stable":true}],"before":{"peak_rss":23490560,"rss":23486464},"after":{"peak_rss":23764992,"rss":23760896}}
+{"process": "native", "series": "local", "after": {"peak_rss": 20504576, "rss": 18403328}}

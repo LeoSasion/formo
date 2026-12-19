@@ -1,0 +1,3 @@
+{"case":"local.geometry","calls":1,"values":{"placements":64,"definitions":1,"edges":385,"faces":128},"samples":[{"ns":1544400,"stable":true}],"before":{"peak_rss":25047040,"rss":25042944},"after":{"peak_rss":25497600,"rss":25493504}}
+{"case":"local.attributes","calls":1,"values":{"placements":64,"definitions":1,"edges":385,"faces":128},"samples":[{"ns":3145800,"stable":true}],"before":{"peak_rss":25501696,"rss":25497600},"after":{"peak_rss":25796608,"rss":25792512}}
+{"case":"local.dependencies","calls":1,"values":{"placements":64,"definitions":1,"edges":385,"faces":128},"samples":[{"ns":304900,"stable":true}],"before":{"peak_rss":25796608,"rss":25792512},"after":{"peak_rss":25796608,"rss":25792512}}

@@ -41,8 +41,9 @@ and one transaction history per session.
    supports local edits on independent groups, a selected instance or
    [a counted shared definition](examples/model/component-topology.json).
    FM preserves a bounded history of splits, merges and private forks.
-   Extend these paths to per-element attributes, profile conversions
-   and dimension support in native files. Preserve
+   [Sparse edge and face properties](docs/formo-api.md#原始边和面属性) support
+   scoped reads, edits and file round trips for named solid paints and layers.
+   Extend these paths to nested edits, profile conversions and native dimensions. Preserve
    open surfaces, holes, loose edges, non-manifold junctions and shared definitions.
 2. **Custom interactive tools.** Build on the public wall tool. Keep picking,
    inference, numeric input, handles and previews separate from the final
