@@ -19,15 +19,17 @@ and one transaction history per session.
    from the active pane. [Document observers](docs/formo-plugin-api.md#桌面文档生命周期)
    receive scoped attachment and end notifications. Native MCP clients can
    [subscribe to revision hints](docs/formo-api.md#mcp-修订通知) and replay changes.
-   Track affected definitions and improve external edit delivery.
+   [Definition filters](docs/formo-api.md#按组件定义追踪变化) cover geometry, membership and placement changes.
+   Extend indirect resource tracking and improve external edit delivery.
 2. **[Geometry and spatial queries](docs/formo-api.md#空间查询的身份与边界).** Reuse the kernel's shared definitions,
    snapping, sections and indexes. [Ordered hits and nearest surfaces](docs/formo-api.md#多命中射线与最近表面)
    now return occurrence paths and optional mesh handles. [Plane sections
    and adjacency](docs/formo-api.md#任意平面剖切与局部邻接) expose original graph references.
    [Point classification](docs/formo-api.md#点与实体的关系) reports the relation to each solid.
    [Pairwise intersections](docs/formo-api.md#原边构造线和面求交) retain point contacts, closed spans
-   and coplanar regions with holes. Extend feature queries and check
-   precision and invalidation across edits, rollbacks and history replay.
+   and coplanar regions with holes. [Feature reports](docs/formo-api.md#批量几何特征)
+   reuse local analysis per verified definition and orientation. Check
+   indirect dependencies across assemblies, layers and materials.
 
 ### P0 foundations
 

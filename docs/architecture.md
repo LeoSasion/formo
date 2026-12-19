@@ -26,7 +26,9 @@ delivers filtered pages outside that transaction. The desktop coalesces
 wakeups and advances only after successful processing. CLI and MCP consumers
 save their own cursors. Native MCP can [subscribe to a revision URI](formo-api.md#mcp-修订通知).
 These hints can coalesce. Only the journal determines which transactions
-are new. A failed delivery leaves the original reply and
+are new. [Shared component events](formo-api.md#按组件定义追踪变化) derive their
+keys from the transaction write set. Both keys survive a change of owner.
+A failed delivery leaves the original reply and
 history intact. Resume at the last accepted cursor or take a fresh snapshot
 after a [journal gap](formo-api.md#观察器投递与恢复). Any follow-up edit requires
 a new authorized transaction.
@@ -40,6 +42,9 @@ interior, exterior and indeterminate cases per occurrence.
 [Pairwise intersections](formo-api.md#原边构造线和面求交) use original edges and
 face loops, including holes. Use both revision and mesh handles when
 referring back to an occurrence.
+[Fitted feature reports](formo-api.md#批量几何特征) reuse the existing
+bounded projection cache. Its geometry proof and orientation determine
+reuse. World positions and occurrence references are specific to each query.
 The workbench owns screen-space ranking and clipping of pointer
 candidates. A bounding box overlap alone cannot establish a geometric hit.
 
